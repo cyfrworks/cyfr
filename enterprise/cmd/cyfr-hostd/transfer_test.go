@@ -6,12 +6,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -420,4 +422,129 @@ func TestAHomeOfTheRealProgramsGoesToAnotherNode(t *testing.T) {
 			t.Errorf("there is %s still", key)
 		}
 	}
+}
+
+// A machine is put back to when the import of what opens a home was cut off there: the keyring is in its place,
+// and `import.json` is there yet. The home came since, and that keyring is the last. The import is done again
+// by the real teller, of the real bundle, and the home opens by what the bucket has of it: the real cyfrd
+// declares no restore of a home of which it has no file. That holds as well where the files of a home are lost
+// that its operator had barred.
+func TestAHomeOfTheRealProgramsOpensByAnImportThatWasCutOff(t *testing.T) {
+	t.Parallel()
+	bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+	args, _ := keeps(t, first, bucket)
+	others, _ := keeps(t, second, bucket)
+	others = append(others, "--first-user", "52000", "--last-user", "52999")
+	group := apart(t, second)
+	a := realIn(t, apart(t, first), first, args...)
+	b := realIn(t, group, second, others...)
+	home := makes(t, first, "home.example")
+	if !a.reaches("home.example") {
+		t.Fatalf("it does not open; the daemon wrote down\n%s", a.ends(a.terminate))
+	}
+	does(t, first, "home", "replicate", home)
+	to := knows(t, first, second)
+	knows(t, second, first)
+	folder := filepath.Join(second, "homes", home)
+	teller := filepath.Join(folder, "teller")
+	pending := filepath.Join(teller, "import.json")
+	sent := make(chan []byte, 1)
+	bucket.Sees(func(key string, text []byte) {
+		if strings.HasSuffix(key, "/bundle") {
+			select {
+			case sent <- bytes.Clone(text):
+			default:
+			}
+		}
+	})
+	bucket.Breaks(func(r *http.Request) int {
+		if r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/bundle") {
+			return http.StatusServiceUnavailable
+		}
+		return 0
+	})
+	id := transfers(t, first, home, to)
+	comes(t, first, id, "draining")
+	eventually(t, "its teller waits there", func() bool { _, err := os.Lstat(pending); return err == nil })
+	// What an import puts in its place is what the home leaves the first node with.
+	left := map[string][]byte{}
+	for _, name := range []string{"floor", "keyring.json"} {
+		text, err := os.ReadFile(filepath.Join(first, "homes", home, "teller", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		left[name] = text
+	}
+	b.ends(b.terminate)
+	puts := copied(t, second)
+	b = realIn(t, group, second, others...)
+	bucket.Breaks(nil)
+	comes(t, first, id, "done")
+	comes(t, second, id, "done")
+	b.ends(b.terminate)
+	var letter struct {
+		Message struct {
+			Body []byte `json:"body"`
+		} `json:"message"`
+	}
+	var body struct {
+		Bundle []byte `json:"bundle"`
+	}
+	if err := json.Unmarshal(<-sent, &letter); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(letter.Message.Body, &body); err != nil || len(body.Bundle) == 0 {
+		t.Fatalf("what was sent is not to be read: %v", err)
+	}
+	puts()
+	about, err := os.Stat(pending)
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := about.Sys().(*syscall.Stat_t)
+	for name, mode := range map[string]os.FileMode{"floor": 0o600, "keyring.json": 0o400} {
+		path := filepath.Join(teller, name)
+		if err := errors.Join(os.WriteFile(path, left[name], mode), os.Lchown(path, int(by.Uid), int(by.Gid))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(folder, "import.bundle"), body.Bundle, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b = realIn(t, group, second, others...)
+	types(t, second, "node", "unbar") // No home is held, and the trust in the other node is.
+	b.ends(b.terminate)
+	b = realIn(t, group, second, others...)
+	comes(t, second, id, "done")
+	if !b.reaches("home.example") {
+		_, why := state(t, second, id)
+		t.Errorf("it does not open, since %q; the daemon wrote down\n%s", why, b.ends(b.terminate))
+	}
+	for _, path := range []string{pending, filepath.Join(folder, "import.bundle")} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s is there still: %v", path, err)
+		}
+	}
+	if keyring, err := os.ReadFile(filepath.Join(teller, "keyring.json")); err != nil || !bytes.Equal(keyring, left["keyring.json"]) {
+		t.Errorf("its keyring is another: %v", err)
+	}
+
+	does(t, second, "node", "bar", home)
+	files, err := filepath.Glob(filepath.Join(folder, "home", "*"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("it has %q, %v", files, err)
+	}
+	for _, path := range files {
+		if err := os.RemoveAll(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, said, exit := types(t, second, "node", "unbar", home); exit != operator.Done || out != "CYFR_RESTORE_DECLARED=0\n" || !strings.Contains(said, "by what the object storage has of it") {
+		t.Errorf("it ended with %d, and printed %q and %q", exit, out, said)
+	}
+	if !b.reaches("home.example") {
+		t.Errorf("it does not open without its files; the daemon wrote down\n%s", b.ends(b.terminate))
+	}
+	a.ends(a.terminate)
+	b.ends(b.terminate)
 }

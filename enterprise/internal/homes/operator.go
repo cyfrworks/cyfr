@@ -161,8 +161,8 @@ func (h *Home) move(event Event, written func(store.State) error) error {
 	return h.to(event, written)
 }
 
-// declare has the home be closed again, whose restore is declared, or be on its way as it
-// was, and known as one that is to open once before anything is made in it.
+// declare has the home be closed again, whose restore is declared, or of which no file is here, or be
+// on its way as it was, and known as one that is to open once before anything is made in it.
 func (h *Home) declare() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -314,7 +314,18 @@ func (h *Home) replicate(ctx context.Context, is bool) error {
 // last: one that was not taken away whole is removed by asking again. One that is
 // in a transfer is not removed, nor is what a transfer or a standby left of one: what
 // there is of it is on its way, or is another node's.
-func (n *Node) Remove(ctx context.Context, id string) error {
+//
+// It is ErrLast of one whose keyring may be the last that opens it, though it is told as one that does not
+// open (CutOff): RemoveLast has it go all the same.
+func (n *Node) Remove(ctx context.Context, id string) error { return n.removes(ctx, id, false) }
+
+// ErrLast is of a home that is removed by its operator's second word alone.
+var ErrLast = errors.New("this deletes a keyring that is whole, and may be the last that opens the home: its import was cut off, so no teller serves by it. `cyfr-hostd node unbar` with this home does that import again and has the home open, where what it came by is here, and says what is missing where it is not")
+
+// RemoveLast is Remove by that word, or once another node has said that it has the home.
+func (n *Node) RemoveLast(ctx context.Context, id string) error { return n.removes(ctx, id, true) }
+
+func (n *Node) removes(ctx context.Context, id string, last bool) error {
 	home, err := n.home(id)
 	if err != nil {
 		return err
@@ -322,9 +333,16 @@ func (n *Node) Remove(ctx context.Context, id string) error {
 	return home.put(ctx, []store.State{store.Closed, store.Barred, store.Removed}, func(ctx context.Context) error {
 		home.mu.Lock()
 		leased, restored := time.Until(home.leased.over), home.held || home.declared || home.state == store.Barred
+		opens := home.state == store.Closed
 		home.mu.Unlock()
 		if leased > 0 {
 			return fmt.Errorf("the home did not end well, and its lease may stand for another %s", leased.Round(time.Second)+time.Second)
+		}
+		if !opens && !last {
+			// As it is, and not once that import is done: whoever has it removed was told of that.
+			if _, err := n.Machine.Custody(ctx, home.here()); isCutOff(err) {
+				return ErrLast
+			}
 		}
 		if home.isHeld() {
 			// What it has elsewhere is deleted only if it is this node's.
@@ -424,15 +442,20 @@ type Unbarred struct {
 	// Elsewhere are those that are another node's by their claims, or nobody's. No restore of
 	// them is declared, and none waits for them: they open here for nobody.
 	Elsewhere []Another
+	// Fetched are those of which no file is here that a restore could be declared of. Each opens by what
+	// the object storage has of it, which is later than any backup, as a home does that comes here.
+	Fetched []string
 	// Keyless are those that nothing here opens, where all were asked for. They stay barred, and hold
-	// up no other and no restore: their operator has them be had back elsewhere, or removed.
+	// up no other and no restore: their operator has them be had back elsewhere, or removed. CutOff are
+	// those of them whose keyring is here all the same, and why no teller serves by it.
 	Keyless []string
+	CutOff  []Another
 	// Unasked is whether nobody could be asked for a claim, since this node has no object
 	// storage.
 	Unasked bool
 }
 
-// Another is a home that is not this node's by its claim, and what that says.
+// Another is a home that is not this node's by its claim, or that does not open, and why.
 type Another struct{ Home, Why string }
 
 // ErrNoneHeld is of a restore that no home waits for.
@@ -447,7 +470,7 @@ var ErrNoneHeld = errors.New("no home is held for a restore, and none was declar
 // object storage does not answer, as it would not for the next one either, is that the end.
 //
 // One that nothing here opens is not declared. Named, it is refused. Else it stays barred and no
-// restore waits for it (Unbarred.Keyless).
+// restore waits for it (Unbarred.Keyless, CutOff).
 //
 // The home's claim is asked for first, whatever is written down of the home here: it may have
 // been put in the object storage since, and be open on another node. Where that does not answer
@@ -500,19 +523,31 @@ func (n *Node) Unbar(ctx context.Context, ids ...string) (is Unbarred, err error
 			if whose.Claimed {
 				// It was open somewhere, by what its teller kept there. One that is started without that
 				// makes keys of its own, and another node that has the real ones would let go of them.
-				_, err := n.Machine.Custody(ctx, home.told())
-				if errors.Is(err, ErrKeyless) && len(ids) == 0 {
+				_, none := n.opens(ctx, home.told())
+				if errors.Is(none, ErrKeyless) && len(ids) == 0 {
 					if err := home.letsGo(); err != nil {
 						return err
 					}
-					is.Keyless = append(is.Keyless, home.row.ID)
+					if isCutOff(none) {
+						is.CutOff = append(is.CutOff, Another{home.row.ID, none.Error()})
+					} else {
+						is.Keyless = append(is.Keyless, home.row.ID)
+					}
 					return nil
 				}
-				if why := ErrKeyless; errors.Is(err, why) {
-					if errors.Is(err, errCutOff) {
-						why = errCutOff
+				if errors.Is(none, ErrKeyless) {
+					if !isCutOff(none) {
+						none = ErrKeyless
 					}
-					return fmt.Errorf("%w. The node that had the home before may have it still: `cyfr-hostd node unbar` there has it be had back, or says what does. Else a later backup of this one may have it", why)
+					return fmt.Errorf("%w. The node that had the home before may have it still: `cyfr-hostd node unbar` there has it be had back, or says what does. Else a later backup of this one may have it", none)
+				}
+				if none == nil && whose.What == restored.Ours && n.Machine.Lacks(home.told()) {
+					// A folder of its own may be lost with what was in it.
+					if err := errors.Join(n.Machine.Mends(home.told()), home.declare()); err != nil {
+						return err
+					}
+					is.Fetched = append(is.Fetched, home.row.ID)
+					return nil
 				}
 			}
 			restore, err := n.Machine.Declare(ctx, home.told())
@@ -598,8 +633,9 @@ func (n *Node) chosen(ids []string, but ...store.State) (all []*Home, err error)
 type Part struct {
 	ID, Host string
 	// Home and Teller are its folders. Kept is the folder of what its
-	// programs keep, or empty where they keep nothing.
-	Home, Teller, Kept string
+	// programs keep, or empty where they keep nothing, and Bundle the file by which
+	// an import into the teller's goes on that is not over, or empty where there is none.
+	Home, Teller, Kept, Bundle string
 	// Rest is what else there is beside its folders, of what is on the disk alone (OnDisk): a
 	// snapshot has no use for it.
 	Rest []string

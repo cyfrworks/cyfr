@@ -6,6 +6,7 @@ package homes
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -362,70 +363,86 @@ func TestWhatProgramsKeepIsLookedAtOnceNothingKeepsMore(t *testing.T) {
 
 // What opens a home goes from here by nothing but another node's word of now that it has the home, or
 // by its operator's that the home is to be removed. Without that nothing of the home goes, whoever has
-// it go and for whatever. Of one that nothing here opens nobody is asked, unless what came of its keys was
-// cut off: that may be the last there is of them.
+// it go and for whatever. Nobody is asked only of one that nothing here opens, where that is known of what was
+// sent to it too. One that is asked has to have had the home by the opening that what is here is of.
 func TestWhatOpensAHomeStaysUntilAnotherNodeHasIt(t *testing.T) {
 	no := &Unanswered{Node: "a", Why: "it is off"}
 	for name, one := range map[string]struct {
 		state store.State
-		does  func(b bench) error
+		does  func(b bench, had Had) error
 	}{
-		"it does not come":          {store.Moving, func(b bench) error { return b.node.Withdraw(b.Context(), "one", Had{Node: "a"}) }},
-		"it is not stood by for":    {store.Standby, func(b bench) error { return b.node.Withdraw(b.Context(), "one", Had{Node: "a"}) }},
-		"it was being taken away":   {store.Removed, func(b bench) error { return b.node.Withdraw(b.Context(), "one", Had{Node: "a"}) }},
-		"it went":                   {store.Moving, func(b bench) error { return b.node.Depart(b.Context(), "one", true, Had{Node: "a"}) }},
-		"a key is made for it anew": {store.Moving, func(b bench) error { _, err := b.node.Prepare(b.Context(), "one", "t", &Had{Node: "a"}); return err }},
-		"it is stood by for anew": {store.Standby, func(b bench) error {
-			_, err := b.node.Await(b.Context(), "one", "s", &Had{Node: "a"}, true)
+		"it does not come":        {store.Moving, func(b bench, had Had) error { return b.node.Withdraw(b.Context(), "one", had) }},
+		"it is not stood by for":  {store.Standby, func(b bench, had Had) error { return b.node.Withdraw(b.Context(), "one", had) }},
+		"it was being taken away": {store.Removed, func(b bench, had Had) error { return b.node.Withdraw(b.Context(), "one", had) }},
+		"it went":                 {store.Moving, func(b bench, had Had) error { return b.node.Depart(b.Context(), "one", true, had) }},
+		"a key is made for it anew": {store.Moving, func(b bench, had Had) error {
+			_, err := b.node.Prepare(b.Context(), "one", "t", &had)
+			return err
+		}},
+		"it is stood by for anew": {store.Standby, func(b bench, had Had) error {
+			_, err := b.node.Await(b.Context(), "one", "s", &had, true)
 			return err
 		}},
 	} {
-		for _, has := range []string{"nobody", "another", "nothing opens it", "nobody, and it was cut off"} {
-			stays := strings.HasPrefix(has, "nobody")
-			keys := map[string]error{"nothing opens it": ErrKeyless, "nobody, and it was cut off": errCutOff}[has]
+		for has, is := range map[string]struct {
+			// keys is what its teller says of what is here, and over what it says once the import was done again.
+			keys, over error
+			unsent     bool
+			// opening is by which it is asked for, or none where nobody is. goes is whether it goes.
+			opening int64
+			goes    bool
+		}{
+			"nobody has it":                          {opening: 7, unsent: true},
+			"another has it":                         {opening: 7, goes: true},
+			"there is no folder":                     {keys: errNothing, goes: true},
+			"nothing opens it, and nothing was sent": {keys: ErrKeyless, unsent: true, goes: true},
+			"what was sent opens by it":              {keys: ErrKeyless, opening: 3},
+			"its import was cut off":                 {keys: &CutOff{}, over: &CutOff{}, unsent: true, opening: 3},
+			"its import was cut off, and is over":    {keys: &CutOff{}, unsent: true, opening: 9},
+			"its teller says nothing":                {keys: errors.New("it is stuck"), unsent: true, opening: 3},
+		} {
+			stays := !is.goes
 			t.Run(name+", "+has, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
-					asked := 0
+					var asked []int64
 					b := changed(t, []store.Home{{ID: "one", Host: host, Folder: "/srv/homes/one", State: one.state, Replicated: true}}, func(c *Config, b bench) {
 						c.Has = func(_ context.Context, home store.Home, had Had) error {
-							if asked++; home.ID != "one" || had.Node != "a" {
+							if asked = append(asked, had.Opening); home.ID != "one" || had.Node != "a" {
 								t.Errorf("%s is asked for %s", had.Node, home.ID)
 							}
-							if has == "another" {
+							if is.goes {
 								return nil
 							}
 							return no
 						}
 					}, lives)
 					b.machine.custody = func(_ context.Context, what string) error {
-						if what == "custody" {
-							return keys
+						switch what {
+						case "custody":
+							return is.keys
+						case "finishes":
+							return is.over
 						}
 						return nil
 					}
-					if err := one.does(b); stays && !errors.Is(err, no) || !stays && err != nil {
+					if err := one.does(b, Had{Node: "a", Opening: 3, Unsent: is.unsent}); stays && !errors.Is(err, no) || !stays && err != nil {
 						t.Errorf("it is answered %v", err)
 					}
-					if want := map[bool]int{true: 1}[!strings.HasPrefix(has, "nothing")]; asked != want {
-						t.Errorf("it is asked %d times, and not %d", asked, want)
+					if is.opening == 0 && asked != nil || is.opening != 0 && !slices.Equal(asked, []int64{is.opening}) {
+						t.Errorf("it is asked by %v, and not by %d", asked, is.opening)
 					}
 					if stays {
-						b.did("custody")
+						did := []string{"custody"}
+						if isCutOff(is.keys) {
+							did = append(did, "finishes")
+						}
+						b.did(did...)
 						b.is(one.state)
 					}
 				})
 			})
 		}
 	}
-	synctest.Test(t, func(t *testing.T) {
-		b := changed(t, []store.Home{{ID: "one", Host: host, State: store.Moving}}, func(c *Config, b bench) {
-			c.Has = func(context.Context, store.Home, Had) error { return no }
-		}, lives)
-		b.machine.custody = func(context.Context, string) error { return ErrKeyless }
-		if err := b.node.Withdraw(b.Context(), "one", Had{Node: "a", Sent: true}); !errors.Is(err, no) {
-			t.Errorf("the key to what was sent goes: %v", err)
-		}
-	})
 	synctest.Test(t, func(t *testing.T) {
 		b := changed(t, []store.Home{{ID: "one", Host: host, State: store.Barred}}, func(c *Config, b bench) {
 			c.Has = func(context.Context, store.Home, Had) error { t.Error("another node is asked"); return no }

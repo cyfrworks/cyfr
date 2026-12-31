@@ -35,8 +35,9 @@ type Node interface {
 	Close(ctx context.Context, id string) error
 	Replicate(ctx context.Context, id string) error
 	// Remove deletes a home. at is the node that has it by its claim, where only what was here
-	// of it is deleted.
-	Remove(ctx context.Context, id string) (at string, err error)
+	// of it is deleted. last is their word that a keyring may go that may be the last which opens the home,
+	// without which that is homes.ErrLast.
+	Remove(ctx context.Context, id string, last bool) (at string, err error)
 	List() ([]homes.Listed, error)
 	Status() Status
 	Stop(ctx context.Context) error
@@ -182,6 +183,8 @@ const (
 const (
 	barsFor     = "a barred home opens again by `cyfr-hostd node unbar` alone, which declares a restore: that signs every person of the home out, and suspends their credentials, paired chats, schedules, webhooks and feeds until each person turns them on again. `cyfr-hostd home remove` takes one away whose files are lost"
 	elsewhere   = "the home %s does not open here, and no restore of it is declared: %s. " + restored.Removes
+	fetched     = "the home %s opens here again as somebody comes to it, by what the object storage has of it. No restore of it is declared, and nobody is signed out: none of its files is here that could be from before"
+	cutOff      = "the home %s stays barred, and no restore of it is declared: %s. The node that had it before may have it still: `cyfr-hostd node unbar %s` there has it be had back, or says what does"
 	keyless     = "the home %s stays barred, and no restore of it is declared: nothing is here that opens it. A node that had it before may have that still: `cyfr-hostd node unbar %s` there has it be had back, or says what does. Or a later backup of this machine has it. If neither does, `cyfr-hostd home remove %s` takes it away for good, with what object storage has of it"
 	unasked     = "this cyfr-hostd has no object storage to ask whether a home went to another node since the backup. If one was kept in a bucket by then, type `cyfr-hostd node bar` with it before it opens, start `cyfr-hostd serve` with `--replica-bucket`, and type `cyfr-hostd node unbar` again"
 	again       = "this cyfr-hostd started while a restore was under way, and has to do with no other node before it is started again"
@@ -268,7 +271,12 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		default:
 			return Refusal(fmt.Errorf("%q is not the hostname of the home %s, and nothing is removed", c.Confirm, of[0])), of
 		}
-		at, err := node.Remove(ctx, of[0])
+		at, err := node.Remove(ctx, of[0], c.Last)
+		if errors.Is(err, homes.ErrLast) {
+			answer := Refusal(fmt.Errorf("%w. Nothing is removed: --last-keyring says that this is meant too", err))
+			answer.Asks = err.Error()
+			return answer, of
+		}
 		answer := said(about("removed"), err)
 		if at != "" && err == nil {
 			answer.Err += fmt.Sprintf("cyfr-hostd: "+hereAlone+"\n", found[0].ID, found[0].Host, at)
@@ -317,6 +325,12 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		for _, one := range is.Elsewhere {
 			answer.Err += fmt.Sprintf("cyfr-hostd: "+elsewhere+"\n", one.Home, one.Why)
 		}
+		for _, one := range is.Fetched {
+			answer.Err += fmt.Sprintf("cyfr-hostd: "+fetched+"\n", one)
+		}
+		for _, one := range is.CutOff {
+			answer.Err += fmt.Sprintf("cyfr-hostd: "+cutOff+"\n", one.Home, one.Why, one.Home)
+		}
 		for _, one := range is.Keyless {
 			answer.Err += fmt.Sprintf("cyfr-hostd: "+keyless+"\n", one, one, one)
 		}
@@ -336,6 +350,7 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 			for _, one := range is.Declared {
 				of = append(of, one.Home)
 			}
+			of = append(of, is.Fetched...)
 		}
 		return answer, of
 	case "node parts":
@@ -632,6 +647,7 @@ type part struct {
 	Home     string `json:"home,omitempty"`
 	Teller   string `json:"teller,omitempty"`
 	Programs string `json:"programs,omitempty"`
+	Bundle   string `json:"bundle,omitempty"`
 	// Rest is what else there is of the home, of a list of what is on the disk.
 	Rest []string `json:"rest,omitempty"`
 }
@@ -659,8 +675,8 @@ func parts(all []homes.Part, database string, beside []string, c Command) Answer
 		cells = append(cells, []string{"-", "-", "database", path})
 	}
 	for _, one := range all {
-		whole.Homes = append(whole.Homes, part{one.ID, one.Host, one.Home, one.Teller, one.Kept, one.Rest})
-		for _, is := range [][2]string{{"home", one.Home}, {"teller", one.Teller}, {"programs", one.Kept}} {
+		whole.Homes = append(whole.Homes, part{one.ID, one.Host, one.Home, one.Teller, one.Kept, one.Bundle, one.Rest})
+		for _, is := range [][2]string{{"home", one.Home}, {"teller", one.Teller}, {"bundle", one.Bundle}, {"programs", one.Kept}} {
 			if is[1] != "" {
 				cells = append(cells, []string{one.ID, one.Host, is[0], is[1]})
 			}

@@ -487,13 +487,13 @@ type Had struct {
 	// names nobody. Opening is the least that it has to have had the home open by.
 	Node    string
 	Opening int64
-	// Said is whether that node has said already that it has the home and what opens it, as it had
-	// this one be done with it. It is no such word where hostd.db was put back since: that may be
-	// from before what is here.
-	Said bool
-	// Sent is whether something was sealed for the home to a key that its teller has here. Nothing
-	// else opens that.
-	Sent bool
+	// Said is the opening by which that node has said already that it has the home and what opens it, as
+	// it had this one be done with it, or none. It is no such word where hostd.db was put back since:
+	// that may be from before what is here.
+	Said int64
+	// Unsent is whether it is known that nothing was sealed for the home to a key that its teller has here.
+	// Without that something may have been, which nothing else opens.
+	Unsent bool
 }
 
 // Unanswered is of a home of which what opens it is here, and may be the last: no other node has
@@ -511,16 +511,34 @@ func (u *Unanswered) Error() string {
 
 // mayGo is the one rule for what opens a home on this node, whoever has it go and for whatever: it
 // goes only where another node has just said that it has the home and what opens it, or by its
-// operator's word that the home is to be removed, which Remove is. Of one that nothing here opens
-// there is nothing to ask, but where its keys may be here and are of an import that was cut off.
+// operator's word that the home is to be removed, which Remove is. It is asked by no earlier opening than
+// what is here is of. There is nothing to ask only where nothing here opens the home, by its teller's own
+// word, nor anything that was sent to it: what is not known to be so may be the last.
 func (n *Node) mayGo(ctx context.Context, home *Home, had Had) error {
-	if _, err := n.Machine.Custody(ctx, home.here()); errors.Is(err, ErrKeyless) && !errors.Is(err, errCutOff) && !had.Sent {
+	had.Opening = max(had.Opening, 1)
+	switch is, err := n.opens(ctx, home.here()); {
+	case err == nil:
+		had.Opening = max(had.Opening, is.Generation)
+	case errors.Is(err, errNothing), errors.Is(err, ErrKeyless) && !isCutOff(err) && had.Unsent:
 		return nil
 	}
 	if n.Has == nil {
 		return &Unanswered{Why: "no other node is heard here", Final: true}
 	}
 	return n.Has(ctx, home.here(), had)
+}
+
+// opens is what the teller of a home has here that opens it. Every question for that is this one, so that an
+// import that was cut off is over by itself wherever it can be, and is told as that where it cannot.
+func (n *Node) opens(ctx context.Context, row store.Home) (store.Custody, error) {
+	is, err := n.Machine.Custody(ctx, row)
+	if !isCutOff(err) {
+		return is, err
+	}
+	if is, err = n.Machine.Finishes(ctx, row); err == nil {
+		n.Log.Warn("the import of what opens a home was cut off, and is over now", "home", row.ID)
+	}
+	return is, err
 }
 
 // Withdraw takes a home away that does not come to this node after all, or that it is

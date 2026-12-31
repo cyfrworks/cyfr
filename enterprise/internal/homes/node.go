@@ -111,6 +111,9 @@ type Machine interface {
 	ImportKey(ctx context.Context, home store.Home, transfer string) (Recipient, error)
 	Export(ctx context.Context, home store.Home, transfer string, to Recipient) (Sealed, error)
 	Import(ctx context.Context, home store.Home, transfer string, bundle []byte) (int64, error)
+	// Finishes does an import again that was cut off, by what is here of it, and is what the teller
+	// keeps then.
+	Finishes(ctx context.Context, home store.Home) (store.Custody, error)
 	// Custody is what the home's teller keeps, and Follow says it each time that is
 	// another, for as long as the teller serves. Export does what it does beside
 	// that one too.
@@ -410,8 +413,8 @@ func (n *Node) clears(ctx context.Context, host string) error {
 			return err
 		}
 		if is.Claimed && is.What != restored.Elsewhere {
-			_, none := n.Machine.Custody(ctx, home.here())
-			return stands(host, left, is.Standby, none == nil)
+			_, none := n.opens(ctx, home.here())
+			return stands(host, left, is.Standby, none)
 		}
 		if !is.Claimed && !home.told().Replicated {
 			return nil // It was here alone.
@@ -425,7 +428,7 @@ func (n *Node) clears(ctx context.Context, host string) error {
 		return fmt.Errorf("the last home at %s, %s, is not all gone here: %w. `cyfr-hostd home remove %s` takes it away for good, with what object storage has of it, if this node has it", host, left, err, left)
 	}
 	if err == nil {
-		err = n.Remove(ctx, left)
+		err = n.RemoveLast(ctx, left) // Which mayGo has let go.
 	}
 	if err != nil {
 		return fmt.Errorf("what is left of the last home at %s: %w", host, err)
@@ -438,13 +441,15 @@ func (n *Node) clears(ctx context.Context, host string) error {
 var errStands = errors.New("the last home at that name is this node's by its claim, though not all of it is here")
 
 // stands is what leads out where the last home at host is this node's by its claim still, for which that
-// has the node standby stand by, or none. keys is whether what opens it is here. It is short, since the
+// has the node standby stand by, or none. none is why nothing here opens it, or nil. It is short, since the
 // node that sends a home here is told so too.
-func stands(host, home, standby string, keys bool) error {
+func stands(host, home, standby string, none error) error {
 	before := fmt.Sprintf("later backup of this node, or `cyfr-hostd node unbar %s` at the node that had it before, may have it open again", home)
 	leads := "A " + before
 	switch {
-	case keys:
+	case isCutOff(none):
+		return fmt.Errorf("%w: %s at %s: %w", errStands, home, host, none)
+	case none == nil:
 		leads = "`cyfr-hostd standby list` or `transfer list` says what has it open here again, if it is to be"
 	case standby != "":
 		leads = fmt.Sprintf("`cyfr-hostd standby takeover` at the node %s, which stands by, has it open there. Else a %s", standby, before)
