@@ -259,14 +259,28 @@ async function slice() {
   step("a card that moved under the pointer takes no approving click until it has stood still again");
 
   // ── a press, and the window's focus ────────────────────────
-  const pressed = home.raise({ kind: "line", title: "Send a request?", verdicts: ["deny", "allow_once", "allow_always"] });
-  await page.waitFor(KERNEL, "the card", says, CARD, "Send a request?");
-  const spot = await page.call(KERNEL, () => {
-    const { x, y, width, height } = [...document.querySelectorAll("dialog.system button")].find((made) => made.textContent === "Allow once").getBoundingClientRect();
-    return { x: x + width / 2, y: y + height / 2 };
-  });
+  let pressed;
+  let spot;
+  /** Raises the card, and finds its approving answer. */
+  const raises = async () => {
+    pressed = home.raise({ kind: "line", title: "Send a request?", verdicts: ["deny", "allow_once", "allow_always"] });
+    await page.waitFor(KERNEL, "the card", says, CARD, "Send a request?");
+    spot = await page.call(KERNEL, () => {
+      const { x, y, width, height } = [...document.querySelectorAll("dialog.system button")].find((made) => made.textContent === "Allow once").getBoundingClientRect();
+      return { x: x + width / 2, y: y + height / 2 };
+    });
+  };
+  await raises();
   const mouse = (type) => page.devtools("Input.dispatchMouseEvent", { type, ...spot, button: "left", clickCount: 1 });
   const enter = (type, more = {}) => page.devtools("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, ...more });
+  // The kernel's page says when it last heard that its window has the focus back, or is seen again, and when a pointer last went down in it.
+  await page.call(KERNEL, () => {
+    globalThis.heard = {};
+    const back = () => void (heard.back = performance.now());
+    addEventListener("focus", (event) => void (event.target === globalThis && back()), true);
+    addEventListener("visibilitychange", () => void (document.visibilityState === "visible" && back()), true);
+    addEventListener("pointerdown", () => void (heard.down = performance.now()), true);
+  });
   /** Another window takes the focus, as one that opens over this one does, and gives it back. */
   const away = async () => {
     const { targetId } = await page.devtools("Target.createTarget", { url: "about:blank" });
@@ -279,21 +293,42 @@ async function slice() {
     await sleep(100);
     assert.equal(await page.call(KERNEL, says, CARD, "Send a request?"), true, why);
   };
-  await sleep(GUARD_MS + 50);
-  let close = await away();
-  await mouse("mousePressed");
-  await mouse("mouseReleased");
-  await stands("a press as the window gets the focus back is not taken");
-  await close();
+  /**
+   * Another window has the focus and gives it back, the pointer goes down on
+   * the approving answer as it does, and `lifts` lets it go. The card stands
+   * then: that is asked wherever the page heard of the press within the
+   * guard's time of hearing that the focus is back, or before it heard that
+   * at all. A press that a busy machine made later than that is one made in
+   * good time, which the card may take: it says nothing here, and is made
+   * again, on a card raised anew where it was taken.
+   */
+  const returns = async (lifts, why) => {
+    for (let round = 1; ; round++) {
+      await sleep(GUARD_MS + 50);
+      await page.call(KERNEL, () => void (heard.back = heard.down = undefined));
+      const close = await away();
+      await mouse("mousePressed");
+      await lifts();
+      await sleep(100);
+      const { back, down } = await page.call(KERNEL, () => ({ ...heard }));
+      const stood = await page.call(KERNEL, says, CARD, "Send a request?");
+      await close();
+      assert.notEqual(down, undefined, "the press reached the kernel's page");
+      if (back === undefined || down - back < GUARD_MS - 100) return assert.equal(stood, true, why);
+      assert.ok(round < 6, `the press came later than the guard's time six times: ${Math.round(down - back)} ms after the focus the last time`);
+      if (stood) continue;
+      assert.equal(await within(pressed, "the card's answer at the home"), "allow_once");
+      await page.waitFor(KERNEL, "the card answered", () => !document.querySelector("dialog.system").open);
+      await raises();
+    }
+  };
+  await returns(() => mouse("mouseReleased"), "a press as the window gets the focus back is not taken");
   step("a card whose window lost the focus and has it back takes no approving press until it has stood again");
 
-  await sleep(GUARD_MS + 50);
-  close = await away();
-  await mouse("mousePressed");
-  await sleep(GUARD_MS + 50);
-  await mouse("mouseReleased");
-  await stands("a button that went down before the card was armed gives nothing as it comes up");
-  await close();
+  await returns(async () => {
+    await sleep(GUARD_MS + 50);
+    await mouse("mouseReleased");
+  }, "a button that went down before the card was armed gives nothing as it comes up");
   // The press left the focus on the approving answer. A key that was down before presses nothing there, and neither does one that repeats.
   await enter("keyDown", { text: "\r", autoRepeat: true });
   await enter("keyDown", { text: "\r", autoRepeat: true });
