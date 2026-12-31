@@ -15,10 +15,12 @@ use serde::Serialize;
 use zeroize::Zeroizing;
 
 use super::card::{Card, Verdict};
+use super::form::Came;
 use super::page::{Fact, Page};
+use crate::bridge::{MAX_ARGS_BYTES, MAX_BESIDE_BYTES, MAX_COPY_CHARS, MAX_MESSAGE_DEPTH};
 use crate::commands::Command;
 use crate::signin::Account;
-use crate::wire::{Fields, Unfit, Wiped, written};
+use crate::wire::{Fields, Raw, Text, Unfit, Wiped, text as text_of, written};
 
 /// Which home asks, from the host's own record of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -115,6 +117,18 @@ pub enum ToSystem {
         field: Option<&'static str>,
         refusal: GateRejection,
     },
+    /// What the call `id` of a form came to.
+    Ret {
+        token: String,
+        id: u64,
+        #[serde(flatten)]
+        came: Came,
+    },
+    /// What a form follows said something, or is not heard for now.
+    Changes {
+        token: String,
+        lost: bool,
+    },
     Close {
         token: String,
         why: Why,
@@ -133,6 +147,8 @@ impl fmt::Debug for ToSystem {
             Self::Say { field, refusal, .. } => {
                 write!(f, "say {} of {field:?}", refusal.refusal().reason.as_str())
             }
+            Self::Ret { id, .. } => write!(f, "what the call {id} came to"),
+            Self::Changes { lost, .. } => write!(f, "changes, lost: {lost}"),
             Self::Close { why, .. } => write!(f, "close: {why:?}"),
         }
     }
@@ -148,7 +164,8 @@ impl ToSystem {
     }
 }
 
-/// A response of the document's: one for each of its commands.
+/// What the document says: a response, by a command of its own each, or what
+/// a form asks for while it stands.
 #[derive(Clone, PartialEq)]
 pub enum FromSystem {
     Verdict {
@@ -165,6 +182,24 @@ pub enum FromSystem {
         yes: bool,
     },
     Closed {
+        token: String,
+    },
+    Call {
+        token: String,
+        id: u64,
+        op: String,
+        args: Raw,
+    },
+    Copy {
+        token: String,
+        id: u64,
+        text: Text,
+    },
+    /// To open the provider's page that the last answer named.
+    Visit {
+        token: String,
+    },
+    SignOut {
         token: String,
     },
 }
@@ -184,6 +219,23 @@ impl FromSystem {
             Self::Submit { .. } => Command::SystemSubmit,
             Self::Answer { .. } => Command::SystemAnswer,
             Self::Closed { .. } => Command::SystemClosed,
+            Self::Call { .. } | Self::Copy { .. } | Self::Visit { .. } | Self::SignOut { .. } => {
+                Command::SystemCall
+            }
+        }
+    }
+
+    /// The live token it needs.
+    pub(crate) fn token(&self) -> &str {
+        match self {
+            Self::Verdict { token, .. }
+            | Self::Submit { token, .. }
+            | Self::Answer { token, .. }
+            | Self::Closed { token }
+            | Self::Call { token, .. }
+            | Self::Copy { token, .. }
+            | Self::Visit { token }
+            | Self::SignOut { token } => token,
         }
     }
 
@@ -191,15 +243,23 @@ impl FromSystem {
     /// and what is read of it are overwritten.
     pub fn read(text: Zeroizing<String>) -> Result<Self, Unfit> {
         const WHOLE: &str = "message";
+        if text.len() > MAX_ARGS_BYTES + MAX_BESIDE_BYTES {
+            return Err(Unfit(WHOLE));
+        }
         let value = Wiped::new(json::read(text.as_bytes()).map_err(|_| Unfit(WHOLE))?);
         drop(text);
+        if value.depth() > MAX_MESSAGE_DEPTH {
+            return Err(Unfit(WHOLE));
+        }
         let fields = Fields::of(&value, WHOLE)?;
         let kind = fields.need("t", Value::as_text)?;
         let own: &[&'static str] = match kind {
             "verdict" => &["t", "token", "verdict"],
             "submit" => &["t", "token", "submit"],
             "answer" => &["t", "token", "yes"],
-            "closed" => &["t", "token"],
+            "closed" | "visit" | "sign_out" => &["t", "token"],
+            "call" => &["t", "token", "id", "op", "args"],
+            "copy" => &["t", "token", "id", "text"],
             _ => return Err(Unfit("t")),
         };
         fields.only(WHOLE, own, &[])?;
@@ -217,6 +277,25 @@ impl FromSystem {
                 token,
                 yes: fields.need("yes", Value::as_bool)?,
             },
+            "call" => Self::Call {
+                token,
+                id: fields.need("id", Value::as_integer)?,
+                op: fields
+                    .need("op", |it| text_of(it, prima::op::MAX_NAME_BYTES))?
+                    .to_owned(),
+                args: fields.need("args", |it| it.as_object().map(|_| Raw::of(it)))?,
+            },
+            "copy" => Self::Copy {
+                token,
+                id: fields.need("id", Value::as_integer)?,
+                text: Text(
+                    fields
+                        .need("text", |it| text_of(it, MAX_COPY_CHARS))?
+                        .to_owned(),
+                ),
+            },
+            "visit" => Self::Visit { token },
+            "sign_out" => Self::SignOut { token },
             _ => Self::Closed { token },
         })
     }

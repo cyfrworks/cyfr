@@ -308,7 +308,6 @@ fn each_crate_is_built_of_what_was_reviewed() {
             &[
                 "ed25519-dalek +zeroize",
                 "getrandom",
-                "hpke +aes +alloc +nistp",
                 "p256 +ecdsa",
                 "prima +default",
                 "semver +std",

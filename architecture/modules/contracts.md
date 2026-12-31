@@ -284,7 +284,7 @@ All cross-language wire vectors live in `contracts/vectors/`, covering the ident
 | `canvas_layout.json` | A document and every node's rectangle: the home works them out, and Prism asserts that it draws them | Rust (`canvas`), TypeScript (the application) |
 | `teller_wire.json` | Teller jobs, answers, and every refusal | Rust (two processes) |
 | `placements.json` | Where in a request a credential goes, as the one text it is sealed as, and what a person may type for it | Rust (`prima`, the generator), TypeScript (the browser kernel) |
-| `teller_intake.json` | HPKE sealing of a typed secret, for every kind a person can enter | TypeScript (the browser kernel), Rust (`prism-host`, Teller) |
+| `teller_intake.json` | HPKE sealing of a typed secret, for every kind a person can enter | TypeScript (the kernel's forms, on both hosts), Rust (Teller) |
 | `host_control.json` | Home descriptions, status lines, and exit codes | Go, Rust |
 | `locus_stream.json` | The one stream between a home and its Locus's runtime: frames, hello, welcome and refusals, fencing, credit, bounds, timers, and what each end asks | Rust (`prima`, `opus`), Go (`apps/locus/keeper`) |
 | `locus_homes.json` | The file a Locus knows a home by, its own identity, and the public file a home takes its Locus's key from | Rust (`prima`, Teller), Go (`apps/locus/keeper`, `apps/codex`, `enterprise`) |
