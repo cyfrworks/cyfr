@@ -7,7 +7,9 @@
 
 use prism_host::commands::{DOCUMENT_START, MAIN, SYSTEM, document_of, is_embedded};
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Manager as _, Resource, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{
+    AppHandle, Manager as _, Resource, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
 
 use crate::Shell;
 
@@ -75,8 +77,11 @@ pub(crate) fn make<R: Resource>(
     let window = window.build()?;
     window.resources_table().add(made);
     #[cfg(target_os = "linux")]
-    if label == SYSTEM {
-        covering(app, &window)?;
+    {
+        dying(&window)?;
+        if label == SYSTEM {
+            covering(app, &window)?;
+        }
     }
     let app = app.clone();
     window.on_window_event(move |event| {
@@ -107,6 +112,22 @@ pub(crate) fn make<R: Resource>(
     Ok(())
 }
 
+/// Has the window go whose page's process ended by itself, or never began: it
+/// would stand there empty, and the host would not know.
+#[cfg(target_os = "linux")]
+fn dying(window: &WebviewWindow) -> tauri::Result<()> {
+    use gtk::prelude::ObjectExt as _;
+    let its = window.clone();
+    window.with_webview(move |webview| {
+        let webview = webview.inner();
+        webview.connect_local("web-process-terminated", false, move |_| {
+            eprintln!("the page of the {} window ended by itself", its.label());
+            let _ = its.destroy();
+            None
+        });
+    })
+}
+
 fn disturbed(shell: &Shell) {
     shell.with(|homes, now| {
         homes.system_disturbed(now);
@@ -119,7 +140,7 @@ fn disturbed(shell: &Shell) {
 /// says so. Losing the focus, which it does tell, is what covering a window
 /// by another program's most often comes with.
 #[cfg(target_os = "linux")]
-fn covering(app: &AppHandle, window: &tauri::WebviewWindow) -> tauri::Result<()> {
+fn covering(app: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> {
     use gtk::prelude::{ObjectExt as _, ToValue as _, WidgetExtManual as _};
     let window = window.gtk_window()?;
     window.add_events(gtk::gdk::EventMask::VISIBILITY_NOTIFY_MASK);
