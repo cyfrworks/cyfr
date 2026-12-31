@@ -86,6 +86,7 @@ const SHOWS = {
   "files by a field's picker": () => add("input", { type: "file" }).showPicker(),
   "files by a picker": () => within(1500, showOpenFilePicker()),
   "a colour": () => add("input", { type: "color" }).click(),
+  "a colour by its field's picker": () => add("input", { type: "color" }).showPicker(),
   "a day": () => add("input", { type: "date" }).showPicker(),
   "a choice": () => {
     const choice = add("select", {});

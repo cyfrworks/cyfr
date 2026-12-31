@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// The desktop app as a person has it, whole and real: installed from its
+// package on a desktop, signed in to by the system's browser and the account
+// pages as they are served, and at two homes, each of them `cyfrd`,
+// `cyfr-teller` and Locus. Then what a release of it stands on (N12): that the
+// computer's lock stops every signature (`lock.mjs`), and that an application
+// that was taken over gets nothing (`wall.mjs`).
+//
+//   node tests/prism-app-proof/proof.mjs PACKAGE TAKEN PICTURES [--keep]
+//
+// PACKAGE is the package a person installs, and TAKEN one of the same sources
+// whose application was taken over (`taken/`). A picture of each step goes to
+// the folder PICTURES. What is a system's own is in the file of its name beside
+// this one: the desktop, its person's hands, and where the homes run.
+//
+// Everything it makes is removed as it ends, unless it failed and was told to
+// --keep.
+
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { mkdir } from "node:fs/promises";
+import { resolve } from "node:path";
+
+import { until } from "../../web/prism/test/browser.mjs";
+import { lock } from "./lock.mjs";
+import { wall } from "./wall.mjs";
+
+/** The name of the account pages, which the app is built with. */
+const ACCOUNTS = "cyfr.run";
+const NAME = "ada";
+/** What the model of `slice-proof` holds its answer to, and then asks the web for. */
+const HELD = "Look up the weather in Paris silently";
+const KEY = `sk-proj-${randomBytes(36).toString("base64url")}`;
+
+const [packaged, taken, pictures] = process.argv.slice(2).filter((it) => !it.startsWith("--")).map((it) => resolve(it));
+await mkdir(pictures, { recursive: true });
+
+const began = performance.now();
+const said = (what) => console.log(`${((performance.now() - began) / 1000).toFixed(1).padStart(6)} s  ${what}`);
+
+const { begin } = await import({ linux: "./linux.mjs", darwin: "./mac.mjs" }[process.platform]);
+const { home, work, desk, ends } = await begin({ accounts: ACCOUNTS, packages: [packaged, taken], pictures, keeps: process.argv.includes("--keep") });
+said("the desktop is there, with its homes and the account pages");
+
+/** In a page: presses what has this id, once it can be seen. */
+async function pressed(page, where, id) {
+  await page.waitFor(where, `#${id}`, (id) => document.getElementById(id)?.checkVisibility(), id);
+  await page.call(where, (id) => document.getElementById(id).click(), id);
+}
+
+/** Has the app show the home at `host`, which is the one of the two that it does not. */
+async function goes(host) {
+  await desk.presses("button", "Your CYFRs");
+  await desk.presses("button", "Open");
+  await desk.sees(`Live · ${host}`);
+}
+
+async function slice() {
+  // ── somebody with an account ────────────────────────────────
+  await desk.browses(`https://${ACCOUNTS}/account/new`);
+  const NEW = /\/account\/new/;
+  const { page: begins, passkeys } = await desk.tab(NEW);
+  await begins.waitFor(NEW, "the name's field", () => document.getElementById("name")?.checkVisibility());
+  await begins.call(NEW, (name) => {
+    const field = document.getElementById("name");
+    field.value = name;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    const accept = document.getElementById("accept");
+    if (accept.checkVisibility()) accept.click();
+  }, NAME);
+  await pressed(begins, NEW, "create");
+  await pressed(begins, NEW, "saved");
+  await begins.waitFor(/\/account\//, "the account", () => document.getElementById("done")?.checkVisibility());
+  const held = await passkeys();
+  assert.equal(held.length, 1);
+  said(`@${NAME} has an account, and a passkey in the browser`);
+
+  // ── signing in to the app ───────────────────────────────────
+  await desk.opens();
+  await desk.sees("Sign in to CYFR");
+  await desk.picture("asks-to-sign-in");
+  said("the app opens and asks its person to sign in");
+  await desk.presses("button", "Sign in");
+  await desk.sees("Go on in your browser");
+  const DEVICE = /\/account\/device/;
+  const { page: signs } = await desk.signsIn(DEVICE, held);
+  await signs.waitFor(DEVICE, "the question", () => document.getElementById("match")?.checkVisibility());
+  const [called, code] = await signs.call(DEVICE, () => ["device-name", "device-code"].map((id) => document.getElementById(id).textContent.trim()));
+  const waiting = await desk.shows();
+  assert.ok(waiting.includes(called), `the app shows the name ${called}`);
+  assert.ok(waiting.includes(code), `the app shows the code ${code}`);
+  await desk.picture("browser-asks");
+  said("the system's browser opens on the account's page, and both show one name and one code");
+  await pressed(signs, DEVICE, "match");
+  await desk.comesBack(signs, DEVICE);
+  await desk.sees("Is this you?");
+  assert.match(await desk.shows(), new RegExp(`@${NAME} \\(…[0-9a-f]{8}\\)`));
+  await desk.picture("is-this-you");
+  said("the browser hands its link to the app, which shows whose account it is and asks");
+  await desk.presses("button", "This is me");
+
+  // ── a home ──────────────────────────────────────────────────
+  await desk.sees("Your CYFRs");
+  await desk.picture("your-cyfrs");
+  await desk.types("entry", "Its address, or a link you were given to it", home.setup);
+  await desk.presses("button", "Add");
+  await desk.sees("Live · home.test");
+  await desk.sees("Today is your thread with your Aqua");
+  await desk.picture("the-application");
+  said("the link of the home's operator is pasted, the home lets the device in, and its application is there");
+
+  // ── what its Aqua thinks with ───────────────────────────────
+  await desk.presses("button", "Add a credential");
+  await desk.types("entry", "Name", "OpenAI");
+  await desk.types("password text", "Secret", KEY);
+  await desk.types("entry", "Hosts it may be sent to", "api.openai.com");
+  await desk.keys("Return");
+  await desk.sees("Store this credential");
+  await desk.scrolls();
+  await desk.presses("button", "Sign");
+  await desk.isThere();
+  await desk.sees("Stored");
+  await desk.presses("button", "Close");
+  said("a model's key is sealed in the app's own form, signed for once the desktop knows its person by their password, and stored");
+
+  // ── a turn, and its card ────────────────────────────────────
+  await desk.types("entry", "Message", "Hello there");
+  await desk.presses("button", "Send");
+  await desk.sees("Use a credential");
+  await desk.picture("a-card");
+  said("a message begins a turn, whose card stands on the system surface");
+  await desk.presses("button", "Always allow");
+  await desk.sees("You said: Hello there");
+  await desk.picture("the-run-goes-on");
+  const asked = (await home.asked()).filter(({ host }) => host === "api.openai.com");
+  assert.equal(asked.length, 1);
+  said("allowed once, the run goes on: the model was asked once, and its answer is in the thread");
+
+}
+
+try {
+  await desk.installs(packaged);
+  await slice();
+  await desk.closes();
+  await desk.installs(taken);
+  await desk.opens();
+  await wall(desk, home, "home.test", said);
+  said("done");
+} catch (why) {
+  process.exitCode = 1;
+  console.error(why);
+  await desk.picture("failed").catch(() => {});
+  console.error(await desk.shows().catch(String));
+  console.error(await desk.log());
+} finally {
+  await ends(process.exitCode);
+}
+// Whoever still waits for an answer of this proof's waits no more.
+process.exit();
