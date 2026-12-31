@@ -20,7 +20,7 @@ import { type Place, SECTIONS } from "./places.ts";
 import { run } from "./runs.ts";
 import { unversioned } from "./published.ts";
 import { settings } from "./settings.ts";
-import { why } from "./thread.ts";
+import { forgets, why } from "./thread.ts";
 import { DAY_MS, Threads, day } from "./threads.ts";
 import { KEYRING_LOCKED } from "../../shared/src/names.ts";
 
@@ -56,8 +56,9 @@ const STANDING: Record<Home["state"], string> = {
   signed_out: "Not let in",
 };
 
-/** Why nothing goes on, where it is for the person at this computer to end that. */
+/** Why nothing goes on: what the person at this computer does to end that, or what it means for what they see and send until it ends by itself. */
 const HELD_UP: Partial<Record<Home["state"], string>> = {
+  lost: "Your CYFR is out of reach. What you see is as it was. What is not here yet shows once it is back, and what you send waits until then.",
   locked: "This computer is locked. Unlock it to go on.",
   key_locked: KEYRING_LOCKED,
   signed_out: "This CYFR does not let this computer in. “Your CYFRs” says why.",
@@ -117,8 +118,12 @@ export function workspace(transport: Transport): void {
       status.setAttribute("data-standing", home.state);
       status.setAttribute("title", `${STANDING[home.state]} · ${home.name}`);
       heldUp.textContent = HELD_UP[home.state] ?? "";
+      // What was read is shown no more once the home began again, or lets this computer in no more: then nothing that was written is either.
+      if (restarted || home.state === "signed_out") forgets(kernel);
       if (home.state === "signed_out") putOut();
       appearance.reach(live, restarted);
+      // What its person sent and is not said yet goes now, or waits and says so.
+      drafts.reach(live, restarted);
       if (!live) people.lost();
       else void (people.me ? people.refresh() : begin());
       threadShown?.reach(live, restarted);
@@ -159,7 +164,7 @@ export function workspace(transport: Transport): void {
     },
   });
   const appearance = new Appearance(kernel);
-  const drafts = new Drafts(kernel);
+  const drafts = new Drafts(kernel, false);
   const trouble = el("p", { class: "trouble", role: "alert" });
   const main = el("main", { class: "page", tabindex: "-1" });
   // A press that led to another page is none on that one: what was pressed is gone with the page it was on.

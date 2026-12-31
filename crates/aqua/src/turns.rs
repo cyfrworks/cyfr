@@ -22,6 +22,7 @@ use opus::Opus;
 use prima::digest::Digest;
 use prima::json;
 use prima::op::Replay;
+use prima::words::{between_marks, quoted};
 use prima::{
     Actor, CardId, Class, Generation, OpName, PersonId, Reason, Refusal, Revision, RunId, ScopeId,
     ScopeSet, Seq, SharedThreadId, StandingId, ThreadId, ThreadRef, TurnId,
@@ -961,7 +962,7 @@ impl<'x> Turns<'_, '_, 'x> {
                 }
                 calls.push(call.id.clone());
             }
-            let title = format!("“{}”", self.title(call));
+            let title = quoted(self.title(call));
             if !titles.contains(&title) {
                 titles.push(title);
             }
@@ -980,7 +981,11 @@ impl<'x> Turns<'_, '_, 'x> {
             }
         };
         if let Some((asked, _)) = self.was_asked(&turn)? {
-            body.push_str(&format!(" It was for “{asked}”."));
+            // The note is said as the Aqua's own, and is told its brain as that:
+            // what was asked, whoever wrote it, is no words of either.
+            if let Some(asked) = between_marks(&asked, UNFINISHED_CHARS) {
+                body.push_str(&format!(" It was for {asked}."));
+            }
         }
         // It is said by no turn, so that a program is told it as well: nothing
         // that its session heard says so.
@@ -1201,9 +1206,9 @@ impl<'x> Turns<'_, '_, 'x> {
     /// which made `call`, was done. The brain is told too, and says of it what
     /// it likes, or nothing.
     fn unsure(&self, turn: &TurnRow, seq: u64, call: &ToolCall) -> Result<(), Refusal> {
-        let what = self.title(call);
+        let what = quoted(self.title(call));
         let body =
-            format!("It is not known whether “{what}” was done. Look before you ask for it again.");
+            format!("It is not known whether {what} was done. Look before you ask for it again.");
         self.notice(turn, &format!("{}:{seq}:unsure", turn.id), &body)
     }
 

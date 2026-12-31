@@ -2,10 +2,11 @@
 // Copyright 2026 CYFR Works Inc.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { type Operation, families, words } from "../src/catalog.ts";
-import { CREDIT, Kernel, Refused } from "../src/kernel.ts";
+import { CREDIT, Kernel, Refused, saysNothing } from "../src/kernel.ts";
 import { Page, comesToFront, page } from "./page.ts";
 
 type Json = Record<string, any>;
@@ -133,7 +134,7 @@ test("a stream that ends with its session is read again in the next one, and wha
   home("locked", 1);
   assert.deepEqual([items, subs()], [[], [1]]);
   // One that is asked for meanwhile waits as well: there is no session to read it in.
-  follows();
+  const stopOther = follows();
   hear({ epoch: 1, msg: { t: "ret", id: 2, refusal: { class: "stale", reason: "epoch_over", message: "The session this was asked in is over.", stage: "surface" } } });
   assert.deepEqual([items, subs()], [[], [1, 2]]);
   home("live", 2);
@@ -144,6 +145,8 @@ test("a stream that ends with its session is read again in the next one, and wha
   // Whoever stopped reading by then does not begin again.
   ends(3, 2);
   stop();
+  // The other reads on, and its host says nothing of it as the session ends: it is stopped too, or it would be read again as one the host never took.
+  stopOther();
   home("live", 3);
   assert.equal(subs().length, 4);
   // One that begins again by itself is told.
@@ -151,6 +154,39 @@ test("a stream that ends with its session is read again in the next one, and wha
   ends(5, 3);
   home("live", 4);
   assert.deepEqual([items.at(-1), subs().length], ["session", 5]);
+});
+
+test("what was asked in the instant a session ended, and its host never took, is answered once the next session is told of: nothing waits for nothing", async () => {
+  const { kernel, posted, heard, hear } = ported();
+  const home = (epoch: number, state = "live") => hear({ t: "home", home: { origin: "https://home.example", name: "Home", epoch, activation: "act_1", state } });
+  const refused = (asked: Promise<unknown>) => asked.then(() => undefined, (error: Refused) => [error.refusal.class, error.refusal.reason]);
+  const taken = kernel.call("thread.stop", { thread: THREAD });
+  const late = kernel.call("message.send", { body: "hi" });
+  const ended: string[] = [];
+  kernel.sub("thread.events", { thread: THREAD }, { item() {}, end: (reason) => ended.push(reason) });
+  const let_go = kernel.sub("thread.events", { thread: THREAD }, { item() {}, end: (reason) => ended.push(`let go, and ${reason}`) });
+  let_go();
+  // A host answers what it took before it tells of the next session. The rest was on its way there, and is dropped unanswered.
+  heard({ t: "ret", id: 1, refusal: { class: "uncertain", reason: "uncertain", message: "Your CYFR's answer was lost: this may or may not have been done.", stage: "surface" } });
+  home(2, "lost");
+  assert.deepEqual([await refused(taken), await refused(late), ended], [["uncertain", "uncertain"], ["stale", "epoch_over"], ["epoch_over"]]);
+  // What is asked in the new session is of that one, however often its home is told of.
+  const next = kernel.call("message.send", { body: "hi" });
+  home(2);
+  home(2, "lost");
+  hear({ epoch: 2, msg: { t: "ret", id: posted.at(-1)?.id, ok: { sent: { message: "m1", seq: 1, thread: THREAD } } } });
+  assert.deepEqual(await next, { sent: { message: "m1", seq: 1, thread: THREAD } });
+  // Answered once: the session after that has nothing of it to end.
+  home(3);
+  assert.deepEqual(ended, ["epoch_over"]);
+});
+
+test("which refusals say nothing of a call is the home's own table: a class of trouble, wherever it met the call before its owner had it", () => {
+  const { classes, stages, trouble } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/rejection.json", import.meta.url), "utf8")) as { classes: string[]; stages: string[]; trouble: { class: string; says_nothing: boolean }[] };
+  assert.deepEqual(trouble.map((of) => of.class), classes);
+  for (const { class: kind, says_nothing: isTrouble } of trouble) {
+    for (const stage of stages) assert.equal(saysNothing({ class: kind, reason: "a_reason", message: "A sentence.", stage }), isTrouble && stage !== "handler", `${kind} at ${stage}`);
+  }
 });
 
 test("the catalog has words for every operation the application may name", () => {

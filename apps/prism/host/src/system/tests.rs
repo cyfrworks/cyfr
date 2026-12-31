@@ -469,7 +469,7 @@ fn a_sign_is_made_once_with_its_person_there() {
     let now = desk.now();
     desk.surface.disturbed(now);
     let face = desk.prompts.pop().unwrap();
-    assert_eq!(face.title, "Card 1");
+    assert_eq!((&*face.title, &*face.called()), ("Card 1", "“Card 1”"));
     let (one, two) = (Attended::granted(&face, now), Attended::granted(&face, now));
     let acts = desk
         .surface

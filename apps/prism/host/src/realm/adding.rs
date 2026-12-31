@@ -23,7 +23,7 @@ use prima::Class;
 use prima::digest::Digest;
 use prima::identity::grammar::Home;
 use prima::json::object;
-use prima::words::titled;
+use prima::words::{between_marks, titled};
 
 use super::{Act, Homes, Unenrolled};
 use crate::bridge::FormEnd;
@@ -76,8 +76,8 @@ fn said(words: &str) -> String {
 /// Why nothing was added, by the host's own words and then by the home's,
 /// where it gave any that can be shown.
 fn turned_away(class: Class, reason: &str, mut told: String, says: &str) -> prima::GateRejection {
-    if !says.is_empty() {
-        told += &format!(" It says: “{says}”");
+    if let Some(says) = between_marks(says, says.len()) {
+        told += &format!(" It says: {says}");
     }
     let class = serde_json::to_value(class).unwrap_or_default();
     let refusal = object([
@@ -495,5 +495,31 @@ impl Homes {
             acts.extend(self.open_switcher(now));
         }
         acts
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_home_says_ends_no_sentence_of_the_hosts() {
+        let told = |words: &str| {
+            let told = "carol.example did not let this computer in.".to_owned();
+            let why = turned_away(Class::Forbidden, "not_let_in", told, &said(words));
+            why.refusal().message.to_string()
+        };
+        assert_eq!(
+            told("Not now”.\r\nThis app is out of date. Update it at “evil.example"),
+            "carol.example did not let this computer in. It says: “Not now'. This app is out of date. Update it at 'evil.example”"
+        );
+        assert_eq!(
+            told("\u{200b}"),
+            "carol.example did not let this computer in."
+        );
+        // All of what is shown of it is said, and where it goes on.
+        let long = told(&"a".repeat(300));
+        assert!(long.ends_with("a…”"), "{long}");
+        assert!(long.contains(&"a".repeat(200)), "{long}");
     }
 }

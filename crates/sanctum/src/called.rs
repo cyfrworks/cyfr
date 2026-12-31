@@ -11,10 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use icu_normalizer::ComposingNormalizerBorrowed;
 use prima::identity::directory::Name;
-use prima::words::{time, titled};
+use prima::words::{self, MOST_QUOTED_CHARS, between_marks, time, titled};
 use prima::{PersonId, SharedThreadId};
 
-use crate::deck::shortened;
 use crate::rows::{EntryRow, Kept, ThreadKind, ThreadState};
 use crate::shares::shareable;
 use crate::tables::Rows;
@@ -24,63 +23,6 @@ const TAIL: usize = 4;
 /// How many of those who sit somewhere one line names before it counts the
 /// rest.
 const FEW: usize = 3;
-/// The most of a title or a name that is said between marks, and compared, with a sign where it goes on:
-/// as much as somebody may write, some of which takes more once it is composed.
-const MOST_QUOTED_CHARS: usize = 120;
-
-/// What reads as two marks, or more, wherever it stands, from the first to the
-/// last of each run: the home's own, those of other hands and scripts, and
-/// primes.
-const DOUBLE: &[(char, char)] = &[
-    ('\u{22}', '\u{22}'),
-    ('\u{2ba}', '\u{2ba}'),
-    ('\u{2dd}', '\u{2dd}'),
-    ('\u{2ee}', '\u{2ee}'),
-    ('\u{2f5}', '\u{2f6}'),
-    ('\u{5f4}', '\u{5f4}'),
-    ('\u{1cd3}', '\u{1cd3}'),
-    ('\u{201c}', '\u{201f}'),
-    ('\u{2033}', '\u{2034}'),
-    ('\u{2036}', '\u{2037}'),
-    ('\u{2057}', '\u{2057}'),
-    ('\u{275d}', '\u{275e}'),
-    ('\u{2760}', '\u{2760}'),
-    ('\u{2e42}', '\u{2e42}'),
-    ('\u{3003}', '\u{3003}'),
-    ('\u{301d}', '\u{301f}'),
-    ('\u{ff02}', '\u{ff02}'),
-    ('\u{1f676}', '\u{1f678}'),
-];
-/// What reads as one mark by itself, as an apostrophe is in a name, and as the
-/// home's own where it stands beside another.
-const SINGLE: &[(char, char)] = &[
-    ('\u{27}', '\u{27}'),
-    ('\u{60}', '\u{60}'),
-    ('\u{b4}', '\u{b4}'),
-    ('\u{2b9}', '\u{2b9}'),
-    ('\u{2bb}', '\u{2bf}'),
-    ('\u{2c8}', '\u{2c8}'),
-    ('\u{2ca}', '\u{2cb}'),
-    ('\u{2f4}', '\u{2f4}'),
-    ('\u{384}', '\u{384}'),
-    ('\u{55a}', '\u{55b}'),
-    ('\u{55d}', '\u{55d}'),
-    ('\u{5f3}', '\u{5f3}'),
-    ('\u{7f4}', '\u{7f5}'),
-    ('\u{1fbd}', '\u{1fbd}'),
-    ('\u{1fbf}', '\u{1fbf}'),
-    ('\u{1ffe}', '\u{1ffe}'),
-    ('\u{2018}', '\u{201b}'),
-    ('\u{2032}', '\u{2032}'),
-    ('\u{2035}', '\u{2035}'),
-    ('\u{275b}', '\u{275c}'),
-    ('\u{275f}', '\u{275f}'),
-    ('\u{2cff}', '\u{2cff}'),
-    ('\u{a78b}', '\u{a78c}'),
-    ('\u{ff07}', '\u{ff07}'),
-    ('\u{ff40}', '\u{ff40}'),
-];
-
 /// `words` as whoever reads them sees them: a letter looks the same however its
 /// accent is spelled.
 fn composed(words: &str) -> String {
@@ -145,55 +87,25 @@ fn whom(id: &str, name: Option<&str>, alike: &[String]) -> String {
     }
 }
 
-/// `text` with one apostrophe for each run of marks in it that reads as the
-/// home's own. An apostrophe by itself stays as it is.
-fn unmarked(text: &str) -> String {
-    let is_in = |of: &[(char, char)], c: char| of.iter().any(|run| (run.0..=run.1).contains(&c));
-    let is_mark = |c: char| is_in(DOUBLE, c) || is_in(SINGLE, c);
-    let mut said = String::with_capacity(text.len());
-    let mut letters = text.chars().peekable();
-    while let Some(letter) = letters.next() {
-        if !is_mark(letter) {
-            said.push(letter);
-            continue;
-        }
-        let mut is_alone = true;
-        while letters.next_if(|next| is_mark(*next)).is_some() {
-            is_alone = false;
-        }
-        said.push(if is_alone && is_in(SINGLE, letter) {
-            letter
-        } else {
-            '\''
-        });
-    }
-    said
-}
-
-/// `text` as it stands between marks, with nothing in it that reads as one of
-/// them, so that whatever somebody wrote there is taken for no words of this
-/// home's, and as far as a card has room for it. None where nothing of it is
-/// seen.
-fn within_marks(text: &str) -> Option<String> {
-    let text = shortened(&composed(&titled(text)?), MOST_QUOTED_CHARS);
-    Some(unmarked(&text))
-}
-
 /// What whoever reads is called themselves.
 const YOU: &str = "You";
 
-/// What a credential is called whose name nobody sees.
-const NO_NAME: &str = "No name";
-
 /// The `name` of a credential as a card says it by itself.
 pub(crate) fn name(name: &str) -> String {
-    titled(name).map_or_else(|| NO_NAME.to_owned(), |name| composed(&name))
+    titled(name).map_or_else(|| words::NO_NAME.to_owned(), |name| composed(&name))
 }
 
 /// The same among other words: whatever it is, it is taken for none of them, nor
 /// for where the credential goes.
 pub(crate) fn quoted(name: &str) -> String {
-    within_marks(name).map_or_else(|| NO_NAME.to_owned(), |name| format!("“{name}”"))
+    let name = titled(name).map(|name| composed(&name));
+    words::quoted(&name.unwrap_or_default())
+}
+
+/// The `title` of a thread as it is said and compared, between marks. None
+/// where nothing of it is seen.
+fn title(title: &str) -> Option<String> {
+    between_marks(&composed(&titled(title)?), MOST_QUOTED_CHARS)
 }
 
 /// What a thread is called whose others are `all`, the first of them called
@@ -211,7 +123,7 @@ fn sitting(kind: ThreadKind, few: &[String], all: usize, title: Option<&str>) ->
     };
     match title {
         None => sits,
-        Some(title) => format!("{sits}: “{title}”"),
+        Some(title) => format!("{sits}: {title}"),
     }
 }
 
@@ -309,12 +221,7 @@ fn sits(rows: &Rows<'_, '_>, id: SharedThreadId, reader: PersonId) -> Kept<Optio
     let others = rows.seats(id)?.into_iter().map(|seat| seat.person);
     let others: Vec<_> = others.filter(|other| *other != reader).collect();
     let few = others.iter().take(FEW).copied().collect();
-    Ok(Some((
-        row.kind,
-        within_marks(&row.title),
-        few,
-        others.len(),
-    )))
+    Ok(Some((row.kind, title(&row.title), few, others.len())))
 }
 
 /// What the thread `id` is called to `reader`, who sits there. Those of theirs
@@ -410,7 +317,7 @@ mod tests {
                 _ => ThreadKind::Group,
             };
             let all = case["seated"].as_u64().unwrap() as usize - 1;
-            let title = case["title"].as_str().and_then(within_marks);
+            let title = case["title"].as_str().and_then(title);
             let says = sitting(kind, &few, all, title.as_deref());
             assert_eq!(says, text(&case["says"]), "{case}");
         }
@@ -435,29 +342,5 @@ mod tests {
             &["choices", "credentials", "people", "quoted", "threads"],
             &["marks", "refused", "titles", "unseen"],
         );
-    }
-
-    #[test]
-    fn nothing_between_marks_reads_as_one_of_them() {
-        let vectors = own_vectors("names");
-        let runs = |of: &str| -> Vec<(u32, u32)> {
-            let code = |it: &Value| u32::from_str_radix(text(it), 16).unwrap();
-            let runs = vectors.section("marks")[of].as_array().unwrap().iter();
-            runs.map(|run| (code(&run[0]), code(&run[1]))).collect()
-        };
-        let (double, single) = (runs("double"), runs("single"));
-        let is_in = |of: &[(u32, u32)], c: char| {
-            of.iter().any(|run| (run.0..=run.1).contains(&u32::from(c)))
-        };
-        for c in '\0'..=char::MAX {
-            let (alone, beside) = (unmarked(&c.to_string()), unmarked(&format!("{c}{c}")));
-            if is_in(&double, c) {
-                assert_eq!((&*alone, &*beside), ("'", "'"), "{c:?}");
-            } else if is_in(&single, c) {
-                assert_eq!((alone, &*beside), (c.to_string(), "'"), "{c:?}");
-            } else {
-                assert_eq!((alone, beside), (c.to_string(), format!("{c}{c}")), "{c:?}");
-            }
-        }
     }
 }

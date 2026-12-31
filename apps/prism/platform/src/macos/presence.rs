@@ -41,7 +41,7 @@ impl Presence for Owner {
 
     fn confirm<'a>(&'a self, face: &'a CardFace) -> BoxFuture<'a, Result<Attended, PresenceError>> {
         Box::pin(async move {
-            match ask(&format!("sign “{}”", face.title)).await.word {
+            match ask(&format!("sign {}", face.called())).await.word {
                 0 => Ok(Attended::granted(face, self.0.now().steady)),
                 1 => Err(PresenceError::Cancelled),
                 2 => Err(PresenceError::Failed),

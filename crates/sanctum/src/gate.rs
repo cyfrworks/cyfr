@@ -19,6 +19,7 @@ use prima::op::{
     ScopeClass,
 };
 use prima::task::{BoxFuture, Canceller, Token};
+use prima::words::quoted;
 use prima::{
     Actor, AthanorId, CardId, Catalog, Class, EntryId, GateRejection, Generation, Ingress, OpDecl,
     OpName, Operation, PersonId, Plane, Reason, Refusal, Revision, RunId, ScopeId, ScopeSet, Seq,
@@ -1277,7 +1278,7 @@ pub(crate) const fn malformed() -> Refusal {
 fn misread(labels: &[(&str, &str)], why: &Misread, chat: bool) -> Refusal {
     let called = |argument: &str| {
         let label = labels.iter().find(|(name, _)| *name == argument);
-        format!("“{}”", label.map_or(argument, |(_, label)| label))
+        quoted(label.map_or(argument, |(_, label)| label))
     };
     let (reason, message) = match why {
         Misread::Malformed => return malformed(),
