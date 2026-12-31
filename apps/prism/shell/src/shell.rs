@@ -31,7 +31,8 @@ use tokio::sync::Notify;
 
 use crate::rest::{self, account, copy, grants, homes, open, pick, save};
 use crate::store::Kept;
-use crate::{links, update, windows};
+use crate::update::Updates;
+use crate::{links, windows};
 
 fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -83,6 +84,7 @@ pub struct Shell {
     /// The page that is open in the system's own window for it.
     session: Mutex<Option<JoinHandle<()>>>,
     network: Network,
+    updates: Updates,
     clock: Arc<dyn Clock>,
     homes: Mutex<Homes>,
     /// When the ticking sleeps to.
@@ -141,6 +143,7 @@ impl Shell {
             sessions,
             session: Mutex::default(),
             network,
+            updates: Updates::default(),
             clock,
             homes: Mutex::new(homes),
             alarm: Mutex::default(),
@@ -304,7 +307,9 @@ impl Shell {
                     prompt.abort();
                 }
             }
-            Act::Update(version) => update::take(self, version),
+            Act::Update(version) => self.updates.take(self, version),
+            Act::StopUpdate => self.updates.stop(),
+            Act::CopyCommand { page, command } => copy::command(self, page, &command),
             Act::Redeem(code) => self.network.redeem(code),
             Act::SignIn(act) => account::carry(self, act),
             Act::Provider(page) => grants::provider(self, &page),

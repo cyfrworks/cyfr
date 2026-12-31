@@ -119,6 +119,30 @@ pub enum SignInPage {
     Failed { why: String },
 }
 
+/// What the host says of a newer release of the app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "step", rename_all = "snake_case")]
+pub enum UpdatePage {
+    /// Its person says whether the app becomes it.
+    Asks {
+        this: String,
+        newer: String,
+        /// The homes of an older release than the newer one, by their names.
+        older: Vec<String>,
+        /// Those that have not said of which they are.
+        unknown: Vec<String>,
+        /// Why it came to nothing before.
+        why: Option<String>,
+    },
+    /// Closing it leaves everything as it was.
+    Fetching { newer: String },
+    /// The program ends by itself, and starts as the newer one.
+    Installing { newer: String },
+    /// It is on this computer, and is what CYFR signed. The system installs
+    /// it, by this command of its person's.
+    Fetched { newer: String, command: String },
+}
+
 /// A page, from the host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "page", rename_all = "snake_case")]
@@ -148,6 +172,7 @@ pub enum Page {
         with: UnlockWith,
     },
     SignIn(SignInPage),
+    Update(UpdatePage),
 }
 
 impl Page {
@@ -169,7 +194,8 @@ impl Page {
                 ..
             } => &[devices.len(), answers.len(), suspended.len()],
             Self::Homes { homes } => &[homes.len()],
-            Self::Unlock { .. } | Self::SignIn(_) => &[],
+            Self::Update(UpdatePage::Asks { older, unknown, .. }) => &[older.len(), unknown.len()],
+            Self::Unlock { .. } | Self::SignIn(_) | Self::Update(_) => &[],
         };
         lists.iter().all(|length| *length <= MAX_LISTED)
     }
@@ -268,6 +294,9 @@ pub enum Submit {
     Homes(HomesAct),
     Unlock(Secret<String>),
     SignIn(SignInAct),
+    /// To begin the update or, once it is fetched for the system to install,
+    /// to have the command on the clipboard.
+    Update,
 }
 
 /// Which page it is of, and nothing that was typed.
@@ -281,6 +310,7 @@ impl std::fmt::Debug for Submit {
             Self::Homes(_) => "a change of the homes",
             Self::Unlock(_) => "what opens the key",
             Self::SignIn(_) => "a step of a sign-in",
+            Self::Update => "an update",
         })
     }
 }
@@ -409,6 +439,13 @@ impl Submit {
                     fields.need("act", |it| sign_in_act(it, step))?,
                 ))
             }
+            Page::Update(UpdatePage::Asks { .. } | UpdatePage::Fetched { .. }) => {
+                of("update")?;
+                fields.only("submit", &["page"], &[])?;
+                Ok(Self::Update)
+            }
+            // While it goes on the page takes nothing: it is only closed.
+            Page::Update(_) => Err(Unfit("page")),
         }
     }
 }

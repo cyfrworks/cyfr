@@ -19,7 +19,7 @@ use prism_host::system::page::{
     Audience, Fact, HomeRow, HomesAct, MAX_ADDRESS_CHARS, MAX_ENTRIES, MAX_HOST_CHARS,
     MAX_KEY_CHARS, MAX_LISTED, MAX_METHOD_CHARS, MAX_NAME_CHARS, MAX_PATH_CHARS, MAX_VALUE_CHARS,
     PASSPHRASE_WORDS, PIN_DIGITS, Page, PairCredential, SecretForm, SecurityAct, SecurityItem,
-    SharePerson, ShareSubject, ShareThread, SignInAct, SignInPage, Submit, UnlockWith,
+    SharePerson, ShareSubject, ShareThread, SignInAct, SignInPage, Submit, UnlockWith, UpdatePage,
 };
 use prism_host::system::port::{Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
 use prism_host::system::{Act, DECISION_MS, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES};
@@ -126,6 +126,26 @@ fn page_of(json: &Json) -> Page {
                 other => panic!("{other}"),
             },
         },
+        "update" => {
+            let names = |name: &str| each(&json[name], string);
+            let newer = string(&json["newer"]);
+            Page::Update(match text(&json["step"]) {
+                "asks" => UpdatePage::Asks {
+                    this: string(&json["this"]),
+                    newer,
+                    older: names("older"),
+                    unknown: names("unknown"),
+                    why: json["why"].as_str().map(str::to_owned),
+                },
+                "fetching" => UpdatePage::Fetching { newer },
+                "installing" => UpdatePage::Installing { newer },
+                "fetched" => UpdatePage::Fetched {
+                    newer,
+                    command: string(&json["command"]),
+                },
+                other => panic!("{other}"),
+            })
+        }
         "sign_in" => Page::SignIn(match text(&json["step"]) {
             "start" => SignInPage::Start,
             "waiting" => SignInPage::Waiting {
@@ -185,6 +205,7 @@ fn secret_json(form: &SecretForm) -> Json {
 /// Every member of what `submit` was read of.
 fn submit_json(submit: &Submit) -> Json {
     match submit {
+        Submit::Update => json!({"page": "update"}),
         Submit::Secret(form) => secret_json(form),
         Submit::Pair {
             platform,
@@ -617,17 +638,10 @@ impl Desk {
                 let asks = match text(asks) {
                     "open_link" => Asks::OpenLink,
                     "download" => Asks::Download,
-                    "update" => Asks::Update,
-                    "newer" => Asks::Newer,
                     other => panic!("{other}"),
                 };
-                let facts = each(&step["facts"], fact);
-                let (number, acts) = if step["home"].is_null() {
-                    self.surface.ask_last(asks, facts, now)
-                } else {
-                    let place = self.place(&step["home"]);
-                    self.surface.ask(place, asks, facts, now).unwrap()
-                };
+                let (place, facts) = (self.place(&step["home"]), each(&step["facts"], fact));
+                let (number, acts) = self.surface.ask(place, asks, facts, now).unwrap();
                 self.number = number;
                 acts
             }

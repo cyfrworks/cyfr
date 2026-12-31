@@ -1,80 +1,217 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What a person is asked, or told, of a newer release of the app.
+//! What a person is asked, and told, of a newer release of the app.
+//!
+//! It is one page of the host's own, which opens only while nothing else is
+//! up, and stays until the app starts anew or its person closes it. So there
+//! is one update at a time, and no card, form or prompt is taken from
+//! anybody by a program that ends.
 
+use prima::GateRejection;
 use semver::Version;
 
 use super::{Act, Homes, Opened};
+use crate::bridge::FormEnd;
 use crate::outside::Now;
-use crate::system::page::Fact;
-use crate::system::port::Asks;
+use crate::system::page::{Page, UpdatePage};
 use crate::update::{NotUpdated, is_newer};
 
-fn fact(label: &str, value: String) -> Fact {
-    Fact {
-        label: label.to_owned(),
-        value,
-        untrusted: false,
+/// A newer release that its person hears of.
+pub(super) struct Newer {
+    version: Version,
+    /// By which command the system installs it, once it is fetched for that.
+    command: Option<String>,
+    /// Why it came to nothing before.
+    why: Option<String>,
+    step: Step,
+    /// What the page says, which has this number.
+    shown: Option<(u64, Page)>,
+}
+
+#[cfg(test)]
+impl Newer {
+    pub(super) fn page(&self) -> Option<u64> {
+        self.shown.as_ref().map(|(number, _)| *number)
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+    /// Its person was not asked yet, or is being asked.
+    Asks,
+    Fetches,
+    Installs,
+    /// The system is to install it, and its person has the command.
+    Fetched,
+    /// They closed the page. They are not asked about it again before the
+    /// program starts anew.
+    Over,
+}
+
 impl Homes {
-    /// There is this release. Its person is asked whether the app is to
-    /// become it or, where the system and not the app installs it, told by
-    /// which `command`. It is said of each release once, until the program
-    /// ends.
-    pub fn newer(&mut self, version: Version, command: Option<String>, now: Now) -> Vec<Act> {
-        if !is_newer(&version, &self.release) || self.said.as_ref() == Some(&version) {
+    /// There is this release for this system. Its person is asked about it as
+    /// soon as nothing else is up, or in the place of an older one that they
+    /// have not answered. One that is being fetched is not replaced.
+    pub fn newer(&mut self, version: Version, now: Now) -> Vec<Act> {
+        let own = self.newer.as_ref().map_or(&self.release, |it| &it.version);
+        let fetches = matches!(
+            self.newer.as_ref().map(|it| it.step),
+            Some(Step::Fetches | Step::Installs)
+        );
+        if fetches || !is_newer(&version, &self.release) || !is_newer(&version, own) {
             return Vec::new();
         }
-        self.said = Some(version.clone());
-        let mut facts = self.of_newer(&version);
-        if let Some(command) = command {
-            facts.push(fact("Install it with", command));
-            return self.on_surface(now, |surface| {
-                surface.ask_last(Asks::Newer, facts, now.steady).1
-            });
+        let shown = self.newer.take().and_then(|it| it.shown);
+        self.newer = Some(Newer {
+            version,
+            command: None,
+            why: None,
+            step: Step::Asks,
+            shown,
+        });
+        self.newer_again(now)
+    }
+
+    /// It is fetched and verified. Whether it is put in place now: not where
+    /// its person closed the page meanwhile.
+    pub fn installs(&mut self, now: Now) -> (bool, Vec<Act>) {
+        self.goes_on(Step::Fetches, Step::Installs, None, now)
+    }
+
+    /// It is fetched and verified, and the system installs it by `command`.
+    /// Whether it is said: not where its person closed the page meanwhile.
+    pub fn fetched(&mut self, command: String, now: Now) -> (bool, Vec<Act>) {
+        if let Some(newer) = &mut self.newer {
+            newer.command = Some(command);
         }
-        self.ask_update(version, facts, now)
+        self.goes_on(Step::Fetches, Step::Fetched, None, now)
     }
 
-    /// The app is still the one it was. Its person is asked again.
-    pub fn not_updated(&mut self, version: Version, why: NotUpdated, now: Now) -> Vec<Act> {
-        let mut facts = vec![fact("Not updated", why.why().to_owned())];
-        facts.extend(self.of_newer(&version));
-        self.ask_update(version, facts, now)
+    /// The app is still the one it was. Its person is told why, and may try
+    /// again.
+    pub fn not_updated(&mut self, why: &NotUpdated, now: Now) -> Vec<Act> {
+        let why = Some(why.why());
+        let (_, mut acts) = self.goes_on(Step::Fetches, Step::Asks, why.clone(), now);
+        acts.extend(self.goes_on(Step::Installs, Step::Asks, why, now).1);
+        acts
     }
 
-    fn ask_update(&mut self, version: Version, facts: Vec<Fact>, now: Now) -> Vec<Act> {
-        let (number, shown) = self.surface.ask_last(Asks::Update, facts, now.steady);
-        self.opened.insert(number, Opened::Update(version));
-        self.on_surface(now, |_| shown)
+    fn goes_on(&mut self, from: Step, to: Step, why: Option<String>, now: Now) -> (bool, Vec<Act>) {
+        let Some(newer) = self.newer.as_mut().filter(|it| it.step == from) else {
+            return (false, Vec::new());
+        };
+        newer.step = to;
+        newer.why = why;
+        (true, self.newer_again(now))
     }
 
-    /// What it is, and which homes it may leave behind: a home and an app of
-    /// two releases may not work together, and then neither does anything.
-    fn of_newer(&self, version: &Version) -> Vec<Fact> {
-        let mut facts = vec![
-            fact("This app", self.release.to_string()),
-            fact("The newer one", version.to_string()),
-        ];
+    pub(super) fn update_begins(&mut self, page: u64, now: Now, acts: &mut Vec<Act>) {
+        let Some(newer) = &mut self.newer else {
+            return;
+        };
+        if let (Step::Fetched, Some(command)) = (newer.step, newer.command.clone()) {
+            acts.push(Act::CopyCommand { page, command });
+            return;
+        }
+        newer.step = Step::Fetches;
+        newer.why = None;
+        acts.push(Act::Update(newer.version.clone()));
+        acts.extend(self.newer_again(now));
+    }
+
+    /// The command is on the clipboard, and nothing is left to be said of
+    /// it; or it is not, and the page says why.
+    pub fn command_copied(
+        &mut self,
+        page: u64,
+        came: Result<(), GateRejection>,
+        now: Now,
+    ) -> Vec<Act> {
+        if came.is_ok() {
+            self.opened.remove(&page);
+            if let Some(newer) = &mut self.newer {
+                newer.shown = None;
+                newer.step = Step::Over;
+            }
+        }
+        self.finish(page, came.map(|()| FormEnd::Closed), now)
+    }
+
+    /// The page is gone: its person closed it, or there is no surface.
+    pub(super) fn update_closed(&mut self, acts: &mut Vec<Act>) {
+        let Some(newer) = &mut self.newer else {
+            return;
+        };
+        newer.shown = None;
+        match newer.step {
+            Step::Asks | Step::Fetched | Step::Over => newer.step = Step::Over,
+            Step::Fetches => {
+                newer.step = Step::Over;
+                acts.push(Act::StopUpdate);
+            }
+            // The program ends in a moment, and nothing else may begin. The
+            // page is there again.
+            Step::Installs => {}
+        }
+    }
+
+    /// Whether there is something to say of it, and nothing else is up.
+    pub(super) fn newer_is_due(&self) -> bool {
+        let waits = |it: &Newer| it.shown.is_none() && it.step != Step::Over;
+        self.newer.as_ref().is_some_and(waits) && self.surface.busy().is_none()
+    }
+
+    /// Opens the page where it is due, and has it say what is so now.
+    pub(super) fn newer_again(&mut self, now: Now) -> Vec<Act> {
+        let Some(newer) = &self.newer else {
+            return Vec::new();
+        };
+        let page = Page::Update(self.says_of(newer));
+        let shown = newer.shown.as_ref();
+        let (number, acts) = match shown {
+            Some((_, said)) if *said == page => return Vec::new(),
+            Some((number, _)) => (*number, self.present_again(*number, page.clone(), now)),
+            None if self.newer_is_due() => {
+                let (number, shown) = self.surface.queue_page(None, page.clone(), now.steady);
+                self.opened.insert(number, Opened::Update);
+                (number, self.on_surface(now, |_| shown))
+            }
+            None => return Vec::new(),
+        };
+        if let Some(newer) = &mut self.newer {
+            newer.shown = Some((number, page));
+        }
+        acts
+    }
+
+    fn says_of(&self, newer: &Newer) -> UpdatePage {
+        let version = newer.version.to_string();
+        match newer.step {
+            Step::Fetches => return UpdatePage::Fetching { newer: version },
+            Step::Installs => return UpdatePage::Installing { newer: version },
+            Step::Fetched => {
+                let command = newer.command.clone().unwrap_or_default();
+                return UpdatePage::Fetched {
+                    newer: version,
+                    command,
+                };
+            }
+            Step::Asks | Step::Over => {}
+        }
+        // A home and an app of two releases may not work together, and then
+        // neither does anything with the other.
         let named = |which: &dyn Fn(Option<&Version>) -> bool| {
             let homes = self.homes.iter();
             let which = homes.filter(|it| which(it.sync.home_release()));
-            let names: Vec<&str> = which.map(|it| it.name.as_str()).collect();
-            names.join(", ")
+            which.map(|it| it.name.clone()).collect()
         };
-        let older = named(&|of| of.is_some_and(|of| is_newer(version, of)));
-        let unknown = named(&|of| of.is_none());
-        for (label, names) in [
-            ("Older CYFRs, which may need an update too", older),
-            ("CYFRs that have not said how old they are", unknown),
-        ] {
-            if !names.is_empty() {
-                facts.push(fact(label, names));
-            }
+        UpdatePage::Asks {
+            this: self.release.to_string(),
+            newer: version,
+            older: named(&|of| of.is_some_and(|of| is_newer(&newer.version, of))),
+            unknown: named(&|of| of.is_none()),
+            why: newer.why.clone(),
         }
-        facts
     }
 }

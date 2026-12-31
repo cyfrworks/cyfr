@@ -51,6 +51,7 @@ use crate::system::{self, Busy, Place, Settle, Surface, Unopened};
 use crate::teller::{Entered, Intake, Put, fresh_key};
 use crate::transport::{Errand, Net, Post};
 use crate::wire::{Raw, Text};
+use update::Newer;
 
 const CARDS: &str = "system.cards";
 const SETTLE: &str = "system.settle";
@@ -149,9 +150,19 @@ pub enum Act {
         accept: Vec<String>,
         many: bool,
     },
-    /// The person said yes to this release: the app becomes it, or
-    /// `Homes::not_updated` is told why it did not.
+    /// The person said yes to this release: it is fetched. `Homes::installs`
+    /// is asked before it is put in place, or `Homes::fetched` told of it
+    /// where the system does that. Where it comes to nothing,
+    /// `Homes::not_updated` is told why.
     Update(Version),
+    /// They think better of it: nothing more is fetched.
+    StopUpdate,
+    /// Puts the command on the clipboard by which they install it.
+    /// `Homes::command_copied` is told what came of it.
+    CopyCommand {
+        page: u64,
+        command: String,
+    },
     /// Opens the page in the system's browser, and says so by
     /// `Homes::replied`.
     Browse {
@@ -307,8 +318,8 @@ enum Opened {
         asker: Asker,
         link: Option<Address>,
     },
-    /// Whether the app is to become this release.
-    Update(Version),
+    /// The one of a newer release (`update.rs`).
+    Update,
 }
 
 pub struct Homes {
@@ -339,8 +350,9 @@ pub struct Homes {
     opened: BTreeMap<u64, Opened>,
     /// What was typed and is not sealed yet, by its page's number.
     entering: BTreeMap<u64, Entered>,
-    /// The release its person was last told of.
-    said: Option<Version>,
+    /// The newer release there is, and how far its person and the app are
+    /// with it.
+    newer: Option<Newer>,
     /// The last number given to a call of the host's own. The cards of each
     /// home are read as none.
     last: u64,
@@ -402,7 +414,7 @@ impl Homes {
             pieces: 0,
             opened: BTreeMap::new(),
             entering: BTreeMap::new(),
-            said: None,
+            newer: None,
             last: 0,
         }
     }
@@ -521,7 +533,10 @@ impl Homes {
     }
 
     pub fn text(&mut self, home: &Home, text: &str, now: Now) -> Vec<Act> {
-        self.with(home, now, |sync| sync.text(text, now.steady))
+        let mut acts = self.with(home, now, |sync| sync.text(text, now.steady));
+        // It may have said which release it is.
+        acts.extend(self.newer_again(now));
+        acts
     }
 
     pub fn closed(&mut self, home: &Home, now: Now) -> Vec<Act> {
@@ -1060,7 +1075,6 @@ impl Homes {
                         (true, None) => acts.push(Act::Agreed { asker }),
                         (false, _) => self.reply(asker, &Reply::Cancelled, acts),
                     },
-                    Some(Opened::Update(version)) if yes => acts.push(Act::Update(version)),
                     _ => {}
                 },
                 system::Act::Closed { number } => {
@@ -1076,8 +1090,8 @@ impl Homes {
                             self.dismissed = true;
                             self.sign_in_page = self.sign_in_page.filter(|it| *it != number);
                         }
-                        // Nothing is not a yes.
-                        Some(Opened::Update(_)) | None => {}
+                        Some(Opened::Update) => self.update_closed(acts),
+                        None => {}
                     }
                 }
             }
@@ -1129,6 +1143,7 @@ impl Homes {
             (Submit::SignIn(act), _) if self.sign_in_page == Some(number) => {
                 self.sign_in_step(act, now, acts);
             }
+            (Submit::Update, _) => self.update_begins(number, now, acts),
             (submit, home) => acts.push(Act::Submitted {
                 number,
                 home,
@@ -1345,7 +1360,7 @@ impl Homes {
             self.synced(&home, out, now, acts);
         }
         let is_its = |opened: &Opened| match opened {
-            Opened::Own | Opened::Update(_) => false,
+            Opened::Own | Opened::Update => false,
             Opened::Form(asker) | Opened::Question { asker, .. } => asker.generation == generation,
         };
         let pages: Vec<u64> = self
@@ -1594,7 +1609,7 @@ impl Homes {
 
     fn cancel(&mut self, asker: Asker, now: Now, acts: &mut Vec<Act>) {
         let is_its = |opened: &Opened| match opened {
-            Opened::Own | Opened::Update(_) => false,
+            Opened::Own | Opened::Update => false,
             Opened::Form(it) | Opened::Question { asker: it, .. } => *it == asker,
         };
         let number = self
@@ -1821,6 +1836,7 @@ impl Homes {
             .chain(main)
             .chain(sign_in)
             .chain(renewal)
+            .chain(self.newer_is_due().then_some(now.steady))
             .min()
     }
 
@@ -1830,6 +1846,7 @@ impl Homes {
             acts.extend(self.with(&home, now, |sync| sync.tick(now.steady)));
         }
         acts.extend(self.on_surface(now, |surface| surface.tick(now.steady)));
+        acts.extend(self.newer_again(now));
         if let Some(realm) = self.realm_mut() {
             let asked = realm.broker.tick(now.steady);
             realm.brokered(asked, &mut acts);

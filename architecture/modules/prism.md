@@ -6,7 +6,7 @@
 
 ## 1. Purpose and non-goals
 
-Prism is CYFR's client: one TypeScript application and canvas renderer, run by one of two trusted hosts. The native host is a Tauri 2 program for macOS, Windows, Linux, iOS, and Android *(no release ships it; platform key stores, lock watch, user presence, mobile targets, embedded documents, plugins, every package but macOS's, and updates are Not built yet)*. The browser host is a small document a home serves at its own origin, so a person joins a shared thread from a link with nothing installed. Both hosts run the same application bundle, the application serves one home at a time, and it reaches that home only through its host.
+Prism is CYFR's client: one TypeScript application and canvas renderer, run by one of two trusted hosts. The native host is a Tauri 2 program for macOS, Windows, Linux, iOS, and Android *(no release ships it; platform key stores, lock watch, user presence, mobile targets, embedded documents, plugins, and every package but macOS's are Not built yet)*. The browser host is a small document a home serves at its own origin, so a person joins a shared thread from a link with nothing installed. Both hosts run the same application bundle, the application serves one home at a time, and it reaches that home only through its host.
 
 | Layer | What it is | Holds | Trusts |
 |---|---|---|---|
@@ -17,7 +17,7 @@ Everything a model, a reagent, or another person contributes to a thread reaches
 
 **Owns**
 
-- **The native host (`apps/prism/`):** `/sync` and `system.cards` for every enrolled home, the switcher between them, the `cyfr-device/v1` channel, the device key and its user-presence check, secret sealing, asset reads, the system surface, packaging, and update *(state machines, device challenge/proof helpers, and shell window/command boundaries are built; platform key stores, lock watch, user presence, the client `/device/websocket` and unlock-ticket flow, live transport wiring, embedded documents, mobile targets, every package but macOS's, and updater are Not built yet)*.
+- **The native host (`apps/prism/`):** `/sync` and `system.cards` for every enrolled home, the switcher between them, the `cyfr-device/v1` channel, the device key and its user-presence check, secret sealing, asset reads, the system surface, packaging, and update *(state machines, device challenge/proof helpers, and shell window/command boundaries are built; platform key stores, lock watch, user presence, the client `/device/websocket` and unlock-ticket flow, live transport wiring, embedded documents, mobile targets, and every package but macOS's are Not built yet)*.
 - **The browser host (`web/prism/kernel/`):** the session cookie's origin, `/sync`, the system surface as a top-layer dialog, secret sealing, asset reads, and the passkey redirect.
 - **The application (`web/prism/app/`):** every page a person works in, and the client-side renderer of a thread's canvas: 2D board, structured surfaces, and 3D viewport.
 - **The `HostBridge` seam** between them (§3.1).
@@ -58,7 +58,7 @@ apps/prism/
                             Kotlin (Android), is Not built yet.
   shell/       prism        The Tauri 2 program: desktop windows, capability files, commands, and in
                             src/rest/ a file for each kind of act that is neither a window's, a home's
-                            traffic, nor a prompt (updater, sidecar, and mobile gen/apple, gen/android
+                            traffic, nor a prompt (sidecar, and mobile gen/apple, gen/android
                             are Not built yet).
 web/prism/
   kernel/      Zero runtime dependencies. Browser entry: main.ts (the kernel document);
@@ -230,6 +230,7 @@ type FromSystem =
 | `homes` | `homes: {home, name, origin, state, waiting, shown}[]`: each home's connection state, how many of its cards wait, and which one the application shows | `act`: `{show: {home}}`, `{add: {address}}`, `{rename: {home, name}}`, or `{remove: {home}}` |
 | `unlock` | `with: "pin" \| "passphrase"` | `secret` |
 | `sign_in` | `step: "start" \| "waiting" \| "confirm_account" \| "failed"`, with `name` and `code` while waiting, `account` to confirm, `why` when failed | `act`: `{start: {}}`, `{cancel: {}}`, `{confirm: {}}`, or `{recover: {code}}` |
+| `update` | `step: "asks"`, with `this` and `newer`, the two releases, `older` and `unknown`, homes by their names, and `why`, what came of it before, or null; `"fetching"` or `"installing"`, with `newer`; `"fetched"`, with `newer` and the `command` by which its person installs it | Nothing beside `page`: at `asks` to begin, at `fetched` to have the command on the clipboard. At the other two nothing is taken, and the page is only closed |
 
 | Bound | Value |
 |---|---|
@@ -757,7 +758,7 @@ The renderer holds on every engine in §2:
 
 ### 4.15 Packaging, update, storage, and local homes
 
-*(The packages but macOS's, the updater, the `cyfr` CLI sidecar, and Android storage handling below are Not built yet, and no release ships the native client.)*
+*(The packages but macOS's, the `cyfr` CLI sidecar, and Android storage handling below are Not built yet, and no release ships the native client.)*
 
 **How a package is made.** `desktop.yml`, started by hand, builds `web/prism` once, on Linux, and hands every system's app that one build by its digest *(embedding it: Not built yet)*. It makes a package in three jobs, each on a machine of its own. The first compiles the app, and so runs what every dependency's build script does; it has no signing key, and hands on the unsigned app and its digest. The second takes the app by that digest and, by Apple's own tools alone, signs, notarises, and staples it and the image it makes of it (`apps/prism/package/mac/package.sh`), under the hardened runtime and with no entitlement; it runs for `main` and for release tags alone. The third has no signing key either: it holds the image to all of that, has Gatekeeper judge it, and opens the app (`package/mac/check.sh`). `package/tauri.sh` runs Tauri's command for every system, pinned by the lockfile beside it, and gives the app the version of the tree's release. macOS 14 on Apple silicon is the oldest a Mac may have. The workflow makes no release: the image is kept with its run for a day, and whoever is signed in to GitHub can fetch it there.
 
@@ -769,12 +770,14 @@ The renderer holds on every engine in §2:
 | iOS | App Store and TestFlight | The store |
 | Android | Play (`.aab`) and a signed `.apk` | The store, or the signed `.apk` |
 
-- **The updater is the host's.** The application can neither start an update nor name its source, and no WebView is granted a command of it. As it starts, and once a day from then on, the program reads the list of CYFR's releases at GitHub, saying of itself only that it is CYFR, and takes the newest by the rule that `cyfr update` has (`release_manifest.json`, `selection`).
-  - **It asks first.** The system surface asks its person, once nothing else waits there, and names both versions, the homes that are of an older release than the new one, and those that have not said which they are: an app and a home of two releases may have two catalogs, and then neither does anything with the other. Each release is asked about once while the program runs.
-  - **What it takes.** The release's `latest.json` names a file and its signature. The file is fetched by HTTPS alone and held to the key in the program. The signature says which file it is of, so that a release which is no newer, another version's file under a newer number, and the app for another system are each refused, though the same key signed them. A program that was built without a key looks for no update.
-  - **Where it fails,** at the network, the signature, or the disk, the app stays the one it was; its person is told which it was, and may try again.
-  - **On Linux** the system installs the app and the app never does: it says that there is a newer one and shows the one command, for `apt` or for `dnf`.
-  - **After it** the program starts again by itself. The homes, the account, and the key are on the device; the draft of each home is not kept across it *(Not built yet)*.
+- **The updater is the host's.** The application can neither start an update nor name its source, and no WebView is granted a command of it. As it starts, and once a day from then on, the program reads the list of CYFR's releases at GitHub, saying of itself only that it is CYFR, and takes the newest by the rule that `cyfr update` has (`release_manifest.json`, `selection`). A program that was built without a key looks for none.
+  - **It asks first,** on one page of the host's own (§3.2, `update`), which opens only while no card, form or prompt is up. The page names both versions, the homes that are of an older release than the newer one, and those that have not said which they are, as it stands while it is shown: an app and a home of two releases may have two catalogs, and then neither does anything with the other. A release is asked about once its package for this system is there. A still newer one takes its place on the page. Whoever closes the page is not asked about that release again before the program starts anew.
+  - **One at a time.** The page stays while the update is fetched and put in place, so that nothing else is begun that the restart would end. Closing it while it is fetched leaves everything as it was.
+  - **What it takes.** The release's `latest.json` gives a signature for each package that an app updates by. The program makes each address itself, by the names of `app_packages.json`, asks by HTTPS alone, and takes no more than a bounded number of bytes within a bounded time. What came is held to the key in the program, and the signature has to name this very file. So a release that is no newer, another version's file under a newer number, and the app of another system are each refused, though the same key signed them.
+  - **On a Mac and on Windows** the app then puts the newer one in its place and starts as it.
+  - **On Linux** the system installs the app. The package is fetched and verified in the same way and kept in the person's own folder, and the page gives the one command that installs that file, by `apt` or by `dnf`. The system itself checks no signature of a package that is installed by hand; whoever fetches one without the app holds it to `checksums.txt`.
+  - **Where it comes to nothing,** at the network, the signature, the disk, or the system, the page says which it was, and its person may try again.
+  - **After it** the homes, the account, and the key are on the device as before. The draft of each home is not kept across the restart *(Not built yet)*.
 - **Digests.** Every desktop artifact's digest is a line of the release's signed `checksums.txt` ([SECURITY.md](../SECURITY.md) §12).
 - **Homes.** The list of homes is a host page, and the switcher (§4.12). Adding one takes an address or an invitation link; removing one ends its realm if it is shown and drops its certificate, its draft, and this device's admission there. Signing out of the account hides every home until the same account signs in again and confirms it.
 - **A home on this computer.** Desktop packages carry the `cyfr` CLI as a sidecar. Only the host runs it, with a fixed argument list, to start a local home and read the address and one-use setup link it prints; the device's first `hello` there brings the setup token. A handheld carries no sidecar.
@@ -816,7 +819,7 @@ On every host the build also refuses an application bundle that names a storage 
 | **Hostile or intercepted return link** | `prism-host` parses return links and enforces attempt/session matching, verified-log reconciliation, and confirmation rules (§4.2, §4.8); OS return-link delivery and live transport wiring are *(Not built yet)*. |
 | **A device enrolled by trickery** | `/account/device` adds a key only once the person has said that the app shows the same name and code, and signs with their passkey alone. `prism-host` enforces verified-log adoption and account confirmation before connecting; live key-holder/transport wiring is *(Not built yet)*. |
 | **Client and home on different catalogs** | Nothing is sent before the digests agree (§4.4). |
-| **Tampered update or bundle** | The authenticated image digest covers the browser assets, and signed `checksums.txt` lets an operator verify the served kernel. `cyfrd` checks the loaded assets' hashes at startup to detect damaged or mixed files. The app for macOS is signed and notarised (§4.15). The native host's signature-verifying updater and the application bundle in its signed binary are *(Not built yet — `apps/prism/shell` links no updater)*. |
+| **Tampered update or bundle** | The authenticated image digest covers the browser assets, and signed `checksums.txt` lets an operator verify the served kernel. `cyfrd` checks the loaded assets' hashes at startup to detect damaged or mixed files. The app for macOS is signed and notarised (§4.15). The host's updater takes only what the key in the program signed as a newer release's package for its own system (§4.15). The application bundle in the signed binary is *(Not built yet)*. |
 
 ### 5.2 Native command boundary
 

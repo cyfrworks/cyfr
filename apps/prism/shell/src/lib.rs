@@ -32,11 +32,10 @@ use shell::Shell;
 pub fn run() {
     prism_net::provide();
     let context = tauri::generate_context!();
-    let updater = update::plugin(&context);
-    let updates = updater.is_some();
+    let installs = update::installs(&context);
     let mut builder = tauri::Builder::default();
-    if let Some(updater) = updater {
-        builder = builder.plugin(updater);
+    if installs.is_some() {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     }
     let app = builder
         .invoke_handler(tauri::generate_handler![
@@ -55,8 +54,8 @@ pub fn run() {
             let kept = store::read();
             app.manage(Shell::new(app.handle().clone(), clock, platform, &kept));
             app.state::<Shell>().begin(kept.pending);
-            if updates {
-                update::watch(app.handle().clone());
+            if let Some(by) = installs {
+                update::watch(app.handle().clone(), by);
             }
             Ok(())
         })
