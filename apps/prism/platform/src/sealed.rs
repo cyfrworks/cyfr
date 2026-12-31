@@ -93,19 +93,20 @@ impl<S: Seal> Files<S> {
         fs::remove_file(self.folder.join(name)).map_err(|why| failed(&why))
     }
 
-    fn unlocked(&self) -> Result<(), HolderError> {
+    fn is_unlocked(&self) -> Result<(), HolderError> {
         match self.watch.state() {
             DeviceState::Unlocked => Ok(()),
             _ => Err(HolderError::Locked),
         }
     }
 
+    /// A chip takes its time over a seed, so the device is looked at once
+    /// more right before it signs.
     fn signs(&self, message: &[u8]) -> Result<Signature, HolderError> {
-        self.unlocked()?;
+        self.is_unlocked()?;
         let (_, sealed) = self.read(OWN)?;
         let seed = self.seal.open(&sealed).ok_or(HolderError::Unavailable)?;
-        // The device may have been locked while the seed was opened.
-        self.unlocked()?;
+        self.is_unlocked()?;
         Ok(seed.sign(message))
     }
 }
@@ -175,7 +176,7 @@ mod tests {
 
     /// Turns every bit of a seed over, and counts how often it is opened.
     #[derive(Default)]
-    struct Turned(Mutex<u32>, Mutex<Option<Arc<FakeLockWatch>>>);
+    struct Turned(Mutex<u32>);
 
     impl Seal for Arc<Turned> {
         fn kind(&self, _: &[u8]) -> HolderKind {
@@ -188,10 +189,6 @@ mod tests {
 
         fn open(&self, sealed: &[u8]) -> Option<Seed> {
             *self.0.lock().unwrap() += 1;
-            // The device that is locked meanwhile.
-            if let Some(watch) = self.1.lock().unwrap().take() {
-                watch.set(DeviceState::Locked);
-            }
             let sealed: &[u8; 32] = sealed.try_into().unwrap();
             Some(Seed::new(Zeroizing::new(sealed.map(|byte| !byte))))
         }
@@ -342,13 +339,34 @@ mod tests {
         assert_eq!(*device.seal.0.lock().unwrap(), 1);
     }
 
+    /// A system over whose opening of a seed the device is locked.
+    struct Slow(Arc<FakeLockWatch>);
+
+    impl Seal for Slow {
+        fn kind(&self, _: &[u8]) -> HolderKind {
+            HolderKind::Chip
+        }
+
+        fn seal(&self, seed: &Seed) -> Option<Vec<u8>> {
+            Arc::<Turned>::default().seal(seed)
+        }
+
+        fn open(&self, sealed: &[u8]) -> Option<Seed> {
+            self.0.set(DeviceState::Locked);
+            Arc::<Turned>::default().open(sealed)
+        }
+    }
+
     #[test]
-    fn a_lock_while_the_seed_is_opened_signs_nothing() {
+    fn a_device_that_is_locked_while_its_seed_is_opened_signs_nothing() {
         let device = Device::new();
-        device.offers();
+        let key = device.offers();
         device.files.adopt().unwrap();
-        *device.seal.1.lock().unwrap() = Some(device.watch.clone());
-        assert_eq!(device.files.signs(b"a proof"), Err(HolderError::Locked));
+        let slow = Slow(device.watch.clone());
+        let files = Files::new(slow, &device.folder, device.watch.clone());
+        assert_eq!(files.signs(b"a proof"), Err(HolderError::Locked));
+        device.watch.set(DeviceState::Unlocked);
+        assert!(device.signs_with(key));
     }
 
     #[test]
