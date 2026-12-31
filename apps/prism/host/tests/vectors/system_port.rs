@@ -97,6 +97,7 @@ fn note(json: &Json) -> Note {
         "app_older" => Note::AppOlder {},
         "home_older" => Note::HomeOlder {},
         "unlike" => Note::Unlike {},
+        "stopped" => Note::Stopped {},
         other => panic!("{other}"),
     }
 }

@@ -54,7 +54,7 @@ const STANDS: Record<HomeRow["state"], string> = {
 };
 
 /** What there is to say of a home beside that, by its name, and what its person can do from here where that is not to open it. */
-const NOTES: Record<string, [said: string, does?: "again" | "browser"]> = {
+const NOTES: Record<string, [said: string, does?: "again" | "browser" | "open"]> = {
   waits: ["It waits for you to let this computer in."],
   later: ["It cannot let this computer in now, and is asked again."],
   untrusted: ["Its certificate is none that this computer trusts, so nothing is sent there."],
@@ -65,6 +65,7 @@ const NOTES: Record<string, [said: string, does?: "again" | "browser"]> = {
   app_older: ["This app is older than it. Update this app.", "browser"],
   home_older: ["It is older than this app. Update it with “cyfr update”, where it runs.", "browser"],
   unlike: ["It and this app do not match. Update both.", "browser"],
+  stopped: ["It stopped again and again on this computer.", "open"],
 };
 /** What is said of a card that went as its person was looking at it: what became of it, and what that leaves them to do. */
 const ENDED: Record<Extract<Notice, { notice: "card" }>["why"], [title: string, sentence: string]> = {
@@ -247,11 +248,12 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       const [said, may] = NOTES[is ?? ""] ?? [];
       const says = (of as { says?: string } | undefined)?.says;
       const key = (label: string, act: Act) => goes(mine, form, label, { page: "homes", act });
-      const opens = may === "browser" ? key("Open in browser", { browse: { home } }) : may === "again" ? key("Ask again", { add: { address: origin } }) : said ? "" : shown ? el("span", {}, "Open now") : key("Open", { show: { home } });
+      const browser = () => key("Open in browser", { browse: { home } });
+      const opens = may === "open" ? [key("Open again", { show: { home } }), browser()] : [may === "browser" ? browser() : may === "again" ? key("Ask again", { add: { address: origin } }) : said ? "" : shown ? el("span", {}, "Open now") : key("Open", { show: { home } })];
       const called = line({ required: "", maxlength: "80", value: name });
       return el("div", { class: "row" },
         el("p", {}, el("strong", {}, name), ` ${origin}`, said ? "" : `, ${[STANDS[state], waiting > 0 && `${waiting} waiting for you`].filter(Boolean).join(", ")}`, ...(said ? [el("br"), said, ...(says ? [" It says: ", el("q", {}, says)] : [])] : [])),
-        opens,
+        ...opens,
         guard.button("Rename", () => aside(`Rename ${quoted(name)}`, "", [field("Its name in this app", called)], () => ({ rename: { home, name: called.value.trim() } }), "Save", "Cancel")),
         guard.button("Remove", () => aside(`Remove ${quoted(name)} from this app?`, "Nothing in it changes. It lists this computer under Security until you remove it there.", [], () => ({ remove: { home } }), "Remove", "Keep")));
     };

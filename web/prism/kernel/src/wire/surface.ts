@@ -17,7 +17,7 @@ export type HomeFace = { name: string; origin: string; account: AccountFace };
 export type Showing = { token: string; seq: number; home: HomeFace | null };
 
 /** What there is to say of a home beside how it is connected: by its name, and with the home's own words where it has any. */
-export type Note = { waits: { says: string } } | { later: { says: string } } | { refused: { says: string } } | { [name in "untrusted" | "ended" | "no_home" | "other_directory" | "app_older" | "home_older" | "unlike"]?: object };
+export type Note = { waits: { says: string } } | { later: { says: string } } | { refused: { says: string } } | { [name in "untrusted" | "ended" | "no_home" | "other_directory" | "app_older" | "home_older" | "unlike" | "stopped"]?: object };
 
 /** One home in the list of a person's own. */
 export type HomeRow = { home: string; name: string; origin: string; state: "live" | "lost" | "locked" | "mismatch" | "signed_out"; note?: Note; waiting: number; shown: boolean };

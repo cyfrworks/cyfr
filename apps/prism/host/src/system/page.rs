@@ -66,6 +66,9 @@ pub enum Note {
     HomeOlder {},
     /// Neither says that it is.
     Unlike {},
+    /// Its application ended again and again on this device, or could not be
+    /// shown at all.
+    Stopped {},
 }
 
 impl Note {

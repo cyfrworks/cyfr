@@ -628,9 +628,10 @@ impl Homes {
     pub fn wake(&mut self, now: Now) -> Vec<Act> {
         self.surface.disturbed(now.steady);
         let mut acts = self.on_surface(now, |surface| surface.wake(now.steady));
-        if let Main::Waiting { home, .. } = &self.main {
+        if let Main::Waiting { home, .. } = &self.main
+            && self.tries.wakes(now.steady)
+        {
             let home = home.clone();
-            self.tries.reset();
             self.create(home, now, &mut acts);
         }
         for home in self.origins() {
@@ -1631,8 +1632,8 @@ impl Homes {
     }
 
     /// The `main` WebView of `generation` is gone, its process and its data
-    /// store too. One that ended by itself is made again for its home, and
-    /// one that never spoke is as one that could not be made.
+    /// store too. One that ended by itself is made again for its home a little
+    /// later, a few times at the most where each ends soon after it began.
     pub fn main_gone(&mut self, generation: u64, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
         match std::mem::replace(&mut self.main, Main::None) {
@@ -1647,11 +1648,12 @@ impl Homes {
             Main::Shown(realm) if realm.generation == generation => {
                 let (home, spoke) = (realm.home.clone(), realm.listens);
                 self.end_realm(*realm, now, &mut acts);
-                if spoke {
-                    self.create(home, now, &mut acts);
+                let again = if spoke {
+                    self.tries.fell(now.steady)
                 } else {
-                    self.unmade(home, now, &mut acts);
-                }
+                    self.tries.again(now.steady)
+                };
+                self.waits(home, again, &mut acts);
             }
             other => self.main = other,
         }
@@ -1668,7 +1670,8 @@ impl Homes {
             Main::Shown(realm) if realm.generation == generation => {
                 let home = realm.home.clone();
                 self.end_realm(*realm, now, &mut acts);
-                self.unmade(home, now, &mut acts);
+                let again = self.tries.again(now.steady);
+                self.waits(home, again, &mut acts);
             }
             // It was to go anyway, and is not there.
             going @ Main::Going { .. } => {
@@ -1681,12 +1684,20 @@ impl Homes {
         acts
     }
 
-    fn unmade(&mut self, home: Home, now: Now, acts: &mut Vec<Act>) {
-        let until = self.tries.again(now.steady);
+    /// The application of `home` waits to be made again until then, or is given
+    /// up. Its person is shown their homes in that case, whatever they closed
+    /// before.
+    fn waits(&mut self, home: Home, until: Option<Steady>, acts: &mut Vec<Act>) {
         if until.is_none() {
+            self.dismissed = false;
             acts.push(Act::Unmade { webview: MAIN });
         }
         self.main = Main::Waiting { home, until };
+    }
+
+    /// Whether the application of `home` was given up.
+    fn is_given_up(&self, home: &Home) -> bool {
+        matches!(&self.main, Main::Waiting { home: its, until: None } if its == home)
     }
 
     /// The application of `generation` hands over its channel. It is told
@@ -1716,7 +1727,6 @@ impl Homes {
             return Err(Fault::EpochOver);
         }
         realm.listens = true;
-        self.tries.reset();
         let enrolled = &self.homes[at];
         let says = says(enrolled, state);
         realm.told[0] = realm.bridge.home(&says, Beside::default()).json;
