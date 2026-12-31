@@ -753,6 +753,8 @@ pub mod toolserver {
         TooMany,
         #[serde(rename = "too_long")]
         TooLong,
+        #[serde(rename = "starting")]
+        Starting,
         #[serde(rename = "program")]
         Program,
     }

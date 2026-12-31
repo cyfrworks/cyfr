@@ -187,8 +187,8 @@ operations:
         # Of those you use or this CYFR has for everyone, and named by whoever
         # asks before anything is sent.
         registry: { $ref: "#/$defs/Address" }
-        # Words of its name or of what it says of itself. Without any, the
-        # latest come first.
+        # Words of its name, of whose it is or of what it says of itself, or a
+        # whole reference. Without any, the latest come first.
         text: { type: string, minLength: 1, maxLength: 200 }
         kind: { $ref: "#/$defs/Kind" }
         # The `next` of the page before.

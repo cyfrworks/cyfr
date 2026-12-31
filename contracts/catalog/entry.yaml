@@ -590,6 +590,7 @@ $defs:
       manifest: { x-document: { maxBytes: 65536 } }
       # Of the manifest: what a consent is given to.
       digest: { $ref: "#/$defs/Digest" }
+      pulled: { $ref: "#/$defs/Pulled" }
       # A scroll's, which a program reads.
       files: { $ref: "#/$defs/Files" }
   Files:
@@ -623,6 +624,19 @@ $defs:
       digest: { $ref: "#/$defs/Digest" }
       origin: { $ref: "#/$defs/Origin" }
       stored_at: { type: integer, minimum: 0, maximum: 9007199254740991 }
+      pulled: { $ref: "#/$defs/Pulled" }
+  # Of a version that came from a registry: the digest its maker published it
+  # under, which is of its image manifest and not the version's own, and whether
+  # the key its namespace was held to then had signed that. Nobody else is known
+  # to have signed it, and where its namespace was held to no key, none was
+  # looked for.
+  Pulled:
+    type: object
+    additionalProperties: false
+    required: [digest, signed]
+    properties:
+      digest: { $ref: "#/$defs/Digest" }
+      signed: { type: boolean }
   Source:
     type: object
     additionalProperties: false
