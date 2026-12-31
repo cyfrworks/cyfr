@@ -19,7 +19,8 @@ const NEXT: &str = "kept.json.next";
 
 pub(crate) struct Store {
     folder: PathBuf,
-    kept: Mutex<Kept>,
+    /// What was kept last.
+    last: Mutex<Kept>,
 }
 
 impl Store {
@@ -35,25 +36,24 @@ impl Store {
                 Err(Unread)
             }
         };
-        let kept = Mutex::new(read.clone().unwrap_or_default());
-        (Self { folder, kept }, read)
+        let last = Mutex::new(read.clone().unwrap_or_default());
+        (Self { folder, last }, read)
     }
 
-    /// Keeps what `change` makes of it. Where that cannot be written, the
-    /// next start goes by what was there before, but never by one that would
-    /// sign somebody in who has signed out: it is taken away then, which
-    /// needs no room.
-    pub(crate) fn keep(&self, change: impl FnOnce(&mut Kept)) {
+    /// Keeps `kept` in the place of all before. Where it cannot be written,
+    /// the next start goes by what was there before, but never by one that
+    /// would sign somebody in who has signed out: it is taken away then,
+    /// which needs no room.
+    pub(crate) fn keep(&self, kept: Kept) {
         // It is held while the file is written: what is written last is what
-        // was changed last.
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        let before = kept.clone();
-        change(&mut kept);
-        let Err(why) = put(&self.folder, kept.write().as_bytes()) else {
+        // was kept last.
+        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = std::mem::replace(&mut *last, kept);
+        let Err(why) = put(&self.folder, last.write().as_bytes()) else {
             return;
         };
         eprintln!("what this app keeps could not be written: {why}");
-        if kept.signs_out(&before)
+        if last.signs_out(&before)
             && let Err(why) = gone(&self.folder.join(FILE))
         {
             eprintln!("nor could what was there be taken away: {why}");
@@ -137,12 +137,16 @@ mod tests {
         }
     }
 
-    fn account(signed_in: bool) -> Option<Account> {
+    /// What is kept for a person who is signed in, or has signed out.
+    fn account(signed_in: bool, seq: u64) -> Kept {
         let digit = "7".repeat(64);
         let account = format!(
-            r#"{{"identifier": "per_{digit}", "name": "alice", "seq": 1, "head": "sha256:{digit}", "signed_in": {signed_in}}}"#
+            r#"{{"identifier": "per_{digit}", "handle": "alice", "seq": {seq}, "head": "sha256:{digit}", "signed_in": {signed_in}}}"#
         );
-        Some(Account::read(&json::read(account.as_bytes()).unwrap()).unwrap())
+        let account = Account::read(&json::read(account.as_bytes()).unwrap());
+        let mut kept = Kept::default();
+        kept.account = Some(account.unwrap());
+        kept
     }
 
     #[test]
@@ -157,10 +161,9 @@ mod tests {
         // One that a program before this left half written.
         fs::create_dir_all(&folder.0).unwrap();
         fs::write(folder.0.join(NEXT), "{").unwrap();
-        store.keep(|kept| kept.account = account(true));
-        store.keep(|kept| kept.account.as_mut().unwrap().seq = 2);
-        let kept = folder.open().1.unwrap().account.unwrap();
-        assert_eq!((kept.seq, kept.signed_in), (2, true));
+        store.keep(account(true, 1));
+        store.keep(account(true, 2));
+        assert_eq!(folder.open().1, Ok(account(true, 2)));
         assert_eq!(folder.names(), [FILE]);
     }
 
@@ -169,7 +172,7 @@ mod tests {
     fn it_is_for_its_person_alone() {
         use std::os::unix::fs::PermissionsExt as _;
         let folder = Folder::new("alone");
-        folder.open().0.keep(|kept| kept.account = account(true));
+        folder.open().0.keep(account(true, 1));
         let mode = |at: &Path| fs::metadata(at).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&folder.0), 0o700);
         assert_eq!(mode(&folder.0.join(FILE)), 0o600);
@@ -178,15 +181,15 @@ mod tests {
     #[test]
     fn a_file_that_does_not_read_is_nobodys_and_stands_until_the_next() {
         let folder = Folder::new("unread");
-        folder.open().0.keep(|kept| kept.account = account(true));
+        folder.open().0.keep(account(true, 1));
         let whole = fs::read(folder.0.join(FILE)).unwrap();
         let half = &whole[..whole.len() / 2];
         fs::write(folder.0.join(FILE), half).unwrap();
         let (store, read) = folder.open();
         assert_eq!(read, Err(Unread));
         assert_eq!(fs::read(folder.0.join(FILE)).unwrap(), half);
-        store.keep(|kept| kept.account = account(true));
-        assert_eq!(folder.open().1.unwrap().account, account(true));
+        store.keep(account(true, 1));
+        assert_eq!(folder.open().1, Ok(account(true, 1)));
         // Nor is what is there and cannot be opened taken for nothing.
         fs::remove_file(folder.0.join(FILE)).unwrap();
         fs::create_dir(folder.0.join(FILE)).unwrap();
@@ -197,11 +200,11 @@ mod tests {
     fn where_nothing_can_be_written_nobody_comes_back_who_signed_out() {
         let folder = Folder::new("stuck");
         let (store, _) = folder.open();
-        store.keep(|kept| kept.account = account(true));
+        store.keep(account(true, 1));
         folder.stuck();
-        store.keep(|kept| kept.account.as_mut().unwrap().seq = 2);
-        assert_eq!(folder.open().1.unwrap().account, account(true), "as it was");
-        store.keep(|kept| kept.account = account(false));
+        store.keep(account(true, 2));
+        assert_eq!(folder.open().1, Ok(account(true, 1)), "as it was");
+        store.keep(account(false, 2));
         assert_eq!(folder.open().1, Ok(Kept::default()));
     }
 }

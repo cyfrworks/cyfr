@@ -10,10 +10,10 @@ use prima::{Reason, Refusal};
 use serde_json::{Value as Json, json};
 
 use super::*;
-use crate::kept::Unread;
+use crate::kept::{Kept, Unread};
 use crate::keys::Presence as _;
 use crate::outside::{Clock as _, Millis};
-use crate::signin::{ATTEMPT_MS, Directory};
+use crate::signin::{self, ATTEMPT_MS, Directory};
 use crate::system::GUARD_MS;
 use crate::testkit::{
     CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeHome, FakeLockWatch, FakeLog,
@@ -34,6 +34,23 @@ fn origin(name: &str) -> Home {
 /// A session of a home: the first, or a later one.
 fn session(nth: u8) -> String {
     SessionId::mint(1, [nth; 10]).to_string()
+}
+
+/// What of the account is kept otherwise than before, in a word.
+fn of_the_account(before: &Kept, now: &Kept) -> Option<String> {
+    if before.pending != now.pending {
+        let word = if now.pending.is_some() {
+            "keep"
+        } else {
+            "forget"
+        };
+        return Some(word.to_owned());
+    }
+    let account = now
+        .account
+        .as_ref()
+        .filter(|_| before.account != now.account);
+    account.map(|it| format!("remember {}", it.signed_in))
 }
 
 /// The homes of a device, and how its app stands.
@@ -80,6 +97,8 @@ struct App {
     prompts: Vec<CardFace>,
     /// What a form was told of its calls, and of what it follows.
     heard: Vec<Json>,
+    /// What was last to be kept.
+    kept: Option<Kept>,
     /// What else there was to do, each in a word.
     did: Vec<String>,
     /// Who asked last for text on the clipboard.
@@ -109,12 +128,15 @@ impl App {
             holder,
             doors,
             left: Vec::new(),
-            sent: BTreeMap::from([("alice", VecDeque::new()), ("bob", VecDeque::new())]),
+            sent: ["alice", "bob", "carol"]
+                .map(|name| (name, VecDeque::new()))
+                .into(),
             posts: VecDeque::new(),
             told: Vec::new(),
             shown: Json::Null,
             prompts: Vec::new(),
             heard: Vec::new(),
+            kept: None,
             did: Vec::new(),
             copies: None,
         }
@@ -186,15 +208,16 @@ impl App {
                     continue;
                 }
                 Act::Unmade { webview } => format!("unmade {webview}"),
-                Act::SignIn(act) => match act {
-                    signin::Act::Keep(_) => "keep".to_owned(),
-                    signin::Act::Forget => "forget".to_owned(),
-                    signin::Act::Remember(it) => format!("remember {}", it.signed_in),
-                    signin::Act::Open(_) => "open".to_owned(),
-                    signin::Act::Read(_) => "read".to_owned(),
-                    signin::Act::SignedIn(_) => "signed in".to_owned(),
-                    signin::Act::Show(_) => panic!("it is shown here"),
-                },
+                Act::Keep(kept) => {
+                    let before = self.kept.replace((*kept).clone()).unwrap_or_default();
+                    match of_the_account(&before, &kept) {
+                        Some(word) => word,
+                        None => continue,
+                    }
+                }
+                Act::Open(_) => "open".to_owned(),
+                Act::Visit(home) => format!("visit {}", home.host()),
+                Act::Read(_) => "read".to_owned(),
                 Act::Provider { asker, page } => {
                     let acts = self.homes.replied(asker, Ok(Reply::Opened));
                     self.done(acts);
@@ -212,10 +235,6 @@ impl App {
                 Act::Pick { accept, many, .. } => format!("pick {accept:?} {many}"),
                 Act::Browse { page, .. } => format!("browse {}", page.site()),
                 Act::Unread(unread) => format!("unread {unread}"),
-                Act::Add { .. } => "add".to_owned(),
-                Act::Mismatch { older, .. } => format!("mismatch {older:?}"),
-                Act::Door { door, .. } => format!("{door:?}"),
-                Act::Revoked { home } => format!("revoked {}", home.host()),
             };
             self.did.push(word);
         }
@@ -565,7 +584,8 @@ fn switching_ends_one_realm_before_the_next_is_made() {
     assert!(acts.is_empty());
     // The person changed their mind meanwhile, twice.
     for name in ["alice", "bob"] {
-        assert!(app.homes.show(&origin(name), now).is_empty());
+        let acts = app.homes.show(&origin(name), now);
+        assert!(acts.iter().all(|it| matches!(it, Act::Keep(_))), "{acts:?}");
     }
     let acts = app.homes.main_gone(old, now);
     app.done(acts);
@@ -745,8 +765,13 @@ fn a_mismatch_shuts_the_bridge_and_leaves_the_other_homes() {
         "session_expires": 1, "app": "", "catalog": Digest::of(b"other").to_string(),
         "release": "1.0.0"}),
     );
-    assert_eq!(app.did(), ["mismatch Home"]);
-    assert_eq!(app.told()[0]["home"]["state"], "mismatch");
+    let told = app.told();
+    let home = told.iter().rfind(|it| it["t"] == "home").unwrap();
+    assert_eq!(home["home"]["state"], "mismatch");
+    // It is the one before its person, who is told why it stands still.
+    let row = &app.shown["page"]["homes"][0];
+    assert_eq!(row["note"], json!({"home_older": {}}));
+    app.responds(Command::SystemClosed, json!({"t": "closed"}));
     let generation = app.homes.generation;
     assert_eq!(
         app.posts_as(generation, 1, &op(1, "message.send")),
@@ -1826,7 +1851,6 @@ fn who_is_not_vouched_for_is_told_by_either_socket() {
     app.loses("alice");
     app.pass(250);
     let (home, now, socket) = (origin("alice"), app.now(), app.socket("alice"));
-    app.did();
     let before = Socket {
         nth: socket.nth - 1,
         ..socket
@@ -1834,7 +1858,10 @@ fn who_is_not_vouched_for_is_told_by_either_socket() {
     assert!(app.homes.untrusted(&home, Some(before), now).is_empty());
     let acts = app.homes.untrusted(&home, Some(socket), now);
     app.done(acts);
-    assert_eq!(app.did(), ["Untrusted"]);
+    assert_eq!(
+        app.row_of(origin("alice").as_str())["note"],
+        json!({"untrusted": {}})
+    );
     let told = app.told();
     let last = told.iter().rfind(|it| it["t"] == "home").unwrap();
     assert_eq!(last["home"]["state"], "lost");
@@ -1879,7 +1906,7 @@ fn a_home_that_ends_the_device_is_left_and_the_account_asked() {
         app.done(acts);
     };
     ends(&mut app);
-    assert_eq!(app.did(), ["revoked alice.example", "read"]);
+    assert_eq!(app.did(), ["read"]);
     assert_eq!(std::mem::take(&mut app.left), ["alice"]);
     let told = app.told();
     let home = told.iter().rfind(|it| it["t"] == "home").unwrap();
@@ -1907,7 +1934,7 @@ fn a_home_that_ends_the_device_is_left_and_the_account_asked() {
     app.done(acts);
     assert_eq!(app.did(), ["read"]);
     reads(&mut app, &log);
-    assert_eq!(app.did(), ["destroy 1", "forget"]);
+    assert_eq!(app.did(), ["destroy 1"]);
     assert_eq!(
         (app.left.as_slice(), app.holder.holds()),
         (&["bob".to_owned()][..], Holds::Nothing)
@@ -1959,29 +1986,6 @@ fn what_one_sign_in_asked_is_never_answered_in_the_next() {
     assert_eq!(app.told().len(), 1);
 }
 
-#[test]
-fn a_home_is_added_by_whoever_does_it() {
-    let mut app = App::live();
-    app.app(&host(1, "homes"));
-    let add = json!({"page": "homes", "act": {"add": {"address": "https://carol.example"}}});
-    app.submits(&add);
-    assert_eq!(app.did(), ["add"]);
-    let page = *app.homes.opened.keys().next().unwrap();
-    let now = app.now();
-    let no = Err(Fault::Busy.rejection());
-    let acts = app.homes.finish(page, no, now);
-    app.done(acts);
-    assert_eq!(app.did(), ["say \"busy\""]);
-    assert_eq!(
-        app.shown["page"]["page"], "homes",
-        "it is there to be tried again"
-    );
-    app.submits(&add);
-    let acts = app.homes.finish(page, Ok(()), now);
-    app.done(acts);
-    assert_eq!(form_state(&mut app), Some("done".into()));
-}
-
 /// A main window that is refused, or taken away before its document spoke, is
 /// asked for a few times, each after a wait, and never in answer.
 #[test]
@@ -1992,6 +1996,7 @@ fn a_main_window_that_cannot_be_made_is_given_up() {
         let mut app = App::new();
         let now = app.now();
         let mut acts = app.homes.show(&origin("alice"), now);
+        acts.retain(|it| !matches!(it, Act::Keep(_)));
         let mut made = 0;
         let last = loop {
             let [Act::CreateMain { generation, .. }] = acts[..] else {
@@ -2078,7 +2083,7 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     assert_eq!(app.homes.keys().key(), None);
 
     // The whole of a sign-in, on the page the host itself presents.
-    let acts = app.homes.begin(Ok(None), None, now);
+    let acts = app.homes.begin(Ok(Kept::default()), None, now);
     app.done(acts);
     assert_eq!(
         app.shown["page"],
@@ -2097,7 +2102,7 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     let now = app.now();
     let acts = app.homes.returned(&link, now);
     app.done(acts);
-    assert_eq!(app.did(), ["keep", "read"]);
+    assert_eq!(app.did(), ["read"]);
     let directory = Directory::Answered {
         log: log.values(),
         handle: "alice".to_owned(),
@@ -2115,9 +2120,8 @@ fn a_person_who_is_signed_out_reaches_no_home() {
         Some(SignedOut)
     );
     app.submits(&json!({"page": "sign_in", "act": {"confirm": {}}}));
-    assert_eq!(app.did(), ["remember true", "signed in"]);
-    // With no window there is yet, the homes are what is shown next.
-    assert_eq!(app.shown["page"]["page"], "homes");
+    // The home there is comes before its person.
+    assert_eq!(app.did(), ["remember true", "create 1 alice.example"]);
     assert_eq!(app.homes.keys().key(), Some(holder.key()));
     let now = app.now();
     let dialed = app.homes.connect(&origin("alice"), None, now).unwrap();
@@ -2209,7 +2213,7 @@ fn signing_out_ends_everything_and_asks_to_sign_in() {
     };
     acts.extend(app.homes.account_read(&directory, now));
     app.done(acts);
-    assert_eq!(app.did(), ["read", "destroy 1", "forget"]);
+    assert_eq!(app.did(), ["read", "destroy 1"]);
     assert_eq!(app.holder.holds(), Holds::Nothing);
 }
 
@@ -2223,7 +2227,7 @@ fn an_attempt_expires_by_the_date() {
     let sign_in = SignIn::new(holder, directory(), None);
     app.homes = homes_of(keys, sign_in);
     let now = app.now();
-    let acts = app.homes.begin(Ok(None), None, now);
+    let acts = app.homes.begin(Ok(Kept::default()), None, now);
     app.done(acts);
     app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
     app.pass(GUARD_MS);
@@ -2416,7 +2420,7 @@ fn a_providers_code_goes_to_the_session_that_asked() {
     // On a cold start nobody has asked.
     let mut app = App::new();
     let now = app.now();
-    let acts = app.homes.begin(Ok(None), Some(&link), now);
+    let acts = app.homes.begin(Ok(Kept::default()), Some(&link), now);
     app.done(acts);
     assert_eq!(app.shown["page"], not_finished);
 }
@@ -2490,7 +2494,7 @@ fn a_program_that_shows_nothing_ends() {
         let sign_in = SignIn::new(holder, directory(), None);
         app.homes = homes_of(keys, sign_in);
         let now = app.now();
-        let acts = app.homes.begin(Ok(None), None, now);
+        let acts = app.homes.begin(Ok(Kept::default()), None, now);
         app.done(acts);
         app
     };
@@ -2662,3 +2666,5 @@ fn a_window_says_nothing_of_a_home_that_signed_its_person_out() {
     app.says("bob", &json!({"t": "revoke", "reason": "signed_out"}));
     assert!(!app.did().contains(&"unread false".to_owned()));
 }
+
+mod adding;

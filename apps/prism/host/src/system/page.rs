@@ -35,6 +35,46 @@ fn state_name<S: serde::Serializer>(state: &State, serializer: S) -> Result<S::O
     serializer.serialize_str(state.name())
 }
 
+/// What there is to say of a home beside how it is connected. The page has the
+/// words, but for the home's own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Note {
+    /// It waits for its person to let this device in, and says where they do.
+    Waits {
+        says: String,
+    },
+    /// It cannot let this device in for now, and is asked again.
+    Later {
+        says: String,
+    },
+    /// Nobody the system trusts vouches for who answers there. It is tried
+    /// again.
+    Untrusted {},
+    /// It did not let this device in.
+    Refused {
+        says: String,
+    },
+    /// It lets this device in no more.
+    Ended {},
+    /// What answers there is no home.
+    NoHome {},
+    /// Its people have their accounts at another directory.
+    OtherDirectory {},
+    /// It and this app are of different catalogs, and the app is the older.
+    AppOlder {},
+    HomeOlder {},
+    /// Neither says that it is.
+    Unlike {},
+}
+
+impl Note {
+    /// Whether it goes with the try it is of.
+    pub(crate) fn is_for_now(&self) -> bool {
+        matches!(self, Self::Later { .. } | Self::Untrusted {})
+    }
+}
+
 /// One home in the switcher, by the address the host has for it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HomeRow {
@@ -43,6 +83,8 @@ pub struct HomeRow {
     pub origin: String,
     #[serde(serialize_with = "state_name")]
     pub state: State,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<Note>,
     /// How many of its cards wait.
     pub waiting: usize,
     /// Whether it is the one the application shows.
@@ -99,6 +141,10 @@ pub enum HomesAct {
         name: String,
     },
     Remove {
+        home: Home,
+    },
+    /// Opens it in the system's browser.
+    Browse {
         home: Home,
     },
 }
@@ -192,6 +238,12 @@ fn homes_act((act, held): (&str, &Value), homes: &[HomeRow]) -> Result<HomesAct,
         "remove" => {
             own(&["home"])?;
             HomesAct::Remove {
+                home: fields.need("home", listed)?,
+            }
+        }
+        "browse" => {
+            own(&["home"])?;
+            HomesAct::Browse {
                 home: fields.need("home", listed)?,
             }
         }

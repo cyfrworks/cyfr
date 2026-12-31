@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, VecDeque};
 use ed25519_dalek::{Signer as _, SigningKey};
 use prima::Class;
 use prima::device::cert::Terms;
+use prima::device::login::Unnamed;
 use prima::device::proof::{Binding, Challenge, Purpose};
 use prima::device::unlock::{LOCK, Ticket, UNLOCK, Unlock, challenged, read_lock};
 use prima::device::wire::{FromDevice, FromHome, Intent, Standing};
@@ -46,7 +47,11 @@ pub enum Lets {
 
 pub struct FakeHome {
     home: Home,
+    /// The device's key, by which it says hello.
     key: PublicKey,
+    /// The keys it had before. Its account lists them still, and the home
+    /// lets each in that says it is there.
+    before: Vec<PublicKey>,
     installation: SigningKey,
     pub lets: Lets,
     /// Whether whoever has it answer says what became of a ticket.
@@ -67,6 +72,10 @@ pub struct FakeHome {
     pub open: Vec<Id>,
     /// What each hello brought, and each other word by its type.
     pub heard: Vec<String>,
+    /// The directory its page names, or none where nobody answers there.
+    pub names: Option<Result<Address, Unnamed>>,
+    /// All that was said to it, as it came.
+    pub texts: Vec<String>,
 }
 
 struct Installation<'a>(&'a SigningKey);
@@ -81,12 +90,18 @@ fn id(text: &str) -> Id {
     Id::parse(text).expect("an id")
 }
 
+/// A home makes what it calls a device of that device's key.
+fn client_of(key: &PublicKey) -> Id {
+    id(&format!("pcl_{}", key.kid().hex()))
+}
+
 impl FakeHome {
     /// The home at `home`, for the device of `key`.
     pub fn new(home: Home, key: PublicKey) -> Self {
         Self {
             home,
             key,
+            before: Vec::new(),
             installation: SigningKey::from_bytes(&[9; 32]),
             lets: Lets::In,
             is_slow: false,
@@ -101,12 +116,20 @@ impl FakeHome {
             ticket: None,
             open: Vec::new(),
             heard: Vec::new(),
+            names: Some(Ok(super::directory())),
+            texts: Vec::new(),
         }
     }
 
     /// What the home calls the device.
     pub fn client(&self) -> Id {
-        id(&format!("pcl_{}", self.key.kid().hex()))
+        client_of(&self.key)
+    }
+
+    /// The device has another key from here on, which its account lists too.
+    pub fn meets(&mut self, key: PublicKey) {
+        let before = std::mem::replace(&mut self.key, key);
+        self.before.push(before);
     }
 
     fn draws(&mut self) -> [u8; 32] {
@@ -115,11 +138,15 @@ impl FakeHome {
     }
 
     fn binding(&self) -> Binding {
+        self.binding_of(self.key)
+    }
+
+    fn binding_of(&self, key: PublicKey) -> Binding {
         Binding {
             home: self.home.clone(),
             athanor: id("ath_1"),
-            client_id: self.client(),
-            device_key: self.key.0,
+            client_id: client_of(&key),
+            device_key: key.0,
         }
     }
 
@@ -163,6 +190,7 @@ impl FakeHome {
 
     /// Everything the home says to what the device said.
     pub fn hears(&mut self, text: &str) -> Vec<String> {
+        self.texts.push(text.to_owned());
         let message = json::read(text.as_bytes()).expect("a device says JSON");
         let message = FromDevice::read(&message).expect("a device's message");
         self.heard.push(message.kind().to_owned());
@@ -212,9 +240,16 @@ impl FakeHome {
                 }
             }
             FromDevice::Renew { client_id, .. } => {
-                assert_eq!(client_id, self.client());
+                // It asks for the key that the name is of, whoever says it.
+                let is_its = |key: &&PublicKey| client_of(key) == client_id;
+                let key = *[self.key]
+                    .iter()
+                    .chain(&self.before)
+                    .find(is_its)
+                    .expect("a device that is let in");
+                let binding = self.binding_of(key);
                 let nonce = self.draws();
-                let challenge = Challenge::issue(self.binding(), Purpose::Renew, nonce, NOW);
+                let challenge = Challenge::issue(binding, Purpose::Renew, nonce, NOW);
                 self.renewing = Some(challenge.clone());
                 vec![FromHome::Challenge(Box::new(challenge))]
             }
@@ -315,7 +350,7 @@ pub fn at_the_doors(
         };
         let door = doors.get_mut(home.as_str()).expect("a home there is");
         next.extend(match net {
-            Net::Look => homes.looked(&home, Some(Ok(super::directory())), now),
+            Net::Look => homes.looked(&home, door.names.clone(), now),
             Net::Dial(socket) if socket.line == Line::Device => homes.opened(&home, socket, now),
             Net::Send(socket, Text(text)) if socket.line == Line::Device => {
                 let said = door.hears(&text).into_iter();
