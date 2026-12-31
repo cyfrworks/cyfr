@@ -75,7 +75,7 @@ pub mod entry {
             ),
             title: "Use this version",
             sentence: Some(
-                "What you always allowed it goes on with another version from the same maker. What that version asks for beyond it, it asks you.",
+                "What you always allowed it goes on with another version from the same maker. Where that version asks for something else, it asks you.",
             ),
         };
         type Args = EntryActivateArgs;
@@ -155,7 +155,7 @@ pub mod entry {
             ),
             title: "Switch this off",
             sentence: Some(
-                "It is not used until you choose a version again, unless something names one of its versions exactly, and what you always allowed it is forgotten. Every version stays.",
+                "It is not used until you choose a version again, unless something names one of its versions exactly. What you always allowed it is forgotten. Every version stays.",
             ),
         };
         type Args = EntryDeactivateArgs;

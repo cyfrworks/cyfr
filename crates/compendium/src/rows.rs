@@ -11,6 +11,7 @@ use arca::{
     StorageAllowance, StoreError, Value,
 };
 use prima::digest::Digest;
+use prima::entry::compare_versions;
 use prima::{Class, EntryRef, Reason, Refusal, Revision, ScopeSet};
 use sanctum::cards::Code;
 
@@ -24,9 +25,9 @@ use crate::manifest::Manifest;
 use crate::scroll::{self, ScrollFile};
 use crate::tables::{
     ACTIVATION, ACTIVE_VERSION, ADD_ACTIVATION, ADD_CHANGES, ADD_CHOSEN, ADD_ENTRY, ADD_SEEDED,
-    ADD_SHIPPED, ADD_VERSION, CHOSEN, CompendiumTables, DIGESTS, DROP_ACTIVATION, DROP_CHANGES,
-    ENTRIES, ENTRY, MANIFESTS, SEEDED, SET_ACTIVATION, SET_ASIDE, SET_CHANGES, SETS_ASIDE, SHIPPED,
-    TOUCH_ENTRY, VERSION, VERSIONS,
+    ADD_SHIPPED, ADD_VERSION, CompendiumTables, DIGESTS, DROP_ACTIVATION, DROP_CHANGES,
+    DROP_CHOSEN_VERSION, ENTRIES, ENTRY, MANIFESTS, SEEDED, SET_ACTIVATION, SET_ASIDE, SET_CHANGES,
+    SETS_ASIDE, SHIPPED, TOUCH_ENTRY, VERSION, VERSIONS,
 };
 use crate::version::{Origin, Provenance, Version};
 
@@ -240,6 +241,8 @@ pub(crate) struct Listed {
     pub(crate) manifest: Digest,
     /// To whoever is asked for leave by it.
     pub(crate) code: Code,
+    /// Whose it is, as a person reads it.
+    pub(crate) maker: String,
     pub(crate) origin: Origin,
     /// As its provenance has it (`Provenance::pulled`).
     pub(crate) pulled: Option<(Digest, bool)>,
@@ -256,6 +259,7 @@ impl Record for Listed {
             version: row.text("version")?.to_owned(),
             manifest,
             code: code_of(&entry, manifest, (&from, chosen(row)?)),
+            maker: from.maker(),
             origin: from.origin(),
             pulled: from.pulled(),
             stored_at: row.count("stored_at")?,
@@ -268,8 +272,14 @@ impl Record for Listed {
 pub(crate) fn versions(rows: &impl ScopedRead, entry: &EntryRef) -> Result<Vec<Listed>, Refusal> {
     let name = entry.unversioned().to_string();
     let mut listed: Vec<Listed> = rows.many(VERSIONS, [("entry", Value::Text(&name))])?;
-    listed.sort_by(|a, b| prima::entry::compare_versions(&b.version, &a.version));
+    listed.sort_by(|a, b| compare_versions(&b.version, &a.version));
     Ok(listed)
+}
+
+/// The code of every version of `entry`.
+pub(crate) fn codes(rows: &impl ScopedRead, entry: &EntryRef) -> Result<Vec<Code>, Refusal> {
+    let versions = versions(rows, entry)?.into_iter();
+    Ok(versions.map(|it| it.code).collect())
 }
 
 /// An entry as a list of them has it.
@@ -723,8 +733,8 @@ pub(crate) fn change(
 }
 
 /// Has `version`, which `rows` hold, run as `next` says, in place of
-/// `before`, and be a version that was chosen from then on. Whoever is asked by
-/// another version is owed word of it. What was changed of the defaults stays as
+/// `before`, and be a version that was chosen from then on, as no later one is
+/// any more. Whoever is asked by another version is owed word of it. What was changed of the defaults stays as
 /// it is (`change`).
 pub(crate) fn activate(
     rows: &impl ScopedTx,
@@ -746,13 +756,23 @@ pub(crate) fn activate(
     };
     rows.run(change, row)?;
     if before.is_none_or(|before| before.active.version != next.active.version) {
-        let at = [row[0], row[1]];
-        let chosen: Option<Count> = rows.one(CHOSEN, at)?;
-        if chosen.is_none_or(|it| it.0 == 0) {
-            rows.run(ADD_CHOSEN, at)?;
+        let versions = versions(rows, &version.entry)?;
+        let is_chosen = |it: &Listed| it.code.tool.is_some();
+        let now = &next.active.version;
+        if !versions
+            .iter()
+            .any(|it| it.version == *now && is_chosen(it))
+        {
+            rows.run(ADD_CHOSEN, [row[0], row[1]])?;
+        }
+        // Whoever goes back turns away from every later one.
+        let is_later = |it: &&Listed| compare_versions(&it.version, now).is_gt();
+        for later in versions.iter().filter(is_later).filter(|it| is_chosen(it)) {
+            let at = [row[0], ("version", Value::Text(&later.version))];
+            rows.run(DROP_CHOSEN_VERSION, at)?;
         }
         let ran = |listed: &Listed| before.is_some_and(|it| it.active.version == listed.version);
-        let replaced = versions(rows, &version.entry)?.into_iter().find(ran);
+        let replaced = versions.into_iter().find(ran);
         let activated = EntryActivated {
             entry: version.entry.clone(),
             manifest: version.digest,

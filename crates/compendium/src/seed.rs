@@ -21,7 +21,7 @@ use prima::task::{BoxFuture, Canceller, Exit, Token};
 use prima::{AthanorId, Class, EntryRef, Reason, Refusal, ScopeSet};
 use sanctum::{ATHANOR_FOLLOW, ATHANOR_MADE, Bringing, Entered, Followed, Following, Unfollowed};
 
-use crate::activation::Active;
+use crate::activation::{Active, Release};
 use crate::bundle::Files;
 use crate::component::{MAX_REAGENT_BYTES, WIT_BOUNDS};
 use crate::entries::{Entries, fits};
@@ -301,7 +301,12 @@ impl Seed {
             }
             match met {
                 Met::New => runs(&rows, one)?,
-                Met::Another | Met::Held => drop(Entries::follow(&rows, &one.0)?),
+                Met::Another | Met::Held => {
+                    if Entries::follow(&rows, &one.0)? == Release::Advance {
+                        let codes = rows::codes(&rows, one.entry())?;
+                        self.core.sanctum.cards().chosen(tx, grant, &codes)?;
+                    }
+                }
                 Met::Theirs => {}
             }
         }

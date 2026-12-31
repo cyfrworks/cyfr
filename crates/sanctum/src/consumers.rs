@@ -85,10 +85,10 @@ fn athanor_of(record: &Delivered<'_>) -> Option<AthanorId> {
     }
 }
 
-/// Withdraws what the version waits for that another one took the place of, and
-/// has what the one that is used now asked before it was chosen be the tool's.
-/// What its person always allows the tool holds for both. An entry that is
-/// switched off or removed loses that as it is (`Cards::ends`).
+/// Withdraws what the version waits for that another one took the place of. What
+/// its person always allows the tool stays, and which versions are that was said
+/// as the other was chosen (`Cards::chosen`). An entry that is switched off or
+/// removed loses all of it as it is (`Cards::ends`).
 pub(crate) struct EntryChanges(Arc<Core>);
 
 impl EntryChanges {
@@ -136,9 +136,6 @@ impl Consumer for EntryChanges {
         let over = replaced.filter(|it| in_use.is_none_or(|code| code.manifest != *it));
         if let Some(over) = over {
             deck::withdraw_code(&rows, athanor, |it| it == over)?;
-        }
-        if let Some(code) = in_use {
-            deck::is_chosen(&rows, athanor, code)?;
         }
         Ok(Reaction::Done)
     }

@@ -1623,6 +1623,14 @@ impl EntryFacts for Nothing {
     ) -> Result<Option<crate::cards::Code>, Refusal> {
         Ok(None)
     }
+
+    fn makers(
+        &self,
+        _rows: &arca::AthanorRead<'_, '_>,
+        _entry: &EntryRef,
+    ) -> Result<Vec<(Digest, String)>, Refusal> {
+        Ok(Vec::new())
+    }
 }
 
 impl ToolProxy for Nothing {

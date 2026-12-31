@@ -15,11 +15,12 @@ INSERT INTO compendium_chosen (athanor_id, entry, version)
     SELECT athanor_id, entry, version FROM compendium_activations;
 
 -- A version that was let in by a signature says by whose key. Of those that are
--- here it is not known: they are of no key there is, and so another tool than
--- one that is signed by a key, or by none.
+-- here nobody wrote down which it was, and it may not be the same for two of
+-- them: each has its own release's digest in the place of one, and is no other's
+-- tool.
 UPDATE compendium_versions SET
     provenance = substr(provenance, 1, length(provenance) - 1)
-        || ',"signer":"sha256:0000000000000000000000000000000000000000000000000000000000000000"}',
+        || ',"signer":"' || json_extract(provenance, '$.digest') || '"}',
     stored_bytes = stored_bytes + length(
-        ',"signer":"sha256:0000000000000000000000000000000000000000000000000000000000000000"')
+        ',"signer":"' || json_extract(provenance, '$.digest') || '"')
     WHERE json_extract(provenance, '$.signature') IS NOT NULL;

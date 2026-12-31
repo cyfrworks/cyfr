@@ -229,6 +229,15 @@ impl EntryFacts for Facts {
     ) -> Result<Option<Code>, Refusal> {
         Ok(self.0.held(entry).map(|held| held.code()))
     }
+
+    fn makers(
+        &self,
+        _rows: &AthanorRead<'_, '_>,
+        _entry: &EntryRef,
+    ) -> Result<Vec<(Digest, String)>, Refusal> {
+        // All it has is from one.
+        Ok(Vec::new())
+    }
 }
 
 /// Stores `shipped` in `athanor`, and has each run there that nothing of its entry

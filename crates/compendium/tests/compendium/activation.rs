@@ -23,7 +23,10 @@ use prima::digest::Digest;
 use prima::{Actor, AthanorId, CardId, Generation, Operation, Refusal, RunId};
 use sanctum::cards::{Checked, Code, Line, LineKind};
 use sanctum::ops::system::Verdict;
-use sanctum::ops::{SystemSettle, SystemSettleArgs};
+use sanctum::ops::{
+    SystemAnswers, SystemAnswersAnswer, SystemAnswersArgs, SystemHandlers, SystemSettle,
+    SystemSettleArgs,
+};
 use sanctum::testing::{
     Directory, LiveGate, NoQuota, Outside, Parts, alice, athanor_kept, card_stands, card_state,
     entry_changed, numbered,
@@ -221,6 +224,17 @@ impl Live {
         Waits { open, left }
     }
 
+    /// Whom its person always allows something, in order.
+    async fn allowed(&self) -> Vec<String> {
+        let args = SystemAnswersArgs { after: None };
+        let call = self.admitted::<SystemAnswers>(args).await;
+        let SystemAnswersAnswer::Answers { answers, .. } =
+            SystemHandlers::answers(&*self.sanctum, call).await.unwrap();
+        let mut callers: Vec<_> = answers.into_iter().map(|it| it.caller).collect();
+        callers.sort();
+        callers
+    }
+
     async fn stand(&self, waits: &Waits) -> [&'static str; 2] {
         let state = |card| card_state(&self.sanctum, card);
         [state(waits.open).await, state(waits.left).await]
@@ -400,18 +414,84 @@ async fn a_version_that_nobody_chose_asks_each_time() {
     let waits = home.waits(NEXT).await;
     assert!(home.is_allowed(TOOL, ALWAYS).await);
 
+    // From that commit on, before anybody has heard of it.
     home.activates(NEXT).await;
     assert!(home.is_allowed(NEXT, ALWAYS).await);
-    home.hears().await;
     assert_eq!(home.stand(&waits).await, WAITS);
     home.says(waits.left, Verdict::AllowAlways).await.unwrap();
-    // It was chosen once, and is the tool wherever it is named from then on.
-    home.activates(ONE).await;
     home.hears().await;
+    // The one before was chosen too, and is the tool wherever it is named.
     for named in [ONE, NEXT] {
         assert!(home.is_allowed(named, ALWAYS).await, "{named}");
         assert!(home.is_allowed(named, "left.example").await, "{named}");
     }
+}
+
+/// Whoever goes back to a version turns away from every later one: that asks for
+/// everything again, wherever it is named, until it is chosen anew. What waits
+/// for it is allowed once alone from then on. An older one goes on.
+#[tokio::test]
+async fn a_version_that_its_person_went_back_from_is_allowed_nothing_any_more() {
+    const LAST: &str = "r:local.over:10.0.0";
+    let home = Live::new().await;
+    for named in [ONE, NEXT, LAST] {
+        home.holds(named).await;
+        home.activates(named).await;
+        home.hears().await;
+    }
+    home.always(ONE).await;
+    let waits = home.waits(LAST).await;
+
+    home.activates(NEXT).await;
+    let refused = home.says(waits.open, Verdict::AllowAlways).await;
+    assert_eq!(refused, Err("version_not_chosen".to_owned()));
+    home.hears().await;
+    for (named, goes_on) in [(TOOL, true), (ONE, true), (NEXT, true), (LAST, false)] {
+        assert_eq!(home.is_allowed(named, ALWAYS).await, goes_on, "{named}");
+    }
+    // What is allowed since is allowed to none of what was turned away from.
+    home.activates(ONE).await;
+    let since = home.raises(ONE, "since.example").await;
+    home.says(since, Verdict::AllowAlways).await.unwrap();
+    for named in [NEXT, LAST] {
+        assert!(!home.is_allowed(named, "since.example").await, "{named}");
+        assert!(!home.is_allowed(named, ALWAYS).await, "{named}");
+    }
+    home.activates(LAST).await;
+    for (named, goes_on) in [(LAST, true), (ONE, true), (NEXT, false)] {
+        assert_eq!(
+            home.is_allowed(named, "since.example").await,
+            goes_on,
+            "{named}"
+        );
+    }
+}
+
+/// Where versions from two makers were chosen by one name, the list of what is
+/// always allowed says whose each is, and says it of no other entry.
+#[tokio::test]
+async fn two_tools_of_one_name_are_told_apart_by_whose_they_are() {
+    let home = Live::new().await;
+    home.holds(BESIDE).await;
+    home.always(BESIDE).await;
+    home.keeps(ONE, pulled("registry.example", None)).await;
+    home.activates(ONE).await;
+    home.always(ONE).await;
+    assert_eq!(home.allowed().await, ["r:local.beside", TOOL]);
+    home.keeps(NEXT, pulled("registry.example", Some("one")))
+        .await;
+    assert_eq!(home.allowed().await, ["r:local.beside", TOOL]);
+    home.activates(NEXT).await;
+    home.always(NEXT).await;
+    let key = &Digest::of(b"one").hex()[..16];
+    assert_eq!(
+        home.allowed().await,
+        [
+            "r:local.beside".to_owned(),
+            format!("{TOOL}, from https://registry.example, by the key {key},"),
+            format!("{TOOL}, from https://registry.example, held to no key,"),
+        ]
+    );
 }
 
 /// What comes by the name of a tool from another place, or signed by another key,

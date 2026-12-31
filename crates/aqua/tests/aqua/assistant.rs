@@ -232,6 +232,14 @@ impl EntryFacts for Uses {
         assert_eq!(entry.to_string(), "r:local.openai");
         Ok(self.0.lock().unwrap().map(Code::whole))
     }
+
+    fn makers(
+        &self,
+        _: &AthanorRead<'_, '_>,
+        _: &EntryRef,
+    ) -> Result<Vec<(Digest, String)>, Refusal> {
+        Ok(Vec::new())
+    }
 }
 
 /// Whoever has one of their crew go by the version in use names the one they

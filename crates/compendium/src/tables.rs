@@ -115,9 +115,9 @@ arca::statements! { CompendiumTables;
         set "activation_revision = :activation_revision, revision = revision + 1"
         where "entry = :entry";
     DROP_ACTIVATION = delete compendium_activations where "entry = :entry";
-    CHOSEN = query "SELECT count(*) AS n FROM own_compendium_chosen c WHERE c.entry = :entry AND c.version = :version";
     ADD_CHOSEN = insert compendium_chosen (entry, version);
     DROP_CHOSEN = delete compendium_chosen where "entry = :entry";
+    DROP_CHOSEN_VERSION = delete compendium_chosen where "entry = :entry AND version = :version";
     ADD_CHANGES = insert compendium_changes (entry, changes, source_scopes, used_addresses, told_addresses, stored_bytes);
     SET_CHANGES = update compendium_changes
         set "changes = :changes, source_scopes = :source_scopes, used_addresses = :used_addresses, told_addresses = :told_addresses, stored_bytes = :stored_bytes"

@@ -1463,6 +1463,19 @@ impl Cards {
         deck::forgets(&self.core.rows_mut(tx), owner.athanor(), entry, doing)
     }
 
+    /// Has what waits for an answer say of each of `versions`, all there are of an
+    /// entry of `owner`'s of which one was chosen in `tx`, which tool it is from
+    /// then on, or that it is none: what was asked before is always allowed, or
+    /// is allowed once alone, as what is asked after.
+    pub fn chosen<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        owner: &AthanorGrant<'x>,
+        versions: &[Code],
+    ) -> Result<(), Refusal> {
+        deck::are_now(&self.core.rows_mut(tx), owner.athanor(), versions)
+    }
+
     /// Takes back all that `owner` always allowed the entry of `versions`, all
     /// there are of it, which is removed or switched off in `tx`, and withdraws
     /// what any of them waits for: whichever is used by that name from then on

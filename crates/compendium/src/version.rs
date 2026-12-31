@@ -224,6 +224,27 @@ impl Provenance {
         Digest::of(named.as_bytes())
     }
 
+    /// The same hands, as a person reads them.
+    pub(crate) fn maker(&self) -> String {
+        match self {
+            Self::Seed {} => "CYFR's own release".to_owned(),
+            Self::Built { .. } | Self::Forked { .. } => {
+                "This CYFR, where you or your Aqua made it".to_owned()
+            }
+            Self::Pulled {
+                registry,
+                digest,
+                signer,
+                ..
+            } => match signer {
+                None => format!("{registry}, held to no key"),
+                // It was let in before anybody wrote down by which.
+                Some(key) if key == digest => format!("{registry}, by a key that is not known"),
+                Some(key) => format!("{registry}, by the key {}", &key.hex()[..16]),
+            },
+        }
+    }
+
     /// Of a version that came from a registry: the digest of its image
     /// manifest, and whether it was let in by a signature.
     pub(crate) const fn pulled(&self) -> Option<(Digest, bool)> {
@@ -409,6 +430,18 @@ mod tests {
             tools.extend([tool, first.tool(&at("r:alice.b:1.0.0"))]);
         }
         assert_eq!(tools.len(), 2 * hands.len(), "no two hands make one tool");
+        // Nor do two read alike.
+        let makers: HashSet<_> = hands.iter().map(|[it, _]| it.maker()).collect();
+        assert_eq!(makers.len(), hands.len(), "{makers:?}");
+        let unknown = Provenance::Pulled {
+            registry: here.to_owned(),
+            repository: "alice/r/a".to_owned(),
+            digest: Digest::of(b"1"),
+            signature: Some("a bundle".to_owned()),
+            signer: Some(Digest::of(b"1")),
+        };
+        let said = "https://registry.example, by a key that is not known";
+        assert_eq!(unknown.maker(), said);
     }
 
     #[test]

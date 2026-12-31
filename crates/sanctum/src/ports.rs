@@ -166,6 +166,15 @@ pub trait EntryFacts: Send + Sync {
     /// names, or none where they use none.
     fn in_use(&self, rows: &AthanorRead<'_, '_>, entry: &EntryRef)
     -> Result<Option<Code>, Refusal>;
+
+    /// Each tool that the versions of `entry` are which were chosen, and whose it
+    /// is, as a person reads that. There is one, unless versions from other
+    /// hands came by its name.
+    fn makers(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        entry: &EntryRef,
+    ) -> Result<Vec<(Digest, String)>, Refusal>;
 }
 
 /// What Opus knows of a tool an outside server offers.

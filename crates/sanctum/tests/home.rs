@@ -112,6 +112,8 @@ const WEATHER: &str = "r:local.weather-lookup:0.5.0";
 const REAGENT: &str = "r:local.http:2.0.4";
 /// The same, whichever version of it.
 const TOOL: &str = "r:local.http";
+/// What a card says beside what is always allowed to it.
+const VERSIONS: &str = "In every version of r:local.http that you use from the same maker, also one that your Aqua makes";
 /// What a test's teller seals a secret into.
 const SEALED: &str = "sealed-by-the-teller";
 
@@ -272,6 +274,14 @@ impl EntryFacts for Reagents {
             .iter()
             .any(|held| held == entry || held.unversioned() == *entry);
         Ok(held.then(|| Code::whole(manifest())))
+    }
+
+    fn makers(
+        &self,
+        _rows: &AthanorRead<'_, '_>,
+        _entry: &EntryRef,
+    ) -> Result<Vec<(Digest, String)>, Refusal> {
+        Ok(Vec::new())
     }
 }
 
@@ -2007,6 +2017,7 @@ async fn a_line_is_asked_once_and_answered_by_its_person() {
             "Always allows",
             "Reach example.com over https, for GET requests",
         ),
+        ("Always means", VERSIONS),
     ];
     assert_eq!(facts, asked);
     assert_eq!((shown.signing, shown.deadline), (None, None));

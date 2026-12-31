@@ -178,7 +178,7 @@ export const operations = {
         "changes": "Changed defaults",
         "entry": "Entry"
       },
-      "sentence": "What you always allowed it goes on with another version from the same maker. What that version asks for beyond it, it asks you.",
+      "sentence": "What you always allowed it goes on with another version from the same maker. Where that version asks for something else, it asks you.",
       "title": "Use this version"
     }
   },
@@ -188,7 +188,7 @@ export const operations = {
       "labels": {
         "entry": "Entry"
       },
-      "sentence": "It is not used until you choose a version again, unless something names one of its versions exactly, and what you always allowed it is forgotten. Every version stays.",
+      "sentence": "It is not used until you choose a version again, unless something names one of its versions exactly. What you always allowed it is forgotten. Every version stays.",
       "title": "Switch this off"
     }
   },

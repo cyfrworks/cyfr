@@ -271,7 +271,8 @@ impl Entries {
         });
         let allowance = self.core.blobs.allowance(payer.await?).await?;
         let activated = self.core.store().write(Lane::Normal, move |tx| {
-            let rows = tx.athanor(&op.enter(tx)?);
+            let grant = op.enter(tx)?;
+            let rows = tx.athanor(&grant);
             let entry = &op.args().entry;
             has_read(&op, &drew_on(&rows, entry)?);
             let held = core.held(&rows, entry)?;
@@ -339,7 +340,10 @@ impl Entries {
             {
                 elsewhere = elsewhere.than_itself(&sends, &did);
             }
+            let listed = rows::versions(&rows, entry)?;
             let mut asks = activating(&held, before.as_ref(), &next, said, &elsewhere)?;
+            asks.facts
+                .extend(allowed_by(&held, before.as_ref(), &listed));
             if !unused.is_empty() {
                 let label = "Changed, and unused by this version";
                 asks.facts.extend(Fact::names(label, &unused));
@@ -364,6 +368,7 @@ impl Entries {
             }
             rows::change(&rows, entry, stood, now, &allowance)?;
             rows::activate(&rows, &held.manifest, before.as_ref(), &next)?;
+            cards.chosen(tx, &grant, &rows::codes(&rows, entry)?)?;
             Ok(chosen(next.active.revision))
         });
         activated.await
@@ -660,9 +665,14 @@ fn activating(
         } = it.active.clone();
         (version, revision.0, changed(it))
     };
-    let this = (held.manifest.digest, held.artifact);
+    let entry = &held.manifest.entry;
+    let whose = held.provenance.tool(entry);
+    let this = (held.manifest.digest, held.artifact, whose);
     let said = (this, before.map(stands), changed(next), elsewhere);
-    let mut facts = vec![Fact::written("Version", &next.active.version)];
+    let mut facts = vec![
+        Fact::written("Version", &next.active.version),
+        Fact::said("From", held.provenance.maker()),
+    ];
     if let Some(before) = before {
         facts.push(Fact::written("Runs now", &before.active.version));
     }
@@ -678,6 +688,29 @@ fn activating(
         *is = elsewhere.is_any();
     }
     Ok(asks)
+}
+
+/// Whether what its person always allowed goes on as `held` runs in the place of
+/// `before`, of all the `versions` there are. Nothing but a reagent asks for
+/// anything, and where none ran nothing is allowed.
+fn allowed_by(held: &Held, before: Option<&Activated>, versions: &[Listed]) -> Option<Fact> {
+    let entry = &held.manifest.entry;
+    if entry.kind != EntryKind::Reagent {
+        return None;
+    }
+    let ran = &before?.active.version;
+    let ran = versions.iter().find(|it| it.version == *ran)?.code.tool;
+    let tool = Some(held.provenance.tool(entry));
+    let said = if ran == tool {
+        "Goes on: the version you use now is from the same maker."
+    } else if versions.iter().any(|it| it.code.tool == tool) {
+        "What you allowed the version you use now does not go on: it is from another maker. What \
+         you allowed those from this one before holds again."
+    } else {
+        "Does not go on: the version you use now is from another maker. This one asks you for \
+         everything."
+    };
+    Some(Fact::said("What you always allowed", said))
 }
 
 /// What is shown of a scroll beside its version: of exactly which files the

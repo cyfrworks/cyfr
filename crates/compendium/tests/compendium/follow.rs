@@ -962,8 +962,8 @@ const LATER: [(&str, &str); 8] = [
 const SOURCES: &str = "source_scopes TEXT NOT NULL DEFAULT '[]'";
 
 /// A home from before a version said whether anybody chose it knows it of those
-/// that run, and of no other. One that was let in by a signature is of a key that
-/// nothing else is of, since nobody wrote down which it was.
+/// that run, and of no other. One that was let in by a signature is a tool of its
+/// own, since nobody wrote down whose key that was, and it may not be another's.
 #[tokio::test]
 async fn a_home_from_before_versions_were_chosen_knows_it_of_those_that_run() {
     let place = Place::new();
@@ -980,21 +980,22 @@ async fn a_home_from_before_versions_were_chosen_knows_it_of_those_that_run() {
         ..now
     };
     place.opens_with(before, &[]).closes().await;
-    let digest = Digest::of(b"it");
-    let pulled = |more: &str| {
+    let [first, second] = [Digest::of(b"first"), Digest::of(b"second")];
+    let pulled = |digest: Digest, more: &str| {
         format!(
             r#"{{"origin":"pulled","registry":"https://a.example","repository":"alice/r/a","digest":"{digest}"{more}}}"#
         )
     };
-    let signed = pulled(r#","signature":"{\"mediaType\":\"a bundle\"}""#);
+    let signature = r#","signature":"{\"mediaType\":\"a bundle\"}""#;
     by_hand(
         &place.0,
         "INSERT INTO compendium_entries (athanor_id, entry, origin, revision)
          VALUES ('one', 'r:alice.a', 'pulled', 1), ('other', 'r:alice.a', 'pulled', 1)",
     );
     for (athanor, version, from) in [
-        ("one", "1.0.0", &signed),
-        ("one", "2.0.0", &pulled("")),
+        ("one", "1.0.0", &pulled(first, signature)),
+        ("one", "2.0.0", &pulled(second, "")),
+        ("one", "3.0.0", &pulled(second, signature)),
         ("other", "1.0.0", &r#"{"origin":"seed"}"#.to_owned()),
     ] {
         let row = format!(
@@ -1033,12 +1034,12 @@ async fn a_home_from_before_versions_were_chosen_knows_it_of_those_that_run() {
             (row[0].1.as_str(), signer.map(|key| key.hex()))
         })
         .collect();
-    let none_known = Some("0".repeat(64));
     assert_eq!(
         read,
         [
-            ("one 1.0.0 1", none_known),
+            ("one 1.0.0 1", Some(first.hex())),
             ("one 2.0.0 0", None),
+            ("one 3.0.0 0", Some(second.hex())),
             ("other 1.0.0 0", None)
         ]
     );

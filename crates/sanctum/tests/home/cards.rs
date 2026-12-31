@@ -368,6 +368,9 @@ async fn a_line_of_each_kind_is_asked_answered_left_and_withdrawn() {
         assert_eq!((shown.state, shown.link.as_ref()), (CardState::Open, None));
         let mut whole = kind.shown.clone();
         whole.push(("Always allows", kind.about, false));
+        // An Aqua has no versions.
+        let of_tool = (!kind.of_turn).then_some(("Always means", VERSIONS, false));
+        whole.extend(of_tool);
         assert_eq!(facts(&shown), whole, "{on}");
 
         // Denied, and allowed once.
@@ -489,7 +492,7 @@ async fn an_answer_is_for_every_version_of_a_tool_but_one_that_nobody_chose() {
                     .all(|(label, ..)| *label != "Always allows")
             );
             let sentence = shown.sentence.unwrap();
-            let when = "You can always allow it once you use this version.";
+            let when = "After you choose this version you can always allow it.";
             assert!(sentence.ends_with(when), "{on}: {sentence}");
             let refused = at(Class::Forbidden, "version_not_chosen", Stage::Handler);
             assert_eq!(
@@ -509,6 +512,79 @@ async fn an_answer_is_for_every_version_of_a_tool_but_one_that_nobody_chose() {
         answer(home.forget(&me, id_of(stands)).await);
         asked_card(home.checks(by(8, "2.0.0", Some("tool"))).await);
     }
+}
+
+/// As a version is chosen, what waits for it says which tool it is from then on,
+/// and what waits for one that is chosen no more that it is none: the card may be
+/// always allowed then, or may not, and whoever saw it before looks again.
+#[tokio::test]
+async fn a_card_that_waits_is_of_the_tool_its_version_is_now() {
+    let (home, me) = home_that_asks().await;
+    let version = |of: &str, is_chosen: bool| Code {
+        manifest: Digest::of(of.as_bytes()),
+        tool: is_chosen.then(|| Digest::of(b"a tool")),
+    };
+    let asked = async |number, code| {
+        let line = asks(&me, number, "", gets("open.example"));
+        asked_card(home.checks(Line { code, ..line }).await)
+    };
+    let first = asked(1, version("1.0.0", false)).await;
+    let second = asked(2, version("2.0.0", true)).await;
+    let beside = asked(3, version("another's", false)).await;
+    let once = [Verdict::Deny, Verdict::AllowOnce];
+    let all = [Verdict::Deny, Verdict::AllowOnce, Verdict::AllowAlways];
+    let stands = async |card| {
+        let shown = home.card(&me, card).await;
+        (shown.verdicts, shown.revision)
+    };
+    assert_eq!(stands(first).await, (once.to_vec(), 0));
+    assert_eq!(stands(second).await, (all.to_vec(), 0));
+
+    let now = [version("1.0.0", true), version("2.0.0", false)];
+    let (gate, cards) = (home.sanctum.gate(), home.sanctum.cards());
+    let call = gate.admit::<Probe>(&me, raw(json!({}))).await.unwrap();
+    let chosen = home.sanctum.store().write(Lane::Normal, move |tx| {
+        let grant = call.enter(tx)?;
+        cards.chosen(tx, &grant, &now)
+    });
+    chosen.await.unwrap();
+    assert_eq!(stands(first).await, (all.to_vec(), 1));
+    assert_eq!(stands(second).await, (once.to_vec(), 1));
+    assert_eq!(stands(beside).await, (once.to_vec(), 0));
+    answer(home.says(&me, first, "allow_always").await);
+}
+
+/// What a tool may always use a credential for is the same however its manifest
+/// orders where that goes, and however often it says it.
+#[tokio::test]
+async fn an_answer_to_a_credentials_line_holds_however_a_manifest_orders_it() {
+    let home = home();
+    let me = home.alice().await;
+    let mut key = a_key("Key", "api_key", KEY, 1);
+    key["destination"]["hosts"] = json!(["api.example.com", "b.example.com"]);
+    key["destination"]["methods"] = json!(["GET", "POST"]);
+    home.stores(&me, key).await;
+    let line = |number: u64, hosts: &[&str], methods: &[Method]| {
+        let mut kind = credential("openai");
+        if let LineKind::Credential { destination, .. } = &mut kind {
+            let hosts = hosts.iter().map(|it| HostPattern::parse(it).unwrap());
+            destination.hosts = hosts.collect();
+            destination.methods = methods.to_vec();
+        }
+        asks(&me, number, "tool", kind)
+    };
+    let (one, other) = ("api.example.com", "b.example.com");
+    let first = line(1, &[one, other], &[Method::Get, Method::Post]);
+    home.asked_and(&me, first, "allow_always").await;
+    let again = [Method::Post, Method::Get, Method::Post];
+    assert!(is_allowed(
+        &home.checks(line(2, &[other, one, one], &again)).await
+    ));
+    // One that may send less by it asks all the same.
+    asked_card(
+        home.checks(line(3, &[one], &[Method::Get, Method::Post]))
+            .await,
+    );
 }
 
 /// What a tool is always allowed at a host is what its manifest named as it
@@ -559,7 +635,7 @@ async fn an_answer_to_a_request_is_for_the_methods_and_schemes_it_was_asked_with
     ] {
         let card = asked_card(home.checks(to(number, schemes, methods)).await);
         let shown = home.card(&me, card).await;
-        assert_eq!(facts(&shown).last(), Some(&("Always allows", about, false)));
+        assert!(facts(&shown).contains(&("Always allows", about, false)));
     }
 }
 
@@ -2059,7 +2135,7 @@ async fn what_an_outsider_wrote_is_shown_as_theirs_and_does_nothing() {
     long.facts = vec![fact("x".repeat(513))];
     assert_eq!(refused(home.checks(long).await), "line_not_shown");
     let mut many = asks(&me, 3, "code", drops());
-    many.facts = vec![fact("x".to_owned()); 29];
+    many.facts = vec![fact("x".to_owned()); 28];
     assert_eq!(refused(home.checks(many.clone()).await), "line_not_shown");
     many.facts.pop();
     let card = home.card(&me, asked_card(home.checks(many).await)).await;

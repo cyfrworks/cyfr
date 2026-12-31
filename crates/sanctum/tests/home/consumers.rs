@@ -52,6 +52,14 @@ impl EntryFacts for Active {
     ) -> Result<Option<Code>, Refusal> {
         Ok(*self.0.lock().unwrap())
     }
+
+    fn makers(
+        &self,
+        _rows: &AthanorRead<'_, '_>,
+        _entry: &EntryRef,
+    ) -> Result<Vec<(Digest, String)>, Refusal> {
+        Ok(Vec::new())
+    }
 }
 
 /// A home that hears what others owe.
@@ -157,35 +165,6 @@ async fn a_version_that_was_replaced_waits_for_nothing() {
         let line = of_code(&me, number, "always.example", code);
         assert!(matches!(home.checks(line).await, Checked::Allowed(_)));
     }
-}
-
-/// What a version asked before anybody chose it is allowed for good once it is
-/// used: its card says so from then on, and whoever saw the one before looks
-/// again.
-#[tokio::test]
-async fn what_a_version_asked_before_it_was_chosen_may_always_be_allowed_after() {
-    let (home, active) = hearing();
-    let home = &home;
-    let me = home.alice().await;
-    let other = version("0.1.0", false);
-    let card = home.checks(of_code(&me, 1, "open.example", version("2.0.0", false)));
-    let card = asked_card(card.await);
-    let of_other = asked_card(home.checks(of_code(&me, 2, "open.example", other)).await);
-    let may = async |card| home.card(&me, card).await.verdicts;
-    assert_eq!(may(card).await, [Verdict::Deny, Verdict::AllowOnce]);
-
-    let chosen = version("2.0.0", true);
-    *active.0.lock().unwrap() = Some(chosen);
-    owed(home, &me, 1, ENTRY_ACTIVATED, activated(chosen, None)).await;
-    heard(home).await;
-    let shown = home.card(&me, card).await;
-    assert_eq!((shown.state, shown.revision), (CardState::Open, 1));
-    let all = [Verdict::Deny, Verdict::AllowOnce, Verdict::AllowAlways];
-    assert_eq!(shown.verdicts, all);
-    assert_eq!(may(of_other).await, [Verdict::Deny, Verdict::AllowOnce]);
-    answer(home.says(&me, card, "allow_always").await);
-    let line = of_code(&me, 3, "open.example", version("1.0.0", true));
-    assert!(matches!(home.checks(line).await, Checked::Allowed(_)));
 }
 
 #[tokio::test]

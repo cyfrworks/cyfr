@@ -5,6 +5,7 @@
 //! reads through the transaction it is given.
 
 use arca::{AthanorGrant, AthanorRead, ReadTx};
+use prima::digest::Digest;
 use prima::{EntryRef, Refusal, Seq};
 use sanctum::cards::Code;
 use sanctum::{EntryFacts, Execution, ExecutionFences};
@@ -23,6 +24,19 @@ impl EntryFacts for Facts {
     ) -> Result<Option<Code>, Refusal> {
         let held = rows::find(rows, &entry.unversioned())?;
         Ok(held.map(|held| held.code()))
+    }
+
+    fn makers(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        entry: &EntryRef,
+    ) -> Result<Vec<(Digest, String)>, Refusal> {
+        let mut makers = Vec::new();
+        for it in rows::versions(rows, entry)? {
+            let of = it.code.tool.map(|tool| (tool, it.maker));
+            makers.extend(of.filter(|of| !makers.contains(of)));
+        }
+        Ok(makers)
     }
 }
 

@@ -12,6 +12,7 @@ use prima::chat::{CardFact, Credential, Platform};
 use prima::confirm::{Detail, Preview, Record, Reference};
 use prima::dest::{self, Destination, Method, Scheme, Target};
 use prima::digest::Digest;
+use prima::entry::EntryKind;
 use prima::identity::grammar::{self, Address, Home};
 use prima::identity::sign_in::{LIFETIME_MS, Purpose, Request, fragment};
 use prima::json::{self, Members, Value};
@@ -135,10 +136,11 @@ const EACH_TIME: Refusal = Refusal::new(
 );
 /// What is always allowed is allowed to a tool, and a version that nobody chose
 /// is none yet.
+const ONCE_CHOSEN: &str = "After you choose this version you can always allow it.";
 const NOT_CHOSEN: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("version_not_chosen"),
-    "You can always allow this once you use this version.",
+    ONCE_CHOSEN,
 );
 const NOT_SIGNED: Refusal = Refusal::new(
     Class::Conflict,
@@ -312,6 +314,9 @@ struct Always {
     /// reads them.
     caller: String,
     about: Vec<String>,
+    /// Which versions of what asks it holds for, where that has some.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    versions: Option<String>,
     /// The share its credential is used by, and how that credential stood.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     share: Option<ShareId>,
@@ -662,6 +667,9 @@ const RUN: &str = "run:";
 const TURN: &str = "turn:";
 /// The operation by which a turn deletes a file or a folder.
 const DELETING: &str = "file.delete";
+/// The operation by which it has a version of an entry used, which says what
+/// becomes of what that asks for.
+const CHOOSING: &str = "entry.activate";
 
 /// How the card of a line names who asked it: one attempt of a run, which is
 /// its fence, or a turn. A turn's fence rises with each of its steps, and it
@@ -979,6 +987,7 @@ pub(crate) fn item(
                 let about = always.about.iter();
                 let about = about.flat_map(|it| pieces("Always allows", it));
                 facts.extend(about.map(|(label, it)| fact(&label, it)));
+                facts.extend(always.versions.map(|it| fact("Always means", it)));
             }
             payload = shown.payload.filter(|_| waiting);
             let kind = match row.kind {
@@ -1044,8 +1053,11 @@ fn sentence_of_line(catalog: &Catalog, row: &CardRow) -> Option<String> {
         Some(LineName::Operation) => line.split(':').nth(1),
         _ => deletes.then_some(DELETING),
     };
+    // What an entry asks for is a reagent's: nothing else asks.
+    let entry = entry_of(line).and_then(|it| EntryRef::parse(it).ok());
+    let asks_nothing = entry.is_some_and(|it| it.kind != EntryKind::Reagent);
     let asks = if let Some(named) = named {
-        let named = OpName::parse(named);
+        let named = OpName::parse(named).filter(|it| !(asks_nothing && it.as_str() == CHOOSING));
         named.and_then(|name| catalog.operation(&name)?.sentence)
     } else {
         match card {
@@ -1061,7 +1073,7 @@ fn sentence_of_line(catalog: &Catalog, row: &CardRow) -> Option<String> {
     let over = asker_is_over(row).then_some(over);
     let always = match card {
         authority::Card::LineOnce => over.map(|_| "It is never allowed for good."),
-        _ if is_of_unchosen(row) => Some("You can always allow it once you use this version."),
+        _ if is_of_unchosen(row) => Some(ONCE_CHOSEN),
         _ => over.map(|_| "What you always allow holds for the next one."),
     };
     let said: Vec<_> = asks.into_iter().chain(over).chain(always).collect();
@@ -1965,7 +1977,13 @@ fn named(
                 let entry = &offer.entry;
                 attached(entry) && goes_in(entry, placement) && entry.destination.covers(&target)
             };
-            let where_to = serde_json::to_string(destination).map_err(|_| UNSHOWN)?;
+            // However its manifest orders them, and however often.
+            let mut destination = destination.clone();
+            destination.hosts.sort();
+            destination.hosts.dedup();
+            destination.methods.sort();
+            destination.methods.dedup();
+            let where_to = serde_json::to_string(&destination).map_err(|_| UNSHOWN)?;
             let where_to = Digest::of(where_to.as_bytes());
             let hosts: Vec<_> = destination.hosts.iter().map(ToString::to_string).collect();
             let hosts = hosts.join(", ");
@@ -1973,8 +1991,8 @@ fn named(
             // manifest and the credential's person let it go with.
             let kinds = |entry: &EntryRow| {
                 let both = |it: &&Method| entry.destination.methods.contains(it);
-                let both: BTreeSet<_> = destination.methods.iter().filter(both).collect();
-                joined(&both.into_iter().map(Method::word).collect::<Vec<_>>())
+                let both = destination.methods.iter().filter(both);
+                joined(&both.map(Method::word).collect::<Vec<_>>())
             };
             let way = |offer: Offer| Way {
                 line: credential_line(&offer.named(), &where_to),
@@ -2292,11 +2310,27 @@ fn own_answer(
     rows.answer_named(id)?.filter(holds).ok_or(NO_ANSWER)
 }
 
-/// The standing answers of `athanor`'s person after `after`, in the order
-/// they were given, and whether there are more.
+/// Whom `answer` is to, as its person reads it. An entry by its name, and by whose
+/// it is too where versions from other hands were chosen by that name: two
+/// answers of the same are of two tools then.
+fn is_to(core: &Core, own: &AthanorRead<'_, '_>, answer: &AnswerRow) -> Result<String, Refusal> {
+    let of_a_card = answer.caller.filter(|_| answer.definition.is_none());
+    let entry = EntryRef::parse(&answer.named).ok();
+    if let Some((tool, entry)) = of_a_card.zip(entry) {
+        let makers = core.entries.makers(own, &entry)?;
+        let maker = makers.iter().find(|(it, _)| *it == tool);
+        if let Some((_, maker)) = maker.filter(|_| makers.len() > 1) {
+            return Ok(format!("{}, from {maker},", answer.named));
+        }
+    }
+    Ok(answer.named.clone())
+}
+
+/// The standing answers of `athanor`'s person after `after`, in the order they
+/// were given, and whether there are more. `own` are the athanor's rows.
 pub(crate) fn answers(
-    rows: &Rows<'_, '_>,
-    athanor: AthanorId,
+    core: &Core,
+    (rows, athanor, own): (&Rows<'_, '_>, AthanorId, &AthanorRead<'_, '_>),
     after: &str,
     now: u64,
 ) -> Result<(Vec<system::Answer>, bool), Refusal> {
@@ -2310,9 +2344,9 @@ pub(crate) fn answers(
         })?;
         Ok(system::Answer {
             may_be_for_any: may_be_for_any(&row),
+            caller: is_to(core, own, &row)?,
             about: row.about,
             answer: row.id,
-            caller: row.named,
             line,
             until: row.until,
         })
@@ -2393,17 +2427,19 @@ pub(crate) fn withdraw_code(
     Ok(())
 }
 
-/// Has the cards that wait for what the version `code` asked before anybody had
-/// chosen it be of the tool it is: its person may always allow that from now on.
-pub(crate) fn is_chosen(
+/// Has the cards that wait for what any of `versions` asked be of the tool it is
+/// now, or of none.
+pub(crate) fn are_now(
     rows: &RowsMut<'_, '_>,
     athanor: AthanorId,
-    code: Code,
+    versions: &[Code],
 ) -> Result<(), Refusal> {
-    let before = |row: &CardRow| row.manifest == Some(code.manifest) && row.tool.is_none();
-    for mut row in rows.cards_waiting(athanor)?.into_iter().filter(before) {
-        row.tool = code.tool;
-        keep(rows, &mut row)?;
+    for mut row in rows.cards_waiting(athanor)? {
+        let now = versions.iter().find(|it| row.manifest == Some(it.manifest));
+        if let Some(code) = now.filter(|it| it.tool != row.tool) {
+            row.tool = code.tool;
+            keep(rows, &mut row)?;
+        }
     }
     Ok(())
 }
@@ -2819,7 +2855,13 @@ fn shown(
     };
     // One more for each thing that allowing it always would allow.
     let about = best.about.iter().map(|it| pieces("", it).count());
-    let takes = facts.len() + about.sum::<usize>();
+    let versions = line.entry.as_ref().map(|_| {
+        format!(
+            "In every version of {tool} that you use from the same maker, also one that your Aqua \
+             makes"
+        )
+    });
+    let takes = facts.len() + about.sum::<usize>() + usize::from(versions.is_some());
     if takes > MAX_FACTS || !facts.iter().all(bounded) {
         // Where it is mostly for how many read there, that is said.
         let readers = facts.iter().filter(|it| is_of(&it.label, flow::READ_BY));
@@ -2839,6 +2881,7 @@ fn shown(
         about: about
             .map(|it| shortened(&inert(it), MAX_ABOUT_CHARS))
             .collect(),
+        versions,
         share: best
             .offer
             .as_ref()

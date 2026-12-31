@@ -12,7 +12,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use arca::AthanorRead;
 use arca::testkit::Clock;
-use compendium::Shipped;
 use compendium::ops::registry::Registry;
 use compendium::ops::{
     BuildCompile, BuildHandlers, BuildValidate, EntryActivate, EntryDeactivate,
@@ -20,7 +19,8 @@ use compendium::ops::{
     EntryRemove, EntrySearch, RegistryAdd, RegistryHandlers, RegistryInspect, RegistrySearch,
     RegistrySet, SourceHandlers, SourceWrite,
 };
-use compendium::testkit::FakeBuilds;
+use compendium::testkit::{FakeBuilds, keeps};
+use compendium::{Provenance, Shipped};
 use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
 use prima::digest::Digest;
 use prima::op::{CameTo, TurnApproval};
@@ -993,8 +993,10 @@ async fn a_card_shows_what_of_a_scroll_would_run() {
         let digest = Shipped::read(&root, &named).unwrap().artifact().to_string();
         let call = activates("s:local.pack:1.1.0");
         let card = home.asked("entry.activate", &call).await;
-        let (title, _, facts) = home.shown(card).await;
+        let (title, sentence, facts) = home.shown(card).await;
         assert_eq!(title, "Use this version");
+        // It asks for nothing by itself: nobody is told that it will.
+        assert_eq!(sentence, None);
         let facts: Vec<_> = facts
             .iter()
             .skip(1)
@@ -1003,12 +1005,69 @@ async fn a_card_shows_what_of_a_scroll_would_run() {
         let of_any = vec![
             ("Entry?", "s:local.pack"),
             ("Version?", "1.1.0"),
+            ("From", "CYFR's own release"),
             ("Runs now?", "1.0.0"),
             ("Digest", digest.as_str()),
         ];
         assert_eq!(facts, [of_any, expected].concat());
         let may = home.first_card().await.verdicts;
         assert!(!may.contains(&system::Verdict::AllowAlways), "{may:?}");
+    }
+}
+
+/// The card on which a turn has a version used says whose that is, and whether
+/// what its person always allowed goes on with it. From another maker it asks for
+/// everything, or for what they had allowed no version from there before.
+#[tokio::test]
+async fn a_card_says_whose_a_version_is_and_whether_what_was_allowed_goes_on() {
+    let pulled = |key: Option<&[u8]>| Provenance::Pulled {
+        registry: "https://registry.example".to_owned(),
+        repository: "local/r/whose".to_owned(),
+        digest: Digest::of(b"its image"),
+        signature: key.map(|_| "a bundle".to_owned()),
+        signer: key.map(Digest::of),
+    };
+    let (open, held) = (pulled(None), pulled(Some(b"a key")));
+    let by_none = "https://registry.example, held to no key".to_owned();
+    let key = &Digest::of(b"a key").hex()[..16];
+    let by_key = format!("https://registry.example, by the key {key}");
+    let goes_on = "Goes on: the version you use now is from the same maker.";
+    let ends = "Does not go on: the version you use now is from another maker. This one asks you \
+                for everything.";
+    let holds_again = "What you allowed the version you use now does not go on: it is from another \
+                       maker. What you allowed those from this one before holds again.";
+    for (versions, whose, said) in [
+        (vec![&open, &open], &by_none, goes_on),
+        (vec![&held, &held], &by_key, goes_on),
+        (vec![&open, &held], &by_key, ends),
+        (vec![&held, &open], &by_none, ends),
+        (vec![&open, &held, &open], &by_none, holds_again),
+    ] {
+        let home = Turned::new().await;
+        let last = versions.len() - 1;
+        for (nth, from) in versions.into_iter().enumerate() {
+            let version = format!("{nth}.1.0");
+            let named = format!("r:local.whose:{version}");
+            let root = release("whose", "whose", &version, "");
+            let shipped = Shipped::read(&root, &entry(&named)).unwrap();
+            let kept = keeps(
+                &home.home.compendium,
+                athanor_of(me()),
+                shipped,
+                from.clone(),
+            );
+            kept.await.unwrap();
+            if nth < last {
+                home.does("entry.activate", activates(&named)).await;
+                continue;
+            }
+            let card = home.asked("entry.activate", &activates(&named)).await;
+            let (_, sentence, facts) = home.shown(card).await;
+            let of = |label: &str| facts.iter().find(|(it, _)| it == label).unwrap();
+            assert_eq!(of("From").1, *whose);
+            assert_eq!(of("What you always allowed").1, said);
+            assert!(sentence.unwrap().contains("from the same maker"));
+        }
     }
 }
 
@@ -1346,7 +1405,7 @@ async fn a_card_with_no_room_for_what_stays_is_put_without_it() {
     }
     home.does("entry.activate", sends("1.0.0", None)).await;
     // What was changed fills so many facts, whole.
-    for (pieces, stays) in [(25, 1), (26, 0)] {
+    for (pieces, stays) in [(23, 1), (24, 0)] {
         let memo = json!({ "memo": "a".repeat((pieces - 1) * 512 + 200) });
         let next = sends("2.0.0", Some(memo.clone()));
         let card = home.asked("entry.activate", &next).await;
@@ -1370,7 +1429,7 @@ async fn a_card_with_no_room_for_what_stays_is_put_without_it() {
         home.says(card, "deny").await.unwrap();
     }
     // Of all else nothing is left out.
-    let memo = json!({ "memo": "a".repeat(26 * 512 + 200) });
+    let memo = json!({ "memo": "a".repeat(24 * 512 + 200) });
     let longer = sends("2.0.0", Some(memo));
     let why = home.refused("entry.activate", &longer).await;
     assert_eq!(why, "line_not_shown");
@@ -2707,8 +2766,13 @@ async fn a_card_shows_what_would_be_done() {
             vec![
                 ("Entry?", "r:local.kept"),
                 ("Version?", "1.1.0"),
+                ("From", "CYFR's own release"),
                 ("Runs now?", "1.0.0"),
                 ("Changed defaults?", r#"{"days":5}"#),
+                (
+                    "What you always allowed",
+                    "Goes on: the version you use now is from the same maker.",
+                ),
                 (whole, "Use this version: r:local.kept"),
             ],
         ),
