@@ -63,6 +63,8 @@ const RUN_ENDED: Head = Head::new("opus.run.ended");
 
 /// How long a turn goes on from when it began, or was last taken up.
 pub(crate) const TURN_MS: u64 = 60 * 60 * 1_000;
+// What a turn was allowed once is good for as long as another goes before it.
+const _: () = assert!(TURN_MS <= sanctum::TURN_USE_MS);
 
 fn remaining(since: u64, now: WallTime) -> Duration {
     Duration::from_millis(TURN_MS.saturating_sub(now.0.saturating_sub(since)))

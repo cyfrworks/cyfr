@@ -1231,6 +1231,19 @@ impl Cards {
         deck::is_used_up(&rows, by, fence, (number, tx.now().0))
     }
 
+    /// Ends what its person allowed once on `card`, if that was not used: the
+    /// call of a turn that it was for has been made again. What they said of it
+    /// is for no later call, though that asks the same.
+    pub fn made(&self, tx: &WriteTx<'_>, card: CardId) -> Result<(), Refusal> {
+        deck::made(&self.core.rows_mut(tx), card)
+    }
+
+    /// Whether `card` waits for its person still, in the time it has.
+    pub fn waits<'x>(&self, tx: &impl Tx<'x>, card: CardId) -> Result<bool, Refusal> {
+        let row = self.core.rows(tx).card(card)?;
+        Ok(row.is_some_and(|row| deck::waits(&row) && !deck::late(&row, tx.now().0)))
+    }
+
     /// Fails where what `allowed` attaches may be attached no more. The
     /// credential ended, or waits for its person: it is not found. Its person
     /// entered, authorized or narrowed it since: that is another one, and this

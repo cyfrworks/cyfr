@@ -552,16 +552,19 @@ async fn what_is_allowed_once_is_its_askers_and_its_codes_and_lapses() {
         answer(home.says(&caller, card, "allow_once").await);
     };
     // A turn is told the answer in a step of its own, and says it in another.
-    for (asked, says, others) in [
+    // Another turn of its thread may go before the one that asked.
+    for (asked, says, others, good_for) in [
         (
             by_turn(1, first),
             by_turn(1, next),
             [by_turn(2, first), by_run(1, first)],
+            60 * MINUTE_MS,
         ),
         (
             by_run(1, first),
             by_run(1, first),
             [by_run(1, next), by_run(2, first)],
+            2 * MINUTE_MS,
         ),
     ] {
         allows(&asked, 1).await;
@@ -573,12 +576,12 @@ async fn what_is_allowed_once_is_its_askers_and_its_codes_and_lapses() {
             let decided = clears(sanctum, at, other).await;
             assert_eq!(decided, Ok(wider.clone()), "{other:?}");
         }
-        home.clock.advance_ms(2 * MINUTE_MS - 1);
+        home.clock.advance_ms(good_for - 1);
         assert_eq!(clears(sanctum, at, &says).await, Ok(None));
         assert_eq!(clears(sanctum, at, &says).await, Ok(wider.clone()));
 
         allows(&asked, 2).await;
-        home.clock.advance_ms(2 * MINUTE_MS);
+        home.clock.advance_ms(good_for);
         assert_eq!(clears(sanctum, at, &says).await, Ok(wider.clone()));
     }
     // Nor is it said long after, when whoever allowed it has forgotten.

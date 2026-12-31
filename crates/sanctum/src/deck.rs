@@ -109,9 +109,13 @@ pub enum CardAnswer {
 pub const WAITS_MS: u64 = 5 * 60 * 1_000;
 // What is signed is asked for as a request that is good for as long.
 const _: () = assert!(WAITS_MS <= LIFETIME_MS);
-/// How long a signature waits for the change it was given for, and what was
-/// allowed once for the call that asked.
+/// How long a signature waits for the change it was given for, and what a run
+/// was allowed once for the call that asked.
 const USE_MS: u64 = 120_000;
+/// The same of what a turn was allowed once: it makes that call again as it
+/// goes on, and another turn of its thread may go on before it, for an hour.
+/// What was allowed ends as that call was made, used or not (`made`).
+pub const TURN_USE_MS: u64 = 60 * 60 * 1_000;
 
 /// The most characters of what a surface is handed to have signed.
 pub(crate) const MAX_SIGNING_CHARS: usize = 16_384;
@@ -714,6 +718,15 @@ pub(crate) fn asker(by: Actor, fence: Generation) -> Option<String> {
         Actor::Turn { id, .. } => Some(format!("{TURN}{id}")),
         Actor::Person(_) | Actor::Standing { .. } | Actor::Home => None,
     }
+}
+
+/// Ends what was allowed once on the card `id`, if nobody used it: the call it
+/// was allowed for has been made.
+pub(crate) fn made(rows: &RowsMut<'_, '_>, id: CardId) -> Result<(), Refusal> {
+    if let Some(mut row) = rows.card(id)?.filter(is_unspent) {
+        lapse(rows, &mut row)?;
+    }
+    Ok(())
 }
 
 /// Whether an open card has waited past its time. One that was left for its
@@ -3313,6 +3326,9 @@ pub(crate) fn settle(
     row.state = CardState::Settled;
     row.verdict = Some(settlement.verdict);
     match settlement.verdict {
+        Verdict::AllowOnce if row.asker.starts_with(TURN) => {
+            row.deadline = Some(now + TURN_USE_MS);
+        }
         Verdict::Sign | Verdict::AllowOnce => row.deadline = Some(now + USE_MS),
         Verdict::AllowAlways => {
             let answers = standing_answers(&core.catalog, &row, now)?;

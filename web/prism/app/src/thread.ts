@@ -125,6 +125,12 @@ export class Thread {
     return this.state.turn?.state === "working" || this.state.turn?.state === "waiting";
   }
 
+  /** What became of the turn that answers what was said at `said`: the first that was begun since. Another may be asked and answered while that one waits for its person. */
+  answering(said: number): TurnChange | undefined {
+    const since = this.#changes.filter(({ begun }) => begun >= said);
+    return since.toSorted((one, other) => one.begun - other.begun)[0]?.turn;
+  }
+
   /** How far its stream has said it. What a send answers is no part of that: what others said before it may be on its way still. */
   last = 0;
 

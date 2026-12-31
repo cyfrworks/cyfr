@@ -1175,6 +1175,9 @@ test("a shared thread says how it goes with what was asked there of one's Aqua a
     turns(seq, state);
     assert.equal(line(), `${words}Open it`);
   }
+  // An older one that waited at a card goes on after it, and is no news of this.
+  turns(13, "working", asked - 1);
+  assert.equal(line(), "Your Aqua has answered you in Today.Open it");
   // It is the same button all along, and keeps the keyboard. Nothing of it is among what everyone reads, or can be stopped here.
   assert.deepEqual([at.body.button("Open it") === way, at.body.button("Stop").hidden, (at.body.classed("said")[0] as Page).children.length], [true, true, 0]);
   // It stands there still as its person comes back, and says the day once that is over.
@@ -1199,6 +1202,33 @@ test("a shared thread says how it goes with what was asked there of one's Aqua a
   assert.equal(at.heading(), "Today");
   await open("Garden");
   assert.equal(line(), "");
+});
+
+test("what was asked of one's Aqua alone and waits for its person is said to wait, though something else that they asked in Today is answered since", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: day * 86_400_000 + 40_000_000 });
+  const asked = Date.now();
+  const today = idAt("thr", asked - 1000);
+  const at = await opened(1200, { ...inGarden(), "thread.list": { threads: { threads: [{ id: today, kind: "daily", day, title: "", archived: false, at: 1 }] } }, "message.send": ({ aside }: Json) => ({ sent: { message: idAt("msg", aside ? asked : asked + 5000), seq: aside ? 7 : 9, thread: today } }) });
+  const { type, aside, open } = composer(at);
+  const line = () => (at.body.classed("turn")[0] as Page | undefined)?.textContent;
+  const own = () => at.reading().findLast(({ stream, args }) => stream === "thread.events" && args.thread === today)?.id;
+  const turns = (seq: number, state: string, begun: number) => at.says({ t: "ev", id: own(), seq: String(seq), data: { turn: { id: idAt("turn", begun), state } } });
+  await open("Garden");
+  aside(true);
+  type("write the light is due into light.txt");
+  await at.press("Send");
+  turns(8, "waiting", asked + 1);
+  assert.equal(line(), "Your Aqua is waiting for you in Today.Open it");
+  // They set that aside, go to Today and ask something else, which is answered.
+  await open("Today");
+  type("when does it open?");
+  await at.press("Send");
+  await open("Garden");
+  for (const [seq, state, begun] of [[8, "waiting", asked + 1], [11, "answered", asked + 5001]] as const) turns(seq, state, begun);
+  assert.deepEqual([at.heading(), line()], ["Garden", "Your Aqua is waiting for you in Today.Open it"]);
+  // Once they have answered it, that is what is said.
+  turns(13, "answered", asked + 1);
+  assert.equal(line(), "Your Aqua has answered you in Today.Open it");
 });
 
 test("whoever asks their Aqua alone before there is a thread of the day has that be today's at once, also where the list cannot be read again", async () => {

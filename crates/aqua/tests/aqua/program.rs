@@ -611,6 +611,40 @@ async fn a_program_goes_on_once_its_person_said_yes_and_is_told_what_its_call_ca
     assert!(came.contains(r#"{"notes":{"notes":[]}}"#), "{came}");
 }
 
+/// The program's call waits at a card as its person asks something else. It
+/// goes on with its session for that, and is told that the call waits still.
+/// Then it is told what came of it, in the same session.
+#[tokio::test]
+async fn a_program_is_told_what_waits_and_goes_on_with_its_session_for_what_is_asked_next() {
+    let (home, program, _service) = thinking(listens()).await;
+    testing::resident(&home.sanctum, me()).await;
+    home.tool_says(&super::assistant::asked_on(card()), ScopeSet::new());
+    let thread = home.say("k1", "What do I know?").await;
+    home.carry().await;
+    home.say("k2", "When does it open?").await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Answered");
+    let posts = program.heard("post");
+    assert_eq!(texts(&posts[1]["content"]), ["When does it open?"]);
+    let before = texts(&posts[1]["context"]);
+    let [waits] = &before[..] else {
+        panic!("{before:?}")
+    };
+    assert!(waits.starts_with("The home said:"), "{waits}");
+    assert!(waits.ends_with(r#"{"asked":"What do I know?"}"#), "{waits}");
+
+    says_yes(&home).await;
+    home.carry().await;
+    let read = home.read(me(), thread).await;
+    let said: Vec<_> = read.iter().map(|(_, said)| said.as_str()).collect();
+    assert_eq!(said[said.len() - 2..], ["aqua: You have none.", "Answered"]);
+    assert!(!said.contains(&"Stopped"), "{said:?}");
+    let started = program.heard("start");
+    assert!(started[1..].iter().all(|it| it["session"] == "session-1"));
+    let came = program.heard("post").pop().unwrap()["content"][0]["text"].clone();
+    assert!(came.as_str().unwrap().contains("note-list (k1) came to:"));
+}
+
 /// What `blocks` say, without when each was sent.
 pub(super) fn texts(blocks: &Value) -> Vec<String> {
     let blocks = blocks.as_array().cloned().unwrap_or_default();
