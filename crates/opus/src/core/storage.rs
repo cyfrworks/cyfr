@@ -12,6 +12,8 @@ use crate::core::files::Path;
 pub(crate) enum Act {
     Read,
     Write,
+    /// Writes over a file that still holds what was read of it.
+    Replace,
     Append,
     List,
     Delete,
@@ -19,20 +21,22 @@ pub(crate) enum Act {
 }
 
 impl Act {
-    pub(crate) const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::Read,
         Self::Write,
+        Self::Replace,
         Self::Append,
         Self::List,
         Self::Delete,
         Self::Exists,
     ];
 
-    /// As a manifest and a call name it.
+    /// As a call names it, and a manifest where `needs` has it.
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Read => "read",
             Self::Write => "write",
+            Self::Replace => "replace",
             Self::Append => "append",
             Self::List => "list",
             Self::Delete => "delete",
@@ -46,7 +50,16 @@ impl Act {
 
     /// Whether a file's contents come with it.
     pub(crate) const fn brings_contents(self) -> bool {
-        matches!(self, Self::Write | Self::Append)
+        matches!(self, Self::Write | Self::Replace | Self::Append)
+    }
+
+    /// What a manifest has to name for it. Whether a file still holds what it
+    /// did is a thing one learns by reading.
+    const fn needs(&self) -> &[Self] {
+        match self {
+            Self::Replace => &[Self::Read, Self::Write],
+            _ => std::slice::from_ref(self),
+        }
     }
 }
 
@@ -87,9 +100,10 @@ pub(crate) fn covering(storage: &Storage, path: &str) -> Option<String> {
     nearest.cloned().or_else(everything)
 }
 
-/// Whether `storage` names `act` at all.
-pub(crate) fn may(storage: &Storage, act: Act) -> bool {
-    storage.actions.iter().any(|named| named == act.name())
+/// The first act that `act` needs and `storage` does not name, if any.
+pub(crate) fn unnamed(storage: &Storage, act: Act) -> Option<Act> {
+    let named = |it: &Act| storage.actions.iter().any(|named| named == it.name());
+    act.needs().iter().copied().find(|it| !named(it))
 }
 
 #[cfg(test)]
@@ -213,10 +227,21 @@ mod tests {
             Some("data/notes/".to_owned())
         );
         assert_eq!(covering(&storage(&[], &["read"]), "data/x"), None);
-        assert!(may(&every, Act::Read) && !may(&every, Act::Write));
+        assert_eq!(unnamed(&every, Act::Read), None);
+        assert_eq!(unnamed(&every, Act::Write), Some(Act::Write));
         for act in Act::ALL {
             assert_eq!(Act::from_name(act.name()), Some(act));
         }
         assert_eq!(Act::from_name("move"), None);
+    }
+
+    /// One is told whether a file is another by now, so writing where it is not
+    /// takes both. No manifest names that act itself.
+    #[test]
+    fn what_is_written_only_over_what_was_read_takes_reading_and_writing() {
+        let of = |actions: &[&str]| unnamed(&storage(&["*"], actions), Act::Replace);
+        assert_eq!(of(&["read", "write"]), None);
+        assert_eq!(of(&["write", "append", "replace"]), Some(Act::Read));
+        assert_eq!(of(&["read", "replace"]), Some(Act::Write));
     }
 }

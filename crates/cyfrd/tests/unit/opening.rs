@@ -609,8 +609,8 @@ async fn a_home_opens_once_every_athanor_has_its_release_and_not_with_one_that_c
             "\0\u{4}\u{3}abc",
         ),
         (
-            "r:local.files:1.0.4",
-            "entries/local/r/files/1.0.4/wit/files.wit",
+            "r:local.files:1.1.0",
+            "entries/local/r/files/1.1.0/wit/files.wit",
             "// One more.\n",
         ),
     ] {

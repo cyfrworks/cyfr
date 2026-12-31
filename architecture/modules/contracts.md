@@ -344,7 +344,7 @@ Four design habits keep the catalog clear and compact:
 
 ### 4.7 The WIT world
 
-`wit/host.wit` (`cyfr:host@1.0.0`) is immutable so existing reagents run unchanged. Future changes ship as a new WIT package version alongside it—never by editing `cyfr:host@1.0.0` in place.
+What `wit/host.wit` (`cyfr:host@1.0.0`) declares is immutable so existing reagents run unchanged: no function or type of it changes or goes away. Until the first release it may gain a function, which changes no reagent, since a component imports only the functions it calls. Every other change ships as a new WIT package version alongside it.
 
 ## 5. Security rules
 

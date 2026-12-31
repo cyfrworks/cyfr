@@ -114,6 +114,10 @@ async fn call(op: Op) -> Result<Done, Error> {
         Op::Fetch(request) => Done::Fetched(fetch(request).await?),
         Op::Read(path) => Done::Bytes(storage::read(path).await?),
         Op::Write((path, contents)) => Done::Size(storage::write(path, contents).await?),
+        Op::Replace((path, was, contents)) => {
+            let written = storage::replace(path, was, contents).await?;
+            written.map_or(Done::Nothing, Done::Size)
+        }
         Op::Append((path, contents)) => Done::Size(storage::append(path, contents).await?),
         Op::WriteFilled((path, length)) => Done::Size(storage::write(path, filled(length)).await?),
         Op::List(prefix) => Done::Paths(storage::list(prefix).await?),

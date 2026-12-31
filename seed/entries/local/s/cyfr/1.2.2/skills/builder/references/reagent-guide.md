@@ -631,17 +631,18 @@ let ended = response.end.await;                     // how the body ended
 ```wit
 read: async func(path: string) -> result<list<u8>, error>;
 write: async func(path: string, contents: list<u8>) -> result<u64, error>;
+replace: async func(path: string, was: string, contents: list<u8>) -> result<option<u64>, error>;
 append: async func(path: string, contents: list<u8>) -> result<u64, error>;
 %list: async func(prefix: string) -> result<list<string>, error>;
 delete: async func(path: string) -> result<bool, error>;
 exists: async func(path: string) -> result<bool, error>;
 ```
 
-Files are the person's, under `data/`. `write` replaces a file whole. `write` and `append` answer the bytes written, `list` the names directly in a folder, and `delete` whether there was a file. A folder's path ends in `/`.
+Files are the person's, under `data/`. `write` replaces a file whole. `replace` does so only where the file still holds what you read: `was` is the SHA-256 of those bytes, as `sha256:` and 64 lower-case hexadecimal digits. It answers none, and writes nothing, where the file holds something else by now or is gone. The same bytes saved again are no change. `read` the file in the same run first: a run that was not let read it, or was refused that since, is refused with `storage_denied`, and nobody is asked. `actions` has to name both `read` and `write` for it, and it is asked about as a write. `write` and `append` answer the bytes written, `list` the names directly in a folder, and `delete` whether there was a file. A folder's path ends in `/`.
 
 | `kind` | Why |
 |---|---|
-| `storage_denied` | The path or the act is outside `caps.storage`, or it is no path under `data/` |
+| `storage_denied` | The path or the act is outside `caps.storage`, it is no path under `data/`, or a `replace` of a file the run was not let read |
 | `not_found` | There is nothing there |
 | `storage_conflict` | Somebody else wrote it at the same time, and nothing of yours was written. Try again |
 | `storage_quota_exceeded` | The person has no room for it |
@@ -650,7 +651,7 @@ Files are the person's, under `data/`. `write` replaces a file whole. `write` an
 
 A `refused` or `failed` write wrote nothing. Each call asks the person anew, unless they always allow it. After `uncertain`, read the file before you write again: an `append` made twice is there twice.
 
-Runs may overlap, and no write depends on what was read. So keep one file for each thing you follow, and write it whole. For text, lines, edits and searching, run `r:local.files` as a child.
+Runs may overlap. To change a file by what it says, `read` it and write it with `replace`; on none, read it again. Where a run needs nothing of what was there, keep one file for each thing you follow, and `write` it whole. For text, lines, edits and searching, run `r:local.files` as a child.
 
 ### `cyfr:host/secrets` — `get` and `token`
 

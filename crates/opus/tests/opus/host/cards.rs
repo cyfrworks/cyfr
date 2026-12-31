@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use arca::testkit::by_hand;
 use opus::{Aloud, Spoken};
 use prima::digest::Digest;
 use prima::{Generation, SharedThreadId};
@@ -122,6 +123,33 @@ fn told(reply: Reply) -> String {
             format!("{error} {fields}")
         }
     }
+}
+
+/// A path that spells what the run was shown is on no card, and that the file
+/// there is what the run says is known by it: what the file drew on was read.
+#[tokio::test]
+async fn a_replace_whose_card_would_tell_has_read_what_its_file_drew_on() {
+    let folder = Folder::new();
+    let mut shown = Shown::within(&folder).await;
+    let studio = prima::ScopeId::Shared(SharedThreadId::mint(1, [1; 10]));
+    let path = format!("data/{SECRET}.txt");
+    super::storage::puts(&shown.home, &shown.browser, &path, "it was").await;
+    let drew = format!("UPDATE opus_files SET source_scopes = '[\"{studio}\"]'");
+    by_hand(&folder, &drew);
+    // It read the file before it was shown the credential.
+    let read = Digest::of(format!("storage\nread\n{path}\n").as_bytes());
+    let (athanor, run) = (shown.home.athanor, shown.run);
+    let read = format!(
+        "INSERT INTO opus_lines (athanor_id, run_id, ask_no, digest, state)
+         VALUES ('{athanor}', '{run}', 100, '{read}', 'spent')"
+    );
+    by_hand(&folder, &read);
+    let its = json!({ "action": "replace", "ask_no": 7, "path": path, "content": "aGk=",
+        "was": Digest::of(b"it was").to_string() });
+    let said = shown.runner.call(Callback::Storage, &its.to_string()).await;
+    assert_eq!(told(said), r#"line_denied {"ask_no":7}"#);
+    let read = shown.home.run(run).await.unwrap().read_scopes;
+    assert!(read.contains(&studio), "{read:?}");
 }
 
 /// The card of a request says which page of its host is asked for, to the last

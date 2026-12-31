@@ -212,7 +212,7 @@ Every import in `wit/host.wit` arrives as a host call on an open attempt, over t
 |---|---|---|---|
 | `http.send` | `egress_pin`, `take_rate` | Manifest egress, rate limit, and private-address policy; resolves and pins address | `Line`: address |
 | `http.send` with `connection` | `attached_fetch` | Same as above, then the attempt, the credential, and any share it was allowed by, read again in the transaction that records it as sent, then `Custody::send` | `Line`: credential at its address |
-| `storage.*` | `storage` | Manifest paths and actions; bytes routed through Arca | `Line`: path and act |
+| `storage.*` | `storage` | Manifest paths and actions (`replace` needs both `read` and `write`); bytes routed through Arca | `Line`: path and act (`replace` is a write) |
 | `secrets.get`, `secrets.token` | `secret_get`, `oauth_token` | Need or provider is declared and disclosable | `Line`: secret, per call |
 | `events.emit` | `push_deltas`, `report_events` | Payload size, emit budget, masking, and sequence numbering | None |
 | `ask.ask` | `question_ask`, `question_wait` | Action is listed in the manifest's `asks` | `Ask`, always |
@@ -224,6 +224,8 @@ Every import in `wit/host.wit` arrives as a host call on an open attempt, over t
 **What a guest is given besides.** A runner calls a function with the call document that the assignment's digest is of: `function`, `args`, and `defaults` where the version has any. The guest finds those defaults in its environment as `CYFR_DEFAULTS`, one JSON object. The environment holds nothing else, and none of it is ever a secret: a credential is attached to a request or asked for by `secrets`, and reaches a run in no other way.
 
 Any call outside the manifest's declarations is refused without prompting and recorded.
+
+**A write that depends on what was read.** `storage.replace` names the SHA-256 of the bytes the guest read, and writes only where the file still holds them. Opus holds it to that before anybody is asked, and again in the transaction that uses the person's answer and writes. Where the file holds something else by then, or is gone, the guest is answered `none`: the file stays as it is, nobody is asked, and a yes that was given is not used. The same bytes saved again are no change. Whether a file holds something is a thing learned by reading it. So this is answered only to a run whose last answered read of that path was allowed and made, by its person's yes or a standing answer, as the read's own line says. Any other run is refused (`storage_denied`) with no card and told to read the file first, and one that is refused a read has to be let read the path again. What the file drew on joins the run's `read_scopes` whatever the answer, and so does what is written over it. `storage.write` replaces whatever is there: a person who was asked about it is asked again where the file changed meanwhile.
 
 **What a guest is told of a call that came to nothing** is one of three (`cyfr:host/types.error`), and a guest asks again by it:
 

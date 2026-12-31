@@ -513,22 +513,33 @@ fn calls_beside(text: &str) -> Vec<(String, String, Value)> {
     found
 }
 
-/// Whoever asks which file mentions somebody has the files looked through: the
-/// soul shows how each of that is asked, as the reagent takes it.
+/// Whoever asks which file mentions somebody has the files looked through, and
+/// whoever has a part of one changed has the rest left: the soul shows how each
+/// of that is asked, as the reagent takes it.
 #[test]
-fn it_shows_how_many_files_are_looked_through() {
+fn it_shows_how_files_are_looked_through_and_changed() {
     let shown = calls_beside(&words()[SOUL]);
     let of: Vec<_> = shown
         .iter()
         .map(|(_, function, _)| function.as_str())
         .collect();
-    assert_eq!(of, ["api#search", "api#tree", "api#edit", "api#read-lines"]);
+    assert_eq!(
+        of,
+        [
+            "api#grep",
+            "api#search",
+            "api#tree",
+            "api#replace",
+            "api#edit",
+            "api#read-lines"
+        ]
+    );
     for (entry, function, input) in &shown {
-        assert_eq!(entry, "r:local.files:1.0.4");
+        assert_eq!(entry, "r:local.files:1.1.0");
         assert_eq!(misfit(entry, function, input), None);
     }
     // The control: another name, and one that is left out.
-    let files = "r:local.files:1.0.4";
+    let files = "r:local.files:1.1.0";
     for input in [
         serde_json::json!({ "path": "data/" }),
         serde_json::json!({ "pattern": "Ana", "base-path": "data/" }),

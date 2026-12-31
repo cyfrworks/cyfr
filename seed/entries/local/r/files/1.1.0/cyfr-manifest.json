@@ -1,8 +1,8 @@
 {
   "name": "files",
   "publisher": "local",
-  "version": "1.0.4",
-  "description": "Files in the athanor's storage: text read whole, by bytes or by lines, written, appended and edited; bytes as base64 text; listing, glob search, content grep and a directory tree.",
+  "version": "1.1.0",
+  "description": "Files in the athanor's storage: text read whole, by bytes or by lines, written, appended, and changed by what it says or by its lines; bytes as base64 text; listing, glob search, content grep by text or regular expression, and a directory tree.",
   "caps": {
     "storage": {
       "paths": [
@@ -108,6 +108,25 @@
         }
       }
     ],
+    "api#replace": [
+      {
+        "name": "Replace the one place that says it",
+        "args": {
+          "path": "data/notes.md",
+          "find": "by Monday",
+          "content": "by Friday"
+        }
+      },
+      {
+        "name": "Replace every place",
+        "args": {
+          "path": "data/notes.md",
+          "find": "colour",
+          "content": "color",
+          "all": true
+        }
+      }
+    ],
     "api#list": [
       {
         "name": "The paths under a directory",
@@ -148,6 +167,15 @@
           "pattern": "todo",
           "path": "data/",
           "include": "*.md"
+        }
+      },
+      {
+        "name": "Lines that match a regular expression",
+        "args": {
+          "pattern": "^- \\[ \\] .*(Ana|Ben)",
+          "path": "data/",
+          "regex": true,
+          "match-case": true
         }
       }
     ],

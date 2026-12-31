@@ -13,6 +13,7 @@ use arca::{Quota, StorageCeiling};
 use opus::Origin;
 use opus::ops::{FileDelete, FileHandlers, FileWrite};
 use opus::testkit::starts;
+use prima::digest::Digest;
 use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
 use prima::{AthanorId, Reason, Refusal, RunId, ScopeId, ScopeSet, SharedThreadId, b64};
@@ -53,6 +54,14 @@ fn act(ask_no: u64, action: &str, path: &str) -> String {
 fn brings(ask_no: u64, action: &str, path: &str, contents: &[u8]) -> String {
     let content = b64::encode(contents);
     json!({ "action": action, "ask_no": ask_no, "content": content, "path": path }).to_string()
+}
+
+/// Writes `contents` over the file at `path` where that still holds `was`.
+fn replaces(ask_no: u64, path: &str, was: &[u8], contents: &[u8]) -> String {
+    let (content, was) = (b64::encode(contents), Digest::of(was).to_string());
+    let args = json!({ "action": "replace", "ask_no": ask_no, "content": content, "path": path,
+        "was": was });
+    args.to_string()
 }
 
 fn json_of(json: serde_json::Value) -> prima::json::Value {
@@ -118,7 +127,21 @@ async fn each_act(home: &Home, worker: &mut Worker) -> prima::RunId {
         json!({ "exists": false, "path": path }),
     )
     .await;
-    let gone = runner.call(Callback::Storage, &act(11, "read", path)).await;
+    // Over what it was, and over nothing else.
+    let path = "data/notes/old/b.md";
+    let empty = json!({ "content": "", "encoding": "base64", "path": path, "size": 0 });
+    answers(act(17, "read", path), empty).await;
+    let left = json!({ "path": path, "written": false });
+    answers(replaces(11, path, b"another", b"new"), left.clone()).await;
+    let written = json!({ "path": path, "size": 3, "written": true });
+    answers(replaces(12, path, b"", b"new"), written).await;
+    answers(replaces(13, path, b"", b"newer"), left).await;
+    let written = json!({ "path": path, "size": 0, "written": true });
+    answers(replaces(14, path, b"new", b""), written).await;
+    let path = "data/notes/a.md";
+    let gone = json!({ "path": path, "written": false });
+    answers(replaces(15, path, b"hello!", b"new"), gone).await;
+    let gone = runner.call(Callback::Storage, &act(16, "read", path)).await;
     assert_eq!(guest(gone), "not_found");
     assert_eq!(home.run(run).await.unwrap().uncertain_posts, []);
     run
@@ -792,6 +815,357 @@ async fn a_write_is_over_the_file_its_person_was_asked_about() {
     assert_eq!(size(), "7");
 }
 
+/// Its person lets it read what is under the same folder as `path`, now and
+/// from now on, and it reads that.
+async fn reads(home: &Home, browser: &Caller, (run, runner): (RunId, &mut Runner), path: &str) {
+    let read = act(100, "read", path);
+    let card = asks(home, run, runner, &read).await;
+    allows(home, browser, card, "allow_always").await;
+    runner.call(Callback::Storage, &read).await.ok();
+}
+
+/// What a replace of `path` is answered that left it as it is.
+fn left_at(path: &str) -> prima::json::Value {
+    json_of(json!({ "path": path, "written": false }))
+}
+
+/// What is to go over a file that holds what was read of it is held to that
+/// when its person has answered too. What they saved meanwhile stays, and
+/// nobody is asked about it: neither again, nor where it was so before.
+#[tokio::test]
+async fn a_file_saved_while_the_card_waits_stays_as_it_was_saved() {
+    let folder = Folder::new();
+    let (home, mut worker, browser) = live_keeper(&folder).await;
+    let (run, mut runner) = begins(&home, &mut worker, &browser).await;
+    let size = || {
+        let rows = read_by_hand(&folder, "SELECT size FROM opus_files");
+        rows.first().map(|row| row[0].1.clone())
+    };
+    let cards = || read_by_hand(&folder, "SELECT 1 FROM sanctum_cards").len();
+    let path = "data/notes/a.md";
+    let left = left_at(path);
+
+    puts(&home, &browser, path, "one").await;
+    reads(&home, &browser, (run, &mut runner), path).await;
+    let its = replaces(1, path, b"one", b"its own");
+    let card = asks(&home, run, &mut runner, &its).await;
+    puts(&home, &browser, path, "theirs").await;
+    // While it waits it is the card it was.
+    let waits = runner.call(Callback::Storage, &its).await;
+    assert_eq!(waits.refused().0, "asked");
+    allows(&home, &browser, card, "allow_once").await;
+    let told = runner.call(Callback::Storage, &its).await;
+    assert_eq!(
+        (told.ok(), size(), cards()),
+        (left.clone(), Some("6".into()), 2)
+    );
+    let spent = runner.call(Callback::Storage, &its).await;
+    assert_eq!(spent.refused().0, "spent");
+
+    // It is another before anybody is asked, and gone while they are.
+    let its = replaces(2, path, b"one", b"its own");
+    let told = runner.call(Callback::Storage, &its).await;
+    assert_eq!((told.ok(), cards()), (left.clone(), 2));
+    let its = replaces(3, path, b"theirs", b"its own");
+    let card = asks(&home, run, &mut runner, &its).await;
+    removes(&home, &browser, path).await;
+    allows(&home, &browser, card, "allow_once").await;
+    let told = runner.call(Callback::Storage, &its).await;
+    assert_eq!((told.ok(), size(), cards()), (left, None, 3));
+
+    // The same saved once more is no other, and a no is a no.
+    puts(&home, &browser, path, "one").await;
+    let its = replaces(4, path, b"one", b"its own");
+    let card = asks(&home, run, &mut runner, &its).await;
+    puts(&home, &browser, path, "two").await;
+    puts(&home, &browser, path, "one").await;
+    allows(&home, &browser, card, "allow_once").await;
+    let written = json!({ "path": path, "size": 7, "written": true });
+    let told = runner.call(Callback::Storage, &its).await;
+    assert_eq!((told.ok(), size()), (json_of(written), Some("7".into())));
+    let its = replaces(5, path, b"its own", b"");
+    let card = asks(&home, run, &mut runner, &its).await;
+    puts(&home, &browser, path, "theirs").await;
+    says(&home, &browser, card, "deny").await.unwrap();
+    home.settle(card, false).await;
+    let denied = runner.call(Callback::Storage, &its).await;
+    assert_eq!(denied.refused().0, "line_denied");
+    assert_eq!((size(), cards()), (Some("6".into()), 5));
+}
+
+/// Its card is the write's own: whoever always allows writes there is asked
+/// about neither.
+#[tokio::test]
+async fn whoever_always_allows_a_write_allows_one_over_what_was_read() {
+    let folder = Folder::new();
+    let (home, mut worker, browser) = live_keeper(&folder).await;
+    let (run, mut runner) = begins(&home, &mut worker, &browser).await;
+    let path = "data/notes/a.md";
+    let card = asks(&home, run, &mut runner, &brings(1, "write", path, b"one")).await;
+    allows(&home, &browser, card, "allow_always").await;
+    runner
+        .call(Callback::Storage, &brings(1, "write", path, b"one"))
+        .await
+        .ok();
+    reads(&home, &browser, (run, &mut runner), path).await;
+    let its = replaces(2, path, b"one", b"two");
+    let told = runner.call(Callback::Storage, &its).await.ok();
+    assert_eq!(
+        told,
+        json_of(json!({ "path": path, "size": 3, "written": true }))
+    );
+    // It was read, saved by its person, and is written after that.
+    puts(&home, &browser, path, "theirs").await;
+    let its = replaces(3, path, b"two", b"three");
+    let told = runner.call(Callback::Storage, &its).await.ok();
+    assert_eq!(told, json_of(json!({ "path": path, "written": false })));
+    let sizes = read_by_hand(&folder, "SELECT size FROM opus_files");
+    assert_eq!(sizes[0][0].1, "6");
+}
+
+/// The transaction that writes finds what the file holds itself: one that is
+/// saved after everything was looked at, while room is found, stays too.
+#[tokio::test]
+async fn a_file_saved_as_it_is_about_to_be_replaced_stays_as_it_was_saved() {
+    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 5], &ALL).await;
+    let home = home.on_its_own_files();
+    let (path, me) = ("data/one.txt", sanctum::testing::people().seated[0]);
+    let opus = home.opus.clone();
+    let puts = async |text: &str| {
+        opus::testkit::writes_from(&opus, me, path, text.as_bytes(), ScopeSet::new()).await;
+    };
+    puts("one").await;
+    let room = Room::of(&home).await;
+    room.is(1 << 20);
+    let ((looks, looked), (go, goes)) = (oneshot::channel(), oneshot::channel());
+    room.slow.lock().unwrap().push_back((looks, goes));
+    let held = home.held_to(room.clone());
+    let (_, _, mut runner) = attached(&held, &mut worker, KEEPER, "api#go").await;
+    let meanwhile = async {
+        looked.await.unwrap();
+        puts("theirs").await;
+        go.send(()).unwrap();
+    };
+    let read = runner.call(Callback::Storage, &act(1, "read", path)).await;
+    read.ok();
+    let its = replaces(2, path, b"one", b"its own");
+    let (told, ()) = tokio::join!(runner.call(Callback::Storage, &its), meanwhile);
+    assert_eq!(
+        told.ok(),
+        json_of(json!({ "path": path, "written": false }))
+    );
+    let read = runner.call(Callback::Storage, &act(3, "read", path)).await;
+    let there =
+        json!({ "content": b64::encode(b"theirs"), "encoding": "base64", "path": path, "size": 6 });
+    assert_eq!(read.ok(), json_of(there));
+}
+
+/// Whether a file is another by now is a thing one learns by reading it. So a
+/// run that may only write there is refused, and nobody is asked.
+#[tokio::test]
+async fn a_replace_takes_leave_to_read_as_well_as_to_write() {
+    for actions in [&["write", "append", "delete"][..], &["read", "append"]] {
+        let (home, mut worker) = keeper(vec![], actions).await;
+        let bytes = b"it was".to_vec();
+        home.papers
+            .has(home.athanor, "data/one.txt", &bytes, ScopeSet::new());
+        let (run, _, mut runner) = attached(&home, &mut worker, KEEPER, "api#go").await;
+        for was in [&b"it was"[..], b"another"] {
+            let its = replaces(1, "data/one.txt", was, b"its own");
+            let refused = runner.call(Callback::Storage, &its).await;
+            assert_eq!(guest(refused), "storage_denied", "{actions:?}");
+        }
+        let there = home.papers.at(home.athanor, "data/one.txt").unwrap().0;
+        assert_eq!(there, bytes);
+        assert!(home.papers.asked().is_empty());
+        let denied = value(r#"{"denied":"storage_denied"}"#);
+        assert_eq!(home.events(run).await, [denied.clone(), denied]);
+    }
+}
+
+/// Nor may a run try what a file holds that it was not let read: it is told
+/// nothing of it, whatever it guesses, and nobody is asked. So it is where its
+/// person refused a read of it, also with writes always allowed there, until
+/// they let it read that.
+#[tokio::test]
+async fn a_run_that_was_not_let_read_a_file_is_not_told_what_it_holds() {
+    let folder = Folder::new();
+    let (home, mut worker, browser) = live_keeper(&folder).await;
+    let (run, mut runner) = begins(&home, &mut worker, &browser).await;
+    let cards = || read_by_hand(&folder, "SELECT 1 FROM sanctum_cards").len();
+    let path = "data/notes/pin.txt";
+    let first = brings(1, "write", path, b"4071");
+    let card = asks(&home, run, &mut runner, &first).await;
+    allows(&home, &browser, card, "allow_always").await;
+    runner.call(Callback::Storage, &first).await.ok();
+    let mut ask_no = 1;
+    let mut tries = async |runner: &mut Runner| {
+        let mut told = Vec::new();
+        for was in [&b"4071"[..], b"0000"] {
+            ask_no += 1;
+            let its = replaces(ask_no, path, was, b"4071");
+            told.push(runner.call(Callback::Storage, &its).await);
+        }
+        told
+    };
+    let refuses = |told: Vec<Reply>| {
+        let told: Vec<_> = told.into_iter().map(Reply::refused).collect();
+        assert_eq!(told[0], told[1]);
+        let (error, said) = &told[0];
+        assert_eq!(error, "guest_error");
+        assert!(said.contains("storage_denied") && said.contains("Read this file first"));
+    };
+    // It wrote the file, and has not read it.
+    refuses(tries(&mut runner).await);
+    assert_eq!(cards(), 1);
+
+    let read = act(100, "read", path);
+    let card = asks(&home, run, &mut runner, &read).await;
+    refuses(tries(&mut runner).await);
+    says(&home, &browser, card, "deny").await.unwrap();
+    home.settle(card, false).await;
+    let denied = runner.call(Callback::Storage, &read).await;
+    assert_eq!(denied.refused().0, "line_denied");
+    refuses(tries(&mut runner).await);
+    // Another file that it was let read is another.
+    let other = "data/notes/other.txt";
+    puts(&home, &browser, other, "4071").await;
+    let read = act(101, "read", other);
+    let card = asks(&home, run, &mut runner, &read).await;
+    allows(&home, &browser, card, "allow_once").await;
+    runner.call(Callback::Storage, &read).await.ok();
+    refuses(tries(&mut runner).await);
+
+    // Their yes alone is no read yet.
+    let read = act(102, "read", path);
+    let card = asks(&home, run, &mut runner, &read).await;
+    allows(&home, &browser, card, "allow_once").await;
+    refuses(tries(&mut runner).await);
+    runner.call(Callback::Storage, &read).await.ok();
+    let told = tries(&mut runner).await.into_iter().map(Reply::ok);
+    let written = json!({ "path": path, "size": 4, "written": true });
+    let told: Vec<_> = told.collect();
+    assert_eq!(told, [json_of(written), left_at(path)]);
+
+    // And the next no ends it.
+    let read = act(103, "read", path);
+    let card = asks(&home, run, &mut runner, &read).await;
+    says(&home, &browser, card, "deny").await.unwrap();
+    home.settle(card, false).await;
+    refuses(tries(&mut runner).await);
+    assert_eq!(cards(), 5);
+}
+
+/// Whoever is told whether a file holds something has read what that is from,
+/// also where it does not, and where it does and is not written for another
+/// reason. What is written over it is from that as well.
+#[tokio::test]
+async fn a_replace_reads_what_the_file_drew_on_whatever_it_comes_to() {
+    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 20], &ALL).await;
+    let home = home.on_its_own_files();
+    let (path, me) = ("data/one.txt", sanctum::testing::people().seated[0]);
+    let studio = ScopeId::Shared(SharedThreadId::mint(1, [1; 10]));
+    let from = |scopes: &[ScopeId]| scopes.iter().copied().collect::<ScopeSet>();
+    let room = Room::of(&home).await;
+    let held = home.held_to(room.clone());
+    for (was, more, comes_to) in [
+        (&b"another"[..], 1 << 20, "none"),
+        (b"it was", 0, "storage_quota_exceeded"),
+        (b"it was", 1 << 20, "written"),
+    ] {
+        room.is(1 << 20);
+        opus::testkit::writes_from(&held.opus, me, path, b"before", from(&[])).await;
+        let (run, _, mut runner) = attached(&held, &mut worker, KEEPER, "api#go").await;
+        let read = runner.call(Callback::Storage, &act(1, "read", path)).await;
+        read.ok();
+        opus::testkit::writes_from(&held.opus, me, path, b"it was", from(&[studio])).await;
+        let read = async || held.run(run).await.unwrap().read_scopes;
+        assert!(!read().await.contains(&studio));
+        room.is(more);
+        let its = replaces(2, path, was, b"its very own words");
+        let told = runner.call(Callback::Storage, &its).await;
+        match comes_to {
+            "none" => assert_eq!(told.ok(), left_at(path)),
+            "written" => {
+                let written = json!({ "path": path, "size": 18, "written": true });
+                assert_eq!(told.ok(), json_of(written));
+            }
+            why => assert_eq!(guest(told), why),
+        }
+        assert!(read().await.contains(&studio), "{comes_to}");
+    }
+    let (run, _, mut reader) = attached(&held, &mut worker, KEEPER, "api#go").await;
+    let read = reader.call(Callback::Storage, &act(1, "read", path)).await;
+    read.ok();
+    let read = held.run(run).await.unwrap().read_scopes;
+    assert!(read.contains(&studio), "{read:?}");
+}
+
+/// The same where nothing can be stored: its transaction is undone, and what
+/// the run was told of the file by that is not.
+#[tokio::test]
+async fn a_replace_that_an_outage_undid_has_read_what_the_file_drew_on() {
+    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 8], &ALL).await;
+    let path = "data/one.txt";
+    let studio = ScopeId::Shared(SharedThreadId::mint(1, [1; 10]));
+    let has = |bytes: &[u8], from: ScopeSet| home.papers.has(home.athanor, path, bytes, from);
+    has(b"before", ScopeSet::new());
+    let (run, _, mut runner) = attached(&home, &mut worker, KEEPER, "api#go").await;
+    let read = runner.call(Callback::Storage, &act(1, "read", path)).await;
+    read.ok();
+    has(b"it was", ScopeSet::from_iter([studio]));
+    let why = Reason::new("store_unavailable");
+    let why = Refusal::new(Class::Unavailable, why, "Not just now.");
+    home.papers.refuses(why);
+    let its = replaces(2, path, b"it was", b"its own");
+    let told = runner.call(Callback::Storage, &its).await;
+    assert_eq!(told.refused().0, "unavailable");
+    let read = home.run(run).await.unwrap().read_scopes;
+    assert!(read.contains(&studio), "{read:?}");
+}
+
+/// A file that is another by now is that, before a folder is found in its
+/// place, and before there is no room for what was to go over it.
+#[tokio::test]
+async fn a_file_that_is_another_is_that_before_there_is_no_place_for_it() {
+    let folder = Folder::new();
+    let (home, mut worker, browser) = live_keeper(&folder).await;
+    let (run, mut runner) = begins(&home, &mut worker, &browser).await;
+    let path = "data/notes/a.md";
+    puts(&home, &browser, path, "one").await;
+    reads(&home, &browser, (run, &mut runner), path).await;
+    let its = replaces(1, path, b"one", b"its own");
+    let card = asks(&home, run, &mut runner, &its).await;
+    removes(&home, &browser, path).await;
+    puts(&home, &browser, "data/notes/a.md/file", "theirs").await;
+    allows(&home, &browser, card, "allow_once").await;
+    let told = runner.call(Callback::Storage, &its).await;
+    assert_eq!(told.ok(), left_at(path));
+
+    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 8], &ALL).await;
+    let home = home.on_its_own_files();
+    let (path, me) = ("data/one.txt", sanctum::testing::people().seated[0]);
+    let room = Room::of(&home).await;
+    let full = home.held_to(room.clone());
+    let puts = async |text: &str| {
+        room.is(1 << 20);
+        opus::testkit::writes_from(&full.opus, me, path, text.as_bytes(), ScopeSet::new()).await;
+        room.is(0);
+    };
+    puts("one").await;
+    let (_, _, mut runner) = attached(&full, &mut worker, KEEPER, "api#go").await;
+    let read = runner.call(Callback::Storage, &act(1, "read", path)).await;
+    read.ok();
+    puts("theirs").await;
+    let its = replaces(2, path, b"one", b"its very own words");
+    let told = runner.call(Callback::Storage, &its).await;
+    assert_eq!(told.ok(), left_at(path));
+    // The one it is has no room for that either, which is said of it.
+    let its = replaces(3, path, b"theirs", b"its very own words");
+    let told = runner.call(Callback::Storage, &its).await;
+    assert_eq!(guest(told), "storage_quota_exceeded");
+}
+
 /// Whoever deleted the file themselves while they were asked has nothing left
 /// to be asked. Their yes is to nothing, and says so.
 #[tokio::test]
@@ -924,7 +1298,7 @@ impl Quota for Room {
 }
 
 /// Its person writes a file of theirs.
-async fn puts(home: &Home, browser: &Caller, path: &str, text: &str) {
+pub(super) async fn puts(home: &Home, browser: &Caller, path: &str, text: &str) {
     let args = json!({ "path": path, "content": { "text": text } });
     let opus = home.opus.clone();
     let wrote = home.sanctum.gate().answer::<FileWrite>(
