@@ -47,7 +47,7 @@ macro_rules! writes_a_note {
                 owner: "test",
                 effect: Effect::Write,
                 planes: &[Plane::External, Plane::Run, Plane::Turn],
-                turn_approval: None,
+                turn_card: None,
                 caller: CallerClass::Any,
                 scope: ScopeClass::Athanor,
                 kernel_only: false,

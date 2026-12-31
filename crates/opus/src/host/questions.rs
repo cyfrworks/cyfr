@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use prima::Class;
 use prima::json::{Members, Value, object};
+use sanctum::UNANSWERED;
 use sanctum::cards::LineKind;
 
 use super::shown::Stopped;
@@ -60,6 +61,7 @@ impl Opus {
                 Standing::Waiting => return Ok(pending()),
                 Standing::Allowed(_) | Standing::Spent => return Ok(said("allowed")),
                 Standing::Denied => return Ok(said("denied")),
+                Standing::Unanswered => return Ok(none("unavailable")),
                 Standing::Mismatch => return Ok(none("invalid")),
                 Standing::Decide => {}
             }
@@ -86,11 +88,12 @@ impl Opus {
                 moved: None,
             };
             Ok(
-                match asks(tx, &at.asker(&live, &runnable, looked), guarded)? {
+                match asks(tx, &at.asker(tx, &live, &runnable, looked)?, guarded)? {
                     Verdict::Allowed(_) => said("allowed"),
                     Verdict::Asked(_) if live.run.origin.is_watched() => pending(),
                     // Nobody is there: the run ended, and its question stays.
                     Verdict::Asked(_) => by_number("asked", ask_no),
+                    Verdict::Refused(why) if why.reason == UNANSWERED => none("unavailable"),
                     // It cannot be shown to anyone as it is written.
                     Verdict::Refused(why) if why.class == Class::InvalidArgument => none("invalid"),
                     Verdict::Refused(_) => said("denied"),
@@ -117,35 +120,24 @@ impl Opus {
         // wakes this wait.
         let store = self.sanctum.store();
         let (mut events, mut ended) = (store.signal(RUN_EVENTS), store.signal(RUN_ENDED));
-        let mut waited = false;
         loop {
             let at = of.clone();
             let state = self.step(move |tx| {
                 let live = at.live(tx, false)?;
                 let line = rows::line(&live.rows, at.run, ask_no)?;
-                // By the clock that its card runs out by.
-                let deadline = live.attempt.deadline;
-                let is_over = deadline.is_some_and(|deadline| tx.now().0 >= deadline);
-                Ok(line.map(|line| (line.state, is_over)))
+                Ok(line.map(|line| line.state))
             });
             match state.await {
-                // It was there to be waited on, and cannot be read now.
-                Err(Answer::Refused {
-                    error: "unavailable",
-                    ..
-                }) if waited => return none("unavailable"),
                 Err(answer) => return answer,
                 Ok(None) => return Answer::refused(LOST),
-                // Its run is out of time, and nobody answered.
-                Ok(Some((Asked::Open(_), true))) => return none("unavailable"),
-                Ok(Some((Asked::Open(_), false))) => waited = true,
-                Ok(Some((Asked::Answered { allowed: false } | Asked::Denied, _))) => {
+                Ok(Some(Asked::Open(_))) => {}
+                Ok(Some(Asked::Unanswered)) => return none("unavailable"),
+                Ok(Some(Asked::Answered { allowed: false } | Asked::Denied)) => {
                     return said("denied");
                 }
-                Ok(Some((
-                    Asked::Answered { allowed: true } | Asked::Allowed(_) | Asked::Spent,
-                    _,
-                ))) => return said("allowed"),
+                Ok(Some(Asked::Answered { allowed: true } | Asked::Allowed(_) | Asked::Spent)) => {
+                    return said("allowed");
+                }
             }
             let woken = async {
                 tokio::select! {

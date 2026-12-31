@@ -1221,7 +1221,7 @@ fn carry_over(
 /// id.
 const TODAY: &str = "today";
 
-/// The thread a note is said in as a row, an approval and a canvas name it.
+/// The thread a note is said in as a row, a card and a canvas name it.
 pub(crate) fn noted_in(thread: Option<ThreadId>) -> String {
     thread.map_or_else(|| TODAY.to_owned(), |thread| thread.to_string())
 }

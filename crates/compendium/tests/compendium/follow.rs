@@ -754,8 +754,8 @@ async fn a_shipped_version_with_other_bytes_opens_no_home_that_had_it() {
 /// are, whoever has it: one of the files a release ships, and one it adds.
 #[tokio::test]
 async fn a_shipped_reagent_that_says_something_else_of_itself_opens_no_home_that_had_it() {
-    let named = "r:local.files:1.0.4";
-    let at = "entries/local/r/files/1.0.4";
+    let named = "r:local.files:1.1.0";
+    let at = "entries/local/r/files/1.1.0";
     let copied = |more: &[(&str, &str)]| {
         let from = compendium::testkit::seed_folder().join(at);
         let mut files = Vec::new();
@@ -778,7 +778,7 @@ async fn a_shipped_reagent_that_says_something_else_of_itself_opens_no_home_that
             }
         }
         let files: Vec<_> = files.iter().map(|(name, it)| (&**name, &**it)).collect();
-        Shipped::read(&holding("r/files/1.0.4", &files), &entry(named)).unwrap()
+        Shipped::read(&holding("r/files/1.1.0", &files), &entry(named)).unwrap()
     };
     let shipped = copied(&[]);
     let place = Place::made(std::slice::from_ref(&shipped)).await;

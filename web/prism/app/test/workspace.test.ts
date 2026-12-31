@@ -372,7 +372,7 @@ test("it opens on today's thread, which it finds in the list and reads from the 
   const { body, heading, reading, posted, asked } = await opened();
   assert.equal(heading(), "Today");
   // That the lists changed is heard of first. The thread is read, and its canvas with it: who is on it at once, and what changes on it once its first page is in.
-  assert.deepEqual(reading().map(({ stream, args }) => [stream, args]), [["thread.changes", {}], ["cards.changes", { thread: THREAD }], ["canvas.presence", { thread: THREAD }], ["thread.events", { thread: THREAD }], ["canvas.changes", { thread: THREAD }]]);
+  assert.deepEqual(reading().map(({ stream, args }) => [stream, args]), [["thread.changes", {}], ["tiles.changes", { thread: THREAD }], ["canvas.presence", { thread: THREAD }], ["thread.events", { thread: THREAD }], ["canvas.changes", { thread: THREAD }]]);
   assert.deepEqual(asked("canvas.read"), [{ thread: THREAD }]);
   assert.equal(posted.find(({ stream }) => stream === "thread.events")?.cursor, undefined);
   const list = body.classed("threads")[0] as Page;
@@ -427,7 +427,7 @@ test("each page is a press away, and what one read is read no more once another 
   const open = new Map(posted.filter(({ t }) => t === "sub").map(({ id, stream, args }) => [id, [stream, args.thread]]));
   for (const { id } of posted.filter(({ t }) => t === "unsub")) open.delete(id);
   const shown = THREAD.replace("8798", "8799");
-  assert.deepEqual([...open.values()].sort(), [["canvas.changes", shown], ["canvas.presence", shown], ["cards.changes", shown], ["thread.changes", undefined], ["thread.events", shown]]);
+  assert.deepEqual([...open.values()].sort(), [["canvas.changes", shown], ["canvas.presence", shown], ["thread.changes", undefined], ["thread.events", shown], ["tiles.changes", shown]]);
 });
 
 test("whoever has said nothing here yet is told whose CYFR it is, what today's thread is, and the first thing to do, whatever else is there", async () => {

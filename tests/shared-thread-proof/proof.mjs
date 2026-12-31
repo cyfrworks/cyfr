@@ -18,10 +18,10 @@ function script(hosts, key) {
     seen.push(text);
     const place = text.includes("Place a note");
     if ((!place && !text.includes("Relay ")) || input.at(-1).type === "function_call_output") return model(req, res, body);
-    const name = place ? "put_cards" : "say_aloud";
+    const name = place ? "put_tiles" : "say_aloud";
     assert.ok(tools.some((it) => it.name === name));
     const args = JSON.stringify(place
-      ? { beside: true, cards: [{ card_kind: "note", title: "Citrus harvest", text: "Pick the lemons." }] }
+      ? { beside: true, tiles: [{ tile_kind: "note", title: "Citrus harvest", text: "Pick the lemons." }] }
       : { body: text.split("Relay ").at(-1) });
     const item = { type: "function_call", name, arguments: args, id: "fc_" + seen.length, call_id: "call_" + seen.length, status: "completed" };
     res.writeHead(200, { "content-type": "text/event-stream" });
@@ -119,17 +119,17 @@ await proof(async ({ alice, sync, cards, hosts }) => {
     await seat(bob, "add", c);
 
     const placement = await (await aside("Place a note"))();
-    const notes = async () => (await bob.call("card.list", { thread })).cards.cards;
+    const notes = async () => (await bob.call("tile.list", { thread })).tiles.tiles;
     assert.deepEqual(await notes(), []);
     await settle(alice, placement, "allow_once");
-    const placed = await theirs.until(({ card }) => card);
+    const placed = await theirs.until(({ tile }) => tile);
     assert.equal(placed.author.aqua, a);
     assert.equal(placed.title, "Citrus harvest");
     const published = await notes();
     assert.equal(published.length, 1);
     const [note] = published;
-    assert.equal(note.card, placed.id);
-    assert.equal(note.card_kind, "note");
+    assert.equal(note.tile, placed.id);
+    assert.equal(note.tile_kind, "note");
     assert.equal(note.text, "Pick the lemons.");
     console.log("ok  a shared note appears only after its own aloud decision");
 
@@ -156,7 +156,7 @@ await proof(async ({ alice, sync, cards, hosts }) => {
     await checkMemory(true);
     const start = daily.here;
     // She hears the thread to its last item, and once more over a stream that has the one item it was given credit for and waits for more.
-    const last = ({ card }) => card?.id === placed.id || undefined;
+    const last = ({ tile }) => tile?.id === placed.id || undefined;
     await mine.until(last);
     const spent = sync.sub("thread.events", { thread }, { cursor: mine.items.at(-2).seq, credit: 1 });
     await spent.until(last);
@@ -179,10 +179,10 @@ await proof(async ({ alice, sync, cards, hosts }) => {
     assert.equal(await reads(bob, shared), true);
     await checkMemory(false);
     assert.ok((await list(bob, { thread })).some((it) => it.text === shared));
-    assert.deepEqual(theirs.items.map(({ data }) => data.message?.body ?? data.card.id), [shared, "Oranges", "Lemons", note.card, "Still here"]);
+    assert.deepEqual(theirs.items.map(({ data }) => data.message?.body ?? data.tile.id), [shared, "Oranges", "Lemons", note.tile, "Still here"]);
     assert.deepEqual(hers.flatMap(({ late }) => late), []);
     assert.ok(!hers.some(({ items }) => items.some(({ data }) => data.message?.body === "Still here")));
-    console.log("ok  private turns, approval narrowing, live seats, shared memory and revocation");
+    console.log("ok  private turns, a yes that narrows, live seats, shared memory and revocation");
   } finally {
     other.close();
   }

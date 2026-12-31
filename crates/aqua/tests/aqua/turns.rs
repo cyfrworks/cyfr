@@ -24,7 +24,7 @@ use compendium::Compendium;
 use compendium::testkit::Shelf;
 use opus::ops::{RunHandlers, RunStart};
 use opus::testkit::Scripted;
-use opus::{Opus, RunEnd, RunState};
+use opus::{NotAllowed, Opus, RunEnd, RunState};
 use prima::json::{self, Value};
 use prima::task::{BoxFuture, Computing, Exit, Tasks, Token, Work};
 use prima::{
@@ -68,7 +68,7 @@ struct Owners {
     looks: AtomicBool,
     /// Those calls, as they came.
     asked: Mutex<Vec<Asked>>,
-    /// The Aqua that answers for its own cards, where a test wants it to.
+    /// The Aqua that answers for its own tiles, where a test wants it to.
     aqua: OnceLock<std::sync::Weak<Aqua>>,
 }
 
@@ -98,7 +98,7 @@ impl Handlers for Owners {
             });
             let first = self.answering.lock().unwrap().pop_front();
             let aqua = self.aqua.get().and_then(std::sync::Weak::upgrade);
-            if let ("card.list", Some(aqua)) = (call.name.as_str(), aqua) {
+            if let ("tile.list", Some(aqua)) = (call.name.as_str(), aqua) {
                 let (sanctum, _) = self.of.get().expect("a home has its owners").clone();
                 return Box::pin(async move { lists(&sanctum, &aqua, call).await });
             }
@@ -181,15 +181,15 @@ impl Handlers for Owners {
     }
 }
 
-/// The cards a turn lists, as its Aqua answers.
+/// The tiles a turn lists, as its Aqua answers.
 async fn lists(sanctum: &Sanctum, aqua: &Arc<Aqua>, call: Dispatch) -> Outcome {
-    use aqua::ops::{CardHandlers, CardList};
+    use aqua::ops::{TileHandlers, TileList};
     let aqua = aqua.clone();
     let lists = |call| -> BoxFuture<'static, _> {
-        Box::pin(async move { CardHandlers::list(&*aqua, call).await })
+        Box::pin(async move { TileHandlers::list(&*aqua, call).await })
     };
     let gate = sanctum.gate();
-    let listed = gate.answer::<CardList>(&call.caller, call.raw, lists, sanctum::unrepeatable);
+    let listed = gate.answer::<TileList>(&call.caller, call.raw, lists, sanctum::unrepeatable);
     listed.await
 }
 
@@ -634,7 +634,7 @@ impl Home {
         self.owners.looks.store(true, Ordering::Relaxed);
     }
 
-    /// Has what a turn lists of its cards be what is there.
+    /// Has what a turn lists of its tiles be what is there.
     pub(crate) fn answers_itself(&self) {
         assert!(self.owners.aqua.set(Arc::downgrade(&self.aqua)).is_ok());
     }
@@ -835,7 +835,7 @@ pub(crate) fn in_a_word(event: Event<ThreadEvent>) -> (u64, String) {
             Author::Home(_) => format!("home: {}", it.body),
         },
         ThreadEvent::Turn(TurnChange { state, .. }) => format!("{state:?}"),
-        ThreadEvent::Card(card) => format!("card: {}: {}", card.card_kind, card.title),
+        ThreadEvent::Tile(tile) => format!("tile: {}: {}", tile.tile_kind, tile.title),
     };
     (event.seq.0, said)
 }
@@ -1098,10 +1098,23 @@ async fn a_run_is_waited_for_while_its_turn_goes_on_and_no_longer() {
         });
         read.await.unwrap()
     };
+    // For its hour, and nobody waits in another thread.
+    let until = async |thread: ThreadId| {
+        let read = home.sanctum.store().read(move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor_of(me()));
+            let rows = tx.athanor(&grant);
+            opus::ports::RunReaders::waits_until(&aqua::ports::Readers, &rows, thread)
+        });
+        read.await.unwrap()
+    };
+    let hour = arca::testkit::EPOCH.0 + 60 * 60 * 1_000;
+    assert_eq!(until(thread).await, Some(hour));
+    assert_eq!(until(ThreadId::mint(1, [9; 10])).await, None);
     // The brain's own run is over and read, and the page's is not.
     assert_eq!((waits(0).await, waits(1).await), (false, true));
     home.stop(me(), thread).await.unwrap();
     assert_eq!((waits(0).await, waits(1).await), (false, false));
+    assert_eq!(until(thread).await, None);
     assert_eq!(carried.await, Exit::Done);
 }
 
@@ -1854,6 +1867,42 @@ async fn a_brain_that_does_not_answer_fails_the_turn_and_says_nothing() {
         home.carry().await;
         let read = lines([(1, "person: Hi"), (3, "Failed")]);
         assert_eq!(home.read(me(), thread).await, read, "{why:?}");
+        assert_eq!(unanswered(&home, thread).await, Some(why));
+    }
+}
+
+/// A model that was not asked, since its person did not allow that, is told apart
+/// from a provider that did not answer, whatever its reagent makes of it.
+#[tokio::test]
+async fn a_model_its_person_did_not_allow_is_not_told_as_its_provider() {
+    for (not_allowed, kind, why) in [
+        (
+            Some(NotAllowed::Denied),
+            "provider-error",
+            Unanswered::SaidNo,
+        ),
+        (
+            Some(NotAllowed::Unanswered),
+            "provider-error",
+            Unanswered::NobodyAllowed,
+        ),
+        (
+            Some(NotAllowed::Denied),
+            "authentication",
+            Unanswered::SaidNo,
+        ),
+        (None, "provider-error", Unanswered::ProviderSilent),
+    ] {
+        let home = home(Scripted::default().then(Ok(RunState::Running)));
+        let thread = home.say("k1", "Hi").await;
+        let mut carried = home.carried().unwrap();
+        assert_eq!(until_it_waits(&mut carried).await, None);
+        if let Some(why) = not_allowed {
+            home.runs.was_not_allowed(why);
+        }
+        let declined = json!({ "err": { "kind": kind, "message": "No." } });
+        home.answers(0, &declined).await;
+        assert_eq!(carried.await, Exit::Done);
         assert_eq!(unanswered(&home, thread).await, Some(why));
     }
 }

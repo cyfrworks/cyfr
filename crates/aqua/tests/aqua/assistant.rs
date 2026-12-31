@@ -2,17 +2,17 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What a person keeps with their Aqua besides what is said: threads of
-//! their own, their crew, notes, thread cards and what they attach; and
+//! their own, their crew, notes, tiles and what they attach; and
 //! what Aqua does about what happens elsewhere in the home.
 
 use std::sync::{Arc, Mutex};
 
 use aqua::ops::{
-    CardAct, CardActAnswer, CardHandlers, CrewHandlers, CrewList, CrewListAnswer, CrewSet,
-    CrewSetAnswer, MessageAttachment, MessageAttachmentAnswer, MessageHandlers, MessageSendAnswer,
-    NoteAdd, NoteAddAnswer, NoteHandlers, NoteList, NoteListAnswer, NoteRemove, NoteRemoveAnswer,
-    ThreadCreate, ThreadCreateAnswer, ThreadHandlers, ThreadList, ThreadListAnswer, ThreadUpdate,
-    ThreadUpdateAnswer,
+    CrewHandlers, CrewList, CrewListAnswer, CrewSet, CrewSetAnswer, MessageAttachment,
+    MessageAttachmentAnswer, MessageHandlers, MessageSendAnswer, NoteAdd, NoteAddAnswer,
+    NoteHandlers, NoteList, NoteListAnswer, NoteRemove, NoteRemoveAnswer, ThreadCreate,
+    ThreadCreateAnswer, ThreadHandlers, ThreadList, ThreadListAnswer, ThreadUpdate,
+    ThreadUpdateAnswer, TileAct, TileActAnswer, TileHandlers,
 };
 use aqua::ports::{Capture, Fences};
 use aqua::testkit::{delivers, recovers};
@@ -30,7 +30,7 @@ use sanctum::{Admitted, Caller, EntryFacts, RawCall, StandingChange, StandingCha
 use serde_json::{Value, json};
 
 use super::live::{live, signs_in};
-use super::turns::{Home, calls, ended, home, home_with, lines, me, raw, says, turn};
+use super::turns::{Home, Meanwhile, calls, ended, home, home_with, lines, me, raw, says, turn};
 
 /// The call `O` of `args` as `who`, under `key`, as the Gate lets it in.
 pub(super) async fn admitted<O: Operation>(
@@ -787,6 +787,49 @@ async fn a_no_to_a_card_is_told_to_the_brain_and_nothing_is_done() {
     testing::settle(&home.sanctum, me(), CardId::mint(1, [6; 10]), true).await;
     hears(&home, "aqua.card").await;
     assert!(home.begun().is_none());
+}
+
+/// A card nobody answered in time is told to the brain as that, and never as a
+/// no: it says what is left undone. That may be known before the call that
+/// raised the card has said that it waits there.
+#[tokio::test]
+async fn a_card_that_ran_out_is_told_to_the_brain_as_nobodys_answer() {
+    for is_early in [false, true] {
+        let card = CardId::mint(1, [5; 10]);
+        let script = Scripted::default()
+            .then(ended(&calls("note-add", r#"{"body":"Milk"}"#)))
+            .then(ended(&says("Nobody answered, so the note is not kept.")));
+        let home = home(script);
+        testing::resident(&home.sanctum, me()).await;
+        let (sanctum, aqua) = (home.sanctum.clone(), home.aqua.clone());
+        let ends: Meanwhile = Box::new(move || {
+            Box::pin(async move {
+                testing::runs_out(&sanctum, me(), card).await;
+                let heard = aqua::testkit::delivers(&aqua, "aqua.card").await;
+                assert!(matches!(heard, Ok(Delivery::Passed(_))), "{heard:?}");
+            })
+        });
+        home.tool_says(&asked_on(card), ScopeSet::new());
+        let mut ends = Some(ends);
+        if let Some(ends) = ends.take_if(|_| is_early) {
+            home.before_the_answer(ends);
+        }
+        let thread = home.say("k1", "Keep a note").await;
+        home.carry().await;
+        if let Some(ends) = ends {
+            assert_eq!(home.read(me(), thread).await.last().unwrap().1, "Waiting");
+            ends().await;
+            home.carry().await;
+        }
+        assert_eq!(home.tools_asked().len(), 1);
+        let told = prima::json::write(&home.runs.started()[1].input);
+        assert!(
+            told.contains("Your person did not answer the card"),
+            "{told}"
+        );
+        assert!(!told.contains("said no to this"), "{told}");
+        assert_eq!(home.read(me(), thread).await.last().unwrap().1, "Answered");
+    }
 }
 
 #[tokio::test]
@@ -1564,16 +1607,16 @@ async fn that_a_call_is_unsure_is_written_from_what_it_comes_from() {
     }
 }
 
-/// A card that was written from what another lent is answered. What the home
+/// A tile that was written from what another lent is answered. What the home
 /// says of that was written from the same, and whoever answers it has read
-/// it: nothing of it is left behind with the card.
+/// it: nothing of it is left behind with the tile.
 #[tokio::test]
-async fn what_a_card_was_written_from_is_read_by_whoever_answers_what_is_done_with_it() {
+async fn what_a_tile_was_written_from_is_read_by_whoever_answers_what_is_done_with_it() {
     let lent = ScopeId::Athanor(athanor_of(people().seated[1]));
-    let poll = json!({ "cards": [{ "card_kind": "question", "title": "Tea?", "asks": "words" }] });
+    let poll = json!({ "tiles": [{ "tile_kind": "question", "title": "Tea?", "asks": "words" }] });
     let script = Scripted::default()
         .then(ended(&calls("note-list", "{}")))
-        .then(ended(&calls("put_cards", &poll.to_string())))
+        .then(ended(&calls("put_tiles", &poll.to_string())))
         .then(ended(&says("Asked.")))
         .then(Ok(RunState::Running));
     let home = home(script);
@@ -1585,10 +1628,10 @@ async fn what_a_card_was_written_from_is_read_by_whoever_answers_what_is_done_wi
     let asks = json!({ "body": "Ask me", "thread": thread });
     home.send(&person(me()), "k1", asks).await.unwrap();
     home.carry().await;
-    let card = super::cards::list(&home, thread, json!({})).await.remove(0);
-    let drops = json!({ "thread": thread, "acts": [{ "dismiss": { "card": card.card, "seen": card.revision, "holds": card.holds } }] });
-    let acted = op!(&home, CardHandlers::act, CardAct, "a1", drops);
-    assert!(matches!(acted, CardActAnswer::Acted { .. }));
+    let tile = super::tiles::list(&home, thread, json!({})).await.remove(0);
+    let drops = json!({ "thread": thread, "acts": [{ "dismiss": { "tile": tile.tile, "seen": tile.revision, "holds": tile.holds } }] });
+    let acted = op!(&home, TileHandlers::act, TileAct, "a1", drops);
+    assert!(matches!(acted, TileActAnswer::Acted { .. }));
     let sources = written_from(&home, thread).await;
     assert!(sources.last().unwrap().contains(&lent), "{sources:?}");
     // The turn that answers it has read that by the note itself, whatever

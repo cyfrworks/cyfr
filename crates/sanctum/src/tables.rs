@@ -207,6 +207,8 @@ arca::statements! { SanctumTables;
 
     CARD = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE card_id = :card_id";
     CARDS_WAITING = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE athanor_id = :athanor_id AND state IN ('open', 'left') ORDER BY seq";
+    CARDS_LATE = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE state = 'open' AND deadline <= :now ORDER BY deadline LIMIT :most";
+    FIRST_END = query "SELECT deadline FROM sanctum_cards WHERE state = 'open' AND deadline IS NOT NULL ORDER BY deadline LIMIT 1";
     CARDS_WAITING_FOR = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE entry = :entry AND state IN ('open', 'left') ORDER BY seq";
     CARD_ASKED = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE athanor_id = :athanor_id AND asker = :asker AND number = :number";
     CARDS_ALLOWED = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq FROM sanctum_cards WHERE athanor_id = :athanor_id AND state = 'settled' AND verdict IN ('allow_once', 'sign') ORDER BY seq";
@@ -1423,10 +1425,11 @@ struct Counted<const NAME: usize>(u64);
 const COUNT: usize = 0;
 const SEQ: usize = 1;
 const DECISION_ID: usize = 2;
+const DEADLINE: usize = 3;
 
 impl<const NAME: usize> Record for Counted<NAME> {
     fn read(row: &Row<'_>) -> Kept<Self> {
-        let name = ["count", "seq", "decision_id"][NAME];
+        let name = ["count", "seq", "decision_id", "deadline"][NAME];
         u64::try_from(row.integer(name)?)
             .map(Self)
             .map_err(|_| StoreError::Internal)
@@ -1901,6 +1904,19 @@ impl Rows<'_, '_> {
 
     pub(crate) fn cards_waiting(&self, athanor: AthanorId) -> Kept<Vec<CardRow>> {
         self.many(CARDS_WAITING, Binds(vec![("athanor_id", text(athanor))]))
+    }
+
+    /// The open cards that have waited past their time at `now`, whoever's they
+    /// are: `most` at once, the first that ran out first.
+    pub(crate) fn cards_late(&self, now: u64, most: u64) -> Kept<Vec<CardRow>> {
+        let binds = Binds(vec![("now", number(now)), ("most", number(most))]);
+        self.many(CARDS_LATE, binds)
+    }
+
+    /// When the first open card there is will have waited its time out.
+    pub(crate) fn first_end(&self) -> Kept<Option<u64>> {
+        let first: Option<Counted<DEADLINE>> = self.one(FIRST_END, Binds(Vec::new()))?;
+        Ok(first.map(|first| first.0))
     }
 
     /// The cards that wait for leave to use `entry`, whoever's they are.

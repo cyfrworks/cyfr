@@ -189,31 +189,31 @@ export const streams = {} as const;
 /** What your Aqua may do of `schedule`, and whether you are asked first: `none` asks nothing, `scoped` may be allowed once or for good within what its card says, and `once_only` is asked every time. */
 export const turns = {
   "schedule.delete": {
-    "approval": "once_only",
+    "card": "once_only",
     "effect": "destructive",
     "summary": "End a schedule for good.",
     "title": "End this schedule"
   },
   "schedule.list": {
-    "approval": "none",
+    "card": "none",
     "effect": "read",
     "summary": "What starts at a time for you.",
     "title": "Schedules"
   },
   "schedule.pause": {
-    "approval": "scoped",
+    "card": "scoped",
     "effect": "write",
     "summary": "Have a schedule start nothing until it is resumed.",
     "title": "Pause this schedule"
   },
   "schedule.resume": {
-    "approval": "scoped",
+    "card": "scoped",
     "effect": "execute",
     "summary": "Have a schedule that is paused go on.",
     "title": "Resume this schedule"
   },
   "schedule.set": {
-    "approval": "scoped",
+    "card": "scoped",
     "effect": "execute",
     "summary": "Start something at a time, or change when and what.",
     "title": "Schedule this"

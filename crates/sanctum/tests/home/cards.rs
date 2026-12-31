@@ -715,18 +715,15 @@ async fn an_answer_to_a_request_is_for_the_methods_and_schemes_it_was_asked_with
     }
 }
 
-/// The card of a run says when the run is stopped, and waits no longer: whoever
-/// answers it then is told that it has expired. Left for its person it has no
-/// time, and a turn's has none.
+/// A card is open for five minutes, whoever asks: a run, a turn, or a call that
+/// needs a signature. By the home's clock: whoever answers later is told that it
+/// has expired. One that was left for its person has no end.
 #[tokio::test]
-async fn a_card_of_a_run_waits_until_the_run_is_stopped() {
+async fn a_card_waits_five_minutes_whoever_asks() {
     let (home, me) = home_that_asks().await;
-    let until = home.sanctum.store().now().0 + MINUTE_MS;
-    let line = |number| Line {
-        until: Some(until),
-        ..asks(&me, number, "code", drops())
-    };
-    let [first, second, left] = [1, 2, 3].map(line);
+    let ends = home.sanctum.store().now().0 + 5 * MINUTE_MS;
+    let of_run = |number| asks(&me, number, "code", drops());
+    let [first, second, left] = [1, 2, 3].map(of_run);
     let first = asked_card(home.checks(first).await);
     let second = asked_card(home.checks(second).await);
     let left = asked_card(home.checks(left).await);
@@ -735,19 +732,107 @@ async fn a_card_of_a_run_waits_until_the_run_is_stopped() {
     leaves.await.unwrap();
     let turns = step(asks(&me, 4, "aqua", fetches("r:local.http")));
     let turns = asked_card(home.checks(turns).await);
-    for (card, deadline) in [(first, Some(until)), (left, None), (turns, None)] {
+    let signs = asked(home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 2))).await);
+    for (card, deadline) in [
+        (first, Some(ends)),
+        (turns, Some(ends)),
+        (signs, Some(ends)),
+        (left, None),
+    ] {
         assert_eq!(home.card(&me, card).await.deadline, deadline);
     }
 
-    home.clock.advance_ms(MINUTE_MS - 1);
+    home.clock.advance_ms(5 * MINUTE_MS - 1);
     answer(home.says(&me, first, "allow_once").await);
     home.clock.advance_ms(1);
     let args = json!({ "card": second, "revision": 0, "verdict": "allow_once" });
-    let late = why(home.settle(&me, raw(args)).await);
-    assert_eq!(late.1, "card_settled");
+    let late = home.settle(&me, raw(args)).await.unwrap_err();
+    assert_eq!(late.refusal().message, "This card has expired.");
     let waiting = home.waiting(&me).await;
-    let waiting: BTreeSet<_> = waiting.iter().map(|it| it.card).collect();
-    assert_eq!(waiting, BTreeSet::from([left, turns]));
+    let waiting: Vec<_> = waiting.iter().map(|it| it.card).collect();
+    assert_eq!(waiting, [left]);
+}
+
+/// What nobody answered is neither allowed nor denied, and the same is not asked
+/// a second time by the turn or the run that asked it: no card comes of it. It
+/// is asked by another anew.
+#[tokio::test]
+async fn what_nobody_answered_is_not_asked_again_by_whoever_asked() {
+    let (home, me) = home_that_asks().await;
+    let of_run = |number| asks(&me, number, "code", drops());
+    let of_turn = || step(asks(&me, 2, "aqua", fetches("r:local.http")));
+    asked_card(home.checks(of_run(1)).await);
+    asked_card(home.checks(of_turn()).await);
+    home.clock.advance_ms(5 * MINUTE_MS);
+    for line in [of_run(1), of_turn(), of_run(1), of_turn()] {
+        assert_eq!(refused(home.checks(line).await), "line_unanswered");
+    }
+    assert!(home.waiting(&me).await.is_empty());
+    // Another number is another question, and what is always allowed needs none.
+    let anew = asked_card(home.checks(of_run(3)).await);
+    answer(home.says(&me, anew, "allow_always").await);
+    assert!(is_allowed(&home.checks(of_run(1)).await));
+}
+
+/// Nobody is asked by a run that would be over before they had their time to
+/// answer.
+#[tokio::test]
+async fn nobody_is_asked_for_less_than_five_minutes() {
+    let (home, me) = home_that_asks().await;
+    let now = home.sanctum.store().now().0;
+    let line = |number, until| Line {
+        until: Some(until),
+        ..asks(&me, number, "code", drops())
+    };
+    let ends = now + 5 * MINUTE_MS;
+    let short = home.checks(line(1, ends - 1)).await;
+    assert_eq!(refused(short), "line_unanswered");
+    assert!(home.waiting(&me).await.is_empty());
+    let card = asked_card(home.checks(line(2, ends)).await);
+    assert_eq!(home.card(&me, card).await.deadline, Some(ends));
+    // What they always allow is let on however little time is left.
+    answer(home.says(&me, card, "allow_always").await);
+    assert!(is_allowed(&home.checks(line(3, now + 1)).await));
+}
+
+/// A card ends at its time though nobody looks at it, and whoever waits is owed
+/// the word. Until then a home that rests is to be opened again for it.
+#[tokio::test]
+async fn a_card_ends_at_its_time_though_no_page_is_open() {
+    let (home, me) = home_that_asks().await;
+    let (closes, token) = prima::task::Token::new();
+    let ends = testing::ends_cards(&home.sanctum, token);
+    let looks = async {
+        assert_eq!(home.sanctum.next_wake().await, Ok(None));
+        // The second is raised while the first is waited for.
+        let first = asked_card(home.checks(asks(&me, 1, "code", drops())).await);
+        let at = home.sanctum.store().now().0 + 5 * MINUTE_MS;
+        home.clock.advance_ms(MINUTE_MS);
+        let turns = step(asks(&me, 2, "aqua", fetches("r:local.http")));
+        let second = asked_card(home.checks(turns).await);
+        let next = home.sanctum.next_wake().await.unwrap();
+        assert_eq!(next.map(|at| at.0), Some(at));
+        let state = async |card| testing::card_stands(&home.sanctum, card).await;
+        for (card, after) in [(first, 4 * MINUTE_MS), (second, MINUTE_MS)] {
+            home.clock.advance_ms(after - 1);
+            tokio::time::sleep(std::time::Duration::from_millis(1_500)).await;
+            assert_eq!(state(card).await, ("open", 0));
+            home.clock.advance_ms(1);
+            let owed = home.owed();
+            let late = async {
+                while state(card).await.0 == "open" {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            };
+            let wait = std::time::Duration::from_secs(30);
+            tokio::time::timeout(wait, late).await.expect("it ends");
+            assert_eq!((state(card).await, home.owed()), (("expired", 1), owed + 1));
+        }
+        assert_eq!(home.sanctum.next_wake().await, Ok(None));
+        closes.cancel();
+    };
+    let (ended, ()) = tokio::join!(ends, looks);
+    assert_eq!(ended, prima::task::Exit::Done);
 }
 
 /// What a card was to keep only while it waited goes from its row as it is
@@ -993,15 +1078,12 @@ async fn a_card_whose_time_is_over_has_expired_whatever_ends_it() {
             } else {
                 drops()
             };
-            let line = Line {
-                until: Some(home.sanctum.store().now().0 + MINUTE_MS),
-                ..asks(&me, 1, "code", kind)
-            };
+            let line = asks(&me, 1, "code", kind);
             let by = line.by;
             let card = asked_card(home.checks(line).await);
             let mut stream = home.cards(&me).await;
             assert_eq!(stream.next().await.unwrap().data.state, CardState::Open);
-            home.clock.advance_ms(MINUTE_MS - u64::from(!is_late));
+            home.clock.advance_ms(5 * MINUTE_MS - u64::from(!is_late));
             if of_a_credential {
                 answer(home.revoke(&me, KEY).await);
             } else {

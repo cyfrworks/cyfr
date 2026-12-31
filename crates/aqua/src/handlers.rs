@@ -13,31 +13,31 @@ use prima::task::BoxFuture;
 use prima::{Actor, Class, Reason, Refusal, ScopeId, ScopeSet, Seq, ThreadRef};
 use sanctum::{Admitted, CallKey, Event, Execution, Grant, Repeat, Source};
 
-use crate::cards::{Acted, Cards, NO_CARD, Reach};
 use crate::crew::Crew;
 use crate::engine::Engine;
 use crate::hand::Doing;
 use crate::lists::News;
 use crate::messages::{self, Attaching, By, Messages};
 use crate::notes::{self, NoteBy, Notes};
-use crate::ops::card::{
-    Answered, Card, CardActRefusedReason, CardAsks, CardMark, CardOpenLinkRefusedReason,
-    CardStands, Now,
-};
 use crate::ops::note::{Note, NoteBy as Wrote};
 use crate::ops::thread::{Lists, Thread, ThreadEvent, ThreadKind as Kind, Unread};
+use crate::ops::tile::{
+    Answered, Now, Tile, TileActRefusedReason, TileAsks, TileMark, TileOpenLinkRefusedReason,
+    TileStands,
+};
 use crate::ops::{
-    CardAct, CardActAnswer, CardHandlers, CardList, CardListAnswer, CardListArgs, CardOpenLink,
-    CardOpenLinkAnswer, CardOpenLinkArgs, CardsChanges, CardsHandlers, CrewHandlers, CrewInspect,
-    CrewInspectAnswer, CrewList, CrewListAnswer, CrewSet, CrewSetAnswer, MessageAttachment,
-    MessageAttachmentAnswer, MessageHandlers, MessageSend, MessageSendAnswer, NoteAdd,
-    NoteAddAnswer, NoteHandlers, NoteList, NoteListAnswer, NoteRemove, NoteRemoveAnswer,
+    CrewHandlers, CrewInspect, CrewInspectAnswer, CrewList, CrewListAnswer, CrewSet, CrewSetAnswer,
+    MessageAttachment, MessageAttachmentAnswer, MessageHandlers, MessageSend, MessageSendAnswer,
+    NoteAdd, NoteAddAnswer, NoteHandlers, NoteList, NoteListAnswer, NoteRemove, NoteRemoveAnswer,
     ThreadChanges, ThreadCreate, ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList,
     ThreadListAnswer, ThreadSeen, ThreadSeenAnswer, ThreadStop, ThreadStopAnswer, ThreadUnread,
-    ThreadUnreadAnswer, ThreadUpdate, ThreadUpdateAnswer,
+    ThreadUnreadAnswer, ThreadUpdate, ThreadUpdateAnswer, TileAct, TileActAnswer, TileHandlers,
+    TileList, TileListAnswer, TileListArgs, TileOpenLink, TileOpenLinkAnswer, TileOpenLinkArgs,
+    TilesChanges, TilesHandlers,
 };
-use crate::tables::{CardRow, MessageRow, StandsRow, ThreadKind, ThreadRow, json as written};
+use crate::tables::{MessageRow, StandsRow, ThreadKind, ThreadRow, TileRow, json as written};
 use crate::threads::{self, NewThread, ThreadChange, Threads};
+use crate::tiles::{Acted, NO_TILE, Reach, Tiles};
 use crate::turns::Begun;
 use crate::{Aqua, canvas, events, lists};
 
@@ -65,7 +65,7 @@ const NO_NOTE: Refusal = Refusal::new(
 const NO_THREAD_NAMED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("thread_unnamed"),
-    "Say which thread's cards to read.",
+    "Say which thread's tiles to read.",
 );
 
 /// The most bytes of an attached file one answer has.
@@ -565,54 +565,54 @@ impl NoteHandlers for Aqua {
     }
 }
 
-/// The most one answer that lists several cards is, in bytes as it is
-/// written: a turn is told all of it, and which card comes next. What is not
-/// of a card is well within the rest of what a turn is told.
+/// The most one answer that lists several tiles is, in bytes as it is
+/// written: a turn is told all of it, and which tile comes next. What is not
+/// of a tile is well within the rest of what a turn is told.
 const LISTED_BYTES: usize = MAX_RESULT_BYTES - 1024;
-/// The most cards one answer lists.
+/// The most tiles one answer lists.
 const LISTED: usize = 15;
 
-/// A card as whoever lists it reads it.
-fn listed(reach: &Reach, stands: &StandsRow, card: CardRow) -> Card {
-    let (asks, labels, question) = (card.asks, card.labels(), card.question());
-    Card {
-        after: card.follows,
-        answer: card.answer.map(|answer| Answered {
+/// A tile as whoever lists it reads it.
+fn listed(reach: &Reach, stands: &StandsRow, tile: TileRow) -> Tile {
+    let (asks, labels, question) = (tile.asks, tile.labels(), tile.question());
+    Tile {
+        after: tile.follows,
+        answer: tile.answer.map(|answer| Answered {
             at: answer.at.0,
             picked: labels,
             words: answer.words,
         }),
-        by: card.person,
-        holds: reach.holds(card.id),
+        by: tile.person,
+        holds: reach.holds(tile.id),
         asks: match asks {
-            Asks::None => CardAsks::None,
-            Asks::One => CardAsks::One,
-            Asks::Many => CardAsks::Many,
-            Asks::Words => CardAsks::Words,
+            Asks::None => TileAsks::None,
+            Asks::One => TileAsks::One,
+            Asks::Many => TileAsks::Many,
+            Asks::Words => TileAsks::Words,
         },
-        card: card.id,
-        card_kind: card.kind,
-        choices: asks.picks().then_some(card.choices),
+        tile: tile.id,
+        tile_kind: tile.kind,
+        choices: asks.picks().then_some(tile.choices),
         cut: None,
-        closed_at: card.closed_at.map(|at| at.0),
-        inside: card.inside,
+        closed_at: tile.closed_at.map(|at| at.0),
+        inside: tile.inside,
         key: reach.key(stands),
-        made_at: card.made_at.0,
+        made_at: tile.made_at.0,
         question,
-        mark: match card.mark {
-            Mark::Open => CardMark::Open,
-            Mark::Done => CardMark::Done,
-            Mark::Dropped => CardMark::Dropped,
+        mark: match tile.mark {
+            Mark::Open => TileMark::Open,
+            Mark::Done => TileMark::Done,
+            Mark::Dropped => TileMark::Dropped,
         },
-        params: card.params,
-        revision: card.revision,
+        params: tile.params,
+        revision: tile.revision,
         stands: match reach.stands(stands) {
-            Mark::Open => CardStands::Open,
-            Mark::Done => CardStands::Done,
-            Mark::Dropped => CardStands::Dropped,
+            Mark::Open => TileStands::Open,
+            Mark::Done => TileStands::Done,
+            Mark::Dropped => TileStands::Dropped,
         },
-        text: card.text,
-        title: card.title,
+        text: tile.text,
+        title: tile.title,
         waits: reach.waits(stands),
     }
 }
@@ -632,131 +632,131 @@ fn begins(text: &str, most: usize) -> Result<(&str, usize), Refusal> {
     Ok((text, bytes))
 }
 
-/// `card` as an answer of its own holds it: whole, or with its text and its
+/// `tile` as an answer of its own holds it: whole, or with its text and its
 /// answer's words cut to what is left beside all else it says. Neither takes
-/// more than half of that while the other needs it. All else a card says is
+/// more than half of that while the other needs it. All else a tile says is
 /// never too much by itself.
-fn fitted(mut card: Card) -> Result<Card, Refusal> {
-    if written(&card)?.len() <= LISTED_BYTES {
-        return Ok(card);
+fn fitted(mut tile: Tile) -> Result<Tile, Refusal> {
+    if written(&tile)?.len() <= LISTED_BYTES {
+        return Ok(tile);
     }
-    let text = std::mem::take(&mut card.text);
-    let answer = card.answer.as_mut();
+    let text = std::mem::take(&mut tile.text);
+    let answer = tile.answer.as_mut();
     let words = answer.map(|it| std::mem::take(&mut it.words));
     let words = words.unwrap_or_default();
-    card.cut = Some(true);
-    let room = LISTED_BYTES.saturating_sub(written(&card)?.len());
+    tile.cut = Some(true);
+    let room = LISTED_BYTES.saturating_sub(written(&tile)?.len());
     let (_, of_words) = begins(&words, room / 2)?;
     let (text, of_text) = begins(&text, room - of_words)?;
-    text.clone_into(&mut card.text);
-    if let Some(answer) = &mut card.answer {
+    text.clone_into(&mut tile.text);
+    if let Some(answer) = &mut tile.answer {
         begins(&words, room - of_text)?
             .0
             .clone_into(&mut answer.words);
     }
-    Ok(card)
+    Ok(tile)
 }
 
-/// The cards of `thread` that `args` ask for, with all they were written
-/// from. A person who asks for one card alone reads it `whole`: a turn is
-/// told no more of a card than one answer to it holds.
-fn list_cards(
+/// The tiles of `thread` that `args` ask for, with all they were written
+/// from. A person who asks for one tile alone reads it `whole`: a turn is
+/// told no more of a tile than one answer to it holds.
+fn list_tiles(
     rows: &impl ScopedRead,
     thread: ThreadRef,
-    args: &CardListArgs,
+    args: &TileListArgs,
     whole: bool,
-) -> Result<(CardListAnswer, ScopeSet), Refusal> {
+) -> Result<(TileListAnswer, ScopeSet), Refusal> {
     let reach = Reach::of(rows, thread)?;
     let is_closed = args.closed.unwrap_or(false);
     if args.inside.is_some_and(|outer| reach.get(outer).is_none()) {
-        return Err(NO_CARD);
+        return Err(NO_TILE);
     }
-    let is_asked = |card: &&StandsRow| match (args.card, args.inside) {
-        (Some(one), _) => card.id == one,
-        (None, Some(outer)) => reach.is_inside(card, outer) && reach.stands(card) != Mark::Dropped,
-        (None, None) => (reach.stands(card) != Mark::Open) == is_closed,
+    let is_asked = |tile: &&StandsRow| match (args.tile, args.inside) {
+        (Some(one), _) => tile.id == one,
+        (None, Some(outer)) => reach.is_inside(tile, outer) && reach.stands(tile) != Mark::Dropped,
+        (None, None) => (reach.stands(tile) != Mark::Open) == is_closed,
     };
     let past = match args.after {
         Some(after) => {
             let mut all = reach.iter();
-            all.find(|(_, card)| card.id == after).ok_or(NO_CARD)?.0 + 1
+            all.find(|(_, tile)| tile.id == after).ok_or(NO_TILE)?.0 + 1
         }
         None => 0,
     };
-    let mut asked = reach.iter().skip(past).map(|(_, card)| card);
+    let mut asked = reach.iter().skip(past).map(|(_, tile)| tile);
     let mut asked = asked.by_ref().filter(is_asked).peekable();
-    let (mut cards, mut read, mut bytes) = (Vec::new(), ScopeSet::new(), 0);
+    let (mut tiles, mut read, mut bytes) = (Vec::new(), ScopeSet::new(), 0);
     while let Some(stands) = asked.peek() {
-        let card = reach.whole(rows, stands.id)?.ok_or(NO_CARD)?;
-        let written_from = card.source_scopes.clone();
-        let card = listed(&reach, stands, card);
+        let tile = reach.whole(rows, stands.id)?.ok_or(NO_TILE)?;
+        let written_from = tile.source_scopes.clone();
+        let tile = listed(&reach, stands, tile);
         // The first is told whatever it holds, so that the next is reached.
-        let card = if cards.is_empty() && !whole {
-            fitted(card)?
+        let tile = if tiles.is_empty() && !whole {
+            fitted(tile)?
         } else {
-            card
+            tile
         };
         // With the comma after it.
-        bytes += written(&card)?.len() + 1;
-        if !cards.is_empty() && (bytes > LISTED_BYTES || cards.len() == LISTED) {
+        bytes += written(&tile)?.len() + 1;
+        if !tiles.is_empty() && (bytes > LISTED_BYTES || tiles.len() == LISTED) {
             break;
         }
         read.absorb(&written_from);
-        cards.push(card);
+        tiles.push(tile);
         asked.next();
     }
-    if args.card.is_some() && cards.is_empty() {
-        return Err(NO_CARD);
+    if args.tile.is_some() && tiles.is_empty() {
+        return Err(NO_TILE);
     }
-    let next = cards
+    let next = tiles
         .last()
         .filter(|_| asked.peek().is_some())
-        .map(|it| it.card);
-    Ok((CardListAnswer::Cards { cards, next }, read))
+        .map(|it| it.tile);
+    Ok((TileListAnswer::Tiles { tiles, next }, read))
 }
 
-/// Whether the card of `args` holds its link, as `rows` have it now.
+/// Whether the tile of `args` holds its link, as `rows` have it now.
 fn holds_link(
     rows: &impl ScopedRead,
-    args: &CardOpenLinkArgs,
-) -> Result<CardOpenLinkAnswer, Refusal> {
-    let card = Reach::of(rows, args.thread)?.whole(rows, args.card)?;
-    let card = card.ok_or(NO_CARD)?;
-    let reason = if card.revision != args.revision {
-        CardOpenLinkRefusedReason::Stale
-    } else if links(&card.text).any(|link| link == args.url) {
-        return Ok(CardOpenLinkAnswer::Found {});
+    args: &TileOpenLinkArgs,
+) -> Result<TileOpenLinkAnswer, Refusal> {
+    let tile = Reach::of(rows, args.thread)?.whole(rows, args.tile)?;
+    let tile = tile.ok_or(NO_TILE)?;
+    let reason = if tile.revision != args.revision {
+        TileOpenLinkRefusedReason::Stale
+    } else if links(&tile.text).any(|link| link == args.url) {
+        return Ok(TileOpenLinkAnswer::Found {});
     } else {
-        CardOpenLinkRefusedReason::NoLink
+        TileOpenLinkRefusedReason::NoLink
     };
-    Ok(CardOpenLinkAnswer::Refused { reason })
+    Ok(TileOpenLinkAnswer::Refused { reason })
 }
 
-impl CardHandlers for Aqua {
-    fn act(&self, call: Admitted<CardAct>) -> BoxFuture<'_, Result<CardActAnswer, Refusal>> {
+impl TileHandlers for Aqua {
+    fn act(&self, call: Admitted<TileAct>) -> BoxFuture<'_, Result<TileActAnswer, Refusal>> {
         let engine = self.engine.clone();
         Box::pin(self.engine.store().write(Lane::Normal, move |tx| {
             let args = call.args();
             let acted = match args.thread {
                 at @ ThreadRef::Shared(thread) => {
                     let rows = tx.shared(&call.seat(tx, thread)?);
-                    Cards::act(&rows, at, &args.acts)?
+                    Tiles::act(&rows, at, &args.acts)?
                 }
                 at @ ThreadRef::Own(thread) => {
                     let rows = tx.athanor(&call.enter(tx)?);
-                    let acted = Cards::act(&rows, at, &args.acts)?;
+                    let acted = Tiles::act(&rows, at, &args.acts)?;
                     if let Acted::Done(done) = &acted
-                        && let (Some(said), Some((card, revision))) =
-                            (&done.said, done.cards.first())
+                        && let (Some(said), Some((tile, revision))) =
+                            (&done.said, done.tiles.first())
                     {
                         // In their own thread it is said to their Aqua, which
                         // answers all of it at once. Whoever answers it has
-                        // read what the cards were written from.
-                        let key = format!("home:card:{card}:{revision}");
+                        // read what the tiles were written from.
+                        let key = format!("home:tile:{tile}:{revision}");
                         let by = By::Home {
                             person: call.person(),
                             via: None,
-                            surface: "card",
+                            surface: "tile",
                             key: &key,
                             read: &done.read,
                             zone: None,
@@ -772,55 +772,55 @@ impl CardHandlers for Aqua {
             };
             Ok(match acted {
                 Acted::Done(done) => {
-                    let cards = done.cards.into_iter();
-                    let cards = cards.map(|(card, revision)| Now { card, revision });
-                    CardActAnswer::Acted {
-                        cards: cards.collect(),
+                    let tiles = done.tiles.into_iter();
+                    let tiles = tiles.map(|(tile, revision)| Now { tile, revision });
+                    TileActAnswer::Acted {
+                        tiles: tiles.collect(),
                     }
                 }
-                Acted::Stale { at, revision } => CardActAnswer::Refused {
+                Acted::Stale { at, revision } => TileActAnswer::Refused {
                     at: at as u64,
-                    reason: CardActRefusedReason::Stale,
+                    reason: TileActRefusedReason::Stale,
                     revision,
                 },
             })
         }))
     }
 
-    fn list(&self, call: Admitted<CardList>) -> BoxFuture<'_, Result<CardListAnswer, Refusal>> {
+    fn list(&self, call: Admitted<TileList>) -> BoxFuture<'_, Result<TileListAnswer, Refusal>> {
         let sanctum = self.engine.sanctum.clone();
         Box::pin(self.engine.store().read(move |tx| {
             let args = call.args();
-            let whole = args.card.is_some() && call.execution().is_none();
-            let (scope, (cards, read)) = match args.thread {
+            let whole = args.tile.is_some() && call.execution().is_none();
+            let (scope, (tiles, read)) = match args.thread {
                 Some(at @ ThreadRef::Shared(thread)) => {
                     let seat = call.seat(tx, thread)?;
                     sanctum.shared_threads().hears(tx, &call, &seat)?;
                     let rows = tx.shared(&seat);
-                    (rows.scope(), list_cards(&rows, at, args, whole)?)
+                    (rows.scope(), list_tiles(&rows, at, args, whole)?)
                 }
                 own => {
                     let its = call.place(tx)?.map(|it| ThreadRef::Own(it.thread()));
                     let thread = own.or(its).ok_or(NO_THREAD_NAMED)?;
                     call.acts_in(tx, thread)?;
                     let rows = tx.athanor(&call.enter(tx)?);
-                    (rows.scope(), list_cards(&rows, thread, args, whole)?)
+                    (rows.scope(), list_tiles(&rows, thread, args, whole)?)
                 }
             };
-            // Whoever reads a card has read its thread, and all the card was
+            // Whoever reads a tile has read its thread, and all the tile was
             // written from.
             call.drew_on(scope);
             for scope in read.iter() {
                 call.drew_on(*scope);
             }
-            Ok(cards)
+            Ok(tiles)
         }))
     }
 
     fn open_link(
         &self,
-        call: Admitted<CardOpenLink>,
-    ) -> BoxFuture<'_, Result<CardOpenLinkAnswer, Refusal>> {
+        call: Admitted<TileOpenLink>,
+    ) -> BoxFuture<'_, Result<TileOpenLinkAnswer, Refusal>> {
         Box::pin(self.engine.store().read(move |tx| {
             let args = call.args();
             match args.thread {
@@ -831,10 +831,10 @@ impl CardHandlers for Aqua {
     }
 }
 
-impl CardsHandlers for Aqua {
+impl TilesHandlers for Aqua {
     fn changes(
         &self,
-        grant: Grant<CardsChanges>,
+        grant: Grant<TilesChanges>,
         after: Option<Seq>,
     ) -> BoxFuture<'_, Result<Source<Event<Projected<Document>>>, Refusal>> {
         let (store, sanctum) = (self.engine.store(), &self.engine.sanctum);
@@ -853,7 +853,7 @@ mod tests {
 
     use arca::Value;
 
-    use aqua_core::{BrainEnd, TurnEvent};
+    use aqua_core::{BrainEnd, Settlement, TurnEvent};
     use compendium::testkit::Shelf;
     use opus::testkit::Scripted;
     use prima::Catalog;
@@ -1125,9 +1125,11 @@ mod tests {
             let of = engine.clone();
             let started = store.write(Lane::Normal, move |tx| {
                 let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me)));
-                let next = of
-                    .turns(tx, &rows)
-                    .card_settled(card, true, Some(prima::Seq(1)))?;
+                let next = of.turns(tx, &rows).card_settled(
+                    card,
+                    Settlement::Allowed,
+                    Some(prima::Seq(1)),
+                )?;
                 Ok::<_, Refusal>(next.is_some())
             });
             assert!(!started.await.unwrap());

@@ -62,7 +62,7 @@ operations:
     summary: What other services start for you by sending to an address.
     effect: read
     planes: [external, turn]
-    turn_approval: none
+    turn_card: none
     caller: person
     scope: athanor
     kernel_only: false
@@ -95,7 +95,7 @@ operations:
     summary: End a webhook for good.
     effect: destructive
     planes: [external, turn]
-    turn_approval: once_only
+    turn_card: once_only
     caller: person
     scope: athanor
     kernel_only: false

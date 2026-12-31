@@ -158,6 +158,16 @@ var wit = []Source{
 		"    read: async func(path: string) -> result<list<u8>, error>;\n" +
 		"    /// Replace the file's contents; answers the bytes written.\n" +
 		"    write: async func(path: string, contents: list<u8>) -> result<u64, error>;\n" +
+		"    /// Write `contents` over the file only where it still holds the bytes\n" +
+		"    /// that were read from it, named by their SHA-256 as `sha256:` and 64\n" +
+		"    /// lower-case hexadecimal digits; answers the bytes written, and none\n" +
+		"    /// where the file holds others by now, or is gone. The same bytes saved\n" +
+		"    /// again are no change. It is held to that before the person is asked,\n" +
+		"    /// and again as it is written. Only a run that was let read the path,\n" +
+		"    /// and read it, is answered this, and none that was refused a read of it\n" +
+		"    /// since: `read` it first, or the call is refused, `storage_denied`. The\n" +
+		"    /// manifest has to name both `read` and `write`.\n" +
+		"    replace: async func(path: string, was: string, contents: list<u8>) -> result<option<u64>, error>;\n" +
 		"    /// Add to the end of the file, creating it; answers the bytes written.\n" +
 		"    append: async func(path: string, contents: list<u8>) -> result<u64, error>;\n" +
 		"    /// The paths directly under `prefix`.\n" +
@@ -201,8 +211,8 @@ var wit = []Source{
 		"\n" +
 		"/// Ask a person before an action that cannot be undone, and wait for the\n" +
 		"/// answer. Only `allowed` lets the action go ahead. An ask has no\n" +
-		"/// `error`: an ask CYFR could not make or record, or whose answer was\n" +
-		"/// lost, is `none(unavailable)`. In a run nobody watches, an ask no\n" +
+		"/// `error`: an ask CYFR could not make or record, that nobody answered,\n" +
+		"/// or whose answer was lost, is `none(unavailable)`. In a run nobody watches, an ask no\n" +
 		"/// permission covers ends the run, its question left for the person.\n" +
 		"interface ask {\n" +
 		"    record request {\n" +
@@ -221,7 +231,8 @@ var wit = []Source{
 		"    enum unanswered {\n" +
 		"        /// The action is not declared, or the request is malformed.\n" +
 		"        invalid,\n" +
-		"        /// CYFR could not ask or record just now.\n" +
+		"        /// Nobody answered in the time there is for it, or CYFR could not\n" +
+		"        /// ask or record just now.\n" +
 		"        unavailable,\n" +
 		"    }\n" +
 		"\n" +
@@ -276,8 +287,10 @@ var wit = []Source{
 		"interface clock {\n" +
 		"    use types.{error};\n" +
 		"\n" +
-		"    /// Wait so many milliseconds. A run has one sleep at a time: a second\n" +
-		"    /// while one is pending is refused.\n" +
+		"    /// Wait so many milliseconds of the run's own time, which stands still\n" +
+		"    /// while a question of the run, or of one it called, waits for its\n" +
+		"    /// person. A run has one sleep at a time: a second while one is pending\n" +
+		"    /// is refused.\n" +
 		"    sleep: async func(milliseconds: u64) -> result<_, error>;\n" +
 		"}\n" +
 		"\n" +

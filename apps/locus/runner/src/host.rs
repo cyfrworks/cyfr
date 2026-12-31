@@ -237,6 +237,10 @@ pub enum Reading {
     /// A guarded call's refusal by its number (`LINE_REFUSALS`), and the
     /// number it names.
     Line { refusal: &'static str, ask_no: u64 },
+    /// Nobody answered a guarded call's question, which CYFR says to whoever
+    /// waits for the answer (`crate::imports::ask::waited`): no answer to the
+    /// call itself reads so.
+    Unanswered,
     /// A guest error: its type and message, and its remediation when it
     /// carries one.
     GuestError {
@@ -257,6 +261,7 @@ impl std::fmt::Debug for Reading {
             Reading::Disclosed(_) => f.write_str("Disclosed(..)"),
             Reading::Raw { .. } => f.write_str("Raw(..)"),
             Reading::Refused(name) => f.debug_tuple("Refused").field(name).finish(),
+            Reading::Unanswered => f.write_str("Unanswered"),
             Reading::Line { refusal, ask_no } => {
                 f.debug_tuple("Line").field(refusal).field(ask_no).finish()
             }

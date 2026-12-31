@@ -34,7 +34,8 @@ use canvas::Canvas;
 use opus::ops::{FileLook, FileLookAnswer, FileLookArgs, RunStart, RunStartAnswer};
 use opus::{
     Brain, BrainBegan, BrainBlock, BrainNo, BrainPost, BrainPosted, BrainReplied, BrainSaid,
-    BrainSession, BrainStart, BrainStop, Opus, PROGRAM_PERMISSION_DENIED, RunEnd, RunState,
+    BrainSession, BrainStart, BrainStop, NotAllowed, Opus, PROGRAM_PERMISSION_DENIED, RunEnd,
+    RunState,
 };
 use prima::digest::Digest;
 use prima::json::{self, Value, object};
@@ -50,18 +51,18 @@ use tokio::time::sleep;
 
 use crate::aloud::{Aloud, OpenStep};
 use crate::brain::{self, Hearing, Look, Next, Past};
-use crate::cards::{Cards, Put};
 use crate::crew::{Crew, Crewed};
 use crate::hand::{Doing, Hand, Held};
 use crate::ops::crew::{Brain as Thinks, Model, Program};
 use crate::tables::{EVENTS, TurnRow};
+use crate::tiles::{Put, Tiles};
 use crate::turns::{self, BEING_STOPPED, Begun, Carrying, Landed, Open, SESSION_LOST, Turns, Work};
 
 /// Rises when a run ends.
 const RUN_ENDED: Head = Head::new("opus.run.ended");
 
 /// How long a turn goes on from when it began, or was last taken up.
-const TURN_MS: u64 = 60 * 60 * 1_000;
+pub(crate) const TURN_MS: u64 = 60 * 60 * 1_000;
 
 fn remaining(since: u64, now: WallTime) -> Duration {
     Duration::from_millis(TURN_MS.saturating_sub(now.0.saturating_sub(since)))
@@ -110,6 +111,8 @@ struct Ran {
     read: ScopeSet,
     /// Whether its person changed a default that has its key go somewhere else.
     moved: bool,
+    /// Why it has nothing to show, where they did not allow what it asked last.
+    not_allowed: Option<NotAllowed>,
 }
 
 impl Ran {
@@ -119,6 +122,7 @@ impl Ran {
             end: RunEnd::Uncertain,
             read: ScopeSet::new(),
             moved: false,
+            not_allowed: None,
         }
     }
 }
@@ -1268,21 +1272,25 @@ impl Engine {
                     return Ok(None);
                 };
                 // It is asked of one that is over alone.
-                let moved = match view.state {
-                    RunState::Ended(_) => runs.moved(rows, run)?.is_some(),
-                    _ => false,
+                let why = match view.state {
+                    RunState::Ended(_) => {
+                        let moved = runs.moved(rows, run)?.is_some();
+                        (moved, runs.not_allowed(rows, run)?)
+                    }
+                    _ => (false, None),
                 };
-                Ok(Some((view, moved)))
+                Ok(Some((view, why)))
             });
             match seen.await? {
                 None => return Ok(None),
                 Some(None) => return Ok(Some(Ran::unknown())),
-                Some(Some((view, moved))) => {
+                Some(Some((view, (moved, not_allowed)))) => {
                     if let RunState::Ended(end) = view.state {
                         return Ok(Some(Ran {
                             end,
                             read: view.read_scopes,
                             moved,
+                            not_allowed,
                         }));
                     }
                 }
@@ -1343,14 +1351,14 @@ impl Engine {
                 Place::Own => {
                     let by = (step.person, step.turn, step.via.map(|(id, _)| id));
                     let thread = ThreadRef::Own(turn.thread);
-                    let put = Cards::put(turns.rows, thread, by, &spec.cards, &step.read)?;
+                    let put = Tiles::put(turns.rows, thread, by, &spec.tiles, &step.read)?;
                     Ok(put_down(&spec.call, put))
                 }
                 Place::Beside(thread) => {
-                    let digest = Aloud::put(thread, &spec.cards)?;
+                    let digest = Aloud::put(thread, &spec.tiles)?;
                     let asked = (&spec.call, thread, digest);
                     self.aloud(tx, turns, (turn, step), asked, |shared, clear| {
-                        let put = Aloud::puts(shared, clear, step, &spec.cards)?;
+                        let put = Aloud::puts(shared, clear, step, &spec.tiles)?;
                         Ok(put_down(&spec.call, put))
                     })
                 }
@@ -1523,6 +1531,24 @@ fn asked_elsewhere(why: &mut Refusal, moved: bool) {
     }
 }
 
+/// Has a model that was not asked, since its person did not allow that, be told
+/// from one whose provider was. What a reagent makes of it is its own.
+fn was_not_allowed(why: &mut Refusal, not_allowed: Option<NotAllowed>) {
+    *why = match not_allowed {
+        None => return,
+        Some(NotAllowed::Denied) => Refusal::new(
+            Class::Forbidden,
+            Reason::new("model_denied_by_person"),
+            "Your person said no to what the model needed.",
+        ),
+        Some(NotAllowed::Unanswered) => Refusal::new(
+            Class::Timeout,
+            Reason::new("model_unanswered_by_person"),
+            "Your person did not answer the card for what the model needed.",
+        ),
+    };
+}
+
 fn brain_failed(why: Refusal) -> Vec<TurnEvent> {
     vec![TurnEvent::BrainDone(BrainEnd::Failed(why))]
 }
@@ -1542,30 +1568,30 @@ fn done<const N: usize>(call: &CallId, answer: &str, members: [(&str, Value); N]
     }
 }
 
-/// What a brain is told of the cards it put.
+/// What a brain is told of the tiles it put.
 fn put_down(call: &CallId, put: Put) -> TurnEvent {
     let at = |at: usize| Value::from(at as u64);
     match put {
-        Put::Done(cards) => {
-            let cards = cards.into_iter().map(|it| {
+        Put::Done(tiles) => {
+            let tiles = tiles.into_iter().map(|it| {
                 object([
-                    ("card", it.card.to_string().as_str().into()),
+                    ("tile", it.tile.to_string().as_str().into()),
                     ("key", it.key.as_str().into()),
                     ("revision", it.revision.into()),
                 ])
             });
-            done(call, "put", [("cards", Value::List(cards.collect()))])
+            done(call, "put", [("tiles", Value::List(tiles.collect()))])
         }
         Put::Stale {
             at: entry,
-            card,
+            tile,
             revision,
         } => done(
             call,
             "stale",
             [
                 ("at", at(entry)),
-                ("card", card.to_string().as_str().into()),
+                ("tile", tile.to_string().as_str().into()),
                 ("revision", revision.into()),
             ],
         ),
@@ -1666,11 +1692,20 @@ fn said(work: &Work, came: Came) -> Vec<TurnEvent> {
 /// What a brain that was asked as a run said, or why it said nothing, with
 /// all that was told from: its turn has read that.
 fn brain_said(came: Came) -> Vec<TurnEvent> {
-    let (answer, read, moved) = match came {
-        Came::Ran(Ran { end, read, moved }) => (end.returned(), read, moved),
-        Came::Refused(why) => (Err(why.refusal().clone()), why.read().clone(), false),
+    let ((moved, not_allowed), answer, read) = match came {
+        Came::Ran(Ran {
+            end,
+            read,
+            moved,
+            not_allowed,
+        }) => ((moved, not_allowed), end.returned(), read),
+        Came::Refused(why) => (
+            (false, None),
+            Err(why.refusal().clone()),
+            why.read().clone(),
+        ),
         // A brain is called by a run, which is answered by its end.
-        Came::Answered(answered) => (Err(UNREADABLE), answered.read, false),
+        Came::Answered(answered) => ((false, None), Err(UNREADABLE), answered.read),
     };
     let mut said = vec![TurnEvent::BrainDrew(read)];
     said.extend(match answer {
@@ -1679,6 +1714,7 @@ fn brain_said(came: Came) -> Vec<TurnEvent> {
     });
     if let Some(TurnEvent::BrainDone(BrainEnd::Failed(why))) = said.last_mut() {
         asked_elsewhere(why, moved);
+        was_not_allowed(why, not_allowed);
     }
     said
 }
@@ -1776,7 +1812,7 @@ mod tests {
         let said = brain_said(Came::Ran(Ran {
             end: RunEnd::Completed(answer),
             read: lent.clone(),
-            moved: false,
+            ..Ran::unknown()
         }));
         assert_eq!(said[0], TurnEvent::BrainDrew(lent.clone()));
         let ends = TurnEvent::BrainDone(BrainEnd::Said("Hello.".to_owned()));
@@ -1802,6 +1838,7 @@ mod tests {
                 end: RunEnd::Completed(json::read(answer.as_bytes()).unwrap()),
                 read: ScopeSet::new(),
                 moved,
+                not_allowed: None,
             }));
             let Some(TurnEvent::BrainDone(BrainEnd::Failed(why))) = said.last() else {
                 panic!("{said:?}")

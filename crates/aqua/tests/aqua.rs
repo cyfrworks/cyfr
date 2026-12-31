@@ -14,8 +14,6 @@ mod aloud;
 mod assistant;
 #[path = "aqua/canvas.rs"]
 mod canvas;
-#[path = "aqua/cards.rs"]
-mod cards;
 #[path = "aqua/clock.rs"]
 mod clock;
 #[path = "aqua/conformance.rs"]
@@ -34,6 +32,8 @@ mod pressed;
 mod program;
 #[path = "aqua/seed.rs"]
 mod seed;
+#[path = "aqua/tiles.rs"]
+mod tiles;
 #[path = "aqua/told.rs"]
 mod told;
 #[path = "aqua/turns.rs"]

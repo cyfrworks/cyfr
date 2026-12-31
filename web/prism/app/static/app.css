@@ -682,20 +682,20 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .said > li.mine, .said > li.peer { max-width: 90%; white-space: pre-wrap; }
 .said > li.mine { align-self: end; background: var(--surface-subtle); border-color: transparent; }
 .said > li.home { white-space: pre-wrap; color: var(--ink-secondary); background: var(--surface-raised); }
-.said > li.card { background: var(--surface-raised); border-inline-start: 2px solid var(--accent); }
-/* A card of the thread, where it was put and on the canvas alike. */
-.thread-card { display: grid; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
-.thread-card :is(h3, p) { margin: 0; }
-.tc-head { display: grid; gap: var(--space-1); justify-items: start; }
-.tc-kind { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: 12px; }
-.tc-text { justify-self: stretch; }
-.tc-form { display: grid; gap: var(--space-2); }
-.tc-choices { display: grid; gap: var(--space-1); }
-.tc-choice { display: flex; align-items: baseline; gap: var(--space-2); }
-.tc-form textarea { width: 100%; }
-.thread-card > .acts { justify-content: end; font-size: 13px; }
-.talk > .tc-stopped > :not(:empty) { margin: var(--space-2) var(--space-4) 0; }
-.tc-goes { font-size: 13px; overflow-wrap: anywhere; }
+.said > li.tile { background: var(--surface-raised); border-inline-start: 2px solid var(--accent); }
+/* A tile of the thread, where it was put and on the canvas alike. */
+.tile-view { display: grid; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
+.tile-view :is(h3, p) { margin: 0; }
+.tile-head { display: grid; gap: var(--space-1); justify-items: start; }
+.tile-kind { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: 12px; }
+.tile-text { justify-self: stretch; }
+.tile-form { display: grid; gap: var(--space-2); }
+.tile-choices { display: grid; gap: var(--space-1); }
+.tile-choice { display: flex; align-items: baseline; gap: var(--space-2); }
+.tile-form textarea { width: 100%; }
+.tile-view > .acts { justify-content: end; font-size: 13px; }
+.talk > .tile-stopped > :not(:empty) { margin: var(--space-2) var(--space-4) 0; }
+.tile-goes { font-size: 13px; overflow-wrap: anywhere; }
 .said > li[data-by]::before, .by {
   display: block;
   margin-bottom: var(--space-1);
@@ -971,7 +971,7 @@ select + .filled { margin-block-start: var(--space-2); }
 .setting-detail:empty { display: none; }
 .usage-table .num { white-space: nowrap; }
 
-/* The looks a person chooses among: each card is a small Prism in its own theme. */
+/* The looks a person chooses among: each is a small Prism in its own theme. */
 .looks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15.5rem), 1fr)); gap: var(--space-4); }
 .look { display: grid; grid-template-rows: auto auto 1fr; gap: 2px; min-width: 0; height: auto; padding: var(--space-2); border: 1px solid var(--border-strong); border-radius: calc(var(--radius-lg) + 2px); text-align: start; font-weight: var(--weight-normal); }
 .look:hover:enabled { border-color: var(--ink-secondary); background: var(--surface-subtle); }
@@ -995,7 +995,7 @@ select + .filled { margin-block-start: var(--space-2); }
 [data-theme="hidden-leaf"] > .look-board { background: linear-gradient(90deg, var(--canvas-grid) 1px, #0000 1px) 0 0 / 40px 44px, linear-gradient(var(--canvas-grid) 1px, #0000 1px 3px, var(--canvas-grid) 3px 4px, #0000 4px) 0 0 / 40px 22px, var(--surface-canvas); }
 [data-theme="citadel"] > .look-board { background: conic-gradient(at 1px 1px, #0000 75%, var(--canvas-grid) 0) 0 0 / 34px 20px, conic-gradient(at 1px 1px, #0000 75%, var(--canvas-grid) 0) 17px 10px / 34px 20px, linear-gradient(var(--canvas-grid) 1px, #0000 1px) 0 0 / 34px 10px, var(--surface-canvas); }
 .look-note { position: absolute; inset: 12px auto auto 10px; width: 56%; padding: 5px 6px 12px; border-radius: min(3px, var(--radius-sm)); background: var(--canvas-note-bg); box-shadow: var(--canvas-note-shadow); }
-.look-card { position: absolute; inset: auto 10px 22px auto; width: 58%; height: 42px; padding: 7px 9px; border: 1px solid var(--canvas-node-border); border-radius: min(6px, var(--radius-md)); background: var(--frame-marks), var(--canvas-node-bg); box-shadow: var(--frame); font-weight: var(--weight-semibold); }
+.look-box { position: absolute; inset: auto 10px 22px auto; width: 58%; height: 42px; padding: 7px 9px; border: 1px solid var(--canvas-node-border); border-radius: min(6px, var(--radius-md)); background: var(--frame-marks), var(--canvas-node-bg); box-shadow: var(--frame); font-weight: var(--weight-semibold); }
 .look-accent { position: absolute; inset: auto auto 10px 10px; width: 18px; height: 18px; border: 2px solid var(--surface-canvas); border-radius: 50%; background: var(--accent); outline: 1px solid var(--accent); }
 .look-scene { display: block; height: 96px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); overflow: hidden; }
 .look-studio { background:
@@ -1080,10 +1080,10 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-content :is(button, input:not([type="checkbox"], [type="radio"], [type="range"])) { height: 36px; padding: 0 10px; }
 .cv-inside { position: absolute; inset: 0; pointer-events: none; isolation: isolate; }
 .cv-inside > * { pointer-events: auto; }
-.cv-card > .cv-content { overflow: hidden; }
+.cv-box > .cv-content { overflow: hidden; }
 .cv-group > .cv-content { overflow: hidden; pointer-events: none; }
 :is(.cv-table, .cv-chart, .cv-form, .cv-inspector, .cv-markdown, .cv-annotation, .cv-slider) > .cv-content { background: var(--canvas-node-bg); border: 1px solid var(--canvas-node-border); border-radius: var(--radius-md); }
-/* What a card holds stands on the card. */
+/* What a box holds stands on the box. */
 .cv-inside > :is(.cv-markdown, .cv-table, .cv-chart, .cv-inspector) > .cv-content { padding: 0; border: 0; background: none; }
 :is(.cv-toggle, .cv-button) > .cv-content { justify-content: center; padding: 0; overflow: visible; }
 .cv-slider > .cv-content { justify-content: center; padding: 0 12px; overflow: hidden; }
@@ -1180,8 +1180,8 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-flowing > .cv-strip button { min-height: var(--control-height); }
 .cv-flowing > .cv-strip.cv-told { position: static; width: auto; }
 .cv-flowing.cv-scene > .cv-content { aspect-ratio: 16 / 10; }
-.cv-flowing.cv-card { border: 1px solid var(--canvas-node-border); border-radius: var(--radius-md); background: var(--canvas-node-bg); }
-/* The canvas as a world: what is drawn, the name over what is looked at, and the card that opens on it. */
+.cv-flowing.cv-box { border: 1px solid var(--canvas-node-border); border-radius: var(--radius-md); background: var(--canvas-node-bg); }
+/* The canvas as a world: what is drawn, the name over what is looked at, and the panel that opens on it. */
 .cv-world { position: absolute; inset: 0; z-index: 1; overflow: hidden; background: var(--surface-canvas); }
 .cv-world-ground, .cv-world-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .cv-world-ground { touch-action: none; cursor: grab; }
@@ -1190,10 +1190,10 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-world-label { position: absolute; left: 0; top: 0; max-width: min(20rem, 70%); margin: 0; padding: 3px 10px; overflow: hidden; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); background: var(--surface-raised); font-size: 13px; font-weight: var(--weight-medium); text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .cv-world-note { position: absolute; left: 50%; bottom: var(--space-4); margin: 0; padding: var(--space-1) var(--space-3); transform: translateX(-50%); border-radius: var(--radius-pill); background: var(--surface-raised); color: var(--ink-secondary); font-size: 13px; }
 .cv-world-note:empty { display: none; }
-.cv-world-card { position: absolute; inset-block-start: 64px; inset-inline-end: var(--space-4); display: grid; align-content: start; gap: var(--space-3); width: min(23rem, 100% - var(--covered, 0px) - 2 * var(--space-4)); max-height: calc(100% - 64px - var(--space-4)); padding: var(--space-4); overflow: auto; overscroll-behavior: contain; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-raised); box-shadow: var(--overlay-shadow); }
-.cv-world-card:focus { outline: none; }
-.cv-world-card > header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
-.cv-world-card > header > h3 { min-width: 0; font: var(--weight-semibold) 16px/1.3 var(--font-display); }
+.cv-world-panel { position: absolute; inset-block-start: 64px; inset-inline-end: var(--space-4); display: grid; align-content: start; gap: var(--space-3); width: min(23rem, 100% - var(--covered, 0px) - 2 * var(--space-4)); max-height: calc(100% - 64px - var(--space-4)); padding: var(--space-4); overflow: auto; overscroll-behavior: contain; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-raised); box-shadow: var(--overlay-shadow); }
+.cv-world-panel:focus { outline: none; }
+.cv-world-panel > header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.cv-world-panel > header > h3 { min-width: 0; font: var(--weight-semibold) 16px/1.3 var(--font-display); }
 .cv-world-close { min-height: 32px; border-color: transparent; background: transparent; color: var(--ink-secondary); }
 .cv-world-said > * + * { margin-block-start: var(--space-2); }
 .cv-world-said { max-height: 15rem; overflow: auto; overflow-wrap: anywhere; }
@@ -1203,18 +1203,18 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-world-shows { display: grid; gap: var(--space-3); min-width: 0; }
 .cv-world-slot .cv-node { gap: var(--space-2); }
 .cv-world-slot .cv-content { max-height: 46vh; }
-/* In the card a node says its own words on the card itself. Who drew it and who sees it stand at its foot. */
-.cv-world-slot > :is(.cv-markdown, .cv-annotation, .cv-table, .cv-chart, .cv-inspector, .cv-form, .cv-card) > .cv-content { padding: 0; border: 0; background: none; box-shadow: none; }
-.cv-world-slot > .cv-card { border: 0; background: none; }
+/* In the panel a node says its own words on the panel itself. Who drew it and who sees it stand at its foot. */
+.cv-world-slot > :is(.cv-markdown, .cv-annotation, .cv-table, .cv-chart, .cv-inspector, .cv-form, .cv-box) > .cv-content { padding: 0; border: 0; background: none; box-shadow: none; }
+.cv-world-slot > .cv-box { border: 0; background: none; }
 .cv-world-slot > .cv-node > .cv-inside { gap: var(--space-6); padding: var(--space-2) 0 0; }
 .cv-world-slot > .cv-picked > .cv-content { outline: none; }
-.cv-world-card .cv-world-slot > .cv-node > .cv-strip { position: static; font-size: 13px; order: 1; width: auto; margin: 0; padding: 0; opacity: 1; background: none; pointer-events: auto; }
-/* What the card itself offers is offered once. */
+.cv-world-panel .cv-world-slot > .cv-node > .cv-strip { position: static; font-size: 13px; order: 1; width: auto; margin: 0; padding: 0; opacity: 1; background: none; pointer-events: auto; }
+/* What the panel itself offers is offered once. */
 .cv-world-slot > .cv-node > .cv-strip > :is(.cv-ask, .cv-inspect-on) { display: none; }
-.cv-world-card .cv-world-slot > .cv-slider > .cv-content { padding: var(--space-2) var(--space-3); }
+.cv-world-panel .cv-world-slot > .cv-slider > .cv-content { padding: var(--space-2) var(--space-3); }
 .cv-world-slot > .cv-node > .cv-status { margin: 0; padding: 0; background: none; font-size: 13px; }
 .cv-world-slot :is(.cv-toggle, .cv-button) > .cv-content { min-height: 44px; }
-.cv-world-card .acts button[aria-pressed="true"]::before { content: "✓ "; }
+.cv-world-panel .acts button[aria-pressed="true"]::before { content: "✓ "; }
 .cv-world-failed { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: var(--space-4); padding: var(--space-6); background: var(--surface-canvas); text-align: center; }
 .cv-world-failed > p { max-width: 26rem; }
 .cv-world-failed > .acts { justify-content: center; }
@@ -1233,12 +1233,12 @@ select + .filled { margin-block-start: var(--space-2); }
 
 
 /* A theme's frame, on every plate that holds words. */
-:is(.said > li:is(.mine, .peer, .home, .card), .form-panel, .cv-world-card, .cv-flowing.cv-card, .cv-note > .cv-content), :is(.cv-table, .cv-chart, .cv-form, .cv-inspector, .cv-markdown, .cv-annotation) > .cv-content { background-image: var(--frame-marks); box-shadow: var(--frame); }
+:is(.said > li:is(.mine, .peer, .home, .tile), .form-panel, .cv-world-panel, .cv-flowing.cv-box, .cv-note > .cv-content), :is(.cv-table, .cv-chart, .cv-form, .cv-inspector, .cv-markdown, .cv-annotation) > .cv-content { background-image: var(--frame-marks); box-shadow: var(--frame); }
 .cv-note > .cv-content { background-image: none; box-shadow: var(--canvas-note-shadow); }
-.cv-world-card { box-shadow: var(--frame), var(--overlay-shadow); }
+.cv-world-panel { box-shadow: var(--frame), var(--overlay-shadow); }
 :is(.page-actions, .manage) .form-panel { box-shadow: var(--frame), var(--overlay-shadow); }
-.cv-inside > :is(.cv-markdown, .cv-table, .cv-chart, .cv-inspector) > .cv-content, .cv-world-card .cv-world-slot > .cv-node > .cv-content, .cv-world-card .cv-world-slot > .cv-card { background-image: none; box-shadow: none; }
-.cv-world-card .cv-world-slot > .cv-note > .cv-content { box-shadow: var(--canvas-note-shadow); }
+.cv-inside > :is(.cv-markdown, .cv-table, .cv-chart, .cv-inspector) > .cv-content, .cv-world-panel .cv-world-slot > .cv-node > .cv-content, .cv-world-panel .cv-world-slot > .cv-box { background-image: none; box-shadow: none; }
+.cv-world-panel .cv-world-slot > .cv-note > .cv-content { box-shadow: var(--canvas-note-shadow); }
 
 /* The strip of icons, each with its name under it. */
 @media (min-width: 720px) and (max-width: 1279px) {
@@ -1320,8 +1320,8 @@ select + .filled { margin-block-start: var(--space-2); }
   .cv-add > .form-panel { inset-inline: 0; width: auto; }
   .cv-bar .cv-lens button { min-width: 0; min-height: 40px; }
   .cv-follow { min-height: 44px; }
-  /* In a hand the card rises from the foot, and the world stays in sight over it. */
-  .cv-world-card { inset: auto 0 0; width: 100%; max-height: 52%; border-width: 1px 0 0; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+  /* In a hand the panel rises from the foot, and the world stays in sight over it. */
+  .cv-world-panel { inset: auto 0 0; width: 100%; max-height: 52%; border-width: 1px 0 0; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
   .cv-world-close { min-height: 44px; }
   .looks { grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr)); gap: var(--space-3); }
   .composer { margin-inline: var(--space-2); }

@@ -75,13 +75,13 @@ export const streams = {} as const;
 /** What your Aqua may do of `note`, and whether you are asked first: `none` asks nothing, `scoped` may be allowed once or for good within what its card says, and `once_only` is asked every time. */
 export const turns = {
   "note.add": {
-    "approval": "none",
+    "card": "none",
     "effect": "write",
     "summary": "Keep a note, for you and your Aqua to come back to.",
     "title": "Keep a note"
   },
   "note.list": {
-    "approval": "none",
+    "card": "none",
     "effect": "read",
     "summary": "Your notes, the newest first.",
     "title": "Notes"

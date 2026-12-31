@@ -30,7 +30,7 @@ const LINE: i64 = 20;
 const TITLE: i64 = 28;
 const CHOICE: i64 = 28;
 const FIELD: i64 = 36;
-const SHOWN_CARD: i64 = 160;
+const SHOWN_TILE: i64 = 160;
 const CELL: i64 = 8;
 const LARGEST_SIDE: i64 = 20_000;
 /// How high content is at the least, and at the most where nothing is inside.
@@ -268,10 +268,10 @@ impl Tree {
         let title = |title: &Option<String>| title.as_ref().map(|_| TITLE);
         let text = |text: &Option<String>| text.as_ref().map(|text| LINE * lines(text, node.width));
         match &node.is {
-            Kind::Card(it) => [
+            Kind::Box(it) => [
                 title(&it.title),
                 text(&it.text),
-                it.shows.as_ref().map(|_| SHOWN_CARD),
+                it.shows.as_ref().map(|_| SHOWN_TILE),
             ]
             .into_iter()
             .flatten()

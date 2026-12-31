@@ -255,11 +255,11 @@ test("a control says what was done with the face of the view that was drawn, and
 });
 
 test("a node's place is its rectangle out of its containers' spaces, and a container is read before what it holds", async () => {
-  const nodes = [view("card", { card: { title: "Plan" } }, { rect: { x: 100, y: 50, w: 320, h: 200 } }), view("inner", { note: { text: "n" } }, { inside: "card", rect: { x: 16, y: 60, w: 100, h: 40 } }), view("first", { shape: { form: "ellipse" } }, { order: -1, rect: { x: 0, y: 0, w: 10, h: 10 } })];
+  const nodes = [view("box", { box: { title: "Plan" } }, { rect: { x: 100, y: 50, w: 320, h: 200 } }), view("inner", { note: { text: "n" } }, { inside: "box", rect: { x: 16, y: 60, w: 100, h: 40 } }), view("first", { shape: { form: "ellipse" } }, { order: -1, rect: { x: 0, y: 0, w: 10, h: 10 } })];
   const { store } = opened({ "canvas.read": page(2, nodes) });
   await settle();
   assert.deepEqual(store.place("inner"), { x: 116, y: 110, w: 100, h: 40 });
-  assert.deepEqual([...store.outline()].map(({ view: of, depth }) => [of.node, depth]), [["first", 0], ["card", 0], ["inner", 1]]);
+  assert.deepEqual([...store.outline()].map(({ view: of, depth }) => [of.node, depth]), [["first", 0], ["box", 0], ["inner", 1]]);
 });
 
 test("an edit that waits is never written to another node of the same name, nor one made of a node that is another by now", async () => {
@@ -669,8 +669,8 @@ const wrote = (home: FakeHome) => home.asked("canvas.apply").map(({ ops }) => op
 test("what goes with something that is removed is not named beside it, however far off it holds on, and what is locked stays", async () => {
   const at = { rect: { x: 0, y: 0, w: 10, h: 10 } };
   const nodes = [
-    view("card", { card: { title: "Card" } }, at),
-    view("inner", { note: { text: "inner" } }, { ...at, inside: "card" }),
+    view("box", { box: { title: "Box" } }, at),
+    view("inner", { note: { text: "inner" } }, { ...at, inside: "box" }),
     view("line", { connector: { from: { node: "inner" }, to: { node: "other" } } }),
     view("about", { annotation: { text: "why", about: { node: "line" } } }, at),
     view("looks", { inspector: { of: "about" } }, at),
@@ -682,8 +682,8 @@ test("what goes with something that is removed is not named beside it, however f
     // The line between them is not picked out, and takes what is about it along all the same.
     [["other", "about"], ["other"]],
     [["looks", "other"], ["other"]],
-    [["card", "looks"], ["card"]],
-    [["looks", "about", "line", "inner", "card", "other", "alone", "fixed"], ["card", "other", "alone"]],
+    [["box", "looks"], ["box"]],
+    [["looks", "about", "line", "inner", "box", "other", "alone", "fixed"], ["box", "other", "alone"]],
     // What is held is not taken by what holds on to it.
     [["about", "alone"], ["about", "alone"]],
   ];

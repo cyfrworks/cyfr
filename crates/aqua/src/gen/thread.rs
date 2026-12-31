@@ -51,7 +51,7 @@ pub mod thread {
             owner: "aqua",
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External],
-            turn_approval: None,
+            turn_card: None,
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
@@ -139,7 +139,7 @@ pub mod thread {
             owner: "aqua",
             effect: ::prima::op::Effect::Read,
             planes: &[::prima::Plane::External, ::prima::Plane::Turn],
-            turn_approval: Some(::prima::op::TurnApproval::None),
+            turn_card: Some(::prima::op::TurnCard::None),
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
@@ -210,7 +210,7 @@ pub mod thread {
             owner: "aqua",
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External],
-            turn_approval: None,
+            turn_card: None,
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Thread,
             kernel_only: false,
@@ -281,7 +281,7 @@ pub mod thread {
             owner: "aqua",
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External],
-            turn_approval: None,
+            turn_card: None,
             caller: ::prima::op::CallerClass::Any,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
@@ -362,7 +362,7 @@ pub mod thread {
             owner: "aqua",
             effect: ::prima::op::Effect::Read,
             planes: &[::prima::Plane::External],
-            turn_approval: None,
+            turn_card: None,
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
@@ -439,7 +439,7 @@ pub mod thread {
             owner: "aqua",
             effect: ::prima::op::Effect::Write,
             planes: &[::prima::Plane::External],
-            turn_approval: None,
+            turn_card: None,
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,
@@ -626,25 +626,25 @@ pub mod thread {
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
-    pub struct PlacedCard {
+    pub struct PlacedTile {
         pub at: u64,
         pub author: Author,
-        pub card_kind: String,
-        pub id: ::prima::ThreadCardId,
+        pub id: ::prima::TileId,
+        pub tile_kind: String,
         pub title: String,
     }
-    ::prima::object_only!(PlacedCard);
-    impl ::std::fmt::Debug for PlacedCard {
+    ::prima::object_only!(PlacedTile);
+    impl ::std::fmt::Debug for PlacedTile {
         fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-            f.write_str("PlacedCard")
+            f.write_str("PlacedTile")
         }
     }
-    impl ::prima::op::Bounded for PlacedCard {
+    impl ::prima::op::Bounded for PlacedTile {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_integer("at", i128::from(self.at), 0, 9007199254740991)?;
             ::prima::op::check_within("author", &self.author)?;
-            ::prima::op::check_text("card_kind", &self.card_kind, 1, 32)?;
             ::prima::op::check_written("id", &self.id, 40, 40)?;
+            ::prima::op::check_text("tile_kind", &self.tile_kind, 1, 32)?;
             ::prima::op::check_text("title", &self.title, 1, 120)?;
             Ok(())
         }
@@ -771,8 +771,8 @@ pub mod thread {
         Message(PostedMessage),
         #[serde(rename = "turn")]
         Turn(TurnChange),
-        #[serde(rename = "card")]
-        Card(PlacedCard),
+        #[serde(rename = "tile")]
+        Tile(PlacedTile),
     }
     ::prima::object_only!(ThreadEvent);
     impl ::std::fmt::Debug for ThreadEvent {
@@ -789,8 +789,8 @@ pub mod thread {
                 Self::Turn(held) => {
                     ::prima::op::check_within("turn", held)?;
                 }
-                Self::Card(held) => {
-                    ::prima::op::check_within("card", held)?;
+                Self::Tile(held) => {
+                    ::prima::op::check_within("tile", held)?;
                 }
             }
             Ok(())
@@ -903,6 +903,8 @@ pub mod thread {
         ProgramUnsure,
         #[serde(rename = "nobody_allowed")]
         NobodyAllowed,
+        #[serde(rename = "said_no")]
+        SaidNo,
         #[serde(rename = "run_stopped")]
         RunStopped,
         #[serde(rename = "no_room")]

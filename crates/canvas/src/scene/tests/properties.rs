@@ -31,7 +31,7 @@ fn is_of(node: &Node, sort: &str, in_scene: bool) -> bool {
     match sort {
         "board" => !in_scene,
         "space" => in_scene,
-        "holds" => matches!(kinds::word(node.kind), "group" | "card") && !in_scene,
+        "holds" => matches!(kinds::word(node.kind), "group" | "box") && !in_scene,
         "room" => matches!(kinds::word(node.kind), "group") && in_scene,
         "any" => true,
         kind => kinds::word(node.kind) == kind,
@@ -140,7 +140,7 @@ fn flat() -> impl Strategy<Value = Json> {
         2 => "[a-z\u{4e00} \n]{0,40}".prop_map(|text| json!({ "note": { "text": text } })),
         1 => "[a-z\u{4e00} \n]{0,400}".prop_map(|text| json!({ "markdown": { "text": text } })),
         3 => layout().prop_map(|layout| json!({ "group": { "layout": layout } })),
-        1 => layout().prop_map(|layout| json!({ "card": { "title": "Card", "layout": layout } })),
+        1 => layout().prop_map(|layout| json!({ "box": { "title": "Box", "layout": layout } })),
         3 => (hold("any"), hold("any")).prop_map(|(from, to)| json!({ "connector": { "from": from, "to": to } })),
         1 => hold("any").prop_map(|about| json!({ "annotation": { "about": about, "text": "x" } })),
         2 => (hold("any"), param()).prop_map(|(about, key)| json!({ "table": {

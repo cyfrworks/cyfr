@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! `cards.changes`: what a canvas draws of the thread it is open on, whole at
-//! each reading (`contracts/vectors/cards_stream.json`).
+//! `tiles.changes`: what a canvas draws of the thread it is open on, whole at
+//! each reading (`contracts/vectors/tiles_stream.json`).
 //!
-//! Of a Daily thread it is the cards of every day up to its own, and how each
-//! workspace stands. A card that was dismissed, or is inside one that was, is
+//! Of a Daily thread it is the tiles of every day up to its own, and how each
+//! workspace stands. A tile that was dismissed, or is inside one that was, is
 //! never drawn. So many are drawn, and the rest are counted on the thread's
 //! own item.
 
@@ -16,24 +16,24 @@ use aqua_core::{Asks, Mark};
 use arca::{EitherRead, ReadTx, ScopedRead, Store, WallTime};
 use prima::json::Document;
 use prima::op::Projected;
-use prima::{Class, Reason, Refusal, Seq, ThreadCardId, ThreadId, ThreadRef};
+use prima::{Class, Reason, Refusal, Seq, ThreadId, ThreadRef, TileId};
 use sanctum::{Event, Grant, Picture, SHARED_THREADS, Sanctum, Source, Telling, projects};
 use serde::Serialize;
 use serde_json::value::RawValue;
 
-use crate::cards::{DAY_MS, Reach, dated};
-use crate::ops::{CardsChanges, CardsChangesSubject};
-use crate::tables::{CARD_CHANGED, CardRow, StandsRow, ThreadRow, WORKSPACE_CARDS, WORKSPACES};
+use crate::ops::{TilesChanges, TilesChangesSubject};
+use crate::tables::{StandsRow, TILE_CHANGED, ThreadRow, TileRow, WORKSPACE_TILES, WORKSPACES};
 use crate::threads::Threads;
+use crate::tiles::{DAY_MS, Reach, dated};
 
-/// The most open cards, closed cards and workspaces that are drawn.
+/// The most open tiles, closed tiles and workspaces that are drawn.
 pub(crate) const OPEN: usize = 200;
 pub(crate) const CLOSED: usize = 50;
 pub(crate) const THREADS: usize = 50;
 
 const UNWRITABLE: Refusal = Refusal::new(
     Class::Internal,
-    Reason::new("card_unwritable"),
+    Reason::new("tile_unwritable"),
     "Something went wrong.",
 );
 
@@ -41,7 +41,7 @@ const UNWRITABLE: Refusal = Refusal::new(
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Item<'a> {
-    Card(Box<Card<'a>>),
+    Tile(Box<Tile<'a>>),
     Thread(Thread<'a>),
     /// What a canvas holds is to be drawn anew.
     Reset {
@@ -52,16 +52,16 @@ enum Item<'a> {
 }
 
 #[derive(Serialize)]
-struct Card<'a> {
-    id: ThreadCardId,
+struct Tile<'a> {
+    id: TileId,
     /// Its own, which a change of it names.
     revision: u64,
     at: String,
-    card_key: String,
+    tile_key: String,
     title: &'a str,
     text: &'a str,
     params: Option<Box<RawValue>>,
-    card_kind: &'a str,
+    tile_kind: &'a str,
     mark: Mark,
     stands: Mark,
     waits: bool,
@@ -69,9 +69,9 @@ struct Card<'a> {
     choices: Option<&'a [String]>,
     question: Option<String>,
     answer: Option<Answer<'a>>,
-    inside: Option<ThreadCardId>,
-    after: &'a [ThreadCardId],
-    /// Its place among all the cards the thread reaches, drawn or not.
+    inside: Option<TileId>,
+    after: &'a [TileId],
+    /// Its place among all the tiles the thread reaches, drawn or not.
     order: usize,
     done: Option<u64>,
     of: Option<u64>,
@@ -123,15 +123,15 @@ fn document(item: &Item<'_>) -> Result<Document, Refusal> {
     Document::parse(&text).map_err(|_| UNWRITABLE)
 }
 
-/// When any of `cards` last changed, or `since` where none has.
-fn moved<'a>(cards: impl Iterator<Item = &'a StandsRow>, since: WallTime) -> WallTime {
-    let last = cards.map(|card| card.changed_at.0).max();
+/// When any of `tiles` last changed, or `since` where none has.
+fn moved<'a>(tiles: impl Iterator<Item = &'a StandsRow>, since: WallTime) -> WallTime {
+    let last = tiles.map(|tile| tile.changed_at.0).max();
     WallTime(last.unwrap_or_default().max(since.0))
 }
 
-/// Of the tasks `cards` are, how many are done and how many there are.
-fn tasks<'a>(reach: &Reach, cards: impl Iterator<Item = &'a StandsRow>) -> (u64, u64) {
-    let stands = cards.filter(|card| card.is_task).map(|it| reach.stands(it));
+/// Of the tasks `tiles` are, how many are done and how many there are.
+fn tasks<'a>(reach: &Reach, tiles: impl Iterator<Item = &'a StandsRow>) -> (u64, u64) {
+    let stands = tiles.filter(|tile| tile.is_task).map(|it| reach.stands(it));
     stands.fold((0, 0), |(done, of), stands| match stands {
         Mark::Open => (done, of + 1),
         Mark::Done => (done + 1, of + 1),
@@ -139,22 +139,22 @@ fn tasks<'a>(reach: &Reach, cards: impl Iterator<Item = &'a StandsRow>) -> (u64,
     })
 }
 
-/// A workspace whose cards are `reach`, as it stands.
+/// A workspace whose tiles are `reach`, as it stands.
 fn workspace(
     row: &ThreadRow,
     id: &str,
     reach: &Reach,
     more: Option<More>,
 ) -> Result<Document, Refusal> {
-    let cards = || reach.iter().map(|(_, card)| card);
-    let waits = cards().any(|card| reach.waits(card));
-    let (done, of) = tasks(reach, cards());
+    let tiles = || reach.iter().map(|(_, tile)| tile);
+    let waits = tiles().any(|tile| reach.waits(tile));
+    let (done, of) = tasks(reach, tiles());
     let status = match (waits, of > 0 && done == of) {
         (true, _) => "needs_you",
         (false, true) => "done",
         (false, false) => "open",
     };
-    let at = moved(cards(), row.at);
+    let at = moved(tiles(), row.at);
     document(&Item::Thread(Thread {
         id,
         revision: revision(at),
@@ -168,21 +168,21 @@ fn workspace(
     }))
 }
 
-/// The cards of `reach` that are drawn, and how many of each kind are not:
+/// The tiles of `reach` that are drawn, and how many of each kind are not:
 /// open ones, those that wait first and then those that changed last, and
 /// the ones that closed last. A Daily thread draws what closed on its day or
 /// since.
 fn windows(reach: &Reach) -> (Vec<(usize, &StandsRow)>, [usize; 2]) {
-    let shown = reach.iter().filter(|(_, card)| !reach.is_dismissed(card));
+    let shown = reach.iter().filter(|(_, tile)| !reach.is_dismissed(tile));
     let (mut open, mut closed): (Vec<_>, Vec<_>) =
-        shown.partition(|(_, card)| card.mark == Mark::Open);
-    open.sort_by_key(|(_, card)| (!reach.waits(card), Reverse(card.changed_at.0), card.id));
+        shown.partition(|(_, tile)| tile.mark == Mark::Open);
+    open.sort_by_key(|(_, tile)| (!reach.waits(tile), Reverse(tile.changed_at.0), tile.id));
     if let Some(day) = reach.day {
         let is_of_the_day =
-            |card: &StandsRow| card.closed_at.is_some_and(|at| at.0 / DAY_MS >= day);
-        closed.retain(|(_, card)| is_of_the_day(card));
+            |tile: &StandsRow| tile.closed_at.is_some_and(|at| at.0 / DAY_MS >= day);
+        closed.retain(|(_, tile)| is_of_the_day(tile));
     }
-    closed.sort_by_key(|(_, card)| (card.closed_at.map(|at| Reverse(at.0)), card.id));
+    closed.sort_by_key(|(_, tile)| (tile.closed_at.map(|at| Reverse(at.0)), tile.id));
     let more = [
         open.len().saturating_sub(OPEN),
         closed.len().saturating_sub(CLOSED),
@@ -193,10 +193,10 @@ fn windows(reach: &Reach) -> (Vec<(usize, &StandsRow)>, [usize; 2]) {
     (open, more)
 }
 
-fn card(
+fn tile(
     reach: &Reach,
     (order, stands): (usize, &StandsRow),
-    row: &CardRow,
+    row: &TileRow,
     held: Option<&(u64, u64)>,
 ) -> Result<Document, Refusal> {
     let params = row.params.clone().map(RawValue::from_string).transpose();
@@ -205,15 +205,15 @@ fn card(
         words: Some(answer.words.as_str()).filter(|words| !words.is_empty()),
         at: opus::utc(answer.at.0),
     });
-    document(&Item::Card(Box::new(Card {
+    document(&Item::Tile(Box::new(Tile {
         id: row.id,
         revision: row.revision,
         at: opus::utc(row.changed_at.0),
-        card_key: reach.key(stands),
+        tile_key: reach.key(stands),
         title: &row.title,
         text: &row.text,
         params: params.map_err(|_| UNWRITABLE)?,
-        card_kind: &row.kind,
+        tile_kind: &row.kind,
         mark: row.mark,
         stands: reach.stands(stands),
         waits: reach.waits(stands),
@@ -226,7 +226,7 @@ fn card(
         order,
         done: held.map(|(done, _)| *done),
         of: held.map(|(_, of)| *of),
-        // No one but its person's Aqua works at a card, and none holds files.
+        // No one but its person's Aqua works at a tile, and none holds files.
         jobs_more: 0,
         files_more: 0,
         made_at: opus::utc(row.made_at.0),
@@ -241,14 +241,14 @@ fn own(
     (id, title, since): (&str, &str, WallTime),
     more: More,
 ) -> Result<Document, Refusal> {
-    let cards = || reach.iter().map(|(_, card)| card);
+    let tiles = || reach.iter().map(|(_, tile)| tile);
     // Of a day, what is open counts, and what closed on it or since.
-    let counted = cards().filter(|card| {
-        let closed = card.closed_at.map(|at| at.0 / DAY_MS);
+    let counted = tiles().filter(|tile| {
+        let closed = tile.closed_at.map(|at| at.0 / DAY_MS);
         closed.is_none_or(|on| reach.day.is_none_or(|day| on >= day))
     });
     let (done, of) = tasks(reach, counted);
-    let at = moved(cards(), since);
+    let at = moved(tiles(), since);
     document(&Item::Thread(Thread {
         id,
         revision: revision(at),
@@ -299,11 +299,11 @@ pub(crate) fn picture(
     for (order, stands) in drawn {
         // It was read in this transaction.
         let row = reach.whole(rows, stands.id)?.ok_or(UNWRITABLE)?;
-        let item = card(&reach, (order, stands), &row, held.get(&stands.id))?;
+        let item = tile(&reach, (order, stands), &row, held.get(&stands.id))?;
         items.push((stands.id.to_string(), item));
     }
     items.append(&mut beside);
-    let last = moved(reach.iter().map(|(_, card)| card), WallTime(0));
+    let last = moved(reach.iter().map(|(_, tile)| tile), WallTime(0));
     Ok(Picture {
         items,
         revision: revision(last),
@@ -314,17 +314,17 @@ pub(crate) fn picture(
 /// person first and then those that moved last, and how many more there are.
 fn workspaces(rows: &impl ScopedRead) -> Result<(Vec<(String, Document)>, usize), Refusal> {
     let threads: Vec<ThreadRow> = rows.many(WORKSPACES, ())?;
-    let mut cards: BTreeMap<ThreadId, Vec<StandsRow>> = BTreeMap::new();
-    for card in rows.many::<_, StandsRow>(WORKSPACE_CARDS, ())? {
-        if let ThreadRef::Own(thread) = card.thread {
-            cards.entry(thread).or_default().push(card);
+    let mut tiles: BTreeMap<ThreadId, Vec<StandsRow>> = BTreeMap::new();
+    for tile in rows.many::<_, StandsRow>(WORKSPACE_TILES, ())? {
+        if let ThreadRef::Own(thread) = tile.thread {
+            tiles.entry(thread).or_default().push(tile);
         }
     }
     let mut listed = Vec::new();
     for row in threads {
-        let reach = Reach::new(cards.remove(&row.id).unwrap_or_default(), None);
-        let waits = reach.iter().any(|(_, card)| reach.waits(card));
-        let at = moved(reach.iter().map(|(_, card)| card), row.at);
+        let reach = Reach::new(tiles.remove(&row.id).unwrap_or_default(), None);
+        let waits = reach.iter().any(|(_, tile)| reach.waits(tile));
+        let at = moved(reach.iter().map(|(_, tile)| tile), row.at);
         listed.push(((!waits, Reverse(at.0), row.id), row, reach));
     }
     listed.sort_by_key(|(order, ..)| *order);
@@ -340,11 +340,11 @@ fn workspaces(rows: &impl ScopedRead) -> Result<(Vec<(String, Document)>, usize)
 
 pub(crate) async fn open(
     (store, sanctum): (&Store, &Sanctum),
-    grant: Grant<CardsChanges>,
+    grant: Grant<TilesChanges>,
     after: Option<Seq>,
 ) -> Result<Source<Event<Projected<Document>>>, Refusal> {
     let (threads, person) = (sanctum.shared_threads(), grant.person());
-    let look = move |tx: &ReadTx<'_>, rows: &EitherRead<'_, '_>, of: &CardsChangesSubject| {
+    let look = move |tx: &ReadTx<'_>, rows: &EitherRead<'_, '_>, of: &TilesChangesSubject| {
         let title = || match of.thread {
             ThreadRef::Shared(thread) => threads.title(tx, thread, person),
             ThreadRef::Own(_) => Ok(String::new()),
@@ -359,7 +359,7 @@ pub(crate) async fn open(
             at: opus::utc(at),
         })
     };
-    let heads = [CARD_CHANGED, SHARED_THREADS];
+    let heads = [TILE_CHANGED, SHARED_THREADS];
     let telling = Telling::Whole(Box::new(reset));
     projects(store, grant, heads, after, telling, look).await
 }

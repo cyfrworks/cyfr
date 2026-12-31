@@ -14,7 +14,7 @@ use arca::AthanorRead;
 use canvas::ops::{
     CanvasAct, CanvasApply, CanvasAsset, CanvasChanges, CanvasPresence, CanvasRead, CanvasTell,
 };
-use prima::op::{CallerClass, Effect, ScopeClass, TurnApproval};
+use prima::op::{CallerClass, Effect, ScopeClass, TurnCard};
 use prima::testkit::contracts_json;
 use prima::{
     Catalog, Class, GateRejection, Generation, Ingress, OpDecl, Operation, PersonId, Plane,
@@ -280,11 +280,11 @@ fn the_family_keeps_to_its_ceiling_and_a_turn_reads_and_draws_and_no_more() {
         }
         assert!(!decl.planes.contains(&Plane::Run), "{name}");
         let of_a_turn = decl.planes.contains(&Plane::Turn);
-        assert_eq!(decl.turn_approval.is_some(), of_a_turn, "{name}");
+        assert_eq!(decl.turn_card.is_some(), of_a_turn, "{name}");
     }
-    let asks = |how| move |decl: &OpDecl| decl.turn_approval == Some(how);
-    assert_eq!(named(&asks(TurnApproval::None)), ["canvas.read"]);
-    assert_eq!(named(&asks(TurnApproval::Scoped)), ["canvas.apply"]);
+    let asks = |how| move |decl: &OpDecl| decl.turn_card == Some(how);
+    assert_eq!(named(&asks(TurnCard::None)), ["canvas.read"]);
+    assert_eq!(named(&asks(TurnCard::Scoped)), ["canvas.apply"]);
     let changes = named(&|decl| decl.effect == Effect::Write);
     assert_eq!(changes, ["canvas.act", "canvas.apply"]);
 }

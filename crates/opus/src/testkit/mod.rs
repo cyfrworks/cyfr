@@ -29,10 +29,10 @@ use crate::files::tree;
 use crate::ops::RunStart;
 use crate::ops::schedule::Starts;
 use crate::ports::Names;
-use crate::runs::{Engine, Origin, RunEnd, RunState, RunView};
+use crate::runs::{Engine, NotAllowed, Origin, RunEnd, RunState, RunView};
 use crate::{EgressPolicy, Loci, LocusClient, LocusEndpoint, Opus, schedules};
 
-pub use host::{Papers, Tools, held_to, starts, with_places};
+pub use host::{Papers, Tools, held_to, starts, starts_in, with_places};
 pub use locus::{FakeLocus, Guest};
 
 /// The domains a home is opened with for `Scripted::alone`, above Sanctum's
@@ -75,6 +75,7 @@ pub const BEFORE_RIGHTS: &str = "
     ALTER TABLE opus_tool_asks DROP COLUMN heard;
     DROP INDEX opus_trees_ended;
     ALTER TABLE opus_live DROP COLUMN ended_at;
+    ALTER TABLE opus_runs DROP COLUMN not_allowed;
     DELETE FROM migrations WHERE domain = 'opus_' AND number >= 14;
 ";
 
@@ -131,6 +132,8 @@ struct Script {
     started: Vec<Started>,
     /// Each run, and the scope its row would be in.
     runs: BTreeMap<RunId, (ScopeId, RunView)>,
+    /// What each was not allowed that has nothing to show for it.
+    not_allowed: BTreeMap<RunId, NotAllowed>,
     /// The run each keyed call started.
     by_key: BTreeMap<CallKey, RunId>,
 }
@@ -173,6 +176,18 @@ impl Scripted {
                 view.state = RunState::Ended(end);
             }
         }
+    }
+
+    /// The last run started had nothing to show, since its person did not allow
+    /// what it asked last.
+    pub fn was_not_allowed(&self, why: NotAllowed) {
+        let mut script = self.script();
+        let last = script.started.last().expect("a run was started").run;
+        script.not_allowed.insert(last, why);
+    }
+
+    pub(crate) fn not_allowed(&self, run: RunId) -> Option<NotAllowed> {
+        self.script().not_allowed.get(&run).copied()
     }
 
     /// Every run started so far, in order.
@@ -322,6 +337,39 @@ impl crate::ports::RunReaders for NobodyWaits {
     ) -> Result<Option<crate::ports::Called>, Refusal> {
         Ok(None)
     }
+}
+
+/// A home where whoever waits in `0` does so until `1`.
+pub struct WaitsUntil(pub ThreadId, pub u64);
+
+impl crate::ports::RunReaders for WaitsUntil {
+    fn waits(&self, _rows: &arca::AthanorRead<'_, '_>, _run: RunId) -> Result<bool, Refusal> {
+        Ok(false)
+    }
+
+    fn waits_until(
+        &self,
+        _rows: &arca::AthanorRead<'_, '_>,
+        thread: ThreadId,
+    ) -> Result<Option<u64>, Refusal> {
+        Ok((thread == self.0).then_some(self.1))
+    }
+
+    fn called(
+        &self,
+        _rows: &arca::AthanorRead<'_, '_>,
+        _thread: ThreadId,
+    ) -> Result<Option<crate::ports::Called>, Refusal> {
+        Ok(None)
+    }
+}
+
+/// `opus`, whose runs `readers` wait for.
+pub fn read_by(opus: &Opus, readers: impl crate::ports::RunReaders + 'static) -> Arc<Opus> {
+    Arc::new(Opus {
+        readers: Arc::new(readers),
+        ..opus.clone()
+    })
 }
 
 /// Starts what it is given on the test's own runtime, where nobody ends it.

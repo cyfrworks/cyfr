@@ -69,6 +69,19 @@ try {
   assert.deepEqual([called(), await standing()], [[], []]);
   step("deny: the next run asks anew, and one its person says no to sends nothing");
 
+  // waits: thirty seconds are all that this reagent has for itself, and its person takes longer
+  const reads = { entry: "r:local.http", function: "api#fetch", input: { url: `https://${HOST}/v1/models` } };
+  const slow = await alice.begins(reads);
+  assert.deepEqual([slow.card.title, facts(slow.card, "Address")], ["Send a request", [HOST]]);
+  const open = slow.card.deadline - Date.now();
+  assert.ok(open > 280_000 && open <= 300_000, `it is open for ${open} ms`);
+  await new Promise((resolve) => setTimeout(resolve, 35_000));
+  await alice.answers(slow.card, "allow_once");
+  const read = await alice.ends(slow.run);
+  assert.equal(read.ok?.status, 200, read.why);
+  assert.equal(called().length, 1);
+  step("waits: a run whose person takes longer than the thirty seconds it has for itself goes on once they answer");
+
   // default
   await session.call("vault.update", { entry: work, default: true });
   const other = await alice.runs("allow_always");

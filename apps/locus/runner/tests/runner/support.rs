@@ -165,6 +165,8 @@ pub struct Job {
     pub reagent: Vec<u8>,
     pub input: Vec<u8>,
     pub timeout_ms: u64,
+    /// How much later than that its `deadline` is.
+    pub at_cards_ms: u64,
     pub authority: Value,
     /// How many libraries its assignment says are composed into its
     /// reagent: written only when there are some, as CYFR writes it.
@@ -220,6 +222,7 @@ impl Job {
             reagent: bytes(path),
             input: input.as_bytes().to_vec(),
             timeout_ms: 30_000,
+            at_cards_ms: 60_000,
             libraries: 0,
             authority: json!({"cursor": "unbound", "depth": 0,
                               "activation": {}, "budget": {"id": "bgt_test"}, "chain": []}),
@@ -334,7 +337,7 @@ impl Job {
             "authority": self.authority,
             "reagent": reagent,
             "input_digest": Digest::of(&self.input).to_string(),
-            "timeout_ms": self.timeout_ms, "deadline": now + self.timeout_ms + 60_000,
+            "timeout_ms": self.timeout_ms, "deadline": now + self.timeout_ms + self.at_cards_ms,
             "lease_until": now + 180_000,
         });
         format!(

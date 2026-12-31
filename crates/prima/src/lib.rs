@@ -52,7 +52,7 @@ pub use entry::EntryRef;
 pub use id::{
     Activation, AthanorId, CardId, EntryId, Generation, HomeId, InvalidId, Mark, MessageId,
     OfferId, PersonId, RestoreId, Revision, RunId, ScopeId, ScopeSet, Seq, SessionId, ShareId,
-    SharedThreadId, StandingId, ThreadCardId, ThreadId, ThreadRef, TurnId,
+    SharedThreadId, StandingId, ThreadId, ThreadRef, TileId, TurnId,
 };
 pub use ingress::{AcceptedIngress, AdmissionEntry, Ingress, OriginRule, Peer};
 pub use op::{Catalog, OpDecl, OpName, Operation, Plane, Stream, StreamDecl, StreamName};

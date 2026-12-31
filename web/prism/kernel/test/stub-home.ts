@@ -58,7 +58,7 @@ export interface StubHome {
   storeAsset(bytes: Uint8Array): string;
   /** Every request under `/probe/` that reached the home or the account's pages: its address, whether a session's cookie came with it, and the status it was answered. */
   probes: { url: string; cookie: boolean; status?: number }[];
-  /** Has something happen in a thread, today's where none is named: said by whomever, a card placed, a turn. */
+  /** Has something happen in a thread, today's where none is named: said by whomever, a tile placed, a turn. */
   say(data: Json, thread?: string): void;
   /** Has somebody else begin a shared thread with this person in it, or change one: its title, or who sits there. */
   shares(thread: Json): void;
@@ -222,9 +222,9 @@ export async function stubHome(options: Options): Promise<StubHome> {
   // The home's own state, which outlasts a socket and a page.
   const cards = new Map<string, Json>();
   const journals = new Map<string, { seq: number; data: Json }[]>();
-  /** The cards an Aqua put in a thread, each as `card.list` says it. */
-  const threadCards = new Map<string, { thread: string; card: Json }>();
-  let cardsSeq = 0;
+  /** The tiles an Aqua put in a thread, each as `tile.list` says it. */
+  const tiles = new Map<string, { thread: string; tile: Json }>();
+  let tilesSeq = 0;
   const settled = new Map<string, (verdict: string) => void>();
   const confirmations = new Map<string, { op: string; args: string; idem: string; challenge: string; signed: boolean }>();
   /** The credentials it holds, as it lists them. */
@@ -284,23 +284,23 @@ export async function stubHome(options: Options): Promise<StubHome> {
 
   const journalOf = (of: string) => journals.get(of) ?? (journals.set(of, []), journals.get(of)!);
 
-  /** What a card's `holds` names: every card inside it, however deep, each at its revision. */
-  const within = (outer: string): Json[] => [...threadCards.values()].filter(({ card }) => card.inside === outer).flatMap(({ card }) => [card, ...within(card.card)]);
-  const holds = (outer: string) => createHash("sha256").update(JSON.stringify(within(outer).map(({ card, revision }) => [card, revision]))).digest("hex").slice(0, 16);
+  /** What a tile's `holds` names: every tile inside it, however deep, each at its revision. */
+  const within = (outer: string): Json[] => [...tiles.values()].filter(({ tile }) => tile.inside === outer).flatMap(({ tile }) => [tile, ...within(tile.tile)]);
+  const holds = (outer: string) => createHash("sha256").update(JSON.stringify(within(outer).map(({ tile, revision }) => [tile, revision]))).digest("hex").slice(0, 16);
 
-  /** Puts a card in a thread, and answers what the thread says of it: the rest is read with `card.list`. */
-  function put(of: string, { card_kind, title, ...more }: Json): Json {
-    const [card, at] = [id("tcd"), Date.now()];
+  /** Puts a tile in a thread, and answers what the thread says of it: the rest is read with `tile.list`. */
+  function put(of: string, { tile_kind, title, ...more }: Json): Json {
+    const [tile, at] = [id("til"), Date.now()];
     const asks = more.asks ?? "none";
     const question = asks === "none" ? {} : { question: createHash("sha256").update(JSON.stringify([title, more.text ?? "", asks, more.choices ?? []])).digest("hex").slice(0, 16) };
-    threadCards.set(card, { thread: of, card: { card, by: ME, key: `C${threadCards.size + 1}`, revision: 1, card_kind, title, text: "", mark: "open", stands: "open", waits: asks !== "none", asks, after: [], made_at: at, ...more, ...question } });
-    cardsChanged(of);
-    return { id: card, at, author: { aqua: ME }, card_kind, title };
+    tiles.set(tile, { thread: of, tile: { tile, by: ME, key: `T${tiles.size + 1}`, revision: 1, tile_kind, title, text: "", mark: "open", stands: "open", waits: asks !== "none", asks, after: [], made_at: at, ...more, ...question } });
+    tilesChanged(of);
+    return { id: tile, at, author: { aqua: ME }, tile_kind, title };
   }
 
-  /** Says to whoever follows a thread's cards that they changed: what they are is read with `card.list`. */
-  function cardsChanged(of: string): void {
-    publish("cards.changes", ++cardsSeq, { item: { refresh: false, data: { id: of, kind: "reset", revision: cardsSeq, at: new Date().toISOString() } } }, of);
+  /** Says to whoever follows a thread's tiles that they changed: what they are is read with `tile.list`. */
+  function tilesChanged(of: string): void {
+    publish("tiles.changes", ++tilesSeq, { item: { refresh: false, data: { id: of, kind: "reset", revision: tilesSeq, at: new Date().toISOString() } } }, of);
   }
 
   /** How far the person has seen each thread, and those with something after that which is not theirs, with the place of the last of it. What an Aqua is at work on is none yet. */
@@ -319,7 +319,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
   function say(data: Json, of = thread): number {
     const journal = journalOf(of);
     const seq = journal.length + 1;
-    const placed = data.card ? { card: put(of, data.card) } : data;
+    const placed = data.tile ? { tile: put(of, data.tile) } : data;
     journal.push({ seq, data: placed });
     publish("thread.events", seq, placed, of);
     listsChanged();
@@ -474,29 +474,29 @@ export async function stubHome(options: Options): Promise<StubHome> {
         settled.delete(args.card);
         return { ok: { settled: { card: args.card, revision: args.revision, verdict: args.verdict } } };
       }
-      case "card.list": {
-        const held = [...threadCards.values()].filter((held) => held.thread === (args.thread ?? thread)).map(({ card }) => card);
+      case "tile.list": {
+        const held = [...tiles.values()].filter((held) => held.thread === (args.thread ?? thread)).map(({ tile }) => tile);
         const inside = args.inside && within(args.inside);
-        const asked = held.filter((card) => (args.card ? card.card === args.card : inside ? inside.includes(card) && card.stands !== "dropped" : (card.stands !== "open") === (args.closed ?? false)));
-        if ((args.card && asked.length === 0) || (args.inside && !held.some(({ card }) => card === args.inside))) return { refusal: refusal("not_found", "thread_card_not_found", "There is no such card.", "handler") };
-        return { ok: { cards: { cards: asked.slice(0, 15).map((card) => ({ ...card, holds: holds(card.card) })) } } };
+        const asked = held.filter((tile) => (args.tile ? tile.tile === args.tile : inside ? inside.includes(tile) && tile.stands !== "dropped" : (tile.stands !== "open") === (args.closed ?? false)));
+        if ((args.tile && asked.length === 0) || (args.inside && !held.some(({ tile }) => tile === args.inside))) return { refusal: refusal("not_found", "tile_not_found", "This is in the thread no more.", "handler") };
+        return { ok: { tiles: { tiles: asked.slice(0, 15).map((tile) => ({ ...tile, holds: holds(tile.tile) })) } } };
       }
-      case "card.act": {
+      case "tile.act": {
         const acted: Json[] = [];
         for (const [at, act] of (args.acts as Json[]).entries()) {
-          const held = threadCards.get((act.answer ?? act.dismiss ?? act.change).card);
-          if (!held || held.thread !== args.thread) return { refusal: refusal("not_found", "thread_card_not_found", "There is no such card.", "handler") };
-          const { card } = held;
-          if (card.stands !== "open") return { refusal: refusal("conflict", "thread_card_closed", "This card is closed.", "handler") };
-          if (act.answer ? act.answer.question !== card.question : (act.change?.base ?? act.dismiss.seen) !== card.revision || (act.dismiss && act.dismiss.holds !== holds(card.card))) return { ok: { refused: { reason: "stale", at, revision: card.revision } } };
-          if (act.answer && card.answer) return { refusal: refusal("conflict", "thread_card_answered", "This was answered already.", "handler") };
-          if (act.answer) Object.assign(card, { waits: false, answer: { picked: (act.answer.picked ?? []).map((nth: number) => card.choices[nth]), words: act.answer.words ?? "", at: Date.now() } });
-          if (act.dismiss) for (const dropped of [card, ...within(card.card)]) Object.assign(dropped, { waits: false, stands: "dropped" });
-          if (act.change) Object.assign(card, act.change.set);
-          acted.push({ card: card.card, revision: ++card.revision });
+          const held = tiles.get((act.answer ?? act.dismiss ?? act.change).tile);
+          if (!held || held.thread !== args.thread) return { refusal: refusal("not_found", "tile_not_found", "This is in the thread no more.", "handler") };
+          const { tile } = held;
+          if (tile.stands !== "open") return { refusal: refusal("conflict", "tile_closed", "This tile is closed.", "handler") };
+          if (act.answer ? act.answer.question !== tile.question : (act.change?.base ?? act.dismiss.seen) !== tile.revision || (act.dismiss && act.dismiss.holds !== holds(tile.tile))) return { ok: { refused: { reason: "stale", at, revision: tile.revision } } };
+          if (act.answer && tile.answer) return { refusal: refusal("conflict", "tile_answered", "This was answered already.", "handler") };
+          if (act.answer) Object.assign(tile, { waits: false, answer: { picked: (act.answer.picked ?? []).map((nth: number) => tile.choices[nth]), words: act.answer.words ?? "", at: Date.now() } });
+          if (act.dismiss) for (const dropped of [tile, ...within(tile.tile)]) Object.assign(dropped, { waits: false, stands: "dropped" });
+          if (act.change) Object.assign(tile, act.change.set);
+          acted.push({ tile: tile.tile, revision: ++tile.revision });
         }
-        cardsChanged(args.thread);
-        return { ok: { acted: { cards: acted } } };
+        tilesChanged(args.thread);
+        return { ok: { acted: { tiles: acted } } };
       }
       case "message.send": {
         const message = id("msg");
@@ -670,7 +670,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
           if (frame.stream === "system.cards") {
             readings.add(reading);
             for (const card of cards.values()) if (card.state === "open") deliver(reading, ++cardSeq, card);
-          } else if (["thread.events", "cards.changes", "canvas.changes", "canvas.presence"].includes(frame.stream) && knows(frame.args.thread)) {
+          } else if (["thread.events", "tiles.changes", "canvas.changes", "canvas.presence"].includes(frame.stream) && knows(frame.args.thread)) {
             const of: string = frame.args.thread;
             reading.of = of;
             reading.credit = frame.credit ?? 0;
@@ -678,10 +678,10 @@ export async function stubHome(options: Options): Promise<StubHome> {
             if (frame.stream === "thread.events") {
               // Without a cursor, from the first that is kept.
               for (const { seq, data } of journalOf(of)) if (frame.cursor === undefined || seq > Number(frame.cursor)) deliver(reading, seq, data);
-            } else if (frame.stream === "cards.changes") {
-              // The cards as they stand, and from then on that they changed and nothing else.
-              for (const { thread: at, card } of threadCards.values()) if (at === of) deliver(reading, ++cardsSeq, { item: { refresh: true, data: { ...card, id: card.card, kind: "card" } } });
-              deliver(reading, ++cardsSeq, { snapshot: { at: Date.now(), revision: cardsSeq } });
+            } else if (frame.stream === "tiles.changes") {
+              // The tiles as they stand, and from then on that they changed and nothing else.
+              for (const { thread: at, tile } of tiles.values()) if (at === of) deliver(reading, ++tilesSeq, { item: { refresh: true, data: { ...tile, id: tile.tile, kind: "tile" } } });
+              deliver(reading, ++tilesSeq, { snapshot: { at: Date.now(), revision: tilesSeq } });
             } else if (frame.stream === "canvas.presence") {
               deliver(reading, 1, { you: ++screen, done: true, here: [], left: [] });
             }

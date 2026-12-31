@@ -59,19 +59,19 @@ pub(crate) fn place_of(list: &str, entries: &[Json], key: &str) -> Option<usize>
 }
 
 use OutlinedKind::{
-    Annotation, Button, Camera, Card, Chart, Connector, Form, Group, Image, Inspector, Light,
+    Annotation, Box, Button, Camera, Chart, Connector, Form, Group, Image, Inspector, Light,
     Markdown, Measure, Model, Note, Scene, Shape, Slider, Solid, Stroke, Table, Toggle, Voxels,
 };
 
 pub(crate) const KINDS: [OutlinedKind; 23] = [
-    Card, Table, Form, Chart, Inspector, Slider, Toggle, Button, Markdown, Group, Shape, Note,
+    Box, Table, Form, Chart, Inspector, Slider, Toggle, Button, Markdown, Group, Shape, Note,
     Connector, Stroke, Image, Annotation, Scene, Solid, Voxels, Model, Light, Camera, Measure,
 ];
 
 /// A kind's own word, as the wire has it.
 pub(crate) const fn word(kind: OutlinedKind) -> &'static str {
     match kind {
-        Card => "card",
+        Box => "box",
         Table => "table",
         Form => "form",
         Chart => "chart",
@@ -104,7 +104,7 @@ pub(crate) fn of_word(word: &str) -> Option<OutlinedKind> {
 /// The properties of a kind's own.
 pub(crate) const fn properties(kind: OutlinedKind) -> &'static [&'static str] {
     match kind {
-        Card => &["title", "text", "tone", "shows", "layout"],
+        Box => &["title", "text", "tone", "shows", "layout"],
         Table => &["columns", "rows", "sort_by", "falling"],
         Form => &["title", "fields", "send"],
         Chart => &["title", "drawn_as", "along", "series", "decimals", "unit"],
@@ -193,7 +193,7 @@ pub(crate) fn members(held: &Map<String, Json>, names: &[&str]) -> Map<String, J
 
 /// Whether anything can be inside it.
 pub(crate) const fn is_container(kind: OutlinedKind) -> bool {
-    matches!(kind, Card | Group | Scene)
+    matches!(kind, Box | Group | Scene)
 }
 
 /// Whether one of `kind` is among those a scene holds, or a group in one.
@@ -230,7 +230,7 @@ pub(crate) const fn shows(kind: OutlinedKind, is_texture: bool, media: Media) ->
 /// not say.
 pub(crate) const fn made(kind: OutlinedKind) -> (i64, i64) {
     match kind {
-        Card | Inspector => (320, 0),
+        Box | Inspector => (320, 0),
         Table | Chart => (480, 320),
         Form => (360, 0),
         Slider => (320, 64),
@@ -505,12 +505,12 @@ mod tests {
             (Table, "rows", true),
             (Table, "text", false),
             (Table, "rows.", false),
-            (Card, "rows.r7", false),
-            (Card, "layout", true),
-            (Card, "layout.gap", false),
-            (Card, "name", true),
-            (Card, "locked", false),
-            (Card, "hidden", false),
+            (Box, "rows.r7", false),
+            (Box, "layout", true),
+            (Box, "layout.gap", false),
+            (Box, "name", true),
+            (Box, "locked", false),
+            (Box, "hidden", false),
             (Model, "parts.3", true),
         ] {
             assert_eq!(may_be_without(kind, what), may, "{what}");

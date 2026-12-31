@@ -2155,7 +2155,7 @@ runtime_case() {
   seccomp_holds locus "$KEEPER_PROFILE"
   seccomp_holds locus-guard "$CONTAINER_PROFILE" probe
 
-  step "runtime: signed-in person runs r:local.files api#write-text and api#read-text"
+  step "runtime: signed-in person has r:local.files write, read, replace and search a file"
   setup_person up-none
   m="$(mark)"
   out="$(helper runtime-files "$(python3 -I -c 'import json, sys; print(json.dumps({

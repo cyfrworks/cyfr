@@ -9,7 +9,7 @@ operations:
     summary: Run a reagent.
     effect: execute
     planes: [external, turn]
-    turn_approval: none
+    turn_card: none
     caller: person
     scope: athanor
     kernel_only: false
@@ -47,7 +47,7 @@ operations:
     summary: Stop a run.
     effect: write
     planes: [external, turn]
-    turn_approval: none
+    turn_card: none
     caller: person
     scope: athanor
     kernel_only: false
@@ -86,7 +86,7 @@ operations:
     summary: How a run stands, and what it returned.
     effect: read
     planes: [external, turn]
-    turn_approval: none
+    turn_card: none
     caller: person
     scope: athanor
     kernel_only: false
@@ -131,7 +131,7 @@ operations:
     summary: Your runs, the last one started first.
     effect: read
     planes: [external, turn]
-    turn_approval: none
+    turn_card: none
     caller: person
     scope: athanor
     kernel_only: false

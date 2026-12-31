@@ -95,7 +95,7 @@ pub mod decision {
             owner: "sanctum",
             effect: ::prima::op::Effect::Read,
             planes: &[::prima::Plane::External],
-            turn_approval: None,
+            turn_card: None,
             caller: ::prima::op::CallerClass::Person,
             scope: ::prima::op::ScopeClass::Athanor,
             kernel_only: false,

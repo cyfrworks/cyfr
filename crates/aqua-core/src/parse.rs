@@ -9,25 +9,25 @@ use prima::json::{self, Members, Value};
 use prima::model::Tool;
 use prima::{Class, OpName, Reason, Refusal};
 
-use crate::cards::{
-    self, Asks, CardEdit, CardLink, CardOf, Inside, MAX_AFTER, MAX_CARDS, MAX_CHOICE_CHARS,
-    MAX_CHOICES, MAX_KIND_CHARS, MAX_TITLE_CHARS, Mark,
+use crate::tiles::{
+    self, Asks, Inside, MAX_AFTER, MAX_CHOICE_CHARS, MAX_CHOICES, MAX_KIND_CHARS, MAX_TILES,
+    MAX_TITLE_CHARS, Mark, TileEdit, TileLink, TileOf,
 };
 use crate::turn::{MAX_MESSAGE_CHARS, NewMessage, ToolCall};
 
 /// Says a line in the shared thread the turn was asked beside.
 pub const SAY_ALOUD: &str = "say_aloud";
-/// Puts cards in the turn's own thread, or beside, or changes them there.
-pub const PUT_CARDS: &str = "put_cards";
+/// Puts tiles in the turn's own thread, or beside, or changes them there.
+pub const PUT_TILES: &str = "put_tiles";
 
 /// Reads a thread's canvas, and draws on it. Both are operations of the
 /// catalog that name the thread, which a brain does not: it says `beside` or
 /// leaves it out, and the turn names the thread that is (`form`).
 pub const CANVAS_READ: &str = "canvas.read";
 pub const CANVAS_APPLY: &str = "canvas.apply";
-/// Lists a thread's cards. A brain may name the thread, says `beside` for the one
+/// Lists a thread's tiles. A brain may name the thread, says `beside` for the one
 /// beside, and means its own where it says neither.
-const CARD_LIST: &str = "card.list";
+const TILE_LIST: &str = "tile.list";
 /// Offers files to somebody in a shared thread, and takes that back. A brain
 /// names the thread of these as it does a canvas's, and always says `beside`:
 /// there is no other they could be for.
@@ -66,8 +66,8 @@ const TOO_LONG: Refusal = Refusal::new(
 );
 const ASKS_ALOUD: Refusal = Refusal::new(
     Class::InvalidArgument,
-    Reason::new("shared_card_asks"),
-    "A card in a shared thread asks nothing: no Aqua is told of what is done there.",
+    Reason::new("shared_tile_asks"),
+    "A tile in a shared thread asks nothing: no Aqua is told of what is done there.",
 );
 
 /// What a call asks for, once it reads.
@@ -86,7 +86,7 @@ pub enum Parsed {
     /// All of them, or none.
     Put {
         beside: bool,
-        cards: Vec<CardEdit>,
+        tiles: Vec<TileEdit>,
     },
 }
 
@@ -106,10 +106,10 @@ pub fn parse(call: &ToolCall) -> Result<Parsed, Refusal> {
     };
     match call.operation.as_str() {
         SAY_ALOUD => say(args),
-        PUT_CARDS => put(args),
+        PUT_TILES => put(args),
         CANVAS_READ | CANVAS_APPLY => in_thread(args, false),
         FILE_OFFER | FILE_WITHDRAW => in_thread(args, true),
-        CARD_LIST if args.contains_key(BESIDE) => in_thread(args, false),
+        TILE_LIST if args.contains_key(BESIDE) => in_thread(args, false),
         FILE_OFFERS if args.contains_key(BESIDE) => in_thread(args, true),
         name => OpName::parse(name)
             .map(|_| Parsed::Operation)
@@ -152,7 +152,7 @@ fn in_thread(args: &Members, is_shared: bool) -> Result<Parsed, Refusal> {
 /// What a brain is told that `operation` takes, where the catalog says that
 /// it takes `schema`. A brain names no thread to a canvas, nor where it offers
 /// files: it is told of `beside` in its place, and only where its turn was
-/// asked beside one. Of a list of cards, or of what is offered, it is told that
+/// asked beside one. Of a list of tiles, or of what is offered, it is told that
 /// as well, and of the thread as the catalog has it, which nothing requires
 /// then. Any other operation it is told as the catalog has it.
 ///
@@ -160,7 +160,7 @@ fn in_thread(args: &Members, is_shared: bool) -> Result<Parsed, Refusal> {
 /// and of one that is of a shared thread alone where there is none beside.
 pub fn form(operation: &str, schema: &str, beside: bool) -> Option<String> {
     let is_shared = matches!(operation, FILE_OFFER | FILE_WITHDRAW);
-    let may_name = matches!(operation, CARD_LIST | FILE_OFFERS);
+    let may_name = matches!(operation, TILE_LIST | FILE_OFFERS);
     let is_drawn = matches!(operation, CANVAS_READ | CANVAS_APPLY);
     if !is_shared && !is_drawn && !(may_name && beside) {
         return Some(schema.to_owned());
@@ -177,7 +177,7 @@ pub fn form(operation: &str, schema: &str, beside: bool) -> Option<String> {
     if beside {
         let told = match operation {
             FILE_OFFER | FILE_WITHDRAW => BESIDE_OFFER,
-            CARD_LIST | FILE_OFFERS => BESIDE_LIST,
+            TILE_LIST | FILE_OFFERS => BESIDE_LIST,
             _ => BESIDE_FORM,
         };
         takes.insert(BESIDE.to_owned(), read(told)?);
@@ -219,50 +219,50 @@ fn say(args: &Members) -> Result<Parsed, Refusal> {
 }
 
 fn put(args: &Members) -> Result<Parsed, Refusal> {
-    closed(args, &["cards", BESIDE])?;
+    closed(args, &["tiles", BESIDE])?;
     let beside = beside(args)?;
-    let entries = args.get("cards").and_then(Value::as_list);
+    let entries = args.get("tiles").and_then(Value::as_list);
     let entries = entries.ok_or(MALFORMED)?;
-    if !(1..=MAX_CARDS).contains(&entries.len()) {
+    if !(1..=MAX_TILES).contains(&entries.len()) {
         return Err(MALFORMED);
     }
     let read = entries
         .iter()
         .map(|entry| edit(entry.as_object().ok_or(MALFORMED)?));
-    let cards = read.collect::<Result<Vec<_>, _>>()?;
-    // Each of a card of its own, by a name of its own, and what one names
+    let tiles = read.collect::<Result<Vec<_>, _>>()?;
+    // Each of a tile of its own, by a name of its own, and what one names
     // is there.
-    let known = |of: &CardOf| match of {
-        CardOf::Known { card, .. } => Some(CardLink::Card(*card)),
-        CardOf::New { name } => name.clone().map(CardLink::New),
+    let known = |of: &TileOf| match of {
+        TileOf::Known { tile, .. } => Some(TileLink::Tile(*tile)),
+        TileOf::New { name } => name.clone().map(TileLink::New),
     };
-    let named: Vec<CardLink> = cards.iter().filter_map(|it| known(&it.of)).collect();
+    let named: Vec<TileLink> = tiles.iter().filter_map(|it| known(&it.of)).collect();
     let distinct = (1..named.len()).all(|at| !named[..at].contains(&named[at]));
-    let mut links = cards.iter().flat_map(|it| {
+    let mut links = tiles.iter().flat_map(|it| {
         let inside = it.inside.link().into_iter();
         inside.chain(it.after.iter().flatten())
     });
-    let is_there = |link: &CardLink| matches!(link, CardLink::Card(_)) || named.contains(link);
+    let is_there = |link: &TileLink| matches!(link, TileLink::Tile(_)) || named.contains(link);
     if !distinct || !links.all(is_there) {
         return Err(MALFORMED);
     }
     if beside
-        && cards
+        && tiles
             .iter()
             .any(|it| it.asks.is_some_and(|it| it != Asks::None))
     {
         return Err(ASKS_ALOUD);
     }
-    Ok(Parsed::Put { beside, cards })
+    Ok(Parsed::Put { beside, tiles })
 }
 
-/// One entry of `put_cards`.
-fn edit(args: &Members) -> Result<CardEdit, Refusal> {
+/// One entry of `put_tiles`.
+fn edit(args: &Members) -> Result<TileEdit, Refusal> {
     let known = [
-        "card",
+        "tile",
         "base",
         "as",
-        "card_kind",
+        "tile_kind",
         "title",
         "text",
         "mark",
@@ -273,12 +273,12 @@ fn edit(args: &Members) -> Result<CardEdit, Refusal> {
         "params",
     ];
     closed(args, &known)?;
-    let of = match (args.get("card"), args.get("base"), args.get("as")) {
-        (None, None, name) => CardOf::New {
+    let of = match (args.get("tile"), args.get("base"), args.get("as")) {
+        (None, None, name) => TileOf::New {
             name: name.map(|it| own_name(it).ok_or(MALFORMED)).transpose()?,
         },
-        (Some(card), Some(base), None) => CardOf::Known {
-            card: card
+        (Some(tile), Some(base), None) => TileOf::Known {
+            tile: tile
                 .as_text()
                 .and_then(|it| it.parse().ok())
                 .ok_or(MALFORMED)?,
@@ -305,7 +305,7 @@ fn edit(args: &Members) -> Result<CardEdit, Refusal> {
             let texts = items.iter().map(|it| it.as_text().map(str::to_owned));
             let texts = texts.collect::<Option<Vec<_>>>().ok_or(MALFORMED)?;
             let distinct = (1..texts.len()).all(|at| !texts[..at].contains(&texts[at]));
-            let fit = texts.iter().all(|it| cards::is_line(it, MAX_CHOICE_CHARS));
+            let fit = texts.iter().all(|it| tiles::is_line(it, MAX_CHOICE_CHARS));
             if texts.is_empty() || !distinct || !fit {
                 return Err(MALFORMED);
             }
@@ -326,13 +326,13 @@ fn edit(args: &Members) -> Result<CardEdit, Refusal> {
         Some(it) => Inside::Set(link(it).ok_or(MALFORMED)?),
     };
     let params = args.get("params").map(|it| {
-        let read = cards::params(&json::write(it));
+        let read = tiles::params(&json::write(it));
         read.ok_or(MALFORMED)
     });
-    let edit = CardEdit {
-        kind: words("card_kind", &is_name)?,
-        title: words("title", &|it| cards::is_line(it, MAX_TITLE_CHARS))?,
-        text: words("text", &cards::is_text)?,
+    let edit = TileEdit {
+        kind: words("tile_kind", &is_name)?,
+        title: words("title", &|it| tiles::is_line(it, MAX_TITLE_CHARS))?,
+        text: words("text", &tiles::is_text)?,
         mark: args
             .get("mark")
             .map(|it| it.as_text().and_then(Mark::parse).ok_or(MALFORMED))
@@ -347,9 +347,9 @@ fn edit(args: &Members) -> Result<CardEdit, Refusal> {
         params: params.transpose()?,
         of,
     };
-    // What is picked, and what of, are set of a new card together, and
+    // What is picked, and what of, are set of a new tile together, and
     // nothing is picked of one that asks otherwise.
-    let is_new = matches!(edit.of, CardOf::New { .. });
+    let is_new = matches!(edit.of, TileOf::New { .. });
     let picks = edit.asks.map(Asks::picks);
     let agrees = match (&edit.choices, picks) {
         (Some(_), Some(false)) => false,
@@ -364,17 +364,17 @@ fn edit(args: &Members) -> Result<CardEdit, Refusal> {
     }
 }
 
-/// What a call calls a card it makes, for the rest of it to name.
+/// What a call calls a tile it makes, for the rest of it to name.
 fn own_name(value: &Value) -> Option<String> {
     let name = value.as_text()?;
     let begins = name.starts_with(|c: char| c.is_ascii_lowercase());
     (begins && is_name(name) && !name.contains('_')).then(|| name.to_owned())
 }
 
-/// A card there is, or one the same call makes. No name reads as an id.
-fn link(value: &Value) -> Option<CardLink> {
-    let id = value.as_text()?.parse().ok().map(CardLink::Card);
-    id.or_else(|| own_name(value).map(CardLink::New))
+/// A tile there is, or one the same call makes. No name reads as an id.
+fn link(value: &Value) -> Option<TileLink> {
+    let id = value.as_text()?.parse().ok().map(TileLink::Tile);
+    id.or_else(|| own_name(value).map(TileLink::New))
 }
 
 /// What a turn does itself, as a brain is told it: with `beside`, what
@@ -391,12 +391,12 @@ pub fn tools(beside: bool) -> Vec<Tool> {
         String::new()
     };
     let put = format!(
-        r#"{{"type":"object","additionalProperties":false,"required":["cards"],"properties":{{"cards":{{"type":"array","minItems":1,"maxItems":20,"items":{{"type":"object","additionalProperties":false,"properties":{{"card":{{"type":"string","description":"The id of the card to change. Left out, a new one is put, which needs card_kind and title"}},"base":{{"type":"integer","description":"The revision of the card as you read it, with card"}},"as":{{"type":"string","description":"What the rest of this call names the new card by, in inside and after: a short name like move-1"}},"card_kind":{{"type":"string","description":"task, question, note, group, or a short name of your own"}},"title":{{"type":"string","description":"One line of at most 120 characters"}},"text":{{"type":"string","description":"Plain text of at most 4096 characters, shown as it is written: no Markdown, and each link as its bare address. An empty one clears it"}},"mark":{{"type":"string","enum":["open","done","dropped"]}},"asks":{{"type":"string","enum":["none","one","many","words"],"description":"How it is answered: by one of its choices, by several, or in words"}},"choices":{{"type":"array","maxItems":8,"items":{{"type":"string"}},"description":"What may be picked, with asks one or many"}},"inside":{{"type":"string","description":"The card it is inside: an id, or an as of this call; an empty one takes it out"}},"after":{{"type":"array","maxItems":16,"items":{{"type":"string"}},"description":"The cards it comes after, each an id or an as of this call"}},"params":{{"description":"Any JSON but null, kept on the card as it is"}}}}}}}}{there}}}}}"#
+        r#"{{"type":"object","additionalProperties":false,"required":["tiles"],"properties":{{"tiles":{{"type":"array","minItems":1,"maxItems":20,"items":{{"type":"object","additionalProperties":false,"properties":{{"tile":{{"type":"string","description":"The id of the tile to change. Left out, a new one is put, which needs tile_kind and title"}},"base":{{"type":"integer","description":"The revision of the tile as you read it, with tile"}},"as":{{"type":"string","description":"What the rest of this call names the new tile by, in inside and after: a short name like move-1"}},"tile_kind":{{"type":"string","description":"task, question, note, group, or a short name of your own"}},"title":{{"type":"string","description":"One line of at most 120 characters"}},"text":{{"type":"string","description":"Plain text of at most 4096 characters, shown as it is written: no Markdown, and each link as its bare address. An empty one clears it"}},"mark":{{"type":"string","enum":["open","done","dropped"]}},"asks":{{"type":"string","enum":["none","one","many","words"],"description":"How it is answered: by one of its choices, by several, or in words"}},"choices":{{"type":"array","maxItems":8,"items":{{"type":"string"}},"description":"What may be picked, with asks one or many"}},"inside":{{"type":"string","description":"The tile it is inside: an id, or an as of this call; an empty one takes it out"}},"after":{{"type":"array","maxItems":16,"items":{{"type":"string"}},"description":"The tiles it comes after, each an id or an as of this call"}},"params":{{"description":"Any JSON but null, kept on the tile as it is"}}}}}}}}{there}}}}}"#
     );
     let mut tools = vec![tool(
-        PUT_CARDS,
-        "Put cards in this thread, or change ones that are there: all of them, or none. A card \
-         carries no permission of its own. What you leave out of a card stays as it is. stale \
+        PUT_TILES,
+        "Put tiles in this thread, or change ones that are there: all of them, or none. A tile \
+         carries no permission of its own. What you leave out of a tile stays as it is. stale \
          answers which one is another than you read, at its revision now.",
         &put,
     )];
@@ -433,17 +433,17 @@ mod tests {
         assert_eq!(parse(&call("run.start", "{}")), Ok(Parsed::Operation));
         let said = parse(&call(SAY_ALOUD, r#"{"body":"Hello."}"#)).unwrap();
         assert!(matches!(said, Parsed::Say { line } if line.body == "Hello."));
-        let put = r#"{"cards":[{"as":"move","card_kind":"group","title":"Move"},
-            {"card_kind":"question","title":"Where?","asks":"one","choices":["Fly","Netlify"],
-             "inside":"move","after":["tcd_01a09fee-045b-770b-b745-a62792bb8798"],"params":[1]},
-            {"card":"tcd_01a09fee-045b-770b-b745-a62792bb8798","base":3,"mark":"done","inside":""}]}"#;
-        let Parsed::Put { beside, cards } = parse(&call(PUT_CARDS, put)).unwrap() else {
-            panic!("cards")
+        let put = r#"{"tiles":[{"as":"move","tile_kind":"group","title":"Move"},
+            {"tile_kind":"question","title":"Where?","asks":"one","choices":["Fly","Netlify"],
+             "inside":"move","after":["til_01a09fee-045b-770b-b745-a62792bb8798"],"params":[1]},
+            {"tile":"til_01a09fee-045b-770b-b745-a62792bb8798","base":3,"mark":"done","inside":""}]}"#;
+        let Parsed::Put { beside, tiles } = parse(&call(PUT_TILES, put)).unwrap() else {
+            panic!("tiles")
         };
-        let [group, question, known] = &cards[..] else {
+        let [group, question, known] = &tiles[..] else {
             panic!("three")
         };
-        let new = |name: Option<&str>| CardOf::New {
+        let new = |name: Option<&str>| TileOf::New {
             name: name.map(str::to_owned),
         };
         assert_eq!(
@@ -452,14 +452,14 @@ mod tests {
         );
         assert_eq!(
             question.inside,
-            Inside::Set(CardLink::New("move".to_owned()))
+            Inside::Set(TileLink::New("move".to_owned()))
         );
         assert_eq!(
             (question.asks, known.mark),
             (Some(Asks::One), Some(Mark::Done))
         );
         assert_eq!((&known.inside, &known.title), (&Inside::Clear, &None));
-        assert!(matches!(known.of, CardOf::Known { base: 3, .. }));
+        assert!(matches!(known.of, TileOf::Known { base: 3, .. }));
     }
 
     #[test]
@@ -488,57 +488,57 @@ mod tests {
     }
 
     #[test]
-    fn cards_that_do_not_read_are_refused_whole() {
-        const ID: &str = "tcd_01a09fee-045b-770b-b745-a62792bb8798";
-        let whole = r#"{"card_kind":"note","title":"A"}"#;
-        let many = vec![whole; MAX_CARDS + 1].join(",");
-        let long = "a".repeat(cards::MAX_TEXT_CHARS + 1);
+    fn tiles_that_do_not_read_are_refused_whole() {
+        const ID: &str = "til_01a09fee-045b-770b-b745-a62792bb8798";
+        let whole = r#"{"tile_kind":"note","title":"A"}"#;
+        let many = vec![whole; MAX_TILES + 1].join(",");
+        let long = "a".repeat(tiles::MAX_TEXT_CHARS + 1);
         let entries = [
             String::new(),
             many,
             "1".to_owned(),
             r#"{"title":"A"}"#.to_owned(),
-            r#"{"card_kind":"note"}"#.to_owned(),
-            r#"{"card_kind":"Note","title":"A"}"#.to_owned(),
-            r#"{"card_kind":"note","title":" "}"#.to_owned(),
-            r#"{"card_kind":"note","title":"A\nB"}"#.to_owned(),
-            r#"{"card_kind":"note","title":"A","base":1}"#.to_owned(),
-            r#"{"card_kind":"note","title":"A","kind":"note"}"#.to_owned(),
-            r#"{"card_kind":"note","title":"A","as":"a_b"}"#.to_owned(),
-            r#"{"card_kind":"note","title":"A","params":null}"#.to_owned(),
-            r#"{"card_kind":"note","title":"A","mark":"closed"}"#.to_owned(),
-            r#"{"card_kind":"note","title":"A","inside":"nothing"}"#.to_owned(),
-            r#"{"card_kind":"note","title":"A","after":["x"]}"#.to_owned(),
-            r#"{"card_kind":"question","title":"A","asks":"one"}"#.to_owned(),
-            r#"{"card_kind":"question","title":"A","asks":"one","choices":[]}"#.to_owned(),
-            r#"{"card_kind":"question","title":"A","asks":"one","choices":["a","a"]}"#.to_owned(),
-            r#"{"card_kind":"question","title":"A","asks":"words","choices":["a"]}"#.to_owned(),
-            r#"{"card_kind":"question","title":"A","choices":["a"]}"#.to_owned(),
-            format!(r#"{{"card_kind":"note","title":"A","text":"{long}"}}"#),
-            format!(r#"{{"card":"{ID}","title":"A"}}"#),
-            format!(r#"{{"card":"{ID}","base":1,"as":"a"}}"#),
-            format!(r#"{{"card":"{ID}","base":1}},{{"card":"{ID}","base":1}}"#),
-            r#"{"card_kind":"note","title":"A","as":"a"},{"card_kind":"note","title":"A","as":"a"}"#
+            r#"{"tile_kind":"note"}"#.to_owned(),
+            r#"{"tile_kind":"Note","title":"A"}"#.to_owned(),
+            r#"{"tile_kind":"note","title":" "}"#.to_owned(),
+            r#"{"tile_kind":"note","title":"A\nB"}"#.to_owned(),
+            r#"{"tile_kind":"note","title":"A","base":1}"#.to_owned(),
+            r#"{"tile_kind":"note","title":"A","kind":"note"}"#.to_owned(),
+            r#"{"tile_kind":"note","title":"A","as":"a_b"}"#.to_owned(),
+            r#"{"tile_kind":"note","title":"A","params":null}"#.to_owned(),
+            r#"{"tile_kind":"note","title":"A","mark":"closed"}"#.to_owned(),
+            r#"{"tile_kind":"note","title":"A","inside":"nothing"}"#.to_owned(),
+            r#"{"tile_kind":"note","title":"A","after":["x"]}"#.to_owned(),
+            r#"{"tile_kind":"question","title":"A","asks":"one"}"#.to_owned(),
+            r#"{"tile_kind":"question","title":"A","asks":"one","choices":[]}"#.to_owned(),
+            r#"{"tile_kind":"question","title":"A","asks":"one","choices":["a","a"]}"#.to_owned(),
+            r#"{"tile_kind":"question","title":"A","asks":"words","choices":["a"]}"#.to_owned(),
+            r#"{"tile_kind":"question","title":"A","choices":["a"]}"#.to_owned(),
+            format!(r#"{{"tile_kind":"note","title":"A","text":"{long}"}}"#),
+            format!(r#"{{"tile":"{ID}","title":"A"}}"#),
+            format!(r#"{{"tile":"{ID}","base":1,"as":"a"}}"#),
+            format!(r#"{{"tile":"{ID}","base":1}},{{"tile":"{ID}","base":1}}"#),
+            r#"{"tile_kind":"note","title":"A","as":"a"},{"tile_kind":"note","title":"A","as":"a"}"#
                 .to_owned(),
         ];
         for entry in entries {
-            let args = format!(r#"{{"cards":[{entry}]}}"#);
+            let args = format!(r#"{{"tiles":[{entry}]}}"#);
             assert_eq!(
-                parse(&call(PUT_CARDS, &args)),
+                parse(&call(PUT_TILES, &args)),
                 Err(MALFORMED),
                 "{entry:.80}"
             );
         }
-        assert!(parse(&call(PUT_CARDS, &format!(r#"{{"cards":[{whole}]}}"#))).is_ok());
+        assert!(parse(&call(PUT_TILES, &format!(r#"{{"tiles":[{whole}]}}"#))).is_ok());
     }
 
     #[test]
-    fn a_card_beside_asks_nothing() {
+    fn a_tile_beside_asks_nothing() {
         let put = |asks: &str| {
             let args = format!(
-                r#"{{"beside":true,"cards":[{{"card_kind":"note","title":"A","asks":"{asks}"}}]}}"#
+                r#"{{"beside":true,"tiles":[{{"tile_kind":"note","title":"A","asks":"{asks}"}}]}}"#
             );
-            parse(&call(PUT_CARDS, &args))
+            parse(&call(PUT_TILES, &args))
         };
         assert_eq!(put("words"), Err(ASKS_ALOUD));
         assert!(matches!(put("none"), Ok(Parsed::Put { beside: true, .. })));
@@ -614,16 +614,16 @@ mod tests {
         // A list may be of any thread it is let read, and of the one beside
         // without its id.
         let list = r#"{"type":"object","properties":{"closed":{},"thread":{}}}"#;
-        assert_eq!(form(CARD_LIST, list, false).as_deref(), Some(list));
-        let told = Document::parse(&form(CARD_LIST, list, true).unwrap()).unwrap();
+        assert_eq!(form(TILE_LIST, list, false).as_deref(), Some(list));
+        let told = Document::parse(&form(TILE_LIST, list, true).unwrap()).unwrap();
         let takes = told.value().get("properties").unwrap().as_object().unwrap();
         let takes: Vec<_> = takes.names().collect();
         assert_eq!(takes, ["beside", "closed", "thread"]);
         assert!(told.value().get("required").is_none());
         for args in [r#"{"thread":"x"}"#, "{}"] {
-            assert_eq!(parse(&call(CARD_LIST, args)), Ok(Parsed::Operation));
+            assert_eq!(parse(&call(TILE_LIST, args)), Ok(Parsed::Operation));
         }
-        let both = call(CARD_LIST, r#"{"beside":true,"thread":"x"}"#);
+        let both = call(TILE_LIST, r#"{"beside":true,"thread":"x"}"#);
         assert_eq!(parse(&both), Err(MALFORMED));
     }
 

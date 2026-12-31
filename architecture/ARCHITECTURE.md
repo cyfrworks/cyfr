@@ -8,7 +8,7 @@ This document defines subsystem ownership, trust boundaries, inter-module channe
 
 ### 1.1 What CYFR is for
 
-CYFR is a personal workspace for working with AI and collaborating with other people—combining an assistant, custom reagents, files, schedules, and credentials on infrastructure you control. **Models propose; CYFR decides.** Every action executes through a declared operation admitted by a single Gate. Guarded calls from a run execute only within the run's declared manifest and, where policy requires, explicit user approval. Models never see stored credentials.
+CYFR is a personal workspace for working with AI and collaborating with other people—combining an assistant, custom reagents, files, schedules, and credentials on infrastructure you control. **Models propose; CYFR decides.** Every action executes through a declared operation admitted by a single Gate. Guarded calls from a run execute only within the run's declared manifest and, where policy requires, only once their person said yes on a card. Models never see stored credentials.
 
 ### 1.2 Principles
 
@@ -151,7 +151,7 @@ Each module has an authoritative specification under `modules/`:
 - **[Contracts](modules/contracts.md)** — Language-neutral spine: operation and stream catalog, WIT world, and wire vectors. Drives code generation for Rust types and dispatch, both Prism hosts and the application, and the conformance suite.
 - **[Prima](modules/prima.md)** — Pure shared types and rules: IDs, `Actor`, `Refusal`, `Secret<T>`, canonical JSON, network/destination policies, signing domains, and wire codecs. Zero I/O.
 - **[Arca](modules/arca.md)** — Persistence toolkit: lease and fence, single-writer SQLite engine, scoped transactions (`AthanorTx`, `SharedTx`), outbox and signals, immutable blobs, storage reserve, and migrations. Owns six infrastructure tables and zero product tables.
-- **[Sanctum](modules/sanctum.md)** — Authority and policy engine: identity, sessions, athanors, shared threads and seats, standings, vault metadata, shares, every system card, paired channels, the Gate, and decision records.
+- **[Sanctum](modules/sanctum.md)** — Authority and policy engine: identity, sessions, athanors, shared threads and seats, standings, vault metadata, shares, every card, paired channels, the Gate, and decision records.
 - **[Teller](modules/teller.md)** — Isolated credential-custody process (`cyfr-teller`); the sole process permitted to decrypt stored credentials.
 - **[Compendium](modules/compendium.md)** — Package owner: entries, which are reagents, with their manifests, versions and activation, sources, build orders, and the OCI registry.
 - **[Opus](modules/opus.md)** — Execution owner: runs, attempts, budgets, schedules, webhooks, feeds, external tool servers, programs, files and file offers, and the Locus client wires.
@@ -275,19 +275,19 @@ Home               one installation, one directory, one keyring
 
 ### 5.2 Shared threads
 
-Shared threads are the collaboration unit in CYFR. Beyond chat messages, every shared thread holds copied files, thread cards, and its own **canvas**: one persistent document of addressable nodes that every seated person, and each person's Aqua, reads, points at, and changes through the same operations ([canvas.md](modules/canvas.md)).
+Shared threads are the collaboration unit in CYFR. Beyond chat messages, every shared thread holds copied files, tiles, and its own **canvas**: one persistent document of addressable nodes that every seated person, and each person's Aqua, reads, points at, and changes through the same operations ([canvas.md](modules/canvas.md)).
 
 - **A place, not an actor.** A shared thread has no athanor, vault, schedule, run, or assistant of its own. Every action inside it is performed by a seated person or that person's personal Aqua.
 - **Equal seats.** Any seated member can rename the thread or draw on its canvas. In a group each can add or remove members; a pair stays the two of them. Whoever is added reads everything in the thread, also what was said before they came. No member owns the thread or its canvas, and one member leaving a group does not close it for the remaining members. A pair closes for both when the home removes one of them.
 - **In-transaction seat verification.** Every read, write, canvas act, presence message, and asset piece verifies live membership inside the same snapshot or transaction via `SeatCheck`. Administrators have no bypass.
-- **Personal Aqua acting on a seat.** A person's Aqua reads seated threads, speaks aloud, posts thread cards, and draws on the canvas strictly under that person's live seat, standing, vault, shares, and consent cards—prompting only that person. A turn acts in its own thread or in the one shared thread it was asked beside, and nowhere else its person sits: Sanctum reads that place under the turn's live fence, in the transaction that reads the rows.
+- **Personal Aqua acting on a seat.** A person's Aqua reads seated threads, speaks aloud, posts tiles, and draws on the canvas strictly under that person's live seat, standing, vault, shares, and consent cards—prompting only that person. A turn acts in its own thread or in the one shared thread it was asked beside, and nowhere else its person sits: Sanctum reads that place under the turn's live fence, in the transaction that reads the rows.
 - **A press starts nobody's Aqua.** Using a canvas control in a shared thread records an attributed act on its node and wakes no assistant; a person who wants their Aqua to act on it asks it beside the thread. In a person's own thread a press reaches their own Aqua.
 - **Immutable shared copies.** Work executes inside personal athanors and publishes results into the thread. Once placed in a shared thread, a copy belongs to the thread: it cannot be retroactively retracted and remains readable independently of the author's athanor.
 
 | Shared-thread component | Owner |
 |---|---|
 | Existence, title, and seat membership | `sanctum` |
-| Messages, thread cards, and attachments | `aqua` |
+| Messages, tiles, and attachments | `aqua` |
 | The canvas: document, assets, acts, and presence | `canvas` |
 
 ### 5.3 One gate, one place that asks
@@ -297,8 +297,8 @@ Every caller invokes the same catalog operations through one Gate across three e
 | Plane | Caller | Bounded by |
 |---|---|---|
 | `external` | User session, device, or paired/external chat channel | Person's standing plus the channel's Aqua-only ceiling |
-| `run` | Active reagent attempt | Attempt fence, declared manifest, and user approvals |
-| `turn` | Active Aqua turn step | Turn fence, person's rights, declarative `turn_approval` (`none \| scoped \| once_only`), and the soul's tool list (an offer, never a grant) |
+| `run` | Active reagent attempt | Attempt fence, declared manifest, and what its person allowed |
+| `turn` | Active Aqua turn step | Turn fence, person's rights, declarative `turn_card` (`none \| scoped \| once_only`), and the soul's tool list (an offer, never a grant) |
 
 The Gate returns `Admitted<Op>`, the sole capability accepted by handlers. Inside its write transaction, the handler converts `Admitted<Op>` into an `AthanorTx` (or a `SeatCheck` for a shared thread), re-verifying live standing at commit time.
 
@@ -324,7 +324,7 @@ The Gate returns `Admitted<Op>`, the sole capability accepted by handlers. Insid
 
 *Browser* and *machine* `Origin` rules are defined in [SECURITY.md](SECURITY.md) §8.1. The two operation doors enforce the rule matching whichever credential is presented. Emissary's route table ([emissary.md](modules/emissary.md) §3.2) and `prima::AdmissionEntry` bind directly to `contracts/admission.json`, and an automated check asserts parity across `contracts/admission.json`, code, and this table.
 
-**System cards.** Whenever an action requires explicit user approval, `sanctum::cards`—and nothing else—raises a system card:
+**Cards.** Whenever an action needs its person's yes, `sanctum::cards`—and nothing else—raises a card:
 
 | Card | Raised by | Purpose |
 |---|---|---|
@@ -344,7 +344,7 @@ Every run and turn accumulates `read_scopes`: the scope it started in and every 
 
 ### 5.6 Credentials
 
-Stored credentials are HPKE-sealed by Prism's trusted host—the browser kernel or the native host, byte for byte alike—directly to Teller's intake key, persisted by `cyfrd` as opaque ciphertext, and decrypted only inside `cyfr-teller` to attach to pinned requests matching the sealed destination, in the one place of a request it was sealed to go in. A secret explicitly disclosed to a run by user approval is sealed by Teller to a key that run's own runner drew and its Locus signed for: `cyfrd` carries it, and can neither open it nor put a key of its own in that place. A key a coding program asks its provider with attaches through Teller's `send` too: the program's driver passes on what it asks, and the key never enters the program's sandbox ([opus.md](modules/opus.md) §4.10). Exact guarantees and limits are specified in [SECURITY.md](SECURITY.md) §5.
+Stored credentials are HPKE-sealed by Prism's trusted host—the browser kernel or the native host, byte for byte alike—directly to Teller's intake key, persisted by `cyfrd` as opaque ciphertext, and decrypted only inside `cyfr-teller` to attach to pinned requests matching the sealed destination, in the one place of a request it was sealed to go in. A secret that its person allowed a run to be shown is sealed by Teller to a key that run's own runner drew and its Locus signed for: `cyfrd` carries it, and can neither open it nor put a key of its own in that place. A key a coding program asks its provider with attaches through Teller's `send` too: the program's driver passes on what it asks, and the key never enters the program's sandbox ([opus.md](modules/opus.md) §4.10). Exact guarantees and limits are specified in [SECURITY.md](SECURITY.md) §5.
 
 ### 5.7 Untrusted code
 
@@ -362,9 +362,9 @@ Resource limits, platform ceilings, capacity ceilings, recursion depth caps, and
 
 This invariant is settled and changeable only by the user.
 
-**Every act in CYFR has one accountable person.** When a credential is used, one person owns it. When an assistant asks for permission, one person answers. When instructions conflict, the assistant obeys its owner. When someone leaves a home, the exact scope of their authority is unambiguous. Group-owned assistants or shared vaults eliminate single accountability, requiring role hierarchies and approval chains that make assistant behavior unpredictable.
+**Every act in CYFR has one accountable person.** When a credential is used, one person owns it. When an assistant asks for permission, one person answers. When instructions conflict, the assistant obeys its owner. When someone leaves a home, the exact scope of their authority is unambiguous. Group-owned assistants or shared vaults eliminate single accountability, requiring role hierarchies and chains of sign-offs that make assistant behavior unpredictable.
 
-Accordingly, every athanor belongs to one person, every person has one Aqua, and nothing else in a home owns credentials, runs code, or answers approval cards.
+Accordingly, every athanor belongs to one person, every person has one Aqua, and nothing else in a home owns credentials, runs code, or answers cards.
 
 **Collaboration patterns without group ownership:**
 
@@ -415,7 +415,7 @@ Any transaction removing authority increments that row's revision, but for the a
 
 ### 6.6 The storage reserve
 
-Every home reserves preallocated disk headroom. Below the low-water mark, the Gate admits only reads and authority-revoking operations (system cards are judged by their verdict). Lease renewals, shutdown writes, and declared restores are never blocked. Reserve state is evaluated at startup and maintained in memory so entering the depleted latch requires no disk write.
+Every home reserves preallocated disk headroom. Below the low-water mark, the Gate admits only reads and authority-revoking operations (cards are judged by their verdict). Lease renewals, shutdown writes, and declared restores are never blocked. Reserve state is evaluated at startup and maintained in memory so entering the depleted latch requires no disk write.
 
 ### 6.7 Schema
 
@@ -425,7 +425,7 @@ Each domain ships ordered SQL migrations. Arca executes pending migrations under
 
 - **Full home snapshots.** Update, backup, and restore run through `cyfr` CLI commands. Snapshots include the entire home directory: SQLite database, blobs, Teller's keyring, and kept program folders from Locus's volume, and the stack's own configuration files with their permissions. Snapshots carry full home sensitivity, and their folder is private to the operator.
 - **What is put back is what was checked.** A restore works from a private copy of the snapshot, made and checked whole before anything stops. The stack's folder ends with exactly the snapshot's configuration; a refused restore undoes what it changed there, and leaves what somebody saved meanwhile. Until it is declared, a record of its own bars every start, whoever saves `.env`. The compose file of a release before that record reads the bar from `.env`, where the restore keeps it too: once somebody saves over that line, `cyfr` alone holds such a snapshot back, not `docker compose`.
-- **Declared restores revoke autonomous authority.** On startup, a declared restore consumes its marker under the lease before the Gate opens and executes one atomic transaction that ends all sessions, device certificates, and shares; suspends all standings (including paired channels) and vault entries; drops all standing approvals; and creates a personal `RestoreChecklist` for each member. If that transaction fails, the home refuses to open. Restored authority never re-enables itself.
+- **Declared restores revoke autonomous authority.** On startup, a declared restore consumes its marker under the lease before the Gate opens and executes one atomic transaction that ends all sessions, device certificates, and shares; suspends all standings (including paired channels) and vault entries; drops all standing answers; and creates a personal `RestoreChecklist` for each member. If that transaction fails, the home refuses to open. Restored authority never re-enables itself.
 - **Membership stays at snapshot state.** Restores preserve the snapshot's people, shared threads, and seats. Anyone removed after the snapshot was taken can sign in again until re-removed by an administrator, since nothing outside the snapshot records removals ([sanctum.md](modules/sanctum.md) §4.13).
 - **Undeclared rollback detection.** Teller tracks the highest lease generation it has served, rejecting any database older than the previous opening. The home's rollback witness—Teller, or `cyfr-hostd` over `witness.sock` for a home it hosts—records every opening and every acknowledged authority-reducing commit, and a file behind either is refused; its coverage and acknowledgment boundary are tabulated in [arca.md](modules/arca.md) §4.8–§4.9.
 - **Replication.** A hosted home can be kept in object storage as well: it is claimed there by a conditional write before it opens, ships each commit within about a second, and stops when nothing is acknowledged for 15 seconds ([arca.md](modules/arca.md) §4.10). A home moves to another node by the same claim, handed over by its owner, and a node that stands by can take it over once that claim has stood unchanged for 20 seconds, by an operator's word; automatic promotion is *(Not built yet)* ([enterprise.md](modules/enterprise.md) §4.8).
@@ -455,7 +455,7 @@ Prism is one TypeScript application and canvas renderer, run by one of two trust
 | **Trusted host** | The native Rust host (`apps/prism/`), or the browser's kernel document (`web/prism/kernel/`) | The credential (a session; natively also the device key), the `/sync` socket, secret sealing, asset reads, the system surface | Parse a canvas document, decode an asset, or run anything a thread carries |
 | **Application** | `web/prism/app/`: threads, the canvas renderer, settings | One `HostBridge` port to its host | Read a session, certificate, device key, or typed secret; open a socket; draw over, script, or send input to the system surface; settle a card; call a `kernel_only` operation |
 
-- **The system surface is the host's.** Every system card, every host page (entering a secret, pairing a chat, choosing a share's audience, security, homes, unlock, sign-in), and every host question shows in a container the application cannot reach: the browser's top-layer dialog, a second modal window on a desktop *(native system document is Not built yet)*, or a full-screen host view on a handheld *(Not built yet — mobile builds are refused at compile time)*. Card copy is Sanctum's stored record, verbatim, under the host's own line naming the home that asks.
+- **The system surface is the host's.** Every card, every host page (entering a secret, pairing a chat, choosing a share's audience, security, homes, unlock, sign-in), and every host question shows in a container the application cannot reach: the browser's top-layer dialog, a second modal window on a desktop *(native system document is Not built yet)*, or a full-screen host view on a handheld *(Not built yet — mobile builds are refused at compile time)*. Card copy is Sanctum's stored record, verbatim, under the host's own line naming the home that asks.
 - **The canvas is data.** What a thread shows is its canvas document ([canvas.md](modules/canvas.md)), drawn by the application. No node runs code, loads an address, compiles a shader, or takes a secret, and CYFR runs no page that an entry ships.
 - **One realm, one home.** An application realm serves exactly one home on every host, as a browser page serves its origin. `prism-host` tracks per-home state and `apps/prism/shell` shows one home at a time in a non-persistent `main` WebView, waiting for window destruction (`WindowEvent::Destroyed`) before raising the generation and creating the next window; independent verification that the underlying web-content process has terminated (`tests/prism-app-proof`), live transport, the embedded application bundle, and mobile restart are *(Not built yet)*.
 - **One catalog or nothing.** Every `ready` carries the home's catalog digest and release. A host sends nothing to a home whose digest differs from its own.
@@ -469,7 +469,7 @@ Every external client—Prism (native or browser), first-party chat bridges, and
 
 ### 8.3 Chat channels
 
-A paired or external chat channel is a user's private 1:1 chat with their own Aqua over an external messaging platform or custom bridge, tracked as a personal standing (`channel.pair` for first-party bridges or `channel.create` for external channel tokens). Messages sent there target the user's athanor; any action their Aqua takes in a shared thread executes under their live seat just as if requested from Prism. Channels can reach only the Aqua chat surface and relay `deny` (plus `allow_once` on eligible non-secret, non-`once_only` lines if explicitly enabled by the user). Standing approvals, `once_only` approvals, secret entry/disclosure, and fresh confirmations never occur in chat—the bridge sends a link to Prism, whose system surface can.
+A paired or external chat channel is a user's private 1:1 chat with their own Aqua over an external messaging platform or custom bridge, tracked as a personal standing (`channel.pair` for first-party bridges or `channel.create` for external channel tokens). Messages sent there target the user's athanor; any action their Aqua takes in a shared thread executes under their live seat just as if requested from Prism. Channels can reach only the Aqua chat surface and relay `deny` (plus `allow_once` on eligible non-secret, non-`once_only` lines if explicitly enabled by the user). Standing answers, a yes to a `once_only` line, secret entry/disclosure, and fresh confirmations never occur in chat—the bridge sends a link to Prism, whose system surface can.
 
 ## 9. Homes, people, and devices
 

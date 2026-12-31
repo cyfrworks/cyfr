@@ -56,7 +56,7 @@ const OWNERS: [(&str, &[&str]); 6] = [
     ("canvas", &["canvas"]),
     (
         "aqua",
-        &["thread", "message", "crew", "note", "card", "cards"],
+        &["thread", "message", "crew", "note", "tile", "tiles"],
     ),
     ("aqua-memory", &["memory"]),
 ];
@@ -139,11 +139,11 @@ const OF_OPERATIONS: [Rule<Operation>; 41] = [
     // Its person would find out once it is done: they are asked each time,
     // and nothing they said before is taken for a yes.
     (
-        "what a turn destroys its person allows each time: it needs turn_approval: once_only",
+        "what a turn destroys its person allows each time: it needs turn_card: once_only",
         |_, op| is_on_turns(op) && op.effect == "destructive" && !is_once_only(op),
     ),
     (
-        "what a turn publishes nobody takes back: it needs turn_approval: once_only",
+        "what a turn publishes nobody takes back: it needs turn_card: once_only",
         |_, op| is_on_turns(op) && MADE_PUBLIC.contains(&&*op.name) && !is_once_only(op),
     ),
     (
@@ -151,7 +151,7 @@ const OF_OPERATIONS: [Rule<Operation>; 41] = [
         |family, op| is_asked_about(op) && !answers_asked(family, op),
     ),
     (
-        "it answers asked, and turn_approval: none asks nobody",
+        "it answers asked, and turn_card: none asks nobody",
         |family, op| is_on_turns(op) && !is_asked_about(op) && answers_asked(family, op),
     ),
     ("kernel_only needs the external plane", |_, op| {
@@ -231,7 +231,7 @@ const OF_OPERATIONS: [Rule<Operation>; 41] = [
     // on a card of its own, each time.
     (
         "what is signed for and open to a turn has its person asked each time: it needs \
-         turn_approval: once_only",
+         turn_card: once_only",
         |_, op| op.fresh.is_some() && is_on_turns(op) && !is_once_only(op),
     ),
     // A run cannot sign either, and has nobody who is asked in its place.
@@ -469,10 +469,9 @@ const OF_NAMED_OPERATIONS: [Held<Operation>; 7] = [
     ),
     (
         "it is asked each time of a kind of entry, and may be allowed for good of the others: \
-         it needs turn_approval: scoped",
+         it needs turn_card: scoped",
         |authority, op| {
-            authority.is_each_time_of_some(&op.name)
-                && op.turn_approval.as_deref() != Some("scoped")
+            authority.is_each_time_of_some(&op.name) && op.turn_card.as_deref() != Some("scoped")
         },
     ),
 ];
@@ -513,12 +512,12 @@ fn is_on_turns(op: &Operation) -> bool {
 }
 
 fn is_once_only(op: &Operation) -> bool {
-    op.turn_approval.as_deref() == Some("once_only")
+    op.turn_card.as_deref() == Some("once_only")
 }
 
 /// Whether a turn's person is asked before it does this.
 fn is_asked_about(op: &Operation) -> bool {
-    matches!(op.turn_approval.as_deref(), Some("scoped" | "once_only"))
+    matches!(op.turn_card.as_deref(), Some("scoped" | "once_only"))
 }
 
 /// Whether it can be answered `asked`, which names the card.

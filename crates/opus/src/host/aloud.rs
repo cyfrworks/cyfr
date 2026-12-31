@@ -7,14 +7,14 @@
 //! told what they could not have read, or that its person allowed these very
 //! words to these very people.
 
-use arca::{Lane, SharedTx, WriteTx};
+use arca::{Lane, SharedTx, Tx as _, WriteTx};
 use prima::digest::Digest;
 use prima::{Actor, CardId, Class, Generation, Reason, Refusal, RunId, SharedThreadId};
 use sanctum::cards::{Fact, LineKind};
 use sanctum::{Clearance, Cleared, Execution, Said};
 
 use super::shown::words;
-use super::{Asker, Guarded, Looked, Unasked, Verdict, asks};
+use super::{Asker, Guarded, Looked, Unasked, Verdict, asked_until, asks};
 use crate::core::Asked;
 use crate::runs::{RUN_ENDED, RUN_EVENTS};
 use crate::tables::OpusTables;
@@ -29,6 +29,11 @@ const DENIED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("line_denied"),
     "Its person did not allow this to be said there.",
+);
+const UNANSWERED: Refusal = Refusal::new(
+    Class::Timeout,
+    sanctum::UNANSWERED,
+    "Nobody answered the card for this in time, so it was not said there.",
 );
 
 /// A run that was shown a credential does not say it where others read, and
@@ -179,6 +184,7 @@ impl Opus {
                 Some(Asked::Denied | Asked::Answered { allowed: false }) => {
                     return Err(DENIED.into());
                 }
+                Some(Asked::Unanswered) => return Err(UNANSWERED.into()),
                 Some(Asked::Answered { allowed: true } | Asked::Allowed(_) | Asked::Spent)
                 | None => {}
             }
@@ -199,7 +205,7 @@ impl Opus {
             run: &run,
             person,
             fence,
-            deadline: live.deadline,
+            until: asked_until(&*self.readers, &tx.read_athanor(&own), &run, live.deadline)?,
             runnable: &runnable,
             holder,
             looked,

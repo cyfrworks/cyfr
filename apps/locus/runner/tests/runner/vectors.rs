@@ -1475,6 +1475,7 @@ fn reading_json(reading: &Reading) -> Value {
             serde_json::json!({ "guest_error": error })
         }
         Reading::Failed(message) => serde_json::json!({ "failed": message.as_str() }),
+        Reading::Unanswered => panic!("no answer to a call reads so"),
     }
 }
 

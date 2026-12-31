@@ -22,7 +22,7 @@ use sanctum::cards::{LineKind, StorageAction};
 
 use super::shown::Stopped;
 use super::{Gone, Guarded, Halt, Live, Looked, Of, Step, answered, denied, once, unread};
-use crate::core::storage::{Act, covering, may, path_of};
+use crate::core::storage::{Act, covering, path_of, unnamed};
 use crate::core::{Asked, Line, Standing, standing};
 use crate::files::{KEEPS_CHANGING, TRIES};
 use crate::locus::calls::{Stored, read_storage};
@@ -161,6 +161,15 @@ pub(crate) trait Tree: Send + Sync {
     /// it, which no other file ever has. It is 0 where there is none.
     fn stands(&self, rows: &AthanorTx<'_, '_>, path: &str) -> Result<u64, Refusal>;
 
+    /// The digest of what the file at `path` holds as `rows`, its person's own,
+    /// have it, and what whoever is told of that has read by it. It is none
+    /// where there is no file.
+    fn holds(
+        &self,
+        rows: &AthanorTx<'_, '_>,
+        path: &str,
+    ) -> Result<Option<(Digest, ScopeSet)>, Refusal>;
+
     /// Room for the file at `path` once `act` has brought it so many
     /// `bytes`. It is refused as the act would be: where there is none, and
     /// where no such file may be. Nothing is written.
@@ -209,14 +218,29 @@ pub(crate) trait Tree: Send + Sync {
 }
 
 /// The act as a line asks about it. Whether a file is there is a thing one
-/// learns by reading, and adding to a file is writing it.
+/// learns by reading, and adding to a file is writing it, as is writing over
+/// it only where it is still the same.
 const fn asked(act: Act) -> StorageAction {
     match act {
         Act::Read | Act::Exists => StorageAction::Read,
-        Act::Write | Act::Append => StorageAction::Write,
+        Act::Write | Act::Replace | Act::Append => StorageAction::Write,
         Act::List => StorageAction::List,
         Act::Delete => StorageAction::Delete,
     }
+}
+
+/// What `act` at `path` is asked under: everything the call names but its
+/// number. A file is written with what it was given and nothing else, and one
+/// that is to hold what it did over no other.
+fn named(act: Act, path: &str, contents: Option<&[u8]>, was: Option<Digest>) -> Digest {
+    let mut named = format!("storage\n{}\n{path}\n", act.name());
+    if let Some(contents) = contents {
+        named += &Digest::of(contents).to_string();
+    }
+    if let Some(was) = was {
+        named += &format!("\n{was}");
+    }
+    Digest::of(named.as_bytes())
 }
 
 /// Its person lets something be written, which is not stored yet. Nothing of
@@ -332,7 +356,7 @@ impl Opus {
         };
         let stored = Arc::new(stored);
         match stored.act {
-            Act::Write | Act::Append => self.brought(of, &stored).await,
+            Act::Write | Act::Replace | Act::Append => self.brought(of, &stored).await,
             Act::Delete => self.deleted(of, &stored).await,
             Act::Read | Act::List | Act::Exists => self.told(of, &stored).await,
         }
@@ -347,7 +371,10 @@ impl Opus {
     /// comes to nothing, their yes and its number are as they were.
     ///
     /// A yes to a write is to the file there was, and with another there its
-    /// person is asked again. What is added goes behind the file there is.
+    /// person is asked again. What is added goes behind the file there is. What
+    /// is to go over a file that still holds what was read of it is held to that
+    /// each time it is decided (`still`): with another there, nobody is asked,
+    /// and nothing is written.
     async fn brought(&self, of: Of, stored: &Arc<Stored>) -> Answer {
         let (tree, act) = (&self.tree, stored.act);
         let contents = stored.contents.clone().unwrap_or_default();
@@ -427,12 +454,13 @@ impl Opus {
         let decided = move |tx: &WriteTx<'_>, looked: &Looked| {
             let live = at.live(tx, false)?;
             let runnable = live.runnable(&at)?;
-            let (_, guarded) = Self::question(&live, &runnable, &asked, &*tree)?;
+            let (path, guarded) = Self::question(&live, &runnable, &asked, &*tree)?;
+            let read = Self::still(&live, &asked, (&path, guarded.digest), &*tree)?;
             // Its permission carries nothing, and is used here.
             drop(once(tx, &at, &live, &runnable, looked, guarded)?);
             let puts = puts.lock().unwrap_or_else(PoisonError::into_inner).take();
             let puts = puts.ok_or(NOTHING_BROUGHT).map_err(Halt::Undone)?;
-            puts(&live.rows, &live.run.read_scopes).map_err(Halt::Undone)
+            puts(&live.rows, &read).map_err(Halt::Undone)
         };
         self.guarded(of, decided).await
     }
@@ -579,6 +607,38 @@ impl Opus {
         }
     }
 
+    /// All that the run has read, once a file that is only to be written where
+    /// it holds what it did was found to hold that: what it holds is from is
+    /// read by it. Where it is another by now, or gone, that is the answer, and
+    /// the number answers nothing more: its person is not asked, and a yes of
+    /// theirs is not used. A number that needs no decision is left as it is.
+    fn still<S>(
+        live: &Live<'_, '_>,
+        stored: &Stored,
+        (path, digest): (&str, Digest),
+        tree: &dyn Tree,
+    ) -> Result<ScopeSet, Halt<S>> {
+        let (rows, run) = (&live.rows, &live.run);
+        let Some(was) = stored.was else {
+            return Ok(run.read_scopes.clone());
+        };
+        let line = rows::line(rows, run.id, stored.ask_no)?;
+        if standing(line.as_ref(), digest) != Standing::Decide {
+            return Ok(run.read_scopes.clone());
+        }
+        let (holds, drew_on) = tree.holds(rows, path)?.unzip();
+        let read = rows::reads(rows, run, &drew_on.unwrap_or_default())?;
+        if holds == Some(was) {
+            return Ok(read);
+        }
+        let state = Asked::Spent;
+        rows::decide(rows, run.id, stored.ask_no, &Line { digest, state })?;
+        answered(Answer::Ok(object([
+            ("path", stored.path.as_str().into()),
+            ("written", Value::Bool(false)),
+        ])))
+    }
+
     /// The path the run asks to write to, where it is still to be decided
     /// whether it may, and whether its attempt was shown a credential. A
     /// number that needs no decision is answered as it stands, whether or
@@ -591,6 +651,9 @@ impl Opus {
     ) -> Step<(Option<String>, bool)> {
         let live = of.live(tx, false)?;
         let (path, guarded) = Self::question(&live, &live.runnable(of)?, stored, tree)?;
+        // What it read by this is kept, whatever becomes of the rest, and one
+        // that is another by now is that before there is no room for it.
+        Self::still(&live, stored, (&path, guarded.digest), tree)?;
         let line = rows::line(&live.rows, of.run, stored.ask_no)?;
         let stands = standing(line.as_ref(), guarded.digest);
         Ok(((stands == Standing::Decide).then_some(path), live.holder))
@@ -609,10 +672,10 @@ impl Opus {
             answered(Answer::guest("storage_denied", message))
         };
         let act = stored.act;
-        if !may(&runnable.storage, act) {
+        if let Some(unnamed) = unnamed(&runnable.storage, act) {
             return undeclared(&format!(
                 "The manifest does not name {} of files.",
-                act.name()
+                unnamed.name()
             ));
         }
         let path = path_of(act, &stored.path);
@@ -622,6 +685,15 @@ impl Opus {
                 "The path names no file or folder, or is outside what the manifest names.",
             );
         };
+        // Whoever is answered this is told whether the file holds what they
+        // say, and could try one thing after another.
+        let read = || rows::was_let(&live.rows, live.run.id, named(Act::Read, &path, None, None));
+        if act == Act::Replace && !read()? {
+            return undeclared(
+                "Read this file first: whether it still holds something is said only to a run \
+                 that was let read it.",
+            );
+        }
         let most = runnable.limits.max_request_size;
         let contents = stored.contents.as_deref().unwrap_or_default();
         if contents.len() as u64 > most {
@@ -631,15 +703,6 @@ impl Opus {
             );
             return answered(Answer::guest("request_too_large", &message));
         }
-        // A file is written with what it was given and nothing else.
-        let digest = format!(
-            "storage\n{}\n{path}\n{}",
-            act.name(),
-            stored
-                .contents
-                .as_deref()
-                .map_or(String::new(), |it| Digest::of(it).to_string())
-        );
         let stands = match act {
             Act::Write | Act::Delete => match tree.stands(&live.rows, &path) {
                 // No file can be there, and nobody is asked about one.
@@ -652,7 +715,7 @@ impl Opus {
         };
         let guarded = Guarded {
             ask_no: stored.ask_no,
-            digest: Digest::of(digest.as_bytes()),
+            digest: named(act, &path, stored.contents.as_deref(), stored.was),
             kind: LineKind::Storage {
                 path: path.clone(),
                 action: asked(act),

@@ -17,6 +17,9 @@ pub(crate) enum Asked {
     Answered {
         allowed: bool,
     },
+    /// Nobody answered: its card ran out, or none could be raised that the run
+    /// could have waited for.
+    Unanswered,
     /// Allowed, and its effect not yet admitted. A pinned request keeps its
     /// pin, which a retry is answered again.
     Allowed(Option<Pin>),
@@ -45,6 +48,9 @@ pub(crate) enum Standing {
     /// Its person said no, or the Gate did. What they allow later is not
     /// this number's.
     Denied,
+    /// Its person was asked and said nothing. The same under another number is
+    /// asked anew.
+    Unanswered,
     Spent,
     /// The number is another call's.
     Mismatch,
@@ -64,6 +70,7 @@ pub(crate) fn standing(line: Option<&Line>, digest: Digest) -> Standing {
         Asked::Allowed(pin) => Standing::Allowed(pin.clone()),
         Asked::Spent => Standing::Spent,
         Asked::Answered { allowed: false } | Asked::Denied => Standing::Denied,
+        Asked::Unanswered => Standing::Unanswered,
     }
 }
 
@@ -91,6 +98,8 @@ mod tests {
             standing(Some(&line(Asked::Denied)), digest),
             Standing::Denied
         );
+        let unanswered = line(Asked::Unanswered);
+        assert_eq!(standing(Some(&unanswered), digest), Standing::Unanswered);
         assert_eq!(
             standing(Some(&line(Asked::Spent)), other),
             Standing::Mismatch

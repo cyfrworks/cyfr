@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use aqua_memory::ops::{MemoryForget, MemoryList, MemoryRecall};
 use arca::AthanorRead;
-use prima::op::{CallerClass, Effect, ScopeClass, TurnApproval};
+use prima::op::{CallerClass, Effect, ScopeClass, TurnCard};
 use prima::testkit::contracts_json;
 use prima::{
     Catalog, Class, GateRejection, Generation, Ingress, Operation, PersonId, Plane, Refusal, RunId,
@@ -216,8 +216,8 @@ fn a_turn_recalls_and_only_a_person_forgets() {
         assert!(decl.planes.contains(&Plane::External), "{name}");
         assert_eq!(decl.planes.contains(&Plane::Turn), recalls, "{name}");
         assert!(!decl.planes.contains(&Plane::Run), "{name}");
-        let asks = recalls.then_some(TurnApproval::None);
-        assert_eq!(decl.turn_approval, asks, "{name}");
+        let asks = recalls.then_some(TurnCard::None);
+        assert_eq!(decl.turn_card, asks, "{name}");
         let effect = if name == "memory.forget" {
             Effect::Destructive
         } else {

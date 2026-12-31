@@ -867,7 +867,7 @@ export class Viewports {
    * Tells the ledger which scenes and which last pictures are looked at, puts
    * what is said of each scene where the scene is seen, and answers where
    * those that are drawn stand over `over`, and what is seen of each. One that
-   * the cards around it cut away whole keeps no last picture.
+   * the boxes around it cut away whole keeps no last picture.
    */
   #looked(over: Placed): (Region & { seen: Placed })[] {
     const regions: (Region & { seen: Placed })[] = [];

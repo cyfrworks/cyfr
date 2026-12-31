@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::Widening;
 use crate::brain::to_model;
-use crate::cards::CardEdit;
 use crate::parse::{Parsed, THREAD, parse};
+use crate::tiles::TileEdit;
 use crate::words::{Picture, Pointed, Sight};
 
 /// A thread turns run in. A shared thread is none of these: no turn runs in
@@ -401,12 +401,25 @@ impl fmt::Debug for BrainEnd {
     }
 }
 
-/// What a person decided of a card.
+/// What became of a card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Settlement {
     Allowed,
     Denied,
+    /// Its time ran out: its person said neither yes nor no.
+    Unanswered,
+}
+
+impl Settlement {
+    /// Why what waited at the card is not done, where it is not.
+    fn refusal(self) -> Option<Refusal> {
+        match self {
+            Self::Allowed => None,
+            Self::Denied => Some(DENIED),
+            Self::Unanswered => Some(UNANSWERED),
+        }
+    }
 }
 
 /// What a schedule or a webhook says when it fires.
@@ -528,19 +541,19 @@ pub enum Place {
     Beside(SharedThreadId),
 }
 
-/// Cards to put in a thread, or to change there: all of them, or none.
+/// Tiles to put in a thread, or to change there: all of them, or none.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CardsSpec {
+pub struct TilesSpec {
     /// The call that asked for it.
     pub call: CallId,
     pub place: Place,
-    pub cards: Vec<CardEdit>,
+    pub tiles: Vec<TileEdit>,
 }
 
-impl fmt::Debug for CardsSpec {
+impl fmt::Debug for TilesSpec {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?} in {:?}", self.cards, self.place)
+        write!(f, "{:?} in {:?}", self.tiles, self.place)
     }
 }
 
@@ -559,7 +572,7 @@ pub enum Decision {
         thread: SharedThreadId,
         line: NewMessage,
     },
-    PutCards(CardsSpec),
+    PutTiles(TilesSpec),
     /// Ask the person whether the held write may be made after all.
     RequestScopeCard(Widening),
     Wait(WaitFor),
@@ -572,7 +585,7 @@ impl Decision {
         match self {
             Self::CallTool(call) => Some(&call.id),
             Self::SayAloud { call, .. } => Some(call),
-            Self::PutCards(spec) => Some(&spec.call),
+            Self::PutTiles(spec) => Some(&spec.call),
             Self::CallBrain(_)
             | Self::PostMessage(_)
             | Self::RequestScopeCard(_)
@@ -585,7 +598,7 @@ impl Decision {
     fn is_aloud(&self) -> bool {
         match self {
             Self::SayAloud { .. } => true,
-            Self::PutCards(spec) => matches!(spec.place, Place::Beside(_)),
+            Self::PutTiles(spec) => matches!(spec.place, Place::Beside(_)),
             Self::CallBrain(_)
             | Self::CallTool(_)
             | Self::PostMessage(_)
@@ -613,6 +626,12 @@ const DENIED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("denied_by_person"),
     "Your person said no to this.",
+);
+const UNANSWERED: Refusal = Refusal::new(
+    Class::Timeout,
+    Reason::new("unanswered_by_person"),
+    "Your person did not answer the card for this in time, so it was not done. That is not a no. \
+     Tell them what is left undone, and do not ask again by yourself.",
 );
 const HELD_ALREADY: Refusal = Refusal::new(
     Class::Conflict,
@@ -802,10 +821,10 @@ impl TurnState {
                 thread: self.beside.ok_or(NOT_BESIDE)?,
                 line,
             },
-            Parsed::Put { beside, cards } => Decision::PutCards(CardsSpec {
+            Parsed::Put { beside, tiles } => Decision::PutTiles(TilesSpec {
                 call: id(),
                 place: place(beside)?,
-                cards,
+                tiles,
             }),
         })
     }
@@ -924,15 +943,16 @@ impl TurnState {
     }
 
     /// A card was settled: what waited at it is tried again as it was, and
-    /// checked again where it is done, or the brain is told no.
+    /// checked again where it is done, or the brain is told that they said no,
+    /// or nothing.
     fn settled(&mut self, call: &CallId, outcome: Settlement) -> Vec<Decision> {
         let is_held = self.held.as_ref().is_some_and(|held| held.call == *call);
         let waits = |it: &&mut PendingCall| it.call.id == *call && (it.card.is_some() || is_held);
         let Some(waiting) = self.pending.iter_mut().find(waits) else {
             return Vec::new();
         };
-        if outcome == Settlement::Denied {
-            return self.result(call, ToolOutcome::Refused(DENIED), &ScopeSet::new());
+        if let Some(why) = outcome.refusal() {
+            return self.result(call, ToolOutcome::Refused(why), &ScopeSet::new());
         }
         waiting.card = None;
         let asked = waiting.call.clone();
@@ -992,8 +1012,8 @@ impl TurnState {
         for asked in left {
             let dropped = if asked.id != *call {
                 Some(DROPPED)
-            } else if outcome == Settlement::Denied {
-                Some(DENIED)
+            } else if let Some(why) = outcome.refusal() {
+                Some(why)
             } else {
                 match self.decision(&asked) {
                     Ok(decision) => {
@@ -1061,7 +1081,7 @@ impl TurnState {
                     | Decision::CallTool(_)
                     | Decision::PostMessage(_)
                     | Decision::SayAloud { .. }
-                    | Decision::PutCards(_)
+                    | Decision::PutTiles(_)
                     | Decision::Wait(_)
                     | Decision::EndTurn(_) => {}
                 },

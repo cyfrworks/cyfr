@@ -11,7 +11,7 @@ use prima::op::{Lane, Replay};
 use crate::catalog::{Operation, Stream};
 
 pub const CATALOG_DIGEST: &str =
-    "sha256:408489e78d7f6ac1f43957be55ce2f8f55c4e0a267639c4da08ef8e3a6c6a1c5";
+    "sha256:ff8d1215021cbe93176766232293bb203adbc988f4f74aae019c83f3fd91ab90";
 
 pub const OPERATIONS: &[Operation] = &[
     Operation {
@@ -70,24 +70,6 @@ pub const OPERATIONS: &[Operation] = &[
     },
     Operation {
         name: "canvas.tell",
-        kernel_only: false,
-        http: false,
-        replay: Replay::Safe,
-    },
-    Operation {
-        name: "card.act",
-        kernel_only: false,
-        http: false,
-        replay: Replay::Safe,
-    },
-    Operation {
-        name: "card.list",
-        kernel_only: false,
-        http: false,
-        replay: Replay::Safe,
-    },
-    Operation {
-        name: "card.open_link",
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
@@ -753,6 +735,24 @@ pub const OPERATIONS: &[Operation] = &[
         replay: Replay::Safe,
     },
     Operation {
+        name: "tile.act",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
+        name: "tile.list",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
+        name: "tile.open_link",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
         name: "toolserver.call",
         kernel_only: false,
         http: false,
@@ -874,11 +874,6 @@ pub const STREAMS: &[Stream] = &[
         lane: Lane::Bulk,
     },
     Stream {
-        name: "cards.changes",
-        kernel_only: false,
-        lane: Lane::Interactive,
-    },
-    Stream {
         name: "feed.values",
         kernel_only: false,
         lane: Lane::Bulk,
@@ -920,6 +915,11 @@ pub const STREAMS: &[Stream] = &[
     },
     Stream {
         name: "thread.events",
+        kernel_only: false,
+        lane: Lane::Interactive,
+    },
+    Stream {
+        name: "tiles.changes",
         kernel_only: false,
         lane: Lane::Interactive,
     },

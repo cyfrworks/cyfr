@@ -70,11 +70,11 @@ export type Name = string;
 
 export type PersonId = string;
 
-export interface PlacedCard {
+export interface PlacedTile {
   at: Time;
   author: Author;
-  card_kind: string;
-  id: ThreadCardId;
+  id: TileId;
+  tile_kind: string;
   title: Title;
 }
 
@@ -106,13 +106,13 @@ export interface Thread {
   title: string;
 }
 
-export type ThreadCardId = string;
-
-export type ThreadEvent = { message: PostedMessage } | { turn: TurnChange } | { card: PlacedCard };
+export type ThreadEvent = { message: PostedMessage } | { turn: TurnChange } | { tile: PlacedTile };
 
 export type ThreadId = string;
 
 export type ThreadRef = string;
+
+export type TileId = string;
 
 export type Time = number;
 
@@ -127,7 +127,7 @@ export interface TurnChange {
 
 export type TurnId = string;
 
-export type Unanswered = "key_missing" | "key_elsewhere" | "key_refused" | "model_unknown" | "not_taken" | "too_much" | "model_unsure" | "told_to_wait" | "provider_silent" | "nothing_said" | "reagent_missing" | "reagent_off" | "program_missing" | "program_not_ready" | "program_signed_out" | "program_denied" | "folder_full" | "program_failed" | "program_unsure" | "nobody_allowed" | "run_stopped" | "no_room" | "nothing_runs" | "spent" | "too_long" | "fault";
+export type Unanswered = "key_missing" | "key_elsewhere" | "key_refused" | "model_unknown" | "not_taken" | "too_much" | "model_unsure" | "told_to_wait" | "provider_silent" | "nothing_said" | "reagent_missing" | "reagent_off" | "program_missing" | "program_not_ready" | "program_signed_out" | "program_denied" | "folder_full" | "program_failed" | "program_unsure" | "nobody_allowed" | "said_no" | "run_stopped" | "no_room" | "nothing_runs" | "spent" | "too_long" | "fault";
 
 export interface Unread {
   archived: boolean;
@@ -225,7 +225,7 @@ export const streams = {
 /** What your Aqua may do of `thread`, and whether you are asked first: `none` asks nothing, `scoped` may be allowed once or for good within what its card says, and `once_only` is asked every time. */
 export const turns = {
   "thread.list": {
-    "approval": "none",
+    "card": "none",
     "effect": "read",
     "summary": "The threads that are yours, the newest first.",
     "title": "Threads"

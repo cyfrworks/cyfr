@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::support::{self, Job, PROBE, Reply, Service, call, standard};
 use cyfr_runner::recipient::Recipient;
+use cyfr_runner::time::Over;
 use cyfr_runner::words;
 
 const SOON: Duration = Duration::from_secs(60);
@@ -181,6 +182,8 @@ fn storage_runs_each_operation_and_answers_the_members_cyfr_answers() {
         {"read": "notes/a.txt"},
         {"write": ["notes/a.txt", "aGVsbG8="]},
         {"append": ["notes/a.txt", "IHdvcmxk"]},
+        {"replace": ["notes/a.txt", WAS, "aGVsbG8="]},
+        {"replace": ["notes/a.txt", WAS, "aGVsbG8="]},
         {"list": "notes/"},
         {"delete": "notes/a.txt"},
         {"exists": "notes/b.txt"},
@@ -194,6 +197,10 @@ fn storage_runs_each_operation_and_answers_the_members_cyfr_answers() {
             Some("append") => {
                 Reply::Ok(json!({"path": "notes/a.txt", "appended": true, "size": 11}))
             }
+            Some("replace") if call.args["ask_no"] == 4 => {
+                Reply::Ok(json!({"path": "notes/a.txt", "written": true, "size": 5}))
+            }
+            Some("replace") => Reply::Ok(json!({"path": "notes/a.txt", "written": false})),
             Some("list") => Reply::Ok(json!({"files": ["notes/a.txt", "notes/old/"]})),
             Some("delete") => Reply::Ok(json!({"path": "notes/a.txt", "deleted": true})),
             Some("exists") => Reply::Ok(json!({"path": "notes/b.txt", "exists": false})),
@@ -207,6 +214,8 @@ fn storage_runs_each_operation_and_answers_the_members_cyfr_answers() {
             {"ok": {"bytes": "aGk="}},
             {"ok": {"size": 5}},
             {"ok": {"size": 11}},
+            {"ok": {"size": 5}},
+            {"ok": "nothing"},
             {"ok": {"paths": ["notes/a.txt", "notes/old/"]}},
             {"ok": {"flag": true}},
             {"ok": {"flag": false}},
@@ -221,9 +230,13 @@ fn storage_runs_each_operation_and_answers_the_members_cyfr_answers() {
                    "content": "aGVsbG8="}),
             json!({"action": "append", "ask_no": 3, "path": "notes/a.txt",
                    "content": "IHdvcmxk"}),
-            json!({"action": "list", "ask_no": 4, "path": "notes/"}),
-            json!({"action": "delete", "ask_no": 5, "path": "notes/a.txt"}),
-            json!({"action": "exists", "ask_no": 6, "path": "notes/b.txt"}),
+            json!({"action": "replace", "ask_no": 4, "path": "notes/a.txt",
+                   "content": "aGVsbG8=", "was": WAS}),
+            json!({"action": "replace", "ask_no": 5, "path": "notes/a.txt",
+                   "content": "aGVsbG8=", "was": WAS}),
+            json!({"action": "list", "ask_no": 6, "path": "notes/"}),
+            json!({"action": "delete", "ask_no": 7, "path": "notes/a.txt"}),
+            json!({"action": "exists", "ask_no": 8, "path": "notes/b.txt"}),
         ]
     );
     assert_eq!(
@@ -232,10 +245,37 @@ fn storage_runs_each_operation_and_answers_the_members_cyfr_answers() {
             ("read", "ok"),
             ("write", "ok"),
             ("append", "ok"),
+            ("replace", "ok"),
+            ("replace", "ok"),
             ("list", "ok"),
             ("delete", "ok"),
             ("exists", "ok"),
         ])
+    );
+}
+
+/// The digest of what a file held, as a guest spells it.
+const WAS: &str = "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+
+#[test]
+fn a_replace_that_names_no_digest_is_refused_before_anything_is_posted() {
+    let mut service = Service::start();
+    let bare = WAS.strip_prefix("sha256:").expect("a digest");
+    let shouted = format!("sha256:{}", bare.to_uppercase());
+    let wrong = ["", bare, &WAS[..70], &shouted];
+    let ops: Vec<Value> = wrong
+        .iter()
+        .map(|was| json!({"replace": ["a.txt", was, "aGk="]}))
+        .collect();
+    let job = probe("in-turn", json!({"ops": ops}));
+    service.assign(&job, Box::new(standard));
+    let (output, events) = closed(&service, &job);
+    let no = refused(words::INVALID_KIND, words::STORAGE_WAS);
+    assert_eq!(output["results"], json!(vec![no; 4]), "{output}");
+    assert!(service.calls_of("storage").is_empty());
+    assert_eq!(
+        storage_events(&events, &job),
+        pairs(&[("replace", "error"); 4])
     );
 }
 
@@ -373,9 +413,9 @@ fn a_storage_call_that_came_to_nothing_is_the_error_the_shape_of_its_answer_says
 
 #[test]
 fn a_storage_call_that_ends_while_the_person_is_waited_for_is_refused_and_not_made_again() {
-    // Asked about, and not made again: nothing of it was done, whether CYFR
-    // could not read the question any more, the attempt is over, or the
-    // wait's own answer is no decision or never came.
+    // Asked about, and not made again: nothing of it was done, whether nobody
+    // answered, the attempt is over, or the wait's own answer is no decision
+    // or never came.
     let ends: [Vec<Reply>; 4] = [
         vec![Reply::Ok(json!({"answer": {"none": "unavailable"}}))],
         vec![Reply::Error("ended", json!({}))],
@@ -402,7 +442,7 @@ fn a_storage_call_that_ends_while_the_person_is_waited_for_is_refused_and_not_ma
     assert_eq!(
         results(&service, &job),
         [
-            unavailable.clone(),
+            refused(words::STORAGE_KIND, words::UNANSWERED),
             refused(words::STORAGE_KIND, words::STORAGE_NOT_CURRENT),
             unavailable.clone(),
             unavailable,
@@ -1561,13 +1601,13 @@ fn an_ask_answered_in_no_shape_the_wire_knows_is_unavailable_and_asked_no_more()
 
 #[test]
 fn a_guest_stopped_while_it_waits_on_an_ask_waits_no_more_after_its_close() {
-    // The run's budget stops the probe as it waits on an open question: the
+    // The run's deadline stops the probe as it waits on an open question: the
     // stop is the attempt's, not the import's.
     let mut service = Service::start();
     let mut job = probe("together", json!({"ops": [drop_users()]}));
-    // The budget holds the probe's compile too, which takes seconds on a
-    // loaded host: the probe asks within it, and waits out the rest.
-    job.timeout_ms = 15_000;
+    // That holds the probe's compile too, which takes seconds on a loaded
+    // host: the probe asks within it, and waits out the rest.
+    (job.timeout_ms, job.at_cards_ms) = (15_000, 0);
     service.assign(
         &job,
         Box::new(|call, job| match call.op.as_str() {
@@ -1604,7 +1644,7 @@ fn a_guest_stopped_while_it_waits_on_an_ask_waits_no_more_after_its_close() {
     );
     assert_eq!(
         service.calls_of("fail")[0].args["outcome"]["error"],
-        words::timeout(15_000)
+        words::timeout(Over::Deadline, 15_000)
     );
     assert_eq!(service.exit_after_close(SOON).code(), Some(0));
 }
@@ -1612,6 +1652,45 @@ fn a_guest_stopped_while_it_waits_on_an_ask_waits_no_more_after_its_close() {
 // ============================================================================
 // cyfr:host/clock
 // ============================================================================
+
+/// What a guest waits for by WASI's monotonic clock is its run's own time: it
+/// stands still while a question of the run waits, by the clock and by each wait
+/// on it.
+#[tokio::test]
+async fn wasis_monotonic_clock_and_what_waits_on_it_stand_still_with_the_run() {
+    use cyfr_runner::imports::Guest;
+    use wasmtime::component::Resource;
+    use wasmtime_wasi::WasiView as _;
+    use wasmtime_wasi::p2::bindings::clocks::monotonic_clock::Host as _;
+    use wasmtime_wasi::p2::bindings::io::poll::Host as _;
+
+    const LONG: Duration = Duration::from_millis(100);
+    let long = u64::try_from(LONG.as_nanos()).expect("so short");
+    let parent = Job::new(PROBE, "{}");
+    let run = crate::held::unread(&parent, Box::new(standard)).await;
+    let time = run.host.time().clone();
+    time.begins(Duration::from_secs(30), 60_000, 0);
+    let mut guest = Guest::new(Arc::new(run));
+    let waits = time.stands_still();
+    let now = guest.now().expect("the time");
+    let ready = [
+        guest.subscribe_duration(long).expect("a wait"),
+        guest.subscribe_instant(now + long).expect("a wait"),
+    ];
+    for pollable in &ready {
+        let one = vec![Resource::new_borrow(pollable.rep())];
+        let polled = tokio::time::timeout(3 * LONG, guest.ctx().table.poll(one)).await;
+        assert!(polled.is_err(), "it waited for no person");
+    }
+    assert_eq!(guest.now().expect("the time"), now);
+    drop(waits);
+    for pollable in &ready {
+        let one = vec![Resource::new_borrow(pollable.rep())];
+        let polled = tokio::time::timeout(SOON, guest.ctx().table.poll(one)).await;
+        assert_eq!(polled.expect("it is ready").expect("a poll"), [0]);
+    }
+    assert!(guest.now().expect("the time") >= now + long);
+}
 
 #[test]
 fn a_second_sleep_while_one_is_pending_is_refused_at_once() {

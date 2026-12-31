@@ -158,10 +158,10 @@ ids! {
     TurnId = "turn";
     /// One vault entry.
     EntryId = "ent";
-    /// One system card.
+    /// One card: what the home asks a person on.
     CardId = "card";
-    /// One card a person's Aqua put in a thread.
-    ThreadCardId = "tcd";
+    /// One tile: what a person's Aqua put in a thread.
+    TileId = "til";
     /// A key, schedule, webhook, feed or channel that acts for its person.
     StandingId = "std";
     /// One signed-in session of a person's browser.
@@ -456,7 +456,7 @@ mod tests {
             TurnId,
             EntryId,
             CardId,
-            ThreadCardId,
+            TileId,
             StandingId,
             SessionId,
             Activation,

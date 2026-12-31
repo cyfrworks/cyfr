@@ -66,7 +66,7 @@ const OF_THE_SOUL: [&str; 37] = [
     "memory.recall",
     "toolserver.list",
     "toolserver.call",
-    "card.list",
+    "tile.list",
     "canvas.read",
     "canvas.apply",
     "thread.list",
@@ -80,7 +80,7 @@ const OF_A_MEMBER: [&str; 7] = [
     "memory.recall",
     "note.list",
     "note.add",
-    "card.list",
+    "tile.list",
 ];
 
 /// What `name` may use while its person has said nothing of that: whatever

@@ -115,14 +115,14 @@ pub(crate) enum By<'a> {
         key: Option<&'a str>,
     },
     /// The home, to this person's Aqua: by a schedule or a webhook that
-    /// fired, of a card that was pressed, or of a build that ended.
+    /// fired, of a tile that was pressed, or of a build that ended.
     Home {
         person: PersonId,
         via: Option<Via>,
         surface: &'static str,
         /// What it was fired by, once however often that is heard.
         key: &'a str,
-        /// What it says was written from: the card that was pressed, or
+        /// What it says was written from: the tile that was pressed, or
         /// the turn that ordered the build.
         read: &'a ScopeSet,
         /// How far the clock is from UTC that a schedule goes by, in minutes,

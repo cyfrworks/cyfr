@@ -106,9 +106,9 @@ test("words are legible on any colour there is, in the theme's own ink wherever 
   }
 });
 
-test("the card of a theme or a view that is not chosen has an outline that is seen, in each theme", () => {
-  const card = /\n\.look \{([^}]*)\}/.exec(css)?.[1] ?? "";
-  const outline = /border: 1px solid var\((--[\w-]+)\)/.exec(card)?.[1] ?? assert.fail("no outline");
+test("a theme or a view that is not chosen has an outline that is seen, in each theme", () => {
+  const look = /\n\.look \{([^}]*)\}/.exec(css)?.[1] ?? "";
+  const outline = /border: 1px solid var\((--[\w-]+)\)/.exec(look)?.[1] ?? assert.fail("no outline");
   // It is a button, on the ground a page has.
   for (const { id, dark, of } of looks) for (const ground of ["--surface-raised", "--surface-subtle"]) assert.ok(contrast(of(outline), of(ground)) >= 3, `${id}${dark ? ", dark" : ""} on ${ground}: ${contrast(of(outline), of(ground)).toFixed(2)}`);
 });
@@ -142,7 +142,7 @@ test("seen from far off, the name of an item is legible on what it is filled wit
   const soft = looks.map(({ of }) => of("--ink-secondary"));
   const fills = [...FILLS, ...soft, "#777777", undefined];
   const nodes = fills.flatMap((fill, nth) => ["note", "shape"].map((kind, row) => view(`${kind}${nth}`, (kind === "note" ? { note: { text: "x", ...(fill ? { fill } : {}) } } : { shape: { form: "rectangle", text: "x", ...(fill ? { fill } : {}) } }) as never, { name: `${kind} ${fill}`, rect: { x: nth * 220, y: row * 220, w: 200, h: 200 } })));
-  nodes.push(view("card", { card: { title: "x" } }, { name: "card", rect: { x: 0, y: 440, w: 200, h: 200 } }));
+  nodes.push(view("box", { box: { title: "x" } }, { name: "box", rect: { x: 0, y: 440, w: 200, h: 200 } }));
   const store = new CanvasStore(new FakeHome({ "canvas.read": paged(4, nodes) }), THREAD);
   store.open();
   await settle();
@@ -162,7 +162,7 @@ test("seen from far off, the name of an item is legible on what it is filled wit
       assert.deepEqual(said.map(({ words }) => words).sort(), nodes.map(({ name }) => name as string).sort());
       for (const { words, ink, on } of said) assert.ok(contrast(ink, on) >= 4.5, `${words} in ${id}${dark ? ", dark" : ""}: ${ink} on ${on} is ${contrast(ink, on).toFixed(2)}`);
       // Where the quieter ink is legible it is still the one.
-      assert.equal(said.find(({ words }) => words === "card")?.ink, palette.theme("quiet"));
+      assert.equal(said.find(({ words }) => words === "box")?.ink, palette.theme("quiet"));
     }
   } finally {
     Reflect.deleteProperty(globalThis, "getComputedStyle");

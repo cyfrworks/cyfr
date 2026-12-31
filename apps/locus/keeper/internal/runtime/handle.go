@@ -81,12 +81,13 @@ const (
 	runnerLine = 64 << 10
 )
 
-// longestSubtree is the longest a subtree runs: no run's timeout passes the
-// platform's ceiling, so the watch waits this and the grace at most,
-// whatever an assignment's deadline says.
+// longestSubtree is the longest a subtree goes on: no run's timeout passes the
+// platform's ceiling, and none waits for its person longer than it may, so the
+// watch waits this and the grace at most, whatever an assignment's deadline
+// says.
 var longestSubtree = func() time.Duration {
 	ms, _ := limits.Duration(limits.CeilingTimeout)
-	return time.Duration(ms) * time.Millisecond
+	return time.Duration(ms+limits.AtCardsMs) * time.Millisecond
 }()
 
 // placeWait is how long a runner's place is waited for: the keeper's own
@@ -733,7 +734,7 @@ func (s *handleState) write(line []byte) error {
 // hold makes the work's root the subtree the runner holds, and arms its
 // watch: a runner that still holds it the grace past its deadline, on the
 // clock the deadline was set on, and never later than the grace past the
-// longest a subtree runs, is released.
+// longest a subtree goes on, is released.
 func (s *handleState) hold(w Work) {
 	a := w.Assignment
 	s.saidDropped()
@@ -749,7 +750,7 @@ func (s *handleState) hold(w Work) {
 // watchDelay is how long the watch of a subtree whose deadline is
 // deadlineMs (CYFR's clock, Unix milliseconds) waits at nowMs: the grace
 // past the deadline, at once for one already past it, and never more than
-// the grace past the longest a subtree runs, however far the deadline is.
+// the grace past the longest a subtree goes on, however far the deadline is.
 func watchDelay(deadlineMs uint64, nowMs int64, grace time.Duration) time.Duration {
 	most := longestSubtree + grace
 	left := int64(deadlineMs) - nowMs

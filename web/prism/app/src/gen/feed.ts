@@ -203,31 +203,31 @@ export const streams = {
 /** What your Aqua may do of `feed`, and whether you are asked first: `none` asks nothing, `scoped` may be allowed once or for good within what its card says, and `once_only` is asked every time. */
 export const turns = {
   "feed.delete": {
-    "approval": "once_only",
+    "card": "once_only",
     "effect": "destructive",
     "summary": "End a feed for good.",
     "title": "End this feed"
   },
   "feed.list": {
-    "approval": "none",
+    "card": "none",
     "effect": "read",
     "summary": "What is kept fresh for your pages.",
     "title": "Feeds"
   },
   "feed.pause": {
-    "approval": "scoped",
+    "card": "scoped",
     "effect": "write",
     "summary": "Have a feed run no more until it is resumed.",
     "title": "Pause this feed"
   },
   "feed.resume": {
-    "approval": "scoped",
+    "card": "scoped",
     "effect": "execute",
     "summary": "Have a feed that is paused go on.",
     "title": "Resume this feed"
   },
   "feed.set": {
-    "approval": "scoped",
+    "card": "scoped",
     "effect": "execute",
     "summary": "Keep what a reagent's function returns fresh, for a page to read by name.",
     "title": "Keep this fresh"

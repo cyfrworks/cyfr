@@ -143,7 +143,7 @@ pub enum CallerClass {
 /// What the person of a turn is asked before their Aqua does something for
 /// them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum TurnApproval {
+pub enum TurnCard {
     /// Nothing.
     None,
     /// A card, which they allow once or, within what it says, for good.
@@ -316,7 +316,7 @@ pub enum Door {
     /// A socket's `call`, and HTTP's.
     Sync,
     /// HTTP's alone. Its answers never stand in a socket's first lane, where
-    /// a system card would wait behind them.
+    /// a card would wait behind them.
     Http,
 }
 
@@ -328,7 +328,7 @@ pub struct OpDecl {
     pub effect: Effect,
     pub planes: &'static [Plane],
     /// What a turn's person is asked first. None for what no turn calls.
-    pub turn_approval: Option<TurnApproval>,
+    pub turn_card: Option<TurnCard>,
     pub caller: CallerClass,
     pub scope: ScopeClass,
     pub kernel_only: bool,
@@ -949,7 +949,7 @@ mod tests {
             owner: "test",
             effect: Effect::Read,
             planes: &[Plane::External],
-            turn_approval: None,
+            turn_card: None,
             caller: CallerClass::Person,
             scope: ScopeClass::Athanor,
             kernel_only: false,

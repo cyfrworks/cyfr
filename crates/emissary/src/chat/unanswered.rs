@@ -51,7 +51,7 @@ pub(super) fn says(why: &str) -> Option<&'static str> {
             "The program it thinks with is not signed in. Give it a key of its provider under Programs, or have it think with something else."
         }
         "program_denied" => {
-            "The program it thinks with asked for leave that nobody can give while it answers, and went no further. Ask for it another way, or have it think with something else."
+            "The program it thinks with asked for something nobody can allow while it answers, and went no further. Ask for it another way, or have it think with something else."
         }
         "folder_full" => {
             "The folder of the program it thinks with is full. Give it more room under Programs, then ask again."
@@ -63,7 +63,10 @@ pub(super) fn says(why: &str) -> Option<&'static str> {
             "It is not known whether the program it thinks with was asked this: it may have done it already. Look at what it has changed before you ask again."
         }
         "nobody_allowed" => {
-            "It needed your leave and did not have it. Ask again, and answer the card that comes."
+            "It needed your OK and did not have it. Ask again, and answer the card that comes."
+        }
+        "said_no" => {
+            "You said no to what it needed to ask its model. Ask again, and allow it this time."
         }
         "run_stopped" => "The run that asked its model was stopped. Ask again if you like.",
         "no_room" => {

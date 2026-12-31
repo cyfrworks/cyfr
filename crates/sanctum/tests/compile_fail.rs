@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What must be refused before anything runs: a handler called with
-//! arguments nobody admitted, an approval used twice, a witness made
+//! arguments nobody admitted, a yes used twice, a witness made
 //! anywhere but where its right was read, one carried into another
 //! transaction, a Sanctum that did not take its foundation, and the
 //! capability let out.

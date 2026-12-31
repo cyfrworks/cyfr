@@ -195,7 +195,7 @@ arca::statements! { OpusTables;
         root_id, depth, call_key, call_digest, read_scopes, started_at, ended, refusal,
         output, ended_at, input, answered, began_after);
     // The first end stands.
-    END_RUN = update opus_runs set "ended = :ended, refusal = :refusal, output = :output, answered = :answered, ended_at = :ended_at"
+    END_RUN = update opus_runs set "ended = :ended, refusal = :refusal, output = :output, answered = :answered, not_allowed = :not_allowed, ended_at = :ended_at"
         where "run_id = :run_id AND ended IS NULL";
     TREE = query "SELECT r.run_id, r.parent_id, r.ended FROM own_opus_runs r
         WHERE r.root_id = :root_id ORDER BY r.run_id";
@@ -244,6 +244,9 @@ arca::statements! { OpusTables;
 
     LINE = query "SELECT l.digest, l.state, l.card_id, l.pin_id FROM own_opus_lines l
         WHERE l.run_id = :run_id AND l.ask_no = :ask_no";
+    LAST_ANSWER = query "SELECT l.digest, l.state, l.card_id, l.pin_id FROM own_opus_lines l
+        WHERE l.run_id = :run_id AND l.digest = :digest AND l.state IN ('spent', 'no', 'denied')
+        ORDER BY l.ask_no DESC LIMIT 1";
     ADD_LINE = insert opus_lines (run_id, ask_no, digest, state, card_id, pin_id);
     SET_LINE = update opus_lines set "state = :state, card_id = :card_id, pin_id = :pin_id"
         where "run_id = :run_id AND ask_no = :ask_no";
@@ -254,6 +257,11 @@ arca::statements! { OpusTables;
     WAITING_AT = query "SELECT DISTINCT l.run_id FROM own_opus_lines l
         JOIN own_opus_runs r ON r.run_id = l.run_id
         WHERE l.card_id = :card_id AND l.state = 'open' AND r.ended IS NULL ORDER BY l.run_id";
+    // What the last guarded call of a run came to, by its number.
+    LAST_ASKED = query "SELECT l.state FROM own_opus_lines l
+        WHERE l.run_id = :run_id ORDER BY l.ask_no DESC LIMIT 1";
+    NOT_ALLOWED = query "SELECT r.not_allowed AS state FROM own_opus_runs r
+        WHERE r.run_id = :run_id AND r.not_allowed IS NOT NULL";
     // The last of the numbers the home itself gave a run's calls.
     LAST_LINE = query "SELECT coalesce(max(l.ask_no), 0) AS n FROM own_opus_lines l
         WHERE l.run_id = :run_id AND l.ask_no >= :first";

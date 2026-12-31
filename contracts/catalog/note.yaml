@@ -9,7 +9,7 @@ operations:
     summary: Keep a note, for you and your Aqua to come back to.
     effect: write
     planes: [external, turn]
-    turn_approval: none
+    turn_card: none
     caller: person
     scope: athanor
     kernel_only: false
@@ -38,7 +38,7 @@ operations:
     summary: Your notes, the newest first.
     effect: read
     planes: [external, turn]
-    turn_approval: none
+    turn_card: none
     caller: person
     scope: athanor
     kernel_only: false

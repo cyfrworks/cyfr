@@ -201,13 +201,13 @@ export const streams = {} as const;
 /** What your Aqua may do of `toolserver`, and whether you are asked first: `none` asks nothing, `scoped` may be allowed once or for good within what its card says, and `once_only` is asked every time. */
 export const turns = {
   "toolserver.call": {
-    "approval": "scoped",
+    "card": "scoped",
     "effect": "external",
     "summary": "Use a tool of a server you connected.",
     "title": "Use this tool"
   },
   "toolserver.list": {
-    "approval": "none",
+    "card": "none",
     "effect": "read",
     "summary": "The tool servers you connected, what one of them offers, or one of its tools.",
     "title": "Tool servers"

@@ -278,55 +278,55 @@ export const streams = {} as const;
 /** What your Aqua may do of `file`, and whether you are asked first: `none` asks nothing, `scoped` may be allowed once or for good within what its card says, and `once_only` is asked every time. */
 export const turns = {
   "file.delete": {
-    "approval": "once_only",
+    "card": "once_only",
     "effect": "destructive",
     "summary": "Delete a file or a folder of yours.",
     "title": "Delete this"
   },
   "file.list": {
-    "approval": "none",
+    "card": "none",
     "effect": "read",
     "summary": "What is in a folder of your files.",
     "title": "Files"
   },
   "file.look": {
-    "approval": "none",
+    "card": "none",
     "effect": "read",
     "summary": "What a picture in your files is.",
     "title": "Look at a picture"
   },
   "file.move": {
-    "approval": "scoped",
+    "card": "scoped",
     "effect": "write",
     "summary": "Move or rename a file or a folder of yours.",
     "title": "Move this"
   },
   "file.offer": {
-    "approval": "scoped",
+    "card": "scoped",
     "effect": "write",
     "summary": "Offer copies of files of yours to someone in a shared thread.",
     "title": "Offer these files"
   },
   "file.offers": {
-    "approval": "none",
+    "card": "none",
     "effect": "read",
     "summary": "The files offered to you and by you in a shared thread.",
     "title": "Offered files"
   },
   "file.read": {
-    "approval": "none",
+    "card": "none",
     "effect": "read",
     "summary": "A file of yours, a piece at a time.",
     "title": "File"
   },
   "file.withdraw": {
-    "approval": "none",
+    "card": "none",
     "effect": "write",
     "summary": "Take back files you offered.",
     "title": "Take these back"
   },
   "file.write": {
-    "approval": "scoped",
+    "card": "scoped",
     "effect": "write",
     "summary": "Write a file of yours.",
     "title": "Write this file"

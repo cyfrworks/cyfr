@@ -5,7 +5,7 @@
 // as its home holds it, or the name of a theme colour, which stays legible in
 // each theme. Nothing else a node says is ever given to a page as a colour.
 // On a page the theme colours are the stylesheet's own, as they stand where
-// the canvas does, and so are the ways its grid and its cards are drawn.
+// the canvas does, and so are the ways its grid and its boxes are drawn.
 
 import { own } from "./checked.ts";
 import type { Color, Tone } from "./types.ts";
@@ -36,7 +36,7 @@ const PEOPLE = ["purple", "teal", "orange", "pink", "green", "blue"];
 /** How a theme rules its board: with dots, as a sea chart, as straw mats, or as paving. */
 export const GRIDS = ["dots", "chart", "mats", "paving"] as const;
 export type Grid = (typeof GRIDS)[number];
-/** How a theme frames a card: plainly, in a double rule, between a scroll's rods, or engraved. */
+/** How a theme frames a box: plainly, in a double rule, between a scroll's rods, or engraved. */
 export const FRAMES = ["plain", "double", "scroll", "engraved"] as const;
 export type Frame = (typeof FRAMES)[number];
 

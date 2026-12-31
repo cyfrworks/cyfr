@@ -55,7 +55,7 @@
       "items": { "enum": ["external", "run", "turn"] }
     },
     "Caller": { "enum": ["anonymous", "person", "channel", "any"] },
-    "TurnApproval": {
+    "TurnCard": {
       "description": "What a turn's person is asked before it does this for them: nothing, a card that may be allowed once or for good within what the card says, or a card that is allowed once at a time and never for good. It is said of every operation a turn may call, and of no other.",
       "enum": ["none", "scoped", "once_only"]
     },
@@ -105,20 +105,20 @@
         },
         {
           "if": { "properties": { "planes": { "contains": { "const": "turn" } } } },
-          "then": { "required": ["turn_approval"] },
-          "else": { "properties": { "turn_approval": false } }
+          "then": { "required": ["turn_card"] },
+          "else": { "properties": { "turn_card": false } }
         }
       ],
       "properties": {
         "summary": { "$ref": "#/$defs/Text" },
         "effect": { "enum": ["read", "write", "execute", "destructive", "external"] },
         "planes": { "$ref": "#/$defs/Planes" },
-        "turn_approval": { "$ref": "#/$defs/TurnApproval" },
+        "turn_card": { "$ref": "#/$defs/TurnCard" },
         "caller": { "$ref": "#/$defs/Caller" },
         "scope": { "$ref": "#/$defs/Scope" },
         "kernel_only": { "type": "boolean" },
         "door": {
-          "description": "Which of a home's doors for a call take it. `sync` is both: a socket's call and HTTP's. `http` is HTTP's alone, for what is answered in pieces that a system card would wait behind.",
+          "description": "Which of a home's doors for a call take it. `sync` is both: a socket's call and HTTP's. `http` is HTTP's alone, for what is answered in pieces that a card would wait behind.",
           "enum": ["sync", "http"],
           "default": "sync"
         },
@@ -373,7 +373,7 @@
         "prima::ShareId",
         "prima::SharedThreadId",
         "prima::StandingId",
-        "prima::ThreadCardId",
+        "prima::TileId",
         "prima::ThreadId",
         "prima::ThreadRef",
         "prima::TurnId",
@@ -694,7 +694,7 @@
                     "additionalProperties": false,
                     "required": ["declared", "entries"],
                     "properties": {
-                      "declared": { "const": "turn_approval" },
+                      "declared": { "const": "turn_card" },
                       "entries": {
                         "type": "array",
                         "uniqueItems": true,

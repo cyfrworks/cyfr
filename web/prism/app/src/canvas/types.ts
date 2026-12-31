@@ -26,7 +26,7 @@ export type Here = Present["here"][number];
 export type Gone = Batch["gone"][number];
 
 /** Every kind there is, by its name. */
-export const KINDS: Record<KindName, true> = { card: true, table: true, form: true, chart: true, inspector: true, slider: true, toggle: true, button: true, markdown: true, group: true, shape: true, note: true, connector: true, stroke: true, image: true, annotation: true, scene: true, solid: true, voxels: true, model: true, light: true, camera: true, measure: true };
+export const KINDS: Record<KindName, true> = { box: true, table: true, form: true, chart: true, inspector: true, slider: true, toggle: true, button: true, markdown: true, group: true, shape: true, note: true, connector: true, stroke: true, image: true, annotation: true, scene: true, solid: true, voxels: true, model: true, light: true, camera: true, measure: true };
 
 /** The kinds a person acts on with `canvas.act`. */
 export const ACTED = ["button", "slider", "toggle", "form"] as const;

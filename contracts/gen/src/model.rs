@@ -25,7 +25,7 @@ pub struct Operation {
     pub effect: String,
     pub planes: Vec<String>,
     /// `none`, `scoped` or `once_only`, for one that a turn may call.
-    pub turn_approval: Option<String>,
+    pub turn_card: Option<String>,
     pub caller: String,
     pub scope: String,
     pub kernel_only: bool,
@@ -367,7 +367,7 @@ impl Operation {
             summary: text(value, "summary"),
             effect: text(value, "effect"),
             planes: texts(&value["planes"]),
-            turn_approval: value["turn_approval"].as_str().map(str::to_owned),
+            turn_card: value["turn_card"].as_str().map(str::to_owned),
             caller: text(value, "caller"),
             scope: text(value, "scope"),
             kernel_only: flag(value, "kernel_only", false),

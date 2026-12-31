@@ -57,8 +57,6 @@ use tokio::task::JoinHandle;
 
 #[path = "home/accounts.rs"]
 mod accounts;
-#[path = "home/approvals.rs"]
-mod approvals;
 #[path = "home/authority.rs"]
 mod authority;
 #[path = "home/cards.rs"]
@@ -101,6 +99,8 @@ mod standings;
 mod tally;
 #[path = "home/threads.rs"]
 mod threads;
+#[path = "home/turn_cards.rs"]
+mod turn_cards;
 #[path = "home/vault.rs"]
 mod vault;
 #[path = "home/witness.rs"]
@@ -154,7 +154,7 @@ const fn declared(
         owner: "test",
         effect,
         planes,
-        turn_approval: None,
+        turn_card: None,
         caller: CallerClass::Any,
         scope: ScopeClass::Athanor,
         kernel_only: false,
@@ -463,10 +463,10 @@ fn home_of_parts(
             .with::<Start>()
             .with::<Remove>()
             .with::<places::Draw>()
-            .with::<approvals::Fetch>()
-            .with::<approvals::Discard>()
-            .with::<approvals::Activate>()
-            .with::<approvals::Look>()
+            .with::<turn_cards::Fetch>()
+            .with::<turn_cards::Discard>()
+            .with::<turn_cards::Activate>()
+            .with::<turn_cards::Look>()
             .with_stream::<threads::Said>()
             .with::<standings::Administer>()
             .with::<grants_of::Connect>()
@@ -2022,7 +2022,8 @@ async fn a_line_is_asked_once_and_answered_by_its_person() {
         ("Always means", VERSIONS),
     ];
     assert_eq!(facts, asked);
-    assert_eq!((shown.signing, shown.deadline), (None, None));
+    let ends = home.sanctum.store().now().0 + 5 * MINUTE_MS;
+    assert_eq!((shown.signing, shown.deadline), (None, Some(ends)));
     // A line is not signed for.
     let signed = json!({ "card": card, "revision": 0, "verdict": "sign", "signed": "x" });
     assert!(home.settle(&me, raw(signed)).await.is_err());
@@ -3297,10 +3298,10 @@ async fn a_read_that_is_not_recorded_waits_for_no_writer() {
 }
 
 /// While storage is depleted a card is denied or cancelled, and nothing that
-/// would take more on settles: what waits offers no more, and an approval that
+/// would take more on settles: what waits offers no more, and a yes that
 /// is sent all the same is refused as anything is that needs room.
 #[tokio::test]
-async fn a_depleted_home_takes_a_denial_and_a_cancellation_and_no_approval() {
+async fn a_depleted_home_takes_a_denial_and_a_cancellation_and_no_yes() {
     let home = home();
     let me = home.alice().await;
     let (run, person) = (RunId::mint(1, [1; 10]), person_of(&me));
@@ -3340,7 +3341,7 @@ async fn a_depleted_home_takes_a_denial_and_a_cancellation_and_no_approval() {
     answer(home.says(&me, change, "cancel").await);
     assert_eq!(home.owed(), 2);
 
-    // With room again an approval is taken as it was before.
+    // With room again a yes is taken as it was before.
     home.clock.leave_free(4 * arca::testkit::MARK);
     arca::testkit::look_at_disk(store);
     assert_eq!(store.reserve(), arca::ReserveState::Ok);
@@ -3518,6 +3519,7 @@ async fn a_depleted_home_ends_a_card_whose_time_is_up_and_shows_what_waits() {
     let me = home.alice().await;
     let (run, person) = (RunId::mint(1, [1; 10]), person_of(&me));
     let change = asked(home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 1))).await);
+    home.clock.advance_ms(MINUTE_MS);
     let line = asked_card(home.checks(http(run, person, 1, "the reagent")).await);
     let (mut raised, mut place) = (home.cards(&me).await, 0);
     while let Some(Some(event)) = ready(raised.next()) {
@@ -3526,8 +3528,8 @@ async fn a_depleted_home_ends_a_card_whose_time_is_up_and_shows_what_waits() {
     assert_eq!(home.waiting(&me).await.len(), 2);
 
     // The confirmation's time runs out with nobody watching, and the home
-    // has no room left.
-    home.clock.advance_ms(5 * MINUTE_MS);
+    // has no room left. The line has a minute more.
+    home.clock.advance_ms(4 * MINUTE_MS);
     let store = home.sanctum.store();
     home.clock.leave_free(0);
     arca::testkit::look_at_disk(store);
@@ -3599,7 +3601,7 @@ async fn a_card_left_as_its_asker_ends_waits_for_its_person() {
     assert_eq!(
         states(&home).await,
         [
-            (anothers, CardState::Open, false),
+            (anothers, CardState::Open, true),
             (change, CardState::Open, true),
             (left, CardState::Left, false),
         ]
@@ -3627,7 +3629,7 @@ async fn a_card_left_as_its_asker_ends_waits_for_its_person() {
     assert_eq!(
         states(&home).await,
         [
-            (anothers, CardState::Open, false),
+            (anothers, CardState::Open, true),
             (change, CardState::Open, true),
         ]
     );

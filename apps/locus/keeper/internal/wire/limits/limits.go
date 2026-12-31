@@ -40,9 +40,12 @@ type RateLimit struct {
 }
 
 // CeilingTimeout is the platform's hard ceiling on a run's timeout
-// (Prima.Limits.Ceiling's timeout): no run's timeout passes it, so no
-// subtree runs longer.
+// (Prima.Limits.Ceiling's timeout): no run's timeout passes it.
 const CeilingTimeout = "30m"
+
+// AtCardsMs is how long a run may wait for its person beside its timeout, all
+// of its waits together: no subtree is over later than its timeout and this.
+const AtCardsMs = 1_800_000
 
 // Zero is the limits of an unbound authority (Prima.Authority's zero
 // limits).

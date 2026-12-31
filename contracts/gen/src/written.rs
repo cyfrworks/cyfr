@@ -23,7 +23,7 @@ const IDS: [(&str, &[&str]); 16] = [
     ("prima::ShareId", &["shr"]),
     ("prima::SharedThreadId", &["sth"]),
     ("prima::StandingId", &["std"]),
-    ("prima::ThreadCardId", &["tcd"]),
+    ("prima::TileId", &["til"]),
     ("prima::ThreadId", &["thr"]),
     ("prima::ThreadRef", &["thr", "sth"]),
     ("prima::TurnId", &["turn"]),

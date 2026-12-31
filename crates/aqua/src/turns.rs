@@ -10,9 +10,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use aqua_core::{
-    Board, BrainEnd, BrainRequest, CallId, CardEdit, CardLink, CardOf, CardsSpec, Decision, Delta,
-    EndReason, Inside, Message, NewMessage, OwnThreadKind, Phase, Picture, Place, Pointed,
-    ScheduleNote, Settlement, StepRecord, StopReason, TURN_ENDED, TimerId, ToolCall, ToolOutcome,
+    Board, BrainEnd, BrainRequest, CallId, Decision, Delta, EndReason, Inside, Message, NewMessage,
+    OwnThreadKind, Phase, Picture, Place, Pointed, ScheduleNote, Settlement, StepRecord,
+    StopReason, TURN_ENDED, TileEdit, TileLink, TileOf, TilesSpec, TimerId, ToolCall, ToolOutcome,
     Transcript, TurnEnded, TurnEvent, TurnState, step,
 };
 use arca::{AthanorTx, OutboxRecord, RecordKind, ScopedRead, ScopedTx, Value, WallTime, WriteTx};
@@ -43,7 +43,7 @@ use crate::tables::{
     NamedRow, PENDING_STEPS, Pinned, READ_BY_PROGRAMS, READ_IN_SESSION, ReadRow, SAVE_TURN,
     SESSION_NAMED, SESSION_OVER, SET_LIVE, SETTLE_STEP, SETTLED, SETTLED_TURNS, STEP_OF_CARD,
     STEP_OF_RUN, SettledRow, StepRow, TURN, ThreadKind, ThreadRow, TurnRow, UNANSWERED, Via,
-    integer, json as written, maybe,
+    integer, json as written, maybe, settled_as,
 };
 use crate::threads::{self, Threads};
 
@@ -242,7 +242,7 @@ pub(crate) enum Work {
         thread: SharedThreadId,
         line: NewMessage,
     },
-    Put(CardsSpec),
+    Put(TilesSpec),
 }
 
 impl Work {
@@ -258,7 +258,7 @@ fn work(decision: Decision) -> Option<Work> {
         Decision::CallBrain(request) => Work::Brain(request),
         Decision::CallTool(call) => Work::Tool(call),
         Decision::SayAloud { call, thread, line } => Work::Say { call, thread, line },
-        Decision::PutCards(spec) => Work::Put(spec),
+        Decision::PutTiles(spec) => Work::Put(spec),
         Decision::PostMessage(_)
         | Decision::RequestScopeCard(_)
         | Decision::Wait(_)
@@ -348,19 +348,19 @@ pub(crate) fn ended(phase: &Phase) -> Option<&'static str> {
     })
 }
 
-/// All that `edit`, one of `cards`, writes on a card. What its Aqua wrote
-/// stands between quotes, so that none of it reads as another part, and a card
+/// All that `edit`, one of `tiles`, writes on a tile. What its Aqua wrote
+/// stands between quotes, so that none of it reads as another part, and a tile
 /// that the same call makes is the one of that number here.
-fn shows(cards: &[CardEdit], edit: &CardEdit) -> String {
+fn shows(tiles: &[TileEdit], edit: &TileEdit) -> String {
     let quoted = |text: &String| json::write(&text.as_str().into());
-    let link = |link: &CardLink| match link {
-        CardLink::Card(card) => card.to_string(),
-        CardLink::New(name) => {
+    let link = |link: &TileLink| match link {
+        TileLink::Tile(tile) => tile.to_string(),
+        TileLink::New(name) => {
             let is_it =
-                |it: &CardEdit| matches!(&it.of, CardOf::New { name: Some(its) } if its == name);
-            match cards.iter().position(is_it) {
-                Some(at) => format!("card {} here", at + 1),
-                None => format!("a card that is not here, {}", quoted(name)),
+                |it: &TileEdit| matches!(&it.of, TileOf::New { name: Some(its) } if its == name);
+            match tiles.iter().position(is_it) {
+                Some(at) => format!("tile {} here", at + 1),
+                None => format!("a tile that is not here, {}", quoted(name)),
             }
         }
     };
@@ -382,14 +382,14 @@ fn shows(cards: &[CardEdit], edit: &CardEdit) -> String {
             "Inside",
             match &edit.inside {
                 Inside::Keep => None,
-                Inside::Clear => Some("no card any more".to_owned()),
+                Inside::Clear => Some("no tile any more".to_owned()),
                 Inside::Set(of) => Some(link(of)),
             },
         ),
         (
             "After",
             after.map(|it| match &it[..] {
-                [] => "no card any more".to_owned(),
+                [] => "no tile any more".to_owned(),
                 links => links.iter().map(link).collect::<Vec<_>>().join(", "),
             }),
         ),
@@ -410,22 +410,22 @@ fn asked_about(write: &Decision) -> Result<(Digest, Vec<Fact>), Refusal> {
         Decision::SayAloud { thread, line, .. } => {
             (Aloud::said(*thread, line), Fact::whole("Words", &line.body))
         }
-        Decision::PutCards(spec) => {
+        Decision::PutTiles(spec) => {
             let Place::Beside(thread) = spec.place else {
                 return Err(NOT_DECIDED);
             };
             let mut facts = Vec::new();
-            for (at, edit) in spec.cards.iter().enumerate() {
+            for (at, edit) in spec.tiles.iter().enumerate() {
                 let nth = at + 1;
                 facts.push(match &edit.of {
-                    CardOf::New { .. } => Fact::said("Card", format!("{nth}, a new one")),
-                    CardOf::Known { card, base } => {
-                        Fact::said("Card", format!("{nth}, {card} as it was at {base}"))
+                    TileOf::New { .. } => Fact::said("Tile", format!("{nth}, a new one")),
+                    TileOf::Known { tile, base } => {
+                        Fact::said("Tile", format!("{nth}, {tile} as it was at {base}"))
                     }
                 });
-                facts.extend(Fact::whole("Shows", &shows(&spec.cards, edit)));
+                facts.extend(Fact::whole("Shows", &shows(&spec.tiles, edit)));
             }
-            (Aloud::put(thread, &spec.cards)?, facts)
+            (Aloud::put(thread, &spec.tiles)?, facts)
         }
         Decision::CallBrain(_)
         | Decision::CallTool(_)
@@ -473,7 +473,7 @@ impl Turns<'_, '_, '_> {
     /// whatever ends that one begins the next. A turn that ended at a card
     /// its person has settled since goes on first, and then what was said
     /// and is not answered. Whatever else happens in a thread waits so: a
-    /// schedule that fires, a build that ends and a card that is pressed
+    /// schedule that fires, a build that ends and a tile that is pressed
     /// end no turn.
     ///
     /// A turn answers what was said from one place, of one thing, by one right. What was said
@@ -846,7 +846,7 @@ impl Turns<'_, '_, '_> {
     /// since, from what was said in it: the same turn, at the next fence, so
     /// what they allowed it once is allowed to it.
     fn goes_on(&self, mut turn: TurnRow) -> Result<Begun, Refusal> {
-        let (call, allowed) = turn.settled.take().ok_or(NOT_DECIDED)?;
+        let (call, outcome) = turn.settled.take().ok_or(NOT_DECIDED)?;
         let mut turn = self.taken_up(turn)?;
         // Their person has just answered it.
         turn.state.watched = true;
@@ -854,7 +854,7 @@ impl Turns<'_, '_, '_> {
         let carrying = Carrying::of(&turn);
         let settled = TurnEvent::CardSettled {
             call: CallId(call),
-            outcome: settlement(allowed),
+            outcome,
         };
         self.take(turn, None, vec![settled])?;
         Ok(Begun { carrying, held })
@@ -1124,26 +1124,26 @@ impl Turns<'_, '_, '_> {
     }
 
     /// Tells the turn that waits at `card` how it was settled. One that
-    /// goes on is carried on from it, with all its time again: nobody says
-    /// how long its person may take. One that ended there, with nobody to
+    /// goes on is carried on from it, with all its time again: what its person
+    /// took is none of it. One that ended there, with nobody to
     /// ask, goes on as soon as its thread is free. A card of a turn that
     /// ended otherwise says nothing to anyone.
     ///
     /// Their yes is a new asking, with the place it has among the home's
     /// records, where they `said_yes`: one from before their account was closed takes up nothing,
     /// however late it is heard. Their no is none, nor is a card that was
-    /// withdrawn or ran out, though what it asked is asked again (`asks_again`):
-    /// the turn is told, and is as old as it was.
+    /// withdrawn or ran out, though what it asked is asked again: the turn is
+    /// told what became of it (`outcome`), and is as old as it was.
     pub(crate) fn card_settled(
         &self,
         card: CardId,
-        asks_again: bool,
+        outcome: Settlement,
         said_yes: Option<Seq>,
     ) -> Result<Option<Begun>, Refusal> {
         let id = card.to_string();
         let asked: Option<StepRow> = self.rows.one(STEP_OF_CARD, [("card", Value::Text(&id))])?;
         let Some((turn, Some(call))) = asked.map(|step| (step.turn, step.call)) else {
-            self.settled_early(card, asks_again)?;
+            self.settled_early(card, outcome)?;
             return Ok(None);
         };
         let mut turn = self.turn(turn)?;
@@ -1163,7 +1163,7 @@ impl Turns<'_, '_, '_> {
             turn.record = said_yes.unwrap_or(turn.record);
             let settled = TurnEvent::CardSettled {
                 call: CallId(call),
-                outcome: settlement(asks_again),
+                outcome,
             };
             let turn = self.take(turn, None, vec![settled])?;
             return self.carried_on(turn);
@@ -1171,7 +1171,7 @@ impl Turns<'_, '_, '_> {
         if turn.state.phase != Phase::Ended(EndReason::Waiting) || turn.settled.is_some() {
             return Ok(None);
         }
-        turn.settled = Some((call, asks_again));
+        turn.settled = Some((call, outcome));
         turn.since = self.rows.now().0;
         turn.record = said_yes.unwrap_or(turn.record);
         self.save(&turn)?;
@@ -1181,7 +1181,7 @@ impl Turns<'_, '_, '_> {
     /// Keeps how `card` was settled, of which no step says that it waits
     /// there, while a call is being made that may yet say so: the card was
     /// raised for it, and its answer is on its way.
-    fn settled_early(&self, card: CardId, allowed: bool) -> Result<(), Refusal> {
+    fn settled_early(&self, card: CardId, outcome: Settlement) -> Result<(), Refusal> {
         if !self.is_calling()? {
             return Ok(());
         }
@@ -1190,7 +1190,7 @@ impl Turns<'_, '_, '_> {
         if kept.is_none() {
             let row = [
                 ("card_id", Value::Text(&id)),
-                ("allowed", integer(allowed.into())),
+                ("settled_as", Value::Text(settled_as(outcome))),
                 ("at", integer(self.rows.now().0)),
             ];
             self.rows.run(ADD_SETTLED, row)?;
@@ -1211,14 +1211,14 @@ impl Turns<'_, '_, '_> {
 
     /// How `card` was settled before now, if it was: it is taken from where
     /// it was kept.
-    fn settled_before(&self, card: CardId) -> Result<Option<bool>, Refusal> {
+    fn settled_before(&self, card: CardId) -> Result<Option<Settlement>, Refusal> {
         let id = card.to_string();
         let of = [("card", Value::Text(&id))];
         let kept: Option<SettledRow> = self.rows.one(SETTLED, of)?;
         if kept.is_some() {
             self.rows.run(DROP_SETTLED, of)?;
         }
-        Ok(kept.map(|SettledRow(allowed)| allowed))
+        Ok(kept.map(|SettledRow(outcome)| outcome))
     }
 
     /// Whoever carries `turn` on from here, if nobody does yet: it goes on,
@@ -1613,14 +1613,11 @@ impl Turns<'_, '_, '_> {
                 waiting.extend(self.commit(&turn, decision, card)?);
             }
             // Its person was quicker than the answer that says it waits.
-            if let (Some((call, _)), Some(allowed)) = (raised, early) {
+            if let (Some((call, _)), Some(outcome)) = (raised, early) {
                 if turn.state.phase == Phase::Ended(EndReason::Waiting) {
-                    turn.settled = Some((call.0, allowed));
+                    turn.settled = Some((call.0, outcome));
                 } else {
-                    let settled = TurnEvent::CardSettled {
-                        call,
-                        outcome: settlement(allowed),
-                    };
+                    let settled = TurnEvent::CardSettled { call, outcome };
                     waiting.push_front((settled, None));
                 }
             }
@@ -1665,7 +1662,7 @@ impl Turns<'_, '_, '_> {
             Decision::CallBrain(_) => ("call_brain", None, "pending"),
             Decision::CallTool(call) => ("call_tool", Some(call.id.0.as_str()), "pending"),
             Decision::SayAloud { call, .. } => ("say_aloud", Some(call.0.as_str()), "pending"),
-            Decision::PutCards(spec) => ("put_cards", Some(spec.call.0.as_str()), "pending"),
+            Decision::PutTiles(spec) => ("put_tiles", Some(spec.call.0.as_str()), "pending"),
             Decision::PostMessage(message) => {
                 if turn.state.omitted_history {
                     let body = "I left out some of your earlier messages to fit this request.";
@@ -1911,7 +1908,7 @@ impl Turns<'_, '_, '_> {
             ("brain_unheard", integer(turn.unheard)),
             ("crew_revisions", Value::Text(&crew)),
             ("settled_call", Value::Null),
-            ("settled_allowed", Value::Null),
+            ("settled_as", Value::Null),
             ("stopped_by", Value::Null),
             ("at", integer(turn.since)),
             ("record", integer(turn.record.0)),
@@ -1946,8 +1943,8 @@ impl Turns<'_, '_, '_> {
                 maybe(settled.map(|(call, _)| call.as_str())),
             ),
             (
-                "settled_allowed",
-                settled.map_or(Value::Null, |(_, allowed)| integer((*allowed).into())),
+                "settled_as",
+                maybe(settled.map(|(_, how)| settled_as(*how))),
             ),
             ("stopped_by", maybe(stopped_by.as_deref())),
             ("at", integer(turn.since)),
@@ -1957,14 +1954,6 @@ impl Turns<'_, '_, '_> {
         self.rows.run(SAVE_TURN, row)?;
         self.rows.signal(EVENTS);
         Ok(())
-    }
-}
-
-fn settlement(allowed: bool) -> Settlement {
-    if allowed {
-        Settlement::Allowed
-    } else {
-        Settlement::Denied
     }
 }
 

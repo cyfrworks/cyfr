@@ -10,9 +10,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::{AthanorTx, Lane, Quota, ScopedRead as _, Store};
 use compendium::Runnable;
+use prima::digest::Digest;
 use prima::json::object;
 use prima::task::BoxFuture;
-use prima::{AthanorId, EntryRef, OpName, PersonId, Refusal, RunId, ScopeId, ScopeSet};
+use prima::{AthanorId, EntryRef, OpName, PersonId, Refusal, RunId, ScopeId, ScopeSet, ThreadId};
 use tokio::sync::Semaphore;
 
 use crate::core::storage::Act;
@@ -261,6 +262,16 @@ impl Tree for Papers {
         Ok(paper.map_or(0, |paper| paper.revision))
     }
 
+    fn holds(
+        &self,
+        rows: &AthanorTx<'_, '_>,
+        path: &str,
+    ) -> Result<Option<(Digest, ScopeSet)>, Refusal> {
+        let shelf = lock(&self.shelf);
+        let paper = shelf.get(&(own(rows), path.to_owned()));
+        Ok(paper.map(|paper| (Digest::of(&paper.bytes), paper.drew_on.clone())))
+    }
+
     fn exists<'a>(&'a self, by: &'a By, path: &'a str) -> BoxFuture<'a, Result<bool, Refusal>> {
         self.perform(by, ("exists", path), |shelf, (athanor, path)| {
             let there = |(of, held): &(AthanorId, String)| {
@@ -323,9 +334,20 @@ impl Declares for Tools {
 /// names does: in a transaction of its own, with nobody there.
 pub async fn starts(
     opus: &Opus,
+    whose: (PersonId, AthanorId),
+    origin: Origin,
+    what: (&str, &'static str),
+) -> Result<RunId, Refusal> {
+    starts_in(opus, whose, origin, what, None).await
+}
+
+/// The same of a run that the turn in `thread` starts.
+pub async fn starts_in(
+    opus: &Opus,
     (person, athanor): (PersonId, AthanorId),
     origin: Origin,
     (entry, function): (&str, &'static str),
+    thread: Option<ThreadId>,
 ) -> Result<RunId, Refusal> {
     let of = opus.clone();
     let entry = EntryRef::parse(entry).expect("a test names an entry");
@@ -334,7 +356,7 @@ pub async fn starts(
         let new = NewRun {
             person,
             standing: None,
-            thread: None,
+            thread,
             origin,
             entry: &entry,
             function,

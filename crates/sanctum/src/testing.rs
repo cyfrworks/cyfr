@@ -1074,6 +1074,19 @@ pub fn lines(script: impl IntoIterator<Item = LineAnswer>) -> AllowGate {
     }
 }
 
+/// Says that nobody answered the card a scripted line raised for `person`, as
+/// they are told whose card ran out.
+pub async fn runs_out(sanctum: &Sanctum, person: PersonId, card: CardId) {
+    let (allowed, gone) = (false, false);
+    let said = crate::CardSettled {
+        card,
+        allowed,
+        gone,
+        expired: true,
+    };
+    owes(sanctum, athanor_of(person), said).await;
+}
+
 /// Settles the card a scripted line raised for `person`: whoever asked is
 /// owed the record of it, as they are when a home's own card is answered.
 pub async fn settle(sanctum: &Sanctum, person: PersonId, card: CardId, allowed: bool) {
@@ -1493,6 +1506,12 @@ pub async fn sweeps_tallies(sanctum: &Sanctum) -> Result<usize, Refusal> {
 /// and then what it does last. It says how that ended.
 pub async fn sweeps_until(sanctum: &Sanctum, token: Token) -> Exit {
     crate::purge::sweeps(sanctum.core.clone(), token).await
+}
+
+/// Ends each card at its time, as an open home does, until `token` says that it
+/// closes.
+pub async fn ends_cards(sanctum: &Sanctum, token: Token) -> Exit {
+    crate::overdue::watches(sanctum.core.clone(), token).await
 }
 
 /// The last of that alone.

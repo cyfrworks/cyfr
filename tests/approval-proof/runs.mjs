@@ -18,6 +18,8 @@ export const TOOL = "r:local.openai";
 export const HOST = "api.openai.com";
 /** Where the reagent sends a key, as narrowly as may be said. */
 export const MODELS = { hosts: [HOST], scheme: "https", port: 443, methods: ["GET"], paths: ["/v1/models"] };
+/** The run that asks what models a key reaches. */
+const ASKS = { entry: "r:local.openai", function: "model:chat/chat@1.0.0#models", input: {} };
 const ENDED = ["completed", "failed", "stopped", "lapsed", "uncertain"];
 
 /** Which key called, as the world outside says it (world.mjs). */
@@ -70,10 +72,10 @@ export class Runner {
     return runner;
   }
 
-  /** Begins a run, and answers it once it waits at a card, `{ run, card }`, or ended without one, `{ run }`. */
-  async begins() {
+  /** Begins a run of `call`, and answers it once it waits at a card, `{ run, card }`, or ended without one, `{ run }`. */
+  async begins(call = ASKS) {
     const from = this.cards.here;
-    const { started } = await this.session.call("run.start", { entry: "r:local.openai", function: "model:chat/chat@1.0.0#models", input: {} });
+    const { started } = await this.session.call("run.start", call);
     const events = this.sync.sub("run.events", { run: started.run });
     const stands = await events.until(({ state }) => (state && (state.card || ENDED.includes(state.state)) ? state : undefined));
     const run = { id: started.run, events };
@@ -87,14 +89,15 @@ export class Runner {
     return this.sync.call("system.settle", { card: card.card, revision: card.revision, verdict });
   }
 
-  /** What became of `run`: whose key the world outside says it was called with, as `by`, or why it was not asked, as `why`. */
+  /** What `run` returned: the `models` it was told of, or whatever else as `ok`, or why there is none, as `why`. */
   async ends({ id, events }) {
     const state = await events.until(({ state }) => (ENDED.includes(state?.state) ? state.state : undefined));
     assert.equal(state, "completed");
     const { output } = (await this.session.call("run.get", { run: id })).run;
     this.heard.push(output);
     const { ok, err } = JSON.parse(output);
-    return ok ? { models: ok.map((model) => model.id) } : { why: err.message };
+    if (err) return { why: err.message };
+    return Array.isArray(ok) ? { models: ok.map((model) => model.id) } : { ok };
   }
 
   /** The whole of one: a run whose card is answered `verdict`, or that is to raise none where that is left out. */

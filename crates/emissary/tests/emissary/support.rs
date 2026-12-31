@@ -166,7 +166,7 @@ const fn declared(name: OpName, scope: ScopeClass, replay: Replay) -> OpDecl {
         owner: "test",
         effect: Effect::Write,
         planes: &[Plane::External],
-        turn_approval: None,
+        turn_card: None,
         caller: CallerClass::Any,
         scope,
         kernel_only: false,

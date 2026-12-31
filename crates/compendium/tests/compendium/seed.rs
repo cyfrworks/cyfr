@@ -104,7 +104,7 @@ async fn every_entry_the_release_ships_is_read_whole_and_used_in_a_new_athanor()
     });
     let used = used.await.unwrap().into_iter();
     let used: Vec<_> = used.map(|it| (it.entry.to_string(), it.mount)).collect();
-    assert_eq!(used, [("s:local.cyfr:1.2.1".to_owned(), "cyfr".to_owned())]);
+    assert_eq!(used, [("s:local.cyfr:1.2.2".to_owned(), "cyfr".to_owned())]);
 }
 
 #[tokio::test]
@@ -498,7 +498,7 @@ async fn a_fill_whose_transaction_does_not_commit_leaves_no_entry() {
     let left = home.read(athanor(14), |compendium, rows| {
         let entries = compendium.entries();
         let gone = |named: &str| entries.inspect(rows, &entry(named)).is_err();
-        Ok([HTTP, OPENAI, "r:local.files:1.0.4"].map(gone))
+        Ok([HTTP, OPENAI, "r:local.files:1.1.0"].map(gone))
     });
     assert_eq!(left.await, Ok([true; 3]));
     // And the same fill, committed, is whole.

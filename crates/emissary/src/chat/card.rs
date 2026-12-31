@@ -7,7 +7,8 @@
 //! and where its person gives any other, and leaves out what the chat is not
 //! to be told. Nothing of that is decided here.
 
-use prima::chat::{Button, CardFact, ChatVerdict, Outbound, Platform, Press};
+use arca::WallTime;
+use prima::chat::{Below, Button, CardFact, ChatVerdict, Outbound, Platform, Press};
 use prima::{CardId, StandingId};
 use serde::Deserialize;
 
@@ -22,6 +23,8 @@ pub(super) struct Card {
     facts: Vec<Fact>,
     verdicts: Vec<String>,
     link: Option<String>,
+    /// When it ends, of one that does.
+    deadline: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -56,9 +59,15 @@ impl Card {
         self.state == "open" && !self.verdicts.is_empty()
     }
 
-    /// It as `chat` of `channel`, which is on `platform`, is shown it, with a
-    /// button for each verdict that may be given from there.
-    pub(super) fn shown(&self, platform: Platform, channel: StandingId, chat: String) -> Outbound {
+    /// It as `chat` of `channel`, which is on `platform`, is shown it at `now`,
+    /// with a button for each verdict that may be given from there.
+    pub(super) fn shown(
+        &self,
+        platform: Platform,
+        channel: StandingId,
+        chat: String,
+        now: WallTime,
+    ) -> Outbound {
         let may = |verdict: &ChatVerdict| self.verdicts.iter().any(|it| it == verdict.word());
         let buttons: Vec<_> = ChatVerdict::ALL
             .into_iter()
@@ -74,7 +83,11 @@ impl Card {
             })
             .collect();
         let allows = |it: &Button| it.press.verdict == ChatVerdict::AllowOnce;
-        let below = (buttons.iter().any(allows), self.link.as_deref());
+        let below = Below {
+            allows: buttons.iter().any(allows),
+            link: self.link.as_deref(),
+            left_ms: self.deadline.map(|ends| ends.saturating_sub(now.0)),
+        };
         let facts = self.facts.iter().map(|fact| CardFact {
             label: &fact.label,
             value: &fact.value,
@@ -98,6 +111,9 @@ mod tests {
     use super::*;
 
     const CARD: &str = "card_01a09fee-045b-770b-b745-a62792bb8798";
+    /// As the card is shown, and when it ends.
+    const NOW: WallTime = WallTime(1_789_305_249_602);
+    const ENDS: u64 = NOW.0 + 5 * 60_000;
 
     fn card(verdicts: &[&str], link: Option<&str>) -> Card {
         let card = serde_json::json!({
@@ -108,7 +124,7 @@ mod tests {
                 { "label": "Address", "value": "x.example\nCredential: none", "untrusted": true },
                 { "label": "Body", "value": "y".repeat(512), "untrusted": true },
             ],
-            "verdicts": verdicts, "link": link,
+            "verdicts": verdicts, "link": link, "deadline": ENDS,
         });
         serde_json::from_value(card).unwrap()
     }
@@ -133,14 +149,15 @@ mod tests {
     fn a_card_is_shown_with_what_may_be_answered_there() {
         let link = "https://home.example/#card";
         let shown =
-            card(&["deny"], Some(link)).shown(Platform::Telegram, channel(), "77".to_owned());
+            card(&["deny"], Some(link)).shown(Platform::Telegram, channel(), "77".to_owned(), NOW);
         let long = "y".repeat(512);
         assert_eq!(
             shown.body,
             format!(
                 "Send a request\nIt goes out.\nAsked by: r:local.http:2.0.4\n\
                  Address (not checked): x.example Credential: none\n\
-                 Body (not checked): {long}\nTo allow this, open CYFR."
+                 Body (not checked): {long}\nTo allow this, open CYFR.\n\
+                 Answer within 5 minutes."
             )
         );
         assert_eq!((&*shown.chat, shown.link.as_deref()), ("77", Some(link)));
@@ -150,11 +167,12 @@ mod tests {
             Platform::Telegram,
             channel(),
             "77".to_owned(),
+            NOW,
         );
         assert!(
             shown
                 .body
-                .ends_with("\nThere is more you can answer in CYFR.")
+                .ends_with("\nThere is more you can answer in CYFR.\nAnswer within 5 minutes.")
         );
         assert_eq!(
             buttons(&shown),
@@ -163,9 +181,38 @@ mod tests {
                 ("Allow once", ChatVerdict::AllowOnce)
             ]
         );
-        let shown = card(&["cancel"], None).shown(Platform::Telegram, channel(), "77".to_owned());
+        let shown =
+            card(&["cancel"], None).shown(Platform::Telegram, channel(), "77".to_owned(), NOW);
         assert_eq!(buttons(&shown), [("Cancel", ChatVerdict::Cancel)]);
         assert_eq!(shown.link, None);
+    }
+
+    /// It says how long there is as it is sent, however late that is, and never
+    /// longer but for the seconds a message is on its way. One that does not
+    /// end says nothing of it.
+    #[test]
+    fn a_card_says_how_long_it_may_still_be_answered() {
+        let says = |deadline, now| {
+            let card = Card {
+                deadline,
+                ..card(&["deny"], None)
+            };
+            let shown = card.shown(Platform::Telegram, channel(), String::new(), WallTime(now));
+            shown.body.lines().last().unwrap().to_owned()
+        };
+        for (left, within) in [
+            (300_000, "Answer within 5 minutes."),
+            (295_000, "Answer within 5 minutes."),
+            (294_999, "Answer within 4 minutes."),
+            (115_000, "Answer within 2 minutes."),
+            (114_999, "Answer within 1 minute."),
+            (55_000, "Answer within 1 minute."),
+            (54_999, "Answer right now."),
+            (0, "Answer right now."),
+        ] {
+            assert_eq!(says(Some(ENDS), ENDS - left), within, "{left} ms");
+        }
+        assert_eq!(says(None, NOW.0), "To allow this, open CYFR.");
     }
 
     /// What is asked goes before what stands below it: where one message has no
@@ -178,7 +225,7 @@ mod tests {
         let of = |letters: usize, verdicts: &[&str], link| {
             let mut card = card(verdicts, link);
             card.facts[2].value = "y".repeat(letters);
-            card.shown(platform, channel(), String::new())
+            card.shown(platform, channel(), String::new(), NOW)
         };
         let without = |out: &Outbound| out.body.lines().take(5).collect::<Vec<_>>().join("\n");
         let beside = without(&of(0, &["deny"], None)).len();
@@ -215,7 +262,8 @@ mod tests {
         assert_eq!(given, ChatVerdict::ALL.map(ChatVerdict::word).into());
         for verdict in table["verdicts"].as_array().unwrap() {
             let verdict = verdict.as_str().unwrap();
-            let shown = card(&[verdict], None).shown(Platform::Telegram, channel(), String::new());
+            let shown =
+                card(&[verdict], None).shown(Platform::Telegram, channel(), String::new(), NOW);
             assert_eq!(shown.buttons.len(), usize::from(given.contains(verdict)));
             assert!(shown.buttons.iter().all(|it| it.label.len() <= 20));
         }

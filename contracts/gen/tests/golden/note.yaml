@@ -13,7 +13,7 @@ operations:
     summary: Write a note — “anything”, in any language.
     effect: write
     planes: [external, run, turn]
-    turn_approval: scoped
+    turn_card: scoped
     caller: any
     scope: thread
     kernel_only: false
@@ -210,7 +210,7 @@ operations:
     summary: Gather what was written.
     effect: execute
     planes: [turn]
-    turn_approval: once_only
+    turn_card: once_only
     caller: person
     scope: shared
     replay: keyed

@@ -1,0 +1,287 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+family: tile
+owner: aqua
+
+operations:
+  # All of them are done, or none is. In a thread of the person's own their
+  # Aqua is told once of what they answered, dismissed or wrote, and of
+  # `params` alone it is told nothing. In a shared one no one's is.
+  tile.act:
+    summary: Answer, dismiss or change tiles of a thread.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: thread
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    args:
+      type: object
+      additionalProperties: false
+      required: [thread, acts]
+      properties:
+        thread: { $ref: "#/$defs/ThreadRef" }
+        # Each on a tile of its own, and all of them no more than one frame of
+        # /sync holds.
+        acts:
+          type: array
+          minItems: 1
+          maxItems: 250
+          items: { $ref: "#/$defs/Act" }
+    answers:
+      acted:
+        type: object
+        additionalProperties: false
+        required: [tiles]
+        properties:
+          # Those acted on, as they are now, in the order of the acts.
+          tiles:
+            type: array
+            maxItems: 250
+            items: { $ref: "#/$defs/Now" }
+      # Nothing was done: the act at this place was on a tile, or a question
+      # of one, that is another by now.
+      refused:
+        type: object
+        additionalProperties: false
+        required: [reason, at, revision]
+        properties:
+          reason: { type: string, enum: [stale] }
+          at: { type: integer, minimum: 0, maximum: 249 }
+          revision: { $ref: "#/$defs/Revision" }
+    comes_to: { acted: done, refused: nothing }
+    words:
+      title: Use these tiles
+      labels: { thread: Thread, acts: What to do }
+
+  # Without a thread, a turn reads its own. What it reads of a tile it has
+  # drawn on, with all the tile was written from.
+  tile.list:
+    summary: The tiles of a thread, in the order they were put there.
+    effect: read
+    planes: [external, turn]
+    turn_card: none
+    caller: person
+    scope: thread
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    args:
+      type: object
+      additionalProperties: false
+      properties:
+        thread: { $ref: "#/$defs/ThreadRef" }
+        # This one alone, however it stands.
+        tile: { $ref: "#/$defs/TileId" }
+        # What a dismissal of this one drops with it: all that stands inside
+        # it, however deep, open or done.
+        inside: { $ref: "#/$defs/TileId" }
+        # Those that are done, dropped or dismissed, in place of the open
+        # ones.
+        closed: { type: boolean }
+        # Those after this one.
+        after: { $ref: "#/$defs/TileId" }
+    answers:
+      tiles:
+        type: object
+        additionalProperties: false
+        required: [tiles]
+        properties:
+          tiles:
+            type: array
+            maxItems: 15
+            items: { $ref: "#/$defs/Tile" }
+          # There are more, after this one.
+          next: { $ref: "#/$defs/TileId" }
+    words:
+      title: Tiles
+      labels: { thread: Thread, tile: Tile, inside: Inside, closed: Closed ones, after: After }
+
+  tile.open_link:
+    summary: Whether a tile holds a link, before you are sent to it.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: thread
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    args:
+      type: object
+      additionalProperties: false
+      required: [thread, tile, revision, url]
+      properties:
+        thread: { $ref: "#/$defs/ThreadRef" }
+        tile: { $ref: "#/$defs/TileId" }
+        # The revision whose text the link was read in.
+        revision: { $ref: "#/$defs/Revision" }
+        url: { type: string, minLength: 1, maxLength: 4096 }
+    answers:
+      # The tile's text, as it is now, holds this link.
+      found: { type: object, additionalProperties: false, properties: {} }
+      refused:
+        type: object
+        additionalProperties: false
+        required: [reason]
+        properties:
+          # The tile is another by now, or its text has no such link.
+          reason: { type: string, enum: [stale, no_link] }
+    words:
+      title: Open this link
+      labels: { thread: Thread, tile: Tile, revision: As read, url: Address }
+
+$defs:
+  ThreadRef:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::ThreadRef
+    examples: [thr_01a09fee-045b-770b-b745-a62792bb8798]
+  PersonId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::PersonId
+    examples: [usr_01a09fee-045b-770b-b745-a62792bb8798]
+  TileId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::TileId
+    examples: [til_01a09fee-045b-770b-b745-a62792bb8798]
+  Revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
+  Time: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  Title: { type: string, minLength: 1, maxLength: 120 }
+  Text: { type: string, maxLength: 4096 }
+  Words: { type: string, maxLength: 4096 }
+  # Any JSON but null, as its text.
+  Params: { type: string, minLength: 1, maxLength: 4096 }
+  # Which tiles stand inside a tile, however deep, each at its revision:
+  # another once any of them is another, comes or goes.
+  Holds: { type: string, minLength: 16, maxLength: 16 }
+  # Which question it is: another once its words, or what may be picked, are.
+  Question: { type: string, minLength: 16, maxLength: 16 }
+  Act:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [answer]
+        properties: { answer: { $ref: "#/$defs/Answer" } }
+      - type: object
+        additionalProperties: false
+        required: [change]
+        properties: { change: { $ref: "#/$defs/Change" } }
+      # It, and what is inside it.
+      - type: object
+        additionalProperties: false
+        required: [dismiss]
+        properties: { dismiss: { $ref: "#/$defs/Dismiss" } }
+  # Something picked, something said, or both.
+  Answer:
+    type: object
+    additionalProperties: false
+    required: [tile, question]
+    properties:
+      tile: { $ref: "#/$defs/TileId" }
+      question: { $ref: "#/$defs/Question" }
+      # The places of what was picked among the choices.
+      picked:
+        type: array
+        maxItems: 8
+        items: { type: integer, minimum: 0, maximum: 7 }
+      words: { $ref: "#/$defs/Words" }
+  Dismiss:
+    type: object
+    additionalProperties: false
+    required: [tile, seen, holds]
+    properties:
+      tile: { $ref: "#/$defs/TileId" }
+      # The revision it was shown at, and what stood inside it then: where
+      # either is another by now, nothing is dismissed.
+      seen: { $ref: "#/$defs/Revision" }
+      holds: { $ref: "#/$defs/Holds" }
+  Change:
+    type: object
+    additionalProperties: false
+    required: [tile, set, base]
+    properties:
+      tile: { $ref: "#/$defs/TileId" }
+      set: { $ref: "#/$defs/Set" }
+      # The revision it was read at.
+      base: { $ref: "#/$defs/Revision" }
+  # What is left out stays as it is. One at the least is not.
+  Set:
+    type: object
+    additionalProperties: false
+    properties:
+      title: { $ref: "#/$defs/Title" }
+      text: { $ref: "#/$defs/Text" }
+      params: { $ref: "#/$defs/Params" }
+  Now:
+    type: object
+    additionalProperties: false
+    required: [tile, revision]
+    properties:
+      tile: { $ref: "#/$defs/TileId" }
+      revision: { $ref: "#/$defs/Revision" }
+  Tile:
+    type: object
+    additionalProperties: false
+    required: [tile, by, key, revision, holds, tile_kind, title, text, mark, stands, waits, asks, after, made_at]
+    properties:
+      tile: { $ref: "#/$defs/TileId" }
+      # Whose Aqua put it there.
+      by: { $ref: "#/$defs/PersonId" }
+      # What stands inside it, as a dismissal of it names it.
+      holds: { $ref: "#/$defs/Holds" }
+      # What it is called by: `T3`, or `2026-12-04/T3` of an earlier day.
+      key: { type: string, minLength: 2, maxLength: 32 }
+      revision: { $ref: "#/$defs/Revision" }
+      tile_kind: { type: string, minLength: 1, maxLength: 32 }
+      title: { $ref: "#/$defs/Title" }
+      text: { $ref: "#/$defs/Text" }
+      # As your Aqua left it.
+      mark: { type: string, enum: [open, done, dropped] }
+      # As it is. One you dismissed is dropped, and so is all inside it.
+      stands: { type: string, enum: [open, done, dropped] }
+      # It asks something, and nobody answered yet.
+      waits: { type: boolean }
+      asks: { type: string, enum: [none, one, many, words] }
+      choices:
+        type: array
+        maxItems: 8
+        items: { type: string, minLength: 1, maxLength: 100 }
+      # The question it asks as it reads now, which an answer names. A tile
+      # that asks nothing has none.
+      question: { $ref: "#/$defs/Question" }
+      # The tile it is inside.
+      inside: { $ref: "#/$defs/TileId" }
+      # What it comes after.
+      after:
+        type: array
+        maxItems: 16
+        items: { $ref: "#/$defs/TileId" }
+      params: { $ref: "#/$defs/Params" }
+      answer: { $ref: "#/$defs/Answered" }
+      made_at: { $ref: "#/$defs/Time" }
+      closed_at: { $ref: "#/$defs/Time" }
+      # Its text, its answer's words or both end early here: whole, it is more
+      # than a turn is told at once. A person who asks for one tile alone is
+      # told all of it.
+      cut: { type: boolean }
+  Answered:
+    type: object
+    additionalProperties: false
+    required: [picked, words, at]
+    properties:
+      picked:
+        type: array
+        maxItems: 8
+        items: { type: string, minLength: 1, maxLength: 100 }
+      words: { $ref: "#/$defs/Words" }
+      at: { $ref: "#/$defs/Time" }

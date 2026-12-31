@@ -39,12 +39,12 @@ use crate::{Core, Put, lock};
 /// The seed entries this release loads into an athanor: every reagent and
 /// every scroll the seed folder holds.
 pub const SHIPPED: [&str; 6] = [
-    "r:local.files:1.0.4",
+    "r:local.files:1.1.0",
     "r:local.github-actions:1.1.0",
     "r:local.http:2.0.4",
     "r:local.openai:2.1.0",
     "r:local.openrouter:2.1.0",
-    "s:local.cyfr:1.2.1",
+    "s:local.cyfr:1.2.2",
 ];
 
 const MAX_DEPTH: usize = 8;

@@ -17,7 +17,7 @@ use compendium::ops::{
     RegistryInspect, RegistryOffer, RegistrySearch, RegistrySet, SourceWrite,
 };
 use compendium::ports::Facts;
-use prima::op::{CallerClass, Effect, Fresh, Reduces, ScopeClass, TurnApproval};
+use prima::op::{CallerClass, Effect, Fresh, Reduces, ScopeClass, TurnCard};
 use prima::testkit::contracts_json;
 use prima::{
     Catalog, Class, GateRejection, Generation, Ingress, OpDecl, Operation, PersonId, Plane,
@@ -292,11 +292,11 @@ fn the_four_families_keep_to_their_ceiling_and_to_what_a_turns_person_is_asked()
         // Whether its person is asked is said of each a turn is offered, and
         // of no other.
         let of_a_turn = decl.planes.contains(&Plane::Turn);
-        assert_eq!(decl.turn_approval.is_some(), of_a_turn, "{name}");
+        assert_eq!(decl.turn_card.is_some(), of_a_turn, "{name}");
     }
-    let asks = |how| move |decl: &OpDecl| decl.turn_approval == Some(how);
+    let asks = |how| move |decl: &OpDecl| decl.turn_card == Some(how);
     assert_eq!(
-        named(&asks(TurnApproval::Scoped)),
+        named(&asks(TurnCard::Scoped)),
         these(&[
             "build.compile",
             "entry.activate",
@@ -307,11 +307,11 @@ fn the_four_families_keep_to_their_ceiling_and_to_what_a_turns_person_is_asked()
         ])
     );
     assert_eq!(
-        named(&asks(TurnApproval::OnceOnly)),
+        named(&asks(TurnCard::OnceOnly)),
         these(&["entry.publish", "entry.remove"])
     );
     assert_eq!(
-        named(&asks(TurnApproval::None)),
+        named(&asks(TurnCard::None)),
         these(&[
             "build.toolchains",
             "build.validate",

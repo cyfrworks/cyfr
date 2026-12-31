@@ -5,10 +5,10 @@
 //! comes to, and as what holds of every turn whatever happens to it.
 
 use aqua_core::{
-    Board, BrainEnd, BrainRequest, CANVAS_APPLY, CANVAS_READ, CallId, CardEdit, CardOf, CardsSpec,
-    Decision, Delta, EndReason, Inside, MAX_MESSAGE_CHARS, MAX_RESULT_BYTES, Message, NewMessage,
-    OwnThreadKind, PUT_CARDS, PendingCall, Phase, Picture, Place, Pointed, SAY_ALOUD, ScheduleNote,
-    Settlement, StepRecord, StopReason, TimerId, ToolCall, ToolList, ToolOutcome, Transcript,
+    Board, BrainEnd, BrainRequest, CANVAS_APPLY, CANVAS_READ, CallId, Decision, Delta, EndReason,
+    Inside, MAX_MESSAGE_CHARS, MAX_RESULT_BYTES, Message, NewMessage, OwnThreadKind, PUT_TILES,
+    PendingCall, Phase, Picture, Place, Pointed, SAY_ALOUD, ScheduleNote, Settlement, StepRecord,
+    StopReason, TileEdit, TileOf, TilesSpec, TimerId, ToolCall, ToolList, ToolOutcome, Transcript,
     TurnBudget, TurnEvent, TurnState, WaitFor, Widening, step,
 };
 use prima::canvas::{PartName, Pick, Pointing};
@@ -24,7 +24,7 @@ use proptest::prelude::*;
 const WHY: Refusal = Refusal::new(Class::Unavailable, Reason::new("test"), "Not now.");
 const STOP: TurnEvent = TurnEvent::Stop(StopReason::Person);
 const SAID: &str = r#"{"body":"Hello, all."}"#;
-const PLACED: &str = r#"{"cards":[{"card_kind":"poll","title":"Tea?"}],"beside":true}"#;
+const PLACED: &str = r#"{"tiles":[{"tile_kind":"poll","title":"Tea?"}],"beside":true}"#;
 
 fn person(body: &str) -> Message {
     Message::Person {
@@ -132,7 +132,7 @@ fn fired() -> TurnEvent {
 }
 
 fn idle() -> TurnState {
-    let offered = ["run.start", CANVAS_READ, CANVAS_APPLY, SAY_ALOUD, PUT_CARDS];
+    let offered = ["run.start", CANVAS_READ, CANVAS_APPLY, SAY_ALOUD, PUT_TILES];
     TurnState {
         phase: Phase::Idle,
         thread: thread(),
@@ -212,7 +212,7 @@ fn did(decision: &Decision) -> Did {
         Decision::CallTool(_) => Did::CallTool,
         Decision::PostMessage(_) => Did::Post,
         Decision::SayAloud { .. } => Did::Say,
-        Decision::PutCards(_) => Did::Place,
+        Decision::PutTiles(_) => Did::Place,
         Decision::RequestScopeCard(_) => Did::AskScope,
         Decision::Wait(_) => Did::Wait,
         Decision::EndTurn(why) => Did::End(why.clone()),
@@ -259,12 +259,12 @@ fn a_turn_goes_from_each_place_where_the_table_says() {
             vec![Did::Say],
         ),
         (
-            "a card to place",
+            "a tile to place",
             asked(),
             TurnEvent::BrainToolCall(asks(
                 "c1",
-                PUT_CARDS,
-                r#"{"cards":[{"card_kind":"poll","title":"Tea?"}]}"#,
+                PUT_TILES,
+                r#"{"tiles":[{"tile_kind":"poll","title":"Tea?"}]}"#,
             )),
             Phase::AwaitTool,
             vec![Did::Place],
@@ -329,6 +329,20 @@ fn a_turn_goes_from_each_place_where_the_table_says() {
             "a held write is denied",
             at_held(),
             settled("c1", Settlement::Denied),
+            Phase::AwaitBrain,
+            vec![Did::CallBrain],
+        ),
+        (
+            "nobody answers for a call",
+            at_card(),
+            settled("c1", Settlement::Unanswered),
+            Phase::AwaitBrain,
+            vec![Did::CallBrain],
+        ),
+        (
+            "nobody answers for a held write",
+            at_held(),
+            settled("c1", Settlement::Unanswered),
             Phase::AwaitBrain,
             vec![Did::CallBrain],
         ),
@@ -577,8 +591,8 @@ fn a_turn_asked_beside_no_thread_says_nothing_aloud() {
     };
     let place = asks(
         "c2",
-        PUT_CARDS,
-        r#"{"cards":[{"card_kind":"poll","title":"Tea?"}],"beside":true}"#,
+        PUT_TILES,
+        r#"{"tiles":[{"tile_kind":"poll","title":"Tea?"}],"beside":true}"#,
     );
     let events = [says("c1"), place].map(TurnEvent::BrainToolCall);
     let (state, decided) = after(alone.clone(), events);
@@ -586,11 +600,11 @@ fn a_turn_asked_beside_no_thread_says_nothing_aloud() {
     // In its own thread it places what it likes.
     let own = asks(
         "c3",
-        PUT_CARDS,
-        r#"{"cards":[{"card_kind":"poll","title":"Tea?"}]}"#,
+        PUT_TILES,
+        r#"{"tiles":[{"tile_kind":"poll","title":"Tea?"}]}"#,
     );
     let (_, decided) = step(&alone, TurnEvent::BrainToolCall(own));
-    let [Decision::PutCards(CardsSpec { place, .. })] = &decided[..] else {
+    let [Decision::PutTiles(TilesSpec { place, .. })] = &decided[..] else {
         panic!("{decided:?}")
     };
     assert_eq!(*place, Place::Own);
@@ -705,12 +719,12 @@ fn files_are_offered_in_the_thread_beside_and_nowhere_else() {
     }
 }
 
-/// The cards beside, and the files offered there, are listed by a brain that was
+/// The tiles beside, and the files offered there, are listed by a brain that was
 /// told no id: it says so. What names no thread goes to the owner as it is.
 #[test]
 fn what_is_beside_is_listed_without_its_thread_s_id() {
     let mut asked = asked();
-    let lists = ["card.list", "file.offers"];
+    let lists = ["tile.list", "file.offers"];
     asked.offered.0.extend(lists.map(str::to_owned));
     let there = beside().to_string();
     let alone = TurnState {
@@ -767,14 +781,14 @@ fn what_is_said_aloud_goes_where_the_turn_was_asked_beside_and_nowhere_else() {
         line,
     };
     assert_eq!(decided, [aloud]);
-    let puts = asks("c2", PUT_CARDS, PLACED);
+    let puts = asks("c2", PUT_TILES, PLACED);
     let (_, decided) = step(&asked(), TurnEvent::BrainToolCall(puts));
-    let [Decision::PutCards(spec)] = &decided[..] else {
+    let [Decision::PutTiles(spec)] = &decided[..] else {
         panic!("{decided:?}")
     };
     let place = Place::Beside(beside());
     assert_eq!((&spec.call, spec.place), (&id("c2"), place));
-    assert_eq!(spec.cards[0].title.as_deref(), Some("Tea?"));
+    assert_eq!(spec.tiles[0].title.as_deref(), Some("Tea?"));
 }
 
 /// A turn has read what a card was raised from before it waits at it, or
@@ -846,9 +860,14 @@ fn a_held_write_asks_its_person_and_is_tried_again_only_after_their_yes() {
 }
 
 #[test]
-fn a_no_to_a_card_is_told_to_the_brain() {
-    for state in [at_card(), at_held()] {
-        let (state, decided) = step(&state, settled("c1", Settlement::Denied));
+fn a_no_to_a_card_is_told_to_the_brain_and_no_answer_is_told_as_none() {
+    let said = [
+        (Settlement::Denied, "denied_by_person"),
+        (Settlement::Unanswered, "unanswered_by_person"),
+    ];
+    let cases = [at_card(), at_held()].into_iter();
+    for (state, (outcome, reason)) in cases.flat_map(|state| said.map(|it| (state.clone(), it))) {
+        let (state, decided) = step(&state, settled("c1", outcome));
         let [Decision::CallBrain(request)] = &decided[..] else {
             panic!("{decided:?}")
         };
@@ -859,7 +878,7 @@ fn a_no_to_a_card_is_told_to_the_brain() {
         else {
             panic!("it was refused")
         };
-        assert_eq!(why.class, Class::Forbidden);
+        assert_eq!(why.reason.as_str(), reason);
         assert_eq!((state.pending.len(), state.held), (0, None));
     }
 }
@@ -922,9 +941,11 @@ fn a_turn_nobody_watches_ends_at_a_card_and_goes_on_from_it_when_it_is_settled()
     });
     assert_eq!(dropped.count(), 1);
 
-    let (state, decided) = again(Settlement::Denied);
-    assert!(matches!(decided[..], [Decision::CallBrain(_)]));
-    assert_eq!((&state.phase, state.pending.len()), (&Phase::AwaitBrain, 0));
+    for outcome in [Settlement::Denied, Settlement::Unanswered] {
+        let (state, decided) = again(outcome);
+        assert!(matches!(decided[..], [Decision::CallBrain(_)]));
+        assert_eq!((&state.phase, state.pending.len()), (&Phase::AwaitBrain, 0));
+    }
 }
 
 fn record(decision: Decision, outcome: Option<ToolOutcome>, repeatable: bool) -> StepRecord {
@@ -1275,11 +1296,11 @@ fn nothing_a_brain_wrote_is_printed() {
             thread: beside(),
             line: NewMessage { body: text() },
         },
-        Decision::PutCards(CardsSpec {
+        Decision::PutTiles(TilesSpec {
             call: named(),
             place: Place::Own,
-            cards: vec![CardEdit {
-                of: CardOf::New { name: Some(text()) },
+            tiles: vec![TileEdit {
+                of: TileOf::New { name: Some(text()) },
                 kind: Some(text()),
                 title: Some(text()),
                 text: Some(text()),
@@ -1316,10 +1337,10 @@ fn any_event() -> impl Strategy<Value = TurnEvent> {
             Just(("nothing", "{}")),
             Just((SAY_ALOUD, SAID)),
             Just((SAY_ALOUD, "{}")),
-            Just((PUT_CARDS, PLACED)),
+            Just((PUT_TILES, PLACED)),
             Just((
-                PUT_CARDS,
-                r#"{"cards":[{"card_kind":"poll","title":"Tea?"}]}"#
+                PUT_TILES,
+                r#"{"tiles":[{"tile_kind":"poll","title":"Tea?"}]}"#
             )),
             Just((CANVAS_READ, "{}")),
             Just((CANVAS_APPLY, r#"{"base":0,"beside":true}"#)),
@@ -1329,7 +1350,11 @@ fn any_event() -> impl Strategy<Value = TurnEvent> {
         .prop_map(|(name, (operation, args))| {
             TurnEvent::BrainToolCall(asks(name, operation, args))
         });
-    let outcome = prop_oneof![Just(Settlement::Allowed), Just(Settlement::Denied)];
+    let outcome = prop_oneof![
+        Just(Settlement::Allowed),
+        Just(Settlement::Denied),
+        Just(Settlement::Unanswered),
+    ];
     let step_of = (name.clone(), any::<bool>(), any::<bool>(), any::<bool>()).prop_map(
         |(name, aloud, came, repeatable)| {
             let made = if aloud {

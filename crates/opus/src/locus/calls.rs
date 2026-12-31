@@ -6,6 +6,7 @@
 //! one of another kind, is no call.
 
 use prima::b64;
+use prima::digest::Digest;
 use prima::json::{Members, Value};
 use prima::locus::recipient::Vouched;
 
@@ -109,22 +110,31 @@ pub(crate) struct Stored {
     pub(crate) act: Act,
     pub(crate) path: String,
     pub(crate) contents: Option<Vec<u8>>,
+    /// Of what a file still has to hold for the act to be done, where it is
+    /// done to no other.
+    pub(crate) was: Option<Digest>,
 }
 
 pub(crate) fn read_storage(args: &Members) -> Option<Stored> {
     let act = Act::from_name(text(args, "action")?)?;
+    let was = match act {
+        Act::Replace => Some(Digest::parse(text(args, "was")?).ok()?),
+        _ => None,
+    };
     let contents = if act.brings_contents() {
-        only(args, ["action", "ask_no", "content", "path"])?;
         Some(b64::decode_carried(text(args, "content")?)?)
     } else {
-        only(args, ["action", "ask_no", "path"])?;
         None
     };
+    // And no other member.
+    let told = 3 + usize::from(contents.is_some()) + usize::from(was.is_some());
+    (args.len() == told).then_some(())?;
     Some(Stored {
         ask_no: ask_no(args)?,
         act,
         path: text(args, "path")?.to_owned(),
         contents,
+        was,
     })
 }
 
@@ -359,7 +369,7 @@ mod tests {
     fn a_write_brings_a_file_s_contents_and_nothing_else_does() {
         let with = r#"{"action":"ACT","ask_no":1,"content":"aGk=","path":"data/a"}"#;
         let without = r#"{"action":"ACT","ask_no":1,"path":"data/a"}"#;
-        for act in Act::ALL {
+        for act in Act::ALL.into_iter().filter(|act| *act != Act::Replace) {
             let of = |text: &str| read_storage(&args(&text.replace("ACT", act.name())));
             let brings = act.brings_contents();
             assert_eq!(of(with).is_some(), brings, "{act:?}");
@@ -373,6 +383,24 @@ mod tests {
         assert!(read_storage(&args(&plain)).is_none());
         assert!(read_storage(&args(&with.replace("ACT", "move"))).is_none());
         assert!(read_storage(&args(&with.replace("ACT", "write").replace(":1", ":0"))).is_none());
+    }
+
+    #[test]
+    fn a_replace_names_what_the_file_held_and_nothing_else_does() {
+        let was = Digest::of(b"it was");
+        let with = format!(
+            r#"{{"action":"ACT","ask_no":1,"content":"aGk=","path":"data/a","was":"{was}"}}"#
+        );
+        let of = |text: &str| read_storage(&args(text));
+        let read = of(&with.replace("ACT", "replace")).unwrap();
+        assert_eq!((read.was, read.contents), (Some(was), Some(b"hi".to_vec())));
+        assert!(of(&with.replace("ACT", "write")).is_none());
+        let bare = with.replace("ACT", "replace").replace("sha256:", "");
+        assert!(of(&bare).is_none());
+        let without = r#"{"action":"replace","ask_no":1,"content":"aGk=","path":"data/a"}"#;
+        assert!(of(without).is_none());
+        let empty = format!(r#"{{"action":"replace","ask_no":1,"path":"data/a","was":"{was}"}}"#);
+        assert!(of(&empty).is_none());
     }
 
     #[test]

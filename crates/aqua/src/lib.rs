@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! One person's assistant: their threads, the messages and cards in every
+//! One person's assistant: their threads, the messages and tiles in every
 //! thread, their crew and notes, and the turns that answer them.
 //!
 //! `aqua-core` decides what a turn does next. This crate commits each
@@ -14,7 +14,6 @@ compile_error!("aqua's `testkit` feature is for tests: a release build must not 
 mod aloud;
 mod brain;
 mod canvas;
-mod cards;
 mod consumers;
 mod crew;
 mod engine;
@@ -32,6 +31,7 @@ mod tables;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 mod threads;
+mod tiles;
 mod turns;
 mod unanswered;
 

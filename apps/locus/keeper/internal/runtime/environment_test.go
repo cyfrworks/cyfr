@@ -36,7 +36,7 @@ func TestTheRunnersEnvironmentIsTheVectorsWritten(t *testing.T) {
 
 // The watch waits the grace past a subtree's deadline, at once for one
 // already past it, and never more than the grace past the longest a
-// subtree runs, however far its deadline.
+// subtree goes on, however far its deadline.
 func TestTheWatchWaitsTheGracePastTheDeadlineAndNoLongerThanTheCeiling(t *testing.T) {
 	const now = int64(1_789_305_249_602)
 	grace := 5 * time.Second
@@ -48,16 +48,16 @@ func TestTheWatchWaitsTheGracePastTheDeadlineAndNoLongerThanTheCeiling(t *testin
 		{uint64(now), grace},
 		{uint64(now) - 60_000, 0},
 		{0, 0},
-		{uint64(now) + 1_800_000, 30*time.Minute + grace},
-		{uint64(now) + 1_800_001, 30*time.Minute + grace},
-		{1<<53 - 1, 30*time.Minute + grace},
-		{1<<64 - 1, 30*time.Minute + grace},
+		{uint64(now) + 3_600_000, time.Hour + grace},
+		{uint64(now) + 3_600_001, time.Hour + grace},
+		{1<<53 - 1, time.Hour + grace},
+		{1<<64 - 1, time.Hour + grace},
 	} {
 		if got := watchDelay(c.deadline, now, grace); got != c.want {
 			t.Errorf("a deadline of %d waits %v; want %v", c.deadline, got, c.want)
 		}
 	}
-	if longestSubtree != 30*time.Minute {
-		t.Fatalf("the longest a subtree runs is %v", longestSubtree)
+	if longestSubtree != time.Hour {
+		t.Fatalf("the longest a subtree goes on is %v", longestSubtree)
 	}
 }
