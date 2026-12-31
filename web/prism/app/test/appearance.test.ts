@@ -49,6 +49,24 @@ test("a home nothing was chosen in shows CYFR Classic on the board, and says not
   assert.deepEqual([kernel.asked("file.read"), kernel.asked("file.write")], [[], []]);
 });
 
+test("the file is found behind a page of names that come before its own, and is not looked for past where it would be", async () => {
+  const { appearance, kernel, file } = kept(JSON.stringify({ version: 1, theme: "dark", lens: "voxel" }));
+  const [name, before] = ["prism-appearance.json", ["prism-appearance.jso-1", "prism-appearance.jso-2"]];
+  kernel.answers["file.list"] = ({ after }: Json) => {
+    const [first, ...more] = [...before, ...(file.text === undefined ? [] : [name]), "zebra.txt"].filter((one) => one > after);
+    return { files: { files: [{ file: { name: first, revision: 3, size: 2, written_at: 1 } }], ...(more.length > 0 && { next: first }) } };
+  };
+  appearance.reach(true);
+  await turns();
+  assert.deepEqual([appearance.get(), appearance.kept], [{ theme: "dark", lens: "voxel" }, "current"]);
+  assert.deepEqual(kernel.asked("file.list").map(({ after }) => after), ["prism-appearance.jso", ...before]);
+  // Where it is not there the look for it ends at the first name past its own.
+  file.text = undefined;
+  appearance.again();
+  await turns();
+  assert.deepEqual([appearance.get(), kernel.asked("file.list").length, kernel.asked("file.read").length], [{ theme: "system", lens: "studio" }, 6, 1]);
+});
+
 test("what was kept is shown once the home is live, and a choice is shown at once and written over the revision that was read", async () => {
   const { appearance, kernel, theme, said } = kept(JSON.stringify({ version: 1, theme: "grand-line", lens: "voxel" }));
   const heard: string[] = [];

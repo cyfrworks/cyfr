@@ -288,7 +288,7 @@ test("a credential is shown by its name and where it goes; a new one is the kern
   made.button("Change").click();
   await settle();
   assert.ok(made.textContent.includes("Sent as authorization: Bearer {}, with POST. Replace changes both."));
-  assert.ok(form(made, "Change “OpenAI”").textContent.includes("What you always allowed with another asks about this one next."));
+  assert.ok(form(made, "Change “OpenAI”").textContent.includes("What you always allowed with another may ask about this one next."));
   // Only what was changed is asked for: a narrower destination alone takes authority away.
   await fill(made, "Change “OpenAI”", { "Hosts it may be sent to, of those it may now": "api.openai.com" });
   assert.deepEqual(kernel.asked("vault.update"), [{ entry: fixtureId("ent", 1), destination: { ...destination, hosts: ["api.openai.com"] } }]);

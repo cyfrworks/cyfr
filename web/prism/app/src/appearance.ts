@@ -7,6 +7,7 @@
 // choice that is not written yet outlasts whatever is read meanwhile.
 
 import { fromBase64, joined, textOf } from "./blobs.ts";
+import type { FileListAnswer } from "./gen/file.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import { type LensId, type ThemeId, isLens, isTheme } from "./themes.ts";
 
@@ -178,9 +179,13 @@ export class Appearance {
   async #isThere(): Promise<boolean> {
     const at = APPEARANCE_PATH.lastIndexOf("/") + 1;
     const [folder, name] = [APPEARANCE_PATH.slice(0, at), APPEARANCE_PATH.slice(at)];
-    // The names come in their order: from the one it is, less its last letter, it is among the first.
-    const { files } = (await this.#kernel.call("file.list", { folder, after: name.slice(0, -1) })).files;
-    return files.some((one) => "file" in one && one.file.name === name);
+    // The names come in their order, a page at a time: it is looked for from just before its own until they are past it.
+    for (let after: string | undefined = name.slice(0, -1); after !== undefined && after < name; ) {
+      const { files, next }: FileListAnswer["files"] = (await this.#kernel.call("file.list", { folder, after })).files;
+      if (files.some((one) => "file" in one && one.file.name === name)) return true;
+      after = next;
+    }
+    return false;
   }
 
   /** Reads the file. What was chosen here and is not written stands over what it says. One that is not read whole changes nothing, and is written over by nothing. */
