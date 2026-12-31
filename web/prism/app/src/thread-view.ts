@@ -74,6 +74,8 @@ interface Shown extends View {
   named(): void;
   /** Says anew when it was made, by the time zone there is now. */
   dated(): void;
+  /** Shows the pictures of it that were sent from here: it is known by now that they were. */
+  sent?(): void;
 }
 /** When a message was said, as the home has it: its day, and the way to show that with its time or its time alone. */
 interface Dated {
@@ -603,11 +605,11 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const { id, mine, author, at, attachments = [] } = message;
     const cls = mine ? "mine" : author && "home" in author ? "home" : author && "person" in author ? "peer" : "theirs";
     const by = isShared(known) && !mine ? el("span", { class: "by" }) : undefined;
-    const here = sentHere.get(id) ?? [];
-    const with_ = attachments.map((file, nth) => drawFile(file, id, nth, here[nth]?.base64));
+    const files = attachments.map((file, nth) => drawFile(file, id, nth));
+    const sent = () => files.forEach((file) => file.sent());
     const hasWords = messageSendHasWords(message.body);
     const what = hasWords ? (isMarkdown(message) ? drawn(message.body, ground.asks) : [message.body]) : [];
-    const line = el("li", { class: cls }, by, ...what, ...with_, hasWords && copyButton("Copy", () => ground.asks.copy(message.body)));
+    const line = el("li", { class: cls }, by, ...what, ...files.map(({ element }) => element), hasWords && copyButton("Copy", () => ground.asks.copy(message.body)));
     let whole = when(at);
     const named = () => {
       const who = mine ? "You" : signs(item, author);
@@ -616,7 +618,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       line.setAttribute("title", [who, whole].filter(Boolean).join(", "));
     };
     people.says(line, named);
-    if (at === undefined) return { element: line, named, dated() {} };
+    if (at === undefined) return { element: line, named, sent, dated() {} };
     // A thread is drawn with each thing that comes, and long ones are long: the words are made once, for as long as the time zone is the same.
     const made = () => ({ day: new Date(at).toDateString(), time: new Date(at).toLocaleTimeString(undefined, { timeStyle: "short" }) });
     let { day, time } = made();
@@ -624,6 +626,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     return {
       element: line,
       named,
+      sent,
       dated() {
         whole = when(at);
         ({ day, time } = made());
@@ -642,7 +645,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   }
 
   /** One file of a message's: what it is, itself once its person asks to see it, and the way to save it. */
-  function drawFile(file: Attached, message: string, index: number, bytesHere?: string): HTMLElement {
+  function drawFile(file: Attached, message: string, index: number): { element: HTMLElement; sent(): void } {
     const { name, media_type, size } = file;
     const element = el("figure", {});
     const save = button("Save", () => asked(() => kernel.download({ kind: "attachment", thread: known as string, message, index }), "That file could not be saved."));
@@ -660,18 +663,24 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       hide.replaceWith(show);
       element.replaceChildren(label);
     });
-    // A picture is shown as one, and all else as the text it is: nothing in a file is run, followed or drawn as a page.
+    // A picture is shown as one, and all else, what is only called a picture too, as the text it is: nothing in a file is run, followed or drawn as a page.
     const picture = picturedAs(media_type, name);
-    const drawn = (whole: Uint8Array<ArrayBuffer>) => {
-      if (picture) return pictures.show(whole, picture, name);
+    const asText = (whole: Uint8Array<ArrayBuffer>) => {
       const text = textOf(whole);
       return text === undefined ? el("p", {}, "It is no text and no picture this page shows. Save it to open it elsewhere.") : el("pre", {}, text);
     };
-    const shows = (whole: Uint8Array<ArrayBuffer>) => element.replaceChildren(drawn(whole), label);
+    const shows = (whole: Uint8Array<ArrayBuffer>) => element.replaceChildren(picture ? pictures.show(whole, picture, name, () => [asText(whole)]) : asText(whole), label);
+    label.append(show);
     element.append(label);
-    if (bytesHere !== undefined && picture) shows(fromBase64(bytesHere));
-    else label.append(show);
-    return element;
+    // Whoever sent a picture from here sees it at once. What its person asked to be shown before that was known is shown, or on its way.
+    const sent = () => {
+      const here = sentHere.get(message)?.[index]?.base64;
+      if (here === undefined || !picture || show.disabled) return;
+      show.remove();
+      shows(fromBase64(here));
+    };
+    sent();
+    return { element, sent };
   }
 
   /** What `does` comes to, or nothing where it was refused, which is said. */
@@ -708,7 +717,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     sending++;
     const outcome = await desk.send(thread, again);
     if (!outcome || "why" in outcome) return void (sending = Math.max(0, sending - 1));
+    // The thread may have said it already, before the home answered or with its answer.
     if (files.length > 0) sentHere.set(outcome.message, files);
+    for (const { item, sent } of shown.values()) if ("said" in item && item.said.id === outcome.message) sent?.();
     if (outcome.asked) kept.asked?.(outcome.asked.thread);
   }
   aside.addEventListener("change", () => write({ aside: aside.checked }));

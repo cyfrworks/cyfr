@@ -17,7 +17,8 @@ import type { View } from "../src/dom.ts";
 import { el, sure } from "../src/dom.ts";
 import { Drafts } from "../src/drafts.ts";
 import { entries, entry } from "../src/entries.ts";
-import { files } from "../src/files.ts";
+import { files, preview } from "../src/files.ts";
+import { Pictures } from "../src/blobs.ts";
 import { Choices, type Ground, Page as Lists, picker, when } from "../src/parts.ts";
 import { People } from "../src/people.ts";
 import { type Place, SECTIONS } from "../src/places.ts";
@@ -5137,6 +5138,59 @@ test("what is attached is read here, no more and no larger than a message carrie
   assert.deepEqual(kernel.asked("message.attachment"), []);
 });
 
+test("a picture is shown at once to whoever sent it from here, whichever comes first, the message or the answer to its sending", async (t) => {
+  t.mock.method(URL, "createObjectURL", () => "blob:null/1");
+  t.mock.method(URL, "revokeObjectURL", () => {});
+  const picked = { name: "cat.png", media: "image/png", size: 2, bytes: new Uint8Array([104, 105]).buffer };
+  const attachments = [{ name: "cat.png", media_type: "image/png", size: 2 }];
+  const id = fixtureId("msg", 1);
+  /** A picture on its way to the home, which has not answered. */
+  const sends = async () => {
+    const answer = later<unknown>();
+    const piece = later<unknown>();
+    const { ground: on, kernel } = await ground({ "message.send": () => answer.promise, "message.attachment": () => piece.promise });
+    const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
+    kernel.picked = [picked];
+    made.button("Attach files").click();
+    await turns();
+    made.button("Send").click();
+    await turns();
+    const figure = () => made.tagged("figure")[0] as Page;
+    return {
+      kernel,
+      figure,
+      comes: () => kernel.says(THREAD, { message: { id, body: "", at: 1, author: { person: ME }, attachments } }, 1),
+      answers: async () => (answer.resolve({ sent: { message: id, seq: 1, thread: THREAD } }), turns()),
+      reads: async () => (piece.resolve({ piece: { name: "cat.png", media_type: "image/png", size: 2, base64: "aGk=" } }), turns()),
+      stands: () => [figure().tagged("img").length, figure().tagged("button").map(({ textContent }) => textContent)],
+    };
+  };
+  const [SHOWN, NAMED, ASKED] = [[1, ["Save"]], [0, ["Save", "Show"]], [1, ["Save", "Hide"]]];
+
+  const answered = await sends();
+  await answered.answers();
+  assert.deepEqual(answered.stands(), SHOWN, "the answer comes first");
+  answered.comes();
+  assert.deepEqual(answered.stands(), SHOWN, "and then the message");
+
+  const said = await sends();
+  said.comes();
+  assert.deepEqual(said.stands(), NAMED, "the message comes first, and is nobody's of here yet");
+  await said.answers();
+  assert.deepEqual([said.stands(), said.kernel.asked("message.attachment")], [SHOWN, []], "and then the answer");
+
+  // Its person was quicker: what they asked for is done once, and is theirs to put away.
+  for (const isRead of [true, false]) {
+    const pressed = await sends();
+    pressed.comes();
+    pressed.figure().button("Show").click();
+    if (isRead) await pressed.reads();
+    await pressed.answers();
+    if (!isRead) await pressed.reads();
+    assert.deepEqual(pressed.stands(), ASKED, `read before the answer: ${isRead}`);
+  }
+});
+
 test("blank words and an empty file cannot make a message", async () => {
   const { ground: on, kernel } = await ground({ "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } });
   const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
@@ -5170,7 +5224,10 @@ test("a file that was sent without a type is shown as the picture its ending say
   const files: [name: string, type: string, shows: string | undefined][] = [
     ["cat.png", untyped, "image/png"],
     ["CAT.JPG", untyped, "image/jpeg"],
+    ...["jpeg", "jpe", "jfif", "pjpeg", "pjp"].map((ending): (typeof files)[number] => [`cat.${ending}`, untyped, "image/jpeg"]),
     ["cat.svg", untyped, undefined],
+    // An ending that every object in JavaScript has something of is none of a picture's.
+    ["cat.constructor", untyped, undefined],
     ["cat", untyped, undefined],
     // A type that says something counts, whatever the ending.
     ["cat.png", "text/plain", undefined],
@@ -5191,7 +5248,33 @@ test("a file that was sent without a type is shown as the picture its ending say
     assert.equal(threadTrouble(made), "", name);
     assert.deepEqual([figure.tagged("img").length, figure.tagged("pre").map(({ textContent }) => textContent), drawn.at(-1)?.type], type ? [1, [], type] : [0, ["cat"], drawn.at(-1)?.type], name);
   }
-  assert.deepEqual(drawn.map(({ type }) => type), ["image/png", "image/jpeg", "image/webp"]);
+  assert.deepEqual(drawn.map(({ type }) => type), ["image/png", ...Array.from({ length: 6 }, () => "image/jpeg"), "image/webp"]);
+});
+
+test("what is called a picture and is none says what it is instead, in a thread and among the files", async (t) => {
+  t.mock.method(URL, "createObjectURL", () => "blob:null/1");
+  t.mock.method(URL, "revokeObjectURL", () => {});
+  const [text, none] = [btoa("a note"), "//4="];
+  for (const [base64, tag, says] of [[text, "pre", /^a note$/], [none, "p", /^It is no text and no picture this page shows\./]] as const) {
+    const size = atob(base64).length;
+    const { ground: on, kernel } = await ground({
+      "message.attachment": { piece: { name: "notes.png", media_type: "image/png", size, base64 } },
+      "file.read": { file: { path: "notes.png", revision: 1, size, content: { base64 } } },
+    });
+    const view = threadView(on, { known() {}, changed() {}, update }, SHARED);
+    const made = await shown(view);
+    kernel.says(SHARED, { message: { id: fixtureId("msg", 1), body: "", at: 1, author: { person: OTHER_PERSON }, attachments: [{ name: "notes.png", media_type: "image/png", size }] } }, 1);
+    made.button("Show").click();
+    await shown(view);
+    const figure = made.tagged("figure")[0] as Page;
+    figure.tagged("img")[0]?.dispatch("error");
+    assert.deepEqual([figure.tagged("img"), figure.tagged("button").map(({ textContent }) => textContent)], [[], ["Save", "Hide"]]);
+    assert.match(figure.tagged(tag)[0]?.textContent ?? "", says);
+    const file = el("div", {}, ...preview(Uint8Array.from(atob(base64), (unit) => unit.charCodeAt(0)), "a/notes.png", new Pictures(), on.asks)) as unknown as Page;
+    file.tagged("img")[0]?.dispatch("error");
+    assert.deepEqual([file.tagged("img").length, file.tagged(tag).length], [0, 1]);
+    assert.match(file.textContent, says);
+  }
 });
 
 test("a file of a message's is shown once it is asked for, as a picture or as its letters, and saved by the kernel", async (t) => {

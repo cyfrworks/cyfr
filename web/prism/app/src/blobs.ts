@@ -6,14 +6,14 @@
 
 import { el } from "./dom.ts";
 
-/** What is shown as a picture. One that could hold a script or an address of its own is not. */
-const PICTURES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+/** What is shown as a picture, by each ending that a browser knows of its type. One that could hold a script or an address of its own is not. */
+const PICTURES = new Map(Object.entries({ png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", jpe: "image/jpeg", jfif: "image/jpeg", pjpeg: "image/jpeg", pjp: "image/jpeg", gif: "image/gif", webp: "image/webp" }));
 
 /** What a file is sent as whose type nobody knew. */
 export const UNTYPED = "application/octet-stream";
 
-export const pictureType = (name: string): string | undefined => PICTURES[name.slice(name.lastIndexOf(".") + 1).toLowerCase()];
-const isPicture = (type: string): boolean => Object.values(PICTURES).includes(type);
+export const pictureType = (name: string): string | undefined => PICTURES.get(name.slice(name.lastIndexOf(".") + 1).toLowerCase());
+const isPicture = (type: string): boolean => [...PICTURES.values()].includes(type);
 /** The type of the picture that a file called `name` is shown as, or none: by the `type` it was sent with, and by its ending where that is what a file of no known type is sent with. */
 export const picturedAs = (type: string, name: string): string | undefined => (type === UNTYPED ? pictureType(name) : isPicture(type) ? type : undefined);
 
@@ -50,10 +50,12 @@ export function textOf(bytes: Uint8Array, exact = false): string | undefined {
 export class Pictures {
   readonly #addresses: string[] = [];
 
-  show(bytes: Uint8Array<ArrayBuffer>, type: string, name: string): HTMLImageElement {
+  /** The picture `bytes` are by their `type`, or, where the browser finds none in them, what is there `instead`. */
+  show(bytes: Uint8Array<ArrayBuffer>, type: string, name: string, instead: () => HTMLElement[]): HTMLImageElement {
     const address = URL.createObjectURL(new Blob([bytes], { type }));
     this.#addresses.push(address);
     const picture = el("img", { alt: name });
+    picture.addEventListener("error", () => picture.replaceWith(...instead()));
     picture.src = address;
     return picture;
   }
