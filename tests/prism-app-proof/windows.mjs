@@ -105,6 +105,8 @@ const WINDOWS = {
     // time they do.
     await its.locks();
     await its.unlocks();
+    // Nothing of Windows' own stays open over the desktop, such as its menu.
+    await hand("keys", "Escape");
     return its;
   },
 };
