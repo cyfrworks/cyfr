@@ -37,7 +37,7 @@ function archive(files) {
   };
   const folders = new Set(Object.keys(files).flatMap((name) => name.split("/").slice(0, -1).map((_, nth, parts) => parts.slice(0, nth + 1).join("/"))));
   for (const folder of [...folders].sort()) entry(folder, 0o040755);
-  for (const [name, data] of Object.entries(files)) entry(name, 0o100644, Buffer.from(data));
+  for (const [name, data] of Object.entries(files)) entry(name, name.endsWith(".sh") ? 0o100755 : 0o100644, Buffer.from(data));
   entry("TRAILER!!!", 0);
   return Buffer.concat(pieces);
 }
@@ -159,6 +159,7 @@ export async function machine({ folder, homes, directory, accounts, keeps }) {
         }) });
     }
     files["tls/root.crt"] = root;
+    files["home.sh"] = await readFile(join(ROOT, "tests/prism-app-proof/machine/home.sh"));
     const front = await door({ [directory]: pages, ...inside }, 443);
     doors.push(front);
 
