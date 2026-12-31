@@ -173,6 +173,24 @@ async function run(keep, pictures) {
   await says({ t: "close", token: "unfinished", why: "answered" });
   step("a card says that it stands for one that was signed, and what is over is said on a page that is only read");
 
+  const updates = [
+    ["asks", { this: "2.1.0", newer: "2.2.0", older: ["Alice"], unknown: ["Bob"], why: null }],
+    ["fetching", { newer: "2.2.0" }],
+    ["installing", { newer: "2.2.0" }],
+    ["fetched", { newer: "2.2.0", command: "sudo apt install /home/alice/.cache/run.cyfr.app/cyfr_2.2.0_amd64.deb" }],
+  ];
+  for (const [step, with_] of updates) {
+    const token = `update-${step}`;
+    await says({ t: "page", showing: { token, seq: 5, home: null }, page: { page: "update", step, ...with_ } });
+    await arms(token);
+    await picture(`update-${step}`);
+    await says({ t: "close", token, why: "replaced" });
+  }
+  await press("Copy");
+  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "update" }, token: "update-fetched" }]);
+  await says({ t: "close", token: "update-fetched", why: "answered" });
+  step("an update is asked, fetched and put in place on one page, and its command is copied by the host");
+
   await says({ t: "ask", showing: { token: "ask", seq: 5, home: alice }, ask: "open_link", facts: [{ label: "Address", value: "example.com", untrusted: true }] });
   const stands = () => call(() => [...document.querySelectorAll("dialog[open]")].map((dialog) => [dialog.querySelector("h2").textContent, dialog.querySelectorAll("button:enabled").length]));
   // A browser closes a dialog at a second Escape whatever its page says.

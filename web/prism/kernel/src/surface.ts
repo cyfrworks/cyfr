@@ -220,6 +220,26 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     void form.ask(title, sentence, [el("dl", {}, el("dt", {}, "Card"), el("dd", {}, notice.title))]);
   }
 
+  /** A newer release of the app: its person says whether the app becomes it, and sees it fetched and put in place. Which CYFRs would not open in it is said before they agree. */
+  function update(mine: Presented, form: FormDialog, page: Extract<HostPage, { page: "update" }>): void {
+    const begins = () => sends(mine, { page: "update" });
+    const named = (names: string[], says: string) => (names.length > 0 ? [el("p", {}, `${says} ${names.join(", ")}.`)] : []);
+    switch (page.step) {
+      case "asks":
+        return void form.ask("Update CYFR?", `Version ${page.newer} is ready. You have ${page.this}.`, [
+          ...named(page.older, "It will not open these until they are updated:"),
+          ...named(page.unknown, "It may not open these:"),
+          ...(page.why ? [el("p", { class: "warning" }, page.why)] : []),
+        ], begins, { sends: "Update", closes: "Not now" });
+      case "fetching":
+        return void form.ask(`Fetching CYFR ${page.newer}…`, "Cancel, and nothing is changed.", [], undefined, { closes: "Cancel" });
+      case "installing":
+        return void form.ask(`Installing CYFR ${page.newer}…`, "CYFR starts again by itself.", []);
+      case "fetched":
+        return void form.ask(`CYFR ${page.newer} is ready to install`, "Run this in a terminal, then open CYFR again.", [el("p", { class: "link" }, page.command)], begins, { sends: "Copy", closes: "Close" });
+    }
+  }
+
   /** The kernel's own forms, for the presentation `mine` of `home` and for no other: what one began is asked and answered under its own token, and of nobody once that is gone. */
   function formsOf(mine: Presented, home: HomeFace, accounts: string): Forms {
     const its: Home = {
@@ -287,6 +307,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     else if (page.page === "homes") homes(mine, form, page);
     else if (page.page === "works") form.works({ publishes: false, lost: page.lost });
     else if (page.page === "notice") says(form, page);
+    else if (page.page === "update") update(mine, form, page);
     // One there is nothing to show of stands in nobody's way: the host goes on with what waits.
     else say(mine, { t: "closed" });
   }

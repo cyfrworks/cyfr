@@ -37,6 +37,11 @@ export type HostPage =
   | { page: "form"; form: FormName; accounts: string; entry?: string; done?: { op: string; args: Record<string, unknown>; title: string } & Outcome }
   | { page: "works"; lost: boolean }
   | ({ page: "notice" } & Notice)
+  /** A newer release of the app: `this` and `newer` are the two versions, `older` the CYFRs of an older release than the newer one and `unknown` those that have not said theirs, each by its name, and `why` what came of it before. */
+  | { page: "update"; step: "asks"; this: string; newer: string; older: string[]; unknown: string[]; why: string | null }
+  | { page: "update"; step: "fetching" | "installing"; newer: string }
+  /** The system installs it, by this command of its person's. */
+  | { page: "update"; step: "fetched"; newer: string; command: string }
   | { page: "homes"; homes: HomeRow[] }
   | { page: "sign_in"; step: "start" }
   | { page: "sign_in"; step: "waiting"; name: string; code: string }
@@ -65,7 +70,9 @@ export type ToSurface =
 /** What a page of the app's own sends. */
 export type Submission =
   | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } }
-  | { page: "sign_in"; act: { start: object } | { cancel: object } | { confirm: object } };
+  | { page: "sign_in"; act: { start: object } | { cancel: object } | { confirm: object } }
+  /** To begin the update or, once it is fetched for the system to install, to have its command on the clipboard. */
+  | { page: "update" };
 
 /** What answers what is presented, each by a command of its own: `system_` and its name. `closed` says that its person is done with a page or a question, and of a card that they set it aside. */
 export type Response = { t: "verdict"; verdict: Verdict } | { t: "submit"; submit: Submission } | { t: "answer"; yes: boolean } | { t: "closed" };
