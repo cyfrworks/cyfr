@@ -33,7 +33,10 @@ use shell::Shell;
 /// Runs the program until it is quit.
 pub fn run() {
     prism_net::provide();
-    let app = tauri::Builder::default()
+    let app = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let app = app.on_web_content_process_terminate(|webview| windows::ended(&webview.window()));
+    let app = app
         .invoke_handler(tauri::generate_handler![
             commands::bridge_post,
             commands::bridge_listen,

@@ -112,17 +112,23 @@ pub(crate) fn make<R: Resource>(
     Ok(())
 }
 
-/// Has the window go whose page's process ended by itself, or never began: it
+/// The process of a page ended by itself, or never began. Its window goes: it
 /// would stand there empty, and the host would not know.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn ended(window: &tauri::Window) {
+    eprintln!("the page of the {} window ended by itself", window.label());
+    let _ = window.destroy();
+}
+
+/// Hears of that where the framework does not tell it.
 #[cfg(target_os = "linux")]
 fn dying(window: &WebviewWindow) -> tauri::Result<()> {
     use gtk::prelude::ObjectExt as _;
-    let its = window.clone();
+    let its = window.as_ref().window();
     window.with_webview(move |webview| {
         let webview = webview.inner();
         webview.connect_local("web-process-terminated", false, move |_| {
-            eprintln!("the page of the {} window ended by itself", its.label());
-            let _ = its.destroy();
+            ended(&its);
             None
         });
     })
