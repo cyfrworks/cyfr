@@ -802,8 +802,8 @@ def handed_on(step, name, path):
 
 # Every check says itself that it passed, but one of a system that was not made:
 # a check that is cut off by its bound is cancelled, and has not failed.
-CHECKED = [f"(needs.web.outputs.{kind} == '[]' || needs.{check}.result == 'success')" for kind, check in (
-    ("macos", "mac-check"), ("windows", "windows-check"), ("linux", "linux-check"))]
+CHECKED = [f"(needs.web.outputs.{kind} == '[]' || needs.{its}-check.result == 'success' && needs.{its}-proof.result == 'success')" for kind, its in (
+    ("macos", "mac"), ("windows", "windows"), ("linux", "linux"))]
 # The job that signs for macOS, the one that checks what it signed, and the one
 # that takes every system's packages: exactly these and what is in each.
 DESKTOP_JOBS = {
@@ -823,7 +823,7 @@ DESKTOP_JOBS = {
              "run": 'set -euo pipefail\napps/prism/package/mac/check.sh package/*.dmg "$APPLE_TEAM_ID"\n'
                     'shasum -a 256 package/*.dmg | tee -a "$GITHUB_STEP_SUMMARY"\n'}]},
     "packages": {
-        "needs": ["web", "mac-sign", "mac-check", "windows-sign", "windows-check", "linux-package", "linux-check"],
+        "needs": ["web", "mac-sign", "mac-check", "mac-proof", "windows-sign", "windows-check", "windows-proof", "linux-package", "linux-check", "linux-proof"],
         "if": " && ".join(["!cancelled()", *CHECKED, f"({REVIEWED})"]), "runs-on": "ubuntu-24.04",
         "outputs": {"packages": "${{ steps.packages.outputs.artifact-id }}"}, "steps": [
             BARE_CHECKOUT, by_number(", ".join("${{ needs." + one + " }}" for one in (
@@ -838,6 +838,7 @@ DESKTOP_JOBS = {
 FOR_WINDOWS, FOR_LINUX = "${{ fromJSON(needs.web.outputs.windows) }}", "${{ fromJSON(needs.web.outputs.linux) }}"
 OTHERS = {
     "web": ([], None, None, ["python3 -I scripts/release/app.py systems | tee -a \"$GITHUB_OUTPUT\""]),
+    "homes": (["web"], None, ["amd64", "arm64"], ["machine/build.sh"]),
     "mac-compile": (["web"], "needs.web.outputs.macos != '[]'", None, ["tauri.sh build"]),
     "windows-compile": (["web"], "needs.web.outputs.windows != '[]'", FOR_WINDOWS, ["tauri.sh build"]),
     "windows-sign": (["web", "windows-compile"], None, FOR_WINDOWS, [
@@ -848,6 +849,10 @@ OTHERS = {
     "linux-compile": (["web"], "needs.web.outputs.linux != '[]'", FOR_LINUX, ["tauri.sh build"]),
     "linux-package": (["web", "linux-compile"], None, FOR_LINUX, ["sha256sum -c", "linux/package.sh"]),
     "linux-check": (["web", "linux-package"], None, FOR_LINUX, ["linux/check.sh"]),
+    # Each takes the very package its system's check does.
+    "mac-proof": (["mac-sign", "homes"], None, None, ["proof.mjs package/*.dmg taken/taken.dmg pictures"]),
+    "windows-proof": (["windows-sign", "homes"], None, None, ["proof.mjs package/*.exe taken/taken.exe pictures"]),
+    "linux-proof": (["linux-package", "linux-compile", "homes"], None, None, ["proof.mjs package/*.deb taken/taken.deb pictures"]),
 }
 # What an expression reads of the secrets: any of them, by whatever spelling,
 # since GitHub reads names in any case, and all of them at once.
