@@ -891,6 +891,31 @@ async fn everyone_is_told_the_providers_there_is_a_client_at() {
     assert_eq!(told(&other, json!({})).await, of(&["Example"]));
 }
 
+/// Whoever administers the home no more is asked to sign for nothing that only
+/// an administrator may do. What waits for them of their own stays.
+#[tokio::test]
+async fn the_cards_for_what_is_an_administrators_go_with_the_role() {
+    let home = home();
+    let me = home.alice().await;
+    let other = door::bob_administers(&home, &me).await;
+    let named = raw(json!({ "account": alice().identifier }));
+    let promotes = asked(home.asks(&other, "door.promote", named).await);
+    let client = asked(home.put(&other, raw(a_client(1))).await);
+    let key = raw(a_key("Mine", "api_key", KEY, 1));
+    let own = asked(home.put(&other, key).await);
+    let mine = asked(home.put(&me, raw(a_client(1))).await);
+    let stand = async || {
+        let mut states = Vec::new();
+        for card in [promotes, client, own, mine] {
+            states.push(testing::card_state(&home.sanctum, card).await);
+        }
+        states
+    };
+    assert_eq!(stand().await, ["open"; 4]);
+    door::demotes(&home, &me, &bob()).await;
+    assert_eq!(stand().await, ["withdrawn", "withdrawn", "open", "open"]);
+}
+
 /// The client is the home's: an administrator stores it, everyone's accounts
 /// are authorized as it, and it is said whole or not at all.
 #[tokio::test]

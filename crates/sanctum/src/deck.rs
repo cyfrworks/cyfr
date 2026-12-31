@@ -1935,6 +1935,7 @@ fn named(
                 execution: None,
                 taking: None,
                 reduces: false,
+                of_the_home: false,
             };
             let grant = core.enter(tx, &basis)?;
             let declared = core.tools.tool(&tx.read_athanor(&grant), server, tool);
