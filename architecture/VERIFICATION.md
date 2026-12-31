@@ -58,7 +58,7 @@ Proof responsibility climbs from zero-cost compile checks to live human walkthro
 | **2 — Crate** | Module behavior behind its facade using upstream `testkit` doubles | Seconds | Temp directory |
 | **3 — Contracts** | Cross-language wire vectors; single operation tested across all callers | < 1 min | In-process home |
 | **4 — Processes** | Real `cyfrd` + `cyfr-teller` killed at every write point; memory and log scanning | ~1 min | Both binaries |
-| **5 — Stack** | Shipped container images, Locus roles, three browsers, the CLI, and the packaged Prism app on its native engines *(Not built yet)* | Minutes–1 hr | GitHub Actions; reference devices before a release (§8.1) |
+| **5 — Stack** | Shipped container images, Locus roles, three browsers, the CLI, and the packaged Prism app on its native engines *(Not built yet)* | Minutes–1 hr | GitHub Actions; for what only a person can show, the list of §8.1 |
 | **6 — People** | Independent stranger walk by someone unfamiliar with the implementation | One session | Human tester |
 
 Most product and security rules belong in Layers 0 and 1. If a new rule can only be tested at Layer 4 or above, revisit where the decision lives.
@@ -131,7 +131,7 @@ Three-browser ring isolation runs via `scripts/rings.sh`; of the native client's
 | WebView2 *(Not built yet)* | `tauri-driver` over Edge WebDriver | The same |
 | `WKWebView`, macOS *(Not built yet)* | XCUITest | The same |
 | `WKWebView`, iOS simulator; Android emulator *(Not built yet)* | XCUITest; UI Automator | After merge |
-| iOS and Android hardware (biometrics, key-store level, real context loss, memory pressure, process death) *(Not built yet)* | By hand, recorded | Before a release (§8.1) |
+| iOS and Android hardware (biometrics, key-store level, real context loss, memory pressure, process death) *(Not built yet)* | By hand, recorded | As the list of §8.1 has it |
 
 Replication is proven in the fortress lane: Arca's own replication and crash suites ([arca.md](modules/arca.md) §6), and `enterprise/` against an S3 stand-in that enforces conditional writes, with the real `cyfrd` in `enterprise/test/boot.sh`. A home's transfer is proven there too: between two nodes, each stopped and killed at every step, and with the real `cyfrd` and `cyfr-teller`. So is its takeover by a node that stands by, with a primary that is cut off for longer than the claim has to stand and then comes back. What becomes of a home whose files were put back is proven in the kernel lane for every row of [arca.md](modules/arca.md) §4.8, with a hosting witness and with the real `cyfr-teller`. `enterprise/test/boot.sh` proves the same of the real programs with `cyfr-hostd` as the witness: with both folders put back together, after a transfer, and at a takeover.
 
@@ -276,26 +276,36 @@ Every CYFR release requires all six gates:
 
 1. Full post-merge run is green on the exact release commit: the run its push to `main` started, in its last attempt. A run started by hand or for a pull request proves nothing here. `release.yml` asks this first (`scripts/ci/release-commit.sh`), as `scripts/release.sh` does before it tags, and makes nothing of a commit that is not on `main`, that this run has not passed, or whose seed has a version with other bytes than any published release shipped it with. It asks again right before it signs, since GitHub keeps the first answer when a run's failed jobs are run again; and it signs nothing where another release was published since the suites opened a home of the last one (`scripts/ci/proved-against.sh`), nor a release that is published already: what is left of one is attested and named by jobs of their own, from its published checksums, and those alone are run again.
 2. Every real-stack proof passes against the exact candidate images (seeded by `cyfr-fixture`, served by the release images). `release.yml` builds each image once for each architecture, pushes it by digest alone, scans and starts it on that architecture as the digest pulls it, runs the suites of `suites.yml` on those digests, and publishes those same digests. Each program of ours that a proof runs comes out of them, but for the test builds of §8.2. The version and `:latest` name them last, once `release.json` is signed and published; `:latest` goes forward only, and one publication runs at a time. Started by hand it makes a candidate the same way, its advisories read too, and publishes nothing.
-3. The native platform gate (§8.1) holds for every platform the release ships the native client on.
+3. Each system that the release has the native client for has passed the native platform gate (§8.1). `apps/prism/package/released.json` names those, and says of each other why it is left out. `release.yml` makes the app by `desktop.yml` before anything is merged or signed, and each package is installed, opened, and held to its signatures there on a machine that has no signing key. `release-rehearsal.yml`, started by hand on `main`, makes the same packages and packs and sums them as a release's, and publishes nothing.
 4. A stranger walk sized to user-visible changes completes with all discovered defects fixed (`.claude/skills/stranger-walk/SKILL.md`).
 5. The release verification check passes: zero `testkit` markers in binaries, zero `cyfr-fixture` in images, all images signed and digest-pinned, the schema archived for the releases after it (`cyfr-schema.tar.gz`: every migration's digest, and the empty database this release makes with them; `scripts/release/schema-archive.py`), `release.json` verified directly by `cyfr` (exact four fields and five images), and the browser kernel's digest and every desktop artifact's digest listed in the signed `checksums.txt`.
 6. The owner's explicit word to tag and release.
 
 ### 8.1 The native platform gate
 
-A platform ships the native client only while all five rows below hold for it ([prism.md](modules/prism.md) §6.4). Each row is measured on the packaged, signed program, never a development build, and a simulator or emulator closes none of them.
+A system gets the native client once GitHub's machines have shown three things there, on the package a person installs and never on a development build. No simulator or emulator shows one. Each system passes for itself, and each of its processors: `apps/prism/package/released.json` then says `true` of it. One that has not passed is left out by name, with the reason, in the release's note, and holds back no other.
 
-**Reference devices** (**Default**): two Linux machines in three configurations—one on integrated graphics (Intel N100 class, 8 GB, Mesa) under X11 and again under Wayland, and one on NVIDIA's proprietary driver under Wayland; macOS on an 8 GB Apple-silicon laptop; Windows on integrated graphics (Iris Xe class, 8 GB); an iPhone with 4 GB and Face ID; an Android 12 phone with 6 GB and a class-3 fingerprint sensor.
-
-**Evidence kept with the release for every row:** the package's digest, the device model, the operating system and engine versions, the renderer string the engine reports, the frame-time trace, the time a switch of home took, and a screen recording of each biometric and return-link step.
-
-| # | Row | Passes when |
+| # | On its package | Passes when |
 |---|---|---|
-| 1 | **Linux WebKitGTK, 200,000 triangles** | After 10 s of warm-up, a scripted 60 s orbit of the 200,000-triangle scene holds a median of 50 frames per second with the 95th-percentile frame under 33 ms in all three Linux configurations, with a hardware renderer reported; first frame within 2 s of the bytes; a pick resolves within 50 ms. |
-| 2 | **Handheld context loss, memory, and presence** | On both phones: after 60 s in the background under memory pressure the viewport returns within 2 s with no black frame; after 20 forced losses the ledger and the JavaScript heap are within 10 % of their values after the first, and resident memory has grown by no more than 50 MB; a `FreshConfirmation` signs with Face ID on the iPhone and with a fingerprint on the Android phone; a cancelled prompt settles nothing on either; locking either phone stops its signatures; Android reports a hardware-backed key. |
-| 3 | **The pick-to-edit loop** | Aqua writes a parametric part; a reagent emits its `.glb`; a person presses a face; Aqua receives the part and surface and changes the parameter; a second seated member sees the new part within 1 s of its commit, measured over 20 runs; removing the first member's seat mid-run stops the write; a pick made before the part was made again resolves as `remade`, never keeping the face. |
-| 4 | **Input methods and accessibility** | The text and keyboard criteria of [prism.md](modules/prism.md) §6.3 hold on all five native engines, and VoiceOver, TalkBack, NVDA, and Orca each complete row 3 without a pointer. |
-| 5 | **Trusted path and returns** | `tests/trusted-path-proof` *(Not built yet)* and `tests/prism-app-proof` pass on macOS, Windows, Linux (X11 and Wayland), iOS, and Android, and the trusted-path proof on the three browsers. |
+| 1 | **The wall between the web views** | While the system surface is open, a hostile application bundle draws nothing over it, scripts and reads nothing of it, sends it no input, and takes no focus from it. It reaches nothing of another home, and after a switch nothing of the earlier one is left. Nothing it does settles, seals, or signs. On Linux that is shown under X11 and under Wayland. |
+| 2 | **The lock** | From the system's own word that the device is locked or suspended, nothing is signed and nothing is renewed, and the home's session lapses. After it is unlocked the app goes on by itself. |
+| 3 | **An update** | The app becomes the newer release that its key signed, and keeps its homes and its account. It refuses one that is not signed, is signed by another key, is no newer, or is another system's. On Linux the app verifies the package, and the system installs it over the older one. |
+
+`tests/prism-app-proof` shows the first two on each system's package, by GitHub's machines and before a release has it (`desktop.yml`), and an update *(Not built yet)*; until it shows all three, no system passes.
+
+**What only a person can show** is a list, and holds no release back. Whoever has the device tries it on the release's own package, and the release's note names what nobody has tried:
+
+| What | Holds when |
+|---|---|
+| **Presence and keys** | Touch ID, Windows Hello, and a real passkey sign, and a cancelled prompt settles nothing. The key is under the Secure Enclave or the TPM where there is one. Locking a real computer and closing its lid stop its signatures. |
+| **200,000 triangles** | After 10 s of warm-up, a scripted 60 s orbit holds a median of 50 frames per second with the 95th-percentile frame under 33 ms, on a hardware renderer; the first frame is there within 2 s of the bytes, and a pick resolves within 50 ms. |
+| **The pick-to-edit loop** | Aqua writes a parametric part; a reagent emits its `.glb`; a person presses a face; Aqua receives the part and surface and changes the parameter; a second seated member sees the new part within 1 s of its commit, over 20 runs; removing the first member's seat mid-run stops the write; a pick made before the part was made again resolves as `remade`, never keeping the face. |
+| **Input methods and accessibility** | The text and keyboard criteria of [prism.md](modules/prism.md) §6.3 hold on the system's engine, and VoiceOver, NVDA, or Orca completes the row above without a pointer. |
+| **Handhelds** *(no package yet: Not built yet)* | After 60 s in the background under memory pressure the viewport returns within 2 s with no black frame; after 20 forced losses the ledger and the JavaScript heap are within 10 % of their values after the first, and resident memory has grown by no more than 50 MB; a `FreshConfirmation` signs with Face ID and with a fingerprint; locking the phone stops its signatures; Android reports a hardware-backed key. |
+
+**The devices to try them on** (**Default**): Linux on integrated graphics (Intel N100 class, 8 GB, Mesa) under X11 and under Wayland, and on NVIDIA's proprietary driver under Wayland; macOS on an 8 GB Apple-silicon laptop; Windows on integrated graphics (Iris Xe class, 8 GB); an iPhone with 4 GB and Face ID; an Android 12 phone with 6 GB and a class-3 fingerprint sensor.
+
+**Kept with the release for each that was tried:** the package's digest, the device model, the operating system and engine versions, the renderer string the engine reports, the frame-time trace, the time a switch of home took, and a screen recording of each biometric and return-link step.
 
 ### 8.2 What a proof has that no release has
 

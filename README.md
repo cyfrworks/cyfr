@@ -477,7 +477,7 @@ To restore one CYFR while the others go on, run `cyfr-hostd node bar <id or name
 | `crates/` | CYFR itself, in Rust: `cyfrd` puts it together, `sanctum` decides who may do what, `teller` keeps the keys, `opus` runs things, `aqua` is the assistant, `compendium` the reagents, `canvas` the canvas, `emissary` the outside protocols, `arca` the storage and `prima` what they share |
 | `apps/codex/` | The `cyfr` command and the link service, in Go |
 | `apps/locus/` | Locus: its keeper in Go, and the runner of reagents in Rust |
-| `apps/prism/` | Prism's native client, in Rust. No release ships it |
+| `apps/prism/` | Prism's native client, in Rust: the CYFR app for macOS, Windows and Linux |
 | `web/prism/`, `web/account/` | Prism in the browser, and the account pages |
 | `contracts/`, `wit/` | What the parts say to each other, written once, and what CYFR offers a reagent |
 | `seed/` | What ships with CYFR: reagents, a scroll, and what Aqua is told. The tinctures in it are for tests |

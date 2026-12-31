@@ -165,6 +165,7 @@ impl Desk {
                 Act::SignOut { .. } => "sign out".to_owned(),
                 Act::Answered { yes, .. } => format!("answered {yes}"),
                 Act::Closed { .. } => "unanswered".to_owned(),
+                Act::Anew { .. } => continue,
             };
             heard.push(word);
         }
@@ -790,7 +791,7 @@ fn a_document_registers_once_and_without_a_token() {
     surface.listen(first, 0);
     let acts = surface.listen(first, 0);
     assert!(
-        matches!(acts[..], [Act::Open(false), Act::Destroy(it)] if it == first),
+        matches!(acts[..], [Act::Anew { .. }, Act::Open(false), Act::Destroy(it)] if it == first),
         "{acts:?}"
     );
     assert!(matches!(surface.gone(first, 0)[..], [Act::Create(_)]));

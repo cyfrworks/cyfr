@@ -539,6 +539,7 @@ impl Desk {
                 }
                 Act::Answered { yes, .. } => json!({"answer": yes}),
                 Act::Closed { .. } => json!({"unanswered": true}),
+                Act::Anew { .. } => continue,
                 Act::Unmade => panic!("the surface is made"),
             });
         }
