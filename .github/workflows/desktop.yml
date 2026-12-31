@@ -56,7 +56,7 @@ jobs:
         run: |
           set -euo pipefail
           npm run build --prefix web/prism
-          tar -cf web.tar -C web/prism dist
+          tar -cf web.tar -C web/prism native
           sha256=$(shasum -a 256 web.tar)
           echo "sha256=${sha256%% *}" >>"$GITHUB_OUTPUT"
 

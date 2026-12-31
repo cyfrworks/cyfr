@@ -8,51 +8,20 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { mock, test } from "node:test";
 
-import { GUARD_MS, Guard } from "../src/cards.ts";
+import { GUARD_MS, Guard } from "../src/guard.ts";
 import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
 import { showOwn } from "../src/own.ts";
 import { titled } from "../../shared/src/names.ts";
 import { fakeDocument, type FakeElement, FakeStore, type Json, send, settle, wired, known } from "./fakes.ts";
+import { ANSWERS, HELD, OPENED } from "./held.ts";
 
 const CARD = "card_01a09fee-045b-770b-b745-a62792bb8798";
-/** When its person signed in here, and what their page calls a sign-in of then. */
-const OPENED = Date.UTC(2026, 11, 30, 12, 5);
+/** What the page calls a sign-in of then. */
 const signedIn = (at: number) => `Signed in ${new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`;
-const HELD: Record<string, Json> = {
-  "pairing.waiting": { waiting: { devices: [{ at: 1, device: "k1", name: "<b>Phone" }] } },
-  "session.list": { listed: { more: false, sessions: [{ session: "ses_01a09fee-045b-770b-b745-a62792bb8801", address: "https://home.example", here: true, opened_at: OPENED, expires_at: OPENED + 1 }, { session: "ses_01a09fee-045b-770b-b745-a62792bb8802", address: "http://127.0.0.1:4000", here: false, opened_at: OPENED - 86_400_000, expires_at: OPENED + 1 }], devices: [{ at: 1, device: "k2", name: "Old laptop", state: "removed" }, { at: 1, device: "k3", name: "Laptop", state: "admitted" }, { at: 1, device: "k4", name: "Tablet", calls_itself: "Kitchen", state: "suspended" }] } },
-  "vault.list": { entries: { entries: [{ entry: fixtureId("ent", 1), name: "OpenAI", state: "suspended" }, { entry: fixtureId("ent", 2), name: "Live key", state: "live" }], more: false } },
-  "channel.list": {
-    channels: {
-      channels: [
-        { channel: fixtureId("std", 1), platform: "telegram", state: "suspended", reason: "restore", allow_once: false, chat: "4729" },
-        { channel: fixtureId("std", 2), platform: "external", label: "Matrix", state: "suspended", reason: "restore", allow_once: true },
-        { channel: fixtureId("std", 3), platform: "slack", state: "suspended", reason: "paused", allow_once: true, chat: "C024" },
-        { channel: fixtureId("std", 4), platform: "discord", state: "active", allow_once: false, chat: "<i>general" },
-        { channel: fixtureId("std", 5), platform: "whatsapp", state: "suspended", reason: "unpaired", allow_once: false },
-        { channel: fixtureId("std", 6), platform: "external", state: "suspended", reason: "person_denied", allow_once: false },
-        { channel: fixtureId("std", 7), platform: "telegram", label: "Old bot", state: "suspended", reason: "athanor_archived", allow_once: false, chat: "88" },
-        { channel: fixtureId("std", 9), platform: "discord", label: "Never paired", state: "suspended", reason: "restore", allow_once: false },
-        { channel: fixtureId("std", 8), platform: "telegram", label: "Ended", state: "revoked", allow_once: true },
-      ],
-      more: false,
-    },
-  },
-  "schedule.list": { schedules: { schedules: [{ schedule: fixtureId("std", 11), title: "Morning", state: "paused" }, { schedule: fixtureId("std", 12), title: "Evening", state: "active" }, { schedule: fixtureId("std", 13), title: "Once", state: "over" }, { schedule: fixtureId("std", 18), title: "Long ago", state: "paused", when: { at: 1 } }, { schedule: fixtureId("std", 19), title: "Next century", state: "paused", when: { at: 4_102_444_800_000 } }] } },
-  "feed.list": { feeds: { feeds: [{ feed: fixtureId("std", 14), name: "weather", label: "Weather", state: "paused" }, { feed: fixtureId("std", 15), name: "news", label: "News", state: "active" }] } },
-  "webhook.list": { webhooks: { webhooks: [{ webhook: fixtureId("std", 16), title: "Pushes", state: "paused" }, { webhook: fixtureId("std", 17), title: "Orders", state: "active" }] } },
-  "athanor.get": { athanor: { administrator: true } },
-};
 /** What a home says that does not do what it is asked just now. */
 const refusal: Json = { refusal: { class: "busy", reason: "busy", message: "Not now.", stage: "handler" } };
-/** Standing answers, a page at a time. */
-const ANSWERS = [
-  { answer: "a1", line: "ask", caller: "r:local.http", about: "drop_table", may_be_for_any: true },
-  { answer: "a2", line: "http", caller: "r:local.http", about: "Reach wttr.in over https, for GET requests", may_be_for_any: false },
-  { answer: "a3", line: "credential", caller: "Your Aqua", about: "OpenAI", may_be_for_any: false },
-];
 
 /** The page over a home that answers as `HELD` does, unless `answers` says otherwise, or `says` of one call. */
 async function shown(answers: Record<string, Json> = {}, may = () => true, says: (asked: Json) => Json | undefined = () => undefined) {
@@ -81,7 +50,7 @@ async function shown(answers: Record<string, Json> = {}, may = () => true, says:
     return asked.filter(({ t }) => t === "call").map(({ op, args }) => [op, args]);
   };
   // The page can be inspected after its reads finish, before its answer on dismissal.
-  const showing = showOwn(calls, forms, may);
+  const showing = showOwn(forms, may);
   await answer();
   const rows = () => page.all.filter((made) => made.getAttribute("class") === "row");
   /** Lets the guard of the page run out. */

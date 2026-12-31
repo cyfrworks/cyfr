@@ -160,7 +160,7 @@ Everything Teller opens or seals with a key pair goes through one HPKE helper (`
 
 A secret a person types is encrypted directly to Teller using HPKE, by the trusted host whose system surface took it, so neither `cyfrd` nor Prism's application ever handles the plaintext ([Prism](prism.md) §4.7).
 
-**Both trusted hosts seal, to the same bytes.** The browser host's kernel document seals with WebCrypto, which every supported browser offers for this suite on a home's secure origin. The native host seals in `prism-host`. For every kind a person can enter, both build the same message, byte for byte, and `teller_intake.json` holds both to it.
+**One piece of code seals, on both trusted hosts.** The kernel's form seals with WebCrypto, in the browser host's document on a home's secure origin and in the native host's system document on the program's own. For every kind a person can enter `teller_intake.json` holds it to the message, byte for byte.
 
 | Part | Value |
 |---|---|
@@ -369,7 +369,7 @@ Because Teller depends only on Prima, it builds independently with nothing to wa
 
 - **Frozen first:** `prima::teller` (jobs, answers, `Binding`), `prima::placement`, and `teller_wire.json`.
 - **For Sanctum, Opus, and Emissary:** `sanctum::testing::FakeCustody` speaks the same types in process, recording attachment requests and answering from a script.
-- **For both trusted hosts:** `teller_intake.json` holds an intake key and, for every kind a person can enter, its binding, its document, and the exact HPKE message for a fixed ephemeral key. The kernel document and `prism-host` each seal against it without a server, and are held to the same bytes.
+- **For both trusted hosts:** `teller_intake.json` holds an intake key and, for every kind a person can enter, its binding, its document, and the exact HPKE message for a fixed ephemeral key. The kernel's own code seals against it without a server, and is held to the same bytes.
 - **For a provider grant:** the return is pinned by `oauth_return.json` for both hosts, Emissary, and Sanctum ([Prism](prism.md) §4.8). Teller's part is `exchange` in `teller_wire.json`, the same for a `browser` and a `native` grant.
 - **For `cyfr-hostd` and Compose:** The command line is `cyfr-teller --dir <folder> --socket <path> --home-uid <uid> --locus-identities <file>`. Without the last, which a home with no Locus leaves out, nothing is disclosed. Exit codes are `0` for clean idle exit and `78` for a refused configuration. The subcommands that move a home (§4.8) print the `CYFR_*=` lines and exit with the codes that `teller_transfer.json` pins.
 - **Image self-check:** `cyfr-teller --self-test` seals, rewraps, and opens with a throwaway key and exits cleanly for container image checks.

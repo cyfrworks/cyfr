@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The desktop of slice.sh: prism-platform's own machine, with its login manager
-# and its keyring, and what a desktop has beside those: a window manager, the
-# tree its programs tell assistive programs of, WebKitGTK, and what this
-# machine's Chrome needs, which is laid in as the system's browser.
+# The desktop of slice.sh: prism-platform's own machine, with its login manager,
+# its keyring and what the app is run with, and what a desktop has beside those:
+# the tree its programs tell assistive programs of, and what this machine's
+# Chrome needs, which is laid in as the system's browser.
 ARG MACHINE
 FROM ${MACHINE}
+USER root
 
 RUN apt-get update \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -20,12 +21,10 @@ RUN apt-get update \
     libcups2t64 \
     libgbm1 \
     libnss3 \
-    libwebkit2gtk-4.1-0 \
     libxcomposite1 \
     libxdamage1 \
     libxrandr2 \
     libxres1 \
-    openbox \
     python3-gi \
     shared-mime-info \
     socat \
@@ -35,3 +34,6 @@ RUN apt-get update \
 COPY prism.desktop browser.desktop /usr/share/applications/
 COPY mimeapps.list /etc/xdg/mimeapps.list
 COPY browser.sh hand.py /
+
+# As in the machine it is made of: whoever starts it says that systemd is root.
+USER ada

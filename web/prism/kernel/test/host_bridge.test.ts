@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import { mock, test } from "node:test";
 
 import { may } from "../src/allow.ts";
-import { GUARD_MS } from "../src/cards.ts";
+import { GUARD_MS } from "../src/guard.ts";
 import { LIMITS, type ToHost, fault, faults, isWithinAPick, readToHost } from "../src/wire/port.ts";
 import { bridged } from "./bridged.ts";
 import { type FakeElement, type Json, settle, until, send } from "./fakes.ts";

@@ -7,7 +7,7 @@
 #
 # The machine it runs on is not to sleep. So the login manager's sleep starts a
 # program that waits, and run.sh lays a file over the kernel's own switch.
-FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS desktop
 
 RUN apt-get update \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -36,3 +36,23 @@ COPY start.sh seated.sh /
 
 STOPSIGNAL SIGRTMIN+3
 ENTRYPOINT ["/start.sh"]
+
+# Whoever starts it says that systemd is root (run.sh), which starts the bus,
+# polkit and the login manager. What is held to them runs as ada.
+USER ada
+
+# The desktop, with what the app itself is run with.
+FROM desktop AS app
+USER root
+RUN apt-get update \
+  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    bubblewrap \
+    libwebkit2gtk-4.1-0 \
+    openbox \
+    xdg-dbus-proxy \
+  && rm -rf /var/lib/apt/lists/*
+COPY sandbox.sh /sandbox.sh
+USER ada
+
+# What is built where no stage is named: the desktop alone.
+FROM desktop

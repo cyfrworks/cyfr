@@ -29,7 +29,7 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager as _, Resource, Webview};
 use tokio::sync::Notify;
 
-use crate::rest::{self, account, copy, grants, homes, open, pick, save};
+use crate::rest::{account, copy, grants, homes, open, pick, save};
 use crate::store::Kept;
 use crate::{links, windows};
 
@@ -229,6 +229,10 @@ impl Shell {
     /// The person quits, or there is no window to be had.
     pub fn quit(&self, code: i32) {
         self.quit.store(true, Ordering::Release);
+        #[cfg(target_os = "linux")]
+        if code == 0 {
+            self.app.state::<crate::sandbox::Sandbox>().is_well();
+        }
         self.app.exit(code);
     }
 
@@ -303,7 +307,7 @@ impl Shell {
             Act::NotFinished => grants::not_finished(self),
             Act::Mismatch { home, older } => homes::mismatch(self, &home, older),
             Act::Revoked { home, reason } => homes::revoked(self, &home, &reason),
-            Act::Submitted { number, submit, .. } => rest::submitted(self, number, submit),
+            Act::Add { page, address } => homes::add(self, page, &address),
             Act::Browse { asker, page } => open::link(self, asker, &page),
             Act::Copy { asker, text } => copy::copy(self, asker, &text),
             Act::Pick {
@@ -314,9 +318,6 @@ impl Shell {
             Act::Save { asker, saved } => save::ask(self, asker, &saved),
             Act::Agreed { asker } => save::agreed(self, asker),
             Act::GiveUp { asker } => save::give_up(self, asker),
-            Act::Compose { asker, .. } => {
-                self.with(|homes, _| homes.replied(asker, Err(Fault::NotGranted)));
-            }
             // What waits for it waits on, and is tried again once the program
             // is woken.
             Act::Unmade { .. } => {}

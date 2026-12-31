@@ -34,7 +34,6 @@ pub mod release;
 pub mod signin;
 pub mod sync;
 pub mod system;
-pub mod teller;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 pub mod transport;

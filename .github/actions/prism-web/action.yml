@@ -2,7 +2,7 @@
 # Copyright 2026 CYFR Works Inc.
 
 # What the desktop app shows, as the job `web` of the same run built it once
-# for every system, in web/prism/dist. The caller checks the repository out
+# for every system, in web/prism/native. The caller checks the repository out
 # first.
 name: What the desktop app shows
 description: Take the run's one build of web/prism, by its digest
@@ -25,6 +25,6 @@ runs:
       run: |
         set -euo pipefail
         shasum -a 256 -c <<<"$SHA256  web.tar"
-        rm -rf web/prism/dist
+        rm -rf web/prism/native
         tar -xf web.tar -C web/prism
         rm web.tar

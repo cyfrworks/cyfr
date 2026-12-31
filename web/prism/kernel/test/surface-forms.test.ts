@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// The kernel's own forms in the desktop app: every call goes by the host,
+// which lets each form make those of its row in the vectors' table and no
+// other, so a form that calls anything beside its row, or a row that has
+// what its form never calls, fails here.
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+import { fixtureId } from "../../test/fixture-names.ts";
+import { GUARD_MS } from "../src/guard.ts";
+import { type FakeElement, type Json, settle, until } from "./fakes.ts";
+import { ANSWERS, HELD } from "./held.ts";
+import { reads } from "./stub-roster.ts";
+import { alice, surfaced, vectors } from "./surfaced.ts";
+
+const ACCOUNTS = "accounts.example";
+const { intake } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/teller_intake.json", import.meta.url), "utf8"));
+const KEY = "sk-typed-by-a-person";
+const refused = (reason: string, message = "No.") => ({ refusal: { class: "conflict", reason, message, stage: "handler" } });
+
+/** What a home there is one of everything in answers. */
+const ANSWER: Record<string, (args: Json) => Json> = {
+  "vault.intake": () => ({ intake: { home: "abcdefghijklmnop", athanor: fixtureId("ath", 1), ...intake } }),
+  "vault.providers": () => ({ providers: { providers: [{ provider: "github.com" }], more: false } }),
+  "registry.inspect": (args) => reads("registry.inspect", args)!,
+  "shared_thread.everyone": (args) => reads("shared_thread.everyone", args)!,
+  "shared_thread.list": () => ({ threads: { more: false, threads: [] } }),
+  "athanor.get": (args) => reads("athanor.get", args)!,
+  "system.answers": ({ after }) => ({ answers: after ? { answers: ANSWERS.slice(1), more: false } : { answers: [ANSWERS[0]], more: true } }),
+  "invitation.create": () => ({ invited: { code: "K7Q2M", expires_at: Date.UTC(2027, 0, 7) } }),
+};
+const CREDENTIAL = { entry: fixtureId("ent", 1), name: "OpenAI", kind: "api_key", hosts: ["api.openai.com"], state: "live", shareable: "now", disclosable: false, revision: 1 };
+const LISTS = (args: Json) => (args.entry ? { entry: { entry: { ...CREDENTIAL, destination: { hosts: ["api.openai.com"], scheme: "https", port: 443, methods: ["POST"], paths: [] }, placement: "authorization: Bearer {}" } } } : { entries: { more: false, entries: [CREDENTIAL, { ...CREDENTIAL, entry: fixtureId("ent", 2), name: "Bot", kind: "chat", shareable: undefined }] } });
+
+/** A form that is open over a home that answers all it reads, unless `answers` says otherwise. */
+async function opened(form: string, { more = {}, answers = {} }: { more?: Json; answers?: Record<string, (args: Json) => Json | undefined> } = {}) {
+  const calls: Json[] = [];
+  let silent = false;
+  const surface = surfaced((said) => {
+    if (said.t !== "call") return;
+    calls.push(said);
+    const came = answers[said.op] ? answers[said.op]!(said.args) : { ok: ANSWER[said.op]?.(said.args) ?? HELD[said.op] ?? { done: {} } };
+    if (came && !silent) queueMicrotask(() => surface.says({ t: "ret", token: said.token, id: said.id, ...came }));
+  });
+  const token = surface.shows({ t: "page", page: { page: "form", form, accounts: ACCOUNTS, ...more } });
+  await settle();
+  // What was drawn once its home had answered waits anew.
+  surface.wait(GUARD_MS);
+  const fields = (tag: string) => surface.form().querySelectorAll(tag);
+  /** Chooses `value` in the first list that offers it. */
+  const choose = async (value: string) => {
+    const list = fields("select").find((made) => made.querySelectorAll("option").some((option) => option.getAttribute("value") === value)) as FakeElement;
+    list.value = value;
+    list.dispatch("change");
+    await settle();
+    // Other fields stand there now, and all waits anew.
+    surface.wait(GUARD_MS);
+  };
+  /** Types into the fields that ask for something, each by what it is called. */
+  const types = (typed: Record<string, string>) => {
+    for (const [label, text] of Object.entries(typed)) {
+      const field = fields("label").find((made) => made.textContent.startsWith(label))!.querySelectorAll("input, textarea")[0] as FakeElement;
+      field.value = text;
+      field.dispatch("input");
+    }
+  };
+  const press = async (label: string) => {
+    surface.button(label).click();
+    await settle();
+    surface.wait(GUARD_MS);
+  };
+  return { ...surface, token, calls, fields, choose, types, press, silence: () => void (silent = true) };
+}
+const listing = { "vault.list": (args: Json) => ({ ok: LISTS(args) }) };
+
+/** Every way there is through each form, which between them make every call it has. */
+const WAYS: Record<string, () => Promise<Json[]>> = {
+  async secret() {
+    const key = await opened("secret");
+    key.types({ Name: "OpenAI", Secret: KEY, Hosts: "api.openai.com" });
+    await key.press("Continue");
+    await until(() => key.calls.length === 2);
+    const account = await opened("secret");
+    await account.choose("oauth");
+    account.types({ Name: "GitHub", Hosts: "api.github.com" });
+    await account.press("Continue");
+    const registry = await opened("secret");
+    await registry.choose("registry");
+    const again = await opened("secret", { more: { entry: CREDENTIAL.entry }, answers: listing });
+    assert.match(again.form().textContent, /Replace “OpenAI”/);
+    return [key, account, registry, again].flatMap(({ calls }) => calls);
+  },
+  async pair() {
+    const own = await opened("pair", { answers: listing });
+    await own.choose("external");
+    own.types({ Name: "My script" });
+    await own.press("Continue");
+    const bot = await opened("pair", { answers: listing });
+    await bot.press("Continue");
+    return [own, bot].flatMap(({ calls }) => calls);
+  },
+  async share() {
+    const shared = await opened("share", { answers: listing });
+    await shared.choose(CREDENTIAL.entry);
+    await shared.choose("everyone");
+    await shared.press("Continue");
+    return shared.calls;
+  },
+  async security() {
+    const first = await opened("security");
+    const rows = first.form().all.filter((made) => made.getAttribute("class") === "row").length;
+    await first.press("Invite someone");
+    first.types({ "Who it is for": "Sam" });
+    await first.press("Continue");
+    const calls = [...first.calls];
+    for (let row = 0; row < rows; row++) {
+      for (let nth = 0; nth < 2; nth++) {
+        const page = await opened("security");
+        page.form().all.filter((made) => made.getAttribute("class") === "row")[row]?.querySelectorAll("button")[nth]?.click();
+        await settle();
+        calls.push(...page.calls);
+      }
+    }
+    return calls;
+  },
+};
+
+for (const { form, operations } of vectors.forms as { form: string; operations: string[] }[]) {
+  test(`the form ${form} makes every call of its row, and none beside`, async () => {
+    const calls = await WAYS[form]!();
+    assert.deepEqual([...new Set(calls.map(({ op }) => op))].sort(), operations);
+  });
+}
+
+test("there is a way for every form of the table, and a form for every way", () => {
+  assert.deepEqual(vectors.forms.map(({ form }: Json) => form).sort(), Object.keys(WAYS).sort());
+});
+
+test("a secret is sealed in this window: the host is handed what is sealed and never what was typed, and nothing is left of it", async () => {
+  const { types, press, calls, answered, form, token } = await opened("secret");
+  types({ Name: "OpenAI", Secret: KEY, Hosts: "api.openai.com" });
+  const field = form().querySelectorAll("input").find((made) => made.getAttribute("type") === "password") as FakeElement;
+  await press("Continue");
+  await until(() => calls.some(({ op }) => op === "vault.put"));
+  await settle();
+  const { args, id } = calls.at(-1)!;
+  assert.deepEqual([args.name, args.kind, args.sealed.kid, id > calls[0]!.id], ["OpenAI", "api_key", intake.kid, true]);
+  assert.equal(JSON.stringify(answered).includes(KEY), false);
+  // It was stored, so the form is over, which the host is told once.
+  assert.deepEqual([field.value, form().open, answered.filter(({ t }) => t === "closed")], ["", false, [{ t: "closed", token }]]);
+});
+
+test("an account is connected by a page that brings its person back to the app, whose address the host alone has", async () => {
+  const url = "https://github.com/login/oauth/authorize?state=n.x";
+  const { choose, types, press, calls } = await opened("secret");
+  await choose("oauth");
+  types({ Name: "GitHub", Hosts: "api.github.com" });
+  await press("Continue");
+  assert.equal(calls.at(-1)?.args.returns, "native");
+  const signed = await opened("secret", { more: { done: { op: "vault.authorize", args: { ...calls.at(-1)!.args }, title: "Connect an account", ok: { authorizing: { entry: CREDENTIAL.entry, url, expires_at: 1 } } } } });
+  assert.match(signed.form().textContent, /Sign in at github\.com.*at github\.com\. You come back here after it\./);
+  await signed.press("Continue");
+  assert.deepEqual(signed.answered, [{ t: "visit", token: signed.token }]);
+  assert.match(signed.form().textContent, /Go on in your browser.*Your browser brings you back here after it\./);
+  await signed.press("Close");
+  assert.deepEqual(signed.answered.at(-1), { t: "closed", token: signed.token });
+});
+
+test("what a signed call came to is said in the browser's words, at the home's own address, and copied by the host", async () => {
+  const done = { op: "invitation.create", args: { label: "Sam" }, title: "Invite Sam", ok: { invited: { code: "K7Q2M", expires_at: Date.UTC(2027, 0, 7) } } };
+  const { form, press, answered, says, token } = await opened("security", { more: { done } });
+  assert.match(form().textContent, new RegExp(`Send them this link.*${alice.origin}/invite#K7Q2M`));
+  await press("Copy");
+  const { id, ...copy } = answered.at(-1)!;
+  assert.deepEqual(copy, { t: "copy", text: `${alice.origin}/invite#K7Q2M`, token });
+  says({ t: "ret", token, id, ok: {} });
+  await settle();
+  assert.match(form().textContent, /Copied\./);
+  await press("Copy");
+  says({ t: "ret", token, id: answered.at(-1)!.id, ...refused("not_copied") });
+  await settle();
+  assert.match(form().textContent, /This app did not let that be copied\./);
+  const no = await opened("share", { more: { done: { op: "share.create", args: {}, title: "Share OpenAI", ...refused("stale", "It changed.") } } });
+  assert.match(no.form().textContent, /That was not done.*It changed\./);
+});
+
+test("the list of sign-ins is read anew as the host says that it moved, and said to be old while it cannot be heard", async () => {
+  const { form, says, calls, token } = await opened("security");
+  const read = () => calls.filter(({ op }) => op === "session.list").length;
+  const before = read();
+  says({ t: "changes", token, lost: true });
+  assert.match(form().textContent, /This list may be out of date\./);
+  says({ t: "changes", token, lost: false });
+  await settle();
+  assert.deepEqual([read(), form().textContent.includes("out of date")], [before + 1, false]);
+  assert.match(form().textContent, /at https:\/\/home\.example, this app/);
+});
+
+test("signing out of the app stands on its Security page, and is asked of the host", async () => {
+  const { press, answered, token } = await opened("security");
+  await press("Sign out of this app");
+  assert.deepEqual(answered.at(-1), { t: "sign_out", token });
+});
+
+test("a form says that it reads, is called off meanwhile, and says so where its home could not be read", async () => {
+  const reading = await opened("share", { answers: { "vault.list": () => undefined } });
+  assert.match(reading.form().textContent, /Share.*Reading…/);
+  await reading.press("Cancel");
+  assert.deepEqual([reading.answered.at(-1), reading.form().open], [{ t: "closed", token: reading.token }, false]);
+  const none = await opened("pair", { answers: { "vault.list": () => refused("unavailable") } });
+  assert.match(none.form().textContent, /Your CYFR could not be read\./);
+});
+
+test("what a form began is asked under its own token, and of nobody once it is gone", async () => {
+  const { types, press, calls, silence, says, token, answered, shows, form } = await opened("secret");
+  silence();
+  types({ Name: "OpenAI", Secret: KEY, Hosts: "api.openai.com" });
+  await press("Continue");
+  const [{ id }] = calls as [Json];
+  // Its session is over before the key to seal to came, and another form stands there by then.
+  says({ t: "close", token, why: "revoked" });
+  const next = shows({ t: "page", page: { page: "form", form: "pair", accounts: ACCOUNTS } });
+  says({ t: "ret", token, id, ok: ANSWER["vault.intake"]!({}) });
+  says({ t: "ret", token: next, id, ok: ANSWER["vault.intake"]!({}) });
+  await settle();
+  assert.deepEqual([calls.map(({ op }) => op), form().textContent.includes("Pair a chat")], [["vault.intake", "vault.list"], true]);
+  assert.equal(JSON.stringify(answered).includes(KEY), false);
+});
+
+test("a card takes the place of the form whose call it is for, and what was signed for is at work until it is said how it ended", async () => {
+  const { types, press, says, token, card, form, shows, answered } = await opened("secret", { answers: { "vault.put": () => undefined } });
+  types({ Name: "OpenAI", Secret: KEY, Hosts: "api.openai.com" });
+  await press("Continue");
+  await until(() => answered.some(({ op }) => op === "vault.put"));
+  says({ t: "close", token, why: "answered" });
+  assert.equal(form().open, false);
+  shows({ t: "card", card: vectors.exchanges[0].steps[0].card });
+  assert.deepEqual([card.open, form().open], [true, false]);
+  shows({ t: "page", page: { page: "works", lost: false } });
+  form().dispatch("cancel");
+  assert.match(form().textContent, /Your CYFR is doing what you signed for/);
+  shows({ t: "page", page: { page: "works", lost: true } });
+  assert.match(form().textContent, /Reconnecting…/);
+  shows({ t: "page", page: { page: "form", form: "secret", accounts: ACCOUNTS, done: { op: "vault.put", args: { name: "OpenAI" }, title: "Store this credential", ok: { stored: {} } } } });
+  assert.match(form().textContent, /Stored.*OpenAI/);
+  assert.equal(answered.some(({ t }) => t === "closed"), false);
+});

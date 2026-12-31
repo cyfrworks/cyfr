@@ -19,6 +19,6 @@ made_of() { (cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha
 machine="$root/apps/prism/platform/proof/linux"
 base="cyfr-prism-platform:$(made_of "$machine")"
 desk="cyfr-prism-app:$(printf '%s %s' "$base" "$(made_of "$here")" | sha256sum | cut -c1-16)"
-docker build --quiet --tag "$base" "$machine" >/dev/null
+docker build --quiet --target app --tag "$base" "$machine" >/dev/null
 docker build --quiet --tag "$desk" --build-arg "MACHINE=$base" "$here" >/dev/null
 exec node "$here/proof.mjs" "$PRISM_APP" "$desk" "$@"
