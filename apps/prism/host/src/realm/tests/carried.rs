@@ -5,6 +5,7 @@
 //! whatever ended between: the session, the application's page, or the way
 //! the answer comes by.
 
+use prima::Stage;
 use prima::op::Replay;
 
 use super::*;
@@ -23,6 +24,8 @@ enum Way {
     Mute,
     /// It answers, and has yet to show its cards.
     Unshown,
+    /// It shows its cards, and answers only once it is asked something more.
+    Late,
 }
 
 /// Alice's home, which asks for a signature as a real one does (`sanctum`,
@@ -32,14 +35,27 @@ enum Way {
 /// card is done once that was signed, once under its key, and any other is
 /// answered with the card that waits for it. A new reading of its cards is told
 /// of those that wait and of no other, and one that goes on of each change.
+///
+/// In trouble of its own it takes no call, and says so of each. What it began
+/// it does to the end, whether or not anybody waits, and says meanwhile that it
+/// is at it.
 struct Signing {
     way: Way,
     cards: Vec<Waits>,
     /// What was done, by the key it was asked under.
     done: Vec<Json>,
+    /// The same of what was begun and is not done.
+    begun: Vec<Json>,
+    /// It takes a while for what it does.
+    is_slow: bool,
+    /// What it cannot take a call for just now.
+    trouble: Option<Class>,
+    /// The answers that are late, each with the reading of its cards there was.
+    late: Vec<(Option<Json>, Json)>,
     /// It does what it is asked without a signature.
     is_open: bool,
-    /// What it answers what it does with.
+    /// What it answers what it does with. Every fifth call of the application's
+    /// comes to nothing, and it says so.
     answer: Json,
 }
 
@@ -48,6 +64,8 @@ struct Waits {
     until: Millis,
     signed: Option<Millis>,
     is_spent: bool,
+    /// It was signed in this app.
+    is_here: bool,
     /// The reading that was told that it waits.
     told_in: Option<Json>,
 }
@@ -68,6 +86,10 @@ impl Signing {
             way: Way::Whole,
             cards: Vec::new(),
             done: Vec::new(),
+            begun: Vec::new(),
+            is_slow: false,
+            trouble: None,
+            late: Vec::new(),
             is_open: false,
             answer: json!({"ok": {"stored": {}}}),
         }
@@ -78,10 +100,23 @@ impl Signing {
         usize::from((1..=250).find(is_it).expect("a card of this home")) - 1
     }
 
+    /// The last reading of its cards that the app began.
+    fn reading(app: &App) -> Option<Json> {
+        let mut sent = app.sent["alice"].iter().rev();
+        let reading = sent.find(|it| it["stream"] == CARDS)?;
+        Some(reading["id"].clone())
+    }
+
     /// Takes everything the app sent, until there is nothing more.
     fn serves(&mut self, app: &mut App) {
+        // An answer comes over the line it was asked on, or not at all.
+        for (reading, ret) in std::mem::take(&mut self.late) {
+            if reading == Self::reading(app) {
+                app.says("alice", &ret);
+            }
+        }
         loop {
-            if self.way == Way::Whole {
+            if matches!(self.way, Way::Whole | Way::Late) {
                 self.shows(app);
             }
             let sent = app.sent.get_mut("alice").unwrap();
@@ -92,24 +127,42 @@ impl Signing {
             if self.way == Way::Cut {
                 continue;
             }
-            let answer = self.answers(&call, app.now().wall);
-            if self.way != Way::Mute {
-                let mut ret = json!({"t": "ret", "id": call["id"]});
-                for (member, value) in answer.as_object().unwrap() {
-                    ret[member] = value.clone();
-                }
-                app.says("alice", &ret);
+            let Some(answer) = self.answers(&call, app.now().wall) else {
+                continue;
+            };
+            let mut ret = json!({"t": "ret", "id": call["id"]});
+            for (member, value) in answer.as_object().unwrap() {
+                ret[member] = value.clone();
+            }
+            match self.way {
+                Way::Cut | Way::Mute => {}
+                Way::Late => self.late.push((Self::reading(app), ret)),
+                Way::Whole | Way::Unshown => app.says("alice", &ret),
             }
         }
     }
 
+    /// Time goes by at a home that is there: it says so, and takes what it is
+    /// sent meanwhile.
+    fn rests(&mut self, app: &mut App, ms: Millis) {
+        for _ in 0..ms.div_ceil(2_000) {
+            app.pass(2_000);
+            app.says("alice", &json!({"t": "ping"}));
+            self.serves(app);
+        }
+    }
+
+    /// What it began is done.
+    fn ends(&mut self) {
+        self.done.append(&mut self.begun);
+    }
+
     /// Tells the reading of its cards there is now what it was not told yet.
     fn shows(&mut self, app: &mut App) {
-        let mut sent = app.sent["alice"].iter().rev();
-        let Some(reading) = sent.find(|it| it["stream"] == CARDS) else {
+        let (reading, now) = (Self::reading(app), app.now().wall);
+        if reading.is_none() {
             return;
-        };
-        let (reading, now) = (Some(reading["id"].clone()), app.now().wall);
+        }
         for nth in 1..=self.cards.len() {
             let it = &mut self.cards[nth - 1];
             let (waits, is_told) = (it.waits(now), it.told_in == reading);
@@ -133,23 +186,31 @@ impl Signing {
         }
     }
 
-    fn answers(&mut self, call: &Json, now: Millis) -> Json {
+    /// What it answers, or nothing while it is at it.
+    fn answers(&mut self, call: &Json, now: Millis) -> Option<Json> {
+        if let Some(class) = self.trouble {
+            return Some(trouble(class));
+        }
         if call["op"] == SETTLE {
             let card = &mut self.cards[Self::nth_of(&call["args"]["card"])];
             if !card.waits(now) {
-                return refuses("card_settled");
+                return Some(refuses("card_settled"));
             }
             assert_eq!(call["args"]["verdict"], "sign");
             assert!(call["args"]["signed"].is_string());
-            card.signed = Some(now);
-            return json!({"ok": {"settled": {}}});
+            (card.signed, card.is_here) = (Some(now), true);
+            return Some(json!({"ok": {"settled": {}}}));
+        }
+        if self.begun.contains(&call["idem"]) {
+            let still = Refusal::new(Class::Unavailable, STILL_AT_WORK, "Still at it.");
+            return Some(refusal(still.at(Stage::Once)));
         }
         if self.done.contains(&call["idem"]) {
             let op = Catalog::GENERATED.operation(call["op"].as_str().unwrap());
             if op.unwrap().replay == Replay::Never {
-                return refuses("already_answered");
+                return Some(refuses("already_answered"));
             }
-            return self.answer.clone();
+            return Some(self.says_of(call));
         }
         let of = [call["op"].clone(), call["args"].clone()];
         let named = call.get("confirmation").map(Self::nth_of);
@@ -160,8 +221,12 @@ impl Signing {
             is_good && !std::mem::replace(&mut card.is_spent, is_good)
         });
         if is_signed || self.is_open {
+            if self.is_slow {
+                self.begun.push(call["idem"].clone());
+                return None;
+            }
             self.done.push(call["idem"].clone());
-            return self.answer.clone();
+            return Some(self.says_of(call));
         }
         let its = |it: &Waits| it.of == of && it.waits(now);
         let nth = self.cards.iter().position(its).unwrap_or_else(|| {
@@ -170,17 +235,49 @@ impl Signing {
                 until: now + WAITS_MS,
                 signed: None,
                 is_spent: false,
+                is_here: false,
                 told_in: None,
             });
             self.cards.len() - 1
         });
-        needs(u8::try_from(nth + 1).unwrap())
+        Some(needs(u8::try_from(nth + 1).unwrap()))
+    }
+
+    fn says_of(&self, call: &Json) -> Json {
+        if is_for_nothing(&call["args"]["n"]) {
+            return for_nothing();
+        }
+        self.answer.clone()
     }
 
     /// Everything that was asked is done, once, for the one card there was.
     fn did_it_once(&self) {
         assert_eq!((self.done.len(), self.cards.len()), (1, 1));
     }
+}
+
+fn refusal(why: Refusal) -> Json {
+    json!({"refusal": GateRejection::from(why)})
+}
+
+/// What a home in trouble of its own says of a call that it did not take.
+fn trouble(class: Class) -> Json {
+    refusal(Refusal::new(class, Reason::new("not_now"), "Not now.").at(Stage::Room))
+}
+
+/// What the owner of a call says of one that came to nothing, though its class
+/// is one of trouble.
+fn for_nothing() -> Json {
+    let reason = Reason::new("signature_not_published");
+    refusal(Refusal::new(
+        Class::Unavailable,
+        reason,
+        "It is public, and its signature is not.",
+    ))
+}
+
+fn is_for_nothing(n: &Json) -> bool {
+    n.as_u64().is_some_and(|n| n % 5 == 0)
 }
 
 /// A call of the application's that is signed for.
@@ -238,6 +335,30 @@ impl App {
         assert!(self.shown["card"].is_object(), "{}", self.shown);
         self.verdict("sign");
         self.attends();
+    }
+
+    /// The application asked `home` for what is signed for.
+    fn creates(home: &mut Signing) -> Self {
+        let mut app = Self::live();
+        app.app(&asks(1));
+        home.serves(&mut app);
+        app
+    }
+
+    /// The person signs the card that is presented, and the home takes that and
+    /// no more.
+    fn signs_for(&mut self, home: &mut Signing) {
+        self.signs_it();
+        let settles = self.frame("alice", "call");
+        let answer = home.answers(&settles, self.now().wall).unwrap();
+        assert_eq!(answer, json!({"ok": {"settled": {}}}));
+        self.says("alice", &json!({"t": "ret", "id": settles["id"], "ok": {}}));
+    }
+
+    /// How many calls alice's home has yet to say something of.
+    fn owes(&self) -> usize {
+        let alices = &self.homes.homes[self.homes.at(&origin("alice")).unwrap()];
+        alices.owed.len() + alices.errands.len()
     }
 
     /// What the page that is presented says was stored.
@@ -299,7 +420,7 @@ fn a_lock_between_any_two_steps_loses_nothing_that_was_signed_for() {
                 // The home takes the signature, and the call after it goes
                 // where `way` says.
                 let settles = app.frame("alice", "call");
-                home.answers(&settles, app.now().wall);
+                home.answers(&settles, app.now().wall).unwrap();
                 app.says("alice", &json!({"t": "ret", "id": settles["id"], "ok": {}}));
                 home.way = way;
             }
@@ -499,7 +620,7 @@ fn what_is_made_once_is_made_once_whatever_the_lock_took_with_it() {
             }
             if at == 2 {
                 let settles = app.frame("alice", "call");
-                home.answers(&settles, app.now().wall);
+                home.answers(&settles, app.now().wall).unwrap();
                 app.says("alice", &json!({"t": "ret", "id": settles["id"], "ok": {}}));
                 home.way = way;
             }
@@ -538,6 +659,204 @@ fn what_is_made_once_is_made_once_whatever_the_lock_took_with_it() {
     assert_eq!((done.get("title"), home.done.len()), (None, 1));
 }
 
+/// Trouble of the home's own, and that it is still at it, say nothing of what
+/// became of a call. It is asked again, and the card it has is this app's own
+/// meanwhile: signed, it is made at once.
+#[test]
+fn an_answer_that_says_nothing_of_a_call_does_not_end_it() {
+    let begins: [fn(&mut Signing) -> App; 2] = [App::stores, App::creates];
+    let troubles = Class::ALL.into_iter().filter(|it| it.is_trouble());
+    for (class, begins) in troubles.flat_map(|class| begins.map(|begins| (class, begins))) {
+        let mut home = Signing::new();
+        let mut app = begins(&mut home);
+        home.trouble = Some(class);
+        app.locks_for(1_000, 2);
+        home.serves(&mut app);
+        assert!(!app.is_own(), "{class:?}");
+        home.trouble = None;
+        app.signs_for(&mut home);
+        home.trouble = Some(class);
+        home.serves(&mut app);
+        // One line says so, and nobody that it was not done.
+        let line = json!({"page": "works", "later": true});
+        assert_eq!(app.shown["page"], line, "{class:?}");
+        app.told();
+        home.rests(&mut app, 60_000);
+        assert_eq!((app.owes(), home.done.len()), (1, 0));
+        assert_eq!(app.shown["page"], line, "{class:?}");
+        home.trouble = None;
+        home.rests(&mut app, 30_000);
+        home.did_it_once();
+        assert_eq!(app.owes(), 0);
+        assert!(is_told_signed(&mut app) && !app.shown["page"]["notice"].is_string());
+    }
+}
+
+/// It is asked again after a while that grows, and in ten minutes not more
+/// often than a home that is busy can bear.
+#[test]
+fn what_is_asked_again_is_asked_later_each_time() {
+    let mut home = Signing::new();
+    let mut app = App::stores(&mut home);
+    app.signs_for(&mut home);
+    let mut asked = Vec::new();
+    for second in 0..600_u64 {
+        app.pass(1_000);
+        app.says("alice", &json!({"t": "ping"}));
+        let sent = app.sent.get_mut("alice").unwrap();
+        let is_call = |it: &Json| it["t"] == "call";
+        let (calls, rest): (VecDeque<_>, _) = std::mem::take(sent).into_iter().partition(is_call);
+        *sent = rest;
+        for call in calls {
+            asked.push(second);
+            let mut ret = trouble(Class::RateLimited);
+            (ret["t"], ret["id"]) = ("ret".into(), call["id"].clone());
+            app.says("alice", &ret);
+        }
+    }
+    let waits: Vec<_> = asked.windows(2).map(|it| it[1] - it[0]).collect();
+    assert!((20..45).contains(&asked.len()), "{waits:?}");
+    let mut last = waits.iter().rev().take(5);
+    assert!(last.all(|it| (14..=31).contains(it)), "{waits:?}");
+}
+
+/// A home does what it began though nobody waits, and is asked until it says
+/// what became of it: a lock in the middle of a publication ends nothing.
+#[test]
+fn what_the_home_is_still_at_is_asked_again_until_it_is_done() {
+    let begins: [fn(&mut Signing) -> App; 2] = [App::stores, App::creates];
+    for (by_app, begins) in [false, true].into_iter().zip(begins) {
+        let mut home = Signing::new();
+        let mut app = begins(&mut home);
+        home.is_slow = true;
+        app.signs_it();
+        home.serves(&mut app);
+        assert_eq!(home.begun.len(), 1);
+        app.locks_for(1_000, 2);
+        home.serves(&mut app);
+        assert_eq!(app.shown["page"], json!({"page": "works"}));
+        home.rests(&mut app, 120_000);
+        assert_eq!((app.owes(), home.done.len()), (1, 0));
+        home.ends();
+        app.told();
+        home.rests(&mut app, 60_000);
+        home.did_it_once();
+        assert!(is_told_signed(&mut app) && app.owes() == 0);
+        assert_eq!(app.homes.surface.is_open(), !by_app);
+        assert!(by_app || app.is_stored());
+    }
+}
+
+/// What the owner of a call says is the last word on it, whatever its class: a
+/// version that is public without its signature is said to be that, once.
+#[test]
+fn what_the_owner_of_a_call_refused_is_not_asked_again() {
+    let mut home = Signing::new();
+    home.answer = for_nothing();
+    let mut app = App::stores(&mut home);
+    app.signs_it();
+    home.serves(&mut app);
+    let done = &app.shown["page"]["done"]["refusal"];
+    assert_eq!(done["reason"], "signature_not_published");
+    assert_eq!(app.owes(), 0);
+
+    // The same of a call whose page is gone.
+    let mut home = Signing::new();
+    home.answer = for_nothing();
+    let mut app = App::creates(&mut home);
+    app.locks_for(1_000, 2);
+    home.serves(&mut app);
+    app.signs_it();
+    home.serves(&mut app);
+    let page = &app.shown["page"];
+    assert_eq!(page["notice"], "undone");
+    assert_eq!(page["refusal"]["reason"], "signature_not_published");
+    assert_eq!(app.owes(), 0);
+}
+
+/// Whoever signed for what cannot be done just now lets go of it: it is asked
+/// no more, and the application hears why. One that is on its way just then may
+/// be done, and that is what it hears.
+#[test]
+fn what_cannot_be_done_just_now_is_let_go_of() {
+    let begins: [fn(&mut Signing) -> App; 2] = [App::stores, App::creates];
+    for (by_app, begins) in [false, true].into_iter().zip(begins) {
+        for is_on_its_way in [false, true] {
+            let mut home = Signing::new();
+            let mut app = begins(&mut home);
+            app.signs_for(&mut home);
+            home.trouble = Some(Class::Unavailable);
+            home.serves(&mut app);
+            // It is asked again soon at first, and then after seconds.
+            if !is_on_its_way {
+                home.rests(&mut app, 20_000);
+            }
+            app.told();
+            app.submits(&json!({"page": "works", "act": {"let_go": {}}}));
+            assert_eq!(
+                app.sent["alice"].iter().any(|it| it["t"] == "call"),
+                is_on_its_way
+            );
+            assert!(!app.homes.surface.is_open());
+            assert_eq!(app.owes(), 0);
+            let told = app.told();
+            let ret = told.iter().find(|it| it["msg"]["t"] == "ret");
+            let reason = ret.map(|it| it["msg"]["refusal"]["reason"].as_str().unwrap());
+            let why = if is_on_its_way {
+                "uncertain"
+            } else {
+                "not_now"
+            };
+            assert_eq!(reason, by_app.then_some(why));
+            home.serves(&mut app);
+            home.trouble = None;
+            home.rests(&mut app, 60_000);
+            assert_eq!(home.done.len(), 0);
+        }
+    }
+}
+
+/// The line is closed, and stays so: it is asked again all the same, and how it
+/// ended is said.
+#[test]
+fn a_line_that_was_closed_comes_back_with_how_it_ended_alone() {
+    let mut home = Signing::new();
+    let mut app = App::stores(&mut home);
+    app.signs_for(&mut home);
+    home.trouble = Some(Class::Unavailable);
+    home.serves(&mut app);
+    app.closes();
+    home.rests(&mut app, 40_000);
+    assert!(!app.homes.surface.is_open());
+    home.trouble = None;
+    home.rests(&mut app, 60_000);
+    assert!(app.is_stored(), "{}", app.shown);
+}
+
+/// The card is there before the answer that names it, and may be signed by
+/// then, or refused.
+#[test]
+fn a_card_that_is_over_before_its_call_is_answered_is_not_lost() {
+    for is_signed in [true, false] {
+        let mut home = Signing::new();
+        home.way = Way::Late;
+        let mut app = App::creates(&mut home);
+        if is_signed {
+            app.signs_for(&mut home);
+        } else {
+            app.verdict("cancel");
+            app.answers("alice", SETTLE, &json!({"ok": {}}));
+        }
+        home.way = Way::Whole;
+        app.told();
+        home.serves(&mut app);
+        assert_eq!(home.done.len(), usize::from(is_signed));
+        assert_eq!(app.owes(), 0);
+        let told = app.told();
+        assert!(told.iter().any(|it| it["msg"]["t"] == "ret"));
+    }
+}
+
 /// It is kept for whoever is signed in at a home that lets them in, and for
 /// nobody after them: let in again, they are asked for nothing and nothing is
 /// made.
@@ -560,7 +879,7 @@ fn nothing_is_kept_for_whoever_signs_in_next() {
         app.done(acts);
         let alices = &app.homes.homes[0];
         assert_eq!(alices.home, origin("alice"));
-        assert!(alices.held.is_empty() && alices.owed.is_empty() && alices.errands.is_empty());
+        assert!(alices.owed.is_empty() && alices.errands.is_empty() && alices.due.is_none());
         app.sent.get_mut("alice").unwrap().clear();
         app.connects("alice", ACT, 2);
         let calls = app.sent["alice"].iter().filter(|it| it["t"] == "call");
@@ -588,6 +907,10 @@ impl Dice {
             self.0 ^= if left { self.0 << by } else { self.0 >> by };
         }
         self.0 % sides
+    }
+
+    fn nth(&mut self, of: usize) -> usize {
+        usize::try_from(self.of(of as u64)).unwrap()
     }
 }
 
@@ -646,14 +969,18 @@ fn in_every_order_what_was_signed_for_is_done_once_or_spoken_of() {
         DeviceState::Suspended,
         DeviceState::KeyLocked,
     ];
+    let troubles: Vec<_> = Class::ALL
+        .into_iter()
+        .filter(|it| it.is_trouble())
+        .collect();
     let mut signed = 0;
     for seed in 1..=350_u64 {
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let (mut home, mut app) = (Signing::new(), App::live());
         let (mut session, mut asked, mut heard) = (1, 0, Vec::new());
         let (mut is_in, mut is_alice) = (true, true);
-        for _ in 0..40 {
-            match dice.of(14) {
+        for _ in 0..50 {
+            match dice.of(17) {
                 0 | 1 if is_in && is_alice && asked < 12 => {
                     let epoch = app.homes.realm().unwrap().bridge.epoch();
                     let generation = app.homes.generation;
@@ -663,13 +990,13 @@ fn in_every_order_what_was_signed_for_is_done_once_or_spoken_of() {
                 }
                 2..=4 if is_in => home.serves(&mut app),
                 5 if is_in => {
-                    home.way = if dice.of(2) == 0 { Way::Cut } else { Way::Mute };
+                    home.way = [Way::Cut, Way::Mute, Way::Late][dice.nth(3)];
                     home.serves(&mut app);
                     home.way = Way::Whole;
                 }
                 6 | 7 if is_in => app.tries_to_sign(dice.of(5) > 0),
                 8 if is_in => {
-                    app.enters(LOCKS[usize::try_from(dice.of(3)).unwrap()]);
+                    app.enters(LOCKS[dice.nth(3)]);
                     is_in = false;
                 }
                 8 => app.enters(DeviceState::Suspended),
@@ -704,6 +1031,10 @@ fn in_every_order_what_was_signed_for_is_done_once_or_spoken_of() {
                         card.signed = Some(now);
                     }
                 }
+                // As often as not it is well.
+                14 => home.trouble = troubles.get(dice.nth(16)).copied(),
+                15 => home.is_slow = !home.is_slow,
+                16 => home.ends(),
                 _ => {}
             }
             if is_in {
@@ -717,13 +1048,15 @@ fn in_every_order_what_was_signed_for_is_done_once_or_spoken_of() {
         }
         // An answer that was lost comes over a new connection alone.
         app.reconnects("alice", ACT, session);
+        (home.trouble, home.is_slow) = (None, false);
+        home.ends();
         let mut still = 0;
-        for _ in 0..60 {
+        for _ in 0..90 {
             app.stays_in(session);
-            home.serves(&mut app);
+            home.rests(&mut app, 2_000);
             app.hears(&mut heard);
             app.tries_to_sign(true);
-            still = if app.homes.surface.is_open() {
+            still = if app.homes.surface.is_open() || app.homes.homes[0].due.is_some() {
                 0
             } else {
                 still + 1
@@ -745,8 +1078,11 @@ fn in_every_order_what_was_signed_for_is_done_once_or_spoken_of() {
                 || cards
                     .iter()
                     .any(|(nth, _)| heard.contains(&title(*nth).into()));
+            // What came to nothing is said where it was signed for here.
+            let is_here = cards.iter().any(|(_, it)| it.is_here);
+            let is_done = times == 1 && !(is_here && is_for_nothing(&id.into()));
             assert!(
-                cards.is_empty() || times == 1 || is_told,
+                cards.is_empty() || is_done || is_told,
                 "{seed}: {id} was signed for, and nothing is said of it"
             );
             signed += cards.len();

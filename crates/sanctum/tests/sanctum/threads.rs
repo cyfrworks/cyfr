@@ -264,6 +264,7 @@ async fn each_operation_is_answered_by_a_tests_gate() {
 #[tokio::test]
 async fn a_gate_that_refuses_refuses_a_consumer_its_seats() {
     let refusal = Refusal::new(Class::Unavailable, Reason::new("asleep"), "Not now.");
+    let refusal = refusal.at(Stage::Room);
     let sanctum = RefuseGate(refusal.clone()).sanctum(Parts::default());
     let reactions = sanctum.reactions();
     let entered = sanctum.store().write(Lane::Normal, move |tx| {

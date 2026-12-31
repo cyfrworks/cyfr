@@ -222,7 +222,7 @@ impl Item {
         matches!(
             self.subject,
             Subject::Page {
-                page: Page::Works,
+                page: Page::Works { .. },
                 ..
             }
         )

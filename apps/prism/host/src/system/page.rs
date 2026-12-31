@@ -154,9 +154,13 @@ pub enum Page {
     },
     SignIn(SignInPage),
     Form(Box<form::Shown>),
-    /// What its person signed for is being done. Its person may close it, and
+    /// What its person signed for is being done or, where it is for `later`,
+    /// cannot be just now and is asked again. Its person may close it, and
     /// nothing else waits for it.
-    Works,
+    Works {
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        later: bool,
+    },
     Notice(Notice),
 }
 
@@ -200,6 +204,8 @@ pub enum SignInAct {
 pub enum Submit {
     Homes(HomesAct),
     SignIn(SignInAct),
+    /// What cannot be done just now is not asked again.
+    LetGo,
 }
 
 /// Which page it is of, and nothing that was typed.
@@ -208,6 +214,7 @@ impl std::fmt::Debug for Submit {
         f.write_str(match self {
             Self::Homes(_) => "a change of the homes",
             Self::SignIn(_) => "a step of a sign-in",
+            Self::LetGo => "that something is let go of",
         })
     }
 }
@@ -237,9 +244,16 @@ impl Submit {
                     fields.need("act", |it| sign_in_act(it, step))?,
                 ))
             }
+            Page::Works { later: true } => {
+                of("works")?;
+                fields.only("submit", &["page", "act"], &[])?;
+                let lets_go = |(act, held): (&str, &Value)| act == "let_go" && is_nothing(held);
+                fields.need("act", |it| case(it).filter(|it| lets_go(*it)))?;
+                Ok(Self::LetGo)
+            }
             // A form calls its home, and sends nothing here.
             // Nor does what is only read.
-            Page::Form(_) | Page::Works | Page::Notice(_) => Err(Unfit("page")),
+            Page::Form(_) | Page::Works { later: false } | Page::Notice(_) => Err(Unfit("page")),
         }
     }
 }
