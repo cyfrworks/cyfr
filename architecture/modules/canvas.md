@@ -396,7 +396,6 @@ The shape follows A2UI: a flat list of components from a closed host catalog, bo
 
 - **A `Hold` is a place on a node**: the node, and a part of its model, a point in its own space, or both. An `annotation` holds a 2D note to a place in a scene, and a `connector` can join a table to a part.
 - **A material** is colour, metalness, roughness, opacity, glow, and a texture asset, with `blocky` for hard-edged pixels. No property carries a shader.
-- **A light** needs its `form` alone, and what it leaves out never leaves a scene dark. Without a `turn` a sun shines from above and a little from the side, and a spot at the middle of the scene; without an `at` a point and a spot stand above it; without a `strength` each is bright enough where it falls. A scene that names other lights and no sky has a faint one, and one that names no light a sun and a sky. The renderer says each of these in one place (`web/prism/app/src/canvas/lights3d.ts`), and the `canvas` skill tells a model the same.
 - **A colour** is `#rrggbb` or a theme colour's name, which stays legible in light and dark.
 - **What holds what.** A `box`, or a `group` on the board, holds any board kind. A `scene`, or a `group` inside one, holds `solid`, `voxels`, `model`, `light`, `camera`, `measure`, `annotation`, and `group`. Nothing moves between the board and a scene.
 

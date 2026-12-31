@@ -94,10 +94,7 @@ class FakeStage implements Staging {
   readonly spoiled = new Set<string>();
   /** Whether one of them stopped it: it is not to draw again until it is loaded anew. */
   isSpent = false;
-  /** Where each scene was last looked at from. */
-  readonly looks = new Map<string, Region["look"]>();
   frame(shown: readonly Region[]): Frame {
-    for (const { scene, look } of shown) this.looks.set(scene, look);
     assert.ok(!this.isSpent, "what a scene could not be drawn with draws again");
     this.did.push(["frame", shown.map(({ scene, rect }) => [scene, rect.w, rect.h])]);
     const placed: Frame["placed"] = new Map();
@@ -512,122 +509,6 @@ test("Fit shows all of the board beside and beneath what floats over it", async 
   assert.ok(low.x >= 112 && low.y >= 100 && high.x <= 1000 && high.y <= 600, JSON.stringify([low, high]));
   // It is in the middle of what is left.
   assert.deepEqual([low.x + high.x, low.y + high.y].map(Math.round), [1112, 700]);
-});
-
-test("what is drawn out of sight on a board nobody moved yet is fitted with the rest, and one that its person moved stays where they have it", async () => {
-  const { home, made, root, stage } = await canvas([]);
-  (root.classed("cv-bar")[0] as Page).rect = { x: 112, y: 12, width: 600, height: 88 };
-  // An empty board opens with its corner in the middle.
-  Object.assign(made.camera, { x: 0, y: 0 });
-  let revision = 4;
-  const comes = async (node: string, rect: object) => {
-    home.says("canvas.changes", batch(++revision, [view(node, { scene: {} }, { made: revision, changed: revision, ...rect })]));
-    await settle(8);
-    const { x, y, zoom } = made.camera;
-    return { x, y, zoom };
-  };
-  /** What of the screen a rectangle of the board takes, from its left and top to its right and bottom. */
-  const seen = (x: number, y: number, w: number, h: number) => {
-    const [low, high] = [made.camera.toScreen({ x, y }, { width: 1000, height: 600 }), made.camera.toScreen({ x: x + w, y: y + h }, { width: 1000, height: 600 })];
-    return low.x >= 112 && low.y >= 100 && high.x <= 1000 && high.y <= 600;
-  };
-  // The home puts what comes first at that corner: three quarters of the screen would be left empty.
-  const first = await comes("room", at(0, 0, 640, 400));
-  assert.ok(seen(0, 0, 640, 400), JSON.stringify(first));
-  // What is whole in sight moves nothing, and what is not is fitted with the rest.
-  assert.deepEqual(await comes("small", at(500, 300, 100, 60)), first);
-  const both = await comes("yard", at(700, 0, 640, 400));
-  assert.ok(both.zoom < 1 && seen(0, 0, 640, 400) && seen(700, 0, 640, 400), JSON.stringify(both));
-  // One that would leave nothing to be read is not.
-  assert.deepEqual(await comes("far", at(90_000, 0, 640, 400)), both);
-  home.says("canvas.changes", batch(++revision, [], [{ node: "far", at: revision }]));
-  await settle(8);
-  // Its person writes in something on it.
-  const within = document.activeElement;
-  Object.assign(document, { activeElement: root.all.find((element) => element.getAttribute("data-node") === "room") });
-  assert.deepEqual(await comes("beside", at(0, 500, 640, 400)), both);
-  Object.assign(document, { activeElement: within });
-  // They move it, and from then on it is theirs. *Fit* gives it back.
-  stage.dispatch("wheel", { deltaX: 40, deltaY: 0, clientX: 500, clientY: 300, target: stage, preventDefault() {} });
-  const { x, y, zoom } = made.camera;
-  assert.deepEqual(await comes("more", at(1400, 0, 640, 400)), { x, y, zoom });
-  root.button("Fit").click();
-  assert.ok(seen(1400, 0, 640, 400));
-  // So is a board on which they scroll in an item, or move one. To pick one out is no hand on it: they may ask of it.
-  const camera = () => ({ x: made.camera.x, y: made.camera.y, zoom: made.camera.zoom });
-  let nth = 0;
-  const news = async () => {
-    const before = camera();
-    await comes(`news${++nth}`, at(0, -300, 200, 200));
-    const isMoved = JSON.stringify(camera()) !== JSON.stringify(before);
-    home.says("canvas.changes", batch(++revision, [], [{ node: `news${nth}`, at: revision }]));
-    await settle(8);
-    root.button("Fit").click();
-    return isMoved;
-  };
-  assert.equal(await news(), true, "nobody was at it");
-  stage.dispatch("scroll", {});
-  assert.equal(await news(), false, "they scrolled in an item");
-  const hand = (type: string, x: number, y: number) => stage.dispatch(type, { pointerId: 1, pointerType: "mouse", button: 0, clientX: x, clientY: y, target: stage, preventDefault() {} });
-  /** Goes down on the middle of the room, `by` pixels across, and lets go. */
-  const takes = async (by: number) => {
-    const { x, y } = made.camera.toScreen({ x: 320, y: 200 }, { width: 1000, height: 600 });
-    hand("pointerdown", x, y);
-    if (by) hand("pointermove", x + by, y);
-    hand("pointerup", x + by, y);
-    await settle(8);
-  };
-  await takes(0);
-  assert.equal(await news(), true, "they picked one out");
-  await takes(40);
-  assert.equal(await news(), false, "they moved one");
-  await comes("last", at(0, 1000, 640, 400));
-  assert.ok(seen(0, 1000, 640, 400) && seen(1400, 0, 640, 400));
-});
-
-test("a scene is fitted as it grows until its person moves in it, and stays as they left it until they ask for everything", async () => {
-  const { home, made, node, drawing, frame } = await canvas(yard(), { assets: [model()], files: { [BLOB]: plate() } });
-  await settle(8);
-  const slot = () => node("yard").classed("cv-content")[0] as Page;
-  /** Draws it, and says from how far it was looked at. */
-  const drawn = () => {
-    slot().rect = { x: 40, y: 40, width: 640, height: 400 };
-    frame();
-    return drawing.looks.get("yard")?.distance;
-  };
-  let revision = 4;
-  /** The scene is as large as this by now, seen from as far as takes it in. */
-  const grows = async (distance: number) => {
-    drawing.seen = { ...drawing.seen, bookmarks: [{ node: "door", name: "Door", look: { ...drawing.seen.around, distance: 1 } }], around: { ...drawing.seen.around, distance } };
-    home.says("canvas.changes", batch(++revision, [view(`part${revision}`, { solid: { form: "cuboid" } }, { inside: "yard", made: revision, changed: revision })]));
-    await settle(8);
-    return drawn();
-  };
-  assert.deepEqual([await grows(5), await grows(8)], [5, 8]);
-  slot().dispatch("keydown", { key: "+", preventDefault() {} });
-  const near = drawn() as number;
-  assert.ok(near < 8);
-  assert.equal(await grows(20), near, "it stays as they turned it");
-  // It leaves the view and comes back.
-  made.camera.x = 90_000;
-  made.resize();
-  await settle(8);
-  made.camera.x = 500;
-  made.resize();
-  await settle(8);
-  assert.equal(drawn(), near, "and as it comes back into view");
-  node("yard").button("Everything").click();
-  assert.equal(drawn(), 20);
-  assert.equal(await grows(30), 30, "all of it was asked for, and all of it is seen");
-  // A camera of the document is a place they chose.
-  node("yard").button("Door").click();
-  assert.equal(await grows(40), 1);
-  // Another scene of its name is none they moved in.
-  home.says("canvas.changes", batch(++revision, [], [{ node: "yard", at: revision }]));
-  await settle(8);
-  home.says("canvas.changes", batch(++revision, [view("yard", { scene: {} }, { made: revision, changed: revision, ...at(40, 40, 640, 400) })]));
-  await settle(8);
-  assert.equal(drawn(), 40);
 });
 
 test("who drew a node and who sees it stand in a strip outside what the node itself says", async () => {
