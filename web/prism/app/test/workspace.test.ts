@@ -2040,8 +2040,21 @@ test("one of the crew to begin a thread with is chosen of those there are, witho
   assert.deepEqual(await opens(), ["Choose one", "scout"]);
   await press("New thread", folded);
   assert.deepEqual([asked("thread.create"), folded.classed("trouble")[0]?.textContent], [[], "Choose who it is with first."]);
+  const [facing] = folded.classed("facing") as [Page];
+  assert.equal(facing.hidden, true);
   whom.value = "scout";
   whom.dispatch("change");
+  assert.deepEqual([facing.hidden, facing.classed("face").length], [false, 1]);
+  // While the list is read anew nobody is chosen of it: their face is there again once they are.
+  const read = crew;
+  let whole = () => {};
+  crew = (args) => new Promise((answers) => (whole = () => answers(read(args))));
+  await opens();
+  assert.equal(facing.hidden, true);
+  crew = read;
+  whole();
+  await turns();
+  assert.deepEqual([facing.hidden, whom.value], [false, "scout"]);
   await press("New thread", folded);
   assert.deepEqual([asked("thread.create"), folded.classed("trouble")[0]?.textContent], [[], "Give it a title first."]);
   (folded.tagged("input")[0] as Page).value = "Finds";

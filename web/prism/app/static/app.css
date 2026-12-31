@@ -79,7 +79,6 @@
   --cap-snout: light-dark(#a87c3a, #a0763a);
   --hat: light-dark(#5f2e8f, #7e48b5);
   --hat-line: light-dark(#34184c, #3a1c55);
-  --liquid-1: light-dark(#6fc4b8, #4fa699);
 
   --canvas-node-border: var(--border-default);
   --canvas-grid: var(--border-default);
@@ -166,7 +165,6 @@
   --wait-accent: #5b3385;
   --wait-mark: #7c4fae;
   --wait-surface: #e9dcea;
-  --liquid-1: #6aa6b8;
   --canvas-note-bg: #f6dc98;
   --canvas-note-shadow: 0 2px 5px #17253624;
   --overlay-shadow: 0 2px 4px #17253622, 0 8px 22px #17253626;
@@ -251,7 +249,6 @@
   --wait-surface: #eadfe8;
   --hat: #2c5b3a;
   --hat-line: #173421;
-  --liquid-1: #7fb08a;
   --canvas-note-bg: #f1e2ae;
   --canvas-note-shadow: 0 1px 0 #cfc2a3, 0 3px 7px #1f1c181c;
   --overlay-shadow: 0 1px 3px #1f1c1820, 0 8px 24px #1f1c1820;
@@ -327,7 +324,6 @@
   --wait-surface: #322741;
   --hat: #6d5a2c;
   --hat-line: #2d2511;
-  --liquid-1: #c78f3d;
   --canvas-note-bg: #3d3420;
   --canvas-note-shadow: 0 2px 6px #00000059;
   --overlay-shadow: 0 2px 5px #00000066, 0 10px 28px #00000073;
@@ -362,7 +358,6 @@
   --page-gutter: var(--space-6);
   --accent-strong: var(--accent);
   --accent-soft: var(--status-good-soft);
-  --water-line: var(--accent);
   --scroll-thumb: color-mix(in srgb, var(--ink-muted) 55%, transparent);
   --canvas-node-bg: var(--surface-raised);
   --head-surface: var(--surface-raised);
@@ -448,6 +443,16 @@ body { display: grid; grid-template: "strip notes" auto "strip page" minmax(0, 1
 /* The cards that wait stand over the pages: as one comes or goes, only the threads have less or more room. */
 .host-waits { flex: none; margin: 0 var(--space-2) var(--space-2); }
 .glyph { display: inline-block; flex: none; width: 17px; height: 17px; vertical-align: middle; }
+/* The face of an Aqua or of one of the crew, beside the name of whose it is. */
+.face { flex: none; width: 28px; height: 28px; }
+.face.large { width: 48px; height: 48px; }
+.face.retired { filter: grayscale(1); }
+/* In a line of a list or of a head it stands taller than the words and takes no more of the page than they do. */
+:is(.thread-link, .crew, .faced) > .face, .facing > .face { width: 24px; height: 24px; margin-block: -4px; }
+.thread-link > .face { margin-inline: -4px -3px; }
+.crew:not([hidden]) { display: flex; align-items: center; gap: var(--space-1); }
+.faced { display: flex; align-items: center; gap: var(--space-2); }
+.faced > .picker { flex: 1; }
 .rail button, .host-ways button, .host-waits, .thread-link, .thread-history, .sections button {
   display: flex;
   align-items: center;
@@ -725,6 +730,9 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .said > li[data-by][data-at]::before { content: attr(data-by) " · " attr(data-at); }
 .said > li[data-by=""][data-at]::before { content: attr(data-at); }
 .by[data-at]::after { content: " · " attr(data-at); font-weight: var(--weight-normal); }
+/* The face of who says it stands before their name, and what they say under both. */
+.said > li > .face { position: absolute; inset-block-start: 0; inset-inline-start: 0; }
+.said > li:has(> .face)::before, .said > li > .face ~ .by { min-height: 28px; padding-inline-start: 36px; line-height: 28px; }
 .said > li > .icon { position: absolute; inset-block-start: var(--space-1); inset-inline-end: var(--space-1); border-color: transparent; background: transparent; color: var(--ink-secondary); }
 .said :is(p, ul, ol) { margin: 0 0 var(--space-2); }
 .said ul, .said ol { padding-inline-start: var(--space-5); }
@@ -748,35 +756,33 @@ figure { margin: var(--space-2) 0 0; }
 .turn > span { flex: 1 1 12rem; min-width: 0; }
 /* The way on from there keeps its width, and goes under the words where there is no room beside them. */
 .turn > span:last-child { flex: none; max-width: 100%; }
-.brew { width: 22px; height: 22px; flex: none; overflow: visible; }
+/* Whoever answers has their face there, and the bubbles rise beside it. */
+.answering { display: inline-flex; align-items: center; gap: var(--space-1); }
+.turn > .answering { flex: none; }
+.bubbles { flex: none; width: 20px; height: 24px; overflow: visible; color: var(--wait-mark); }
+.bubble-pops { opacity: 0; }
 @media (prefers-reduced-motion: no-preference) {
-  .brew { --brew-ease: cubic-bezier(0.45, 0.05, 0.55, 0.95); }
-  .brew .brew-glass { transform-origin: 11px 20px; animation: brew-shake 3200ms var(--brew-ease) infinite; }
-  .brew .brew-liquid { transform-origin: 11px 16px; animation: brew-slosh 3200ms var(--brew-ease) infinite; }
-  .brew > circle { --x: 0.7px; --y: 12.5px; transform-origin: 10.3px 2.6px; animation: brew-bubble 1600ms linear infinite; }
-  .brew > circle + circle { --x: -1.2px; --y: 15px; transform-origin: 12.2px -0.3px; animation-delay: -800ms; }
+  .bubbles { --sway: cubic-bezier(0.45, 0.05, 0.55, 0.95); --springs: cubic-bezier(0.22, 1, 0.36, 1); }
+  .bubble-near { animation: bubble-bobs 3000ms var(--sway) infinite; }
+  .bubble-far { animation: bubble-goes 3000ms var(--sway) infinite; }
+  .bubble-pops { animation: bubble-pops 3000ms linear infinite; }
 }
-@keyframes brew-shake {
-  9% { transform: rotate(-6deg); }
-  19% { transform: rotate(6deg); }
-  29% { transform: rotate(-5deg); }
-  38% { transform: rotate(3deg); }
-  46%, 100% { transform: rotate(0); }
+@keyframes bubble-bobs {
+  38% { transform: translateY(-1.2px); }
+  78% { transform: translateY(0.3px); }
 }
-@keyframes brew-slosh {
-  10%, 30% { transform: rotate(11deg); }
-  20% { transform: rotate(-13deg); }
-  39% { transform: rotate(-8deg); }
-  48% { transform: rotate(5deg); }
-  57% { transform: rotate(-2.5deg); }
-  66%, 100% { transform: rotate(0); }
+@keyframes bubble-goes {
+  30% { transform: translate(0.66px, -3.15px) scale(1.08); animation-timing-function: cubic-bezier(0.3, 0.2, 0.6, 1); }
+  44% { transform: translate(1.2px, -6.3px) scale(1.4); opacity: 1; animation-timing-function: linear; }
+  47% { transform: translate(1.2px, -6.3px) scale(1.75); opacity: 0; animation-timing-function: step-start; }
+  61% { transform: translate(0.8px, 4.2px) scale(0.2); opacity: 0; animation-timing-function: var(--springs); }
+  90% { transform: translateY(-0.5px) scale(1.1); opacity: 1; }
 }
-@keyframes brew-bubble {
-  0% { transform: translate(var(--x), var(--y)) scale(0.45); opacity: 0; }
-  9% { opacity: 1; }
-  58% { transform: none; opacity: 1; }
-  68% { transform: translateY(-1.1px) scale(1.15); opacity: 1; }
-  74%, 100% { transform: translateY(-1.5px) scale(1.7); opacity: 0; }
+@keyframes bubble-pops {
+  0%, 45% { transform: scale(0.5); opacity: 0; }
+  47% { transform: scale(0.9); opacity: 1; animation-timing-function: var(--springs); }
+  53% { transform: scale(1.15); opacity: 1; animation-timing-function: var(--sway); }
+  61%, 100% { transform: scale(1.35); opacity: 0; }
 }
 .talk > :is(.trouble, .feedback, .acts) { margin: var(--space-1) var(--space-3); }
 .composer {
@@ -1295,6 +1301,8 @@ select + .filled { margin-block-start: var(--space-2); }
   .threads, .thread-groups { scrollbar-width: none; }
   :is(.rail button, .host-ways button, .host-waits, .thread-link, .thread-history, .new-thread > summary) { flex-direction: column; justify-content: center; gap: 2px; width: 100%; min-height: 46px; padding: var(--space-1) 2px; border-radius: var(--radius-md); font-size: 11px; line-height: 1.2; text-align: center; }
   :is(.rail, .threads, .host-ways, .host-waits) .glyph { width: 20px; height: 20px; }
+  /* Here it stands over the title, clear of it. */
+  .thread-link > .face { margin: 0; }
   .thread-link { position: relative; }
   .thread-link .news { position: absolute; inset: 4px calc(50% - 18px) auto auto; }
   .thread-link > span { max-width: 100%; }

@@ -179,7 +179,10 @@ test("every page shows what the home holds, and none of what an outsider wrote i
     assert.equal(made.tagged("h1").length, 1, name);
     const troubles = made.classed("trouble").map(({ textContent }) => textContent).filter(Boolean);
     assert.deepEqual(troubles, [], name);
-    assert.deepEqual(made.tagged("img", "script", "iframe", "svg", "a", "form"), [], name);
+    // The faces of the crew are the application's own, and say nothing.
+    const [faces, others] = [true, false].map((is) => made.tagged("img", "script", "iframe", "svg", "a", "form").filter(({ classList }) => classList.contains("face") === is)) as [Page[], Page[]];
+    assert.deepEqual(others, [], name);
+    for (const face of faces) assert.ok(name === "aqua" && face.textContent === "" && (face.getAttribute("alt") ?? "") === "", name);
     for (const part of made.all) for (const [attribute] of part.attributes) assert.equal(/^on|^href|^src|^style/.test(attribute), false, `${attribute} on ${name}`);
     view.end?.();
   }
@@ -4948,6 +4951,34 @@ test("who answers next in the thread of one of the crew is said by how they stan
   kernel.says(THREAD, { turn: { id: "w", state: "working" } }, 6);
   kernel.says(THREAD, { turn: { id: "w", state: "waiting" } }, 7);
   assert.deepEqual(reads, [THREAD]);
+});
+
+test("each answer has the face of whoever gave it, and so has who is at work, with bubbles until they wait for their person", async () => {
+  const { ground: on, kernel } = await ground();
+  const listed = { id: THREAD, kind: "crew" as const, member: "scout", title: "Finds", archived: false, at: 1 };
+  const made = await shown(threadView(on, { listed, known() {}, changed() {}, update }, THREAD));
+  /** Whose face an element has: Aqua's is drawn there, and one of the crew's is a picture that says nothing. */
+  const faceIn = (within: Page) => within.children.filter((one): one is Page => typeof one !== "string" && one.classList.contains("face")).map((face) => (face.classList.contains("aqua-face") ? "aqua" : `${face.tagName}${face.getAttribute("alt")}`));
+  const lines = () => (made.classed("said")[0] as Page).children.map((line) => [(line as Page).getAttribute("data-by"), ...faceIn(line as Page)]);
+  const [at] = made.classed("answering") as [Page];
+  const works = () => [at.hidden, ...faceIn(at), !(at.classed("bubbles")[0] as Page | undefined)?.hasAttribute("hidden")];
+  const tells = (id: string, seq: number, author: object) => kernel.says(THREAD, { message: { id, body: id, at: seq, author } }, seq);
+  const turns = (state: string, seq: number, begun: number, more: object = {}) => kernel.says(THREAD, { turn: { id: idAt("turn", begun), state, ...more } }, seq);
+  assert.equal(at.hidden, true);
+  tells("find it", 1, { person: ME });
+  turns("working", 2, 1, { member: "scout" });
+  assert.deepEqual(works(), [false, "img", true]);
+  turns("waiting", 3, 1, { member: "scout" });
+  assert.deepEqual(works(), [false, "img", false]);
+  tells("found", 4, { aqua: ME });
+  turns("answered", 5, 1, { member: "scout" });
+  assert.equal(at.hidden, true);
+  tells("and now?", 6, { person: ME });
+  turns("working", 7, 6);
+  assert.deepEqual(works(), [false, "aqua", true]);
+  tells("nothing", 8, { aqua: ME });
+  tells("It was updated.", 9, { home: {} });
+  assert.deepEqual(lines(), [["You"], ["scout", "img"], ["You"], ["Your Aqua", "aqua"], ["Your CYFR"]]);
 });
 
 test("a thread with one of the crew speaks of who answers there, in what is asked, said and placed, and of one's Aqua once that one is retired", async () => {
