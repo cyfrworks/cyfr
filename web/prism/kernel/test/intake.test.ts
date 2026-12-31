@@ -6,7 +6,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { mock, test } from "node:test";
 
 import { fromBase64Url, toBase64Url, utf8 } from "../src/bytes.ts";
-import { GUARD_MS, Guard } from "../src/cards.ts";
+import { GUARD_MS, Guard } from "../src/guard.ts";
 import { Confirmations, ELSEWHERE_DONE } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import { type Credential, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "../src/intake.ts";

@@ -3,7 +3,7 @@
   "productName": "CYFR",
   "identifier": "run.cyfr.app",
   "build": {
-    "frontendDist": "documents"
+    "frontendDist": "../../../web/prism/native"
   },
   "app": {
     "withGlobalTauri": false,
