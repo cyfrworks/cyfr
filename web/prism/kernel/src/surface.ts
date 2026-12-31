@@ -70,8 +70,8 @@ const NOTES: Record<string, [said: string, does?: "again" | "browser" | "open"]>
 };
 /** What the first window says to whoever has no account: it is got where one signs in. */
 const NEWCOMER = "New to CYFR? You get your account there first: an @name of your own, and a passkey.";
-/** What the letters behind an account's name are, where its person is asked whether it is theirs, as the account's pages say it. Of an account that holds no name, nothing is said of one. */
-const idSaid = ({ id, name }: AccountFace): string => `${quoted(idEnd(id))} is the end of your account’s ID.${name === undefined ? "" : " Your @name can change, the ID never does."}`;
+/** What the letters behind an account's name are, where its person is asked whether it is theirs: so it is "this" account, which the account's pages call "your" to whoever has just made it. Of an account that holds no name, nothing is said of one. */
+const idSaid = ({ id, name }: AccountFace): string => `${quoted(idEnd(id))} is the end of this account’s ID.${name === undefined ? "" : " Its @name can change, the ID never does."}`;
 /** What a list with no CYFR in it says: what one is and that this app needs one, and the two ways to one. */
 const NO_CYFR_YET = "A CYFR is a workspace for working with AI. It runs on a computer of your own, or of somebody who invites you. This app only opens CYFRs, so you need one first.";
 const INVITED = "Were you invited to one? Paste the link you were given.";
