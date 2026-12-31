@@ -92,7 +92,7 @@ impl Card {
         fields.may("line", |it| LINES.contains(&it.as_text()?).then_some(()))?;
         fields.may("payload", some(6_144))?;
         let kind = fields.need("kind", |it| Kind::parse(it.as_text()?))?;
-        Ok(Self {
+        let card = Self {
             id: fields.need("card", |it| CardId::parse(it.as_text()?).ok())?,
             revision: fields.need("revision", Value::as_integer)?,
             state: fields.need("state", |it| {
@@ -116,7 +116,17 @@ impl Card {
                 .may("signing", |it| text(it, 16_384))?
                 .map(str::to_owned),
             whole: Raw::of(value),
-        })
+        };
+        // No schema says so, and a home writes no other: what is signed is
+        // there with `sign` among the verdicts and at no other time, and an
+        // ask that waits says exactly what would be done.
+        if card.signing.is_some() != card.verdicts.contains(&Verdict::Sign) {
+            return Err(Unfit("signing"));
+        }
+        if kind == Kind::Ask && card.waits() && fields.get("payload").is_none() {
+            return Err(Unfit("payload"));
+        }
+        Ok(card)
     }
 
     /// Whether its person may still answer it.
@@ -185,14 +195,36 @@ mod tests {
         // An answer of another kind of card is none of this one's.
         for kind in ["line", "ask", "fresh_confirmation", "restore_checklist"] {
             let mut card = shown.clone();
-            card["kind"] = kind.into();
-            for verdict in [Verdict::Deny, Verdict::Sign, Verdict::Dismiss] {
+            (card["kind"], card["payload"]) = (kind.into(), "{}".into());
+            for verdict in [Verdict::Deny, Verdict::Cancel, Verdict::Dismiss] {
                 card["verdicts"] = Json::from(vec![serde_json::to_value(verdict).unwrap()]);
                 let takes = Kind::parse(kind).unwrap().verdicts().contains(&verdict);
-                let came = read(&card).map(|card| card.verdicts).err();
                 let refused = (!takes).then_some(Unfit("verdicts"));
-                assert_eq!(came, refused, "{kind}: {verdict:?}");
+                assert_eq!(read(&card).err(), refused, "{kind}: {verdict:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_card_is_signed_where_it_can_be_and_an_ask_shows_what_it_asks() {
+        let vectors = own_vectors("system_cards");
+        let of = |kind: &str, state: &str| {
+            let mut shown = vectors.cases("shown").iter().map(|case| &case["card"]);
+            let is_it = |card: &&Json| card["kind"] == kind && card["state"] == state;
+            shown.find(is_it).unwrap().clone()
+        };
+        let without = |mut card: Json, name: &str| {
+            card.as_object_mut().unwrap().remove(name);
+            read(&card).err()
+        };
+        let fresh = of("fresh_confirmation", "open");
+        assert_eq!(without(fresh.clone(), "signing"), Some(Unfit("signing")));
+        let mut unsigned = fresh;
+        unsigned["verdicts"] = serde_json::json!(["cancel"]);
+        assert_eq!(read(&unsigned).err(), Some(Unfit("signing")));
+        for state in ["open", "left"] {
+            assert_eq!(without(of("ask", state), "payload"), Some(Unfit("payload")));
+        }
+        assert_eq!(read(&of("ask", "settled")).err(), None);
     }
 }

@@ -560,16 +560,13 @@ fn a_card_is_signed_for_the_home_that_asks_alone() {
     assert_eq!(desk.verdict("sign"), ["say: unreadable_record"]);
     assert!(desk.prompts.is_empty());
     assert_eq!(desk.verdict("cancel"), ["settle Cancel"]);
-    // One with nothing to sign. A kind that is not signed offers no such
-    // answer, and is no card (`card`).
-    for change in [
-        json!({"kind": "fresh_confirmation", "verdicts": ["sign"]}),
-        json!({"kind": "fresh_confirmation", "verdicts": ["sign"], "signing": "eyJhIjoxfQ"}),
-    ] {
-        let mut desk = Desk::showing(card_of(1, change));
-        desk.arm();
-        assert_eq!(desk.verdict("sign"), ["say: unreadable_record"]);
-    }
+    // One that names something to sign that is no record. One that names
+    // nothing, and a kind that is not signed, are no cards (`card`).
+    let change =
+        json!({"kind": "fresh_confirmation", "verdicts": ["sign"], "signing": "eyJhIjoxfQ"});
+    let mut desk = Desk::showing(card_of(1, change));
+    desk.arm();
+    assert_eq!(desk.verdict("sign"), ["say: unreadable_record"]);
 }
 
 #[test]
