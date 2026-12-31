@@ -186,6 +186,8 @@ async function cmdRuntimeFiles(cfg) {
   const sync = await session.sync();
   try {
     const cards = sync.sub("system.cards");
+    // How often its person was asked in the last run.
+    let asked = 0;
     const runFn = async (fn, input) => {
       const from = cards.here;
       const { started } = await session.call("run.start", {
@@ -210,6 +212,7 @@ async function cmdRuntimeFiles(cfg) {
           continue;
         }
         assert.equal(state.ended, "completed", `r:local.files api#${fn} ended ${state.ended}`);
+        asked = settled.size;
         break;
       }
       const { run } = await session.call("run.get", { run: started.run });
@@ -224,6 +227,8 @@ async function cmdRuntimeFiles(cfg) {
     assert.equal(readBack.content, cfg.mark, `content mismatch: ${JSON.stringify(readBack)}`);
     const replaced = await runFn("replace", { path: "data/compose-proof.txt", find: cfg.mark, content: "Done by Friday" });
     assert.equal(replaced, 1, `places mismatch: ${JSON.stringify(replaced)}`);
+    // For the one read, and for the write that is held to what it read.
+    assert.equal(asked, 2, `api#replace asked ${asked} times`);
     const found = await runFn("grep", { pattern: "^done by \\w+day$", regex: true, include: "compose-proof.txt" });
     assert.deepEqual(found.matches, [{ file: "data/compose-proof.txt", line: 1, content: "Done by Friday", context: [] }]);
     console.log(JSON.stringify({ bytes: written.bytes, content: readBack.content }));

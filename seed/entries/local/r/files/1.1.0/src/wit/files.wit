@@ -114,10 +114,9 @@ world reagent {
 
         /// Apply edits to a file's lines. Every edit's lines are the
         /// original file's: edits apply from the highest start line down,
-        /// and edits with the same start apply in the order given. The
-        /// file is read again right before it is written. Where it is
-        /// another by then, it is left as it is, reason `changed`; what is
-        /// saved after that is written over.
+        /// and edits with the same start apply in the order given. Where
+        /// somebody saved or deleted the file since it was read, it is left
+        /// as they had it, reason `changed`.
         edit: async func(path: string, edits: list<line-edit>) -> result<edited, failure>;
 
         /// Replace `find`, wherever a file says exactly that, with
@@ -129,8 +128,8 @@ world reagent {
         /// none, the reason is `no_match`. In a file whose lines end in
         /// `\r\n`, a `\n` in either is one of those. A file that would come
         /// to more than 1,048,576 bytes is left as it is, reason
-        /// `request_too_large`, and so is one that was saved meanwhile,
-        /// reason `changed`, as with `edit`.
+        /// `request_too_large`, and so is one that was saved or deleted
+        /// since it was read, reason `changed`, as with `edit`.
         replace: async func(path: string, find: string, content: string, all: option<bool>) -> result<u32, failure>;
 
         /// The paths directly under a directory; `data/` when no path is
@@ -142,9 +141,17 @@ world reagent {
 
         exists: async func(path: string) -> result<bool, failure>;
 
+        record found {
+            paths: list<string>,
+            /// Whether the time was nearly over before every name was looked
+            /// at, so that more may match.
+            unfinished: bool,
+        }
+
         /// The paths under `base-path` (`data/` when none is given) that
-        /// match a glob, `**/*` when none is given.
-        search: async func(pattern: option<string>, base-path: option<string>) -> result<list<string>, failure>;
+        /// match a glob, `**/*` when none is given. After 260 seconds it
+        /// answers with what it has.
+        search: async func(pattern: option<string>, base-path: option<string>) -> result<found, failure>;
 
         record context-line {
             line: u32,
@@ -160,29 +167,34 @@ world reagent {
             context: list<context-line>,
         }
 
-        /// A line of a file, without its words.
-        record place {
+        /// What was not looked through.
+        record left-out {
             file: string,
-            line: u32,
+            /// The one line, where the rest of the file was looked through.
+            line: option<u32>,
+            /// `line_too_long` where a line is too long for a pattern as
+            /// large as this one, `invalid_utf8` where the file is no text,
+            /// and else why it was not read, as CYFR's refusal names it
+            /// (`line_denied`, `response_too_large`).
+            reason: string,
         }
 
         record matches {
             matches: list<match>,
             /// Whether `max-results` cut the list short.
             truncated: bool,
-            /// Whether there are lines that were not looked at, so that more
-            /// may match: the time was nearly over, or some are `too-long`.
+            /// Whether something was not looked through, so that more may
+            /// match: the time was nearly over, or it is `left-out`.
             unfinished: bool,
-            /// The lines that were left out, as they are too long for a
-            /// pattern as large as this one; the first 20 of them.
-            too-long: list<place>,
+            /// The files and lines that were left out, the first 20 of them.
+            left-out: list<left-out>,
         }
 
         /// The lines under `path` (`data/` when none is given) that have
         /// `pattern` in them, in files whose own names match `include` when
         /// given, at most `max-results` (50 when none is given), each with
-        /// `context-lines` around it (2 when none is given). Binary files
-        /// are skipped. The pattern is plain text, or with `regex` a regular
+        /// `context-lines` around it (2 when none is given). A file whose name
+        /// is a binary one's, such as `.png`, is not looked for. The pattern is plain text, or with `regex` a regular
         /// expression, held against one line at a time: `^` and `$` are a
         /// line's ends, and there is no look-around and no backreference.
         /// One that is not valid is refused, reason `invalid_pattern`, and

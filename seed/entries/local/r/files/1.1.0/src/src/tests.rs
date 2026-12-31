@@ -8,9 +8,11 @@ use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
+use sha2::{Digest as _, Sha256};
+
 use crate::Storage;
 use crate::cyfr::host::types::{Error, Refusal};
-use crate::exports::api::{EditAction, Failure, LineEdit};
+use crate::exports::api::{EditAction, Failure, LineEdit, Matches};
 use crate::ops::{self, Asked, MAX_ANSWER_BYTES, MAX_PATTERN_BYTES, MAX_WRITE_BYTES, SEARCH_TIME};
 
 /// The store's futures are ready at once, so one poll answers.
@@ -24,12 +26,13 @@ fn run<F: Future>(f: F) -> F::Output {
 /// Files by path; a directory is any prefix ending in `/`. `fail` answers
 /// an operation on a path with an error instead. `saves` is what somebody else
 /// does to a file once it was read: other bytes, or none where it is deleted.
-/// `reads` counts, and a read takes `each`.
+/// `reads` and `lists` count, and each of either takes `each`.
 #[derive(Default)]
 struct Mem {
     saves: RefCell<Vec<(String, Option<Vec<u8>>)>>,
     began: OnceCell<Instant>,
     reads: Cell<u32>,
+    lists: Cell<u32>,
     each: Duration,
     files: RefCell<BTreeMap<String, Vec<u8>>>,
     fail: RefCell<Vec<(&'static str, String, Error)>>,
@@ -90,7 +93,7 @@ impl Storage for Mem {
         there.ok_or_else(|| not_found(path))
     }
     fn now(&self) -> Instant {
-        *self.began.get_or_init(Instant::now) + self.each * self.reads.get()
+        *self.began.get_or_init(Instant::now) + self.each * (self.reads.get() + self.lists.get())
     }
     async fn write(&self, path: &str, contents: Vec<u8>) -> Result<u64, Error> {
         self.check("write", path)?;
@@ -109,9 +112,28 @@ impl Storage for Mem {
             .extend(contents);
         Ok(n)
     }
+    async fn replace(
+        &self,
+        path: &str,
+        was: String,
+        contents: Vec<u8>,
+    ) -> Result<Option<u64>, Error> {
+        self.check("replace", path)?;
+        let digest = |bytes: &Vec<u8>| {
+            let digits = Sha256::digest(bytes)
+                .iter()
+                .fold(String::new(), |all, byte| all + &format!("{byte:02x}"));
+            format!("sha256:{digits}")
+        };
+        if self.files.borrow().get(path).map(digest) != Some(was) {
+            return Ok(None);
+        }
+        self.write(path, contents).await.map(Some)
+    }
     /// An empty path is in no folder the manifest names, so the home refuses it.
     async fn list(&self, prefix: &str) -> Result<Vec<String>, Error> {
         self.check("list", prefix)?;
+        self.lists.set(self.lists.get() + 1);
         if prefix.is_empty() {
             return Err(Error::Refused(refusal("storage_denied")));
         }
@@ -442,7 +464,8 @@ fn edits_past_the_end_are_not_applied_but_the_file_is_written() {
 
 #[test]
 fn an_uncertain_edit_write_is_uncertain() {
-    let mem = Mem::with(&[("f", "A\n")]).failing("write", "f", Error::Uncertain("write f".into()));
+    let mem =
+        Mem::with(&[("f", "A\n")]).failing("replace", "f", Error::Uncertain("write f".into()));
     assert_eq!(
         shown(run(ops::edit(
             &mem,
@@ -585,7 +608,7 @@ fn a_file_that_was_saved_meanwhile_is_left_as_it_is() {
 
         let mem = Mem::with(&[("f", "A\n")]);
         mem.saves.borrow_mut().push(("f".into(), None));
-        assert!(shown(change(&mem)).contains("not_found"));
+        assert!(shown(change(&mem)).contains(r#"reason: "changed""#));
         assert!(mem.files.borrow().is_empty());
 
         // The same bytes saved once more are no change.
@@ -593,7 +616,7 @@ fn a_file_that_was_saved_meanwhile_is_left_as_it_is() {
         let same = Some(b"A\n".to_vec());
         mem.saves.borrow_mut().push(("f".into(), same));
         assert_eq!(shown(change(&mem)), "Ok(())");
-        assert_eq!(mem.text("f"), "B\n");
+        assert_eq!((mem.text("f"), mem.reads.get()), ("B\n".into(), 1));
     }
 }
 
@@ -620,7 +643,8 @@ fn a_replace_that_makes_a_file_too_large_is_refused_before_it_is_made() {
 
 #[test]
 fn an_uncertain_replace_is_uncertain() {
-    let mem = Mem::with(&[("f", "A\n")]).failing("write", "f", Error::Uncertain("write f".into()));
+    let mem =
+        Mem::with(&[("f", "A\n")]).failing("replace", "f", Error::Uncertain("write f".into()));
     assert_eq!(
         shown(run(ops::replace(&mem, "f", "A", "B", None))),
         r#"Err(Failure::Uncertain("write f"))"#
@@ -652,7 +676,7 @@ fn project() -> Mem {
 fn search_globs_under_a_base() {
     let mem = project();
     assert_eq!(
-        run(ops::search(&mem, None, None)).unwrap(),
+        run(ops::search(&mem, None, None)).unwrap().paths,
         [
             "data/README.md",
             "data/img/logo.png",
@@ -662,15 +686,19 @@ fn search_globs_under_a_base() {
         ]
     );
     assert_eq!(
-        run(ops::search(&mem, Some("**/*.rs"), None)).unwrap(),
+        run(ops::search(&mem, Some("**/*.rs"), None)).unwrap().paths,
         ["data/src/deep/x.rs", "data/src/lib.rs"]
     );
     assert_eq!(
-        run(ops::search(&mem, Some("*.rs"), Some("data/src"))).unwrap(),
+        run(ops::search(&mem, Some("*.rs"), Some("data/src")))
+            .unwrap()
+            .paths,
         ["data/src/lib.rs"]
     );
     assert_eq!(
-        run(ops::search(&mem, Some("deep/?.rs"), Some("data/src/"))).unwrap(),
+        run(ops::search(&mem, Some("deep/?.rs"), Some("data/src/")))
+            .unwrap()
+            .paths,
         ["data/src/deep/x.rs"]
     );
 }
@@ -734,7 +762,7 @@ fn grep_finds_lines_case_blind_with_context() {
 }
 
 #[test]
-fn grep_narrows_by_path_and_include_and_skips_unreadable_files() {
+fn grep_narrows_by_path_and_include_and_goes_on_past_unreadable_files() {
     let mem = project().failing(
         "read",
         "data/src/lib.rs",
@@ -749,6 +777,13 @@ fn grep_narrows_by_path_and_include_and_skips_unreadable_files() {
     let r = run(ops::grep(&mem, narrow)).unwrap();
     let files: Vec<&str> = r.matches.iter().map(|m| m.file.as_str()).collect();
     assert_eq!(files, ["data/src/deep/x.rs"]);
+    assert_eq!(
+        left(&r),
+        [
+            ("data/src/deep/z.rs", None, "invalid_utf8"),
+            ("data/src/lib.rs", None, "storage_denied"),
+        ]
+    );
 }
 
 #[test]
@@ -810,20 +845,20 @@ fn tree_fails_on_its_root_and_draws_an_unlistable_subdirectory_empty() {
 
 #[test]
 fn answers_past_256000_bytes_are_too_large() {
-    // A search answer is `["n",…]`: 1 byte plus each name's length and 3.
-    // 15,058 names of 14 bytes and one of 10 make 256,000 exactly.
+    // A search answer is `{"paths":["n",…],"unfinished":false}`: 30 bytes
+    // beside each name's length and 3 of its own, the last comma apart.
     let mem = Mem::default();
-    for i in 0..15_058 {
+    for i in 0..15_056 {
         mem.put(&format!("data/f{i:08}"), b"");
     }
-    mem.put("data/zzzzz", b"");
-    let names = run(ops::search(&mem, None, None)).unwrap();
-    assert_eq!(
-        serde_json::to_string(&names).unwrap().len(),
-        MAX_ANSWER_BYTES
-    );
-    mem.files.borrow_mut().remove("data/zzzzz");
-    mem.put("data/zzzzzz", b"");
+    mem.put(&format!("data/{}", "z".repeat(10)), b"");
+    let found = run(ops::search(&mem, None, None)).unwrap();
+    let answer = serde_json::json!({ "paths": found.paths, "unfinished": found.unfinished });
+    assert_eq!(answer.to_string().len(), MAX_ANSWER_BYTES);
+    mem.put(&format!("data/{}", "z".repeat(11)), b"");
+    mem.files
+        .borrow_mut()
+        .remove(&format!("data/{}", "z".repeat(10)));
     assert_eq!(
         shown(run(ops::search(&mem, None, None))),
         format!("Err(Failure::TooLarge({}))", MAX_ANSWER_BYTES + 1)
@@ -948,7 +983,7 @@ fn no_pattern_keeps_a_search_busy() {
     ] {
         let found = run(ops::search(&mem, Some(&stars), None)).unwrap();
         let all = stars.trim_matches(['*', '/']).is_empty();
-        assert_eq!(found.len(), if all { 200 } else { 0 });
+        assert_eq!(found.paths.len(), if all { 200 } else { 0 });
         let include = Asked {
             include: Some(&stars),
             ..asked("x")
@@ -967,8 +1002,7 @@ fn a_line_too_long_for_its_pattern_is_left_out_and_named() {
     let found = run(ops::grep(&mem, asked_by("(a?){1300}b"))).unwrap();
     let places: Vec<_> = found.matches.iter().map(|m| (&*m.file, m.line)).collect();
     assert_eq!(places, [("data/f", 2), ("data/g", 1)]);
-    let left: Vec<_> = found.too_long.iter().map(|p| (&*p.file, p.line)).collect();
-    assert_eq!(left, [("data/f", 1)]);
+    assert_eq!(left(&found), [("data/f", Some(1), "line_too_long")]);
     assert!(found.unfinished && !found.truncated);
     // A pattern as people write them, and plain text, take a line of any length.
     let mem = Mem::with(&[("data/f", &"a".repeat(1_500_000))]);
@@ -979,7 +1013,7 @@ fn a_line_too_long_for_its_pattern_is_left_out_and_named() {
     // The first of many are named.
     let mem = Mem::with(&[("data/f", &format!("{long}\n").repeat(30))]);
     let found = run(ops::grep(&mem, asked_by("(a?){1300}b"))).unwrap();
-    assert_eq!((found.too_long.len(), found.unfinished), (20, true));
+    assert_eq!((found.left_out.len(), found.unfinished), (20, true));
 }
 
 /// It answers with what it has some time before its run is ended, and says that
@@ -992,20 +1026,88 @@ fn a_search_whose_time_is_over_says_that_it_is_unfinished() {
         each,
         ..Mem::with(&files)
     };
-    let mem = after(SEARCH_TIME / 4);
+    let mem = after(SEARCH_TIME / 8);
     let found = run(ops::grep(&mem, asked("x"))).unwrap();
-    assert_eq!((found.matches.len(), mem.reads.get()), (6, 4));
-    assert!(found.unfinished && !found.truncated && found.too_long.is_empty());
+    assert_eq!((found.matches.len(), mem.reads.get()), (6, 3));
+    assert!(found.unfinished && !found.truncated && found.left_out.is_empty());
     // One that comes through in time says so, and one that is cut says that.
-    let mem = after(SEARCH_TIME / 11);
+    let mem = after(SEARCH_TIME / 22);
     let found = run(ops::grep(&mem, asked("x"))).unwrap();
     assert_eq!((found.matches.len(), found.unfinished), (20, false));
     let cut = Asked {
         max_results: Some(3),
         ..asked("x")
     };
+    let mem = after(Duration::ZERO);
     let found = run(ops::grep(&mem, cut)).unwrap();
     assert!(found.truncated && !found.unfinished);
+}
+
+/// A search by name ends as well, also where no name matches and each takes
+/// long to be told apart.
+#[test]
+fn a_search_by_name_whose_time_is_over_says_that_it_is_unfinished() {
+    let files: Vec<_> = (0..10)
+        .map(|i| format!("data/{i}/f{}", "a".repeat(200)))
+        .collect();
+    let files: Vec<_> = files.iter().map(|path| (&**path, "")).collect();
+    let nearly = format!("**/f{}b", "*a".repeat(200));
+    for (pattern, each, found, unfinished, lists) in [
+        ("**/f*", 8, 6, true, 8),
+        (&*nearly, 8, 0, true, 8),
+        ("**/f*", 22, 10, false, 11),
+        (&*nearly, 22, 0, false, 11),
+    ] {
+        let mem = Mem {
+            each: SEARCH_TIME / each,
+            ..Mem::with(&files)
+        };
+        let answer = run(ops::search(&mem, Some(pattern), None)).unwrap();
+        assert_eq!((answer.paths.len(), answer.unfinished), (found, unfinished));
+        assert_eq!(mem.lists.get(), lists);
+    }
+}
+
+/// What was left out of a search: the file, the line and the reason.
+fn left(found: &Matches) -> Vec<(&str, Option<u32>, &str)> {
+    let left = found.left_out.iter();
+    left.map(|it| (&*it.file, it.line, &*it.reason)).collect()
+}
+
+/// A file that could not be read is not one without a match.
+#[test]
+fn a_file_that_could_not_be_read_is_named_with_the_reason() {
+    let mem = Mem::with(&[("data/a.log", "x"), ("data/b", "x"), ("data/c", "x")]);
+    mem.put("data/d.doc", &[0xff, b'x']);
+    mem.put("data/e.png", &[0xff, b'x']);
+    let mem = mem
+        .failing(
+            "read",
+            "data/a.log",
+            Error::Refused(refusal("response_too_large")),
+        )
+        .failing("read", "data/b", Error::Refused(refusal("line_denied")))
+        .failing("read", "data/c", Error::Uncertain("read c".into()));
+    let found = run(ops::grep(&mem, asked("x"))).unwrap();
+    assert!(found.matches.is_empty() && found.unfinished && !found.truncated);
+    assert_eq!(
+        left(&found),
+        [
+            ("data/a.log", None, "response_too_large"),
+            ("data/b", None, "line_denied"),
+            ("data/c", None, "uncertain"),
+            ("data/d.doc", None, "invalid_utf8"),
+        ]
+    );
+    // The others are searched, and of many the first are named.
+    let mut mem = Mem::with(&[("data/z", "x")]);
+    for i in 0..30 {
+        let path = format!("data/{i:02}");
+        mem.put(&path, b"x");
+        mem = mem.failing("read", &path, Error::Failed(refusal("storage_error")));
+    }
+    let found = run(ops::grep(&mem, asked("x"))).unwrap();
+    assert_eq!((found.matches.len(), found.left_out.len()), (1, 20));
 }
 
 /// Where a match stands counts as what it says does, so an answer is known to

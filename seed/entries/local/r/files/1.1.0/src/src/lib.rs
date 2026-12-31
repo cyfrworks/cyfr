@@ -16,7 +16,7 @@ use std::time::Instant;
 
 use cyfr::host::storage;
 use cyfr::host::types::Error;
-use exports::api::{Edited, Failure, LineEdit, Lines, Matches, Text, TreeView, Written};
+use exports::api::{Edited, Failure, Found, LineEdit, Lines, Matches, Text, TreeView, Written};
 
 /// What the operations need of CYFR's storage, `cyfr:host/storage`, and the
 /// time.
@@ -24,6 +24,12 @@ use exports::api::{Edited, Failure, LineEdit, Lines, Matches, Text, TreeView, Wr
 pub(crate) trait Storage {
     async fn read(&self, path: &str) -> Result<Vec<u8>, Error>;
     async fn write(&self, path: &str, contents: Vec<u8>) -> Result<u64, Error>;
+    async fn replace(
+        &self,
+        path: &str,
+        was: String,
+        contents: Vec<u8>,
+    ) -> Result<Option<u64>, Error>;
     async fn append(&self, path: &str, contents: Vec<u8>) -> Result<u64, Error>;
     async fn list(&self, prefix: &str) -> Result<Vec<String>, Error>;
     async fn delete(&self, path: &str) -> Result<bool, Error>;
@@ -39,6 +45,14 @@ impl Storage for Host {
     }
     async fn write(&self, path: &str, contents: Vec<u8>) -> Result<u64, Error> {
         storage::write(path.to_string(), contents).await
+    }
+    async fn replace(
+        &self,
+        path: &str,
+        was: String,
+        contents: Vec<u8>,
+    ) -> Result<Option<u64>, Error> {
+        storage::replace(path.to_string(), was, contents).await
     }
     async fn append(&self, path: &str, contents: Vec<u8>) -> Result<u64, Error> {
         storage::append(path.to_string(), contents).await
@@ -109,10 +123,7 @@ impl exports::api::Guest for Reagent {
     async fn exists(path: String) -> Result<bool, Failure> {
         ops::exists(&Host, &path).await
     }
-    async fn search(
-        pattern: Option<String>,
-        base_path: Option<String>,
-    ) -> Result<Vec<String>, Failure> {
+    async fn search(pattern: Option<String>, base_path: Option<String>) -> Result<Found, Failure> {
         ops::search(&Host, pattern.as_deref(), base_path.as_deref()).await
     }
     async fn grep(

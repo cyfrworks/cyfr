@@ -12,12 +12,13 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use regex::{Regex, RegexBuilder};
 use serde_json::json;
+use sha2::{Digest as _, Sha256};
 
 use crate::Storage;
 use crate::cyfr::host::types::Error;
 use crate::exports::api::{
-    ContextLine, EditAction, Edited, Failure, LineEdit, Lines, Match, Matches, Place, Problem,
-    Text, TreeView, Written,
+    ContextLine, EditAction, Edited, Failure, Found, LeftOut, LineEdit, Lines, Match, Matches,
+    Problem, Text, TreeView, Written,
 };
 
 /// The largest `search`, `grep` or `tree` answer, in bytes of its JSON
@@ -46,7 +47,8 @@ pub(crate) const SEARCH_TIME: Duration = Duration::from_secs(260);
 /// What a line takes in an answer beside its own words, at the least.
 const LINE_BYTES: usize = 20;
 
-/// The most lines that an answer or a refusal names by their numbers alone.
+/// The most lines that a refusal names, and the most files and lines that an
+/// answer names as left out.
 const LINES_NAMED: usize = 20;
 
 /// Where a call that names no path begins: the one folder the manifest names.
@@ -319,17 +321,19 @@ pub(crate) async fn edit<S: Storage>(
     })
 }
 
-/// Writes `new` where `path` still says `old`. The storage has no write that
-/// depends on what was read, so what is saved after this look is written over.
+/// Writes `new` where `path` still says `old`.
 async fn put_back<S: Storage>(s: &S, path: &str, old: &str, new: String) -> Result<(), Failure> {
-    if s.read(path).await.map_err(failure)? != old.as_bytes() {
+    let digest = Sha256::digest(old.as_bytes());
+    let digits: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    let was = format!("sha256:{digits}");
+    let written = s.replace(path, was, new.into_bytes()).await;
+    if written.map_err(failure)?.is_none() {
         let message = format!(
-            "{path} was saved by somebody else meanwhile. Nothing was changed: \
+            "{path} was saved or deleted by somebody else meanwhile. Nothing was changed: \
              read it again before you change it."
         );
         return Err(refused("changed", message));
     }
-    s.write(path, new.into_bytes()).await.map_err(failure)?;
     Ok(())
 }
 
@@ -452,38 +456,71 @@ pub(crate) async fn exists<S: Storage>(s: &S, path: &str) -> Result<bool, Failur
     s.exists(path).await.map_err(failure)
 }
 
+/// When a search stops, whatever is left of it.
+struct Until(Instant);
+
+impl Until {
+    fn of<S: Storage>(s: &S) -> Self {
+        Self(s.now() + SEARCH_TIME)
+    }
+
+    fn is_over<S: Storage>(&self, s: &S) -> bool {
+        s.now() >= self.0
+    }
+}
+
+struct Search<'a> {
+    base: &'a str,
+    pattern: &'a str,
+    found: Found,
+    /// What the answer takes so far.
+    bytes: usize,
+    until: Until,
+}
+
 pub(crate) async fn search<S: Storage>(
     s: &S,
     pattern: Option<&str>,
     base_path: Option<&str>,
-) -> Result<Vec<String>, Failure> {
-    let pattern = pattern.unwrap_or("**/*");
+) -> Result<Found, Failure> {
     let base = base_path.unwrap_or(ROOT);
-    let (mut found, mut bytes) = (Vec::new(), 0);
-    walk_glob(s, base.to_string(), base, pattern, &mut found, &mut bytes).await?;
-    found.sort();
-    within(serde_json::to_string(&found).map_or(usize::MAX, |t| t.len()))?;
+    let mut state = Search {
+        base,
+        pattern: pattern.unwrap_or("**/*"),
+        found: Found {
+            paths: Vec::new(),
+            unfinished: false,
+        },
+        bytes: 0,
+        until: Until::of(s),
+    };
+    walk_glob(s, base.to_string(), &mut state).await?;
+    let mut found = state.found;
+    found.paths.sort();
+    let answer = json!({"paths": found.paths, "unfinished": found.unfinished});
+    within(answer.to_string().len())?;
     Ok(found)
 }
 
 fn walk_glob<'a, S: Storage>(
     s: &'a S,
     dir: String,
-    base: &'a str,
-    pattern: &'a str,
-    found: &'a mut Vec<String>,
-    bytes: &'a mut usize,
+    state: &'a mut Search<'_>,
 ) -> Walk<'a, Result<(), Failure>> {
     Box::pin(async move {
         for entry in s.list(&dir).await.map_err(failure)? {
+            if state.until.is_over(s) {
+                state.found.unfinished = true;
+                break;
+            }
             let full = join_path(&dir, &entry);
             if entry.ends_with('/') {
-                walk_glob(s, full, base, pattern, found, bytes).await?;
-            } else if glob_match(pattern, &strip_base(&full, base)) {
+                walk_glob(s, full, state).await?;
+            } else if glob_match(state.pattern, &strip_base(&full, state.base)) {
                 // Its quotes and what parts it from the next.
-                *bytes += full.len() + 3;
-                within(*bytes)?;
-                found.push(full);
+                state.bytes += full.len() + 3;
+                within(state.bytes)?;
+                state.found.paths.push(full);
             }
         }
         Ok(())
@@ -585,9 +622,8 @@ struct Grep<'a> {
     bytes: usize,
     truncated: bool,
     unfinished: bool,
-    too_long: Vec<Place>,
-    /// When it stops, whatever is left.
-    until: Instant,
+    left_out: Vec<LeftOut>,
+    until: Until,
 }
 
 impl Grep<'_> {
@@ -599,18 +635,24 @@ impl Grep<'_> {
     }
 
     /// Whether the search is over before everything was looked at.
-    fn ends(&mut self, now: Instant) -> bool {
-        self.unfinished |= now >= self.until;
-        self.truncated || now >= self.until
+    fn ends<S: Storage>(&mut self, s: &S) -> bool {
+        if self.until.is_over(s) {
+            self.unfinished = true;
+            return true;
+        }
+        self.truncated
     }
 
-    fn leaves_out(&mut self, file: &str, line: usize) -> Result<(), Failure> {
+    /// Goes on without a file, or without one line of it.
+    fn leaves(&mut self, file: &str, line: Option<usize>, reason: &str) -> Result<(), Failure> {
         self.unfinished = true;
-        if self.too_long.len() < LINES_NAMED {
+        if self.left_out.len() < LINES_NAMED {
             self.takes(file)?;
-            self.too_long.push(Place {
+            self.takes(reason)?;
+            self.left_out.push(LeftOut {
                 file: file.to_string(),
-                line: n32(line),
+                line: line.map(n32),
+                reason: reason.to_string(),
             });
         }
         Ok(())
@@ -627,8 +669,8 @@ pub(crate) async fn grep<S: Storage>(s: &S, asked: Asked<'_>) -> Result<Matches,
         bytes: 0,
         truncated: false,
         unfinished: false,
-        too_long: Vec::new(),
-        until: s.now() + SEARCH_TIME,
+        left_out: Vec::new(),
+        until: Until::of(s),
     };
     walk_grep(s, asked.path.unwrap_or(ROOT).to_string(), &mut state).await?;
     let answer = json!({
@@ -640,14 +682,14 @@ pub(crate) async fn grep<S: Storage>(s: &S, asked: Asked<'_>) -> Result<Matches,
         })).collect::<Vec<_>>(),
         "truncated": state.truncated,
         "unfinished": state.unfinished,
-        "too-long": state.too_long.iter().map(|p| json!({"file": p.file, "line": p.line})).collect::<Vec<_>>(),
+        "left-out": state.left_out.iter().map(|l| json!({"file": l.file, "line": l.line, "reason": l.reason})).collect::<Vec<_>>(),
     });
     within(answer.to_string().len())?;
     Ok(Matches {
         matches: state.matches,
         truncated: state.truncated,
         unfinished: state.unfinished,
-        too_long: state.too_long,
+        left_out: state.left_out,
     })
 }
 
@@ -658,7 +700,7 @@ fn walk_grep<'a, S: Storage>(
 ) -> Walk<'a, Result<(), Failure>> {
     Box::pin(async move {
         for entry in s.list(&dir).await.map_err(failure)? {
-            if state.ends(s.now()) {
+            if state.ends(s) {
                 break;
             }
             let full = join_path(&dir, &entry);
@@ -673,13 +715,16 @@ fn walk_grep<'a, S: Storage>(
             {
                 continue;
             }
-            let Some(text) = s
-                .read(&full)
-                .await
-                .ok()
-                .and_then(|b| String::from_utf8(b).ok())
-            else {
-                continue;
+            let text = match read_utf8(s, &full).await {
+                Ok(text) => text,
+                Err(Failure::Refused(why) | Failure::Failed(why)) => {
+                    state.leaves(&full, None, &why.reason)?;
+                    continue;
+                }
+                Err(_) => {
+                    state.leaves(&full, None, "uncertain")?;
+                    continue;
+                }
             };
             grep_content(s, &full, &text, state)?;
         }
@@ -698,11 +743,11 @@ fn grep_content<S: Storage>(
         let start = end;
         end += whole.len();
         let line = whole.lines().next().unwrap_or_default();
-        if state.ends(s.now()) {
+        if state.ends(s) {
             return Ok(());
         }
         if !state.sought.takes(line) {
-            state.leaves_out(file, i + 1)?;
+            state.leaves(file, Some(i + 1), "line_too_long")?;
             continue;
         }
         if !state.sought.is_in(line) {
