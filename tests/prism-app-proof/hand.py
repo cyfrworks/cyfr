@@ -7,11 +7,19 @@
 # pressed by the X server, as any mouse has it, and nothing is asked of a
 # program itself.
 #
-#   hand.py shows PROGRAM                       what it shows, a line for each
-#   hand.py sees PROGRAM TEXT                   waits until it shows TEXT
-#   hand.py presses PROGRAM ROLE NAME           presses what is called NAME
-#   hand.py types PROGRAM ROLE NAME TEXT        presses it and types TEXT
-#   hand.py scrolls PROGRAM                     turns the wheel over its dialog, to its end
+# It stays for as long as its input is open, as a screen reader does: a program
+# keeps a handle or more for each that comes to it. Each line of its input is
+# one thing to do, a list as JSON, and each is answered with a line: {"did": …}
+# with what came of it, or {"never": …} with what was never there.
+#
+#   ["shows", PROGRAM]                       what it shows, a line for each
+#   ["sees", PROGRAM, TEXT]                  waits until it shows TEXT
+#   ["presses", PROGRAM, ROLE, NAME]         presses what is called NAME
+#   ["types", PROGRAM, ROLE, NAME, TEXT]     presses it and types TEXT
+#   ["scrolls", PROGRAM]                     turns the wheel over its dialog, to its end
+#   ["keys", KEY…]                           presses keys, wherever they go
+#   ["writes", TEXT]                         types TEXT, wherever it goes
+import json
 import subprocess
 import sys
 import time
@@ -25,6 +33,10 @@ WITHIN = 20
 # How long something has stood there before its person has read it. What the app
 # asks takes no press that comes sooner than that.
 READ = 0.7
+
+
+class Never(Exception):
+    """What was looked for, and was not there within the time."""
 
 
 def nodes(node, depth=0):
@@ -73,6 +85,10 @@ def showing(node):
 
 
 def lines(name):
+    # What was told since is taken in, and nothing is known from before.
+    while GLib.MainContext.default().iteration(False):
+        pass
+    Atspi.get_desktop(0).clear_cache()
     for of in program(name):
         for node in nodes(of):
             if showing(node):
@@ -87,14 +103,13 @@ def until(what, look):
     end = time.monotonic() + WITHIN
     before, since = None, 0.0
     while time.monotonic() < end:
-        Atspi.get_desktop(0).clear_cache()
         found = look()
         if found != before:
             before, since = found, time.monotonic()
         if found and time.monotonic() - since >= READ:
             return found
         time.sleep(0.1)
-    sys.exit(f"never: {what}")
+    raise Never(what)
 
 
 def place(node):
@@ -113,25 +128,38 @@ def presses(name, role, called):
         return None
 
     x, y = until(f"the {role} {called!r} of {name}", look)
-    subprocess.run(["xdotool", "mousemove", str(x), str(y), "sleep", "0.1", "click", "1"], check=True)
+    xdotool("mousemove", str(x), str(y), "sleep", "0.1", "click", "1")
 
 
-def main(does, name, *rest):
-    if does == "shows":
-        for _, role, text in lines(name):
-            if text:
-                print(f"{role}: {text}")
-    elif does == "sees":
+def xdotool(*does):
+    subprocess.run(["xdotool", *does], check=True)
+
+
+def does(what, *rest):
+    if what == "keys":
+        return xdotool("key", *rest)
+    if what == "writes":
+        return xdotool("type", "--delay", "20", *rest)
+    name, *rest = rest
+    if what == "shows":
+        return "\n".join(f"{role}: {text}" for _, role, text in lines(name) if text)
+    if what == "sees":
         until(f"{rest[0]!r} in {name}", lambda: any(rest[0] in text for _, _, text in lines(name)))
-    elif does == "presses":
+    elif what == "presses":
         presses(name, *rest)
-    elif does == "scrolls":
+    elif what == "scrolls":
         x, y = until(f"a dialog of {name}", lambda: next((place(it) for it, is_, _ in lines(name) if is_ == "dialog"), None))
-        subprocess.run(["xdotool", "mousemove", str(x), str(y), "click", "--repeat", "20", "--delay", "20", "5"], check=True)
-    elif does == "types":
+        xdotool("mousemove", str(x), str(y), "click", "--repeat", "20", "--delay", "20", "5")
+    elif what == "types":
         role, called, text = rest
         presses(name, role, called)
-        subprocess.run(["xdotool", "type", "--delay", "20", text], check=True)
+        xdotool("type", "--delay", "20", text)
+    return None
 
 
-main(*sys.argv[1:])
+for line in sys.stdin:
+    try:
+        answer = {"did": does(*json.loads(line))}
+    except Never as never:
+        answer = {"never": str(never)}
+    print(json.dumps(answer), flush=True)
