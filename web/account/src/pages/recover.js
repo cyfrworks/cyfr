@@ -34,7 +34,7 @@ import {refuse} from "../encoding.js"
 import {Unreachable} from "../network.js"
 import {next, signWith} from "../identity.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
-import {deviceNames} from "../device_names.js"
+import {remembered} from "../remembered.js"
 import {appendOnce, here, listing, newPasskey, shownName} from "./common.js"
 import {goToDevice, isOver, readDevice, showWayToApp} from "./device.js"
 import {goBack, readSigned, showAsked, sign} from "./sign.js"
@@ -165,7 +165,7 @@ export async function run(doc, env) {
   const retry = $(doc, "retry")
 
   const draw = () => {
-    const rows = listing(recovery, deviceNames(env.storage)).map((key) => keyRow(doc, key, (button) => act(button, () => recovery.removeKey(key.kid))))
+    const rows = listing(recovery).map((key) => keyRow(doc, key, (button) => act(button, () => recovery.removeKey(key.kid))))
     $(doc, "keys").replaceChildren(...rows)
     $(doc, "no-keys").hidden = rows.length > 0
     say(doc, "added-note", recovery.landed?.kind === "add_key" ? "Your passkey is added. Your recovery code still works." : "")
@@ -240,7 +240,8 @@ export async function run(doc, env) {
   make.addEventListener("click", async () => {
     await attempt(doc, make, "make-error", () => (recovery.pending ? recovery.submit() : recovery.addPasskey()))
     if (recovery.landed?.kind !== "add_key") return
-    if (app) return goToDevice(env, device, app, {identifier: recovery.identifier, called: await recovery.name(), key: recovery.landed.key})
+    remembered(env.storage).keep({identifier: recovery.identifier, key: recovery.landed.key})
+    if (app) return goToDevice(env, device)
     only(doc, "added")
     if (request.purpose === "sign_in") await goOn()
   })

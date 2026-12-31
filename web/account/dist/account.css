@@ -13,6 +13,8 @@
   --accent: #127a8a;
   --accent-text: #ffffff;
   --danger: #b42318;
+  --care: #fcf0c8;
+  --care-line: #dcc68a;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -24,6 +26,8 @@
     --accent: #3fb6c6;
     --accent-text: #0b1316;
     --danger: #f97066;
+    --care: #2f2812;
+    --care-line: #5c4d20;
   }
 }
 
@@ -125,16 +129,6 @@ textarea {
   white-space: pre-wrap;
 }
 
-/* The name stands within its quotation marks. */
-.facts #device-name {
-  display: inline;
-}
-
-.facts code {
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
-  font-size: 1.05rem;
-}
-
 /* On a narrow page a label stands above its values, which have all of it. */
 @media (max-width: 34rem) {
   .facts {
@@ -176,6 +170,21 @@ main a:not(.button) {
 
 footer a {
   color: var(--muted);
+}
+
+/* Who alone is to go on, over what they press. */
+.care {
+  padding: 12px 14px;
+  border: 1px solid var(--care-line);
+  border-radius: 8px;
+  background: var(--care);
+}
+
+/* Between a page's own way on and the others. */
+hr {
+  margin: 24px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
 }
 
 .hint {
@@ -253,22 +262,6 @@ footer a {
   margin: 0;
 }
 
-/* The first way with a Cancel after it: one alone has its button beside that. */
-.choice:has(.ways > div + [hidden]) {
-  display: flex;
-  flex-wrap: wrap;
-  column-gap: 8px;
-}
-
-.choice .ways:has(> div + [hidden]),
-.choice .ways:has(> div + [hidden]) > div:first-child {
-  display: contents;
-}
-
-.choice .ways:has(> div + [hidden]) p {
-  flex: 0 0 100%;
-}
-
 .ways p {
   margin: 12px 0 0;
 }
@@ -301,6 +294,11 @@ a.button.primary {
   border-color: var(--accent);
   color: var(--accent-text);
   font-weight: 600;
+}
+
+/* The one thing a page is for. */
+button.wide {
+  width: 100%;
 }
 
 /* A small way beside the page's own. */
@@ -347,16 +345,6 @@ button[aria-disabled="true"] {
 .keys li span {
   flex: 1 1 12rem;
   overflow-wrap: anywhere;
-}
-
-/* What a device called itself, on a line of its own over what the page says of it. */
-.keys .calls {
-  display: block;
-}
-
-.keys q {
-  font-weight: 600;
-  quotes: "\201c" "\201d";
 }
 
 /* Words with a question under them, which has the buttons beside it. */
