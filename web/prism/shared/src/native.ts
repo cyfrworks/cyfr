@@ -3,7 +3,10 @@
 
 // How a page of the desktop app reaches its host: a command it runs, and a
 // channel it hands over with one to be told things by. The framework puts
-// what this reads into the app's own pages and into no other.
+// what this reads into the app's own pages and into no other. It is what
+// Tauri's own scripts of the version `apps/prism/Cargo.toml` pins put there:
+// who raises that version reads them again (`scripts/core.js`,
+// `src/ipc/channel.rs`).
 
 /** What of the framework's own is read here. */
 interface Internals {

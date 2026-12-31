@@ -60,6 +60,7 @@ test("only the application's native adapter reaches the desktop app's host", asy
   await assert.rejects(planted("app/src/canvas/stage3d.ts", 'import type { Native } from "../../../shared/src/native.ts";'), /app\/src\/canvas\/stage3d\.ts imports \.\.\/\.\.\/\.\.\/shared\/src\/native\.ts/);
   await assert.rejects(planted("app/src/main.ts", 'void import(`../../shared/src/native.ts`);'), /app\/src\/main\.ts imports shared\/src\/native\.ts/);
   await assert.rejects(planted("app/src/kernel.ts", 'void (globalThis as any).__TAURI_INTERNALS__;'), /app\/src\/kernel\.ts names __TAURI/);
+  await assert.rejects(planted("shared/src/names.ts", 'export const reach = () => (globalThis as any).__TAURI_INTERNALS__;'), /shared\/src\/names\.ts names __TAURI/);
   await assert.rejects(planted("kernel/src/dom.ts", 'export { native } from "../../shared/src/native.ts";'), /kernel\/src\/dom\.ts imports /);
 });
 

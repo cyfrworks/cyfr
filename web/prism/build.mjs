@@ -155,7 +155,9 @@ async function strays(root, ring, metafile) {
     }
   }
   for (const { path, text } of await sources(root, SHARED)) {
-    for (const [, named] of text.matchAll(IMPORTED)) wrong.push(`${relative(root, path)} imports ${named}`);
+    const from = relative(root, path);
+    if (from !== NATIVE && text.includes(INTERNALS)) wrong.push(`${from} names ${INTERNALS}`);
+    for (const [, named] of text.matchAll(IMPORTED)) wrong.push(`${from} imports ${named}`);
   }
   return wrong;
 }
