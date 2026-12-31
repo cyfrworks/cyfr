@@ -201,7 +201,7 @@ export class Forms extends FormDialog {
   readonly #host: Host;
   /** What is said once nothing else of the kernel's stands there: how something ended whose form was closed meanwhile. */
   readonly #late: (() => void)[] = [];
-  /** How many sessions are over: what was asked for in one is said in no other. */
+  /** How often all was over (`over`): what was asked for before that is said no more. */
   #over = 0;
 
   constructor(home: Home, asked: () => boolean, guard: Guard, host: Host) {
@@ -212,7 +212,7 @@ export class Forms extends FormDialog {
   /**
    * Has the home change something for a form, which is `live` until its person closes it. Whoever closes it before the
    * home has answered hears how that ended, as of what they signed for: over nothing that they went on to, and not once
-   * the session is over. Of a good end that has no words nothing is said.
+   * all is over (`over`). Of a good end that has no words nothing is said.
    */
   async does(op: string, args: Record<string, unknown>, live: () => boolean): Promise<Outcome> {
     const over = this.#over;
@@ -232,7 +232,7 @@ export class Forms extends FormDialog {
     while (this.#late.length > 0 && !this.dialog.open && !this.asked()) this.#late.shift()?.();
   }
 
-  /** The session is over: the form that stands there ends, and nothing is said of what was asked for in it. */
+  /** The session is over, or what a host behind this page presented: the form that stands there ends, and nothing more is said here of what was asked for. */
   over(): void {
     this.#over++;
     this.#late.length = 0;

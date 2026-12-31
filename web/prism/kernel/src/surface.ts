@@ -173,6 +173,8 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     now = undefined;
     for (const gone of was?.calls.values() ?? []) gone({ refusal: GONE() });
     if (!was?.form) return asked.shut();
+    // How something ended that a form had asked for is the host's to say, on a page of its own.
+    if (was.form instanceof Forms) was.form.over();
     was.form.goes();
     asking.leave(was.form.dialog);
     was.form.dialog.remove();
