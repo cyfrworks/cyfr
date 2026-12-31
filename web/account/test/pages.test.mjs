@@ -672,7 +672,7 @@ describe("/account/device and /account/devices", () => {
 <p>If you cannot find it, or they differ, press Cancel: somebody else may be trying to get into your account.</p>
 `
     )
-    assert.ok(html.includes("<p>“They match” lets this device into your account. It asks for your passkey, perhaps twice.</p>\n<div class=\"actions\"><button type=\"button\" class=\"primary\" id=\"match\">They match</button></div>"), "right above the button, what it does")
+    assert.ok(html.includes("<p>“They match” lets the device with this code into your account. It asks for your passkey, perhaps twice.</p>\n<div class=\"actions\"><button type=\"button\" class=\"primary\" id=\"match\">They match</button></div>"), "right above the button, what it does")
     const [, section] = html.match(/<section id="ask" hidden>([\s\S]*?)<\/section>/)
     assert.ok(section.indexOf(look) < section.search(/<(button|a)\b/), "it is said before anything can be pressed")
     const tab = memoryStorage()
