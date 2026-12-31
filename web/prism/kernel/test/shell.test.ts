@@ -950,6 +950,65 @@ test("a card says how long it may still be answered, and so does the count once 
   kernel.end();
 });
 
+test("whatever moves an answer has all wait anew, in the step that moved it: on a card, in a form, and in the bar", async () => {
+  const kernel = await document_();
+  kernel.home.greet();
+  const app = application(kernel);
+  const held = () => (globalThis.document as unknown as FakeDocument).body.getAttribute("data-held");
+  const key = (within: FakeElement, label: string) => within.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
+  /** What stands above the answers changes, and `by` how much they move for it. */
+  const changes = async (above: FakeElement, moved: FakeElement, by: number) => {
+    moved.offsetTop += by;
+    above.textContent = `${above.textContent}.`;
+    await settle();
+  };
+  const settled = () => kernel.home.sent.filter(({ op }) => op === "system.settle").length;
+  await settle();
+  kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: { ...line, deadline: Date.now() + 60_000 } });
+  await settle();
+  kernel.clock.advance(GUARD_MS);
+  assert.equal(held(), "");
+  const above = kernel.system.elements.find((made) => made.getAttribute("class") === "status") as FakeElement;
+  await changes(above, key(kernel.system, "Allow once"), 0);
+  assert.equal(held(), "", "what is said and moves nothing holds nothing back");
+  await changes(above, key(kernel.system, "Allow once"), 11);
+  assert.equal(held(), "guard all");
+  key(kernel.system, "Allow once").click();
+  assert.equal(settled(), 0);
+  // What moves it and changes nothing of the page is seen at the next look.
+  kernel.clock.advance(GUARD_MS);
+  assert.equal(held(), "");
+  key(kernel.system, "Deny").offsetLeft += 5;
+  kernel.clock.advance(50);
+  assert.equal(held(), "guard all");
+  kernel.clock.advance(GUARD_MS);
+  key(kernel.system, "Allow once").click();
+  assert.equal(settled(), 1);
+  kernel.home.say({ t: "ret", id: kernel.home.sent.at(-1)?.id, ok: {} });
+  await settle();
+  // The bar, which what else is said beside it moves.
+  app.send({ t: "host", id: 1, act: "copy", arg: "Example" });
+  const bar = kernel.header.querySelectorAll("aside")[0] as FakeElement;
+  await until(() => !bar.hidden);
+  kernel.clock.advance(GUARD_MS);
+  assert.equal(held(), "");
+  await changes(kernel.status, key(bar, "Copy"), 20);
+  assert.equal(held(), "guard all");
+  key(bar, "Copy").click();
+  await settle();
+  assert.deepEqual([kernel.copied, bar.hidden], [[], false]);
+  key(bar, "Cancel").click();
+  // A form.
+  app.send({ t: "host", id: 2, act: "secret_form" });
+  await until(() => kernel.form.open);
+  await settle();
+  kernel.clock.advance(GUARD_MS);
+  assert.equal(held(), "");
+  await changes(kernel.form.querySelectorAll("h2")[0] as FakeElement, key(kernel.form, "Continue"), 20);
+  assert.equal(held(), "guard all");
+  kernel.end();
+});
+
 test("back with a signature, the kernel says that what was signed for is done, whatever it was", async () => {
   const kernel = await comesBack({});
   const [settled] = kernel.calls();

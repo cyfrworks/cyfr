@@ -472,7 +472,7 @@ export class SystemLayer {
     this.#draw();
   }
 
-  /** Says how long the card that is asked, and the first that runs out of those that were set aside, may still be answered. It is said again as time passes, and moves and holds back nothing. */
+  /** Says how long the card that is asked, and the first that runs out of those that were set aside, may still be answered. It is said again as time passes. */
   passes(): void {
     const deadline = this.#first()?.deadline;
     const says = deadline === undefined ? "" : `This can be answered ${lasts(deadline)}.`;

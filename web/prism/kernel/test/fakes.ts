@@ -218,6 +218,12 @@ export class FakeElement {
   clientWidth = 0;
   clientHeight = 0;
   scrollHeight = 0;
+  /** Where it stands. */
+  offsetLeft = 0;
+  offsetTop = 0;
+  offsetWidth = 0;
+  offsetHeight = 0;
+  getBoundingClientRect = () => ({ x: this.offsetLeft, y: this.offsetTop });
   scrollTop = 0;
   #value: string | undefined;
   readonly #listeners = new Map<string, { run: Listener; once: boolean }[]>();
@@ -305,6 +311,7 @@ export class FakeElement {
 
   set textContent(text: string) {
     this.children = [text];
+    this.#document.changed();
   }
 
   /** Every element under this one, in the document's order. */

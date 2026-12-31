@@ -554,6 +554,25 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     dialog.focus({ preventScroll: true });
   }
 
+  /** What its person is asked with, and where each of its controls stood when that was last looked at. */
+  let stood: [on: HTMLElement | undefined, at: string] = [undefined, ""];
+  /**
+   * Has all wait anew where a control of what is asked stands elsewhere than
+   * it did, whatever moved it: a press that was meant for one would fall on
+   * the next. It is looked at in the step that changes anything there, before
+   * a press can come, and again and again for what changes nothing of the
+   * page, as a font that has come. How far a dialog is scrolled is its
+   * person's doing, and no move.
+   */
+  function moves(): void {
+    const on = asked() ?? (bar.asks ? bar.element : undefined);
+    const place = ({ offsetLeft, offsetTop, offsetWidth, offsetHeight }: HTMLElement) => [offsetLeft, offsetTop, offsetWidth, offsetHeight].join();
+    const { x, y } = on?.getBoundingClientRect() ?? {};
+    const at = on ? [x, y, place(on), ...[...on.querySelectorAll<HTMLElement>("input, select, textarea, button, a")].map(place)].join(" ") : "";
+    if (on === stood[0] && at !== stood[1]) guard.arm();
+    stood = [on, at];
+  }
+
   /** Gives the application the focus where nothing has it and nothing of the kernel's is open: what it shows is before its person's eyes, and what they type is for it. */
   function gives(): void {
     if (!asked() && (document.activeElement ?? document.body) === document.body) shown?.focus();
@@ -701,7 +720,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       gives();
     });
     // Whatever the kernel changes in its dialog is looked at in the same step, before the page hears of anything else.
-    new MutationObserver(stays).observe(dialog, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"] });
+    new MutationObserver(() => (stays(), moves())).observe(dialog, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"] });
   }
   // The page is told as it loses the focus, and decides then. The focus is given back a moment later, when every browser lets it be. A frame that had the focus before its person was asked tells nothing, so the kernel looks as well.
   globalThis.addEventListener?.("blur", (event) => {
@@ -719,13 +738,16 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     within = asked()?.contains(document.activeElement) === true;
     if (taking(false)) back();
     // The guard's time passes by itself, and so does a card's.
-    waits();
     layer.passes();
+    moves();
+    waits();
     browser.clock.after(KEYS_MS, looks);
   };
   looks();
   whose();
-  document.body.append(el("header", {}, el("strong", {}, "CYFR"), status, signIn, signedIn, bar.element, aside), stage, forms.dialog, layer.dialog);
+  const header = el("header", {}, el("strong", {}, "CYFR"), status, signIn, signedIn, bar.element, aside);
+  new MutationObserver(moves).observe(header, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden"] });
+  document.body.append(header, stage, forms.dialog, layer.dialog);
   const left = confirmations.returned();
   const { page } = browser;
   if (page === "/setup" || page === "/invite") {
