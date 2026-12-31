@@ -1392,6 +1392,8 @@
       () => attempt(doc, open, "ask-error", async () => {
         session = await namedByPasskey(env2, place.directory);
         draw();
+        shownName(place, session.identifier).then((name) => say(doc, "whose", name), () => {
+        });
       })
     );
   }
@@ -1936,7 +1938,11 @@
     if (policy) showTerms(doc, env2, policy, TERMS);
     else $(doc, "acceptance").hidden = true;
     const create = $(doc, "create");
-    const ready = () => create.disabled = !((accept.checked || !policy) && nameInput.value.trim());
+    const ready = () => {
+      const accepted = accept.checked || !policy;
+      $(doc, "accept-first").hidden = accepted;
+      create.disabled = !(accepted && nameInput.value.trim());
+    };
     nameInput.addEventListener("input", ready);
     accept.addEventListener("change", ready);
     ready();
