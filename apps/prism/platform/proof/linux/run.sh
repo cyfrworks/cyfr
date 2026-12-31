@@ -3,7 +3,7 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # Holds what prism-platform brings on Linux to the services of a desktop: the
-# login manager and the keyring of the Dockerfile beside this, in a
+# login manager, the keyring and polkit of the Dockerfile beside this, in a
 # container that has nothing of this machine's but its processors.
 #
 # The container's systemd keeps the container's own cgroups, for which it may
@@ -30,10 +30,11 @@ docker run --detach --name "$name" --memory 2g --pids-limit 800 \
   --volume "$work/sleeps:/sys/power/state" \
   --volume "$work/no-terminals:/sys/devices/virtual/tty:ro" \
   --volume "$work/linux-proof:/linux-proof:ro" \
+  --volume "$prism/platform/src/linux/run.cyfr.app.policy:/usr/share/polkit-1/actions/run.cyfr.app.policy:ro" \
   "$image" >/dev/null
 docker exec "$name" timeout 30 sh -c \
   'until systemctl is-system-running --wait 2>/dev/null; do sleep 0.1; done' >/dev/null
 if ! docker exec "$name" /seated.sh /linux-proof; then
-  docker exec "$name" journalctl --no-pager --lines 30 --identifier systemd-logind --identifier gnome-keyring-daemon
+  docker exec "$name" journalctl --no-pager --lines 30 --identifier systemd-logind --identifier gnome-keyring-daemon --identifier polkitd
   exit 1
 fi

@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What `prism-platform` brings on Linux, held to a desktop's own services:
-//! its login manager and its keyring. run.sh starts it as a desktop
+//! its login manager, its keyring and polkit. run.sh starts it as a desktop
 //! starts a program, for `ada`, in the container of the Dockerfile beside it.
 //! It is run nowhere else.
 
@@ -14,6 +14,8 @@ mod key;
 mod lock;
 #[cfg(target_os = "linux")]
 mod person;
+#[cfg(target_os = "linux")]
+mod prompt;
 
 fn main() {
     #[cfg(target_os = "linux")]
@@ -23,6 +25,7 @@ fn main() {
         }
         let computer = person::Computer::new();
         key::proof(&computer);
+        prompt::proof(&computer);
         lock::proof(&computer);
         bare::proof();
         println!("proved");

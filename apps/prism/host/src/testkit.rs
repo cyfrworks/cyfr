@@ -18,11 +18,11 @@ use prima::identity::{Change, Entry, Identifier, Key, Signature as LogSignature,
 use prima::json::Value;
 use prima::op::OpName;
 use prima::task::BoxFuture;
-use prima::{AthanorId, PersonId};
+use prima::{AthanorId, CardId, PersonId};
 
 use crate::keys::{
     Attended, CardFace, ConfirmRecord, Holder, HolderError, HolderKind, Presence, PresenceError,
-    PresenceKind, PublicKey, Seed, Signature, Unattended,
+    PresenceKind, PublicKey, Seed, Signature, Standing, Unattended,
 };
 use crate::lock::{DeviceState, Keys, LockWatch, WatchError};
 use crate::outside::{Clock, Draw, Millis, Now, Wall};
@@ -386,6 +386,20 @@ impl Presence for FakePresence {
             }
         })
     }
+}
+
+/// What the prompt for the decision `number` says it is for: the change that
+/// `record` is of.
+pub fn face_of(record: &ConfirmRecord, number: u64) -> CardFace {
+    let card = (CardId::mint(1, [1; 10]), 0);
+    let standing = Standing::new();
+    CardFace::new(
+        number,
+        "Store this credential",
+        card,
+        record.digest(),
+        &standing,
+    )
 }
 
 /// What a card's `signing` holds for the `nth` change `home` asks a
