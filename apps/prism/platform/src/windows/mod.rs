@@ -7,11 +7,13 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use prism_host::outside::Clock;
+
 use crate::Platform;
 
 mod lock;
 
-pub fn open(_folder: &Path) -> Platform {
+pub fn open(_folder: &Path, _clock: Arc<dyn Clock>) -> Platform {
     Platform {
         watch: Arc::new(lock::Watch::default()),
         ..crate::absent::open()

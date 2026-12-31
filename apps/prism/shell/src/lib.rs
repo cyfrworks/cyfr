@@ -21,6 +21,9 @@ mod store;
 mod update;
 mod windows;
 
+use std::sync::Arc;
+
+use prism_host::outside::{Clock, SystemClock};
 use tauri::{Manager as _, RunEvent, WindowEvent};
 
 use shell::Shell;
@@ -38,9 +41,11 @@ pub fn run() {
             commands::system_closed,
         ])
         .setup(|app| {
-            let platform = prism_platform::open(&app.path().app_local_data_dir()?);
+            let clock: Arc<dyn Clock> = Arc::new(SystemClock::start());
+            let folder = app.path().app_local_data_dir()?;
+            let platform = prism_platform::open(&folder, clock.clone());
             let kept = store::read();
-            app.manage(Shell::new(app.handle().clone(), platform, &kept));
+            app.manage(Shell::new(app.handle().clone(), clock, platform, &kept));
             app.state::<Shell>().begin(kept.pending);
             Ok(())
         })
