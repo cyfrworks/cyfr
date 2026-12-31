@@ -16,8 +16,10 @@ import { CallArgumentsError } from "./call-arguments.ts";
 
 const CHROME = process.env.CHROME ?? "google-chrome";
 const WAIT_MS = 15_000;
-/** The most a browser takes to open, whatever of that it takes it for. */
-const OPEN_MS = 30_000;
+/** The most a browser takes to open, whatever of that it takes it for: the first on a cold machine reads all of its program from the disk. */
+const OPEN_MS = 60_000;
+/** The most that is kept of what a browser writes: its last letters. */
+const WRITTEN = 2_000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Polls `check` until it resolves to something truthy, and resolves to that. */
@@ -89,23 +91,26 @@ async function display() {
 
 /**
  * Opens a browser with one page, started with `flags` beside its own. One
- * that does not open leaves nothing behind. With `windows` its windows are
- * real ones, of which one has the focus at a time: a headless browser's
- * never take it from each other.
+ * that does not open leaves nothing behind, and is told of by whether it still
+ * ran and by what it wrote last, which no page had a part in yet. With
+ * `windows` its windows are real ones, of which one has the focus at a time: a
+ * headless browser's never take it from each other.
  */
 export async function browser({ flags = [], windows = false } = {}) {
   const profile = await mkdtemp(join(tmpdir(), "prism-proof-"));
   const shown = windows ? await display() : undefined;
   const chrome = spawn(CHROME, [...(windows ? [] : ["--headless=new"]), "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "--window-size=1280,900", ...flags, "about:blank"], {
-    stdio: "ignore",
+    stdio: ["ignore", "ignore", "pipe"],
     env: { ...process.env, ...(shown ? { DISPLAY: shown.name } : {}) },
   });
-  const exited = new Promise((resolve) => chrome.once("exit", resolve).once("error", resolve)).finally(() => shown?.end());
+  let wrote = "";
+  chrome.stderr.setEncoding("utf8").on("data", (piece) => (wrote = (wrote + piece).slice(-WRITTEN)));
+  const exited = new Promise((resolve) => chrome.once("exit", (code, signal) => resolve(signal ?? `exit ${code}`)).once("error", ({ message }) => resolve(message))).finally(() => shown?.end());
   let over = false;
   let late;
   const fails = new Promise((_, reject) => {
-    late = setTimeout(() => reject(new Error("the browser did not open in time")), OPEN_MS);
-    void exited.then(() => reject(new Error("the browser ended as it started")));
+    late = setTimeout(() => reject(new Error(`the browser runs, and did not open in ${OPEN_MS} ms`)), OPEN_MS);
+    void exited.then((how) => reject(new Error(`the browser ended as it started: ${how}`)));
   }).finally(() => (over = true));
   /** Ends the browser, whether or not it ends when it is asked to, and drops its profile. */
   async function ends() {
@@ -118,23 +123,35 @@ export async function browser({ flags = [], windows = false } = {}) {
   }
   open.add(ends);
   try {
-    return await Promise.race([opened(profile, () => over, ends), fails]);
+    return await Promise.race([opened(profile, () => over).then((address) => driven(address, anew, ends)), fails]);
   } catch (why) {
     await ends();
-    throw why;
+    throw new Error(`${why.message}; it wrote last:\n${wrote.trim() || "nothing"}`, { cause: why });
   } finally {
     clearTimeout(late);
   }
 }
 
-/** The page of the browser whose profile is `profile`, once it has one. */
-async function opened(profile, isOver, ends) {
+/** Where the DevTools of the browser whose profile is `profile` are, once they are. */
+async function opened(profile, isOver) {
   const port = await until("the browser's DevTools port", async () => {
     if (isOver()) throw new Error("there is no browser any more");
     const text = await readFile(join(profile, "DevToolsActivePort"), "utf8").catch(() => "");
     return text.split("\n")[0];
-  });
-  const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+  }, OPEN_MS);
+  return `127.0.0.1:${port}`;
+}
+
+/** A page of its own in the browser that `send` asks. */
+const anew = async (send) => (await send("Target.createTarget", { url: "about:blank" })).targetId;
+
+/** The page at an address matching `where` that somebody else has opened, or opens yet, in the browser whose DevTools are at `address`. Closed, it is let go of and stays. */
+export const theirs = (address, where) =>
+  driven(address, (send) => until(`a page at ${where}`, async () => (await send("Target.getTargets")).targetInfos.find(({ type, url }) => type === "page" && where.test(url))?.targetId), async () => {});
+
+/** The page that `finds` answers in the browser whose DevTools are at `address`, driven until it is closed, which `ends` ends. */
+async function driven(address, finds, ends) {
+  const { webSocketDebuggerUrl } = await (await fetch(`http://${address}/json/version`)).json();
   const socket = new WebSocket(webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
     socket.onopen = resolve;
@@ -172,14 +189,20 @@ async function opened(profile, isOver, ends) {
       socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     });
 
-  async function attached(sessionId) {
-    contexts.set(sessionId, new Map());
-    await Promise.all([
-      send("Runtime.enable", {}, sessionId),
-      send("Log.enable", {}, sessionId),
-      send("Network.enable", {}, sessionId),
-      send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId),
-    ]).catch(() => {});
+  /** What each page was asked as it was attached to, by its session. It is asked once: it tells of a context it has once, and never again. */
+  const heard = new Map();
+  function attached(sessionId) {
+    if (!heard.has(sessionId)) {
+      contexts.set(sessionId, new Map());
+      const asks = [
+        send("Runtime.enable", {}, sessionId),
+        send("Log.enable", {}, sessionId),
+        send("Network.enable", {}, sessionId),
+        send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId),
+      ];
+      heard.set(sessionId, Promise.all(asks).catch(() => {}));
+    }
+    return heard.get(sessionId);
   }
 
   socket.onmessage = ({ data }) => {
@@ -194,6 +217,7 @@ async function opened(profile, isOver, ends) {
     if (method === "Target.attachedToTarget") void attached(params.sessionId);
     else if (method === "Target.detachedFromTarget") {
       contexts.delete(params.sessionId);
+      heard.delete(params.sessionId);
       drops(params.sessionId);
       // A page that is gone answers nothing it was asked.
       for (const [id, { reject, sessionId }] of asked) if (sessionId === params.sessionId) asked.delete(id), reject(new Error("the page is gone"));
@@ -214,7 +238,7 @@ async function opened(profile, isOver, ends) {
     else if (method === "Log.entryAdded" && params.entry.level === "error") troubles.push(`${params.entry.text} ${params.entry.url ?? ""}`);
   };
 
-  const { targetId } = await send("Target.createTarget", { url: "about:blank" });
+  const targetId = await finds(send);
   const { sessionId: page } = await send("Target.attachToTarget", { targetId, flatten: true });
   await attached(page);
   await send("Page.enable", {}, page);
