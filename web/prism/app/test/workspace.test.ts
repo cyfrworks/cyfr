@@ -128,6 +128,12 @@ test("where the host has no bar of its own the strip has the ways to Security, t
   app.tells({ t: "sys_state", open: false, waiting: 1 });
   assert.deepEqual(ways(app).map((made) => made.textContent), ["SecurityYour CYFRs", "1 card waiting"]);
   app.tells({ t: "sys_state", open: false, waiting: 2 });
+  // Its whole sentence is its name, whatever a low strip draws of it: a word that is not drawn names nothing.
+  const names = () => ["textContent", "aria-label", "title"].map((name) => (name === "textContent" ? app.body.classed("host-waits")[0]?.textContent : app.body.classed("host-waits")[0]?.getAttribute(name)));
+  assert.deepEqual(names(), ["2 cards waiting", "2 cards waiting", "2 cards waiting"]);
+  app.tells({ t: "sys_state", open: false, waiting: 1 });
+  assert.deepEqual(names(), ["1 card waiting", "1 card waiting", "1 card waiting"]);
+  app.tells({ t: "sys_state", open: false, waiting: 2 });
   await app.press("2 cards waiting");
   assert.deepEqual(asked(app).at(-1), { t: "host", act: "cards" });
   app.tells({ t: "sys_state", open: false, waiting: 0 });
@@ -431,7 +437,7 @@ test("it opens on today's thread, which it finds in the list and reads from the 
   assert.deepEqual(asked("canvas.read"), [{ thread: THREAD }]);
   assert.equal(posted.find(({ stream }) => stream === "thread.events")?.cursor, undefined);
   const list = body.classed("threads")[0] as Page;
-  assert.deepEqual(list.tagged("button").slice(0, 3).map(({ textContent }) => textContent), ["Today", "Move the blog", "Words (Ada)"]);
+  assert.deepEqual(list.classed("thread-link").slice(0, 3).map(({ textContent }) => textContent), ["Today", "Move the blog", "Words (Ada)"]);
   // One athanor and no roles: there is nothing to switch and nobody above another.
   assert.ok(list.tagged("h2").some(({ textContent }) => textContent === "Your threads"));
   assert.doesNotMatch(body.textContent, /switch|workspace|role|owner|member/i);
@@ -580,7 +586,7 @@ test("that a card is open is said, with how many wait, and nothing of what it sa
   const asking = body.classed("asking")[0] as Page;
   assert.equal(asking.hidden, true);
   tells({ t: "sys_state", open: true, waiting: 0 });
-  assert.deepEqual([asking.hidden, asking.textContent], [false, "A CYFR panel is open."]);
+  assert.deepEqual([asking.hidden, asking.textContent], [false, "CYFR has something open. Close it to go on here."]);
   tells({ t: "sys_state", open: true, waiting: 1, title: "Send your key?" });
   assert.deepEqual([asking.hidden, asking.textContent], [false, "Your CYFR is asking you something."]);
   tells({ t: "sys_state", open: true, waiting: 2, title: "Send your key?" });
@@ -1150,7 +1156,7 @@ test("a message to one's own Aqua alone that did not go never lends its words to
   type("what do you make of Bob?");
   await at.press("Send");
   // The box is clear, and for everyone, as it says.
-  assert.deepEqual([stands(), at.body.classed("readers")[0]?.textContent, at.body.button("Send").disabled], [["", false], "Everyone here reads this", true]);
+  assert.deepEqual([stands(), at.body.classed("readers")[0]?.textContent, at.body.button("Send").disabled], [["", false], "Everyone in this thread reads this", true]);
   type("The hedge is cut.");
   first.resolve(undefined);
   await at.turns();
@@ -1241,7 +1247,7 @@ test("how many files go with a message that is not sent is said apart from its w
   type("meanwhile");
   answered.resolve(undefined);
   await at.turns();
-  assert.deepEqual(lines(), [`For everyone here: ${long}`, "2 files: a.txt, b.txt"]);
+  assert.deepEqual(lines(), [`For everyone in this thread: ${long}`, "2 files: a.txt, b.txt"]);
 });
 
 test("a shared thread says how it goes with what was asked there of one's Aqua alone, and is the way to where that is answered, until its person goes there or sends another thing", async (t) => {
@@ -2576,6 +2582,40 @@ test("what is behind the canvas, under the list of threads, or below what their 
   said.dispatch("scroll");
   await at.turns();
   assert.deepEqual(at.told(), [{ thread: SHARED, seq: 1 }]);
+});
+
+test("a thread with something unread that is out of sight in the list has a sign at the edge it lies beyond, which leads to it", async (t) => {
+  const at = await written(t);
+  at.wrote(1);
+  await at.moves();
+  assert.deepEqual(at.marked(), ["Garden"]);
+  const [groups, garden] = [at.list.classed("thread-groups")[0] as Page, at.list.classed("thread-link").find((link) => link.classed("thread-title")[0]?.textContent === "Garden") as Page];
+  const edge = (side: string) => at.list.classed("thread-edge").find((made) => made.classList.contains(side)) as Page;
+  const way = (side: string) => at.list.classed("thread-new")[side === "above" ? 0 : 1] as Page;
+  const says = () => ["above", "below"].map((side) => [edge(side).hasAttribute("data-more"), way(side).hidden]);
+  let shown: unknown;
+  Object.defineProperty(garden, "offsetHeight", { value: 40 });
+  Object.assign(garden, { offsetTop: 400, scrollIntoView: (how: unknown) => void (shown = how) });
+  const scrolls = (to: number) => (Object.assign(groups, { scrollHeight: 600, clientHeight: 200, scrollTop: to }), groups.dispatch("scroll"));
+  // At the top the list goes on below, where the unread one is.
+  scrolls(0);
+  assert.deepEqual(says(), [[false, true], [true, false]]);
+  assert.deepEqual([way("below").textContent, way("below").getAttribute("aria-label")], ["New ↓", "Unread further down"]);
+  // It stands beyond the list's own room, over no row of it.
+  assert.deepEqual([way("above").parentElement === at.list, way("below").parentElement === at.list], [true, true]);
+  way("below").click();
+  assert.deepEqual(shown, { block: "center" });
+  // With it in sight both edges say only that the list goes on.
+  scrolls(300);
+  assert.deepEqual(says(), [[true, true], [true, true]]);
+  // Past it, the sign is above. At the end nothing is below.
+  Object.assign(garden, { offsetTop: 100 });
+  scrolls(400);
+  assert.deepEqual(says(), [[true, false], [false, true]]);
+  // A list that fits says nothing at either edge.
+  Object.assign(groups, { scrollHeight: 200, clientHeight: 200, scrollTop: 0 });
+  groups.dispatch("scroll");
+  assert.deepEqual(says(), [[false, true], [false, true]]);
 });
 
 test("in a hand what comes while the list of threads lies over them is unread, until the list is put away", async (t) => {

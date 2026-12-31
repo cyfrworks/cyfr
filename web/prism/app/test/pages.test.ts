@@ -500,7 +500,7 @@ test("everybody sees who else is here, an administrator or not, by the names the
   const third = fixtureId("usr", 3);
   for (const administrator of [true, false]) {
     let people: Json[] = [{ person: ME, name: "me" }, { person: third, name: "zoe" }, { person: OTHER_PERSON, name: "bob" }];
-    const { ground: on } = await ground({
+    const { ground: on, gone } = await ground({
       "athanor.get": { athanor: { ...reads("athanor.get", {})?.athanor, administrator } },
       "shared_thread.everyone": () => ({ everyone: { more: false, people } }),
     });
@@ -508,6 +508,12 @@ test("everybody sees who else is here, an administrator or not, by the names the
     const here = made.classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Who else is here") as Page;
     const names = () => here.classed("row").map((row) => row.tagged("strong")[0]?.textContent);
     assert.deepEqual(names(), ["@bob", "@zoe"]);
+    // Each row leads somewhere: to the thread of the two, which is begun where there is none.
+    assert.deepEqual(here.classed("row").map((row) => row.tagged("button").map(({ textContent }) => textContent)), [["Begin a thread"], ["Begin a thread"]]);
+    kernelOf(on).answers["shared_thread.pair"] = { paired: { thread: SHARED } };
+    (here.classed("row")[0] as Page).button("Begin a thread").click();
+    await settle();
+    assert.deepEqual([kernelOf(on).asked("shared_thread.pair"), gone], [[{ person: OTHER_PERSON }], [{ page: "thread", thread: SHARED }]]);
     people = [{ person: ME, name: "me" }, { person: third, name: "zoe" }, { person: OTHER_PERSON, name: "robert" }];
     await on.people.refresh();
     await settle();
@@ -5083,6 +5089,49 @@ test("a file of a message's is shown once it is asked for, as a picture or as it
   assert.deepEqual(figure(3).tagged("button").map(({ textContent, disabled }) => [textContent, disabled]), [["Save", false], ["Show", false]]);
   await press(1, "Save");
   assert.deepEqual(kernel.hosted, [["download", `${SHARED} ${first} 1`]]);
+  // What was asked to be seen is put away again, and asked for once more.
+  assert.deepEqual(figure(1).tagged("button").map(({ textContent }) => textContent), ["Save", "Hide"]);
+  await press(1, "Hide");
+  assert.deepEqual([figure(1).tagged("pre"), figure(1).tagged("button").map(({ textContent }) => textContent)], [[], ["Save", "Show"]]);
+  await press(1, "Show");
+  assert.deepEqual([figure(1).tagged("pre")[0]?.children, figure(1).tagged("button").map(({ textContent }) => textContent)], [["<script>alert(1)</script>"], ["Save", "Hide"]]);
+  view.end?.();
+});
+
+test("whoever reads further up is shown their own message as it is sent, and what others say meanwhile stays below, with a way to it", async () => {
+  const { ground: on, kernel } = await ground({ "message.send": { sent: { message: "m9", seq: 3, thread: SHARED } } });
+  const view = threadView(on, { known() {}, changed() {}, update }, SHARED);
+  const made = await shown(view);
+  const says = (id: string, seq: number, person: string) => kernel.says(SHARED, { message: { id, body: id, at: 1, author: { person } } }, seq);
+  const [said, below] = [made.classed("said")[0] as Page, made.classed("said-below")[0] as Page];
+  says("m1", 1, OTHER_PERSON);
+  await shown(view);
+  // Scrolled back, far from the end.
+  Object.assign(said, { scrollHeight: 900, scrollTop: 0, clientHeight: 300 });
+  said.dispatch("scroll");
+  assert.equal(below.hidden, true, "nothing came since the end was in view");
+  says("m2", 2, OTHER_PERSON);
+  await shown(view);
+  assert.deepEqual([said.scrollTop, below.hidden, below.textContent], [0, false, "New ↓"]);
+  // Their own goes out, and comes back from the home: the end is before them.
+  const body = made.classed("composer")[0]?.tagged("textarea")[0] as Page;
+  body.value = "mine";
+  body.dispatch("keydown", { key: "Enter" });
+  await settle();
+  says("m9", 3, ME);
+  await shown(view);
+  assert.deepEqual([kernel.asked("message.send").length, said.scrollTop], [1, 900]);
+  // At the end nothing is below. What another says after one's own came leaves the view alone once more.
+  Object.assign(said, { scrollTop: 600 });
+  said.dispatch("scroll");
+  assert.equal(below.hidden, true);
+  Object.assign(said, { scrollTop: 0 });
+  said.dispatch("scroll");
+  says("m4", 4, OTHER_PERSON);
+  await shown(view);
+  assert.deepEqual([said.scrollTop, below.hidden], [0, false]);
+  below.click();
+  assert.equal(said.scrollTop, 900);
   view.end?.();
 });
 

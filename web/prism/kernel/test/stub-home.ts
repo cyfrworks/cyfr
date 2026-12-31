@@ -58,8 +58,8 @@ export interface StubHome {
   storeAsset(bytes: Uint8Array): string;
   /** Every request under `/probe/` that reached the home or the account's pages: its address, whether a session's cookie came with it, and the status it was answered. */
   probes: { url: string; cookie: boolean; status?: number }[];
-  /** Has something happen in a thread, today's where none is named: said by whomever, a tile placed, a turn. */
-  say(data: Json, thread?: string): void;
+  /** Has something happen in a thread, today's where none is named: said by whomever, a tile placed, a turn. A message carries `files`, each with its bytes in base64, which the home hands out as any it was sent. */
+  say(data: Json, thread?: string, files?: Json[]): void;
   /** Has somebody else begin a shared thread with this person in it, or change one: its title, or who sits there. */
   shares(thread: Json): void;
   /** Raises a card of any kind as Sanctum would, and resolves to what its person answered. */
@@ -881,7 +881,11 @@ document.getElementById("sign").onclick = () => {
       assets.set(blob, Buffer.from(bytes));
       return blob;
     },
-    say: (data, of) => void say(data, of),
+    say(data, of, files) {
+      if (!files) return void say(data, of);
+      attached.set(data.message.id, files);
+      say({ message: { ...data.message, attachments: files.map(({ name, media_type, base64 }) => ({ name, media_type, size: Buffer.from(base64, "base64").length })) } }, of);
+    },
     shares(thread) {
       const held = sharedThreads.find((other) => other.thread === thread.thread);
       if (held) Object.assign(held, thread);
