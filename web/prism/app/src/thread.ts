@@ -4,6 +4,9 @@
 // One thread: what was said in it, the tiles placed there, what its Aqua
 // is doing, and what a person does there. All of it is the home's: a page
 // that opens reads it from the home, and one that fell behind reads it anew.
+// While the home is out of reach a page that opens shows what the last page
+// of its thread had read, as it was: that is kept for as long as the
+// application runs, and nowhere else.
 
 import { fromBase64, joined } from "./blobs.ts";
 import type { Draft, Outcome } from "./drafts.ts";
@@ -86,6 +89,31 @@ const madeAt = (item: Item & ({ said: Said } | { tile: PlacedTile })): number =>
 /** Whether a thread is one several people sit in. */
 export const isShared = (thread: string | undefined): boolean => thread?.startsWith("sth_") === true;
 
+/**
+ * What a refusal says of whether the thing was done, beyond why. Its host took it no more, since the session it was said in is
+ * over (`epoch_over`): it never left, and is said in the next (`later`). Or its answer did not come (`uncertain`): it is `lost`,
+ * and nobody here knows.
+ */
+const became = (error: unknown): { later?: true; lost?: true } => {
+  if (!(error instanceof Refused)) return {};
+  if (error.refusal.reason === "epoch_over") return { later: true };
+  return error.refusal.class === "uncertain" ? { lost: true } : {};
+};
+
+/** What a page of a thread had read as it was left, with how its turns stood. */
+interface Read {
+  state: State;
+  changes: { place: number; turn: TurnChange; begun: number }[];
+  last: number;
+}
+/** What was read of each thread, for each home's kernel: a page that opens out of reach shows it. The thread that was left last is the last of them. */
+const READ = new WeakMap<object, Map<string, Read>>();
+/** Of how many threads that is kept: those that were left last. */
+const MOST_READ = 24;
+
+/** The home began again: what was read of its threads is of before, and no page shows it. */
+export const forgets = (kernel: object): void => void READ.delete(kernel);
+
 export class Thread {
   state: State;
   /** Who this page's person is, where it is known: in a shared thread others say things too. */
@@ -106,6 +134,8 @@ export class Thread {
     this.#kernel = kernel;
     this.#changed = changed;
     this.#live = live;
+    const read = thread === undefined ? undefined : this.#read(thread);
+    if (read) [this.state, this.#changes, this.last] = [read.state, read.changes, read.last];
     this.#follow();
   }
 
@@ -137,12 +167,19 @@ export class Thread {
   /** This is the thread that was meant where none was named. */
   adopt(thread: string): void {
     if (this.state.thread || this.#ended) return;
-    this.#set({ thread });
+    const read = this.#read(thread);
+    if (read) [this.#changes, this.last] = [read.changes, read.last];
+    this.#set(read?.state ?? { thread });
     this.#follow();
   }
 
-  /** Says `draft` here, or to the person's Aqua alone. */
-  async send({ text: body, aside, files, pointing }: Draft): Promise<Outcome> {
+  /** What the last page of `thread` had read, while the home is out of reach. In reach it is read from the home. */
+  #read(thread: string): Read | undefined {
+    return this.#live ? undefined : READ.get(this.#kernel)?.get(thread);
+  }
+
+  /** Says `draft` here, or to the person's Aqua alone, under `key`: said again under it, the home says it once. */
+  async send({ text: body, aside, files, pointing }: Draft, key?: string): Promise<Outcome> {
     const attachments = files.filter((file) => file.base64.length > 0);
     this.#set({ trouble: undefined });
     try {
@@ -154,7 +191,7 @@ export class Thread {
         ...(aside ? { aside } : {}),
         ...(pointing ? { pointing } : {}),
         zone: zone(),
-      });
+      }, key);
       // To one's Aqua alone, it is said in today's thread and answered there: this one holds none of it.
       if (thread !== undefined && sent.thread !== thread) return { message: sent.message, asked: { message: sent.message, thread: sent.thread } };
       if (this.#ended) return { message: sent.message };
@@ -165,7 +202,7 @@ export class Thread {
       this.#follow();
       return { message: sent.message };
     } catch (error) {
-      return { why: why(error, "That could not be sent.") };
+      return { why: why(error, "That could not be sent."), ...became(error) };
     }
   }
 
@@ -175,8 +212,20 @@ export class Thread {
     if (thread) await this.#ask(() => this.#kernel.call("thread.stop", { thread }), "That could not be stopped.");
   }
 
-  /** Nobody looks at it any more. */
+  /** Nobody looks at it any more. What it had read is kept for the page that opens it next, unless its person may read it no more. */
   end(): void {
+    const { thread, isOver, isUnopened } = this.state;
+    if (thread !== undefined) {
+      const read = READ.get(this.#kernel) ?? new Map<string, Read>();
+      READ.set(this.#kernel, read);
+      if (isOver || isUnopened || this.state.items.length > 0) read.delete(thread);
+      if (!isOver && !isUnopened && this.state.items.length > 0) {
+        // Why the last thing was not done was said to whoever was there.
+        const { trouble: _, ...state } = this.state;
+        read.set(thread, { state, changes: this.#changes, last: this.last });
+        for (const oldest of [...read.keys()].slice(0, -MOST_READ)) read.delete(oldest);
+      }
+    }
     this.#ended = true;
     this.#stop?.();
     this.#stop = undefined;

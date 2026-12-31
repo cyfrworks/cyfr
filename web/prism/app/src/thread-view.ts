@@ -16,7 +16,7 @@ import { words } from "./catalog.ts";
 import { type Child, type View, button, copyButton, el, floating, focuses, icon, isCovered, shut, sure, uncovered } from "./dom.ts";
 import { aquaFace, brew, symbol } from "./icons.ts";
 import { apart, givenAt } from "../../shared/src/names.ts";
-import { type Asked, type Desk, type Draft, Drafts, type Unsent } from "./drafts.ts";
+import { type Asked, type Desk, type Draft, Drafts, type Going, type Unsent } from "./drafts.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
 import type { Attached, Author, PlacedTile, Unanswered } from "./gen/thread.ts";
 import { type PickedFile, Refused } from "./kernel.ts";
@@ -37,6 +37,8 @@ const FILES = 2;
 
 /** How long messages that were covered are before somebody's eyes until they count as seen. */
 const UNCOVERED_MS = 500;
+/** How long one that was sent may be on its way before that is said: a home in reach answers sooner, and what was sent then stands in the thread. */
+const ON_ITS_WAY_MS = 1_000;
 
 /** What is told of the messages while they are out of sight. */
 const NEWS = { waiting: (who: string) => `${who} is waiting for an answer`, working: (who: string) => `${who} is working`, new: () => "New messages" };
@@ -154,10 +156,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   let toldUnopened = false;
   /** The thread's canvas, once it is known which thread this is. */
   let canvas: CanvasView | undefined;
-  /** What was on its way as this page was opened: its person did not see it go. */
-  const { sending: before } = desk;
-  /** That one, and those that did not go. */
+  /** Those that are going, and those that did not go. */
   const unsent = el("div", { class: "unsent", hidden: "" });
+  /** Looks again once one that is on its way has been so for long enough to say it. */
+  let looksAgain: ReturnType<typeof setTimeout> | undefined;
   /** Whether the canvas was told that what is picked out goes with the words. */
   let attached = false;
   const points = el("p", { class: "pointing quiet", role: "status", hidden: "" });
@@ -281,7 +283,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** Shows what lies on the thread's desk: what is being written, and what did not go. */
   function composes(): void {
-    const { draft: { text, aside: alone, files: carried, pointing: to }, sending, last, picking, isOver } = desk;
+    const { draft: { text, aside: alone, files: carried, pointing: to }, going, last, picking, isOver } = desk;
     if (body.value !== text) body.value = text;
     body.disabled = aside.disabled = isOver;
     files.disabled = isOver || picking !== undefined;
@@ -304,20 +306,49 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       button("Leave it out", () => write({ pointing: undefined }), { "aria-label": "Leave it out of the next message" }),
     ]));
     if (attached !== many > 0) canvas?.attached((attached = many > 0));
-    const waits = before !== undefined && sending === before;
-    unsent.hidden = !waits && desk.unsent.length === 0;
-    unsent.replaceChildren(...(waits ? [el("div", { role: "status" }, ...brief(before, "On its way: "))] : []), ...desk.unsent.map(drawUnsent));
+    const waiting = drawGoing(going);
+    unsent.hidden = waiting.length === 0 && desk.unsent.length === 0;
+    unsent.replaceChildren(...waiting, ...desk.unsent.map(drawUnsent));
     trouble.textContent = (isOut && thread.state.isUnopened ? UNSEATED : thread.state.trouble) ?? last?.why ?? "";
-    send.disabled = sending !== undefined || picking !== undefined || isOver || !isKnown() || !hasMessage(text, carried);
+    send.disabled = picking !== undefined || isOver || !isKnown() || !hasMessage(text, carried);
+  }
+
+  /**
+   * Those that its person sent and that are not said yet. Out of reach they stand there from the press on, with that they
+   * wait and for what: nothing that was sent is ever out of sight. In reach one is in the thread within a moment, and is
+   * said to be on its way only where that takes longer.
+   */
+  function drawGoing(going: readonly Going[]): HTMLElement[] {
+    clearTimeout(looksAgain);
+    looksAgain = undefined;
+    const now = Date.now();
+    const late = going.filter(({ since }) => !desk.live || now - since >= ON_ITS_WAY_MS);
+    const next = going.find((one) => !late.includes(one));
+    if (next && !over) {
+      looksAgain = setTimeout(composes, next.since + ON_ITS_WAY_MS - now);
+      (looksAgain as { unref?(): void }).unref?.();
+    }
+    if (late.length === 0) return [];
+    const says = desk.live ? "On its way:" : late.length === 1 ? "Waiting to be sent. It goes by itself once your CYFR is back in reach." : "Waiting to be sent. They go by themselves, in this order, once your CYFR is back in reach.";
+    return [el("div", { role: "group", "aria-label": "Waiting to be sent" },
+      el("p", { role: "status" }, el("strong", {}, says)),
+      ...late.map((one) => {
+        const whom = isShared(named) && (one.draft.aside ? "For your Aqua alone: " : "For everyone here: ");
+        // One that has left may have been said: only what never left is taken back.
+        return el("div", { class: "going" }, ...brief(one.draft, whom && el("strong", {}, whom)), ...(one.left ? [] : [el("div", { class: "acts" }, button("Take back", () => desk.back(one)))]));
+      }),
+    )];
   }
 
   /** One that did not go, with whom it is for, as it was written: it is sent again as that, or dropped. */
   function drawUnsent(one: Unsent): HTMLElement {
     const whom = isShared(named) && (one.draft.aside ? "For your Aqua alone: " : "For everyone here: ");
     const again = button("Send again", () => say(one));
-    again.disabled = desk.sending !== undefined || !isKnown();
-    return el("div", { role: "group", "aria-label": "Not sent" },
-      el("p", { role: "alert" }, el("strong", {}, "Not sent."), ` ${one.why}`),
+    again.disabled = !isKnown();
+    // Of one whose answer was lost nobody knows whether it was said: it is not called unsent.
+    const what = one.lost ? "It is not known whether this was sent." : "Not sent.";
+    return el("div", { role: "group", "aria-label": one.lost ? "Not known whether it was sent" : "Not sent" },
+      el("p", { role: "alert" }, el("strong", {}, what), ` ${one.why}`),
       ...brief(one.draft, whom && el("strong", {}, whom)),
       el("div", { class: "acts" }, again, button("Discard", () => desk.drop(one))),
     );
@@ -337,7 +368,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     history.hidden = hasItems || !blank.hidden || state.trouble !== undefined;
     history.textContent = history.hidden ? "" : live
       ? "Messages appear here as your CYFR sends them."
-      : "Earlier messages are out of reach.";
+      : "Your CYFR is out of reach, and this thread was not read before that. Its messages show once it is back.";
   }
 
   /** What is picked out goes with what is being written. */
@@ -600,7 +631,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const { text, files } = again?.draft ?? desk.draft;
     // What is written stays, and is sent when its person sends it again, knowing to whom.
     if (!isKnown() || !hasMessage(text, files)) return;
-    const outcome = await desk.send((draft) => thread.send(draft), again);
+    const outcome = await desk.send((draft, key) => thread.send(draft, key), again);
     if (!outcome || "why" in outcome) return;
     if (files.length > 0) sentHere.set(outcome.message, files);
     if (outcome.asked) kept.asked?.(outcome.asked.thread);
@@ -754,6 +785,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     },
     end() {
       over = true;
+      clearTimeout(looksAgain);
       desk.closes();
       removeEventListener("resize", looked);
       removeEventListener("focus", sees);

@@ -5,6 +5,13 @@
 // one thing: its words, its files, what it points at, and whom it is for. It
 // is written, sent, given back and dropped whole, and nothing of one is ever
 // part of another. So what was meant for a person's own Aqua goes nowhere else.
+//
+// What its person sent is said in the order they sent it, one at a time, and
+// only while the home is in reach: until then it waits here, where they see
+// it. One that its host took no more waits for the next session. One whose
+// answer was lost with the connection is said again under the key it was
+// said under: a key is its person's in every session, so the home says it
+// once, and answers as it did the first time.
 
 import type { Attachment, Pointing } from "./gen/message.ts";
 import type { Kernel } from "./kernel.ts";
@@ -21,17 +28,43 @@ export interface Asked {
   message: string;
   thread: string;
 }
-/** What became of one that was sent: the message it is, and what was asked with it where it went to the person's own Aqua and not to this thread, or why it did not go. */
-export type Outcome = { message: string; asked?: Asked } | { why: string };
-/** One that is not sent and is not what is being written: it went and came back, or was written before that. */
+/**
+ * What became of one that was sent: the message it is, and what was asked with it where it went to the person's own Aqua and
+ * not to this thread, or why it did not go. One that goes `later` never left: its host took it no more in a session that was
+ * over. Of one that is `lost` nobody knows whether it went: its answer did not come.
+ */
+export type Outcome = { message: string; asked?: Asked } | { why: string; later?: true; lost?: true };
+/** One that is not sent and is not what is being written: it went and came back, or was written before that. Of one that is `lost` nobody knows whether it was said. */
 export interface Unsent {
   draft: Draft;
   why: string;
+  lost?: true;
+}
+/** Says a draft at its home, under `key`. */
+export type Say = (draft: Draft, key: string) => Promise<Outcome>;
+/** One that its person sent and that is not said yet. It waits for those before it and for its home, and then is on its way. */
+export interface Going {
+  readonly draft: Draft;
+  /** When its person sent it, by this screen's clock. */
+  readonly since: number;
+  /** It was handed to the home at least once: it can be taken back no more. */
+  left: boolean;
+}
+/** Whether the home is in reach, as all the desks of one application know it. */
+interface Reach {
+  live: boolean;
+  /** Counts each time the connection went or its session began anew: an answer that is lost across one is the connection's doing. */
+  turns: number;
+  /** Who waits for the home to be in reach, or for the next word of how it stands. */
+  waiting: (() => void)[];
 }
 
 const BLANK: Draft = { text: "", aside: false, files: [] };
 const isBlank = ({ text, aside, files, pointing }: Draft): boolean => text === "" && !aside && files.length === 0 && pointing === undefined;
 const EARLIER = "You wrote this before, and did not send it.";
+const TAKEN_BACK = "You took this back before it was sent.";
+/** What is said of one whose answer was lost while the home stayed in reach: the home itself does not know. */
+export const UNKNOWN = "Your CYFR's answer was lost. Look whether it stands in the thread before you send it again.";
 
 /** In which order the words of drafts were written, whatever became of them since. */
 const written = new WeakMap<Draft, number>();
@@ -41,8 +74,8 @@ let writes = 0;
 export class Desk {
   /** What is being written. */
   draft: Draft = BLANK;
-  /** What is on its way. */
-  sending: Draft | undefined;
+  /** What its person sent and is not said yet, in the order they sent it. The first is the one that is said next, or is on its way. */
+  going: Going[] = [];
   /** What did not go, while something else was being written. */
   unsent: Unsent[] = [];
   /** Why the last one is written again, or why no files came for it, until the next is sent. */
@@ -56,9 +89,19 @@ export class Desk {
   /** The page that shows it, told whenever anything lies here otherwise than it wrote itself. */
   shows: (() => void) | undefined;
   readonly #changed: () => void;
+  readonly #reach: Reach;
+  /** How each of those that are going is said, under which key, and who hears what became of it. */
+  readonly #says = new Map<Going, { say: Say; key: string; ends(outcome: Outcome | undefined): void }>();
+  /** One of them is being said, or waits for the home. */
+  #saying = false;
 
-  constructor(changed: () => void) {
-    this.#changed = changed;
+  constructor(changed: () => void, reach: Reach = { live: true, turns: 0, waiting: [] }) {
+    [this.#changed, this.#reach] = [changed, reach];
+  }
+
+  /** Whether the home is in reach: what is going waits where it is not. */
+  get live(): boolean {
+    return this.#reach.live;
   }
 
   write(draft: Draft): void {
@@ -92,23 +135,75 @@ export class Desk {
 
   /**
    * Sends what is written, or `again` one that did not go. It is off the desk at once, and what is written from then on is
-   * another draft. One that does not go is given back whole: to be written on where nothing was begun since, and else apart.
+   * another draft. It is said after those that were sent before it, once the home is in reach. One that does not go is
+   * given back whole: to be written on where nothing was begun since, and else apart.
    */
-  async send(say: (draft: Draft) => Promise<Outcome>, again?: Unsent): Promise<Outcome | undefined> {
-    if (this.sending || this.isOver) return undefined;
-    if (!again && this.picking) return undefined;
+  send(say: Say, again?: Unsent): Promise<Outcome | undefined> {
+    if (this.isOver || (!again && this.picking)) return Promise.resolve(undefined);
     const draft = again?.draft ?? this.draft;
     if (again) this.unsent = this.unsent.filter((one) => one !== again);
     else this.draft = BLANK;
-    [this.sending, this.last] = [draft, undefined];
+    const one: Going = { draft, since: Date.now(), left: false };
+    [this.going, this.last] = [[...this.going, one], undefined];
+    const said = new Promise<Outcome | undefined>((ends) => void this.#says.set(one, { say, key: crypto.randomUUID(), ends }));
     this.#tells();
-    const outcome = await say(draft);
-    this.sending = undefined;
-    if (this.isOver) return outcome;
-    if (!("why" in outcome)) this.asked = outcome.asked;
-    else if (this.gives({ draft, why: outcome.why })) this.last = outcome;
+    void this.#goes();
+    return said;
+  }
+
+  /** Takes back one that has not left yet: it is written on where nothing was begun since, and else lies apart. */
+  back(one: Going): void {
+    if (one.left || !this.going.includes(one)) return;
+    this.#ends(one, undefined);
+    this.gives({ draft: one.draft, why: TAKEN_BACK });
     this.#tells();
-    return outcome;
+  }
+
+  /** Says those that are going, the first of them first, each once the home is in reach and the one before it is answered. */
+  async #goes(): Promise<void> {
+    if (this.#saying) return;
+    this.#saying = true;
+    for (let one = this.going[0]; one && !this.isOver; one = this.going[0]) {
+      while (!this.#reach.live && !this.isOver) await this.#told();
+      const held = this.#says.get(one);
+      // Taken back while it waited, or its person sits here no more.
+      if (!held || this.isOver) continue;
+      const { turns } = this.#reach;
+      if (!one.left) {
+        one.left = true;
+        this.#tells();
+      }
+      const outcome = await held.say(one.draft, held.key);
+      if (this.isOver) return void held.ends(outcome);
+      const turned = !this.#reach.live || this.#reach.turns !== turns;
+      if ("why" in outcome && outcome.later) {
+        // It never left: it waits as one that was not said, for the session its host tells of next.
+        one.left = false;
+        this.#tells();
+        if (!turned) await this.#told();
+        continue;
+      }
+      // Lost with the connection: it is said again under its key, which the home says once.
+      if ("why" in outcome && outcome.lost && turned) continue;
+      this.#ends(one, outcome);
+      if (!("why" in outcome)) this.asked = outcome.asked;
+      else if (this.gives({ draft: one.draft, why: outcome.lost ? UNKNOWN : outcome.why, ...(outcome.lost && { lost: true }) })) this.last = outcome.lost ? { why: UNKNOWN } : outcome;
+      this.#tells();
+    }
+    this.#saying = false;
+  }
+
+  /** Waits for the next word of how the home stands. */
+  #told(): Promise<void> {
+    return new Promise((told) => void this.#reach.waiting.push(told));
+  }
+
+  /** One of those that are going goes no more, and whoever sent it hears what became of it. */
+  #ends(one: Going, outcome: Outcome | undefined): void {
+    this.going = this.going.filter((other) => other !== one);
+    const held = this.#says.get(one);
+    this.#says.delete(one);
+    held?.ends(outcome);
   }
 
   /** Its page is closed: what it said of the last one was read. */
@@ -135,15 +230,17 @@ export class Desk {
     this.#tells();
   }
 
-  /** Nothing lies here any more, and nothing will. */
+  /** Nothing lies here any more, and nothing will. What waited to be said is not said. */
   ends(): void {
     [this.isOver, this.draft, this.unsent, this.last, this.asked] = [true, BLANK, [], undefined, undefined];
+    for (const one of this.going.filter(({ left }) => !left)) this.#ends(one, undefined);
+    this.going = [];
     this.without();
   }
 
   /** All that is not said yet. */
   held(): Unsent[] {
-    const lies = [this.sending, this.draft].filter((draft) => draft !== undefined && !isBlank(draft)) as Draft[];
+    const lies = [...this.going.map(({ draft }) => draft), this.draft].filter((draft) => !isBlank(draft));
     return [...lies.map((draft) => ({ draft, why: EARLIER })), ...this.unsent];
   }
 
@@ -159,9 +256,22 @@ export class Drafts {
   readonly #kernel: Pick<Kernel, "draft">;
   /** What the host was given last. */
   #given = "";
+  readonly #reach: Reach;
 
-  constructor(kernel: Pick<Kernel, "draft">) {
+  /** `live` says whether the home is in reach as the application begins. */
+  constructor(kernel: Pick<Kernel, "draft">, live = true) {
     this.#kernel = kernel;
+    this.#reach = { live, turns: 0, waiting: [] };
+  }
+
+  /** The home is in reach, or out of it, and may have begun again since: what waited for it is said now. */
+  reach(live: boolean, restarted: boolean): void {
+    const reach = this.#reach;
+    if (!live || restarted) reach.turns++;
+    const changed = reach.live !== live;
+    reach.live = live;
+    for (const told of reach.waiting.splice(0)) told();
+    if (changed) for (const desk of this.#desks.values()) desk.shows?.();
   }
 
   /** Takes up what the host held. Another release of the application may have written it, in a way this one does not read. */
@@ -175,7 +285,7 @@ export class Drafts {
 
   /** The desk of `thread`. */
   at(thread: string): Desk {
-    const desk = this.#desks.get(thread) ?? new Desk(() => this.#hold());
+    const desk = this.#desks.get(thread) ?? new Desk(() => this.#hold(), this.#reach);
     if (!this.#desks.has(thread)) this.#desks.set(thread, desk);
     return desk;
   }

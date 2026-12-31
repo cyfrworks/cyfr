@@ -939,7 +939,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       const of = propsOf(drawn, "inspector")?.of ?? (propsOf(drawn, "slider") ?? propsOf(drawn, "toggle"))?.moves?.node;
       if (of !== undefined && change.nodes.has(of)) old.add(node);
     }
-    status.textContent = store.standing === "reading" ? "Reading…" : store.standing === "live" ? (store.away ? "Out of reach. What you see is as it was." : "") : "";
+    status.textContent = store.standing === "reading" ? (store.away ? "Out of reach. This canvas is read once your CYFR is back." : "Reading…") : store.standing === "live" ? (store.away ? "Out of reach. What you see is as it was." : "") : "";
     trouble.textContent = store.trouble ?? "";
     undo.disabled = !store.undoes;
     // What is not followed, or is out of reach, is read and not written: it looks it, and says the way back.

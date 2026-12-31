@@ -97,9 +97,12 @@ export class Kernel {
     });
   }
 
-  /** Calls an operation. Rejects with `Refused` when it was not done. */
-  call<Name extends Operation>(op: Name, args: Args<Name>): Promise<Answer<Name>> {
-    return this.#ask({ t: "op", op, args, idem: crypto.randomUUID() }) as Promise<Answer<Name>>;
+  /**
+   * Calls an operation. Rejects with `Refused` when it was not done. Whoever makes the same call again after an answer
+   * that was lost gives the `key` it was made under: the home then answers as it answered the first, and does it once.
+   */
+  call<Name extends Operation>(op: Name, args: Args<Name>, key: string = crypto.randomUUID()): Promise<Answer<Name>> {
+    return this.#ask({ t: "op", op, args, idem: key }) as Promise<Answer<Name>>;
   }
 
   /** Reads a stream, after `cursor` when one is given. Returns what ends the reading. */

@@ -480,6 +480,7 @@ body { display: grid; grid-template: "strip notes" auto "strip page" minmax(0, 1
 .threads .trouble { margin: var(--space-2) 0 0; }
 .notes { grid-area: notes; min-width: 0; }
 .notes > :is(.asking, .trouble) { border-radius: 0; }
+.away { margin: 0; padding: var(--space-1) var(--space-3); background: var(--status-warn-soft); color: var(--status-warn); font-size: 13px; overflow-wrap: anywhere; }
 .asking, .trouble, .feedback, .list-error:has(button:not([hidden])), .turn:not(:empty) {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
@@ -777,6 +778,7 @@ figure { margin: var(--space-2) 0 0; }
 .unsent > * { display: grid; gap: var(--space-1); }
 .unsent p { margin: 0; overflow-wrap: anywhere; }
 .unsent .quiet { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.unsent .going { padding-inline-start: var(--space-2); border-inline-start: 2px solid var(--border-default); }
 .compose-actions, .compose-send, .chosen, .aside, .pointing, .readers, .waits { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .compose-send { margin-inline-start: auto; }
 .composer .icon { border-color: transparent; color: var(--ink-secondary); }

@@ -20,7 +20,7 @@ import { type Place, SECTIONS } from "./places.ts";
 import { run } from "./runs.ts";
 import { unversioned } from "./published.ts";
 import { settings } from "./settings.ts";
-import { why } from "./thread.ts";
+import { forgets, why } from "./thread.ts";
 import { DAY_MS, Threads, day } from "./threads.ts";
 
 const AUTOMATION: [place: Place, called: string] = [{ page: "automation" }, "Automation"];
@@ -55,8 +55,12 @@ const STANDING: Record<Home["state"], string> = {
   signed_out: "Signed out",
 };
 
+/** What stands over every page while the home is out of reach: what that means for what is shown, for what is not there yet, and for what is sent. */
+const AWAY = "Your CYFR is out of reach. What you see is as it was. What is not here yet shows once it is back, and what you send waits until then.";
+
 export function workspace(transport: Transport): void {
   const asking = el("p", { class: "asking", role: "status", hidden: "" });
+  const away = el("p", { class: "away", role: "status", hidden: "" }, AWAY);
   const homeName = el("small", { class: "home-name" });
   const status = el("span", { class: "home-status", role: "status", "data-standing": "connecting", title: "Connecting to your CYFR" }, "Connecting");
   const brand = el("header", { class: "brand" }, aquaFace(), el("div", { class: "brand-name" }, el("strong", {}, "CYFR"), homeName), status);
@@ -106,7 +110,11 @@ export function workspace(transport: Transport): void {
       status.textContent = STANDING[home.state];
       status.setAttribute("data-standing", home.state);
       status.setAttribute("title", `${STANDING[home.state]} · ${home.name}`);
+      away.hidden = home.state !== "lost";
+      if (restarted) forgets(kernel);
       appearance.reach(live, restarted);
+      // What its person sent and is not said yet goes now, or waits and says so.
+      drafts.reach(live, restarted);
       if (!live) people.lost();
       else void (people.me ? people.refresh() : begin());
       threadShown?.reach(live, restarted);
@@ -146,7 +154,7 @@ export function workspace(transport: Transport): void {
     },
   });
   const appearance = new Appearance(kernel);
-  const drafts = new Drafts(kernel);
+  const drafts = new Drafts(kernel, false);
   const trouble = el("p", { class: "trouble", role: "alert" });
   const main = el("main", { class: "page", tabindex: "-1" });
   // A press that led to another page is none on that one: what was pressed is gone with the page it was on.
@@ -421,7 +429,7 @@ export function workspace(transport: Transport): void {
 
   turns();
   strip.inert = true;
-  globalThis.document.body.append(strip, outside, el("div", { class: "notes" }, asking, trouble), main);
+  globalThis.document.body.append(strip, outside, el("div", { class: "notes" }, away, asking, trouble), main);
   void begin();
 }
 

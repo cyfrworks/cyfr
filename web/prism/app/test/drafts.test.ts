@@ -4,14 +4,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { type Draft, Drafts, type Outcome, dayOf } from "../src/drafts.ts";
+import { type Draft, Drafts, type Outcome, UNKNOWN, dayOf } from "../src/drafts.ts";
 
-/** A host that holds `most` letters. */
-function host(most = Infinity) {
+/** A host that holds `most` letters, whose home is in reach or not as the application begins. */
+function host(most = Infinity, live = true) {
   let held = "";
-  const drafts = new Drafts({ draft: (text) => text.length <= most && ((held = text), true) });
+  const drafts = new Drafts({ draft: (text) => text.length <= most && ((held = text), true) }, live);
   return { drafts, held: () => held };
 }
+/** Until what was set going has come to rest. */
+const settled = async () => {
+  for (let turn = 0; turn < 8; turn++) await new Promise<void>((resolve) => setImmediate(resolve));
+};
+/** A home that is asked to say each draft, and answers when a test has it answer. */
+function home() {
+  const asked: { text: string; key: string; answer(outcome: Outcome): void }[] = [];
+  const say = ({ text }: Draft, key: string) => new Promise<Outcome>((answer) => void asked.push({ text, key, answer }));
+  return { asked, say, said: () => asked.map(({ text }) => text) };
+}
+const LOST: Outcome = { why: "Your CYFR's answer was lost: this may or may not have been done.", lost: true };
 const words = (text: string, more: Partial<Draft> = {}): Draft => ({ text, aside: false, files: [], ...more });
 const files = [{ name: "a.txt", media_type: "text/plain", base64: "aGk=" }];
 
@@ -23,14 +34,13 @@ test("a draft that did not go is given back whole where nothing was begun since,
     desk.write(secret);
     const sent: Draft[] = [];
     const sending = desk.send((draft) => (sent.push(draft), new Promise((resolve) => (answer = resolve))));
+    await settled();
     // What is written from now on is another: it is for everyone, and carries nothing.
-    assert.deepEqual([desk.draft, desk.sending], [words(""), secret]);
+    assert.deepEqual([desk.draft, desk.going.map(({ draft }) => draft)], [words(""), [secret]]);
     if (next) desk.write(next);
-    // Another is not sent before this one is answered.
-    assert.equal(await desk.send(async () => ({ message: "never" })), undefined);
     answer({ why: "Wait a moment." });
     await sending;
-    assert.deepEqual([sent, desk.draft, desk.unsent, desk.sending], [[secret], next ?? secret, next ? [{ draft: secret, why: "Wait a moment." }] : [], undefined]);
+    assert.deepEqual([sent, desk.draft, desk.unsent, desk.going], [[secret], next ?? secret, next ? [{ draft: secret, why: "Wait a moment." }] : [], []]);
     // Sent again from there, it is what it was.
     const [apart] = desk.unsent;
     if (!apart) continue;
@@ -186,4 +196,194 @@ test("what the host held in another shape is taken for no words", () => {
     drafts.restore(held);
     assert.deepEqual(drafts.at("one").held(), [], held);
   }
+});
+
+test("what is sent while another is on its way is said after it, in the order it was sent, and each is answered for itself", async () => {
+  const desk = host().drafts.at("one");
+  const { asked, say, said } = home();
+  const outcomes: (Outcome | undefined)[] = [];
+  for (const text of ["first", "second", "third"]) {
+    desk.write(words(text));
+    void desk.send(say).then((outcome) => void outcomes.push(outcome));
+  }
+  await settled();
+  // One at a time: the home has the order they were sent in, whatever each takes.
+  assert.deepEqual([said(), desk.going.map(({ draft, left }) => [draft.text, left]), desk.draft], [["first"], [["first", true], ["second", false], ["third", false]], words("")]);
+  asked[0]!.answer({ message: "m1" });
+  await settled();
+  assert.deepEqual(said(), ["first", "second"]);
+  // One that does not go is given back, and the next goes all the same.
+  asked[1]!.answer({ why: "Too long." });
+  await settled();
+  asked[2]!.answer({ message: "m3" });
+  await settled();
+  assert.deepEqual([said(), outcomes, desk.going, desk.draft], [["first", "second", "third"], [{ message: "m1" }, { why: "Too long." }, { message: "m3" }], [], words("second")]);
+  // Each is said under a key of its own.
+  assert.equal(new Set(asked.map(({ key }) => key)).size, 3);
+});
+
+test("out of reach nothing is said: what is sent waits where it is seen, is held by the host, and goes by itself, once and in order, when the home is back", async () => {
+  const { drafts, held } = host(Infinity, false);
+  const desk = drafts.at("one");
+  const { asked, say, said } = home();
+  let shown = 0;
+  desk.shows = () => void shown++;
+  for (const text of ["line one", "line two"]) {
+    desk.write(words(text));
+    void desk.send(say);
+  }
+  await settled();
+  assert.deepEqual([said(), desk.live, desk.going.map(({ draft, left }) => [draft.text, left]), desk.draft], [[], false, [["line one", false], ["line two", false]], words("")]);
+  // Whoever loads the page again meanwhile finds both.
+  assert.equal(held(), '[["one","line one",false],["one","line two",false]]');
+  const before = shown;
+  drafts.reach(true, false);
+  // Its page is told that it is in reach, and says so.
+  assert.ok(shown > before);
+  await settled();
+  assert.deepEqual(said(), ["line one"]);
+  asked[0]!.answer({ message: "m1" });
+  await settled();
+  asked[1]!.answer({ message: "m2" });
+  await settled();
+  assert.deepEqual([said(), desk.going, desk.unsent, held()], [["line one", "line two"], [], [], ""]);
+});
+
+test("what waits out of reach is taken back whole, and is not said when the home is back", async () => {
+  const { drafts } = host(Infinity, false);
+  const desk = drafts.at("one");
+  const { asked, say, said } = home();
+  const secret = words("only for my Aqua", { aside: true, files });
+  desk.write(secret);
+  const first = desk.send(say);
+  desk.write(words("the next"));
+  const second = desk.send(say);
+  await settled();
+  const [one, other] = desk.going;
+  desk.back(one!);
+  // Where nothing was begun since it is written on, and whoever sent it hears that it did not go.
+  assert.deepEqual([await first, desk.draft, desk.going.map(({ draft }) => draft.text)], [undefined, secret, ["the next"]]);
+  desk.back(other!);
+  assert.deepEqual([await second, desk.going, desk.unsent], [undefined, [], [{ draft: words("the next"), why: "You took this back before it was sent." }]]);
+  drafts.reach(true, false);
+  await settled();
+  assert.deepEqual([said(), asked.length], [[], 0]);
+});
+
+test("one whose answer is lost with the connection is said again under the key it was said under, and stands as on its way until the home has answered", async () => {
+  // Cut after the press and before the answer, the connection alone, and with it the session.
+  for (const restarted of [false, true]) {
+    const { drafts } = host();
+    const desk = drafts.at("one");
+    const { asked, say } = home();
+    desk.write(words("did this go?"));
+    const sending = desk.send(say);
+    await settled();
+    assert.equal(asked.length, 1);
+    if (!restarted) drafts.reach(false, false);
+    // A session that began anew answers what waited in the one before as lost, and is in reach at once.
+    else drafts.reach(true, true);
+    asked[0]!.answer(LOST);
+    await settled();
+    // Nothing is given back, and nothing says that it was not sent: it has left, and cannot be taken back.
+    assert.deepEqual([desk.going.map(({ draft, left }) => [draft.text, left]), desk.unsent, desk.draft, desk.last], [[["did this go?", true]], [], words(""), undefined]);
+    desk.back(desk.going[0]!);
+    assert.equal(desk.going.length, 1);
+    drafts.reach(true, false);
+    await settled();
+    assert.deepEqual([asked.length, asked[1]?.key === asked[0]!.key, asked[1]?.text], [2, true, "did this go?"]);
+    asked[1]!.answer({ message: "m1" });
+    assert.deepEqual([await sending, desk.going, desk.unsent], [{ message: "m1" }, [], []]);
+  }
+});
+
+test("one that its host took no more, in a session that was over, never left: it waits as one that was not said, may be taken back, and is said in the next session by itself", async () => {
+  const OVER = { why: "This session is over.", later: true } as const;
+  // The next session is told of after the refusal, or was told of before it came.
+  for (const told of ["after", "before"]) {
+    const { drafts } = host();
+    const desk = drafts.at("one");
+    const { asked, say } = home();
+    desk.write(words("too late for that session"));
+    const sending = desk.send(say);
+    await settled();
+    if (told === "before") drafts.reach(true, true);
+    asked[0]!.answer(OVER);
+    await settled();
+    if (told === "after") {
+      // In reach, and not said: nothing is given back, and nothing says that nobody knows.
+      assert.deepEqual([asked.length, desk.going.map(({ draft, left }) => [draft.text, left]), desk.unsent, desk.last], [1, [["too late for that session", false]], [], undefined]);
+      drafts.reach(true, true);
+      await settled();
+    }
+    assert.deepEqual([asked.length, asked[1]?.key === asked[0]!.key], [2, true], told);
+    asked[1]!.answer({ message: "m1" });
+    assert.deepEqual([await sending, desk.going, desk.unsent], [{ message: "m1" }, [], []], told);
+  }
+  // While it waits for that session it is taken back as any that waits.
+  const { drafts } = host();
+  const desk = drafts.at("one");
+  const { asked, say } = home();
+  desk.write(words("not after all"));
+  void desk.send(say);
+  await settled();
+  asked[0]!.answer(OVER);
+  await settled();
+  desk.back(desk.going[0]!);
+  drafts.reach(true, true);
+  await settled();
+  assert.deepEqual([asked.length, desk.going, desk.draft], [1, [], words("not after all")]);
+});
+
+test("one whose answer is lost again and again goes on under its key for as long as the connection is what lost it", async () => {
+  const { drafts } = host();
+  const desk = drafts.at("one");
+  const { asked, say } = home();
+  desk.write(words("through a tunnel"));
+  void desk.send(say);
+  for (let nth = 0; nth < 3; nth++) {
+    await settled();
+    drafts.reach(false, false);
+    asked[nth]!.answer(LOST);
+    await settled();
+    assert.equal(asked.length, nth + 1);
+    drafts.reach(true, false);
+  }
+  await settled();
+  assert.deepEqual([asked.length, new Set(asked.map(({ key }) => key)).size, desk.unsent], [4, 1, []]);
+});
+
+test("one whose answer is lost while the home stayed in reach is given back as one nobody knows of, and is not said again by itself", async () => {
+  for (const next of [undefined, words("meanwhile")]) {
+    const { drafts } = host();
+    const desk = drafts.at("one");
+    const { asked, say } = home();
+    desk.write(words("did this go?"));
+    const sending = desk.send(say);
+    if (next) desk.write(next);
+    await settled();
+    asked[0]!.answer(LOST);
+    assert.deepEqual(await sending, LOST);
+    await settled();
+    const given = { draft: words("did this go?"), why: UNKNOWN, lost: true };
+    assert.deepEqual([asked.length, desk.going, desk.draft, desk.unsent, desk.last], next ? [1, [], next, [given], undefined] : [1, [], words("did this go?"), [], { why: UNKNOWN }]);
+    drafts.reach(false, false);
+    drafts.reach(true, false);
+    await settled();
+    assert.equal(asked.length, 1);
+  }
+});
+
+test("what waits for a thread its person sits in no more is not said, and what had left is answered to nobody there", async () => {
+  const { drafts, held } = host(Infinity, false);
+  const desk = drafts.at("one");
+  const { asked, say } = home();
+  desk.write(words("never said"));
+  const waiting = desk.send(say);
+  await settled();
+  drafts.keeps(() => false);
+  assert.deepEqual([await waiting, desk.isOver, desk.going, held()], [undefined, true, [], ""]);
+  drafts.reach(true, false);
+  await settled();
+  assert.equal(asked.length, 0);
 });

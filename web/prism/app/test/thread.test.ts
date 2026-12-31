@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fixtureId } from "../../test/fixture-names.ts";
 
-import { FILE_BYTES, type State, Thread, attachment } from "../src/thread.ts";
+import { FILE_BYTES, type State, Thread, attachment, forgets } from "../src/thread.ts";
 import { FakeKernel, refusal } from "./home.ts";
 
 const OWN = "thr_01a09fee-045b-770b-b745-a62792bb8798";
@@ -163,4 +163,60 @@ test("a file of a message's is read a piece at a time and whole, and no further 
   assert.deepEqual(await says(piece(new Uint8Array(), { size: 0 })), new Uint8Array());
   for (const answer of [piece(two, { size: FILE_BYTES + 1, next: 2 }), piece(two, { size: 9, next: 2 }), piece(two, { size: 9 }), piece(two, { size: 9, next: 4 }), piece(new Uint8Array(), { size: 9, next: 0 })]) await assert.rejects(says(answer));
   await assert.rejects(says(refusal("piece_invalid", "Nothing is read from there.")), /./);
+});
+
+test("a message is said under the key its sender gives, and a refusal says with its reason whether the thing left, and whether anybody knows", async () => {
+  const kernel = new FakeKernel(sent());
+  const thread = new Thread(kernel.as, () => {}, OWN);
+  await thread.send(words("first"), "k1");
+  await thread.send(words("first"), "k1");
+  assert.deepEqual(kernel.keys, ["k1", "k1"]);
+  const refused = async (answer: unknown) => {
+    kernel.answers["message.send"] = () => Promise.reject(answer);
+    return thread.send(words("again"), "k2");
+  };
+  // Its host took it no more: it never left, and is said in the next session.
+  assert.deepEqual(await refused(refusal("epoch_over", "This session is over.", "stale")), { why: "This session is over.", later: true });
+  // Its answer did not come: nobody here knows.
+  assert.deepEqual(await refused(refusal("uncertain", "Your CYFR's answer was lost: this may or may not have been done.", "uncertain")), { why: "Your CYFR's answer was lost: this may or may not have been done.", lost: true });
+  // The home's own no is neither: it was not done, and why is said.
+  assert.deepEqual(await refused(refusal("too_long", "That is too long.")), { why: "That is too long." });
+});
+
+test("a page that opens a thread out of reach shows what the last page of it had read, and reads it from the home in reach, when the home began again, and when its person may read it no more", () => {
+  const kernel = new FakeKernel();
+  const opens = (live: boolean, named: "today" | typeof OWN = OWN) => new Thread(kernel.as, () => {}, named === "today" ? undefined : named, ME, live);
+  const first = opens(true);
+  kernel.says(OWN, message("msg_0", "Good morning", { person: ME }), 1);
+  kernel.says(OWN, { turn: { id: "t", state: "working" } }, 2);
+  first.end();
+  const away = opens(false);
+  assert.deepEqual([bodies(away.state), away.working, away.last], [[[1, true, "Good morning"]], true, 2]);
+  // Back in reach it is read on, and what the home says again stands once.
+  away.reach(true, false);
+  kernel.says(OWN, message("msg_0", "Good morning", { person: ME }), 1);
+  kernel.says(OWN, message("msg_1", "Sunny.", { aqua: ME }), 3);
+  assert.deepEqual(bodies(away.state), [[1, true, "Good morning"], [3, false, "Sunny."]]);
+  away.end();
+  // Today's thread is known by its name once the list says it.
+  const today = opens(false, "today");
+  assert.deepEqual(bodies(today.state), []);
+  today.adopt(OWN);
+  assert.deepEqual(bodies(today.state), [[1, true, "Good morning"], [3, false, "Sunny."]]);
+  today.end();
+  // In reach nothing of before is shown: the home says it.
+  const here = opens(true);
+  assert.deepEqual(bodies(here.state), []);
+  here.end();
+  // Read to nothing in reach, it kept what was read before: a page that has read nothing takes nothing away.
+  assert.deepEqual(bodies(opens(false).state), [[1, true, "Good morning"], [3, false, "Sunny."]]);
+  // A home that began again has other places for what it says.
+  forgets(kernel.as);
+  assert.deepEqual(bodies(opens(false).state), []);
+  // One its person may read no more is kept no longer.
+  const last = opens(true);
+  kernel.says(OWN, message("msg_0", "Good morning", { person: ME }), 1);
+  kernel.reading.get(OWN)?.end("revoked");
+  last.end();
+  assert.deepEqual(bodies(opens(false).state), []);
 });

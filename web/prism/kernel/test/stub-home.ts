@@ -70,6 +70,8 @@ export interface StubHome {
   ticket(): string;
   /** Ends every session: each kernel is told, and no cookie is one any more. */
   signOut(): void;
+  /** The home is out of reach, or back: every socket falls, and none is taken until it is. */
+  away(is: boolean): void;
   /** Reads `dist` again, and makes every kernel connect again. */
   reload(): Promise<void>;
   close(): Promise<void>;
@@ -211,6 +213,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
     response?.on("finish", () => void (probe.status = response.statusCode));
   };
   const sockets = new Set<Socket>();
+  /** No socket is taken: the home is out of reach. */
+  let isAway = false;
   const readings = new Set<Reading>();
   /** Each session's id, by the token its cookie carries. */
   const sessions = new Map<string, string>();
@@ -716,7 +720,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
     probed(request, origin);
     const key = request.headers["sec-websocket-key"];
     const here = request.headers.origin === origin || own !== undefined;
-    if (new URL(request.url ?? "/", origin).pathname !== "/sync" || !key || !here) return void stream.destroy();
+    if (new URL(request.url ?? "/", origin).pathname !== "/sync" || !key || !here || isAway) return void stream.destroy();
     const accept = createHash("sha1").update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
     stream.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
     sync(new Socket(stream), sessionOf(request));
@@ -900,6 +904,10 @@ document.getElementById("sign").onclick = () => {
       return ticket;
     },
     signOut: ended,
+    away(is) {
+      isAway = is;
+      if (is) for (const socket of sockets) socket.close();
+    },
     async reload() {
       await load();
       for (const socket of sockets) socket.close();
