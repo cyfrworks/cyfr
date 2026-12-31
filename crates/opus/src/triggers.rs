@@ -646,21 +646,17 @@ pub(crate) fn place(opus: &Opus, rows: &AthanorRead<'_, '_>, thread: Option<Thre
 }
 
 /// Whether `starts` names the thread of one day, in which nothing is said after
-/// that day.
-pub(crate) fn is_of_a_day(
-    opus: &Opus,
-    rows: &AthanorRead<'_, '_>,
-    starts: &Starts,
-) -> Result<bool, Refusal> {
+/// that day. One that does not read is not known to.
+pub(crate) fn is_of_a_day(opus: &Opus, rows: &AthanorRead<'_, '_>, starts: &Starts) -> bool {
     let Starts::Thread(Note {
         thread: Some(thread),
         ..
     }) = starts
     else {
-        return Ok(false);
+        return false;
     };
-    let called = opus.readers.called(rows, *thread)?;
-    Ok(matches!(called, Some(Called::Daily(_))))
+    let called = opus.readers.called(rows, *thread);
+    matches!(called, Ok(Some(Called::Daily(_))))
 }
 
 /// Ends `id` for good: nobody finds it from this commit on, and it takes no

@@ -604,7 +604,7 @@ impl Schedules<'_> {
             let is_as_it_was = before
                 .as_ref()
                 .is_some_and(|(it, _)| it.starts == args.starts);
-            if !is_as_it_was && triggers::is_of_a_day(&opus, &own, &args.starts)? {
+            if !is_as_it_was && triggers::is_of_a_day(&opus, &own, &args.starts) {
                 return Err(OF_A_DAY);
             }
             let about = setting((&opus, &own), args, was.transpose()?)?;

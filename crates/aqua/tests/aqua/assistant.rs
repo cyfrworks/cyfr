@@ -1015,7 +1015,8 @@ pub(super) async fn schedules(home: &Home, says: Value) -> StandingId {
     let set = json!({
         "title": "Say it", "when": { "at": 4_102_444_800_000_u64 }, "starts": { "thread": &says },
     });
-    let key = format!("sch-{says}");
+    let place = says["thread"].as_str().unwrap_or("today");
+    let key = format!("sch-{place}");
     let call = admitted::<ScheduleSet>(home, me(), &key, &set).await;
     let ScheduleSetAnswer::Set { schedule, .. } = home.opus.set(call).await.unwrap() else {
         panic!("it is set")
