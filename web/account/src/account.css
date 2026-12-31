@@ -349,9 +349,12 @@ button[aria-disabled="true"] {
   overflow-wrap: anywhere;
 }
 
-/* What a device called itself, on a line of its own over the page's words. */
-.keys q {
+/* What a device called itself, on a line of its own over what the page says of it. */
+.keys .calls {
   display: block;
+}
+
+.keys q {
   font-weight: 600;
   quotes: "\201c" "\201d";
 }

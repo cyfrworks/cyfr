@@ -29,11 +29,11 @@
 //
 // The app may have called the sign-in off meanwhile. No server knows of an
 // attempt, so the page cannot tell, and the key is then one that nobody holds:
-// once it is on the account the page offers to take it off again. A key that
-// the app held before is no part of this sign-in, and is left alone.
-//
-// What the device calls itself is kept in this browser as its key comes on the
-// account, for the lists of the account's keys (`device_names.js`).
+// once this page has put it on the account it offers to take it off again, and
+// keeps in this browser what the device calls itself, for the lists of the
+// account's keys (`device_names.js`). Of a key that the log listed already it
+// does neither. A log is public: whoever writes a link can name any key there,
+// and would have the person rename or remove a device of theirs.
 //
 // The signed entry is kept, and sent again unchanged by the next press, only
 // while its outcome is unknown (`appendOnce`). Whoever leaves then, or is late,
@@ -99,7 +99,8 @@ export function adding(env, place, request, own = () => null) {
     /**
      * May be called again until it resolves: to the account and the kid of the
      * app's that it lists, the offered key's or `known`, and the `session` of
-     * the passkey that answered.
+     * the passkey that answered. `isAdded` is whether an entry of this page's
+     * put it there, and not an older one.
      */
     async add() {
       inTime()
@@ -110,7 +111,7 @@ export function adding(env, place, request, own = () => null) {
         if (expected && account !== expected) refuse("other_account", {name: await shownName(place, expected).catch(() => null)})
         inTime()
         const listed = [device.kid, known].find((kid) => session.state.keys.some((key) => key.kind === "device" && key.kid === kid))
-        if (listed) return {account, kid: listed, session}
+        if (listed) return {account, kid: listed, session, isAdded: false}
         kept = {session, entry: await deviceAdded(env, session, device)}
       }
       const {session, entry} = kept
@@ -118,7 +119,7 @@ export function adding(env, place, request, own = () => null) {
       await appendOnce(directory, account, entry, retry, () => (kept = null))
       // The app takes nothing any more, though the key is on the account by now.
       inTime()
-      return {account, kid: device.kid, session}
+      return {account, kid: device.kid, session, isAdded: true}
     },
 
     /** Whether an entry was sent of which nobody knows what became: the next press sends it again, whoever is meant by then. */
@@ -181,7 +182,6 @@ export async function run(doc, env) {
   shows()
   only(doc, "ask")
 
-  const names = deviceNames(env.storage)
   const add = adding(env, place, request, () => own)
   $(doc, "other").addEventListener("click", () => {
     made(env.tab).drop()
@@ -195,7 +195,6 @@ export async function run(doc, env) {
   const leaves = async (section) => {
     const landed = await add.landed()
     if (landed === false) return ends(section, noneLink(request))
-    names.keep(request.device.kid, request.name)
     $(doc, "left-text").textContent = `${landed ? "This device is on your account all the same" : "This device may be on your account all the same"}. If you do not want it there, remove Device ${code}.`
     ends("left", noneLink(request))
     $(doc, "devices").focus()
@@ -219,9 +218,11 @@ export async function run(doc, env) {
       try {
         const added = await add.add()
         const link = doneLink(request, added)
-        names.keep(added.kid, request.name)
         ends("added", link)
-        if (added.kid === request.device.kid) offersRemoval(added.session)
+        if (added.isAdded) {
+          deviceNames(env.storage).keep(added.account, added.kid, request.name)
+          offersRemoval(added.session)
+        }
         env.navigate(link)
       } catch (error) {
         if (add.isPending()) other.hidden = true

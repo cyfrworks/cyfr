@@ -643,6 +643,9 @@ describe("/account/device and /account/devices", () => {
     assert.equal(page.net.logs.get(page.identifier).at(-1).signer, identity.keys.passkey_1.kid)
   })
 
+  /** The names of devices that a browser keeps. */
+  const kept = ({storage}) => JSON.parse(storage.getItem("cyfr-device-names") ?? "[]").map(({name}) => name)
+
   test("a sign-in called off in the app is taken back here: the device goes off the account by the passkey that let it in", async () => {
     const none = `run.cyfr.app:/account/none?attempt=${ATTEMPT}`
     const page = await openedByApp(asks(offered))
@@ -660,7 +663,7 @@ describe("/account/device and /account/devices", () => {
     assert.deepEqual([page.shown(), page.at("called-off").hidden, page.at("return").href, page.went.length], [["removed"], true, none, 1])
     assert.deepEqual((await page.keys()).map(({kid}) => kid), [identity.keys.passkey_1.kid])
     assert.deepEqual(page.prompts.at(-1).assert.allow.map(b64), [identity.keys.passkey_1.credential_id])
-    assert.equal(deviceNames(page.env.storage).of(offered.kid), undefined, "and its name goes with it")
+    assert.deepEqual(kept(page.env), [], "and its name goes with it")
   })
 
   test("a removal whose answer was lost is finished by the next press with the same bytes and no other prompt", async () => {
@@ -676,10 +679,22 @@ describe("/account/device and /account/devices", () => {
     }
   })
 
-  test("a device the app had before this sign-in is not offered to be taken off, and one that is off by then is asked nothing about", async () => {
-    const had = await openedByApp(asks(held, {known: offered.kid}), {prepare: ({env}) => withDevice(env)})
-    await had.press("match")
-    assert.deepEqual([had.shown(), had.at("called-off").hidden], [["added"], true])
+  // An account's log is read by anybody: whoever writes a link can name in it any device of the account.
+  test("a link that names a device the account lists already neither renames it nor has it removed, by whichever key it names it", async () => {
+    const own = {name: "Not yours. Remove it"}
+    for (const [what, link] of [["as the key the app holds", asks(held, {...own, known: offered.kid})], ["as the key it offers", asks(offered, own)], ["as both", asks(offered, {...own, known: offered.kid})]]) {
+      const named = ({env, identifier}) => deviceNames(env.storage).keep(identifier, offered.kid, "Ann's laptop")
+      const page = await openedByApp(link, {prepare: async (account) => (await withDevice(account.env), named(account))})
+      assert.deepEqual([(await page.press("match"))[0], page.at("called-off").hidden, page.at("remove").handlers.click], [["added"], true, undefined], what)
+      assert.deepEqual(kept(page.env), ["Ann's laptop"], what)
+      assert.deepEqual([page.env.wire.posts, (await page.keys()).length], [[], 2], what)
+      const unnamed = await openedByApp(link, {prepare: ({env}) => withDevice(env)})
+      await unnamed.press("match")
+      assert.deepEqual(kept(unnamed.env), [], `${what}, of a device that has no name here`)
+    }
+  })
+
+  test("a device that is off the account by then is asked nothing about", async () => {
     const page = await openedByApp(asks(offered))
     await page.press("match")
     const place = await here(page.env)
@@ -714,7 +729,8 @@ describe("/account/device and /account/devices", () => {
     const row = doc.getElementById("keys").children.at(-1)
     row.children[1].click()
     const [text, question] = row.children
-    return {doc, row, name: text.children.map(({tag, textContent}) => [tag, textContent]), label: text.textContent, question: question.textContent}
+    const [calls] = text.children
+    return {doc, row, name: calls?.children.map((part) => part.textContent ?? part), label: text.textContent, question: question.textContent}
   }
 
   test("a device stands in the lists under the name it called itself in this browser, apart from the page's words, and under its code everywhere", async () => {
@@ -725,39 +741,62 @@ describe("/account/device and /account/devices", () => {
     const lists = [[devicesRun, "open"], [recoveryRun, "enter-code", (doc) => void (doc.getElementById("code-input").value = page.code)]]
     for (const [run, press, prepare] of lists) {
       const here = await listed(run, press, page.env, prepare)
-      assert.deepEqual(here.name, [["q", name]])
+      assert.deepEqual(here.name, ["Calls itself ", name], "the device said it, and not the page")
       assert.match(here.label, new RegExp(`^Device ${code}, added `))
       assert.equal(here.question, `Remove ${here.label}? It stops working at every CYFR.`, "no sentence has the name")
       const elsewhere = await listed(run, press, {...page.env, storage: memoryStorage()}, prepare)
-      assert.deepEqual([elsewhere.name, elsewhere.label], [[], here.label], "no other browser knows it")
+      assert.deepEqual([elsewhere.name, elsewhere.label], [undefined, here.label], "no other browser knows it")
     }
     assert.ok(![...page.net.logs.get(page.identifier).map((entry) => jcs(entry)), ...page.env.wire.posts].some((text) => text.includes("Laptop")), "and it is sent to nobody")
     const {doc, row} = await listed(devicesRun, "open", page.env)
     await row.children[2].click()
-    assert.deepEqual([doc.getElementById("keys").children.length, deviceNames(page.env.storage).of(offered.kid)], [1, undefined])
+    assert.deepEqual([doc.getElementById("keys").children.length, kept(page.env)], [1, []])
   })
 
-  test("a device that may be on the account all the same is listed by its name too", async () => {
+  test("a name goes as a list is seen without its device, however that was removed, and another account's stays", async () => {
+    for (const how of ["recovery code", "elsewhere"]) {
+      const page = await openedByApp(asks(offered))
+      await page.press("match")
+      deviceNames(page.env.storage).keep(`per_${"1".repeat(64)}`, held.kid, "Of another account")
+      if (how === "elsewhere") {
+        const env = {...page.env, storage: memoryStorage()}
+        const place = await here(env)
+        await removing(env, place, await namedByPasskey(env, place.directory), offered.kid)()
+        assert.deepEqual(kept(page.env), ["Laptop", "Of another account"], "nothing was seen here yet")
+        const doc = documentFor("devices")
+        await devicesRun(doc, {...page.env, location: {hash: ""}})
+        await doc.getElementById("open").click()
+      } else {
+        const {row} = await listed(recoveryRun, "enter-code", page.env, (doc) => void (doc.getElementById("code-input").value = page.code))
+        await row.children[2].click()
+      }
+      assert.deepEqual([kept(page.env), (await page.keys()).length], [["Of another account"], 1], how)
+    }
+  })
+
+  test("a device whose adding the page did not see through is listed by its code alone", async () => {
     const page = await openedByApp(asks(offered))
     page.env.garble()
     await page.press("match")
     await page.press("cancel")
-    assert.deepEqual([page.shown(), (await listed(devicesRun, "open", page.env)).name], [["left"], [["q", "Laptop"]]])
+    assert.deepEqual([page.shown(), kept(page.env), (await listed(devicesRun, "open", page.env)).name], [["left"], [], undefined])
   })
 
   test("the newest names are kept, a device's last one, and a browser that keeps nothing lists each by its code", () => {
     const storage = memoryStorage()
     const names = deviceNames(storage)
-    for (let nth = 0; nth < 70; nth++) names.keep(`k${nth}`, `Laptop ${nth}`)
-    names.keep("k69", "Desk")
-    assert.deepEqual([names.of("k5"), names.of("k6"), names.of("k69"), JSON.parse(storage.getItem("cyfr-device-names")).length], [undefined, "Laptop 6", "Desk", 64])
+    const state = (...kids) => ({identifier: "per_a", keys: kids.map((kid) => ({kid}))})
+    for (let nth = 0; nth < 70; nth++) names.keep("per_a", `k${nth}`, `Laptop ${nth}`)
+    names.keep("per_a", "k69", "Desk")
+    assert.equal(kept({storage}).length, 64)
+    assert.deepEqual([...names.listed(state("k5", "k6", "k69"))], [["k6", "Laptop 6"], ["k69", "Desk"]])
+    assert.deepEqual(kept({storage}), ["Laptop 6", "Desk"])
     const throws = () => {
       throw new Error("denied")
     }
     for (const broken of [null, {getItem: throws, setItem: throws}, {getItem: () => "{}", setItem: throws}, {getItem: () => "not json", setItem: throws}]) {
-      deviceNames(broken).keep("k1", "Laptop")
-      deviceNames(broken).drop("k1")
-      assert.equal(deviceNames(broken).of("k1"), undefined)
+      deviceNames(broken).keep("per_a", "k1", "Laptop")
+      assert.equal(deviceNames(broken).listed(state("k1")).size, 0)
     }
   })
 

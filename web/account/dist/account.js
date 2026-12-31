@@ -739,11 +739,17 @@
       } catch (_error) {
       }
     };
-    const without = (kid2) => read2().filter((one) => one.kid !== kid2);
     return {
-      of: (kid2) => read2().find((one) => one.kid === kid2)?.name,
-      keep: (kid2, name) => write2([...without(kid2), { kid: kid2, name }].slice(-MOST)),
-      drop: (kid2) => write2(without(kid2))
+      /** The device `kid` was put on `account` here, and called itself `name`. */
+      keep: (account, kid2, name) => write2([...read2().filter((one) => one.kid !== kid2), { account, kid: kid2, name }].slice(-MOST)),
+      /** The names of the keys that the log read to `state` lists, by their kids. Those of its account that it lists no more are kept no longer. */
+      listed({ identifier: identifier2, keys: keys2 }) {
+        const kept = read2();
+        const isListed = ({ account, kid: kid2 }) => account === identifier2 && keys2.some((key) => key.kid === kid2);
+        const left = kept.filter((one) => one.account !== identifier2 || isListed(one));
+        if (left.length < kept.length) write2(left);
+        return new Map(left.filter(isListed).map(({ kid: kid2, name }) => [kid2, name]));
+      }
     };
   }
 
@@ -1262,9 +1268,12 @@
     const text = doc.createElement("span");
     text.textContent = label;
     if (name !== void 0) {
+      const calls = doc.createElement("span");
+      calls.className = "calls";
       const own = doc.createElement("q");
       own.textContent = name;
-      text.prepend(own);
+      calls.append("Calls itself ", own);
+      text.prepend(calls);
     }
     row.append(text);
     if (current2) return row;
@@ -1451,7 +1460,7 @@
       }
       const read2 = await appendOnce(place.directory, session.identifier, kept, retry, () => kept = null);
       kept = null;
-      deviceNames(env2.storage).drop(kid2);
+      deviceNames(env2.storage).listed(read2.state);
       return read2;
     };
   }
@@ -1466,8 +1475,9 @@
   }
   function listing({ state, entries }, names2, current2 = null) {
     const added = addedAt(entries);
+    const called2 = names2.listed(state);
     const keys2 = state.keys.map(({ kid: kid2, kind }) => {
-      const key = { kid: kid2, kind, name: names2.of(kid2), ...added.get(kid2), current: kid2 === current2 };
+      const key = { kid: kid2, kind, name: called2.get(kid2), ...added.get(kid2), current: kid2 === current2 };
       return { ...key, label: keyLabel(key) };
     });
     const labels = toldApart(keys2, ({ label }) => label, ({ kid: kid2 }) => grouped(shortCode(kid2)));
@@ -1515,7 +1525,8 @@
       /**
        * May be called again until it resolves: to the account and the kid of the
        * app's that it lists, the offered key's or `known`, and the `session` of
-       * the passkey that answered.
+       * the passkey that answered. `isAdded` is whether an entry of this page's
+       * put it there, and not an older one.
        */
       async add() {
         inTime();
@@ -1526,14 +1537,14 @@
           if (expected && account2 !== expected) refuse("other_account", { name: await shownName(place, expected).catch(() => null) });
           inTime();
           const listed3 = [device.kid, known].find((kid2) => session2.state.keys.some((key) => key.kind === "device" && key.kid === kid2));
-          if (listed3) return { account: account2, kid: listed3, session: session2 };
+          if (listed3) return { account: account2, kid: listed3, session: session2, isAdded: false };
           kept = { session: session2, entry: await deviceAdded(env2, session2, device) };
         }
         const { session, entry } = kept;
         const account = session.identifier;
         await appendOnce(directory2, account, entry, retry, () => kept = null);
         inTime();
-        return { account, kid: device.kid, session };
+        return { account, kid: device.kid, session, isAdded: true };
       },
       /** Whether an entry was sent of which nobody knows what became: the next press sends it again, whoever is meant by then. */
       isPending: () => kept !== null,
@@ -1587,7 +1598,6 @@
     };
     shows();
     only(doc, "ask");
-    const names2 = deviceNames(env2.storage);
     const add = adding(env2, place, request, () => own);
     $(doc, "other").addEventListener("click", () => {
       made(env2.tab).drop();
@@ -1599,7 +1609,6 @@
     const leaves = async (section) => {
       const landed = await add.landed();
       if (landed === false) return ends(section, noneLink(request));
-      names2.keep(request.device.kid, request.name);
       $(doc, "left-text").textContent = `${landed ? "This device is on your account all the same" : "This device may be on your account all the same"}. If you do not want it there, remove Device ${code}.`;
       ends("left", noneLink(request));
       $(doc, "devices").focus();
@@ -1624,9 +1633,11 @@
         try {
           const added = await add.add();
           const link2 = doneLink(request, added);
-          names2.keep(added.kid, request.name);
           ends("added", link2);
-          if (added.kid === request.device.kid) offersRemoval(added.session);
+          if (added.isAdded) {
+            deviceNames(env2.storage).keep(added.account, added.kid, request.name);
+            offersRemoval(added.session);
+          }
           env2.navigate(link2);
         } catch (error) {
           if (add.isPending()) other.hidden = true;

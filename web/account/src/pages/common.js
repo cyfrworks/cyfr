@@ -174,7 +174,7 @@ export function removing(env, place, session, kid) {
     }
     const read = await appendOnce(place.directory, session.identifier, kept, retry, () => (kept = null))
     kept = null
-    deviceNames(env.storage).drop(kid)
+    deviceNames(env.storage).listed(read.state)
     return read
   }
 }
@@ -195,14 +195,15 @@ function addedAt(entries) {
 
 /**
  * The keys an account's log lists, each with the `label` the pages list it
- * by (`keyLabel`) and, of a device that this browser let in, the `name` it
- * called itself by then (`names`); `current` is the kid of the passkey in use,
+ * by (`keyLabel`) and, of a device that this browser put there, the
+ * `name` it called itself by then (`names`); `current` is the kid of the passkey in use,
  * where one is. Keys whose labels read alike end them with their short codes.
  */
 export function listing({state, entries}, names, current = null) {
   const added = addedAt(entries)
+  const called = names.listed(state)
   const keys = state.keys.map(({kid, kind}) => {
-    const key = {kid, kind, name: names.of(kid), ...added.get(kid), current: kid === current}
+    const key = {kid, kind, name: called.get(kid), ...added.get(kid), current: kid === current}
     return {...key, label: keyLabel(key)}
   })
   const labels = toldApart(keys, ({label}) => label, ({kid}) => grouped(shortCode(kid)))

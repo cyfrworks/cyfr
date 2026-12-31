@@ -9,7 +9,7 @@
 // never removes itself, so the passkey in use is listed without a Remove
 // button: another passkey or the recovery code removes it.
 //
-// A device that this browser let in stands under the name it called itself
+// Of a device that this browser put there it is said what it called itself
 // then (`device_names.js`), above the code its key has everywhere.
 //
 // A new entry is made on the log as it is when the person presses, read
