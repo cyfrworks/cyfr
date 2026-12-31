@@ -31,9 +31,9 @@ function noHost(host: string): string {
 
 /** Which field says something no credential can be sent by, and what to write there, or nothing where it can. */
 export function misdirected({ hosts, methods, paths }: Typed): string | undefined {
-  const fields = { "Hosts it may be sent to": hosts, Methods: methods, Paths: paths };
+  const fields = { "“Hosts it may be sent to”": hosts, "“Methods”": methods, "“Paths”": paths };
   const full = Object.entries(fields).find(([, all]) => all.length > MOST);
-  if (full) return `“${full[0]}” takes ${MOST} at most, and has ${full[1].length}.`;
+  if (full) return `${full[0]} takes ${MOST} at most, and has ${full[1].length}.`;
   const host = hosts.find((one) => !isHost(one));
   if (host !== undefined || hosts.length === 0) return `“Hosts it may be sent to”: ${noHost(host ?? "")}`;
   if (methods.length === 0 || !methods.every((one) => METHODS.includes(one))) return `“Methods” takes one or more of ${METHODS.join(", ")}.`;

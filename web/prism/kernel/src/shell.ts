@@ -236,7 +236,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         try {
           browser.store.removeItem(PAGE);
         } catch {}
-        forms.end();
+        forms.over();
         confirmations.clear();
         layer.clear(true);
         quiet();
@@ -520,8 +520,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     for (const said of [layer.notice, forms.notice]) [said.textContent, said.hidden] = [TAKEN, false];
     return true;
   }
-  /** Gives the application the focus where nothing has it and nothing of the kernel's is open: what it shows is before its person's eyes, and what they type is for it. */
+  /** Gives the application the focus where nothing has it and nothing of the kernel's is open: what it shows is before its person's eyes, and what they type is for it. What waited to be said until then comes first. */
   function gives(): void {
+    forms.frees();
     if (!asking.dialog && (document.activeElement ?? document.body) === document.body) shown?.focus();
   }
 

@@ -300,10 +300,13 @@ test("a card takes the place of the form whose call it is for, and what was sign
   types({ Name: "OpenAI", Secret: KEY, Hosts: "api.openai.com" });
   await press("Continue");
   await until(() => answered.some(({ op }) => op === "vault.put"));
+  const asked = form();
   says({ t: "close", token, why: "answered" });
   assert.equal(form().open, false);
   shows({ t: "card", card: vectors.exchanges[0].steps[0].card });
-  assert.deepEqual([card.open, form().open], [true, false]);
+  // The call is answered to nobody, and how it ends is for the host to say: the form that asked it says nothing more.
+  await settle();
+  assert.deepEqual([card.open, form().open, asked.open, asked.textContent], [true, false, false, ""]);
   shows({ t: "page", page: { page: "works" } });
   assert.match(form().textContent, /Your CYFR is doing what you asked for.*How it ended is said once it is known\./);
   shows({ t: "page", page: { page: "form", form: "secret", accounts: ACCOUNTS, done: { op: "vault.put", args: { name: "OpenAI" }, title: "Store this credential", ok: { stored: {} } } } });

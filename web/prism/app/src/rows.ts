@@ -7,7 +7,7 @@
 
 import { type Child, button, el, focuses } from "./dom.ts";
 import { type Choices, type Control, type Field, Missing, holds, picker } from "./parts.ts";
-import type { Choice } from "../../shared/src/names.ts";
+import { type Choice, quoted } from "../../shared/src/names.ts";
 
 /** One part of a row: what it is called, and what it looks like or is one of. */
 export interface Column {
@@ -213,7 +213,7 @@ export const named = (name: string, label: string, { all, only, one, like }: Nam
       read() {
         if (which.value !== "only") return which.value === "all" ? "all" : undefined;
         const written = (names.read() as Row[]).map(({ name }) => name);
-        if (written.length === 0) throw new Missing(`${label}: name one at least, or choose “${all}”.`);
+        if (written.length === 0) throw new Missing(`${label}: name one at least, or choose ${quoted(all)}.`);
         return written;
       },
       clear: () => (names.clear(), begins()),

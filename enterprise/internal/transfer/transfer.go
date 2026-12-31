@@ -640,17 +640,20 @@ func (e *Transfers) gives(ctx context.Context, t *under, why string, heard bool)
 // takesIn is the next step of a transfer on the node that the home comes to.
 func (e *Transfers) takesIn(ctx context.Context, t *under, row store.Transfer) error {
 	next := row
-	switch row.State {
-	case store.TransferPreparing:
+	if row.Restored == 0 && (row.State == store.TransferPreparing || row.State == store.TransferHandedOff) {
 		if left, err := e.isLeft(row.Home); err != nil {
 			return err
-		} else if left && row.Restored == 0 {
-			// It was not to come any more, and not all that was made here for it could go then.
+		} else if left {
+			// It was not to come any more, and not all that was here of it could go then. Nothing that the
+			// other node says is waited for: that may be gone by now.
 			e.mu.Lock()
 			why := cmp.Or(e.lately[row.ID], "it was not to come any more before this node was started last")
 			e.mu.Unlock()
 			return e.stops(ctx, t, row, true, why)
 		}
+	}
+	switch row.State {
+	case store.TransferPreparing:
 		if t.told {
 			if err := e.fences(ctx, t, row); err != nil || !t.fenced {
 				return err

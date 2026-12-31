@@ -415,7 +415,7 @@ test("what was typed of a source and not saved stands there again as its person 
   form(made, "Build this").open = true;
   form(made, "Build this").button("Build this").click();
   await rest();
-  assert.match(form(made, "Build this").textContent, /What you typed in a\.txt is not saved/);
+  assert.match(form(made, "Build this").textContent, /What you typed in “a\.txt” is not saved/);
   // It is saved over what it was opened as, with the ends of lines the file has.
   edit.button("Save").click();
   await rest();
@@ -564,7 +564,7 @@ test("a file that was removed elsewhere while it is edited is said to be, and is
   held.revision++;
   open.button("Save").click();
   await rest();
-  assert.deepEqual([said(open), sends(open), open.tagged("textarea")[0]?.value], ["a.txt was removed elsewhere since you opened it. Nothing was written, and what you wrote is still here.", "Write it again", "mine"]);
+  assert.deepEqual([said(open), sends(open), open.tagged("textarea")[0]?.value], ["“a.txt” was removed elsewhere since you opened it. Nothing was written, and what you wrote is still here.", "Write it again", "mine"]);
   // Another is there by then: it is shown, and not written over unseen.
   elsewhere("a.txt", "theirs");
   open.button("Write it again").click();
@@ -715,6 +715,7 @@ test("a file that was changed elsewhere while it was edited is shown before it i
   editor.button("Save").click();
   await rest();
   assert.deepEqual([held.files["a.txt"], editor.tagged("pre")[0]?.textContent], ["theirs", "theirs"]);
+  assert.match(editor.textContent, /“a\.txt” was changed elsewhere since you opened it\./);
   editor.button("Write it all the same").click();
   await rest();
   // A file may be saved with nothing in it, and its editor goes once it is.

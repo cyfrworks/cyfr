@@ -205,10 +205,44 @@ export class Forms extends FormDialog {
   /** Signs out of the account on this computer, where that is for the forms to do. */
   readonly signOut: (() => Promise<Outcome>) | undefined;
   readonly #host: Host;
+  /** What is said once nothing else of the kernel's stands there: how something ended whose form was closed meanwhile. */
+  readonly #late: (() => void)[] = [];
+  /** How often all was over (`over`): what was asked for before that is said no more. */
+  #over = 0;
 
   constructor(home: Home, asked: () => boolean, guard: Guard, host: Host) {
     super(guard, () => host.shown(), host.leaves?.bind(host));
     [this.home, this.asked, this.#host, this.changed, this.signOut] = [home, asked, host, () => host.changed(), host.signOut];
+  }
+
+  /**
+   * Has the home change something for a form, which is `live` until its person closes it. Whoever closes it before the
+   * home has answered hears how that ended, as of what they signed for: over nothing that they went on to, and not once
+   * all is over (`over`). Of a good end that has no words nothing is said.
+   */
+  async does(op: string, args: Record<string, unknown>, live: () => boolean): Promise<Outcome> {
+    const over = this.#over;
+    const outcome = await this.home.call(op, args);
+    if (over !== this.#over) return outcome;
+    // It is done, and nobody signed for it.
+    if (!("refusal" in outcome)) this.changed();
+    if (!live()) {
+      this.#late.push(() => this.done({ op, args, idem: "" }, outcome));
+      this.frees();
+    }
+    return outcome;
+  }
+
+  /** Something of the kernel's may have gone: what waited for that is said. */
+  frees(): void {
+    while (this.#late.length > 0 && !this.dialog.open && !this.asked()) this.#late.shift()?.();
+  }
+
+  /** The session is over, or what a host behind this page presented: the form that stands there ends, and nothing more is said here of what was asked for. */
+  over(): void {
+    this.#over++;
+    this.#late.length = 0;
+    this.end();
   }
 
   /** Asks for a new secret, seals it and stores it, or for an account its person signs in to at its provider. With `entry`, for what that credential of theirs holds instead: it stays the one it is for whatever names it. Whoever opens it, the application is down before it is drawn. */
@@ -377,12 +411,12 @@ export class Forms extends FormDialog {
         if (of === "oauth") {
           if (!at.value) return { refusal: refused("setup_required", "oauth_client_required", NO_PROVIDER) };
           const asked = bySpaces.read(scopes.value, held?.scopes);
-          return this.home.call("vault.authorize", { ...as, name: named, provider: at.value, ...sent, returns: RETURNS[this.home.shownIn], ...(asked.length > 0 ? { scopes: asked } : {}) });
+          return this.does("vault.authorize", { ...as, name: named, provider: at.value, ...sent, returns: RETURNS[this.home.shownIn], ...(asked.length > 0 ? { scopes: asked } : {}) }, live);
         }
         const client = of === "oauth_client" ? { id: kept(id, held?.client?.id), sign_in_url: kept(page, held?.client?.sign_in_url), exchange_url: kept(exchange, held?.client?.exchange_url) } : undefined;
         const trades = client && (client.exchange_url === held?.client?.exchange_url ? held.destination : tradedAt(client.exchange_url));
         const unread = client && (["sign_in_url", "exchange_url"] as const).find((one) => !isAddress(client[one]));
-        if (unread || (client && !trades)) return { refusal: refused("invalid_argument", "client_addresses_refused", unread === "sign_in_url" ? `“${PAGE}”: write the whole address, such as https://id.example.com/authorize.` : `“${EXCHANGE}”: write the whole address, such as https://id.example.com/token.`) };
+        if (unread || (client && !trades)) return { refusal: refused("invalid_argument", "client_addresses_refused", unread === "sign_in_url" ? `${quoted(PAGE)}: write the whole address, such as https://id.example.com/authorize.` : `${quoted(EXCHANGE)}: write the whole address, such as https://id.example.com/token.`) };
         const names = bundled.map(({ key }) => key.value.trim());
         if (new Set(names).size < names.length) return { refusal: refused("invalid_argument", "fields_alike", "Give each secret of the bundle a name of its own.") };
         const document = of === "bundle" ? Object.fromEntries(bundled.map(({ value }, nth) => [names[nth], value.value])) : documentOf(of, secret.value);
@@ -397,7 +431,7 @@ export class Forms extends FormDialog {
         const args = await sealedPut(intake, typed, document, as);
         // Cancelled while it was sealed: nothing of it is sent.
         if (!live()) return answer;
-        return this.home.call("vault.put", args);
+        return this.does("vault.put", args, live);
       },
       { called },
     );
@@ -505,7 +539,7 @@ export class Forms extends FormDialog {
         shows(now);
         if (is[0] === undefined || (to && is[1] === undefined)) return missing("What you chose is not there any more. Nothing was sent. Choose again.");
         if (is[0] !== was[0] || is[1] !== was[1]) return missing("What you chose is called something else by now. Nothing was sent. Look at it again, and then continue.");
-        return this.home.call("share.create", { subject: what.value, audience: to === undefined ? { everyone: {} } : of === "thread" ? { thread: to.value } : { person: to.value } });
+        return this.does("share.create", { subject: what.value, audience: to === undefined ? { everyone: {} } : of === "thread" ? { thread: to.value } : { person: to.value } }, live);
       },
       { called },
     );
@@ -537,10 +571,10 @@ export class Forms extends FormDialog {
       "Pair a chat",
       "Whoever sends the code to your bot, or holds the token of your script, can talk to your Aqua as you.",
       [field("Chat app", platform), needs],
-      async () => {
-        if (platform.value === OWN) return this.home.call("channel.create", { label: name.value.trim() });
+      async (live) => {
+        if (platform.value === OWN) return this.does("channel.create", { label: name.value.trim() }, live);
         if (!bot.value) return { refusal: refused("setup_required", "bot_required", stored(platform.value)) };
-        return this.home.call("channel.pair", { platform: platform.value, bot: bot.value, ...beside() });
+        return this.does("channel.pair", { platform: platform.value, bot: bot.value, ...beside() }, live);
       },
       { called },
     );
@@ -619,12 +653,7 @@ export class Forms extends FormDialog {
   async invite(): Promise<void> {
     const label = el("input", { required: "", maxlength: "80", autocomplete: "off" });
     let invited: Outcome | undefined;
-    const send = async () => {
-      invited = await this.home.call("invitation.create", { label: label.value.trim() });
-      // It is there though its form was closed before the home had said so.
-      if (!("refusal" in invited)) this.changed();
-      return invited;
-    };
+    const send = async (live: () => boolean) => (invited = await this.does("invitation.create", { label: label.value.trim() }, live));
     const { state } = await this.ask("Invite someone", `You get a link to send them. ${ONE}`, [field("Who it is for", label), ...warned(this.home)], send);
     if (state === "done" && invited) this.done({ op: "invitation.create", args: {}, idem: "" }, invited);
   }

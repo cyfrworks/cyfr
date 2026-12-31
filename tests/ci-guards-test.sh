@@ -2175,6 +2175,25 @@ plant_unit "vocabulary.sh refuses a path that is gone, spelled in parts" \
 
 # A seed root nobody named is refused however many files it holds: a list
 # as long as this one outlives a reader that stops at its first line.
+# What the pages say of a value between marks that were typed by hand.
+plant_marks() {
+  label=$1
+  printf '%s\n' "$3" > "$2"
+  git add -N "$2"
+  run scripts/ci/vocabulary.sh
+  if [ "$code" -eq 1 ] && grep -qF "marks typed by hand around a value" "$scratch/out" && grep -qF "$2:" "$scratch/out"; then pass "$label"; else fail "$label"; fi
+  git rm -q --cached "$2"
+  rm -f "$2"
+}
+# shellcheck disable=SC2016 # the templates are the pages' own
+plant_marks "vocabulary.sh refuses a value between marks typed by hand (its positive control)" \
+  web/prism/app/src/vocabulary-plant.ts 'export const says = (title: string) => `the schedule “${title}”`;'
+# shellcheck disable=SC2016
+plant_marks "vocabulary.sh refuses a value with one such mark, in the kernel" \
+  web/prism/kernel/src/vocabulary-plant.ts 'export const says = (name: string) => `“${name} asks`;'
+plant_marks "vocabulary.sh refuses marks joined to a value, on the account's pages" \
+  web/account/src/vocabulary-plant.js 'export const says = (name) => "It calls itself “" + name + "” now"'
+
 label="vocabulary.sh refuses another root of seed/, of many files"
 mkdir -p seed/elsewhere/scrolls/cyfr/skills/avatars
 for n in $(seq 75); do
