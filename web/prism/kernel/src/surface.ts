@@ -278,16 +278,16 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     switch (page.step) {
       case "asks":
         return void form.ask("Update CYFR?", `Version ${page.newer} is ready. You have ${page.this}.`, [
-          ...named(page.older, "It will not open these until they are updated:"),
-          ...named(page.unknown, "It may not open these:"),
+          ...named(page.older, "It may not open these until they are updated:"),
+          ...named(page.unknown, "These have not said their version yet:"),
           ...(page.why ? [el("p", { class: "warning" }, page.why)] : []),
-        ], begins, { sends: "Update", closes: "Not now" });
+        ], begins, { sends: "Update", closes: "Not now", onward: true });
       case "fetching":
         return void form.ask(`Fetching CYFR ${page.newer}…`, "Cancel, and nothing is changed.", [], undefined, { closes: "Cancel" });
       case "installing":
-        return void form.ask(`Installing CYFR ${page.newer}…`, "CYFR starts again by itself.", []);
+        return form.stands(`Installing CYFR ${page.newer}…`, "CYFR starts again by itself.");
       case "fetched":
-        return void form.ask(`CYFR ${page.newer} is ready to install`, "Run this in a terminal, then open CYFR again.", [el("p", { class: "link" }, page.command)], begins, { sends: "Copy", closes: "Close" });
+        return void form.ask(`CYFR ${page.newer} is ready to install`, "Run this in a terminal, then open CYFR again.", [el("p", { class: "link" }, page.command)], begins, { sends: "Copy", closes: "Close", onward: true });
     }
   }
 

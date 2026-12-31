@@ -71,6 +71,10 @@ test("the way on has the focus on a page that gives nothing away by it, each of 
     // Opens the account's page in the browser, where a passkey is asked for.
     ["surface.ts", '"Sign in"'],
     ["surface.ts", '"Try again"'],
+    // Fetches a newer app, which its own signature is held to before anything is put in its place.
+    ["surface.ts", '"Update"'],
+    // Puts on the clipboard the command that the page shows.
+    ["surface.ts", '"Copy"'],
   ]);
   assert.equal(sources.flatMap(([, text]) => [...text.matchAll(/onward: /g)]).length, onward.length);
 });

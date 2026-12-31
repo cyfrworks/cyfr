@@ -442,20 +442,21 @@ test("an update is asked with the CYFRs it would not open, and shown while it is
   };
   const asks = { step: "asks", this: "2.1.0", newer: "2.2.0", older: ["Alice", "Carol"], unknown: ["Bob"], why: null };
   const [said, keys, begun] = await step(asks, "Update");
-  assert.match(said, /Update CYFR\?Version 2\.2\.0 is ready\. You have 2\.1\.0\.It will not open these until they are updated: Alice, Carol\.It may not open these: Bob\./);
+  assert.match(said, /Update CYFR\?Version 2\.2\.0 is ready\. You have 2\.1\.0\.It may not open these until they are updated: Alice, Carol\.These have not said their version yet: Bob\./);
   assert.deepEqual([keys, begun], [["Not now", "Update"], update]);
   // Where every CYFR is of it, none is named, and what came of it before is said.
   const [again, , later] = await step({ ...asks, older: [], unknown: [], why: "It could not be fetched. Nothing was changed." }, "Not now");
-  assert.doesNotMatch(again, /will not open|may not open/);
+  assert.doesNotMatch(again, /may not open|have not said/);
   assert.match(again, /It could not be fetched\. Nothing was changed\./);
   assert.deepEqual(later, { t: "closed" });
   // While it goes on there is nothing to send, and it is only closed.
   const [fetching, only, stopped] = await step({ step: "fetching", newer: "2.2.0" }, "Cancel");
   assert.match(fetching, /Fetching CYFR 2\.2\.0….*nothing is changed/);
   assert.deepEqual([only, stopped], [["Cancel"], { t: "closed" }]);
-  const [installing, close] = await step({ step: "installing", newer: "2.2.0" }, "Close");
-  assert.match(installing, /Installing CYFR 2\.2\.0….*starts again by itself/);
-  assert.deepEqual(close, ["Close"]);
+  // As it is put in place nothing closes it: the app ends by itself, and the host would only show it again.
+  shows({ t: "page", page: { page: "update", step: "installing", newer: "2.2.0" } }, null);
+  assert.match(form().textContent, /Installing CYFR 2\.2\.0….*starts again by itself/);
+  assert.deepEqual(labels(), []);
   // Where the system installs it, its command is shown whole, and copied by the host.
   const [fetched, copies, copied] = await step({ step: "fetched", newer: "2.2.0", command: "sudo apt install /home/alice/it.deb" }, "Copy");
   assert.match(fetched, /CYFR 2\.2\.0 is ready to install.*sudo apt install \/home\/alice\/it\.deb/);
