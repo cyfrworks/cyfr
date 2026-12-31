@@ -204,17 +204,18 @@ export class Forms {
   readonly guard: Guard;
   /** The form that is open, and who waits to hear how it ends. What a form began is finished only while it is this one. */
   #open: { form: HTMLFormElement; resolve(filled: Filled): void } | undefined;
-  /** The one that says that something is at work. */
-  #works: HTMLFormElement | undefined;
+  /** It stands there that something is at work, and stays until that has ended. */
+  #works = false;
 
   readonly #host: Host;
 
   constructor(confirmations: Confirmations, asked: () => boolean, guard: Guard, host: Host) {
     [this.#confirmations, this.asked, this.guard, this.#host] = [confirmations, asked, guard, host];
     // A browser says a form closed after the fact: by then another may be open, and this is not its end.
-    this.dialog.addEventListener("close", () => void (this.dialog.open || this.end()));
+    // A second Escape closes a dialog whatever its page says: the word that something is at work comes straight back.
+    this.dialog.addEventListener("close", () => void (this.dialog.open || (this.#works ? this.works() : this.end())));
     // Escape closes a form before the browser says so: it is ended as it is pressed, and what it began goes no further.
-    this.dialog.addEventListener("cancel", () => this.end());
+    this.dialog.addEventListener("cancel", (event) => void (this.#works ? event.preventDefault() : this.end()));
     trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<Control>("input, select, textarea, button")].filter(({ disabled }) => !disabled));
   }
 
@@ -557,21 +558,22 @@ export class Forms {
     return this.ask("This CYFR", `${location.origin}. Another of yours is at its own address.`, [], undefined, called);
   }
 
-  /** Says that what was signed for is being done, until something else is said here or it is at rest (`rests`). */
+  /**
+   * Says that what was signed for is being done, until it is said how it ended or it is at rest (`rests`). Its person
+   * closes it by nothing: what they went on to meanwhile would be in the way of how it ended, or have a card over it.
+   */
   works(): void {
-    void this.ask("Your CYFR is doing what you signed for", "How it ended is said here. You can close this and go on.", []);
-    this.#works = this.#open?.form;
+    this.end("closed", false);
+    this.#works = true;
     this.dialog.setAttribute("aria-busy", "true");
-  }
-
-  /** Whether a form of its person's is open, and not only the word that something is at work: whatever is said now would take its place, with what is typed in it. */
-  get holds(): boolean {
-    return this.#open !== undefined && this.#open.form !== this.#works;
+    this.dialog.replaceChildren(this.whose, el("h2", { id: "form-title" }, "Your CYFR is doing what you signed for"), el("p", {}, "How it ended is said here."), this.notice);
+    if (!this.dialog.open) this.dialog.showModal();
+    this.#host.shown();
   }
 
   /** What was signed for is at work no longer, and nothing is said of how it ended. */
   rests(): void {
-    if (this.#works !== undefined && this.#open?.form === this.#works) this.end();
+    if (this.#works) this.end();
   }
 
   /** Says what became of a call that was made again once its card was signed, unless another card is asked for it: what it gave where it gives something to pass on, how a publication ended (`published`), and otherwise what its answer says became of what its card was called (`signed`). Of an answer it knows no word for, it says nothing. */
@@ -692,6 +694,7 @@ export class Forms {
     this.guard.arm();
     this.#open?.resolve({ state });
     this.#open = undefined;
+    this.#works = false;
     this.dialog.removeAttribute("aria-busy");
     for (const field of this.dialog.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")) field.value = "";
     this.dialog.replaceChildren();

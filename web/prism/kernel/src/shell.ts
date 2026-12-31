@@ -59,11 +59,8 @@ const DEAD = {
   setup: ["setup_closed", "This setup link opens nothing. Ask for a new one."],
   invite: ["not_admitted", "This invitation let nobody in. It was used, taken back or ran out, or this account may not come in. Ask whoever sent it for a new one."],
 } as const;
-/** What the bar says while what was signed for is at work, in one word so that nothing under it moves on a narrow page, and how long that takes before a dialog says it too. */
+/** What the bar says while what was signed for is at work, in one word so that nothing under it moves on a narrow page. */
 const WORKS = "Working…";
-const WORKS_MS = 300;
-/** What the bar says while how it ended waits for a form to be over. */
-const ENDED = "What you signed for has ended.";
 /** Why the home lets in nobody of an account whose recovery code mends it, which its pages are for. */
 const MENDED = "account_spoiled";
 /** What is said where a sign-in did not come to an end for a reason that passes: the link is as good as it was. */
@@ -187,10 +184,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   let signed = "";
   /** What its person signed to publish, until the application that asked for it is on a page: it opens on that entry, which its person left to sign. */
   let published: { entry: string; from: string } | undefined;
-  /** What says over the page that something signed for is at work, while it is. */
-  let working: unknown;
-  /** Says how something signed for ended, once the form that is open is over. */
-  let ended: (() => void) | undefined;
+  /** Something that was signed for is at work. */
+  let working = false;
   /** The card its person signed, once, on the account's pages. */
   let handoff: Extract<Handoff, { kind: "confirm" }> | undefined;
   /** The link this tab kept the word of, until the home says whether somebody is signed in: a tab's storage may come back from a browser's memory with a word that was used since. */
@@ -215,7 +210,6 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         session++;
         handed = published = undefined;
         works(false);
-        ended = undefined;
         reading++;
         browser.clock.cancel(again);
         soon = 0;
@@ -247,7 +241,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         signOut.disabled = !is;
         shown?.assets.connected(is);
         if (!is) shown?.tell(home());
-        status.textContent = is ? (working !== undefined ? WORKS : ended ? ENDED : notice) : "Reconnecting…";
+        status.textContent = is ? (working ? WORKS : notice) : "Reconnecting…";
         if (is) notice = unsigned = "";
       },
       post: (path, body, headers) => browser.post(path, body, { headers }),
@@ -369,7 +363,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
    * spoken since, and no longer. Another application is told nothing of it.
    */
   function hand(): void {
-    if (!handed || !shown || asked() || ended) return;
+    if (!handed || !shown || asked()) return;
     if (shown.hash !== handed.from) return void (handed = undefined);
     if (handed.to === shown.bridge) return;
     shown.tell({ ...home(), refused: handed.refused });
@@ -409,26 +403,21 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
           // It is done, and may have changed what the application read as it was loaded meanwhile, whoever asked for it.
           shown?.tell({ ...home(), signed: true });
         }
-        const says = () => {
-          forms.done(asked, outcome, title);
-          forms.rests();
-          hand();
-          layer.raise();
-        };
-        // What its person is filling in by now stays until they are done with it.
-        if (!forms.holds) return says();
-        ended = says;
-        status.textContent = ENDED;
+        forms.done(asked, outcome, title);
+        forms.rests();
+        hand();
+        layer.raise();
       });
     }
   }
 
-  /** Has the bar say that what was signed for is at work, and a dialog over the page too once that takes a moment, or neither any more. */
+  /** Has the bar say whether what was signed for is at work. While it is, the kernel's word of it stands over the page, and its person begins nothing else. */
   function works(is: boolean): void {
-    if (working !== undefined) browser.clock.cancel(working);
-    if (status.textContent === WORKS) status.textContent = "";
-    working = is ? browser.clock.after(WORKS_MS, () => void (asked() || forms.works())) : undefined;
-    if (is) status.textContent = WORKS;
+    working = is;
+    if (is) {
+      status.textContent = WORKS;
+      forms.works();
+    } else if (status.textContent === WORKS) status.textContent = "";
   }
 
   /** Reads the cards that wait, on the lane that needs no credit. */
@@ -516,7 +505,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       quiet();
       if (taken) unload("epoch_over");
     }
-    hand();
+    // One that another is loaded in the place of now hears of nothing more.
+    if (wanted === shown?.hash) hand();
     if (!live || signedIn.hidden || !wanted || wanted === shown?.hash || layer.open || forms.dialog.open) return;
     unload("epoch_over");
     // What was read for one application is given to no other.
@@ -613,14 +603,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   });
 
   // What waited for a form to close is loaded once it has.
-  forms.dialog.addEventListener("close", () => {
-    load();
-    if (!ended || forms.dialog.open) return;
-    const says = ended;
-    ended = undefined;
-    if (status.textContent === ENDED) status.textContent = "";
-    says();
-  });
+  forms.dialog.addEventListener("close", load);
   // A card closes after the application was told how the cards stand: what waits to be handed over is, once the last of the kernel's dialogs is closed, whichever it was.
   layer.dialog.addEventListener("close", () => hand());
   for (const dialog of [layer.dialog, forms.dialog]) {
