@@ -13,6 +13,7 @@ use arca::{
 };
 use prima::chat::Platform;
 use prima::digest::Digest;
+use prima::identity::directory::Name;
 use prima::link::PeerKey;
 use prima::op::CameTo;
 use prima::placement::Placement;
@@ -26,7 +27,6 @@ use serde::de::DeserializeOwned;
 
 use crate::authority::StandingKind;
 use crate::events::authority_reduced;
-use crate::names::Name;
 use crate::ops::system::Verdict;
 use crate::rows::{
     AnswerRow, AthanorRow, AthanorState, Audience, Bridged, CardEvent, CardKind, CardRow,
