@@ -581,8 +581,8 @@ export class Threads {
     void this.read();
   }
 
-  focus(): void {
-    this.#focused?.focus();
+  focuses(): void {
+    focuses(this.#focused);
   }
 
   #draw(): void {
@@ -659,8 +659,7 @@ export class Threads {
       ...groups.filter((group) => group !== false),
       ...(more ? [more] : []),
     );
-    const link = at !== undefined && this.#links.get(at);
-    if (link) focuses(link);
+    if (at !== undefined) focuses(this.#links.get(at));
   }
 
   /** Begins a thread: one's own, one with a member of the crew, one to share, or one with another person. */
@@ -673,8 +672,11 @@ export class Threads {
     const crew = picker("Which of your crew", members);
     const others = new Choices("Nobody else is here yet.", { ofPeople: true });
     const [one, several] = [picker("With whom", others), pickers("People to seat", others)];
-    const titleField = el("label", {}, el("span", {}, "Title"), title);
-    const crewField = el("label", { hidden: "" }, el("span", {}, "Which of your crew"), crew.element);
+    const titleField = el("label", {}, el("span", {}, "Title"), title, el("small", {}, "It needs one. You can change it later."));
+    const adds = button("Add one to your crew", () => go({ page: "settings", section: "aqua" }));
+    members.watch(() => void (adds.hidden = members.state !== "whole" || members.now.length > 0));
+    adds.hidden = true;
+    const crewField = el("div", { class: "filling", hidden: "" }, el("label", {}, el("span", {}, "Which of your crew"), crew.element), adds);
     const oneField = el("label", { hidden: "" }, el("span", {}, "With whom"), one.element);
     const severalField = el("fieldset", { hidden: "" }, el("legend", {}, "People (optional)"), several.element);
     const shows = () => {
@@ -691,7 +693,8 @@ export class Threads {
       const [whom, member] = [one.read(), crew.read()];
       const chosen = kind.value === "pair" ? one : kind.value === "crew" ? crew : undefined;
       const wants = chosen ? (chosen.wants() ?? (chosen.read() === undefined ? "Choose who it is with first." : undefined)) : kind.value === "shared" ? several.wants() : undefined;
-      if (wants !== undefined) return void (trouble.textContent = wants);
+      const lacks = wants ?? (kind.value !== "pair" && called === "" ? "Give it a title first." : undefined);
+      if (lacks !== undefined) return void (trouble.textContent = lacks);
       begin.disabled = true;
       try {
         if (kind.value === "shared") {

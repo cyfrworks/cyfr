@@ -5,7 +5,7 @@
 // what each button asks the home for, and what is never on a screen.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 
 import { APPEARANCE_PATH, Appearance } from "../src/appearance.ts";
@@ -4169,11 +4169,33 @@ test("an Aqua that could not answer says why, and leads to where its person puts
   assert.match(told(), /at the address you set as its base_url\. If somebody shared a key with you, they may have ended that\./);
   kernel.says(THREAD, { turn: { id: "u", state: "working" } }, 5);
   assert.equal(told(), "Your Aqua is working…");
-  // One that was stopped says so, as long as nothing else is asked.
-  kernel.says(THREAD, { turn: { id: "u", state: "stopped" } }, 6);
-  assert.equal(told(), "Your Aqua was stopped before it answered.");
-  kernel.says(THREAD, { turn: { id: "v", state: "working" } }, 7);
-  assert.equal(told(), "Your Aqua is working…");
+});
+
+test("a question whose turn was stopped says so where it stands, whatever is asked after it and however often the thread is read", async () => {
+  const { ground: on, kernel } = await ground();
+  const asks = (nth: number, body: string) => ({ message: { id: `m${nth}`, at: nth, author: { person: ME }, body } });
+  const lines = (made: Page) => (made.classed("said")[0] as Page).children.map((line) => (line as Page).textContent.replace(/Copy$/, ""));
+  const [ONE, SCOUT] = ["Your Aqua was stopped before it answered.", "scout was stopped before it answered."];
+  const reads = () => {
+    kernel.says(THREAD, asks(1, "What is due?"), 1);
+    kernel.says(THREAD, { turn: { id: "t", state: "stopped" } }, 3);
+    kernel.says(THREAD, asks(2, "And tomorrow?"), 4);
+  };
+  const view = threadView(on, { known() {}, changed() {}, update }, THREAD);
+  const made = await shown(view);
+  kernel.says(THREAD, asks(1, "What is due?"), 1);
+  kernel.says(THREAD, { turn: { id: "t", state: "working" } }, 2);
+  assert.deepEqual(lines(made), ["What is due?"]);
+  reads();
+  kernel.says(THREAD, { turn: { id: "u", state: "working" } }, 5);
+  assert.deepEqual([lines(made), made.classed("turn")[0]?.textContent], [["What is due?", ONE, "And tomorrow?"], "Your Aqua is working…"]);
+  kernel.says(THREAD, { turn: { id: "u", state: "stopped", member: "scout" } }, 6);
+  assert.deepEqual([lines(made), made.classed("turn")[0]?.textContent], [["What is due?", ONE, "And tomorrow?", SCOUT], ""]);
+  view.end?.();
+  // Its person comes back: the home says of each turn how it changed last, at its place.
+  const again = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
+  reads();
+  assert.deepEqual(lines(again), ["What is due?", ONE, "And tomorrow?"]);
 });
 
 test("who answers next in the thread of one of the crew is said by how they stand now, and an old answer only says who gave it", async () => {
@@ -6390,6 +6412,12 @@ test("a form that closes under a card of the kernel's, or behind another window,
     comesToFront(true);
     assert.equal(document.activeElement, isElsewhere ? other : summary);
   }
+});
+
+test("nothing of the application moves the focus but by the one way that leaves it with whoever has it", () => {
+  const src = new URL("../src/", import.meta.url);
+  const moves = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".ts") && /\.focus\(/.test(readFileSync(new URL(file, src), "utf8")));
+  assert.deepEqual(moves, ["dom.ts"]);
 });
 
 const details: [string, string, (on: Ground) => View, string][] = [

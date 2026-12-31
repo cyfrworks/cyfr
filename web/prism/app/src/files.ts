@@ -7,7 +7,7 @@
 import { APPEARANCE_PATH } from "./appearance.ts";
 import { Pictures, fromBase64, joined, pictureType, textOf, toBase64 } from "./blobs.ts";
 import { words } from "./catalog.ts";
-import { type View, button, el, sure } from "./dom.ts";
+import { type View, button, el, focuses, sure } from "./dom.ts";
 import type { FileOffersAnswer } from "./gen/file.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import { type Asks, drawn } from "./markdown.ts";
@@ -102,7 +102,7 @@ function folder(ground: Ground, at: string): View {
   const waits = (file: Placed, says: string, act: string, ...shown: Node[]) => {
     const over = (): void => {
       asked.remove();
-      put.focus();
+      focuses(put);
     };
     const asked: HTMLElement = el("div", {}, row(file.name, says, button(act, () => (over(), place(file))), button("Leave it out", over)), ...shown);
     waiting.append(asked);

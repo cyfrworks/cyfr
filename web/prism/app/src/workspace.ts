@@ -330,8 +330,8 @@ export function workspace(transport: Transport): void {
     listed.setAttribute("aria-expanded", String(open));
     outside.hidden = !open;
     main.inert = open;
-    if (open && focus) threads.focus();
-    else if (wasOpen && focus) listed.focus();
+    if (open && focus) threads.focuses();
+    else if (wasOpen && focus) focuses(listed);
     if (wasOpen && !open) uncovers();
   }
 

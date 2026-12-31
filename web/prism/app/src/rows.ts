@@ -5,7 +5,7 @@
 // chosen between every one there is and only those a person names. What stands
 // in a row is given back to the letter, a space or a comma of its own too.
 
-import { type Child, button, el } from "./dom.ts";
+import { type Child, button, el, focuses } from "./dom.ts";
 import { type Choices, type Control, type Field, Missing, holds, picker } from "./parts.ts";
 import type { Choice } from "../../shared/src/names.ts";
 
@@ -105,7 +105,7 @@ export const has = (choices: Choices, chosen: string) => choices.now.some(([of])
 export function rows(columns: Column[], is: Row[], { adds = "Add another", wrong, none }: Says = {}): Control & { add(written?: Row): void; follows(): void; readonly size: number } {
   const held = new Map<() => Row, () => void>();
   const list = el("div", { class: "filled-rows" });
-  const more = button(adds, () => add().focus());
+  const more = button(adds, () => focuses(add()));
   const why = el("p", { class: "quiet", role: "status", hidden: "" });
   const add = (written: Row = {}): HTMLElement => {
     const parts: Part[] = [];
@@ -140,7 +140,7 @@ export function rows(columns: Column[], is: Row[], { adds = "Add another", wrong
     row.append(...parts.map(({ element }) => element), button("Remove", () => {
       held.delete(reads);
       row.remove();
-      more.focus();
+      focuses(more);
     }), lacks, wrongly);
     row.addEventListener("change", follows);
     shows();
