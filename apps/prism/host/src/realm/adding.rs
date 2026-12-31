@@ -105,14 +105,14 @@ impl Homes {
     }
 
     /// Whether what was last to be kept could be written. Where it could not
-    /// its person is told, once, and it is tried again.
+    /// its person is told, once and before they leave, and it is tried again.
     pub fn was_kept(&mut self, is_kept: bool, now: Now) -> Vec<Act> {
         let is_known = self.unkept.is_some();
         self.unkept = (!is_kept).then(|| now.steady + KEEP_AGAIN_MS);
         if is_kept || is_known {
             return Vec::new();
         }
-        self.says(Notice::NotKept, now)
+        self.says_first(Notice::NotKept, now)
     }
 
     /// Has what could not be written tried again once it is time.
@@ -224,6 +224,16 @@ impl Homes {
         };
         let shown = self.surface.finish(page, why_not, now.steady);
         self.surfaced(shown, now, acts);
+    }
+
+    /// The page that asked is presented anew by another document, and says of
+    /// the last try what it said.
+    pub(super) fn says_of_adding(&mut self, now: Now, acts: &mut Vec<Act>) {
+        let adding = self.adding.as_ref();
+        if let Some((page, told)) = adding.and_then(|it| Some((it.page, it.told.clone()?))) {
+            let said = self.surface.finish(page, told, now.steady);
+            self.surfaced(said, now, acts);
+        }
     }
 
     /// The page of this number is gone. A home that was gone to for it, and

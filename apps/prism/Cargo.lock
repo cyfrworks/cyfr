@@ -3033,6 +3033,7 @@ dependencies = [
  "prism-host",
  "rustix",
  "sha2",
+ "webview2-com",
  "windows",
  "zbus",
  "zeroize",

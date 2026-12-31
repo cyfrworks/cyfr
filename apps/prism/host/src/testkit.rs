@@ -231,6 +231,8 @@ pub enum Holds {
 /// platform's to do.
 pub struct FakeHolder {
     watch: Arc<dyn LockWatch>,
+    /// Whether what keeps them does not answer, or is there no more.
+    is_away: AtomicBool,
     seeds: Mutex<Seeds>,
     /// Whether what keeps them is locked itself.
     is_locked: AtomicBool,
@@ -261,6 +263,7 @@ impl FakeHolder {
     pub fn empty(watch: Arc<dyn LockWatch>) -> Self {
         Self {
             watch,
+            is_away: AtomicBool::new(false),
             seeds: Mutex::default(),
             is_locked: AtomicBool::new(false),
             asked: AtomicUsize::new(0),
@@ -289,7 +292,16 @@ impl FakeHolder {
         self.is_locked.store(is_locked, Ordering::Release);
     }
 
+    /// What keeps the keys answers no more. Which one is the device's is
+    /// known all the same.
+    pub fn goes_away(&self) {
+        self.is_away.store(true, Ordering::Release);
+    }
+
     fn open(&self) -> Result<MutexGuard<'_, Seeds>, HolderError> {
+        if self.is_away.load(Ordering::Acquire) {
+            return Err(HolderError::Unavailable);
+        }
         if self.is_locked.load(Ordering::Acquire) {
             return Err(HolderError::Locked);
         }
@@ -353,6 +365,10 @@ impl Holder for FakeHolder {
     fn destroy_device(&self) -> Result<(), HolderError> {
         let gone = self.open()?.own.take();
         gone.map(|_| ()).ok_or(HolderError::Absent)
+    }
+
+    fn disown_device(&self) {
+        held(&self.seeds).own = None;
     }
 
     /// Its person opens it at once.

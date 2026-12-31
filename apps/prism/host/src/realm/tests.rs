@@ -143,6 +143,34 @@ impl App {
         }
     }
 
+    /// Nobody is signed in, and the page of that is the only window.
+    fn signed_out() -> Self {
+        let mut app = Self::new();
+        let watch = Arc::new(FakeLockWatch::unlocked());
+        let holder = Arc::new(FakeHolder::empty(watch.clone()));
+        let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
+        let sign_in = SignIn::new(holder, directory(), None);
+        app.homes = homes_of(keys, sign_in);
+        let now = app.now();
+        let acts = app.homes.begin(Ok(Kept::default()), None, now);
+        app.done(acts);
+        app
+    }
+
+    /// There is no home any more, and the list of none is the only window.
+    fn homeless() -> Self {
+        let mut app = Self::live();
+        let now = app.now();
+        for name in ["alice", "bob"] {
+            let acts = app.homes.remove(&origin(name), now);
+            app.done(acts);
+        }
+        app.did();
+        let going = app.homes.generation;
+        assert!(app.homes.main_gone(going, now).is_empty());
+        app
+    }
+
     /// Both homes live, and the application shown alice's.
     fn live() -> Self {
         let mut app = Self::new();
@@ -350,6 +378,22 @@ impl App {
         let acts = self.homes.main_gone(generation, now);
         self.done(acts);
         self.pass(2_000);
+    }
+
+    /// The page of what the host asks ends by itself.
+    fn asking_falls(&mut self) {
+        let (instance, now) = (self.homes.surface.instance().unwrap(), self.now());
+        let acts = self.homes.system_gone(instance, now);
+        self.done(acts);
+    }
+
+    /// The person closes the window of what the host asks, which goes by that.
+    fn dismisses(&mut self) {
+        let (instance, now) = (self.homes.surface.instance().unwrap(), self.now());
+        let acts = self.homes.system_dismissed(instance, now);
+        self.done(acts);
+        let acts = self.homes.system_gone(instance, now);
+        self.done(acts);
     }
 
     fn listens(&mut self) {
@@ -2801,52 +2845,21 @@ fn the_surface_is_made_after_the_window_it_stands_over() {
     assert_eq!(app.homes.surface.instance(), instance);
 }
 
-/// The last window goes, by whichever way the person or the platform has.
+/// The person closes the last window, by whichever way they have.
 #[test]
 fn a_program_that_shows_nothing_ends() {
-    let signed_out = || {
-        let watch = Arc::new(FakeLockWatch::unlocked());
-        let holder = Arc::new(FakeHolder::empty(watch.clone()));
-        let mut app = App::new();
-        let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
-        let sign_in = SignIn::new(holder, directory(), None);
-        app.homes = homes_of(keys, sign_in);
-        let now = app.now();
-        let acts = app.homes.begin(Ok(Kept::default()), None, now);
-        app.done(acts);
-        app
-    };
-    let closes = |app: &mut App| app.responds(Command::SystemClosed, json!({"t": "closed"}));
-    let taken = |app: &mut App| {
-        let (instance, now) = (app.homes.surface.instance().unwrap(), app.now());
-        let acts = app.homes.system_gone(instance, now);
-        app.done(acts);
-    };
-    let ways: [&dyn Fn(&mut App); 2] = [&closes, &taken];
-    for close in ways {
+    for close in [App::closes, App::dismisses] {
         // The page of a sign-in nobody began, and the switcher of no homes.
-        let mut app = signed_out();
-        close(&mut app);
-        assert_eq!(app.did(), ["quit"]);
-        assert!(!app.homes.surface.is_open());
-        let mut app = App::live();
-        let now = app.now();
-        for name in ["alice", "bob"] {
-            let acts = app.homes.remove(&origin(name), now);
-            app.done(acts);
+        for alone in [App::signed_out, App::homeless] {
+            let mut app = alone();
+            close(&mut app);
+            assert_eq!(app.did(), ["quit"]);
+            assert!(!app.homes.surface.is_open());
         }
-        app.did();
-        let going = app.homes.generation;
-        assert!(
-            app.homes.main_gone(going, now).is_empty(),
-            "the switcher is there"
-        );
-        close(&mut app);
-        assert_eq!(app.did(), ["quit"]);
 
         // A sign-in that goes on in the browser is shown for as long, and
         // ends with it.
-        let mut app = signed_out();
+        let mut app = App::signed_out();
         app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
         assert_eq!(app.did(), ["keep", "open"]);
         close(&mut app);
@@ -2871,6 +2884,110 @@ fn a_program_that_shows_nothing_ends() {
         app.did();
         let going = app.homes.generation;
         assert!(app.homes.main_gone(going, now).is_empty());
+    }
+}
+
+/// Each thing the host asks, and what is there beside it.
+fn asks() -> [(&'static str, App); 7] {
+    let over = |ask: &dyn Fn(&mut App)| {
+        let mut app = App::live();
+        ask(&mut app);
+        app
+    };
+    let link = |app: &mut App| {
+        let mut link = host(1, "open_link");
+        link["arg"] = "https://example.com/a".into();
+        app.app(&link);
+    };
+    let own = |app: &mut App| {
+        app.app(&op(1, "message.send"));
+        app.answers("alice", "message.send", &needs(1));
+        app.card("alice", &line(1));
+    };
+    [
+        ("the sign-in, alone", App::signed_out()),
+        ("the list, alone", App::homeless()),
+        ("the list", over(&|app| app.app(&host(1, "homes")))),
+        ("a card", over(&|app| app.card("bob", &line(1)))),
+        ("a card of a call made here", over(&own)),
+        ("a form", over(&|app| opens(app, "secret_form"))),
+        ("a question", over(&link)),
+    ]
+}
+
+/// The page of what the host asks ends by itself. Nobody answered, put off or
+/// closed anything by that: it is asked again as it was, under its guard, and
+/// the program goes on also where it had no other window.
+#[test]
+fn a_page_that_ends_by_itself_answers_nothing() {
+    for (what, mut app) in asks() {
+        app.did();
+        app.told();
+        let before = app.shown.clone();
+        app.asking_falls();
+        assert!(!app.homes.surface.is_open(), "{what}: not at once");
+        app.pass(250);
+        assert!(app.homes.surface.is_open(), "{what}");
+        let mut again = app.shown.clone();
+        assert_ne!(again["showing"]["token"], before["showing"]["token"]);
+        for one in ["token", "seq"] {
+            again["showing"][one] = before["showing"][one].clone();
+        }
+        assert_eq!(again, before, "{what}");
+        // A press that was meant for the last one is none.
+        let says = json!({"t": "verdict", "verdict": "deny"});
+        app.says_by(Command::SystemVerdict, says);
+        app.says_by(Command::SystemAnswer, json!({"t": "answer", "yes": true}));
+        assert_eq!(app.did(), Vec::<String>::new(), "{what}");
+        assert_eq!(app.homes.aside(), 0, "{what}");
+        let told = app.told();
+        assert!(!told.iter().any(|it| it["msg"]["t"] == "ret"), "{what}");
+        assert!(!app.sent["bob"].iter().any(|it| it["t"] == "call"));
+        assert!(!app.sent["alice"].iter().any(|it| it["t"] == "call"));
+    }
+    let mut app = App::signed_out();
+    app.asking_falls();
+    app.pass(250);
+    app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+    assert_eq!(app.did(), ["keep", "open"], "and it is of use");
+    // The browser has it now, and the page that waits for that ends too.
+    app.asking_falls();
+    app.pass(500);
+    assert_eq!(app.shown["page"]["step"], "waiting");
+}
+
+/// Where each ends that is made, it is given up after a few, and the program
+/// says so: it ends where it has no other window, and goes on where it has.
+/// What was asked came to nothing then, but for a card, which waits.
+#[test]
+fn what_ends_each_time_is_given_up_and_said_to_be() {
+    for (what, mut app) in asks() {
+        app.did();
+        app.told();
+        let is_alone = app.homes.shown().is_none();
+        let is_card = app.shown["card"].is_object();
+        let mut shown = 0;
+        while app.homes.surface.instance().is_some() {
+            shown += 1;
+            assert!(shown < 50, "{what}: it is shown again for ever");
+            app.asking_falls();
+            if let Some(due) = app.homes.surface.due() {
+                app.pass(due - app.now().steady);
+            }
+        }
+        assert_eq!(shown, 5, "{what}");
+        let mut did = vec!["unmade system"];
+        did.extend(is_alone.then_some("quit failed"));
+        assert_eq!(app.did(), did, "{what}");
+        let told = app.told();
+        let ended = told.iter().any(|it| it["msg"]["t"] == "ret");
+        assert_eq!(ended, !is_alone && !is_card, "{what}");
+        if !is_alone {
+            // Its person asks for something, and it is tried again.
+            let act = if is_card { "cards" } else { "homes" };
+            app.app(&host(90, act));
+            assert!(app.homes.surface.is_open(), "{what}");
+        }
     }
 }
 

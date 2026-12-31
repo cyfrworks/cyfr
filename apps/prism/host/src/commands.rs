@@ -150,19 +150,49 @@ pub fn admitted(
     is_its.then_some(generation)
 }
 
-/// Run in every frame before anything of a document's. An engine that leaves
-/// peer connections out of the content policy has none to make here. And no
-/// script has the system draw a dialog, which stands outside the document's
-/// own surface and could ask a person for what only the host may: each
-/// answers at once as one that was dismissed.
-pub const DOCUMENT_START: &str = r#"for (const [name, value] of [
-  ["RTCPeerConnection", undefined],
-  ["webkitRTCPeerConnection", undefined],
-  ["alert", () => undefined],
-  ["confirm", () => false],
-  ["prompt", () => null],
+/// Run in every frame before anything of a document's: what a page has no name
+/// for. An engine that leaves peer connections out of the content policy has
+/// none to make here. And no script has the system draw anything, which would
+/// stand outside the document's own surface and could ask a person for what
+/// only the host may. Each dialog of a page's own answers at once as one that
+/// was dismissed, and the editor's command that prints does nothing. What picks
+/// files, a day, a colour, a screen, a device, a passkey, or a program to share
+/// with is not there; nor is the page as the whole screen, a picture that
+/// floats over every window, or a pointer that is kept from its person.
+pub const DOCUMENT_START: &str = r#"for (const [of, name, value] of [
+  [globalThis, "RTCPeerConnection", undefined],
+  [globalThis, "webkitRTCPeerConnection", undefined],
+  [globalThis, "alert", () => undefined],
+  [globalThis, "confirm", () => false],
+  [globalThis, "prompt", () => null],
+  [globalThis, "print", () => undefined],
+  [Document.prototype, "execCommand", () => false],
+  [globalThis, "EyeDropper", undefined],
+  [globalThis, "PresentationRequest", undefined],
+  [globalThis, "documentPictureInPicture", undefined],
+  [globalThis, "showDirectoryPicker", undefined],
+  [globalThis, "showOpenFilePicker", undefined],
+  [globalThis, "showSaveFilePicker", undefined],
+  [HTMLInputElement.prototype, "showPicker", undefined],
+  [Element.prototype, "requestFullscreen", undefined],
+  [Element.prototype, "requestPointerLock", undefined],
+  [Element.prototype, "webkitRequestFullScreen", undefined],
+  [Element.prototype, "webkitRequestFullscreen", undefined],
+  [HTMLMediaElement.prototype, "remote", undefined],
+  [HTMLMediaElement.prototype, "webkitShowPlaybackTargetPicker", undefined],
+  [HTMLVideoElement.prototype, "requestPictureInPicture", undefined],
+  [HTMLVideoElement.prototype, "webkitEnterFullScreen", undefined],
+  [HTMLVideoElement.prototype, "webkitEnterFullscreen", undefined],
+  [HTMLVideoElement.prototype, "webkitSetPresentationMode", undefined],
+  [Navigator.prototype, "bluetooth", undefined],
+  [Navigator.prototype, "credentials", undefined],
+  [Navigator.prototype, "hid", undefined],
+  [Navigator.prototype, "mediaDevices", undefined],
+  [Navigator.prototype, "serial", undefined],
+  [Navigator.prototype, "share", undefined],
+  [Navigator.prototype, "usb", undefined],
 ]) {
-  Object.defineProperty(globalThis, name, { value, writable: false, configurable: false });
+  Object.defineProperty(of, name, { value, writable: false, configurable: false });
 }"#;
 
 #[cfg(test)]
