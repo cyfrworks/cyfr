@@ -81,6 +81,8 @@ web/prism/
 | `kernel/` | Its own files, `kernel/src/gen/`, and `shared/` | Any npm package at runtime; `app/` |
 | `app/` | npm packages on its pinned list; `app/src/gen/`; `shared/` | `kernel/`; `shared/src/native.ts` outside `src/host/tauri.ts`, and any name of Tauri's; any browser network or storage API |
 
+**One look.** The kernel's pages take the application's roles for theirs, by its names and to its values: surfaces, inks, what acts, borders, the focus, what is well or not, what waits, the type and how round a control is, each for light and for dark (`kernel/src/tokens.css`). The kernel adopts them before its own rules, on both hosts, and names no colour of its own but for a button that does not count yet and for the shade behind a card. `test/look.test.ts` holds each role to the application's.
+
 `prism-host`, `prism-net`, and the shell forbid `unsafe`. `prism-platform` alone may have some, for what a system has no safe way to: its own lints deny it, so each such place stands by itself and says why it is sound. The workspace check holds the crate to those lints, no file of it may lift one for itself, and clippy, which has two of them, runs on macOS and Windows as on Linux. The pure device codecs (`cyfr-device/v1`, certificates, proofs, unlock) live in `prima`, so Sanctum and the host read one implementation.
 
 **Workspace rules for `apps/prism/`.** The workspace stands apart because Tauri's dependency tree, mobile targets, and platform code have no place in `cyfrd`'s lockfile or layer check. It is held to its own contract:
