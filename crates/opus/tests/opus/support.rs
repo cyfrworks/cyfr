@@ -89,8 +89,16 @@ pub fn thread_of_turns() -> prima::ThreadId {
     prima::ThreadId::mint(1, [6; 10])
 }
 
-/// What each thread of anyone's is called, where a card names one.
-struct Threads;
+/// What every thread of anyone's is called, where a card names one. Clones are
+/// one, which a test sets.
+#[derive(Clone)]
+pub struct Threads(pub Arc<Mutex<String>>);
+
+impl Default for Threads {
+    fn default() -> Self {
+        Self(Arc::new(Mutex::new("The \"garden\"".to_owned())))
+    }
+}
 
 impl opus::ports::RunReaders for Threads {
     fn waits(&self, _rows: &AthanorRead<'_, '_>, _run: RunId) -> Result<bool, Refusal> {
@@ -102,7 +110,7 @@ impl opus::ports::RunReaders for Threads {
         _rows: &AthanorRead<'_, '_>,
         _thread: ThreadId,
     ) -> Result<Option<Called>, Refusal> {
-        Ok(Some(Called::Titled("The \"garden\"".to_owned())))
+        Ok(Some(Called::Titled(self.0.lock().unwrap().clone())))
     }
 }
 
@@ -279,6 +287,8 @@ pub struct Home {
     bare: Opus,
     /// The servers whose tools its runs call.
     pub servers: Servers,
+    /// What the threads of its people are called.
+    pub threads: Threads,
     /// The store's clock, which a test moves by hand.
     pub clock: arca::testkit::Clock,
     /// The work the home's parts started, which a test runs.
@@ -381,7 +391,7 @@ impl Home {
     ) -> (Self, Option<sanctum::Caller>) {
         let clock = arca::testkit::clock();
         let tasks = Arc::new(sanctum::testing::Inline::default());
-        let servers = Servers::default();
+        let (servers, threads) = (Servers::default(), Threads::default());
         let turns = sanctum::testing::Fences::default();
         let parts = Parts {
             clock: clock.clone(),
@@ -394,7 +404,7 @@ impl Home {
             entries: Arc::new(compendium::ports::Facts),
             definitions: Arc::new(opus::ports::DefinitionTable {
                 egress: egress.clone(),
-                readers: Arc::new(Threads),
+                readers: Arc::new(threads.clone()),
             }),
             fences: Arc::new(RunFences(turns.clone())),
             directory: Arc::new(Directory::holding(&[&alice(), &bob()])),
@@ -467,6 +477,7 @@ impl Home {
             papers,
             bare,
             servers,
+            threads,
             clock,
             tasks,
             me,

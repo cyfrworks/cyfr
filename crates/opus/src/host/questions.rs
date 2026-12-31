@@ -123,7 +123,10 @@ impl Opus {
             let state = self.step(move |tx| {
                 let live = at.live(tx, false)?;
                 let line = rows::line(&live.rows, at.run, ask_no)?;
-                Ok(line.map(|line| line.state))
+                // By the clock that its card runs out by.
+                let deadline = live.attempt.deadline;
+                let is_over = deadline.is_some_and(|deadline| tx.now().0 >= deadline);
+                Ok(line.map(|line| (line.state, is_over)))
             });
             match state.await {
                 // It was there to be waited on, and cannot be read now.
@@ -133,13 +136,16 @@ impl Opus {
                 }) if waited => return none("unavailable"),
                 Err(answer) => return answer,
                 Ok(None) => return Answer::refused(LOST),
-                Ok(Some(Asked::Open(_))) => waited = true,
-                Ok(Some(Asked::Answered { allowed: false } | Asked::Denied)) => {
+                // Its run is out of time, and nobody answered.
+                Ok(Some((Asked::Open(_), true))) => return none("unavailable"),
+                Ok(Some((Asked::Open(_), false))) => waited = true,
+                Ok(Some((Asked::Answered { allowed: false } | Asked::Denied, _))) => {
                     return said("denied");
                 }
-                Ok(Some(Asked::Answered { allowed: true } | Asked::Allowed(_) | Asked::Spent)) => {
-                    return said("allowed");
-                }
+                Ok(Some((
+                    Asked::Answered { allowed: true } | Asked::Allowed(_) | Asked::Spent,
+                    _,
+                ))) => return said("allowed"),
             }
             let woken = async {
                 tokio::select! {

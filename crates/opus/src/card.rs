@@ -109,7 +109,7 @@ impl Was {
 }
 
 /// `text`, or as much of it as `most` characters hold.
-fn cut(text: &str, most: usize) -> String {
+pub(crate) fn cut(text: &str, most: usize) -> String {
     if text.chars().count() <= most {
         return text.to_owned();
     }

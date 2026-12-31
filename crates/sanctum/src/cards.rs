@@ -31,6 +31,7 @@ use prima::{
     Actor, AthanorId, CardId, Class, EntryId, EntryRef, Generation, HomeId, OpDecl, OpName,
     Operation, PersonId, Reason, Refusal, ShareId, Stage, StandingId,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::custody::Reader;
 use crate::deck::{self, Settlement};
@@ -198,10 +199,24 @@ pub struct Fact {
     pub label: String,
     pub value: String,
     pub untrusted: bool,
-    /// Told on the home's own page alone, and to no chat: its person may not
-    /// want the chat's app to read it.
-    pub private: bool,
+    pub kind: FactKind,
 }
+
+/// What a fact of a card is beside what it says.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(remote = "Self", rename_all = "snake_case")]
+pub enum FactKind {
+    #[default]
+    Plain,
+    /// It is kept for as long as its card waits, and goes from the card's row
+    /// then: what it says is not to be written down for good.
+    Passing,
+    /// It says that something of what is asked is not shown. Its person allows
+    /// that in CYFR alone, and in no chat.
+    Hidden,
+}
+
+prima::name_only!(FactKind);
 
 prima::lengths_only! {
     Fact { label, value }
@@ -222,15 +237,23 @@ impl Fact {
             label: label.to_owned(),
             value: value.to_string(),
             untrusted: false,
-            private: false,
+            kind: FactKind::Plain,
         }
     }
 
-    /// The same, told on the home's own page alone.
-    pub fn kept_from_chats(self) -> Self {
+    /// The same, kept for as long as its card waits.
+    pub fn passing(self) -> Self {
         Self {
-            private: true,
+            kind: FactKind::Passing,
             ..self
+        }
+    }
+
+    /// That what `label` is of is not shown, and why.
+    pub fn hidden(label: &str, why: &str) -> Self {
+        Self {
+            kind: FactKind::Hidden,
+            ..Self::said(label, why)
         }
     }
 

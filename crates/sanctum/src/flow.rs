@@ -19,7 +19,7 @@ use prima::{
 use crate::Core;
 use crate::called;
 use crate::cards::{Fact, Line, LineKind};
-use crate::deck::{self, NOT_A_LINE};
+use crate::deck::{self, MAX_VALUE_CHARS, NOT_A_LINE};
 use crate::gate::NOWHERE;
 use crate::live::Live;
 use crate::rows::{AnswerRow, CardRow, CardState, SharedThreadRow, ThreadState};
@@ -301,6 +301,56 @@ pub(crate) fn audience(kind: &LineKind) -> Option<(SharedThreadId, u64)> {
     }
 }
 
+/// What somebody has for themselves, which nobody else could have read.
+const OWN: &str = "own threads, files and memory";
+
+/// Whether `athanor` is `person`'s.
+fn is_of(rows: &Rows<'_, '_>, athanor: AthanorId, person: PersonId) -> Result<bool, Refusal> {
+    Ok(rows.athanor(athanor)?.is_some_and(|it| it.person == person))
+}
+
+/// What `thread` is called to `reader`.
+fn place(rows: &Rows<'_, '_>, thread: SharedThreadId, reader: PersonId) -> Result<String, Refusal> {
+    Ok(match rows.thread(thread)? {
+        Some(_) => called::thread(rows, thread, reader)?,
+        None => "A thread that is gone".to_owned(),
+    })
+}
+
+/// How many characters of what is drawn on an answer for good names.
+const ROOM_FOR_SOURCES: usize = 1_024;
+
+/// What `reader` allows for good on the card of `widening`, said by `who`. It is
+/// read again in a list of what they allowed, with no card around it, and is
+/// whole whatever the threads are called: when it ends stands first, and of what
+/// is drawn on as much is named as there is room for and the rest counted. The
+/// answer is for all of it. It ends as somebody is seated there, whoever that is,
+/// and not as somebody leaves.
+pub(crate) fn for_good(
+    rows: &Rows<'_, '_>,
+    widening: &Widening,
+    reader: PersonId,
+    who: &str,
+) -> Result<String, Refusal> {
+    let there = place(rows, widening.thread, reader)?;
+    let there = deck::shortened(&deck::inert(&there), MAX_VALUE_CHARS);
+    let (mut own, mut threads) = (Vec::new(), Vec::new());
+    for scope in widening.sources.iter() {
+        match scope {
+            ScopeId::Shared(thread) => threads.push(place(rows, *thread, reader)?),
+            ScopeId::Athanor(athanor) if is_of(rows, *athanor, reader)? => {
+                own.push(format!("your {OWN}"));
+            }
+            ScopeId::Athanor(_) => own.push(format!("somebody else's {OWN}")),
+        }
+    }
+    own.append(&mut threads);
+    let from = deck::in_room(&own, ROOM_FOR_SOURCES).join("; ");
+    Ok(format!(
+        "Whatever {who} says there until somebody joins. There: {there}. Drawn from: {from}."
+    ))
+}
+
 /// `line` with what the home itself knows of what it would say aloud, before
 /// whatever its asker shows of the words: where, everybody who reads there, and
 /// what was drawn on that some of them could not have read, all by the names a
@@ -311,10 +361,7 @@ pub(crate) fn told(rows: &Rows<'_, '_>, mut line: Line) -> Result<Line, Refusal>
     };
     let reader = line.by.person().ok_or(NOT_A_LINE)?;
     let place = |label: &str, thread: SharedThreadId| {
-        let called = match rows.thread(thread)? {
-            Some(_) => called::thread(rows, thread, reader)?,
-            None => "A thread that is gone".to_owned(),
-        };
+        let called = place(rows, thread, reader)?;
         Ok::<_, Refusal>(Fact {
             untrusted: called::has_title(&called),
             ..Fact::said(label, called)
@@ -327,9 +374,12 @@ pub(crate) fn told(rows: &Rows<'_, '_>, mut line: Line) -> Result<Line, Refusal>
         facts.push(match scope {
             ScopeId::Shared(thread) => place("Draws on", *thread)?,
             ScopeId::Athanor(athanor) => {
-                let athanor = rows.athanor(*athanor)?;
-                let gone = || "An athanor that is gone".to_owned();
-                Fact::said("Draws on", athanor.map_or_else(gone, |it| it.name))
+                let whose = if is_of(rows, *athanor, reader)? {
+                    "Your"
+                } else {
+                    "Somebody else's"
+                };
+                Fact::said("Draws on", format!("{whose} {OWN}"))
             }
         });
     }

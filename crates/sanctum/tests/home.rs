@@ -34,7 +34,7 @@ use prima::{
     OpName, Operation, PersonId, Plane, Refusal, RunId, ScopeId, ScopeSet, SharedThreadId, Stage,
     StandingId, Stream, ThreadRef, TurnId,
 };
-use sanctum::cards::{Checked, Defining, Definition, Fact, Line, LineKind, To};
+use sanctum::cards::{Checked, Defining, Definition, Fact, FactKind, Line, LineKind, To};
 use sanctum::ops::system::{Card, CardKind, CardState, Verdict};
 use sanctum::ops::{
     ChannelHandlers, ChannelList, ChannelPair, SystemCards, SystemHandlers, SystemSettle,
@@ -1908,7 +1908,7 @@ fn http(run: RunId, me: PersonId, number: u64, manifest: &str) -> Line {
             label: "Address".to_owned(),
             value: "example.com".to_owned(),
             untrusted: false,
-            private: false,
+            kind: FactKind::Plain,
         }],
         until: None,
     }

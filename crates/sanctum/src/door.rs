@@ -24,7 +24,7 @@ use crate::handlers::SERVES;
 use crate::ops::{DoorAllowAnswer, VaultPut};
 use crate::people::{self, Drawn, draw};
 use crate::purge::{self, RETENTION_MS};
-use crate::rows::{AthanorRow, AthanorState, CardRow, CardState, Door, DoorRow, PersonRow};
+use crate::rows::{AthanorRow, AthanorState, CardRow, Door, DoorRow, PersonRow};
 use crate::tables::RowsMut;
 use crate::{Core, deck, entropy, shared_threads, standings};
 
@@ -205,9 +205,8 @@ pub(crate) fn depart(core: &Arc<Core>, tx: &WriteTx<'_>, id: PersonId) -> Result
     people::end_all(core, tx, id)?;
     shared_threads::unseat_everywhere(core, tx, id)?;
     if let Some(mut athanor) = rows.athanor_of(id)? {
-        for mut card in rows.cards_waiting(athanor.id)? {
-            card.state = CardState::Withdrawn;
-            deck::close(&rows, &mut card)?;
+        for card in rows.cards_waiting(athanor.id)? {
+            deck::withdrawn(&rows, card, now)?;
         }
         standings::suspend_all(core, tx, athanor.id, standings::PERSON_DENIED)?;
         rows.drop_answers_signed(athanor.id)?;
@@ -261,10 +260,9 @@ pub(crate) fn administers(
         if !administers {
             rows.drop_invitations_of(person.id)?;
             if let Some(athanor) = rows.athanor_of(person.id)? {
-                for mut card in rows.cards_waiting(athanor.id)? {
+                for card in rows.cards_waiting(athanor.id)? {
                     if is_an_administrators(core, &card)? {
-                        card.state = CardState::Withdrawn;
-                        deck::close(&rows, &mut card)?;
+                        deck::withdrawn(&rows, card, rows.now())?;
                     }
                 }
             }

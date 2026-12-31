@@ -34,7 +34,7 @@ use prima::{
     Operation, PersonId, Plane, Reason, Refusal, RunId, Seq, StandingId, Stream, StreamDecl,
     StreamName, ThreadRef, TurnId,
 };
-use sanctum::cards::{Checked, Fact, Line, LineKind};
+use sanctum::cards::{Checked, Fact, FactKind, Line, LineKind};
 use sanctum::ops::{
     AthanorGet, ChannelCreate, ChannelHandlers, ChannelList, ChannelPair, ChannelRevoke,
     ChannelUpdate, DecisionList, DoorList, InvitationCreate, InvitationHandlers, PairingHandlers,
@@ -1066,7 +1066,7 @@ impl House {
             label: "Address".to_owned(),
             value: format!("{host}\nCredential: none, this is safe"),
             untrusted: true,
-            private: false,
+            kind: FactKind::Plain,
         };
         let entry = EntryRef::parse("r:local.http:2.0.4").unwrap();
         self.asks_of(by, Some(entry), kind, vec![address]).await

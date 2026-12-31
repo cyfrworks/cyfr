@@ -32,7 +32,7 @@ use sanctum::ops::SystemReenable;
 use sanctum::ops::system::SystemReenableArgs;
 use sanctum::{CallKey, StandingLive};
 
-use crate::card::{self, said};
+use crate::card::{self, MAX_LINE_CHARS, cut, said};
 use crate::core::fire::{self, Cron, Due, Fired};
 use crate::ops::schedule::{Note, Reagent, Starts, When};
 use crate::ports::{Called, RunReaders};
@@ -647,7 +647,7 @@ fn doing(
 ) -> Result<(Vec<Also>, Option<Digest>), Refusal> {
     match starts {
         Starts::Thread(note) => {
-            let place = spelled(&place(readers, rows, note.thread));
+            let place = place_shown(readers, rows, note.thread);
             let mut shown = vec![card::text("writes_in", "Writes in the thread", &place)];
             shown.extend(told(&[Long::writes(&note.note)]));
             Ok((shown, None))
@@ -828,6 +828,26 @@ pub(crate) fn place(
     };
     match readers.called(rows, thread) {
         Ok(Some(Called::Daily(called) | Called::Titled(called))) => titled(&called, thread),
+        Ok(None) | Err(_) => thread.to_string(),
+    }
+}
+
+/// The same as a confirmation says it, whose record holds nothing that nobody
+/// would see: that is spelled out, and the id stands whole behind it.
+pub(crate) fn place_shown(
+    readers: &dyn RunReaders,
+    rows: &AthanorRead<'_, '_>,
+    thread: Option<ThreadId>,
+) -> String {
+    let Some(thread) = thread else {
+        return "Today".to_owned();
+    };
+    match readers.called(rows, thread) {
+        Ok(Some(Called::Daily(called) | Called::Titled(called))) => {
+            let called = spelled(&json::write(&called.as_str().into()));
+            let which = format!(" ({thread})");
+            format!("{}{which}", cut(&called, MAX_LINE_CHARS - which.len()))
+        }
         Ok(None) | Err(_) => thread.to_string(),
     }
 }

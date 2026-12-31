@@ -107,7 +107,7 @@ pub use devices::{connected, has_device};
 pub use consumers::{entry_changed, sealed, shown_to, work_ended};
 pub use outside::Outside;
 pub use rates::unhurried;
-pub use seats::{closes, known, sits};
+pub use seats::{closes, known, sits, titles};
 pub use shares::{
     lend, lends_to, let_in, pauses, pauses_from_outside, read_before, resident, resumes, seat,
     unseat,
@@ -1082,6 +1082,7 @@ pub async fn settle(sanctum: &Sanctum, person: PersonId, card: CardId, allowed: 
         card,
         allowed,
         gone,
+        expired: false,
     };
     owes(sanctum, athanor_of(person), said).await;
 }
@@ -1094,6 +1095,7 @@ pub async fn credential_gone(sanctum: &Sanctum, person: PersonId, card: CardId) 
         card,
         allowed,
         gone,
+        expired: false,
     };
     owes(sanctum, athanor_kept(sanctum, person).await, said).await;
 }
