@@ -361,7 +361,7 @@ impl Homes {
 
     /// The homes that are the person's: not one that is gone to for the first
     /// time, which has said nothing of this device yet.
-    fn listed(&self) -> impl Iterator<Item = (usize, &super::Enrolled)> {
+    pub(super) fn listed(&self) -> impl Iterator<Item = (usize, &super::Enrolled)> {
         let account = self.sign_in.account().map(|it| it.identifier);
         let adding = self.adding.as_ref().map(|it| &it.home);
         let is_new = move |home: &Home| {

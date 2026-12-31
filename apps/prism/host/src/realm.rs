@@ -51,7 +51,7 @@ use crate::sync::frame::Answer;
 use crate::sync::{self, Call, Owner, Reading, State, Sync};
 use crate::system::card::{Card, CardState, Verdict};
 use crate::system::form::{self, AUTHORIZE, Came, Done, Form};
-use crate::system::menu::Entry;
+use crate::system::menu::{Entry, Offer};
 use crate::system::page::{Fact, HomesAct, MAX_LISTED, Note, Notice, Page, Submit};
 use crate::system::port::{Asks, HomeFace, ToSystem};
 use crate::system::{self, Asked, Busy, Place, Settle, Surface, Waits};
@@ -105,6 +105,9 @@ pub enum Act {
         instance: u64,
         told: ToSystem,
     },
+    /// Has the menu come up at the name of the home, with these lines. What
+    /// its person chooses, or that it is gone, is `Homes::chose`'s.
+    Menu(Vec<Offer>),
     /// This WebView could not be made or ended by itself, again and again. It
     /// is tried no more before `Homes::wake`, or before its person asks for
     /// something.
@@ -472,8 +475,8 @@ enum Main {
 
 /// What a page or a question was opened for.
 enum Opened {
-    /// A page of the host's own, for the application's request or for none.
-    Own(Option<Asker>),
+    /// A page of the host's own.
+    Own,
     Form(Open),
     Question {
         asker: Asker,
@@ -487,10 +490,9 @@ impl Opened {
     /// The request of the application's that it was opened for.
     fn asker(&self) -> Option<Asker> {
         match self {
-            Self::Own(asker) => *asker,
+            Self::Own | Self::Update => None,
             Self::Form(open) => open.asker,
             Self::Question { asker, .. } => Some(*asker),
-            Self::Update => None,
         }
     }
 }
@@ -546,6 +548,8 @@ pub struct Homes {
     unkept: Option<Steady>,
     /// The home that is gone to for the page that asks to add one.
     adding: Option<Adding>,
+    /// Whoever asked for the menu at the name of the home, while that is open.
+    offering: Option<Asker>,
     /// The page a sign-in is on, and what it says.
     sign_in_page: Option<u64>,
     step: Step,
@@ -638,6 +642,7 @@ impl Homes {
             kept: Kept::default(),
             unkept: None,
             adding: None,
+            offering: None,
             step: Step::Start,
             trial: Trial::default(),
             dismissed: false,
@@ -1034,7 +1039,7 @@ impl Homes {
                 let anew = matches!(reason, sync::GAP | sync::ACTIVATION_CHANGED);
                 let followed = match self.opened.get(&page) {
                     Some(Opened::Form(open)) => open.follows,
-                    Some(Opened::Own(_) | Opened::Question { .. } | Opened::Update) | None => None,
+                    Some(Opened::Own | Opened::Question { .. } | Opened::Update) | None => None,
                 };
                 if let Some(stream) = followed.filter(|_| anew) {
                     self.follow(home, page, stream, now, acts);
@@ -1786,9 +1791,7 @@ impl Homes {
                 system::Act::Visit { asked } => {
                     let page = match self.opened.get(&asked.page) {
                         Some(Opened::Form(open)) => open.visits.clone(),
-                        Some(Opened::Own(_) | Opened::Question { .. } | Opened::Update) | None => {
-                            None
-                        }
+                        Some(Opened::Own | Opened::Question { .. } | Opened::Update) | None => None,
                     };
                     let asker = Asker::Form(asked);
                     match page {
@@ -1826,7 +1829,7 @@ impl Homes {
                         continue;
                     };
                     let reply = match &opened {
-                        Opened::Own(None) => {
+                        Opened::Own => {
                             self.dismissed = true;
                             self.sign_in_page = self.sign_in_page.filter(|it| *it != number);
                             continue;
@@ -1836,7 +1839,7 @@ impl Homes {
                             continue;
                         }
                         Opened::Form(open) if open.changed => Reply::Form(FormEnd::Done),
-                        Opened::Own(Some(_)) | Opened::Form(_) => Reply::Form(FormEnd::Closed),
+                        Opened::Form(_) => Reply::Form(FormEnd::Closed),
                         Opened::Question { .. } => Reply::Cancelled,
                     };
                     if let Some(asker) = opened.asker() {
@@ -1903,7 +1906,7 @@ impl Homes {
     }
 
     fn presented(&mut self, page: u64, shown: Vec<system::Act>, now: Now, acts: &mut Vec<Act>) {
-        self.opened.insert(page, Opened::Own(None));
+        self.opened.insert(page, Opened::Own);
         self.dismissed = false;
         self.surfaced(shown, now, acts);
     }
@@ -2428,14 +2431,7 @@ impl Homes {
             return;
         }
         match act {
-            // The list is the host's own and stands under no home, as from the
-            // app's menu: it opens and stays whatever becomes of a session.
-            HostAct::Homes => {
-                let page = self.switcher();
-                let (number, shown) = self.surface.queue_page(None, page, now.steady);
-                self.opened.insert(number, Opened::Own(Some(asker)));
-                self.surfaced(shown, now, acts);
-            }
+            HostAct::Homes => self.offers(asker, acts),
             // What waits for its person is asked already, or `busy` said so.
             HostAct::Cards => {
                 let shown = self.surface.resume(now.steady);
@@ -2522,7 +2518,7 @@ impl Homes {
             Ok((number, shown)) => {
                 let follows = match &opened {
                     Opened::Form(open) => open.follows,
-                    Opened::Own(_) | Opened::Question { .. } | Opened::Update => None,
+                    Opened::Own | Opened::Question { .. } | Opened::Update => None,
                 };
                 self.opened.insert(number, opened);
                 self.surfaced(shown, now, acts);
@@ -2915,6 +2911,7 @@ impl Realm {
 
 mod account;
 mod adding;
+mod choosing;
 mod door;
 #[cfg(test)]
 mod tests;

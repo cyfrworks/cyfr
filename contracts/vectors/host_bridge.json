@@ -464,8 +464,8 @@
     ]},
     {"why": "a page of the host's own is one at a time, and one that is cancelled closes with no answer", "steps": [
       {"shows": "https://alice.example", "generation": 1, "says": [{"t": "home", "home": {"origin": "https://alice.example", "name": "Alice", "epoch": 1, "activation": "act_01a09fee-045b-770b-b745-a62792bb8800", "state": "live"}}, {"t": "sys_state", "open": false, "waiting": 0}]},
-      {"posts": {"epoch": 1, "msg": {"t": "host", "id": 1, "act": "homes"}}, "generation": 1, "says": [{"t": "sys_state", "open": true, "waiting": 0}]},
-      {"posts": {"epoch": 1, "msg": {"t": "host", "id": 2, "act": "homes"}}, "generation": 1, "says": [{"epoch": 1, "msg": {"t": "ret", "id": 2, "refusal": {"class": "conflict", "reason": "form_open"}}}]},
+      {"posts": {"epoch": 1, "msg": {"t": "host", "id": 1, "act": "security"}}, "generation": 1, "says": [{"t": "sys_state", "open": true, "waiting": 0}]},
+      {"posts": {"epoch": 1, "msg": {"t": "host", "id": 2, "act": "security"}}, "generation": 1, "says": [{"epoch": 1, "msg": {"t": "ret", "id": 2, "refusal": {"class": "conflict", "reason": "form_open"}}}]},
       {"posts": {"epoch": 1, "msg": {"t": "cancel", "id": 1}}, "generation": 1, "says": [{"t": "sys_state", "open": false, "waiting": 0}]}
     ]}
   ]

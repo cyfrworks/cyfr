@@ -312,6 +312,7 @@ impl Shell {
             Act::CreateSystem { instance } => self.make(SYSTEM, instance),
             Act::DestroyMain { generation, .. } => self.unmake(MAIN, generation),
             Act::DestroySystem { instance } => self.unmake(SYSTEM, instance),
+            Act::Menu(offers) => menu::at::opens(&self.app, offers),
             Act::Quit { failed: true } => dialog::says(&self.app, NO_WINDOW, |shell| shell.quit(1)),
             Act::Quit { failed: false } => self.quit(0),
             Act::ToMain {

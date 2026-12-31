@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The program's menu: the ways to what is the host's own, by the same names
-//! the application's strip has for them, and to signing out. What draws it
-//! is the platform's, and what an entry does is `Homes::pressed`.
+//! The program's menu: the ways to what is the host's own, and to signing
+//! out. And the menu at the name of the home that is shown, which leads to
+//! the others. What draws them is the platform's, and what an entry does is
+//! `Homes::pressed` and `Homes::chose`.
+
+use prima::identity::grammar::Home;
 
 /// One entry of the menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +52,38 @@ impl Entry {
     /// nothing was set aside.
     pub const fn is_live(self, aside: usize) -> bool {
         !matches!(self, Self::Cards) || aside > 0
+    }
+}
+
+/// What is chosen in the menu at the name of the home that is shown. A page
+/// can have that menu come up under a press that was meant for something else:
+/// so nothing in it takes anything away, and signing out is none of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Choice {
+    /// To show this home.
+    Home(Home),
+    /// To add one.
+    Add,
+    /// All of them, to name one or to take one out.
+    All,
+}
+
+/// One line of that menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    pub choice: Choice,
+    pub label: String,
+    /// Whether it is the home that is shown.
+    pub is_shown: bool,
+}
+
+impl Offer {
+    pub(crate) fn new(choice: Choice, label: impl Into<String>) -> Self {
+        Self {
+            choice,
+            label: label.into(),
+            is_shown: false,
+        }
     }
 }
 

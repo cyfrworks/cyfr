@@ -160,6 +160,10 @@ pub fn make<R: Resource>(
     generation: u64,
     made: R,
 ) -> tauri::Result<()> {
+    // Whatever the host asks comes in the place of a menu that is open.
+    if label == SYSTEM {
+        crate::menu::at::closes(app);
+    }
     let document = document_of(label).unwrap_or_default();
     let mut window = WebviewWindowBuilder::new(app, label, WebviewUrl::App(document.into()))
         .title(TITLE)

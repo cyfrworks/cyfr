@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! The menu at the name of the home that is shown, as GTK draws it.
+//!
+//! The framework has one too, and it runs a loop of its own for as long as
+//! that is open: nothing is done meanwhile that was handed to the thread of
+//! the windows, and a card would wait until its person closed the menu. This
+//! one is only shown, and the program goes on under it.
+
+use std::cell::RefCell;
+
+use gtk::prelude::*;
+use gtk::{CheckMenuItem, Menu, MenuItem, SeparatorMenuItem, gdk};
+use prism_host::commands::MAIN;
+use prism_host::system::menu::{Choice, Offer};
+use tauri::{AppHandle, Manager as _};
+
+use super::{UNDER_THE_NAME, chose};
+
+thread_local! {
+    /// The menu that is open. It is the thread's that the windows are of.
+    static OPEN: RefCell<Option<Menu>> = const { RefCell::new(None) };
+}
+
+/// Has the menu come up with `offers`, in the place of one that is open.
+pub fn opens(app: &AppHandle, offers: Vec<Offer>) {
+    let its = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if shows(&its, offers).is_none() {
+            chose(&its, None);
+        }
+    });
+}
+
+fn shows(app: &AppHandle, offers: Vec<Offer>) -> Option<()> {
+    let main = app.get_webview_window(MAIN)?;
+    let window = main.gtk_window().ok()?;
+    // The page stands last in the window, under its title and its menu, and
+    // within the shadow that a desktop has the window draw by itself.
+    let page = main.default_vbox().ok()?.children().pop()?;
+    let (x, y) = UNDER_THE_NAME;
+    let (left, above) = page.translate_coordinates(&window, x, y)?;
+    let menu = Menu::new();
+    for Offer {
+        choice,
+        label,
+        is_shown,
+    } in offers
+    {
+        if choice == Choice::Add {
+            menu.append(&SeparatorMenuItem::new());
+        }
+        let line: MenuItem = if is_shown {
+            let line = CheckMenuItem::with_label(&label);
+            line.set_active(true);
+            line.upcast()
+        } else {
+            MenuItem::with_label(&label)
+        };
+        let its = app.clone();
+        line.connect_activate(move |_| chose(&its, Some(choice.clone())));
+        menu.append(&line);
+    }
+    menu.set_attach_widget(Some(&window));
+    menu.show_all();
+    // It goes before it says what was chosen of it.
+    let its = app.clone();
+    menu.connect_deactivate(move |_| {
+        let its = its.clone();
+        gtk::glib::idle_add_local_once(move || chose(&its, None));
+    });
+    let place = gdk::Rectangle::new(left, above, 0, 0);
+    let corner = gdk::Gravity::NorthWest;
+    menu.popup_at_rect(&window.window()?, &place, corner, corner, None);
+    if let Some(before) = OPEN.replace(Some(menu)) {
+        before.popdown();
+    }
+    Some(())
+}
+
+/// Something of the host's own comes: the menu goes, and nothing is chosen of
+/// it.
+pub(crate) fn closes(app: &AppHandle) {
+    if let Some(menu) = OPEN.take() {
+        menu.popdown();
+        chose(app, None);
+    }
+}

@@ -26,7 +26,7 @@ impl App {
         let mut carol = FakeHome::new(origin("carol"), app.holder.key());
         carol.lets = lets;
         app.doors.insert(CAROL.to_owned(), carol);
-        app.app(&host(1, "homes"));
+        app.lists();
         app.did();
         app
     }
@@ -162,7 +162,6 @@ fn a_home_is_added_by_its_address_and_is_shown() {
         "the page has done what it was for"
     );
     assert_eq!(app.did(), [format!("destroy {before}")]);
-    assert_eq!(form_state(&mut app), Some("done".into()));
     let now = app.now();
     let acts = app.homes.main_gone(before, now);
     app.done(acts);

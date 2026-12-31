@@ -9,18 +9,36 @@
 //! pastes too: no key does that there but by a menu that says so. On the
 //! other systems it stands in the application's window, and the host's own
 //! window has none.
+//!
+//! The menu at the name of the home that is shown is a second one (`at`). It
+//! comes up under the name, and goes as anything of the host's own comes.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use prism_host::system::menu::Entry;
+use prism_host::system::menu::{Choice, Entry};
 use tauri::menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Manager as _, Wry};
+
+#[cfg_attr(target_os = "linux", path = "menu/gtk.rs")]
+#[cfg_attr(not(target_os = "linux"), path = "menu/native.rs")]
+pub mod at;
 
 use crate::Shell;
 use crate::shell::held;
 
 const QUIT: &str = "quit";
+
+/// Where the menu at the name has its corner, from that of the page: under the
+/// name, which stands at the top of the application's strip in every window.
+const UNDER_THE_NAME: (i32, i32) = (8, 50);
+
+/// The person chose a line of the menu at the name, or it is gone.
+fn chose(app: &AppHandle, choice: Option<Choice>) {
+    if let Some(shell) = app.try_state::<Shell>() {
+        shell.with(|homes, now| homes.chose(choice, now));
+    }
+}
 
 /// How many cards were set aside, as the menu says it, and the entry that
 /// says so in the menu there is now.
@@ -28,6 +46,9 @@ const QUIT: &str = "quit";
 pub struct Waiting {
     aside: AtomicUsize,
     entry: Mutex<Option<MenuItem<Wry>>>,
+    /// What the lines of the menu at the name lead to, in their order.
+    #[cfg(not(target_os = "linux"))]
+    choices: Mutex<Vec<Choice>>,
 }
 
 /// Makes the menu. The one made last says how many cards wait.
@@ -73,6 +94,10 @@ pub(crate) fn bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 
 /// An entry was pressed.
 pub(crate) fn pressed(app: &AppHandle, event: &MenuEvent) {
+    #[cfg(not(target_os = "linux"))]
+    if let Some(choice) = at::line(app, event.id().as_ref()) {
+        return chose(app, Some(choice));
+    }
     let shell = app.state::<Shell>();
     match Entry::of(event.id().as_ref()) {
         Some(entry) => shell.with(|homes, now| homes.pressed(entry, now)),

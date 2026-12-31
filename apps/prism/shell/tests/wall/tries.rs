@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use prism::{menu, windows};
 use prism_host::commands::{MAIN, SYSTEM};
+use prism_host::system::menu::{Choice, Offer};
 use tauri::{AppHandle, Manager as _, Resource, RunEvent};
 
 /// What holds, and what tries it.
@@ -25,6 +26,10 @@ const TRIES: &[Try] = &[
     (
         "no press and no key comes to a page while CYFR asks",
         nothing_while_cyfr_asks,
+    ),
+    (
+        "what CYFR asks waits for no menu that is open",
+        nothing_waits_for_a_menu,
     ),
     #[cfg(target_os = "macos")]
     (
@@ -162,6 +167,25 @@ fn nothing_while_cyfr_asks(app: &AppHandle) {
     until("they are the page's again", || {
         heard(app) == r#"["pointerdown","keydown"]"#
     });
+}
+
+/// A system may run a loop of its own while a menu is open, and hold back all
+/// else that the windows' thread was handed.
+fn nothing_waits_for_a_menu(app: &AppHandle) {
+    open(app, MAIN);
+    let before = on_screen(id());
+    let line = |choice: Choice, label: &str| Offer {
+        choice,
+        label: label.to_owned(),
+        is_shown: false,
+    };
+    menu::at::opens(
+        app,
+        vec![line(Choice::Add, "Add"), line(Choice::All, "All")],
+    );
+    until("the menu", || !since(&before).is_empty());
+    open(app, SYSTEM);
+    until("the menu is gone", || since(&before).len() == 1);
 }
 
 #[cfg(target_os = "macos")]
