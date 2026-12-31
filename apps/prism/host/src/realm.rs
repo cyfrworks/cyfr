@@ -398,6 +398,8 @@ pub struct Homes {
     homes: Vec<Enrolled>,
     surface: Surface,
     keys: Keys,
+    /// Whether the device was unlocked when that was last acted on.
+    unlocked: bool,
     sign_in: SignIn,
     /// What the next start finds.
     kept: Kept,
@@ -473,6 +475,7 @@ impl Homes {
             draw,
             room,
             homes: Vec::new(),
+            unlocked: keys.is_unlocked(),
             keys,
             sign_in,
             sign_in_page: None,
@@ -1477,7 +1480,8 @@ impl Homes {
     /// The device was locked, unlocked, suspended or resumed.
     pub fn device(&mut self, state: DeviceState, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
-        if state == DeviceState::Unlocked && self.keys.is_unlocked() {
+        self.unlocked = state == DeviceState::Unlocked && self.keys.is_unlocked();
+        if self.unlocked {
             self.tries_key_anew(now, &mut acts);
             acts.extend(self.wake(now));
             return acts;
@@ -2169,6 +2173,12 @@ impl Homes {
 
     pub fn tick(&mut self, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
+        // The device came to be locked or unlocked and its platform did not
+        // say so, whichever of them it is.
+        let state = self.keys.state();
+        if self.unlocked != (state == DeviceState::Unlocked) {
+            acts.extend(self.device(state, now));
+        }
         if self.trial.again.is_some_and(|at| now.steady >= at) {
             self.tries_key(now, &mut acts);
         }

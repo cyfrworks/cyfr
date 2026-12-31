@@ -1677,6 +1677,39 @@ fn a_locked_device_cancels_what_was_to_be_signed() {
     );
 }
 
+/// A platform that says nothing of a change is asked all the same, and one
+/// that stays as it was is acted on once.
+#[test]
+fn a_lock_and_an_unlock_that_nobody_told_are_seen() {
+    let mut app = App::live();
+    app.card("alice", &confirmation("alice", 1));
+    app.verdict("sign");
+    app.watch.set(DeviceState::Locked);
+    app.pass(1);
+    assert_eq!(app.did(), ["end prompt"]);
+    assert_eq!(std::mem::take(&mut app.left), ["alice", "bob"]);
+    let told = app.told();
+    let home = told.iter().rfind(|it| it["t"] == "home").unwrap();
+    assert_eq!(home["home"]["state"], "locked");
+    // What it does not know is no unlock.
+    app.watch.set(DeviceState::Unknown);
+    app.pass(60_000);
+    assert!(app.left.is_empty() && app.doors.values().all(|it| it.open.is_empty()));
+
+    app.watch.set(DeviceState::Unlocked);
+    app.pass(1);
+    assert!(app.doors.values().all(|it| it.open.len() == 1));
+    app.connects("alice", ACT, 2);
+    let told = app.told();
+    let home = told.iter().rfind(|it| it["t"] == "home").unwrap();
+    assert_eq!(home["home"]["state"], "live");
+    app.pass(1);
+    assert!(
+        app.doors.values().all(|it| it.open.len() == 1),
+        "it is once"
+    );
+}
+
 /// The home says that the session is over: the device unlocks another, and
 /// the application goes on in its next epoch.
 #[test]

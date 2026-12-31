@@ -529,7 +529,7 @@ pub trait LockWatch: Send + Sync {
 ```
 
 - **Fail closed.** The holder opens the seed and signs only while the state is `Unlocked`, read at the call. `Unknown` counts as locked, and with a watch that cannot be registered nothing is ever signed, with a direct error.
-- **On lock or suspend** `prism-host` locks each home's session by the `session.lock` the device signed as it unlocked it, closes every channel, and cancels every pending decision and presence prompt (§4.6). Nothing is dialed and no signature is made until the state is `Unlocked` again.
+- **On lock or suspend** `prism-host` locks each home's session by the `session.lock` the device signed as it unlocked it, closes every channel, and cancels every pending decision and presence prompt (§4.6). Nothing is dialed and no signature is made until the state is `Unlocked` again. A lock or an unlock its platform does not tell is seen all the same: the host's tick, at least once a minute, compares the state with what it last acted on.
 - **Where the platform also refuses**—an iPhone's Secure Enclave key or a Keystore key bound to the unlocked device—that is a second wall, not the rule.
 
 **The seed is open for one signature**, on every platform: unsealed, used, overwritten, with no prompt of the key store's own. A store hands it to `prism_host::keys::Seed`, which signs once and is overwritten as it is dropped, with the key that is made of it. What a store's work with a seed left on the stack of its thread is overwritten as the store is done, for every platform in one place (`leaving_no_seed`). So there is nothing to overwrite at a lock, a suspend, a user switch, sign-out, or quit, and nothing for a person to unlock.
