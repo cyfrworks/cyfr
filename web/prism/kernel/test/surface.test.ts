@@ -294,17 +294,20 @@ test("what its person is done with stands, and takes nothing more, until the hos
   await settle();
   assert.equal(form().open, false);
 
-  // A sign-in that is under way is called off, which the host takes only then: it is said once it does, and again where it held that back.
-  says({ t: "page", showing: { token: "who", seq: 2, home: null }, page: { page: "sign_in", step: "confirm_account", account: alice.account } });
+  // A sign-in that is under way is called off, by nobody before it could be read, and again where the host held that back.
+  says({ t: "page", showing: { token: "who", seq: 2, home: null }, page: { page: "sign_in", step: "waiting", accounts: "cyfr.run" } });
   form().dispatch("cancel");
-  // A browser closes a dialog whatever its page says of it.
-  form().close();
   await settle();
   assert.deepEqual([answered.length, form().open], [1, true]);
   wait(GUARD_MS);
   says({ t: "arm", token: "who" });
-  says({ t: "arm", token: "who" });
+  form().dispatch("cancel");
+  // A browser closes a dialog whatever its page says of it.
+  form().close();
+  await settle();
   const off = { t: "submit", submit: { page: "sign_in", act: { cancel: {} } }, token: "who" };
+  assert.deepEqual([answered.slice(1), form().open], [[off], true]);
+  says({ t: "arm", token: "who" });
   assert.deepEqual([answered.slice(1), form().open], [[off, off], true]);
   says({ t: "close", token: "who", why: "answered" });
   await settle();
@@ -356,24 +359,14 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   assert.deepEqual([keys, sent], [["Close", "Sign in"], of("start").get("start")]);
   // A page of no home has no home's line.
   assert.equal((form().elements[0] as FakeElement).hidden, true);
-  const [waits, only, off] = await step({ step: "waiting", accounts: "cyfr.run", name: "Laptop", code: "96aa d24e a69f 89ca" }, "Cancel");
-  assert.match(waits, /The page is in your browser, at cyfr\.run, perhaps in front of this window\. If the name or the code is not the same there, press Cancel\..*Laptop.*96aa d24e a69f 89ca/);
-  // Nothing tells the app that its person called it off in the browser: the page says what to do then.
+  const [waits, only, off] = await step({ step: "waiting", accounts: "cyfr.run" }, "Cancel");
+  // Nothing tells the app that its browser shows no page, or that its person closed it: this one says what to do then.
   // How long there is is said while there is time, by the number the host counts with.
   const { limits } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/native_sign_in.json", import.meta.url), "utf8"));
   assert.equal(limits.attempt_ms, 10 * 60_000);
-  assert.match(waits, /89caFinish there within ten minutes\. Called it off in the browser\? Press Cancel here too\./);
+  assert.match(waits, /The page is in your browser, at cyfr\.run, perhaps in front of this window\.Finish there within ten minutes\. No page there\? Press Cancel and sign in again\./);
   assert.match((await step({ step: "failed", why: "expired" }, "Try again"))[0], /That took longer than ten minutes\. Try again\./);
   assert.deepEqual([only, off], [["Cancel"], of("waiting").get("cancel")]);
-  const [who, , yes] = await step({ step: "confirm_account", account: alice.account }, "This is me");
-  assert.ok(who.includes("Is this you?") && who.includes(ALICE), who);
-  // What stands in brackets behind the name is said here, in one sentence.
-  assert.match(who, /This computer is on the account below\. If that is yours, this app uses it from now on\./);
-  assert.match(who, /\(…593fabb5\)“…593fabb5” is the end of this account’s ID\. Its @name can change, the ID never does\./);
-  assert.deepEqual(yes, of("confirm_account").get("confirm"));
-  const [nameless] = await step({ step: "confirm_account", account: { id: alice.account.id } }, "This is me");
-  assert.ok(nameless.includes("(…593fabb5)“…593fabb5” is the end of this account’s ID.Cancel") && !nameless.includes("@"), nameless);
-  assert.deepEqual((await step({ step: "confirm_account", account: alice.account }, "Cancel"))[2], of("confirm_account").get("cancel"));
   const [why, all, anew] = await step({ step: "failed", why: "not_listed" }, "Try again");
   assert.match(why, /does not list this computer/);
   assert.deepEqual(all, ["Close", "Try again"]);
@@ -394,9 +387,8 @@ test("the way on has the focus where it gives nothing away, a field where there 
     [signIn({ step: "start", accounts: "cyfr.run" }), "Sign in"],
     [signIn({ step: "failed", why: "expired" }), "Try again"],
     [signIn({ step: "start", accounts: "cyfr.run", account: alice.account }), `Sign in as @${alice.account.name}`],
-    // Whose account it is, is said by whoever read it: Return neither says so nor calls the sign-in off.
-    [signIn({ step: "confirm_account", account: alice.account }), "the dialog"],
-    [signIn({ step: "waiting", accounts: "cyfr.run", name: "Laptop", code: "96aa d24e a69f 89ca" }), "the dialog"],
+    // Return does not call the sign-in off.
+    [signIn({ step: "waiting", accounts: "cyfr.run" }), "the dialog"],
     [page({ page: "homes", homes: [] }), "a field"],
     // What is only read.
     [page({ page: "notice", notice: "not_finished" }), "Close"],
@@ -536,7 +528,7 @@ test("whoever has no CYFR yet is told what one is, that they need one, and the t
   assert.match(said, /A link to it, or its address/);
   assert.doesNotMatch(said, /https:\/\//);
   // The key says no address: which page opens is the host's own to know.
-  assert.deepEqual(labels(), ["How to install cyfr", "Sign out", "Close", "Add"]);
+  assert.deepEqual(labels(), ["Sign out", "How to install cyfr", "Close", "Add"]);
   wait(GUARD_MS);
   button("How to install cyfr").click();
   await settle();
@@ -545,7 +537,7 @@ test("whoever has no CYFR yet is told what one is, that they need one, and the t
   assert.deepEqual(guide.act, { guide: {} });
   // With no CYFR yet no window has a menu: the list says who is signed in, and signs them out.
   // It stands over what adds a CYFR: after the address comes nothing but what closes the list and what sends the address.
-  assert.match(said, /Signed in as @alice \(…593fabb5\)Sign outAdd a CYFRA link to it, or its addressCloseAdd$/);
+  assert.match(said, /you need one first\.Signed in as @alice \(…593fabb5\)Sign out.*Add a CYFR as @alice \(…593fabb5\)A link to it, or its addressCloseAdd$/);
   // The host shows the list again once the guide is open, and takes the next press.
   const again = shows({ t: "page", page: none.page }, null);
   wait(GUARD_MS);
@@ -743,13 +735,28 @@ test("an app that is locked because the keyring is says so, and has the keyring 
   assert.match(form().textContent, /Your keyring did not open\./);
 });
 
-test("an account that holds no name is said by the end of its id alone, on the line and where it is confirmed", () => {
+test("an account that holds no name is said by the end of its id alone, on the line and on the list", () => {
   const { shows, card, form } = surfaced();
   const nameless = { id: alice.account.id };
   shows({ t: "card", card: line }, { ...alice, account: nameless });
   assert.equal((card.elements[0] as FakeElement).textContent, "Alice https://alice.example (…593fabb5)");
-  shows({ t: "page", page: { page: "sign_in", step: "confirm_account", account: nameless } }, null);
+  shows({ t: "page", page: { page: "homes", homes: [], account: nameless } }, null);
   assert.ok(form().textContent.includes("(…593fabb5)") && !form().textContent.includes("@"), form().textContent);
+});
+
+test("whoever signs in to an account that this app was not of sees whose it is, over its CYFRs, of which none is said to be connected", () => {
+  const { shows, form, labels } = surfaced();
+  const { page } = vectors.pages.find(({ why }: Json) => why.startsWith("the list of an account that the app was not of before"));
+  shows({ t: "page", page }, null);
+  assert.match(form().textContent, /Your CYFRsSigned in as @alice \(…593fabb5\)Sign outAlice https:\/\/alice\.exampleOpenRename.*Add a CYFR as @alice \(…593fabb5\)/);
+  assert.deepEqual(labels(), ["Sign out", "Open", "Rename", "Remove", "Close", "Add"]);
+});
+
+test("a sign-in that came back and that nobody here began is said, with where its person sees their devices", () => {
+  const { shows, form, labels } = surfaced();
+  shows({ t: "page", page: vectors.pages.find(({ page }: Json) => page.notice === "unasked").page }, null);
+  assert.match(form().textContent, /This app did not ask for that sign-inNothing was changed here\..*Open cyfr\.run\/account\/devices in your browser, and remove any device that is not yours\./);
+  assert.deepEqual(labels(), ["Close"]);
 });
 
 test("a page there is nothing to show of is closed as it comes", () => {

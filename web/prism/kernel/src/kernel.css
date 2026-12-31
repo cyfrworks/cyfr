@@ -96,8 +96,7 @@ p.changed { font-weight: 600; border-left: 3px solid var(--accent); padding-left
 /* The desktop app asks in a window of its own, which the dialog fills. */
 .surface dialog { width: 100%; height: 100%; max-width: none; max-height: none; border: 0; border-radius: 0; }
 .surface dialog::backdrop { background: var(--ground); }
-.code, .account { font-size: 1.2rem; font-weight: 600; }
-.code { font-family: ui-monospace, monospace; }
+.account { font-size: 1.2rem; font-weight: 600; }
 /* The answers stay in sight while what is above them scrolls: there is always something to press, and what is agreed to is read above it. */
 .answers {
   position: sticky; bottom: -20px; z-index: 1; justify-content: flex-end; gap: 8px; margin: 12px -20px -20px; padding: 8px 20px 20px;

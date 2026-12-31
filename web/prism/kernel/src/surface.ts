@@ -33,7 +33,7 @@ const AS_IT_WAS = () => refused("conflict", "shown_again", "");
 const GONE = () => refused("cancelled", "form_closed", "");
 
 /** How a home stands, in words. */
-const STANDS: Record<HomeRow["state"], string> = {
+const STANDS: Record<NonNullable<HomeRow["state"]>, string> = {
   live: "connected",
   lost: "reconnecting…",
   locked: "locked, as this computer is",
@@ -74,7 +74,8 @@ const LATE = "Your answer was not taken";
 const NOT_FINISHED = ["That account was not connected", "Connect it again under Settings, Credentials."] as const;
 /** What is said once where what changed could not be written on the computer. */
 const NOT_KEPT = ["Your last change was not saved", "This app could not write it on this computer, whose disk may be full. It tries again while it is open. If that fails too, the change is gone the next time you open it."] as const;
-
+/** What is said of a sign-in that came back and that nobody here began: a link of somebody else's may have had this app's person sign it. The page that lists the devices is the account service's. */
+const unasked = (accounts: string) => ["This app did not ask for that sign-in", `Nothing was changed here. If somebody sent you to that page, they may have wanted to get into your account. Open ${accounts}/account/devices in your browser, and remove any device that is not yours.`] as const;
 
 /** What each question is called, and its yes. */
 const QUESTIONS = { open_link: ["Open this in your browser?", "Open"], download: ["Save this file?", "Save"] } as const;
@@ -245,7 +246,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       const opens = may === "open" ? [key("Open again", { show: { home } }), browser()] : [may === "browser" ? browser() : may === "again" ? key("Ask again", { add: { address: origin } }) : said ? "" : shown ? el("p", { class: "now" }, "Open now") : key("Open", { show: { home } })];
       const called = line({ required: "", maxlength: "80", value: name });
       return el("div", { class: "row" },
-        el("p", {}, el("strong", {}, name), ` ${origin}`, said ? "" : `, ${[STANDS[state], waiting > 0 && `${waiting} waiting for you`].filter(Boolean).join(", ")}`, ...(said ? [el("br"), said, ...(says ? [` It says: ${quoted(says, says.length)}`] : [])] : [])),
+        el("p", {}, el("strong", {}, name), ` ${origin}`, ...(said ? [] : [state && STANDS[state], waiting > 0 && `${waiting} waiting for you`].filter(Boolean).map((how) => `, ${how}`)), ...(said ? [el("br"), said, ...(says ? [` It says: ${quoted(says, says.length)}`] : [])] : [])),
         el("div", { class: "beside" },
           ...opens,
           guard.button("Rename", () => aside(mine, form, again, `Rename ${quoted(name)}`, "", [field("Its name in this app", called)], () => does({ rename: { home, name: called.value.trim() } }), "Save", "Cancel")),
@@ -255,9 +256,10 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     const keyring = page.homes.some(({ state }) => state === "key_locked") ? [el("div", { class: "row" }, el("p", {}, KEYRING_LOCKED), goes(mine, form, "Unlock keyring", { page: "homes", act: { unlock: {} } }))] : [];
     /** Whoever has none yet is told what one is and the two ways to one. The page that says how to start one is the host's own to name. */
     const none = page.homes.length > 0 ? [] : [el("p", {}, INVITED), el("div", { class: "row" }, el("p", {}, OWN), goes(mine, form, "How to install cyfr", does({ guide: {} })))];
-    /** Who is signed in, and the way out: with no CYFR yet no window has the menu that signs out. It stands over what adds one, so that nothing is between the address and the key that sends it. */
-    const whose = page.account ? [el("div", { class: "row" }, el("p", {}, `Signed in as ${account(page.account.id, page.account.name)}`), goes(mine, form, "Sign out", does({ sign_out: {} })))] : [];
-    void form.ask("Your CYFRs", page.homes.length > 0 ? "" : NO_CYFR_YET, [...keyring, ...page.homes.map(row), ...none, ...whose, el("h3", {}, "Add a CYFR"), field("A link to it, or its address", address)], () => sends(mine, does({ add: { address: address.value.trim() } })), { sends: "Add", closes: "Close" });
+    /** Who is signed in, over everything of theirs, and the way out: with no CYFR yet no window has the menu that signs out. Whoever used somebody else's passkey sees it here first, and again where they add a CYFR to that account. */
+    const its = page.account && account(page.account.id, page.account.name);
+    const whose = its ? [el("div", { class: "row" }, el("p", {}, `Signed in as ${its}`), goes(mine, form, "Sign out", does({ sign_out: {} })))] : [];
+    void form.ask("Your CYFRs", page.homes.length > 0 ? "" : NO_CYFR_YET, [...whose, ...keyring, ...page.homes.map(row), ...none, el("h3", {}, its ? `Add a CYFR as ${its}` : "Add a CYFR"), field("A link to it, or its address", address)], () => sends(mine, does({ add: { address: address.value.trim() } })), { sends: "Add", closes: "Close" });
   }
 
   /** Says that what was asked for is being done, or that the home cannot just now. Closed, it is asked again all the same, unless its person lets go of it. */
@@ -270,6 +272,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   function says(form: FormDialog, notice: Notice): void {
     if (notice.notice === "not_finished") return void form.ask(...NOT_FINISHED, []);
     if (notice.notice === "not_kept") return void form.ask(...NOT_KEPT, []);
+    if (notice.notice === "unasked") return void form.ask(...unasked(notice.accounts), []);
     const [title, sentence] = notice.notice === "late" ? [LATE, notice.says] : notice.notice === "lost" ? lost(notice.again) : notice.notice === "undone" ? undone(notice.refusal) : ENDED[notice.why];
     void form.ask(title, sentence, [el("dl", {}, el("dt", {}, "Card"), el("dd", {}, notice.title))]);
   }
