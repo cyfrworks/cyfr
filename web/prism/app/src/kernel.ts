@@ -155,8 +155,13 @@ export class Kernel {
   }
 
   /** Asks the kernel for one of its own forms. The application learns only how it ended. */
-  form(act: "secret_form" | "pair_form" | "share_form"): Promise<Filled> {
+  form(act: "secret_form" | "pair_form" | "share_form" | "security" | "homes"): Promise<Filled> {
     return this.#ask({ t: "host", act }) as Promise<Filled>;
+  }
+
+  /** Has the cards asked again that its person set aside. */
+  async cards(): Promise<void> {
+    await this.#ask({ t: "host", act: "cards" });
   }
 
   /** Asks the kernel for its form for what the credential `entry` holds instead. */
