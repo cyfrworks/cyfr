@@ -21,7 +21,9 @@ pub(crate) use door::called as whom;
 #[cfg(feature = "testkit")]
 pub(crate) use share::audience_of;
 pub(crate) use share::{lending, says_whom};
+#[cfg(feature = "testkit")]
+pub(crate) use vault::plainly;
 pub(crate) use vault::{
-    BINDING, called, kind_named, may_be_entered, narrows, paths_said, plainly, read, replacing,
-    shown_too, stays_first,
+    BINDING, called, kind_named, may_be_entered, narrows, paths_said, read, replacing, shown_too,
+    stays_first,
 };
