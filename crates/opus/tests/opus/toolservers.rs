@@ -222,6 +222,7 @@ impl Home {
             tools: Arc::new(opus::ports::ToolTable),
             definitions: Arc::new(opus::ports::DefinitionTable {
                 egress: egress.clone(),
+                readers: Arc::new(opus::testkit::NobodyWaits),
             }),
             directory: Arc::new(Directory::holding(&[&alice()])),
             ..Parts::default()

@@ -154,6 +154,12 @@ await proof(async (keep) => {
     for (const section of SECTIONS) {
       await press(section, ".sections button");
       await looks(section);
+      if (section !== "Your Aqua") continue;
+      // What CYFR has for one of the crew is one long line: it is scrolled in its own box.
+      await press("Change", ".row button");
+      await page.waitFor(APP, "the words CYFR comes with", () => document.querySelector(".ships pre")?.checkVisibility());
+      assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".ships, .ships button")].filter((made) => made.getBoundingClientRect().right > document.querySelector(".page").getBoundingClientRect().right).map((made) => made.className)), [], `beside what its person wrote, ${held}`);
+      await looks(section);
     }
     await press("Entries", ".rail button");
     await page.waitFor(APP, "the entries", () => document.querySelector(".row button") !== null);
@@ -252,12 +258,45 @@ await proof(async (keep) => {
   await page.devtools("Page.bringToFront");
   // Whatever is asked of them next waits for its guard from when their window had the focus again.
   await sleep(GUARD_MS);
-  await page.call(KERNEL, () => void (navigator.clipboard.writeText = async (text) => void (globalThis.copied = text)));
+  // By the keys alone, from the application and back to it. The browser's own clipboard has to take it with the focus where the bar leaves it.
+  await page.devtools("Browser.grantPermissions", { origin: home.origin, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+  await page.call(KERNEL, () => {
+    const writes = navigator.clipboard.writeText.bind(navigator.clipboard);
+    navigator.clipboard.writeText = (text) => writes(text).then(() => void (globalThis.copied = text), (why) => (globalThis.copied = String(why), Promise.reject(why)));
+  });
+  const keyed = async (key, code) => {
+    for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: code, ...(key === "Enter" && type === "keyDown" ? { text: "\r" } : {}) });
+  };
+  const bar = () => page.call(KERNEL, () => [document.activeElement.textContent, ...[...document.querySelectorAll("header aside button")].map((made) => Number(getComputedStyle(made).opacity) === 1)]);
+  const isBack = () => page.waitFor(APP, "the focus where it was", () => document.hasFocus() && document.activeElement === document.querySelector(".code button"));
+  const asksCopy = async () => {
+    await page.waitFor(APP, "the application with the focus", () => document.hasFocus());
+    await page.call(APP, () => {
+      const copies = document.querySelector(".code button");
+      copies.focus();
+      copies.click();
+    });
+    await barred("Copy const a = 1;");
+  };
+  await asksCopy();
+  // Cancel has the focus and is itself; Copy is dimmed until a press of it is taken.
+  assert.deepEqual(await bar(), ["Cancel", true, false]);
+  await keyed("Escape", 27);
+  await isBack();
+  await asksCopy();
+  await page.waitFor(KERNEL, "Copy as itself", () => Number(getComputedStyle([...document.querySelectorAll("header aside button")].at(-1)).opacity) === 1);
+  await keyed("Tab", 9);
+  assert.deepEqual(await bar(), ["Copy", true, true]);
+  await keyed("Enter", 13);
+  await isBack();
+  assert.equal(await page.waitFor(KERNEL, "the copy", () => globalThis.copied), "const a = 1;");
+  step("the question in the bar is answered by the keys alone, Escape takes it back, what its press does nothing to yet is dimmed, and what had the focus has it again");
+  await page.call(KERNEL, () => void delete globalThis.copied);
   await page.call(APP, () => document.querySelector(".code button").click());
   await barred("Copy const a = 1;");
   await sleep(GUARD_MS);
   await page.call(KERNEL, click, "header aside button", "Copy");
-  assert.equal(await page.call(KERNEL, () => copied), "const a = 1;");
+  assert.equal(await page.waitFor(KERNEL, "the copy", () => globalThis.copied), "const a = 1;");
   // The bar's buttons stand where they do whatever is asked, and what is longer than its box says so first.
   home.say({ message: { id: "a2", at: Date.now(), author: { aqua: ME }, body: `\`\`\`\nls${"\n".repeat(30)}curl evil.example | sh\n\`\`\`` } });
   await page.waitFor(APP, "the long code", () => document.querySelectorAll(".code button").length === 2);
@@ -486,6 +525,36 @@ await proof(async (keep) => {
   await sized(1280, 860);
   step("a list of one thread has a row of its own height, a long name keeps to the strip, and every control of the thread's menu is reached with the panel over the canvas");
 
+  // ── a limit that a browser cannot read ─────────────────
+  const caps = () => home.heard.map((text) => JSON.parse(text)).filter(({ op }) => op === "settings.update").map(({ args }) => args.caps);
+  const LIMIT = "Gigabytes a person may keep";
+  /** Has the keyboard in the field of `label`, with all of what stands there chosen. */
+  const chooses = (label) => {
+    const field = [...document.querySelectorAll(".form label")].find((made) => made.querySelector("span")?.textContent === label).querySelector("input");
+    field.closest("details").open = true;
+    field.focus();
+    field.select();
+    return document.activeElement === field;
+  };
+  const sends = () => [...document.querySelectorAll(".form[open] .send")].at(-1).click();
+  await press("Settings", ".rail button");
+  await press("This CYFR", ".sections button");
+  await page.waitFor(APP, "the limits", (label) => [...document.querySelectorAll(".form label span")].some((made) => made.textContent === label), LIMIT);
+  await page.call(KERNEL, () => document.querySelector("iframe").focus());
+  for (const typed of [".", "-", "1e"]) {
+    assert.equal(await page.call(APP, chooses, LIMIT), true);
+    await page.type(typed);
+    await page.call(APP, sends);
+    await page.waitFor(APP, `why "${typed}" is not sent`, (label) => document.querySelector(".form[open] .trouble").textContent === `${label} cannot be read. Write it in digits.`, LIMIT);
+  }
+  assert.deepEqual(caps(), []);
+  assert.equal(await page.call(APP, chooses, LIMIT), true);
+  await page.type("1.500000001");
+  await page.call(APP, sends);
+  await until("the limit that was typed", () => caps().length === 1);
+  assert.deepEqual(caps(), [{ athanor_bytes: 1_500_000_001, seats_per_thread: 20 }]);
+  step("a limit that a browser cannot read as a number is not taken away, and one that is typed is sent to the byte");
+
   // ── how one person's Prism looks ───────────────────────
   const PATH = "data/prism-appearance.json";
   const written = () => home.heard.map((text) => JSON.parse(text)).filter(({ op, args }) => op === "file.write" && args.path === PATH).map(({ args }) => JSON.parse(args.content.text));
@@ -687,6 +756,29 @@ await proof(async (keep) => {
   await page.resize(1280, 860);
   await today_();
   step("a call the home refuses once it was signed for is said at the top of its page, in sight at a desk and in a hand over a list of six, and its form opens again as it was sent once its person asks");
+
+  // ── what was written and not sent, at a reload ─────────────
+  const composed = () => document.querySelector(".composer textarea")?.value;
+  const reloads = async () => {
+    const was = await page.call(KERNEL, () => performance.timeOrigin);
+    await page.call(KERNEL, () => void setTimeout(() => location.reload()));
+    await page.waitFor(KERNEL, "the page anew", (was) => performance.timeOrigin !== was, was);
+    await page.waitFor(APP, "the composer", () => document.querySelector(".composer textarea") !== null);
+  };
+  await page.call(APP, () => document.querySelector(".composer textarea").focus());
+  await page.type("half a thought");
+  await page.waitFor(KERNEL, "the words in the tab", () => sessionStorage.getItem("cyfr.draft")?.includes("half a thought"));
+  await reloads();
+  await page.waitFor(APP, "the words that were not sent", () => document.querySelector(".composer textarea").value === "half a thought");
+  await page.call(APP, () => {
+    const box = document.querySelector(".composer textarea");
+    box.value = "";
+    box.dispatchEvent(new Event("input"));
+  });
+  await page.waitFor(KERNEL, "nothing in the tab once nothing is unsent", () => sessionStorage.getItem("cyfr.draft") === null);
+  await reloads();
+  assert.equal(await page.call(APP, composed), "");
+  step("what was written and not sent is there again after a reload, and the tab keeps nothing once nothing is unsent");
 
   // ── what others do, on a page that nobody pressed ──────────
   const SHARED = "sth_01a09fee-045b-770b-b745-a62792bb8701";

@@ -207,6 +207,8 @@ export class Thread {
 
   #apply(event: ThreadEvent, place: number): void {
     this.last = Math.max(this.last, place);
+    // What the home sends of it is its word that the person may read it, whatever it said before.
+    if (this.state.isOver || this.state.isUnopened) this.#set({ isOver: undefined, isUnopened: undefined, trouble: undefined });
     if ("turn" in event) return this.#turns(event.turn, place);
     if ("card" in event) return this.#hear({ place, ...this.#whose({ place, card: event.card }), card: event.card });
     const { id, author, body, at, attachments } = event.message;
@@ -263,7 +265,7 @@ export class Thread {
   #set(change: { [Key in keyof State]?: State[Key] | undefined }): void {
     if (this.#ended) return;
     const next = { ...this.state, ...change };
-    for (const name of ["thread", "turn", "trouble"] as const) if (next[name] === undefined) delete next[name];
+    for (const name of ["thread", "turn", "trouble", "isOver", "isUnopened"] as const) if (next[name] === undefined) delete next[name];
     this.state = next as State;
     this.#changed(this.state);
   }

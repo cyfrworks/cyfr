@@ -411,11 +411,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   function draw(state: State): void {
     // What the home sends of it says that its person sits there again.
-    if (kept.over && thread.last > 0 && !state.isOver) return kept.changed({ over: false });
-    if (state.isUnopened && !toldUnopened) {
-      toldUnopened = true;
-      kept.changed({});
-    }
+    if ((isOut || kept.over) && thread.last > 0 && !state.isOver && !state.isUnopened) return kept.changed({ over: false });
+    const isTold = toldUnopened;
+    toldUnopened = state.isUnopened === true;
+    if (toldUnopened && !isTold) kept.changed({});
     outs();
     if (state.thread && !known) {
       kept.known((known = state.thread));

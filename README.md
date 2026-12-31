@@ -146,7 +146,7 @@ Prism is one page at CYFR's address. The strip on its left holds your threads, a
 
 **Cards.** CYFR asks on a card before a run reaches a new host, uses a credential, touches a file, or does what its reagent says needs a yes. You answer no, once, or always. **Later** sets a card aside without answering it: it waits, the bar at the top counts what waits, and pressing the count asks again. A card runs out all the same where it has a time to, and the count says when. A card for something you have just asked for in that tab has no Later: **Cancel** takes you back to where you asked. **Security**, in the bar at the top, lists what you answered for good, and takes it back. A run that nobody watches, from a schedule or a webhook, stops at a question it has no answer for, and leaves its card for you. That run is over: what you always allow there holds from the next one on.
 
-**Credentials.** You type a secret into CYFR's own form, with the hosts it may be sent to and the one place in a request where it goes. It is sealed in your browser and opened only by the part of CYFR that keeps the keys. Nobody can read it back. You can share the use of one with a person, a thread or everyone here. They can use it and read what you call it, and never see what it holds.
+**Credentials.** You type a secret into CYFR's own form, with the hosts it may be sent to and the one place in a request where it goes. It is sealed in your browser and opened only by the part of CYFR that keeps the keys. Nobody can read it back. You can share the use of one with a person, a thread or everyone here. They can use it, and read that it is yours, what you call it, what kind it is and the hosts it goes to, also when you change them. They never see what it holds.
 
 **Paired chats.** **Pair a chat** lets you talk to your Aqua from Telegram, Slack, Discord or WhatsApp, through a bot of yours. That chat app can read what you and Aqua write there. A chat can say no to a card. It can say yes once only where you allowed that, and never always.
 
@@ -361,7 +361,7 @@ cyfr restore 20261016T120000Z      # puts one back
 A restore replaces everything CYFR holds now, on the release the snapshot was taken on. It needs free space on the disk holding CYFR's folder for the snapshot's size plus about 5%, and checks a copy of the snapshot before replacing anything live. If CYFR's folder holds a `Caddyfile`, `.env.locus`, or Compose override that the snapshot lacks, move that file aside first or the restore is refused (restoring the same folder from an update's snapshot removes an untouched release `Caddyfile` that the update added where there was none). At a terminal it asks you to type the name of CYFR's folder first. If `cyfr up` says a restore was cut short, run the same `cyfr restore` command again. Afterwards nothing acts for anybody by itself:
 
 - everyone signs in again, and devices, shares and answers of "always" are gone. Let a device of yours back in under **Security**;
-- credentials, paired chats, schedules, webhooks and feeds are suspended until each person turns their own on again. **Security** has the credentials and the chats;
+- credentials, paired chats, schedules, webhooks and feeds are suspended until each person presses **Use again** for their own under **Security**;
 - someone you removed after the snapshot was taken can sign in again. Remove them again;
 - a program's sign-in works as it did in the snapshot.
 

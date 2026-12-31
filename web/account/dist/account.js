@@ -1392,6 +1392,8 @@
       () => attempt(doc, open, "ask-error", async () => {
         session = await namedByPasskey(env2, place.directory);
         draw();
+        shownName(place, session.identifier).then((name) => say(doc, "whose", name), () => {
+        });
       })
     );
   }
@@ -1936,7 +1938,12 @@
     if (policy) showTerms(doc, env2, policy, TERMS);
     else $(doc, "acceptance").hidden = true;
     const create = $(doc, "create");
-    const ready = () => create.disabled = !((accept.checked || !policy) && nameInput.value.trim());
+    const ready = () => {
+      const accepted = accept.checked || !policy;
+      const missing = !nameInput.value.trim() ? "Type your @name to go on." : accepted ? "" : "Accept the terms to go on.";
+      say(doc, "create-waits", missing);
+      create.disabled = missing !== "";
+    };
     nameInput.addEventListener("input", ready);
     accept.addEventListener("change", ready);
     ready();
@@ -2290,7 +2297,7 @@
       const rows = listing(recovery2).map((key) => keyRow(doc, key, (button) => act(button, () => recovery2.removeKey(key.kid))));
       $(doc, "keys").replaceChildren(...rows);
       $(doc, "no-keys").hidden = rows.length > 0;
-      say(doc, "added-note", recovery2.landed?.kind === "add_key" ? "Your passkey is added." : "");
+      say(doc, "added-note", recovery2.landed?.kind === "add_key" ? "Your passkey is added. Your recovery code still works." : "");
       for (const id of ["listed", "adding", "codes"]) $(doc, id).hidden = recovery2.spoiled;
       say(doc, "spoiled", recovery2.spoiled ? "This account was changed by a device alone, so it cannot be used as it is. Replace everything, and it can be used again." : "");
       only(doc, "account");

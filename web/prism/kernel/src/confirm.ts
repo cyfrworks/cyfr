@@ -192,7 +192,7 @@ export class Confirmations {
       const page = "ok" in outcome && isObject(outcome.ok) ? outcome.ok[name] : undefined;
       if (!isObject(page) || !Array.isArray(page[held])) return undefined;
       all.push(...page[held].filter(isObject));
-      more = page.more === true && page[held].length > 0;
+      more = (page.more === true || page.next !== undefined) && page[held].length > 0;
     }
     return all;
   }

@@ -7,7 +7,7 @@
 // what they look at. It is worked out from the document alone, so the same
 // thread is the same place each time, and nothing here draws.
 
-import { called, figure, kindName } from "./controls.ts";
+import { called, figure, kindName, undrawn } from "./controls.ts";
 import type { CanvasStore } from "./store.ts";
 import type { Here, Hold, Kinds, NodeId, NodeView, Point } from "./types.ts";
 import { kindOf, propsOf } from "./types.ts";
@@ -44,6 +44,7 @@ export interface Landmark {
   /** The colour its author gave it, as the document names one. */
   tint?: string;
   dial?: Dial;
+  /** What its frame reads as rows, the first of them as their heading. */
   rows?: string[][];
   series?: { values: readonly number[]; as: string };
   /** A picture that is ready, and which file it is of. */
@@ -162,6 +163,14 @@ function titleOf(view: NodeView): string {
   return plain(called(view)) || kindIn(view);
 }
 
+/** What a chart shows in its frame: the figures of its first series that has any, or of a pie's parts. One that is not drawn says why in the first row, and its figures in those below. */
+function framed(chart: Kinds["chart"]): Pick<Landmark, "rows" | "series"> {
+  const why = undrawn(chart);
+  if (why) return { rows: [[why.says], ...why.parts.map(({ label, says }) => [label, says])] };
+  const series = (chart.series ?? []).map(({ values }) => values ?? []);
+  return { series: { values: chart.drawn_as === "pie" ? series.map(([first]) => first ?? 0) : (series.find((values) => values.length > 0) ?? []).slice(0, 24), as: chart.drawn_as ?? "line" } };
+}
+
 function landmark(view: NodeView, store: CanvasStore, picture: (node: NodeId) => Landmark["picture"]): Landmark {
   const kind = kindOf(view);
   const rect = store.place(view.node);
@@ -181,7 +190,7 @@ function landmark(view: NodeView, store: CanvasStore, picture: (node: NodeId) =>
     ...(tint === undefined ? {} : { tint }),
     ...(dial ? { dial } : {}),
     ...(table ? { rows: [(table.columns ?? []).map(({ key, label }) => label ?? key), ...(table.rows ?? []).slice(0, 5).map(({ cells }) => [...(cells ?? [])])].map((row) => row.slice(0, 3)) } : {}),
-    ...(chart?.series?.[0]?.values?.length ? { series: { values: chart.drawn_as === "pie" ? chart.series.map(({ values }) => values?.[0] ?? 0) : chart.series[0].values.slice(0, 24), as: chart.drawn_as ?? "line" } } : {}),
+    ...(chart ? framed(chart) : {}),
     ...(shown ? { picture: shown } : {}),
   };
 }

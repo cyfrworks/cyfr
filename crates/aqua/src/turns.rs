@@ -1743,6 +1743,7 @@ impl Turns<'_, '_, '_> {
             digest,
             kind: LineKind::Aloud { widening },
             facts,
+            until: None,
         };
         let call = held.call.clone();
         let refused = |why| TurnEvent::ToolResult {

@@ -433,20 +433,23 @@ func (n *Node) clears(ctx context.Context, host string) error {
 	return nil
 }
 
-// errStands is of a home at whose name no other is made: nobody had it removed.
-var errStands = errors.New("nobody had it removed")
+// errStands is of a home at whose name no other is made. Whether its operator had it removed, which could
+// not go on, is not known: of what is being taken away it is not written down by whose word.
+var errStands = errors.New("the last home at that name is this node's by its claim, though not all of it is here")
 
 // stands is what leads out where the last home at host is this node's by its claim still, for which that
-// has the node standby stand by, or none. keys is whether what opens it is here.
+// has the node standby stand by, or none. keys is whether what opens it is here. It is short, since the
+// node that sends a home here is told so too.
 func stands(host, home, standby string, keys bool) error {
-	leads := "A backup of this node, or a node that had the home before, may have what opens it"
+	before := fmt.Sprintf("later backup of this node, or `cyfr-hostd node unbar %s` at the node that had it before, may have it open again", home)
+	leads := "A " + before
 	switch {
 	case keys:
-		leads = "What opens it is here: `cyfr-hostd standby list` and `cyfr-hostd transfer list` say what has it open again"
+		leads = "`cyfr-hostd standby list` or `transfer list` says what has it open here again, if it is to be"
 	case standby != "":
-		leads = fmt.Sprintf("The node %s stands by for it, and may have what opens it: `cyfr-hostd standby takeover %s`, typed there, has it open there", standby, home)
+		leads = fmt.Sprintf("`cyfr-hostd standby takeover` at the node %s, which stands by, has it open there. Else a %s", standby, before)
 	}
-	return fmt.Errorf("the last home at %s, %s, is this node's by its claim, though not all of it is here: %w. %s. `cyfr-hostd home remove %s` takes it away for good, with all that object storage has of it", host, home, errStands, leads, home)
+	return fmt.Errorf("%w: %s at %s. %s. `cyfr-hostd home remove %s` deletes it for good, and goes on with a removal that is not over", errStands, home, host, leads, home)
 }
 
 // leftAt is the home that was at host and is not all gone, or nothing.

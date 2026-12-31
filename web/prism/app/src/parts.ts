@@ -61,7 +61,7 @@ export interface Field {
   like?: string;
   /** The most characters it takes, where a person may well reach that. */
   most?: number;
-  /** Its text is read to the letter: the spaces at its ends are its own. */
+  /** Its text is read to the letter: the spaces at its ends are its own, and a number is the digits that were typed. */
   exact?: boolean;
   /** What is sent where nobody touched it: a control does not show every text, nor every document, as it is. */
   was?: unknown;
@@ -240,8 +240,10 @@ export interface Listing {
 /** A place on a page for what is chosen there. */
 export interface Detail {
   element: HTMLElement;
-  /** Something is chosen: what says how it is shown, and why it could not be. */
-  chooses(): { shows(...what: Node[]): void; says(sentence: string): void };
+  /** Something is chosen, `of` a thing where it goes with that: what says how it is shown, and why it could not be. */
+  chooses(of?: string): { shows(...what: Node[]): void; says(sentence: string): void };
+  /** The thing `of` is there no more: what stands there of it goes, and what still comes for it is not shown. What is of another stays. */
+  ended(of: string): void;
 }
 
 export class Page implements View {
@@ -619,14 +621,27 @@ export class Page implements View {
   detail(): Detail {
     const element = el("div", { class: "setting-detail" });
     const turn = turns();
-    const chooses = () => {
+    /** What was asked for last, and what stands there: another may be asked for and not come. */
+    let [asked, shown]: (string | undefined)[] = [];
+    const chooses = (of?: string) => {
+      asked = of;
       const isMine = turn();
       return {
-        shows: (...what: Node[]) => void (isMine() && element.replaceChildren(...what)),
+        shows: (...what: Node[]) => {
+          if (!isMine()) return;
+          element.replaceChildren(...what);
+          shown = what.length > 0 ? of : undefined;
+        },
         says: (sentence: string) => void (isMine() && this.say(sentence)),
       };
     };
-    return { element, chooses };
+    const ended = (of: string) => {
+      if (asked === of) turn();
+      if (shown !== of) return;
+      element.replaceChildren();
+      shown = undefined;
+    };
+    return { element, chooses, ended };
   }
 
   anew(): boolean {
@@ -638,9 +653,10 @@ export class Page implements View {
   /**
    * A list whose rows may ask for it to be read again. `load` reads a piece at a time, each from the `next` of the one before; one that is `anew` is of another list than the pieces before it, and stands in their place.
    * Where two of its things may have one name, `named` says the key and the name of each, and a row is made with what its thing is called among them (`Rows`).
+   * `none` is said where there is nothing of the list there is by then.
    * What it `says` stands below the items, or for them where there are none, for as long as a look later may find it otherwise. Retry then does what it `asks` first. Where reading failed it reads that piece again, and does nothing else.
    */
-  list<Item>(load: (next?: string) => Promise<{ items: Item[]; next?: string | undefined; anew?: boolean; says?: string | undefined; asks?: (() => Promise<unknown>) | undefined }>, row: (item: Item, again: () => unknown, name: string) => HTMLElement, none: string, named?: (item: Item) => Choice): Listing {
+  list<Item>(load: (next?: string) => Promise<{ items: Item[]; next?: string | undefined; anew?: boolean; says?: string | undefined; asks?: (() => Promise<unknown>) | undefined }>, row: (item: Item, again: () => unknown, name: string) => HTMLElement, none: string | (() => string), named?: (item: Item) => Choice): Listing {
     const empty = (sentence: string, state = "empty") => el("p", { class: state, role: "status" }, sentence);
     const rows = el("div", { class: "rows" }, empty("Loading…", "loading"));
     const there = new Rows<Item>(rows, (item, name) => row(item, () => read(), name), named);
@@ -669,7 +685,7 @@ export class Page implements View {
         if (mine !== reading) return;
         if (next === undefined || page.anew) there.set(page.items);
         else there.add(page.items);
-        if (rows.children.length === 0 && page.says === undefined) rows.append(empty(none));
+        if (rows.children.length === 0 && page.says === undefined) rows.append(empty(typeof none === "string" ? none : none()));
         from = page.next;
         failed = undefined;
         asks = page.asks;
@@ -973,12 +989,14 @@ function control({ kind = "text", value, options = [], choices, optional, like, 
     if (isLeft && was !== undefined) return was;
     const typed = isLeft || kind === "long" || exact ? stands() : element.value.trim();
     if (typed === "") return undefined;
-    if (kind === "number") return Number.isFinite(Number(typed)) ? Number(typed) : undefined;
+    if (kind === "number" && !exact) return Number.isFinite(Number(typed)) ? Number(typed) : undefined;
     return kind === "json" ? object(typed, label) : typed;
   };
   const clear = () => {
     element.value = kind === "choice" ? element.value : first;
     tells?.(element.value);
   };
-  return { element, read, clear };
+  // A browser has no text for digits it cannot read: they are no field that was left empty.
+  const wants = () => (kind === "number" && (element as HTMLInputElement).validity?.badInput ? `${label} cannot be read. Write it in digits.` : undefined);
+  return { element, read, clear, wants };
 }

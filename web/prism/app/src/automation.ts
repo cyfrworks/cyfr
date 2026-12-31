@@ -42,7 +42,7 @@ export function automation(ground: Ground): View {
   let schedules: Listing | undefined;
   const ran = runs(ground, page, () => void schedules?.again());
 
-  const starts = (of: { reagent: string } | { thread: string } | { today: object }) => ("reagent" in of ? of.reagent : "a note to your Aqua");
+  const starts = (of: { reagent: string } | { thread: string } | { today: object }) => ("reagent" in of ? of.reagent : "today" in of ? "a note to your Aqua, under Today" : "a note to your Aqua");
   /** The threads a note may be said in, with the one that `stood` there as what it was. */
   const places = (stood?: string) => {
     const choices = new Choices("There is no thread to choose.");
@@ -89,7 +89,7 @@ export function automation(ground: Ground): View {
     },
     ({ schedule, revision, state, starts: what, when: at, next, last }, again, called) => {
       const change = async () => {
-        const { shows, says } = changing.chooses();
+        const { shows, says } = changing.chooses(schedule);
         const is = await page.does(() => whole(kernel.call("schedule.inspect", { schedule }).then(({ schedule }) => schedule)), undefined, says);
         if (!is) return;
         const form = page.form("schedule.set", [...filledIn([{ name: "title" }], { title: is.title }), timed(is.when), ...("reagent" in is.starts ? starting(is.starts.reagent) : filledIn(starting(undefined, {}, places(is.starts.thread.thread).choices), noted(is.starts.thread)))], ({ title, when, ...rest }) => ({ schedule, seen: is.revision, seen_paused: is.state === "paused", title, when, starts: started(rest) }), () => (shows(), again()), `Change ${called}`, is.state === "paused" ? "It is paused, and starts nothing until you resume it." : undefined, { of: () => schedule });
@@ -103,7 +103,7 @@ export function automation(ground: Ground): View {
         button("Change", change),
         state === "active" && page.act("schedule.pause", { schedule, seen: revision }, again, "Pause"),
         state === "paused" && page.act("schedule.resume", { schedule, seen: revision }, again, "Resume"),
-        page.act("schedule.delete", { schedule }, again),
+        page.act("schedule.delete", { schedule }, () => (changing.ended(schedule), again())),
       );
     },
     "Nothing is scheduled.",
@@ -128,7 +128,7 @@ export function automation(ground: Ground): View {
     },
     ({ name, revision, label, state, entry, function: starts, every_minutes, last }, again, called) => {
       const change = async () => {
-        const { shows, says } = refreshing.chooses();
+        const { shows, says } = refreshing.chooses(name);
         const is = await page.does(() => whole(kernel.call("feed.inspect", { name }).then(({ feed }) => feed)), undefined, says);
         if (!is) return;
         const runs = is.state === "paused" ? "It is paused, and runs again once you resume it." : "It then runs at once.";
@@ -141,7 +141,7 @@ export function automation(ground: Ground): View {
         metadata(statePill(state), label !== name && name, el("code", {}, `${entry} ${starts}`), `Every ${every_minutes} min`, last && `Last ${when(last.at)}`),
         button("Change", change),
         state === "active" ? page.act("feed.pause", { name, seen: revision }, again, "Pause") : page.act("feed.resume", { name, seen: revision }, again, "Resume"),
-        page.act("feed.delete", { name, seen: revision }, () => (again(), results.again())),
+        page.act("feed.delete", { name, seen: revision }, () => (refreshing.ended(name), again(), results.again())),
       );
     },
     "There are no feeds.",
@@ -180,7 +180,7 @@ export function automation(ground: Ground): View {
     },
     ({ webhook, state, path, starts: what, last }, again, called) => row(
       called,
-      metadata(statePill(state), starts(what), el("code", {}, path), last && `Last ${when(last.at)}`),
+      metadata(statePill(state), starts(what), el("code", {}, path), last && `Last ${when(last.at)}`, state === "paused" && `Open Security in the CYFR bar and press Use again.${"reagent" in what ? ` ${what.reagent} has to be in use.` : ""}`),
       button("Copy its path", () => ground.asks.copy(path)),
       page.act("webhook.delete", { webhook }, again),
     ),

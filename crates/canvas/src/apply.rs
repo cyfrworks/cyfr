@@ -631,6 +631,7 @@ fn asks(
         digest: said.digest,
         kind,
         facts,
+        until: None,
     };
     let why = match cards.check(tx, line) {
         Ok(Asking::Asked(card)) => return Ok(card),

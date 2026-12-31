@@ -7,7 +7,6 @@ use arca::Lane;
 use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal};
 
-use crate::door::administrator;
 use crate::ops::{
     SettingsGet, SettingsGetAnswer, SettingsHandlers, SettingsUpdate, SettingsUpdateAnswer,
 };
@@ -27,7 +26,7 @@ impl SettingsHandlers for Sanctum {
     ) -> BoxFuture<'_, Result<SettingsGetAnswer, Refusal>> {
         let core = self.core.clone();
         Box::pin(self.core.store.read(move |tx| {
-            administrator(&core, tx, &call)?;
+            drop(call.enter(tx)?);
             let Settings { caps, revision } = Settings::of(&core.rows(tx))?;
             Ok(SettingsGetAnswer::Settings { caps, revision })
         }))
@@ -39,7 +38,7 @@ impl SettingsHandlers for Sanctum {
     ) -> BoxFuture<'_, Result<SettingsUpdateAnswer, Refusal>> {
         let core = self.core.clone();
         Box::pin(self.core.store.write(Lane::Normal, move |tx| {
-            administrator(&core, tx, &call)?;
+            drop(call.enter(tx)?);
             let rows = core.rows_mut(tx);
             // Whoever changes them read them as they are now.
             if Settings::of(&rows)?.revision != call.args().revision {

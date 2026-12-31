@@ -163,6 +163,7 @@ impl Live {
                 host: host.to_owned(),
             },
             facts: Vec::new(),
+            until: None,
         };
         let cards = self.sanctum.cards();
         let store = self.sanctum.store();

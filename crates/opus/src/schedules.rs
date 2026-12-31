@@ -216,7 +216,7 @@ fn startable<O: Operation>(
 
 /// When something starts, as a card says it: a line of five fields in words
 /// too, where few of them say it.
-fn said(when: &When) -> String {
+pub(crate) fn said(when: &When) -> String {
     match when {
         When::Cron(Cron { expression, zone }) => {
             let zone = fire::zone_said(*zone);
@@ -258,7 +258,7 @@ fn setting(
             (entry.to_string(), entry.to_string(), Some(entry))
         }
         Starts::Thread(note) => {
-            let place = triggers::place(opus, rows, note.thread);
+            let place = triggers::place(&*opus.readers, rows, note.thread);
             let of = [triggers::noted_in(note.thread), place].map(|it| format!("a note in {it}"));
             let [starts, called] = of;
             (starts, called, None)

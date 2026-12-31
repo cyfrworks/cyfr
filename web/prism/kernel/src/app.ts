@@ -209,13 +209,15 @@ export class Bridge {
     if (page.more === false) this.#on.assets.seated(new Set(this.#listed));
   }
 
+  /** What is open over whatever is asked of its person now, and would hide it. */
+  #covered(): Rejection | undefined {
+    const { forms } = this.#on;
+    return forms.asked() ? fault("card_open") : forms.dialog.open ? fault("form_open") : undefined;
+  }
+
   /** Why nothing is asked of its person now: something else is. What came over it would hide it, and what took its place would be answered as it. */
   #busy(): Rejection | undefined {
-    const { forms, bar } = this.#on;
-    if (forms.asked()) return fault("card_open");
-    if (forms.dialog.open) return fault("form_open");
-    if (bar.asks) return fault("question_open");
-    return undefined;
+    return this.#covered() ?? (this.#on.bar.asks ? fault("question_open") : undefined);
   }
 
   /** What the application asked of the kernel itself: an asset, or something of the browser by its person's click, or one of the kernel's own forms, of which it learns the end and never what was typed. */
@@ -278,8 +280,35 @@ export class Bridge {
     }
   }
 
-  /** Saves a file, once its person said so in the bar. It is read of the home, whole and of one revision: its bytes are never the application's word. */
-  async #download({ kind, ...of }: Saved, called: AbortSignal): Promise<Reply> {
+  /**
+   * Saves a file, once its person said so in the bar. The bar asks as they press, with *Cancel* there at once, and *Save*
+   * once the file's name and size were read: a question that came only then would take the keyboard from whatever they went
+   * on to. A no is answered at once, whatever is still read.
+   */
+  async #download(saved: Saved, called: AbortSignal): Promise<Reply> {
+    const what = el("span", {}, "Reading the file…");
+    const save = el("button", { type: "button", class: "approve", hidden: "" }, "Save");
+    let stands = true;
+    let off = () => {};
+    const said = new Promise<boolean>((done) => {
+      off = this.#on.bar.ask([what], save, (yes) => ((stands = false), done(yes)));
+    });
+    called.addEventListener("abort", off);
+    const reads = this.#saves(saved, called, (name, size) => {
+      if (stands) {
+        what.replaceChildren("Save ", el("strong", {}, name), `, ${weighs(size)}?`);
+        save.hidden = false;
+        this.#on.forms.guard.arm();
+      }
+      return said;
+    });
+    const came = await Promise.race([reads, said.then((yes) => (yes ? reads : cancelled))]);
+    off();
+    return came;
+  }
+
+  /** Reads a file of the home, whole and of one revision, and saves it once `asks` said yes to its name and its size: its bytes are never the application's word. */
+  async #saves({ kind, ...of }: Saved, called: AbortSignal, asks: (name: string, size: number) => Promise<boolean>): Promise<Reply> {
     let name = "";
     const pieces: (string | Uint8Array<ArrayBuffer>)[] = [];
     let first: unknown;
@@ -309,9 +338,9 @@ export class Bridge {
       name ||= String("path" in of ? of.path : piece.name).replace(/^.*\//s, "").replace(/[\p{C}\\/:*?"<>|]|^[. ]+|[. ]+$/gu, "_") || "file";
       if (from === 0) {
         // A card or a form may have come while it was read.
-        const refusal = this.#busy();
+        const refusal = this.#covered();
         if (refusal) return { refusal };
-        if (!(await this.#asks(["Save ", el("strong", {}, name), `, ${weighs(size)}?`], "Save", called))) return cancelled;
+        if (!(await asks(name, size))) return cancelled;
       }
       if (revision !== (first ??= revision)) return { refusal: refused("conflict", "file_changed", "That file changed while it was read. Try again.") };
       pieces.push(bytes as string);

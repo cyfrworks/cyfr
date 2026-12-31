@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use arca::Lane;
+use arca::{Lane, Tx};
 use prima::confirm::Unconfirmable;
 use prima::dest::Destination;
 use prima::task::BoxFuture;
@@ -18,9 +18,9 @@ use crate::called::quoted;
 use crate::cards::{Also, Arguments, Called, Says};
 use crate::custody::refusal;
 use crate::deck::{Stands, gives_instead, is_read, is_sent};
-use crate::gate::Found;
+use crate::gate::{Basis, Found};
 use crate::grants::{self, CLIENT_UNSAID};
-use crate::instead::{GONE, instead};
+use crate::instead::stored_instead;
 use crate::ops::vault::{Client, Entry, EntryKind, EntryState as State, Listed, ProviderHere};
 use crate::ops::{
     VaultAuthorize, VaultAuthorizeAnswer, VaultHandlers, VaultIntake, VaultIntakeAnswer, VaultList,
@@ -438,6 +438,8 @@ pub(crate) fn paths_said(to: &Destination) -> Vec<String> {
     to.paths.iter().map(ToString::to_string).collect()
 }
 
+/// The name of what a card says of a client alone: that it serves everyone.
+pub(crate) const SERVES: &str = "serves";
 /// What a confirmation calls the digest of what a secret is bound to, and what
 /// its person is told that is.
 pub(crate) const BINDING: &str = "binding";
@@ -488,7 +490,7 @@ pub(crate) fn shown_too(
     let mut shown = vec![Also::says("read_by", "Who can read it", read_by(&bound))];
     if bound.kind == CredentialKind::OauthClient {
         let everyone = "Everyone in this CYFR connects their accounts at this provider with it.";
-        shown.push(Also::says("serves", "Whom it serves", everyone));
+        shown.push(Also::says(SERVES, "Whom it serves", everyone));
     }
     shown.push(Also::says(BINDING, BOUND, digest.to_string()));
     Ok(shown)
@@ -497,10 +499,10 @@ pub(crate) fn shown_too(
 /// What a confirmation of `decl` shows of the credential whose place is taken
 /// by the one that is stored, if it takes any. Any other operation shows
 /// nothing of this.
-pub(crate) fn replacing(
+pub(crate) fn replacing<'x>(
     core: &Core,
-    rows: &Rows<'_, '_>,
-    found: &Found,
+    tx: &impl Tx<'x>,
+    basis: &Basis,
     decl: &OpDecl,
     asked: Arguments<'_>,
 ) -> Result<Stands, Refusal> {
@@ -508,10 +510,12 @@ pub(crate) fn replacing(
         return Ok(Stands::default());
     }
     let args: VaultPutArgs = read(asked)?;
-    let bound = binding(core.store.home(), found.athanor, &args);
+    let own = core.enter(tx, basis).map_err(|why| why.at(Stage::Fresh))?;
+    let bound = binding(core.store.home(), own.athanor(), &args);
     let bound = bound.map_err(|why| why.at(Stage::Fresh))?;
-    let (held, now) = stored(rows, &args, &bound)?;
-    let taken = instead(rows, held.as_ref(), &now, GONE);
+    let rows = core.rows(tx);
+    let (held, now) = stored(&rows, &args, &bound)?;
+    let taken = stored_instead(core, &rows, &tx.read_athanor(&own), held.as_ref(), &now);
     taken.map_err(|why| why.at(Stage::Fresh))
 }
 
@@ -760,7 +764,9 @@ impl VaultHandlers for Sanctum {
                 let signed = call.consume_confirmation(tx)?;
                 let (held, row) = stored(&rows, args, &binding)?;
                 // It takes the place of what its person was shown it does.
-                signed.holds_for(&instead(&rows, held.as_ref(), &row, GONE)?)?;
+                let own = tx.read_athanor(&grant);
+                let instead = stored_instead(&core, &rows, &own, held.as_ref(), &row)?;
+                signed.holds_for(&instead)?;
                 let now = tx.now().0;
                 vault::make_room(&rows, grant.athanor(), args.entry, &args.name, now)?;
                 if let Some(held) = &held {
