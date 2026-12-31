@@ -26,18 +26,15 @@ import { fileURLToPath } from "node:url";
 
 import { theirs, until } from "../../web/prism/test/browser.mjs";
 import { machine } from "./machine.mjs";
+import { TOO_SLOW } from "./stores.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 /** Where the browser that has the passkey is asked, on this computer alone. */
 const DEVTOOLS = "127.0.0.1:9222";
 
-/** What the system's browser is shown in place of the account's page: the way back to the app, which is taken by itself where the browser lets a page do that. */
+/** What the system's browser is shown in place of the account's page. */
 const HANDS_ON = `<!doctype html><title>Sign in</title><h1>The account's page is open in another browser</h1><script>
-fetch("/proof/asks", { method: "POST", body: location.hash.slice(1) }).then((answer) => answer.text()).then((link) => {
-  const back = Object.assign(document.createElement("a"), { href: link, textContent: "Return to the CYFR app" });
-  document.body.append(back);
-  back.click();
-});
+fetch("/proof/asks", { method: "POST", body: location.hash.slice(1) }).then((answer) => answer.text()).then((link) => location.replace(link));
 </script>`;
 
 /** Serves the account pages at a port of this computer's, as `accounts`, and gives the system's browser, whose name for itself `isSystems` knows, the page above. */
@@ -131,11 +128,30 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
     const { hand } = person;
     browser = spawn(system.chrome, ["--headless=new", `--remote-debugging-port=${DEVTOOLS.split(":")[1]}`, `--user-data-dir=${join(scratch, "browser")}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: "ignore" });
     let pictured = 0;
+    /** What was pressed last. */
+    let pressed;
     const desk = {
       /** Its homes run on processors that are emulated. */
       isEmulated: true,
-      sees: (what, of = "prism") => hand("sees", of, what),
-      presses: (role, called, of = "prism") => hand("presses", of, role, called),
+      /**
+       * They look for `what`. A home whose processors are emulated may be too
+       * slow for what they asked for last. Then it says so, and they press for
+       * it again.
+       */
+      async sees(what, of = "prism") {
+        for (let tries = 1; ; tries++) {
+          try {
+            return await hand("sees", of, what);
+          } catch (why) {
+            if (tries === 3 || !(await hand("shows", of)).includes(TOO_SLOW)) throw why;
+            await hand("presses", ...pressed);
+          }
+        }
+      },
+      presses(role, called, of = "prism") {
+        pressed = [of, role, called];
+        return hand("presses", ...pressed);
+      },
       types: (role, called, words) => hand("types", "prism", role, called, words),
       /** Answers the card that stands with `label`, once its end has been read. */
       async answers(label) {

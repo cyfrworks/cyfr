@@ -2,26 +2,57 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-#   tests/prism-app-proof/packages.sh FOLDER
+#   tests/prism-app-proof/packages.sh [--debug] FOLDER ours|taken...
 #
-# Makes both packages proof.mjs takes on Linux, of this checkout: FOLDER/cyfr.deb,
-# and FOLDER/taken.deb, whose application was taken over (`taken/`). The app is
-# compiled twice, since it holds its documents. It needs what
-# apps/prism/package/linux/package.sh does, on the Ubuntu that says.
+# Makes the packages that proof.mjs takes, of this checkout and for the system
+# it runs on: `ours`, as a person is given it but for the signature, and
+# `taken`, the same with an application that was taken over (`taken/`). Each is
+# FOLDER/<which>.deb, .dmg or .exe. The app holds its documents, so each is a
+# compile of its own.
+#
+# The documents are there already (npm run build --prefix web/prism), and so is
+# what packs them (npm ci --prefix apps/prism/package). On Linux it needs what
+# apps/prism/package/linux/package.sh does. A Mac has Bash 3.2, to which an
+# array of nothing is not set.
 set -euo pipefail
-[ "$#" -eq 1 ] || { echo "usage: $0 FOLDER" >&2; exit 64; }
-folder=$(realpath -m "$1")
-root="$(cd "$(dirname "$0")/../.." && pwd)"
-native="$root/web/prism/native"
+usage() { echo "usage: $0 [--debug] FOLDER ours|taken..." >&2; exit 64; }
+kind=release debug=()
+if [ "${1:-}" = --debug ]; then kind=debug debug=(--debug); shift; fi
+[ "$#" -ge 2 ] || usage
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+mkdir -p "$1"
+folder=$(cd "$1" && pwd)
+shift
+for which in "$@"; do case "$which" in ours | taken) ;; *) usage ;; esac; done
+
+package=$root/apps/prism/package native=$root/web/prism/native
+made=${CARGO_TARGET_DIR:-$root/apps/prism/target}/$kind
 work=$(mktemp -d)
-cp -a "$native" "$work/ours"
-trap 'rm -rf "$native"; cp -a "$work/ours" "$native"; rm -rf "$work"' EXIT
-mkdir -p "$folder"
-packs() {
-  cargo build --manifest-path "$root/apps/prism/Cargo.toml" --locked -p prism
-  strip --strip-debug -o "$work/prism" "${CARGO_TARGET_DIR:-$root/apps/prism/target}/debug/prism"
-  "$root/apps/prism/package/linux/package.sh" "$work/prism" "$folder/$1.deb" "$work/$1.rpm"
-}
-packs cyfr
-node "$root/tests/prism-app-proof/taken/build.mjs" "$native"
-packs taken
+cp -R "$native" "$work/native"
+restores() { rm -rf "$native"; cp -R "$work/native" "$native"; rm -rf "$work"; }
+trap restores EXIT
+
+for which in "$@"; do
+  rm -rf "$native"
+  cp -R "$work/native" "$native"
+  [ "$which" = ours ] || node "$root/tests/prism-app-proof/taken/build.mjs" "$native"
+  case "$(uname -s)" in
+    Linux)
+      "$package/tauri.sh" build ${debug[@]+"${debug[@]}"} --no-bundle -- --locked
+      strip --strip-debug -o "$work/prism" "$made/prism"
+      "$package/linux/package.sh" "$work/prism" "$folder/$which.deb" "$work/$which.rpm"
+      ;;
+    Darwin)
+      "$package/tauri.sh" build ${debug[@]+"${debug[@]}"} --bundles app --no-sign -- --locked
+      mkdir "$work/$which"
+      ditto "$made/bundle/macos/CYFR.app" "$work/$which/CYFR.app"
+      hdiutil create -quiet -volname CYFR -srcfolder "$work/$which" -format UDZO "$folder/$which.dmg"
+      ;;
+    *)
+      "$package/tauri.sh" build ${debug[@]+"${debug[@]}"} --no-bundle -- --locked
+      rm -rf "$made/bundle/nsis"
+      "$package/tauri.sh" bundle ${debug[@]+"${debug[@]}"} --bundles nsis --config ../package/links.json --no-sign
+      mv "$made"/bundle/nsis/*.exe "$folder/$which.exe"
+      ;;
+  esac
+done
