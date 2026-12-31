@@ -61,6 +61,8 @@ function rings(store = new FakeStore()) {
   const homes: Home[] = [];
   const assetReads: { thread: string; blob: string; from?: number }[] = [];
   const transferred: number[] = [];
+  /** What this kernel sent its home, whoever else is there. */
+  const carried: { t: string; op?: string; stream?: string }[] = [];
   const clock = { after: (ms: number, run: () => void) => setTimeout(run, ms), cancel: (timer: unknown) => clearTimeout(timer as NodeJS.Timeout) };
   const { port1: kernelEnd, port2: appEnd } = new MessageChannel();
   const assets = new Assets((body, signal) => {
@@ -78,7 +80,7 @@ function rings(store = new FakeStore()) {
       socket.onopen = heard.open;
       socket.onmessage = (event) => heard.message(event.data);
       socket.onclose = heard.close;
-      return socket;
+      return { send: (text) => (carried.push(JSON.parse(text)), socket.send(text)), close: () => socket.close() };
     },
     {
       ready(ready) {
@@ -154,7 +156,7 @@ function rings(store = new FakeStore()) {
     appEnd.close();
   };
   ends.push(end);
-  return { sync, confirmations, forms, dialog, left, sys, app, homes, assetReads, transferred, store, answer, end, ready };
+  return { sync, confirmations, forms, dialog, left, sys, app, homes, assetReads, transferred, carried, store, answer, end, ready };
 }
 
 /** What the account's pages would send back for what they were handed. */
@@ -177,15 +179,13 @@ test("the kernel's bytes are those of all of its script, with what is generated 
 });
 
 test("the application may not reach what is the kernel's alone, over a real port", async () => {
-  const { app, end } = rings();
-  const before = home.heard.length;
+  const { app, carried, end } = rings();
   for (const op of ["vault.intake", "vault.put", "channel.pair", "system.settle", "share.create"] as const) {
     await assert.rejects(app.call(op as never, {} as never), (why: unknown) => why instanceof Refused && why.refusal.reason === "kernel_only", op);
   }
   const ended = new Promise((resolve) => app.sub("system.cards" as never, {} as never, { item() {}, end: resolve }));
   assert.equal(await ended, "refused");
   await app.call("thread.stop", { thread: "thr_01a09fee-045b-770b-b745-a62792bb8798" });
-  const carried = home.heard.slice(before).map((text) => JSON.parse(text));
   assert.deepEqual(carried.filter(({ t }) => t === "call").map(({ op }) => op), ["thread.stop"]);
   assert.deepEqual(carried.filter(({ t }) => t === "sub").map(({ stream }) => stream), ["system.cards"]);
   end();
@@ -460,8 +460,7 @@ test("a numbered browser envelope refusal settles calls and streams over the por
 });
 
 test("the browser's HostBridge answers canvas assets with transferred bytes while the kernel reads them over HTTP", async () => {
-  const { app, homes, assetReads, transferred, end } = rings();
-  const before = home.heard.length;
+  const { app, homes, assetReads, transferred, carried, end } = rings();
   const { threads: { threads } } = await app.call("thread.list", {});
   const thread = threads.find(({ kind }) => kind === "daily")?.id;
   assert.ok(thread);
@@ -484,7 +483,6 @@ test("the browser's HostBridge answers canvas assets with transferred bytes whil
     assert.deepEqual(transferred, assets.map(() => 0));
     assert.deepEqual(assetReads, assets.map(({ blob }) => ({ thread, blob })));
 
-    const carried = home.heard.slice(before).map((text) => JSON.parse(text));
     assert.deepEqual(carried.filter(({ t }) => t === "call").map(({ op }) => op), ["thread.list", "canvas.read"]);
     assert.ok(carried.every(({ t, op, stream }) => t !== "frame" && !/^(?:frame|layout)\./.test(op ?? stream ?? "")));
 
