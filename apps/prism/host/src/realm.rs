@@ -1625,7 +1625,7 @@ impl Homes {
             HostAct::OpenLink(page) => {
                 let facts = vec![Fact {
                     label: "Address".to_owned(),
-                    value: page.host().to_owned(),
+                    value: page.site().to_owned(),
                     untrusted: true,
                 }];
                 self.question(home, asker, (Asks::OpenLink, facts), Some(page), now, acts);
@@ -1741,11 +1741,16 @@ impl Homes {
     }
 
     /// What the host did for a request came to.
-    pub fn replied(&mut self, asker: Asker, came: Result<Reply, Fault>) -> Vec<Act> {
+    pub fn replied(&mut self, asker: Asker, came: Result<Reply, GateRejection>) -> Vec<Act> {
         let mut acts = Vec::new();
         match came {
             Ok(reply) => self.reply(asker, &reply, &mut acts),
-            Err(fault) => self.refuse(asker, fault, &mut acts),
+            Err(refusal) => {
+                if let Some(realm) = self.asker_realm(asker) {
+                    let ret = realm.bridge.answer(asker.id, &Err(refusal));
+                    realm.says(ret, &mut acts);
+                }
+            }
         }
         acts
     }

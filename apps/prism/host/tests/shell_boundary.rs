@@ -611,6 +611,9 @@ fn the_shell_carries_out_what_the_host_decides() {
     assert!(state.contains("env!(\"CYFR_RELEASE\")"));
     for (file, source) in sources() {
         assert!(!source.contains("CARGO_PKG_VERSION"), "{file}");
+        // Registered, the opener has a script of its own in every document.
+        assert!(!source.contains("tauri_plugin_opener::init"), "{file}");
+        assert!(!source.contains("tauri_plugin_opener::Builder"), "{file}");
     }
     let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../Cargo.toml");
     assert!(prism_host::release::declared(&text(&tree)).is_some());

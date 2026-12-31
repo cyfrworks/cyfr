@@ -10,5 +10,5 @@ use prism_host::refusals::Fault;
 use crate::Shell;
 
 pub(crate) fn pick(shell: &Shell, asker: Asker, _accept: &[String], _many: bool) {
-    shell.with(|homes, _| homes.replied(asker, Err(Fault::NotGranted)));
+    shell.with(|homes, _| homes.replied(asker, Err(Fault::NotGranted.rejection())));
 }
