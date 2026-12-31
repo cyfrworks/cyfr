@@ -588,8 +588,7 @@ fn a_move_is_refused_by_its_name_and_nothing_is_said_of_a_key() {
 }
 
 /// What is said of a folder goes by what is there of it. The stand-in that the
-/// hosting daemon's tests have in the place of this program is held to the same
-/// (enterprise/internal/fakehome).
+/// hosting daemon's tests have in the place of this program is held to the same.
 #[test]
 fn each_folder_is_answered_for_as_the_vectors_have_it() {
     let vectors = prima::testkit::own_vectors("teller_transfer");
