@@ -5,6 +5,9 @@
 //! lock, and Touch ID or the Mac's password.
 
 use std::path::Path;
+use std::sync::Arc;
+
+use prism_host::outside::Clock;
 
 use crate::Platform;
 
@@ -14,6 +17,6 @@ mod quarantine;
 pub use clipboard::copy;
 pub use quarantine::came_from_elsewhere;
 
-pub fn open(_folder: &Path) -> Platform {
+pub fn open(_folder: &Path, _clock: Arc<dyn Clock>) -> Platform {
     crate::absent::open()
 }

@@ -15,6 +15,18 @@ use prism_host::prima::identity::grammar::Home;
 use prism_host::signin::Directory;
 use prism_host::transport::{Errand, Post, Program, Transport};
 
+/// Has whatever speaks TLS in this process do so by the one library that the
+/// homes have too, the updater among them. It is the first thing the program
+/// does: whoever asks before has none, and does not connect.
+///
+/// # Panics
+///
+/// Where another was provided before.
+pub fn provide() {
+    let provided = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    assert!(provided.is_ok(), "nothing else provides one");
+}
+
 pub struct Network {
     program: Arc<dyn Program>,
 }
@@ -43,4 +55,17 @@ impl Transport for Network {
     fn post(&self, _: &Home, _: &Post) {}
     fn abort(&self, _: &Home, _: Errand) {}
     fn renew(&self, _: &Home) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use rustls::NamedGroup;
+    use rustls::crypto::CryptoProvider;
+
+    #[test]
+    fn whatever_connects_offers_the_post_quantum_exchange_first() {
+        super::provide();
+        let provider = CryptoProvider::get_default().expect("one is provided");
+        assert_eq!(provider.kx_groups[0].name(), NamedGroup::X25519MLKEM768);
+    }
 }
