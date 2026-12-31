@@ -493,7 +493,7 @@ A native client holds one Ed25519 device key for its account, as `device.json` a
 | Platform | What the host watches |
 |---|---|
 | Windows *(Not built yet)* | Session-change notifications for lock, unlock, and sign-out, and power broadcasts for suspend and resume |
-| macOS | The window server, asked at each signature whether the screen is locked and whose session is shown; beside it the screen-lock and unlock notifications, sleep and wake, and the session resigning |
+| macOS | The window server, asked at each signature whether the screen is locked and whose session is shown. The notifications of the lock, the unlock, sleep, wake, and a switch of the user say when to look; what is remembered of them is a sleep, which cannot be asked, until 2 s after the wake, and a lock that the window server did not say |
 | Linux *(Not built yet)* | The login manager's lock, unlock, and prepare-for-sleep signals, and whether the session is the active one |
 | iOS *(Not built yet)* | Protected data becoming unavailable and available |
 | Android *(Not built yet)* | Screen off, user present, and the keyguard's own answer when asked |

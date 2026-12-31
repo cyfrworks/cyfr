@@ -12,26 +12,46 @@ private enum State: Int32 {
   case unknown, unlocked, locked, suspended
 }
 
+/// What the window server cannot be asked, as the notices said it last.
 private struct Noticed {
+  /// The screen was locked, and the window server did not say so.
   var isLocked = false
-  var isAsleep = false
+  /// Until when the Mac counts as asleep, by the time that it has run.
+  var asleepUntil: UInt64 = 0
 }
 
-/// What the notices said last.
 private let noticed = OSAllocatedUnfairLock(initialState: Noticed())
 
-/// How it stands now. The window server is asked each time. That the screen is
-/// locked goes by its word and by the notice of it, whichever says so.
+/// How long the Mac has run, in nanoseconds. It stands still in a sleep.
+private func hasRun() -> UInt64 { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
+
+/// How long after a wake the Mac still counts as asleep. Whether it asks its
+/// person to sign in is not settled any sooner.
+private let settlesIn: UInt64 = 2_000_000_000
+
+/// When it is looked again after a notice, in seconds: what the notice was of
+/// may not be so yet, or the window server may not have answered.
+private let looksAgainAfter: [TimeInterval] = [0.5, 2.5, 5]
+
+/// What the window server says of the session, or nothing.
+private func session() -> (isShown: Bool, isLocked: Bool)? {
+  guard let said = CGSessionCopyCurrentDictionary() as? [String: Any],
+    let isShown = said[kCGSessionOnConsoleKey] as? Bool
+  else { return nil }
+  // It is there while the screen is locked, and not otherwise.
+  let isLocked = said["CGSSessionScreenIsLocked"].map { $0 as? Bool != false } ?? false
+  return (isShown, isLocked)
+}
+
+/// How it stands now. The window server is asked each time.
 @_cdecl("prism_screen_state")
 func screenState() -> Int32 {
   let last = noticed.withLock { $0 }
-  let session = CGSessionCopyCurrentDictionary() as? [String: Any]
   let state: State =
-    if last.isAsleep {
+    if hasRun() < last.asleepUntil {
       .suspended
-    } else if let session, let isShown = session[kCGSessionOnConsoleKey] as? Bool {
-      isShown && !last.isLocked && session["CGSSessionScreenIsLocked"] as? Bool != true
-        ? .unlocked : .locked
+    } else if let session = session() {
+      session.isShown && !session.isLocked && !last.isLocked ? .unlocked : .locked
     } else {
       .unknown
     }
@@ -47,14 +67,33 @@ private final class Watch: NSObject, Sendable {
 
   private func note(_ change: @Sendable (inout Noticed) -> Void) {
     noticed.withLock(change)
-    changed()
+    looks()
+    looksAgain()
   }
 
-  @objc func locked() { note { $0.isLocked = true } }
-  @objc func unlocked() { note { $0.isLocked = false } }
-  @objc func sleeps() { note { $0.isAsleep = true } }
-  @objc func woke() { note { $0.isAsleep = false } }
-  @objc func switched() { changed() }
+  func looksAgain() {
+    for seconds in looksAgainAfter {
+      perform(#selector(looks), with: nil, afterDelay: seconds, inModes: [.common])
+    }
+  }
+
+  @objc func looks() { changed() }
+
+  @objc func locked() {
+    let isSaid = session()?.isLocked == true
+    note { $0.isLocked = !isSaid }
+  }
+
+  // Whoever unlocks it is there, whether or not the wake was told.
+  @objc func unlocked() { note { $0 = Noticed() } }
+  @objc func sleeps() { note { $0.asleepUntil = .max } }
+
+  @objc func woke() {
+    let settled = hasRun() + settlesIn
+    note { $0.asleepUntil = min($0.asleepUntil, settled) }
+  }
+
+  @objc func switched() { note { _ in } }
 }
 
 /// Kept for as long as the program runs: a center does not keep whom it tells.
@@ -80,10 +119,14 @@ func screenWatch(_ changed: @escaping @convention(c) () -> Void) {
   let workspace = NSWorkspace.shared.notificationCenter
   for (name, selector) in [
     (NSWorkspace.willSleepNotification, #selector(Watch.sleeps)),
+    // Either says it, so that one that is lost leaves nothing asleep.
     (NSWorkspace.didWakeNotification, #selector(Watch.woke)),
+    (NSWorkspace.screensDidWakeNotification, #selector(Watch.woke)),
     (NSWorkspace.sessionDidResignActiveNotification, #selector(Watch.switched)),
     (NSWorkspace.sessionDidBecomeActiveNotification, #selector(Watch.switched)),
   ] {
     workspace.addObserver(told, selector: selector, name: name, object: nil)
   }
+  // What changed until here was told to nobody.
+  told.looksAgain()
 }
