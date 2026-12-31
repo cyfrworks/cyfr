@@ -501,8 +501,8 @@
         "prev": "sha256:fac041e061bf52bda7941cc94fbb8b7bec676464900e3026159857a8fcf57353",
         "protocol": "cyfr-identity/v2",
         "seq": 2,
-        "sig": "yO7KyI8jhhsyScJLXUzGhXChNcBMtngMWho-BjW34ByPRDB00r9ekItVWHV21mwbCUDhsqeRW8XqyUJpm0bZBA",
-        "signer": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4"
+        "signer": "recovery:sha256:6c571e46beaeff946514ff0c706ee9d50b65c656e1fc08dde3934b4f51de3557",
+        "sig": "r2cJhP8YPqqS1n2TSXF5ScGiyhmdGqtPgjhnJ7f3oJugX-ZgmCOGfxx__tPmdUUSEqIKqTr39z1sHB9mIi59Cg"
       }
     ],
     "identifiers": {

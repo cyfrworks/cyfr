@@ -63,7 +63,8 @@ operations:
       title: People
 
   # One commit ends everything the person had here: sessions, devices,
-  # seats, cards and shares, and suspends what acted for them.
+  # seats, cards and shares, those that others made with them by name among
+  # them, and suspends what acted for them.
   door.deny:
     summary: Let an account into this CYFR no more.
     effect: write
@@ -93,7 +94,7 @@ operations:
     comes_to: { denied: done }
     words:
       title: Remove from this CYFR
-      sentence: They are signed out everywhere. What they share and schedule stops. They leave every shared thread. Your one-to-one threads with them close, for you too. What they kept stays sealed.
+      sentence: They are signed out everywhere. What they share and schedule stops, and what others shared with them by name ends for good. They leave every shared thread. Your one-to-one threads with them close, for you too. What they kept stays sealed.
       labels: { account: Account }
 
   # A rule of the door for an account: it comes in when it next signs in. One

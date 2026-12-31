@@ -104,7 +104,7 @@ export const operations = {
       "labels": {
         "account": "Account"
       },
-      "sentence": "They are signed out everywhere. What they share and schedule stops. They leave every shared thread. Your one-to-one threads with them close, for you too. What they kept stays sealed.",
+      "sentence": "They are signed out everywhere. What they share and schedule stops, and what others shared with them by name ends for good. They leave every shared thread. Your one-to-one threads with them close, for you too. What they kept stays sealed.",
       "title": "Remove from this CYFR"
     }
   },

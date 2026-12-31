@@ -610,7 +610,7 @@ test("whoever is let in may be made an administrator or removed, whoever is not 
   const only = (nth: number, sentence: RegExp, found: string[]) => found.forEach((said, at) => (at === nth ? assert.match(said, sentence) : assert.equal(said, "")));
   assert.ok(says().every((said) => said === ""));
   only(0, /one-to-one threads with them close, for you too\. What they kept stays sealed/, await presses(0, deny));
-  only(1, /^They find what they kept, and what others still share with them works again\. What they shared does not, and what they scheduled stays paused.* A one-to-one thread can be started anew by either of the two once both are here, with what was said in it if that is still kept\.$/, await presses(1, "Let back in"));
+  only(1, /^They find what they kept, and what is shared with everyone here\. What others shared with them by name does not come back, nor does what they shared, and what they scheduled stays paused.* A one-to-one thread can be started anew by either of the two once both are here, with what was said in it if that is still kept\.$/, await presses(1, "Let back in"));
   only(1, /deleted for good/, await presses(1, erase));
   only(4, /^What they kept was erased, .* A one-to-one thread can be started anew by either of the two once both are here, with what was said in it if that is still kept\.$/, await presses(4, "Let back in"));
   // Of somebody who left nothing here, nothing is said to stay.
@@ -5938,7 +5938,7 @@ async function buildsIn(made: Page): Promise<void> {
   assert.deepEqual([offeredIn(row, "Reagent"), offeredIn(row, "Version")], [["Choose one", "r:local.http", "r:local.mine"], ["Choose one", "2.1.0", "2.0.4, in use"]]);
   await says(row, "Version", "2.0.4, in use");
 }
-const read = (path: string) => readFileSync(new URL(`../../../../seed/entries/local/s/cyfr/1.1.0/skills/builder/${path}`, import.meta.url), "utf8");
+const read = (path: string) => readFileSync(new URL(`../../../../seed/entries/local/s/cyfr/1.2.0/skills/builder/${path}`, import.meta.url), "utf8");
 const turns = async (count = 8) => { for (let turn = 0; turn < count; turn++) await settle(); };
 const rowOf = (on: Page, name: string) => on.classed("row").find((row) => row.tagged("strong")[0]?.textContent === name) as Page;
 const areaOf = (on: Page) => on.classed("source")[0] as Page;

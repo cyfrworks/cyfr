@@ -50,12 +50,12 @@ function stands({ admitted, state }: Member): HTMLElement[] {
 }
 
 /** What would come of removing somebody, and of letting them back in, by what the home has of them. */
-const REMOVES_YOU = "You are signed out everywhere. What you share and schedule stops. You leave every shared thread, and your one-to-one threads close. What you kept stays sealed until an administrator lets you back in.";
+const REMOVES_YOU = "You are signed out everywhere. What you share and schedule stops, and what others shared with you by name ends for good. You leave every shared thread, and your one-to-one threads close. What you kept stays sealed until an administrator lets you back in.";
 const REMOVES_NOTHING = "They cannot sign in any more. Nothing of theirs is kept here.";
 /** Such a thread is kept by itself, whatever became of what either of the two kept. */
 const PAIRS = "A one-to-one thread can be started anew by either of the two once both are here, with what was said in it if that is still kept.";
-const COMES_BACK = `They find what they kept, and what others still share with them works again. What they shared does not, and what they scheduled stays paused until they turn it on. Shared threads and administration do not come back by themselves. ${PAIRS}`;
-const BEGINS_ANEW = `What they kept was erased, and they begin anew. What others still share with them works again. ${PAIRS}`;
+const COMES_BACK = `They find what they kept, and what is shared with everyone here. What others shared with them by name does not come back, nor does what they shared, and what they scheduled stays paused until they turn it on. Shared threads and administration do not come back by themselves. ${PAIRS}`;
+const BEGINS_ANEW = `What they kept was erased, and they begin anew. What others shared with them by name does not come back. ${PAIRS}`;
 const KEEPS_OUT = "They cannot come in, by an invitation either.";
 /** What came of either, by how the home says they stand after it. */
 const REMOVED = { live: "", archived: "What they kept stays sealed until you let them back in.", purging: "What they kept is being erased.", erased: "Nothing of theirs is kept here." };

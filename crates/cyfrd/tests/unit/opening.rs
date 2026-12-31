@@ -752,7 +752,7 @@ async fn with_a_crew_s_scroll(folder: &Folder, shipped: &std::path::Path) -> pri
 
     let [mine, _] = both;
     let blobs = store.blobs(Arc::new(NoQuota));
-    let root = shipped.join("entries/local/s/cyfr/1.1.0");
+    let root = shipped.join("entries/local/s/cyfr/1.2.0");
     let (mut folders, mut kept) = (vec![root.join("skills")], 0);
     while let Some(within) = folders.pop() {
         for item in std::fs::read_dir(within).unwrap() {
@@ -796,7 +796,7 @@ async fn with_a_crew_s_scroll(folder: &Folder, shipped: &std::path::Path) -> pri
 /// How often the scroll that ships is in use in the home in `folder`, and
 /// whether `mine` is told all that it was, and this release's soul.
 fn has_scroll_and_is_told(folder: &Folder, mine: prima::AthanorId) -> (usize, bool) {
-    let scroll = "compendium_activations WHERE entry = 's:local.cyfr' AND version = '1.1.0'";
+    let scroll = "compendium_activations WHERE entry = 's:local.cyfr' AND version = '1.2.0'";
     let told = [
         "name = 'ada' AND text = 'You count twice.'",
         "name = 'rules' AND text = 'Be kind.'",

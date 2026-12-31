@@ -195,6 +195,7 @@ arca::statements! { SanctumTables;
     SHARES_OF = query "SELECT share_id, athanor_id, entry_id, audience_kind, audience, cap_each, cap_all, state, made_at, revision FROM sanctum_shares WHERE athanor_id = :athanor_id ORDER BY share_id";
     LIVE_SHARES_OF = query "SELECT share_id, athanor_id, entry_id, audience_kind, audience, cap_each, cap_all, state, made_at, revision FROM sanctum_shares WHERE athanor_id = :athanor_id AND state = 'live'";
     LIVE_SHARES_WITH = query "SELECT share_id, athanor_id, entry_id, audience_kind, audience, cap_each, cap_all, state, made_at, revision FROM sanctum_shares WHERE athanor_id = :athanor_id AND state = 'live' AND audience_kind = 'thread' AND audience = :shared_thread_id";
+    LIVE_SHARES_WITH_PERSON = query "SELECT share_id, athanor_id, entry_id, audience_kind, audience, cap_each, cap_all, state, made_at, revision FROM sanctum_shares WHERE state = 'live' AND audience_kind = 'person' AND audience = :person_id";
     SHARES_TO = query "SELECT share_id, athanor_id, entry_id, audience_kind, audience, cap_each, cap_all, state, made_at, revision FROM sanctum_shares WHERE state = 'live' AND (audience_kind = 'everyone' OR audience = :person_id OR audience IN (SELECT shared_thread_id FROM sanctum_seats WHERE person_id = :person_id)) ORDER BY share_id";
     ADD_SHARE = insert sanctum_shares (share_id, athanor_id, entry_id, audience_kind, audience, cap_each, cap_all, state, made_at, revision);
     SET_SHARE = update sanctum_shares set "audience_kind = :audience_kind, audience = :audience, cap_each = :cap_each, cap_all = :cap_all, state = :state, revision = revision + 1" where "share_id = :share_id";
@@ -1730,6 +1731,12 @@ impl Rows<'_, '_> {
             ("shared_thread_id", text(thread)),
         ];
         self.many(LIVE_SHARES_WITH, Binds(binds))
+    }
+
+    /// Every live share that is with `person` by name, whoever made it.
+    pub(crate) fn live_shares_with_person(&self, person: PersonId) -> Kept<Vec<ShareRow>> {
+        let binds = Binds(vec![("person_id", text(person))]);
+        self.many(LIVE_SHARES_WITH_PERSON, binds)
     }
 
     /// Every live share whose audience `person` may be of: with them, with
