@@ -86,6 +86,18 @@ impl Drop for Reached {
     }
 }
 
+/// Has whatever speaks TLS in this process do so by the one library that the
+/// homes have too, the updater among them. It is the first thing the program
+/// does: whoever asks before has none, and does not connect.
+///
+/// # Panics
+///
+/// Where another was provided before.
+pub fn provide() {
+    let provided = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    assert!(provided.is_ok(), "nothing else provides one");
+}
+
 struct Shared {
     program: Arc<dyn Program>,
     runtime: Handle,

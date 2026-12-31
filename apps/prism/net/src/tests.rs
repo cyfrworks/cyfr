@@ -26,8 +26,9 @@ use prism_host::testkit::{
 };
 use prism_host::transport::Telling;
 use rustls::client::WebPkiServerVerifier;
+use rustls::crypto::CryptoProvider;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-use rustls::{RootCertStore, ServerConfig};
+use rustls::{NamedGroup, RootCertStore, ServerConfig};
 use semver::Version;
 use serde_json::{Value as Json, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, BufReader, duplex};
@@ -735,6 +736,13 @@ async fn a_socket_says_and_hears_what_there_is_whole() {
 }
 
 // ----- Who is there.
+
+#[test]
+fn whatever_connects_offers_the_post_quantum_exchange_first() {
+    provide();
+    let provider = CryptoProvider::get_default().expect("one is provided");
+    assert_eq!(provider.kx_groups[0].name(), NamedGroup::X25519MLKEM768);
+}
 
 /// A home that shows a certificate of `name`'s, and whoever trusts that one.
 fn shows(name: &str) -> (TlsAcceptor, Trust) {
