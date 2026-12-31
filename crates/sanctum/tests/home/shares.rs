@@ -785,28 +785,109 @@ async fn a_card_holds_for_everybody_in_a_group_named_or_not() {
     home.shows(&me, anew, &["Group with @sam: “Studio”"]).await;
 }
 
-/// The name of whoever was removed is an administrator's to read, and the owner
-/// of a share with them can have it be with others all the same.
-#[tokio::test(start_paused = true)]
-async fn whoever_was_removed_is_nobody_by_name_on_a_card() {
-    let home = home();
-    let admin = home.alice().await;
-    let owner = testing::let_in(&home.sanctum, &bob()).await;
-    let him = home.signs_in(&bob()).await.unwrap().0;
-    let other = testing::carol();
-    let her = testing::let_in(&home.sanctum, &other).await;
-    let share = home.lends(owner, json!({ "person": her })).await;
-    home.directory.names(&other.identifier, "former-member");
-    testing::comes(&home.sanctum, her).await;
-    testing::reads_names(&home.sanctum).await;
-    super::door::keeps_out(&home, &admin, &other).await;
-    let args = json!({ "share": share, "audience": EVERYONE() });
-    let card = asked(home.audience_call(&him, raw(args.clone())).await);
-    let facts = home.card(&him, card).await.facts;
-    let before = facts.iter().find(|it| it.label == "Shared until now with");
-    assert_eq!(before.unwrap().value, "Somebody who is not here any more");
-    answer(home.signs(&him, &bob(), card).await);
-    answer(home.audience_call(&him, with(card, args)).await);
+/// What was shared with somebody by name is over once they go, whoever shared it
+/// and whichever way they went: back again, they have what is shared with
+/// everyone, what is shared with a thread they sit in then, and what they are
+/// given anew. What is shared with anyone else goes on.
+#[tokio::test]
+async fn what_is_shared_with_one_person_ends_for_good_as_they_go() {
+    for closes in [true, false] {
+        let home = home();
+        let admin = home.alice().await;
+        let (owner, carol) = (person_of(&admin), testing::carol());
+        let him = person_of(&home.bob_comes(&admin).await);
+        let her = testing::let_in(&home.sanctum, &carol).await;
+        let thread = home.group(&admin, &[him, her]).await;
+        let by_name = |whom: PersonId| json!({ "person": whom });
+        let ended = [
+            home.lends(owner, by_name(him)).await,
+            home.lends(her, by_name(him)).await,
+        ];
+        let stay = [
+            home.lends(owner, by_name(her)).await,
+            home.lends(owner, json!({ "thread": thread })).await,
+            home.lends(owner, EVERYONE()).await,
+        ];
+        for share in ended {
+            assert!(home.offered(him, share).await.is_some());
+        }
+        assert_eq!(home.uses(him).await, Ok(()));
+        // He lets his runs use the first of them for good.
+        assert_eq!(home.stands(&testing::by_device(him)).await.len(), 1);
+
+        goes_and_is_back(&home, &admin, &bob(), closes).await;
+        for share in ended {
+            assert_eq!(home.offered(him, share).await, None, "closes: {closes}");
+        }
+        assert!(home.stands(&testing::by_device(him)).await.is_empty());
+        for share in stay {
+            assert_eq!(home.offered(her, share).await, Some(owner));
+        }
+        // Whoever was removed has no seat; one whose account was closed has.
+        assert_eq!(home.offered(him, stay[1]).await.is_some(), closes);
+        assert_eq!(home.offered(him, stay[2]).await, Some(owner));
+        // Each owner sees theirs as any that ended, and it is changed no more.
+        for (whose, share) in [(&admin, ended[0]), (&testing::by_device(her), ended[1])] {
+            let listed = home.share_list(whose, json!({})).await;
+            let yours = listed["shares"]["yours"].as_array().unwrap();
+            let theirs = yours.iter().find(|it| it["share"] == json!(share)).unwrap();
+            assert_eq!(theirs["state"], "revoked");
+        }
+        let args = json!({ "share": ended[0], "audience": EVERYONE() });
+        let refused = why(home.audience_call(&admin, raw(args)).await);
+        assert_eq!(refused, at(Class::Conflict, "share_ended", Stage::Fresh));
+        let anew = home.lends(owner, by_name(him)).await;
+        assert_eq!(home.offered(him, anew).await, Some(owner));
+    }
+}
+
+/// A use that was allowed as they went is not made once they are back, and
+/// neither is a share its owner had signed for: whom it named was let in then.
+#[tokio::test]
+async fn what_was_under_way_for_somebody_who_went_is_over_when_they_are_back() {
+    for closes in [true, false] {
+        let home = home();
+        let admin = home.alice().await;
+        let him = person_of(&home.bob_comes(&admin).await);
+        home.lends(person_of(&admin), json!({ "person": him }))
+            .await;
+        assert_eq!(home.uses(him).await, Ok(()));
+        let allowed = async || match home.checks(to_send(him, asks())).await {
+            Checked::Allowed(allowed) => allowed,
+            Checked::Asked(_) | Checked::Refused(_) => panic!("he let it do that for good"),
+        };
+        // As it is sent: whether what was allowed may be attached still.
+        let goes = async |allowed| {
+            let (cards, store) = (home.sanctum.cards(), home.sanctum.store());
+            let read = store.write(Lane::Normal, move |tx| cards.stands(tx, &allowed));
+            read.await
+        };
+        assert_eq!(goes(allowed().await).await, Ok(()));
+        let before = allowed().await;
+        let key = lendable("OpenAI", KEY, 1);
+        testing::store(
+            &home.sanctum,
+            person_of(&admin),
+            CredentialKind::ApiKey,
+            key,
+        )
+        .await;
+        let args = json!({ "subject": KEY, "audience": { "person": him } });
+        let card = asked(home.share_call(&admin, raw(args.clone())).await);
+        answer(home.signs(&admin, &alice(), card).await);
+
+        goes_and_is_back(&home, &admin, &bob(), closes).await;
+        let refused = goes(before).await.unwrap_err();
+        assert_eq!(
+            refused.reason.as_str(),
+            "no_credential_fits",
+            "closes: {closes}"
+        );
+        let anew = asked(home.share_call(&admin, with(card, args.clone())).await);
+        assert_ne!(anew, card);
+        answer(home.signs(&admin, &alice(), anew).await);
+        answer(home.share_call(&admin, with(anew, args)).await);
+    }
 }
 
 /// Shares of one credential with one person are told apart by how often each

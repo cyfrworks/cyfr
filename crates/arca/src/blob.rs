@@ -353,6 +353,19 @@ const NOT_IN_PIECES: Refusal = Refusal::new(
     "This is read whole, and not in pieces.",
 );
 
+const UNREADABLE: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("store_unavailable"),
+    "The home could not read that just now.",
+);
+
+fn read_refusal(why: StoreError) -> Refusal {
+    match why {
+        StoreError::Unavailable => UNREADABLE,
+        other => other.into(),
+    }
+}
+
 /// How many bytes one piece of a blob is. The last is what is left.
 pub const PIECE_BYTES: usize = 131_072;
 
@@ -421,7 +434,7 @@ impl Blobs {
     pub async fn read(&self, blob: &BlobRef) -> Result<Vec<u8>, Refusal> {
         let blob = *blob;
         let found = self.store.handle(move |store: &Store| read(store, &blob));
-        found.await?.ok_or(NOT_THERE)
+        found.await.map_err(read_refusal)?.ok_or(NOT_THERE)
     }
 
     /// The piece `index` of a blob that was published and that somebody still
@@ -434,7 +447,7 @@ impl Blobs {
         let found = self
             .store
             .handle(move |store: &Store| piece(store, &object, index));
-        match found.await? {
+        match found.await.map_err(read_refusal)? {
             Piece::Read(bytes) => Ok(bytes),
             Piece::PastTheEnd => Err(NO_PIECE),
             Piece::Unlisted => Err(NOT_IN_PIECES),

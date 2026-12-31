@@ -79,6 +79,13 @@ pub(crate) fn revoke_all(core: &Core, tx: &WriteTx<'_>, athanor: AthanorId) -> R
     core.judge.end_all(&core.rows_mut(tx), athanor)
 }
 
+/// Ends every share that is with `person` by name, whoever made it, in that
+/// same commit: whoever comes back is given what they are given then. One with
+/// a thread or with everyone goes on, for those it is with.
+pub(crate) fn revoke_with(core: &Core, tx: &WriteTx<'_>, person: PersonId) -> Result<(), Refusal> {
+    core.judge.end_with(&core.rows_mut(tx), person)
+}
+
 /// The revision `share` is at, if `person` may use it in this transaction
 /// still: that very one, whatever else they could use in its place.
 pub(crate) fn stands(
@@ -129,6 +136,9 @@ pub(crate) trait Sharing: Send + Sync {
 
     /// Ends every share `athanor` made (`revoke_all`).
     fn end_all(&self, rows: &RowsMut<'_, '_>, athanor: AthanorId) -> Result<(), Refusal>;
+
+    /// Ends every share that is with `person` by name (`revoke_with`).
+    fn end_with(&self, rows: &RowsMut<'_, '_>, person: PersonId) -> Result<(), Refusal>;
 
     /// The credentials others share with `person` that they could use now,
     /// each with the share it is used by: those `shared` lets them into. A
@@ -190,6 +200,11 @@ impl Sharing for Live {
 
     fn end_all(&self, rows: &RowsMut<'_, '_>, athanor: AthanorId) -> Result<(), Refusal> {
         end_where(rows, athanor, |_| true)
+    }
+
+    fn end_with(&self, rows: &RowsMut<'_, '_>, person: PersonId) -> Result<(), Refusal> {
+        let live = rows.live_shares_with_person(person)?;
+        live.into_iter().try_for_each(|share| end(rows, share))
     }
 
     fn offered(

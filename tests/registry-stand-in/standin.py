@@ -93,6 +93,8 @@
 # already the one after its prev, with the current head. It decides every
 # refusal the vectors name that needs no signature: stale_head,
 # duplicate_key (it lists each log's kids from its entries), broken_link,
+# any entry that a device's key signs, and any but a `recover` for a log that
+# has one since its last recovery (wrong_signer),
 # an entry of the wrong kind for its route, wrong_directory (a genesis
 # naming another directory than its own), a passkey's maker (`aaguid`)
 # beside a device key or in another spelling, a body over 16 KiB (413),
@@ -308,7 +310,7 @@ class StandIn:
 
     def signed(self, raw, operation, body_keys):
         """The signed request's identifier and body, its fields checked and
-        its signature not."""
+        its signature not, but that no device's key signs one."""
         if len(raw) > MAX_BODY:
             raise registry_refusal(400, "REQUEST_MALFORMED")
         try:
@@ -326,6 +328,10 @@ class StandIn:
             raise registry_refusal(400, "REQUEST_MALFORMED")
         if not isinstance(body, dict) or sorted(body) != sorted(body_keys):
             raise registry_refusal(400, "REQUEST_MALFORMED")
+        with self.state.lock:
+            log = self.state.data["logs"].get(request["identifier"])
+            if log is not None and request["signer"] in self.devices(log):
+                raise registry_refusal(401, "BAD_SIGNATURE")
         return request["identifier"], body
 
     def about_tokens(self, raw, operation, grammar):
@@ -506,12 +512,31 @@ class StandIn:
                 raise Refused(409, {"error": "stale_head", "head": head})
             if entry["seq"] != len(log["hashes"]):
                 raise Refused(422, {"error": "unverified", "reason": "broken_link"})
+            # What a device's key signs is taken by no directory, and nothing but a
+            # recovery by a log that has such an entry from before.
+            if entry["signer"] in self.devices(log) or self.is_spoiled(log) and entry["kind"] != "recover":
+                raise Refused(422, {"error": "unverified", "reason": "wrong_signer"})
             kids = self.kids_after(log["kids"], entry)
             log["entries"].append(canonical)
             log["hashes"].append("sha256:" + sha256(canonical))
             log["kids"] = kids
             self.state.save()
             return self.wrote(identifier, log, len(log["hashes"]) - 1, "accepted")
+
+    @staticmethod
+    def devices(log):
+        """The kid of every device's key that an entry of the log ever named."""
+        entries = [json.loads(entry) for entry in log["entries"]]
+        named = [key for entry in entries for key in [entry.get("key"), *entry.get("keys", [])]]
+        return {key.get("kid") for key in named if isinstance(key, dict) and key.get("kind") == "device"}
+
+    @classmethod
+    def is_spoiled(cls, log):
+        """Whether a device's key signed an entry of the log since its last recovery."""
+        devices, spoiled = cls.devices(log), False
+        for entry in map(json.loads, log["entries"]):
+            spoiled = entry["kind"] != "recover" and (spoiled or entry["signer"] in devices)
+        return spoiled
 
     @staticmethod
     def kids_after(kids, entry):

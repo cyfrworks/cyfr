@@ -86,8 +86,8 @@ func TestWhatANodeSaysLastIsThereAfterTheFileIsOpenedAgain(t *testing.T) {
 		t.Errorf("opened again, it holds %+v", got)
 	}
 	must(t, s.Untrust(one.ID))
-	if s.Untrust(one.ID) == nil {
-		t.Error("it went twice")
+	if err := s.Untrust(one.ID); !errors.Is(err, ErrUntrusted) {
+		t.Errorf("it went twice: %v", err)
 	}
 	if got := nodes(t, s); !reflect.DeepEqual(got, []Node{two}) {
 		t.Errorf("it holds %+v", got)

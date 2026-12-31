@@ -151,6 +151,7 @@ fn identity_chains() {
             | Unfollowed::UnexpectedGenesis
             | Unfollowed::BrokenLink
             | Unfollowed::WrongSigner
+            | Unfollowed::DeviceSigned
             | Unfollowed::DuplicateKey => (None, None),
         };
         let said = |member: &str| error.get(member).and_then(Json::as_str);

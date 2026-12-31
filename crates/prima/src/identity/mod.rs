@@ -465,6 +465,9 @@ pub enum Unfollowed {
     BrokenLink,
     /// Whoever it names may not sign it, or did not.
     WrongSigner,
+    /// A listed device's key signed it, and changes nothing about an account.
+    /// The log is good again from a later `recover` on.
+    DeviceSigned,
     DuplicateKey,
 }
 
@@ -476,7 +479,7 @@ impl Unfollowed {
             Self::NotGenesis => "not_genesis",
             Self::UnexpectedGenesis => "unexpected_genesis",
             Self::BrokenLink => "broken_link",
-            Self::WrongSigner => "wrong_signer",
+            Self::WrongSigner | Self::DeviceSigned => "wrong_signer",
             Self::DuplicateKey => "duplicate_key",
         }
     }
@@ -495,6 +498,15 @@ pub struct Broken {
     pub why: Unfollowed,
 }
 
+/// What an entry that follows is to its log.
+enum By {
+    /// A listed device's key signed it, which spoils the log.
+    Device,
+    /// The recovery key replaced every key, which mends one.
+    Recover,
+    Other,
+}
+
 /// An account as its log leaves it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct State {
@@ -510,13 +522,41 @@ pub struct State {
 impl State {
     /// The account a whole log leaves.
     pub fn walk(log: &[Value], verifier: &dyn Verifier) -> Result<Self, Broken> {
-        let at = |index: usize| move |why| Broken { index, why };
-        let (first, rest) = log.split_first().ok_or(Unfollowed::Empty).map_err(at(0))?;
-        let mut state = Self::begin(first, verifier).map_err(at(0))?;
-        for (index, entry) in rest.iter().enumerate() {
-            state = state.extend(entry, verifier).map_err(at(index + 1))?;
+        let at = |why| Broken { index: 0, why };
+        let (first, rest) = log.split_first().ok_or(Unfollowed::Empty).map_err(at)?;
+        let begun = Self::begin(first, verifier).map_err(at)?;
+        begun.follow(rest, verifier).map_err(|broken| Broken {
+            index: broken.index + 1,
+            ..broken
+        })
+    }
+
+    /// The account after the entries `more`, the first of which is `Broken`'s
+    /// 0. An entry that a device's key signed spoils it until a later
+    /// `recover`, which replaces every key: what comes between is read, so that
+    /// the `recover` is reached, and an account that is spoiled at the end is
+    /// nobody's to use, for the last entry that spoiled it.
+    pub fn follow(&self, more: &[Value], verifier: &dyn Verifier) -> Result<Self, Broken> {
+        let mut state = self.clone();
+        let mut spoiled = None;
+        for (index, entry) in more.iter().enumerate() {
+            let by;
+            (state, by) = state
+                .extend(entry, verifier)
+                .map_err(|why| Broken { index, why })?;
+            spoiled = match by {
+                By::Recover => None,
+                By::Device => Some(index),
+                By::Other => spoiled,
+            };
         }
-        Ok(state)
+        match spoiled {
+            None => Ok(state),
+            Some(index) => Err(Broken {
+                index,
+                why: Unfollowed::DeviceSigned,
+            }),
+        }
     }
 
     /// The account a genesis begins.
@@ -544,8 +584,8 @@ impl State {
         Ok(state)
     }
 
-    /// The account after one more entry.
-    pub fn extend(&self, entry: &Value, verifier: &dyn Verifier) -> Result<Self, Unfollowed> {
+    /// The account after one more entry, and what that is to the log.
+    fn extend(&self, entry: &Value, verifier: &dyn Verifier) -> Result<(Self, By), Unfollowed> {
         let entry = Entry::read(entry)?;
         if matches!(entry.change, Change::Genesis { .. }) {
             return Err(Unfollowed::UnexpectedGenesis);
@@ -553,18 +593,26 @@ impl State {
         if entry.prev != Some(self.head) || Some(entry.seq) != self.seq.checked_add(1) {
             return Err(Unfollowed::BrokenLink);
         }
-        let may = match (entry.signer, &entry.change) {
-            (Signer::Recovery(_), _) | (Signer::Key(_), Change::AddKey { .. }) => true,
-            // A key ends another and never itself.
-            (Signer::Key(signer), Change::RemoveKey { kid }) => signer != *kid,
+        let by = match (entry.signer, &entry.change) {
+            (Signer::Recovery(_), Change::Recover { .. }) => By::Recover,
+            (Signer::Recovery(_), _) => By::Other,
+            // No key ends itself, and the recovery key alone recovers or adds
+            // another.
+            (Signer::Key(signer), Change::RemoveKey { kid }) if signer == *kid => {
+                return Err(Unfollowed::WrongSigner);
+            }
+            (Signer::Key(signer), Change::AddKey { .. } | Change::RemoveKey { .. }) => {
+                match self.key(&signer) {
+                    Some(Key::Passkey { .. }) => By::Other,
+                    Some(Key::Device { .. }) => By::Device,
+                    None => return Err(Unfollowed::WrongSigner),
+                }
+            }
             (
                 Signer::Key(_),
                 Change::Genesis { .. } | Change::Recover { .. } | Change::AddRecovery { .. },
-            ) => false,
+            ) => return Err(Unfollowed::WrongSigner),
         };
-        if !may {
-            return Err(Unfollowed::WrongSigner);
-        }
         self.signed(&entry, verifier)?;
         let mut state = Self {
             head: entry.hash(),
@@ -602,7 +650,7 @@ impl State {
                 state.recovery = recovery;
             }
         }
-        Ok(state)
+        Ok((state, by))
     }
 
     /// Whether the key `entry` names is listed and signed it, in its own

@@ -172,38 +172,14 @@ func (s *Store) Ended(home, node string) error {
 func (s *Store) Heed(c Credential, key ed25519.PublicKey, kept bool, shown [][]byte) error {
 	own := false
 	err := s.write(func(tx *sql.Tx) error {
-		err := isTrusted(tx, c.By, key)
-		var has string
-		if err == nil {
-			own, has, err = whose(tx, c.Home)
-		}
-		if err != nil {
-			return err
-		}
-		if has != "" && has != c.By {
-			return &Elses{c.Home, has}
-		}
-		if own {
+		was, err := heedable(tx, c, key, kept, shown)
+		if own = errors.Is(err, ErrOwn); own {
 			_, err := tx.Exec("UPDATE credentials SET live = 0, epoch = CASE term WHEN ? THEN max(epoch, ?) ELSE epoch END WHERE home_id = ? AND node_id = ? AND by_node = ? AND NOT ?",
 				c.Term, c.Epoch, c.Home, c.Node, c.By, c.Live)
 			return err
 		}
-		var was Credential
-		var is bool
-		if has == c.By {
-			// Nothing is kept here but by its word, since the home was to come here from it.
-			was, is, err = bound(tx, c.Home, c.Node)
-		} else {
-			was, is, err = word(tx, c.Home, c.Node, c.By, kept, shown)
-		}
 		if err != nil {
 			return err
-		}
-		if is && was.By != c.By {
-			was = was.passes(c.By)
-		}
-		if c.Term != was.Term || c.Epoch <= was.Epoch {
-			return &Behind{was.Term, was.Epoch}
 		}
 		// One that says no opening has not said which is its own.
 		says := c
@@ -216,6 +192,46 @@ func (s *Store) Heed(c Credential, key ed25519.PublicKey, kept bool, shown [][]b
 		return ErrOwn
 	}
 	return err
+}
+
+// Heedable fails as Heed would, and writes nothing down.
+func (s *Store) Heedable(c Credential, key ed25519.PublicKey, kept bool, shown [][]byte) error {
+	return s.write(func(tx *sql.Tx) error {
+		_, err := heedable(tx, c, key, kept, shown)
+		return err
+	})
+}
+
+// heedable fails unless what the node c.By says is to be heeded, and is what comes before it: what
+// that one said last, or that nothing is heard of it yet (passes).
+func heedable(tx *sql.Tx, c Credential, key ed25519.PublicKey, kept bool, shown [][]byte) (was Credential, err error) {
+	if err := isTrusted(tx, c.By, key); err != nil {
+		return was, err
+	}
+	own, has, err := whose(tx, c.Home)
+	is := false
+	switch {
+	case err != nil:
+	case own:
+		err = ErrOwn
+	case has == c.By:
+		// Nothing is kept here but by its word, since the home was to come here from it.
+		was, is, err = bound(tx, c.Home, c.Node)
+	case has != "":
+		err = &Elses{c.Home, has}
+	default:
+		was, is, err = word(tx, c.Home, c.Node, c.By, kept, shown)
+	}
+	if err != nil {
+		return was, err
+	}
+	if is && was.By != c.By {
+		was = was.passes(c.By)
+	}
+	if c.Term != was.Term || c.Epoch <= was.Epoch {
+		return was, &Behind{was.Term, was.Epoch}
+	}
+	return was, nil
 }
 
 // passes is the credential as the word of the node to comes to count in the place of c.By's:
