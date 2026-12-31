@@ -878,19 +878,24 @@ func TestAResizeReachesATerminalsProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { sp.Release(0) })
+	// The keeper's word that it made the spawn may come after what the process
+	// wrote, which has a connection of its own: nothing is asked of a spawn
+	// before that word.
+	made := false
 	read := func(want string) {
 		t.Helper()
 		var got []byte
-		for !bytes.Contains(got, []byte(want)) {
-			e := hear(t, sp)
-			if e.Kind != keeperclient.EventData {
-				if e.Kind == keeperclient.EventSpawned || e.Kind == keeperclient.EventAttached {
-					continue
-				}
+		for !made || !bytes.Contains(got, []byte(want)) {
+			switch e := hear(t, sp); e.Kind {
+			case keeperclient.EventSpawned:
+				made = true
+			case keeperclient.EventAttached:
+			case keeperclient.EventData:
+				got = append(got, e.Data...)
+				sp.Taken()
+			default:
 				t.Fatalf("waiting for %q after %q, heard %+v", want, got, e)
 			}
-			got = append(got, e.Data...)
-			sp.Taken()
 		}
 	}
 	read("ready")
