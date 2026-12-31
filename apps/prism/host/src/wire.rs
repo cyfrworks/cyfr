@@ -89,7 +89,7 @@ pub(crate) fn is_nothing(value: &Value) -> bool {
 pub struct Wiped(Value);
 
 /// That there is one and nothing of it: a value's own `Debug` says how long
-/// each text is, and a PIN's length is something to know.
+/// each text is, and how long a secret is, is something to know.
 impl std::fmt::Debug for Wiped {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("what was typed")
