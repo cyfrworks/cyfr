@@ -141,12 +141,17 @@ fn contexts(app: &AppHandle) -> tauri::Result<std::path::PathBuf> {
     Ok(app.path().app_cache_dir()?.join("contexts"))
 }
 
-/// Removes what a process before this one left, before there is a window.
+/// Removes what a process before this one left, before there is a window. What
+/// the engines put there is made by them, in a folder that is its person's
+/// alone.
 pub(crate) fn clear(app: &AppHandle) {
     #[cfg(any(target_os = "linux", windows))]
     if let Ok(contexts) = contexts(app) {
         // Where there is none, nothing was left.
-        let _ = std::fs::remove_dir_all(contexts);
+        let _ = std::fs::remove_dir_all(&contexts);
+        if let Some(Err(why)) = contexts.parent().map(prism_platform::own::folder) {
+            eprintln!("the engines' folder could not be made: {why}");
+        }
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     let _ = app;

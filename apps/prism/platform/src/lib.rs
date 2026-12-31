@@ -18,6 +18,7 @@ use prism_host::links::Sessions;
 use prism_host::lock::LockWatch;
 use prism_host::outside::Clock;
 
+pub mod own;
 #[cfg(any(target_os = "macos", windows, test))]
 mod sealed;
 #[cfg_attr(target_os = "linux", path = "linux/mod.rs")]
@@ -45,9 +46,11 @@ pub struct Platform {
     pub sessions: Option<Arc<dyn Sessions>>,
 }
 
-/// This device's own. What it keeps of a key is in `folder`, and `clock` is
-/// the host's: how long a person's presence lasts is counted by it.
+/// This device's own. What it keeps of a key is in `folder`, which is its
+/// person's alone from here on, and `clock` is the host's: how long a person's
+/// presence lasts is counted by it.
 pub fn open(folder: &Path, clock: Arc<dyn Clock>) -> Platform {
+    own::all_in(folder);
     system::open(folder, clock)
 }
 
