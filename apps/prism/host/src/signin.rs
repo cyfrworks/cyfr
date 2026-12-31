@@ -26,7 +26,7 @@ use prima::digest::Digest;
 use prima::identity::grammar::Address;
 use prima::identity::sign_in::fragment;
 use prima::identity::{Entry, Identifier, Key, State};
-use prima::json::{Members, Value, object};
+use prima::json::{Members, Value};
 use prima::words::titled;
 
 use crate::curves::Curves;
@@ -108,8 +108,8 @@ impl Pending {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
     pub identifier: Identifier,
-    /// What it is called, as the last reading of its log had it.
-    pub handle: String,
+    /// The name it holds, as far as that was read.
+    pub handle: Option<String>,
     pub seq: u64,
     pub head: Digest,
     /// Whether the person signed in and has not signed out since. Nothing is
@@ -117,14 +117,34 @@ pub struct Account {
     pub signed_in: bool,
 }
 
+/// What an account is called, which is shown to its person and decides
+/// nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Called {
+    Held(String),
+    /// It holds no name.
+    Nothing,
+    /// The registry did not say.
+    Unread,
+}
+
+impl Called {
+    /// The name there is once this was read after `known`.
+    fn after(&self, known: Option<&String>) -> Option<String> {
+        match self {
+            Self::Held(name) => Some(name.clone()),
+            Self::Nothing => None,
+            Self::Unread => known.cloned(),
+        }
+    }
+}
+
 /// What reading an account's log came to.
 #[derive(Debug, Clone)]
 pub enum Directory {
     Answered {
         log: Vec<Value>,
-        /// What the account is called, to be shown to its person. It is empty
-        /// for one that holds no name.
-        handle: String,
+        handle: Called,
     },
     /// The account is closed. Nobody signs that, and it may be open again.
     Closed,
@@ -663,7 +683,7 @@ impl SignIn {
                 let before = account.clone();
                 (account.seq, account.head) = (state.seq, state.head);
                 if let Directory::Answered { handle, .. } = directory {
-                    account.handle.clone_from(handle);
+                    account.handle = handle.after(before.handle.as_ref());
                 }
                 let is_new = *account != before;
                 is_new
@@ -785,7 +805,7 @@ impl SignIn {
         // nobody in.
         let account = Account {
             identifier: *account,
-            handle: handle.clone(),
+            handle: handle.after(held.and_then(|it| it.handle.as_ref())),
             seq: state.seq,
             head: state.head,
             signed_in: self.is_signed_in(),
@@ -904,22 +924,28 @@ impl SignIn {
 /// The record an account is kept in on the device.
 impl Account {
     pub fn to_json(&self) -> Value {
-        object([
-            ("identifier", self.identifier.to_string().as_str().into()),
-            ("handle", self.handle.as_str().into()),
-            ("seq", self.seq.into()),
-            ("head", self.head.to_string().as_str().into()),
-            ("signed_in", Value::Bool(self.signed_in)),
-        ])
+        let mut members = Members::from([
+            (
+                "identifier".to_owned(),
+                self.identifier.to_string().as_str().into(),
+            ),
+            ("seq".to_owned(), self.seq.into()),
+            ("head".to_owned(), self.head.to_string().as_str().into()),
+            ("signed_in".to_owned(), Value::Bool(self.signed_in)),
+        ]);
+        if let Some(handle) = &self.handle {
+            members.insert("handle".to_owned(), handle.as_str().into());
+        }
+        Value::Object(members)
     }
 
     pub fn read(value: &Value) -> Result<Self, Unfit> {
         let fields = Fields::of(value, "account")?;
-        let all = ["identifier", "handle", "seq", "head", "signed_in"];
-        fields.only("account", &all, &[])?;
+        let all = ["identifier", "seq", "head", "signed_in"];
+        fields.only("account", &all, &["handle"])?;
         Ok(Self {
             identifier: fields.need("identifier", |it| Identifier::parse(it.as_text()?))?,
-            handle: fields.need("handle", Value::as_text)?.to_owned(),
+            handle: fields.may("handle", |it| Some(it.as_text()?.to_owned()))?,
             seq: fields.need("seq", Value::as_integer)?,
             head: fields.need("head", |it| Digest::parse(it.as_text()?).ok())?,
             signed_in: fields.need("signed_in", Value::as_bool)?,
