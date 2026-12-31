@@ -396,13 +396,19 @@ type app struct {
 	from  *bufio.Reader
 	ended chan error
 	http  *http.ClientConn
+	by    *Dialer // what the program dials by, once it has begun
 }
 
 func newApp(t *testing.T) *app {
 	in, say := io.Pipe()
 	hear, out := io.Pipe()
 	a := &app{t: t, in: say, from: bufio.NewReader(hear), ended: make(chan error, 1)}
-	go func() { a.ended <- carry(in, out, onLoopback) }()
+	go func() {
+		a.ended <- carry(in, out, func(l link.Link, k key.NodePrivate) (d *Dialer, err error) {
+			a.by, err = onLoopback(l, k)
+			return a.by, err
+		})
+	}()
 	t.Cleanup(func() { say.Close(); hear.Close() })
 	return a
 }
@@ -494,19 +500,22 @@ func TestTheAppIsCarried(t *testing.T) {
 	if back, _ := hearsMore.ReadString('\n'); back != "four\n" {
 		t.Errorf("the other connection heard %q", back)
 	}
-	// What the CYFR did not end is no end.
-	s.stop()
-	d := make(chan error, 1)
-	go func() { _, err := io.ReadAll(hearsMore); d <- err }()
-	a.in.Close()
+	// What the CYFR did not end is no end, and the pipe goes on.
+	a.by.renew(a.by.current())
+	broken := make(chan error, 1)
+	go func() { _, err := io.ReadAll(hearsMore); broken <- err }()
 	select {
-	case err := <-d:
+	case err := <-broken:
 		if err == nil {
 			t.Error("a connection that broke looked ended")
 		}
 	case <-time.After(20 * time.Second):
-		t.Error("a connection outlived the pipe")
+		t.Error("a connection outlived what it went through")
 	}
+	if third, _ := a.connects(host); third.StatusCode != 200 {
+		t.Errorf("afterwards the app was answered %d", third.StatusCode)
+	}
+	a.in.Close()
 	select {
 	case err := <-a.ended:
 		if err != nil {
