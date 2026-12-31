@@ -215,13 +215,22 @@ async fn a_turn_ends_what_starts_by_itself_as_its_person_allows_each_time() {
         let card = home.is_asked(&turn, named, args.clone()).await;
         let shown = home.cards().await.pop().unwrap();
         assert_eq!((shown.card, shown.title.as_str()), (card, title));
+        // A feed has a name of its own, and no id.
+        let named_as = match kind {
+            StandingKind::Schedule | StandingKind::Webhook => format!("\"{called}\" ({id})"),
+            _ => id,
+        };
         let facts = shown.facts.iter().skip(1);
         let facts: Vec<_> = facts
             .map(|it| (it.label.as_str(), it.value.as_str()))
             .collect();
         assert_eq!(
             facts,
-            [(label, id.as_str()), ("Called", called), ("Starts", does)]
+            [
+                (label, named_as.as_str()),
+                ("Called", called),
+                ("Starts", does)
+            ]
         );
 
         home.says(card, Verdict::AllowOnce).await.unwrap();

@@ -122,7 +122,7 @@ impl Record for Schedule {
 impl Schedule {
     /// What a turn's person is asked before it is ended.
     fn ending(&self, opus: &Opus, rows: &AthanorRead<'_, '_>) -> Result<About, arca::StoreError> {
-        let of = (self.id, self.id.to_string());
+        let of = self.itself();
         let set = (&self.title, &self.when, &self.starts);
         let starts = triggers::named(opus, rows, &self.starts);
         triggers::ending(of, &self.title, &starts, set)

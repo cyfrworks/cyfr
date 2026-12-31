@@ -150,22 +150,19 @@ pub(crate) fn person(rows: &Rows<'_, '_>, person: PersonId, reader: PersonId) ->
     Ok(whom(&person.to_string(), name.as_deref(), &alike))
 }
 
-/// Whoever reads what is said in the thread `id`, as `reader`, who is asked about
-/// it, is told: themselves, the first few of the others and how many more.
-pub(crate) fn readers(rows: &Rows<'_, '_>, id: SharedThreadId, reader: PersonId) -> Kept<String> {
-    let (own, others): (Vec<_>, Vec<_>) = rows
-        .seats(id)?
-        .into_iter()
-        .map(|seat| seat.person)
-        .partition(|other| *other == reader);
+/// Everybody who reads what is said in the thread `id`, by what each is called to
+/// `reader`, who is asked about it: "You" first, and the others in the order of
+/// their ids.
+pub(crate) fn readers(
+    rows: &Rows<'_, '_>,
+    id: SharedThreadId,
+    reader: PersonId,
+) -> Kept<Vec<String>> {
+    let seats = rows.seats(id)?.into_iter().map(|seat| seat.person);
+    let (own, others): (Vec<_>, Vec<_>) = seats.partition(|other| *other == reader);
     let own = own.iter().map(|_| Ok("You".to_owned()));
-    let few = others.iter().take(FEW);
-    let few = own.chain(few.map(|other| person(rows, *other, reader)));
-    let named = few.collect::<Kept<Vec<_>>>()?.join(", ");
-    Ok(match others.len().saturating_sub(FEW) {
-        0 => named,
-        more => format!("{named} and {more} more"),
-    })
+    own.chain(others.into_iter().map(|other| person(rows, other, reader)))
+        .collect()
 }
 
 /// What a thread is told from another by: what it is, its title as it is read,

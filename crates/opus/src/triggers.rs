@@ -590,14 +590,14 @@ pub(crate) fn about(
 /// The same of whether `id` is ended, which its person calls `called` and has
 /// start `starts`. What that is given is not shown.
 pub(crate) fn ending(
-    (id, on): (StandingId, String),
+    (id, on): (StandingId, (String, Option<String>)),
     called: &str,
     starts: &str,
     set: impl serde::Serialize,
 ) -> Read<About> {
     let mut facts = Fact::whole("Called", called);
     facts.extend(Fact::whole("Starts", starts));
-    about((on, None), None, (id, set), facts)
+    about(on, None, (id, set), facts)
 }
 
 /// What a turn's person is asked before `id` starts nothing, or goes on, as it

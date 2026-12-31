@@ -235,6 +235,21 @@ const MORE_THAN_A_CARD: Refusal = Refusal::new(
      at once.",
 );
 
+/// The same of what so many people read that one card cannot name them all: a
+/// person says yes to exactly those who read it.
+fn too_many_read(all: usize) -> Refusal {
+    Refusal {
+        class: Class::InvalidArgument,
+        reason: Reason::new("audience_not_shown"),
+        message: format!(
+            "{all} people read there, more than one card can name, so nobody was asked and \
+             nothing was done. Do it where fewer read."
+        )
+        .into(),
+        stage: MORE_THAN_A_CARD.stage,
+    }
+}
+
 /// The one fact of a line that every chat of its person is told.
 const ASKED_FROM: &str = "Asked from";
 
@@ -2577,8 +2592,18 @@ fn shown(
     };
     // One more for each thing that allowing it always would allow.
     let about = best.about.iter().map(|it| pieces("", it).count());
-    if facts.len() + about.sum::<usize>() > MAX_FACTS || !facts.iter().all(bounded) {
-        return Err(MORE_THAN_A_CARD);
+    let takes = facts.len() + about.sum::<usize>();
+    if takes > MAX_FACTS || !facts.iter().all(bounded) {
+        // Where it is for how many read there, that is said.
+        let readers = facts.iter().filter(|it| is_of(&it.label, flow::READ_BY));
+        let (of_them, all) = readers.fold((0, 0), |(facts, all), fact| {
+            (facts + 1, all + fact.value.split(", ").count())
+        });
+        return Err(if of_them > 1 && takes - of_them < MAX_FACTS {
+            too_many_read(all)
+        } else {
+            MORE_THAN_A_CARD
+        });
     }
     let bound = best.offer.as_ref().map(|it| bound(&it.entry)).transpose()?;
     let about = best.about.iter();

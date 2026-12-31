@@ -126,7 +126,7 @@ impl Feed {
 
     /// What a turn's person is asked before it is ended.
     fn ending(&self) -> Result<About, arca::StoreError> {
-        let of = (self.id, self.binding.name.clone());
+        let of = (self.id, (self.binding.name.clone(), None));
         let starts = self.binding.starts(&self.version);
         triggers::ending(of, &self.binding.label, &starts, self.so())
     }
