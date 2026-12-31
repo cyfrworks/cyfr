@@ -32,3 +32,4 @@ LEFT JOIN canvas_history h
 
 DROP TABLE canvas_gone;
 ALTER TABLE canvas_gone_next RENAME TO canvas_gone;
+CREATE INDEX canvas_gone_by_revision ON canvas_gone (scope_id, thread_id, revision);

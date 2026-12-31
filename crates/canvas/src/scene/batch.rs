@@ -140,6 +140,63 @@ pub(crate) fn apply(
     draft.done()
 }
 
+/// Every node that is not there and that `batch` goes by: it may say that they
+/// are gone, and since when. Where it undoes, those that `kept` names, and all
+/// that it is about: one of that id that is there may be another.
+pub(crate) fn asks_gone(doc: &Doc, batch: &Checked, kept: &Kept) -> BTreeSet<NodeId> {
+    let (mut asked, mut about) = (Vec::new(), BTreeSet::new());
+    let named = |what: &str, value: &Json| {
+        let holding = kinds::holding(what, value)?;
+        NodeId::parse(holding.node).ok()
+    };
+    for op in batch.ops() {
+        let (own, at, align, is) = match op {
+            Op::Add(add) => (None, add.at.as_ref(), add.align_to.as_ref(), Some(&add.is)),
+            Op::Set(set) => (
+                Some(&set.node),
+                None,
+                set.align_to.as_ref(),
+                set.to.as_ref(),
+            ),
+            Op::Place(place) => (Some(&place.node), Some(&place.at), None, None),
+            Op::Remove(node) => (Some(node), None, None, None),
+            Op::Bring(_) | Op::Undo(_) => continue,
+        };
+        let at = at.into_iter().flat_map(|it| [&it.inside, &it.after]);
+        let ids = own.into_iter().chain(at.flatten());
+        let ids = ids.chain(align.map(|it| &it.node));
+        asked.extend(ids.filter_map(|it| NodeId::parse(it).ok()));
+        if let Some((_, props)) = is.and_then(kinds::untyped) {
+            asked.extend(kinds::values(&props).filter_map(|(what, it)| named(what, it)));
+        }
+    }
+    let pieces = match kept {
+        Kept::There { pieces, .. } => &pieces[..],
+        Kept::Unasked | Kept::Gone => &[],
+    };
+    for put in pieces.iter().flat_map(|it| &it.puts) {
+        about.extend(put.of());
+        match put {
+            Put::Value {
+                what, value, holds, ..
+            } => {
+                asked.extend(holds.iter().map(|it| it.node.id.clone()));
+                asked.extend(value.as_ref().and_then(|it| named(what, it)));
+            }
+            Put::Place { inside, .. } => asked.extend(inside.iter().map(|it| it.id.clone())),
+            Put::Restore { nodes, .. } => {
+                let holds = nodes.iter().flat_map(|it| &it.holds);
+                asked.extend(holds.map(|(_, it)| it.node.id.clone()));
+                let inside = nodes.iter().filter_map(|it| it.inside.as_ref());
+                asked.extend(inside.map(|it| it.id.clone()));
+            }
+            Put::Remove { .. } => {}
+        }
+    }
+    about.extend(asked.into_iter().filter(|id| !doc.has(id)));
+    about
+}
+
 /// Every asset that `batch` may ask the names of, on the canvas `doc`: those a
 /// model of its changes from and to, and that of a model whose movement it
 /// says. They are read for it before it is done.

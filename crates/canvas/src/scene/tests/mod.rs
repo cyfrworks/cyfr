@@ -142,7 +142,21 @@ impl Board {
         };
         let mut doc = self.doc.clone();
         self.reads_names(&mut doc, batch::asks_names(&self.doc, &batch, &kept));
-        let came = batch::apply(doc, &batch, writing, brought.collect(), kept)?;
+        let brought: Vec<Asset> = brought.collect();
+        // It goes by nothing that went but what it said it would.
+        let asked = batch::asks_gone(&self.doc, &batch, &kept);
+        let mut read = doc.clone();
+        read.gone.retain(|id, _| asked.contains(id));
+        read.went.retain(|(id, _), _| asked.contains(id));
+        let whole = batch::apply(doc, &batch, writing.clone(), brought.clone(), kept.clone());
+        let came = batch::apply(read, &batch, writing, brought, kept);
+        let told = |came: &Result<Outcome, _>| match came {
+            Ok(Outcome::Done(done)) => Ok((done.replaced.clone(), done.pieces.clone())),
+            Ok(Outcome::Changed { newer, .. }) => Ok((newer.clone(), Vec::new())),
+            Err(why) => Err(format!("{why:?}")),
+        };
+        assert_eq!(told(&came), told(&whole), "{ops}");
+        let came = whole?;
         // It asked for no name that it did not say it would.
         let after = match &came {
             Outcome::Done(done) => &done.doc,

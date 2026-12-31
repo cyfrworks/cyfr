@@ -14,7 +14,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::ops::canvas::{Did, Media, ModelFacts, Placed};
-use crate::scene::doc::{Asset, Bag, By, Called, Gone, Node, Places, Used, Weight};
+use crate::scene::doc::{Asset, Bag, By, Called, Doc, Gone, Node, Places, Used, Weight};
 use crate::scene::kinds;
 
 /// Marks a statement as this crate's.
@@ -79,7 +79,14 @@ arca::statements! { CanvasTables;
         where "thread_id = :thread_id AND node = :node";
     DROP_NODE = delete canvas_nodes where "thread_id = :thread AND node = :node";
 
-    GONE = query "SELECT g.* FROM own_canvas_gone g WHERE g.thread_id = :thread";
+    GONE_OF = query "SELECT g.* FROM own_canvas_gone g
+        WHERE g.thread_id = :thread AND g.node = :node";
+    GONE_AFTER = query "SELECT g.* FROM own_canvas_gone g
+        WHERE g.thread_id = :thread AND g.revision > :after ORDER BY g.revision DESC LIMIT :limit";
+    NEWEST_GONE = query "SELECT g.revision FROM own_canvas_gone g
+        WHERE g.thread_id = :thread ORDER BY g.revision DESC LIMIT 1 OFFSET :past";
+    OLDEST_GONE = query "SELECT g.revision FROM own_canvas_gone g
+        WHERE g.thread_id = :thread ORDER BY g.revision LIMIT 1 OFFSET :past";
     ADD_GONE = insert canvas_gone (thread_id, node, made, revision, person_id, by_hand, went);
     DROP_GONE = delete canvas_gone where "thread_id = :thread AND node = :node AND made = :made";
     TRIM_GONE = delete canvas_gone where "thread_id = :thread AND revision <= :through";
@@ -277,6 +284,26 @@ impl Record for GoneRow {
         let went = unless_null(row, "went", || number(row, "went"))?;
         let node = (node_id(row, "node")?, number(row, "made")?);
         Ok(Self(node, gone, went.unwrap_or(gone.at)))
+    }
+}
+
+impl GoneRow {
+    /// Has `doc` know of it.
+    pub(crate) fn tells(self, doc: &mut Doc) {
+        let Self((id, made), gone, went) = self;
+        let is_last = doc.gone.get(&id).is_none_or(|it| it.at < gone.at);
+        if is_last && !doc.has(&id) {
+            doc.gone.insert(id.clone(), gone);
+        }
+        doc.went.insert((id, made), went);
+    }
+}
+
+pub(crate) struct RevisionRow(pub(crate) u64);
+
+impl Record for RevisionRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        number(row, "revision").map(Self)
     }
 }
 

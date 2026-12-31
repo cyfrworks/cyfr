@@ -151,6 +151,112 @@ async fn an_old_table_that_is_removed_takes_no_history_with_it() {
     home.node(&home.alice, home.own, "t").await;
 }
 
+/// How many of the nodes that went are remembered at most.
+const REMEMBERED: usize = 20_000;
+
+/// How many more than that a canvas has that a test begins with.
+const MORE: usize = 3_000;
+
+/// How many nodes of all canvases in `folder` are remembered as gone, and
+/// since which revision.
+fn gone_in(folder: &Folder) -> (usize, u64) {
+    let rows = read_by_hand(
+        &folder.0,
+        "SELECT CAST(count(*) AS TEXT), CAST(coalesce(min(revision), 0) AS TEXT) FROM canvas_gone",
+    );
+    let [(_, count), (_, first)] = &rows[0][..] else {
+        panic!("{rows:?}");
+    };
+    (count.parse().unwrap(), first.parse().unwrap())
+}
+
+/// Has `count` notes be gone of the canvas that `folder` has, 255 at each
+/// revision from the first on, as if they had been drawn and removed there. It
+/// is at the revision after the last of them.
+fn went_by_hand(folder: &Folder, person: &str, count: usize) -> u64 {
+    let last = 1 + count.div_ceil(255) as u64;
+    let scene = "(SELECT scope_id, thread_id FROM canvas_scenes)";
+    by_hand(
+        &folder.0,
+        &format!(
+            "WITH RECURSIVE each(nth) AS (SELECT 0 UNION ALL SELECT nth + 1 FROM each WHERE nth < {count} - 1)
+             INSERT INTO canvas_gone (scope_id, thread_id, node, made, revision, person_id, by_hand)
+             SELECT of.scope_id, of.thread_id, 'r' || nth, 1, 2 + nth / 255, '{person}', 1
+             FROM each, {scene} of;
+             UPDATE canvas_scenes SET revision = {last};
+             UPDATE canvas_log SET revision = {last};"
+        ),
+    );
+    last
+}
+
+/// Whatever is drawn anew however often, no more than so many are remembered
+/// that went, the newest. A canvas that has more comes down to that as it is
+/// drawn on, and what went before them is not brought back.
+#[tokio::test]
+async fn so_many_of_those_that_went_are_remembered_and_the_oldest_go_first() {
+    let folder = Folder::new();
+    let home = Home::in_folder(&folder.0).await;
+    let (alice, own) = (&home.alice, home.own);
+    home.draws(alice, own, json!([note("n", "x")])).await;
+    let person = person_of(alice).to_string();
+    let last = went_by_hand(&folder, &person, REMEMBERED + MORE);
+    let mut counts = vec![gone_in(&folder).0];
+    while counts.last() > Some(&REMEMBERED) {
+        assert!(counts.len() < 6, "{counts:?}");
+        home.draws(alice, own, json!([text("n", &counts.len().to_string())]))
+            .await;
+        counts.push(gone_in(&folder).0);
+    }
+    assert!(counts.is_sorted_by(|one, next| one > next), "{counts:?}");
+    let (count, first) = gone_in(&folder);
+    // Those that went together with the last to go went with it.
+    assert!(count > REMEMBERED - 255, "{count}");
+    // Whoever names one is told that it is gone, and when only of the newest.
+    for (node, at) in [
+        (format!("r{}", REMEMBERED + MORE - 1), last),
+        ("r0".to_owned(), 0),
+    ] {
+        let base = home.revision(alice, own).await;
+        let came = home
+            .apply(alice, batch(own, base, json!([text(&node, "x")])))
+            .await;
+        let newer = came.is("changed")["newer"][0].clone();
+        assert_eq!(
+            (&newer["what"], &newer["revision"]),
+            (&json!("gone"), &json!(at))
+        );
+    }
+    // One more that goes is remembered, and those that went first are not.
+    let base = home.draws(alice, own, json!([{ "remove": "n" }])).await;
+    assert!(gone_in(&folder).0 <= REMEMBERED);
+    assert!(gone_in(&folder).1 >= first);
+    home.draws(alice, own, json!([{ "undo": base }])).await;
+    home.node(alice, own, "n").await;
+}
+
+/// Who follows a canvas of which it is no longer remembered when something
+/// went reads it anew.
+#[tokio::test]
+async fn whoever_missed_what_is_no_longer_remembered_reads_anew() {
+    let folder = Folder::new();
+    let home = Home::in_folder(&folder.0).await;
+    let (alice, own) = (&home.alice, home.own);
+    home.draws(alice, own, json!([note("a", "x"), note("b", "x")]))
+        .await;
+    home.draws(alice, own, json!([{ "remove": "a" }])).await;
+    home.draws(alice, own, json!([{ "remove": "b" }])).await;
+    by_hand(&folder.0, "DELETE FROM canvas_gone WHERE node = 'a'");
+    let mut follows = home.changes(alice, own, Some(1)).await.unwrap();
+    let mut told = Vec::new();
+    for _ in 0..2 {
+        let event = follows.next().await.unwrap();
+        told.push(serde_json::to_value(&event.data).unwrap());
+    }
+    assert_eq!(told[0], json!({ "reread": true }));
+    assert_eq!(told[1]["batch"]["gone"], json!([{ "node": "b", "at": 3 }]));
+}
+
 /// It says nothing of a build that is not optimised, or of a machine that is
 /// busy, so it runs when asked: `CARGO_PROFILE_TEST_OPT_LEVEL=3 cargo test -p
 /// canvas --test canvas bounds -- --ignored --nocapture`.
@@ -352,5 +458,67 @@ async fn all_of_a_canvas_is_removed_and_comes_back_in_time() {
     println!("took {shapes} shapes removed and undone, by turns: {bytes:?}");
     println!("took {shapes} shapes cleared and undone, by turns: {cleared:?}");
     let all = [nodes, bytes, cleared].concat();
+    assert!(all.iter().all(|it| *it < Duration::from_millis(250)));
+}
+
+/// A canvas that is drawn anew over and over, as much of it as one batch may,
+/// is drawn on in time however often that was, and so is one from before that
+/// remembers far more than it may, which its next batches bring down.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a speed is of an optimised build on a machine that is not busy"]
+async fn a_canvas_that_was_drawn_anew_any_number_of_times_is_drawn_on_in_time() {
+    let folder = Folder::new();
+    let home = Home::in_folder(&folder.0).await;
+    let (alice, own) = (&home.alice, home.own);
+    home.draws(alice, own, json!([note("n", "x")])).await;
+    let mut took: Vec<(&str, Duration)> = Vec::new();
+    let mut base = went_by_hand(&folder, &person_of(alice).to_string(), 255_000);
+    let mut follows = home.changes(alice, own, Some(base)).await.unwrap();
+    for round in 0..90 {
+        let was = |nth: usize| format!("r{}_{nth}", round - 1);
+        let mut ops: Vec<Json> = Vec::new();
+        if round > 0 {
+            ops.push(json!({ "remove": was(0) }));
+        }
+        let group = format!("r{round}_0");
+        ops.push(json!({ "add": { "node": group, "is": { "group": {} } } }));
+        ops.extend((1..255).map(|nth| {
+            let mut op = note(&format!("r{round}_{nth}"), "x");
+            op["add"]["at"] = json!({ "inside": group });
+            op
+        }));
+        // As much, and as little, and that undone and done again.
+        for (what, ops) in [
+            ("drawn anew", json!(ops)),
+            ("a word", json!([text("n", &round.to_string())])),
+            ("undone", json!([{ "undo": base + 2 }])),
+        ] {
+            let began = Instant::now();
+            home.apply(alice, batch(own, base, ops)).await.is("applied");
+            took.push((what, began.elapsed()));
+            base += 1;
+            let began = Instant::now();
+            while follows.next().await.unwrap().seq.0 < base {}
+            took.push(("told", began.elapsed()));
+        }
+        if round % 20 == 19 {
+            home.clock.advance_ms(60_000);
+        }
+    }
+    let all: Vec<Duration> = ["drawn anew", "a word", "undone", "told"]
+        .map(|what| {
+            let took = took.iter().filter(|(it, _)| *it == what);
+            let mut took: Vec<Duration> = took.map(|(_, took)| *took).collect();
+            took.sort_unstable();
+            println!(
+                "took {what}: {:?} median, {:?} most",
+                took[took.len() / 2],
+                took[took.len() - 1]
+            );
+            took[took.len() - 1]
+        })
+        .to_vec();
+    println!("{:?} remembered", gone_in(&folder));
+    assert!(gone_in(&folder).0 <= REMEMBERED);
     assert!(all.iter().all(|it| *it < Duration::from_millis(250)));
 }

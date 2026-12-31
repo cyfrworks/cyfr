@@ -131,7 +131,7 @@ fn uses(
     let id = NodeId::parse(&args.node).map_err(|_| refusals::NAME)?;
     let seen = Digest::parse(&args.seen).map_err(|_| refusals::DIGEST)?;
     let thread = args.thread.to_string();
-    let doc = load(rows, &thread, false)?;
+    let doc = load(rows, &thread)?;
     let node = doc.get(&id).cloned();
     let node = node.filter(|node| digests::face(&doc, node) == Some(seen));
     sound(&doc)?;
