@@ -93,12 +93,20 @@ impl<S: Seal> Files<S> {
         fs::remove_file(self.folder.join(name)).map_err(|why| failed(&why))
     }
 
-    fn signs(&self, message: &[u8]) -> Result<Signature, HolderError> {
-        if self.watch.state() != DeviceState::Unlocked {
-            return Err(HolderError::Locked);
+    fn is_unlocked(&self) -> Result<(), HolderError> {
+        match self.watch.state() {
+            DeviceState::Unlocked => Ok(()),
+            _ => Err(HolderError::Locked),
         }
+    }
+
+    /// A chip takes its time over a seed, so the device is looked at once
+    /// more right before it signs.
+    fn signs(&self, message: &[u8]) -> Result<Signature, HolderError> {
+        self.is_unlocked()?;
         let (_, sealed) = self.read(OWN)?;
         let seed = self.seal.open(&sealed).ok_or(HolderError::Unavailable)?;
+        self.is_unlocked()?;
         Ok(seed.sign(message))
     }
 }
@@ -329,6 +337,36 @@ mod tests {
         device.watch.set(DeviceState::Unlocked);
         assert!(device.signs_with(key));
         assert_eq!(*device.seal.0.lock().unwrap(), 1);
+    }
+
+    /// A system over whose opening of a seed the device is locked.
+    struct Slow(Arc<FakeLockWatch>);
+
+    impl Seal for Slow {
+        fn kind(&self, _: &[u8]) -> HolderKind {
+            HolderKind::Chip
+        }
+
+        fn seal(&self, seed: &Seed) -> Option<Vec<u8>> {
+            Arc::<Turned>::default().seal(seed)
+        }
+
+        fn open(&self, sealed: &[u8]) -> Option<Seed> {
+            self.0.set(DeviceState::Locked);
+            Arc::<Turned>::default().open(sealed)
+        }
+    }
+
+    #[test]
+    fn a_device_that_is_locked_while_its_seed_is_opened_signs_nothing() {
+        let device = Device::new();
+        let key = device.offers();
+        device.files.adopt().unwrap();
+        let slow = Slow(device.watch.clone());
+        let files = Files::new(slow, &device.folder, device.watch.clone());
+        assert_eq!(files.signs(b"a proof"), Err(HolderError::Locked));
+        device.watch.set(DeviceState::Unlocked);
+        assert!(device.signs_with(key));
     }
 
     #[test]
