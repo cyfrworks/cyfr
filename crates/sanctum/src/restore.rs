@@ -22,8 +22,8 @@ use crate::channels::CHANNELS;
 use crate::deck::{self, MAX_FACTS, MAX_VALUE_CHARS, Shown, ShownFact};
 use crate::events::{self, StandingChange, StandingChanged};
 use crate::rows::{
-    AthanorRow, AthanorState, Bridged, CardKind, CardRow, CardState, Carried, DeviceRow,
-    EntryState, Kept, PersonRow, StandingRow, StandingState,
+    AthanorRow, AthanorState, CardKind, CardRow, CardState, DeviceRow, EntryState, Kept, PersonRow,
+    StandingRow, StandingState,
 };
 use crate::tables::RowsMut;
 use crate::{Foundation, RestoreError, Restored, entropy};
@@ -209,12 +209,7 @@ fn suspended(rows: &RowsMut<'_, '_>, person: &PersonRow, athanor: &AthanorRow) -
 /// sent its code has none: there is nothing of it to give back.
 fn name(rows: &RowsMut<'_, '_>, standing: &StandingRow) -> Kept<Option<String>> {
     Ok(match standing.kind {
-        StandingKind::Channel => rows.channel(standing.id)?.and_then(|row| match row.by {
-            Carried::Token { label, .. } => Some(quoted(&label)),
-            Carried::Bridge(Bridged { platform, chat, .. }) => {
-                Some(format!("{} {}", platform.name(), quoted(&chat?)))
-            }
-        }),
+        StandingKind::Channel => rows.channel(standing.id)?.and_then(|row| row.called()),
         StandingKind::Schedule | StandingKind::Webhook | StandingKind::Feed => {
             Some(standing.id.to_string())
         }

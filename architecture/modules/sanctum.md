@@ -565,6 +565,8 @@ A live seat says that a person may be in a thread. It does not say that this tur
 
 **All or nothing.** Because the restore marker is a row in the same database file, it clears in the same commit as everything above, or not at all. If the transaction cannot commit—for example, on a full disk even after releasing the reserve file—the marker stands, nothing changes, and startup fails with remediation steps so the next opening retries cleanly.
 
+**What acts by itself.** A schedule, a webhook, a feed, and a chat act again by `system.reenable`, which their person signs for on the Security page, one by one. The card calls each by its kind and its name, with its ID only where another of that kind has the same name.
+
 **A suspended device.** A device the snapshot let in is put out, whichever way it came to the home, and is `suspended` from the time of the restore. An installation it said hello through is kept for it. What becomes of it is its person's to say:
 
 - **It waits.** When it says hello again, at the home's own address or through its installation, its key signs the home's challenge, and the account's log still lists that key, it waits as a new device does. It has no certificate, sees nothing, and signs nothing. The home tells it where its person answers for it, which is all it shows. A setup token it brings does not change that: no device that waits for someone the home knows spends one, and its person administers nothing by it. The token is as good as it was once the device is let in.

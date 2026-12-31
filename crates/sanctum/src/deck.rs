@@ -1281,6 +1281,8 @@ fn is_confirmed(
     let mut called = crate::handlers::called(&rows, found.athanor, decl, asked).map_err(read)?;
     called.extend(crate::handlers::whom(&rows, decl, asked).map_err(read)?);
     called.extend(lent);
+    let given_back = standings::given_back(core, tx, &change.basis, decl, asked);
+    called.extend(given_back.map_err(|why| why.at(Stage::Fresh))?);
     let card = CardId::mint(now, change.drawn.card);
     let deadline = now + SIGN_MS;
     let kept = |also: Vec<Also>| {

@@ -17,11 +17,12 @@ use prima::{
 
 use crate::Core;
 use crate::authority::{self, CallerKind, Machine, StandingKind};
-use crate::cards::{Arguments, Confirmed};
+use crate::called::quoted;
+use crate::cards::{Arguments, Called, Confirmed, Says};
 use crate::channels;
 use crate::entropy;
 use crate::events::{self, StandingChange, StandingChanged};
-use crate::gate::{Found, NOBODY};
+use crate::gate::{Basis, Found, NOBODY};
 use crate::live::{Live, whose};
 use crate::rows::{Carried, ChannelRow, EntryRow, StandingRow, StandingState};
 use crate::tables::Rows;
@@ -511,6 +512,60 @@ pub(crate) fn may_be_signed(
     let named = EntryId::parse(named).map_err(|_| NO_SIGNING_SECRET);
     let signs = named.and_then(|entry| signs_of(rows, athanor, entry));
     signs.map(drop).map_err(|why| why.at(Stage::Fresh))
+}
+
+/// What the card of a change that gives a standing back calls it: by its kind
+/// and by what its person calls it, and by its id too where they call another of
+/// that kind the same. Nothing for any other change.
+pub(crate) fn given_back<'x>(
+    core: &Core,
+    tx: &impl Tx<'x>,
+    basis: &Basis,
+    decl: &OpDecl,
+    asked: Arguments<'_>,
+) -> Result<Called, Refusal> {
+    const ITEM: &str = "item";
+    let item = asked.get(ITEM).and_then(json::Value::as_text);
+    let item = item.filter(|_| decl.fresh == Some(Fresh::RestoreReenable));
+    let Some(id) = item.and_then(|item| StandingId::parse(item).ok()) else {
+        return Ok(Called::new());
+    };
+    let (own, rows) = (core.enter(tx, basis)?, core.rows(tx));
+    let owned = tx.read_athanor(&own);
+    let named = |row: &StandingRow| match row.kind {
+        StandingKind::Channel => Ok(rows.channel(row.id)?.and_then(|chat| chat.called())),
+        StandingKind::Schedule | StandingKind::Webhook | StandingKind::Feed => {
+            let called = core.definitions.called(&owned, row.id)?;
+            Ok::<_, Refusal>(called.map(|called| quoted(&called)))
+        }
+    };
+    let theirs = rows.standings_of(own.athanor())?;
+    let Some(row) = theirs.iter().find(|row| row.id == id) else {
+        return Ok(Called::new());
+    };
+    let Some(name) = named(row)? else {
+        return Ok(Called::new());
+    };
+    let mut is_one = true;
+    for other in &theirs {
+        let is_there = other.kind == row.kind && other.state != StandingState::Revoked;
+        if is_there && other.id != id && named(other)?.as_ref() == Some(&name) {
+            is_one = false;
+        }
+    }
+    let kind = match row.kind {
+        StandingKind::Channel => "The chat",
+        StandingKind::Schedule => "The schedule",
+        StandingKind::Webhook => "The webhook",
+        StandingKind::Feed => "The feed",
+    };
+    let says = format!("{kind} {name}");
+    let says = if is_one {
+        Says::Name(says)
+    } else {
+        Says::NameAndId(says)
+    };
+    Ok(Called::from([(ITEM, says)]))
 }
 
 impl Acting for Live {

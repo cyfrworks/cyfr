@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::names::Name;
 
 use crate::authority::StandingKind;
+use crate::called::quoted;
 use crate::ops::system::Verdict;
 
 pub(crate) type Kept<T> = Result<T, StoreError>;
@@ -376,6 +377,19 @@ pub(crate) struct Bridged {
 }
 
 impl ChannelRow {
+    /// What its person knows it by: what they call the app that holds its
+    /// token, or its platform and the platform's own id of it. None for one
+    /// that never sent its code.
+    pub(crate) fn called(&self) -> Option<String> {
+        match &self.by {
+            Carried::Token { label, .. } => Some(quoted(label)),
+            Carried::Bridge(it) => {
+                let chat = quoted(it.chat.as_deref()?);
+                Some(format!("{} {chat}", it.platform.name()))
+            }
+        }
+    }
+
     pub(crate) fn bridged(&self) -> Option<&Bridged> {
         match &self.by {
             Carried::Bridge(bridged) => Some(bridged),
