@@ -598,6 +598,21 @@ test("an app that is locked because the keyring is says so, and has the keyring 
   assert.match(form().textContent, /Your keyring did not open\./);
 });
 
+test("whoever leaves with something not sent is told where it is and when it goes, and stays by the key that has the focus", async () => {
+  const { shows, form, button, answered, labels, document } = surfaced();
+  const quits = shows({ t: "page", page: { page: "unsent", leaving: "quit", homes: ["Alice"] } }, null);
+  assert.match(form().textContent, /Quit CYFR\?You wrote something in “Alice” and did not send it\. It is gone once CYFR quits\./);
+  assert.deepEqual([labels(), document.activeElement], [["Cancel", "Quit"], button("Cancel")]);
+  button("Quit").click();
+  assert.deepEqual(answered, [{ t: "submit", submit: { page: "unsent" }, token: quits }]);
+  const signs = shows({ t: "page", page: { page: "unsent", leaving: "sign_out", homes: ["Alice", "Bob", "Carol"] } }, null);
+  assert.match(form().textContent, /Sign out\?You wrote something in “Alice”, “Bob” and “Carol” and did not send it\. It is gone once you sign out\./);
+  assert.deepEqual(labels(), ["Cancel", "Sign out"]);
+  button("Cancel").click();
+  await settle();
+  assert.deepEqual(answered.at(-1), { t: "closed", token: signs });
+});
+
 test("an account that holds no name is said by the end of its id alone, on the line and where it is confirmed", () => {
   const { shows, card, form } = surfaced();
   const nameless = { id: alice.account.id };

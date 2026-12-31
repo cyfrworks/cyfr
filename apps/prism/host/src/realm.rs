@@ -553,6 +553,8 @@ pub struct Homes {
     /// assets.
     pieces: u64,
     opened: BTreeMap<u64, Opened>,
+    /// That its person leaves, which was held back.
+    leaving: Option<leaving::Held>,
     /// The newer release there is, and how far its person and the app are
     /// with it.
     newer: Option<Newer>,
@@ -631,6 +633,7 @@ impl Homes {
             step: Step::Start,
             trial: Trial::default(),
             dismissed: false,
+            leaving: None,
             device: device_name(device),
             grants: Grants::default(),
             main: Main::None,
@@ -1717,6 +1720,8 @@ impl Homes {
     /// Takes a page or a question off the list of what is open, with whatever
     /// it followed.
     fn unopen(&mut self, number: u64, now: Now, acts: &mut Vec<Act>) -> Option<Opened> {
+        // Whoever closed it stays.
+        self.leaving = self.leaving.filter(|it| it.page != Some(number));
         self.outlasts_page(number);
         let opened = self.opened.remove(&number)?;
         if let Opened::Form(open) = &opened
@@ -1876,10 +1881,17 @@ impl Homes {
                 acts.push(Act::Guide);
                 self.show_rows(now, acts);
             }
-            Submit::Homes(HomesAct::SignOut) => acts.extend(self.sign_out(now)),
+            Submit::Homes(HomesAct::SignOut) => {
+                // The list is there again where they stay.
+                if self.is_unsent() {
+                    self.show_rows(now, acts);
+                }
+                acts.extend(self.asks_to_sign_out(now));
+            }
             Submit::SignIn(act) => self.signs_in(act, now, acts),
             Submit::Update => self.update_begins(number, now, acts),
             Submit::LetGo => self.lets_go(number, now, acts),
+            Submit::Leave { leaving } => self.leaves(leaving, now, acts),
         }
     }
 
@@ -2461,7 +2473,7 @@ impl Homes {
         match entry {
             Entry::Homes => self.open_switcher(now),
             Entry::Cards => self.on_surface(now, |surface| surface.resume(now.steady)),
-            Entry::SignOut => self.sign_out(now),
+            Entry::SignOut => self.asks_to_sign_out(now),
             Entry::Security => {
                 let mut acts = Vec::new();
                 if let Some(home) = self.shown().cloned() {
@@ -2895,6 +2907,7 @@ impl Realm {
 mod account;
 mod adding;
 mod door;
+mod leaving;
 #[cfg(test)]
 mod tests;
 mod update;

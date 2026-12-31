@@ -173,6 +173,14 @@ pub enum UpdatePage {
     Fetched { newer: String, command: String },
 }
 
+/// What ends what its person wrote in a thread and did not send.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Leaving {
+    Quit,
+    SignOut,
+}
+
 /// A page, from the host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "page", rename_all = "snake_case")]
@@ -194,6 +202,12 @@ pub enum Page {
     },
     Notice(Notice),
     Update(UpdatePage),
+    /// Something is written in threads of `homes`, by their names, and not
+    /// sent. It is gone once its person is `leaving`, who says so here.
+    Unsent {
+        leaving: Leaving,
+        homes: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -251,6 +265,10 @@ pub enum Submit {
     Update,
     /// What cannot be done just now is not asked again.
     LetGo,
+    /// They leave, and what they did not send goes.
+    Leave {
+        leaving: Leaving,
+    },
 }
 
 /// Which page it is of, and nothing that was typed.
@@ -261,6 +279,7 @@ impl std::fmt::Debug for Submit {
             Self::SignIn(_) => "a step of a sign-in",
             Self::Update => "an update",
             Self::LetGo => "that something is let go of",
+            Self::Leave { .. } => "that they leave",
         })
     }
 }
@@ -305,6 +324,11 @@ impl Submit {
                 of("update")?;
                 fields.only("submit", &["page"], &[])?;
                 Ok(Self::Update)
+            }
+            Page::Unsent { leaving, .. } => {
+                of("unsent")?;
+                fields.only("submit", &["page"], &[])?;
+                Ok(Self::Leave { leaving: *leaving })
             }
             // While it goes on the page takes nothing: it is only closed.
             Page::Update(_) => Err(Unfit("page")),

@@ -3281,6 +3281,7 @@ fn a_window_says_nothing_of_a_home_that_signed_its_person_out() {
 
 mod adding;
 mod carried;
+mod leaving;
 fn version(text: &str) -> Version {
     Version::parse(text).unwrap()
 }

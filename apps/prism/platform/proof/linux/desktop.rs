@@ -1,14 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What the app keeps on the computer, beside another account of it.
+//! What the app keeps on the computer, beside another account of it, and a
+//! desktop that ends its person's session.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 
-use prism_platform::own;
+use prism_platform::{own, session_ends};
+use zbus::blocking::connection::Builder;
 
 use crate::person::{Computer, attempt, sh, step};
+
+/// KDE's session server, as far as a program asks it. What it is called, and
+/// by which name it says whether it ends, is by its own interface file.
+struct Sessions(bool);
+
+#[zbus::interface(name = "org.kde.KSMServerInterface")]
+impl Sessions {
+    #[zbus(name = "isShuttingDown")]
+    fn is_shutting_down(&self) -> bool {
+        self.0
+    }
+}
 
 pub fn proof(computer: &Computer) {
     println!("The desktop around it");
@@ -38,4 +52,16 @@ pub fn proof(computer: &Computer) {
     assert_eq!(eve_reads(), "");
     again.platform.holder.destroy_pending().unwrap();
     fs::remove_file(folder.join("another")).unwrap();
+
+    step("a desktop that ends the session says so, and any other says nothing");
+    assert!(!session_ends());
+    for ends in [false, true] {
+        let desktop = Builder::session()
+            .and_then(|it| it.name("org.kde.ksmserver"))
+            .and_then(|it| it.serve_at("/KSMServer", Sessions(ends)))
+            .and_then(|it| it.build())
+            .unwrap();
+        assert_eq!(session_ends(), ends);
+        drop(desktop);
+    }
 }

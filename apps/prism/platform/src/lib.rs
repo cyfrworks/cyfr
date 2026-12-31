@@ -35,6 +35,8 @@ pub use system::hold;
 pub use system::page_ends;
 #[cfg(any(target_os = "macos", windows))]
 pub use system::refuse;
+#[cfg(target_os = "linux")]
+pub use system::session_ends;
 
 /// What the program is given of the device it runs on.
 pub struct Platform {
@@ -52,6 +54,13 @@ pub struct Platform {
 pub fn open(folder: &Path, clock: Arc<dyn Clock>) -> Platform {
     own::all_in(folder);
     system::open(folder, clock)
+}
+
+/// Whether the person's session at the computer is ending. A Mac and Windows
+/// end a program for that, or tell it, by another way than its window's.
+#[cfg(not(target_os = "linux"))]
+pub fn session_ends() -> bool {
+    false
 }
 
 /// Gives the file at `from` the name `to` on the same disk, where nothing has

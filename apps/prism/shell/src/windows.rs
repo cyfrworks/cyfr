@@ -276,10 +276,12 @@ pub(crate) fn happened(app: &AppHandle, label: &str, event: &WindowEvent) {
         // Closing the application's window quits. So does closing the host's
         // where there is no other; over the application it only puts off what
         // is asked.
-        WindowEvent::CloseRequested { .. }
+        WindowEvent::CloseRequested { api, .. }
             if label == MAIN || app.get_webview_window(MAIN).is_none() =>
         {
-            shell.quit(0);
+            if !shell.quits() {
+                api.prevent_close();
+            }
         }
         // The host is told of that: a window that goes by itself puts off
         // nothing.

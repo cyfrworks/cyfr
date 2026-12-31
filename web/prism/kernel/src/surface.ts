@@ -96,6 +96,9 @@ const NOT_FINISHED = ["That account was not connected", "Connect it again under 
 const NOT_KEPT = ["Your last change was not saved", "This app could not write it on this computer, whose disk may be full. It tries again while it is open. If that fails too, the change is gone the next time you open it."] as const;
 
 
+/** What is asked of whoever leaves with something not sent, when that is gone, and the yes. */
+const LEAVING = { quit: ["Quit CYFR?", "CYFR quits", "Quit"], sign_out: ["Sign out?", "you sign out", "Sign out"] } as const;
+
 /** What each question is called, and its yes. */
 const QUESTIONS = { open_link: ["Open this in your browser?", "Open"], download: ["Save this file?", "Save"] } as const;
 
@@ -318,6 +321,14 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     void form.ask(title, sentence, [el("dl", {}, el("dt", {}, "Card"), el("dd", {}, notice.title))]);
   }
 
+  /** What its person wrote and did not send holds back once that they leave. */
+  function unsent(mine: Presented, form: FormDialog, { leaving, homes }: Extract<HostPage, { page: "unsent" }>): void {
+    const [title, once, yes] = LEAVING[leaving];
+    const names = homes.map((name) => quoted(name));
+    const where = [names.slice(0, -1).join(", "), names.at(-1)].filter(Boolean).join(" and ");
+    void form.ask(title, `You wrote something in ${where} and did not send it. It is gone once ${once}.`, [], () => sends(mine, { page: "unsent" }), { sends: yes, closes: "Cancel" });
+  }
+
   /** A newer release of the app: its person says whether the app becomes it, and sees it fetched and put in place. Which CYFRs would not open in it is said before they agree. */
   function update(mine: Presented, form: FormDialog, page: Extract<HostPage, { page: "update" }>): void {
     const begins = () => sends(mine, { page: "update" });
@@ -414,6 +425,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     else if (page.page === "works") works(mine, form, page.later === true);
     else if (page.page === "notice") says(form, page);
     else if (page.page === "update") update(mine, form, page);
+    else if (page.page === "unsent") unsent(mine, form, page);
     // One there is nothing to show of stands in nobody's way: the host goes on with what waits.
     else say(mine, { t: "closed" });
   }
