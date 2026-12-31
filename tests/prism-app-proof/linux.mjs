@@ -151,7 +151,11 @@ async function desktop({ home, work, image, packages, pictures }) {
     shows: () => hand("shows", "prism"),
     /** Keys pressed, wherever they go. */
     keys: (...names) => hand("keys", ...names),
-    opens: () => ada("--unit=prism", "/usr/bin/prism"),
+    /** They open it, and are at its window then, unless the screen is locked: an app that nobody pressed for takes the keyboard from no other. */
+    async opens() {
+      await ada("--unit=prism", "/usr/bin/prism");
+      if (!(await isLocked())) await until("the app's window", () => activates().then(() => true, () => false));
+    },
     async closes() {
       // They go to its window, which has not the keyboard where it opened under the locker.
       await activates();
