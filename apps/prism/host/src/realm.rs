@@ -123,7 +123,8 @@ pub enum Act {
         text: Text,
     },
     /// Has its person say where the file is saved, which has this name unless
-    /// they give it another. `Homes::placed` is told once they did, and
+    /// they give it another. `Homes::chosen` is told once the system's window
+    /// for that has closed, and then `Homes::placed` where they did, or
     /// `Homes::replied` where they did not.
     Save {
         asker: Asker,
@@ -134,7 +135,8 @@ pub enum Act {
         asker: Asker,
         bytes: Vec<u8>,
     },
-    /// Has the person pick files of theirs.
+    /// Has the person pick files of theirs, in the system's own window.
+    /// `Homes::chosen` is told once that has closed, whatever came of it.
     Pick {
         asker: Asker,
         accept: Vec<String>,
@@ -173,7 +175,8 @@ pub enum Asker {
 }
 
 impl Asker {
-    fn is_of(&self, of: u64) -> bool {
+    /// Whether the application of the generation `of` asked.
+    pub fn is_of(&self, of: u64) -> bool {
         matches!(self, Self::App { generation, .. } if *generation == of)
     }
 }
@@ -283,6 +286,8 @@ struct Realm {
     /// The one file that is being saved, until whoever asked is answered:
     /// what the home said of it, until it is handed on whole.
     saving: Option<(Asker, Option<Saving>)>,
+    /// Whether one of the system's windows for files is open over it.
+    chooses: bool,
 }
 
 enum Main {
@@ -1208,7 +1213,10 @@ impl Homes {
                         let saves = self.saving(asker).and_then(|it| it.name());
                         match (yes, link, saves.map(str::to_owned)) {
                             (true, Some(page), _) => acts.push(Act::Browse { asker, page }),
-                            (true, None, Some(name)) => acts.push(Act::Save { asker, name }),
+                            (true, None, Some(name)) => {
+                                self.chooses(asker, true);
+                                acts.push(Act::Save { asker, name });
+                            }
                             (_, _, _) => self.reply(asker, &Reply::Cancelled, acts),
                         }
                     }
@@ -1502,6 +1510,7 @@ impl Homes {
             listed: None,
             told: [String::new(), String::new()],
             saving: None,
+            chooses: false,
         };
         realm.bridge.raise(enrolled.epoch);
         if enrolled.sync.state() == State::Mismatch {
@@ -1718,6 +1727,10 @@ impl Homes {
             self.refuse(asker, busy(open), acts);
             return;
         }
+        if self.realm().is_some_and(|realm| realm.chooses) {
+            self.refuse(asker, Fault::QuestionOpen, acts);
+            return;
+        }
         match act {
             HostAct::Homes => {
                 let page = self.switcher();
@@ -1736,18 +1749,21 @@ impl Homes {
             HostAct::OpenLink(page) => {
                 let facts = vec![Fact {
                     label: "Address".to_owned(),
-                    value: page.host().to_owned(),
+                    value: page.site().to_owned(),
                     untrusted: true,
                 }];
                 self.question(home, asker, (Asks::OpenLink, facts), Some(page), now, acts);
             }
             HostAct::Copy(text) => acts.push(Act::Copy { asker, text }),
             HostAct::Download(saved) => self.save(home, asker, saved, now, acts),
-            HostAct::Pick { accept, many } => acts.push(Act::Pick {
-                asker,
-                accept,
-                many,
-            }),
+            HostAct::Pick { accept, many } => {
+                self.chooses(asker, true);
+                acts.push(Act::Pick {
+                    asker,
+                    accept,
+                    many,
+                });
+            }
         }
     }
 
@@ -1856,10 +1872,15 @@ impl Homes {
             return;
         };
         let is_first = saving.name().is_none();
-        if let Err(refusal) = answer.and_then(|piece| saving.take(&piece)) {
+        let taken = answer.and_then(|piece| saving.take(&piece));
+        let facts = saving.facts();
+        if let Err(refusal) = taken {
             self.turned_down(asker, refusal, acts);
+        } else if is_first && self.realm().is_some_and(|realm| realm.chooses) {
+            // One was opened while the piece was on its way.
+            self.refuse(asker, Fault::QuestionOpen, acts);
         } else if is_first {
-            let asks = (Asks::Download, saving.facts());
+            let asks = (Asks::Download, facts);
             self.question(home, asker, asks, None, now, acts);
         } else {
             self.reads(home, asker, now, acts);
@@ -1904,6 +1925,19 @@ impl Homes {
                 self.surfaced(shown, now, acts);
             }
             Err(open) => self.refuse(asker, busy(open), acts),
+        }
+    }
+
+    /// The system's window for files that `asker` had open has closed.
+    pub fn chosen(&mut self, asker: Asker) -> Vec<Act> {
+        self.chooses(asker, false);
+        Vec::new()
+    }
+
+    fn chooses(&mut self, asker: Asker, is_open: bool) {
+        let realm = self.realm_mut();
+        if let Some(realm) = realm.filter(|realm| asker.is_of(realm.generation)) {
+            realm.chooses = is_open;
         }
     }
 
