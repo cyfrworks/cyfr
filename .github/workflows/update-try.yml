@@ -19,5 +19,5 @@ jobs:
       - uses: ./.github/actions/rust
       - if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends $(sed '/^#/d; /^$/d' apps/prism/webview-packages.txt)
-      - run: cargo clippy --manifest-path apps/prism/Cargo.toml --locked --workspace --all-targets -- -D warnings
+      - run: cargo clippy --keep-going --manifest-path apps/prism/Cargo.toml --locked --workspace --all-targets -- -D warnings
       - run: cargo test --manifest-path apps/prism/Cargo.toml --locked --workspace
