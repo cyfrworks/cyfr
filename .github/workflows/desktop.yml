@@ -70,6 +70,8 @@ env:
   # What a later job of a release reads is there for as long as GitHub lets a
   # run's failed jobs be run again.
   KEPT_DAYS: ${{ inputs.release && 30 || 1 }}
+  # What whoever fetches one sees first: that it is no release's.
+  A_TEST: ${{ !inputs.release && '-test' || '' }}
 
 jobs:
   # Once, for every system: one app is in each package. It has no secret.
@@ -216,7 +218,7 @@ jobs:
         id: package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cyfr-macos-arm64
+          name: cyfr-macos-arm64${{ env.A_TEST }}
           path: package/*
           if-no-files-found: error
           retention-days: ${{ env.KEPT_DAYS }}
@@ -393,7 +395,7 @@ jobs:
         id: handed
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cyfr-windows-${{ matrix.architecture }}
+          name: cyfr-windows-${{ matrix.architecture }}${{ env.A_TEST }}
           path: package/*
           if-no-files-found: error
           retention-days: ${{ env.KEPT_DAYS }}
@@ -562,7 +564,7 @@ jobs:
         id: handed
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cyfr-linux-${{ matrix.arch }}
+          name: cyfr-linux-${{ matrix.arch }}${{ env.A_TEST }}
           path: packages/*
           if-no-files-found: error
           retention-days: ${{ env.KEPT_DAYS }}
@@ -666,7 +668,7 @@ jobs:
         id: packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: packages
+          name: packages${{ env.A_TEST }}
           path: app/*
           if-no-files-found: error
           retention-days: ${{ env.KEPT_DAYS }}

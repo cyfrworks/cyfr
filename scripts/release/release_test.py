@@ -259,6 +259,7 @@ class App(unittest.TestCase):
         self.assertIn("`CYFR-1.2.3-linux-amd64.deb` or `CYFR-1.2.3-linux-amd64.rpm`", said)
         self.assertIn("- **Windows, on Arm:** not in this release. Not windows-arm64 yet.\n", said)
         self.assertNotIn("app.tar.gz", said)
+        self.assertNotIn("test", said)
         # What anybody could have put in its place.
         update, manifest = self.app_folder / "CYFR-1.2.3-macos-arm64.app.tar.gz", self.app_folder / "latest.json"
         for what, change in {
@@ -311,6 +312,7 @@ class App(unittest.TestCase):
         for args in (["packed"], ["sign"], ["held"]):
             self.passes(*args, self.app_folder)
         self.assertEqual(json.loads((self.app_folder / "latest.json").read_text())["version"], "1.2.3-test")
+        self.assertIn("It is no release, and never updates itself to one.", self.passes("note", self.app_folder))
         self.let_in(*self.SYSTEMS)
         own = self.own()
         self.assertNotEqual(self.passes("trusts", FOR_RELEASE="true"), test)

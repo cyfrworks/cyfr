@@ -250,7 +250,7 @@ def held(folder):
 
 def note(folder):
     of, said = version(), released()
-    print("## The CYFR app\n")
+    print("## The CYFR app\n" if for_release() else "## A test of the CYFR app\n\nIt is no release, and never updates itself to one.\n")
     for system, name in SYSTEMS.items():
         files, _ = named(system, of)
         if not (folder / files[0]).exists():
