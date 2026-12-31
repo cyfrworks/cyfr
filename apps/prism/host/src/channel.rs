@@ -179,6 +179,9 @@ pub struct Channel {
     /// What lets in a person who is new to the home.
     admission: Option<Admission>,
     link: Link,
+    /// Whether the network has anything of the home: from the first it was
+    /// asked for there, until it is told that all of it is over.
+    is_reached: bool,
     session: Session,
     /// By when the home has to answer a device that asked for a certificate.
     certifies: Option<Steady>,
@@ -224,6 +227,7 @@ impl Channel {
             client,
             admission: None,
             link: Link::Off,
+            is_reached: false,
             session: Session::None { again: 0 },
             certifies: None,
             renews: None,
@@ -254,6 +258,7 @@ impl Channel {
             self.link = Link::Rests;
             return Vec::new();
         }
+        self.is_reached = true;
         let until = now + STEP_MS;
         if self.client.is_some() {
             self.link = Link::Proving { until };
@@ -300,7 +305,6 @@ impl Channel {
     fn leave(&mut self) -> Vec<Out> {
         let mut out = Vec::new();
         let is_in = matches!(self.link, Link::In { .. });
-        let is_there = !matches!(self.link, Link::Off | Link::Rests);
         let session = std::mem::replace(&mut self.session, Session::None { again: 0 });
         if let Session::Proved { lock, .. }
         | Session::Redeeming { lock }
@@ -309,12 +313,15 @@ impl Channel {
         {
             out.push(self.call(LOCK, Some(&lock)).1);
         }
-        if is_there {
-            out.push(Out::Leave);
-        }
+        out.extend(self.over());
         self.end();
         self.link = Link::Off;
         out
+    }
+
+    /// Tells the network, once, that all of the home is over.
+    fn over(&mut self) -> Option<Out> {
+        std::mem::take(&mut self.is_reached).then_some(Out::Leave)
     }
 
     /// Forgets what was asked over a channel that is no more.
@@ -373,7 +380,7 @@ impl Channel {
         self.end();
         (self.link, self.admission) = (Link::Off, None);
         self.session = Session::None { again: 0 };
-        vec![out]
+        self.over().into_iter().chain([out]).collect()
     }
 
     /// What the page that names the home's directory says, or none where it

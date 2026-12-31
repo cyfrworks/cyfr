@@ -180,7 +180,7 @@ fn a_home_that_lets_nobody_in_is_asked_once() {
         message: "This CYFR lets nobody in.".to_owned(),
     };
     let refused = format!("{refused:?}");
-    assert_eq!(rig.closes(Close::Unproven.code(), ""), [&*refused]);
+    assert_eq!(rig.closes(Close::Unproven.code(), ""), ["leave", &refused]);
     assert!(rig.channel.is_off() && rig.channel.due().is_none());
     rig.told(Channel::wake);
     assert!(rig.did().is_empty());
@@ -191,7 +191,7 @@ fn a_home_that_lets_nobody_in_is_asked_once() {
     rig.home.lets = Lets::Nobody;
     assert!(rig.closes(Close::Unproven.code(), "").is_empty());
     assert_eq!(rig.waits().1, ["look", "dial"]);
-    assert_eq!(rig.closes(Close::Unproven.code(), ""), [&*refused]);
+    assert_eq!(rig.closes(Close::Unproven.code(), ""), ["leave", &refused]);
 }
 
 #[test]
@@ -208,7 +208,10 @@ fn a_device_goes_to_homes_of_its_accounts_directory_alone() {
             assert_eq!(channel.start(None, device, now), [Out::Look]);
             channel.looked(page, device, now)
         });
-        assert_eq!(rig.did(), [format!("{door:?}")]);
+        let mut did = rig.did();
+        assert_eq!(did.pop(), Some(format!("{door:?}")));
+        // Of one it does not go to nothing is left.
+        assert_eq!(did.len(), usize::from(!is_tried_again));
         assert!(rig.home.heard.is_empty(), "nothing is said to it");
         assert_eq!(rig.channel.is_off(), !is_tried_again);
     }
@@ -218,7 +221,10 @@ fn a_device_goes_to_homes_of_its_accounts_directory_alone() {
 fn what_a_home_closes_with_says_when_it_is_gone_to_again() {
     // It ended the device.
     let mut rig = Rig::unlocked();
-    assert_eq!(rig.closes(Close::StandingEnded.code(), ""), ["revoked"]);
+    assert_eq!(
+        rig.closes(Close::StandingEnded.code(), ""),
+        ["leave", "revoked"]
+    );
     assert!(rig.channel.is_off() && rig.channel.due().is_none());
 
     let code = Close::code;
@@ -305,6 +311,30 @@ fn a_locked_device_locks_what_it_unlocked_and_signs_nothing() {
     assert_eq!(rig.did(), ["leave"]);
     rig.told(Channel::wake);
     assert!(rig.did().is_empty() && rig.channel.is_off());
+}
+
+/// The key does not sign, since the device is locked by then, and only after
+/// that the host is told of it: what the network has of the home goes all the
+/// same, once.
+#[test]
+fn a_home_is_left_whatever_stopped_its_channel() {
+    let mut rig = Rig::unlocked();
+    rig.closes(1006, "");
+    rig.now += 250;
+    let watch = rig.watch.clone();
+    rig.told(|channel, device, now| {
+        let mut out = channel.tick(device, now);
+        watch.set(DeviceState::Locked);
+        out.clear();
+        out
+    });
+    rig.told(Channel::opened);
+    assert_eq!(rig.did(), ["close"]);
+    assert_eq!(rig.channel.due(), None);
+    rig.told(|channel, _, _| channel.rest());
+    assert_eq!(rig.did(), ["leave"]);
+    rig.told(|channel, _, _| channel.stop());
+    assert!(rig.did().is_empty());
 }
 
 #[test]
