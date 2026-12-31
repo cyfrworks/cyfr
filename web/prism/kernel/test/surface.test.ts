@@ -441,10 +441,10 @@ test("an app that is locked because the keyring is says so, and has the keyring 
   // Locked as the computer is, it names no keyring and offers nothing for it.
   shows({ t: "page", page: { page: "homes", homes: [row] } }, null);
   assert.match(form().textContent, /locked, as this computer is/);
-  assert.deepEqual(labels(), ["Close", "Add"]);
+  assert.deepEqual(labels(), ["Rename", "Remove", "Close", "Add"]);
   const token = shows({ t: "page", page: { page: "homes", homes: [row], locked: "keyring" } }, null);
   assert.match(form().textContent, /Your computer’s keyring is locked, so this app is too\..*locked, as your keyring is/);
-  assert.deepEqual(labels(), ["Unlock", "Close", "Add"]);
+  assert.deepEqual(labels(), ["Unlock", "Rename", "Remove", "Close", "Add"]);
   button("Unlock").click();
   assert.deepEqual(answered.at(-1), { t: "submit", submit: { page: "homes", act: { unlock: {} } }, token });
   // One asking is on its way: no second is sent before the host has said what became of it.

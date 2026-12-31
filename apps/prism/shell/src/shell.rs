@@ -35,6 +35,7 @@ use tokio::sync::Notify;
 
 use crate::rest::{copy, grants, open, pick, save};
 use crate::store::Store;
+use crate::update::Updates;
 use crate::{computer, links, menu, windows};
 
 pub(crate) fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -92,6 +93,7 @@ pub struct Shell {
     session: Mutex<Option<JoinHandle<()>>>,
     network: Network,
     store: Store,
+    updates: Updates,
     clock: Arc<dyn Clock>,
     homes: Mutex<Homes>,
     /// When the ticking sleeps to.
@@ -154,6 +156,7 @@ impl Shell {
             session: Mutex::default(),
             network,
             store,
+            updates: Updates::default(),
             clock,
             homes: Mutex::new(homes),
             alarm: Mutex::default(),
@@ -262,6 +265,12 @@ impl Shell {
         self.app.exit(code);
     }
 
+    /// Ends the program and starts the one that is in its place now.
+    pub(crate) fn restart(&self) {
+        self.quit.store(true, Ordering::Release);
+        self.app.request_restart();
+    }
+
     pub(crate) fn is_quit(&self) -> bool {
         self.quit.load(Ordering::Acquire)
     }
@@ -327,6 +336,9 @@ impl Shell {
                     prompt.abort();
                 }
             }
+            Act::Update(version) => self.updates.take(self, version),
+            Act::StopUpdate => self.updates.stop(),
+            Act::CopyCommand { page, command } => copy::command(self, page, &command),
             Act::Redeem(code) => self.network.hand_in(code),
             Act::Keep(kept) => self.store.keep(*kept),
             Act::Open(address) => open::address(self, &address.0),

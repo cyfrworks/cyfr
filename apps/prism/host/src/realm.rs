@@ -56,6 +56,7 @@ use crate::system::port::{Asks, HomeFace, ToSystem};
 use crate::system::{self, Asked, Busy, Place, Settle, Surface};
 use crate::transport::{Errand, Line, Net, Post};
 use crate::wire::{Raw, Text};
+use update::Newer;
 
 const CARDS: &str = "system.cards";
 const SETTLE: &str = "system.settle";
@@ -154,6 +155,19 @@ pub enum Act {
         asker: Asker,
         accept: Vec<String>,
         many: bool,
+    },
+    /// The person said yes to this release: it is fetched. `Homes::installs`
+    /// is asked before it is put in place, or `Homes::fetched` told of it
+    /// where the system does that. Where it comes to nothing,
+    /// `Homes::not_updated` is told why.
+    Update(Version),
+    /// They think better of it: nothing more is fetched.
+    StopUpdate,
+    /// Puts the command on the clipboard by which they install it.
+    /// `Homes::command_copied` is told what came of it.
+    CopyCommand {
+        page: u64,
+        command: String,
     },
     /// Opens the page in the system's browser, and says so by
     /// `Homes::replied`.
@@ -343,6 +357,8 @@ enum Opened {
         asker: Asker,
         link: Option<Address>,
     },
+    /// The one of a newer release (`update.rs`).
+    Update,
 }
 
 impl Opened {
@@ -352,6 +368,7 @@ impl Opened {
             Self::Own(asker) => *asker,
             Self::Form(open) => open.asker,
             Self::Question { asker, .. } => Some(*asker),
+            Self::Update => None,
         }
     }
 }
@@ -422,6 +439,9 @@ pub struct Homes {
     /// assets.
     pieces: u64,
     opened: BTreeMap<u64, Opened>,
+    /// The newer release there is, and how far its person and the app are
+    /// with it.
+    newer: Option<Newer>,
     /// The last number given to anything of the host's own: a call, a socket,
     /// a ticket, a home as it was enrolled. The cards of each home are read as
     /// none.
@@ -491,6 +511,7 @@ impl Homes {
             generation: 0,
             pieces: 0,
             opened: BTreeMap::new(),
+            newer: None,
             last: 0,
         }
     }
@@ -853,7 +874,7 @@ impl Homes {
                 let anew = matches!(reason, sync::GAP | sync::ACTIVATION_CHANGED);
                 let followed = match self.opened.get(&page) {
                     Some(Opened::Form(open)) => open.follows,
-                    Some(Opened::Own(_) | Opened::Question { .. }) | None => None,
+                    Some(Opened::Own(_) | Opened::Question { .. } | Opened::Update) | None => None,
                 };
                 if let Some(stream) = followed.filter(|_| anew) {
                     self.follow(home, page, stream, now, acts);
@@ -1286,7 +1307,9 @@ impl Homes {
                 system::Act::Visit { asked } => {
                     let page = match self.opened.get(&asked.page) {
                         Some(Opened::Form(open)) => open.visits.clone(),
-                        Some(Opened::Own(_) | Opened::Question { .. }) | None => None,
+                        Some(Opened::Own(_) | Opened::Question { .. } | Opened::Update) | None => {
+                            None
+                        }
                     };
                     let asker = Asker::Form(asked);
                     match page {
@@ -1320,6 +1343,10 @@ impl Homes {
                         Opened::Own(None) => {
                             self.dismissed = true;
                             self.sign_in_page = self.sign_in_page.filter(|it| *it != number);
+                            continue;
+                        }
+                        Opened::Update => {
+                            self.update_closed(acts);
                             continue;
                         }
                         Opened::Form(open) if open.changed => Reply::Form(FormEnd::Done),
@@ -1364,6 +1391,7 @@ impl Homes {
                 self.show_rows(now, acts);
             }
             Submit::SignIn(act) => self.signs_in(act, now, acts),
+            Submit::Update => self.update_begins(number, now, acts),
         }
     }
 
@@ -1933,7 +1961,7 @@ impl Homes {
             Ok((number, shown)) => {
                 let follows = match &opened {
                     Opened::Form(open) => open.follows,
-                    Opened::Own(_) | Opened::Question { .. } => None,
+                    Opened::Own(_) | Opened::Question { .. } | Opened::Update => None,
                 };
                 self.opened.insert(number, opened);
                 self.surfaced(shown, now, acts);
@@ -2168,6 +2196,7 @@ impl Homes {
             .chain(main)
             .chain(sign_in)
             .chain(self.trial.again)
+            .chain(self.newer_is_due().then_some(now.steady))
             .min()
     }
 
@@ -2189,6 +2218,7 @@ impl Homes {
             acts.extend(self.with(&home, now, |sync| sync.tick(now.steady)));
         }
         acts.extend(self.on_surface(now, |surface| surface.tick(now.steady)));
+        acts.extend(self.newer_again(now));
         if let Some(realm) = self.realm_mut() {
             let asked = realm.broker.tick(now.steady);
             realm.brokered(asked, &mut acts);
@@ -2321,3 +2351,4 @@ mod adding;
 mod door;
 #[cfg(test)]
 mod tests;
+mod update;

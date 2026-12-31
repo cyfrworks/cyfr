@@ -33,7 +33,13 @@ use store::Store;
 /// Runs the program until it is quit.
 pub fn run() {
     prism_net::provide();
-    let app = tauri::Builder::default()
+    let context = tauri::generate_context!();
+    let installs = update::installs(&context);
+    let mut builder = tauri::Builder::default();
+    if installs.is_some() {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    }
+    let app = builder
         .invoke_handler(tauri::generate_handler![
             commands::bridge_post,
             commands::bridge_listen,
@@ -45,7 +51,7 @@ pub fn run() {
             commands::system_call,
         ])
         .on_menu_event(|app, event| menu::pressed(app, &event))
-        .setup(|app| {
+        .setup(move |app| {
             app.manage(menu::Waiting::default());
             #[cfg(target_os = "macos")]
             app.set_menu(menu::bar(app.handle())?)?;
@@ -63,9 +69,12 @@ pub fn run() {
                 account,
             ));
             app.state::<Shell>().begin(kept);
+            if let Some(by) = installs {
+                update::watch(app.handle().clone(), by);
+            }
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("the program can be started");
     app.run(|app, event| match event {
         // The framework ends a program that has no window. This one has none

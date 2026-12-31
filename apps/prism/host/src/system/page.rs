@@ -128,6 +128,30 @@ pub enum Notice {
     NotFinished,
 }
 
+/// What the host says of a newer release of the app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "step", rename_all = "snake_case")]
+pub enum UpdatePage {
+    /// Its person says whether the app becomes it.
+    Asks {
+        this: String,
+        newer: String,
+        /// The homes of an older release than the newer one, by their names.
+        older: Vec<String>,
+        /// Those that have not said of which they are.
+        unknown: Vec<String>,
+        /// Why it came to nothing before.
+        why: Option<String>,
+    },
+    /// Closing it leaves everything as it was.
+    Fetching { newer: String },
+    /// The program ends by itself, and starts as the newer one.
+    Installing { newer: String },
+    /// It is on this computer, and is what CYFR signed. The system installs
+    /// it, by this command of its person's.
+    Fetched { newer: String, command: String },
+}
+
 /// A page, from the host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "page", rename_all = "snake_case")]
@@ -141,6 +165,7 @@ pub enum Page {
     /// nothing else waits for it.
     Works,
     Notice(Notice),
+    Update(UpdatePage),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,6 +204,9 @@ pub enum SignInAct {
 pub enum Submit {
     Homes(HomesAct),
     SignIn(SignInAct),
+    /// To begin the update or, once it is fetched for the system to install,
+    /// to have the command on the clipboard.
+    Update,
 }
 
 /// Which page it is of, and nothing that was typed.
@@ -187,6 +215,7 @@ impl std::fmt::Debug for Submit {
         f.write_str(match self {
             Self::Homes(_) => "a change of the homes",
             Self::SignIn(_) => "a step of a sign-in",
+            Self::Update => "an update",
         })
     }
 }
@@ -219,6 +248,13 @@ impl Submit {
             // A form calls its home, and sends nothing here.
             // Nor does what is only read.
             Page::Form(_) | Page::Works | Page::Notice(_) => Err(Unfit("page")),
+            Page::Update(UpdatePage::Asks { .. } | UpdatePage::Fetched { .. }) => {
+                of("update")?;
+                fields.only("submit", &["page"], &[])?;
+                Ok(Self::Update)
+            }
+            // While it goes on the page takes nothing: it is only closed.
+            Page::Update(_) => Err(Unfit("page")),
         }
     }
 }
