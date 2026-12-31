@@ -194,6 +194,7 @@ jobs:
 
   windows-compile:
     name: The app for Windows, compiled (${{ matrix.architecture }})
+    needs: web
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -226,6 +227,11 @@ jobs:
 
       - name: Set up what the app is packed by
         run: npm ci --prefix apps/prism/package --ignore-scripts --no-audit --no-fund
+
+      - name: Set out what the app shows
+        uses: ./.github/actions/prism-web
+        with:
+          sha256: ${{ needs.web.outputs.sha256 }}
 
       - name: Compile the app
         run: apps/prism/package/tauri.sh build --no-bundle -- --locked
@@ -269,8 +275,9 @@ jobs:
       matrix: *windows
     defaults: *bash
     outputs:
-      x64: ${{ steps.certificate.outputs.x64 }}
-      arm64: ${{ steps.certificate.outputs.arm64 }}
+      signer: ${{ steps.signer.outputs.signer }}
+      x64: ${{ steps.signer.outputs.x64 }}
+      arm64: ${{ steps.signer.outputs.arm64 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -303,20 +310,23 @@ jobs:
           cd apps/prism/target/release
           sha256sum -c <<<"$SHA256  prism.exe"
 
-      # No Windows trusts it but the one that checks the package.
-      - name: Set up a certificate to try the signing with
-        id: certificate
+      # Who signs is this step's to say: the signer's name, and how Tauri signs as
+      # them. It is a certificate made here, which only the job below trusts.
+      - name: Set up who signs
+        id: signer
         shell: pwsh
         env:
           ARCHITECTURE: ${{ matrix.architecture }}
         run: |
-          $made = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=A trial of the signing of CYFR" -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(2)
-          "$env:ARCHITECTURE=$($made.Thumbprint)" >> $env:GITHUB_OUTPUT
+          $signer = "CN=A trial of the signing of CYFR"
+          $made = New-SelfSignedCertificate -Type CodeSigningCert -Subject $signer -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(2)
+          $signing = @{ certificateThumbprint = $made.Thumbprint } | ConvertTo-Json -Compress
+          "signer=$signer", "signing=$signing", "$env:ARCHITECTURE=$($made.Thumbprint)" >> $env:GITHUB_OUTPUT
 
       - name: Set up its installer, signed
         id: package
         env:
-          CERTIFICATE: ${{ steps.certificate.outputs[matrix.architecture] }}
+          SIGNING: ${{ steps.signer.outputs.signing }}
         run: |
           set -euo pipefail
           installer=$(apps/prism/package/windows/package.sh)
@@ -369,10 +379,11 @@ jobs:
       - name: Check it, installed, updated and removed
         env:
           ARCHITECTURE: ${{ matrix.architecture }}
+          SIGNER: ${{ needs.windows-sign.outputs.signer }}
         run: |
           set -euo pipefail
           version=$(scripts/release/version.sh)
           here=apps/prism/package/windows
-          pwsh "$here/as-person.ps1" "$here/check.ps1" package/*.exe "CN=A trial of the signing of CYFR" \
+          pwsh "$here/as-person.ps1" "$here/check.ps1" package/*.exe "$SIGNER" \
             "$version" "$ARCHITECTURE" older/*.exe
           sha256sum package/*.exe | tee -a "$GITHUB_STEP_SUMMARY"
