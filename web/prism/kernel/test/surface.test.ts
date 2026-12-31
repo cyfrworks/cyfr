@@ -121,7 +121,7 @@ test("a question is answered yes by its key, and no by whatever closes it", asyn
   const { shows, button, form, answered, labels } = surfaced();
   const facts = [{ label: "Address", value: "example.com", untrusted: true }];
   const first = shows({ t: "ask", ask: "open_link", facts });
-  assert.deepEqual([labels(), form.textContent.includes("example.com")], [["Cancel", "Open"], true]);
+  assert.deepEqual([labels(), form.querySelectorAll("dt, dd").map((made) => made.textContent)], [["Cancel", "Open"], ["Address", "example.com"]]);
   button("Open").click();
   const second = shows({ t: "ask", ask: "download", facts });
   button("Cancel").click();
