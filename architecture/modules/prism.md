@@ -53,10 +53,10 @@ apps/prism/
   net/         prism-net    What carries the traffic: each home's /sync, HTTP door, and device channel, and
                             the account service's logs. It does what the host says, and decides nothing.
   platform/    prism-platform   What each system brings, a folder for each: the key store, the lock watch,
-                            and user presence. macOS has the first two, by Swift in swift/. What a folder
-                            has not got (Not built yet) it answers that it has none, and the client fails
-                            closed. The handheld system surface, with Swift (iOS) and Kotlin (Android), is
-                            Not built yet.
+                            and user presence, and on macOS the browser's window for a sign-in. macOS has
+                            them all, by Swift in swift/. What another folder has not got (Not built yet)
+                            it answers that it has none, and the client fails closed. The handheld system
+                            surface, with Swift (iOS) and Kotlin (Android), is Not built yet.
   shell/       prism        The Tauri 2 program: desktop windows, capability files, commands, and in
                             src/rest/ a file for each kind of act that is neither a window's, a home's
                             traffic, nor a prompt (updater, sidecar, and mobile gen/apple, gen/android
@@ -342,18 +342,20 @@ No pending key outlives its attempt except while its directory is unreachable, n
 
 ### 4.3 Return links
 
-A return link brings the person back from the system browser. It is delivered by the operating system, which any other program may imitate or intercept, so it carries nothing that is usable without what the host already holds, and the host treats it as untrusted input. *(`prism-host` parses return links; platform scheme registration, a link to a running app, and OS browser session delivery below are Not built yet.)*
+A return link brings the person back from the system browser. It is delivered by the operating system, which any other program may imitate or intercept, so it carries nothing that is usable without what the host already holds, and the host treats it as untrusted input. *(`prism-host` parses return links, and macOS's session is built; scheme registration and a link to a running app are Not built yet.)*
 
 - **The scheme** is the reverse-domain private-use scheme `run.cyfr.app` (RFC 8252 §7.1), registered by each package. It is used for three paths alone: `/account/done` and `/account/none` (§4.2), and `/oauth` (§4.8). A home may be anywhere, and a package can claim only addresses named as it is built: so an invitation, a setup link, and an address are pasted into *Add a CYFR* (§4.12), and a thread's link opens in the browser.
 - **Parsing.** The host parses a link in Rust, accepts only those three paths with their exact parameter names and lengths, and never hands a link to the application. A link comes to Rust as the program's one argument, which a second start hands to the running program, or on macOS as the framework's own event for it. The `deep-link` plugin is not used: it tells each link as an event of the framework's, to whatever may listen.
 
 | Platform | Opened in | An existing process | A cold start | Cancellation |
 |---|---|---|---|---|
-| iOS, macOS | `ASWebAuthenticationSession` with the scheme as its callback (`Platform::sessions`; *Not built yet*) | The session's completion handler, in process; the scheme is not consulted system-wide | No link survives: the session ends with the process. The next start runs the pending-key check (§4.2). | The session reports it |
+| macOS; iOS *(Not built yet)* | `ASWebAuthenticationSession` with the scheme as its callback (`Platform::sessions`), in the person's own browser and with what they are signed in to there. The system asks them first, naming the page's host, whether CYFR may | The session's completion handler, in process; the scheme is not consulted system-wide, and no other program that claims it hears of the link | No link survives: the session ends with the process. The next start runs the pending-key check (§4.2). | The session reports it |
 | Android | A Custom Tab | `onNewIntent` of the single-task activity | The launch intent, matched against the kept attempt | The activity resumes with no link; the host offers Cancel |
 | Windows, Linux | The default browser | The second process hands its argument to the first through `single-instance` and exits | The first process reads its own argument | No signal; the host offers Cancel, and the attempt expires |
 
 On Windows the installer registers the scheme, for the person who installs the app and for nobody else; on Linux the package's desktop entry does. `apps/prism/package/links.json` names it to them, and a test holds that to the host's own.
+
+**On a Mac** a page that is let go of, because another is opened, closes in the browser. The system's own question before it does not: it stays until its person answers it, and the answer is nobody's.
 
 ### 4.4 The host's `/sync` and catalog agreement
 
@@ -499,7 +501,7 @@ The account pages take no part in a grant. Return delivery on each platform is �
 
 ### 4.9 The device key and fresh confirmations
 
-A native client holds one Ed25519 device key for its account, as `device.json` and the account log define it. **Hardware seals the seed at rest; signing is software.** The seed is opened into host memory for one signature and overwritten, and no platform key store signs with it. *(`prism-host` defines and consumes the `Holder`, `LockWatch`, `Presence`, and `Transport` traits and enforces fail-closed lock-state checks. Where a platform is marked below, what fills the first three is Not built yet: `prism-platform` answers there that it has none. No platform has a prompt yet.)*
+A native client holds one Ed25519 device key for its account, as `device.json` and the account log define it. **Hardware seals the seed at rest; signing is software.** The seed is opened into host memory for one signature and overwritten, and no platform key store signs with it. *(`prism-host` defines and consumes the `Holder`, `LockWatch`, `Presence`, and `Transport` traits and enforces fail-closed lock-state checks. Where a platform is marked below, what fills the first three is Not built yet: `prism-platform` answers there that it has none, and no prompt either.)*
 
 | Platform | How the seed is kept at rest | `holder_kind` the home is told | Without the hardware |
 |---|---|---|---|
@@ -562,7 +564,7 @@ pub trait Presence: Send + Sync {
 - **Unattended signatures have a typed purpose.** `sign_unattended` takes a parsed proof or sign-in request and nothing else. It refuses anything that parses as a confirmation, so no reconnect path can sign one.
 - **Presence is bound to one pending decision.** `Presence::confirm` is called for a pending decision (§4.6), shows its card's title in the operating system's own prompt where that takes one (polkit does not: the title stays on the system surface), and returns an `Attended` holding that card's ID, revision, and record digest. A platform counts its 30 s by the host's own clock, which it is given as it is opened. The host takes a prompt back by letting go of what it waits for, so none goes up for a decision that is over. An `Attended` is not copyable, lasts 30 s, and is consumed by one `sign_confirmation`, which refuses a record whose digest is not the one it holds and refuses once its pending decision was cancelled.
 - **Presence is the host's check, not the key store's.** The same seed answers reconnect proofs unattended, so no key-store policy can demand a person for one signature and not another. Malware running as the person on an unlocked device is outside this boundary ([SECURITY.md](../SECURITY.md) §1.3).
-- **What stands in for presence.** Face ID or Touch ID, Android's class-3 biometric prompt, or Windows Hello; where none is enrolled, the device's own passcode or PIN; on Linux, polkit asked for an action of CYFR's own that its person authorizes as themselves, by their login password or a fingerprint. Where a device offers none of these, the card offers only *cancel* and a link to a surface that can sign.
+- **What stands in for presence.** *(But for macOS: Not built yet.)* Face ID or Touch ID, Android's class-3 biometric prompt, or Windows Hello; where none is enrolled, the device's own passcode or PIN; on a Mac also whatever else its person lets unlock it, by one policy of the system's (`deviceOwnerAuthentication`), whose prompt says that CYFR is trying to sign the card's title; on Linux, polkit asked for an action of CYFR's own that its person authorizes as themselves, by their login password or a fingerprint. Where a device offers none of these, the card offers only *cancel* and a link to a surface that can sign.
 
 **Signing a `FreshConfirmation`.** The card arrives on lane 0 and is presented (§4.6). A validated *sign* becomes a pending decision; presence is asked for it; the host signs the stored record (`confirmation.json`) and settles with `system.settle {card, revision, verdict: "sign", signed}`. The host then repeats the waiting call with the same `idem`, naming the card. Answered with another card, because what was signed for stands otherwise by then, the call waits for that one as it did for the first. The waiting call is kept in host memory, bound to its home, epoch, and (for an application's call) WebView generation, and ends with any of them; if its card is cancelled or expires while the generation is still live, the application receives the home's `confirmation_required` refusal.
 
