@@ -234,7 +234,8 @@ func TestAPlaceThatIsAskedForTooLateIsNotGiven(t *testing.T) {
 	}
 	id = drawn()
 	speaks(t, bucket, a, b.key.ID(), id, prepare, said{Home: home, Host: taken, Bytes: 1})
-	eventually(t, "it is refused", func() bool { return b.transfer(id).State == store.TransferAbandoned }, b)
+	// It is written down before it is said.
+	eventually(t, "it is refused", func() bool { return slices.Contains(lettersIn(bucket), "group/transfers/"+id+"/"+refused) }, b)
 	time.Sleep(3 * b.Listens)
 	if said := lettersIn(bucket); !slices.Contains(said, "group/transfers/"+id+"/"+refused) {
 		t.Errorf("why is taken away before it was heard: %q", said)

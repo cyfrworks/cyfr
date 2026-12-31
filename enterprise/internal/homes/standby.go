@@ -79,7 +79,7 @@ func (n *Node) Custody(ctx context.Context, id string) (is store.Custody, err er
 }
 
 // Keys fails unless the teller of the home has here what opens it. It is ErrAwake for one that is
-// neither open nor asleep now.
+// neither open nor asleep now, and no home is closed for it, also one that somebody opens at this moment.
 func (n *Node) Keys(ctx context.Context, id string) error {
 	has := func(ctx context.Context, home *Home) error {
 		_, err := n.Machine.Custody(ctx, home.told())
@@ -93,7 +93,7 @@ func (n *Node) Keys(ctx context.Context, id string) error {
 	state, declared := home.state, home.declared
 	home.mu.Unlock()
 	if state == store.Moving || state == store.Barred || state == store.Removed || state == store.Closed && declared {
-		return n.held(ctx, id, []store.State{state}, has)
+		return home.atRest(ctx, []store.State{state}, func(ctx context.Context) error { return has(ctx, home) })
 	}
 	return n.asks(ctx, id, func(ctx context.Context, home *Home, _ bool) error { return has(ctx, home) })
 }

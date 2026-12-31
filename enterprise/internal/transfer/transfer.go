@@ -1115,8 +1115,13 @@ func (e *Transfers) begins(id string, there []string) error {
 	if err != nil {
 		return err
 	}
-	if claim == nil || claim.Owner != from || claim.Retired || claim.OfferedTo != "" {
+	switch {
+	case claim == nil || claim.Owner != from || claim.Retired:
 		return e.declines(row, errors.New("the home's claim does not name the node that sends it"))
+	case claim.OfferedTo == e.self:
+		return e.declines(row, fmt.Errorf("the home's claim offers it to the node %s already, and that node knows nothing of this transfer: it may have been put back since", e.self))
+	case claim.OfferedTo != "":
+		return e.declines(row, fmt.Errorf("the home's claim offers it to the node %s already", claim.OfferedTo))
 	}
 	// The home's own node may be done with a standby before this one is. That ends, and it is
 	// asked again then.

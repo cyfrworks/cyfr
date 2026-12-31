@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
@@ -172,6 +173,58 @@ func TestAHomesTellerIsAskedWithoutTheHomeBeingInTheWay(t *testing.T) {
 		b.is(store.Open)
 		b.did("follow", "export standby")
 	}, lives)
+}
+
+// Whether what opens a home is here is asked while a restore of it has yet to be run, or it is on its way
+// here. Whoever opens it at that moment has it open: it is not closed for the question.
+func TestNoHomeIsClosedToAskForItsKeys(t *testing.T) {
+	slowly := func(p *fake) {
+		time.Sleep(time.Second)
+		lives(p)
+	}
+	goes(t, store.Barred, settled, func(b bench) {
+		b.machine.asks = func(context.Context, store.Home) (string, error) { return "rst", nil }
+		if _, err := b.node.Unbar(b.Context(), "one"); err != nil {
+			t.Fatal(err)
+		}
+		b.take()
+		if err := b.node.Keys(b.Context(), "one"); err != nil {
+			t.Errorf("one that nobody opens: %v", err)
+		}
+		b.did("custody")
+		// It is at rest as the question comes, which waits for somebody else, and somebody opens it before
+		// that is its turn.
+		b.home.mu.Lock()
+		b.home.aside = make(chan struct{})
+		b.home.mu.Unlock()
+		asked := make(chan error, 1)
+		go func() { asked <- b.node.Keys(b.Context(), "one") }()
+		synctest.Wait()
+		b.home.mu.Lock()
+		b.home.frees()
+		refused := b.home.wake()
+		b.home.mu.Unlock()
+		if refused != nil {
+			t.Fatal(refused)
+		}
+		b.enter().Leave()
+		if err := <-asked; !errors.Is(err, ErrAwake) {
+			t.Errorf("it is asked with %v", err)
+		}
+		b.did("row waking", "start replicated", "row open act")
+	}, slowly)
+	goes(t, store.Moving, settled, func(b bench) {
+		arrived := make(chan error, 1)
+		go func() { arrived <- b.node.Arrive(b.Context(), "one") }()
+		synctest.Wait()
+		if err := b.node.Keys(b.Context(), "one"); !errors.Is(err, ErrAwake) {
+			t.Errorf("one that opens here for the first time is asked with %v", err)
+		}
+		if err := <-arrived; err != nil {
+			t.Error(err)
+		}
+		b.did("start replicated", "row open act")
+	}, slowly)
 }
 
 // What comes of the teller of a home on standby is only while it is one.

@@ -206,6 +206,15 @@ func (s *side) givesUp(ctx context.Context, id string) error {
 	return err
 }
 
+// waitsLong has whoever types something on the node wait for another node's word for as long as one that
+// comes may take on a machine that has much to do, now and each time that the node starts.
+func (s *side) waitsLong() {
+	s.answers = 10 * time.Second
+	if s.runs {
+		s.Transfers.Answers = s.answers
+	}
+}
+
 func (s *side) again() {
 	s.Helper()
 	s.stops()
