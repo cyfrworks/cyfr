@@ -5162,6 +5162,38 @@ test("blank words and an empty file cannot make a message", async () => {
   assert.deepEqual(kernel.asked("message.send"), [{ thread: THREAD, body: "\uFEFF\u0085\u200B", attachments: [{ name: "photo.png", media_type: "image/png", base64: "AQI=" }] }]);
 });
 
+test("a file that was sent without a type is shown as the picture its ending says it is, and one of another type is not", async (t) => {
+  const drawn: Blob[] = [];
+  t.mock.method(URL, "createObjectURL", (blob: Blob) => (drawn.push(blob), `blob:null/${drawn.length}`));
+  t.mock.method(URL, "revokeObjectURL", () => {});
+  const untyped = "application/octet-stream";
+  const files: [name: string, type: string, shows: string | undefined][] = [
+    ["cat.png", untyped, "image/png"],
+    ["CAT.JPG", untyped, "image/jpeg"],
+    ["cat.svg", untyped, undefined],
+    ["cat", untyped, undefined],
+    // A type that says something counts, whatever the ending.
+    ["cat.png", "text/plain", undefined],
+    ["cat", "image/webp", "image/webp"],
+  ];
+  const of = (message: string) => files.findIndex((_, nth) => message === fixtureId("msg", nth + 1));
+  const { ground: on, kernel } = await ground({ "message.attachment": ({ message }: Json) => {
+    const [name, media_type] = files[of(message)] ?? [];
+    return { piece: { name, media_type, size: 3, base64: btoa("cat") } };
+  } });
+  const view = threadView(on, { known() {}, changed() {}, update }, SHARED);
+  const made = await shown(view);
+  for (const [nth, [name, media_type]] of files.entries()) kernel.says(SHARED, { message: { id: fixtureId("msg", nth + 1), body: "", at: 1, author: { person: OTHER_PERSON }, attachments: [{ name, media_type, size: 3 }] } }, nth + 1);
+  for (const [nth, [name, , type]] of files.entries()) {
+    const figure = made.tagged("figure")[nth] as Page;
+    figure.button("Show").click();
+    await shown(view);
+    assert.equal(threadTrouble(made), "", name);
+    assert.deepEqual([figure.tagged("img").length, figure.tagged("pre").map(({ textContent }) => textContent), drawn.at(-1)?.type], type ? [1, [], type] : [0, ["cat"], drawn.at(-1)?.type], name);
+  }
+  assert.deepEqual(drawn.map(({ type }) => type), ["image/png", "image/jpeg", "image/webp"]);
+});
+
 test("a file of a message's is shown once it is asked for, as a picture or as its letters, and saved by the kernel", async (t) => {
   const drawn: Blob[] = [];
   t.mock.method(URL, "createObjectURL", (blob: Blob) => (drawn.push(blob), "blob:null/1"));
@@ -5187,7 +5219,8 @@ test("a file of a message's is shown once it is asked for, as a picture or as it
   assert.deepEqual(kernel.asked("message.attachment").map(({ thread, message, index }) => [thread, message, index]), [[SHARED, first, 0], [SHARED, first, 1], [SHARED, second, 0], [SHARED, third, 0]]);
   assert.deepEqual([figure(0).tagged("img").map(({ src }) => src), drawn.map(({ type }) => type)], [["blob:null/1"], ["image/png"]]);
   assert.deepEqual([figure(1).tagged("pre")[0]?.children, made.tagged("script")], [["<script>alert(1)</script>"], []]);
-  assert.match(figure(2).textContent, /no text and no picture/);
+  // What the page says of one is no text of a file's, and stands in no box of one.
+  assert.deepEqual([figure(2).tagged("pre"), figure(2).tagged("p")[0]?.textContent], [[], "It is no text and no picture this page shows. Save it to open it elsewhere."]);
   assert.equal(threadTrouble(made), "There is no such file there.");
   // What was not read can be asked for again. What is shown is saved all the same, by its place and never its bytes.
   assert.deepEqual(figure(3).tagged("button").map(({ textContent, disabled }) => [textContent, disabled]), [["Save", false], ["Show", false]]);
