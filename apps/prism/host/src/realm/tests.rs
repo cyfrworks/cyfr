@@ -181,6 +181,7 @@ impl App {
                 Act::Write { bytes, .. } => format!("write {}", bytes.escape_ascii()),
                 Act::Pick { accept, many, .. } => format!("pick {accept:?} {many}"),
                 Act::Browse { page, .. } => format!("browse {}", page.site()),
+                Act::Unread(unread) => format!("unread {unread}"),
                 Act::Add { .. } => "add".to_owned(),
                 Act::Mismatch { older, .. } => format!("mismatch {older:?}"),
                 Act::Revoked { reason, .. } => format!("revoked {reason}"),
@@ -273,7 +274,10 @@ impl App {
     }
 
     fn listens(&mut self) {
-        let acts = self.homes.bridge_listen(self.homes.generation).unwrap();
+        let acts = self
+            .homes
+            .bridge_listen(self.homes.generation, self.now())
+            .unwrap();
         self.done(acts);
     }
 
@@ -543,13 +547,9 @@ fn a_webview_that_dies_is_made_again_for_its_home() {
 }
 
 #[test]
-fn a_document_listens_once_before_it_posts() {
+fn a_document_listens_before_it_posts() {
     let mut app = App::live();
     let generation = app.homes.generation;
-    assert_eq!(
-        app.homes.bridge_listen(generation).err(),
-        Some(Fault::EpochOver)
-    );
     let now = app.now();
     let acts = app.homes.main_gone(generation, now);
     app.done(acts);
@@ -559,10 +559,54 @@ fn a_document_listens_once_before_it_posts() {
         Err(Fault::EpochOver)
     );
     assert_eq!(
-        app.homes.bridge_listen(generation).err(),
+        app.homes.bridge_listen(generation, now).err(),
         Some(Fault::EpochOver)
     );
-    assert!(app.homes.bridge_listen(next).is_ok());
+    assert!(app.homes.bridge_listen(next, now).is_ok());
+}
+
+#[test]
+fn a_page_that_is_loaded_anew_goes_on_and_hears_nothing_of_the_one_before_it() {
+    let mut app = App::live();
+    let generation = app.homes.generation;
+    app.app(&json!({"t": "draft", "draft": "half a"}));
+    app.app(&json!({"t": "page", "page": "settings.shares"}));
+    app.app(&json!({"t": "unread", "unread": true}));
+    app.app(&op(1, "message.send"));
+    app.app(&sub(2, "thread.events"));
+    app.app(&json!({"t": "host", "id": 3, "act": "copy", "arg": "a"}));
+    app.app(&json!({"t": "host", "id": 4, "act": "homes"}));
+    assert!(app.homes.surface.is_open());
+    app.did();
+    app.told();
+    app.listens();
+    assert_eq!(app.homes.generation, generation, "its window stays");
+    assert!(!app.homes.surface.is_open(), "the page it had asked for");
+    assert_eq!(app.did(), ["unread false"]);
+    let told = app.told();
+    assert_eq!(told[0]["t"], "home");
+    assert_eq!(told[0]["draft"], "half a");
+    assert_eq!(told[0]["page"], "settings.shares");
+    assert_eq!(
+        told[1],
+        json!({"t": "sys_state", "open": false, "waiting": 0})
+    );
+    assert_eq!(told.len(), 2);
+    // Its numbers begin again, and none is answered with what the page before
+    // it had asked under the same.
+    app.app(&json!({"t": "host", "id": 3, "act": "copy", "arg": "b"}));
+    let asker = |load| Asker::App {
+        generation,
+        load,
+        id: 3,
+    };
+    let acts = app.homes.replied(asker(0), Ok(Reply::Copied));
+    app.done(acts);
+    app.answers("alice", "message.send", &json!({"ok": {}}));
+    assert_eq!(app.told(), Vec::<Json>::new());
+    let acts = app.homes.replied(asker(1), Ok(Reply::Copied));
+    app.done(acts);
+    assert_eq!(app.told()[0]["msg"]["ok"], json!({"copied": {}}));
 }
 
 #[test]
@@ -1025,7 +1069,11 @@ fn a_link_is_opened_once_its_person_said_yes() {
     app.responds(Command::SystemAnswer, json!({"t": "answer", "yes": true}));
     assert_eq!(app.did(), ["browse example.com"]);
     let generation = app.homes.generation;
-    let asker = Asker::App { generation, id: 1 };
+    let asker = Asker::App {
+        generation,
+        load: 0,
+        id: 1,
+    };
     let acts = app.homes.replied(asker, Ok(Reply::Opened));
     app.done(acts);
     let ok = |app: &mut App| {
@@ -1056,6 +1104,7 @@ fn a_link_is_opened_once_its_person_said_yes() {
     app.told.clear();
     let asker = Asker::App {
         generation: app.homes.generation,
+        load: 0,
         id: 2,
     };
     let acts = app.homes.replied(asker, Ok(Reply::Picked(Vec::new())));
@@ -1070,6 +1119,7 @@ fn saves(app: &mut App, id: u64) -> Asker {
     app.app(&save);
     Asker::App {
         generation: app.homes.generation,
+        load: 0,
         id,
     }
 }
@@ -1113,13 +1163,20 @@ fn nothing_is_asked_beside_a_window_for_files() {
     app.app(&json!({"t": "cancel", "id": 1}));
     app.did();
     assert_eq!(refused(&mut app, 3), is_open);
+    let generation = app.homes.generation;
     let asker = Asker::App {
-        generation: app.homes.generation,
+        generation,
+        load: 0,
         id: 1,
     };
+    // And so it is once the page has loaded anew.
+    let now = app.now();
+    let acts = app.homes.bridge_listen(generation, now).unwrap();
+    app.done(acts);
+    assert_eq!(refused(&mut app, 1), is_open);
     let acts = app.homes.chosen(asker);
     app.done(acts);
-    assert_eq!(refused(&mut app, 4), (vec!["copy".to_owned()], None));
+    assert_eq!(refused(&mut app, 2), (vec!["copy".to_owned()], None));
 }
 
 #[test]
@@ -1940,4 +1997,56 @@ fn a_program_that_can_show_nothing_ends() {
         }
         assert!(!last.is_empty());
     }
+}
+
+#[test]
+fn a_piece_of_a_file_is_the_page_s_that_asked_for_it() {
+    let bytes = |of: &str| [b"\x89PNG\r\n\x1a\n", of.as_bytes()].concat();
+    let blob = |of: &str| Digest::of(&bytes(of)).to_string();
+    let asks = |app: &mut App, of: &str| {
+        app.app(&sub(1, "canvas.changes"));
+        let stream = app.frame("alice", "sub")["id"].clone();
+        let item = json!({"t": "ev", "id": stream, "seq": 1, "data": {}});
+        app.says("alice", &item);
+        app.app(&json!({"t": "asset", "id": 2, "thread": THREAD, "blob": blob(of)}));
+        app.told();
+        app.posts.pop_front().unwrap()
+    };
+    let one = bytes("one");
+    let piece = json!({"piece": {"media": "png", "size": one.len(),
+        "base64": prima::b64::encode(&one)}});
+    let answer = Raw::parse(&piece.to_string()).unwrap();
+    // Its page is loaded anew, or its WebView dies and is made again, while
+    // the answer is on its way.
+    for dies in [false, true] {
+        let mut app = App::live();
+        let (home, before) = asks(&mut app, "one");
+        let now = app.now();
+        if dies {
+            let acts = app.homes.main_gone(app.homes.generation, now);
+            app.done(acts);
+        }
+        app.listens();
+        let (_, after) = asks(&mut app, "two");
+        assert_ne!(before.errand, after.errand);
+        let came = Some(Ok(answer.clone()));
+        let acts = app.homes.posted(&home, before.errand, came, now);
+        app.done(acts);
+        assert_eq!(app.told(), Vec::<Json>::new());
+    }
+}
+
+#[test]
+fn a_window_says_nothing_of_a_home_that_signed_its_person_out() {
+    let mut app = App::live();
+    app.app(&json!({"t": "unread", "unread": true}));
+    assert_eq!(app.did(), ["unread true"]);
+    app.says("alice", &json!({"t": "revoke", "reason": "signed_out"}));
+    assert!(app.did().contains(&"unread false".to_owned()));
+    // Another home's end is none of this window's.
+    let mut app = App::live();
+    app.app(&json!({"t": "unread", "unread": true}));
+    app.did();
+    app.says("bob", &json!({"t": "revoke", "reason": "signed_out"}));
+    assert!(!app.did().contains(&"unread false".to_owned()));
 }
