@@ -130,6 +130,8 @@ async function desktop({ home, work, image, packages, pictures }) {
   await ada("--unit=devtools", "socat", "TCP-LISTEN:9223,fork,reuseaddr", "TCP:127.0.0.1:9222");
   hands = spawn("docker", ["exec", "--interactive", name, "systemd-run", "--quiet", "--user", "--machine=ada@.host", "--collect", "--pipe", "--wait", "python3", "/hand.py"], { stdio: ["pipe", "pipe", "inherit"] });
   hands.answers = createInterface({ input: hands.stdout })[Symbol.asyncIterator]();
+  // Where a browser saves files, as a desktop has it.
+  await ada("--pipe", "--wait", "sh", "-c", `mkdir -p ~/Downloads ~/.config && echo 'XDG_DOWNLOAD_DIR="$HOME/Downloads"' >~/.config/user-dirs.dirs`);
   // Every window that comes to be on the screen, whoever's it is and however short.
   await ada("--unit=screen-watch", "sh", "-c", "exec xev -root -event substructure >/tmp/screen");
 
