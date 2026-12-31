@@ -34,6 +34,7 @@ const WORDS = {
   stale_head: "Your account changed meanwhile. Start again.",
   duplicate_key: "That is already on your account.",
   cancelled: "The passkey was not used. Try again.",
+  none_picked: "No passkey was used. Try again. If yours was removed, use another one, or your recovery code.",
   made_not_added:
     "A new passkey was made on your device but was not added to your account, so it signs in nowhere. Press Add a passkey to try again, or delete that passkey from your device.",
   already_held: "This device or password manager already has your passkey. Make the new one on another.",
@@ -122,7 +123,7 @@ export function showWayBack(doc, request) {
  * A passkey the browser refused: the person cancelled, or this browser
  * holds no passkey the page may use, which the page cannot tell apart.
  */
-const refusedPasskey = (error) => error?.name === "NotAllowedError" || error?.name === "AbortError"
+export const refusedPasskey = (error) => error?.name === "NotAllowedError" || error?.name === "AbortError"
 
 /**
  * Hold `buttons` for as long as the server that refused with `error`, said in

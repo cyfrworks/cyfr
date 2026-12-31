@@ -3867,7 +3867,7 @@ test("whoever is seated or unseated by the person themselves is told to the list
   manage.dispatch("toggle");
   for (let turn = 0; turn < 3; turn++) await settle();
   // What it comes to is said before it is done.
-  assert.ok(manage.textContent.includes("Whoever leaves or is removed: They read nothing said there after this, unless somebody adds them again: then they read that too. What they share with this thread ends for good. What they said stays."));
+  assert.ok(manage.textContent.includes("Whoever leaves or is removed: They no longer see this thread, unless somebody adds them again: then they read all of it, also what was said meanwhile. What they share with this thread ends for good. What they said stays."));
   await twice(manage, "Remove");
   await settle();
   assert.deepEqual([kernel.asked("shared_thread.remove"), changes], [[{ thread: SHARED, person: OTHER_PERSON }], [{}]]);
@@ -6721,7 +6721,7 @@ test("changing the defaults says that the release chooses the version no more, w
 });
 
 test("a copy is named as the page says to, with or without its kind, and what is no name is answered with one", async () => {
-  const { ground: on, kernel } = await ground({ ...versioned("r:local.http", "0.1.1"), "entry.fork": ({ into }: Json) => ({ forked: { entry: into } }) });
+  const { ground: on, kernel, gone } = await ground({ ...versioned("r:local.http", "0.1.1"), "entry.fork": ({ into }: Json) => ({ forked: { entry: `${into}:0.1.1` } }) });
   const made = await shown(entry(on, "r:local.http"));
   for (const [wrong, why] of [
     ["my-http", "A namespace stands before the name, and a dot between them"],
@@ -6742,6 +6742,8 @@ test("a copy is named as the page says to, with or without its kind, and what is
   assert.deepEqual(kernel.asked("entry.fork"), []);
   for (const right of ["alice.http", "local.my--http", "r:alice--dev.example.http"]) await fill(made, "Make your own", { Yours: right });
   assert.deepEqual(kernel.asked("entry.fork").map(({ into }) => into), ["r:alice.http", "r:local.my--http", "r:alice--dev.example.http"]);
+  // The page it goes to is the entry's, and not that of the one version there is.
+  assert.deepEqual(gone, ["r:alice.http", "r:local.my--http", "r:alice--dev.example.http"].map((entry) => ({ page: "entries", entry })));
   // What is written here is local: a name of one's own is come to by a copy.
   const list = await shown(entries(on));
   await fill(list, "Write your own", { What: "r", Name: "alice.http" });

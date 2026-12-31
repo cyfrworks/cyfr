@@ -6,17 +6,14 @@
 //! comes back is drawn it anew.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::pin::pin;
 use std::sync::Arc;
-use std::task::Poll;
 
-use arca::{EitherRead, Head, ReadTx, Store};
+use arca::{EitherRead, Head, ReadTx, Store, Watch};
 use prima::digest::Digest;
 use prima::op::{Projected, Stream};
 use prima::task::BoxFuture;
 use prima::{Refusal, Seq};
 use serde::Serialize;
-use tokio::sync::watch::Receiver;
 
 use crate::gate::Grant;
 use crate::source::{Event, Items, Source, as_json};
@@ -54,7 +51,7 @@ type Look<S, T> = dyn for<'t, 'x> Fn(
 struct Projection<S: Stream, T> {
     store: Store,
     grant: Arc<Grant<S>>,
-    changed: [Receiver<u64>; 2],
+    changed: Watch,
     look: Arc<Look<S, T>>,
     telling: Telling<T>,
     /// What its reader has, each item by the digest of what it was.
@@ -72,7 +69,7 @@ where
     /// Looks again. Whatever its reader does not have yet waits to be sent.
     async fn looks(&mut self, anew: bool) -> Result<(), Refusal> {
         // What changes from here on is heard at the next look.
-        self.changed.iter_mut().for_each(Receiver::mark_unchanged);
+        self.changed.has_risen();
         let (grant, look) = (self.grant.clone(), self.look.clone());
         let read = self.store.read(move |tx| {
             let rows = grant.read(tx)?;
@@ -147,23 +144,14 @@ where
                         data,
                     });
                 }
-                let [one, other] = &mut self.changed;
-                either(one, other).await?;
+                if !self.changed.rises().await {
+                    return None;
+                }
                 // Whoever reads comes back, and is drawn it anew.
                 self.looks(false).await.ok()?;
             }
         })
     }
-}
-
-/// Waits until one of the two rises. None once either's store is gone.
-async fn either(one: &mut Receiver<u64>, other: &mut Receiver<u64>) -> Option<()> {
-    let (mut one, mut other) = (pin!(one.changed()), pin!(other.changed()));
-    let rises = std::future::poll_fn(|cx| match one.as_mut().poll(cx) {
-        Poll::Ready(changed) => Poll::Ready(changed),
-        Poll::Pending => other.as_mut().poll(cx),
-    });
-    rises.await.ok()
 }
 
 /// What `look` finds in the rows `grant` reads, drawn whole now and told as
@@ -173,7 +161,7 @@ async fn either(one: &mut Receiver<u64>, other: &mut Receiver<u64>) -> Option<()
 pub async fn projects<S, T>(
     store: &Store,
     grant: Grant<S>,
-    heads: [Head; 2],
+    heads: impl IntoIterator<Item = Head>,
     after: Option<Seq>,
     telling: Telling<T>,
     look: impl for<'t, 'x> Fn(
@@ -190,10 +178,12 @@ where
     S::Subject: Send + Sync + 'static,
     T: Serialize + Send + 'static,
 {
+    let mut changed = store.watch();
+    changed.of(heads);
     let mut projection = Projection {
         store: store.clone(),
         grant: Arc::new(grant),
-        changed: heads.map(|head| store.signal(head)),
+        changed,
         look: Arc::new(look),
         telling,
         shown: BTreeMap::new(),

@@ -14,6 +14,7 @@
 
 import {fromB64url} from "../base64url.js"
 import {refuse} from "../encoding.js"
+import {pickedPasskey} from "./common.js"
 import {answer, digest, fragment, named, parseFragment, readRequest} from "../sign_in.js"
 import {$, attempt, cyfrAt, factRow, only, tell} from "../view.js"
 
@@ -67,8 +68,8 @@ export async function goBack(request, env, answered) {
 export async function sign(request, env, made = null) {
   // A record that is not the one the request signs is never signed.
   await named(request)
-  const allow = made ? [fromB64url(made.key.credential_id)] : undefined
-  const assertion = await env.passkeys.assert({challenge: await digest(request), allow})
+  const challenge = await digest(request)
+  const assertion = await (made ? env.passkeys.assert({challenge, allow: [fromB64url(made.key.credential_id)]}) : pickedPasskey(env, challenge))
   const identifier = made?.identifier ?? assertion.identifier
   if (!identifier) refuse("no_account")
   return `${request.return}#${fragment(answer(request, {...assertion, identifier}))}`

@@ -126,7 +126,24 @@ operations:
     words:
       title: Unlock
 
+streams:
+  # That the sessions of `session.list` are others, and never which: whoever
+  # hears it reads that list again. It says so once as it opens, and ends with
+  # the session it is read in, whose end it never tells.
+  session.changes:
+    summary: That where you are signed in is not as it was.
+    subject: { type: object, additionalProperties: false, properties: {} }
+    item: { $ref: "#/$defs/Others" }
+    lane: interactive
+    kind: projection
+    replay_window: { items: 0 }
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: true
+
 $defs:
+  Others: { type: object, additionalProperties: false, properties: {} }
   Challenge:
     type: object
     additionalProperties: false

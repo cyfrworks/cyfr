@@ -290,7 +290,7 @@ pub(crate) fn tool_versions(
 /// An entry as a list of them has it.
 pub(crate) struct Found {
     pub(crate) entry: EntryRef,
-    /// None where it has a source alone.
+    /// Of the version that says what it is. None where it has a source alone.
     pub(crate) origin: Option<Origin>,
     pub(crate) description: String,
     pub(crate) active: Option<(String, Follows)>,
@@ -301,7 +301,7 @@ pub(crate) struct Found {
 impl Record for Found {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         let entry = row.entry("entry")?;
-        let Some(origin) = row.maybe("origin")? else {
+        let Some(version) = row.maybe("version")? else {
             return Ok(Self {
                 entry,
                 origin: None,
@@ -310,7 +310,7 @@ impl Record for Found {
                 drew_on: row.drew_on()?,
             });
         };
-        let at = versioned(row.text("entry")?, row.text("version")?)?;
+        let at = versioned(row.text("entry")?, &version)?;
         let manifest = Manifest::read(&at, row.text("manifest")?.as_bytes());
         let active = match (row.maybe("active")?, row.maybe("follows")?) {
             (Some(version), Some(follows)) => {
@@ -320,7 +320,7 @@ impl Record for Found {
         };
         Ok(Self {
             entry,
-            origin: Some(Origin::of(&origin).ok_or(CORRUPT)?),
+            origin: Some(provenance(row)?.origin()),
             description: manifest.map_err(|_| CORRUPT)?.description,
             active,
             drew_on: row.drew_on()?,

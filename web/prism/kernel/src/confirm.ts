@@ -69,6 +69,8 @@ const WAITING = "cyfr.waiting";
 /** How far past its card's deadline, by this browser's clock, a kept call is thrown away unheard. */
 const LATE_MS = 60 * 60 * 1000;
 const HANDOFF = "cyfr.handoff";
+/** How long after a stream ended for no reason of its reader's it is read again: each time later, up to the last. */
+const AGAIN_MS = [1_000, 5_000, 30_000];
 
 /** Why a card is not signed from a tab that did not ask for its change. */
 export const elsewhere = () => refused("conflict", "other_tab", "This was started in another tab. Sign it there, or cancel it here.");
@@ -182,6 +184,43 @@ export class Confirmations {
       this.#anew(card);
     }
     return outcome;
+  }
+
+  /**
+   * Reads the projection `stream` of its person's own until `end` is called: `heard` is told that it said something, and
+   * `lost` that it says nothing for now. Where it was the socket that went, it goes on with the next one. Where it ended it is
+   * read again from its start: at once where the home began again or something was missed, and otherwise in a while, or as
+   * `again` is called.
+   */
+  follows(stream: string, { heard, lost }: { heard(): void; lost(): void }): { again(): void; end(): void } {
+    const sync = this.#sync;
+    let held: number | undefined;
+    let later: ReturnType<typeof setTimeout> | undefined;
+    let ended = 0;
+    const read = () => {
+      clearTimeout(later);
+      held = sync.sub(stream, {}, {
+        ev: (_seq, said) => {
+          sync.credit(held as number, 1);
+          if (isObject(said) && "item" in said) heard();
+        },
+        cut: lost,
+        end: (reason) => {
+          held = undefined;
+          if (reason === "gap" || reason === "activation_changed") return read();
+          lost();
+          later = setTimeout(read, AGAIN_MS[ended++] ?? AGAIN_MS.at(-1));
+        },
+      }, 16);
+    };
+    read();
+    return {
+      again: () => (held === undefined ? read() : heard()),
+      end() {
+        clearTimeout(later);
+        if (held !== undefined) sync.unsub(held);
+      },
+    };
   }
 
   /** Every page of the list `held` in what `op` answers as `name`, each asked for after the last `key` of the one before. Nothing when it cannot be read whole. */

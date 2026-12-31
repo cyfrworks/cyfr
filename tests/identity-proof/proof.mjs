@@ -135,7 +135,7 @@ async function main(browser, proxy) {
 
   // refused_passkey
   const refused = await refusedPasskey(await opens(), passkeys(), A);
-  assert.deepEqual(refused, { error: "The passkey was not used. Try again.", atOnce: true, stays: true, carries: true, recover: "enter" });
+  assert.deepEqual(refused, { error: "No passkey was used. Try again. If yours was removed, use another one, or your recovery code.", atOnce: true, stays: true, carries: true, recover: "enter" });
   step("refused_passkey: a browser with no passkey of the account's is offered an @name and its recovery code, for the same request");
 
   // second_code

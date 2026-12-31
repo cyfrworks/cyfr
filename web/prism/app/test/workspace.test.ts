@@ -459,6 +459,40 @@ test("whoever has said nothing here yet is told whose CYFR it is, what today's t
   }
 });
 
+test("whoever has said nothing here yet, and has set up what their Aqua thinks with, is asked for no key", async () => {
+  const model = (hosts: string[]) => ({ entry: fixtureId("ent", 1), name: "Studio", kind: "api_key", state: "live", hosts, default: true, disclosable: false });
+  const manifest = { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } };
+  const release = { brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } } };
+  const NEEDS = /needs a key for that/;
+  const READY = "It is set up, with a key for its model. Write below.";
+  for (const [entries, offered, changes, brain, says] of [
+    [[model(["api.openai.com"])], [], undefined, undefined, READY],
+    // It is asked elsewhere, and there the key goes.
+    [[model(["models.studio.test"])], [], { base_url: "https://models.studio.test" }, undefined, READY],
+    [[model(["api.openai.com"])], [], { base_url: "https://models.studio.test" }, undefined, NEEDS],
+    [[{ ...model(["api.openai.com"]), state: "suspended" }], [], undefined, undefined, NEEDS],
+    [[], [{ share: fixtureId("shr", 1), name: "Studio", kind: "api_key", hosts: ["*.openai.com"], owner: OTHER_PERSON }], undefined, undefined, READY],
+    [[], [], undefined, { program: { name: "codex" } }, "It thinks with your program codex. Write below."],
+  ] as const) {
+    const vault = { more: false, entries: [] as readonly Json[] };
+    const at = await opened(1200, {
+      "thread.list": { threads: { threads: [] } },
+      "vault.list": () => ({ entries: vault }),
+      "share.list": { shares: { yours: [], offered, more: false } },
+      "crew.inspect": { crew: { crew: { name: "aqua", revision: 1, retired: false, offered: false, release, ...(brain ? { brain } : {}) } } },
+      "entry.inspect": { entry: { entry: "r:local.openai", active: "2.1.0", versions: [], described: { version: "2.1.0", digest: "", manifest }, ...(changes ? { changes } : {}) } },
+    });
+    // A key that is added while the page is open counts from then on.
+    vault.entries = entries;
+    at.home("live", { signed: true });
+    await settle();
+    const told = at.body.classed("first")[0] as Page;
+    const said = told.tagged("p")[1]?.textContent ?? "";
+    assert.ok(typeof says === "string" ? said === says : says.test(said), said);
+    assert.equal(told.button("Add a credential").hidden, says !== NEEDS);
+  }
+});
+
 test("the thread of a day that is over is called by that day, and what its help says of it holds of what is sent there", async () => {
   const before = THREAD.replace("8798", "8795");
   const at = await opened(1200, { "thread.list": { threads: { threads: [{ id: THREAD, kind: "daily", day, title: "", archived: false, at: 2 }, { id: before, kind: "daily", day: day - 1, title: "", archived: false, at: 1 }] } }, "message.send": { sent: { message: "m1", seq: 1, thread: before } } });

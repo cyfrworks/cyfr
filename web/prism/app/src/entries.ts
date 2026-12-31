@@ -471,7 +471,7 @@ export function entry(ground: Ground, named: string, file?: string): View {
       parts.push(part("Functions", button("Show its functions", show), functions));
     }
     const copied = using ?? (versions[0] && at(entry, versions[0].version));
-    if (copied) parts.push(page.form("entry.fork", [{ name: "into", like: "yourname.thing" }], ({ into }) => ({ entry: copied, into: wholly(entry, into) }), ({ forked }) => go({ page: "entries", entry: forked.entry }), undefined, isTincture(entry) || isScroll(entry) ? COPIED : COPIED_REAGENT, { of: () => entry }));
+    if (copied) parts.push(page.form("entry.fork", [{ name: "into", like: "yourname.thing" }], ({ into }) => ({ entry: copied, into: wholly(entry, into) }), ({ forked }) => go({ page: "entries", entry: unversioned(forked.entry) }), undefined, isTincture(entry) || isScroll(entry) ? COPIED : COPIED_REAGENT, { of: () => entry }));
     parts.push(...written.draw(inspected));
     parts.push(part("Remove entry", el("p", { class: "quiet" }, isUnbuilt ? REMOVED_UNBUILT : REMOVED), !isUnbuilt && !isScroll(entry) && started(entry), page.act("entry.remove", { entry }, () => go({ page: "entries" }))));
     return parts;
