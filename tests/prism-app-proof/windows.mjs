@@ -53,6 +53,8 @@ const WINDOWS = {
     await writeFile(own, password);
     await run("net", ["user", process.env.USERNAME, password]);
     await shell("Set-ItemProperty HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System DisableCAD 1 -Type DWord");
+    // Their browser is past its welcome.
+    await shell("New-Item -Force HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge | Set-ItemProperty -Name HideFirstRunExperience -Value 1 -Type DWord");
     const session = await shell("(Get-Process -Id $PID).SessionId");
     const program = join(scratch, "hand", "hand.exe");
     const app = join(process.env.LOCALAPPDATA, "CYFR", "prism.exe");
