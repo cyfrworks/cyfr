@@ -575,15 +575,17 @@ fn the_shell_carries_out_what_the_host_decides() {
     // Peer connections and the system's dialogs are gone before a document
     // runs, in every frame, and it can put none of them back.
     assert!(windows.contains(".initialization_script_for_all_frames(DOCUMENT_START)"));
-    for (name, value) in [
-        ("RTCPeerConnection", "undefined"),
-        ("webkitRTCPeerConnection", "undefined"),
-        ("alert", "() => undefined"),
-        ("confirm", "() => false"),
-        ("prompt", "() => null"),
+    for (of, name, value) in [
+        ("globalThis", "RTCPeerConnection", "undefined"),
+        ("globalThis", "webkitRTCPeerConnection", "undefined"),
+        ("globalThis", "alert", "() => undefined"),
+        ("globalThis", "confirm", "() => false"),
+        ("globalThis", "prompt", "() => null"),
+        ("globalThis", "print", "() => undefined"),
+        ("Document.prototype", "execCommand", "() => false"),
     ] {
         assert!(
-            DOCUMENT_START.contains(&format!("[\"{name}\", {value}]")),
+            DOCUMENT_START.contains(&format!("[{of}, \"{name}\", {value}]")),
             "{name}"
         );
     }

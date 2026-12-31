@@ -150,15 +150,18 @@ pub fn admitted(
 /// peer connections out of the content policy has none to make here. And no
 /// script has the system draw a dialog, which stands outside the document's
 /// own surface and could ask a person for what only the host may: each
-/// answers at once as one that was dismissed.
-pub const DOCUMENT_START: &str = r#"for (const [name, value] of [
-  ["RTCPeerConnection", undefined],
-  ["webkitRTCPeerConnection", undefined],
-  ["alert", () => undefined],
-  ["confirm", () => false],
-  ["prompt", () => null],
+/// answers at once as one that was dismissed. An engine prints by a command
+/// of the editor's too.
+pub const DOCUMENT_START: &str = r#"for (const [of, name, value] of [
+  [globalThis, "RTCPeerConnection", undefined],
+  [globalThis, "webkitRTCPeerConnection", undefined],
+  [globalThis, "alert", () => undefined],
+  [globalThis, "confirm", () => false],
+  [globalThis, "prompt", () => null],
+  [globalThis, "print", () => undefined],
+  [Document.prototype, "execCommand", () => false],
 ]) {
-  Object.defineProperty(globalThis, name, { value, writable: false, configurable: false });
+  Object.defineProperty(of, name, { value, writable: false, configurable: false });
 }"#;
 
 #[cfg(test)]
