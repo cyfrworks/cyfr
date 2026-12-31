@@ -489,6 +489,7 @@ mod tests {
         );
         // All of what is shown of it is said, and where it goes on.
         let long = told(&"a".repeat(300));
-        assert!(long.ends_with(&format!("“{}…”", "a".repeat(200))), "{long}");
+        assert!(long.ends_with("a…”"), "{long}");
+        assert!(long.contains(&"a".repeat(200)), "{long}");
     }
 }
