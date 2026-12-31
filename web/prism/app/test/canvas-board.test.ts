@@ -3207,6 +3207,7 @@ test("what somebody called a node ends no sentence that it is said in", async ()
     view("yard", { scene: {} }, { name: ends, ...at(40, 40, 640, 400) }),
     view("mika", { model: { asset: "bracket_r4" } }, { inside: "yard", name: ends }),
     view("lost", { image: { asset: "gone_r1" } }, { name: ends, ...at(40, 460, 200, 100) }),
+    view("ask", { box: { shows: fixtureId("til", 1) } }, { name: ends, ...at(260, 460, 200, 100) }),
   ];
   const by = { person: "per_ana", through: "hand" };
   const { root, made, node } = await canvas(nodes, { assets: [model({ media: "vrm" })], files: { [BLOB]: avatar.done().buffer as ArrayBuffer }, answers: { "canvas.apply": { changed: { revision: 4, newer: [{ node: "yard", by, what: "changed" }], more: 0 } } } });
@@ -3214,6 +3215,7 @@ test("what somebody called a node ends no sentence that it is said in", async ()
   assert.deepEqual(words(node("yard"), "cv-scene-note"), [`${said} stands at rest: its faces, its gaze and its springs are not drawn on this screen.`]);
   assert.deepEqual(words(node("lost"), "cv-placeholder"), [`${said} is not drawn: its picture is not on this canvas.`]);
   assert.ok(node("yard").button(`Look at ${said} on the whole stage`));
+  assert.ok(node("ask").button(`Open what ${said} shows, to read all of it and answer it`));
   await made.store.write([{ remove: "yard" }]);
   assert.ok(root.classed("cv-notices")[0]?.textContent.startsWith(`${said}: Your change was not kept: `), root.classed("cv-notices")[0]?.textContent);
 });
