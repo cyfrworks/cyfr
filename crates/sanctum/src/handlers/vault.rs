@@ -438,6 +438,8 @@ pub(crate) fn paths_said(to: &Destination) -> Vec<String> {
     to.paths.iter().map(ToString::to_string).collect()
 }
 
+/// The name of what a card says of a client alone: that it serves everyone.
+pub(crate) const SERVES: &str = "serves";
 /// What a confirmation calls the digest of what a secret is bound to, and what
 /// its person is told that is.
 pub(crate) const BINDING: &str = "binding";
@@ -488,7 +490,7 @@ pub(crate) fn shown_too(
     let mut shown = vec![Also::says("read_by", "Who can read it", read_by(&bound))];
     if bound.kind == CredentialKind::OauthClient {
         let everyone = "Everyone in this CYFR connects their accounts at this provider with it.";
-        shown.push(Also::says("serves", "Whom it serves", everyone));
+        shown.push(Also::says(SERVES, "Whom it serves", everyone));
     }
     shown.push(Also::says(BINDING, BOUND, digest.to_string()));
     Ok(shown)

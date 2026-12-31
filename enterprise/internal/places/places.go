@@ -339,6 +339,19 @@ func (b *Book) Takes(ctx context.Context, home, from string, opening int64, hand
 	})
 }
 
+// Came is the node that the home came to this one from, and after which opening of it there, by this
+// node's own word. It is none where that does not stand there.
+func (b *Book) Came(ctx context.Context, home string) (from string, opening int64, err error) {
+	p, _, err := b.read(ctx, home)
+	if errors.Is(err, ErrNoPage) || err == nil && (p == nil || p.signer() != b.self()) {
+		return "", 0, nil
+	} else if err != nil {
+		return "", 0, err
+	}
+	is, err := b.lists(p, b.self())
+	return is.Came.From, is.Came.Opening, err
+}
+
 // Regains has the list be this node's word again, of a home that it has in the place of a node
 // that is gone, or has nothing of the home: by what that one said last, if it is trusted here, and
 // by what is written down here. What this node signed over is over with that.

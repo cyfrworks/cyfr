@@ -290,8 +290,10 @@ pub(crate) fn shows(
             )]
         }
     };
-    let given = Vec::new();
-    Ok(Some(Defining { first, given }))
+    Ok(Some(Defining {
+        first,
+        ..Defining::default()
+    }))
 }
 
 /// What came in one request, beside its body.

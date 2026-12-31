@@ -1350,13 +1350,16 @@ fn is_confirmed(
     let mut called = crate::handlers::called(&rows, found.athanor, decl, asked).map_err(read)?;
     called.extend(crate::handlers::whom(&rows, decl, asked).map_err(read)?);
     called.extend(lent);
+    let given_back = standings::given_back(core, tx, &change.basis, decl, asked);
+    let (named, needs) = given_back.map_err(|why| why.at(Stage::Fresh))?;
+    also.extend(needs);
     let card = CardId::mint(now, change.drawn.card);
     let deadline = now + SIGN_MS;
     let kept = |also: Vec<Also>| {
         let asked = Content {
             args: asked,
             called: &called,
-            first: defining.said.clone(),
+            first: named.iter().chain(&defining.said).cloned().collect(),
             also,
         };
         let preview = preview(home.clone(), athanor.name.clone(), decl, asked);
@@ -1440,7 +1443,11 @@ impl Stands {
 /// Whether what a confirmation of `decl` shows is of a thing whose owner knows
 /// it (`defining`): it is asked again as the change is made.
 pub(crate) fn is_judged(decl: &OpDecl) -> bool {
-    let judged = [Fresh::ProgramDefinition, Fresh::CredentialIssuance];
+    let judged = [
+        Fresh::ProgramDefinition,
+        Fresh::CredentialIssuance,
+        Fresh::RestoreReenable,
+    ];
     decl.fresh.is_some_and(|row| judged.contains(&row))
 }
 
@@ -1466,7 +1473,7 @@ pub(crate) fn defining<'x>(
     let shown = core
         .definitions
         .shows(&owned, &decl.name, &args, &lost, &fits);
-    let Defining { first, given } = shown?;
+    let Defining { first, given, kept } = shown?;
     // The card of a webhook that starts a reagent says what it was asked with,
     // and that alone.
     if first.is_empty() && given.is_empty() {
@@ -1477,7 +1484,7 @@ pub(crate) fn defining<'x>(
         let entry = own_entry(&rows, athanor, id, |_| true)?;
         credentials.push((id, entry.as_ref().map(bound).transpose()?));
     }
-    Stands::of(first, &credentials)
+    Stands::of(first, &(credentials, kept.map(|kept| kept.to_string())))
 }
 
 /// The credentials `definition` was signed for with that it is not given any
@@ -2054,6 +2061,7 @@ fn named(
                 execution: None,
                 taking: None,
                 reduces: false,
+                of_the_home: false,
             };
             let grant = core.enter(tx, &basis)?;
             let declared = core.tools.tool(&tx.read_athanor(&grant), server, tool);

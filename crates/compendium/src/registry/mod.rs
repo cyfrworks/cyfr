@@ -598,7 +598,7 @@ impl Registries {
     /// The same call again, once it was made.
     pub(crate) async fn offered(&self, op: Repeat<RegistryOffer>) -> Result<Defaults, Refusal> {
         let offered = self.core.store().read(move |tx| {
-            op.read(tx)?;
+            drop(op.enter(tx)?);
             let address = Address::parse(&op.args().address)?.to_string();
             let (home, at) = defaults(&tx.home())?;
             home.registries

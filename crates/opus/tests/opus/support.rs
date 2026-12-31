@@ -656,7 +656,18 @@ impl Home {
     pub async fn holds_version(&self, name: &str, number: &str, declares: serde_json::Value) {
         // A component that does nothing, and its WIT says so.
         let nothing = b"\0asm\x0d\0\x01\0";
-        let shipped = [shipped(name, number, declares, nothing)];
+        self.holds_bytes(name, number, declares, nothing).await;
+    }
+
+    /// The same of these bytes, a component that exports nothing.
+    pub async fn holds_bytes(
+        &self,
+        name: &str,
+        number: &str,
+        declares: serde_json::Value,
+        bytes: &[u8],
+    ) {
+        let shipped = [shipped(name, number, declares, bytes)];
         let filled = compendium::testkit::fill(&self.compendium, self.athanor, &shipped);
         filled.await.unwrap();
     }

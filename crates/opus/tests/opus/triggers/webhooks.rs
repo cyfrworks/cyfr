@@ -27,7 +27,7 @@ fn sent() -> Value {
     json!({ "header": "X-Hub-Signature-256", "prefix": "sha256=", "delivery": "X-GitHub-Delivery" })
 }
 
-fn webhook(starts: Value) -> Value {
+pub fn webhook(starts: Value) -> Value {
     let entry = EntryId::mint(1, [6; 10]);
     json!({ "title": "Pushes", "signed_with": entry, "sent": sent(), "starts": starts })
 }
@@ -38,7 +38,7 @@ pub fn noting() -> Value {
 }
 
 /// One that starts a function which takes a delivery.
-fn pushing(function: &str, input: Value) -> Value {
+pub fn pushing(function: &str, input: Value) -> Value {
     webhook(json!({ "reagent": { "entry": "r:local.hook", "function": function, "input": input } }))
 }
 
@@ -477,7 +477,7 @@ async fn a_body_too_large_for_a_run_is_not_taken() {
 }
 
 /// A credential that is sent nowhere, the one of this `number`.
-fn secret(number: u8, live: bool) -> VaultEntry {
+pub fn secret(number: u8, live: bool) -> VaultEntry {
     VaultEntry {
         entry: EntryId::mint(1, [number; 10]),
         revision: 1,
@@ -499,7 +499,7 @@ fn secret(number: u8, live: bool) -> VaultEntry {
 
 /// Makes the webhook `args` in a home that asks its person to sign for it, who
 /// is at `browser` and may have signed `card`.
-async fn makes(
+pub async fn makes(
     home: &Home,
     browser: &Caller,
     args: &Value,

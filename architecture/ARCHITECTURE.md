@@ -411,7 +411,7 @@ Runs and turns are persisted state machines. A pure step function computes the n
 
 ### 6.5 Revocation
 
-Any transaction removing authority increments that row's revision. New admissions observe the change immediately at commit. Open streams and sockets hold a grant listing their watched revisions and end on their cancellation signal: a session-backed `/sync` socket also closes at session expiry, a device channel (`/device/websocket`) closes on revocation signal or device-certificate expiry, and a sessionless external-channel `/sync` socket has no expiry timer and relies on its cancellation signal alone; a periodic 5 s revocation sweep is *(Not built yet)* ([SECURITY.md](SECURITY.md) §14).
+Any transaction removing authority increments that row's revision, but for the administrator's role: that a person administers the home, or does no more, raises none and ends nothing of their own, and each transaction of a call for what is the home's own reads it anew. New admissions observe the change immediately at commit. Open streams and sockets hold a grant listing their watched revisions and end on their cancellation signal: a session-backed `/sync` socket also closes at session expiry, a device channel (`/device/websocket`) closes on revocation signal or device-certificate expiry, and a sessionless external-channel `/sync` socket has no expiry timer and relies on its cancellation signal alone; a periodic 5 s revocation sweep is *(Not built yet)* ([SECURITY.md](SECURITY.md) §14).
 
 ### 6.6 The storage reserve
 

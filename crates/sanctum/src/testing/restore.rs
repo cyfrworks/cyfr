@@ -43,10 +43,6 @@ pub struct Filled {
     pub denied: PersonId,
     /// Where the administrator and the other sit.
     pub thread: SharedThreadId,
-    /// The administrator's schedule and webhook, which act.
-    pub schedule: StandingId,
-    pub webhook: StandingId,
-    pub feed: StandingId,
     pub denied_schedule: StandingId,
 }
 
@@ -263,17 +259,13 @@ fn seated(rows: &RowsMut<'_, '_>, first: PersonId, other: &PersonRow) -> Kept<Fi
             since: 2,
         })?;
     }
-    let standing = |at| StandingId::mint(2, [at; 10]);
     Ok(Filled {
         administrator: first,
         other: other.id,
         idle: idle.id,
         denied: denied.id,
         thread: group.id,
-        schedule: standing(4),
-        webhook: standing(5),
-        feed: standing(6),
-        denied_schedule: standing(9),
+        denied_schedule: StandingId::mint(2, [9; 10]),
     })
 }
 

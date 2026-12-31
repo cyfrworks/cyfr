@@ -58,11 +58,11 @@ export class Camera {
     return { x: this.x - w / 2, y: this.y - h / 2, w, h };
   }
 
-  /** Looks at the whole of `rect`, with a little room around it. */
-  fit(rect: Placed, size: Size): void {
-    this.x = rect.x + rect.w / 2;
-    this.y = rect.y + rect.h / 2;
-    this.zoom = held(Math.min(size.width / (rect.w + 96), size.height / (rect.h + 96), 1), ZOOM_LEAST, ZOOM_MOST);
+  /** Looks at the whole of `rect`, with a little room around it, in what of the screen nothing lies over: `left` and `top` say how much of it is covered there. */
+  fit(rect: Placed, size: Size, { left, top }: { left: number; top: number }): void {
+    this.zoom = held(Math.min((size.width - left) / (rect.w + 96), (size.height - top) / (rect.h + 96), 1), ZOOM_LEAST, ZOOM_MOST);
+    this.x = rect.x + rect.w / 2 - left / 2 / this.zoom;
+    this.y = rect.y + rect.h / 2 - top / 2 / this.zoom;
   }
 }
 
@@ -70,6 +70,32 @@ export const meets = (one: Placed, other: Placed): boolean => one.x < other.x + 
 export const holds = (rect: Placed, point: Point): boolean => point.x >= rect.x && point.x <= rect.x + rect.w && point.y >= rect.y && point.y <= rect.y + rect.h;
 /** Less than this of a pixel is what rounding leaves where two edges meet, and nothing is seen of it. */
 const HAIR = 1e-3;
+/**
+ * The free place for a square nearest to `middle`, with `gap` between it and
+ * all that is `taken`, within the board's reach: of two that are as near, the
+ * one beside before the one above or below. Where none is free, that middle
+ * itself.
+ */
+export function freePlace(taken: readonly Placed[], middle: Point, side: number, gap: number): Placed {
+  const [least, most] = [-REACH, REACH - side];
+  const [left, top] = [middle.x, middle.y].map((at) => held(Math.round(at - side / 2), least, most)) as [number, number];
+  const isWithin = (at: number) => at >= least && at <= most;
+  // The nearest one is in line with the middle, or right beside something: only there it is looked for, and in each such column once upwards and once downwards.
+  const columns = [left, ...taken.flatMap(({ x, w }) => [x - gap - side, x + w + gap])].filter(isWithin).sort((one, other) => Math.abs(one - left) - Math.abs(other - left));
+  let nearest: { x: number; y: number; far: number } | undefined;
+  for (const x of columns) {
+    if (nearest && Math.abs(x - left) > nearest.far) break;
+    const among = taken.filter((one) => one.x < x + side + gap && x < one.x + one.w + gap);
+    let [down, up] = [top, top];
+    for (const one of among.toSorted((one, other) => one.y - other.y)) if (one.y < down + side + gap && down < one.y + one.h + gap) down = one.y + one.h + gap;
+    for (const one of among.toSorted((one, other) => other.y + other.h - one.y - one.h)) if (one.y < up + side + gap && up < one.y + one.h + gap) up = one.y - gap - side;
+    for (const y of [down, up].filter(isWithin)) {
+      const far = Math.hypot(x - left, y - top);
+      if (!nearest || far < nearest.far || (far === nearest.far && x !== nearest.x)) nearest = { x, y, far };
+    }
+  }
+  return { x: nearest?.x ?? left, y: nearest?.y ?? top, w: side, h: side };
+}
 /** What two rectangles have in common, where they do. */
 export function common(one: Placed, other: Placed): Placed | undefined {
   const [x, y] = [Math.max(one.x, other.x), Math.max(one.y, other.y)];

@@ -369,7 +369,10 @@ func (s *relayState) answered(ctx context.Context, re uint64, b *bound, resp *ht
 
 // transportCode is a transport failure's name, the one a guest's words
 // carry: a close or reset of the connection, at once, after the request or
-// within the answer, closed; any other errno its own name, lowercased
+// within the answer, closed, and so is one that was made and is refused or
+// reached no more, which the kernel can say of one the request went out on:
+// econnrefused, ehostunreach and enetunreach are only of one that was never
+// made, so that nothing was sent; any other errno its own name, lowercased
 // (errnoName); a connect or a TLS handshake past its bound connect_timeout,
 // a read past the node's timeout timeout; a head past fetchHeadBytes
 // in memory response_headers_too_large; and a malformed answer or a TLS failure http_error.
@@ -379,6 +382,10 @@ func transportCode(err error, connecting bool) string {
 		switch errno {
 		case syscall.ECONNRESET, syscall.EPIPE:
 			return "closed"
+		case syscall.ECONNREFUSED, syscall.EHOSTUNREACH, syscall.ENETUNREACH:
+			if !connecting {
+				return "closed"
+			}
 		}
 		if name, ok := errnoName[errno]; ok {
 			return name

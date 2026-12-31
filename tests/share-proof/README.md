@@ -34,7 +34,7 @@ not.
 |---|---|
 | `people` | Ana comes in by an invitation. Bea is refused (`not_admitted`) until the administrator allows her account |
 | `stored` | a key with no bound on its paths cannot be shared (`credential_unbounded`), and neither can one that code may be shown (`credential_disclosable`) |
-| `shared` | sharing is refused until its owner signed for it. Shared with everyone, at two uses a day each and three in all, the key is offered to both, who are told whose it is. Neither has anything of it in their own vault, and neither can end it or see its use |
+| `shared` | sharing is refused until its owner signed for it. Shared with everyone, at two uses a day each and three in all, the key is offered to both, who are told whose it is, its name, its kind and its hosts, and nothing else of it. Neither has anything of it in their own vault, and neither can end it or see its use |
 | `used` | Ana is asked whether her run uses it, and her use is counted as hers. Bea is asked too, says no, and nothing is sent or counted |
 | `capped` | Ana's third use of the day is sent nowhere and counted nowhere, however often it is tried, and so is Bea's second, which would be the fourth of all. Neither is asked, and each run is told that the key was used as often as its owner allows in a day |
 | `own_first` | Bea's own key is named before the one she is offered, which the card lists as one that would fit |

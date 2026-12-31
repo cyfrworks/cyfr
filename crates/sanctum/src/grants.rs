@@ -875,6 +875,7 @@ impl Vault {
                     execution: None,
                     taking: None,
                     reduces: false,
+                    of_the_home: false,
                 };
                 let athanor = core.enter(tx, &basis)?.athanor();
                 let now = tx.now().0;

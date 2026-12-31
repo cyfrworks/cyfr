@@ -7,21 +7,24 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Frustum, InstancedMesh, type Material, Matrix4, Mesh, Points, Sprite, Texture, Vector3 } from "three";
+import { Frustum, InstancedMesh, type Material, Matrix4, Mesh, Points, Scene, Sprite, Texture, Vector3 } from "three";
 
 import { Appearance } from "../src/appearance.ts";
 import { type CanvasOptions, type CanvasView, canvasView } from "../src/canvas/board.ts";
 import { Palette } from "../src/canvas/colours.ts";
+import { undrawn } from "../src/canvas/controls.ts";
 import { LIGHTS, type Landmark, STANDING, type Spoken, type Standing, type Survey, laid, people, plain, surveyed } from "../src/canvas/landmarks.ts";
 import { CanvasStore } from "../src/canvas/store.ts";
-import type { Here, NodeView, Pointing } from "../src/canvas/types.ts";
+import type { Here, Kinds, NodeView, Pointing } from "../src/canvas/types.ts";
 import { LOSSES, type Look, RESTORE_MS } from "../src/canvas/viewport3d.ts";
 import type { World, WorldId } from "../src/canvas/world.ts";
+import { citadel } from "../src/canvas/citadel3d.ts";
+import { voxel } from "../src/canvas/voxel3d.ts";
 import { Realm } from "../src/canvas/world3d.ts";
 import { Cards } from "../src/cards.ts";
 import { FakeHome, THREAD, batch, clock, later, page as paged, png, settle, view } from "./canvas.ts";
 import { FakeKernel } from "./home.ts";
-import { Page, page } from "./page.ts";
+import { Page, comesToFront, page } from "./page.ts";
 
 const FACE = `sha256:${"ab".repeat(32)}`;
 const at = (x: number, y: number, w = 200, h = 100) => ({ rect: { x, y, w, h }, face: FACE });
@@ -72,6 +75,39 @@ test("each item of a canvas is a landmark of its own form, a card or a scene one
   assert.deepEqual(survey.links, [{ from: "plan", to: "note" }]);
   const lights = survey.landmarks.filter(({ message }) => message);
   assert.deepEqual([lights.length, lights[0]?.words, lights.at(-1)?.words, lights.at(-1)?.title], [LIGHTS, "Message **5**", "Message 12", "Your Aqua"], "what a person wrote is their own words, marks and all");
+});
+
+test("a chart that is not drawn says why and lists its figures, in each world by the very rule and words of the board", async () => {
+  const pie = (...values: (number | undefined)[]): Kinds["chart"] => ({ drawn_as: "pie", unit: "EUR", series: values.map((value, nth) => ({ key: `p${nth}`, label: ["Paid", "Refund"][nth] as string, values: value === undefined ? [] : [value] })) });
+  const NO_PIE = "These figures cannot be drawn as a pie.";
+  const cases: [chart: Kinds["chart"], rows: string[][] | undefined, slices: number][] = [
+    [pie(8, -3), [[NO_PIE], ["Paid", "8 EUR"], ["Refund", "-3 EUR"]], 0],
+    [pie(0, 0), [[NO_PIE], ["Paid", "0 EUR"], ["Refund", "0 EUR"]], 0],
+    [{ drawn_as: "bar", series: [{ key: "a", values: [] }] }, [["This chart has no figures yet."]], 0],
+    [pie(8, 3), undefined, 2],
+    // The first part has no figure: the others are drawn all the same.
+    [pie(undefined, 3), undefined, 2],
+  ];
+  for (const [chart, rows, slices] of cases) {
+    const of = surveyed(await stored([view("one", { chart }, at(0, 0))]), []).landmarks.find(({ id }) => id === "one") as Landmark;
+    assert.deepEqual([of.rows, of.series === undefined], [rows, rows !== undefined]);
+    assert.equal(undrawn(chart)?.says, rows?.[0]?.[0], "as the board says it");
+    for (const world of [voxel, citadel]) {
+      page();
+      const create = document.createElement.bind(document);
+      const [words, arcs]: [string[], unknown[]] = [[], []];
+      const ink = new Proxy({}, { get: (_, call) => (call === "measureText" ? (text: string) => ({ width: text.length * 8 }) : call === "fillText" ? (text: string) => void words.push(text) : call === "arc" ? (...to: unknown[]) => void arcs.push(to) : call === "getImageData" || call === "createImageData" ? (_x: number, _y: number, w = 1, h = 1) => ({ data: new Uint8ClampedArray(w * h * 4) }) : () => ({ addColorStop() {} })), set: () => true });
+      document.createElement = ((tag: string) => Object.assign(create(tag), tag === "canvas" ? { getContext: () => ink } : {})) as never;
+      const made = world(new Scene());
+      // What the world is made with is painted too: only what is painted for this one counts.
+      [words.length, arcs.length] = [0, 0];
+      made.raise(of, new Palette(false));
+      const said = new Set(words);
+      for (const cell of (rows ?? []).flat()) assert.ok(said.has(cell), `${world.name}: ${cell} among ${[...said]}`);
+      // Each frame has two faces, and one arc for a slice on each.
+      assert.equal(arcs.length, slices * 2, world.name);
+    }
+  }
 });
 
 test("a canvas with more than a world has room for says how many are left out", async () => {
@@ -621,6 +657,16 @@ test("whoever asks for a world this screen cannot draw is taken to the way back 
     await settle();
     assert.deepEqual([part("cv-world-failed").hidden, document.activeElement], [false, part("cv-world-failed").button("Back to Studio")], name);
   }
+  // Under a card of the kernel's the way back waits: it has the focus once the page does.
+  const under = await walked(NODES, { load: async () => Promise.reject(new Error("no WebGL2")) });
+  const lens = under.part("cv-lens").button("Voxel");
+  lens.focus();
+  lens.click();
+  comesToFront(false);
+  await settle();
+  assert.deepEqual([under.part("cv-world-failed").hidden, document.activeElement], [false, lens]);
+  comesToFront(true);
+  assert.equal(document.activeElement, under.part("cv-world-failed").button("Back to Studio"));
   const writing = later<never>();
   const { part, appearance } = await walked(NODES, { load: () => writing.promise });
   appearance.setLens("voxel");

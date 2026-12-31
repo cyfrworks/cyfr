@@ -99,7 +99,7 @@ function rings(store = new FakeStore()) {
   let now = 0;
   const guard = known(new Guard(() => now));
   stands.push(() => void (now += GUARD_MS));
-  const forms = new Forms(confirmations, () => layer.open, guard, { alone() {}, shown() {}, async copy() {} });
+  const forms = new Forms(confirmations, () => layer.open, guard, { alone() {}, shown() {}, async copy() {}, changed() {} });
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign: (card) => confirmations.sign(card),
@@ -112,7 +112,7 @@ function rings(store = new FakeStore()) {
   });
   const bridge = new Bridge({
     app: "app1",
-    sync, calls: confirmations, forms, bar: new Bar(guard, () => layer.open || forms.dialog.open), assets, host: { copy: async () => {}, save() {} },
+    sync, calls: confirmations, forms, bar: new Bar(guard, () => layer.open || forms.dialog.open, () => {}), assets, host: { copy: async () => {}, save() {} },
     tell(message, bytes = []) {
       kernelEnd.postMessage(message, bytes);
       for (const buffer of bytes) transferred.push(buffer.byteLength);

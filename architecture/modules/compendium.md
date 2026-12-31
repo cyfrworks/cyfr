@@ -99,7 +99,7 @@ Compendium registers its tables with `arca::domain!` under the `compendium_` pre
 | Table | Holds |
 |---|---|
 | `compendium_entries` | `(athanor_id, kind, namespace, name)`; origin (`seed`, `built`, `pulled`, `forked`); revision; for an entry that is switched off, the revision its last activation stood at |
-| `compendium_versions` | `(athanor_id, entry, version)`; manifest (canonical JSON) and its digest; artifact digest and blob; a reagent's WIT and JSON form; a scroll's file list; provenance; `source_scopes`; how many bytes these keep beside the artifact, which its person is charged for with it. Immutable after insert |
+| `compendium_versions` | `(athanor_id, entry, version)`; manifest (canonical JSON) and its digest; artifact digest and blob; a reagent's WIT and JSON form, and how many reagents are built into it; a scroll's file list; provenance; `source_scopes`; how many bytes these keep beside the artifact, which its person is charged for with it. Immutable after insert |
 | `compendium_activations` | `(athanor_id, entry)` → version; `follows` (`release` or `pinned`); revision |
 | `compendium_chosen` | `(athanor_id, entry, version)`: each version that is or ever was the active one, for as long as the entry is there |
 | `compendium_changes` | `(athanor_id, entry)` → what was changed of its defaults, whether a version runs or none does; its `source_scopes`; and how many bytes it is, which its person is charged for |
@@ -179,6 +179,7 @@ Every incoming reagent passes through a strict validation pipeline before storag
 
 - **Feature check.** A component using any refused WebAssembly feature is rejected before storage; the list and verdicts are defined in `reagent_features.json`.
 - **Import check.** Every import must belong to `cyfr:host@1.0.0` (as declared in `wit/host.wit`) or the WASI 0.2 packages linked by `cyfr-runner` (excluding `wasi:sockets`). Any other import rejects the version so an unlinkable or networked reagent never reaches Locus.
+- **What is built in.** How many reagents are built into a version is counted from its bytes as it is checked, whoever it is from: each part that has a memory of its own, but for the reagent itself. A run's assignment says it, two at the most, and its runner refuses a reagent that would hold more memories than that allows for. The number is a bound on what a run may hold, and no proof of where any part came from: that is said by the provenance of a version this athanor built, and by nothing for a part of one that was pulled.
 
 **Storing a scroll.** A scroll's artifact is every file of its pack but the manifest, in one deterministic tar (sorted paths, mode `0644`, no times or owners), so the same files always have the same digest. It is refused unless:
 
@@ -257,7 +258,7 @@ An order keeps the place of what ordered it among the home's outbox records (`co
 
 ### 4.9 Seed loading
 
-The release loads six entries of `seed/entries/local/`: five reagents (`files` 1.0.3, `github-actions` 1.1.0, `http` 2.0.4, `openai` 2.1.0, and `openrouter` 2.1.0) and one scroll (`cyfr` 1.2.0), CYFR's own instructions and the reagent guide. The home's image holds these kinds alone. The folder's tinctures are what tests read and what the builder is proven with; no home is given one, and those an athanor stores already stay as they are.
+The release loads six entries of `seed/entries/local/`: five reagents (`files` 1.0.4, `github-actions` 1.1.0, `http` 2.0.4, `openai` 2.1.0, and `openrouter` 2.1.0) and one scroll (`cyfr` 1.2.0), CYFR's own instructions and the reagent guide. The home's image holds these kinds alone. The folder's tinctures are what tests read and what the builder is proven with; no home is given one, and those an athanor stores already stay as they are.
 
 - When a new athanor is created, the `compendium.fill` consumer of `sanctum.athanor.made` has it follow the release (`Seed::follow`) as any other does: it has met none of the entries, so each seed version is copied into it (about 2 MB total) and activated with `follows = release`, in the same transaction that advances its cursor. Heard of late, it brings back nothing that its person removed since.
 - On startup under a newer release, `sanctum::follow` emits `sanctum.athanor.follow` for existing live athanors; `compendium.fill` stores the newer seed versions (recording `compendium_seeded`) and advances activations that still follow the release, skipping cleanly on quota or low-disk pressure without parking. Bytes are charged until they are collected, so the first athanor of an opening with no room has the store collect what nobody holds, and is staged for once more: what the home let go of as it opened makes room for what the release brings.

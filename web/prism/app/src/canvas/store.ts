@@ -11,7 +11,7 @@ import { Refused } from "../kernel.ts";
 import { stopped } from "../stopped.ts";
 import type { Asset, AssetId, Batch, Blob, By, CanvasPort, Did, Filled, FormField, Material, Newer, NodeId, NodeView, Op, Operations, Placed, Revision, Value } from "./types.ts";
 import { readChange } from "./reads.ts";
-import { propsOf } from "./types.ts";
+import { kindOf, propsOf } from "./types.ts";
 
 /** Reading its pages, following, ended, or told something no home says. */
 export type Standing = "reading" | "live" | "over" | "fault";
@@ -77,6 +77,8 @@ const why = (error: unknown, otherwise: string): string => (error instanceof Ref
 const AWAY = "Your CYFR cannot be reached. Nothing was changed.";
 const UNFOLLOWED = "This canvas is not being followed. Nothing was changed.";
 const CHANGED = "This canvas changed meanwhile, and your change was not made. Make it again.";
+const LEFT = "That was not taken back: it was changed or used since.";
+const LEFT_PART = "Some of that was not taken back: it was changed or used since.";
 const UNANSWERED = "Your CYFR did not say whether your change was made. Look whether it is there.";
 
 /** A day as a form writes one: a year, a month and a day there is. */
@@ -155,7 +157,16 @@ const conclude = (batch: Folded | undefined, unkept?: string): void => batch?.wa
 
 /** Whether a `set` changes nothing of what its node's kind holds. */
 const plain = (op: Extract<Op, { set: unknown }>): boolean => op.set.to === undefined && op.set.without === undefined;
+/** The nodes that a node holds on to: it goes with any of them. */
+function holdsOn(view: NodeView): NodeId[] {
+  const [joined, measured] = [propsOf(view, "connector"), propsOf(view, "measure")];
+  const of = [joined?.from?.node, joined?.to?.node, measured?.from?.node, measured?.to?.node, propsOf(view, "annotation")?.about?.node, propsOf(view, "inspector")?.of, propsOf(view, "slider")?.moves?.node, propsOf(view, "toggle")?.moves?.node];
+  return of.filter((node) => node !== undefined);
+}
 const target = (op: Op): NodeId | undefined => ("add" in op ? op.add.node : "set" in op ? op.set.node : "place" in op ? op.place.node : "remove" in op ? op.remove : undefined);
+
+/** Whether a batch is a press or a sending alone: it is on record that it was done, and it changed nothing there is to take back. */
+const isPress = ({ revision, nodes, gone }: Batch): boolean => gone.length === 0 && nodes.every((view) => ["button", "form"].includes(kindOf(view)) && view.acted?.last === revision);
 
 export class CanvasStore {
   readonly thread: string;
@@ -169,6 +180,14 @@ export class CanvasStore {
   readonly #port: CanvasPort;
   readonly #watchers = new Set<(told: Told) => void>();
   readonly #noticed: (notice: Notice) => void;
+  /** Whether `person` is the one who looks at it here. */
+  readonly #isMine: (person: string) => boolean;
+  /** What this person and their Aqua did since they opened it and did not take back, the newest last. */
+  #mine: Revision[] = [];
+  /** What took something of theirs back: it is no doing of its own. */
+  readonly #undos = new Set<Revision>();
+  /** The last of theirs is to be taken back, once what is on its way is done. */
+  #wants = false;
   readonly #nodes = new Map<NodeId, NodeView>();
   /** The facts of the files each node names, as they came with the view of it that was taken: they go when it goes. */
   readonly #facts = new Map<NodeId, readonly Asset[]>();
@@ -190,10 +209,11 @@ export class CanvasStore {
   /** The batch that is on its way, if one is. */
   #flying: Folded | undefined;
 
-  constructor(port: CanvasPort, thread: string, noticed: (notice: Notice) => void = () => {}) {
+  constructor(port: CanvasPort, thread: string, noticed: (notice: Notice) => void = () => {}, isMine: (person: string) => boolean = () => false) {
     this.#port = port;
     this.thread = thread;
     this.#noticed = noticed;
+    this.#isMine = isMine;
   }
 
   /** Which reading this is: what was begun under another number is of a reading that is over. */
@@ -251,6 +271,7 @@ export class CanvasStore {
     for (const batch of [this.#flying, this.#next]) conclude(batch, UNANSWERED);
     this.#next = undefined;
     this.#flying = undefined;
+    this.#wants = false;
     this.#reads = 0;
     this.#inside = undefined;
     return ++this.#reading;
@@ -384,7 +405,8 @@ export class CanvasStore {
           const change = readChange(item);
           if (!change) return this.#fault("Your CYFR said something of this canvas that is no change to one. Read it again.");
           if ("reread" in change) return this.open();
-          const { revision, nodes, gone, assets } = change.batch;
+          const { revision, nodes, gone, assets, by } = change.batch;
+          if (this.#isMine(by.person) && !isPress(change.batch)) this.#did(revision);
           this.#merge(revision, nodes, gone, assets);
         },
         end: (reason, message) => {
@@ -527,8 +549,32 @@ export class CanvasStore {
     }
     const waiting = this.#next?.waiting;
     const ended = unkept !== undefined || !waiting ? Promise.resolve(unkept) : new Promise<string | undefined>((ends) => waiting.push({ nodes, ends }));
-    if (this.#flying === undefined) void this.#fly();
+    if (this.#flying === undefined) this.#goes();
     return ended;
+  }
+
+  /** All that goes with `node`, itself apart, as its home works it out: what is inside it and what holds on to it, and what goes with any of those. */
+  #goesWith(node: NodeId): Set<NodeId> {
+    const near = new Map<NodeId, NodeId[]>();
+    for (const view of this.#nodes.values()) for (const of of [view.inside, ...holdsOn(view)]) if (of !== undefined) near.set(of, [...(near.get(of) ?? []), view.node]);
+    const goes = new Set([node]);
+    for (const one of goes) for (const other of near.get(one) ?? []) goes.add(other);
+    goes.delete(node);
+    return goes;
+  }
+
+  /** Removes `nodes`, those that are locked apart. What goes with another of them is not named: a batch that names what is gone by then is done by no home. */
+  remove(nodes: readonly NodeId[]): void {
+    const free = nodes.filter((node) => this.#nodes.get(node)?.locked !== true);
+    if (free.length === 0) return nodes.slice(0, 1).forEach((node) => this.#noticed({ node, says: "It is locked, and was not removed." }));
+    const named = new Map<NodeId, Set<NodeId>>();
+    for (const node of free) {
+      if (!this.#nodes.has(node) || [...named.values()].some((goes) => goes.has(node))) continue;
+      const goes = this.#goesWith(node);
+      for (const other of [...named.keys()]) if (goes.has(other)) named.delete(other);
+      named.set(node, goes);
+    }
+    if (named.size > 0) void this.write([...named.keys()].map((node) => ({ remove: node })));
   }
 
   /** Takes what is queued for a node out of the batch that waits. */
@@ -539,6 +585,62 @@ export class CanvasStore {
     this.#next.ops = this.#next.ops.filter((op) => target(op) !== node);
     if (this.#next.ops.length === 0) this.#next = undefined;
     this.#noticed({ node, says });
+  }
+
+  /** Sends what waits, one batch at a time. An undo is alone in its batch, and goes after what was done before it. */
+  #goes(): void {
+    if (this.#next) void this.#fly();
+    else if (this.#wants) void this.#takesBack();
+  }
+
+  /** This person or their Aqua made `revision`. It is heard of twice, in either order: as the answer, and as a change. */
+  #did(revision: Revision): void {
+    if (this.#undos.has(revision) || this.#mine.includes(revision)) return;
+    this.#mine = [...this.#mine, revision].sort((one, other) => one - other);
+  }
+
+  /** Whether there is something of this person's or their Aqua's to take back, and none of it is being taken back now. */
+  get undoes(): boolean {
+    return this.#mine.length > 0 && !this.#wants && !this.#flying?.ops.some((op) => "undo" in op);
+  }
+
+  /** Takes back the last thing that this person or their Aqua did here. What is left of it, because it was changed since, is said. */
+  undo(): void {
+    if (this.away || this.standing !== "live") return this.#noticed({ says: this.away ? AWAY : UNFOLLOWED });
+    if (!this.undoes) return;
+    this.#wants = true;
+    this.#say(quiet());
+    if (this.#flying === undefined) this.#goes();
+  }
+
+  async #takesBack(): Promise<void> {
+    this.#wants = false;
+    const undone = this.#mine.at(-1);
+    if (undone === undefined) return;
+    const reading = this.#reading;
+    const batch: Folded = { ops: [{ undo: undone }], base: this.revision, plain: false, nodes: new Map(), waiting: [] };
+    this.#flying = batch;
+    const over = () => (this.#mine = this.#mine.filter((one) => one !== undone && !this.#undos.has(one)));
+    try {
+      const answer = await this.#port.call("canvas.apply", { thread: this.thread, base: batch.base, ops: batch.ops });
+      if (reading !== this.#reading) return;
+      if ("applied" in answer) {
+        this.#undos.add(answer.applied.revision);
+        if (answer.applied.replaced.length > 0) this.#noticed({ says: LEFT_PART });
+      } else this.#noticed({ says: LEFT });
+      over();
+    } catch (error) {
+      if (reading !== this.#reading) return;
+      // What is too long ago is so for good. After anything else it can be asked again.
+      if (error instanceof Refused && error.refusal.reason === "history_gone") over();
+      this.#noticed({ says: why(error, "That could not be taken back.") });
+    } finally {
+      if (this.#flying === batch) {
+        this.#flying = undefined;
+        this.#say(quiet());
+        this.#goes();
+      }
+    }
   }
 
   async #fly(): Promise<void> {
@@ -562,6 +664,7 @@ export class CanvasStore {
       const answer = await this.#port.call("canvas.apply", { thread: this.thread, base: batch.base, ops: batch.ops });
       if (reading !== this.#reading) return;
       if ("applied" in answer) {
+        this.#did(answer.applied.revision);
         for (const [node, { nth }] of batch.nodes) {
           const held = this.#held.get(node);
           if (held?.nth === nth) held.until = answer.applied.revision;
@@ -593,7 +696,7 @@ export class CanvasStore {
     } finally {
       if (this.#flying === batch) {
         this.#flying = undefined;
-        if (this.#next) void this.#fly();
+        this.#goes();
       }
     }
   }

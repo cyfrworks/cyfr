@@ -1400,16 +1400,17 @@ def test_spinning_guest_killed_at_bound(stack, plane):
     expect(share >= 0.5, f"the guest spins: the runtime uses {share:.2f} of a CPU over 1 s", share)
 
     # Detection: the attempt's own timeout kills the reagent's call and
-    # closes the attempt failed as abandoned, at the deadline.
+    # closes the attempt failed, at the deadline. It asked for nothing, so
+    # what it did is known.
     fail = plane.wait_seen("fail", attempt["execution_id"], timeout_ms / 1000 + 5)[0]
     outcome = fail["args"]["outcome"]
     offset_ms = fail["at"] * 1000 - attempt["deadline"]
     # The budget is what was left of the deadline when the runner received
     # the assignment, so the sentence names a little under the timeout.
     budget = re.fullmatch(r"Execution timeout after (\d+)ms", outcome["error"])
-    expect(outcome["abandoned"] is True and budget and timeout_ms - 1_000 <= int(budget.group(1)) <= timeout_ms
+    expect(outcome["abandoned"] is False and budget and timeout_ms - 1_000 <= int(budget.group(1)) <= timeout_ms
            and -500 <= offset_ms <= 1_500,
-           f"detection: the runner closed the attempt failed, abandoned ({outcome['error']}), {offset_ms:+.0f} ms from its deadline", fail)
+           f"detection: the runner closed the attempt failed ({outcome['error']}), {offset_ms:+.0f} ms from its deadline", fail)
     gone_at = wait_gone(stack, runner, stack.watchdog_grace_ms / 1000 + stack.release_grace_ms / 1000 + 4,
                         "the spinning runner's process to be gone")
     gone_ms = gone_at * 1000 - attempt["deadline"]

@@ -23,7 +23,7 @@ Run from `web/prism/` after `npm ci`.
 | `npm run build` | Builds `dist/` and takes the kernel's release from the workspace's `Cargo.toml`. The app can load at most 300,000 gzipped bytes at startup and 800,000 on demand. |
 | `npm run check` | Type-checks both packages and their tests. |
 | `npm test` | Runs the kernel and application unit tests, builds the bundles, and runs the integration and build tests. |
-| `npm run proof` | Builds the bundles and runs the sign-in and system proof, the application and live Canvas proof, and the isolation proof in headless Chrome against the stub home. |
+| `npm run proof` | Builds the bundles and runs the sign-in and system proof, the application and live Canvas proof, the proof of a hand on the board, and the isolation proof in headless Chrome against the stub home. |
 | `npm run isolation` | Builds the bundles and runs the browser isolation proof on its own. `ENGINE=firefox` or `ENGINE=webkit` selects that browser where Playwright and its browser are installed. |
 | `npm run measure` | Measures bundle weights, build time, and the time from an edit to its reloaded screen. |
 | `npm run dev` | Starts the stub home on `127.0.0.1:4780` and rebuilds the bundles on save. |

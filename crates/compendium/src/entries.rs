@@ -98,6 +98,8 @@ pub struct Runnable {
     /// To whoever is asked for leave by it.
     pub code: Code,
     pub artifact: BlobRef,
+    /// How many reagents are built into it, counted from its bytes.
+    pub libraries: u64,
     pub limits: Limits,
     pub egress: Egress,
     pub storage: Storage,
@@ -223,6 +225,7 @@ impl Entries {
             entry: manifest.entry,
             code,
             artifact,
+            libraries: held.libraries,
             limits: manifest.limits,
             egress: given.egress,
             storage: manifest.storage,
@@ -950,6 +953,7 @@ fn forked(held: &Held, into: &EntryRef, artifact: Vec<u8>) -> Result<Version, Re
         wit_digest: wit.as_ref().map(wit_digest),
         wit,
         functions: functions.transpose().map_err(|_| CORRUPT)?,
+        libraries: held.libraries,
         scroll: held.scroll.clone(),
     })
 }

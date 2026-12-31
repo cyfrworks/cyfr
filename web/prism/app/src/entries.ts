@@ -6,7 +6,7 @@
 
 import { Pictures } from "./blobs.ts";
 import { words } from "./catalog.ts";
-import { type Found, type View, button, copyButton, el, sure } from "./dom.ts";
+import { type Found, type View, button, copyButton, el, focuses, sure } from "./dom.ts";
 import { replaced, whole } from "./entry-files.ts";
 import { preview } from "./files.ts";
 import type { Origin } from "./gen/entry.ts";
@@ -236,7 +236,7 @@ export function entry(ground: Ground, named: string): View {
         el("p", {}, "Paste what release.sigstore.json holds, then press Publish this again."),
         field,
       );
-      field.focus();
+      focuses(field);
     };
     const look = async (): Promise<Found<Shown>> => {
       const asked = await kernel.call("entry.inspect", { entry: named, release: {} }).catch((error: unknown) => ({ trouble: unpublished(error) }));

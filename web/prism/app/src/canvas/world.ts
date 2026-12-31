@@ -8,7 +8,7 @@
 // card holds the node itself, as the board draws it: a control in it is the
 // one control there is.
 
-import { button, el } from "../dom.ts";
+import { button, el, focuses } from "../dom.ts";
 import type { Posture } from "../layout.ts";
 import { type Asks, drawn } from "../markdown.ts";
 import { when } from "../parts.ts";
@@ -157,7 +157,7 @@ export class WorldView {
     this.#to = to;
     this.#failed = el("div", { class: "cv-world-failed", role: "alert", hidden: "" }, this.#why, el("div", { class: "acts" }, button("Try 3D again", () => {
       this.#again();
-      this.#ground.focus({ preventScroll: true });
+      focuses(this.#ground, { preventScroll: true });
     }), button("Back to Studio", () => to.leave(), { class: "primary" })));
     this.element = el("div", { class: "cv-world", hidden: "" }, this.#ground, this.#label, this.#note, this.#said, this.#card, this.#failed);
     this.#hands();
@@ -323,7 +323,7 @@ export class WorldView {
     this.#close();
     this.#chosen = undefined;
     this.#block(true);
-    if (!isWriting) this.#failed.querySelector<HTMLElement>(".primary")?.focus();
+    if (!isWriting) focuses(this.#failed.querySelector<HTMLElement>(".primary"));
   }
 
   /** Lays what is said of a world that is not there over the ground, and takes the ground out of reach under it, or gives it back. */
@@ -484,7 +484,7 @@ export class WorldView {
     this.#card.scrollTop = 0;
     this.#to.opened();
     this.#goes(id);
-    this.#card.focus({ preventScroll: true });
+    focuses(this.#card, { preventScroll: true });
   }
 
   /**
@@ -581,7 +581,7 @@ export class WorldView {
   /** Its person closed the card: the keyboard goes back to the ground. */
   #shut(): void {
     this.#close();
-    this.#ground.focus({ preventScroll: true });
+    focuses(this.#ground, { preventScroll: true });
     this.#dirty = true;
     this.#ask();
   }
@@ -608,7 +608,7 @@ export class WorldView {
     };
     ground.addEventListener("pointerdown", (event: PointerEvent) => {
       if (this.#blocked) return;
-      ground.focus({ preventScroll: true });
+      focuses(ground, { preventScroll: true });
       ground.setPointerCapture(event.pointerId);
       down.set(event.pointerId, at(event));
       if (down.size > 1) return void (went = STILL);

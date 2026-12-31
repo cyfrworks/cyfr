@@ -5,7 +5,7 @@
 // one they are at, and what it is built into.
 
 import { textOf } from "./blobs.ts";
-import { button, el } from "./dom.ts";
+import { button, el, focuses } from "./dom.ts";
 import type { EntryInspectAnswer, Found } from "./gen/entry.ts";
 import { Refused } from "./kernel.ts";
 import { Choices, type Form, type Ground, Missing, type Page, Rows, type There, bytes, part, row } from "./parts.ts";
@@ -168,7 +168,7 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
   async function edit(path: string, called: string): Promise<void> {
     if (edited && isUnsaved()) {
       page.say(`What you typed in ${edited.called} is not saved. Save it or cancel it first.`);
-      return edited.area.focus();
+      return focuses(edited.area);
     }
     const mine = ++editing;
     // Until another file is asked for, or the page is left: then it is read no further, and nothing is said of it.
@@ -207,7 +207,7 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
     form.setAttribute("open", "");
     open.replaceChildren(form);
     open.scrollIntoView({ block: "nearest" });
-    area.focus({ preventScroll: true });
+    focuses(area, { preventScroll: true });
   }
 
   /** What is at `path` in the source, and else the revision that has nothing there. */

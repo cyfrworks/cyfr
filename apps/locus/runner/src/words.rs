@@ -52,7 +52,7 @@ pub const UNCERTAIN: &str = "The call's answer was lost and its effect is unknow
 
 /// A run past its budget.
 pub fn timeout(budget_ms: u64) -> String {
-    format!("Execution timeout after {budget_ms}ms")
+    prima::locus::host_api::out_of_time(budget_ms)
 }
 
 /// A run stopped past its budget while a request of its, or of a run it called,
@@ -74,8 +74,8 @@ pub fn not_compiled(words: &str) -> String {
 }
 
 /// A reagent whose instantiation would make `memories` core memories, more
-/// than one more than the `libraries` its assignment says CYFR verified
-/// composed into it. The rule runs one way: a reagent holding fewer
+/// than one more than the `libraries` its assignment says CYFR counted
+/// in it. The rule runs one way: a reagent holding fewer
 /// memories than one more than its libraries runs (a reagent may hold no
 /// memory), so the count is a ceiling, never an exact figure.
 pub fn memories_past_libraries(reference: &str, memories: usize, libraries: usize) -> String {
@@ -86,7 +86,7 @@ pub fn memories_past_libraries(reference: &str, memories: usize, libraries: usiz
     };
     format!(
         "The reagent {reference} holds {memories} memories, and the {libraries} {noun} CYFR \
-         verified in it {verb} at most {}.",
+         counted in it {verb} at most {}.",
         libraries + 1
     )
 }
@@ -275,8 +275,11 @@ pub fn requests_in_flight(most: usize) -> String {
 }
 
 /// A pin CYFR refused, and why, for a request to `host`.
-pub fn pin_domain(host: &str) -> String {
-    format!("HTTP egress refused: {host} is not in the egress domains")
+pub fn pin_domain(scheme: &str, host: &str) -> String {
+    format!(
+        "HTTP egress refused: {scheme}://{host} is not among the domains and schemes the \
+         manifest names"
+    )
 }
 pub fn pin_denied(host: &str) -> String {
     format!("Address of {host} blocked: the egress policy refuses it")

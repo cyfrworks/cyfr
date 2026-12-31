@@ -196,6 +196,8 @@ export interface Host {
   shown(): void;
   /** Writes text to the clipboard, within the press that asked for it. */
   copy(text: string): Promise<void>;
+  /** Something was done here for its person that nothing was signed for: the application may show what was there before. */
+  changed(): void;
 }
 
 export class Forms {
@@ -210,6 +212,8 @@ export class Forms {
   /** Which CYFR asks, and of which account: the kernel's own line, above whatever a form says. */
   readonly whose = el("div", { class: "whose", id: "form-whose", role: "status" });
   readonly guard: Guard;
+  /** Says that something was done here that nothing was signed for. */
+  readonly changed: () => void;
   /** The form that is open, and who waits to hear how it ends. What a form began is finished only while it is this one. */
   #open: { form: HTMLFormElement; resolve(filled: Filled): void; says: boolean; kept?: true } | undefined;
   /** What stands there of something that is at work, and stays until that has ended: whether it is a publication, and whether the home is out of reach. */
@@ -218,7 +222,7 @@ export class Forms {
   readonly #host: Host;
 
   constructor(confirmations: Confirmations, asked: () => boolean, guard: Guard, host: Host) {
-    [this.#confirmations, this.asked, this.guard, this.#host] = [confirmations, asked, guard, host];
+    [this.#confirmations, this.asked, this.guard, this.#host, this.changed] = [confirmations, asked, guard, host, () => host.changed()];
     // A browser says a form closed after the fact: by then another may be open, and this is not its end.
     // A second Escape closes a dialog whatever its page says: the word that something is at work comes straight back.
     this.dialog.addEventListener("close", () => void (this.dialog.open || (this.#works ? this.works(this.#works) : this.#keeps() ? this.dialog.showModal() : this.end())));
@@ -510,7 +514,7 @@ export class Forms {
       const of = audience.value;
       this.status.textContent = "";
       if (of === "person") who.replaceChildren(held?.person.length ? field("Who", person) : el("p", {}, "Nobody else is here yet."));
-      else if (of === "thread") who.replaceChildren(...(held?.thread.length ? [field("Which thread", thread), el("p", {}, "Everybody who sits there can use it, named here or not, and so can whoever joins a group later. They read what you call it.")] : [el("p", {}, "You sit in no shared thread.")]));
+      else if (of === "thread") who.replaceChildren(...(held?.thread.length ? [field("Which thread", thread), el("p", {}, "Everybody who sits there can use it, named here or not, and so can whoever joins a group later. They read the same of it then.")] : [el("p", {}, "You sit in no shared thread.")]));
       else who.replaceChildren();
     };
     const shows = (now: Shareable) => {
@@ -523,7 +527,7 @@ export class Forms {
     const missing = (message: string): Outcome => ({ refusal: refused("invalid_argument", "missing", message) });
     return this.ask(
       "Share",
-      "They can use it and read what you call it, and never see what it holds. You can end the share at any time.",
+      "They can use it, and read that it is yours, what you call it, what kind it is and the hosts it goes to, also when you change them. They never see what it holds. You can end the share at any time.",
       [field("What", what), field("With", audience), who, wide],
       async (live) => {
         const of = audience.value;
@@ -675,7 +679,12 @@ export class Forms {
   async invite(): Promise<void> {
     const label = el("input", { required: "", maxlength: "80", autocomplete: "off" });
     let invited: Outcome | undefined;
-    const send = async () => (invited = await this.#confirmations.call("invitation.create", { label: label.value.trim() }));
+    const send = async () => {
+      invited = await this.#confirmations.call("invitation.create", { label: label.value.trim() });
+      // It is there though its form was closed before the home had said so.
+      if (!("refusal" in invited)) this.changed();
+      return invited;
+    };
     const { state } = await this.ask("Invite someone", `You get a link to send them. ${ONE}`, [field("Who it is for", label), ...warned()], send);
     if (state === "done" && invited) this.done({ op: "invitation.create", args: {}, idem: "" }, invited);
   }

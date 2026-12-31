@@ -116,6 +116,8 @@ pub(crate) struct Held {
     pub(crate) bytes: u64,
     pub(crate) wit: Option<String>,
     pub(crate) functions: Option<String>,
+    /// How many reagents are built into it, as its bytes say.
+    pub(crate) libraries: u64,
     pub(crate) scroll: Option<Vec<ScrollFile>>,
     pub(crate) provenance: Provenance,
     /// What it was made from beside what its athanor has: every scope that a
@@ -183,6 +185,7 @@ impl Record for Held {
             bytes: row.count("artifact_bytes")?,
             wit: row.maybe("wit")?,
             functions: row.maybe("functions")?,
+            libraries: row.count("libraries")?,
             scroll: match row.maybe("scroll_files")? {
                 Some(files) => Some(scroll::read(&files)?),
                 None => None,
@@ -508,6 +511,7 @@ pub(crate) fn store(
             ("wit", text_or_null(texts.wit.as_deref())),
             ("wit_digest", text_or_null(wit_digest.as_deref())),
             ("functions", text_or_null(texts.functions.as_deref())),
+            ("libraries", Value::Integer(number(version.libraries)?)),
             ("scroll_files", text_or_null(texts.scroll.as_deref())),
             ("provenance", Value::Text(&texts.provenance)),
             ("stored_bytes", Value::Integer(number(keep.bytes)?)),

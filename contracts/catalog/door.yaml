@@ -225,7 +225,8 @@ $defs:
     properties:
       person: { $ref: "#/$defs/PersonId" }
       # Another each time they are let in or removed, what they kept begins to
-      # be erased or is gone, or anything else of how they stand here changes.
+      # be erased or is gone, or anything else of how they stand here changes,
+      # but for whether they administer this CYFR.
       revision: { $ref: "#/$defs/Revision" }
       # The name their account holds, as `shared_thread.everyone` says it of
       # whoever is let in, and as the home last read it of whoever is not: an

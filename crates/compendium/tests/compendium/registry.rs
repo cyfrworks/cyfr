@@ -1835,6 +1835,35 @@ async fn a_run_is_handed_no_registrys_credential() {
     assert!(custody.asked().is_empty());
 }
 
+/// An offer that is made again under its key, as by whoever was not answered,
+/// is answered as it was, and offers nothing anew.
+#[tokio::test]
+async fn an_offer_that_is_made_again_is_answered_again() {
+    let home = Home::new();
+    let administrator = sanctum::testing::person(sanctum::testing::people().administrator);
+    let offers = async || {
+        let args = RegistryOfferArgs {
+            address: "https://cyfr.example".to_owned(),
+        };
+        let raw = sanctum::RawCall {
+            idem: Some("once".to_owned()),
+            ..sanctum::RawCall::of(&args).unwrap()
+        };
+        let (first, again) = (home.compendium.clone(), home.compendium.clone());
+        let answered = home.sanctum.gate().answer::<RegistryOffer>(
+            &administrator,
+            raw,
+            |call| Box::pin(async move { RegistryHandlers::offer(&*first, call).await }),
+            |call| Box::pin(async move { RegistryHandlers::offer_repeat(&*again, call).await }),
+        );
+        let answered = answered.await.map_err(|why| why.refusal().clone());
+        answered.map(|it| (it.is_repeat, it.answer.get().to_owned()))
+    };
+    let (is_repeat, first) = offers().await.unwrap();
+    assert!(!is_repeat && first.contains("cyfr.example"), "{first}");
+    assert_eq!(offers().await, Ok((true, first)));
+}
+
 #[tokio::test]
 async fn a_person_chooses_their_registries_and_the_home_the_rest() {
     let home = Home::new();

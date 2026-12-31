@@ -77,7 +77,7 @@ export interface Handed {
 
 /** What the bridge tells of the home, and whom it hands the rest to. */
 export interface Bridged {
-  /** The home as it changes. The first message may carry a draft, and the page its person was on, with the entry they signed to publish from there. Any may carry a call that is handed back, once, or say that what its person signed for was answered (`signed`): what was read before may be of before that. A new session or activation sets `restarted`. */
+  /** The home as it changes. The first message may carry a draft, and the page its person was on, with the entry they signed to publish from there. Any may carry a call that is handed back, once, or say that what its person signed for, or did on a page of the kernel's, is done (`signed`): what was read before may be of before that. A new session or activation sets `restarted`. */
   home(home: Home, more: { draft?: string; page?: Page; entry?: string; signed?: true; refused?: Handed; restarted: boolean }): void;
   /** One message of this epoch's, or of the host's own: a kernel hears it. */
   heard(message: ToApp | { t: "sys_state"; open: boolean; waiting: number }): void;
