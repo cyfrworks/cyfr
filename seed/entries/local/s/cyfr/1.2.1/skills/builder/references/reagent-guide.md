@@ -629,13 +629,14 @@ let ended = response.end.await;                     // how the body ended
 ```wit
 read: async func(path: string) -> result<list<u8>, error>;
 write: async func(path: string, contents: list<u8>) -> result<u64, error>;
+replace: async func(path: string, was: string, contents: list<u8>) -> result<option<u64>, error>;
 append: async func(path: string, contents: list<u8>) -> result<u64, error>;
 %list: async func(prefix: string) -> result<list<string>, error>;
 delete: async func(path: string) -> result<bool, error>;
 exists: async func(path: string) -> result<bool, error>;
 ```
 
-Files are the person's, under `data/`. `write` replaces a file whole. `write` and `append` answer the bytes written, `list` the names directly in a folder, and `delete` whether there was a file. A folder's path ends in `/`.
+Files are the person's, under `data/`. `write` replaces a file whole. `replace` does so only where the file still holds what you read: `was` is the SHA-256 of those bytes, as `sha256:` and 64 lower-case hexadecimal digits. It answers none, and writes nothing, where somebody changed or deleted the file since. `actions` has to name both `read` and `write` for it, and it is asked about as a write. `write` and `append` answer the bytes written, `list` the names directly in a folder, and `delete` whether there was a file. A folder's path ends in `/`.
 
 | `kind` | Why |
 |---|---|
@@ -648,7 +649,7 @@ Files are the person's, under `data/`. `write` replaces a file whole. `write` an
 
 A `refused` or `failed` write wrote nothing. Each call asks the person anew, unless they always allow it. After `uncertain`, read the file before you write again: an `append` made twice is there twice.
 
-Runs may overlap, and no write depends on what was read. So keep one file for each thing you follow, and write it whole. For text, lines, edits and searching, run `r:local.files` as a child.
+Runs may overlap. To change a file by what it says, `read` it and write it with `replace`; on none, read it again. Where a run needs nothing of what was there, keep one file for each thing you follow, and `write` it whole. For text, lines, edits and searching, run `r:local.files` as a child.
 
 ### `cyfr:host/secrets` — `get` and `token`
 
