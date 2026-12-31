@@ -261,6 +261,7 @@ operations:
     comes_to: { deleted: done, asked: asked }
     words:
       title: Delete this
+      sentence: What is deleted is gone for good.
       labels: { path: File, seen: Changed from, whole: All of it }
 
   # A copy as each file is now, to one person who sits in the thread. What
@@ -407,6 +408,7 @@ operations:
     comes_to: { declined: done }
     words:
       title: Turn these down
+      sentence: Whoever offered them sees that you turned them down. You can take them only if they are offered again.
       labels: { thread: In, offer: Offer }
 
   file.withdraw:
@@ -433,6 +435,7 @@ operations:
     comes_to: { withdrawn: done }
     words:
       title: Take these back
+      sentence: They can take them no more. Your own files stay as they are.
       labels: { thread: In, offer: Offer }
 
 $defs:

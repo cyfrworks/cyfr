@@ -152,7 +152,9 @@ pub mod door {
             summary: "Make someone an administrator of this CYFR no more.",
             args_schema: None,
             title: "Remove as administrator",
-            sentence: None,
+            sentence: Some(
+                "They let nobody in and remove nobody any more, and cannot change this CYFR's settings. Invitations of theirs that nobody used are taken back. What is their own stays.",
+            ),
         };
         type Args = DoorDemoteArgs;
         type Answer = DoorDemoteAnswer;
@@ -327,7 +329,7 @@ pub mod door {
             as_written: &[],
             summary: "Who may come into this CYFR, and who is in it.",
             args_schema: None,
-            title: "People",
+            title: "Looked at who is here",
             sentence: None,
         };
         type Args = DoorListArgs;
@@ -398,7 +400,7 @@ pub mod door {
             args_schema: None,
             title: "Make an administrator",
             sentence: Some(
-                "They can let people in and remove them, invite, and change this CYFR's settings. They cannot open anyone's athanor.",
+                "They can let people in and remove them, you among them, invite, and change this CYFR's settings. They cannot open anyone's athanor.",
             ),
         };
         type Args = DoorPromoteArgs;

@@ -5,7 +5,7 @@
 // there are, what each offers, and one of its tools tried by hand.
 
 import { button, el } from "./dom.ts";
-import type { At, FailingFor, Patterns, ServerState } from "./gen/toolserver.ts";
+import type { At, FailingFor, Patterns, Server, ServerState } from "./gen/toolserver.ts";
 import { Refused } from "./kernel.ts";
 import { Choices, type Field, type Ground, type Listing, Missing, Page, facts, part, pill, row, turns } from "./parts.ts";
 import { programChoices } from "./programs.ts";
@@ -53,7 +53,8 @@ const FAILING: Record<FailingFor, string> = {
   unreadable: "It answers what your CYFR cannot read: something that is not MCP, or more at once than is read. See that its address, or the command of its program, is the one its maker gives for MCP.",
   too_many: "It has more tools than are kept of one server. Press Change to name those it may offer.",
   too_long: "Its list of tools is longer than your CYFR reads, whichever of them you name. Ask its maker for an address, or a command, that offers fewer.",
-  program: "Its program did not start, or ended. Look under Automation, at Programs, how it ended and what it wrote.",
+  starting: "Its program is still starting. The first start of one can take minutes, and it is asked again by itself.",
+  program: "Its program did not start, ended, or gave no answer. Look under Automation, at Programs, how it ended and what it wrote.",
 };
 
 /** How a server stands: said once, wherever it is shown. */
@@ -64,12 +65,16 @@ interface Stands {
 }
 const isSame = (one: Stands, other: Stands) => one.state === other.state && one.reason === other.reason && one.count === other.count;
 const whyOf = ({ state, reason }: Stands) => (state !== "failing" ? undefined : reason ? FAILING[reason] : "It does not answer as it should.");
+/** Whether it is still to answer, as it is or as it starts: how it stands is another in a moment, without anybody's doing. */
+const isComing = ({ state, reason }: Pick<Stands, "state" | "reason">) => state === "unasked" || reason === "starting";
+/** How often the list is read again while one in it is still to answer. */
+const ASKED_EVERY = 3000;
 /** Why it may offer something else later, or nothing where what it said stands. */
 const unsettled = (stands: Stands): string | undefined => (stands.state === "unasked" ? "It has not answered yet. What it offers is listed once it has." : stands.state === "failing" ? `What it offers now is not known. ${whyOf(stands)}` : undefined);
 
 const toolsOf = ({ tools }: Record<string, any>): { tools?: Patterns } => (tools === "all" ? {} : { tools });
 
-export function servers(ground: Ground, page: Page): void {
+export function servers(ground: Ground, page: Page): () => void {
   const { kernel } = ground;
   const has: Has = { programs: new Choices("You added no program that is a server of tools"), credentials: new Choices("You stored no credential one could take") };
   void has.programs.offer(() => programChoices(ground, "mcp"));
@@ -86,8 +91,11 @@ export function servers(ground: Ground, page: Page): void {
     checks.set(server, going);
     return going;
   };
-  const chooses = () => {
+  /** The server that what stands in the detail is of. */
+  let about: string | undefined;
+  const chooses = (server?: string) => {
     offers = undefined;
+    about = server;
     return detail.chooses();
   };
   /** The form that stands in the detail, and what it is there for. */
@@ -96,15 +104,50 @@ export function servers(ground: Ground, page: Page): void {
   const edits = (form: HTMLElement, says = "A change is open"): void => {
     if (form.isConnected) editing = { form, says };
   };
+  /** How each server stands, as the reading that began last says it: a reading is numbered as it begins, and what an earlier one says after that is old. */
+  const known = new Map<string, { at: number; stands: Stands }>();
+  let readings = 0;
+  /** The last reading of the whole list that was gone by. */
+  let whole = 0;
+  let over = false;
+  let waits: ReturnType<typeof setTimeout> | undefined;
+  /** Reads again how each stands for as long as one of them is still to answer, wherever that was read. What else is on the page stays as it is. */
+  const follow = (): void => {
+    const isAny = () => !over && [...known.values()].some(({ stands }) => isComing(stands));
+    if (waits !== undefined || !isAny()) return;
+    waits = setTimeout(async () => {
+      if (isAny()) await all().catch(() => undefined);
+      waits = undefined;
+      follow();
+    }, ASKED_EVERY);
+  };
+  /** Goes by what the reading `at` says of `server`, or by a later one where there was one, and has its tools read anew where they were read as it stood otherwise. */
+  const hears = (server: string, at: number, says: Stands): void => {
+    const held = known.get(server);
+    const last = held && held.at > at ? held : { at, stands: says };
+    const { stands } = last;
+    known.set(server, last);
+    standing.get(server)?.(stands);
+    if (offers?.server === server && offers.stands && !isSame(offers.stands, stands)) void offers.list.again();
+    follow();
+  };
+  const all = async (): Promise<Server[]> => {
+    const at = ++readings;
+    const answer = await kernel.call("toolserver.list", {});
+    const servers = "servers" in answer ? answer.servers.servers : [];
+    if (at > whole) {
+      whole = at;
+      for (const [server, { at: read }] of known) if (read < at && !servers.some((it) => it.server === server)) known.delete(server);
+      for (const { server, state, reason, tools } of servers) hears(server, at, { state, reason, count: tools });
+    }
+    return servers;
+  };
   const list = page.list(
-    async () => {
-      const answer = await kernel.call("toolserver.list", {});
-      return { items: "servers" in answer ? answer.servers.servers : [] };
-    },
+    async () => ({ items: await all() }),
     ({ server, reached, state, reason, tools }, again) => {
       const reachedAt = "url" in reached ? reached.url : `Program: ${reached.program}`;
       const change = async () => {
-        const { shows, says } = chooses();
+        const { shows, says } = chooses(server);
         const inspected = await page.does(() => kernel.call("toolserver.inspect", { server }), undefined, says);
         if (!inspected) return;
         const is = inspected.server;
@@ -116,20 +159,21 @@ export function servers(ground: Ground, page: Page): void {
       const meta = el("span", { class: "setting-meta" });
       const tells = (stands: Stands) => {
         const { state, count } = stands;
-        const status = state === "connected" ? pill("Connected", "good") : state === "failing" ? pill("Failing", "bad") : pill("Connecting");
+        const status = state === "connected" ? pill("Connected", "good") : isComing(stands) ? pill("Connecting") : pill("Failing", "bad");
         meta.replaceChildren(status, [reachedAt, `${count.toLocaleString()} ${count === 1 ? "tool" : "tools"}`, whyOf(stands)].filter(Boolean).join(" · "));
       };
-      const stands = { state, reason, count: tools };
-      tells(stands);
       standing.set(server, tells);
-      // Its tools were read when it stood otherwise.
-      if (offers?.server === server && offers.stands && !isSame(offers.stands, stands)) void offers.list.again();
+      tells(known.get(server)?.stands ?? { state, reason, count: tools });
       return row(
         server,
         meta,
-        button("Its tools", () => chooses().shows(offered(server))),
+        button("Its tools", () => chooses(server).shows(offered(server))),
         button("Change", change),
-        page.act("toolserver.delete", { server }, again),
+        page.act("toolserver.delete", { server }, () => {
+          // What stood open of it is of nothing any more.
+          if (about === server) chooses().shows();
+          again();
+        }),
       );
     },
     "No tool servers are connected.",
@@ -139,10 +183,11 @@ export function servers(ground: Ground, page: Page): void {
     let first: { of: string | undefined; stands: Stands } | undefined;
     const reads = turns();
     const reading = async (after?: string) => {
+      const at = ++readings;
       const answer = await kernel.call("toolserver.list", { server, ...(after ? { after } : {}) });
       if (!("tools" in answer)) throw new Missing("Its tools could not be read.");
       const { tools, next, of, state, reason, count } = answer.tools;
-      return { tools, next, of, stands: { state, reason, count } };
+      return { at, tools, next, of, stands: { state, reason, count } };
     };
     const list: Listing = page.list(
       async (after) => {
@@ -151,12 +196,12 @@ export function servers(ground: Ground, page: Page): void {
         let piece = await reading(after);
         const anew = after !== undefined && (piece.of !== first?.of || !isSame(piece.stands, first?.stands ?? piece.stands));
         if (anew) piece = await reading();
-        const { tools, next, of, stands } = piece;
+        const { at, tools, next, of, stands } = piece;
         if (isLast()) {
           if (anew || after === undefined) first = { of, stands };
           if (offers?.list === list) offers.stands = stands;
           // Where its tools are shown anew, that says how it stands.
-          if (offers?.server !== server || offers.list === list) standing.get(server)?.(stands);
+          if (offers?.server !== server || offers.list === list) hears(server, at, stands);
         }
         const says = unsettled(stands);
         return { items: tools, next, anew, says, asks: says === undefined ? undefined : () => check(server) };
@@ -169,7 +214,7 @@ export function servers(ground: Ground, page: Page): void {
     return part(`What ${server} offers`, list.element);
   };
   async function tried(server: string, tool: string, title: string): Promise<void> {
-    const { shows, says } = chooses();
+    const { shows, says } = chooses(server);
     const answer = await page.does(() => kernel.call("toolserver.list", { server, tool }), undefined, says);
     if (!answer || !("tool" in answer)) return;
     const { declared, description, input_schema } = answer.tool;
@@ -184,7 +229,7 @@ export function servers(ground: Ground, page: Page): void {
       ended: ({ returned }) => (returned.failed ? "The tool was called, and it failed." : "The tool was called, and it answered."),
     });
     form.setAttribute("open", "");
-    shows(part(title, description !== undefined && el("p", {}, description), facts({ takes: input_schema }), form, returned, button("All its tools", () => chooses().shows(offered(server)))));
+    shows(part(title, description !== undefined && el("p", {}, description), facts({ takes: input_schema }), form, returned, button("All its tools", () => chooses(server).shows(offered(server)))));
     edits(form, `${title} is open to try`);
   }
   /** The form that connects a server, begun empty or `filled` in with what was handed back, for a server of that name. */
@@ -236,7 +281,7 @@ export function servers(ground: Ground, page: Page): void {
     if (seen !== undefined && inspected && !is) return "It could not be read just now.";
     if (is) {
       const isAsSent = is.revision === seen && isHeld;
-      const { shows } = chooses();
+      const { shows } = chooses(server);
       const form = page.form("toolserver.update", fieldsOf(has, isAsSent ? filled : is), (filled) => ({ server, seen: is.revision, at: atOf(filled), ...toolsOf(filled) }), () => (shows(), list.again()), `Change ${server}`, undefined, { of: () => server });
       shows(form);
       edits(form);
@@ -251,4 +296,8 @@ export function servers(ground: Ground, page: Page): void {
   }
   for (const op of ["toolserver.create", "toolserver.update"] as const) page.hands(op, ({ server }) => server, reopens);
   page.add(part("Your servers", list.element, connecting), detail.element);
+  return () => {
+    over = true;
+    clearTimeout(waits);
+  };
 }

@@ -187,6 +187,7 @@ operations:
     comes_to: { revoked: done }
     words:
       title: End this chat
+      sentence: It reaches your Aqua no more, and what it asked for that still runs is stopped. To use it again, pair it anew.
       labels: { channel: Chat }
 
 $defs:

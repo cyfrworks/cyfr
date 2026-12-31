@@ -209,6 +209,8 @@ pub(crate) struct Listed {
     pub(crate) version: String,
     pub(crate) manifest: Digest,
     pub(crate) origin: Origin,
+    /// As its provenance has it (`Provenance::pulled`).
+    pub(crate) pulled: Option<(Digest, bool)>,
     pub(crate) stored_at: u64,
     /// As the version it is of (`Held`).
     pub(crate) drew_on: ScopeSet,
@@ -216,10 +218,12 @@ pub(crate) struct Listed {
 
 impl Record for Listed {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        let from = provenance(row)?;
         Ok(Self {
             version: row.text("version")?.to_owned(),
             manifest: row.digest("manifest_digest")?,
-            origin: provenance(row)?.origin(),
+            origin: from.origin(),
+            pulled: from.pulled(),
             stored_at: row.count("stored_at")?,
             drew_on: row.drew_on()?,
         })

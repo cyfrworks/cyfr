@@ -666,7 +666,7 @@ const did = (revision: number, person: string, nodes: NodeView[], through: "hand
 /** What was asked to be written, each as the first operation of its batch. */
 const wrote = (home: FakeHome) => home.asked("canvas.apply").map(({ ops }) => ops[0]);
 
-test("what is removed is named once, whatever else is picked out with it: what holds on to it before it, what is inside it not at all, and what is locked stays", async () => {
+test("what goes with something that is removed is not named beside it, however far off it holds on, and what is locked stays", async () => {
   const at = { rect: { x: 0, y: 0, w: 10, h: 10 } };
   const nodes = [
     view("card", { card: { title: "Card" } }, at),
@@ -675,20 +675,36 @@ test("what is removed is named once, whatever else is picked out with it: what h
     view("about", { annotation: { text: "why", about: { node: "line" } } }, at),
     view("looks", { inspector: { of: "about" } }, at),
     view("other", { note: { text: "other" } }, at),
+    view("alone", { note: { text: "alone" } }, at),
     view("fixed", { note: { text: "fixed" } }, { ...at, locked: true }),
   ];
-  const { home, store, notices } = opened({ "canvas.read": page(4, nodes), "canvas.apply": applied(5) });
+  const cases: [picked: string[], named: string[]][] = [
+    // The line between them is not picked out, and takes what is about it along all the same.
+    [["other", "about"], ["other"]],
+    [["looks", "other"], ["other"]],
+    [["card", "looks"], ["card"]],
+    [["looks", "about", "line", "inner", "card", "other", "alone", "fixed"], ["card", "other", "alone"]],
+    // What is held is not taken by what holds on to it.
+    [["about", "alone"], ["about", "alone"]],
+  ];
+  for (const [picked, named] of cases) {
+    const { home, store, notices } = opened({ "canvas.read": page(4, nodes), "canvas.apply": applied(5) });
+    await settle();
+    store.remove(picked);
+    await settle();
+    assert.deepEqual([home.asked("canvas.apply").map(({ ops }) => ops), notices], [[named.map((node) => ({ remove: node }))], []], `${picked}`);
+  }
+  // Two that hold on to one another go by either.
+  const ring = opened({ "canvas.read": page(4, [view("a", { inspector: { of: "b" } }, at), view("b", { inspector: { of: "a" } }, at)]), "canvas.apply": applied(5) });
   await settle();
-  store.remove(["card", "inner", "other", "line", "about", "looks", "fixed"]);
+  ring.store.remove(["a", "b"]);
   await settle();
-  const ops: { remove: string }[] = home.asked("canvas.apply")[0]?.ops;
-  const names = ops.map(({ remove }) => remove);
-  assert.deepEqual([...names].sort(), ["about", "card", "line", "looks", "other"]);
-  const comes = ["looks", "about", "line", "card"].map((node) => names.indexOf(node));
-  assert.deepEqual([comes, names.indexOf("other") > names.indexOf("line")], [comes.toSorted((a, b) => a - b), true]);
+  assert.deepEqual(wrote(ring.home), [{ remove: "a" }]);
+  const { home, store, notices } = opened({ "canvas.read": page(4, nodes) });
+  await settle();
   store.remove(["fixed"]);
   await settle();
-  assert.deepEqual([home.asked("canvas.apply").length, notices], [1, [{ node: "fixed", says: "It is locked, and was not removed." }]]);
+  assert.deepEqual([home.asked("canvas.apply"), notices], [[], [{ node: "fixed", says: "It is locked, and was not removed." }]]);
 });
 
 test("Undo takes back what its person and their Aqua did, the last first and each once, and never what somebody else did or a press", async () => {

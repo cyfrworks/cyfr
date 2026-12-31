@@ -294,8 +294,10 @@ function drawToggle(view: NodeView, toggle: Kinds["toggle"], drawing: Drawing): 
 /** The longest side of the surface a chart is drawn on, in its own pixels. */
 export const CHART_EDGE = 2048;
 
-function drawChart(chart: Kinds["chart"], [wide, high]: readonly [number, number], { ledger, palette }: Drawing): { content: Child[]; plot: Plot; end: () => void } {
+function drawChart(chart: Kinds["chart"], [wide, high]: readonly [number, number], { ledger, palette }: Drawing): { content: Child[]; plot?: Plot; end?: () => void } {
   const series = drawnSeries(chart);
+  const title = chart.title !== undefined && el("h3", {}, chart.title);
+  if (series.every(({ values }) => values.length === 0)) return { content: [title, el("p", { class: "cv-placeholder" }, "This chart has no figures yet.")] };
   const along = chart.along ?? [];
   const surface = el("canvas", { role: "img", "aria-label": `${chart.title ?? "Chart"}: ${series.map(({ label }) => label).join(", ")}` });
   const full = el("p", { class: "cv-placeholder", hidden: "" }, "This chart is not drawn: this screen has no memory left for it. Its figures are below.");
@@ -306,6 +308,9 @@ function drawChart(chart: Kinds["chart"], [wide, high]: readonly [number, number
     el("thead", {}, el("tr", {}, el("th", {}, ""), ...series.map(({ label }) => el("th", { scope: "col" }, label)))),
     el("tbody", {}, ...Array.from({ length: Math.max(along.length, ...series.map(({ values }) => values.length)) }, (_, nth) => el("tr", {}, el("th", { scope: "row" }, along[nth] ?? String(nth + 1)), ...series.map(({ values }) => el("td", {}, values[nth] === undefined ? "" : figure(values[nth], chart.decimals, chart.unit)))))),
   );
+  // A slice is a part of a whole: of a figure below nothing, or of nothing at all, there is none.
+  const parts = series.map(({ values }) => values[0] ?? 0);
+  if (chart.drawn_as === "pie" && (parts.some((part) => part < 0) || parts.every((part) => part === 0))) return { content: [title, el("p", { class: "cv-placeholder" }, "These figures cannot be drawn as a pie."), figures] };
   const ground = el("div", { class: "cv-plot" }, surface, el("div", { class: "cv-read" }, full, figures));
   // Where nothing else says how high it is, it has the shape it has on the board, `wide` by `high` within its margins and under its title.
   ground.style.aspectRatio = `${wide} / ${high}`;
@@ -342,7 +347,7 @@ function drawChart(chart: Kinds["chart"], [wide, high]: readonly [number, number
     ink.setTransform(scaleX, 0, 0, scaleY, -part.x * across * scaleX, -part.y * down * scaleY);
     chartInk(ink, chart, across, down, palette);
   };
-  return { content: [chart.title !== undefined && el("h3", {}, chart.title), drawLegend(chart, palette), ground], plot: { draw }, end };
+  return { content: [title, drawLegend(chart, palette), ground], plot: { draw }, end };
 }
 
 /** The series of a chart as they are drawn: each by its label, or its key, with the figures it has. */
@@ -390,10 +395,9 @@ const APART = 10;
 function chartInk(ink: CanvasRenderingContext2D, chart: Kinds["chart"], width: number, height: number, palette: Palette): void {
   const series = drawnSeries(chart);
   const all = series.flatMap(({ values }) => values);
-  if (all.length === 0) return;
   if (chart.drawn_as === "pie") {
-    const parts = series.map(({ values }) => Math.max(0, values[0] ?? 0));
-    const sum = parts.reduce((total, part) => total + part, 0) || 1;
+    const parts = series.map(({ values }) => values[0] ?? 0);
+    const sum = parts.reduce((total, part) => total + part, 0);
     let turn = -Math.PI / 2;
     for (const [nth, part] of parts.entries()) {
       ink.beginPath();
@@ -457,8 +461,9 @@ function chartInk(ink: CanvasRenderingContext2D, chart: Kinds["chart"], width: n
     ink.fillStyle = colour;
     ink.lineWidth = 2;
     if (isBar) {
-      const wide = Math.max(2, each / (series.length + 1));
-      for (const [at, value] of values.entries()) ink.fillRect(x(at) + (nth - series.length / 2) * wide, Math.min(y(value), y(0)), wide - 1, Math.abs(y(value) - y(0)));
+      // However many there are, a group keeps to its own place, with half a bar free on each side.
+      const wide = each / (series.length + 1);
+      for (const [at, value] of values.entries()) ink.fillRect(x(at) + (nth - series.length / 2) * wide, Math.min(y(value), y(0)), Math.max(wide - 1, wide / 2), Math.abs(y(value) - y(0)));
     } else if (chart.drawn_as === "scatter") {
       for (const [at, value] of values.entries()) {
         ink.beginPath();

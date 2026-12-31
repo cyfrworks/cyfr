@@ -35,6 +35,7 @@ use crate::locus::random;
 use crate::ops::program::Way;
 use crate::runs::undecided;
 use crate::tables::OpusTables;
+use crate::toolservers::ToolServers;
 
 /// Rises when a program is changed, and when a session of one opens, runs or
 /// ends.
@@ -270,6 +271,9 @@ fn ended(rows: &impl ScopedTx, id: RunId) -> Result<(), Refusal> {
     {
         let faults = program.faults.after(over, of.opened, rows.now().0);
         rows::has_faults(rows, &of.server, faults)?;
+        if of.way == Way::Mcp && over.is_fault() {
+            ToolServers::ends_starting(rows, &program.name)?;
+        }
     }
     let is_over = rows::version_over(rows, &of.server, of.epoch)?;
     let over = is_over.then_some(ProgramVersion {

@@ -63,7 +63,9 @@ pub mod shared_thread {
             summary: "Seat someone of this CYFR in a shared thread.",
             args_schema: None,
             title: "Add someone",
-            sentence: Some("They can read everything said there from now on."),
+            sentence: Some(
+                "They read everything in this thread, also what was said before they came.",
+            ),
         };
         type Args = SharedThreadAddArgs;
         type Answer = SharedThreadAddAnswer;
@@ -507,7 +509,7 @@ pub mod shared_thread {
             args_schema: None,
             title: "Remove from this thread",
             sentence: Some(
-                "They read nothing said there after this, and what they share with this thread ends for good. What they said stays.",
+                "They read nothing said there after this, unless somebody adds them again: then they read that too. What they share with this thread ends for good. What they said stays.",
             ),
         };
         type Args = SharedThreadRemoveArgs;

@@ -553,31 +553,28 @@ export class CanvasStore {
     return ended;
   }
 
-  /**
-   * Removes `nodes`, those that are locked apart. What is inside one of them
-   * goes with it, and so does what holds on to it: the first is not named
-   * again, and the second is named before it, so that each is there as its
-   * turn comes.
-   */
+  /** All that goes with `node`, itself apart, as its home works it out: what is inside it and what holds on to it, and what goes with any of those. */
+  #goesWith(node: NodeId): Set<NodeId> {
+    const near = new Map<NodeId, NodeId[]>();
+    for (const view of this.#nodes.values()) for (const of of [view.inside, ...holdsOn(view)]) if (of !== undefined) near.set(of, [...(near.get(of) ?? []), view.node]);
+    const goes = new Set([node]);
+    for (const one of goes) for (const other of near.get(one) ?? []) goes.add(other);
+    goes.delete(node);
+    return goes;
+  }
+
+  /** Removes `nodes`, those that are locked apart. What goes with another of them is not named: a batch that names what is gone by then is done by no home. */
   remove(nodes: readonly NodeId[]): void {
     const free = nodes.filter((node) => this.#nodes.get(node)?.locked !== true);
     if (free.length === 0) return nodes.slice(0, 1).forEach((node) => this.#noticed({ node, says: "It is locked, and was not removed." }));
-    /** Whether `node` is `of`, or somewhere inside it. */
-    const isIn = (node: NodeId | undefined, of: NodeId): boolean => {
-      for (let at = node; at !== undefined; at = this.#nodes.get(at)?.inside) if (at === of) return true;
-      return false;
-    };
-    const named = free.filter((node) => !free.some((of) => of !== node && isIn(node, of)));
-    const order = new Set<NodeId>();
-    const seen = new Set<NodeId>();
-    const names = (node: NodeId): void => {
-      if (seen.has(node)) return;
-      seen.add(node);
-      for (const other of named) if (other !== node && holdsOn(this.#nodes.get(other) as NodeView).some((of) => isIn(of, node))) names(other);
-      order.add(node);
-    };
-    for (const node of named) if (this.#nodes.has(node)) names(node);
-    void this.write([...order].map((node) => ({ remove: node })));
+    const named = new Map<NodeId, Set<NodeId>>();
+    for (const node of free) {
+      if (!this.#nodes.has(node) || [...named.values()].some((goes) => goes.has(node))) continue;
+      const goes = this.#goesWith(node);
+      for (const other of [...named.keys()]) if (goes.has(other)) named.delete(other);
+      named.set(node, goes);
+    }
+    if (named.size > 0) void this.write([...named.keys()].map((node) => ({ remove: node })));
   }
 
   /** Takes what is queued for a node out of the batch that waits. */
