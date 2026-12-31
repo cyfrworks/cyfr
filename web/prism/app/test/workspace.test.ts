@@ -517,7 +517,7 @@ test("whoever has said nothing here yet is told whose CYFR it is, what today's t
           ? `${LENT} Then write below.`
           : runs
             ? "It begins on an OpenAI model and needs a key for that. Add yours, or choose something else. Then write below."
-            : "It begins on an OpenAI model and has no key for that yet. Whoever runs this CYFR can share one with you, or you can add your own.",
+            : "It begins on an OpenAI model and needs a key for that. Whoever runs this CYFR can share one with you, or you can add your own.",
         ...(runs ? ["You let people in, and set what each may take up."] : []),
       ]]);
       assert.deepEqual(told.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), ["Add a credential", "Open Your Aqua", ...(runs ? ["People", "Limits"] : [])]);

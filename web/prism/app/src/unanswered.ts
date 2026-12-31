@@ -7,6 +7,7 @@
 import type { Offered } from "./gen/share.ts";
 import type { Unanswered } from "./gen/thread.ts";
 import type { Place } from "./places.ts";
+import { quoted } from "../../shared/src/names.ts";
 
 /** Where a person does something about it: a page, or the kernel's form for a credential. */
 export type Way = [label: string, to: Place | "credential"];
@@ -61,7 +62,7 @@ export function lent(asked: string, shares: readonly Offered[], called: (person:
   const [one, ...more] = shares as [Offered, ...Offered[]];
   const by = called(one.owner);
   const hosts = [...new Set(shares.flatMap(({ hosts }) => hosts))].join(", ");
-  const theirs = more.length > 0 ? `What is shared with you (${shares.map(({ name }) => `“${name}”`).join(", ")}) is for ${hosts}.` : `“${one.name}”, which ${by === undefined ? "is shared" : `${by} shares`} with you, is for ${hosts}.`;
+  const theirs = more.length > 0 ? `What is shared with you (${shares.map(({ name }) => quoted(name)).join(", ")}) is for ${hosts}.` : `${quoted(one.name)}, which ${by === undefined ? "is shared" : `${by} shares`} with you, is for ${hosts}.`;
   return { says: `It has no key for ${asked}, where its model is asked. ${theirs} Choose a model at that address under Your Aqua, or get a key for ${asked}.`, way: THE_CREW };
 }
 

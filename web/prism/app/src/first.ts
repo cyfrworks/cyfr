@@ -30,7 +30,7 @@ export function first(ground: Ground): { element: HTMLElement; again(): void } {
   // Said by who reads it: whoever runs this CYFR has the key to add, and anybody else may be given one.
   const stands = el("p", {}, runs
     ? "It begins on an OpenAI model and needs a key for that. Add yours, or choose something else. Then write below."
-    : "It begins on an OpenAI model and has no key for that yet. Whoever runs this CYFR can share one with you, or you can add your own.");
+    : "It begins on an OpenAI model and needs a key for that. Whoever runs this CYFR can share one with you, or you can add your own.");
   const add = button("Add a credential", () => kernel.form("secret_form").catch(() => undefined), { class: "primary" });
   const needed = stands.textContent;
   let looks = 0;
