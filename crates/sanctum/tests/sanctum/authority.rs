@@ -1020,6 +1020,7 @@ fn a_card_of_nothing_but_control_characters_fits_a_frame() {
         label: text(80),
         untrusted: true,
         value: text(512),
+        private: false,
     };
     let widest = Item {
         asked_at: Some(9_007_199_254_740_991),

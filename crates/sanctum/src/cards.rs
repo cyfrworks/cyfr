@@ -198,6 +198,9 @@ pub struct Fact {
     pub label: String,
     pub value: String,
     pub untrusted: bool,
+    /// Told on the home's own page alone, and to no chat: its person may not
+    /// want the chat's app to read it.
+    pub private: bool,
 }
 
 prima::lengths_only! {
@@ -219,6 +222,15 @@ impl Fact {
             label: label.to_owned(),
             value: value.to_string(),
             untrusted: false,
+            private: false,
+        }
+    }
+
+    /// The same, told on the home's own page alone.
+    pub fn kept_from_chats(self) -> Self {
+        Self {
+            private: true,
+            ..self
         }
     }
 

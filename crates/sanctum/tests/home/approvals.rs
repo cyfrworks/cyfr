@@ -85,6 +85,7 @@ pub(super) fn about(on: &str, exactly: &str) -> About {
             label: "Version".to_owned(),
             value: exactly.to_owned(),
             untrusted: false,
+            private: false,
         }],
     }
 }

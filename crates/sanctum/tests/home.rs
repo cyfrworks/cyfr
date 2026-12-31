@@ -1908,6 +1908,7 @@ fn http(run: RunId, me: PersonId, number: u64, manifest: &str) -> Line {
             label: "Address".to_owned(),
             value: "example.com".to_owned(),
             untrusted: false,
+            private: false,
         }],
         until: None,
     }

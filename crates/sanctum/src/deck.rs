@@ -285,6 +285,9 @@ pub(crate) struct ShownFact {
     pub(crate) label: String,
     pub(crate) value: String,
     pub(crate) untrusted: bool,
+    /// Told on the home's own page alone (`Fact::private`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) private: bool,
 }
 
 /// What a standing answer to a card's line says beside the line itself.
@@ -362,6 +365,15 @@ impl Surface {
         })
     }
 
+    /// What `row` shows there: all of it on the home's own page, and anywhere
+    /// else what is not kept to that.
+    fn shows(self, row: &CardRow) -> Result<Shown, Refusal> {
+        let mut shown = shown_of(row)?;
+        let is_page = self.of == authority::Surface::Kernel;
+        shown.facts.retain(|fact| is_page || !fact.private);
+        Ok(shown)
+    }
+
     /// Whether one message there holds all that a card asks. What stands
     /// below that goes with it where there is room. The home's own page has
     /// room for any.
@@ -417,6 +429,7 @@ fn longer() -> ShownFact {
         label: "More".to_owned(),
         value: "It is longer than a message here holds. Read all of it in CYFR.".to_owned(),
         untrusted: false,
+        private: false,
     }
 }
 
@@ -431,7 +444,7 @@ fn is_told_whole(core: &Core, row: &CardRow, surface: Surface) -> Result<bool, R
     if !asks || !surface.is_told(row) {
         return Ok(true);
     }
-    let shown = shown_of(row)?;
+    let shown = surface.shows(row)?;
     let sentence = sentence_of_line(&core.catalog, row);
     Ok(surface.holds((&*shown.title, sentence.as_deref()), &shown.facts))
 }
@@ -895,7 +908,7 @@ pub(crate) fn item(
     let (kind, title, sentence, facts, signing) = match row.kind {
         // Each keeps its words and its facts in the same shape.
         CardKind::Line | CardKind::Ask | CardKind::RestoreChecklist => {
-            let mut shown = shown_of(row)?;
+            let mut shown = surface.shows(row)?;
             let sentence = sentence_of_line(catalog, row);
             if waiting && surface.is_told(row) {
                 let asked = (&*shown.title, sentence.as_deref());
@@ -2150,7 +2163,6 @@ fn withdraw_answered(
     now: u64,
 ) -> Result<(), Refusal> {
     for mut row in rows.cards_waiting(answered.athanor)? {
-        let is_over = row.state == CardState::Left && attempt_of(&row).is_some();
         let same = row.id != answered.id && row.manifest == answered.manifest;
         let is_theirs = same && asker_is_over(&row);
         let Some(asked) = row.line.as_deref().filter(|_| is_theirs) else {
@@ -2560,6 +2572,7 @@ fn shown(
         label: label.to_owned(),
         value: value.to_owned(),
         untrusted,
+        private: false,
     };
     let mut facts = vec![fact("Asked by", &caller, false)];
     if let Some(AskedFrom { what, called }) = from {
@@ -2650,7 +2663,10 @@ fn shown(
             "Use a tool"
         }
     };
-    let of = |it: &Fact| fact(&inert(&it.label), &inert(&it.value), it.untrusted);
+    let of = |it: &Fact| ShownFact {
+        private: it.private,
+        ..fact(&inert(&it.label), &inert(&it.value), it.untrusted)
+    };
     facts.extend(line.facts.iter().map(of));
     let (best, others) = ways.split_first().ok_or(NO_CREDENTIAL)?;
     if let Some(offer) = &best.offer {

@@ -484,6 +484,33 @@ async fn a_card_of_a_run_waits_until_the_run_is_stopped() {
     assert_eq!(waiting, BTreeSet::from([left, turns]));
 }
 
+/// What is for its person alone stands on the card in CYFR. A chat that asked
+/// is told all the rest, and may allow what it could: how long that is changes
+/// nothing there.
+#[tokio::test]
+async fn a_chat_is_not_told_what_a_card_keeps_to_the_homes_own_page() {
+    let (home, me) = home_that_asks().await;
+    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
+    let (standing, code) = home.pairs(&me).await;
+    let chat = home.redeems(&code).await.unwrap();
+    allows_once(&home.sanctum, standing, true).await;
+    home.begins_by(BegunBy::Standing(standing));
+    let mut line = http(run(), person_of(&me), 1, "code");
+    let page = Fact::whole("Page", &format!("/{}", "a".repeat(6_000)));
+    line.facts
+        .extend(page.into_iter().map(Fact::kept_from_chats));
+    let card = asked_card(home.checks(line).await);
+    let shown = home.card(&me, card).await;
+    assert!(said(&shown, "Page").is_some_and(|it| it.starts_with("/aaa")));
+    let told = home.card(&chat, card).await;
+    assert_eq!(said(&told, "Address"), Some("example.com"));
+    let of_page = |it: &sanctum::ops::system::Fact| it.label.starts_with("Page");
+    assert!(!told.facts.iter().any(of_page));
+    assert_eq!(said(&told, "More"), None);
+    assert!(told.verdicts.contains(&Verdict::AllowOnce));
+}
+
 impl Home {
     /// The card of `line`, left for its person.
     async fn leaves(&self, line: Line) -> CardId {
@@ -1430,6 +1457,15 @@ async fn one_that_is_used_first_is_asked_about_before_one_that_is_always_allowed
     let permission = allowed(home.checks(line()).await);
     assert_eq!(lets(permission, attempt()).0, Some(id(OTHER)));
     assert_eq!(answers_kept(&home.sanctum, person).await, 2);
+
+    // A no for good to the first is a no to the call, whatever else is allowed.
+    let stands = home.stands(&me).await;
+    let of_first = stands.iter().find(|it| {
+        let about = it["about"].as_str().unwrap();
+        about.contains("First")
+    });
+    denies(&home.sanctum, id_of(of_first.unwrap()), None).await;
+    assert_eq!(refused(home.checks(line()).await), "line_denied");
 }
 
 /// Somebody else's word for what they share is not its reader's: what they
@@ -1457,15 +1493,6 @@ async fn what_another_uses_first_and_shares_is_asked_about_no_sooner() {
     let permission = allowed(home.checks(line(2)).await);
     assert_eq!(lets(permission, attempt()).0, Some(id(OTHER)));
 }
-
-    // A no for good to the first is a no to the call, whatever else is allowed.
-    let stands = home.stands(&me).await;
-    let of_first = stands.iter().find(|it| {
-        let about = it["about"].as_str().unwrap();
-        about.contains("First")
-    });
-    denies(&home.sanctum, id_of(of_first.unwrap()), None).await;
-    assert_eq!(refused(home.checks(line()).await), "line_denied");
 
 /// What was allowed for good is of the credential as it stood: narrowed,
 /// replaced or revoked, it is asked about again, and the answer is gone. An
@@ -1841,6 +1868,7 @@ async fn what_an_outsider_wrote_is_shown_as_theirs_and_does_nothing() {
         label: "Note\n".to_owned(),
         value: "safe\u{1b}[2J\nCredential: none\u{202e}\u{200b} <b>yes</b>".to_owned(),
         untrusted: true,
+        private: false,
     }];
     let card = home.card(&me, asked_card(home.checks(line).await)).await;
     let note = ("Note ", "safe[2J Credential: none <b>yes</b>", true);
@@ -1853,6 +1881,7 @@ async fn what_an_outsider_wrote_is_shown_as_theirs_and_does_nothing() {
         label: "Note".to_owned(),
         value,
         untrusted: true,
+        private: false,
     };
     let mut long = asks(&me, 2, "code", drops());
     long.facts = vec![fact("x".repeat(513))];
