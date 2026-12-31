@@ -577,6 +577,9 @@ fn tree_draws_as_before() {
     );
     let none = run(ops::tree(&mem, None, Some(0))).unwrap();
     assert_eq!((none.tree.as_str(), none.count), ("data/", 0));
+    // A path that is given is taken as it is, an empty one too.
+    let empty = run(ops::tree(&mem, Some(""), Some(0))).unwrap();
+    assert_eq!((empty.tree.as_str(), empty.count), (".", 0));
 }
 
 #[test]

@@ -455,7 +455,7 @@ pub(crate) async fn tree<S: Storage>(
 ) -> Result<TreeView, Failure> {
     let path = path.unwrap_or(ROOT);
     let depth = depth.unwrap_or(3) as usize;
-    let mut drawn = format!("{path}\n");
+    let mut drawn = format!("{}\n", if path.is_empty() { "." } else { path });
     let mut count = 0usize;
     if depth > 0 {
         let entries = s.list(path).await.map_err(failure)?;
