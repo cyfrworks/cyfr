@@ -100,6 +100,9 @@ p.changed { font-weight: 600; border-left: 3px solid var(--accent); padding-left
   position: sticky; bottom: -20px; z-index: 1; justify-content: flex-end; gap: 8px; margin: 12px -20px -20px; padding: 8px 20px 20px;
   border-top: 1px solid var(--line); background: light-dark(#ffffff, #212327);
 }
+/* What the last press came to is said in that row, right over what was pressed: a long card or form has its end far below. */
+.answers .status { order: -1; flex-basis: 100%; margin: 0; }
+.answers .status:empty { min-height: 0; }
 /* A card that was not read to its end says so over its answers, and what approves is plainly not to be pressed yet, and still read. */
 .answers .more { display: none; order: -1; flex-basis: 100%; min-height: 1.45em; margin: 0; text-align: right; color: var(--quiet); font-size: 0.85rem; }
 /* A card that began longer than its window keeps the line for it, so that no answer moves as the word goes. */

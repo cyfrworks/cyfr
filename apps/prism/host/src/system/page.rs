@@ -131,6 +131,9 @@ pub enum Notice {
     /// An answer came to a card that was over by then: what the card was
     /// called, and what its home said became of it, in the home's own words.
     Late { title: String, says: String },
+    /// The home of the card that is called this went out of reach while the
+    /// system asked whether its person is there.
+    Lost { title: String },
     /// What came back from a provider's page is of no connection that is
     /// open here.
     NotFinished,

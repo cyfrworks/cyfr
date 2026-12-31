@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { GUARD_MS } from "../src/guard.ts";
+import { GUARD_MS, REST_MS } from "../src/guard.ts";
 import type { HostPage } from "../src/wire/surface.ts";
 import { type FakeElement, type Json } from "./fakes.ts";
 import { alice, bob, settle, surfaced, vectors } from "./surfaced.ts";
@@ -83,17 +83,110 @@ test("an answer the host held back is given anew once it takes one again", () =>
 });
 
 test("a sign says what it waits for and takes nothing else, and a refusal is said and the card answered again", () => {
-  const { shows, says, card, button, answered } = surfaced();
+  const { shows, says, wait, card, button, answered } = surfaced();
   const token = shows({ t: "card", card: fresh });
   button("Sign").click();
   says({ t: "wait", token });
   assert.match(card.textContent, /Your computer asks whether it is you\./);
   button("Cancel").click();
   assert.deepEqual(answered.map(({ verdict }) => verdict), ["sign"]);
-  says({ t: "say", token, refusal });
+  says({ t: "close", token, why: "replaced" });
+  says({ t: "say", token: shows({ t: "card", card: fresh }), refusal });
   assert.match(card.textContent, /Your CYFR is busy\./);
+  wait(REST_MS);
   button("Cancel").click();
   assert.deepEqual(answered.map(({ verdict }) => verdict), ["sign", "cancel"]);
+});
+
+/** The host's words for a prompt that nobody answered. */
+const unanswered = { class: "unavailable", reason: "not_answered", message: "Your computer got no answer to whether it is you. Nothing was signed. Press Sign to be asked again.", stage: "surface" };
+
+test("what is typed for the system's own window answers no card and is typed nowhere else, until the keys have rested", async () => {
+  const { shows, says, wait, card, button, answered, document, hand } = surfaced();
+  const token = shows({ t: "card", card: fresh, own: true });
+  // As any card comes, the one that says no has the focus.
+  assert.equal(document.activeElement, button("Cancel"));
+  button("Sign").click();
+  says({ t: "wait", token });
+  // The system's window is there, and this one hears what is typed all the same.
+  for (const letter of "love") assert.equal(hand.types(button("Cancel"), letter).defaultPrevented, true);
+  // It goes from before them, and they type on.
+  says({ t: "close", token, why: "replaced" });
+  const next = shows({ t: "card", card: fresh, own: true });
+  says({ t: "say", token: next, refusal: unanswered });
+  assert.match(card.textContent, /got no answer to whether it is you\. Nothing was signed\. Press Sign to be asked again\./);
+  assert.equal(document.activeElement, card, "no answer has the focus");
+  for (const letter of "lace") {
+    hand.types(card, letter);
+    wait(REST_MS - 1);
+  }
+  // Their Return, wherever the focus is by now, and a pointer: the guard is closed while they type.
+  for (const on of [card, button("Cancel"), button("Sign")]) {
+    hand.enter(on);
+    hand.release(on, "Enter");
+    hand.space(on);
+    hand.release(on, " ");
+    hand.down(on);
+    hand.up(on);
+    wait(REST_MS - 1);
+  }
+  assert.equal(document.body.getAttribute("data-held"), "guard all");
+  assert.deepEqual(answered.map(({ verdict }) => verdict), ["sign"]);
+  // The keys have rested: what is pressed is meant for the card.
+  wait(1);
+  hand.enter(button("Sign"));
+  hand.release(button("Sign"), "Enter");
+  assert.deepEqual(answered.map(({ verdict, token }) => [verdict, token]), [["sign", token], ["sign", next]]);
+});
+
+test("nor does it close what is shown after the system's window, or fill in anything there", async () => {
+  const { shows, says, wait, form, button, answered, document, hand } = surfaced();
+  const asked = (page: Json, home = alice as typeof alice | null) => {
+    says({ t: "wait", token: shows({ t: "card", card: fresh, own: true }) });
+    return shows({ t: "page", page }, home);
+  };
+  const lost = asked({ page: "notice", notice: "lost", title: "Store this credential" });
+  assert.match(form().textContent, /Your CYFR is out of reach.*Nothing was signed\. You are asked again once it is back\.CardStore this credential/);
+  assert.equal(document.activeElement, form());
+  hand.enter(button("Close"));
+  hand.release(button("Close"), "Enter");
+  assert.equal(form().dispatch("cancel").defaultPrevented, true);
+  // A browser closes a dialog whatever its page says of it.
+  form().close();
+  await settle();
+  assert.deepEqual([answered, form().open], [[], true]);
+  wait(REST_MS);
+  button("Close").click();
+  await settle();
+  assert.deepEqual(answered, [{ t: "closed", token: lost }]);
+  // A field is typed in by nobody who types a password for the system.
+  asked({ page: "homes", homes: [] }, null);
+  assert.equal(document.activeElement, form());
+  const [address] = form().querySelectorAll("input");
+  assert.equal(hand.types(address as FakeElement, "l").defaultPrevented, true);
+  assert.equal(form().dispatch("cancel").defaultPrevented, true);
+  form().close();
+  await settle();
+  assert.deepEqual([answered.filter(({ t }) => t === "closed").length, form().open], [1, true]);
+  wait(REST_MS);
+  assert.equal(hand.types(address as FakeElement, "h").defaultPrevented, false);
+});
+
+test("a card that goes with what was filled in to a form is cancelled by a second press, and any other by one", () => {
+  const { shows, wait, card, button, answered } = surfaced();
+  shows({ t: "card", card: fresh, own: true, filled: true });
+  button("Cancel").click();
+  assert.deepEqual(answered, []);
+  assert.match(card.textContent, /Press Cancel again to throw away what you filled in\./);
+  // The one press is not both.
+  button("Cancel").click();
+  assert.deepEqual(answered, []);
+  wait(GUARD_MS);
+  button("Cancel").click();
+  assert.deepEqual(answered.map(({ verdict }) => verdict), ["cancel"]);
+  shows({ t: "card", card: fresh, own: true });
+  button("Cancel").click();
+  assert.deepEqual(answered.map(({ verdict }) => verdict), ["cancel", "cancel"]);
 });
 
 test("a card that is replaced stands until the next is there, which begins its guard anew", () => {

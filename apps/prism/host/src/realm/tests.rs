@@ -1287,6 +1287,9 @@ fn a_call_that_another_card_is_asked_for_is_made_again_once_that_is_signed() {
             // The second stands for the first, which was signed, and says so.
             assert_eq!(app.shown["own"], true);
             assert_eq!(app.shown.get("again").is_some(), signed == 2);
+            // What was filled in to CYFR's own form goes with either.
+            let filled = app.shown.get("filled").is_some();
+            assert_eq!(filled, op_name == "vault.put");
             app.verdict("sign");
             app.attends();
             app.answers("alice", "system.settle", &json!({"ok": {}}));
@@ -1844,7 +1847,9 @@ fn a_locked_device_cancels_what_was_to_be_signed() {
     app.watch.enter(DeviceState::Suspended);
     let acts = app.homes.device(DeviceState::Suspended, now);
     app.done(acts);
-    assert_eq!(app.did(), ["end prompt"]);
+    // It went for the lock: nothing says that a home is out of reach.
+    assert_eq!(app.did(), ["end prompt", "say \"not_answered\""]);
+    assert!(!app.homes.surface.is_open());
     app.attends();
     assert!(!app.sent["alice"].iter().any(|it| it["op"] == SETTLE));
     // Every home is left, and what was unlocked there is locked.
@@ -1883,7 +1888,7 @@ fn a_lock_and_an_unlock_that_nobody_told_are_seen() {
     app.verdict("sign");
     app.watch.set(DeviceState::Locked);
     app.pass(1);
-    assert_eq!(app.did(), ["end prompt"]);
+    assert_eq!(app.did(), ["end prompt", "say \"not_answered\""]);
     assert_eq!(std::mem::take(&mut app.left), ["alice", "bob"]);
     let told = app.told();
     let home = told.iter().rfind(|it| it["t"] == "home").unwrap();

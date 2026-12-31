@@ -49,7 +49,7 @@ export class FormDialog {
   /** A form is shown, now. */
   readonly #shown: () => void;
   /** The form that is open, and who waits to hear how it ends. What a form began is finished only while it is this one. */
-  #open: { form: HTMLFormElement; resolve(filled: Filled): void; says: boolean; kept?: true } | undefined;
+  #open: { form: HTMLFormElement; resolve(filled: Filled): void; says: boolean; kept?: true; /** What its person closes it by, and what they typed in it. */ closes: string; typed: Set<HTMLInputElement | HTMLTextAreaElement>; /** They were told what goes with it. */ told?: true } | undefined;
   /** What stands there of something that goes on and that its person closes by nothing, as it is said: it stays until whoever shows it has it go. */
   #stays: [title: string, ...sentences: string[]] | undefined;
 
@@ -69,13 +69,15 @@ export class FormDialog {
     this.dialog.addEventListener("close", () => {
       if (this.dialog.open) return;
       if (this.#stays) return this.stands(...this.#stays);
-      const keeps = this.#keeps();
+      const keeps = this.#keeps() || this.#tells();
       if (keeps || this.#left || (this.#leaves && this.#open)) this.dialog.showModal();
       if (!keeps && !this.#left) this.end();
     });
     // Escape closes a form before the browser says so: it is ended as it is pressed, and what it began goes no further.
     this.dialog.addEventListener("cancel", (event) => {
-      const stays = this.#stays !== undefined || this.#unread();
+      const stays = this.#stays !== undefined || this.#unread() || this.#tells();
+      // A browser does not let every Escape be held back, and says that the dialog closed only later: what Escape came to is kept then, whatever the time is by then.
+      if (stays && this.#open) this.#open.kept = true;
       if (stays || this.#leaves) event.preventDefault();
       if (!stays) this.end();
     });
@@ -88,16 +90,23 @@ export class FormDialog {
    * Whether what stands there is a word of the kernel's that only just came: one with nothing to send, within the
    * guard's time of its coming. Nothing that was begun before it could be read closes it, by whatever key: not Escape
    * that was on its way to what stood there before, and not Enter or Space on its `Close`, which waits for the guard
-   * too. It may be all that is ever said of how something ended, or a token that is shown this once.
+   * too. It may be all that is ever said of how something ended, or a token that is shown this once. Nor does Escape
+   * that was meant for the system's own window close whatever stands here then.
    */
   #unread(): boolean {
-    const is = this.#open?.says === true && this.guard.holds;
-    // A browser does not let every Escape be held back, and says that the dialog closed only later: it is the word that Escape came to that is kept then, whatever the time is by then.
-    if (is && this.#open) this.#open.kept = true;
-    return is;
+    return this.#open !== undefined && (this.guard.lent || (this.#open.says && this.guard.holds));
   }
 
-  /** Whether the dialog that a browser closed is opened again: over a word that Escape came to before it had stood, once, or one that only just came. */
+  /** Tells its person once that what they typed goes with the form they are about to close, and answers whether it told them now: it is closed by the next press then. */
+  #tells(): boolean {
+    const open = this.#open;
+    if (!open || open.told || ![...open.typed].some((field) => open.form.contains(field) && field.value !== "")) return false;
+    open.told = true;
+    this.status.textContent = `Press ${open.closes} again to throw away what you typed.`;
+    return true;
+  }
+
+  /** Whether the dialog that a browser closed is opened again: over what an Escape came to that was held back, once, or a word that only just came. */
   #keeps(): boolean {
     const kept = this.#open?.kept === true;
     if (this.#open) delete this.#open.kept;
@@ -153,10 +162,18 @@ export class FormDialog {
     const live = () => this.#open?.form === form && this.dialog.open;
     called?.addEventListener("abort", () => void (live() && this.end()));
     // A page with nothing to send is only read, and may have the focus on a key as it comes: a key that was pressed at what stood there before presses neither, as Escape closes nothing then.
-    const close = this.guard.button(closes, () => void (live() && this.end()), { class: "safe" }, submit ? "nothing" : "guard");
+    const close = this.guard.button(closes, () => void (live() && !this.#tells() && this.end()), { class: "safe" }, submit ? "nothing" : "guard");
     const send = el("button", { type: "submit", class: "approve" }, sends);
     const more = next ? [this.guard.button(...next, { class: "approve" }, "guard")] : submit ? [send] : [];
-    const form = el("form", { method: "dialog" }, ...fields, this.status, el("div", { class: "answers" }, close, ...more));
+    const form = el("form", { method: "dialog" }, ...fields, el("div", { class: "answers" }, this.status, close, ...more));
+    const typed = new Set<HTMLInputElement | HTMLTextAreaElement>();
+    form.addEventListener("input", ({ target }) => {
+      const field = target as HTMLInputElement | HTMLTextAreaElement;
+      if (field.tagName.toLowerCase() === "select" || field.getAttribute("type") === "checkbox") return;
+      typed.add(field);
+      // There is more to throw away than they were told of.
+      if (this.#open?.form === form) delete this.#open.told;
+    });
     // A browser sends no form here: not for Enter that takes a word in a field, and not for anything else.
     form.addEventListener("submit", (event) => event.preventDefault());
     // A form is sent by a press of its key, or of Enter in one of its fields, where all it asks for is filled in, and by nothing else.
@@ -184,9 +201,10 @@ export class FormDialog {
     const first = submit ? form.querySelectorAll<Control>("input, select, textarea")[0] : undefined;
     // With nothing to fill in the way on has it where that gives nothing away, and else what closes the page. What calls off something under way is pressed by nobody who only meant to go on: the dialog has it then.
     const key = onward ? more[0] : callsOff ? this.dialog : close;
+    // What is typed for the system's own window fills in nothing here and presses nothing: the dialog has it then.
     // It is not scrolled to: a page is read from its beginning.
-    (first ?? key ?? close).focus({ preventScroll: true });
-    return new Promise((resolve) => void (this.#open = { form, resolve, says: !submit }));
+    (this.guard.lent ? this.dialog : (first ?? key ?? close)).focus({ preventScroll: true });
+    return new Promise((resolve) => void (this.#open = { form, resolve, says: !submit, closes, typed }));
   }
 
   /** Ends the open form: whoever waits is told how, and what was typed is in no field any more, shown or not. */

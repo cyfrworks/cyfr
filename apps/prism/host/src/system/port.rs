@@ -100,6 +100,9 @@ pub enum ToSystem {
         /// It is asked in the place of one its person signed.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         again: bool,
+        /// What its person filled in to a form goes with it.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        filled: bool,
     },
     Page {
         showing: Showing,

@@ -341,12 +341,14 @@ export class FakeElement {
 
   /** Tells this element's listeners of an event, and resolves to the event. */
   dispatch(type: string, with_: Json = {}): Json {
-    const event = { type, defaultPrevented: false, preventDefault: () => void (event.defaultPrevented = true), ...with_ };
+    const event = { type, defaultPrevented: false, preventDefault: () => void (event.defaultPrevented = true), stopImmediatePropagation() {}, ...with_ };
     const listeners = this.#listeners.get(type) ?? [];
     this.#listeners.set(type, listeners.filter(({ once }) => !once));
     for (const { run } of listeners) run(event);
     const handler = (this as unknown as Record<string, unknown>)[`on${type}`];
     if (typeof handler === "function") handler.call(this, event);
+    // What is typed in a field is heard of by whatever it is in.
+    if (type === "input") this.parent?.dispatch(type, { target: this, ...with_ });
     return event;
   }
 
@@ -462,6 +464,12 @@ export function hand(watched: FakeElement) {
     enter(on: FakeElement, repeat = false, clicks = on, code = "Enter", metaKey = false): Json {
       const went = key("keydown", on, "Enter", code, repeat, metaKey);
       if (!went.defaultPrevented) clicks.dispatch("click", { pointerId: -1, detail: 0 });
+      return went;
+    },
+    /** A key that presses nothing goes down on `on` and comes up, as a letter does. */
+    types(on: FakeElement, letter: string): Json {
+      const went = key("keydown", on, letter, `Key${letter.toUpperCase()}`);
+      key("keyup", on, letter, `Key${letter.toUpperCase()}`);
       return went;
     },
     /** Space goes down on `on`, or is still down. */

@@ -20,8 +20,8 @@ import { showOwn } from "./own.ts";
 import { refused } from "./wire/rejection.ts";
 import type { AccountFace, Failure, FormName, FromSurface, HomeFace, HomeRow, HostPage, Notice, Request, Showing, Submission, ToSurface } from "./wire/surface.ts";
 
-/** What is said while the system asks whether its person is there. */
-const PRESENCE = "Your computer asks whether it is you.";
+/** What is said while the system asks whether its person is there, for as long as the card may be answered. Closing this window ends that, and the card is asked again. */
+const PRESENCE = "Your computer asks whether it is you. If you see no such window, close this one and sign again.";
 /** What is said of an answer the host did not take: something moved or came between as it was given. */
 const NOT_TAKEN = "Something moved as you pressed. Press it again.";
 /** What a page comes to that the host shows again as it was, and says nothing of. */
@@ -76,6 +76,8 @@ const ENDED: Record<Extract<Notice, { notice: "card" }>["why"], [title: string, 
   expired: ["Too late to answer", "Nothing was allowed."],
   withdrawn: ["No longer asked", ""],
 };
+/** What is said where a card went because its CYFR did, while the system asked for it. */
+const LOST = ["Your CYFR is out of reach", "It went out of reach while your computer asked whether it is you. Nothing was signed. You are asked again once it is back."] as const;
 /** What stands over the home's own words for an answer that came to a card that was over. */
 const LATE = "Your answer was not taken";
 /** What is said of a provider's page that led back to nothing that is open here. */
@@ -154,6 +156,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   function holds(token: string, its: Presented): Presented {
     [its.token, its.armed] = [token, false];
     guard.awaits(true);
+    guard.back();
     // Who is signed in is the host's own to know, and stands on the line from the first.
     guard.sure(true);
     return (now = its);
@@ -291,7 +294,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   function says(form: FormDialog, notice: Notice): void {
     if (notice.notice === "not_finished") return void form.ask(...NOT_FINISHED, []);
     if (notice.notice === "not_kept") return void form.ask(...NOT_KEPT, []);
-    const [title, sentence] = notice.notice === "late" ? [LATE, notice.says] : ENDED[notice.why];
+    const [title, sentence] = notice.notice === "late" ? [LATE, notice.says] : notice.notice === "lost" ? LOST : ENDED[notice.why];
     void form.ask(title, sentence, [el("dl", {}, el("dt", {}, "Card"), el("dd", {}, notice.title))]);
   }
 
@@ -402,7 +405,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     tell(message) {
       if (message.t === "card") {
         begins(message.showing, () => undefined);
-        return asked.show(message.card, { again: message.again === true, aside: !message.own });
+        return asked.show(message.card, { again: message.again === true, aside: !message.own, filled: message.filled === true });
       }
       if (message.t === "page") return shows(message.showing, message.page);
       if (message.t === "ask") {
@@ -430,6 +433,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
           return refuses();
         }
         case "wait":
+          guard.lends();
           return asked.waits(PRESENCE);
         case "say":
           delete now.given;

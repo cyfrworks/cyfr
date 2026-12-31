@@ -53,7 +53,7 @@ use crate::system::form::{self, AUTHORIZE, Came, Done, Form};
 use crate::system::menu::Entry;
 use crate::system::page::{Fact, HomesAct, MAX_LISTED, Note, Notice, Page, Submit};
 use crate::system::port::{Asks, HomeFace, ToSystem};
-use crate::system::{self, Asked, Busy, Place, Settle, Surface};
+use crate::system::{self, Asked, Busy, Place, Settle, Surface, Waits};
 use crate::transport::{Errand, Line, Net, Post};
 use crate::wire::{Raw, Text};
 use update::Newer;
@@ -954,10 +954,13 @@ impl Homes {
     /// it was made in, and is dropped with either.
     fn hold(&mut self, home: &Home, card: CardId, held: Held, now: Now, acts: &mut Vec<Act>) {
         if let Some(at) = self.at(home) {
-            // One that names a card already is made again for what was signed.
-            let again = held.call.confirmation.is_some();
+            let waits = Waits {
+                // One that names a card already is made again for what was signed.
+                again: held.call.confirmation.is_some(),
+                filled: matches!(held.by, By::Form(form) if form.is_filled_in()),
+            };
             self.homes[at].held.insert(card, held);
-            let shown = self.surface.own(home, card, again, now.steady);
+            let shown = self.surface.own(home, card, waits, now.steady);
             self.surfaced(shown, now, acts);
         }
     }
@@ -1554,8 +1557,9 @@ impl Homes {
             self.tries_key_anew(now, &mut acts);
             acts.extend(self.wake(now));
         } else {
-            self.rest(now, &mut acts);
+            // A prompt goes for that, and not for a home that is left for it.
             acts.extend(self.on_surface(now, |surface| surface.locked(now.steady)));
+            self.rest(now, &mut acts);
         }
         self.follow_rows(now, &mut acts);
         acts

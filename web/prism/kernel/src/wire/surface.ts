@@ -31,11 +31,13 @@ export type FormName = "secret" | "pair" | "share" | "security";
 /** Why a presentation closed. */
 export type Why = "answered" | "settled_elsewhere" | "withdrawn" | "expired" | "revoked" | "replaced";
 
-/** What the host says of something that is over, which is only read: that a card its person was looking at is, by what it was called and why its home ended it, that an answer came too late for one, or that what came back from a provider's page is of no connection that is open here. */
+/** What the host says of something that is over, which is only read: that a card its person was looking at is, by what it was called and why its home ended it, that an answer came too late for one, that one went with its home, or that what came back from a provider's page is of no connection that is open here. */
 export type Notice =
   | { notice: "card"; title: string; why: Exclude<Why, "answered" | "revoked" | "replaced"> }
   /** An answer came to a card that was over by then: `says` is what its home said became of it, in the home's own words. */
   | { notice: "late"; title: string; says: string }
+  /** The home of the card went out of reach while the system asked whether its person is there. */
+  | { notice: "lost"; title: string }
   | { notice: "not_finished" }
   | { notice: "not_kept" };
 
@@ -61,8 +63,8 @@ export type HostPage =
 export type Question = "open_link" | "download";
 
 export type ToSurface =
-  /** `own` where a call made in this app waits for the card: such a card is not set aside. `again` where it is asked in the place of one its person signed. */
-  | { t: "card"; showing: Showing; card: Card; own?: true; again?: true }
+  /** `own` where a call made in this app waits for the card: such a card is not set aside. `again` where it is asked in the place of one its person signed, and `filled` where what they filled in to a form goes with it. */
+  | { t: "card"; showing: Showing; card: Card; own?: true; again?: true; filled?: true }
   | { t: "page"; showing: Showing; page: HostPage }
   | { t: "ask"; showing: Showing; ask: Question; facts: Fact[] }
   /** Nothing changed for the guard's time: it is answered from now on. */

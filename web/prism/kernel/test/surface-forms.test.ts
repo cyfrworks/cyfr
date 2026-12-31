@@ -12,6 +12,7 @@ import { test } from "node:test";
 
 import { native } from "../../shared/src/native.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
+import { FILLED } from "../src/confirm.ts";
 import { GUARD_MS } from "../src/guard.ts";
 import { type FakeElement, type Json, until } from "./fakes.ts";
 import { ANSWERS, HELD } from "./held.ts";
@@ -129,6 +130,11 @@ const WAYS: Record<string, () => Promise<Json[]>> = {
     return calls;
   },
 };
+
+test("what goes with a card that is cancelled is the same on both hosts: every change of a form that is filled in, and none of the Security page's", () => {
+  const changes = (is: boolean) => vectors.forms.filter(({ form }: Json) => (form !== "security") === is).flatMap(({ operations }: Json) => operations).filter((op: string) => FILLED.has(op));
+  assert.deepEqual([[...new Set(changes(true))].sort(), changes(false)], [[...FILLED].sort(), []]);
+});
 
 test("a form that asks many things at once reads them all of a host that takes each in a task of its own", async () => {
   const page = globalThis as { __TAURI_INTERNALS__?: unknown };
@@ -277,6 +283,37 @@ test("what a form began is asked under its own token, and of nobody once it is g
   await settle();
   assert.deepEqual([calls.map(({ op }) => op), form().textContent.includes("Pair a chat")], [["vault.intake", "vault.list"], true]);
   assert.equal(JSON.stringify(answered).includes(KEY), false);
+});
+
+test("a form that holds what its person typed says so before it is closed, by its key and by Escape, and closes at the next", async () => {
+  const says = /Press Cancel again to throw away what you typed\./;
+  const closed = (answered: Json[]) => answered.filter(({ t }) => t === "closed").length;
+  for (const by of ["key", "Escape", "a browser"]) {
+    const { form, types, button, answered } = await opened("secret");
+    const leaves = async () => {
+      if (by === "key") button("Cancel").click();
+      else if (by === "Escape") form().dispatch("cancel");
+      else form().close();
+      await settle();
+    };
+    types({ Name: "OpenAI", Secret: KEY });
+    await leaves();
+    assert.deepEqual([form().open, closed(answered)], [true, 0], by);
+    assert.match(form().textContent, says);
+    // What they type since is more than they were told of.
+    types({ Hosts: "api.openai.com" });
+    await leaves();
+    assert.deepEqual([form().open, closed(answered)], [true, 0], by);
+    await leaves();
+    assert.equal(closed(answered), 1, by);
+    assert.equal(form().querySelectorAll("input").every(({ value }) => value === ""), true);
+  }
+  // One that holds nothing, or nothing any more, closes at once.
+  const empty = await opened("secret");
+  empty.types({ Name: "O" });
+  empty.types({ Name: "" });
+  await empty.press("Cancel");
+  assert.equal(closed(empty.answered), 1);
 });
 
 test("a card takes the place of the form whose call it is for, and what was signed for is at work until it is said how it ended", async () => {

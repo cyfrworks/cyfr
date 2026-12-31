@@ -22,7 +22,7 @@ use prism_host::system::page::{
     SignInAct, SignInPage, Submit, UpdatePage,
 };
 use prism_host::system::port::{AccountFace, Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
-use prism_host::system::{Act, Asked, DECISION_MS, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES};
+use prism_host::system::{Act, Asked, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES, Waits};
 use prism_host::testkit::{
     FakeClock, FakeDraw, FakeHolder, FakeLockWatch, FakePresence, signed_in, wait_for,
 };
@@ -168,6 +168,9 @@ fn page_of(json: &Json) -> Page {
                 title: string(&json["title"]),
                 says: string(&json["says"]),
             },
+            "lost" => Notice::Lost {
+                title: string(&json["title"]),
+            },
             "not_finished" => Notice::NotFinished,
             "not_kept" => Notice::NotKept,
             other => panic!("{other}"),
@@ -286,7 +289,6 @@ fn a_host_counts_as_the_vector_says() {
     let limits = vectors.section("limits");
     let counts = json!({
         "guard_ms": GUARD_MS,
-        "decision_ms": DECISION_MS,
         "token_bytes": TOKEN_BYTES,
         "name_chars": MAX_NAME_CHARS,
         "address_chars": MAX_ADDRESS_CHARS,
@@ -599,7 +601,7 @@ impl Desk {
     }
 
     fn happens(&mut self, step: &'static Json) -> Vec<Act> {
-        const HAPPENS: [&str; 16] = [
+        const HAPPENS: [&str; 17] = [
             "card",
             "page",
             "ask",
@@ -611,6 +613,7 @@ impl Desk {
             "resumes",
             "own",
             "presence",
+            "reaches",
             "locks",
             "over",
             "answers",
@@ -672,10 +675,17 @@ impl Desk {
             ("own", card) => {
                 let home = Home::parse(text(&step["home"])).unwrap();
                 let card = CardId::parse(text(card)).unwrap();
-                let again = step.get("again").is_some();
-                self.surface.own(&home, card, again, now)
+                let waits = Waits {
+                    again: step.get("again").is_some(),
+                    filled: step.get("filled").is_some(),
+                };
+                self.surface.own(&home, card, waits, now)
             }
             ("presence", presence) => self.decided(presence),
+            ("reaches", is) => {
+                let home = Home::parse(text(&step["home"])).unwrap();
+                self.surface.reaches(&home, is.as_bool().unwrap(), now)
+            }
             ("locks", _) => {
                 self.watch.enter(DeviceState::Locked);
                 assert!(!self.keys.is_unlocked());
