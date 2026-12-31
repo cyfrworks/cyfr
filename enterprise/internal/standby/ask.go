@@ -44,12 +44,16 @@ func (e *Standbys) listens() {
 
 // looks looks at all that the nodes of the group say. What is of a standby that is
 // under way here is for whoever is at that.
+//
+// The rows are read first: what is there of one that was over by then is what there is to
+// clear. Of one that ends in between, what was there before is no word of that, and would have
+// the other node be told again once all of it is taken away.
 func (e *Standbys) looks() error {
-	there, err := e.box.List(e.ctx)
+	rows, err := e.Rows.Standbys()
 	if err != nil {
 		return err
 	}
-	rows, err := e.Rows.Standbys()
+	there, err := e.box.List(e.ctx)
 	if err != nil {
 		return err
 	}

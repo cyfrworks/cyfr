@@ -8,8 +8,9 @@
 import { may } from "./allow.ts";
 import { parsed, utf8 } from "./bytes.ts";
 import { CATALOG_DIGEST } from "./gen/catalog_digest.ts";
+import { type Outcome, unreadable } from "./outcome.ts";
 import { count, fault, isObject, place } from "./wire/port.ts";
-import { type Call, type Rejection, readRejection, refused, uuidv7 } from "./wire/rejection.ts";
+import { type Call, readRejection, refused, uuidv7 } from "./wire/rejection.ts";
 
 export type Socket = { send(text: string): void; close(): void };
 /** What a socket tells whoever opened it. */
@@ -32,7 +33,6 @@ export interface Hooks {
 /** What a door of the home's answered. */
 export type Posted = { ok: boolean; json(): Promise<unknown> };
 
-export type Outcome = { ok: unknown } | { refusal: Rejection };
 export type Seq = string | number;
 
 /** Who hears a stream. `cut` is told that the socket is gone: the stream goes on once there is another, and says nothing until then. */
@@ -84,7 +84,6 @@ function written(frame: object, most = FRAME_BYTES): string | undefined {
 }
 /** Whether the home takes a call, over the socket or at its door, whose body is the arguments alone: one that is kept to be made later is asked this before anything is spent on it. */
 export const sendable = ({ args, ...beside }: Call): boolean => written(beside) !== undefined && written(args, CALL_BYTES) !== undefined;
-export const unreadable = () => refused("corrupt", "unreadable_answer", "The answer could not be read.");
 
 export class Sync {
   #socket: Socket | undefined;

@@ -12,12 +12,12 @@ use crate::Shell;
 
 /// Reads the file, and has its person asked by its name and its size.
 pub(crate) fn ask(shell: &Shell, asker: Asker, _saved: &Saved) {
-    shell.with(|homes, _| homes.replied(asker, Err(Fault::NotGranted)));
+    shell.with(|homes, _| homes.replied(asker, Err(Fault::NotGranted.rejection())));
 }
 
 /// The person said yes.
 pub(crate) fn agreed(shell: &Shell, asker: Asker) {
-    shell.with(|homes, _| homes.replied(asker, Err(Fault::NotGranted)));
+    shell.with(|homes, _| homes.replied(asker, Err(Fault::NotGranted.rejection())));
 }
 
 /// Whoever asked asks no more.

@@ -9,7 +9,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { DRAFT_BYTES, type Home, HostBridge, type Transport, portTransport } from "../src/bridge.ts";
-import { type Native, carried, nativeTransport } from "../src/host/tauri.ts";
+import { type Native, native } from "../../shared/src/native.ts";
+import { carried, nativeTransport } from "../src/host/tauri.ts";
 import { Kernel, Refused } from "../src/kernel.ts";
 
 const home = (more: Partial<Home> = {}): Home => ({ origin: "https://home.example", name: "Home", epoch: 3, activation: "act_1", state: "live", ...more });
@@ -139,23 +140,18 @@ test("a browser's port and a native channel carry the same messages", async () =
   assert.deepEqual([sent, heard], [["started", { epoch: 1, msg: { t: "unsub", id: 4 } }], [{ t: "sys_state", open: false, waiting: 0 }]]);
 
   const invoked: [string, Record<string, unknown>][] = [];
-  const channels: { onmessage: (message: unknown) => void }[] = [];
-  const native: Native = {
+  let says: (message: unknown) => void = () => {};
+  const host: Native = {
     invoke: async (command, args) => void invoked.push([command, args]),
-    Channel: class {
-      onmessage: (message: unknown) => void = () => {};
-      constructor() {
-        channels.push(this);
-      }
-    },
+    channel: (heard) => ((says = heard), "__CHANNEL__:7"),
   };
-  const app = nativeTransport(native);
+  const app = nativeTransport(host);
   const told: unknown[] = [];
   app.listen((message) => told.push(message));
   app.post({ epoch: 1, msg: { t: "unsub", id: 4 } });
   await new Promise<void>((resolve) => setImmediate(resolve));
-  assert.deepEqual(invoked, [["bridge_listen", { channel: channels[0] }], ["bridge_post", { message: JSON.stringify({ epoch: 1, msg: { t: "unsub", id: 4 } }) }]]);
-  channels[0]?.onmessage({ epoch: 1, msg: { t: "end", id: 4, reason: "session" } });
+  assert.deepEqual(invoked, [["bridge_listen", { channel: "__CHANNEL__:7" }], ["bridge_post", { message: JSON.stringify({ epoch: 1, msg: { t: "unsub", id: 4 } }) }]]);
+  says({ epoch: 1, msg: { t: "end", id: 4, reason: "session" } });
   assert.deepEqual(told, [{ epoch: 1, msg: { t: "end", id: 4, reason: "session" } }]);
 });
 
@@ -178,11 +174,39 @@ test("a native answer that carries bytes is one binary message, with the bytes p
   assert.equal(carried(binary({ ok: { bytes: { $bytes: [0, 1], more: 1 } } }, [1])), undefined);
   assert.equal(carried(Uint8Array.from([0, 0, 0, 99, 123])), undefined);
 
-  const channels: { onmessage: (message: unknown) => void }[] = [];
+  let says: (message: unknown) => void = () => {};
   const told: unknown[] = [];
-  nativeTransport({ invoke: async () => undefined, Channel: class { onmessage: (message: unknown) => void = () => {}; constructor() { channels.push(this); } } }).listen((message) => told.push(message));
-  channels[0]?.onmessage(binary(envelope, [9, 9, 1, 2, 3, 4, 9]).buffer);
+  nativeTransport({ invoke: async () => undefined, channel: (heard) => ((says = heard), "") }).listen((message) => told.push(message));
+  says(binary(envelope, [9, 9, 1, 2, 3, 4, 9]).buffer);
   assert.deepEqual([...new Uint8Array((told[0] as typeof read).msg.ok.bytes)], [1, 2, 3, 4]);
+});
+
+test("a channel tells each message once and in the order the host said them, whichever comes first, and is let go of at its end", async () => {
+  const page = globalThis as { __TAURI_INTERNALS__?: unknown };
+  assert.equal(native(), undefined, "a browser's page has no such host");
+  let runs: (said: object) => void = () => {};
+  const [ran, gone, told]: [unknown[], number[], unknown[]] = [[], [], []];
+  page.__TAURI_INTERNALS__ = {
+    invoke: async (...command: unknown[]) => void ran.push(command),
+    transformCallback: (heard: typeof runs) => ((runs = heard), 7),
+    unregisterCallback: (number: number) => void gone.push(number),
+  };
+  try {
+    const host = native() as Native;
+    assert.equal(host.channel((message) => told.push(message)), "__CHANNEL__:7");
+    await host.invoke("system_listen", { channel: "__CHANNEL__:7" });
+    assert.deepEqual(ran, [["system_listen", { channel: "__CHANNEL__:7" }]]);
+    const comes = async (...said: object[]) => {
+      for (const one of said) runs(one);
+      await Promise.resolve();
+      return [[...told], [...gone]];
+    };
+    assert.deepEqual(await comes({ index: 1, message: "small" }), [[], []]);
+    assert.deepEqual(await comes({ index: 0, message: "large" }, { index: 3, end: true }), [["large", "small"], []]);
+    assert.deepEqual(await comes({ index: 2, message: "last" }), [["large", "small", "last"], [7]]);
+  } finally {
+    delete page.__TAURI_INTERNALS__;
+  }
 });
 
 test("what was asked before the host named an epoch goes out first, in the order it was asked, so every number rises", () => {
@@ -246,12 +270,9 @@ test("native posts preserve command refusals, and a transport failure is uncerta
   let receive: (message: unknown) => void = () => {};
   const seen: number[] = [];
   const kernel = new Kernel(nativeTransport({
-    Channel: class { onmessage = (_message: unknown) => {}; },
+    channel: (heard) => ((receive = heard), ""),
     async invoke(command, args) {
-      if (command === "bridge_listen") {
-        receive = (args.channel as { onmessage(message: unknown): void }).onmessage;
-        return;
-      }
+      if (command === "bridge_listen") return;
       const { epoch, msg: { id } } = JSON.parse(args.message as string);
       seen.push(id);
       if (id <= failures.length) throw failures[id - 1];
@@ -273,7 +294,7 @@ test("native posts preserve command refusals, and a transport failure is uncerta
 
 test("a rejected native listener ends queued requests and later requests", { timeout: 1000 }, async () => {
   const kernel = new Kernel(nativeTransport({
-    Channel: class { onmessage = (_message: unknown) => {}; },
+    channel: () => "",
     async invoke() { throw new Error("window closed"); },
   }));
   const closed = (error: unknown) => error instanceof Refused && error.refusal.reason === "bridge_closed";
@@ -287,12 +308,9 @@ test("the native bridge posts in request order and delivers a binary answer to K
   let admitFirst: () => void = () => {};
   const held = new Promise<void>((resolve) => (admitFirst = resolve));
   const kernel = new Kernel(nativeTransport({
-    Channel: class { onmessage = (_message: unknown) => {}; },
+    channel: (heard) => ((receive = heard), ""),
     async invoke(command, args) {
-      if (command === "bridge_listen") {
-        receive = (args.channel as { onmessage(message: unknown): void }).onmessage;
-        return;
-      }
+      if (command === "bridge_listen") return;
       assert.equal(command, "bridge_post");
       messages.push(JSON.parse(args.message as string));
       if (messages.length === 1) await held;

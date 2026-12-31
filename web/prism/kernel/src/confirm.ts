@@ -12,16 +12,15 @@
 // signed. A secret is sealed before it is a call.
 
 import { parsed } from "./bytes.ts";
-import type { Card } from "./cards.ts";
-import { type Outcome, type Sync, sendable } from "./sync.ts";
+import type { Card } from "./card.ts";
+import type { Home } from "./home.ts";
+import { type Asked, DONE_ELSEWHERE, NOT_KEPT, type Outcome, OVER, cardOf } from "./outcome.ts";
+import { type Sync, sendable } from "./sync.ts";
 import { KEY, OPERATION, isObject } from "./wire/port.ts";
 import { isCardId, refused } from "./wire/rejection.ts";
 
 /** The tab's own storage. */
 export type Store = { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
-
-/** A call the kernel makes for itself. */
-export type Asked = { op: string; args: Record<string, unknown>; idem: string };
 
 /**
  * A call as the tab keeps it while its card waits: with the session it was
@@ -42,9 +41,6 @@ export type Handoff = Door | { kind: "confirm"; card: string; revision: number }
 export type Door = { kind: "sign_in" } | Link;
 /** A door that a link opens, with the link's word. */
 export type Link = { kind: "setup"; token: string } | { kind: "invite"; code: string };
-
-/** The reason of a call whose card is raised and that this tab could not keep: it is not made again. */
-export const NOT_KEPT = "not_kept";
 
 /** The operations the home answers once only (`replay: never`): never sent twice. */
 export const ONCE: ReadonlySet<string> = new Set(["channel.create", "channel.pair", "invitation.create", "session.unlock", "vault.authorize"]);
@@ -76,21 +72,14 @@ const AGAIN_MS = [1_000, 5_000, 30_000];
 export const elsewhere = () => refused("conflict", "other_tab", "This was started in another tab. Sign it there, or cancel it here.");
 /** Why what was signed is not used: its call was made in another session, is no longer kept, and is never made. */
 const SESSION_CHANGED = () => refused("conflict", "session_changed", "You signed in again since you asked for this, so it was not done. Ask for it again.");
-/** Why the home answers nothing yet to a call that is made again: the first is still at work. */
-export const AT_WORK = "call_in_progress";
-/** Why the home takes no answer for a card that is over, however it ended: its words say how. */
-export const OVER = "card_settled";
-/** What a window says whose call another window of its person's carried out, under the one signature there was. */
-export const DONE_ELSEWHERE = "done_elsewhere";
+/** What a window says whose call another window of its person's carried out. */
 export const ELSEWHERE_DONE = () => refused("conflict", DONE_ELSEWHERE, "This was done in another window.");
 
 
-/** The card that `outcome` waits for, if it waits for one. */
-export const cardOf = (outcome: Outcome): string | undefined => ("refusal" in outcome && outcome.refusal.class === "confirmation_required" ? outcome.refusal.card : undefined);
-
 const held = <Value>(store: Store, key: string) => (parsed(() => store.getItem(key) ?? "") ?? undefined) as Value | undefined;
 
-export class Confirmations {
+export class Confirmations implements Home {
+  readonly shownIn = "browser";
   readonly #sync: Sync;
   readonly #store: Store;
   readonly #leave: (url: string) => void;
@@ -121,6 +110,11 @@ export class Confirmations {
   /** `pages` is the address of the account's pages, and `leave` goes there. `anew` hears of a card that is asked in the place of one that was signed. `now` is this browser's time, by which nothing is refused. */
   constructor(sync: Sync, store: Store, pages: string, leave: (url: string) => void, anew: (card: string) => void, now: () => number = Date.now) {
     [this.#sync, this.#store, this.#pages, this.#leave, this.#anew, this.#now] = [sync, store, pages, leave, anew, now];
+  }
+
+  /** A kernel document is its home's own. */
+  get origin(): string {
+    return location.origin;
   }
 
   /** The host of the account service whose pages sign for this home. */
@@ -223,19 +217,6 @@ export class Confirmations {
     };
   }
 
-  /** Every page of the list `held` in what `op` answers as `name`, each asked for after the last `key` of the one before. Nothing when it cannot be read whole. */
-  async list(op: string, name: string, key: string, held = name): Promise<Record<string, unknown>[] | undefined> {
-    const all: Record<string, unknown>[] = [];
-    for (let more = true; more; ) {
-      const outcome = await this.call(op, all.length > 0 ? { after: all.at(-1)?.[key] } : {});
-      const page = "ok" in outcome && isObject(outcome.ok) ? outcome.ok[name] : undefined;
-      if (!isObject(page) || !Array.isArray(page[held])) return undefined;
-      all.push(...page[held].filter(isObject));
-      more = (page.more === true || page.next !== undefined) && page[held].length > 0;
-    }
-    return all;
-  }
-
   /**
    * Makes a call as `call` does, and holds one that is answered with a card
    * until that card is over. Signed on another of its person's screens, as
@@ -272,7 +253,12 @@ export class Confirmations {
   sign(card: Card): string | undefined {
     if (!this.#asked(card.card)) return elsewhere().message;
     this.#note(card);
-    this.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
+    try {
+      this.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
+    } catch {
+      // Back from the account's pages nobody would know what was signed. The card waits as it did.
+      return "This browser could not keep what you are about to sign for. Make room in its storage, and sign again.";
+    }
     return undefined;
   }
 

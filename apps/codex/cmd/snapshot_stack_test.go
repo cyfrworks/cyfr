@@ -159,12 +159,22 @@ func (s *updateScenario) removedTheStorageRead(t *testing.T) {
 // ended and removed, and the snapshot fails with the stack started again;
 // the bound is on progress, not on the copy's whole time.
 func TestAStalledStackReadIsEnded(t *testing.T) {
-	saved := stackReadStall
-	t.Cleanup(func() { stackReadStall = saved })
-	stackReadStall = 300 * time.Millisecond
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.backupScaffold()
 	s.answer("tar.stall", "")
+	saved, reads := standInAsRoot, 0
+	t.Cleanup(func() { standInAsRoot = saved })
+	standInAsRoot = func() func() {
+		// The one that stalls comes third after the stop: names no restore writes
+		// back are looked for once more, and the storage is listed.
+		switch reads++; {
+		case reads == readsBeforeStop+2:
+			endsStalls(t, 300*time.Millisecond)
+		case reads > readsBeforeStop+2:
+			t.Error("a read that does its work comes after the bound for the one that stalls")
+		}
+		return func() {}
+	}
 	out, err := s.backup()
 	if err == nil || !strings.Contains(err.Error(), "the stack's read of its storage made no progress for 300ms, so it was ended") || !strings.Contains(err.Error(), "The stack was started again") {
 		t.Fatalf("cyfr backup answered %v:\n%s", err, out)

@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// What a call to the home came to, as the kernel's cards and forms read it,
+// whichever way it was made.
+
+import { type Rejection, refused } from "./wire/rejection.ts";
+
+export type Outcome = { ok: unknown } | { refusal: Rejection };
+
+/** A call the kernel makes for itself. */
+export type Asked = { op: string; args: Record<string, unknown>; idem: string };
+
+/** What is said of an answer that is none. */
+export const unreadable = () => refused("corrupt", "unreadable_answer", "The answer could not be read.");
+
+/** The reason of a call whose card is raised and that could not be kept: it is not made again. */
+export const NOT_KEPT = "not_kept";
+/** Why the home answers nothing yet to a call that is made again: the first is still at work. */
+export const AT_WORK = "call_in_progress";
+/** Why the home takes no answer for a card that is over, however it ended: its words say how. */
+export const OVER = "card_settled";
+/** What a window says whose call another window of its person's carried out, under the one signature there was. */
+export const DONE_ELSEWHERE = "done_elsewhere";
+
+/** The card that `outcome` waits for, if it waits for one. */
+export const cardOf = (outcome: Outcome): string | undefined => ("refusal" in outcome && outcome.refusal.class === "confirmation_required" ? outcome.refusal.card : undefined);
