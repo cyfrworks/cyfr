@@ -263,6 +263,10 @@ impl Shell {
     /// The person quits, or there is no window to be had.
     pub fn quit(&self, code: i32) {
         self.quit.store(true, Ordering::Release);
+        #[cfg(target_os = "linux")]
+        if code == 0 {
+            self.app.state::<crate::sandbox::Sandbox>().is_well();
+        }
         self.app.exit(code);
     }
 

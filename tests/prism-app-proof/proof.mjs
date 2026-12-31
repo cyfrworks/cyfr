@@ -59,15 +59,18 @@ async function desktop() {
   // Its systemd keeps the container's own cgroups, for which it may mount. The
   // machine's switch for sleep and its terminals are laid over, so that nothing
   // asked in there is asked of this machine.
-  await run("docker", ["run", "--detach", "--name", desk, ...home.beside, "--memory", "4g", "--pids-limit", 2000, "--shm-size", "1g",
-    "--cap-add", "SYS_ADMIN", "--security-opt", "apparmor=unconfined", "--security-opt", "seccomp=unconfined", "--cgroupns", "private",
+  await run("docker", ["run", "--detach", "--name", desk, "--user", "root", ...home.beside, "--memory", "4g", "--pids-limit", 2000, "--shm-size", "1g",
+    "--cap-add", "SYS_ADMIN", "--cap-add", "NET_ADMIN", "--security-opt", "apparmor=unconfined", "--security-opt", "seccomp=unconfined",
+    "--security-opt", "systempaths=unconfined", "--cgroupns", "private",
     "--tmpfs", "/run", "--tmpfs", "/tmp", "--tmpfs", "/sys/devices/virtual/tty", "--volume", "/dev/null:/sys/power/state", "--env", "container=docker",
     ...laid("/opt/google/chrome", "/opt/google/chrome"), ...laid(program, "/usr/local/bin/prism"),
     ...laid(join(ROOT, "apps/prism/platform/src/linux/run.cyfr.app.policy"), "/usr/share/polkit-1/actions/run.cyfr.app.policy"), IMAGE]);
   const root = (script) => run("docker", ["exec", desk, "timeout", 30, "sh", "-ec", script]);
   // It believes the proof's authority as a computer does that has it in its
-  // system's store, and its browser by its own rule for that.
+  // system's store, and its browser by its own rule for that. The engine shuts
+  // its pages in only where it takes itself to be in no container.
   await root(`
+    rm -f /.dockerenv
     cp /tls/root.crt /usr/local/share/ca-certificates/proof.crt && update-ca-certificates >/dev/null 2>&1
     mkdir -p /etc/opt/chrome/policies/managed
     printf '{"CACertificates":["%s"]}' "$(grep -v CERTIFICATE /tls/root.crt | tr -d '\\n')" >/etc/opt/chrome/policies/managed/proof.json

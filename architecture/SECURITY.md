@@ -15,7 +15,7 @@ Every security statement here specifies three things: **the rule**, **what enfor
 - The host machine's operator and the local `cyfr` CLI.
 - Home administrators—strictly for home settings, membership, and door policy, never for reading personal athanors or unseated shared threads.
 - The home's data directory (SQLite database, blobs, and Teller keyring).
-- Each user's passkey and device key, and the device that holds them: its operating system, its WebView engine's process sandbox, its key store, and its own browser, where the account pages run.
+- Each user's passkey and device key, and the device that holds them: its operating system, its WebView engine's process sandbox (on Linux the native host sees from outside that it is there before a page is given anything, [prism.md](modules/prism.md) §5.2), its key store, and its own browser, where the account pages run.
 - The account directory (for ordering public-key logs and reporting closed accounts—an unsigned HTTP `410` with JSON `{"error":"gone"}` from the configured directory can end access, never grant it) and its served account pages. The registry at the same address is believed about the one name an account holds, which nobody signs: a home shows that name to the people it admits, and to the platform of a chat that one of them has paired, on a card they are asked there about what others read, and decides nothing by it. Every call names a person by their id. By asking, a home tells that registry the account identifier of each admitted person with a live athanor whose account log it already follows at the directory (those paused, or with a live session, a non-removed device, an active standing, a live share, an open invitation, or—as an administrator—a live OAuth client; [sanctum.md](modules/sanctum.md) §4.7) and of nobody else, from the home's own address and at the time it asks, about once a day for each and when one of them signs in; requests made one after another can be told to come from one home. It sends no home identifier, no person id, and nothing of what anyone does there. A name the home has read stays shown while the registry cannot be asked.
 
 ### 1.2 Not trusted
@@ -460,13 +460,13 @@ Where an engine exempts peer connections from policy, a compromised application 
 
 **One catalog or nothing.** Every `ready` carries the home's catalog digest and its release. On every connect and reconnect a host checks the digest before it replays, resumes, or sends anything, and a home whose digest differs is held in state `mismatch` with its bridge shut.
 
-**Return links** *(OS return-link delivery, scheme registration, `/account/device`, and live shell handling: Not built yet)*. A native client is brought back from the system browser by a link of the private-use scheme `run.cyfr.app`, on three paths alone (`/account/done`, `/account/none`, and `/oauth`). `prism-host` parses it in Rust, never hands it to the application, and treats it as untrusted input—enforcing verified-log reconciliation and confirmation for sign-in, and asking-session matching for provider grants (with Teller's verifier)—while OS delivery and the shell's sign-in and provider handlers (`apps/prism/shell/src/rest/`) are *(Not built yet)*.
+**Return links** *(OS return-link delivery, scheme registration, and live shell handling: Not built yet)*. A native client is brought back from the system browser by a link of the private-use scheme `run.cyfr.app`, on three paths alone (`/account/done`, `/account/none`, and `/oauth`). `prism-host` parses it in Rust, never hands it to the application, and treats it as untrusted input—enforcing verified-log reconciliation and confirmation for sign-in, and asking-session matching for provider grants (with Teller's verifier)—while OS delivery and the shell's sign-in and provider handlers (`apps/prism/shell/src/rest/`) are *(Not built yet)*.
 
 **Recorded lists.** Each of these is closed, and widening one is a decision recorded here first (§16):
 
 | List | Holds |
 |---|---|
-| Capability files | Two: `main` with `bridge_post` and `bridge_listen`; `system` with the five `system_*` commands. Neither includes `core:default` |
+| Capability files | Two: `main` with `bridge_post` and `bridge_listen`; `system` with the six `system_*` commands. Neither includes `core:default` |
 | Declared application commands | The eight above, and the one pinned channel transport |
 | Tauri plugins | `updater`, `single-instance`, `opener`, and `dialog`, at exact versions, called from Rust alone and granted to no WebView *(linked; what calls them is Not built yet)*. `dialog` brings a fifth, `fs`, which is linked and never registered. None that tells a return link as an event of the framework's, to whatever may listen |
 | `kernel_only` and `door: http` | Generated from the catalog into both hosts; `canvas.asset` is the one `door: http` operation |

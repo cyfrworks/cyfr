@@ -382,16 +382,15 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
     // Of all it is a proof of, what puts the parts together. Each part has
     // suites of its own, and the whole of it runs at each full check.
     ("slice", false, &["crates/cyfrd/", "tests/slice-proof/"]),
-    // The same of the desktop app, and what its proof stands on beside.
+    // The same of the desktop app: its shell, and what its proof stands on.
     (
         "desktop",
         false,
         &[
-            "apps/prism/",
+            "apps/prism/platform/proof/linux/",
+            "apps/prism/shell/",
             "tests/prism-app-proof/",
-            "tests/registry-stand-in/",
             "tests/slice-proof/stack.mjs",
-            "web/account/",
             "web/prism/test/browser.mjs",
         ],
     ),
@@ -1065,6 +1064,8 @@ mod tests {
             ("scripts/measure/hosting/hostd/main.go", "hostd tooling"),
             ("scripts/measure/measure.py", "tooling"),
             ("tests/slice-proof/proof.mjs", "slice"),
+            ("tests/slice-proof/stack.mjs", "desktop slice"),
+            ("tests/prism-app-proof/hand.py", "desktop"),
             ("scripts/harness.sh", "harness tooling"),
             ("tests/browser/harness.sh", "consent harness homes tooling"),
             (
@@ -1263,7 +1264,10 @@ mod tests {
             // The native client is a part of no proof here, and has a suite.
             ("apps/prism/host/src/realm.rs", "prism-native"),
             ("apps/prism/host/src/gen/catalog.rs", "prism-native"),
-            ("apps/prism/shell/capabilities/main.json", "prism-native"),
+            (
+                "apps/prism/shell/capabilities/main.json",
+                "desktop prism-native",
+            ),
             ("apps/prism/Cargo.lock", "prism-native"),
             ("apps/prisma/src/lib.rs", ""),
             // What the client's workspace is held to the home's in.
