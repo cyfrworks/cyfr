@@ -338,13 +338,16 @@ export function entry(ground: Ground, named: string, file?: string): View {
     page.helps(kind && HELPS[kind][active === undefined ? "unused" : "used"]);
     /** Has `version` used from now on. Where another one is, that says first what becomes of what was allowed: a scroll asks for nothing, so nothing was allowed it. */
     const uses = (version: string, label?: string) => page.act("entry.activate", { entry: at(entry, version) }, again, label, active === undefined || isScroll(entry) ? undefined : ALLOWED);
-    const stored = versions.map(({ version, digest, origin, stored_at }) => row(
+    const stored = versions.map(({ version, digest, origin, pulled, stored_at }) => row(
       version,
       el("span", { class: "metadata" },
         version === active && pill("In use"),
         el("span", {}, CAME[origin]),
         el("span", { class: "numeric" }, when(stored_at)),
         el("span", {}, "Stored here as ", el("code", { title: digest }, `${digest.slice(0, 19)}…`)),
+        // Whole, since it is there to be compared with what its maker says.
+        pulled && el("span", { class: "metadata-detail" }, "Published by its maker as ", el("code", {}, pulled.digest)),
+        pulled && el("span", { class: "metadata-detail" }, pulled.signed ? "Signed with the key of its namespace." : "No key was named for its namespace, so no signature was looked for."),
       ),
       isScroll(entry) && button("Its files", () => reader.replaceChildren(held(at(entry, version)))),
       version !== active && uses(version),
@@ -359,7 +362,7 @@ export function entry(ground: Ground, named: string, file?: string): View {
         facts({ version: active ?? "—", newer: offered, follows, where_from: origin && CAME[origin] }),
         offered !== undefined && uses(offered, `Use ${offered}`),
       ),
-      part("Versions", el("div", { class: "rows" }, ...stored, stored.length === 0 && el("p", { class: "quiet" }, "No versions are stored.")), versions.some(({ origin }) => origin === "pulled" || (isMine(origin) && !isLocal(entry))) && el("p", { class: "quiet" }, "A release has another digest of its own."), isLocal(entry) && versions.some(({ origin }) => isMine(origin)) && el("p", { class: "quiet" }, LOCAL_STAYS), signing),
+      part("Versions", el("div", { class: "rows" }, ...stored, stored.length === 0 && el("p", { class: "quiet" }, "No versions are stored.")), !isLocal(entry) && versions.some(({ origin }) => isMine(origin)) && el("p", { class: "quiet" }, "What you publish has another digest of its own."), isLocal(entry) && versions.some(({ origin }) => isMine(origin)) && el("p", { class: "quiet" }, LOCAL_STAYS), signing),
     ];
     if (isScroll(entry)) {
       opened++;

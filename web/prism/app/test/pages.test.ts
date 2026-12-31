@@ -5680,6 +5680,18 @@ test("an entry that is not in use shows what its newest version says of itself, 
   assert.deepEqual(headings(await shown(entry(used, "r:alice.weather"))), ["What it says of itself"]);
 });
 
+test("a version from a registry shows the digest its maker gave beside the one it is stored under, and whether its signature was checked", async () => {
+  const [here, theirs] = [fixtureDigest(1), fixtureDigest(2)];
+  const versions = [true, false].map((signed, at) => ({ version: `0.${2 - at}.0`, digest: here, origin: "pulled", pulled: { digest: theirs, signed }, stored_at: 1 }));
+  const { ground: on } = await ground(versioned("r:alice.weather", "0.1.0", { versions: [...versions, { version: "0.0.1", digest: here, origin: "forked", stored_at: 1 }] }));
+  const made = await shown(entry(on, "r:alice.weather"));
+  const [signed, unchecked, own] = ["0.2.0", "0.1.0", "0.0.1"].map((version) => rowOf(made, version).textContent) as [string, string, string];
+  for (const row of [signed, unchecked]) assert.ok(row.includes(`Stored here as ${here.slice(0, 19)}…`) && row.includes(`Published by its maker as ${theirs}`), row);
+  assert.ok(signed.includes("Signed with the key of its namespace."));
+  assert.ok(unchecked.includes("No key was named for its namespace, so no signature was looked for.") && !/unsigned/i.test(unchecked));
+  assert.ok(!own.includes("Published by its maker") && !own.includes("namespace"), own);
+});
+
 test("changing the defaults says that the release chooses the version no more, where it did", async () => {
   for (const follows of ["release", "pinned"]) {
     const { ground: on } = await ground(versioned("r:local.http", "0.1.1", { follows }));
@@ -6960,7 +6972,7 @@ test("a version of one's own is published by a second press at its button, to th
   assert.equal(offered(made), 1);
   // Two digests stand there, and each says what it is of.
   assert.deepEqual(made.tagged("span").map(({ textContent }) => textContent).filter((said) => said.startsWith("Stored here as")), [`Stored here as ${stored.slice(0, 19)}…`, `Stored here as ${stored.slice(0, 19)}…`]);
-  assert.deepEqual([made, domain, local].map(({ textContent }) => textContent.includes("A release has another digest of its own.")), [true, true, true]);
+  assert.deepEqual([made, domain, local].map(({ textContent }) => textContent.includes("What you publish has another digest of its own.")), [true, true, false]);
   const publish = made.tagged("button").find(({ textContent }) => textContent === "Publish this") as Page;
   const note = () => made.classed("asks").map(({ textContent }) => textContent).join("");
   const press = async () => (publish.click(), settle());
