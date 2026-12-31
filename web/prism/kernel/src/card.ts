@@ -7,17 +7,11 @@
 // of an answer, is for whoever shows it.
 
 import { el, trapFocus } from "./dom.ts";
+import { kinds } from "./gen/cards.ts";
 import type { Guard } from "./guard.ts";
 import { isObject } from "./wire/port.ts";
 import { isCardId } from "./wire/rejection.ts";
 
-/** The four kinds of card, and what this screen may answer each (`sanctum::cards`). A card offers some of these and no other. */
-export const kinds = {
-  line: ["deny", "allow_once", "allow_always"],
-  ask: ["deny", "allow_once", "allow_always"],
-  fresh_confirmation: ["cancel", "sign"],
-  restore_checklist: ["dismiss"],
-} as const;
 export type Kind = keyof typeof kinds;
 export type Verdict = (typeof kinds)[Kind][number];
 

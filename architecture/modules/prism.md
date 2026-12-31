@@ -84,7 +84,7 @@ web/prism/
 - **Locked and reviewed.** `Cargo.lock` is committed and every build passes `--locked`. `deny.toml` admits crates.io alone, no git source, the home workspace's license list, and no open advisory. The lint table and `rust-version` equal the home workspace's; the workspace check compares them.
 - **Platform code** *(Not built yet)*. Gradle runs with dependency verification and a lockfile. The Swift targets use no third-party package.
 - **The web side.** `package-lock.json` is committed and builds run `npm ci`. `app/`'s runtime dependency list and its build inventory (§5.3) change only by review.
-- **Generated files.** `contracts-gen` writes `apps/prism/host/src/gen/` (the `kernel_only` list, the `door: http` list, the catalog digest). The lane classifier sorts each fragment by its owning family ([VERIFICATION.md](../VERIFICATION.md) §6.1).
+- **Generated files.** `contracts-gen` writes `apps/prism/host/src/gen/` (the `kernel_only` list, the `door: http` list, the catalog digest, and the card kinds). The lane classifier sorts each fragment by its owning family ([VERIFICATION.md](../VERIFICATION.md) §6.1).
 
 Every shape that crosses a seam is generated from the catalog or pinned by a vector ([contracts.md](contracts.md)).
 
@@ -376,7 +376,7 @@ The system surface is where CYFR itself asks the person something: every card, e
 
 **Android** *(Not built yet)* requires API 31. The surface's window hides non-system overlay windows (`setHideOverlayWindows`), so no other app draws over a card. Two backstops remain for anything the system still lets through: a touch delivered while the window is fully obscured is filtered, and one flagged as partially obscured is dropped by the host. A secret page adds `FLAG_SECURE`.
 
-The card kinds and who may settle each come from [sanctum.md](sanctum.md) §4.10. Sanctum enforces the surface ceiling whatever a client sends.
+The card kinds and who may settle each come from [sanctum.md](sanctum.md) §4.10. Sanctum enforces the surface ceiling whatever a client sends. Both hosts know a kind and what it may be answered from one table, which `contracts-gen` writes into each from the settlements of `contracts/authority.json`; a card that offers anything else is none, and is not shown.
 
 ### 4.6 Presentation lifecycle
 
