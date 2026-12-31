@@ -11,7 +11,7 @@ import { account } from "../../shared/src/names.ts";
 import { Asking } from "./asking.ts";
 import { CardDialog } from "./card.ts";
 import { el } from "./dom.ts";
-import { FormDialog, RECONNECTS, field, line } from "./form.ts";
+import { FormDialog, field, line } from "./form.ts";
 import { Forms } from "./forms.ts";
 import type { Guard } from "./guard.ts";
 import type { Home } from "./home.ts";
@@ -297,7 +297,6 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     tell(message) {
       if (message.t === "card") {
         begins(message.showing, () => undefined);
-        [asked.notice.textContent, asked.notice.hidden] = ["", true];
         return asked.show(message.card, { again: message.again === true, aside: !message.own });
       }
       if (message.t === "page") return shows(message.showing, message.page);
@@ -339,8 +338,6 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
           return back?.(outcome);
         }
         case "changes":
-          // A card's home is out of reach: its answer waits for as long, and the card says so.
-          if (asked.card) [asked.notice.textContent, asked.notice.hidden] = message.lost ? [RECONNECTS, false] : ["", true];
           return message.lost ? now.hears?.lost() : now.hears?.heard();
         case "close":
           // One that is replaced stands until what takes its place is here.

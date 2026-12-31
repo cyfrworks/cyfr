@@ -130,8 +130,7 @@ pub enum ToSystem {
         #[serde(flatten)]
         came: Came,
     },
-    /// What a form follows said something, or is not heard for now. Of a
-    /// card: whether its home is out of reach.
+    /// What a form follows said something, or is not heard for now.
     Changes {
         token: String,
         lost: bool,
