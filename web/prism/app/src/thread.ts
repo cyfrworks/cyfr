@@ -12,7 +12,7 @@ import type { Attachment, MessageAttachmentAnswer } from "./gen/message.ts";
 import type { Attached, Author, PlacedCard, ThreadEvent, TurnChange } from "./gen/thread.ts";
 import { type FileOf, type Kernel, Refused } from "./kernel.ts";
 import { told } from "./refusals.ts";
-import { stopped } from "./stopped.ts";
+import { UNOPENED, stopped } from "./stopped.ts";
 import { givenAt } from "../../shared/src/names.ts";
 
 /** Something said. */
@@ -38,8 +38,10 @@ export interface State {
   turn?: TurnChange;
   /** Why the last thing asked was not done. */
   trouble?: string;
-  /** The person may read it no more. */
+  /** The home said that the person may read it no more. */
   isOver?: true;
+  /** It did not open, for whatever reason. */
+  isUnopened?: true;
 }
 
 /** What was not done, in a sentence for a person. */
@@ -193,7 +195,8 @@ export class Thread {
         end: (reason, message) => {
           this.#stop = undefined;
           if (reason === "session" || reason === "session_changed" || reason === "activation_changed") return this.#clear({ trouble: undefined });
-          this.#set({ trouble: stopped(reason, "this thread", message), ...(reason === "revoked" || reason === "refused" ? { isOver: true } : {}) });
+          if (reason === "refused") return this.#set({ trouble: message ?? UNOPENED, isUnopened: true });
+          this.#set({ trouble: stopped(reason, "this thread", message), ...(reason === "revoked" ? { isOver: true } : {}) });
         },
       },
       { retryActivation: false },

@@ -219,6 +219,14 @@ fn files_of<'h>(
     same.then_some(files).ok_or(ANOTHER)
 }
 
+/// What is said of a version that came from a registry.
+fn from_a_registry((digest, signed): (Digest, bool)) -> entry::Pulled {
+    entry::Pulled {
+        digest: digest.to_string(),
+        signed,
+    }
+}
+
 /// What `entry.inspect` describes, as far as rows say, and the source whose
 /// files are still to be listed.
 fn described(
@@ -261,6 +269,7 @@ fn described(
             digest: held.manifest.digest.to_string(),
             files,
             manifest: document(&held.manifest.canonical)?,
+            pulled: held.provenance.pulled().map(from_a_registry),
             version: held.manifest.entry.version().unwrap_or_default().to_owned(),
         })
     };
@@ -293,6 +302,7 @@ fn described(
             .map(|it| entry::Stored {
                 digest: it.manifest.to_string(),
                 origin: it.origin.into(),
+                pulled: it.pulled.map(from_a_registry),
                 stored_at: it.stored_at,
                 version: it.version,
             })

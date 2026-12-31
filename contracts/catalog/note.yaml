@@ -91,6 +91,7 @@ operations:
     comes_to: { removed: done, absent: nothing }
     words:
       title: Throw this note away
+      sentence: It is gone for good.
       labels: { note: Note }
 
 $defs:

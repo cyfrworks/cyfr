@@ -427,6 +427,8 @@ async fn a_delete_is_asked_about_each_time() {
         every += 1;
         let (count, _, last) = home.last_card().await;
         assert_eq!((count, last), (every, facts(shown)), "{at}");
+        let said = home.cards().await.pop().unwrap().sentence;
+        assert_eq!(said.as_deref(), Some("What is deleted is gone for good."));
         assert!(!asked.contains(&card));
         asked.push(card);
         assert_eq!(home.paths().await.len(), 2);

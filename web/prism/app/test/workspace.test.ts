@@ -453,7 +453,7 @@ test("whoever has said nothing here yet is told whose CYFR it is, what today's t
       const stream = at.reading().findLast(({ stream }) => stream === "thread.events");
       at.says({ t: "ev", id: stream?.id, seq: "2", data: { turn: { id: "t1", state: "failed", why: "key_missing" } } });
       const turn = at.body.classed("turn")[0] as Page;
-      assert.match(turn.textContent, /There is no key here for its model/);
+      assert.match(turn.textContent, /There was no key here for its model/);
       assert.ok(turn.button("Add a credential"));
     }
   }
@@ -1438,6 +1438,84 @@ test("whoever sits in a thread no more, wherever they left it, has nothing they 
   await at.press("Show those in use");
   await open("Garden");
   assert.deepEqual([stands(), words().disabled], [["", false], false]);
+});
+
+/** How the thread that is open stands to its person: whether what says who reads it and what changes it is out of sight, and what the field for writing is described by. */
+const audience = (body: Page) => {
+  const main = body.classed("page")[0] as Page;
+  const hidden = new Set(["seated", "with", "readers", "manage"].map((name) => main.classed(name)[0]?.hidden));
+  return [...hidden, (main.classed("composer")[0] as Page).tagged("textarea")[0]?.getAttribute("aria-describedby")];
+};
+const [SHOWN, OUT] = [[false, "message-readers"], [true, null]];
+/** Ends the stream of `thread` that was asked for last. */
+const ends = (at: Awaited<ReturnType<typeof opened>>, thread: string, reason: string) => {
+  at.says({ t: "end", id: at.reading().findLast(({ stream, args }) => stream === "thread.events" && args.thread === thread)?.id, reason });
+  return at.turns();
+};
+const GONE = "This thread is gone, or you are not in it any more. Somebody who is can add you.";
+
+test("a thread that its person was removed from says no more who reads it and offers no change of it, and Threads leads back to it no more, also where the list cannot be read", async () => {
+  const answers = inGarden();
+  const at = await opened(1200, answers);
+  const { open } = composer(at);
+  const [list, rail] = ["threads", "rail"].map((name) => at.body.classed(name)[0]) as [Page, Page];
+  await open("Garden");
+  assert.deepEqual(audience(at.body), SHOWN);
+  answers["shared_thread.list"] = undefined;
+  await ends(at, SHARED, "revoked");
+  assert.deepEqual([at.heading(), audience(at.body)], ["Garden", OUT]);
+  at.home("lost");
+  at.home("live");
+  await at.turns();
+  assert.deepEqual(audience(at.body), OUT);
+  await at.press("Files", rail);
+  await at.press("Threads", rail);
+  assert.equal(at.heading(), "Today");
+  // Opened again from a list that is of before, it does not open.
+  await open("Garden");
+  await ends(at, SHARED, "refused");
+  assert.deepEqual([audience(at.body), at.body.classed("trouble").some(({ textContent }) => textContent === GONE)], [OUT, true]);
+  // The home lets them read it again, before any list says so: it is as any other from then on.
+  await open("Today");
+  await open("Garden");
+  at.says({ t: "ev", id: at.reading().findLast(({ stream, args }) => stream === "thread.events" && args.thread === SHARED)?.id, seq: "1", data: { message: { id: "m1", at: 1, author: { person: ME }, body: "Back again." } } });
+  await at.turns();
+  assert.deepEqual([at.heading(), audience(at.body), composer(at).words().disabled], ["Garden", SHOWN, false]);
+  composer(at).type("half a thought");
+  await at.press("Files", rail);
+  await at.press("Threads", rail);
+  assert.deepEqual([at.heading(), composer(at).words().value], ["Garden", "half a thought"]);
+  assert.ok(list.isConnected);
+});
+
+test("whoever is added again while the thread they were removed from is still open has it opened anew", async () => {
+  const answers = inGarden();
+  const at = await opened(1200, answers);
+  const list = at.body.classed("threads")[0] as Page;
+  await composer(at).open("Garden");
+  answers["shared_thread.list"] = { threads: { threads: [], more: false } };
+  await ends(at, SHARED, "revoked");
+  assert.deepEqual(audience(at.body), OUT);
+  Object.assign(answers, inGarden());
+  await at.press("Show those put away", list);
+  await at.press("Show those in use", list);
+  assert.deepEqual([at.heading(), audience(at.body), composer(at).words().disabled], ["Garden", SHOWN, false]);
+});
+
+test("a thread that does not open for a moment keeps what was written there, and Threads leads back to it", async () => {
+  for (const [called, thread] of [["Garden", SHARED], ["Move the blog", THREAD.replace("8798", "8799")]] as const) {
+    const at = await opened(1200, inGarden());
+    const { open, type, words } = composer(at);
+    const rail = at.body.classed("rail")[0] as Page;
+    await open(called);
+    type("half a thought");
+    await ends(at, thread, "refused");
+    assert.ok(at.body.classed("trouble").some(({ textContent }) => textContent === "This thread cannot be read just now. Open it again in a moment."));
+    if (thread === SHARED) assert.deepEqual(audience(at.body), SHOWN);
+    await at.press("Files", rail);
+    await at.press("Threads", rail);
+    assert.deepEqual([at.heading(), words().value, words().disabled], [called, "half a thought", false]);
+  }
 });
 
 test("one of the crew to begin a thread with is chosen of those there are, without Aqua itself and whoever is retired", async () => {

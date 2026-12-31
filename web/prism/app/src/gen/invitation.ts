@@ -25,6 +25,7 @@ export const operations = {
       "labels": {
         "invitation": "Invitation"
       },
+      "sentence": "Its link lets nobody in any more.",
       "title": "Take back this invitation"
     }
   }
