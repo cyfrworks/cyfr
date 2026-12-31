@@ -21,7 +21,7 @@ use prism_host::bridge::{
 use prism_host::catalog::Catalog;
 use prism_host::commands::Command;
 use prism_host::keys::{CardFace, Presence as _};
-use prism_host::links::MAX_ADDRESS_CHARS;
+use prism_host::links::{MAX_ADDRESS_CHARS, Page};
 use prism_host::outside::{Clock as _, Now};
 use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
@@ -259,6 +259,7 @@ fn a_host_counts_and_refuses_as_the_vector_says() {
         "unread",
         "sizes",
         "picks",
+        "sites",
         "answers",
         "framing",
         "exchanges",
@@ -315,6 +316,10 @@ fn a_host_counts_and_refuses_as_the_vector_says() {
             "{}",
             case["why"]
         );
+    }
+    for case in vectors.cases("sites") {
+        let url = case["url"].as_str().unwrap();
+        assert_eq!(Page::parse(url).unwrap().site(), case["site"], "{url}");
     }
 }
 
@@ -571,7 +576,7 @@ impl Host {
         };
         for (nth, home) in (1..).zip(vectors.cases("homes")) {
             let at = origin(&home["origin"]);
-            let enrolled = host.homes.enroll(at.clone(), text(&home["name"]), "alice");
+            let enrolled = host.homes.enroll(at.clone(), text(&home["name"]));
             assert_eq!(enrolled, Ok(()));
             let acts = host.homes.connect(&at, host.now()).unwrap();
             host.done(acts);

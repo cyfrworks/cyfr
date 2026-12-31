@@ -143,7 +143,8 @@ pub enum Act {
     Agreed {
         asker: Asker,
     },
-    /// Has the person pick files of theirs.
+    /// Has the person pick files of theirs, in the system's own window.
+    /// `Homes::chosen` is told once that has closed, whatever came of it.
     Pick {
         asker: Asker,
         accept: Vec<String>,
@@ -229,8 +230,6 @@ struct Enrolled {
     home: Home,
     /// As the person named it.
     name: String,
-    /// What their account is called.
-    account: String,
     sync: Sync,
     session: Option<SessionId>,
     /// Counts the home's sessions here.
@@ -240,20 +239,6 @@ struct Enrolled {
     page: Option<PageName>,
     errands: BTreeMap<u64, (Errands, Call)>,
     held: BTreeMap<CardId, Held>,
-}
-
-impl Enrolled {
-    fn place(&self) -> Place {
-        Place {
-            home: self.home.clone(),
-            epoch: self.epoch,
-            face: HomeFace {
-                name: self.name.clone(),
-                origin: self.home.as_str().to_owned(),
-                account: self.account.clone(),
-            },
-        }
-    }
 }
 
 /// The host's side of one generation.
@@ -277,6 +262,8 @@ struct Realm {
     listed: Option<(BTreeSet<ThreadRef>, String)>,
     /// What it was told last of its home, and of the host's asking.
     told: [String; 2],
+    /// Whether one of the system's windows for files is open over it.
+    chooses: bool,
 }
 
 enum Main {
@@ -441,6 +428,24 @@ impl Homes {
         self.homes.iter().position(|it| it.home == *home)
     }
 
+    /// Where something the home at `at` asks is of, for the one account of
+    /// this app. Nothing is asked for nobody.
+    fn place(&self, at: usize) -> Option<Place> {
+        let account = self.sign_in.account()?.into();
+        let Enrolled {
+            home, name, epoch, ..
+        } = &self.homes[at];
+        Some(Place {
+            home: home.clone(),
+            epoch: *epoch,
+            face: HomeFace {
+                name: name.clone(),
+                origin: home.as_str().to_owned(),
+                account,
+            },
+        })
+    }
+
     /// How a home stands, as its person is told it.
     fn state_of(&self, at: usize) -> State {
         let state = self.homes[at].sync.state();
@@ -454,7 +459,7 @@ impl Homes {
     // ----- The homes.
 
     /// Adds a home. Nothing is dialed before it has a session.
-    pub fn enroll(&mut self, home: Home, name: &str, account: &str) -> Result<(), Unenrolled> {
+    pub fn enroll(&mut self, home: Home, name: &str) -> Result<(), Unenrolled> {
         if self.at(&home).is_some() {
             return Err(Unenrolled::Already);
         }
@@ -468,7 +473,6 @@ impl Homes {
         self.homes.push(Enrolled {
             home,
             name: name.to_owned(),
-            account: account.to_owned(),
             sync,
             session: None,
             epoch: 0,
@@ -714,8 +718,10 @@ impl Homes {
                 let (Some(at), Ok(card)) = (self.at(home), Card::read(&data.value())) else {
                     return;
                 };
+                let Some(place) = self.place(at) else {
+                    return;
+                };
                 let (id, state, verdict) = (card.id, card.state, card.verdict);
-                let place = self.homes[at].place();
                 let shown = self.surface.card(place, card, now.steady);
                 self.surfaced(shown, now, acts);
                 match state {
@@ -1383,6 +1389,7 @@ impl Homes {
             covers: BTreeMap::new(),
             listed: None,
             told: [String::new(), String::new()],
+            chooses: false,
         };
         realm.bridge.raise(enrolled.epoch);
         if enrolled.sync.state() == State::Mismatch {
@@ -1469,9 +1476,10 @@ impl Homes {
         match std::mem::replace(&mut self.main, Main::None) {
             Main::Shown(mut realm) if realm.generation == generation && realm.listens => {
                 realm.marks(false, &mut acts);
-                let load = realm.load + 1;
+                let (load, chooses) = (realm.load + 1, realm.chooses);
                 self.end_realm(*realm, now, &mut acts);
-                self.main = Main::Shown(Box::new(self.page_of(at, load, now)));
+                let page = self.page_of(at, load, now);
+                self.main = Main::Shown(Box::new(Realm { chooses, ..page }));
             }
             main => self.main = main,
         }
@@ -1607,6 +1615,10 @@ impl Homes {
             self.refuse(asker, busy(open), acts);
             return;
         }
+        if self.realm().is_some_and(|realm| realm.chooses) {
+            self.refuse(asker, Fault::QuestionOpen, acts);
+            return;
+        }
         match act {
             HostAct::Form(Form::Homes) => {
                 let page = self.switcher();
@@ -1622,18 +1634,21 @@ impl Homes {
             HostAct::OpenLink(page) => {
                 let facts = vec![Fact {
                     label: "Address".to_owned(),
-                    value: page.host().to_owned(),
+                    value: page.site().to_owned(),
                     untrusted: true,
                 }];
                 self.question(home, asker, (Asks::OpenLink, facts), Some(page), now, acts);
             }
             HostAct::Copy(text) => acts.push(Act::Copy { asker, text }),
             HostAct::Download(saved) => acts.push(Act::Save { asker, saved }),
-            HostAct::Pick { accept, many } => acts.push(Act::Pick {
-                asker,
-                accept,
-                many,
-            }),
+            HostAct::Pick { accept, many } => {
+                self.chooses(asker, true);
+                acts.push(Act::Pick {
+                    asker,
+                    accept,
+                    many,
+                });
+            }
         }
     }
 
@@ -1662,10 +1677,9 @@ impl Homes {
     }
 
     fn open(&mut self, home: &Home, asker: Asker, page: Page, now: Now, acts: &mut Vec<Act>) {
-        let Some(at) = self.at(home) else {
+        let Some(place) = self.at(home).and_then(|at| self.place(at)) else {
             return;
         };
-        let place = self.homes[at].place();
         match self.surface.open_page(place, page, now.steady) {
             Ok((number, shown)) => {
                 self.opened.insert(number, Opened::Form(asker));
@@ -1725,10 +1739,9 @@ impl Homes {
         now: Now,
         acts: &mut Vec<Act>,
     ) {
-        let Some(at) = self.at(home) else {
+        let Some(place) = self.at(home).and_then(|at| self.place(at)) else {
             return;
         };
-        let place = self.homes[at].place();
         match self.surface.ask(place, asks, facts, now.steady) {
             Ok((number, shown)) => {
                 let opened = Opened::Question { asker, link };
@@ -1739,12 +1752,31 @@ impl Homes {
         }
     }
 
+    /// The system's window for files that `asker` had open has closed.
+    pub fn chosen(&mut self, asker: Asker) -> Vec<Act> {
+        self.chooses(asker, false);
+        Vec::new()
+    }
+
+    fn chooses(&mut self, asker: Asker, is_open: bool) {
+        let realm = self.realm_mut();
+        // It is over the window, whichever page has been loaded there since.
+        if let Some(realm) = realm.filter(|realm| realm.generation == asker.generation) {
+            realm.chooses = is_open;
+        }
+    }
+
     /// What the host did for a request came to.
-    pub fn replied(&mut self, asker: Asker, came: Result<Reply, Fault>) -> Vec<Act> {
+    pub fn replied(&mut self, asker: Asker, came: Result<Reply, GateRejection>) -> Vec<Act> {
         let mut acts = Vec::new();
         match came {
             Ok(reply) => self.reply(asker, &reply, &mut acts),
-            Err(fault) => self.refuse(asker, fault, &mut acts),
+            Err(refusal) => {
+                if let Some(realm) = self.asker_realm(asker) {
+                    let ret = realm.bridge.answer(asker.id, &Err(refusal));
+                    realm.says(ret, &mut acts);
+                }
+            }
         }
         acts
     }

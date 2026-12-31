@@ -17,9 +17,13 @@ name: Desktop app
 # to Apple's own tools. The third has neither, and holds the package to what a
 # person's machine asks of it. For Windows there is no secret: the second signs
 # with a certificate it makes, which the third alone trusts, and a release's with
-# none. Nor is there for Linux, whose packages are not signed. Last, one machine
-# takes every system's packages that passed, signs what an update is, and sets
-# out what a release has.
+# none. Nor is there for Linux, whose packages are not signed.
+#
+# A release's is made for the systems that apps/prism/package/released.json lets
+# in, so none that is left out stops it, and any other for every system. The
+# third machine and whoever takes the packages after it ask for them by the
+# number GitHub gave each as it was handed on: a name would be given again to
+# what another job of the run puts in its place.
 
 on:
   workflow_dispatch:
@@ -44,8 +48,10 @@ on:
         required: true
       APPLE_API_ISSUER:
         required: true
-      UPDATES_KEY:
-        required: true
+    outputs:
+      packages:
+        description: The number of the artifact that has every package
+        value: ${{ jobs.packages.outputs.packages }}
 
 permissions:
   contents: read
@@ -58,8 +64,8 @@ concurrency:
 env:
   CARGO_INCREMENTAL: 0
   CARGO_TERM_COLOR: never
-  # Which key the app trusts for its updates, wherever it is compiled, checked
-  # and signed for.
+  # Which key the app trusts for its updates, and for which systems it is made
+  # (scripts/release/app.py).
   FOR_RELEASE: ${{ inputs.release || false }}
   # What a later job of a release reads is there for as long as GitHub lets a
   # run's failed jobs be run again.
@@ -73,10 +79,19 @@ jobs:
     timeout-minutes: 10
     outputs:
       sha256: ${{ steps.web.outputs.sha256 }}
+      macos: ${{ steps.systems.outputs.macos }}
+      windows: ${{ steps.systems.outputs.windows }}
+      linux: ${{ steps.systems.outputs.linux }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Set the systems it is made for
+        id: systems
+        run: |
+          set -euo pipefail
+          python3 -I scripts/release/app.py systems | tee -a "$GITHUB_OUTPUT"
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -107,6 +122,7 @@ jobs:
   mac-compile:
     name: The app for macOS, compiled
     needs: web
+    if: needs.web.outputs.macos != '[]'
     # Apple silicon, the only Mac CYFR is for.
     runs-on: macos-26
     timeout-minutes: 45
@@ -166,6 +182,8 @@ jobs:
     runs-on: macos-26
     # Apple's notary is asked twice, and mostly answers in minutes.
     timeout-minutes: 70
+    outputs:
+      package: ${{ steps.package.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -191,10 +209,11 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
           set -euo pipefail
-          version=$(scripts/release/version.sh)
-          apps/prism/package/mac/package.sh CYFR.app.tar "package/CYFR-$version-macos-arm64.dmg"
+          read -r image < <(python3 -I scripts/release/app.py names macos-arm64)
+          apps/prism/package/mac/package.sh CYFR.app.tar "package/$image"
 
       - name: Set the package aside with the run
+        id: package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cyfr-macos-arm64
@@ -215,31 +234,29 @@ jobs:
       - name: Set out the package
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: cyfr-macos-arm64
+          artifact-ids: ${{ needs.mac-sign.outputs.package }}
           path: package
+          merge-multiple: true
 
       - name: Check it, and that it opens
         env:
           # Public: it stands in every signature.
-          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
-          apps/prism/package/mac/check.sh package/*.dmg "$TEAM"
+          apps/prism/package/mac/check.sh package/*.dmg "$APPLE_TEAM_ID"
           shasum -a 256 package/*.dmg | tee -a "$GITHUB_STEP_SUMMARY"
 
   windows-compile:
     name: The app for Windows, compiled (${{ matrix.architecture }})
     needs: web
-    runs-on: ${{ matrix.runner }}
+    if: needs.web.outputs.windows != '[]'
+    runs-on: &windows-machine ${{ matrix.architecture == 'arm64' && 'windows-11-arm' || 'windows-2025' }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix: &windows
-        include:
-          - architecture: x64
-            runner: windows-2025
-          - architecture: arm64
-            runner: windows-11-arm
+        architecture: ${{ fromJSON(needs.web.outputs.windows) }}
     defaults: &bash
       run:
         shell: bash
@@ -302,8 +319,8 @@ jobs:
 
   windows-sign:
     name: Its installer, signed (${{ matrix.architecture }})
-    needs: windows-compile
-    runs-on: ${{ matrix.runner }}
+    needs: [web, windows-compile]
+    runs-on: *windows-machine
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -313,6 +330,8 @@ jobs:
       signer: ${{ steps.signer.outputs.signer }}
       x64: ${{ steps.signer.outputs.x64 }}
       arm64: ${{ steps.signer.outputs.arm64 }}
+      package-x64: ${{ matrix.architecture == 'x64' && steps.handed.outputs.artifact-id || '' }}
+      package-arm64: ${{ matrix.architecture == 'arm64' && steps.handed.outputs.artifact-id || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -361,26 +380,28 @@ jobs:
           "signer=$signer", "signing=$signing", "$env:ARCHITECTURE=$($made.Thumbprint)" >> $env:GITHUB_OUTPUT
 
       - name: Set up its installer
-        id: package
         env:
           SIGNING: ${{ steps.signer.outputs.signing }}
+          ARCHITECTURE: ${{ matrix.architecture }}
         run: |
           set -euo pipefail
           installer=$(apps/prism/package/windows/package.sh)
-          echo "installer=$(cygpath -m "$installer")" >>"$GITHUB_OUTPUT"
+          mkdir package
+          mv "$installer" "package/$(python3 -I scripts/release/app.py names "windows-$ARCHITECTURE")"
 
       - name: Set the installer aside with the run
+        id: handed
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cyfr-windows-${{ matrix.architecture }}
-          path: ${{ steps.package.outputs.installer }}
+          path: package/*
           if-no-files-found: error
           retention-days: ${{ env.KEPT_DAYS }}
 
   windows-check:
     name: The installer, as a person's Windows takes it (${{ matrix.architecture }})
-    needs: windows-sign
-    runs-on: ${{ matrix.runner }}
+    needs: [web, windows-sign]
+    runs-on: *windows-machine
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -394,8 +415,9 @@ jobs:
       - name: Set out the installer
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: cyfr-windows-${{ matrix.architecture }}
+          artifact-ids: ${{ needs.windows-sign.outputs[format('package-{0}', matrix.architecture)] }}
           path: package
+          merge-multiple: true
 
       - name: Set out the older one
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -432,17 +454,14 @@ jobs:
   linux-compile:
     name: The app for Linux, compiled (${{ matrix.arch }})
     needs: web
+    if: needs.web.outputs.linux != '[]'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
+        arch: ${{ fromJSON(needs.web.outputs.linux) }}
     # The oldest Ubuntu the app is for: what is linked here runs on what is
     # newer, and not the other way round.
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04${{ matrix.arch == 'arm64' && '-arm' || '' }}
     timeout-minutes: 45
     outputs:
       amd64: ${{ steps.program.outputs.amd64 }}
@@ -498,17 +517,16 @@ jobs:
 
   linux-package:
     name: Its packages (${{ matrix.arch }})
-    needs: linux-compile
+    needs: [web, linux-compile]
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
+        arch: ${{ fromJSON(needs.web.outputs.linux) }}
+    runs-on: ubuntu-24.04${{ matrix.arch == 'arm64' && '-arm' || '' }}
     timeout-minutes: 15
+    outputs:
+      amd64: ${{ matrix.arch == 'amd64' && steps.handed.outputs.artifact-id || '' }}
+      arm64: ${{ matrix.arch == 'arm64' && steps.handed.outputs.artifact-id || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -537,10 +555,11 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          name=packages/CYFR-$(scripts/release/version.sh)-linux-$ARCH
-          apps/prism/package/linux/package.sh prism "$name.deb" "$name.rpm"
+          { read -r deb; read -r rpm; } < <(python3 -I scripts/release/app.py names "linux-$ARCH")
+          apps/prism/package/linux/package.sh prism "packages/$deb" "packages/$rpm"
 
       - name: Set the packages aside with the run
+        id: handed
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cyfr-linux-${{ matrix.arch }}
@@ -550,12 +569,12 @@ jobs:
 
   linux-check:
     name: A package on ${{ matrix.system }} (${{ matrix.arch }})
-    needs: linux-package
+    needs: [web, linux-package]
     strategy:
       fail-fast: false
       matrix:
         system: [Ubuntu 24.04, Ubuntu 26.04, Debian 13, Fedora 45]
-        arch: [amd64, arm64]
+        arch: ${{ fromJSON(needs.web.outputs.linux) }}
         include:
           - system: Ubuntu 24.04
             runner: ubuntu-24.04
@@ -584,8 +603,9 @@ jobs:
       - name: Set out the packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: cyfr-linux-${{ matrix.arch }}
+          artifact-ids: ${{ needs.linux-package.outputs[matrix.arch] }}
           path: packages
+          merge-multiple: true
 
       - name: Check it, and that it opens
         env:
@@ -607,61 +627,46 @@ jobs:
 
   packages:
     name: What a release has of it
-    needs: [mac-check, windows-check, linux-check]
-    # It has the key of a release's updates.
-    environment: signing
+    needs: [mac-sign, mac-check, windows-sign, windows-check, linux-package, linux-check]
+    # Not every system need have been made, and none may have failed. A branch's
+    # is not signed, so there it is not whole.
+    if: >-
+      !failure() && !cancelled() &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      packages: ${{ steps.packages.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Set out the package for macOS
+      # Of a number that is there no more, this only warns: the next step
+      # refuses what is not whole.
+      - name: Set out every system's packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: cyfr-macos-arm64
-          path: packages/cyfr-macos-arm64
+          artifact-ids: >-
+            ${{ needs.mac-sign.outputs.package }},
+            ${{ needs.windows-sign.outputs.package-x64 }},
+            ${{ needs.windows-sign.outputs.package-arm64 }},
+            ${{ needs.linux-package.outputs.amd64 }},
+            ${{ needs.linux-package.outputs.arm64 }}
+          path: app
+          merge-multiple: true
 
-      - name: Set out the package for Windows on x64
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: cyfr-windows-x64
-          path: packages/cyfr-windows-x64
-
-      - name: Set out the package for Windows on Arm
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: cyfr-windows-arm64
-          path: packages/cyfr-windows-arm64
-
-      - name: Set out the packages for Linux on x64
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: cyfr-linux-amd64
-          path: packages/cyfr-linux-amd64
-
-      - name: Set out the packages for Linux on Arm
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: cyfr-linux-arm64
-          path: packages/cyfr-linux-arm64
-
-      - name: Set out what a release has, its updates signed
-        env:
-          UPDATES_KEY: ${{ secrets.UPDATES_KEY }}
-        run: python3 -I scripts/release/app.py set-out packages app
-
-      - name: Check that it is what a release has
+      - name: Check that they are what a release has
         run: |
           set -euo pipefail
-          python3 -I scripts/release/app.py held app
+          python3 -I scripts/release/app.py packed app
           python3 -I scripts/release/app.py note app | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Set it aside with the run
+      - name: Set them aside with the run
+        id: packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: app
+          name: packages
           path: app/*
           if-no-files-found: error
           retention-days: ${{ env.KEPT_DAYS }}

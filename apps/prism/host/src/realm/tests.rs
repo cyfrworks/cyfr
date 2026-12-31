@@ -77,7 +77,7 @@ impl App {
         let keys = Keys::new(holder.clone(), watch.clone(), Box::new(|_| ()));
         let mut homes = homes_of(keys, following(&holder, true));
         for name in ["alice", "bob"] {
-            homes.enroll(origin(name), name, "alice@account").unwrap();
+            homes.enroll(origin(name), name).unwrap();
         }
         Self {
             homes,
@@ -166,7 +166,7 @@ impl App {
                     signin::Act::SignedIn(_) => "signed in".to_owned(),
                     signin::Act::Show(_) => panic!("it is shown here"),
                 },
-                Act::Provider(page) => format!("provider {}", page.host()),
+                Act::Provider(page) => format!("provider {}", page.site()),
                 Act::Redeem(it) => format!("redeem {}", it.home.host()),
                 Act::NotFinished => "not finished".to_owned(),
                 Act::Quit { failed } => format!("quit{}", if failed { " failed" } else { "" }),
@@ -176,7 +176,7 @@ impl App {
                 Act::Save { saved, .. } => format!("save {saved:?}"),
                 Act::Pick { accept, many, .. } => format!("pick {accept:?} {many}"),
                 Act::Agreed { .. } => "agreed".to_owned(),
-                Act::Browse { page, .. } => format!("browse {}", page.host()),
+                Act::Browse { page, .. } => format!("browse {}", page.site()),
                 Act::GiveUp { .. } => "give up".to_owned(),
                 Act::Unread(unread) => format!("unread {unread}"),
                 Act::Submitted { submit, .. } => format!("submitted {submit:?}"),
@@ -928,12 +928,12 @@ fn a_home_that_is_removed_takes_everything_with_it() {
     app.done(acts);
     assert_eq!(app.did(), [format!("create {} bob.example", old + 1)]);
     // Enrolled again, it has none of what it had.
-    app.homes.enroll(origin("alice"), "alice", "alice").unwrap();
+    app.homes.enroll(origin("alice"), "alice").unwrap();
     app.listens();
     app.shows("alice");
     assert!(app.told().iter().all(|it| it.get("draft").is_none()));
     assert_eq!(
-        app.homes.enroll(origin("bob"), "bob", ""),
+        app.homes.enroll(origin("bob"), "bob"),
         Err(Unenrolled::Already)
     );
 
@@ -1014,6 +1014,43 @@ fn a_link_is_opened_once_its_person_said_yes() {
     app.did();
     app.app(&json!({"t": "cancel", "id": 2}));
     assert_eq!(app.did(), ["give up"]);
+}
+
+#[test]
+fn nothing_is_asked_beside_a_window_for_files() {
+    let mut app = App::live();
+    let mut pick = host(1, "pick");
+    pick["arg"] = json!({"accept": [], "many": false});
+    app.app(&pick);
+    assert_eq!(app.did(), ["pick [] false"]);
+    let refused = |app: &mut App, id: u64| {
+        let mut copy = host(id, "copy");
+        copy["arg"] = "a".into();
+        app.told.clear();
+        app.app(&copy);
+        let told = app.told();
+        let reason = told.iter().find_map(|it| it["msg"].get("refusal"));
+        (app.did(), reason.map(|it| it["reason"].clone()))
+    };
+    let is_open = (vec![], Some(json!("question_open")));
+    assert_eq!(refused(&mut app, 2), is_open);
+    // The application called it off, and it is on the screen all the same.
+    app.app(&json!({"t": "cancel", "id": 1}));
+    app.did();
+    assert_eq!(refused(&mut app, 3), is_open);
+    let asker = Asker {
+        generation: app.homes.generation,
+        load: 0,
+        id: 1,
+    };
+    // And so it is once the page has loaded anew.
+    let now = app.now();
+    let acts = app.homes.bridge_listen(asker.generation, now).unwrap();
+    app.done(acts);
+    assert_eq!(refused(&mut app, 1), is_open);
+    let acts = app.homes.chosen(asker);
+    app.done(acts);
+    assert_eq!(refused(&mut app, 2), (vec!["copy".to_owned()], None));
 }
 
 #[test]
@@ -1259,7 +1296,7 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     let mut app = App::new();
     let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
     app.homes = homes_of(keys, following(&holder, false));
-    app.homes.enroll(origin("alice"), "alice", "alice").unwrap();
+    app.homes.enroll(origin("alice"), "alice").unwrap();
     let now = app.now();
     assert_eq!(
         app.homes.connect(&origin("alice"), now).err(),
@@ -1296,7 +1333,10 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     let acts = app.homes.account_read(&directory, now);
     app.done(acts);
     assert_eq!(app.did(), ["forget", "remember false"]);
-    assert_eq!(app.shown["page"]["account"], "alice");
+    assert_eq!(
+        app.shown["page"]["account"],
+        json!({"id": account.to_string(), "name": "alice"})
+    );
     // The account lists the key, and still nothing is dialed.
     assert_eq!(
         app.homes.connect(&origin("alice"), now).err(),
@@ -1757,10 +1797,8 @@ fn a_program_that_can_show_nothing_ends() {
         app.homes.show(&origin("alice"), now);
         // A card has the surface asked for beside the window.
         let card = Card::read(&prima::json::read(line(1).to_string().as_bytes()).unwrap());
-        let shown = app
-            .homes
-            .surface
-            .card(app.homes.homes[1].place(), card.unwrap(), now.steady);
+        let place = app.homes.place(1).unwrap();
+        let shown = app.homes.surface.card(place, card.unwrap(), now.steady);
         assert!(matches!(shown[..], [system::Act::Create(_)]));
         let mut last = Vec::new();
         for main in [main_first, !main_first] {

@@ -40,7 +40,13 @@ impl Asking for Allow {
         })
     }
 
-    fn line(&self, core: &Core, _tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
+    fn line(
+        &self,
+        core: &Core,
+        _tx: &WriteTx<'_>,
+        line: Line,
+        _is_watched: bool,
+    ) -> Result<Checked, Refusal> {
         let answer = match &self.lines {
             None => LineAnswer::Allow,
             Some(script) => lock(script)
@@ -256,7 +262,13 @@ impl Asking for Refuse {
         Err(self.why.clone())
     }
 
-    fn line(&self, _core: &Core, _tx: &WriteTx<'_>, _line: Line) -> Result<Checked, Refusal> {
+    fn line(
+        &self,
+        _core: &Core,
+        _tx: &WriteTx<'_>,
+        _line: Line,
+        _is_watched: bool,
+    ) -> Result<Checked, Refusal> {
         Ok(Checked::Refused(self.why.clone()))
     }
 

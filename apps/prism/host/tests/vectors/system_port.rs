@@ -18,10 +18,10 @@ use prism_host::system::card::Card;
 use prism_host::system::page::{
     Audience, Fact, HomeRow, HomesAct, MAX_ADDRESS_CHARS, MAX_ENTRIES, MAX_HOST_CHARS,
     MAX_KEY_CHARS, MAX_LISTED, MAX_METHOD_CHARS, MAX_NAME_CHARS, MAX_PATH_CHARS, MAX_VALUE_CHARS,
-    PASSPHRASE_WORDS, PIN_DIGITS, Page, PairCredential, SecretForm, SecurityAct, SecurityItem,
-    SharePerson, ShareSubject, ShareThread, SignInAct, SignInPage, Submit, UnlockWith,
+    Page, PairCredential, SecretForm, SecurityAct, SecurityItem, SharePerson, ShareSubject,
+    ShareThread, SignInAct, SignInPage, Submit,
 };
-use prism_host::system::port::{Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
+use prism_host::system::port::{AccountFace, Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
 use prism_host::system::{Act, DECISION_MS, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES};
 use prism_host::teller::Typed;
 use prism_host::testkit::{
@@ -38,6 +38,13 @@ fn vectors() -> Vectors {
 
 fn string(json: &Json) -> String {
     text(json).to_owned()
+}
+
+fn account(json: &Json) -> AccountFace {
+    AccountFace {
+        id: string(&json["id"]),
+        name: string(&json["name"]),
+    }
 }
 
 /// Each of a list that may be empty.
@@ -119,13 +126,6 @@ fn page_of(json: &Json) -> Page {
                 shown: it["shown"].as_bool().unwrap(),
             }),
         },
-        "unlock" => Page::Unlock {
-            with: match text(&json["with"]) {
-                "pin" => UnlockWith::Pin,
-                "passphrase" => UnlockWith::Passphrase,
-                other => panic!("{other}"),
-            },
-        },
         "sign_in" => Page::SignIn(match text(&json["step"]) {
             "start" => SignInPage::Start,
             "waiting" => SignInPage::Waiting {
@@ -133,7 +133,7 @@ fn page_of(json: &Json) -> Page {
                 code: string(&json["code"]),
             },
             "confirm_account" => SignInPage::ConfirmAccount {
-                account: string(&json["account"]),
+                account: account(&json["account"]),
             },
             "failed" => SignInPage::Failed {
                 why: string(&json["why"]),
@@ -225,16 +225,10 @@ fn submit_json(submit: &Submit) -> Json {
             }
             HomesAct::Remove { home } => json!({"remove": {"home": home.as_str()}}),
         }}),
-        Submit::Unlock(secret) => {
-            json!({"page": "unlock", "secret": secret.expose_secret().as_str()})
-        }
         Submit::SignIn(act) => json!({"page": "sign_in", "act": match act {
             SignInAct::Start => json!({"start": {}}),
             SignInAct::Cancel => json!({"cancel": {}}),
             SignInAct::Confirm => json!({"confirm": {}}),
-            SignInAct::Recover { code } => {
-                json!({"recover": {"code": code.expose_secret().as_str()}})
-            }
         }}),
     }
 }
@@ -291,7 +285,7 @@ fn a_page_takes_its_own_submission_and_no_other() {
             assert_eq!(field, case["field"].as_str(), "{why}: {case}");
         }
     }
-    assert_eq!(pages.len(), 7, "every page there is");
+    assert_eq!(pages.len(), 6, "every page there is");
 }
 
 #[test]
@@ -310,8 +304,6 @@ fn a_host_counts_as_the_vector_says() {
         "method_chars": MAX_METHOD_CHARS,
         "key_chars": MAX_KEY_CHARS,
         "value_chars": MAX_VALUE_CHARS,
-        "pin_digits": PIN_DIGITS,
-        "passphrase_words": PASSPHRASE_WORDS,
         "listed": MAX_LISTED,
     });
     assert_eq!(*limits, counts);
@@ -435,7 +427,7 @@ impl Desk {
         let homes = vectors.cases("homes").iter().map(|it| HomeFace {
             name: string(&it["name"]),
             origin: string(&it["origin"]),
-            account: string(&it["account"]),
+            account: account(&it["account"]),
         });
         Self {
             homes: homes.collect(),

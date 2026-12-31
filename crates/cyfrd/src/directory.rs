@@ -14,9 +14,12 @@ use std::time::Duration;
 use emissary::io::Whole;
 use hyper::header::{ACCEPT, HeaderValue};
 use hyper::{Request, StatusCode, Uri};
+use prima::identity::directory::{
+    MAX_NAME_BYTES, MAX_PAGE_BYTES, is_closed, is_nameless, name_path, page_path,
+};
 use prima::identity::grammar::Address;
 use prima::task::BoxFuture;
-use prima::{Class, Reason, Refusal, json};
+use prima::{Class, Reason, Refusal};
 use rustls::pki_types::ServerName;
 use sanctum::{ACCOUNT_UNKNOWN, DirectoryTransport, Logged, Naming};
 use tokio::time::timeout;
@@ -25,11 +28,8 @@ use tokio_rustls::TlsConnector;
 use crate::opening::Stop;
 use crate::outward::{Answer, ask, dial, trusts};
 
-/// How long one page may take, and the most it spans.
+/// How long one page may take.
 const WITHIN: Duration = Duration::from_secs(10);
-const MAX_PAGE_BYTES: usize = 256 * 1024;
-/// The most a registry's answer of one name spans.
-const MAX_NAME_BYTES: usize = 4 * 1024;
 
 const UNREAD: Refusal = Refusal::new(
     Class::Unavailable,
@@ -86,13 +86,7 @@ impl PinnedDirectory {
 
     /// One page of `account`'s log, from its entry `from`.
     async fn page(&self, account: &str, from: u64) -> Result<Logged, Refusal> {
-        // The page after the entry before it, and the first after none.
-        let after = match from {
-            0 => "-1".to_owned(),
-            from => (from - 1).to_string(),
-        };
-        let path = format!("/directory/v1/{account}?after={after}");
-        let answer = self.asks(account, &path).await?;
+        let answer = self.asks(account, &page_path(account, from)).await?;
         match answer.status {
             StatusCode::OK => {
                 let page = answer.whole(MAX_PAGE_BYTES).await;
@@ -101,7 +95,8 @@ impl PinnedDirectory {
             // What is before it may say that a page is gone. That an account
             // is, the directory says in words of its own.
             StatusCode::GONE => {
-                let closed = says_gone(answer).await.then_some(Logged::Closed);
+                let said = answer.whole(MAX_PAGE_BYTES).await.unwrap_or_default();
+                let closed = is_closed(&said).then_some(Logged::Closed);
                 closed.ok_or(ACCOUNT_UNKNOWN)
             }
             // It has none by that name.
@@ -116,8 +111,7 @@ impl PinnedDirectory {
     /// account holds none, which it says in a refusal of its own. A page that
     /// is not found by anything else on the way is no word of the registry's.
     async fn named(&self, account: &str) -> Result<Naming, Refusal> {
-        let path = format!("/v1/identities/{account}/handle");
-        let answer = self.asks(account, &path).await?;
+        let answer = self.asks(account, &name_path(account)).await?;
         let status = answer.status;
         let said = answer.whole(MAX_NAME_BYTES).await.map_err(|_| UNREAD)?;
         match status {
@@ -125,31 +119,12 @@ impl PinnedDirectory {
                 registry: self.host.clone(),
                 answer: said,
             }),
-            StatusCode::NOT_FOUND if refuses(&said, "HANDLE_NOT_FOUND") => Ok(Naming::Nameless),
+            StatusCode::NOT_FOUND if is_nameless(&said) => Ok(Naming::Nameless),
             // One that asks too often, or of a registry in trouble, has no
             // answer yet.
             _ => Err(UNREAD),
         }
     }
-}
-
-/// Whether `said` is a registry's refusal by `code`: an object whose `errors`
-/// begin with one of that code and a message (`directory_wire.json`,
-/// `handles`).
-fn refuses(said: &[u8], code: &str) -> bool {
-    let said = json::read(said).ok();
-    let errors = said.as_ref().and_then(|said| said.get("errors"));
-    let first = errors.and_then(json::Value::as_list).and_then(<[_]>::first);
-    let text = |field| first?.get(field)?.as_text();
-    text("code") == Some(code) && text("message").is_some()
-}
-
-/// Whether `answer` is a directory's own that an account is closed.
-async fn says_gone(answer: Answer) -> bool {
-    let said = answer.whole(MAX_PAGE_BYTES).await.unwrap_or_default();
-    let said = json::read(&said).ok();
-    let error = said.as_ref().and_then(|said| said.get("error"));
-    error.and_then(json::Value::as_text) == Some("gone")
 }
 
 impl DirectoryTransport for PinnedDirectory {

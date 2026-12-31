@@ -6,6 +6,7 @@
 
 pub(crate) mod account;
 pub(crate) mod copy;
+pub(crate) mod dialog;
 pub(crate) mod grants;
 pub(crate) mod homes;
 pub(crate) mod open;
@@ -17,14 +18,18 @@ use prism_host::system::page::{HomesAct, Submit};
 
 use crate::Shell;
 
+/// What this app, or the computer it runs on, did not do.
+fn undone(reason: &'static str, message: &'static str) -> GateRejection {
+    let refusal = Refusal::new(Class::Unavailable, Reason::new(reason), message);
+    refusal.at(Stage::Surface).into()
+}
+
 /// The answer to a page whose submission nothing here carries out.
 fn unavailable() -> GateRejection {
-    let refusal = Refusal::new(
-        Class::Unavailable,
-        Reason::new("not_in_this_app"),
+    undone(
+        "not_in_this_app",
         "This app cannot do that. Nothing was changed.",
-    );
-    refusal.at(Stage::Surface).into()
+    )
 }
 
 /// A page of the host's own was sent. `Homes::finish` is told what came of
@@ -37,8 +42,7 @@ pub(crate) fn submitted(shell: &Shell, page: u64, submit: Submit) {
         | Submit::Secret(_)
         | Submit::Security(_)
         | Submit::Share(_)
-        | Submit::SignIn(_)
-        | Submit::Unlock(_) => {
+        | Submit::SignIn(_) => {
             shell.with(|homes, now| homes.finish(page, Err(unavailable()), now));
         }
     }

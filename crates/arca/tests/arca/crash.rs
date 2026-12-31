@@ -187,9 +187,16 @@ async fn the_process_that_is_ended() {
         clock.pass_ms(5_000);
         opening.lease.renew().await.unwrap();
     }
-    // It stops answering, and another takes the home while it is alive.
+    // It stops answering, and another takes the home while it is alive. Its
+    // writer may be at the old records just now, which it deletes once the
+    // renewal has answered: whoever opens is told that the home is held then.
     clock.pass_ms(15_000);
-    let next = testkit::opening_in(folder, None, DOMAINS, &clock).unwrap();
+    let next = loop {
+        match testkit::opening_in(folder, None, DOMAINS, &clock) {
+            Ok(next) => break next,
+            Err(why) => assert_eq!(why, arca::OpenError::Held),
+        }
+    };
     say(format!("opened {}", next.store.generation().get()));
     next.lease.release().await.unwrap();
     drop(opening);

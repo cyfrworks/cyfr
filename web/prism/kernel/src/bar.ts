@@ -5,7 +5,7 @@
 // What the application may only do by its person's click is done by a click
 // here, and here alone.
 
-import type { Guard } from "./cards.ts";
+import type { Guard } from "./guard.ts";
 import { el } from "./dom.ts";
 
 export class Bar {

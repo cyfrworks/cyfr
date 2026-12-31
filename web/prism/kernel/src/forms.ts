@@ -7,12 +7,13 @@
 // Submitting one is an ordinary call, which the home answers with a card
 // where its person has to sign.
 
-import type { Guard } from "./cards.ts";
-import { AT_WORK, type Asked, type Confirmations, DONE_ELSEWHERE, NOT_KEPT, OVER, cardOf } from "./confirm.ts";
-import { el, trapFocus } from "./dom.ts";
+import type { Guard } from "./guard.ts";
+import { type Home, readList } from "./home.ts";
+import { el } from "./dom.ts";
+import { type Filled, FormDialog, field, hidden, line, told } from "./form.ts";
 import { type Credential, type Destination, type Held, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
+import { AT_WORK, type Asked, DONE_ELSEWHERE, OVER, type Outcome, cardOf, unreadable } from "./outcome.ts";
 import { isPlaced, misplaced, placeAt, placementOf } from "./placement.ts";
-import { type Outcome, unreadable } from "./sync.ts";
 import { misdirected } from "../../shared/src/destinations.ts";
 import { byLines, bySpaces, byWords } from "../../shared/src/lists.ts";
 import { type Choice, type Names, type Sits, apart, called as calledHere, lendable, quoted, sharedThreads } from "../../shared/src/names.ts";
@@ -38,8 +39,8 @@ const KINDS: Record<Credential["kind"] | "oauth", [label: string, methods?: stri
   oauth_client: ["Client at a provider, for everyone here"],
 };
 
-/** What becomes of a credential of each kind, as the card that is signed for it says it too. `seen` is whether code may see a key. */
-function becomes(of: keyof typeof KINDS, seen: boolean): string {
+/** What becomes of a credential of each kind at a home, as the card that is signed for it says it too. `seen` is whether code may see a key. */
+function becomes(of: keyof typeof KINDS, seen: boolean, { origin }: Home): string {
   switch (of) {
     case "bundle":
       return "It is for code to see. Code that you allow on a card can send it anywhere it may reach. CYFR sends it nowhere itself.";
@@ -50,7 +51,7 @@ function becomes(of: keyof typeof KINDS, seen: boolean): string {
     case "registry":
       return "CYFR sends it to the registry you name and nowhere else. One that only gets entries goes with GET and HEAD. A publishing key, which a registry makes for one namespace, goes with POST and PUT too: tick that below. Nobody can read it back.";
     case "oauth_client":
-      return `Everyone in this CYFR connects their accounts at this provider with it. Only an administrator stores one. Give the provider this address to send people back to: ${location.origin}/auth/oauth/callback`;
+      return `Everyone in this CYFR connects their accounts at this provider with it. Only an administrator stores one. Give the provider this address to send people back to: ${origin}/auth/oauth/callback`;
     default:
       return seen
         ? "CYFR sends it to the addresses you name. Code that you allow on a card sees it, and can send it anywhere it may reach."
@@ -60,6 +61,9 @@ function becomes(of: keyof typeof KINDS, seen: boolean): string {
 
 /** What every key begins with that the page of an account service made to publish with. */
 const PUBLISHING = "cyfr_pt_";
+
+/** Which way a provider's page brings its person back, as `vault.authorize` is told it. */
+const RETURNS = { browser: "browser", app: "native" } as const;
 
 const NO_PROVIDER = "This CYFR has no client at any provider yet. An administrator adds one first.";
 
@@ -75,9 +79,6 @@ const CHOOSE = "Choose one";
 const stored = (platform: string): string => `${CHATS[platform]?.[0]} takes ${CHATS[platform]?.[1]}. Store what is missing first: in Settings, under Credentials.`;
 /** What a token of one's own is let to: what any paired chat is. */
 const LETS = "It writes as you, to your Aqua and in any thread you sit in, and reads what comes of that. It can stop your Aqua, and refuse whatever waits for your answer. It can allow something once only where you let it in Security.";
-
-/** What is said while the home is out of reach. */
-export const RECONNECTS = "Reconnecting…";
 
 /** What became of a tool server that was signed for: it is asked what it offers after that, and may not answer. */
 const SERVED = "It is kept. Settings, under Tool servers, says whether it answers.";
@@ -130,18 +131,6 @@ function published({ args }: Asked, outcome: Outcome): [title: string, what: str
   return reason in unknown ? ["Whether this was published is not known", unknown[reason] as string] : undefined;
 }
 
-/** What became of a form: done, waiting for a signature, or closed. */
-export type Filled = { state: "done" | "signing" | "closed" };
-
-type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement;
-const field = (label: string, control: HTMLElement) => el("label", {}, el("span", {}, label), control);
-/** The same, with what it holds whatever is filled in to, and what it means to leave it empty. */
-const told = (label: string, control: HTMLElement, says: string) => {
-  const id = `told-${++count}`;
-  control.setAttribute("aria-describedby", id);
-  return el("div", { class: "told" }, field(label, control), el("small", { id }, says));
-};
-let count = 0;
 /** What each field of a credential does, for whoever does not know the word. */
 const TELLS = {
   hosts: "CYFR sends it to these servers and to no other. *.example.com is every name under example.com.",
@@ -159,10 +148,6 @@ const TELLS = {
 /** What the two addresses of a client are called, and whether what was typed for one is an address over TLS, with its path. */
 const [PAGE, EXCHANGE] = ["Its sign-in page", "Where it trades a code for tokens"];
 const isAddress = (typed: string) => URL.canParse(typed) && /^https:\/\/[^/?#]+\//.test(typed);
-/** A field for one line of text, which nothing but its person fills in. */
-const line = (attributes: Record<string, string> = {}) => el("input", { autocomplete: "off", ...attributes });
-/** A field for a secret: no keyboard learns it, and nothing checks how it is spelled. */
-const hidden = () => line({ type: "password", required: "", autocorrect: "off", autocapitalize: "none", spellcheck: "false" });
 const choice = (options: readonly Choice[]) => el("select", {}, ...apart(options).map(([value, label]) => el("option", { value }, label)));
 /** Has `select` offer `options` by what each is called: none is chosen for its person, and what they chose stays while it is there. */
 function offers(select: HTMLSelectElement, options: readonly Choice[]): void {
@@ -191,7 +176,7 @@ const ONE = "It lets in one person: whoever signs in with it first. Anyone who h
 /** Whether `host` is an address that only this computer answers at: `localhost` and every name under it, and the loopback addresses. */
 const isOwn = (host: string): boolean => host === "localhost" || host.endsWith(".localhost") || /^127(\.\d+){3}$/.test(host) || host === "[::1]";
 /** That, wherever an invitation is made or shown at such an address. */
-const warned = (): HTMLElement[] => (isOwn(new URL(location.origin).hostname) ? [el("p", { class: "warning" }, LOCAL)] : []);
+const warned = ({ origin }: Home): HTMLElement[] => (isOwn(new URL(origin).hostname) ? [el("p", { class: "warning" }, LOCAL)] : []);
 /** What the forms have of the page they are in. */
 export interface Host {
   /** Takes the application down, so that nothing of it is there while a secret is typed. */
@@ -204,67 +189,30 @@ export interface Host {
   changed(): void;
 }
 
-export class Forms {
-  readonly dialog = el("dialog", { class: "form", tabindex: "-1", "aria-labelledby": "form-title", "aria-describedby": "form-whose" });
-  readonly #confirmations: Confirmations;
+export class Forms extends FormDialog {
+  /** The home its forms are of. */
+  readonly home: Home;
   /** Whether a card waits for its person: nothing is opened over one. */
   readonly asked: () => boolean;
-  /** What became of the last thing the open form asked. */
-  readonly status = el("p", { class: "status", role: "status" });
-  /** What the kernel says of itself while a form is open: nothing of what the form asked. */
-  readonly notice = el("div", { class: "notice", role: "status", hidden: "" });
-  /** Which CYFR asks, and of which account: the kernel's own line, above whatever a form says. */
-  readonly whose = el("div", { class: "whose", id: "form-whose", role: "status" });
-  readonly guard: Guard;
   /** Says that something was done here that nothing was signed for. */
   readonly changed: () => void;
-  /** The form that is open, and who waits to hear how it ends. What a form began is finished only while it is this one. */
-  #open: { form: HTMLFormElement; resolve(filled: Filled): void; says: boolean; kept?: true } | undefined;
-  /** What stands there of something that is at work, and stays until that has ended: whether it is a publication, and whether the home is out of reach. */
-  #works: { publishes: boolean; lost: boolean } | undefined;
-
   readonly #host: Host;
 
-  constructor(confirmations: Confirmations, asked: () => boolean, guard: Guard, host: Host) {
-    [this.#confirmations, this.asked, this.guard, this.#host, this.changed] = [confirmations, asked, guard, host, () => host.changed()];
-    // A browser says a form closed after the fact: by then another may be open, and this is not its end.
-    // A second Escape closes a dialog whatever its page says: the word that something is at work comes straight back.
-    this.dialog.addEventListener("close", () => void (this.dialog.open || (this.#works ? this.works(this.#works) : this.#keeps() ? this.dialog.showModal() : this.end())));
-    // Escape closes a form before the browser says so: it is ended as it is pressed, and what it began goes no further.
-    this.dialog.addEventListener("cancel", (event) => void (this.#works || this.#unread() ? event.preventDefault() : this.end()));
-    trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<Control>("input, select, textarea, button")].filter(({ disabled }) => !disabled));
-  }
-
-  /**
-   * Whether what stands there is a word of the kernel's that only just came: one with nothing to send, within the
-   * guard's time of its coming. Nothing that was begun before it could be read closes it, by whatever key: not Escape
-   * that was on its way to what stood there before, and not Enter or Space on its `Close`, which waits for the guard
-   * too. It may be all that is ever said of how something ended, or a token that is shown this once.
-   */
-  #unread(): boolean {
-    const is = this.#open?.says === true && this.guard.holds;
-    // A browser does not let every Escape be held back, and says that the dialog closed only later: it is the word that Escape came to that is kept then, whatever the time is by then.
-    if (is && this.#open) this.#open.kept = true;
-    return is;
-  }
-
-  /** Whether the dialog that a browser closed is opened again: over a word that Escape came to before it had stood, once, or one that only just came. */
-  #keeps(): boolean {
-    const kept = this.#open?.kept === true;
-    if (this.#open) delete this.#open.kept;
-    return kept || this.#unread();
+  constructor(home: Home, asked: () => boolean, guard: Guard, host: Host) {
+    super(guard, () => host.shown());
+    [this.home, this.asked, this.#host, this.changed] = [home, asked, host, () => host.changed()];
   }
 
   /** Asks for a new secret, seals it and stores it, or for an account its person signs in to at its provider. With `entry`, for what that credential of theirs holds instead: it stays the one it is for whatever names it. Whoever opens it, the application is down before it is drawn. */
   async secret(called?: AbortSignal, entry?: string): Promise<Filled> {
     let held: Held | undefined;
     if (entry !== undefined) {
-      const before = this.#open;
-      const answer = await this.#confirmations.call("vault.list", { entry });
+      const before = this.open;
+      const answer = await this.home.call("vault.list", { entry });
       // Another form or a card came meanwhile, or the session ended: this one is opened over neither, nor after it.
-      if (called?.aborted || this.asked() || this.#open !== before) return { state: "closed" };
+      if (called?.aborted || this.asked() || this.open !== before) return { state: "closed" };
       const said = "ok" in answer && isObject(answer.ok) && isObject(answer.ok.entry) ? answer.ok.entry.entry : undefined;
-      if (!isObject(said)) return this.ask("That cannot be replaced", ("refusal" in answer ? answer.refusal : unreadable()).message, [], undefined, called);
+      if (!isObject(said)) return this.ask("That cannot be replaced", ("refusal" in answer ? answer.refusal : unreadable()).message, [], undefined, { called });
       held = said as Held;
     }
     this.#host.alone();
@@ -311,7 +259,7 @@ export class Forms {
     const more = this.guard.button("Add another", another, {}, "nothing");
     const rest = el("div");
     const chosen = () => held?.kind ?? (kind.value as keyof typeof KINDS);
-    const says = () => void (note.textContent = becomes(chosen(), seen.checked));
+    const says = () => void (note.textContent = becomes(chosen(), seen.checked, this.home));
     /** Why what is typed is no place for it in a request, or nothing. */
     const noPlace = () => (isPlaced(chosen()) ? misplaced(placementOf(placement.value), chosen()) : undefined);
     /** The place that fits what is typed so far, until its person says one: then why that is none, as they type it. */
@@ -330,7 +278,7 @@ export class Forms {
         offer();
       }
       knows.hidden = !isPublishing;
-      knows.textContent = !isPublishing ? "" : theirs === undefined ? "This CYFR does not know which registry the key is for. The page it was made on names the host." : `Keys made at ${this.#confirmations.accounts} are for ${theirs}.`;
+      knows.textContent = !isPublishing ? "" : theirs === undefined ? "This CYFR does not know which registry the key is for. The page it was made on names the host." : `Keys made at ${this.home.accounts} are for ${theirs}.`;
     };
     const asks = () => {
       const of = chosen();
@@ -421,7 +369,7 @@ export class Forms {
         if (of === "oauth") {
           if (!at.value) return { refusal: refused("setup_required", "oauth_client_required", NO_PROVIDER) };
           const asked = bySpaces.read(scopes.value, held?.scopes);
-          return this.#confirmations.call("vault.authorize", { ...as, name: named, provider: at.value, ...sent, returns: "browser", ...(asked.length > 0 ? { scopes: asked } : {}) });
+          return this.home.call("vault.authorize", { ...as, name: named, provider: at.value, ...sent, returns: RETURNS[this.home.shownIn], ...(asked.length > 0 ? { scopes: asked } : {}) });
         }
         const client = of === "oauth_client" ? { id: kept(id, held?.client?.id), sign_in_url: kept(page, held?.client?.sign_in_url), exchange_url: kept(exchange, held?.client?.exchange_url) } : undefined;
         const trades = client && (client.exchange_url === held?.client?.exchange_url ? held.destination : tradedAt(client.exchange_url));
@@ -434,16 +382,16 @@ export class Forms {
         const why = unfit(of, document);
         if (why) return { refusal: refused("invalid_argument", "secret_unfit", why) };
         const typed: Credential = { name: named, kind: of, disclosable: of === "bundle" || seen.checked, provider: kept(provider, held?.provider), ...to, ...(client ? { client } : {}) };
-        const answer = await this.#confirmations.call("vault.intake", {});
+        const answer = await this.home.call("vault.intake", {});
         if (!live() || "refusal" in answer) return answer;
         const intake = readIntake(answer.ok);
         if (!intake) return { refusal: unreadable() };
         const args = await sealedPut(intake, typed, document, as);
         // Cancelled while it was sealed: nothing of it is sent.
         if (!live()) return answer;
-        return this.#confirmations.call("vault.put", args);
+        return this.home.call("vault.put", args);
       },
-      called,
+      { called },
     );
     asks();
     if (held) opens(held);
@@ -452,33 +400,33 @@ export class Forms {
 
   /** Fills `at` with the providers an account can be connected at, while the form is open and `wanted` is so. */
   async #providers(at: HTMLSelectElement, wanted: () => boolean): Promise<void> {
-    const form = this.#open;
+    const form = this.open;
     at.replaceChildren();
-    const providers = await this.#confirmations.list("vault.providers", "providers", "provider");
-    if (this.#open !== form || !wanted()) return;
+    const providers = await readList(this.home, "vault.providers", "providers", "provider");
+    if (this.open !== form || !wanted()) return;
     at.replaceChildren(...(providers ?? []).map(({ provider }) => el("option", { value: String(provider) }, String(provider))));
     if (!providers?.length) this.status.textContent = providers ? NO_PROVIDER : "The providers could not be read. Close this and try again.";
   }
 
   /** The host of the one registry its person or this home uses that is under the host of its accounts, as an account service's own is: what that service makes keys for. */
   async #registry(): Promise<string | undefined> {
-    const answer = await this.#confirmations.call("registry.inspect", {});
+    const answer = await this.home.call("registry.inspect", {});
     const said = "ok" in answer && isObject(answer.ok) && isObject(answer.ok.registries) ? answer.ok.registries : {};
     const own = Array.isArray(said.registries) ? said.registries.map((one) => (isObject(one) ? one.address : undefined)) : [];
     const everyones = isObject(said.defaults) && Array.isArray(said.defaults.registries) ? said.defaults.registries : [];
     const hosts = [...own, ...everyones].flatMap((address) => (typeof address === "string" && URL.canParse(address) ? [new URL(address).hostname] : []));
-    const [host, ...others] = new Set(hosts.filter((one) => one.endsWith(`.${this.#confirmations.accounts}`)));
+    const [host, ...others] = new Set(hosts.filter((one) => one.endsWith(`.${this.home.accounts}`)));
     return others.length === 0 ? host : undefined;
   }
 
   /** What can be shared, who is here and which threads its person sits in, each by what it is called now, or nothing where not all of it was read. */
   async #shareable(): Promise<Shareable | undefined> {
-    const calls = this.#confirmations;
+    const { home } = this;
     const [entries, own, everyone, threads] = await Promise.all([
-      calls.list("vault.list", "entries", "entry"),
-      calls.call("athanor.get", {}),
-      calls.list("shared_thread.everyone", "everyone", "person", "people"),
-      calls.list("shared_thread.list", "threads", "thread"),
+      readList(home, "vault.list", "entries", "entry"),
+      home.call("athanor.get", {}),
+      readList(home, "shared_thread.everyone", "everyone", "person", "people"),
+      readList(home, "shared_thread.list", "threads", "thread"),
     ]);
     const mine = "ok" in own && isObject(own.ok) && isObject(own.ok.athanor) ? own.ok.athanor.person : undefined;
     if (!entries || !everyone || !threads || typeof mine !== "string") return undefined;
@@ -506,13 +454,13 @@ export class Forms {
    * named may be another, and the home's own card is signed for all who do.
    */
   async share(called?: AbortSignal): Promise<Filled> {
-    const before = this.#open;
+    const before = this.open;
     let held = await this.#shareable();
     // Another form or a card came meanwhile, or the session ended: this one is opened over neither, nor after it.
-    if (called?.aborted || this.asked() || this.#open !== before) return { state: "closed" };
-    if (!held) return this.ask("Share", "What you have and who is here could not be read. Close this and try again.", [], undefined, called);
+    if (called?.aborted || this.asked() || this.open !== before) return { state: "closed" };
+    if (!held) return this.ask("Share", "What you have and who is here could not be read. Close this and try again.", [], undefined, { called });
     const narrowed = ({ wide }: Shareable) => wide.map(([, words]) => el("li", {}, words));
-    if (held.what.length === 0) return this.ask("Share", held.wide.length > 0 ? `Nothing you have can be shared as it is. ${NARROW}` : NOTHING, held.wide.length > 0 ? [el("ul", {}, ...narrowed(held))] : [], undefined, called);
+    if (held.what.length === 0) return this.ask("Share", held.wide.length > 0 ? `Nothing you have can be shared as it is. ${NARROW}` : NOTHING, held.wide.length > 0 ? [el("ul", {}, ...narrowed(held))] : [], undefined, { called });
     const [what, person, thread] = [among(held.what), among(held.person), among(held.thread)];
     const audience = choice([["person", "One person"], ["thread", "The members of a shared thread"], ["everyone", "Everyone in this CYFR"]]);
     const [who, wide] = [el("div"), el("div")];
@@ -549,18 +497,18 @@ export class Forms {
         shows(now);
         if (is[0] === undefined || (to && is[1] === undefined)) return missing("What you chose is not there any more. Nothing was sent. Choose again.");
         if (is[0] !== was[0] || is[1] !== was[1]) return missing("What you chose is called something else by now. Nothing was sent. Look at it again, and then continue.");
-        return this.#confirmations.call("share.create", { subject: what.value, audience: to === undefined ? { everyone: {} } : of === "thread" ? { thread: to.value } : { person: to.value } });
+        return this.home.call("share.create", { subject: what.value, audience: to === undefined ? { everyone: {} } : of === "thread" ? { thread: to.value } : { person: to.value } });
       },
-      called,
+      { called },
     );
   }
 
   /** Asks which chat to pair with which bot, of those whose token its person stored, or what to call a script or an app of theirs that needs none. */
   async pair(called?: AbortSignal): Promise<Filled> {
-    const before = this.#open;
-    const entries = await this.#confirmations.list("vault.list", "entries", "entry");
+    const before = this.open;
+    const entries = await readList(this.home, "vault.list", "entries", "entry");
     // Another form or a card came meanwhile, or the session ended: this one is opened over neither, nor after it.
-    if (!entries || called?.aborted || this.asked() || this.#open !== before) return { state: "closed" };
+    if (!entries || called?.aborted || this.asked() || this.open !== before) return { state: "closed" };
     const live = (of: Credential["kind"]) => choice(entries.filter(({ kind, state }) => kind === of && state === "live").map(({ entry, name }) => [String(entry), String(name)]));
     const platform = choice([...Object.entries(CHATS).map(([app, [name]]): [string, string] => [app, name]), [OWN, "A script or app of your own"]]);
     const [bot, name, needs] = [live("chat"), el("input", { required: "", maxlength: "80", autocomplete: "off" }), el("div")];
@@ -582,44 +530,19 @@ export class Forms {
       "Whoever sends the code to your bot, or holds the token of your script, can talk to your Aqua as you.",
       [field("Chat app", platform), needs],
       async () => {
-        if (platform.value === OWN) return this.#confirmations.call("channel.create", { label: name.value.trim() });
+        if (platform.value === OWN) return this.home.call("channel.create", { label: name.value.trim() });
         if (!bot.value) return { refusal: refused("setup_required", "bot_required", stored(platform.value)) };
-        return this.#confirmations.call("channel.pair", { platform: platform.value, bot: bot.value, ...beside() });
+        return this.home.call("channel.pair", { platform: platform.value, bot: bot.value, ...beside() });
       },
-      called,
+      { called },
     );
-  }
-
-  /** Says which CYFR this is. A browser's page is of one, and another is at its own address. */
-  home(called?: AbortSignal): Promise<Filled> {
-    return this.ask("This CYFR", `${location.origin}. Another of yours is at its own address.`, [], undefined, called);
-  }
-
-  /**
-   * Says that what was signed for is being done, until it is said how it ended or it is at rest (`rests`). Its person
-   * closes it by nothing: what they went on to meanwhile would be in the way of how it ended, or have a card over it.
-   * While the home is out of reach it says that, as the bar does, and not that anything is done.
-   */
-  works(is: { publishes: boolean; lost: boolean }): void {
-    this.end("closed", false);
-    this.#works = is;
-    this.dialog.setAttribute("aria-busy", "true");
-    const title = is.lost ? RECONNECTS : "Your CYFR is doing what you signed for";
-    this.dialog.replaceChildren(this.whose, el("h2", { id: "form-title" }, title), el("p", {}, "How it ended is said here."), ...(is.publishes && !is.lost ? [el("p", {}, "Publishing can take a few minutes. Leave this tab open: you can go on in another.")] : []), this.notice);
-    if (!this.dialog.open) this.dialog.showModal();
-    this.#host.shown();
-  }
-
-  /** What was signed for is at work no longer, and nothing is said of how it ended. */
-  rests(): void {
-    if (this.#works) this.end();
   }
 
   /** Says what became of a call that was made again once its card was signed, unless another card is asked for it: what it gave where it gives something to pass on, how a publication ended (`published`), and otherwise what its answer says became of what its card was called (`signed`). Of an answer it knows no word for, it says nothing. */
   done(asked: Asked | undefined, outcome: Outcome, signed?: string): void {
     // Another card is asked for it, which says that something changed since.
     const card = cardOf(outcome);
-    if (card !== undefined && this.#confirmations.holds(card)) return;
+    if (card !== undefined && this.home.holds(card)) return;
     const release = asked?.op === "entry.publish" ? published(asked, outcome) : undefined;
     if (release) return void this.ask(...release, []);
     if ("refusal" in outcome) {
@@ -631,13 +554,14 @@ export class Forms {
       if (outcome.refusal.reason === OVER || outcome.refusal.reason === DONE_ELSEWHERE) return void this.ask(outcome.refusal.message, "", []);
       // Nor is one that is still at work: whoever does it again would have it twice.
       if (outcome.refusal.reason === AT_WORK) return void this.ask("Your CYFR is still doing this", "How it ends is not said here. In a moment, open the page again and look whether it is there, before you do it again.", []);
-      return void this.ask(isLost ? "That may have been done" : "That was not done", outcome.refusal.message, first, undefined, undefined, isLost && anew ? ["Start again", anew] : undefined);
+      return void this.ask(isLost ? "That may have been done" : "That was not done", outcome.refusal.message, first, undefined, { next: isLost && anew ? ["Start again", anew] : undefined });
     }
+    const { origin } = this.home;
     const [given = {}] = isObject(outcome.ok) ? Object.values(outcome.ok).filter(isObject) : [];
     if (asked?.op === "vault.authorize") {
       const url = String(given.url);
       if (!URL.canParse(url) || new URL(url).protocol !== "https:") return this.done(asked, { refusal: unreadable() });
-      return void this.ask(`Sign in at ${asked.args.provider}`, `Allow there what you asked for, at ${new URL(url).host}. You come back here after it.`, [], undefined, undefined, ["Continue", () => this.#confirmations.visit(url)]);
+      return void this.ask(`Sign in at ${asked.args.provider}`, `Allow there what you asked for, at ${new URL(url).host}. You come back here after it.`, [], undefined, { next: ["Continue", () => this.home.visit(url)] });
     }
     if (asked?.op === "invitation.create" && typeof given.code === "string") return this.#invited(given.code, given.expires_at);
     const said: Record<string, [title: string, what: unknown]> = {
@@ -653,32 +577,32 @@ export class Forms {
     const posts = word
       ? [
           el("p", {}, "First give the chat app these two. They are shown once."),
-          el("dl", {}, el("dt", {}, "Address"), el("dd", {}, `${location.origin}/chat/${asked?.args.platform}/${channel}`), el("dt", {}, "Verify token"), el("dd", {}, String(word))),
+          el("dl", {}, el("dt", {}, "Address"), el("dd", {}, `${origin}/chat/${asked?.args.platform}/${channel}`), el("dt", {}, "Verify token"), el("dd", {}, String(word))),
         ]
       : token
         ? [
             el("p", {}, LETS),
             el("p", {}, "What it writes, and your Aqua's answer, stand in your Daily thread of today. CYFR's README has a script that asks and hears the answer, under “A script of yours”."),
-            el("dl", {}, el("dt", {}, "Writes to"), el("dd", {}, `${location.origin}/api/v2/call/message.send`), el("dt", {}, "Hears at"), el("dd", {}, `${location.origin.replace("http", "ws")}/sync`)),
+            el("dl", {}, el("dt", {}, "Writes to"), el("dd", {}, `${origin}/api/v2/call/message.send`), el("dt", {}, "Hears at"), el("dd", {}, `${origin.replace("http", "ws")}/sync`)),
           ]
         : [];
-    if (title && what) void this.ask(title, String(what), posts, undefined, undefined, token ? this.#copies(String(token)) : undefined);
+    if (title && what) void this.ask(title, String(what), posts, undefined, { next: token ? this.#copies(String(token)) : undefined });
   }
 
   /** The key that copies `text`, which its page shows this once, as what there is to do after that. What was copied is said of the page it was pressed on: another that is open by then is told nothing of it. */
   #copies(text: string): [label: string, go: () => void] {
     return ["Copy", () => {
-      const form = this.#open?.form;
-      const says = (said: string) => void (form !== undefined && this.#open?.form === form && (this.status.textContent = said));
-      void this.#host.copy(text).then(() => says("Copied."), () => says("This browser did not let that be copied. Select it and copy it."));
+      const form = this.open;
+      const says = (said: string) => void (form !== undefined && this.open === form && (this.status.textContent = said));
+      void this.#host.copy(text).then(() => says("Copied."), () => says(`This ${this.home.shownIn} did not let that be copied. Select it and copy it.`));
     }];
   }
 
   /** Shows an invitation's link, once: with what limits it, and a key that copies it. */
   #invited(code: string, until: unknown): void {
-    const link = `${location.origin}/invite#${code}`;
+    const link = `${this.home.origin}/invite#${code}`;
     const day = Number.isSafeInteger(until) ? ` It works until ${new Date(until as number).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}.` : "";
-    void this.ask("Send them this link", "It is shown once.", [el("p", { class: "link" }, link), el("p", {}, `${ONE}${day}`), ...warned()], undefined, undefined, this.#copies(link));
+    void this.ask("Send them this link", "It is shown once.", [el("p", { class: "link" }, link), el("p", {}, `${ONE}${day}`), ...warned(this.home)], undefined, { next: this.#copies(link) });
   }
 
   /** Asks who an invitation is for, and says its link once. */
@@ -686,66 +610,12 @@ export class Forms {
     const label = el("input", { required: "", maxlength: "80", autocomplete: "off" });
     let invited: Outcome | undefined;
     const send = async () => {
-      invited = await this.#confirmations.call("invitation.create", { label: label.value.trim() });
+      invited = await this.home.call("invitation.create", { label: label.value.trim() });
       // It is there though its form was closed before the home had said so.
       if (!("refusal" in invited)) this.changed();
       return invited;
     };
-    const { state } = await this.ask("Invite someone", `You get a link to send them. ${ONE}`, [field("Who it is for", label), ...warned()], send);
+    const { state } = await this.ask("Invite someone", `You get a link to send them. ${ONE}`, [field("Who it is for", label), ...warned(this.home)], send);
     if (state === "done" && invited) this.done({ op: "invitation.create", args: {}, idem: "" }, invited);
-  }
-
-  /** Shows a page of the kernel's own with `fields` in it, which `submit` sends where there is anything to send, and resolves to how it ended. `next` is what there is to do after it. Where whoever asked for it calls it off (`called`), it closes. */
-  ask(title: string, sentence: string, fields: HTMLElement[], submit?: (live: () => boolean) => Promise<Outcome>, called?: AbortSignal, next?: [label: string, go: () => void]): Promise<Filled> {
-    this.end("closed", false);
-    this.status.textContent = "";
-    const live = () => this.#open?.form === form && this.dialog.open;
-    called?.addEventListener("abort", () => void (live() && this.end()));
-    // A page with nothing to send is only read, and its one key has the focus as it comes: a key that was pressed at what stood there before closes it no more than Escape does.
-    const close = this.guard.button(submit ? "Cancel" : "Close", () => void (live() && this.end()), { class: "safe" }, submit ? "nothing" : "guard");
-    const send = el("button", { type: "submit", class: "approve" }, "Continue");
-    const more = next ? [this.guard.button(...next, { class: "approve" }, "nothing")] : submit && fields.length > 0 ? [send] : [];
-    const form = el("form", { method: "dialog" }, ...fields, this.status, el("div", { class: "answers" }, close, ...more));
-    // A browser sends no form here: not for Enter that takes a word in a field, and not for anything else.
-    form.addEventListener("submit", (event) => event.preventDefault());
-    // A form is sent by a press of its key, or of Enter in one of its fields, where all it asks for is filled in, and by nothing else.
-    this.guard.on(send, (event) => {
-      event.preventDefault();
-      if (!submit || send.disabled || !form.reportValidity()) return;
-      // What is sent is what was there as it was sent: nothing is changed until it is answered, and only Cancel is pressed.
-      const held = [...form.querySelectorAll<Control>("input, select, textarea, button")].filter((it) => it !== close && !it.disabled);
-      for (const it of held) it.disabled = true;
-      void submit(live).catch((): Outcome => ({ refusal: refused("internal", "not_done", "That could not be done here. Nothing was sent.") })).then((outcome) => {
-        // Its answer is this form's alone: one that was closed since hears nothing of it, and neither does the next.
-        if (!live()) return;
-        for (const it of held) it.disabled = false;
-        if (!("refusal" in outcome)) return this.end("done");
-        if (outcome.refusal.class === "confirmation_required") return this.end("signing");
-        // Its card is there all the same, and was the end of what was typed for it.
-        if (outcome.refusal.reason === NOT_KEPT) for (const it of form.querySelectorAll("input")) if (it.getAttribute("type") === "password") it.value = "";
-        this.status.textContent = outcome.refusal.message;
-      });
-    }, "all", form);
-    this.dialog.replaceChildren(this.whose, el("h2", { id: "form-title" }, title), ...(sentence ? [el("p", {}, sentence)] : []), form, this.notice);
-    if (!this.dialog.open) this.dialog.showModal();
-    this.#host.shown();
-    // Where there is nothing to fill in, a key that was on its way presses nothing but this. It is not scrolled to: the form is read from its beginning.
-    if (!submit) close.focus({ preventScroll: true });
-    // A dialog that stood open gives the focus to nothing as what was in it goes: what is asked now has it, as where it opens.
-    else if (!form.contains(document.activeElement)) (form.querySelectorAll<Control>("input, select, textarea")[0] ?? close).focus({ preventScroll: true });
-    return new Promise((resolve) => void (this.#open = { form, resolve, says: !submit }));
-  }
-
-  /** Ends the open form: whoever waits is told how, and what was typed is in no field any more, shown or not. */
-  end(state: Filled["state"] = "closed", shut = true): void {
-    // Whatever it covered is bare, or it is another's place now.
-    this.guard.arm();
-    this.#open?.resolve({ state });
-    this.#open = undefined;
-    this.#works = undefined;
-    this.dialog.removeAttribute("aria-busy");
-    for (const field of this.dialog.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")) field.value = "";
-    this.dialog.replaceChildren();
-    if (shut && this.dialog.open) this.dialog.close();
   }
 }

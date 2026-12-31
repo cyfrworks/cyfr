@@ -14,7 +14,8 @@ import { el } from "./dom.ts";
 import type { Forms } from "./forms.ts";
 import { showOwn } from "./own.ts";
 import type { Browser } from "./shell.ts";
-import { type Outcome, type Seq, type Sync, unreadable } from "./sync.ts";
+import { type Outcome, unreadable } from "./outcome.ts";
+import type { Seq, Sync } from "./sync.ts";
 import { type Fault, type FromHost, LIMITS, type Page, type Saved, type ToApp, type ToHost, count, fault, isObject, isWithinAPick, readToHost } from "./wire/port.ts";
 import { type Rejection, refused } from "./wire/rejection.ts";
 
@@ -256,11 +257,14 @@ export class Bridge {
         this.#on.cards();
         return { ok: { shown: {} } };
       case "security":
-        return { ok: await showOwn(calls, forms, () => !this.#busy(), called) };
+        return { ok: await showOwn(forms, () => !this.#busy(), called) };
       case "secret_form":
         return { ok: await forms.secret(called, message.arg) };
+      case "homes":
+        // A browser's page is of one, and another is at its own address.
+        return { ok: await forms.ask("This CYFR", `${calls.origin}. Another of yours is at its own address.`, [], undefined, { called }) };
       default:
-        return { ok: await forms[({ pair_form: "pair", share_form: "share", homes: "home" } as const)[message.act]](called) };
+        return { ok: await forms[({ pair_form: "pair", share_form: "share" } as const)[message.act]](called) };
     }
   }
 

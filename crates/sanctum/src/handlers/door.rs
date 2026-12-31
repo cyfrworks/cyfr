@@ -4,13 +4,13 @@
 //! Who may come into the home, and who is in it.
 
 use arca::Lane;
+use prima::identity::directory::Name;
 use prima::json;
 use prima::task::BoxFuture;
 use prima::{OpDecl, Refusal};
 
 use crate::cards::{Arguments, Says};
 use crate::door::{account, administers, allow, deny, erasable_at};
-use crate::names::Name;
 use crate::ops::door::{DoorListArgsShow, Invitation, Member, MemberState, Rule, RuleRule};
 use crate::ops::{
     DoorAllow, DoorAllowAnswer, DoorDemote, DoorDemoteAnswer, DoorDeny, DoorDenyAnswer,
