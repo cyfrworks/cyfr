@@ -79,17 +79,36 @@ pub struct CardSettled {
 }
 
 impl CardSettled {
-    /// Whether whoever asked asks again, and is decided then: allowed, or told
-    /// that there is no such credential. One that was denied, was cancelled or
-    /// was withdrawn otherwise is answered no. One that expired is answered
-    /// nothing, and whoever asked is out of time.
-    pub fn asks_again(&self) -> bool {
-        self.allowed || self.gone
+    /// What whoever asked goes on by.
+    pub fn answer(&self) -> CardAnswer {
+        if self.expired {
+            CardAnswer::Nobody
+        } else if self.allowed || self.gone {
+            CardAnswer::AsksAgain
+        } else {
+            CardAnswer::No
+        }
     }
 }
 
-/// How long a confirmation waits for its signature.
-pub(crate) const SIGN_MS: u64 = LIFETIME_MS;
+/// What became of a card, for whoever asked and waits for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardAnswer {
+    /// It asks again, and is decided then: allowed, or told that there is no
+    /// such credential.
+    AsksAgain,
+    /// It was denied, cancelled, or withdrawn with what it was about.
+    No,
+    /// Nobody answered it in its time: neither yes nor no.
+    Nobody,
+}
+
+/// How long a card that something waits for is open, whoever asks: a run, a
+/// turn, or a call that needs a signature. One that was left for its person
+/// waits for them (`leave`).
+pub const WAITS_MS: u64 = 5 * 60 * 1_000;
+// What is signed is asked for as a request that is good for as long.
+const _: () = assert!(WAITS_MS <= LIFETIME_MS);
 /// How long a signature waits for the change it was given for, and what was
 /// allowed once for the call that asked.
 const USE_MS: u64 = 120_000;
@@ -171,6 +190,15 @@ const DENIED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("line_denied"),
     "This was not allowed.",
+);
+/// Why a call is not made that its person said nothing about: the card for it
+/// ran out, or none could be raised that whoever asks could have waited for.
+pub const UNANSWERED: Reason = Reason::new("line_unanswered");
+const NOBODY_ANSWERED: Refusal = Refusal::new(
+    Class::Timeout,
+    UNANSWERED,
+    "Nobody answered the card for this, so it was not done, and it is not asked about again in \
+     this turn. Say what is left undone.",
 );
 const ANOTHER: Refusal = Refusal::new(
     Class::Conflict,
@@ -1366,7 +1394,7 @@ fn is_confirmed(
     let (named, needs) = given_back.map_err(|why| why.at(Stage::Fresh))?;
     also.extend(needs);
     let card = CardId::mint(now, change.drawn.card);
-    let deadline = now + SIGN_MS;
+    let deadline = now + WAITS_MS;
     let kept = |also: Vec<Also>| {
         let asked = Content {
             args: asked,
@@ -3056,6 +3084,9 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
         if waits(&row) {
             return Ok(Checked::Asked(row.id));
         }
+        if row.state == CardState::Expired {
+            return Err(NOBODY_ANSWERED.into());
+        }
         let (true, Some(way)) = (allows_once(&row, now), ways.first()) else {
             return Err(DENIED.into());
         };
@@ -3070,6 +3101,10 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
         row.state = CardState::Spent;
         keep(&rows, &mut row)?;
         return Ok(Checked::Allowed(allowed));
+    }
+    let deadline = now + WAITS_MS;
+    if line.until.is_some_and(|until| until < deadline) {
+        return Err(NOBODY_ANSWERED.into());
     }
     let from = asked_from(core, (&rows, &tx.read_athanor(&own)), begun_by)?;
     let shown = shown(&core.catalog, line, &ways, (begun_by, from))?;
@@ -3098,7 +3133,7 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
         revision: 0,
         state: CardState::Open,
         verdict: None,
-        deadline: line.until,
+        deadline: Some(deadline),
         seq: 0,
     };
     raise(&rows, &mut row)?;

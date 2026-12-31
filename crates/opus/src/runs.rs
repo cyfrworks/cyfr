@@ -22,7 +22,9 @@ use prima::{
     CardId, Class, EntryRef, Generation, PersonId, Reason, Refusal, Revision, RunId, ScopeId,
     ScopeSet, Seq, StandingId, ThreadId,
 };
-use sanctum::{Admitted, CARD_SETTLED, CardSettled, Entered, Execution, Repeat, Sanctum};
+use sanctum::{
+    Admitted, CARD_SETTLED, CardAnswer, CardSettled, Entered, Execution, Repeat, Sanctum,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -51,6 +53,11 @@ pub struct RunEnded {
 pub(crate) const CLAIM_MS: u64 = 30_000;
 /// How long an attempt is its runner's between two renewals.
 pub(crate) const LEASE_MS: u64 = 180_000;
+/// How long a run may wait at cards beside the time its manifest gives it, all
+/// of its waits together: as long as the longest run may work, so that the two
+/// are the hour of the turn that waits for it. The time it waits is none of its
+/// own (`Assignment::deadline`).
+pub(crate) const AT_CARDS_MS: u64 = 30 * 60 * 1_000;
 /// How often Opus looks for attempts nobody holds any more.
 const TEND_EVERY: Duration = Duration::from_secs(1);
 /// How many ends that only the home's own list says are written down in one
@@ -463,17 +470,17 @@ impl Runs<'_> {
 
     /// Tells every run of the athanor of `tx` that waits at `card` that it
     /// ended, in the transaction that heard of it. The call that waited is made
-    /// again, and decided then, or it was answered no.
+    /// again, and decided then, or it was answered no, or by nobody.
     pub fn card_settled(
         &self,
         tx: &AthanorTx<'_, '_>,
         card: CardId,
-        asks_again: bool,
+        answer: CardAnswer,
     ) -> Result<(), Refusal> {
         if !matches!(self.opus.engine, Engine::Locus) {
             return Ok(());
         }
-        for run in rows::settle(tx, card, asks_again)? {
+        for run in rows::settle(tx, card, answer)? {
             let next = match rows::parked(tx, run)? {
                 Some(other) => rows::Told::State("parked", Some(other)),
                 None => rows::Told::State("running", None),
@@ -512,14 +519,8 @@ impl Consumer for Settled {
         let settled: CardSettled = record.read()?;
         if let Entered::Athanor(grant) = opus.sanctum.reactions().enter(tx, record)? {
             let rows = tx.athanor(&grant);
-            if settled.expired {
-                // Nobody answered, and no answer is written down. Whatever waits
-                // looks again, and finds its run out of time.
-                rows.signal(RUN_EVENTS);
-            } else {
-                opus.runs()
-                    .card_settled(&rows, settled.card, settled.asks_again())?;
-            }
+            opus.runs()
+                .card_settled(&rows, settled.card, settled.answer())?;
         }
         Ok(Reaction::Done)
     }
@@ -601,6 +602,11 @@ pub(crate) struct Assigned {
     pub(crate) token: Token,
     pub(crate) attempt: worker::Attempt,
     pub(crate) keys: AttemptKeys,
+}
+
+/// By when a run that begins now, and has `timeout_ms` for its work, is over.
+pub(crate) fn over_by(timeout_ms: u64) -> u64 {
+    now_ms() + timeout_ms + AT_CARDS_MS
 }
 
 /// How long a runner has for a run of `runnable`.
@@ -963,7 +969,7 @@ impl Opus {
         let locus = self.loci.runs_at(athanor).await.map_err(failed)?;
         let endpoint = locus.endpoint().map_err(failed)?;
         let runtime = locus.runtime().await.map_err(failed)?;
-        let deadline = now_ms() + timeout_ms(&runnable).map_err(failed)?;
+        let deadline = over_by(timeout_ms(&runnable).map_err(failed)?);
         // Whatever it was for may have ended meanwhile, and it with that.
         let given_out = self.sanctum.store().write(Lane::Normal, move |tx| {
             let home = tx.home::<OpusTables>();
@@ -1168,6 +1174,14 @@ mod tests {
     use crate::testkit::Hosts;
     use crate::testkit::locus::runtime::Runtime;
     use crate::testkit::locus::worker::{SERVICE, root};
+
+    /// Locus is told the same (`authority_wire.json`), and ends a runner that
+    /// does not keep its run's time by it.
+    #[test]
+    fn a_run_waits_at_cards_for_as_long_as_locus_is_told() {
+        let vectors = prima::testkit::vectors("authority_wire");
+        assert_eq!(vectors.section("at_cards_ms"), AT_CARDS_MS);
+    }
 
     /// The thread of the turn.
     fn thread() -> ThreadId {

@@ -119,6 +119,7 @@ async fn unread(parent: &Job, script: support::Script) -> Run {
         runner.control.clone(),
         cyfr_runner::subtree::Stop::new(),
         Arc::default(),
+        Arc::default(),
     );
     Run {
         host: Arc::new(host),

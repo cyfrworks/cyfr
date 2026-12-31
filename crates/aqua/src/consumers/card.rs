@@ -2,11 +2,13 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! `aqua.card`: tells the turn that waits at a card how its person settled
-//! it, and carries on one that ended there with nobody to ask.
+//! it, or that they did not, and carries on one that ended there with nobody to
+//! ask.
 
+use aqua_core::Settlement;
 use arca::{Consumer, ConsumerSpec, Delivered, Reaction, WriteTx};
 use prima::Refusal;
-use sanctum::{CARD_SETTLED, CardSettled, Entered};
+use sanctum::{CARD_SETTLED, CardAnswer, CardSettled, Entered};
 
 use crate::engine::Engine;
 use crate::tables::{AquaTables, CURSORS, GIVEN_UP};
@@ -31,11 +33,13 @@ impl Consumer for Settled {
             // Their yes is as old as the place of the record that says it,
             // however late this hears of it.
             let said_yes = settled.allowed.then(|| record.seq());
-            let next = engine.turns(tx, &rows).card_settled(
-                settled.card,
-                settled.asks_again(),
-                said_yes,
-            )?;
+            let outcome = match settled.answer() {
+                CardAnswer::AsksAgain => Settlement::Allowed,
+                CardAnswer::No => Settlement::Denied,
+                CardAnswer::Nobody => Settlement::Unanswered,
+            };
+            let turns = engine.turns(tx, &rows);
+            let next = turns.card_settled(settled.card, outcome, said_yes)?;
             engine.starts_after(tx, next.into_iter().collect());
         }
         Ok(Reaction::Done)

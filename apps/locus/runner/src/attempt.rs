@@ -14,8 +14,9 @@
 //!    nor the authority grants anything here: CYFR verified the one at the
 //!    attach, and decides every call under the other;
 //! 3. runs its reagent's function, the one its input (the call document,
-//!    `crate::boundary`) names, under its budget, the assignment's `timeout_ms`
-//!    and no more than what is left of its subtree's `deadline`: the
+//!    `crate::boundary`) names, for as long as the assignment's `timeout_ms`,
+//!    which goes on only while no question of its waits for its person, and no
+//!    longer than its `deadline` (`crate::time`): the
 //!    reagent's bytes are fetched by digest only when no compile of that
 //!    digest is kept (`crate::engine`), and are run only if they hash to
 //!    it. While it runs, its lease is renewed every minute (`watch`);
@@ -24,7 +25,7 @@
 //!    JSON form, whatever its type says, or `fail` with a sentence
 //!    (`crate::words`), marked `abandoned` when the runner stopped the
 //!    reagent's call and what it did is not known: for its waiter, its
-//!    service or a lost lease, or at its budget with something in doubt that
+//!    service or a lost lease, or as its time is over with something in doubt that
 //!    it, or a child of its, asked for (`Host::doubts`); or with the
 //!    status `refused` and a reason when the JSON boundary rejects the call
 //!    before the reagent runs (`End`). A result whose
@@ -39,7 +40,7 @@
 //!
 //! A reagent's child is an attempt too (`crate::subtree::Tree`), started
 //! from what its admission answered: claimed for this runner as CYFR
-//! admitted it, it does not attach. A child is stopped as a budget stops a call, closing
+//! admitted it, it does not attach. A child is stopped as the end of its time stops a call, closing
 //! `abandoned` with its own sentence, when its waiter goes or its service
 //! cancels it, and answers its waiter what its close recorded (`Answer`).
 //! One whose stop is given before it starts runs nothing: its close is all
@@ -73,6 +74,7 @@ use crate::host::{self, Caller, Keyed, Outcome, Post, Reading, now_ms};
 use crate::imports::{Run, Ticket};
 use crate::recipient::Recipient;
 use crate::relay::{Relay, Unconnected};
+use crate::time::OwnTime;
 use crate::wire::{Document, Json, request_body, scan};
 use crate::words;
 
@@ -93,6 +95,8 @@ pub struct Start {
     /// The fetches of the attempt's run, and of those it calls, that wait for
     /// a connection.
     pub unconnected: Arc<Unconnected>,
+    /// The attempt's own time, which has not begun.
+    pub time: Arc<OwnTime>,
 }
 
 /// What an attempt's runner gives it.
@@ -164,7 +168,7 @@ pub struct Host {
     /// in the order they were posted: each operation and the nonce it was
     /// posted under. A call is named as it is posted and taken off once its
     /// answer is read, so one still waiting when the attempt closes, at its
-    /// budget or a lost lease, is named as one that ended uncertain.
+    /// time's end or a lost lease, is named as one that ended uncertain.
     uncertain: std::sync::Mutex<Vec<(&'static str, String)>>,
     notes: std::sync::Mutex<std::collections::BTreeMap<&'static str, u64>>,
     /// The attempt's fetches whose answers are still to be recorded.
@@ -176,6 +180,7 @@ pub struct Host {
     /// posted.
     stop: crate::subtree::Stop,
     unconnected: Arc<Unconnected>,
+    time: Arc<OwnTime>,
 }
 
 impl Host {
@@ -185,9 +190,11 @@ impl Host {
         control: Writer,
         stop: crate::subtree::Stop,
         unconnected: Arc<Unconnected>,
+        time: Arc<OwnTime>,
     ) -> Host {
         Host {
             unconnected,
+            time,
             caller,
             relay,
             control,
@@ -472,6 +479,11 @@ impl Host {
         &self.unconnected
     }
 
+    /// The attempt's own time.
+    pub fn time(&self) -> &Arc<OwnTime> {
+        &self.time
+    }
+
     pub fn attempt(&self) -> &str {
         &self.caller.keyed.attempt.attempt
     }
@@ -621,7 +633,7 @@ enum Run_ {
     /// Its call document was refused before anything of it ran.
     CallRefused(BoundaryRefusal),
     Stopped(String),
-    /// Its budget ended.
+    /// Its time is over.
     TimedOut(String),
     /// Its stop was given before anything of it ran.
     Unbegun,
@@ -636,6 +648,7 @@ pub async fn run(start: Start, runner: Runner, stop: crate::subtree::Stop) -> (E
         runner.control.clone(),
         stop.clone(),
         start.unconnected.clone(),
+        start.time.clone(),
     ));
     let (ended, answer) = attempt(&start, &runner, &host, &stop).await;
     host.noted();
@@ -690,7 +703,11 @@ async fn attempt(
         ],
     })
     .await;
-    let budget_ms = budget_ms(assignment, now_ms());
+    let latest = assignment.deadline.saturating_sub(now_ms());
+    host.time().begins(
+        Duration::from_millis(assignment.timeout_ms),
+        Duration::from_millis(latest),
+    );
     let imports = Arc::new(Run {
         host: host.clone(),
         entry_ref: reference.clone(),
@@ -705,7 +722,7 @@ async fn attempt(
         events: crate::imports::events::Queue::new(),
         opening: Arc::new(tokio::sync::Mutex::new(())),
     });
-    // The reagent's work runs on a worker thread; its budget, lease and
+    // The reagent's work runs on a worker thread; its time, lease and
     // stop are watched here, on the runner's thread, and whichever ends
     // first ends it: the work is aborted, its store dropped with it, on
     // every way out of this attempt, its own abort included.
@@ -728,15 +745,20 @@ async fn attempt(
     );
     let mut finished = false;
     let outcome = tokio::select! {
+        // One whose caller's time is over is stopped by that too, and was
+        // stopped for its time.
+        biased;
         outcome = work.ended() => {
             finished = true;
             outcome
         }
-        () = tokio::time::sleep(Duration::from_millis(budget_ms)) => {
+        () = host.time().over() => {
+            let worked = host.time().worked().as_millis();
+            let worked = u64::try_from(worked).unwrap_or(u64::MAX);
             Run_::TimedOut(if host.unconnected().any() {
-                words::timeout_unconnected(budget_ms)
+                words::timeout_unconnected(worked)
             } else {
-                words::timeout(budget_ms)
+                words::timeout(worked)
             })
         }
         () = renewing => Run_::Stopped(words::LEASE_LOST.to_owned()),
@@ -822,15 +844,6 @@ fn left_open(assignment: &Assignment, why: &str) -> (Ended, Answer) {
         },
         Answer::failed(words::ENDED),
     )
-}
-
-/// The run's budget from `now`: its timeout, and no more than what is left
-/// of its subtree's deadline, so a queued or retried start cannot extend
-/// the subtree.
-pub fn budget_ms(assignment: &Assignment, now: u64) -> u64 {
-    assignment
-        .timeout_ms
-        .min(assignment.deadline.saturating_sub(now))
 }
 
 async fn execute(

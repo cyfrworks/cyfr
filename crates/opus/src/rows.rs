@@ -30,6 +30,8 @@ use crate::core::question::{self, Window};
 use crate::core::run::{Attempt, Node};
 use crate::core::{Asked, Line, Url};
 use crate::kept;
+use sanctum::CardAnswer;
+
 use crate::runs::{Answered, EXPIRED, Origin, RunEnd, RunEvent, RunState, RunView, UncertainPost};
 use crate::tables::{
     ADD_ATTEMPT, ADD_EVENT, ADD_HOLD, ADD_LINE, ADD_LIVE, ADD_PIN, ADD_POST, ADD_RATE, ADD_RUN,
@@ -354,7 +356,8 @@ pub(crate) fn live(home: &impl HomeLooks, run: RunId) -> Result<Option<Live>, St
     home.look(LIVE, [("run_id", Value::Text(&run))])
 }
 
-/// The attempt is given out, to be stopped at `deadline`.
+/// The attempt is given out, to be over by `deadline`, however long it waited
+/// at cards.
 pub(crate) fn give_out(home: &impl HomeRows, run: RunId, deadline: u64) -> Result<(), StoreError> {
     let run = run.to_string();
     let given = [
@@ -1423,6 +1426,7 @@ pub(crate) fn line(
         }
         "yes" => Asked::Answered { allowed: true },
         "no" => Asked::Answered { allowed: false },
+        "unanswered" => Asked::Unanswered,
         "allowed" => match row.pin {
             None => Asked::Allowed(None),
             Some(id) => {
@@ -1453,6 +1457,7 @@ pub(crate) fn decide(
         Asked::Open(card) => ("open", Some(card.to_string()), None),
         Asked::Answered { allowed: true } => ("yes", None, None),
         Asked::Answered { allowed: false } => ("no", None, None),
+        Asked::Unanswered => ("unanswered", None, None),
         Asked::Allowed(pin) => ("allowed", None, pin.as_ref().map(|pin| pin.id.clone())),
         Asked::Spent => ("spent", None, None),
         Asked::Denied => ("denied", None, None),
@@ -1515,13 +1520,18 @@ pub(crate) fn own_line(rows: &impl ScopedRead, run: RunId) -> Result<u64, StoreE
 pub(crate) fn settle(
     rows: &impl ScopedTx,
     card: CardId,
-    allowed: bool,
+    answer: CardAnswer,
 ) -> Result<Vec<RunId>, StoreError> {
     let card = card.to_string();
     let waiting = rows.many(WAITING_AT, [("card_id", Value::Text(&card))]);
     let waiting = waiting.map(named)?;
+    let state = match answer {
+        CardAnswer::AsksAgain => "yes",
+        CardAnswer::No => "no",
+        CardAnswer::Nobody => "unanswered",
+    };
     let answered = [
-        ("state", Value::Text(if allowed { "yes" } else { "no" })),
+        ("state", Value::Text(state)),
         ("card_id", Value::Text(&card)),
     ];
     rows.run(SETTLE, answered)?;

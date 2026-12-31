@@ -2022,7 +2022,8 @@ async fn a_line_is_asked_once_and_answered_by_its_person() {
         ("Always means", VERSIONS),
     ];
     assert_eq!(facts, asked);
-    assert_eq!((shown.signing, shown.deadline), (None, None));
+    let ends = home.sanctum.store().now().0 + 5 * MINUTE_MS;
+    assert_eq!((shown.signing, shown.deadline), (None, Some(ends)));
     // A line is not signed for.
     let signed = json!({ "card": card, "revision": 0, "verdict": "sign", "signed": "x" });
     assert!(home.settle(&me, raw(signed)).await.is_err());
@@ -3518,6 +3519,7 @@ async fn a_depleted_home_ends_a_card_whose_time_is_up_and_shows_what_waits() {
     let me = home.alice().await;
     let (run, person) = (RunId::mint(1, [1; 10]), person_of(&me));
     let change = asked(home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 1))).await);
+    home.clock.advance_ms(MINUTE_MS);
     let line = asked_card(home.checks(http(run, person, 1, "the reagent")).await);
     let (mut raised, mut place) = (home.cards(&me).await, 0);
     while let Some(Some(event)) = ready(raised.next()) {
@@ -3526,8 +3528,8 @@ async fn a_depleted_home_ends_a_card_whose_time_is_up_and_shows_what_waits() {
     assert_eq!(home.waiting(&me).await.len(), 2);
 
     // The confirmation's time runs out with nobody watching, and the home
-    // has no room left.
-    home.clock.advance_ms(5 * MINUTE_MS);
+    // has no room left. The line has a minute more.
+    home.clock.advance_ms(4 * MINUTE_MS);
     let store = home.sanctum.store();
     home.clock.leave_free(0);
     arca::testkit::look_at_disk(store);
@@ -3599,7 +3601,7 @@ async fn a_card_left_as_its_asker_ends_waits_for_its_person() {
     assert_eq!(
         states(&home).await,
         [
-            (anothers, CardState::Open, false),
+            (anothers, CardState::Open, true),
             (change, CardState::Open, true),
             (left, CardState::Left, false),
         ]
@@ -3627,7 +3629,7 @@ async fn a_card_left_as_its_asker_ends_waits_for_its_person() {
     assert_eq!(
         states(&home).await,
         [
-            (anothers, CardState::Open, false),
+            (anothers, CardState::Open, true),
             (change, CardState::Open, true),
         ]
     );

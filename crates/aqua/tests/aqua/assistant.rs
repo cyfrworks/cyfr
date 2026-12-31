@@ -30,7 +30,7 @@ use sanctum::{Admitted, Caller, EntryFacts, RawCall, StandingChange, StandingCha
 use serde_json::{Value, json};
 
 use super::live::{live, signs_in};
-use super::turns::{Home, calls, ended, home, home_with, lines, me, raw, says, turn};
+use super::turns::{Home, Meanwhile, calls, ended, home, home_with, lines, me, raw, says, turn};
 
 /// The call `O` of `args` as `who`, under `key`, as the Gate lets it in.
 pub(super) async fn admitted<O: Operation>(
@@ -787,6 +787,49 @@ async fn a_no_to_a_card_is_told_to_the_brain_and_nothing_is_done() {
     testing::settle(&home.sanctum, me(), CardId::mint(1, [6; 10]), true).await;
     hears(&home, "aqua.card").await;
     assert!(home.begun().is_none());
+}
+
+/// A card nobody answered in time is told to the brain as that, and never as a
+/// no: it says what is left undone. That may be known before the call that
+/// raised the card has said that it waits there.
+#[tokio::test]
+async fn a_card_that_ran_out_is_told_to_the_brain_as_nobodys_answer() {
+    for is_early in [false, true] {
+        let card = CardId::mint(1, [5; 10]);
+        let script = Scripted::default()
+            .then(ended(&calls("note-add", r#"{"body":"Milk"}"#)))
+            .then(ended(&says("Nobody answered, so the note is not kept.")));
+        let home = home(script);
+        testing::resident(&home.sanctum, me()).await;
+        let (sanctum, aqua) = (home.sanctum.clone(), home.aqua.clone());
+        let ends: Meanwhile = Box::new(move || {
+            Box::pin(async move {
+                testing::runs_out(&sanctum, me(), card).await;
+                let heard = aqua::testkit::delivers(&aqua, "aqua.card").await;
+                assert!(matches!(heard, Ok(Delivery::Passed(_))), "{heard:?}");
+            })
+        });
+        home.tool_says(&asked_on(card), ScopeSet::new());
+        let mut ends = Some(ends);
+        if let Some(ends) = ends.take_if(|_| is_early) {
+            home.before_the_answer(ends);
+        }
+        let thread = home.say("k1", "Keep a note").await;
+        home.carry().await;
+        if let Some(ends) = ends {
+            assert_eq!(home.read(me(), thread).await.last().unwrap().1, "Waiting");
+            ends().await;
+            home.carry().await;
+        }
+        assert_eq!(home.tools_asked().len(), 1);
+        let told = prima::json::write(&home.runs.started()[1].input);
+        assert!(
+            told.contains("Your person did not answer the card"),
+            "{told}"
+        );
+        assert!(!told.contains("said no to this"), "{told}");
+        assert_eq!(home.read(me(), thread).await.last().unwrap().1, "Answered");
+    }
 }
 
 #[tokio::test]

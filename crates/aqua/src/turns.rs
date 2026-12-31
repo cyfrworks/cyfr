@@ -43,7 +43,7 @@ use crate::tables::{
     NamedRow, PENDING_STEPS, Pinned, READ_BY_PROGRAMS, READ_IN_SESSION, ReadRow, SAVE_TURN,
     SESSION_NAMED, SESSION_OVER, SET_LIVE, SETTLE_STEP, SETTLED, SETTLED_TURNS, STEP_OF_CARD,
     STEP_OF_RUN, SettledRow, StepRow, TURN, ThreadKind, ThreadRow, TurnRow, UNANSWERED, Via,
-    integer, json as written, maybe,
+    integer, json as written, maybe, settled_as,
 };
 use crate::threads::{self, Threads};
 
@@ -846,7 +846,7 @@ impl Turns<'_, '_, '_> {
     /// since, from what was said in it: the same turn, at the next fence, so
     /// what they allowed it once is allowed to it.
     fn goes_on(&self, mut turn: TurnRow) -> Result<Begun, Refusal> {
-        let (call, allowed) = turn.settled.take().ok_or(NOT_DECIDED)?;
+        let (call, outcome) = turn.settled.take().ok_or(NOT_DECIDED)?;
         let mut turn = self.taken_up(turn)?;
         // Their person has just answered it.
         turn.state.watched = true;
@@ -854,7 +854,7 @@ impl Turns<'_, '_, '_> {
         let carrying = Carrying::of(&turn);
         let settled = TurnEvent::CardSettled {
             call: CallId(call),
-            outcome: settlement(allowed),
+            outcome,
         };
         self.take(turn, None, vec![settled])?;
         Ok(Begun { carrying, held })
@@ -1132,18 +1132,18 @@ impl Turns<'_, '_, '_> {
     /// Their yes is a new asking, with the place it has among the home's
     /// records, where they `said_yes`: one from before their account was closed takes up nothing,
     /// however late it is heard. Their no is none, nor is a card that was
-    /// withdrawn or ran out, though what it asked is asked again (`asks_again`):
-    /// the turn is told, and is as old as it was.
+    /// withdrawn or ran out, though what it asked is asked again: the turn is
+    /// told what became of it (`outcome`), and is as old as it was.
     pub(crate) fn card_settled(
         &self,
         card: CardId,
-        asks_again: bool,
+        outcome: Settlement,
         said_yes: Option<Seq>,
     ) -> Result<Option<Begun>, Refusal> {
         let id = card.to_string();
         let asked: Option<StepRow> = self.rows.one(STEP_OF_CARD, [("card", Value::Text(&id))])?;
         let Some((turn, Some(call))) = asked.map(|step| (step.turn, step.call)) else {
-            self.settled_early(card, asks_again)?;
+            self.settled_early(card, outcome)?;
             return Ok(None);
         };
         let mut turn = self.turn(turn)?;
@@ -1163,7 +1163,7 @@ impl Turns<'_, '_, '_> {
             turn.record = said_yes.unwrap_or(turn.record);
             let settled = TurnEvent::CardSettled {
                 call: CallId(call),
-                outcome: settlement(asks_again),
+                outcome,
             };
             let turn = self.take(turn, None, vec![settled])?;
             return self.carried_on(turn);
@@ -1171,7 +1171,7 @@ impl Turns<'_, '_, '_> {
         if turn.state.phase != Phase::Ended(EndReason::Waiting) || turn.settled.is_some() {
             return Ok(None);
         }
-        turn.settled = Some((call, asks_again));
+        turn.settled = Some((call, outcome));
         turn.since = self.rows.now().0;
         turn.record = said_yes.unwrap_or(turn.record);
         self.save(&turn)?;
@@ -1181,7 +1181,7 @@ impl Turns<'_, '_, '_> {
     /// Keeps how `card` was settled, of which no step says that it waits
     /// there, while a call is being made that may yet say so: the card was
     /// raised for it, and its answer is on its way.
-    fn settled_early(&self, card: CardId, allowed: bool) -> Result<(), Refusal> {
+    fn settled_early(&self, card: CardId, outcome: Settlement) -> Result<(), Refusal> {
         if !self.is_calling()? {
             return Ok(());
         }
@@ -1190,7 +1190,7 @@ impl Turns<'_, '_, '_> {
         if kept.is_none() {
             let row = [
                 ("card_id", Value::Text(&id)),
-                ("allowed", integer(allowed.into())),
+                ("settled_as", Value::Text(settled_as(outcome))),
                 ("at", integer(self.rows.now().0)),
             ];
             self.rows.run(ADD_SETTLED, row)?;
@@ -1211,14 +1211,14 @@ impl Turns<'_, '_, '_> {
 
     /// How `card` was settled before now, if it was: it is taken from where
     /// it was kept.
-    fn settled_before(&self, card: CardId) -> Result<Option<bool>, Refusal> {
+    fn settled_before(&self, card: CardId) -> Result<Option<Settlement>, Refusal> {
         let id = card.to_string();
         let of = [("card", Value::Text(&id))];
         let kept: Option<SettledRow> = self.rows.one(SETTLED, of)?;
         if kept.is_some() {
             self.rows.run(DROP_SETTLED, of)?;
         }
-        Ok(kept.map(|SettledRow(allowed)| allowed))
+        Ok(kept.map(|SettledRow(outcome)| outcome))
     }
 
     /// Whoever carries `turn` on from here, if nobody does yet: it goes on,
@@ -1613,14 +1613,11 @@ impl Turns<'_, '_, '_> {
                 waiting.extend(self.commit(&turn, decision, card)?);
             }
             // Its person was quicker than the answer that says it waits.
-            if let (Some((call, _)), Some(allowed)) = (raised, early) {
+            if let (Some((call, _)), Some(outcome)) = (raised, early) {
                 if turn.state.phase == Phase::Ended(EndReason::Waiting) {
-                    turn.settled = Some((call.0, allowed));
+                    turn.settled = Some((call.0, outcome));
                 } else {
-                    let settled = TurnEvent::CardSettled {
-                        call,
-                        outcome: settlement(allowed),
-                    };
+                    let settled = TurnEvent::CardSettled { call, outcome };
                     waiting.push_front((settled, None));
                 }
             }
@@ -1911,7 +1908,7 @@ impl Turns<'_, '_, '_> {
             ("brain_unheard", integer(turn.unheard)),
             ("crew_revisions", Value::Text(&crew)),
             ("settled_call", Value::Null),
-            ("settled_allowed", Value::Null),
+            ("settled_as", Value::Null),
             ("stopped_by", Value::Null),
             ("at", integer(turn.since)),
             ("record", integer(turn.record.0)),
@@ -1946,8 +1943,8 @@ impl Turns<'_, '_, '_> {
                 maybe(settled.map(|(call, _)| call.as_str())),
             ),
             (
-                "settled_allowed",
-                settled.map_or(Value::Null, |(_, allowed)| integer((*allowed).into())),
+                "settled_as",
+                maybe(settled.map(|(_, how)| settled_as(*how))),
             ),
             ("stopped_by", maybe(stopped_by.as_deref())),
             ("at", integer(turn.since)),
@@ -1957,14 +1954,6 @@ impl Turns<'_, '_, '_> {
         self.rows.run(SAVE_TURN, row)?;
         self.rows.signal(EVENTS);
         Ok(())
-    }
-}
-
-fn settlement(allowed: bool) -> Settlement {
-    if allowed {
-        Settlement::Allowed
-    } else {
-        Settlement::Denied
     }
 }
 

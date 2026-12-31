@@ -6,7 +6,7 @@
 //! gives up on a slow child waits for the earliest of its deadlines with
 //! it. A run has one sleep at a time: a second while one is pending is
 //! refused, in its first poll. A sleep takes no permit: it posts nothing.
-//! It waits at most the node's timeout, which ends the run first.
+//! It waits at most the node's timeout.
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;

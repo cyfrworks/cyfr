@@ -636,8 +636,9 @@ impl Home {
             return Some(store.now());
         }
         let runs = self.opus.next_wake().await.unwrap_or(Some(store.now()));
+        let cards = self.sanctum.next_wake().await.unwrap_or(Some(store.now()));
         let upkeep = store.upkeep().map(|upkeep| upkeep.due);
-        runs.into_iter().chain(upkeep).min()
+        runs.into_iter().chain(cards).chain(upkeep).min()
     }
 }
 

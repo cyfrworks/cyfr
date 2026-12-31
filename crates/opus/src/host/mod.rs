@@ -40,7 +40,7 @@ use prima::locus::envelope::Retry;
 use prima::locus::host_api::{CallFields, Callback, Pin};
 use prima::{Actor, CardId, Class, Generation, PersonId, Reason, Refusal, RunId, ScopeId};
 use sanctum::cards::{Allowed, Checked, Fact, Line, LineKind};
-use sanctum::{Execution, Reader, SHARE_USED_UP, Sanctum, asking};
+use sanctum::{Execution, Reader, SHARE_USED_UP, Sanctum, UNANSWERED, asking};
 
 use crate::core::run::Event;
 use crate::core::{self, Asked, Standing};
@@ -361,7 +361,8 @@ fn by_number(error: &'static str, ask_no: u64) -> Answer {
 /// already holds.
 fn standing_answer(standing: &Standing, ask_no: u64) -> Option<Answer> {
     Some(match standing {
-        Standing::Waiting => by_number("asked", ask_no),
+        // Whoever waits for the answer is told there that nobody gave one.
+        Standing::Waiting | Standing::Unanswered => by_number("asked", ask_no),
         Standing::Denied => by_number("line_denied", ask_no),
         Standing::Spent => by_number("spent", ask_no),
         Standing::Mismatch => by_number("call_mismatch", ask_no),
@@ -376,7 +377,7 @@ struct Asker<'a, 't, 'x> {
     run: &'a rows::Run,
     person: PersonId,
     fence: Generation,
-    /// When its runner stops it, and so how long it waits for an answer.
+    /// By when it is over, however long it waited for answers.
     deadline: Option<u64>,
     runnable: &'a Runnable,
     /// Whether its attempt was shown a credential, and what the teller has
@@ -433,6 +434,9 @@ fn asks(tx: &WriteTx<'_>, by: &Asker<'_, '_, '_>, guarded: Guarded) -> Result<Ve
         // Nobody said no to it, so nothing is written down: whoever asks
         // under the number again is decided anew.
         Checked::Refused(why) if why.reason == SHARE_USED_UP => return Ok(Verdict::Refused(why)),
+        Checked::Refused(why) if why.reason == UNANSWERED => {
+            (Asked::Unanswered, Verdict::Refused(why))
+        }
         Checked::Refused(why) => (Asked::Denied, Verdict::Refused(why)),
     };
     rows::decide(rows, run.id, ask_no, &core::Line { digest, state })?;
@@ -477,6 +481,7 @@ fn decide(
     match asks(tx, &of.asker(live, runnable, looked), guarded)? {
         Verdict::Allowed(allowed) => Ok((Some(allowed), None)),
         Verdict::Asked(_) => answered(by_number("asked", ask_no)),
+        Verdict::Refused(why) if why.reason == UNANSWERED => answered(by_number("asked", ask_no)),
         // Nobody said no: there is no credential to say it of.
         Verdict::Refused(why) if credential && why.class == Class::NotFound => {
             answered(match moved {

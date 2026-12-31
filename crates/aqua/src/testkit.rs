@@ -60,6 +60,10 @@ pub const BEFORE_RIGHTS: &str = "
     ALTER TABLE aqua_messages DROP COLUMN standing_rev;
     ALTER TABLE aqua_turns DROP COLUMN standing_rev;
     ALTER TABLE aqua_turns DROP COLUMN began_after;
+    ALTER TABLE aqua_turns DROP COLUMN settled_as;
+    ALTER TABLE aqua_turns ADD COLUMN settled_allowed INTEGER;
+    ALTER TABLE aqua_settled DROP COLUMN settled_as;
+    ALTER TABLE aqua_settled ADD COLUMN allowed INTEGER NOT NULL DEFAULT 0;
     DELETE FROM migrations WHERE domain = 'aqua_' AND number >= 9;
 ";
 
@@ -235,7 +239,7 @@ arca::statements! { Older;
 }
 
 /// The columns that later migrations give a table those leave.
-const ADDED_SINCE: [&str; 8] = [
+const ADDED_SINCE: [&str; 9] = [
     "stopped_at",
     "waits",
     "record",
@@ -244,6 +248,7 @@ const ADDED_SINCE: [&str; 8] = [
     "handed_out",
     "standing_rev",
     "began_after",
+    "settled_as",
 ];
 
 /// A table that a later migration makes.

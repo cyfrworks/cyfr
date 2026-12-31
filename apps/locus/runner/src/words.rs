@@ -47,18 +47,21 @@ pub const UNWATCHED_ASK: &str =
 /// What a guarded call is answered when the person said no to its line.
 pub const LINE_DENIED: &str = "The person answered no to this call";
 
+/// What a guarded call is answered when nobody answered its question.
+pub const UNANSWERED: &str = "Nobody answered the card for this, so it was not done";
+
 /// The uncertain end of a call never asked again.
 pub const UNCERTAIN: &str = "The call's answer was lost and its effect is unknown";
 
-/// A run past its budget.
-pub fn timeout(budget_ms: u64) -> String {
-    prima::locus::host_api::out_of_time(budget_ms)
+/// A run whose time is over once it worked for `worked_ms`.
+pub fn timeout(worked_ms: u64) -> String {
+    prima::locus::host_api::out_of_time(worked_ms)
 }
 
-/// A run stopped past its budget while a request of its, or of a run it called,
+/// A run stopped as its time was over while a request of its, or of a run it called,
 /// waited for a connection.
-pub fn timeout_unconnected(budget_ms: u64) -> String {
-    let timeout = timeout(budget_ms);
+pub fn timeout_unconnected(worked_ms: u64) -> String {
+    let timeout = timeout(worked_ms);
     format!(
         "{timeout} while a request waited for a connection: this run and those \
          beside it had as many open as they may"

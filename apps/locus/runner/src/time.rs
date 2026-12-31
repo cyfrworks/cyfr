@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! How long a run works. A run has the time its manifest gives it, and the
+//! time a person takes to answer is none of that: while a question of its
+//! waits (`crate::imports::ask`), its own time stands still, and so does that
+//! of the run that called it, up to the root. What runs beside it goes on.
+//!
+//! A run is over at its assignment's `deadline` all the same, however long it
+//! waited: CYFR sets that so much later than the run's own time as it may wait
+//! at cards altogether. And it is over with the run that called it.
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::sync::watch;
+use tokio::time::{Instant, sleep_until};
+
+/// A run's own time. It has none until it `begins`.
+pub struct OwnTime {
+    kept: watch::Sender<Kept>,
+    /// Of the run that called this one, and waits for it.
+    caller: Option<Arc<OwnTime>>,
+}
+
+#[derive(Clone, Copy)]
+struct Kept {
+    /// How long it has in all, and what of that was left at `from`.
+    whole: Duration,
+    left: Duration,
+    from: Instant,
+    /// How many questions wait, its own and those of what it called: while
+    /// there is one, nothing goes from what is left.
+    waits: usize,
+    /// When it is over, whatever is left.
+    latest: Instant,
+}
+
+impl Kept {
+    fn left(&self, now: Instant) -> Duration {
+        if self.waits > 0 {
+            return self.left;
+        }
+        self.left
+            .saturating_sub(now.saturating_duration_since(self.from))
+    }
+}
+
+impl Default for OwnTime {
+    fn default() -> OwnTime {
+        let now = Instant::now();
+        OwnTime {
+            kept: watch::Sender::new(Kept {
+                whole: Duration::ZERO,
+                left: Duration::ZERO,
+                from: now,
+                waits: 0,
+                latest: now,
+            }),
+            caller: None,
+        }
+    }
+}
+
+impl OwnTime {
+    /// That of a run which the run of `caller` calls.
+    pub fn called_by(caller: &Arc<OwnTime>) -> OwnTime {
+        OwnTime {
+            caller: Some(caller.clone()),
+            ..OwnTime::default()
+        }
+    }
+
+    /// The run begins its work: it has `whole` for it, and is over within
+    /// `latest`.
+    pub fn begins(&self, whole: Duration, latest: Duration) {
+        let now = Instant::now();
+        self.kept.send_modify(|kept| {
+            (kept.whole, kept.left, kept.from) = (whole, whole, now);
+            kept.latest = now + latest;
+        });
+    }
+
+    /// How long it was at work by now.
+    pub fn worked(&self) -> Duration {
+        let kept = *self.kept.borrow();
+        kept.whole - kept.left(Instant::now())
+    }
+
+    /// Ends once the run is over: its own time is, or its `deadline`'s, or that
+    /// of the run that called it.
+    pub fn over(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(async {
+            let mut kept = self.kept.subscribe();
+            let own = async {
+                loop {
+                    let now = *kept.borrow_and_update();
+                    let ends = match now.waits {
+                        0 => now.latest.min(now.from + now.left),
+                        _ => now.latest,
+                    };
+                    tokio::select! {
+                        () = sleep_until(ends) => return,
+                        // The sender is this very time.
+                        _ = kept.changed() => {}
+                    }
+                }
+            };
+            match &self.caller {
+                Some(caller) => tokio::select! {
+                    () = own => {}
+                    () = caller.over() => {}
+                },
+                None => own.await,
+            }
+        })
+    }
+
+    /// A question of the run waits for its person, until what is answered is
+    /// dropped.
+    pub fn stands_still(self: &Arc<OwnTime>) -> StandsStill {
+        let now = Instant::now();
+        for time in self.up_to_the_root() {
+            time.kept.send_modify(|kept| {
+                kept.left = kept.left(now);
+                kept.waits += 1;
+            });
+        }
+        StandsStill(self.clone())
+    }
+
+    fn up_to_the_root(&self) -> impl Iterator<Item = &OwnTime> {
+        std::iter::successors(Some(self), |time| time.caller.as_deref())
+    }
+}
+
+/// A question that waits (`OwnTime::stands_still`).
+pub struct StandsStill(Arc<OwnTime>);
+
+impl Drop for StandsStill {
+    fn drop(&mut self) {
+        let now = Instant::now();
+        for time in self.0.up_to_the_root() {
+            time.kept.send_modify(|kept| {
+                kept.waits -= 1;
+                if kept.waits == 0 {
+                    kept.from = now;
+                }
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::time::{advance, timeout};
+
+    use super::*;
+
+    const S: Duration = Duration::from_secs(1);
+    const FAR: Duration = Duration::from_secs(1_830);
+
+    fn begun(whole: Duration) -> Arc<OwnTime> {
+        let time = Arc::new(OwnTime::default());
+        time.begins(whole, FAR);
+        time
+    }
+
+    /// How long from now until `time` is over.
+    async fn left(time: &OwnTime) -> Duration {
+        let now = Instant::now();
+        time.over().await;
+        now.elapsed()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_run_has_what_was_left_of_its_time_once_it_is_answered() {
+        let time = begun(30 * S);
+        advance(10 * S).await;
+        let waits = time.stands_still();
+        // Four minutes and a half, and it is not over.
+        assert!(timeout(270 * S, time.over()).await.is_err());
+        assert_eq!(time.worked(), 10 * S);
+        drop(waits);
+        assert_eq!(left(&time).await, 20 * S);
+        assert_eq!(time.worked(), 30 * S);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn two_questions_at_once_are_one_wait() {
+        let time = begun(30 * S);
+        let first = time.stands_still();
+        advance(60 * S).await;
+        let second = time.stands_still();
+        advance(60 * S).await;
+        drop(first);
+        advance(60 * S).await;
+        assert_eq!(time.worked(), Duration::ZERO);
+        drop(second);
+        assert_eq!(left(&time).await, 30 * S);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn whoever_waits_for_the_run_that_asks_stands_still_and_nobody_beside_it() {
+        let root = begun(30 * S);
+        let [asks, beside] = [(); 2].map(|()| {
+            let called = Arc::new(OwnTime::called_by(&root));
+            called.begins(20 * S, FAR);
+            called
+        });
+        let waits = asks.stands_still();
+        advance(15 * S).await;
+        assert_eq!(root.worked(), Duration::ZERO);
+        assert_eq!(asks.worked(), Duration::ZERO);
+        assert_eq!(beside.worked(), 15 * S);
+        assert_eq!(left(&beside).await, 5 * S);
+        drop(waits);
+        assert_eq!(left(&asks).await, 20 * S);
+        assert_eq!(left(&root).await, 10 * S);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_run_is_over_with_the_one_that_called_it() {
+        let root = begun(10 * S);
+        advance(4 * S).await;
+        let called = OwnTime::called_by(&root);
+        called.begins(30 * S, FAR);
+        assert_eq!(left(&called).await, 6 * S);
+        assert_eq!(called.worked(), 6 * S);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn nobody_waits_past_the_latest_there_is() {
+        let time = Arc::new(OwnTime::default());
+        time.begins(30 * S, 90 * S);
+        advance(10 * S).await;
+        let _waits = time.stands_still();
+        assert_eq!(left(&time).await, 80 * S);
+        assert_eq!(time.worked(), 10 * S);
+    }
+}

@@ -47,6 +47,7 @@ mod names;
 #[path = "gen.rs"]
 pub mod ops;
 pub mod outward;
+mod overdue;
 mod people;
 mod ports;
 mod projection;
@@ -73,7 +74,9 @@ mod witness;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use arca::{AthanorGrant, AthanorRead, Consumer, SeatCheck, SecurityCap, Store, Tx, WriteTx};
+use arca::{
+    AthanorGrant, AthanorRead, Consumer, SeatCheck, SecurityCap, Store, Tx, WallTime, WriteTx,
+};
 use prima::digest::Digest;
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Exit, Tasks, Token};
@@ -89,7 +92,7 @@ pub use custody::{
     ANSWER_TOO_LARGE, ANSWER_UNMASKABLE, Attach, Attached, Custody, Disclosed, Floor, GrantCode,
     GrantStep, MacScheme, Masked, PresentedMac, Raw, Reader, Recipient, Relayed, Upgrade, Verified,
 };
-pub use deck::{CARD_SETTLED, CardSettled};
+pub use deck::{CARD_SETTLED, CardAnswer, CardSettled, UNANSWERED, WAITS_MS};
 pub use devices::{Asking, Connection, DEVICES, Devices, Greeted, LetIn, Proving, Stands, Waits};
 pub use events::{
     ATHANOR_FOLLOW, ATHANOR_PURGING, AUTHORITY_REDUCED, PERSON_RESUMED, SEAT_CHANGED,
@@ -508,8 +511,8 @@ impl Sanctum {
     /// Starts Sanctum's own consumers of the records they are owed. What
     /// nobody reads any more is looked for, and so is what the directory says
     /// of the accounts that are here and what its registry calls each. A
-    /// card, a code and a session each end at their time when they are next
-    /// looked at.
+    /// card ends at its time by itself; a code and a session each end at theirs
+    /// when they are next looked at.
     pub fn start(&self) {
         self.consumes(purge::Purge {
             core: self.core.clone(),
@@ -527,6 +530,11 @@ impl Sanctum {
         };
         self.tasks.run("sanctum.retention", Box::new(sweeps));
         let core = self.core.clone();
+        let cards = move |token| -> BoxFuture<'static, Exit> {
+            Box::pin(overdue::watches(core.clone(), token))
+        };
+        self.tasks.run("sanctum.cards", Box::new(cards));
+        let core = self.core.clone();
         let follows = move |token| -> BoxFuture<'static, Exit> {
             Box::pin(people::follows(core.clone(), token))
         };
@@ -536,6 +544,12 @@ impl Sanctum {
             Box::pin(names::follows(core.clone(), token))
         };
         self.tasks.run("sanctum.names", Box::new(names));
+    }
+
+    /// When Sanctum next has something to do though nobody asks it, which may
+    /// have passed: the first open card ends then. None where none is open.
+    pub async fn next_wake(&self) -> Result<Option<WallTime>, Refusal> {
+        overdue::next(&self.core).await
     }
 
     /// Hands `consumer` the records it is owed for as long as the home is

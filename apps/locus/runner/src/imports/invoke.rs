@@ -57,6 +57,7 @@ use crate::control::{Event, Meta};
 use crate::host::{Keyed, Outcome, Reading, nonce};
 use crate::relay::Unconnected;
 use crate::subtree::{Stop, StopOnDrop, Unstarted};
+use crate::time::OwnTime;
 use crate::wire::{Document, Json, read, request_body, scan};
 use crate::words;
 
@@ -408,6 +409,7 @@ async fn admitted(
         keyed,
         child: true,
         unconnected: Unconnected::called_by(run.host.unconnected()).into(),
+        time: OwnTime::called_by(run.host.time()).into(),
     }))
 }
 

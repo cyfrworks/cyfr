@@ -124,9 +124,9 @@ fn each_case_there_is_is_played() {
 }
 
 /// It was there to be waited for, and cannot be read when something wakes
-/// whoever waits: the disk is full.
+/// whoever waits: the disk is full. Nobody can say then that nobody answered.
 #[tokio::test]
-async fn an_answer_that_cannot_be_read_now_is_none() {
+async fn an_answer_that_cannot_be_read_now_is_not_one_that_nobody_gave() {
     let lines = vec![LineAnswer::Ask(card())];
     let (home, mut worker) = home(lines, FakeCustody::default()).await;
     holds_asker(&home).await;
@@ -147,7 +147,9 @@ async fn an_answer_that_cannot_be_read_now_is_none() {
     };
     tokio::time::pause();
     let began = tokio::time::Instant::now();
-    tokio::join!(plays(&mut runner, "unavailable"), full);
+    let wait = case("unavailable").args;
+    let (waited, ()) = tokio::join!(runner.call(Callback::QuestionWait, &wait), full);
+    assert_eq!(waited.refused().0, "unavailable");
     assert_eq!(began.elapsed().as_secs(), 1);
 }
 
@@ -244,61 +246,115 @@ pub(super) async fn left(home: &Home, browser: &sanctum::Caller) -> sanctum::ops
         .expect("a card is left")
 }
 
-/// Whoever watches a run is shown on its card when the run is stopped.
-#[tokio::test]
-async fn a_card_of_a_run_says_when_the_run_is_stopped() {
-    let (home, mut worker, browser) = live().await;
-    let run = home.start_as(&browser, None, ASKER, "api#go", json!({}));
-    let run = run.await.unwrap();
-    let started = worker.started.recv().await.unwrap();
-    let mut runner = Runner::of(&home.opus, &started, "run_one");
-    assert_eq!(runner.attach(&started).await, answer("{}"));
-    let asks = drops(1, "users");
-    drop(runner.call(Callback::QuestionAsk, &asks).await);
+const NOBODY: &str = r#"{"answer":{"none":"unavailable"}}"#;
+
+/// The card that `run` waits at, as its person is shown it.
+async fn shown(home: &Home, browser: &sanctum::Caller, run: RunId) -> sanctum::ops::system::Card {
     let RunState::Parked(card) = home.run(run).await.unwrap().state else {
         panic!("it waits at a card")
     };
-    let card = crate::support::raised(&home.sanctum, &browser, card).await;
-    assert_eq!(card.deadline, Some(started.assignment.deadline));
+    crate::support::raised(&home.sanctum, browser, card).await
 }
 
-/// A card that ran out was answered by nobody. What waits at it is told that
-/// there is no answer, and never a no: as the card expires, and however late it
-/// asks.
+/// Renews `runner`'s lease each minute for `minutes` of the home's clock.
+async fn passes(home: &Home, runner: &mut Runner, minutes: u64) {
+    let renew = format!(r#"{{"attempts":["{}"]}}"#, runner.attempt.attempt);
+    for _ in 0..minutes {
+        home.clock.advance_ms(60_000);
+        let renewed = runner.call(Callback::Renew, &renew).await;
+        assert_eq!(renewed.kind(), "ok", "{renewed:?}");
+    }
+}
+
+/// A run with half a minute of its own has its person asked for five, and its
+/// card says that. It is over so much later than its own time as it may wait at
+/// cards.
 #[tokio::test]
-async fn a_card_that_ran_out_is_nobodys_no() {
-    use sanctum::ops::{SystemCards, SystemHandlers};
-    let (home, mut worker, _) = live().await;
-    let behind = crate::support::now_ms() - home.clock.now().0;
-    home.clock.advance_ms(behind);
-    // That is longer than a session lasts.
-    let browser = crate::support::signed_in(&home.sanctum).await.0;
+async fn a_card_of_a_run_is_open_for_five_minutes_however_short_the_run_is() {
+    let (home, mut worker, browser) = live().await;
+    let began = home.clock.now().0;
     let run = home.start_as(&browser, None, ASKER, "api#go", json!({}));
     let run = run.await.unwrap();
     let started = worker.started.recv().await.unwrap();
+    assert_eq!(started.assignment.timeout_ms, 30_000);
+    let over = started.assignment.deadline - crate::support::now_ms();
+    assert!((1_825_000..=1_830_000).contains(&over), "{over}");
     let mut runner = Runner::of(&home.opus, &started, "run_one");
     assert_eq!(runner.attach(&started).await, answer("{}"));
     drop(runner.call(Callback::QuestionAsk, &drops(1, "users")).await);
-    let every = serde_json::value::to_raw_value(&json!({})).unwrap();
-    let every = sanctum::RawSubject(every.into());
-    let shown = home.sanctum.gate().open::<SystemCards>(&browser, every);
-    let shown = SystemHandlers::cards(&*home.sanctum, shown.await.unwrap(), None);
-    let mut shown = shown.await.unwrap();
-    assert_eq!(json!(shown.next().await.unwrap().data.state), json!("open"));
-    let none = r#"{"answer":{"none":"unavailable"}}"#;
-    let wait = r#"{"ask_no":1,"max_wait_ms":2000}"#;
-    let left = started.assignment.deadline - home.clock.now().0;
-    let (waited, expired) = tokio::join!(runner.call(Callback::QuestionWait, wait), async {
-        home.clock.advance_ms(left);
-        shown.next().await.unwrap().data
+    let card = shown(&home, &browser, run).await;
+    assert_eq!(card.deadline, Some(began + sanctum::WAITS_MS));
+}
+
+/// A card that ran out was answered by nobody, though no page is open to show
+/// it: what waits at it is told that there is no answer, and never a no, however
+/// late it asks. Its run goes on, and may ask anew.
+#[tokio::test]
+async fn a_card_that_ran_out_is_nobodys_no_though_nobody_has_a_page_open() {
+    let (home, mut worker, browser) = live().await;
+    home.sanctum.start();
+    let (_ends, watches) = home.tasks.take("sanctum.cards").expect("cards end");
+    tokio::spawn(watches);
+    let (run, mut runner) = watched(&home, &mut worker, &browser).await;
+    drop(runner.call(Callback::QuestionAsk, &drops(1, "users")).await);
+    let page = super::pin(2, "https://page.test/");
+    let asked = runner.call(Callback::EgressPin, &page).await;
+    assert_eq!(asked.refused().0, "asked");
+    passes(&home, &mut runner, 4).await;
+    let short = |ask_no| format!(r#"{{"ask_no":{ask_no},"max_wait_ms":20}}"#);
+    let waited = runner.call(Callback::QuestionWait, &short(1)).await;
+    assert_eq!(waited, answer(r#"{"pending":true}"#));
+    tokio::join!(plays(&mut runner, "unavailable"), async {
+        home.clock.advance_ms(60_000);
     });
-    assert_eq!(json!(expired.state), json!("expired"));
-    assert_eq!(waited, answer(none));
-    // Asked again it is told the same, and its run goes on until it is stopped.
-    let again = runner.call(Callback::QuestionWait, wait).await;
-    assert_eq!(again, answer(none));
-    let state = home.run(run).await.unwrap().state;
-    assert!(matches!(state, RunState::Parked(_)), "{state:?}");
+    let waited = runner.call(Callback::QuestionWait, &short(2)).await;
+    assert_eq!(waited, answer(NOBODY));
+    assert_eq!(home.run(run).await.unwrap().state, RunState::Running);
+
+    // The same call again is answered the same. A new one is a new question.
+    let again = runner.call(Callback::QuestionAsk, &drops(1, "users")).await;
+    assert_eq!(again, answer(NOBODY));
+    let again = runner.call(Callback::EgressPin, &page).await;
+    assert_eq!(again.refused().0, "asked");
+    let waited = runner.call(Callback::QuestionWait, &short(2)).await;
+    assert_eq!(waited, answer(NOBODY));
+    let anew = runner.call(Callback::QuestionAsk, &drops(3, "users")).await;
+    assert_eq!(anew, answer(r#"{"pending":true}"#));
+    let card = shown(&home, &browser, run).await;
+    super::answers(&home, &browser, (card.card, card.revision), "allow_once").await;
+    let wait = r#"{"ask_no":3,"max_wait_ms":20000}"#;
+    let waited = runner.call(Callback::QuestionWait, wait).await;
+    assert_eq!(waited, answer(ALLOWED));
+}
+
+/// Nobody is asked by a run that would be over before they had their five
+/// minutes. It is told as if nobody had answered, and what is always allowed is
+/// let on all the same.
+#[tokio::test]
+async fn a_run_asks_nobody_it_could_not_wait_for() {
+    let (home, mut worker, _) = live().await;
+    // By the home's clock the run has gone on for twenty-five minutes as it
+    // begins: it is over in five and a half.
+    let behind = crate::support::now_ms() - home.clock.now().0;
+    home.clock.advance_ms(behind + 25 * 60_000);
+    let browser = crate::support::signed_in(&home.sanctum).await.0;
+    let (run, mut runner) = watched(&home, &mut worker, &browser).await;
+    drop(runner.call(Callback::QuestionAsk, &drops(1, "users")).await);
+    let card = shown(&home, &browser, run).await;
+    super::answers(&home, &browser, (card.card, card.revision), "allow_always").await;
+    home.clock.advance_ms(60_000);
+    let late = asks(2, "delete_rows", "Delete 3 rows", "DELETE FROM users;");
+    let late = runner.call(Callback::QuestionAsk, &late).await;
+    assert_eq!(late, answer(NOBODY));
+    let page = super::pin(3, "https://page.test/");
+    let asked = runner.call(Callback::EgressPin, &page).await;
+    assert_eq!(asked.refused().0, "asked");
+    let wait = r#"{"ask_no":3,"max_wait_ms":20}"#;
+    let waited = runner.call(Callback::QuestionWait, wait).await;
+    assert_eq!(waited, answer(NOBODY));
+    assert_eq!(home.run(run).await.unwrap().state, RunState::Running);
+    let allowed = runner.call(Callback::QuestionAsk, &drops(4, "users")).await;
+    assert_eq!(allowed, answer(ALLOWED));
 }
 
 #[tokio::test]

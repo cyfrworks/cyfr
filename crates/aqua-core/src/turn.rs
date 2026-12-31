@@ -401,12 +401,25 @@ impl fmt::Debug for BrainEnd {
     }
 }
 
-/// What a person decided of a card.
+/// What became of a card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Settlement {
     Allowed,
     Denied,
+    /// Its time ran out: its person said neither yes nor no.
+    Unanswered,
+}
+
+impl Settlement {
+    /// Why what waited at the card is not done, where it is not.
+    fn refusal(self) -> Option<Refusal> {
+        match self {
+            Self::Allowed => None,
+            Self::Denied => Some(DENIED),
+            Self::Unanswered => Some(UNANSWERED),
+        }
+    }
 }
 
 /// What a schedule or a webhook says when it fires.
@@ -613,6 +626,12 @@ const DENIED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("denied_by_person"),
     "Your person said no to this.",
+);
+const UNANSWERED: Refusal = Refusal::new(
+    Class::Timeout,
+    Reason::new("unanswered_by_person"),
+    "Your person did not answer the card for this in time, so it was not done. That is not a no. \
+     Tell them what is left undone, and do not ask again by yourself.",
 );
 const HELD_ALREADY: Refusal = Refusal::new(
     Class::Conflict,
@@ -924,15 +943,16 @@ impl TurnState {
     }
 
     /// A card was settled: what waited at it is tried again as it was, and
-    /// checked again where it is done, or the brain is told no.
+    /// checked again where it is done, or the brain is told that they said no,
+    /// or nothing.
     fn settled(&mut self, call: &CallId, outcome: Settlement) -> Vec<Decision> {
         let is_held = self.held.as_ref().is_some_and(|held| held.call == *call);
         let waits = |it: &&mut PendingCall| it.call.id == *call && (it.card.is_some() || is_held);
         let Some(waiting) = self.pending.iter_mut().find(waits) else {
             return Vec::new();
         };
-        if outcome == Settlement::Denied {
-            return self.result(call, ToolOutcome::Refused(DENIED), &ScopeSet::new());
+        if let Some(why) = outcome.refusal() {
+            return self.result(call, ToolOutcome::Refused(why), &ScopeSet::new());
         }
         waiting.card = None;
         let asked = waiting.call.clone();
@@ -992,8 +1012,8 @@ impl TurnState {
         for asked in left {
             let dropped = if asked.id != *call {
                 Some(DROPPED)
-            } else if outcome == Settlement::Denied {
-                Some(DENIED)
+            } else if let Some(why) = outcome.refusal() {
+                Some(why)
             } else {
                 match self.decision(&asked) {
                     Ok(decision) => {

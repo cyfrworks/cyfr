@@ -303,6 +303,7 @@ fn unsuccessful(outcome: Outcome) -> Error {
             refusal: "line_denied",
             ..
         }) => refused(words::LINE_DENIED_KIND, words::LINE_DENIED),
+        Outcome::Answered(Reading::Unanswered) => refused(words::STORAGE_KIND, words::UNANSWERED),
         Outcome::Answered(Reading::Refused("unavailable")) => {
             refused(words::STORAGE_KIND, words::STORAGE_UNAVAILABLE)
         }

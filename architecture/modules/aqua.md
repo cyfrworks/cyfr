@@ -283,13 +283,14 @@ AwaitTool ──CardRaised──▶ AwaitCard
 AwaitTool ──WriteHeld──▶ AwaitCard               (decides RequestScopeCard, then Wait)
 AwaitCard ──CardSettled(allow)──▶ AwaitTool      (what waited is made again, and checked again)
 AwaitCard ──CardSettled(deny)──▶ AwaitBrain      (the brain is told it was denied)
+AwaitCard ──CardSettled(unanswered)──▶ AwaitBrain  (the brain is told that nobody answered in time)
 non-terminal ──Stop──▶ Ended(stopped)       non-terminal ──budget spent──▶ Ended(budget)
 non-terminal ──Timeout(turn)──▶ Ended(timeout)
 ```
 
 Terminal `Ended(_)` states are absorbing and accept no further transitions. An unwatched turn that reaches an uncovered line ends as `waiting`; Sanctum's card outlasts the turn, and settling the card starts a new turn from the transcript. Ending a turn settles all runs it started.
 
-The one-hour deadline runs from the start of the turn. When a person answers a card their turn itself is waiting on, the whole turn gets a fresh hour, including any other calls it still has in flight. A live turn taken up when its home starts again also gets a fresh hour. If a card holds only a run started by the turn, that wait counts toward the turn's deadline and is also bounded by the run's own time limit. The deadline ends a wait for the brain or a tool, and Aqua checks it again in the transaction that would accept the answer or make the next write.
+The one-hour deadline runs from the start of the turn. When a card their turn itself is waiting on is answered, or runs out after its five minutes ([sanctum.md](sanctum.md) §4.10), the whole turn gets a fresh hour, including any other calls it still has in flight. Of one that ran out the brain is told that its person said neither yes nor no, to say what is left undone, and not to ask again by itself. Should it ask for the same all the same, that is refused without a card for as long as the turn goes on. A live turn taken up when its home starts again also gets a fresh hour. If a card holds only a run started by the turn, that wait counts toward the turn's deadline: a run is over within its own time and the 30 minutes it may wait at cards, which is an hour at the most. The deadline ends a wait for the brain or a tool, and Aqua checks it again in the transaction that would accept the answer or make the next write.
 
 **Stop-versus-reply ordering (first committed terminal event wins).** Terminal `Ended(_)` states accept no further events and emit zero decisions (no stray `PostMessage`, no `CallTool`, and no unexpected log):
 

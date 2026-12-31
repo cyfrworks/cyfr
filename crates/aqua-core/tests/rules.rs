@@ -332,6 +332,20 @@ fn a_turn_goes_from_each_place_where_the_table_says() {
             Phase::AwaitBrain,
             vec![Did::CallBrain],
         ),
+        (
+            "nobody answers for a call",
+            at_card(),
+            settled("c1", Settlement::Unanswered),
+            Phase::AwaitBrain,
+            vec![Did::CallBrain],
+        ),
+        (
+            "nobody answers for a held write",
+            at_held(),
+            settled("c1", Settlement::Unanswered),
+            Phase::AwaitBrain,
+            vec![Did::CallBrain],
+        ),
     ];
     for (name, from, event, phase, decides) in rows {
         let (to, decided) = step(&from, event);
@@ -846,9 +860,14 @@ fn a_held_write_asks_its_person_and_is_tried_again_only_after_their_yes() {
 }
 
 #[test]
-fn a_no_to_a_card_is_told_to_the_brain() {
-    for state in [at_card(), at_held()] {
-        let (state, decided) = step(&state, settled("c1", Settlement::Denied));
+fn a_no_to_a_card_is_told_to_the_brain_and_no_answer_is_told_as_none() {
+    let said = [
+        (Settlement::Denied, "denied_by_person"),
+        (Settlement::Unanswered, "unanswered_by_person"),
+    ];
+    let cases = [at_card(), at_held()].into_iter();
+    for (state, (outcome, reason)) in cases.flat_map(|state| said.map(|it| (state.clone(), it))) {
+        let (state, decided) = step(&state, settled("c1", outcome));
         let [Decision::CallBrain(request)] = &decided[..] else {
             panic!("{decided:?}")
         };
@@ -859,7 +878,7 @@ fn a_no_to_a_card_is_told_to_the_brain() {
         else {
             panic!("it was refused")
         };
-        assert_eq!(why.class, Class::Forbidden);
+        assert_eq!(why.reason.as_str(), reason);
         assert_eq!((state.pending.len(), state.held), (0, None));
     }
 }
@@ -922,9 +941,11 @@ fn a_turn_nobody_watches_ends_at_a_card_and_goes_on_from_it_when_it_is_settled()
     });
     assert_eq!(dropped.count(), 1);
 
-    let (state, decided) = again(Settlement::Denied);
-    assert!(matches!(decided[..], [Decision::CallBrain(_)]));
-    assert_eq!((&state.phase, state.pending.len()), (&Phase::AwaitBrain, 0));
+    for outcome in [Settlement::Denied, Settlement::Unanswered] {
+        let (state, decided) = again(outcome);
+        assert!(matches!(decided[..], [Decision::CallBrain(_)]));
+        assert_eq!((&state.phase, state.pending.len()), (&Phase::AwaitBrain, 0));
+    }
 }
 
 fn record(decision: Decision, outcome: Option<ToolOutcome>, repeatable: bool) -> StepRecord {
@@ -1329,7 +1350,11 @@ fn any_event() -> impl Strategy<Value = TurnEvent> {
         .prop_map(|(name, (operation, args))| {
             TurnEvent::BrainToolCall(asks(name, operation, args))
         });
-    let outcome = prop_oneof![Just(Settlement::Allowed), Just(Settlement::Denied)];
+    let outcome = prop_oneof![
+        Just(Settlement::Allowed),
+        Just(Settlement::Denied),
+        Just(Settlement::Unanswered),
+    ];
     let step_of = (name.clone(), any::<bool>(), any::<bool>(), any::<bool>()).prop_map(
         |(name, aloud, came, repeatable)| {
             let made = if aloud {

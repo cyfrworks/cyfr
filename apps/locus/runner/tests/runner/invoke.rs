@@ -1379,7 +1379,7 @@ fn a_call_its_guest_drops_stops_its_child_which_closes_abandoned_before_its_pare
 }
 
 #[test]
-fn a_parent_stopped_while_its_child_runs_stops_the_child_which_closes_abandoned() {
+fn a_child_is_over_with_the_time_of_its_parent_and_failed_for_that() {
     let mut service = Service::start();
     let mut job = probe("in-turn", json!({"ops": [run("spin", &json!({}))]}));
     job.timeout_ms = 8_000;
@@ -1410,16 +1410,54 @@ fn a_parent_stopped_while_its_child_runs_stops_the_child_which_closes_abandoned(
         calls(&service, "fail", &job)[0].args["outcome"]["error"],
         words::timeout(8_000)
     );
-    // What the child did by then is not known, and so not what came of all
-    // that its parent asked for.
+    // Neither asked for anything, so nothing is in doubt of either.
     assert_eq!(
         calls(&service, "fail", &job)[0].args["outcome"]["abandoned"],
-        json!(true)
+        json!(false)
     );
     let fail = calls(&service, "fail", &child);
     assert_eq!(fail.len(), 1, "{:?}", service.ops());
-    assert_eq!(fail[0].args["outcome"]["abandoned"], json!(true));
-    assert_eq!(fail[0].args["outcome"]["error"], words::CANCELLED);
+    let outcome = &fail[0].args["outcome"];
+    assert_eq!(outcome["abandoned"], json!(false));
+    let error = outcome["error"].as_str().expect("a sentence");
+    assert!(prima::locus::host_api::is_out_of_time(error), "{error}");
+}
+
+#[test]
+fn a_parent_stands_still_while_its_child_waits_for_their_person() {
+    // Both have two seconds of their own, and their person takes three.
+    let ask = json!({"ops": [{"ask": {"action": "send_it", "summary": "Send it",
+                                      "operation": "{}"}}]});
+    let mut service = Service::start();
+    let mut job = probe("in-turn", json!({"ops": [run("in-turn", &ask)]}));
+    job.timeout_ms = 2_000;
+    let mut child = child(&job, "in-turn", ask);
+    child.timeout_ms = 2_000;
+    let warm = job
+        .child(PROBE, &call(&function("echo"), json!({"text": ""})))
+        .bound(json!({}));
+    let mut admitted = admitting(vec![child.clone()]);
+    service.assign(
+        &warm,
+        Box::new(move |call, job| match call.op.as_str() {
+            "question_ask" => Reply::Ok(json!({"pending": true})),
+            "question_wait" => Reply::Later(Duration::from_secs(3), json!({"answer": "allowed"})),
+            _ => admitted(call, job),
+        }),
+    );
+    assert_eq!(service.frame(SOON)["clean"], json!(true));
+    support::assign_next(&mut service, &warm, &job);
+    let last = Seen::default().last(&service);
+    assert_eq!(last["type"], "complete", "{last}");
+    assert_eq!(last["clean"], json!(true), "{last}");
+    for of in [&child, &job] {
+        assert_eq!(
+            calls(&service, "complete", of).len(),
+            1,
+            "{:?}",
+            service.ops()
+        );
+    }
 }
 
 #[test]
@@ -2245,6 +2283,7 @@ async fn a_child_whose_stop_is_given_before_it_starts_runs_nothing_and_closes_ca
         keyed: kid.keyed(),
         child: true,
         unconnected: Arc::default(),
+        time: Arc::default(),
     };
     parent.family.lock().expect("the family").push(kid.clone());
     assert!(relay.admit(&kid.attempt).await);
@@ -2296,6 +2335,7 @@ async fn a_call_its_guest_posts_once_its_attempts_stop_is_given_is_not_sent() {
         runner.relay.clone(),
         runner.control.clone(),
         stop.clone(),
+        Arc::default(),
         Arc::default(),
     );
     let budget = cyfr_runner::budget::Budget::new();

@@ -840,6 +840,9 @@ async fn pinned(
             Some(pin) => (pin, places),
             None => return Ok(Err(refusal(Kind::DnsError, words::PIN_NOT_CURRENT))),
         },
+        (Outcome::Answered(Reading::Unanswered), _) => {
+            return Ok(Err(refusal(Kind::HttpError, words::UNANSWERED)));
+        }
         (Outcome::Answered(Reading::Refused(why) | Reading::Line { refusal: why, .. }), _) => {
             return Ok(Err(pin_refusal(why, &asked.to())));
         }
@@ -1231,11 +1234,12 @@ impl<U: Send + 'static> http::HostWithStore<U> for HasSelf<Guest> {
                 Err(Headless::Ended(error)) => return Ok(Err(error)),
                 Err(Headless::Asked) => {
                     drop((sent, reading));
-                    if super::ask::waited(&run.host, ask_no, &ticket)
-                        .await?
-                        .is_some()
-                    {
-                        let unasked = refusal(Kind::HttpError, words::HTTP_FAILED);
+                    if let Some(why) = super::ask::waited(&run.host, ask_no, &ticket).await? {
+                        let why = match why {
+                            Outcome::Answered(Reading::Unanswered) => words::UNANSWERED,
+                            _ => words::HTTP_FAILED,
+                        };
+                        let unasked = refusal(Kind::HttpError, why);
                         return Ok(Err(unasked.answered(true)));
                     }
                 }

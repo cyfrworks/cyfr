@@ -30,6 +30,11 @@ const DENIED: Refusal = Refusal::new(
     Reason::new("line_denied"),
     "Its person did not allow this to be said there.",
 );
+const UNANSWERED: Refusal = Refusal::new(
+    Class::Timeout,
+    sanctum::UNANSWERED,
+    "Nobody answered the card for this in time, so it was not said there.",
+);
 
 /// A run that was shown a credential does not say it where others read, and
 /// is not told where it would have.
@@ -179,6 +184,7 @@ impl Opus {
                 Some(Asked::Denied | Asked::Answered { allowed: false }) => {
                     return Err(DENIED.into());
                 }
+                Some(Asked::Unanswered) => return Err(UNANSWERED.into()),
                 Some(Asked::Answered { allowed: true } | Asked::Allowed(_) | Asked::Spent)
                 | None => {}
             }
