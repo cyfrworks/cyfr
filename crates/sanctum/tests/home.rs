@@ -1434,6 +1434,30 @@ async fn an_answer_says_whether_it_says_what_became_of_the_call() {
         assert_eq!((refused.refusal(), refused.says_nothing()), (&LATE, false));
     }
 
+    // One that was done says nothing either while its answer cannot be read, and
+    // is not refused for that. What its owner says of whoever asks is theirs.
+    let done = |_: Admitted<Probe>| -> BoxFuture<'static, Result<(), Refusal>> {
+        Box::pin(async { Ok(()) })
+    };
+    let done = gate.answer::<Probe>(&me, keyed("k3", json!({})), done, repeat);
+    assert!(done.await.is_ok());
+    let unread = Refusal::from(arca::StoreError::Timeout);
+    let left = Refusal::new(Class::Forbidden, prima::Reason::new("left"), "You left.");
+    for (why, step, says_nothing) in [(unread, Stage::Room, true), (left, Stage::Handler, false)] {
+        let again = move |_: Repeat<Probe>| -> BoxFuture<'static, Result<(), Refusal>> {
+            Box::pin(async { Err(why) })
+        };
+        let first = |_: Admitted<Probe>| -> BoxFuture<'static, Result<(), Refusal>> {
+            unreachable!("it was done")
+        };
+        let refused = gate.answer::<Probe>(&me, keyed("k3", json!({})), first, again);
+        let refused = refused.await.unwrap_err();
+        assert_eq!(
+            (refused.stage(), refused.says_nothing()),
+            (step, says_nothing)
+        );
+    }
+
     // Another opening may have the home: this one can take nothing more.
     let args = json!({ "label": "A script" });
     let card = asked(home.creates(&me, keyed("k2", args.clone())).await);

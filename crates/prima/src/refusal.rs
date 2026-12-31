@@ -113,12 +113,12 @@ impl GateRejection {
         self.card
     }
 
-    /// The same of a call that its owner was never handed. Trouble that a step
-    /// before that met is no word of the owner's: the home had no room for the
-    /// call just then.
+    /// The same where the call's owner had no say in it: they were never handed
+    /// it, or had done it and were only read again. Trouble met there is no word
+    /// of theirs: the home had no room for the call just then.
     #[must_use]
     pub fn unhanded(mut self) -> Self {
-        if self.refusal.stage == Stage::Handler {
+        if self.refusal.stage == Stage::Handler && self.refusal.class.is_trouble() {
             self.refusal.stage = Stage::Room;
         }
         self
@@ -538,7 +538,13 @@ mod tests {
             assert!(!owners.says_nothing(), "{class:?}");
             let unhanded = owners.unhanded();
             assert_eq!(unhanded.says_nothing(), class.is_trouble(), "{class:?}");
-            assert_eq!(unhanded.stage(), Stage::Room);
+            // What is no trouble is theirs, whoever found it.
+            let stage = if class.is_trouble() {
+                Stage::Room
+            } else {
+                Stage::Handler
+            };
+            assert_eq!(unhanded.stage(), stage, "{class:?}");
             // A step that says which it is stays that step.
             let once = of(refusal.at(Stage::Once)).unhanded();
             assert_eq!(once.stage(), Stage::Once);
