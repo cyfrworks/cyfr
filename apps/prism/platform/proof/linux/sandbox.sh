@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+#
+# Opens the app as ada's desktop does, and looks from outside at the process of
+# its page. It has to be shut in; and where it cannot be, there is no page, and
+# a window that says why.
+set -euo pipefail
+
+# The engine builds no sandbox where it takes itself to be in a container.
+rm -f /.dockerenv
+/seated.sh true
+of_ada() { systemd-run --quiet --user --machine=ada@.host --collect "$@"; }
+as_ada() { runuser -u ada -- env DISPLAY=:7 "$@"; }
+of_ada --unit=windows openbox
+said=/home/ada/said
+
+fails() {
+  echo "refused: $*" >&2
+  cat "$said" >&2
+  exit 1
+}
+until_so() {
+  for _ in {1..100}; do
+    if "$@"; then return; fi
+    sleep 0.1
+  done
+  fails "it never came to be: $*"
+}
+page() { pgrep -o -x WebKitWebProces; }
+# The first process of the app, and the one that waits beside it.
+app() { pgrep -x prism | while read -r id; do grep -qz -- --witness "/proc/$id/cmdline" || echo "$id"; done | grep .; }
+witness() { pgrep -f '^/usr/bin/prism --witness$'; }
+window() { as_ada xdotool search --onlyvisible --name '^CYFR$' >/dev/null 2>&1; }
+
+# In a scope, as a desktop starts a program: what it leaves behind goes on.
+opens() {
+  of_ada --unit=opened "$@" sh -c "systemd-run --user --quiet --scope /usr/bin/prism >$said 2>&1; sleep 60"
+}
+closes() {
+  pkill -x prism || true
+  until_so eval '! pgrep -x prism >/dev/null'
+  systemctl --user --machine=ada@.host stop opened 2>/dev/null || true
+}
+
+echo "The app's pages"
+echo "  each runs shut in, though the sandbox is switched off from outside"
+opens --setenv=WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
+until_so page >/dev/null
+until_so eval '! witness >/dev/null'
+page="$(page)" app="$(app)"
+until_so window
+# The app is where every program of ada's is, and lets none of them look.
+for space in mnt net pid user; do
+  its="$(as_ada readlink "/proc/$page/ns/$space")" own="$(as_ada readlink "/proc/self/ns/$space")"
+  { [ -n "$its" ] && [ "$its" != "$own" ]; } || fails "the page has the $space namespace of any program of ada's"
+done
+grep -qx 'Seccomp:[[:space:]]*2' "/proc/$page/status" || fails "the page's system calls are not filtered"
+closes
+
+# What is not so on this desktop, and what the person is told.
+refuses() {
+  local why="$1"
+  opens "${@:2}"
+  until_so witness >/dev/null
+  until_so eval '! app >/dev/null'
+  until_so window
+  ! page >/dev/null || fails "there is a page"
+  grep -qF "$why" "$said" || fails "it does not say: $why"
+  sleep 1
+  { witness >/dev/null && window; } || fails "the window went away by itself"
+  closes
+}
+echo "  none opens where the system has no bubblewrap, and it says so"
+# With the title bar GTK draws itself, whose icons may need that very program.
+chmod a-x /usr/bin/bwrap
+refuses 'The package bubblewrap is missing.' --setenv=GTK_CSD=1
+chmod a+x /usr/bin/bwrap
+
+echo "  nor where it has no xdg-dbus-proxy"
+mv /usr/bin/xdg-dbus-proxy /usr/bin/elsewhere
+refuses 'The package xdg-dbus-proxy is missing.'
+mv /usr/bin/elsewhere /usr/bin/xdg-dbus-proxy
+
+echo "  nor where the system allows no sandbox"
+mv /usr/bin/bwrap /usr/bin/elsewhere
+printf '#!/bin/sh\necho "bwrap: setting up uid map: Permission denied" >&2\nexit 1\n' >/usr/bin/bwrap
+chmod 0755 /usr/bin/bwrap
+refuses 'This system does not allow one: setting up uid map: Permission denied.'
+mv /usr/bin/elsewhere /usr/bin/bwrap
+
+echo "  nor where the engine leaves it out and says nothing"
+printf '[Application]\nname=run.cyfr.app\n' >/.flatpak-info
+refuses 'The web engine does not use one here.'
+rm /.flatpak-info
+echo "proved"

@@ -86,7 +86,7 @@ fn a_change_of_the_homes() {
 fn a_step_of_a_sign_in_is_one_its_page_offers() {
     let alice = AccountFace {
         id: "per_1".into(),
-        name: "alice".into(),
+        name: Some("alice".into()),
     };
     let start = |account| SignInPage::Start { account };
     let failed = |account| SignInPage::Failed {

@@ -50,6 +50,7 @@ const STANDING: Record<Home["state"], string> = {
   live: "Live",
   lost: "Out of reach",
   locked: "Locked",
+  key_locked: "Keyring locked",
   mismatch: "Not compatible",
   signed_out: "Signed out",
 };
