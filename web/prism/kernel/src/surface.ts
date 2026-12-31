@@ -96,6 +96,8 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   let now: Presented | undefined;
   /** The number of the last call: each is higher than the one before, whichever form makes it. */
   let last = 0;
+  /** Where the address of a CYFR is typed, beside so many that are listed, and what was typed there as the list was replaced. */
+  let adding: { address: HTMLInputElement; homes: number; typed: string } | undefined;
   const say = (from: Presented | undefined, answer: FromSurface) => void (from && from === now && answers(from.token, answer));
   const asked = new CardDialog({
     guard,
@@ -208,7 +210,10 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   function homes(mine: Presented, form: FormDialog, page: Extract<HostPage, { page: "homes" }>): void {
     type Act = Extract<Submission, { page: "homes" }>["act"];
     const does = (act: Act) => sends(mine, { page: "homes", act });
+    // What is typed there stays while the list becomes another one, but for a CYFR that came of it.
     const address = line({ required: "", autocapitalize: "none", spellcheck: "false", placeholder: "https://" });
+    if (adding && page.homes.length <= adding.homes) address.value = adding.address.value || adding.typed;
+    adding = { address, homes: page.homes.length, typed: "" };
     // What is asked of one home takes the list's place, and the list its own again: neither is the end of the page.
     const aside = (title: string, sentence: string, fields: HTMLElement[], act: () => Act, sends: string, closes: string) => {
       // The list told again is shown again, though it is as it was.
@@ -359,7 +364,9 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
           return message.lost ? now.hears?.lost() : now.hears?.heard();
         case "close":
           // One that is replaced stands until what takes its place is here.
-          if (message.why !== "replaced") ends();
+          if (message.why === "replaced") return void (adding && (adding.typed = adding.address.value));
+          adding = undefined;
+          ends();
       }
     },
   };

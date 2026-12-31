@@ -217,6 +217,34 @@ test("an app that has an account says which, and begins with another where its p
   }
 });
 
+test("what is typed of a CYFR stays while the list becomes another one, until that CYFR is in it", () => {
+  const { shows, says, form } = surfaced();
+  const { page } = vectors.pages.find(({ why }: Json) => why === "what there is to say of a home") as { page: Extract<HostPage, { page: "homes" }> };
+  const [first, second, third] = page.homes;
+  let before = "";
+  const lists = (...homes: unknown[]) => {
+    says({ t: "close", token: before, why: "replaced" });
+    return (before = shows({ t: "page", page: { page: "homes", homes } }, null));
+  };
+  const address = () => form().querySelectorAll("input")[0] as unknown as FakeElement & { value: string };
+  lists(first, second);
+  address().value = "carol.example";
+  const token = lists(first, { ...second, state: "lost" });
+  says({ t: "say", token, refusal });
+  assert.equal(address().value, "carol.example");
+  // Another word of the same try changes nothing else.
+  says({ t: "say", token, refusal: { ...refusal, message: "It is still busy." } });
+  assert.equal(address().value, "carol.example");
+  assert.match(form().textContent, /It is still busy\./);
+  lists(first, second, third);
+  assert.equal(address().value, "");
+  // And nothing of it is there for the next who opens the list.
+  address().value = "dave.example";
+  says({ t: "close", token: before, why: "answered" });
+  lists(first, second, third);
+  assert.equal(address().value, "");
+});
+
 test("the list says what there is to know of a home, and what its person can do about it", async () => {
   const { shows, button, form, answered } = surfaced();
   const { page } = vectors.pages.find(({ why }: Json) => why === "what there is to say of a home") as { page: Extract<HostPage, { page: "homes" }> };

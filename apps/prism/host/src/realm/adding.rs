@@ -10,7 +10,9 @@
 //! **A home is here once it knows this device.** What a person pasted is gone
 //! to, and is kept only as the home lets the device in, or has it wait for its
 //! person. Until then the page that asked stands and waits, and what comes of
-//! it is said there.
+//! each try is said there. The tries go on until the home answers for good or
+//! the person sends something else or leaves: a word that is good once may
+//! have let them in though they never heard so.
 //!
 //! **What a home says of this device stands in its row**, in its own words
 //! where it has any, and under its address.
@@ -38,6 +40,10 @@ use crate::way::{Astray, Way};
 pub(super) struct Adding {
     page: u64,
     home: Home,
+    /// What the person gave, which is not written out here.
+    given: Digest,
+    /// What the page says of the last try.
+    told: Option<prima::GateRejection>,
 }
 
 /// What a home is called before its person names it.
@@ -130,6 +136,22 @@ impl Homes {
         let Some(account) = self.sign_in.account().map(|it| it.identifier) else {
             return;
         };
+        let given = Digest::of(pasted.trim().as_bytes());
+        if let Some(adding) = &mut self.adding
+            && (adding.page, adding.given) == (page, given)
+            && self.keys.is_unlocked()
+        {
+            // That home is gone to already: it is now, and is brought nothing
+            // that it may have taken before.
+            adding.told = None;
+            let home = adding.home.clone();
+            return acts.extend(self.at_the_door(&home, now, |channel, device| {
+                channel.wake(device, now.steady)
+            }));
+        }
+        if let Some(before) = self.adding.take() {
+            self.forgets(&before.home, now, acts);
+        }
         let why_not = match Way::parse(pasted) {
             Ok(_) if !self.keys.is_unlocked() => not_added(
                 "locked",
@@ -148,6 +170,8 @@ impl Homes {
                         let adding = Adding {
                             page,
                             home: home.clone(),
+                            given,
+                            told: None,
                         };
                         self.adding = Some(adding);
                         return acts
@@ -196,15 +220,16 @@ impl Homes {
             return;
         };
         let name = self.homes[at].name.clone();
-        let adding = self.adding.take_if(|it| it.home == *home);
+        let is_added = |it: &mut Adding| it.home == *home;
         let host = home.host();
+        let goes_on = matches!(door, Door::Unreached | Door::Failed(_));
         let (note, why_not) = match door {
             Door::Admitted(client) => {
                 self.homes[at].note = None;
                 let client = self.key().map(|key| Client { id: client, key });
                 self.keeps(|kept| kept.put(account, home, &name, client), acts);
                 let is_first = self.shown().is_none();
-                if let Some(adding) = adding {
+                if let Some(adding) = self.adding.take_if(is_added) {
                     self.close_page(adding.page, FormEnd::Done, now, acts);
                     self.switch(home, now, acts);
                 } else if is_first && let Some(page) = self.switcher_page() {
@@ -218,6 +243,7 @@ impl Homes {
             Door::Waits(says) => {
                 let says = said(&says);
                 self.homes[at].note = Some(Note::Waits { says });
+                self.adding.take_if(is_added);
                 self.keeps(|kept| kept.put(account, home, &name, None), acts);
                 return self.show_rows(now, acts);
             }
@@ -225,19 +251,19 @@ impl Homes {
                 self.homes[at].note.take_if(|it| !it.is_for_now()),
                 not_added(
                     "unreached",
-                    "Nothing answers at that address. Look whether it is right, and whether that CYFR runs.",
+                    "Nothing answers at that address. Look whether it is right, and whether that CYFR runs. This app goes on trying.",
                 ),
             ),
             Door::Failed(None) => (
                 self.homes[at].note.take_if(|it| !it.is_for_now()),
                 not_added(
-                    "broken_off",
-                    "That CYFR answers, and the connection to it breaks off. If a proxy stands before it, it has to let WebSockets through.",
+                    "not_this_time",
+                    "Something answers there, but this computer did not get in this time. If a proxy stands before that CYFR, it has to let WebSockets through. This app goes on trying.",
                 ),
             ),
             Door::Failed(Some((class, message))) => {
                 let says = said(&message);
-                let told = format!("{host} cannot let this computer in now.");
+                let told = format!("{host} cannot let this computer in now, and is asked again.");
                 let why = turned_away(class, "not_now", told, &says);
                 (Some(Note::Later { says }), why)
             }
@@ -263,14 +289,35 @@ impl Homes {
         if self.kept.has(&account, home) {
             self.keeps(|kept| kept.put(account, home, &name, None), acts);
         }
-        match adding {
-            Some(adding) => {
+        let mut page = None;
+        if let Some(adding) = self.adding.as_mut().filter(|it| it.home == *home) {
+            // The page says each thing once, and stands meanwhile.
+            let is_new = adding.told.as_ref() != Some(&why_not);
+            adding.told = Some(why_not.clone());
+            page = is_new.then_some(adding.page);
+            if !goes_on {
+                self.adding = None;
                 self.forgets(home, now, acts);
-                let shown = self.surface.finish(adding.page, why_not, now.steady);
-                self.surfaced(shown, now, acts);
             }
-            None => self.show_rows(now, acts),
         }
+        self.show_rows(now, acts);
+        if let Some(page) = page {
+            let shown = self.surface.finish(page, why_not, now.steady);
+            self.surfaced(shown, now, acts);
+        }
+    }
+
+    /// The homes that are the person's: not one that is gone to for the first
+    /// time, which has said nothing of this device yet.
+    fn listed(&self) -> impl Iterator<Item = (usize, &super::Enrolled)> {
+        let account = self.sign_in.account().map(|it| it.identifier);
+        let adding = self.adding.as_ref().map(|it| &it.home);
+        let is_new = move |home: &Home| {
+            let is_kept = account.is_some_and(|it| self.kept.has(&it, home));
+            adding == Some(home) && !is_kept
+        };
+        let homes = self.homes.iter().enumerate();
+        homes.filter(move |(_, it)| !is_new(&it.home))
     }
 
     /// The home lets this device in no more.
@@ -321,7 +368,7 @@ impl Homes {
             shown: self.shown() == Some(&it.home),
         };
         Page::Homes {
-            homes: self.homes.iter().enumerate().map(row).collect(),
+            homes: self.listed().map(row).collect(),
         }
     }
 
@@ -330,14 +377,22 @@ impl Homes {
         self.surface.page(|page| matches!(page, Page::Homes { .. }))
     }
 
-    /// Shows the list as it is now, where it is open.
+    /// Shows the list as it is now, where it is open. What it said of a home
+    /// that is being added it says still.
     pub(super) fn show_rows(&mut self, now: Now, acts: &mut Vec<Act>) {
-        if let Some(number) = self.switcher_page() {
-            let shown = self
-                .surface
-                .replace_page(number, self.switcher(), now.steady);
-            self.surfaced(shown, now, acts);
+        let Some(number) = self.switcher_page() else {
+            return;
+        };
+        let mut shown = self
+            .surface
+            .replace_page(number, self.switcher(), now.steady);
+        let adding = self.adding.as_ref().filter(|it| it.page == number);
+        if !shown.is_empty()
+            && let Some(told) = adding.and_then(|it| it.told.clone())
+        {
+            shown.extend(self.surface.finish(number, told, now.steady));
         }
+        self.surfaced(shown, now, acts);
     }
 
     pub fn rename(&mut self, home: &Home, name: &str, now: Now) -> Vec<Act> {
@@ -365,12 +420,12 @@ impl Homes {
         let shown = self.shown() == Some(home);
         self.homes.retain(|it| it.home != *home);
         if shown {
-            let next = self.homes.first().map(|it| it.home.clone());
+            let next = self.listed().next().map(|(_, it)| it.home.clone());
             self.leave(next, now, &mut acts);
         }
         self.show_rows(now, &mut acts);
         self.tell(&mut acts);
-        if self.homes.is_empty() {
+        if self.listed().next().is_none() {
             // There is no application to add one from.
             acts.extend(self.open_switcher(now));
         }
