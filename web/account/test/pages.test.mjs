@@ -886,7 +886,9 @@ describe("/account/devices adds a passkey", () => {
   }
   const ceremonies = (browser) => browser.calls.map((call) => Object.keys(call)[0])
   const KEPT = "Press Add a passkey again to add the one you made."
-  const NOT_ADDED =
+  /** What is said where the browser gives no passkey to pick, or its person picks none. */
+const NONE_PICKED = "No passkey was used. Try again. If yours was removed, use another one, or your recovery code."
+const NOT_ADDED =
     "A new passkey was made on your device but was not added to your account, so it signs in nowhere. Press Add a passkey to try again, or delete that passkey from your device."
 
   test("the passkey in use signs the add_key of a new passkey shown as the account's name, which nobody types, and the list shows it by its maker", async () => {
@@ -1570,7 +1572,7 @@ describe("one press at a time", () => {
       assert.deepEqual([asked, button["aria-disabled"], doc.activeElement === button], [1, "true", true], page)
       refuse()
       await pressed
-      assert.equal(doc.getElementById(errorId).textContent, "The passkey was not used. Try again.", page)
+      assert.equal(doc.getElementById(errorId).textContent, NONE_PICKED, page)
       assert.deepEqual([button["aria-disabled"], doc.activeElement === button], [undefined, true], page)
     }
   })
@@ -2726,9 +2728,9 @@ describe("ways on", () => {
     const ways = () => ["new-link", "recover-link"].map((id) => doc.getElementById(id).href).concat(doc.getElementById("new-way").hidden)
     const said = () => doc.getElementById("ask-error").textContent
     assert.deepEqual(ways(), [`new#request=${text}`, `recover#request=${text}`, false])
-    for (const sentence of [/^The passkey was not used\. Try again\.$/, /^The passkey was not used\. Try again\.$/, /could not be reached/]) {
+    for (const sentence of [NONE_PICKED, NONE_PICKED, "could not be reached"]) {
       await doc.getElementById("use-passkey").click()
-      assert.match(said(), sentence)
+      assert.ok(said().includes(sentence), said())
       assert.deepEqual(ways(), [`new#request=${text}`, `recover#request=${text}`, false])
     }
   })
@@ -2764,7 +2766,7 @@ describe("ways on", () => {
     await run_sign(doc, {...environment(refusing, net), now: () => now, location: {hash: `#${signIn.fragments.requests.confirm}`}, navigate: () => assert.fail("navigated")})
     assert.equal(doc.getElementById("new-way").hidden, true)
     await doc.getElementById("use-passkey").click()
-    assert.equal(doc.getElementById("ask-error").textContent, "The passkey was not used. Try again.")
+    assert.equal(doc.getElementById("ask-error").textContent, NONE_PICKED)
     assert.equal(doc.getElementById("new-way").hidden, true)
   })
 
