@@ -13,7 +13,7 @@ export type Way = [label: string, to: Place | "credential"];
 interface Told {
   /** What happened, and what its person can do about it. */
   says: string;
-  /** The same for whoever does not run this CYFR, where they can do another thing about it. A chat, which cannot tell who reads it, says this. */
+  /** The same for whoever does not run this CYFR, where they can do another thing about it. A chat cannot tell who reads it, and has words of its own for such a reason. */
   guest?: string;
   way?: Way;
 }
