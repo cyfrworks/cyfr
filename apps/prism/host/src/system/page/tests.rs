@@ -5,10 +5,6 @@ use serde_json::{Value as Json, json};
 
 use super::*;
 
-const ENTRY: &str = "ent_01a09fee-045b-770b-b745-a62792bb8798";
-const PERSON: &str = "usr_01a09fee-0000-7000-8000-000000000001";
-const THREAD: &str = "sth_01a09fee-045b-770b-b745-a62792bb8798";
-
 fn submit(page: &Page, value: &Json) -> Result<Submit, Unfit> {
     Submit::read(
         page,
@@ -34,267 +30,6 @@ fn held(page: &Page, good: &Json, changes: &[(&'static str, &str, Json)]) {
     other.as_object_mut().unwrap().remove("page");
     assert_eq!(submit(page, &other).err(), Some(Unfit("page")));
     assert_eq!(submit(page, &json!([])).err(), Some(Unfit("submit")));
-}
-
-fn secret_page() -> Page {
-    Page::Secret {
-        kinds: vec![
-            CredentialKind::ApiKey,
-            CredentialKind::Bundle,
-            CredentialKind::Chat,
-            CredentialKind::OauthClient,
-        ],
-    }
-}
-
-fn secret_submit() -> Json {
-    json!({"page": "secret", "name": "A key", "kind": "api_key", "hosts": ["api.example.com"],
-        "paths": ["/v1"], "methods": ["GET", "POST"], "disclosable": false, "provider": "OpenAI",
-        "placement": "authorization: Bearer {}",
-        "fields": [{"key": "value", "value": "sk-1"}]})
-}
-
-fn texts(count: usize, text: &str) -> Json {
-    vec![Json::from(text); count].into()
-}
-
-#[test]
-fn a_secret() {
-    let field = |key: &str, value: &str| json!({"key": key, "value": value});
-    let fields = |count: usize| -> Json {
-        (0..count)
-            .map(|at| field(&format!("k{at}"), "v"))
-            .collect::<Vec<_>>()
-            .into()
-    };
-    held(
-        &secret_page(),
-        &secret_submit(),
-        &[
-            ("name", "/name", "".into()),
-            ("name", "/name", "a".repeat(81).into()),
-            ("kind", "/kind", "oauth".into()),
-            ("kind", "/kind", "registry".into()),
-            ("hosts", "/hosts", json!([])),
-            ("hosts", "/hosts", texts(17, "a.example")),
-            ("hosts", "/hosts", json!(["a".repeat(256)])),
-            ("hosts", "/hosts", json!(["https://a.example"])),
-            ("hosts", "/hosts", "a.example".into()),
-            ("paths", "/paths", texts(17, "/a")),
-            (
-                "paths",
-                "/paths",
-                json!([format!("/{}", "a".repeat(2_048))]),
-            ),
-            ("paths", "/paths", json!(["/a/../b"])),
-            ("methods", "/methods", json!([])),
-            ("methods", "/methods", json!(["get"])),
-            ("methods", "/methods", texts(17, "GET")),
-            ("placement", "/placement", "".into()),
-            ("placement", "/placement", "Authorization: Bearer {}".into()),
-            ("placement", "/placement", "authorization: Bearer".into()),
-            ("placement", "/placement", json!({"in": "header"})),
-            ("disclosable", "/disclosable", "no".into()),
-            ("provider", "/provider", "p".repeat(81).into()),
-            ("fields", "/fields", json!([])),
-            ("fields", "/fields", fields(17)),
-            ("fields", "/fields", json!([field("key", "x")])),
-            (
-                "fields",
-                "/fields",
-                json!([field("value", "x"), field("more", "y")]),
-            ),
-            (
-                "fields",
-                "/fields",
-                json!([field("value", "x"), field("value", "y")]),
-            ),
-            ("fields", "/fields", json!([field("value", "")])),
-            (
-                "fields",
-                "/fields",
-                json!([field("value", &"a".repeat(16_385))]),
-            ),
-            ("fields", "/fields", json!([field(&"k".repeat(65), "x")])),
-            (
-                "fields",
-                "/fields",
-                json!([{"key": "value", "value": "x", "kind": "y"}]),
-            ),
-            ("fields", "/fields", json!({"value": "x"})),
-        ],
-    );
-    let Ok(Submit::Secret(form)) = submit(&secret_page(), &secret_submit()) else {
-        panic!("a credential");
-    };
-    assert_eq!(
-        (form.destination.scheme, form.destination.port),
-        (Scheme::Https, 443)
-    );
-    let placement = form.placement.as_ref().map(Placement::as_str);
-    assert_eq!(placement, Some("authorization: Bearer {}"));
-    assert!(matches!(&form.typed, Typed::ApiKey(it) if it.expose_secret() == "sk-1"));
-}
-
-#[test]
-fn a_secret_is_of_its_kind() {
-    let mut bundle = secret_submit();
-    bundle["kind"] = "bundle".into();
-    bundle["fields"] = json!([{"key": "a", "value": "1"}, {"key": "b", "value": "2"}]);
-    // It is for code to see: it goes in no request, and is sent nowhere.
-    let placed = submit(&secret_page(), &bundle);
-    assert_eq!(placed.err(), Some(Unfit("placement")));
-    bundle.as_object_mut().unwrap().remove("placement");
-    let sent = submit(&secret_page(), &bundle);
-    assert_eq!(sent.err(), Some(Unfit("hosts")));
-    for to in ["hosts", "paths", "methods"] {
-        bundle[to] = json!([]);
-    }
-    let hidden = submit(&secret_page(), &bundle);
-    assert_eq!(hidden.err(), Some(Unfit("disclosable")));
-    bundle["disclosable"] = true.into();
-    assert!(
-        matches!(submit(&secret_page(), &bundle), Ok(Submit::Secret(it))
-        if matches!(&it.typed, Typed::Bundle(fields) if fields.len() == 2))
-    );
-
-    let mut client = secret_submit();
-    client["kind"] = "oauth_client".into();
-    client["fields"] = json!([{"key": "client_secret", "value": "s"}]);
-    // One without what a client is, is none, and nothing else has one.
-    assert_eq!(submit(&secret_page(), &client).err(), Some(Unfit("client")));
-    client["client"] = json!({"id": "c", "sign_in_url": "https://p.example/a",
-        "exchange_url": "https://p.example/t"});
-    // The teller sends its secret itself, in no place that is said here.
-    let placed = submit(&secret_page(), &client);
-    assert_eq!(placed.err(), Some(Unfit("placement")));
-    client.as_object_mut().unwrap().remove("placement");
-    assert!(submit(&secret_page(), &client).is_ok());
-    let mut key = secret_submit();
-    key["client"] = client["client"].clone();
-    assert_eq!(submit(&secret_page(), &key).err(), Some(Unfit("client")));
-    key.as_object_mut().unwrap().remove("client");
-    key.as_object_mut().unwrap().remove("placement");
-    assert_eq!(submit(&secret_page(), &key).err(), Some(Unfit("placement")));
-    client["client"]["more"] = 1.into();
-    assert_eq!(submit(&secret_page(), &client).err(), Some(Unfit("client")));
-}
-
-#[test]
-fn a_pairing() {
-    let page = Page::Pair {
-        platforms: vec!["slack".to_owned()],
-        credentials: vec![PairCredential {
-            entry: EntryId::parse(ENTRY).unwrap(),
-            name: "Bot".to_owned(),
-            platform: "slack".to_owned(),
-        }],
-    };
-    let good = json!({"page": "pair", "platform": "slack", "entry": ENTRY,
-        "opened_with": ENTRY, "signed_with": ENTRY});
-    let other = ENTRY.replace("8798", "8799");
-    held(
-        &page,
-        &good,
-        &[
-            ("platform", "/platform", "irc".into()),
-            ("entry", "/entry", other.clone().into()),
-            ("entry", "/entry", PERSON.into()),
-            ("opened_with", "/opened_with", other.into()),
-            ("signed_with", "/signed_with", Json::Null),
-        ],
-    );
-}
-
-#[test]
-fn a_share() {
-    let page = Page::Share {
-        subject: ShareSubject {
-            kind: "entry".to_owned(),
-            reference: "r:local.http:1.0.0".to_owned(),
-            name: "http".to_owned(),
-        },
-        people: vec![SharePerson {
-            person: PersonId::parse(PERSON).unwrap(),
-            name: "Bob".to_owned(),
-        }],
-        threads: vec![ShareThread {
-            thread: SharedThreadId::parse(THREAD).unwrap(),
-            title: "Trip".to_owned(),
-        }],
-    };
-    let good = |audience: Json| json!({"page": "share", "audience": audience});
-    for audience in [
-        json!({"person": PERSON}),
-        json!({"thread": THREAD}),
-        json!({"everyone": {}}),
-    ] {
-        assert!(submit(&page, &good(audience.clone())).is_ok(), "{audience}");
-    }
-    let bad = |audience: Json| ("audience", "/audience", audience);
-    held(
-        &page,
-        &good(json!({"person": PERSON})),
-        &[
-            bad(json!({"person": PERSON.replace("0001", "0002")})),
-            bad(json!({"thread": THREAD.replace("8798", "8799")})),
-            bad(json!({"person": PERSON, "everyone": {}})),
-            bad(json!({"everyone": true})),
-            bad(json!({})),
-            bad("everyone".into()),
-        ],
-    );
-}
-
-#[test]
-fn a_change_of_security() {
-    let item = |id: &str| {
-        vec![SecurityItem {
-            id: id.to_owned(),
-            name: id.to_owned(),
-            facts: Vec::new(),
-        }]
-    };
-    let page = |may_invite| Page::Security {
-        devices: item("device"),
-        answers: item("answer"),
-        suspended: item("item"),
-        may_invite,
-    };
-    let good = |act: Json| json!({"page": "security", "act": act});
-    for act in [
-        json!({"settle_device": {"id": "device", "verdict": "approve"}}),
-        json!({"settle_device": {"id": "device", "verdict": "deny"}}),
-        json!({"readmit": {"id": "device"}}),
-        json!({"forget": {"id": "answer"}}),
-        json!({"broaden": {"id": "answer"}}),
-        json!({"reenable": {"id": "item"}}),
-        json!({"invite": {}}),
-        json!({"sign_out": {}}),
-    ] {
-        assert!(submit(&page(true), &good(act.clone())).is_ok(), "{act}");
-    }
-    let bad = |act: Json| ("act", "/act", act);
-    held(
-        &page(true),
-        &good(json!({"sign_out": {}})),
-        &[
-            bad(json!({"settle_device": {"id": "device"}})),
-            bad(json!({"settle_device": {"id": "device", "verdict": "yes"}})),
-            // A card's answer is none of a device's.
-            bad(json!({"settle_device": {"id": "device", "verdict": "allow_once"}})),
-            // Each names something of its own list.
-            bad(json!({"readmit": {"id": "answer"}})),
-            bad(json!({"forget": {"id": "device"}})),
-            bad(json!({"reenable": {"id": "item", "all": true}})),
-            bad(json!({"sign_out": {"all": true}})),
-            bad(json!({"erase": {}})),
-        ],
-    );
-    assert_eq!(
-        submit(&page(false), &good(json!({"invite": {}}))).err(),
-        Some(Unfit("act"))
-    );
 }
 
 #[test]
@@ -381,10 +116,16 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
 }
 
 #[test]
-fn a_page_holds_two_hundred_of_a_kind() {
-    let page = |count: usize| Page::Secret {
-        kinds: vec![CredentialKind::ApiKey; count],
-    };
-    assert!(page(MAX_LISTED).is_bounded());
-    assert!(!page(MAX_LISTED + 1).is_bounded());
+fn a_form_and_what_is_at_work_send_nothing() {
+    let form = Page::Form(Box::new(form::Shown {
+        form: form::Form::Secret,
+        accounts: "account.example".into(),
+        entry: None,
+        done: None,
+    }));
+    for (page, name) in [(form, "form"), (Page::Works { lost: false }, "works")] {
+        for sent in [json!({"page": name}), json!({"page": name, "act": {}})] {
+            assert_eq!(submit(&page, &sent).err(), Some(Unfit("page")), "{sent}");
+        }
+    }
 }

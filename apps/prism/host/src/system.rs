@@ -16,6 +16,10 @@
 //! the card offers together, in one step. Nothing after that step looks at
 //! any of them again.
 //!
+//! **A form asks while it stands.** What it calls at its home is held to the
+//! same token, to the form's own row (`form`), and to the guard where it
+//! changes something, and spends nothing.
+//!
 //! **One surface at a time.** One that is to go is there until the platform
 //! says that it is gone, and the next is asked for only then. One that cannot
 //! be made is tried again a few times, and then not until something changes.
@@ -26,10 +30,11 @@
 //! unlocked cancels it: from then on nothing can be signed for it.
 
 pub mod card;
+pub mod form;
 pub mod page;
 pub mod port;
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use prima::identity::grammar::Home;
@@ -42,7 +47,10 @@ use crate::keys::{Attended, CardFace, ConfirmRecord, PresenceError, Standing};
 use crate::lock::Keys;
 use crate::outside::{Draw, Millis, Steady, Tries};
 use crate::refusals::{Fault, refused};
+use crate::sync::frame::Answer;
+use crate::wire::{Raw, Text};
 use card::{Card, CardState, Kind, Verdict};
+use form::{Form, MAX_FORM_CALLS};
 use page::{Fact, Page, Submit};
 use port::{Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
 
@@ -71,14 +79,6 @@ pub enum Busy {
     Question,
 }
 
-/// Why a page is not opened.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Unopened {
-    Busy(Busy),
-    /// A list of it is longer than a page holds.
-    TooLong,
-}
-
 /// What is to be done, in the order given.
 #[derive(Debug)]
 pub enum Act {
@@ -102,8 +102,28 @@ pub enum Act {
     /// A page was sent. `Surface::finish` is told what came of it.
     Submitted {
         number: u64,
-        home: Option<Home>,
         submit: Submit,
+    },
+    /// A form calls its home. `Surface::came` is told what it came to.
+    Call {
+        number: u64,
+        id: u64,
+        op: String,
+        args: Raw,
+    },
+    /// A form puts text on the clipboard, and is told of it by the same.
+    Copy {
+        number: u64,
+        id: u64,
+        text: Text,
+    },
+    /// To open the provider's page that this form's last answer named.
+    Visit {
+        number: u64,
+    },
+    /// The person signs out of their account on this device.
+    SignOut {
+        number: u64,
     },
     /// A question was answered.
     Answered {
@@ -126,6 +146,8 @@ pub struct Settle {
     pub verdict: Verdict,
     /// With *sign*: what the device's key signed.
     pub signed: Option<String>,
+    /// What the card is called.
+    pub title: String,
 }
 
 enum Subject {
@@ -217,17 +239,112 @@ enum Press {
     Spoiled,
 }
 
+/// What a form asked for in this presentation: the last number it used, and
+/// those that are not answered yet.
+#[derive(Default)]
+struct Calls {
+    last: u64,
+    open: BTreeSet<u64>,
+}
+
 struct Shown {
     item: Item,
     token: String,
     stage: Stage,
     press: Press,
+    calls: Calls,
 }
 
 impl Shown {
     /// Whether its token can still be spent.
     fn is_live(&self) -> bool {
         matches!(self.stage, Stage::Guarded { .. } | Stage::Armed)
+    }
+
+    /// The form that is presented, by its page's number.
+    fn form(&self) -> Option<(u64, Form)> {
+        match &self.item.subject {
+            Subject::Page {
+                number,
+                page: Page::Form(shown),
+            } => Some((*number, shown.form)),
+            Subject::Page { .. } | Subject::Card(_) | Subject::Question { .. } => None,
+        }
+    }
+
+    /// Whether it is presented until the host takes it away, whatever closes
+    /// its surface: a card waits for its person, and what is at work goes on.
+    fn stays(&self) -> bool {
+        match &self.item.subject {
+            Subject::Card(_)
+            | Subject::Page {
+                page: Page::Works { .. },
+                ..
+            } => true,
+            Subject::Page { .. } | Subject::Question { .. } => false,
+        }
+    }
+
+    /// What a form asks for while it stands. Of a page that is no form it is
+    /// dropped, and a call is held to the form's own row.
+    fn asks(&mut self, said: FromSystem) -> Option<Act> {
+        let (number, form) = self.form()?;
+        let armed = matches!(self.stage, Stage::Armed);
+        let (id, taken, act) = match said {
+            FromSystem::Call { id, op, args, .. } => {
+                let taken = match form.operation(&op) {
+                    Some(it) => self.takes(id, !it.reads),
+                    None => Err(Fault::KernelOnly.rejection()),
+                };
+                let act = Act::Call {
+                    number,
+                    id,
+                    op,
+                    args,
+                };
+                (id, taken, act)
+            }
+            FromSystem::Copy { id, text, .. } => {
+                (id, self.takes(id, true), Act::Copy { number, id, text })
+            }
+            FromSystem::Visit { .. } => return armed.then_some(Act::Visit { number }),
+            FromSystem::SignOut { .. } => {
+                return (armed && form == Form::Security).then_some(Act::SignOut { number });
+            }
+            FromSystem::Verdict { .. }
+            | FromSystem::Submit { .. }
+            | FromSystem::Answer { .. }
+            | FromSystem::Closed { .. } => return None,
+        };
+        Some(match taken {
+            Ok(()) => act,
+            Err(refusal) => Act::Tell(self.ret(id, Err(refusal))),
+        })
+    }
+
+    fn ret(&self, id: u64, answer: Answer) -> ToSystem {
+        ToSystem::Ret {
+            token: self.token.clone(),
+            id,
+            came: answer.into(),
+        }
+    }
+
+    /// Takes the number `id` of a form's call, and holds what `changes`
+    /// something to the guard.
+    fn takes(&mut self, id: u64, changes: bool) -> Result<(), GateRejection> {
+        if id <= self.calls.last {
+            return Err(Fault::NumberReused.rejection());
+        }
+        self.calls.last = id;
+        if changes && !matches!(self.stage, Stage::Armed) {
+            return Err(guarded());
+        }
+        if self.calls.open.len() >= MAX_FORM_CALLS {
+            return Err(Fault::Busy.rejection());
+        }
+        self.calls.open.insert(id);
+        Ok(())
     }
 }
 
@@ -341,12 +458,9 @@ impl Surface {
         place: Place,
         page: Page,
         now: Steady,
-    ) -> Result<(u64, Vec<Act>), Unopened> {
+    ) -> Result<(u64, Vec<Act>), Busy> {
         if let Some(busy) = self.busy() {
-            return Err(Unopened::Busy(busy));
-        }
-        if !page.is_bounded() {
-            return Err(Unopened::TooLong);
+            return Err(busy);
         }
         Ok(self.queue_page(Some(place), page, now))
     }
@@ -400,23 +514,57 @@ impl Surface {
         self.again(&shown.token, item, now)
     }
 
-    /// What a submission came to: the page closes, or is presented anew and
-    /// says why not.
-    pub fn finish(
-        &mut self,
-        number: u64,
-        came: Result<(), GateRejection>,
-        now: Steady,
-    ) -> Vec<Act> {
+    /// What was submitted was not done: the page is presented anew, and says
+    /// why not.
+    pub fn finish(&mut self, number: u64, why: GateRejection, now: Steady) -> Vec<Act> {
         let is_it = |shown: &mut Shown| {
             shown.item.number() == Some(number) && matches!(shown.stage, Stage::Working)
         };
-        let Some(shown) = self.shown.take_if(is_it) else {
-            return Vec::new();
+        match self.shown.take_if(is_it) {
+            Some(shown) => self.again_saying(&shown.token, shown.item, why, now),
+            None => Vec::new(),
+        }
+    }
+
+    /// The page `number` has done what it was for, and closes.
+    pub fn close(&mut self, number: u64, now: Steady) -> Vec<Act> {
+        self.waiting.retain(|item| item.number() != Some(number));
+        let is_it = |shown: &mut Shown| shown.item.number() == Some(number);
+        match self.shown.take_if(is_it) {
+            Some(shown) => self.closed(&shown.token, Why::Answered, now),
+            None => self.advance(now),
+        }
+    }
+
+    /// What the call `id` of the form `number` came to. One that is presented
+    /// no more, or anew since, is told nothing of it.
+    pub fn came(&mut self, number: u64, id: u64, answer: Answer) -> Option<ToSystem> {
+        let shown = self.shown.as_mut()?;
+        let waits = shown.item.number() == Some(number) && shown.calls.open.remove(&id);
+        waits.then(|| shown.ret(id, answer))
+    }
+
+    /// What the form `number` follows said something, or is `lost` for now.
+    pub fn changes(&self, number: u64, lost: bool) -> Option<ToSystem> {
+        let shown = self.shown.as_ref()?;
+        (shown.item.number() == Some(number)).then(|| ToSystem::Changes {
+            token: shown.token.clone(),
+            lost,
+        })
+    }
+
+    /// The home that what the page `number` is about is at work at is out of
+    /// reach, or is reached again. Any other page is let be.
+    pub fn works(&mut self, number: u64, lost: bool, now: Steady) -> Vec<Act> {
+        let is_other = |item: &Item| {
+            item.number() == Some(number)
+                && matches!(&item.subject, Subject::Page { page: Page::Works { lost: it }, .. } if *it != lost)
         };
-        match came {
-            Ok(()) => self.closed(&shown.token, Why::Answered, now),
-            Err(refusal) => self.again_saying(&shown.token, shown.item, refusal, now),
+        let shown = self.shown.iter().map(|it| &it.item);
+        if shown.chain(&self.waiting).any(is_other) {
+            self.replace_page(number, Page::Works { lost }, now)
+        } else {
+            Vec::new()
         }
     }
 
@@ -605,7 +753,7 @@ impl Surface {
         if let Some(shown) = self.shown.take() {
             acts.extend(prompt_of(&shown.stage));
             acts.push(Act::Open(false));
-            match shown.item.number() {
+            match shown.item.number().filter(|_| !shown.stays()) {
                 Some(number) => acts.push(Act::Closed { number }),
                 None => self.waiting.push_front(shown.item),
             }
@@ -675,6 +823,7 @@ impl Surface {
                 until: now + GUARD_MS,
             },
             press: Press::Unseen,
+            calls: Calls::default(),
         });
         Act::Tell(told)
     }
@@ -829,12 +978,8 @@ impl Surface {
         if said.command() != command {
             return Vec::new();
         }
-        let (FromSystem::Verdict { token, .. }
-        | FromSystem::Submit { token, .. }
-        | FromSystem::Answer { token, .. }
-        | FromSystem::Closed { token }) = &said;
-        let is_its =
-            |shown: &Shown| shown.is_live() && eq_ct(token.as_bytes(), shown.token.as_bytes());
+        let token = said.token().as_bytes();
+        let is_its = |shown: &Shown| shown.is_live() && eq_ct(token, shown.token.as_bytes());
         let Some(shown) = self.shown.as_mut().filter(|shown| is_its(shown)) else {
             return Vec::new();
         };
@@ -849,12 +994,7 @@ impl Surface {
                     Ok(submit) => {
                         let number = *number;
                         shown.stage = Stage::Working;
-                        let place = shown.item.place.as_ref();
-                        vec![Act::Submitted {
-                            number,
-                            home: place.map(|it| it.home.clone()),
-                            submit,
-                        }]
+                        vec![Act::Submitted { number, submit }]
                     }
                     Err(unfit) => self
                         .say(Some(unfit.0), Fault::Malformed.rejection())
@@ -876,8 +1016,7 @@ impl Surface {
                 let Some(shown) = self.shown.take() else {
                     return Vec::new();
                 };
-                match shown.item.number() {
-                    // A card still waits for its person: it is there again.
+                match shown.item.number().filter(|_| !shown.stays()) {
                     None => self.again(&shown.token, shown.item, now),
                     Some(number) => {
                         let mut acts = vec![Act::Closed { number }];
@@ -889,6 +1028,10 @@ impl Surface {
             FromSystem::Verdict { .. } | FromSystem::Submit { .. } | FromSystem::Answer { .. } => {
                 Vec::new()
             }
+            FromSystem::Call { .. }
+            | FromSystem::Copy { .. }
+            | FromSystem::Visit { .. }
+            | FromSystem::SignOut { .. } => shown.asks(said).into_iter().collect(),
         }
     }
 
@@ -914,6 +1057,7 @@ impl Surface {
                 revision: card.revision,
                 verdict,
                 signed: None,
+                title: card.title.clone(),
             };
             shown.stage = Stage::Settling(verdict);
             return vec![Act::Settle(settle)];
@@ -976,6 +1120,7 @@ impl Surface {
                 revision: card.revision,
                 verdict: Verdict::Sign,
                 signed,
+                title: card.title.clone(),
             })];
         }
         self.shown_again(now)
@@ -1063,6 +1208,15 @@ fn ended(card: &Card, stage: &Stage) -> Why {
             | Stage::Working => Why::SettledElsewhere,
         },
     }
+}
+
+/// The answer to what a form would change before its presentation is armed.
+fn guarded() -> GateRejection {
+    refused(
+        Class::Conflict,
+        "guarded",
+        "This page had only just come, or changed. Nothing was sent. Try again.",
+    )
 }
 
 fn unsignable() -> GateRejection {

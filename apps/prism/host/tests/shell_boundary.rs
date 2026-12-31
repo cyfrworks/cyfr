@@ -302,7 +302,6 @@ fn each_crate_is_built_of_what_was_reviewed() {
             set([
                 "ed25519-dalek",
                 "getrandom",
-                "hpke",
                 "p256",
                 "prima",
                 "semver",
