@@ -17,6 +17,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use prima::CardId;
 use prima::confirm::Record;
 use prima::digest::Digest;
 use prima::identity::Key;
@@ -24,7 +25,6 @@ use prima::identity::grammar::Home;
 use prima::identity::sign_in::{DeviceAnswer, Purpose, Request, fragment, parse_fragment};
 use prima::json::Value;
 use prima::task::BoxFuture;
-use prima::{CardId, Secret};
 
 /// How the seed is kept at rest, as a home is told.
 pub use prima::device::wire::Holder as HolderKind;
@@ -56,29 +56,14 @@ impl std::fmt::Debug for Signature {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HolderState {
-    /// It holds no key.
-    Absent,
-    /// It holds a key no account is known to list.
-    Pending,
-    /// It holds the device's key, and signs nothing now.
-    Locked,
-    Open,
-}
-
 /// Why a holder did not do what it was asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HolderError {
     Absent,
     /// Nobody is signed in to the account the key is of.
     SignedOut,
-    /// The device is locked or suspended, its state is not known, or the
-    /// key waits for its PIN or passphrase.
+    /// The device is locked or suspended, or its state is not known.
     Locked,
-    WrongSecret,
-    /// Too many wrong ones: the chip takes no more for now.
-    LockedOut,
     /// The presence was given for another card, another revision or another
     /// record.
     OtherRecord,
@@ -286,11 +271,10 @@ impl Attended {
 }
 
 /// Where the device's seed is kept, and what signs with it. An
-/// implementation unseals only while the device is unlocked, as
-/// `lock::LockWatch` says at that moment.
+/// implementation opens the seed for one signature, only while the device is
+/// unlocked as `lock::LockWatch` says at that moment, and overwrites it.
 pub trait Holder: Send + Sync {
     fn kind(&self) -> HolderKind;
-    fn state(&self) -> HolderState;
     /// Makes a fresh key for `attempt`, beside the device's own if it has
     /// one.
     fn create_pending(&self, attempt: &Attempt) -> Result<PublicKey, HolderError>;
@@ -302,10 +286,6 @@ pub trait Holder: Send + Sync {
     /// Destroys the device's own key. Only its account's log listing it no
     /// more is a reason to.
     fn destroy_device(&self) -> Result<(), HolderError>;
-    /// Opens the seed with its PIN or passphrase, where it has one.
-    fn unlock(&self, secret: Secret<String>) -> Result<(), HolderError>;
-    /// Overwrites the seed if it is open.
-    fn lock(&self);
     /// Signs what `lock::Keys` admits, and is called by nothing else.
     fn sign_unattended(&self, what: Unattended<'_>) -> Result<Signature, HolderError>;
     /// Signs `record` for the person who was there for it. `lock::Keys` has
@@ -322,7 +302,6 @@ pub trait Holder: Send + Sync {
 pub enum PresenceKind {
     Biometric,
     DeviceCredential,
-    Pin,
     None,
 }
 
@@ -338,6 +317,9 @@ pub enum PresenceError {
 pub trait Presence: Send + Sync {
     fn available(&self) -> PresenceKind;
     fn confirm<'a>(&'a self, face: &'a CardFace) -> BoxFuture<'a, Result<Attended, PresenceError>>;
+    /// Takes the prompt for `decision` away, where it is still up. Its
+    /// `confirm` comes to `PresenceError::Cancelled`.
+    fn end(&self, decision: u64);
 }
 
 #[cfg(test)]

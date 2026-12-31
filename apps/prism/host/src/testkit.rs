@@ -18,11 +18,11 @@ use prima::identity::{Change, Entry, Identifier, Key, Signature as LogSignature,
 use prima::json::Value;
 use prima::op::OpName;
 use prima::task::BoxFuture;
-use prima::{AthanorId, PersonId, Secret};
+use prima::{AthanorId, PersonId};
 
 use crate::keys::{
-    Attended, CardFace, ConfirmRecord, Holder, HolderError, HolderKind, HolderState, Presence,
-    PresenceError, PresenceKind, PublicKey, Signature, Unattended,
+    Attended, CardFace, ConfirmRecord, Holder, HolderError, HolderKind, Presence, PresenceError,
+    PresenceKind, PublicKey, Signature, Unattended,
 };
 use crate::lock::{DeviceState, Keys, LockWatch, WatchError};
 use crate::outside::{Clock, Draw, Millis, Now, Wall};
@@ -131,6 +131,10 @@ impl Transport for FakeTransport {
     fn abort(&self, home: &Home, errand: Errand) {
         self.put(home, Net::Abort(errand));
     }
+
+    fn renew(&self, home: &Home) {
+        self.put(home, Net::Renew);
+    }
 }
 
 type Watcher = Box<dyn Fn(DeviceState) + Send + Sync>;
@@ -187,12 +191,20 @@ impl LockWatch for FakeLockWatch {
     }
 }
 
-/// What a holder has: the device's own seed, one that is pending, and
-/// whether its own is open.
+/// What a holder has: the device's own seed, and one that is pending.
+#[derive(Default)]
 struct Seeds {
     own: Option<[u8; 32]>,
     pending: Option<[u8; 32]>,
-    open: bool,
+}
+
+/// What a holder in memory holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holds {
+    Nothing,
+    /// A key no account is known to list, whether or not it has its own too.
+    Pending,
+    Own,
 }
 
 /// A holder in memory, which signs only while the device is unlocked. It
@@ -200,8 +212,6 @@ struct Seeds {
 /// platform's to do.
 pub struct FakeHolder {
     watch: Arc<dyn LockWatch>,
-    kind: HolderKind,
-    secret: Option<&'static str>,
     seeds: Mutex<Seeds>,
 }
 
@@ -210,13 +220,12 @@ fn public(seed: &[u8; 32]) -> PublicKey {
 }
 
 impl FakeHolder {
-    /// One that holds the device's own key, open.
+    /// One that holds the device's own key.
     pub fn new(seed: [u8; 32], watch: Arc<dyn LockWatch>) -> Self {
         let holder = Self::empty(watch);
         *held(&holder.seeds) = Seeds {
             own: Some(seed),
             pending: None,
-            open: true,
         };
         holder
     }
@@ -225,13 +234,7 @@ impl FakeHolder {
     pub fn empty(watch: Arc<dyn LockWatch>) -> Self {
         Self {
             watch,
-            kind: HolderKind::Chip,
-            secret: None,
-            seeds: Mutex::new(Seeds {
-                own: None,
-                pending: None,
-                open: true,
-            }),
+            seeds: Mutex::default(),
         }
     }
 
@@ -241,33 +244,25 @@ impl FakeHolder {
         Self::new(seed, watch)
     }
 
-    /// The same, kept by software under `secret`.
-    pub fn under(mut self, secret: &'static str) -> Self {
-        self.kind = HolderKind::Software;
-        self.secret = Some(secret);
-        held(&self.seeds).open = false;
-        self
-    }
-
     /// The public half of the device's own key.
     pub fn key(&self) -> PublicKey {
         public(&held(&self.seeds).own.expect("this holder has a key"))
     }
 
-    /// The seed is open again, as a platform that asks for nothing opens it.
-    pub fn reopen(&self) {
-        held(&self.seeds).open = true;
+    pub fn holds(&self) -> Holds {
+        let seeds = held(&self.seeds);
+        match (seeds.pending, seeds.own) {
+            (Some(_), _) => Holds::Pending,
+            (None, Some(_)) => Holds::Own,
+            (None, None) => Holds::Nothing,
+        }
     }
 
     fn signs(&self, message: &[u8]) -> Result<Signature, HolderError> {
         if self.watch.state() != DeviceState::Unlocked {
             return Err(HolderError::Locked);
         }
-        let seeds = held(&self.seeds);
-        let seed = seeds.own.ok_or(HolderError::Absent)?;
-        if !seeds.open {
-            return Err(HolderError::Locked);
-        }
+        let seed = held(&self.seeds).own.ok_or(HolderError::Absent)?;
         let signature = SigningKey::from_bytes(&seed).sign(message);
         Ok(Signature(signature.to_bytes()))
     }
@@ -275,17 +270,7 @@ impl FakeHolder {
 
 impl Holder for FakeHolder {
     fn kind(&self) -> HolderKind {
-        self.kind
-    }
-
-    fn state(&self) -> HolderState {
-        let seeds = held(&self.seeds);
-        match (seeds.pending, seeds.own) {
-            (Some(_), _) => HolderState::Pending,
-            (None, None) => HolderState::Absent,
-            (None, Some(_)) if seeds.open => HolderState::Open,
-            (None, Some(_)) => HolderState::Locked,
-        }
+        HolderKind::Chip
     }
 
     fn create_pending(&self, attempt: &Attempt) -> Result<PublicKey, HolderError> {
@@ -308,18 +293,6 @@ impl Holder for FakeHolder {
     fn destroy_device(&self) -> Result<(), HolderError> {
         let gone = held(&self.seeds).own.take();
         gone.map(|_| ()).ok_or(HolderError::Absent)
-    }
-
-    fn unlock(&self, secret: Secret<String>) -> Result<(), HolderError> {
-        if self.secret.is_some_and(|it| it != secret.expose_secret()) {
-            return Err(HolderError::WrongSecret);
-        }
-        held(&self.seeds).open = true;
-        Ok(())
-    }
-
-    fn lock(&self) {
-        held(&self.seeds).open = false;
     }
 
     fn sign_unattended(&self, what: Unattended<'_>) -> Result<Signature, HolderError> {
@@ -397,6 +370,9 @@ impl Presence for FakePresence {
             }
         })
     }
+
+    /// Whoever is asked has answered by the time anybody could.
+    fn end(&self, _: u64) {}
 }
 
 /// What a card's `signing` holds for the `nth` change `home` asks a

@@ -608,12 +608,9 @@ impl Host {
                 Act::DestroyMain { .. } | Act::CreateSystem { .. } | Act::DestroySystem { .. } => {
                     windows.push(act);
                 }
-                Act::Do {
-                    asker,
-                    act: HostAct::Copy(copied),
-                } => self
+                Act::Copy { asker, text } => self
                     .did
-                    .push(json!({"copy": copied.0, "for": [asker.generation, asker.id]})),
+                    .push(json!({"copy": text.0, "for": [asker.generation, asker.id]})),
                 Act::GiveUp { asker } => self
                     .did
                     .push(json!({"gives_up": true, "for": [asker.generation, asker.id]})),

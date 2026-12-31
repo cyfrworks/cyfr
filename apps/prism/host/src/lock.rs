@@ -65,9 +65,6 @@ impl Keys {
         on: Box<dyn Fn(DeviceState) + Send + Sync>,
     ) -> Self {
         let watched = watch.watch(on);
-        if watched.is_err() {
-            holder.lock();
-        }
         Self {
             holder,
             watch,
@@ -80,10 +77,6 @@ impl Keys {
     /// Why nothing is ever signed here, where the lock cannot be watched.
     pub fn fault(&self) -> Option<&WatchError> {
         self.watched.as_ref().err()
-    }
-
-    pub fn holder(&self) -> &dyn Holder {
-        &*self.holder
     }
 
     /// The key it signs with, while somebody is signed in.
@@ -162,15 +155,14 @@ impl Keys {
         due.iter().filter_map(|home| Home::parse(home)).collect()
     }
 
-    /// The device's state changed. On anything but an unlock the seed is
-    /// overwritten and every proof that was to be made is forgotten. It
-    /// answers whether the device is unlocked: where it is not, whoever
-    /// calls cancels each pending decision and its prompt too.
+    /// The device's state changed. On anything but an unlock every proof that
+    /// was to be made is forgotten. It answers whether the device is
+    /// unlocked: where it is not, whoever calls cancels each pending decision
+    /// and its prompt too.
     pub fn changed(&mut self, state: DeviceState) -> bool {
         if state == DeviceState::Unlocked && self.is_unlocked() {
             return true;
         }
-        self.holder.lock();
         self.renewals.clear();
         false
     }
@@ -179,7 +171,6 @@ impl Keys {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::keys::HolderState;
     use crate::proof::ProofRequest;
     use crate::testkit::{FakeHolder, FakeLockWatch, following, signed_in};
     use prima::testkit::vectors;
@@ -228,7 +219,6 @@ mod tests {
         let (keys, holder) = keys(&watch);
         assert_eq!(watch.state(), DeviceState::Unlocked);
         assert!(!keys.is_unlocked());
-        assert_eq!(holder.state(), HolderState::Locked);
         let signed = keys.sign_unattended(Unattended::Proof(&asked(&holder)));
         assert_eq!(signed, Err(HolderError::Locked));
         assert!(
@@ -242,7 +232,7 @@ mod tests {
     #[test]
     fn a_lock_forgets_what_was_to_be_signed() {
         let watch = Arc::new(FakeLockWatch::unlocked());
-        let (mut keys, holder) = keys(&watch);
+        let (mut keys, _) = keys(&watch);
         keys.renew_at(&home(), 100);
         assert!(keys.due(99).is_empty());
         assert_eq!(keys.due(100), [home()]);
@@ -251,12 +241,10 @@ mod tests {
             keys.renew_at(&home(), 100);
             watch.set(state);
             assert!(!keys.changed(state));
-            assert_eq!(holder.state(), HolderState::Locked);
             keys.renew_at(&home(), 100);
             watch.set(DeviceState::Unlocked);
             assert!(keys.changed(DeviceState::Unlocked));
             assert!(keys.due(1_000).is_empty(), "{state:?}");
-            holder.reopen();
         }
         // An unlock that is told of late, once the device is locked again.
         watch.set(DeviceState::Locked);

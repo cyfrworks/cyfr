@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 
 use toml::{Table, Value};
 
-use crate::manifest::{self, Workspace};
+use crate::manifest::{self, Member, Workspace};
 use crate::posture;
 
 pub const PRISM: &str = "apps/prism/";
@@ -21,6 +21,17 @@ pub const PRISM: &str = "apps/prism/";
 /// channel read.
 const HOST: &str = "prism-host";
 const INTO: (&str, &str) = ("prima", "crates/prima");
+
+/// The one crate with unsafe code, which calls what a system has no safe way
+/// to, and the lints it says in the place of the workspace's: unsafe code is
+/// denied, so that each place that has some says so and why.
+const PLATFORM: &str = "prism-platform";
+const ITS_LINTS: [(&str, &str); 4] = [
+    ("rust", "unsafe_code"),
+    ("rust", "unsafe_op_in_unsafe_fn"),
+    ("clippy", "multiple_unsafe_ops_per_block"),
+    ("clippy", "undocumented_unsafe_blocks"),
+];
 
 /// The crates that Tauri 2 is built of, on every platform or on Linux, and
 /// that are under a license the home admits nothing by: each by its name, for
@@ -54,9 +65,21 @@ pub fn broken(home: &Workspace) -> Result<Vec<String>, String> {
             ));
         }
     }
-    let host = prism.members.iter().find(|member| member.name == HOST);
-    if !host.is_some_and(posture::inherits_lints) {
-        broken.push(format!("{HOST} does not say `[lints] workspace = true`"));
+    for member in &prism.members {
+        let (is_held, says) = if member.name == PLATFORM {
+            (
+                denies_unsafe(member),
+                "deny unsafe code by its own `[lints]`",
+            )
+        } else {
+            (
+                posture::inherits_lints(member),
+                "say `[lints] workspace = true`",
+            )
+        };
+        if !is_held {
+            broken.push(format!("{} does not {says}", member.name));
+        }
     }
     if !home.root.join(PRISM).join("Cargo.lock").is_file() {
         broken.push(format!("{PRISM}Cargo.lock is not there"));
@@ -68,6 +91,23 @@ pub fn broken(home: &Workspace) -> Result<Vec<String>, String> {
     let other = other_rules(&theirs, &own).into_iter();
     broken.extend(other.map(|why| format!("{PRISM}deny.toml {why}")));
     Ok(broken)
+}
+
+/// Whether `member` says `ITS_LINTS`, each as denied, and nothing beside them.
+fn denies_unsafe(member: &Member) -> bool {
+    let lints = member.manifest.get("lints").and_then(Value::as_table);
+    let said: BTreeSet<(&str, &str, Option<&str>)> = lints
+        .into_iter()
+        .flatten()
+        .flat_map(|(tool, of)| {
+            let of = of.as_table().into_iter().flatten();
+            of.map(move |(lint, level)| (&**tool, &**lint, level.as_str()))
+        })
+        .collect();
+    said == ITS_LINTS
+        .iter()
+        .map(|(tool, lint)| (*tool, *lint, Some("deny")))
+        .collect()
 }
 
 /// Every dependency of theirs on a crate of the home's but the one there is.
@@ -175,7 +215,7 @@ mod tests {
         for name in ["arca", "prima"] {
             scratch.write(&format!("crates/{name}/Cargo.toml"), &package(name));
         }
-        let members = "[workspace]\nmembers = ['host', 'shell']\n";
+        let members = "[workspace]\nmembers = ['host', 'platform', 'shell']\n";
         let shared = "[workspace.dependencies]\nprima = { path = '../../crates/prima' }\n\
                       prism-host = { path = 'host' }\n";
         scratch.write(
@@ -190,7 +230,15 @@ mod tests {
             "apps/prism/host/Cargo.toml",
             &(package("prism-host") + host),
         );
-        let shell = "[dependencies]\nprism-host.workspace = true\ntauri = '=2.9.0'\n";
+        let platform = "[lints.rust]\nunsafe_code = 'deny'\nunsafe_op_in_unsafe_fn = 'deny'\n\
+                        [lints.clippy]\nmultiple_unsafe_ops_per_block = 'deny'\n\
+                        undocumented_unsafe_blocks = 'deny'\n";
+        scratch.write(
+            "apps/prism/platform/Cargo.toml",
+            &(package("prism-platform") + platform),
+        );
+        let shell = "[lints]\nworkspace = true\n[dependencies]\n\
+                     prism-host.workspace = true\ntauri = '=2.9.0'\n";
         scratch.write("apps/prism/shell/Cargo.toml", &(package("prism") + shell));
         scratch
     }
@@ -278,6 +326,30 @@ mod tests {
             ),
             ["prism-host does not say `[lints] workspace = true`"]
         );
+        assert_eq!(
+            with(
+                "apps/prism/shell/Cargo.toml",
+                "[lints]\nworkspace = true",
+                "[lints.rust]\nunsafe_code = 'deny'"
+            ),
+            ["prism does not say `[lints] workspace = true`"]
+        );
+        let platform = "apps/prism/platform/Cargo.toml";
+        for (from, to) in [
+            ("unsafe_code = 'deny'", "unsafe_code = 'allow'"),
+            ("unsafe_code = 'deny'\n", ""),
+            ("undocumented_unsafe_blocks = 'deny'\n", ""),
+            (
+                "[lints.clippy]\n",
+                "[lints.clippy]\nmissing_safety_doc = 'allow'\n",
+            ),
+        ] {
+            assert_eq!(
+                with(platform, from, to),
+                ["prism-platform does not deny unsafe code by its own `[lints]`"],
+                "{to}"
+            );
+        }
         let scratch = tree();
         std::fs::remove_file(scratch.0.join("apps/prism/Cargo.lock")).unwrap();
         assert_eq!(of(&scratch), ["apps/prism/Cargo.lock is not there"]);

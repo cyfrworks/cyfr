@@ -49,13 +49,17 @@ Everything a model, a reagent, or another person contributes to a thread reaches
 apps/prism/
   host/        prism-host   Rust library. /sync, homes, device-proof helpers, sign-in, key holder and presence
                             traits, intake sealing, presentation ledger, asset broker, bridge router
-                            (client /device/websocket and unlock-ticket flow: Not built yet).
                             No Tauri type, no window.
-  shell/       prism        The Tauri 2 program: desktop windows, capability files, commands (starts with
-                            refusing stubs in `absent::parts()`; updater, sidecar, and mobile
-                            gen/apple, gen/android are Not built yet).
-  platform/    prism-platform   (Not built yet) Key stores, user presence, and the handheld system
-                            surface: Rust with Swift (iOS, macOS) and Kotlin (Android).
+  net/         prism-net    What carries the traffic: each home's /sync, HTTP door, and device channel, and
+                            the account service's logs (Not built yet: it reaches nothing).
+  platform/    prism-platform   What each system brings, a folder for each: the key store, the lock watch,
+                            and user presence (Not built yet: each folder answers that it has none, and
+                            the client fails closed). The handheld system surface, with Swift (iOS) and
+                            Kotlin (Android), is Not built yet.
+  shell/       prism        The Tauri 2 program: desktop windows, capability files, commands, and in
+                            src/rest/ a file for each kind of act that is neither a window's, a home's
+                            traffic, nor a prompt (updater, sidecar, and mobile gen/apple, gen/android
+                            are Not built yet).
 web/prism/
   kernel/      Zero runtime dependencies. Browser entry: main.ts (the kernel document);
                system.ts (the native system document) is Not built yet.
@@ -69,18 +73,19 @@ web/prism/
 | Package | May depend on | Never depends on |
 |---|---|---|
 | `prism-host` | `prima` (codecs and pure rules), its own generated files, the I/O and crypto crates on its reviewed list | Any other home crate; Tauri; any windowing or WebView crate |
-| `prism-platform` *(Not built yet)* | `prism-host`'s traits; OS frameworks | `prima` directly; the application |
-| `prism` (shell) | `prism-host`, Tauri, and *(Not built yet)* `prism-platform` plus these first-party plugins at exact versions: `updater`, `deep-link`, `single-instance`, `opener`, `dialog` | Any other plugin; any plugin permission granted to a WebView (§5.2) |
+| `prism-net` | `prism-host`; HTTP and TLS at the home's own versions; the system's certificate verifier | `prima` directly; Tauri; a list of certificate authorities of its own |
+| `prism-platform` | `prism-host`'s traits; OS frameworks | `prima` directly; Tauri; the application |
+| `prism` (shell) | `prism-host`, `prism-net`, `prism-platform`, Tauri, and these first-party plugins at exact versions: `updater`, `single-instance`, `opener`, `dialog` | Any other plugin; any plugin permission granted to a WebView (§5.2) |
 | `shared/` | Nothing | Anything: it is a part of the kernel, whatever else reads it |
 | `kernel/` | Its own files, `kernel/src/gen/`, and `shared/` | Any npm package at runtime; `app/` |
 | `app/` | npm packages on its pinned list; `app/src/gen/`; `shared/` | `kernel/`; any Tauri API outside `src/host/tauri.ts`; any browser network or storage API |
 
-`prism-host` forbids `unsafe`; `prism-platform` *(Not built yet)* confines it to the OS key-store and view bindings. The pure device codecs (`cyfr-device/v1`, certificates, proofs, unlock) live in `prima`, so Sanctum and the host read one implementation.
+`prism-host`, `prism-net`, and the shell forbid `unsafe`. `prism-platform` alone may have some, for what a system has no safe way to: its own lints deny it, so each such place stands by itself and says why it is sound, and the workspace check holds the crate to those lints. The pure device codecs (`cyfr-device/v1`, certificates, proofs, unlock) live in `prima`, so Sanctum and the host read one implementation.
 
 **Workspace rules for `apps/prism/`.** The workspace stands apart because Tauri's dependency tree, mobile targets, and platform code have no place in `cyfrd`'s lockfile or layer check. It is held to its own contract:
 
 - **One edge into the home's workspace.** `prism-host` depends on `prima` by path and on nothing else there. The edge is an entry of the workspace check's roster ([ARCHITECTURE.md](../ARCHITECTURE.md) §2.2), and a change to `prima` runs this workspace's tests.
-- **Locked and reviewed.** `Cargo.lock` is committed and every build passes `--locked`. `deny.toml` admits crates.io alone, no git source, the home workspace's license list, and no open advisory. The lint table and `rust-version` equal the home workspace's; the workspace check compares them.
+- **Locked and reviewed.** `Cargo.lock` is committed and every build passes `--locked`. `deny.toml` admits crates.io alone, no git source, the home workspace's license list, and no open advisory. The lint table and `rust-version` equal the home workspace's; the workspace check compares them. What each crate is built of, on every system and on one, is a reviewed list (`apps/prism/host/tests/shell_boundary.rs`).
 - **Platform code** *(Not built yet)*. Gradle runs with dependency verification and a lockfile. The Swift targets use no third-party package.
 - **The web side.** `package-lock.json` is committed and builds run `npm ci`. `app/`'s runtime dependency list and its build inventory (§5.3) change only by review.
 - **Generated files.** `contracts-gen` writes `apps/prism/host/src/gen/` (the `kernel_only` list, the `door: http` list, the catalog digest). The lane classifier sorts each fragment by its owning family ([VERIFICATION.md](../VERIFICATION.md) §6.1).
@@ -311,10 +316,10 @@ No pending key outlives its attempt except while its directory is unreachable, n
 
 ### 4.3 Return links
 
-A return link brings the person back from the system browser. It is delivered by the operating system, which any other program may imitate or intercept, so it carries nothing that is usable without what the host already holds, and the host treats it as untrusted input. *(`prism-host` parses return links; platform scheme registration, `deep-link`/`single-instance` plugins, and OS browser session delivery below are Not built yet.)*
+A return link brings the person back from the system browser. It is delivered by the operating system, which any other program may imitate or intercept, so it carries nothing that is usable without what the host already holds, and the host treats it as untrusted input. *(`prism-host` parses return links; platform scheme registration, a link to a running app, and OS browser session delivery below are Not built yet.)*
 
 - **The scheme** is the reverse-domain private-use scheme `run.cyfr.app` (RFC 8252 §7.1), registered by each package. It is used for three paths alone: `/account/done` and `/account/none` (§4.2), and `/oauth` (§4.8). Invitations and threads open through the app's claimed `https` links.
-- **Parsing.** The host parses a link in Rust, accepts only those three paths with their exact parameter names and lengths, and never hands a link to the application.
+- **Parsing.** The host parses a link in Rust, accepts only those three paths with their exact parameter names and lengths, and never hands a link to the application. A link comes to Rust as the program's one argument, which a second start hands to the running program, or on macOS as the framework's own event for it. The `deep-link` plugin is not used, since it tells every WebView each link.
 
 | Platform | Opened in | An existing process | A cold start | Cancellation |
 |---|---|---|---|---|
@@ -818,7 +823,7 @@ The main WebView reaches two application commands and the system WebView five. T
 | `main` (application) | `bridge_post`, `bridge_listen` | Denied: every other application command, every `core:` permission, every plugin command |
 | `system` (desktop system document) | `system_listen`, `system_verdict`, `system_submit`, `system_answer`, `system_closed` | Denied likewise |
 
-No capability includes `core:default`. The updater, opener, dialog, deep-link, and single-instance plugins *(Not built yet)* are called from Rust and granted to no WebView when added.
+No capability includes `core:default`. The updater, opener, dialog, and single-instance plugins are called from Rust alone *(Not built yet: nothing calls them)* and granted to no WebView.
 
 **3. The framework's channel transport is a second inventory, pinned apart.** `bridge_listen` and `system_listen` each hand the host a Tauri `ipc::Channel`. Tauri delivers a small channel message by running it into the WebView, and a large one—every asset—by having the WebView fetch it through an internal transport command of its own, which Tauri dispatches outside the permission tables. That command is not an application command and no capability grants it. It is held to this:
 

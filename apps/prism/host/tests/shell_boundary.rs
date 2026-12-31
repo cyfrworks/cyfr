@@ -38,6 +38,24 @@ fn names(folder: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// The shell's own sources, each by its path under `src`.
+fn sources() -> BTreeMap<String, String> {
+    fn within(folder: &str, found: &mut BTreeMap<String, String>) {
+        for name in names(folder) {
+            let path = format!("{folder}/{name}");
+            if shell(&path).is_dir() {
+                within(&path, found);
+            } else {
+                let source = text(&shell(&path));
+                found.insert(path["src/".len()..].to_owned(), source);
+            }
+        }
+    }
+    let mut found = BTreeMap::new();
+    within("src", &mut found);
+    found
+}
+
 fn set<const N: usize>(names: [&str; N]) -> BTreeSet<String> {
     names.map(str::to_owned).into()
 }
@@ -130,6 +148,20 @@ fn the_program_grants_what_the_two_files_say_and_nothing_beside() {
             .contains(':')
     );
     assert!(config.get("plugins").is_none());
+    // A plugin's commands are Rust's to call, and are granted by no file.
+    let manifest = workspace("Cargo.toml");
+    let dependencies = manifest["workspace"]["dependencies"].as_table().unwrap();
+    let plugins = dependencies
+        .iter()
+        .filter(|(name, _)| name.starts_with("tauri-plugin-"));
+    let versions: Vec<&str> = plugins
+        .map(|(_, it)| it["version"].as_str().unwrap())
+        .collect();
+    assert_eq!(versions.len(), 4);
+    assert!(
+        versions.iter().all(|it| it.starts_with('=')),
+        "{versions:?}"
+    );
 }
 
 #[test]
@@ -161,19 +193,20 @@ fn a_document_reaches_the_host_alone() {
 #[test]
 fn every_command_is_declared_and_registered() {
     let declared: Vec<&str> = Command::ALL.map(Command::name).to_vec();
-    let library = text(&shell("src/lib.rs"));
-    assert_eq!(handlers_of(&library).as_ref(), Some(&declared));
-    for file in names("src").iter().filter(|it| *it != "lib.rs") {
-        let source = text(&shell("src").join(file));
-        assert!(!source.contains("generate_handler!"), "{file}");
-        assert!(!source.contains("invoke_handler"), "{file}");
-    }
-    let commands = text(&shell("src/commands.rs"));
-    let defined = commands.matches("#[tauri::command").count();
-    assert_eq!(defined, declared.len());
-    // A capability made while the program runs is in no file.
-    for file in names("src") {
-        let source = text(&shell("src").join(&file));
+    let sources = sources();
+    assert_eq!(handlers_of(&sources["lib.rs"]).as_ref(), Some(&declared));
+    for (file, source) in &sources {
+        let is_library = file == "lib.rs";
+        assert_eq!(source.contains("generate_handler!"), is_library, "{file}");
+        assert_eq!(source.contains("invoke_handler"), is_library, "{file}");
+        let defined = source.matches("#[tauri::command").count();
+        let commands = if file == "commands.rs" {
+            declared.len()
+        } else {
+            0
+        };
+        assert_eq!(defined, commands, "{file}");
+        // A capability made while the program runs is in no file.
         assert!(!source.contains("add_capability"), "{file}");
     }
 }
@@ -253,41 +286,90 @@ fn the_channels_transport_is_the_pinned_one() {
     );
 }
 
-/// The host has no window, one crate of the home's, and what the home's
-/// workspace holds every crate to.
+/// What each crate is built of, on every system and on one: no list grows but
+/// by a decision. The host has one crate of the home's and no window, nothing
+/// but the shell has a window, and nothing but the network and the updater
+/// reaches the network. The four plugins are of the framework's own.
+#[test]
+fn each_crate_is_built_of_what_was_reviewed() {
+    let depends = |table: &toml::Table| -> BTreeSet<String> {
+        let dependencies = table["dependencies"].as_table().unwrap();
+        dependencies.keys().cloned().collect()
+    };
+    let everywhere = [
+        (
+            "host",
+            set([
+                "ed25519-dalek",
+                "getrandom",
+                "hpke",
+                "p256",
+                "prima",
+                "semver",
+                "serde",
+                "serde_json",
+                "zeroize",
+            ]),
+        ),
+        (
+            "net",
+            set([
+                "hyper",
+                "prism-host",
+                "rustls",
+                "rustls-platform-verifier",
+                "tokio",
+                "tokio-rustls",
+                "zeroize",
+            ]),
+        ),
+        (
+            "platform",
+            set(["ed25519-dalek", "getrandom", "prism-host", "zeroize"]),
+        ),
+        (
+            "shell",
+            set([
+                "prism-host",
+                "prism-net",
+                "prism-platform",
+                "semver",
+                "tauri",
+                "tauri-plugin-dialog",
+                "tauri-plugin-opener",
+                "tauri-plugin-single-instance",
+                "tauri-plugin-updater",
+                "tokio",
+                "zeroize",
+            ]),
+        ),
+    ];
+    let linux = r#"cfg(target_os = "linux")"#;
+    let of_one = BTreeMap::from([
+        (("platform", linux), set(["zbus"])),
+        (("platform", "cfg(windows)"), set(["windows"])),
+        (("shell", linux), set(["gtk"])),
+    ]);
+    let mut read = BTreeMap::new();
+    for (name, reviewed) in &everywhere {
+        let manifest = workspace(&format!("{name}/Cargo.toml"));
+        assert_eq!(depends(&manifest), *reviewed, "{name}");
+        let targets = manifest.get("target").and_then(toml::Value::as_table);
+        for (system, table) in targets.into_iter().flatten() {
+            let table = depends(table.as_table().unwrap());
+            read.insert((*name, system.clone()), table);
+        }
+    }
+    let of_one: BTreeMap<_, _> = of_one
+        .into_iter()
+        .map(|((name, system), reviewed)| ((name, system.to_owned()), reviewed))
+        .collect();
+    assert_eq!(read, of_one);
+}
+
+/// What the home's workspace holds every crate to.
 #[test]
 fn the_workspace_is_held_to_the_homes() {
-    let host = workspace("host/Cargo.toml");
-    let depends = |table: &toml::Table| -> BTreeSet<String> {
-        table["dependencies"]
-            .as_table()
-            .unwrap()
-            .keys()
-            .cloned()
-            .collect()
-    };
-    let reviewed = [
-        "ed25519-dalek",
-        "getrandom",
-        "hpke",
-        "p256",
-        "prima",
-        "semver",
-        "serde",
-        "serde_json",
-        "zeroize",
-    ];
-    assert_eq!(depends(&host), set(reviewed));
-    let shell = workspace("shell/Cargo.toml");
-    let linux = &shell["target"][r#"cfg(target_os = "linux")"#];
-    assert_eq!(depends(linux.as_table().unwrap()), set(["gtk"]));
-    assert_eq!(shell["target"].as_table().unwrap().len(), 1);
-    let shell = depends(&shell);
-    assert_eq!(
-        shell,
-        set(["prism-host", "semver", "tauri", "tokio", "zeroize"])
-    );
-
     let (ours, home) = (workspace("Cargo.toml"), workspace("../../Cargo.toml"));
     let of = |manifest: &toml::Table, name: &str| manifest["workspace"][name].clone();
     assert_eq!(of(&ours, "lints"), of(&home, "lints"));
@@ -386,8 +468,8 @@ fn the_shell_carries_out_what_the_host_decides() {
     assert_eq!(state.matches("notify_all").count(), 1);
     // The release is the tree's, and never a crate's own 0.0.0.
     assert!(state.contains("env!(\"CYFR_RELEASE\")"));
-    for file in names("src") {
-        assert!(!source(&file).contains("CARGO_PKG_VERSION"), "{file}");
+    for (file, source) in sources() {
+        assert!(!source.contains("CARGO_PKG_VERSION"), "{file}");
     }
     let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../Cargo.toml");
     assert!(prism_host::release::declared(&text(&tree)).is_some());
