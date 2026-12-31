@@ -199,6 +199,16 @@ async function slice() {
   const asked = (await home.asked()).filter(({ host }) => host === "api.openai.com");
   assert.equal(asked.length, 1);
   said("allowed once, the run goes on: the model was asked once, and its answer is in the thread");
+
+  // ── a secret, sealed by the app's own WebView ───────────────
+  await presses("button", "Add a credential");
+  await types("entry", "Name", "Another key");
+  await types("password text", "Secret", KEY);
+  await types("entry", "Hosts it may be sent to", "api.example.com");
+  await ada("--pipe", "--wait", "xdotool", "key", "Return");
+  await sees("Fingerprint of the limits sealed with this secret");
+  await picture("sealed");
+  said("a secret typed into the app's own form is sealed there, and the home asks for it to be signed for");
 }
 
 try {
