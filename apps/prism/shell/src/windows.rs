@@ -6,17 +6,12 @@
 //! made with it and goes with it.
 
 use prism_host::commands::{DOCUMENT_START, MAIN, SYSTEM, document_of, is_embedded};
-<<<<<<< HEAD
-use tauri::webview::NewWindowResponse;
-use tauri::{
-    AppHandle, Manager as _, Resource, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
-};
-=======
 #[cfg(windows)]
 use tauri::webview::PlatformWebview;
 use tauri::webview::{NewWindowResponse, PermissionResponse};
-use tauri::{AppHandle, Manager as _, Resource, WebviewUrl, WebviewWindowBuilder, WindowEvent};
->>>>>>> origin/na/wall-refuse
+use tauri::{
+    AppHandle, Manager as _, Resource, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
 
 use crate::{Shell, refuse};
 
@@ -92,13 +87,12 @@ pub fn make<R: Resource>(
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     let _ = generation;
-<<<<<<< HEAD
     // A Mac has the program's menu whatever window there is. Elsewhere a
     // menu is a window's, and the application's has it.
     #[cfg(not(target_os = "macos"))]
     if label == MAIN {
         window = window.menu(crate::menu::bar(app)?);
-=======
+    }
     #[cfg(windows)]
     {
         window = window.additional_browser_args(ENGINE).visible(false);
@@ -106,7 +100,6 @@ pub fn make<R: Resource>(
     #[cfg(target_os = "linux")]
     {
         window = window.proxy_url(NOWHERE.parse().expect("it is an address"));
->>>>>>> origin/na/wall-refuse
     }
     if label == SYSTEM {
         window = window.inner_size(520.0, 640.0).resizable(false);
@@ -126,43 +119,11 @@ pub fn make<R: Resource>(
     window.resources_table().add(made);
     let is_told = refuse::every_window(&window);
     #[cfg(target_os = "linux")]
-<<<<<<< HEAD
-    {
-        dying(&window)?;
-        if label == SYSTEM {
-            covering(app, &window)?;
-        }
-    }
-    let app = app.clone();
-    window.on_window_event(move |event| {
-        let shell = app.state::<Shell>();
-        match event {
-            // Closing the application's window quits. So does closing the
-            // host's where there is no other; over the application it only
-            // puts off what is asked.
-            WindowEvent::CloseRequested { .. }
-                if label == MAIN || app.get_webview_window(MAIN).is_none() =>
-            {
-                shell.quit(0);
-            }
-            WindowEvent::Focused(true) if label == MAIN => {
-                shell.with(|homes, now| homes.wake(now));
-            }
-            WindowEvent::Focused(_)
-            | WindowEvent::Moved(_)
-            | WindowEvent::Resized(_)
-            | WindowEvent::ScaleFactorChanged { .. }
-                if label == SYSTEM =>
-            {
-                disturbed(&shell);
-            }
-            _ => {}
-        }
-=======
+    let is_told = is_told.and_then(|()| dying(&window));
+    #[cfg(target_os = "linux")]
     let is_told = is_told.and_then(|()| match label {
         SYSTEM => covering(app, &window),
         _ => Ok(()),
->>>>>>> origin/na/wall-refuse
     });
     // WebView2 alone can refuse, and is seen once it has not.
     #[cfg(windows)]
@@ -206,14 +167,6 @@ pub(crate) fn happened(app: &AppHandle, label: &str, event: &WindowEvent) {
     }
 }
 
-/// The process of a page ended by itself, or never began. Its window goes: it
-/// would stand there empty, and the host would not know.
-#[cfg(windows)]
-fn ended(window: &tauri::Window) {
-    eprintln!("the page of the {} window ended by itself", window.label());
-    let _ = window.destroy();
-}
-
 /// Hears of that where the framework does not tell it.
 #[cfg(windows)]
 fn dying(window: &tauri::WebviewWindow) -> tauri::Result<()> {
@@ -239,7 +192,6 @@ pub(crate) fn tell(
 
 /// The process of a page ended by itself, or never began. Its window goes: it
 /// would stand there empty, and the host would not know.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn ended(window: &tauri::Window) {
     eprintln!("the page of the {} window ended by itself", window.label());
     let _ = window.destroy();
@@ -294,7 +246,6 @@ pub(crate) fn marks(app: &AppHandle, unread: bool) {
     }
 }
 
-<<<<<<< HEAD
 /// Brings the app before its person, who pressed for it elsewhere: what the
 /// host asks, where it asks, and the application otherwise. No system is made
 /// to where nobody did.
@@ -321,11 +272,6 @@ pub(crate) fn front(app: &AppHandle, press: Option<String>) {
     });
 }
 
-/// While the host asks, the application takes no pointer and no key: its
-/// window is disabled for just as long as there is a system window, whichever
-/// of the two was made first.
-pub(crate) fn arrange(app: &AppHandle) {
-=======
 /// While the host asks, the application takes no pointer and no key, for just as
 /// long as there is a system window, whichever of the two was made first.
 ///
@@ -343,7 +289,6 @@ pub fn arrange(app: &AppHandle) {
         use gtk::prelude::GtkWindowExt as _;
         asking.set_modal(true);
     }
->>>>>>> origin/na/wall-refuse
     let Some(main) = app.get_webview_window(MAIN) else {
         return;
     };

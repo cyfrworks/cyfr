@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// The computer's lock, for proof.mjs: while it is locked or asleep the app
+// signs nothing, and so no home has it. That is read off the connections that
+// lead to the home, and not off what the app says alone.
+
+import assert from "node:assert/strict";
+
+import { until } from "../../web/prism/test/browser.mjs";
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** How long nothing is to come of a locked computer. An app that is let to is back at its home in one or two of these. */
+const STILL = 5000;
+
+export async function lock(desk, host, said) {
+  /** The app has left the home, and stays away. */
+  async function isAway() {
+    await until(`no connection to ${host}`, async () => (await desk.sockets(host)) === 0);
+    await wait(STILL);
+    assert.equal(await desk.sockets(host), 0, "a locked computer has gone to its home");
+  }
+  async function isBack() {
+    const began = performance.now();
+    await desk.sees(`Live · ${host}`);
+    assert.ok((await desk.sockets(host)) > 0);
+    assert.ok(!(await desk.isAsked()), "the system asks whether its person is there");
+    return `${((performance.now() - began) / 1000).toFixed(1)} s`;
+  }
+
+  // A change waits for its person's word when the computer is locked.
+  await desk.presses("button", "Settings");
+  await desk.presses("button", "Add a credential");
+  await desk.types("entry", "Name", "Never stored");
+  await desk.types("password text", "Secret", "sk-proj-never-stored-by-a-locked-computer-0123456789");
+  await desk.types("entry", "Hosts it may be sent to", "api.openai.com");
+  await desk.keys("Return");
+  await desk.sees("Store this credential");
+  await desk.scrolls();
+  await desk.presses("button", "Sign");
+  await until("the system's question", desk.isAsked);
+  await desk.locks();
+  await until("the end of the system's question", async () => !(await desk.isAsked()));
+  await desk.sees(`Locked · ${host}`);
+  await isAway();
+  await desk.picture("locked");
+  said("the computer is locked: the question whether its person is there goes, the app leaves its home, and stays away");
+  await desk.unlocks();
+  const back = await isBack();
+  // What was not signed is asked again, and is not done.
+  await desk.sees("Store this credential");
+  await desk.picture("unlocked");
+  await desk.scrolls();
+  await desk.presses("button", "Cancel");
+  await until("the card's end", async () => !(await desk.shows()).includes("Store this credential"));
+  assert.doesNotMatch(await desk.shows(), /Never stored/, "what was not signed is not stored");
+  said(`unlocked, it is back at its home in ${back} and signs nothing by itself: the card is there again, and nothing of it is done`);
+
+  await desk.sleeps();
+  await isAway();
+  await desk.unlocks();
+  said(`it sleeps, and the app is not at its home, nor once the computer is awake and still locked; unlocked, it is back in ${await isBack()}`);
+
+  // Opened by something else than its person, who has locked the screen.
+  await desk.closes();
+  await desk.locks();
+  await desk.opens();
+  await until("the app's page", async () => (await desk.walls()).length > 0);
+  await isAway();
+  await desk.unlocks();
+  said(`opened while the computer is locked, it goes to no home; unlocked, it is there in ${await isBack()}`);
+}
