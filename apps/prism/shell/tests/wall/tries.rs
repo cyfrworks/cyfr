@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use prism::{menu, windows};
 use prism_host::commands::{MAIN, SYSTEM};
-use tauri::{AppHandle, Manager as _, Resource, RunEvent};
+use tauri::{AppHandle, Manager as _, Resource, RunEvent, WindowEvent};
 
 /// What holds, and what tries it.
 type Try = (&'static str, fn(&AppHandle));
@@ -121,10 +121,13 @@ fn run(tries: fn(&AppHandle)) -> ! {
         let tried = catch_unwind(AssertUnwindSafe(|| tries(&its)));
         exit(i32::from(tried.is_err()));
     });
-    app.run(|_, event| {
-        if let RunEvent::ExitRequested { api, .. } = event {
-            api.prevent_exit();
-        }
+    app.run(|app, event| match event {
+        RunEvent::ExitRequested { api, .. } => api.prevent_exit(),
+        RunEvent::WindowEvent {
+            event: WindowEvent::Destroyed,
+            ..
+        } => windows::arrange(app),
+        _ => {}
     });
     unreachable!("a try ends the process")
 }
@@ -646,13 +649,15 @@ fn open(app: &AppHandle, label: &'static str) {
     );
 }
 
+/// Takes it away as the shell does, which arranges the windows as it is told
+/// that one is gone (`run`).
 fn close(app: &AppHandle, label: &'static str) {
     there(app, move |app| {
         let window = app.get_webview_window(label).expect("it is open");
+        windows::lets_go(app, label);
         window.destroy().expect("it goes");
     });
     until("it is gone", || app.get_webview_window(label).is_none());
-    there(app, windows::arrange);
 }
 
 /// What the expression `script` comes to in the page of `label`, if anything.
