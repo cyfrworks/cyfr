@@ -1584,11 +1584,12 @@ test("while a dialog of the kernel's is open something of it has the focus: wher
   const reads = async () => {
     await settle();
     const rest: Json[] = [];
-    for (const call of kernel.home.sent.slice(read)) {
+    // An answer makes room for the next call, which is sent within it.
+    for (; read < kernel.home.sent.length; read++) {
+      const call = kernel.home.sent[read] as Json;
       if (call.t === "call" && READS[call.op]) kernel.home.say({ t: "ret", id: call.id, ok: READS[call.op] });
       else if (call.t === "call" && call.op !== "athanor.get") rest.push(call);
     }
-    read = kernel.home.sent.length;
     await settle();
     return rest;
   };

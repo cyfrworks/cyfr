@@ -17,9 +17,12 @@ import { titled } from "../../shared/src/names.ts";
 import { fakeDocument, type FakeElement, FakeStore, type Json, send, settle, wired, known } from "./fakes.ts";
 
 const CARD = "card_01a09fee-045b-770b-b745-a62792bb8798";
+/** When its person signed in here, and what their page calls a sign-in of then. */
+const OPENED = Date.UTC(2026, 11, 30, 12, 5);
+const signedIn = (at: number) => `Signed in ${new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`;
 const HELD: Record<string, Json> = {
   "pairing.waiting": { waiting: { devices: [{ at: 1, device: "k1", name: "<b>Phone" }] } },
-  "session.list": { listed: { more: false, devices: [{ at: 1, device: "k2", name: "Old laptop", state: "removed" }, { at: 1, device: "k3", name: "Laptop", state: "admitted" }, { at: 1, device: "k4", name: "Tablet", calls_itself: "Kitchen", state: "suspended" }], sessions: [] } },
+  "session.list": { listed: { more: false, sessions: [{ session: "ses_01a09fee-045b-770b-b745-a62792bb8801", address: "https://home.example", here: true, opened_at: OPENED, expires_at: OPENED + 1 }, { session: "ses_01a09fee-045b-770b-b745-a62792bb8802", address: "http://127.0.0.1:4000", here: false, opened_at: OPENED - 86_400_000, expires_at: OPENED + 1 }], devices: [{ at: 1, device: "k2", name: "Old laptop", state: "removed" }, { at: 1, device: "k3", name: "Laptop", state: "admitted" }, { at: 1, device: "k4", name: "Tablet", calls_itself: "Kitchen", state: "suspended" }] } },
   "vault.list": { entries: { entries: [{ entry: fixtureId("ent", 1), name: "OpenAI", state: "suspended" }, { entry: fixtureId("ent", 2), name: "Live key", state: "live" }], more: false } },
   "channel.list": {
     channels: {
@@ -103,6 +106,8 @@ test("the page says who acts for its person and how each stands, every page of i
   assert.deepEqual(
     rows().map((row) => [row.querySelectorAll("p")[0]?.textContent, row.querySelectorAll("button").map((made) => made.textContent)]),
     [
+      [`${signedIn(OPENED)} at https://home.example, this window`, ["Sign out"]],
+      [`${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000`, ["Sign out"]],
       ["<b>Phone asks to sign in as you", ["Refuse", "Let in"]],
       ["Tablet, which calls itself Kitchen now, put out by a restore, and waits for you", ["Remove", "Let back in"]],
       ["Old laptop removed", ["Let back in"]],
@@ -131,6 +136,8 @@ test("the page says who acts for its person and how each stands, every page of i
 
 test("each thing is done by the one operation it says, on that thing", async () => {
   const cases: [row: string, label: string, asked: [string, Json]][] = [
+    [signedIn(OPENED), "Sign out", ["session.end", { session: "ses_01a09fee-045b-770b-b745-a62792bb8801" }]],
+    [signedIn(OPENED - 86_400_000), "Sign out", ["session.end", { session: "ses_01a09fee-045b-770b-b745-a62792bb8802" }]],
     ["<b>Phone", "Let in", ["pairing.settle", { device: "k1", verdict: "admit" }]],
     ["<b>Phone", "Refuse", ["pairing.settle", { device: "k1", verdict: "refuse" }]],
     ["Tablet", "Remove", ["pairing.remove", { device: "k4" }]],
@@ -157,6 +164,14 @@ test("each thing is done by the one operation it says, on that thing", async () 
   for (const [row, label, asked] of cases) assert.deepEqual(await (await shown()).press(row, label), [asked], label);
 });
 
+test("beside where its person is signed in stands what signing out ends, what it does not, and what else to do about a computer that was taken", async () => {
+  const { page } = await shown();
+  const texts = page.querySelectorAll("p").map((made) => made.textContent);
+  assert.ok(texts.includes("Signing out closes this CYFR in that browser at once. What already runs for you goes on. If that computer is not in your hands, remove its passkey at accounts.example too, or it can sign in again."), texts.join("\n"));
+  // Sign-ins that the home does not tell of are not shown as none.
+  assert.equal((await shown({ "session.list": { ok: { listed: { more: false, devices: [] } } } })).status(), "Not all of this could be read. Open this page again.");
+});
+
 test("a row that changed holds back the next, which slid under the pointer", async () => {
   const page = await shown();
   assert.deepEqual(await page.press("<b>Phone", "Let in"), [["pairing.settle", { device: "k1", verdict: "admit" }]]);
@@ -167,11 +182,11 @@ test("a row that changed holds back the next, which slid under the pointer", asy
 test("what was done is said, what was refused says why, and what waits for a signature is left to its card", async () => {
   const done = await shown();
   await done.press("Old laptop", "Let back in");
-  assert.deepEqual(done.rows()[2]?.textContent, "Old laptop: done.");
+  assert.deepEqual(done.rows()[4]?.textContent, "Old laptop: done.");
   const refusal = { class: "conflict", reason: "gone", message: "That is not removed any more.", stage: "handler" };
   const refused = await shown({ "pairing.readmit": { refusal } });
   await refused.press("Old laptop", "Let back in");
-  assert.deepEqual([refused.status(), refused.rows()[2]?.querySelectorAll("button")[0]?.disabled], ["That is not removed any more.", false]);
+  assert.deepEqual([refused.status(), refused.rows()[4]?.querySelectorAll("button")[0]?.disabled], ["That is not removed any more.", false]);
   const signs = await shown({ "pairing.readmit": { refusal: { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: CARD } } });
   await signs.press("Old laptop", "Let back in");
   assert.deepEqual([signs.status(), signs.page.open], ["", true]);
@@ -253,7 +268,7 @@ test("every button of the page is pressed while the line does not say who is sig
   };
   const before = await all(false);
   // What refuses, removes, pauses, stops or forgets a yes is done whoever is signed in. Nothing that lets in, gives back, broadens, forgets a no, goes on or invites is.
-  assert.deepEqual(before.sent, ["Forget", "Forget", "Pause", "Refuse", "Remove", "Stop it allowing once", "Stop it allowing once"]);
+  assert.deepEqual(before.sent, ["Forget", "Forget", "Pause", "Refuse", "Remove", "Sign out", "Sign out", "Stop it allowing once", "Stop it allowing once"]);
   assert.equal(before.page.querySelectorAll("h2")[0]?.textContent, "Security");
   // Once the line says who is signed in, the rest is done too: the no that was answered for good is forgotten as well.
   const after = await all(true);

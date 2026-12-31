@@ -2,12 +2,12 @@
 // Copyright 2026 CYFR Works Inc.
 
 // The kernel's own page: what lets something act for its person, and only
-// the kernel may change. Which devices sign in as them, what they answered
-// for good, which chats reach their Aqua and what each may allow, what
-// starts by itself and is paused, what a restore suspended, and who is
-// invited. It is opened from the kernel's
-// bar, or as the application asks, which learns no more of it than how it
-// ended.
+// the kernel may change. Where they are signed in, which devices sign in as
+// them, what they answered for good, which chats reach their Aqua and what
+// each may allow, what starts by itself and is paused, what a restore
+// suspended, and who is invited. It is opened from the kernel's bar, or as
+// the application asks, which learns no more of it than how it ended, and
+// that something was done there.
 
 import type { Confirmations } from "./confirm.ts";
 import { el } from "./dom.ts";
@@ -77,7 +77,7 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     return made;
   } });
 
-  const [waiting, known, answers, entries, chats, schedules, feeds, webhooks, me] = await Promise.all([
+  const [waiting, known, answers, entries, chats, schedules, feeds, webhooks, signedIn, me] = await Promise.all([
     calls.list("pairing.waiting", "waiting", "device", "devices"),
     calls.list("session.list", "listed", "device", "devices"),
     calls.list("system.answers", "answers", "answer"),
@@ -86,6 +86,7 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     calls.list("schedule.list", "schedules", "schedule"),
     calls.list("feed.list", "feeds", "name"),
     calls.list("webhook.list", "webhooks", "webhook"),
+    calls.call("session.list", {}),
     calls.call("athanor.get", {}),
   ]);
   if (called?.aborted || !may()) return { state: "closed" };
@@ -99,6 +100,9 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     ...(known ?? []).filter(({ state }) => state === "suspended").map(({ device, name, calls_itself }) => row(device, name, `${since(calls_itself)} put out by a restore, and waits for you`, [["Remove", "pairing.remove", { device }, "takes"], ["Let back in", "pairing.readmit", { device }]])),
     ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name, calls_itself }) => row(device, name, `${since(calls_itself)} removed`, [["Let back in", "pairing.readmit", { device }]])),
   ];
+  const listed = "ok" in signedIn && isObject(signedIn.ok) && isObject(signedIn.ok.listed) ? signedIn.ok.listed.sessions : undefined;
+  const sessions = (Array.isArray(listed) ? listed.filter(isObject) : []).map(({ session, address, opened_at, here }) =>
+    row(session, `Signed in ${new Date(Number(opened_at)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`, ` at ${address}${here === true ? ", this window" : ""}`, [["Sign out", "session.end", { session }, "takes"]]));
   const answered = (answers ?? []).map(({ answer, verdict, caller, about, may_be_for_any }) => {
     const broaden: Act[] = may_be_for_any === true ? [["Allow for any reagent", "system.broaden", { answer }]] : [];
     // Forgetting a yes only takes it away. Forgetting a no has it asked again, and waits as whatever gives does.
@@ -114,6 +118,8 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
   const suspended = (entries ?? []).filter(({ state }) => state === "suspended").map(({ entry, name }) => row(entry, name, " suspended", [["Use again", "system.reenable", { item: entry }]]));
   const isAdministrator = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) && me.ok.athanor.administrator === true;
   const filled = forms.ask("Security", "What may act for you here. Only this page of your CYFR can change it.", [
+    ...part("Where you are signed in", sessions, "Nowhere."),
+    el("p", {}, `Signing out closes this CYFR in that browser at once. What already runs for you goes on.${calls.accounts && ` If that computer is not in your hands, remove its passkey at ${calls.accounts} too, or it can sign in again.`}`),
     ...part("Devices", devices, "None waits."),
     // The home spells out what an answer is about, as on the card: every space of it counts.
     ...part("Answered for good", answered, "Nothing: you are asked each time.", (words) => words),
@@ -123,6 +129,6 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     ...(isAdministrator ? [el("h3", {}, "People"), gives("Invite someone", () => forms.invite())] : []),
   ], undefined, called);
   // What could not be read is said, and never shown as nothing.
-  if (!waiting || !known || !answers || !entries || !chats || !schedules || !feeds || !webhooks || "refusal" in me) forms.status.textContent = "Not all of this could be read. Open this page again.";
+  if (!waiting || !known || !answers || !entries || !chats || !schedules || !feeds || !webhooks || !Array.isArray(listed) || "refusal" in me) forms.status.textContent = "Not all of this could be read. Open this page again.";
   return filled;
 }
