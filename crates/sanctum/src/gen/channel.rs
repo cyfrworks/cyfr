@@ -303,7 +303,9 @@ pub mod channel {
             summary: "End a chat for good.",
             args_schema: None,
             title: "End this chat",
-            sentence: None,
+            sentence: Some(
+                "It reaches your Aqua no more, and what it asked for that still runs is stopped. To use it again, pair it anew.",
+            ),
         };
         type Args = ChannelRevokeArgs;
         type Answer = ChannelRevokeAnswer;

@@ -135,6 +135,7 @@ export interface Source {
 export interface Stored {
   digest: Digest;
   origin: Origin;
+  pulled?: { digest: Digest; signed: boolean };
   stored_at: number;
   version: Version;
 }

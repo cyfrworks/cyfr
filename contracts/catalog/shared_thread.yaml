@@ -239,7 +239,7 @@ operations:
     comes_to: { seated: done }
     words:
       title: Add someone
-      sentence: They can read everything said there from now on.
+      sentence: They read everything in this thread, also what was said before they came.
       labels: { thread: Thread, person: Person }
 
   # Naming yourself is leaving. A thread nobody sits in any more closes.
@@ -274,7 +274,7 @@ operations:
     comes_to: { unseated: done }
     words:
       title: Remove from this thread
-      sentence: They read nothing said there after this, and what they share with this thread ends for good. What they said stays.
+      sentence: "They read nothing said there after this, unless somebody adds them again: then they read that too. What they share with this thread ends for good. What they said stays."
       labels: { thread: Thread, person: Person }
 
 $defs:

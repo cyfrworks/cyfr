@@ -45,7 +45,7 @@ function folder(ground: Ground, at: string): View {
           const counted = await kernel.call("file.list", { folder: inner, whole: true }).catch((error: unknown) => ({ trouble: why(error, "What is in this folder could not be counted.") }));
           if ("trouble" in counted) return counted;
           const { whole } = counted.files;
-          if (whole) return { label: `Delete ${whole.files.toLocaleString()} ${whole.files === 1 ? "file" : "files"} in ${called}`, seen: whole.digest };
+          if (whole) return { label: `Delete ${whole.files.toLocaleString()} ${whole.files === 1 ? "file" : "files"} in ${called}`, seen: whole.digest, comes: words("file.delete").sentence };
           return {
             instead() {
               page.feedback(`${called} is gone already.`);
