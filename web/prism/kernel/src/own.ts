@@ -75,14 +75,15 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     for (const [label, op, args, takes] of acts) {
       const does = gives(label, async () => {
         does.disabled = true;
-        const outcome = await home.call(op, args);
+        const page = forms.open;
+        const live = () => forms.open === page;
+        const outcome = await forms.does(op, args, live);
+        // Its page was closed meanwhile, and what stands there now is another.
+        if (!live()) return;
         does.disabled = false;
         // What it says now moves the rows beneath it under the pointer.
         forms.guard.arm();
-        if (!("refusal" in outcome)) {
-          made.replaceChildren(el("p", {}, `${called}: done.`));
-          forms.changed();
-        }
+        if (!("refusal" in outcome)) made.replaceChildren(el("p", {}, `${called}: done.`));
         // A change to sign for is asked by the home's card, over this page.
         else if (outcome.refusal.class !== "confirmation_required") forms.status.textContent = outcome.refusal.message;
       }, takes);
