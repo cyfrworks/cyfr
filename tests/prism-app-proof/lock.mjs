@@ -42,7 +42,7 @@ export async function lock(desk, hosts, said) {
     await until("the system's question", desk.isAsked);
     await desk.locks();
     await until("the end of the system's question", async () => !(await desk.isAsked()));
-    await desk.sees(`Locked · ${host}`);
+    if (desk.isReadLocked) await desk.sees(`Locked · ${host}`);
     await isAway();
     await desk.picture("locked");
     said("the computer is locked: the question whether its person is there goes, the app leaves its home, and stays away");
