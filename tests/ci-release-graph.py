@@ -13,7 +13,8 @@
 # job is the one that gives a tag. The suites it calls are full.yml's, word
 # for word and machine for machine, on the images the builds pushed. It can
 # neither be cancelled nor let a failure pass, reads no secret but the token
-# GitHub makes for the run, and grants each job only what it needs.
+# GitHub makes for the run and those it hands to the desktop app's workflow,
+# and grants each job only what it needs.
 #
 # The jobs: each is exactly the data below (JOBS): its needs, its
 # permissions, its machines and its steps in their order, each by its action
@@ -35,8 +36,10 @@
 #
 # The desktop app (desktop.yml): a signing key is read in a step of a job that
 # compiles nothing, that no cache reaches, and that is bound to the environment
-# `signing`, and by no other workflow; and what a release has of the app is set
-# out of the packages of every system, once each was checked.
+# `signing`, and by no other workflow; what a release has of the app is set out
+# of the packages of every system, once each was checked; the job release.yml
+# calls says that it is a release's, and what it hands on is held, by a step
+# that has no key, to what a release has.
 #
 # Beside it: that each job of suites.yml that runs an image of this tree's
 # runs the one release.yml pushed when it is a release's, by the artifact the
@@ -260,8 +263,17 @@ echo "version=$declared" >> "$GITHUB_OUTPUT"
 # refuses a tag that carries none, and the release job writes it beside
 # release.json for GoReleaser to publish as the release's notes.
 NOTE_CHECK_RUN = 'scripts/ci/release-note.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/release-note.md"'
-NOTE_WRITE_RUN = 'scripts/ci/release-note.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/release/notes.md"'
-# What signs the desktop app, which its workflow alone is handed, by name.
+NOTE_WRITE_RUN = """set -euo pipefail
+scripts/ci/release-note.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/release/notes.md"
+{ echo; python3 -I scripts/release/app.py note "$RUNNER_TEMP/release/app"; } >> "$RUNNER_TEMP/release/notes.md"
+"""
+# The desktop app: that there is one to release, before anything is built, and
+# that what its workflow handed on is what a release has of it. Each says for
+# itself that it is of a release, whose key no test key is taken for.
+OF_A_RELEASE = {"FOR_RELEASE": "true"}
+THERE_IS_AN_APP = {"env": OF_A_RELEASE, "run": "python3 -I scripts/release/app.py released"}
+APP_HELD = {"env": OF_A_RELEASE, "run": 'python3 -I scripts/release/app.py held "$RUNNER_TEMP/release/app"'}
+# What signs it, which its workflow alone is handed, by name.
 SIGNING = ["APPLE_CERTIFICATE", "APPLE_CERTIFICATE_PASSWORD", "APPLE_SIGNING_IDENTITY", "APPLE_TEAM_ID",
            "APPLE_API_KEY", "APPLE_API_KEY_ID", "APPLE_API_ISSUER", "UPDATES_KEY"]
 HANDED = {name: "${{ secrets." + name + " }}" for name in SIGNING}
@@ -345,6 +357,7 @@ NAME_RUN = 'scripts/ci/tag-image.sh "$IMAGE" "$GITHUB_REF_NAME" "$(cat merged/di
 # Both signatures run through scripts/ci/retry.sh: a keyless signing is
 # safe to repeat, and a transparency log too slow to answer fails one run.
 SCAFFOLD_GLOB = "cyfr-scaffold.tar.gz"
+APP_GLOB = "{{ .Env.RELEASE_MANIFEST_DIR }}/app/*"
 PRISM_KERNEL_GLOB = "{{ .Env.RELEASE_MANIFEST_DIR }}/prism-kernel.js"
 SCHEMA_GLOB = "{{ .Env.RELEASE_MANIFEST_DIR }}/cyfr-schema.tar.gz"
 SCAFFOLD_RUN = """set -euo pipefail
@@ -400,8 +413,9 @@ JOBS = {
     **{name: {"if": HERE, "uses": f"./.github/workflows/{name}.yml"} for name in CHECKS if name != "suites"},
     TAG_JOB: on_a_runner([], {**READS, "actions": "read"}, [
         {**CHECKOUT, "with": {"fetch-depth": 0}}, MAY_RELEASE,
-        {"id": "version", "run": TAG_RUN}, {"if": "github.event_name == 'push'", "run": NOTE_CHECK_RUN},
+        {"id": "version", "run": TAG_RUN}, {"if": "github.event_name == 'push'", "run": NOTE_CHECK_RUN}, THERE_IS_AN_APP,
     ], outputs={"version": "${{ steps.version.outputs.version }}"}),
+    "app": {"if": HERE, "needs": [TAG_JOB], "uses": "./.github/workflows/desktop.yml", "with": {"release": True}, "secrets": HANDED},
     "images": on_a_runner([TAG_JOB], {"contents": "read", "packages": "write"}, [
         CHECKOUT, {"run": "scripts/ci/apparmor-profile.sh"}, BUILDKIT, BUILDX, LOGIN,
         {"id": "apt-key", "if": IS_LOCUS, "run": APT_KEY_RUN},
@@ -420,7 +434,7 @@ JOBS = {
             "build-args": "CYFR=${{ env.REGISTRY }}/cyfr@${{ steps.home.outputs.digest }}\nVERSION=${{ needs.version.outputs.version }}\n"}),
         PULL, SCAN, BOOTS, RECORD, HAND_ON,
     ], "${{ matrix.runner }}", strategy={"matrix": {"image": [ENTERPRISE], "arch": ARCHES, "include": MACHINES}}),
-    "merge": on_a_runner(["images", "hosting", *CHECKS], {
+    "merge": on_a_runner(["images", "hosting", "app", *CHECKS], {
         "contents": "read", "packages": "write", "id-token": "write", "attestations": "write"}, [
         CHECKOUT, LOGIN,
         artifact_down("digest-${{ matrix.image }}-amd64", "digests"), artifact_down("digest-${{ matrix.image }}-arm64", "digests"),
@@ -430,14 +444,14 @@ JOBS = {
         {"env": {"DIGEST": "${{ steps.manifest.outputs.digest }}"}, "run": RECORD_RUN},
         artifact_up("merged-${{ matrix.image }}", "merged/digest"),
     ], when=FOR_A_TAG, strategy={"matrix": {"image": ["cyfr", ENTERPRISE, "cyfr-locus"]}}),
-    "release": on_a_runner([TAG_JOB, "merge", *CHECKS], {
+    "release": on_a_runner([TAG_JOB, "merge", "app", *CHECKS], {
         "actions": "read", "contents": "write", "id-token": "write"}, [
         {**CHECKOUT, "with": {"fetch-depth": 0}},
         {"uses": "actions/setup-go", "with": {"go-version-file": "apps/codex/go.mod", "cache": False}},
         {"uses": "sigstore/cosign-installer", "with": {"cosign-release": "v3.1.7"}},
         *[artifact_down(f"merged-{image}", "${{ runner.temp }}/merged/" + image) for image in ("cyfr", ENTERPRISE, "cyfr-locus")],
-        artifact_down("proved-against", "${{ runner.temp }}/proved"),
-        {"run": SCAFFOLD_RUN}, {"run": MANIFEST_RUN}, {"run": VALIDATE_RUN}, {"run": SCHEMA_RUN}, MAY_RELEASE, STILL_LAST, {"run": SIGN_RUN}, {"run": NOTE_WRITE_RUN},
+        artifact_down("proved-against", "${{ runner.temp }}/proved"), artifact_down("app", "${{ runner.temp }}/release/app"),
+        {"run": SCAFFOLD_RUN}, {"run": MANIFEST_RUN}, {"run": VALIDATE_RUN}, {"run": SCHEMA_RUN}, APP_HELD, MAY_RELEASE, STILL_LAST, {"run": SIGN_RUN}, {"run": NOTE_WRITE_RUN},
         {"run": PRISM_KERNEL_RUN}, GORELEASER_STEP,
     ], when=FOR_A_TAG),
     "attest": on_a_runner(["release", *CHECKS], {"contents": "read", "id-token": "write", "attestations": "write"}, [
@@ -700,9 +714,10 @@ def check_failures_pass_nothing(wf):
     return None
 
 
-# The one secret there is: the token GitHub makes for the run, read by its
-# name. An index into the secrets context is the same read under a spelling
-# SECRET_REF does not see, and `inherit` passes every one on.
+# The one secret a job here reads is the token GitHub makes for the run, by its
+# name, and the one job that is handed others is the desktop app's: those that
+# sign it, each by its name. An index into the secrets context is the same read
+# under a spelling SECRET_REF does not see, and `inherit` passes every one on.
 SECRET_REF = re.compile(r"secrets\.([A-Za-z_][A-Za-z0-9_]*)")
 SECRET_INDEX = re.compile(r"\bsecrets\s*\[")
 
@@ -720,14 +735,14 @@ def strings_in(node, path=()):
 
 def check_tokens(wf):
     for j, job in wf["jobs"].items():
-        if "secrets" in job:
+        if "secrets" in job and (j != "app" or job["secrets"] != HANDED):
             return f"{j} passes secrets on"
     for path, text in strings_in(wf):
         where = "/".join(str(p) for p in path)
         if SECRET_INDEX.search(text):
             return f"release.yml reads a secret by index at {where}, not by its name"
         for name in SECRET_REF.findall(text):
-            if name != "GITHUB_TOKEN":
+            if name != "GITHUB_TOKEN" and path[:3] != ("jobs", "app", "secrets"):
                 return f"release.yml reads the secret {name} at {where}"
     return None
 
@@ -803,7 +818,7 @@ def check_desktop(desktop, workflows):
         return "desktop.yml's packages does not hand on what it set out"
     for name, workflow in sorted(workflows.items()):
         for path, text in strings_in(workflow):
-            hands = name == "release-rehearsal.yml" and path[:3] == ("jobs", "app", "secrets")
+            hands = name in ("release.yml", "release-rehearsal.yml") and path[:3] == ("jobs", "app", "secrets")
             if name != "desktop.yml" and not hands and set(SECRET_REF.findall(text)) & set(SIGNING):
                 return f"{name} reads what signs the desktop app at {'/'.join(map(str, path))}"
     rehearsed = workflows["release-rehearsal.yml"]["jobs"].get("app") or {}
@@ -1051,6 +1066,7 @@ ATTACHED = [
     "{{ .Env.RELEASE_MANIFEST_DIR }}/release.json.sigstore.json",
     PRISM_KERNEL_GLOB,
     SCHEMA_GLOB,
+    APP_GLOB,
 ]
 # GoReleaser refuses a dirty tree, so what the job writes into the
 # checkout before it runs is ignored by git.
@@ -1084,8 +1100,8 @@ def check_goreleaser(config):
     # The scaffold names the images a CYFR runs, and is fetched by its
     # checksum: it is in the signed checksums.
     summed = [e.get("glob") for e in (config.get("checksum") or {}).get("extra_files") or []]
-    if summed != [SCAFFOLD_GLOB, PRISM_KERNEL_GLOB, SCHEMA_GLOB]:
-        return f".goreleaser.yml's checksums sum {summed}, not the scaffold, the browser kernel and the schema's archive"
+    if summed != [SCAFFOLD_GLOB, PRISM_KERNEL_GLOB, SCHEMA_GLOB, APP_GLOB]:
+        return f".goreleaser.yml's checksums sum {summed}, not the scaffold, the browser kernel, the schema's archive and the desktop app"
     # A release has nothing for Homebrew, whose tap this workflow holds no
     # token of.
     for key in ("homebrew_casks", "brews"):
@@ -2739,6 +2755,26 @@ MUTANTS = [
     ("the token read by index", change_step("release", "goreleaser-action", lambda s: s["env"].update(
         GITHUB_TOKEN="${{ secrets['GITHUB_TOKEN'] }}"))),
     ("a secret in an image's build", give("images", BUILD, secrets="npm=${{ secrets.NPM_TOKEN }}")),
+    ("a signing key handed to the suites", on_job("suites", lambda j: j.update(secrets={"UPDATES_KEY": HANDED["UPDATES_KEY"]}))),
+    ("a signing key read in the release job", put_on("release", "sign-blob", env={"UPDATES_KEY": HANDED["UPDATES_KEY"]})),
+    # The desktop app.
+    ("no desktop app", lambda wf: wf["jobs"].pop("app")),
+    ("the desktop app handed every secret", on_job("app", lambda j: j.update(secrets="inherit"))),
+    ("the desktop app handed another secret", on_job("app", lambda j: j["secrets"].update(HOMEBREW_TAP_TOKEN="${{ secrets.HOMEBREW_TAP_TOKEN }}"))),
+    ("the desktop app handed one secret for another", on_job("app", lambda j: j["secrets"].update(UPDATES_KEY=HANDED["APPLE_API_KEY"]))),
+    ("the desktop app of what is no release", on_job("app", lambda j: j["with"].update(release=False))),
+    ("the desktop app of what does not say what it is", on_job("app", lambda j: j.pop("with"))),
+    ("the desktop app of another commit", on_job("app", lambda j: j.update(uses="cyfrworks/cyfr/.github/workflows/desktop.yml@main"))),
+    ("the desktop app before the tag is checked", on_job("app", lambda j: j.pop("needs"))),
+    ("a release without its desktop app", needs_dropped("release", "app")),
+    ("images merged while the desktop app may still be red", needs_dropped("merge", "app")),
+    ("a release that never asks whether it has a desktop app", remove_step(TAG_JOB, "app.py released")),
+    ("a release that asks it as what is none", put_on(TAG_JOB, "app.py released", env={"FOR_RELEASE": "false"})),
+    ("a desktop app that nothing holds to what a release has", remove_step("release", "app.py held")),
+    ("a desktop app that is held to the test key", put_on("release", "app.py held", env={})),
+    ("a desktop app held to it once the release is signed", move_step("release", "app.py held", "release-note.sh")),
+    ("a release's note that is silent of the desktop app", replace_in_step(
+        "release", "app.py note", '{ echo; python3 -I scripts/release/app.py note "$RUNNER_TEMP/release/app"; } >> "$RUNNER_TEMP/release/notes.md"', "")),
     # The tag check.
     ("the tag check dropped from the CLI release's needs", needs_dropped("release", TAG_JOB)),
     ("no tag check job", no_tag_job),
@@ -3103,7 +3139,8 @@ def attach(change):
 GORELEASER_MUTANTS = [
     ("the scaffold not summed", lambda c: c["checksum"].pop("extra_files")),
     ("the browser kernel not summed", lambda c: c["checksum"]["extra_files"].pop(1)),
-    ("the schema's archive not summed", lambda c: c["checksum"]["extra_files"].pop()),
+    ("the schema's archive not summed", lambda c: c["checksum"]["extra_files"].pop(2)),
+    ("the desktop app not summed", lambda c: c["checksum"]["extra_files"].pop()),
     ("a file more summed", lambda c: c["checksum"]["extra_files"].append({"glob": "dist/other"})),
     ("the changelog disabled", lambda c: c.update(changelog={"disable": True})),
     ("the changelog disabled by a template", lambda c: c.update(changelog={"disable": "{{ true }}"})),

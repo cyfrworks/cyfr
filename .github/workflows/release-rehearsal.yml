@@ -8,8 +8,10 @@ name: Release rehearsal
 # for. Then it sets a CYFR up from them, and does with it all that a person
 # does by `cyfr`.
 #
-# Started by hand on main it makes the desktop app too (desktop.yml). That
-# needs the keys that sign it, which no pull request is handed.
+# Started by hand on main it makes the desktop app too, by the jobs a release
+# makes it by (desktop.yml), and packs all of it as GoReleaser does for a
+# release, to the last step before anything is published. That needs the keys
+# that sign the app, which no pull request is handed.
 #
 # It is no release and can be taken for none. It may write nothing here, logs
 # in to no registry and answers to no tag, and what it packs for `cyfr` is
@@ -117,3 +119,40 @@ jobs:
       APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
       APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
       UPDATES_KEY: ${{ secrets.UPDATES_KEY }}
+
+  # What release.yml's last step packs, sums and would publish, with the app
+  # that was just made.
+  packed:
+    name: Pack what a release would publish
+    needs: [rehearse, app]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache-dependency-path: apps/codex/go.sum
+
+      - name: Set up GoReleaser
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: 'v2.20.4'
+          install-only: true
+
+      - name: Set out the desktop app
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app
+          path: ${{ runner.temp }}/app
+
+      - name: Test that a release packs and sums it
+        run: |
+          set -euo pipefail
+          python3 -I scripts/release/app.py held "$RUNNER_TEMP/app"
+          bash tests/ci-release-rehearsal.sh "$RUNNER_TEMP/app" | tee -a "$GITHUB_STEP_SUMMARY"
