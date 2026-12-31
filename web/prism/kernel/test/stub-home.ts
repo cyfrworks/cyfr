@@ -34,6 +34,8 @@ export interface Options {
   guest?: boolean;
   /** Its person has said nothing here yet, and their Aqua has no key: there is no thread, and what is said to it fails for want of one. */
   unused?: boolean;
+  /** Its person's crew by their names, in place of the roster's one, the last of them retired. Their Aqua itself is first. */
+  crew?: string[];
   /** A key is shared with its person that is for another address than their Aqua's model is asked at. */
   lent?: boolean;
   port?: number;
@@ -533,6 +535,11 @@ export async function stubHome(options: Options): Promise<StubHome> {
         const next = from + piece.length;
         return { ok: { piece: { name: file.name, media_type: file.media_type, size: whole.length, base64: piece.toString("base64"), ...(next < whole.length ? { next } : {}) } } };
       }
+      case "crew.list": {
+        const listed = reads(op, args) as Json;
+        const [one] = listed.crew.members;
+        return { ok: options.crew ? { crew: { members: ["aqua", ...options.crew].map((name, nth) => ({ ...one, name, retired: nth === options.crew?.length })) } } : listed };
+      }
       case "thread.list":
         return { ok: { threads: { threads: threads.filter(({ archived }) => archived === (args.archived ?? false)) } } };
       case "thread.unread":
@@ -656,11 +663,14 @@ export async function stubHome(options: Options): Promise<StubHome> {
   /** One turn of the Aqua's: a model call its person is asked about, then its answer. */
   async function answer(body: string, of: string): Promise<void> {
     const mine = { id: id("turn") } as { id: string; card?: string };
+    // In the thread of one of the crew it is they who answer.
+    const { member } = threads.find((thread) => thread.id === of) ?? {};
+    const by = member ? { member } : {};
     turn = mine;
-    say({ turn: { id: mine.id, state: "working" } }, of);
+    say({ turn: { id: mine.id, state: "working", ...by } }, of);
     if (options.unused) {
       turn = undefined;
-      return void say({ turn: { id: mine.id, state: "failed", why: "key_missing" } }, of);
+      return void say({ turn: { id: mine.id, state: "failed", why: "key_missing", ...by } }, of);
     }
     const asked = line("Send your OpenAI key?", "Your Aqua asks a model to answer.", [
       fact("To", "https://api.openai.com/v1/chat/completions"),
@@ -668,14 +678,14 @@ export async function stubHome(options: Options): Promise<StubHome> {
       fact("Asked by", "r:local.openai:2.1.0"),
     ]);
     mine.card = asked.card;
-    say({ turn: { id: mine.id, state: "waiting" } }, of);
+    say({ turn: { id: mine.id, state: "waiting", ...by } }, of);
     const verdict = await asked.verdict;
     if (turn !== mine) return;
     turn = undefined;
-    if (verdict === "deny") return void say({ turn: { id: mine.id, state: "failed", why: "provider_silent" } }, of);
+    if (verdict === "deny") return void say({ turn: { id: mine.id, state: "failed", why: "provider_silent", ...by } }, of);
     const reply = messageSendHasWords(body) ? `You said: ${body}` : "You sent an attachment.";
     say({ message: { at: Date.now(), author: { aqua: ME }, body: reply, id: id("msg") } }, of);
-    say({ turn: { id: mine.id, state: "answered" } }, of);
+    say({ turn: { id: mine.id, state: "answered", ...by } }, of);
   }
 
   // ── /sync ──────────────────────────────────────────────────

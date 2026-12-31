@@ -428,10 +428,13 @@ async function hostile() {
   await page.waitFor(APP, "every payload shown", (count) => document.querySelectorAll(".said > li").length === count, PAYLOADS.length);
   await sleep(300);
   const drawn = await page.call(APP, () => {
-    const all = [...document.querySelectorAll(".said *")];
+    // The face at the head of each is the application's own: what is held to its letters is all the rest.
+    const faces = [...document.querySelectorAll(".said > li > .aqua-face:first-child")];
+    const all = [...document.querySelectorAll(".said *")].filter((made) => !faces.some((face) => face.contains(made)));
     const may = ["OL", "LI", "P", "BR", "BUTTON", "SPAN", "DIV", "PRE", "CODE"];
     return {
       ran: globalThis.ran ?? null,
+      faces: faces.length,
       tags: [...new Set(all.map(({ tagName }) => tagName))].filter((tag) => !may.includes(tag)),
       attributes: [...new Set(all.flatMap((made) => made.getAttributeNames()))].sort(),
       authors: all.filter((made) => made.hasAttribute("data-by")).map((made) => [made.matches(".said > li"), made.getAttribute("data-by")]),
@@ -443,7 +446,7 @@ async function hostile() {
   });
   const { day, time, ...of } = drawn;
   assert.deepEqual(of, {
-    ran: null, tags: [], attributes: ["aria-label", "class", "data-at", "data-by", "title", "type"],
+    ran: null, faces: PAYLOADS.length, tags: [], attributes: ["aria-label", "class", "data-at", "data-by", "title", "type"],
     authors: PAYLOADS.map(() => [true, "Your Aqua"]),
     times: PAYLOADS.map((_, nth) => [true, nth === 0 ? day : time]),
   });
