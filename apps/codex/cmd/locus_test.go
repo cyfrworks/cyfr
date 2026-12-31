@@ -17,8 +17,8 @@ import (
 var refusing = &access.LocusDown{Refused: true, Said: "the profile is another. Load this one", Container: "p-locus-1"}
 
 const (
-	refusingSaid = "Nothing can run in this CYFR yet. Its Locus refuses to start: the profile is another. Load this one. Once that is mended, run `cyfr up` again"
-	openAlone    = "CYFR is running, but nothing can run in it yet, because its Locus is not up.\n"
+	refusingSaid = "CYFR is running, but nothing can run in it yet. Its Locus refuses to start: the profile is another. Load this one. Once that is mended, run `cyfr up` again"
+	openAlone    = "CYFR is running, but nothing can run in it yet.\n"
 )
 
 // endsWithoutLocus fails unless err says why Locus is down, with the status that
@@ -69,6 +69,30 @@ func TestUpSaysThatNothingRunsWhereLocusIsDown(t *testing.T) {
 			t.Errorf("it answered %v (exit %d):\n%s", err, ExitStatus(err), out)
 		}
 	})
+	t.Run("a Locus that runs and does not answer for a part", func(t *testing.T) {
+		_, out, err := up(t, func(s *updateScenario) {
+			s.engine.locusDown = &access.LocusDown{Runs: true, Stands: "A part of its Locus does not answer", Said: "builds has no room"}
+		})
+		const says = "CYFR is running, but not everything can run in it yet"
+		if want := says + ". A part of its Locus does not answer, and last said: builds has no room. Once that is mended, run `cyfr up` again"; err == nil || err.Error() != want || ExitStatus(err) != exitWithoutLocus {
+			t.Errorf("it answered %v (exit %d), want exit 4 and %q", err, ExitStatus(err), want)
+		}
+		if !strings.Contains(out, says+".\n") || strings.Contains(out, "nothing can run") {
+			t.Errorf("cyfr up printed:\n%s", out)
+		}
+	})
+	t.Run("interrupted while it waits", func(t *testing.T) {
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		s.engine.startReceipt = okReceipt("start")
+		s.engine.locusDown = refusing
+		ctx, stop := context.WithCancel(t.Context())
+		s.engine.locusWait = stop
+		var out bytes.Buffer
+		err := upSetUp(ctx, initOptions{noPull: true}, &out, &out)
+		if err == nil || !strings.Contains(err.Error(), "cyfr up was interrupted; the start ran to its end") || strings.Contains(err.Error()+out.String(), "Locus") {
+			t.Errorf("it answered %v\n%s", err, out.String())
+		}
+	})
 	t.Run("a start that failed waits for none", func(t *testing.T) {
 		s, _, err := up(t, func(s *updateScenario) { s.engine.startErr = access.ErrWaitStopped })
 		if ExitStatus(err) != exitFailure || len(s.engine.locusWaits) != 0 {
@@ -90,14 +114,14 @@ func TestAccessStatusSaysThatLocusIsDown(t *testing.T) {
 	s.locusDown = refusing
 	head := access.Head{Browser: "none", Host: "localhost", Port: 4000, Profiles: []string{}}
 	s.status = access.Status{Head: head, Words: access.Describe(head, testPrivate), Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}, {Service: readerService, Name: "p-locus-1", State: "restarting"}}}
-	const says = "Nothing can run in this CYFR now. Its Locus refuses to start: the profile is another. Load this one.\n"
+	const says = "CYFR is running, but nothing can run in it yet. Its Locus refuses to start: the profile is another. Load this one.\n"
 	var out bytes.Buffer
 	if err := runAccessStatus(context.Background(), &out); err != nil || !strings.Contains(out.String(), says) || len(s.locusWaits) != 1 || s.locusWaits[0] != 0 {
 		t.Errorf("status answered %v after waits of %v:\n%s", err, s.locusWaits, out.String())
 	}
 	s.status.Containers = []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "exited"}}
 	out.Reset()
-	if err := runAccessStatus(context.Background(), &out); err != nil || strings.Contains(out.String(), "Nothing can run") {
+	if err := runAccessStatus(context.Background(), &out); err != nil || strings.Contains(out.String(), "can run in it") {
 		t.Errorf("status of a stopped stack answered %v:\n%s", err, out.String())
 	}
 }
@@ -111,6 +135,24 @@ func TestARestoreSaysThatLocusIsDown(t *testing.T) {
 	endsWithoutLocus(t, err, out)
 	if !strings.Contains(out, "Restored the snapshot of release 0.8.0") {
 		t.Errorf("the restore printed:\n%s", out)
+	}
+}
+
+// One interrupted while it waits for Locus says that it is done, and nothing of
+// Locus.
+func TestARestoreInterruptedAsItWaitsForLocusIsDone(t *testing.T) {
+	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
+	r.engine.locusDown = refusing
+	ctx, stop := context.WithCancel(t.Context())
+	r.engine.locusWait = stop
+	var out bytes.Buffer
+	err := runRestore(ctx, r.dir, true, &out, &out)
+	const want = "cyfr restore was interrupted once CYFR ran again; the restore is done. Run `cyfr access status` to see what runs"
+	if err == nil || err.Error() != want || ExitStatus(err) != exitFailure {
+		t.Errorf("it answered %v (exit %d), want %q", err, ExitStatus(err), want)
+	}
+	if !strings.Contains(out.String(), "Restored the snapshot of release 0.8.0") || strings.Contains(out.String(), "can run in it") {
+		t.Errorf("the restore printed:\n%s", out.String())
 	}
 }
 

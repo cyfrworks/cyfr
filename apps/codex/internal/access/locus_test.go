@@ -5,6 +5,7 @@ package access
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -42,10 +43,10 @@ func TestAWaitForLocusEndsWhereItIsUpOrRefuses(t *testing.T) {
 		"refuses":                      {[]string{locusBegins, locusRefuses}, "[cyfr-locus] info: a line\n" + aRefusal + "\n", LocusDeadline, refused, time.Second},
 		"refuses and does not say why": {[]string{locusRefuses}, "", LocusDeadline, "Its Locus refuses to start, and `docker logs " + locusName + "` shows why", 0},
 		"seen as it refuses":           {[]string{locusBegins}, aRefusal + "\n", 0, refused, 0},
-		"stopped":                      {[]string{`{"Status":"exited","ExitCode":137,"StartedAt":"now"}`}, "", LocusDeadline, "Its Locus is not up (it ended with status 137), and `docker logs " + locusName + "` shows what it did", 0},
-		"never up":                     {[]string{locusBegins}, "[Locus] FATAL: no port.\n", LocusDeadline, "Its Locus is not up (it is starting), and last said: no port", LocusDeadline},
-		"does not answer":              {[]string{`{"Status":"running","StartedAt":"now","Health":{"Status":"unhealthy"}}`}, "", LocusDeadline, "Its Locus is not up (it does not answer), and `docker logs " + locusName + "` shows what it did", LocusDeadline},
-		"one look":                     {[]string{locusBegins}, "", 0, "Its Locus is not up (it is starting), and `docker logs " + locusName + "` shows what it did", 0},
+		"stopped":                      {[]string{`{"Status":"exited","ExitCode":137,"StartedAt":"now"}`}, "", LocusDeadline, "Its Locus ended with status 137, and `docker logs " + locusName + "` shows what it did", 0},
+		"never up":                     {[]string{locusBegins}, "[Locus] FATAL: no port.\n", LocusDeadline, "Its Locus is still starting, and last said: no port", LocusDeadline},
+		"does not answer":              {[]string{`{"Status":"running","StartedAt":"now","Health":{"Status":"unhealthy"}}`}, "", LocusDeadline, "A part of its Locus does not answer, and `docker logs " + locusName + "` shows what it did", LocusDeadline},
+		"one look":                     {[]string{locusBegins}, "", 0, "Its Locus is still starting, and `docker logs " + locusName + "` shows what it did", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHome(t)
@@ -66,13 +67,24 @@ func TestAWaitForLocusEndsWhereItIsUpOrRefuses(t *testing.T) {
 				return nil
 			}
 			began, told := h.clock.Now(), 0
-			down := h.e.AwaitLocus(bg, c.limit, func() { told++ })
+			down, err := h.e.AwaitLocus(bg, c.limit, func() { told++ })
+			if err != nil {
+				t.Fatal(err)
+			}
 			says := ""
 			if down != nil {
 				says = down.Why()
 			}
 			if says != c.says || (down != nil && down.Refused) != strings.Contains(c.says, "refuses") {
 				t.Errorf("it answered %+v\nsays %q\nwant %q", down, says, c.says)
+			}
+			// Nothing can run only where Locus itself does not.
+			leaves := "CYFR is running, but nothing can run in it yet"
+			if strings.Contains(c.says, "still starting") || strings.Contains(c.says, "A part of") {
+				leaves = "CYFR is running, but not everything can run in it yet"
+			}
+			if down != nil && down.Leaves() != leaves {
+				t.Errorf("it leaves %q, want %q", down.Leaves(), leaves)
 			}
 			if waited := h.clock.Now().Sub(began); waited != c.waits {
 				t.Errorf("it waited %v, want %v", waited, c.waits)
@@ -84,8 +96,48 @@ func TestAWaitForLocusEndsWhereItIsUpOrRefuses(t *testing.T) {
 	}
 	t.Run("a stack that has none", func(t *testing.T) {
 		h := newHome(t)
-		if down := h.e.AwaitLocus(bg, LocusDeadline, nil); down != nil {
-			t.Errorf("it answered %+v", down)
+		if down, err := h.e.AwaitLocus(bg, LocusDeadline, nil); down != nil || err != nil {
+			t.Errorf("it answered %+v, %v", down, err)
+		}
+	})
+}
+
+// An end of the wait, whenever it comes, and a Docker that does not answer are
+// errors, and nothing that is said of Locus.
+func TestAWaitForLocusThatIsCutShortTellsNothingOfIt(t *testing.T) {
+	for _, at := range []string{"before", "ps", "inspect", "logs"} {
+		t.Run("ended at "+at, func(t *testing.T) {
+			h := newHome(t)
+			h.start()
+			ctx, end := context.WithCancel(bg)
+			defer end()
+			if at == "before" {
+				end()
+			}
+			h.fake.hook = func(ctx context.Context, call *fakeCall) *fakeAnswer {
+				if call.Args[0] == at {
+					end()
+				}
+				// As docker ends that is killed with its context.
+				if ctx.Err() != nil {
+					return &fakeAnswer{Stderr: "context canceled", Code: 143}
+				}
+				if call.Args[0] == "inspect" && call.Args[len(call.Args)-1] == locusName {
+					return &fakeAnswer{Stdout: locusRefuses}
+				}
+				return nil
+			}
+			if down, err := h.e.AwaitLocus(ctx, LocusDeadline, nil); down != nil || !errors.Is(err, context.Canceled) {
+				t.Errorf("it answered %+v, %v", down, err)
+			}
+		})
+	}
+	t.Run("a Docker that does not answer", func(t *testing.T) {
+		h := newHome(t)
+		h.start()
+		h.fake.hook = func(context.Context, *fakeCall) *fakeAnswer { return &fakeAnswer{Code: 1} }
+		if down, err := h.e.AwaitLocus(bg, 0, nil); down != nil || err == nil {
+			t.Errorf("it answered %+v, %v", down, err)
 		}
 	})
 }

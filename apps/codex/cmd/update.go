@@ -3083,7 +3083,7 @@ func (u *updater) waitStack() error {
 		}
 		var locus *access.LocusDown
 		if _, down := seen[readerService]; down {
-			locus = u.engine.AwaitLocus(context.WithoutCancel(u.ctx), 0, nil)
+			locus, _ = u.engine.AwaitLocus(context.WithoutCancel(u.ctx), 0, nil)
 		}
 		if locus != nil && locus.Refused {
 			return fmt.Errorf("%s did not come up. %s", strings.Join(states, ", "), locus.Why())
@@ -3128,7 +3128,7 @@ func (u *updater) waitStack() error {
 					seen[svc] = c.State
 					// Docker starts a Locus that refuses again and again.
 					if svc == readerService {
-						locus := u.engine.AwaitLocus(wait, 0, nil)
+						locus, _ := u.engine.AwaitLocus(wait, 0, nil)
 						failed = failed || locus != nil && locus.Refused
 					}
 				case c.Health == "unhealthy":

@@ -33,8 +33,8 @@ Exit status: 0 on success; 1 on a failure; 3 when cyfr up, update,
 restore or access started CYFR on this machine only, because
 the tailnet machine is not ready to serve it (not the one .env names, not
 joined, or HTTPS off; the message says what to do); 4 when cyfr up or
-restore started CYFR and its Locus did not come up, so that nothing can run
-in it (the message says why);
+restore started CYFR and its Locus did not come up as a whole, so that
+nothing, or not everything, can run in it (the message says which, and why);
 130 when interrupted at a prompt.`,
 	// Commands report failures by returning an error (Execute prints it as
 	// "Error: …" on stderr); a failure is not a usage mistake, so no help
@@ -109,7 +109,7 @@ const (
 // start that left the home running on this machine only (its tailnet
 // machine is not ready to serve it), which must read neither as a success
 // nor as a start that failed; 4 for one that left CYFR open with its Locus
-// down (withoutLocus); the status of the updated cyfr a `cyfr
+// not up as a whole (withoutLocus); the status of the updated cyfr a `cyfr
 // update` ran as a child to finish (handedOver), which printed its own
 // outcome; and 1 for every other failure.
 func ExitStatus(err error) int {

@@ -55,6 +55,7 @@ type fakeStack struct {
 	locusWall            string
 	locusDown            *access.LocusDown
 	locusWaits           []time.Duration
+	locusWait            func()
 	locusWallErr         error
 	cancelErr, forgetErr error
 	holdErr, releaseErr  error
@@ -496,10 +497,17 @@ func (e *fakeEngine) Runs(ctx context.Context) (bool, error) {
 	return slices.ContainsFunc(e.s.status.Containers, access.Container.Running), nil
 }
 
-// AwaitLocus answers the test's Locus, up unless it says otherwise.
-func (e *fakeEngine) AwaitLocus(_ context.Context, limit time.Duration, _ func()) *access.LocusDown {
+// AwaitLocus answers the test's Locus, up unless it says otherwise, and as the
+// engine nothing of it once ctx ends, which locusWait may do meanwhile.
+func (e *fakeEngine) AwaitLocus(ctx context.Context, limit time.Duration, _ func()) (*access.LocusDown, error) {
 	e.s.locusWaits = append(e.s.locusWaits, limit)
-	return e.s.locusDown
+	if e.s.locusWait != nil {
+		e.s.locusWait()
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return e.s.locusDown, nil
 }
 
 // LocusWall returns the scripted wall result when set, queries the scripted
