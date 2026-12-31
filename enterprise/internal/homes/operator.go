@@ -508,8 +508,11 @@ func (n *Node) Unbar(ctx context.Context, ids ...string) (is Unbarred, err error
 					is.Keyless = append(is.Keyless, home.row.ID)
 					return nil
 				}
-				if errors.Is(err, ErrKeyless) {
-					return fmt.Errorf("%w. The node that had the home before may have it still: `cyfr-hostd node unbar` there has it be had back, or says what does. Else a later backup of this one may have it", ErrKeyless)
+				if why := ErrKeyless; errors.Is(err, why) {
+					if errors.Is(err, errCutOff) {
+						why = errCutOff
+					}
+					return fmt.Errorf("%w. The node that had the home before may have it still: `cyfr-hostd node unbar` there has it be had back, or says what does. Else a later backup of this one may have it", why)
 				}
 			}
 			restore, err := n.Machine.Declare(ctx, home.told())

@@ -362,7 +362,8 @@ func TestWhatProgramsKeepIsLookedAtOnceNothingKeepsMore(t *testing.T) {
 
 // What opens a home goes from here by nothing but another node's word of now that it has the home, or
 // by its operator's that the home is to be removed. Without that nothing of the home goes, whoever has
-// it go and for whatever. Of one that nothing here opens nobody is asked.
+// it go and for whatever. Of one that nothing here opens nobody is asked, unless what came of its keys was
+// cut off: that may be the last there is of them.
 func TestWhatOpensAHomeStaysUntilAnotherNodeHasIt(t *testing.T) {
 	no := &Unanswered{Node: "a", Why: "it is off"}
 	for name, one := range map[string]struct {
@@ -379,7 +380,9 @@ func TestWhatOpensAHomeStaysUntilAnotherNodeHasIt(t *testing.T) {
 			return err
 		}},
 	} {
-		for _, has := range []string{"nobody", "another", "nothing opens it"} {
+		for _, has := range []string{"nobody", "another", "nothing opens it", "nobody, and it was cut off"} {
+			stays := strings.HasPrefix(has, "nobody")
+			keys := map[string]error{"nothing opens it": ErrKeyless, "nobody, and it was cut off": errCutOff}[has]
 			t.Run(name+", "+has, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					asked := 0
@@ -394,21 +397,19 @@ func TestWhatOpensAHomeStaysUntilAnotherNodeHasIt(t *testing.T) {
 							return no
 						}
 					}, lives)
-					if strings.HasPrefix(has, "nothing") {
-						b.machine.custody = func(_ context.Context, what string) error {
-							if what == "custody" {
-								return ErrKeyless
-							}
-							return nil
+					b.machine.custody = func(_ context.Context, what string) error {
+						if what == "custody" {
+							return keys
 						}
+						return nil
 					}
-					if err := one.does(b); has == "nobody" && !errors.Is(err, no) || has != "nobody" && err != nil {
+					if err := one.does(b); stays && !errors.Is(err, no) || !stays && err != nil {
 						t.Errorf("it is answered %v", err)
 					}
 					if want := map[bool]int{true: 1}[!strings.HasPrefix(has, "nothing")]; asked != want {
 						t.Errorf("it is asked %d times, and not %d", asked, want)
 					}
-					if has == "nobody" {
+					if stays {
 						b.did("custody")
 						b.is(one.state)
 					}

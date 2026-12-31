@@ -1528,6 +1528,64 @@ func TestAHomeThatIsNotUnbarredByKeysMadeNewIsHadBackWhereItWas(t *testing.T) {
 	}
 }
 
+// The backup is from when what the home's teller keeps was coming, and that was cut off with all of it
+// there but for the word that it is. The home came since, and is this node's by its claim. No teller
+// serves by what the backup has, however often it is asked: that is said, and is no reason to wait. It
+// may be the last that opens the home, so nothing of it is deleted.
+func TestAHomeThatWasCutOffOnItsWayAsTheBackupWasMadeOpensForNobody(t *testing.T) {
+	t.Parallel()
+	for name, left := range map[string]bool{"it was on its way": false, "it was being taken away": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := two(t)
+			is, was := b.sticks(), a.is(host)
+			free := holds(bucket, puts(importKey))
+			id := begins(t, a, b, home, false)
+			eventually(t, "it has made its key", func() bool { return b.transfer(id).KID != "" }, b)
+			teller := filepath.Join(b.root, "homes", home, "teller")
+			fault := filepath.Join(teller, "custody-fault")
+			if err := os.WriteFile(fault, []byte("half"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			free()
+			b.says(id, "`cyfr-teller import` ended with 1")
+			if left {
+				is.Store(true)
+				b.waitsLong()
+				if _, err := b.Abandon(t.Context(), id, false); err == nil || !strings.Contains(err.Error(), "its groups are there still") {
+					t.Fatalf("it is told %v", err)
+				}
+			}
+			back := b.backup()
+			if left {
+				is.Store(false)
+				b.again() // It would try again later and later.
+				b.comes(id, store.TransferAbandoned)
+				quiet(t, bucket, a, b)
+				sends(t, bucket, a, b, home)
+			} else {
+				if err := os.Remove(fault); err != nil {
+					t.Fatal(err)
+				}
+				arrives(t, bucket, a, b, home, id, was)
+			}
+			back()
+			b.comes(id, store.TransferDone)
+			if left {
+				if _, err := b.Create(t.Context(), host); b.state(home) != store.Removed || err == nil || !strings.Contains(err.Error(), "node unbar "+home) || !strings.Contains(err.Error(), "home remove "+home) {
+					t.Errorf("it is %q, and who makes another at its name is told %v", b.state(home), err)
+				}
+			} else if is, err := b.Unbar(t.Context(), home); b.state(home) != store.Barred || !errors.Is(err, homes.ErrKeyless) || !strings.Contains(err.Error(), "cut off") || len(is.Declared) != 0 {
+				t.Errorf("it is %q, and is declared as %+v, %v", b.state(home), is, err)
+			}
+			b.again()
+			if _, err := os.Lstat(filepath.Join(teller, "import.json")); err != nil || b.keyring(home) != was.Teller.Keyring {
+				t.Errorf("what may open it has gone: %v", err)
+			}
+		})
+	}
+}
+
 // jammed is a machine on which nothing of a home goes for as long as it is so: that ends before the first
 // file does.
 type jammed struct {

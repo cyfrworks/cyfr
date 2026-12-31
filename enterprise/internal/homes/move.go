@@ -512,9 +512,9 @@ func (u *Unanswered) Error() string {
 // mayGo is the one rule for what opens a home on this node, whoever has it go and for whatever: it
 // goes only where another node has just said that it has the home and what opens it, or by its
 // operator's word that the home is to be removed, which Remove is. Of one that nothing here opens
-// there is nothing to ask.
+// there is nothing to ask, but where its keys may be here and are of an import that was cut off.
 func (n *Node) mayGo(ctx context.Context, home *Home, had Had) error {
-	if _, err := n.Machine.Custody(ctx, home.here()); errors.Is(err, ErrKeyless) && !had.Sent {
+	if _, err := n.Machine.Custody(ctx, home.here()); errors.Is(err, ErrKeyless) && !errors.Is(err, errCutOff) && !had.Sent {
 		return nil
 	}
 	if n.Has == nil {

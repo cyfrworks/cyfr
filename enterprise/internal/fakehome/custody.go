@@ -41,7 +41,8 @@ const (
 	// SecretBegins is how every fake keyring's secret begins.
 	SecretBegins = "teller-secret-"
 	// custodyFault is what has a command misbehave: `end CODE WORDS` as a teller
-	// has it, and `cut`, which has an import end once the keyring is there and
+	// has it, `half`, which has an import end once the keyring is there and the
+	// folder waits still, and `cut`, which has it end once all is there and
 	// before it says so. follow has none.
 	custodyFault = "custody-fault"
 )
@@ -181,7 +182,7 @@ func moves() (code int, err error) {
 	case "export":
 		err = export(folder, home, transfer)
 	case "import":
-		err = imports(folder, home, transfer, fault == "cut")
+		err = imports(folder, home, transfer, fault)
 	case "custody":
 		if err = kept(folder); err == nil {
 			err = tells("CUSTODY", custodyOf(folder))
@@ -329,7 +330,7 @@ func export(folder, home, transfer string) error {
 	return errors.Join(tells("CUSTODY", custodyOf(folder)), tells("BUNDLE", b))
 }
 
-func imports(folder, home, transfer string, cut bool) error {
+func imports(folder, home, transfer, fault string) error {
 	text, err := io.ReadAll(os.Stdin)
 	if err != nil {
 		return err
@@ -368,10 +369,16 @@ func imports(folder, home, transfer string, cut bool) error {
 	}
 	// One that was cut off has a keyring there by now, which nobody writes to.
 	path := filepath.Join(folder, keyringFile)
-	if err := errors.Join(raises(folder, b.Generation), os.WriteFile(path+".new", secret, 0o400), os.Rename(path+".new", path), os.Remove(filepath.Join(folder, pendingFile))); err != nil {
+	if err := errors.Join(raises(folder, b.Generation), os.WriteFile(path+".new", secret, 0o400), os.Rename(path+".new", path)); err != nil {
 		return err
 	}
-	if cut {
+	if fault == "half" {
+		leave(tellerFailed)
+	}
+	if err := os.Remove(filepath.Join(folder, pendingFile)); err != nil {
+		return err
+	}
+	if fault == "cut" {
 		leave(tellerFailed)
 	}
 	return tells("IMPORTED", map[string]int64{"generation": b.Generation})

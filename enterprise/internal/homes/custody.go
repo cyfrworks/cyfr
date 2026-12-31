@@ -69,15 +69,21 @@ const (
 )
 
 const (
-	// keyringExists is what a teller refuses an import by that is done, and neverServed what it
-	// says of a folder in which there is nothing yet.
+	// keyringExists is what a teller refuses an import by that is done, neverServed what it says of
+	// a folder in which nothing opens a home yet, and importPending of one whose import was cut off
+	// once the keyring was there: it is to be done again, and nobody is served by it before.
 	keyringExists = "keyring_exists: "
 	neverServed   = "never_served: "
+	importPending = "import_pending: "
 )
 
 // ErrKeyless is of a home whose teller keeps nothing here, though the home was open elsewhere: a
 // teller that is started so makes keys of its own, which open nothing that the home has.
 var ErrKeyless = errors.New("nothing that opens the home is here: what its teller keeps has not come")
+
+// errCutOff is ErrKeyless of a home whose keys came in part, or whole and nobody knows it: no teller
+// serves by them, and what is there may be the last there is of them all the same (mayGo).
+var errCutOff = fmt.Errorf("%w whole, since that was cut off", ErrKeyless)
 
 // The groups that a home's teller is asked in, beside the one it serves in: one
 // for a question, of which there is one at a time, and one for whoever follows it.
@@ -206,7 +212,7 @@ func custodyOf(value []byte) (is store.Custody, err error) {
 }
 
 // Custody is which files the home's teller keeps, of a home whose teller serves
-// too. It is ErrKeyless where that keeps nothing, or has no folder yet.
+// too. It is ErrKeyless where that has nothing to serve by, or no folder yet.
 func (h *Host) Custody(ctx context.Context, row store.Home) (store.Custody, error) {
 	at := place(row.Folder).teller()
 	if _, err := os.Lstat(at); errors.Is(err, fs.ErrNotExist) {
@@ -217,8 +223,13 @@ func (h *Host) Custody(ctx context.Context, row store.Home) (store.Custody, erro
 
 func (h *Host) keeps(ctx context.Context, row store.Home, folder string) (is store.Custody, err error) {
 	said, err := h.custody(ctx, row, folder, nil, "custody", nil, custodyLine)
-	if refused := new(ended); errors.As(err, &refused) && strings.Contains(refused.said, neverServed) {
-		return is, fmt.Errorf("%w (%w)", ErrKeyless, refused)
+	if refused := new(ended); errors.As(err, &refused) {
+		switch {
+		case strings.Contains(refused.said, neverServed):
+			return is, fmt.Errorf("%w (%w)", ErrKeyless, refused)
+		case strings.Contains(refused.said, importPending):
+			return is, fmt.Errorf("%w (%w)", errCutOff, refused)
+		}
 	}
 	if err != nil {
 		return is, err
