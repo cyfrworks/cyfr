@@ -275,8 +275,11 @@ pub fn requests_in_flight(most: usize) -> String {
 }
 
 /// A pin CYFR refused, and why, for a request to `host`.
-pub fn pin_domain(host: &str) -> String {
-    format!("HTTP egress refused: {host} is not in the egress domains")
+pub fn pin_domain(scheme: &str, host: &str) -> String {
+    format!(
+        "HTTP egress refused: {scheme}://{host} is not among the domains and schemes the \
+         manifest names"
+    )
 }
 pub fn pin_denied(host: &str) -> String {
     format!("Address of {host} blocked: the egress policy refuses it")

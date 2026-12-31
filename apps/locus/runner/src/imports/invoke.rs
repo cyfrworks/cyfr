@@ -338,6 +338,7 @@ async fn run_child(
         // log (`wit/host.wit`'s `uncertain`).
         Some(Answer::Uncertain(message)) => {
             let host = &run.host;
+            host.doubts();
             host.note("a child whose effect is not known", || {
                 format!(
                     "{}'s child was stopped, its effect not known: {}",

@@ -1214,8 +1214,8 @@ fn read_headers(frame: &Fields<'_>, name: &str) -> Result<Vec<Header>, Fault> {
 /// piece after is granted back at once, and its end is still recorded. An
 /// attached fetch whose answer ended lost or uncertain leaves the channel
 /// doubtful until the runner's next subtree, which it is not given: what
-/// CYFR did is unknown (`idle`). An attempt's fetches whose end has not
-/// arrived are named by `unseen` when it closes. A frame the codec refuses is answered with
+/// CYFR did is unknown (`idle`). An attempt's fetches that were not
+/// answered are named by `unseen` when it closes. A frame the codec refuses is answered with
 /// a `close` naming its code; that, the service's own `close`, the stream's
 /// end or a failed write closes the relay: every call still waiting is
 /// answered as lost, every fetch still open ends `Ended::Closed`, and
@@ -1379,6 +1379,17 @@ pub enum Ended {
     Unread,
     /// The relay closed before the fetch's end.
     Closed,
+}
+
+impl Ended {
+    /// Whether what the request did is not known: its answer was lost.
+    pub fn in_doubt(&self) -> bool {
+        match self {
+            Ended::Lost => true,
+            Ended::Code(code) => matches!(code.as_str(), "lost" | "uncertain"),
+            _ => false,
+        }
+    }
 }
 
 /// What the runner holds of one fetch's answer until it is read.
@@ -1700,9 +1711,10 @@ impl Relay {
         answer.await.unwrap_or(Err(Unfetched::Closed))
     }
 
-    /// The fetches of `attempt` whose end has not arrived, each by its call
-    /// id or, for a pinned one, its pin's id, in the order they were sent:
-    /// what each did is not known. None once the relay is closed.
+    /// The fetches of `attempt` that were not answered, each by its call id
+    /// or, for a pinned one, its pin's id, in the order they were sent: what
+    /// each did is not known. One whose answer's head has arrived was
+    /// answered, however much of its body did. None once the relay is closed.
     pub async fn unseen(&self, attempt: &str) -> Vec<String> {
         let (reply, answer) = tokio::sync::oneshot::channel();
         let command = Command::Unseen {
@@ -2164,30 +2176,22 @@ impl Serving {
             if inbox.end.is_some() {
                 return false;
             }
-            let doubtful = inbox.attached
-                && matches!(&ended, Ended::Lost)
-                    | matches!(&ended, Ended::Code(code) if code == "lost" || code == "uncertain");
+            let doubtful = inbox.attached && ended.in_doubt();
             inbox.end = Some(ended);
             doubtful
         });
         self.doubtful |= doubtful;
     }
 
-    // The names of `attempt`'s fetches whose end has not arrived. An
-    // attached answer's own end counts, though the service's `fetch_end`
-    // follows it.
+    // The names of `attempt`'s fetches of whose answer neither a head nor an
+    // end has arrived. An attached answer's own count, though the service's
+    // `fetch_end` follows them.
     fn unseen(&self, attempt: &str) -> Vec<String> {
         self.owned
             .values()
             .filter(|owned| {
-                owned.attempt == attempt
-                    && owned
-                        .shared
-                        .inbox
-                        .lock()
-                        .expect("a fetch's inbox")
-                        .end
-                        .is_none()
+                let inbox = owned.shared.inbox.lock().expect("a fetch's inbox");
+                owned.attempt == attempt && inbox.head.is_none() && inbox.end.is_none()
             })
             .map(|owned| owned.name.clone())
             .collect()

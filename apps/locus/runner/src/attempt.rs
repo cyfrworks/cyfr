@@ -23,7 +23,9 @@
 //!    closes the attempt: `complete` with the function's result in its
 //!    JSON form, whatever its type says, or `fail` with a sentence
 //!    (`crate::words`), marked `abandoned` when the runner stopped the
-//!    reagent's call, at its budget or a lost lease, or with the
+//!    reagent's call and what it did is not known: for its waiter, its
+//!    service or a lost lease, or at its budget with something it asked for
+//!    unanswered or in doubt (`Host::lost`); or with the
 //!    status `refused` and a reason when the JSON boundary rejects the call
 //!    before the reagent runs (`End`). A result whose
 //!    complete is past the host's bound on a call's body
@@ -31,7 +33,7 @@
 //!    names what the attempt cannot know the effect of (`uncertain`): each
 //!    call never asked again that ended uncertain or still waits for its
 //!    answer, by its operation and the nonce its signed header carried, and
-//!    each fetch whose end has not arrived, as `fetch` by its call id or its
+//!    each fetch that was not answered, as `fetch` by its call id or its
 //!    pin's id (`crate::relay::Relay::unseen`), so CYFR records them with
 //!    the close.
 //!
@@ -118,7 +120,7 @@ pub struct Ended {
 
 /// What an attempt's waiter is answered, as its close was recorded (a
 /// parent reagent's call of a child): the result as its JSON text, the
-/// failure, or for a run the runner stopped, a failure whose effect is not
+/// failure, or for one closed abandoned, a failure whose effect is not
 /// known. Each is a peer's, held cleared and printed by no `Debug`.
 #[derive(PartialEq)]
 pub enum Answer {
@@ -216,9 +218,15 @@ impl Host {
         }
     }
 
-    /// Whether a call of the attempt ended lost or uncertain: what it did
-    /// is unknown, and so is what its guest holds, so its runner is not
-    /// reused.
+    /// Something the attempt asked for ended with its effect not known: a
+    /// call whose answer was lost, a request CYFR cannot say the fate of, or
+    /// a child that was stopped at its work.
+    pub fn doubts(&self) {
+        self.lost.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether something the attempt asked for ended so (`doubts`): what its
+    /// guest holds is as unknown, so its runner is not reused.
     pub fn lost(&self) -> bool {
         self.lost.load(std::sync::atomic::Ordering::Relaxed)
     }
@@ -323,7 +331,7 @@ impl Host {
             self.note("a call that ended lost or uncertain", || {
                 format!("{}'s {} ended {ended}", self.execution_id(), op.name())
             });
-            self.lost.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.doubts();
         }
         outcome
     }
@@ -394,15 +402,17 @@ impl Host {
         let stopped =
             std::mem::take(&mut *self.stopped.lock().expect("the attempt's stopped children"));
         for answer in stopped {
-            let _ = answer.await;
+            if !matches!(answer.await, Ok(Answer::Output(_) | Answer::Failed(_))) {
+                self.doubts();
+            }
         }
     }
 
     /// What the attempt cannot know the effect of, as its close names it:
     /// each call never asked again that ended uncertain or still waits for
     /// its answer, by its operation and nonce, then each of its fetches
-    /// whose end has not arrived, as `fetch` by its call id or its pin's
-    /// id, each `{"key", "op"}`.
+    /// that was not answered, as `fetch` by its call id or its pin's id,
+    /// each `{"key", "op"}`.
     pub async fn uncertain(&self) -> Value {
         let calls = self
             .uncertain
@@ -590,6 +600,8 @@ enum Run_ {
     /// Its call document was refused before anything of it ran.
     CallRefused(BoundaryRefusal),
     Stopped(String),
+    /// Its budget ended.
+    TimedOut(String),
 }
 
 /// Run the attempt `start` on `runner`, to its end, unless `stop` stops it
@@ -697,7 +709,7 @@ async fn attempt(
             outcome
         }
         () = tokio::time::sleep(Duration::from_millis(budget_ms)) => {
-            Run_::Stopped(if host.unconnected().any() {
+            Run_::TimedOut(if host.unconnected().any() {
                 words::timeout_unconnected(budget_ms)
             } else {
                 words::timeout(budget_ms)
@@ -880,19 +892,25 @@ async fn close(host: &Host, outcome: Run_) -> (Ended, Answer) {
     // closed before the parent closes.
     host.settle_children().await;
     host.settle_fetches().await;
+    let uncertain = host.uncertain().await;
+    let stopped = matches!(outcome, Run_::Stopped(_) | Run_::TimedOut(_));
     let end = match outcome {
         Run_::Output(output) => End::Completed(output),
         Run_::Failed(sentence) => End::Failed(sentence),
         Run_::CallRefused(reason) => End::Refused(reason),
-        Run_::Stopped(sentence) => End::Abandoned(sentence),
+        // Everything it asked for by its time was answered, so what it did
+        // is known: it failed, as its waiter and CYFR are both told.
+        Run_::TimedOut(sentence) if !host.lost() && uncertain == Value::Array(vec![]) => {
+            End::Failed(sentence)
+        }
+        Run_::TimedOut(sentence) | Run_::Stopped(sentence) => End::Abandoned(sentence),
     };
-    let stopped = matches!(end, End::Abandoned(_));
+    let abandoned = matches!(end, End::Abandoned(_));
     // What the runner itself knows of the run, should CYFR not record it.
     let unrecorded = match &end {
         End::Abandoned(sentence) => Answer::Uncertain(Zeroizing::new(sentence.clone())),
         _ => Answer::failed(words::ENDED),
     };
-    let uncertain = host.uncertain().await;
     let op = end.op();
     let mut answer = record(host, end, &uncertain).await;
     // An output past the room a close carries is measured as its complete
@@ -908,8 +926,8 @@ async fn close(host: &Host, outcome: Run_) -> (Ended, Answer) {
     };
     let ended_elsewhere = matches!(answer, Outcome::Answered(Reading::Refused("ended")));
     // A complete CYFR answers with the output as recorded, or with a
-    // failure it recorded instead; a fail with the failure as recorded. A
-    // run the runner stopped is answered as one whose effect is not known.
+    // failure it recorded instead; a fail with the failure as recorded. An
+    // abandoned run is answered as one whose effect is not known.
     let recorded = match (op, answer) {
         (Callback::Complete, Outcome::Answered(Reading::Ok(output))) => {
             Some(Answer::Output(crate::wire::to_bytes(output.value())))
@@ -918,7 +936,7 @@ async fn close(host: &Host, outcome: Run_) -> (Ended, Answer) {
             Some(Answer::Failed(message))
         }
         (Callback::Fail, Outcome::Answered(Reading::Ok(recorded))) => match recorded.value() {
-            Value::String(message) if stopped => {
+            Value::String(message) if abandoned => {
                 Some(Answer::Uncertain(Zeroizing::new(message.clone())))
             }
             Value::String(message) => Some(Answer::Failed(Zeroizing::new(message.clone()))),

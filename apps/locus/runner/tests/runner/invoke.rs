@@ -1410,10 +1410,58 @@ fn a_parent_stopped_while_its_child_runs_stops_the_child_which_closes_abandoned(
         calls(&service, "fail", &job)[0].args["outcome"]["error"],
         words::timeout(8_000)
     );
+    // What the child did by then is not known, and so not what came of all
+    // that its parent asked for.
+    assert_eq!(
+        calls(&service, "fail", &job)[0].args["outcome"]["abandoned"],
+        json!(true)
+    );
     let fail = calls(&service, "fail", &child);
     assert_eq!(fail.len(), 1, "{:?}", service.ops());
     assert_eq!(fail[0].args["outcome"]["abandoned"], json!(true));
     assert_eq!(fail[0].args["outcome"]["error"], words::CANCELLED);
+}
+
+#[test]
+fn a_child_out_of_time_is_told_to_its_parent_as_it_is_closed() {
+    // One that only computes failed, and its parent is told so in its
+    // sentence; one that leaves a write unanswered is uncertain to both.
+    let write = json!({"ops": [{"write": ["notes/a.txt", "aGVsbG8="]}]});
+    for (function, args, unknown) in [("spin", json!({}), false), ("in-turn", write, true)] {
+        let mut service = Service::start();
+        let mut job = probe("in-turn", json!({"ops": [run(function, &args)]}));
+        job.timeout_ms = 60_000;
+        let mut child = child(&job, function, args);
+        child.timeout_ms = 3_000;
+        let mut admitted = admitting(vec![child.clone()]);
+        let warm = job
+            .child(PROBE, &call(&self::function("echo"), json!({"text": ""})))
+            .bound(json!({}));
+        service.assign(
+            &warm,
+            Box::new(move |call, job| match call.op.as_str() {
+                "storage" => Reply::Silent,
+                _ => admitted(call, job),
+            }),
+        );
+        assert_eq!(service.frame(SOON)["clean"], json!(true), "{function}");
+        support::assign_next(&mut service, &warm, &job);
+        let last = Seen::default().last(&service);
+        assert_eq!(last["type"], "complete", "{function}: {last}");
+        let closed = calls(&service, "fail", &child);
+        assert_eq!(closed.len(), 1, "{function}: {:?}", service.ops());
+        let outcome = &closed[0].args["outcome"];
+        assert_eq!(outcome["error"], words::timeout(3_000), "{function}");
+        assert_eq!(outcome["abandoned"], json!(unknown), "{function}");
+        let told =
+            calls(&service, "complete", &job)[0].args["outcome"]["output"]["results"][0].clone();
+        let expected = if unknown {
+            uncertain("admit_child")
+        } else {
+            failed("child_failed", &words::timeout(3_000))
+        };
+        assert_eq!(told, expected, "{function}");
+    }
 }
 
 #[test]

@@ -348,7 +348,8 @@ fn a_run_past_its_budget_is_stopped_and_its_runner_is_not_clean() {
     );
     let fail = fail.expect("a fail");
     assert_eq!(fail["error"], "Execution timeout after 1000ms");
-    assert_eq!(fail["abandoned"], true);
+    // It asked for nothing, so what it did is known.
+    assert_eq!(fail["abandoned"], false);
 }
 
 #[test]
