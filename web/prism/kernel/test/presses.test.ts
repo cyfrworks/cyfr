@@ -48,8 +48,8 @@ test("whatever of the kernel's says yes, sends or changes something waits for wh
     ["card.ts", "words[verdict]", 'safe(verdict) ? "guard" : "all"'],
     // Closes a form: one with nothing to send is the word of how something ended, and that is read first.
     ["form.ts", "closes", 'submit ? "nothing" : "guard"'],
-    // What there is to do after a form is over: it opens another form or leaves for a provider's page, and sends nothing itself.
-    ["form.ts", "...next", '"nothing"'],
+    // What there is to do after a form is over: it opens another form, copies or leaves for a provider's page, and sends nothing itself. It has the focus as its page comes.
+    ["form.ts", "...next", '"guard"'],
     // Changes what is typed in a form, and sends nothing.
     ["forms.ts", '"Take away"', '"nothing"'],
     ["forms.ts", '"Add another"', '"nothing"'],
@@ -63,6 +63,18 @@ test("whatever of the kernel's says yes, sends or changes something waits for wh
   assert.deepEqual(guarded.filter(([, , waits]) => waits !== '"all"'), less);
   // And there are controls that wait for everything: the bar's own key, a form's, what opens another CYFR in the desktop app, and no fewer.
   assert.deepEqual(guarded.filter(([, , waits]) => waits === '"all"').map(([name, what]) => [name, what]), [["bar.ts", "act"], ["form.ts", "send"], ["surface.ts", '"Open"']]);
+});
+
+test("the way on has the focus on a page that gives nothing away by it, each of which is named here", () => {
+  const onward = sources.flatMap(([name, text]) => [...text.matchAll(/sends: ("[^"]+")[^}]*onward: true/g)].map((made) => [name, made[1]]));
+  assert.deepEqual(onward, [
+    // Opens the account's page in the browser, where a passkey is asked for.
+    ["surface.ts", '"Sign in"'],
+    ["surface.ts", '"Try again"'],
+    // Has the app open its homes as that account. *Sign out* is one press away from then on.
+    ["surface.ts", '"This is me"'],
+  ]);
+  assert.equal(sources.flatMap(([, text]) => [...text.matchAll(/onward: /g)]).length, onward.length);
 });
 
 test("nothing of the kernel's is pressed past its guard, but what signs in, signs out and opens its own page", () => {

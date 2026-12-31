@@ -171,10 +171,13 @@ async function run(keep, pictures) {
     await says({ t: "page", showing: { token, seq: 6 + nth, home: null }, page: signIn });
     await arms(token);
     await picture(`sign-in-${signIn.step}`);
+    // Return goes on, and calls off nothing where there is no way on.
+    const before = (await asked()).length;
+    await page.type("\n");
+    assert.deepEqual((await asked()).slice(before).map(([, { submit }]) => Object.keys(submit.act)), { start: [["start"]], waiting: [], confirm_account: [["confirm"]], failed: [["start"]] }[signIn.step], signIn.step);
   }
-  await press("Try again");
   assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "sign_in", act: { start: {} } }, token: "sign-in-3" }]);
-  step("each step of a sign-in is shown in the app's window");
+  step("each step of a sign-in is shown in the app's window, and Return goes on from it");
 
   const answers = {
     ...HELD,
