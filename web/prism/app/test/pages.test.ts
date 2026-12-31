@@ -296,9 +296,25 @@ test("a credential is shown by its name and where it goes; a new one is the kern
   assert.ok(made.classed("row")[0]?.textContent.includes("sent to api.openai.com · used first"));
   assert.deepEqual(made.tagged("input"), [], "there is no field to type a secret in");
   kernel.comes = { state: "signing" };
+  kernel.asking = true;
   made.button("Add a credential").click();
   await settle();
-  assert.deepEqual([kernel.hosted, made.classed("trouble")[0]?.textContent], [[["secret_form"]], "Your CYFR asks you to sign for this. It is done once you do."]);
+  const said = () => [made.classed("trouble")[0]?.textContent, made.classed("feedback")[0]?.textContent];
+  assert.deepEqual([kernel.hosted, said()], [[["secret_form"]], ["", "Your CYFR asks you to sign for this. It is done once you do."]]);
+  // Its card is over, however it ended: nothing is asked any more.
+  kernel.over.pop()?.();
+  assert.deepEqual(said(), ["", ""]);
+  // What the page said since is another's.
+  made.button("Add a credential").click();
+  await settle();
+  made.classed("feedback")[0]!.textContent = "Copied.";
+  kernel.over.pop()?.();
+  assert.deepEqual(said(), ["", "Copied."]);
+  // The card was over before the page heard of its form.
+  kernel.asking = false;
+  made.button("Add a credential").click();
+  await settle();
+  assert.deepEqual(said(), ["", ""]);
 
   made.button("Change").click();
   await settle();
@@ -482,11 +498,11 @@ test("a credential that is only renamed is asked for nothing else, whatever its 
   assert.deepEqual(await changes({ "Paths, of those it may now, one on each line": "/a,\n/v1,b" }), { entry: fixtureId("ent", 1), destination: { ...destination, paths: ["/a,", "/v1,b"] } });
 });
 
-test("what waits for a signature says so, and what is refused says why", async () => {
+test("what was not signed says so, and what is refused says why", async () => {
   const { ground: on, kernel } = await ground({ "pairing.remove": refusal("confirmation_required", "Confirm this change first.", "confirmation_required") });
   const made = await shown(settings(on, "devices"));
   await twice(made, "Remove this device");
-  assert.deepEqual([kernel.asked("pairing.remove"), made.classed("trouble")[0]?.textContent], [[{ device: "k1" }], "Your CYFR asks you to sign for this. It is done once you do."]);
+  assert.deepEqual([kernel.asked("pairing.remove"), made.classed("trouble")[0]?.textContent], [[{ device: "k1" }], "This was not signed, so nothing was done."]);
 });
 
 test("what a paired device calls itself now is said between marks, and one that nobody sees is not said", async () => {
@@ -8806,11 +8822,11 @@ test("a version of one's own is published by a second press at its button, to th
   assert.ok(made.textContent.includes(`Version 1.0.0 is public at ${at} as ${later}, with its signature beside it.`));
   // A key that is not sent to publish, no key at all, and what a registry said or did not say of a release are said with what to do.
   toSign = false;
-  // It is signed for on the kernel's card: the page says so, and nothing of it is said to be public.
+  // It is signed for on the kernel's card, and comes back once that is over unsigned: nothing of it is said to be public.
   refuses = refusal("confirmation_required", "Confirm this change first.", "confirmation_required");
   await press();
   await press();
-  assert.ok(made.textContent.includes("Your CYFR asks you to sign for this. It is published once you do."));
+  assert.ok(made.textContent.includes("This was not signed, so nothing was published."));
   for (const [reason, says] of [
     ["destination_mismatch", "is not sent to publish"],
     ["signature_not_published", "its signature is not beside it yet. Publish it again to finish."],

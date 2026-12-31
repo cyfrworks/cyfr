@@ -5,11 +5,11 @@
 // over a host that says what this proof has it say: it hands over its
 // channel first, a card is pressed by a mouse and by keys and answers once
 // and not before the host's guard is over, is set aside, and says what
-// became of it, a page keeps what was typed in
-// it, what its person is done with stands until the host has it go, the
-// kernel's own forms read and call their home by the host, one that the
-// host closes says nothing more, and all of it is laid out in the app's
-// window and leaves no error that nobody caught.
+// became of it, what is typed for the system's own prompt answers nothing, a
+// page keeps what was typed in it, what its person is done with stands until
+// the host has it go, the kernel's own forms read and call their home by the
+// host, one that the host closes says nothing more, and all of it is laid out
+// in the app's window and leaves no error that nobody caught.
 //
 //   node build.mjs && node test/system.mjs [FOLDER FOR PICTURES]
 
@@ -28,6 +28,12 @@ const { homes, exchanges, pages } = JSON.parse(await readFile(at("../../../contr
 const { intake } = JSON.parse(await readFile(at("../../../contracts/vectors/teller_intake.json"), "utf8"));
 const [alice] = homes;
 const card = exchanges[0].steps[0].card;
+const steps = exchanges.flatMap(({ steps }) => steps);
+/** One that is signed, and what the host says of it once nobody answered the system. */
+const signed = { ...steps.find(({ card }) => card?.kind === "fresh_confirmation").card, deadline: Date.now() + 5 * 60_000, sentence: "It is kept sealed, and used only where you say.", facts: [{ label: "Name", value: "OpenAI", untrusted: false }, { label: "Sent to", value: "api.openai.com", untrusted: false }] };
+const UNANSWERED = { class: "unavailable", reason: "not_answered", message: "Your computer got no answer to whether it is you. Nothing was signed. Press Sign to be asked again.", stage: "surface" };
+/** For how long the keys rest after the system's prompt before one counts (`kernel/src/guard.ts`). */
+const REST_MS = 1_000;
 const PAGE = /^http:\/\/127\.0\.0\.1:\d+\/system\.html$/;
 /** The size of the app's window for it (`apps/prism/shell/src/windows.rs`). */
 const WINDOW = { width: 520, height: 640 };
@@ -250,6 +256,40 @@ async function run(keep, pictures) {
   await says({ t: "close", token: "unfinished", why: "answered" });
   step("a card says that it stands for one that was signed, and what is over is said on a page that is only read");
 
+  // The person signs, the computer asks for their password, and its window goes while they type it.
+  await says({ t: "card", showing: { token: "signs", seq: 5, home: alice }, card: signed, own: true, filled: true });
+  await arms("signs");
+  await press("Sign");
+  assert.deepEqual((await asked()).at(-1), ["system_verdict", { t: "verdict", verdict: "sign", token: "signs" }]);
+  await says({ t: "wait", token: "signs" });
+  await picture("card-asks-the-computer");
+  const signing = (await asked()).length;
+  await page.type("love");
+  await says({ t: "close", token: "signs", why: "replaced" });
+  await says({ t: "card", showing: { token: "unsigned", seq: 5, home: alice }, card: signed, own: true, filled: true });
+  await says({ t: "say", token: "unsigned", refusal: UNANSWERED });
+  const arming = arms("unsigned");
+  for (let nth = 0; nth < 3; nth++) await page.type("lace\n");
+  await arming;
+  await page.type(" \n");
+  assert.deepEqual([(await asked()).length, await call(() => document.activeElement === document.querySelector("dialog[open]"))], [signing, true], "what was typed for the computer answers nothing");
+  await sleep(REST_MS + 50);
+  await picture("card-got-no-answer");
+  // Return alone does nothing, and what was filled in is thrown away by a second press of its own.
+  await page.type("\n");
+  await press("Cancel");
+  await sleep(450);
+  assert.equal((await asked()).length, signing);
+  await picture("card-cancel-said-once");
+  await press("Cancel");
+  assert.deepEqual((await asked()).slice(signing), [["system_verdict", { t: "verdict", verdict: "cancel", token: "unsigned" }]]);
+  await says({ t: "close", token: "unsigned", why: "answered" });
+  await says({ t: "page", showing: { token: "gone", seq: 5, home: alice }, page: { page: "notice", notice: "lost", title: signed.title, again: true } });
+  await arms("gone");
+  await picture("card-lost");
+  await says({ t: "close", token: "gone", why: "answered" });
+  step("what is typed for the computer's own prompt answers no card, which says that nobody answered, and is cancelled by a second press where a form was filled in for it");
+
   await says({ t: "page", showing: { token: "keyring", seq: 5, home: null }, page: { ...list, homes: list.homes.map((row) => ({ ...row, state: "key_locked" })) } });
   await arms("keyring");
   await picture("homes-keyring");
@@ -347,6 +387,33 @@ async function run(keep, pictures) {
   await until("the form's end", async () => (await answer(), (await asked()).at(-1)[1].t === "closed"));
   assert.equal((await asked()).at(-1)[1].token, secret);
   step("a credential is typed, sealed in the page itself, and handed to the host sealed");
+
+  await says({ t: "close", token: secret, why: "answered" });
+  await opens("secret", "Add a credential");
+  await fills("Name", "Mine");
+  const typed = (await asked()).length;
+  const presses = (type, autoRepeat = false) => page.devtools("Input.dispatchKeyEvent", { type, autoRepeat, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  const escape = async () => {
+    await presses("keyDown");
+    await presses("keyUp");
+    await sleep(50);
+  };
+  // Held for a second, and pressed twice at once: neither closes it.
+  await presses("keyDown");
+  for (let nth = 0; nth < 20; nth++) await presses("keyDown", true).then(() => sleep(50));
+  await presses("keyUp");
+  await fills("Name", "2");
+  await escape();
+  await escape();
+  // The host is told that something is typed there, and that it was said: the window's own close goes by that.
+  const said = (await asked()).slice(typed).map(([, { t, is }]) => [t, is]);
+  assert.deepEqual([said.every(([t]) => t === "typed"), said.at(-1)], [true, ["typed", false]]);
+  assert.equal(await call(() => document.querySelector("dialog[open] .status").textContent), "Press Cancel again to throw away what you typed.");
+  await picture("form-cancel-said-once");
+  await sleep(400);
+  await escape();
+  assert.deepEqual((await asked()).at(-1), ["system_closed", { t: "closed", token: "form-secret" }]);
+  step("a form that holds what was typed is closed by a second press, which it says");
 
   await opens("pair", "takes a Chat bot token", { "vault.list": { entries: { more: false, entries: [{ ...credential, name: "Bot", kind: "chat" }] } } });
   await opens("share", "One person", { "vault.list": { entries: { more: false, entries: [credential] } } });

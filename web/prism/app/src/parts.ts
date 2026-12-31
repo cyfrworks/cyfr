@@ -45,7 +45,8 @@ const ENDS = /\.(?:delete|remove|revoke|deny|demote|erase|decline|withdraw|forge
 
 const failure = (error: unknown, otherwise: string): string =>
   error instanceof Refused && error.refusal.class === "confirmation_required"
-    ? "Your CYFR asks you to sign for this. It is done once you do."
+    ? // The host keeps a call for as long as its card waits: one that comes back so was not signed.
+      "This was not signed, so nothing was done."
     : why(error, otherwise);
 
 type Value = unknown;
@@ -329,6 +330,13 @@ export class Page implements View {
     if (sentence !== "") this.#feedback.scrollIntoView?.({ block: "nearest" });
   }
 
+
+  /** Says that the host asks its person to sign for what they filled in, for as long as it does: what came of it is said there. */
+  signs(): void {
+    const sentence = "Your CYFR asks you to sign for this. It is done once you do.";
+    const isAsked = this.ground.kernel.asksNow(() => void (this.#feedback.textContent === sentence && this.feedback("")));
+    if (isAsked) this.feedback(sentence);
+  }
 
   /** Acknowledges what its person asked for and is there now, with the way `on` to it, in sight as any other. */
   arrived(sentence: string, on: HTMLElement): void {
@@ -808,7 +816,7 @@ export const asks = ({ kernel }: Ground, page: Page, label: string, act: "secret
 /** Has the kernel's own form that `opens` filled in, says where it waits for a signature, and goes on with `then` once it is done. Resolves to how it ended. */
 export async function fills(page: Page, opens: () => ReturnType<Kernel["form"]>, then: () => unknown): Promise<Awaited<ReturnType<Kernel["form"]>>["state"] | undefined> {
   const filled = await page.does(opens);
-  if (filled?.state === "signing") page.say("Your CYFR asks you to sign for this. It is done once you do.");
+  if (filled?.state === "signing") page.signs();
   if (filled?.state === "done") await then();
   return filled?.state;
 }
