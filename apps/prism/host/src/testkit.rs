@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::pin::pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 
@@ -234,6 +234,8 @@ pub struct FakeHolder {
     seeds: Mutex<Seeds>,
     /// Whether what keeps them is locked itself.
     is_locked: AtomicBool,
+    /// How often its person was asked to open it.
+    asked: AtomicUsize,
 }
 
 fn opened(seed: &[u8; 32]) -> Seed {
@@ -261,6 +263,7 @@ impl FakeHolder {
             watch,
             seeds: Mutex::default(),
             is_locked: AtomicBool::new(false),
+            asked: AtomicUsize::new(0),
         }
     }
 
@@ -274,6 +277,11 @@ impl FakeHolder {
     /// the one it was made on, or is again.
     pub fn shuts(&self, is_shut: bool) {
         held(&self.seeds).is_shut = is_shut;
+    }
+
+    /// How often its person was asked to open what keeps the keys.
+    pub fn asked(&self) -> usize {
+        self.asked.load(Ordering::Acquire)
     }
 
     /// Locks what keeps the keys, or opens it.
@@ -349,6 +357,7 @@ impl Holder for FakeHolder {
 
     /// Its person opens it at once.
     fn asks_to_open(&self) {
+        self.asked.fetch_add(1, Ordering::AcqRel);
         self.lock(false);
     }
 

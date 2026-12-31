@@ -1709,6 +1709,8 @@ fn a_locked_keyring_is_named_in_the_list_and_asked_again_from_it() {
     app.did.clear();
     app.submits(&json!({"page": "homes", "act": {"add": {"address": "https://carol.example"}}}));
     assert_eq!(app.did(), ["say \"key_locked\""]);
+    assert_eq!(app.holder.asked(), 1, "the press that adds asks for it");
+    app.holder.lock(true);
     let attempt = Attempt {
         id: AttemptId::draw(&FakeDraw::default()),
         expires_at: 1,
@@ -1719,7 +1721,34 @@ fn a_locked_keyring_is_named_in_the_list_and_asked_again_from_it() {
     );
     app.submits(&json!({"page": "homes", "act": {"unlock": {}}}));
     assert!(app.holder.create_pending(&attempt).is_ok(), "it was asked");
+    assert_eq!(app.holder.asked(), 2);
     assert_eq!(app.shown["page"]["page"], "homes", "the list stands");
+}
+
+/// With no CYFR yet there is no row to unlock the keyring from: each press
+/// that adds one is refused and asks for the keyring, and nothing else does.
+#[test]
+fn adding_the_first_home_asks_for_a_locked_keyring_by_each_press() {
+    let mut app = App::live();
+    let now = app.now();
+    for name in ["bob", "alice"] {
+        let acts = app.homes.remove(&origin(name), now);
+        app.done(acts);
+    }
+    app.watch.enter(DeviceState::KeyLocked);
+    let acts = app.homes.device(DeviceState::KeyLocked, now);
+    app.done(acts);
+    let acts = app.homes.open_switcher(now);
+    app.done(acts);
+    assert_eq!(app.shown["page"], json!({"page": "homes", "homes": []}));
+    assert_eq!(app.holder.asked(), 0, "nothing asks without a press");
+    for presses in 1..=2 {
+        app.did.clear();
+        app.submits(&json!({"page": "homes", "act": {"add": {"address": "https://carol.example"}}}));
+        assert_eq!(app.did(), ["say \"key_locked\""]);
+        assert_eq!(app.holder.asked(), presses);
+    }
+    assert_eq!(app.shown["page"], json!({"page": "homes", "homes": []}));
 }
 
 /// The device is open, and its keyring is not: a home says so by a word of its

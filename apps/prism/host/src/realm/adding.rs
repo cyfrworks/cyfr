@@ -176,11 +176,16 @@ impl Homes {
             self.forgets(&before.home, now, acts);
         }
         let why_not = match Way::parse(pasted) {
-            // Of a computer that is open nobody is told to unlock it.
-            Ok(_) if self.keys.state() == DeviceState::KeyLocked => not_added(
-                "key_locked",
-                "This computer’s keyring is locked, so nothing can be added. Unlock it and try again.",
-            ),
+            // Of a computer that is open nobody is told to unlock it. The
+            // press that adds asks for the keyring itself: with no CYFR yet
+            // there is no row to ask from.
+            Ok(_) if self.keys.state() == DeviceState::KeyLocked => {
+                self.keys.asks_to_open();
+                not_added(
+                    "key_locked",
+                    "This computer’s keyring is locked, so nothing can be added. Unlock it and try again.",
+                )
+            }
             Ok(_) if !self.keys.is_unlocked() => not_added(
                 "locked",
                 "This computer counts as locked, so nothing can be added. Unlock it and try again.",
