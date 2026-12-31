@@ -15,6 +15,8 @@ compile_error!("on a handheld the system surface is a view of the platform's own
 mod commands;
 mod links;
 mod menu;
+#[cfg(target_os = "linux")]
+mod press;
 mod rest;
 mod shell;
 mod store;
@@ -31,6 +33,8 @@ use shell::Shell;
 /// Runs the program until it is quit.
 pub fn run() {
     prism_net::provide();
+    #[cfg(target_os = "linux")]
+    press::begin();
     let app = tauri::Builder::default().manage(links::Early::new());
     // A Mac starts a program once by itself.
     #[cfg(not(target_os = "macos"))]
@@ -67,7 +71,7 @@ pub fn run() {
         #[cfg(target_os = "macos")]
         RunEvent::Opened { urls } => {
             for url in urls {
-                links::came(app, Some(url.into()));
+                links::came(app, Some(url.into()), None);
             }
         }
         // By now the window's label is free for the next.

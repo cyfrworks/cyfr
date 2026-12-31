@@ -12,10 +12,12 @@ use prism_host::outside::Clock;
 use crate::Platform;
 
 mod clipboard;
+mod front;
 mod publish;
 mod zone;
 
 pub use clipboard::copy;
+pub use front::front;
 pub use publish::{NO_LINKS, move_new};
 pub use zone::came_from_elsewhere;
 

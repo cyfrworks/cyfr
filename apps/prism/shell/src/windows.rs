@@ -142,14 +142,30 @@ pub(crate) fn marks(app: &AppHandle, unread: bool) {
     }
 }
 
-/// Brings the app before its person: what the host asks, where it asks, and
-/// the application otherwise.
-pub(crate) fn front(app: &AppHandle) {
-    let mut windows = [SYSTEM, MAIN].into_iter();
-    if let Some(window) = windows.find_map(|label| app.get_webview_window(label)) {
+/// Brings the app before its person, who pressed for it elsewhere: what the
+/// host asks, where it asks, and the application otherwise. No system is made
+/// to where nobody did.
+pub(crate) fn front(app: &AppHandle, press: Option<String>) {
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        let mut windows = [SYSTEM, MAIN].into_iter();
+        let Some(window) = windows.find_map(|label| app.get_webview_window(label)) else {
+            return;
+        };
         let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
+        #[cfg(target_os = "linux")]
+        if let Ok(window) = window.gtk_window() {
+            crate::press::front(&window, press.as_deref());
+        }
+        // The start that was pressed for handed on its right to the front.
+        #[cfg(windows)]
+        if let Ok(window) = window.hwnd() {
+            prism_platform::front(window);
+        }
+        // A Mac brings a program to the front with the link it tells it of.
+        #[cfg(not(target_os = "linux"))]
+        drop(press);
+    });
 }
 
 /// While the host asks, the application takes no pointer and no key: its
