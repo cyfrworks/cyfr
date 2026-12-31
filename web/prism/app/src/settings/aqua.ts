@@ -15,7 +15,7 @@ import { byWords } from "../../../shared/src/lists.ts";
 const REMEMBERED = { person: "you said it", aqua: "your Aqua kept it", turn: "from what your Aqua did", run: "from a run" };
 
 /** What the crew calls the person's Aqua itself, and what every one of them is told. */
-const SOUL = "aqua";
+export const SOUL = "aqua";
 const RULES = "rules";
 /** What stands in the place of what nobody chose. */
 const AS_IT_COMES = "As CYFR comes with it";
@@ -252,7 +252,7 @@ export function aqua(ground: Ground, page: Page): void {
     const shows = async (pressed: HTMLButtonElement) => {
       const mine = ++looks;
       // Some browsers give a button that is pressed no focus, and so could not tell that its person went elsewhere.
-      pressed.focus();
+      focuses(pressed);
       const found = await page.does(async () => {
         const one = await look(name);
         return { one, of: isSame(one) ? await newer(one.brain) : undefined };
@@ -289,7 +289,7 @@ export function aqua(ground: Ground, page: Page): void {
         if (!isSame(now)) return again();
         const use = await draws().catch(() => undefined);
         // What was pressed is gone. Whoever went elsewhere since stays there.
-        if (use && document.activeElement === document.body) focuses(use);
+        if (document.activeElement === document.body) focuses(use);
       };
       const [now, then] = [thinksWith(brain), `${thinksWith(goes.brain)}, at the version in use: ${active} now, and whichever you choose later`];
       // The one that changes nothing is first at hand: a key that is held presses again.

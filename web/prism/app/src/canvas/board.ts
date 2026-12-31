@@ -11,7 +11,7 @@
 
 import type { Appearance } from "../appearance.ts";
 import { type CardView, type Cards, cardView } from "../cards.ts";
-import { type View, button, el, floating } from "../dom.ts";
+import { type View, button, el, floating, focuses } from "../dom.ts";
 import type { Posture } from "../layout.ts";
 import type { Asks } from "../markdown.ts";
 import { when } from "../parts.ts";
@@ -395,11 +395,11 @@ export function canvasView(options: CanvasOptions): CanvasView {
    */
   async function addNote(): Promise<void> {
     const text = words.value.trim();
-    if (text === "") return words.focus();
+    if (text === "") return focuses(words);
     const within = (middle: number) => Math.max(-REACH, Math.min(REACH - NOTE_SIDE, Math.round(middle - NOTE_SIDE / 2)));
     unadded.textContent = "";
     // Some browsers give a button that is pressed no focus: whoever pressed it is at it all the same.
-    add.focus();
+    focuses(add);
     add.disabled = true;
     sent.begin();
     const unkept = await store.write([{ add: { node: `note-${crypto.randomUUID().slice(0, 8)}`, is: { note: { text } }, rect: { x: within(camera.x), y: within(camera.y), w: NOTE_SIDE, h: NOTE_SIDE } } }]);
@@ -412,7 +412,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     if (words.value.trim() !== "" || at === words) return;
     adding.open = false;
     // Whoever stayed at Add stays at the control. A button that is disabled may leave the focus to the page itself.
-    if (at === add || at === document.body) (adding.children[0] as HTMLElement).focus();
+    if (at === add || at === document.body) focuses(adding.children[0] as HTMLElement);
   }
 
   /** Begins the reading again, where it ended and nothing reads it. */
@@ -537,7 +537,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     const close = button("Close", closeCard);
     opened.replaceChildren(openCard.element, close);
     opened.hidden = false;
-    close.focus();
+    focuses(close);
   }
 
   /** Counts the lists that were asked for: one that is read for an earlier asking is drawn into nothing. */

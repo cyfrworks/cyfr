@@ -15,7 +15,7 @@ const sent = (thread = OWN, seq = 4) => ({ "message.send": { sent: { message: "m
 /** Words as a person writes them, for everyone in the thread, with nothing else. */
 const words = (text: string, more: object = {}) => ({ text, aside: false, files: [], ...more });
 const message = (id: string, body: string, author: object) => ({ message: { id, body, author, at: 1 } });
-const bodies = ({ items }: State) => items.map((item) => ("said" in item ? [item.place, item.said.mine, item.said.body] : [item.place, item.card.title]));
+const bodies = ({ items }: State) => items.map((item) => ("said" in item ? [item.place, item.said.mine, item.said.body] : "card" in item ? [item.place, item.card.title] : [item.place, "stopped"]));
 
 test("the first message says which thread is today's, whose history stands before it", async () => {
   const kernel = new FakeKernel(sent());

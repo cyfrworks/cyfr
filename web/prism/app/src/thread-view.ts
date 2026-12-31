@@ -13,7 +13,7 @@ import { LIGHTS, type Spoken } from "./canvas/landmarks.ts";
 import { canvasPort } from "./canvas/port.ts";
 import { Cards, cardView } from "./cards.ts";
 import { words } from "./catalog.ts";
-import { type Child, type View, button, copyButton, el, floating, icon, isCovered, sure, uncovered } from "./dom.ts";
+import { type Child, type View, button, copyButton, el, floating, focuses, icon, isCovered, shut, sure, uncovered } from "./dom.ts";
 import { aquaFace, brew, symbol } from "./icons.ts";
 import { apart, givenAt } from "../../shared/src/names.ts";
 import { type Asked, type Desk, type Draft, Drafts, type Unsent } from "./drafts.ts";
@@ -174,16 +174,16 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const toggle = button("Hide messages", () => {
     keepMessages(panes.hasAttribute("data-canvas-wide"));
     canvas?.resize();
-    toggle.focus();
+    focuses(toggle);
   }, { class: "pane-toggle", "aria-controls": "thread-messages" });
   const outlined = button("Outline", () => {
-    if (outline(!board.hasAttribute("data-outlined"))) canvas?.element.querySelector<HTMLElement>(".cv-outline ul")?.focus();
+    if (outline(!board.hasAttribute("data-outlined"))) focuses(canvas?.element.querySelector<HTMLElement>(".cv-outline ul"));
   }, { class: "outline-toggle", title: "Everything on this canvas, by name", "aria-expanded": "false" });
   outlined.replaceChildren(symbol("list"), el("span", {}, "Outline"));
   board.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || !board.hasAttribute("data-outlined") || !(event.target as Element).closest(".cv-outline, .cv-bar")) return;
     outline(false);
-    outlined.focus();
+    focuses(outlined);
   });
 
   /** The bar of the canvas's own controls, where the way to the outline stands, and the way back to messages that are hidden. */
@@ -350,7 +350,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** The newest of what stands in the thread, as a world tells it. */
   const spoken = (): Spoken[] =>
-    thread.state.items.slice(-LIGHTS).map((item) => ("said" in item ? { id: String(item.place), who: item.said.mine ? "You" : signs(item, item.said.author), says: spokenText(item.said), ...(isMarkdown(item.said) ? { isMarkdown: true } : {}), ...(item.said.at === undefined ? {} : { at: item.said.at }) } : { id: String(item.place), who: signs(item, item.card.author), says: item.card.title, at: item.card.at }));
+    thread.state.items.filter((item): item is Exclude<Item, { stopped: true }> => !("stopped" in item)).slice(-LIGHTS).map((item) => ("said" in item ? { id: String(item.place), who: item.said.mine ? "You" : signs(item, item.said.author), says: spokenText(item.said), ...(isMarkdown(item.said) ? { isMarkdown: true } : {}), ...(item.said.at === undefined ? {} : { at: item.said.at }) } : { id: String(item.place), who: signs(item, item.card.author), says: item.card.title, at: item.card.at }));
 
   /** Shows a message where it stands among the others, wherever they were. */
   function showMessage(id: string): void {
@@ -360,7 +360,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (!element) return;
     element.setAttribute("tabindex", "-1");
     element.scrollIntoView({ block: "center" });
-    element.focus({ preventScroll: true });
+    focuses(element, { preventScroll: true });
   }
 
   /** Draws the canvas of the thread this is, over the application's one way out: read, followed and written as the home has it. */
@@ -384,7 +384,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
         write({ pointing: about, aside: true });
         keepMessages(true);
         shows("talk");
-        body.focus();
+        focuses(body);
       },
     });
     board.replaceChildren(canvas.element);
@@ -485,7 +485,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** No browser says that its time zone is another: it is looked at as its person comes back to the page, and with whatever is drawn. */
   const moved = () => void (zone !== zoneNow() && draw(thread.state));
 
-  const drawItem = (item: Item): Shown => ("said" in item ? { item, ...drawSaid(item.said, item) } : { item, ...drawCard(item.card, item) });
+  const drawItem = (item: Item): Shown => ({ item, ...("said" in item ? drawSaid(item.said, item) : "card" in item ? drawCard(item.card, item) : drawStopped(item)) });
+
+  /** That a turn was stopped stands with what it was asked, whatever is asked after it. */
+  const drawStopped = ({ member }: Item): Omit<Shown, "item"> => ({ element: el("li", { class: "home" }, `${member ?? "Your Aqua"} was stopped before it answered.`), named() {}, dated() {} });
 
   function drawSaid(message: Said, item: Item): Omit<Shown, "item"> {
     const { id, mine, author, at, attachments = [] } = message;
@@ -617,7 +620,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** The day this is the thread of, where it is one's: the one the list says, or today, before there is a thread. */
   const ofDay = () => is.day ?? (named === undefined ? day() : undefined);
   const heading = el("h1", {});
-  // A shared one says under its title which it is, whatever it is titled: two people's with whom, and a group that it is one. Each has its line, and what is cut of either is in its hint.
+  // A shared one says under its title which it is, whatever it is titled: with whom it is, two people's or a group. Each has its line, and what is cut of either is in its hint.
   const kind = el("p", {});
   const crew = el("p", { class: "quiet" });
   const helps = el("div", { class: "page-help" });
@@ -639,7 +642,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     kind.hidden = is.kind === undefined && is.with === undefined;
     if (kind.hidden) return;
     kind.setAttribute("class", isOfTwo(is) ? "quiet with pair" : "quiet with");
-    kind.textContent = isOfTwo(is) ? (other === undefined ? "Two people" : `With ${other}`) : "Group";
+    const others = people.among(is.others ?? [], (is.seated ?? 1) - 1);
+    kind.textContent = isOfTwo(is) ? (other === undefined ? "Two people" : `With ${other}`) : others === undefined ? "Group" : `Group with ${others}`;
     kind.setAttribute("title", kind.textContent);
   }
   people.says(heading, head);
@@ -662,7 +666,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (now === "known") waits.replaceChildren();
     else if (now === "asked") waits.replaceChildren("Finding out who answers here…");
     else waits.replaceChildren(el("span", {}, `It could not be found out who answers here, so nothing can be sent. ${now.unknown}`), button("Try again", () => {
-      body.focus();
+      focuses(body);
       kept.stale?.();
     }));
   }
@@ -767,7 +771,7 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
   let known: Stands = kept;
   /** Whether it is two people's, by what is known now: one that was opened by its address says so only once the list of threads was read. */
   const isPair = () => isOfTwo(known);
-  const rename = button("Rename", () => name.value.trim() !== "" && does(() => kept.update({ title: name.value.trim() })));
+  const rename = button("Rename", () => name.value.trim() !== "" && does(() => kept.update({ title: name.value.trim() }), () => shut(folded)));
   /** Whether it is put away. Nothing is asked of that before it is known. */
   let archived: boolean | undefined;
   const putAway = button("", () => does(() => kept.update({ archived: !archived })));
@@ -840,12 +844,23 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
   }
   const others = new Choices("Nobody is left to add.", { ofPeople: true });
   const seat = picker("Who to add", others);
-  const add = button("Add someone", () => {
+  /** Whom a press adds by now, or why it adds nobody. */
+  const adds = (): { person: string } | { instead(): unknown } => {
     // Nobody is seated beside two people. The list may have said that it is theirs since this was drawn.
-    if (isPair()) return shows();
+    if (isPair()) return { instead: shows };
     const person = seat.read();
-    if (person === undefined) return void (trouble.textContent = seat.wants() ?? "Choose who to add first.");
-    return does(() => kernel.call("shared_thread.add", { thread, person }), () => (read(), kept.changed({}), seat.clear()));
+    return person === undefined ? { instead: () => void (trouble.textContent = seat.wants() ?? "Choose who to add first.") } : { person };
+  };
+  const add = sure<string>("Add someone", (asked) => {
+    const now = adds();
+    if ("instead" in now) return now.instead();
+    return does(() => kernel.call("shared_thread.add", { thread, person: asked }), () => (read(), kept.changed({}), seat.clear()));
+  }, {
+    async look() {
+      trouble.textContent = "";
+      const now = adds();
+      return "instead" in now ? now : { label: `Add ${people.name(now.person)}`, seen: now.person, comes: words("shared_thread.add").sentence };
+    },
   });
   const listens = el("input", { type: "checkbox" });
   listens.addEventListener("change", () => {
