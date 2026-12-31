@@ -20,6 +20,7 @@ use prima::b64;
 use prima::device::Signer;
 use prima::device::unlock::Ticket;
 use prima::digest::{Digest, decode_hex, encode_hex};
+use prima::identity::directory::{MAX_ENTRIES, MAX_PAGES, Page};
 use prima::identity::grammar::{Address, Home};
 use prima::identity::sign_in::{
     CHALLENGE_BYTES, DeviceAnswer, LIFETIME_MS, PasskeyAnswer, Purpose, Request, fragment,
@@ -67,9 +68,6 @@ pub(crate) const SESSIONS: Head = Head::new("sanctum.session.changed");
 const SESSION_MS: u64 = 14 * 24 * 60 * 60 * 1_000;
 /// The most sign-ins that wait for their answer at once.
 const MAX_WAITING: usize = 1_024;
-/// The most pages of one log a reading follows, and the most entries.
-const MAX_PAGES: usize = 64;
-const MAX_ENTRIES: usize = 4_096;
 /// Where on a home what an account signed comes back to: the kernel's own
 /// page, which hands a sign-in or a confirmation on.
 pub(crate) const RETURN_PATH: &str = "/login";
@@ -471,21 +469,6 @@ pub struct NewSession {
     pub expires_at: WallTime,
 }
 
-/// One page of an account's log as its directory answers: the entries from
-/// `from`, and where the next page begins. A page that is not the last names
-/// its own last entry (`directory_wire.json`).
-fn page(bytes: &[u8], account: &str, from: u64) -> Option<(Vec<Value>, Option<u64>)> {
-    let value = json::read(bytes).ok()?;
-    let named = value.get("identifier")?.as_text()? == account;
-    let begins = value.get("from")?.as_integer()? == from;
-    let entries = value.get("entries")?.as_list()?.to_vec();
-    let next = match value.get("next")? {
-        Value::Null => None,
-        last => Some(last.as_integer().filter(|last| *last >= from)? + 1),
-    };
-    (named && begins).then_some((entries, next))
-}
-
 /// Why an account is not read.
 enum Unread {
     /// Its directory says it is closed.
@@ -511,12 +494,12 @@ async fn entries(
             Logged::Page(bytes) => bytes,
             Logged::Closed => return Err(Unread::Closed),
         };
-        let (entries, next) = page(&bytes, account, from).ok_or(REFUSED)?;
-        all.extend(entries);
+        let page = Page::read(&bytes, account, from).ok_or(REFUSED)?;
+        all.extend(page.entries);
         if all.len() > MAX_ENTRIES {
             return Err(REFUSED.into());
         }
-        match next {
+        match page.next {
             None => return Ok(all),
             Some(next) => from = next,
         }

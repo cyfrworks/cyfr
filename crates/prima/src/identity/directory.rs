@@ -53,9 +53,11 @@ impl Page {
         let named = value.get("identifier")?.as_text()? == account;
         let begins = value.get("from")?.as_integer()? == from;
         let entries = value.get("entries")?.as_list()?.to_vec();
-        let next = match value.get("next")? {
-            Value::Null => None,
-            last => Some(last.as_integer().filter(|last| *last >= from)? + 1),
+        let last = value.get("next")?;
+        let next = if *last == Value::Null {
+            None
+        } else {
+            Some(last.as_integer().filter(|last| *last >= from)? + 1)
         };
         (named && begins).then_some(Self { entries, next })
     }
@@ -123,4 +125,106 @@ pub fn is_nameless(said: &[u8]) -> bool {
     let first = errors.and_then(Value::as_list).and_then(<[_]>::first);
     let text = |field| first?.get(field)?.as_text();
     text("code") == Some("HANDLE_NOT_FOUND") && text("message").is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::own_vectors;
+    use serde_json::json;
+
+    const ALICE: &str = "per_606daec668ee4c29dea1488f00880757b4724753e7b90fa1505e5d9a70548690";
+
+    #[test]
+    fn a_log_is_read_page_after_page() {
+        assert_eq!(page_path("per_1", 0), "/directory/v1/per_1?after=-1");
+        assert_eq!(page_path("per_1", 1), "/directory/v1/per_1?after=0");
+        assert_eq!(page_path("per_1", 64), "/directory/v1/per_1?after=63");
+        let page = |from: u64, next: serde_json::Value| {
+            let entries = json!([{"seq": from}, {"seq": from + 1}]);
+            json!({"identifier": ALICE, "from": from, "entries": entries, "next": next})
+        };
+        let read = |page: &serde_json::Value, from| {
+            let page = Page::read(page.to_string().as_bytes(), ALICE, from)?;
+            Some((page.entries.len(), page.next))
+        };
+        assert_eq!(read(&page(0, json!(null)), 0), Some((2, None)));
+        assert_eq!(read(&page(2, json!(3)), 2), Some((2, Some(4))));
+        // One from elsewhere, one that goes back, and one that says less.
+        assert_eq!(read(&page(1, json!(null)), 0), None);
+        assert_eq!(read(&page(2, json!(1)), 2), None);
+        let mut others = page(0, json!(null));
+        others["identifier"] = "per_1".into();
+        assert_eq!(read(&others, 0), None);
+        for member in ["identifier", "from", "entries", "next"] {
+            let mut less = page(0, json!(null));
+            less.as_object_mut().unwrap().remove(member);
+            assert_eq!(read(&less, 0), None, "{member}");
+        }
+        assert_eq!(Page::read(b"<html>", ALICE, 0), None);
+    }
+
+    #[test]
+    fn what_is_not_there_is_the_directorys_and_the_registrys_own_word() {
+        assert!(is_closed(br#"{"error":"gone"}"#));
+        for other in [&b"<html>"[..], b"", b"{}", br#"{"error":"not_found"}"#] {
+            assert!(!is_closed(other));
+        }
+        let refuses = |code: &str, more: serde_json::Value| {
+            let mut first = json!({"code": code});
+            for (name, value) in more.as_object().unwrap() {
+                first[name] = value.clone();
+            }
+            is_nameless(json!({"errors": [first]}).to_string().as_bytes())
+        };
+        assert!(refuses("HANDLE_NOT_FOUND", json!({"message": "none"})));
+        assert!(!refuses("HANDLE_NOT_FOUND", json!({})));
+        assert!(!refuses("NOT_FOUND", json!({"message": "none"})));
+        for other in [&b"<html>"[..], b"{}", br#"{"errors":[]}"#] {
+            assert!(!is_nameless(other));
+        }
+    }
+
+    #[test]
+    fn a_name_is_what_a_registry_gives_one() {
+        for name in ["a", "alice", "alice-2", "0-0", &"a".repeat(39)] {
+            assert!(Name::parse(name).is_some(), "{name}");
+        }
+        let long = "a".repeat(40);
+        for none in [
+            "", "Alice", "-a", "a-", "a--b", "a b", "a.b", "@a", "é", &long,
+        ] {
+            assert!(Name::parse(none).is_none(), "{none}");
+        }
+    }
+
+    /// Every answer the vectors have, read as the answer for the one name
+    /// an account holds: the account's own pages read them so too.
+    #[test]
+    fn an_answer_is_a_name_only_as_the_asked_registrys_own_of_the_asked_account() {
+        let vectors = own_vectors("registry_wire");
+        let answers = vectors.section("answers").as_array().unwrap();
+        assert!(answers.len() >= 16);
+        let mut names = 0;
+        for vector in answers {
+            let said = vector["name"].as_str().unwrap();
+            let bytes = vector["bytes"].as_str().unwrap().as_bytes();
+            let registry = vector["registry"].as_str().unwrap();
+            // Asked by the account, it is not held to a name that was asked.
+            let named = serde_json::from_slice::<serde_json::Value>(bytes).ok();
+            let named = named.filter(|_| {
+                vector.get("error").is_none() || said == "an answer for another handle"
+            });
+            let named = named.map(|answer| answer["handle"].as_str().unwrap().to_owned());
+            names += usize::from(named.is_some());
+            let read = Name::read(bytes, ALICE, registry).map(Name::into_text);
+            assert_eq!(read, named, "{said}");
+            // The same bytes are no answer of another account, nor of
+            // another registry.
+            let other = ALICE.replace("per_6", "per_7");
+            assert_eq!(Name::read(bytes, &other, registry), None, "{said}");
+            assert_eq!(Name::read(bytes, ALICE, "registry.test"), None, "{said}");
+        }
+        assert_eq!(names, 3);
+    }
 }

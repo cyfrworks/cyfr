@@ -609,6 +609,48 @@ async fn a_request_goes_once_and_by_a_connection_there_is() {
     assert_eq!(house.asked().len(), before + 1);
 }
 
+/// A home is dialed anew because it was lost. A connection to it that is still
+/// kept may lead nowhere without saying so, and nothing is asked by it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_home_that_was_lost_is_asked_by_a_new_connection() {
+    let (house, app) = (House::opens(key(), None).await, App::opens());
+    let client = held(&house.device).client();
+    app.goes_to(&house.home, Some(client));
+    house.until("the two agree", |it| it.agreed(1)).await;
+    let asks = |number| {
+        let errand = Errand::Call {
+            enrolled: 1,
+            number,
+        };
+        let post = Post {
+            errand,
+            ..call("a.b")
+        };
+        app.network.get().unwrap().post(&house.home, &post);
+    };
+    let by = |house: &House| -> Vec<u64> {
+        let asked = house.asked().into_iter();
+        let calls = asked.filter(|it| it.line.contains("/api/"));
+        calls.map(|it| it.connection).collect()
+    };
+    asks(1);
+    house.until("it is called", |it| by(it).len() == 1).await;
+    // The answer is on its way back, and the connection is kept.
+    sleep(Duration::from_millis(50)).await;
+    asks(2);
+    house
+        .until("it is called again", |it| by(it).len() == 2)
+        .await;
+    assert_eq!(by(&house)[0], by(&house)[1]);
+    house.cuts.send_modify(|it| *it += 1);
+    house.until("they agree again", |it| it.agreed(2)).await;
+    asks(3);
+    house
+        .until("it is called anew", |it| by(it).len() == 3)
+        .await;
+    assert_ne!(by(&house)[1], by(&house)[2]);
+}
+
 #[tokio::test]
 async fn a_ticket_that_gives_no_one_cookie_is_none() {
     let house = House::opens(key(), None).await;

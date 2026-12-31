@@ -322,6 +322,7 @@ impl Transport for Network {
             let (orders, taken) = mpsc::unbounded_channel();
             reached.sockets.insert(socket.line, (socket, orders));
             let way = reached.way.clone();
+            way.begins_anew();
             let carries = carries(self.0.clone(), way, (home.clone(), socket), taken);
             self.0.runtime.spawn(carries);
         });

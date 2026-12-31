@@ -39,7 +39,7 @@ use crate::links::{Page as Address, is_here};
 use crate::lock::{DeviceState, Keys};
 use crate::oauth::{Grants, Redeem};
 use crate::outside::{Draw, Now, Steady, Tries};
-use crate::refusals::Fault;
+use crate::refusals::{Fault, refused};
 use crate::saving::Saving;
 use crate::signin::{self, SignIn};
 use crate::sync::frame::Answer;
@@ -211,6 +211,32 @@ pub enum Unenrolled {
     InTheClear,
     /// The switcher lists no more.
     TooMany,
+}
+
+impl Unenrolled {
+    /// The same, as the person who adds the home is told it.
+    pub fn rejection(self) -> GateRejection {
+        let (class, reason, message) = match self {
+            Self::Already => (
+                Class::Conflict,
+                "home_listed",
+                "This CYFR is in your list already.",
+            ),
+            Self::InTheClear => (
+                Class::InvalidArgument,
+                "home_in_the_clear",
+                "This address begins with http://, so anybody on the way there could read and \
+                 change what you do. Use the address of this CYFR that begins with https://. \
+                 Only a CYFR on this computer can be opened without it.",
+            ),
+            Self::TooMany => (
+                Class::Conflict,
+                "homes_full",
+                "Your list holds no more CYFRs. Remove one first.",
+            ),
+        };
+        refused(class, reason, message)
+    }
 }
 
 /// What a call of the host's own is for.

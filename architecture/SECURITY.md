@@ -68,7 +68,7 @@ Every actor inside CYFR authenticates through a specific mechanism and resolves 
 | Actor | Authenticated by | Acts as |
 |---|---|---|
 | Person in Prism's browser host | Session cookie minted via signed sign-in | Themselves |
-| Person in Prism's native host *(no release ships it; platform key stores and live transport: Not built yet)* | Device certificate plus per-connection proof on the device channel, and the session it unlocks there, kept in host memory | Themselves |
+| Person in Prism's native host *(no release ships it; platform key stores: Not built yet)* | Device certificate plus per-connection proof on the device channel, and the session it unlocks there, kept in host memory | Themselves |
 | Schedule, webhook, or feed | Persisted standing row | Owning person, within the standing's ceiling |
 | Paired or external chat channel | Platform signature plus pairing row, or external channel token (`channel.create`) | Owning person, strictly within the Aqua-only channel ceiling (§10) |
 | Reagent run | Attempt keys and attempt fence | Owning person, within the manifest and what they allowed |

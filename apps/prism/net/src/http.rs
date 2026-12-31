@@ -287,6 +287,12 @@ impl Way {
         Some(sender)
     }
 
+    /// Lets the connections go that are kept. What was lost on the way there
+    /// may be so for these as well, and none of them would say so.
+    pub(crate) fn begins_anew(&self) {
+        held(&self.idle).clear();
+    }
+
     /// Keeps the session that `headers` give, in the place of any before.
     /// Whether they give one.
     pub(crate) fn keeps(&self, headers: &HeaderMap) -> bool {
