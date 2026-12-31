@@ -11,9 +11,10 @@ use serde_json::{Value as Json, json};
 
 use super::*;
 use crate::kept::{Kept, Unread};
-use crate::keys::Presence as _;
+use crate::keys::{Holder as _, HolderError, Presence as _};
+use crate::links::AttemptId;
 use crate::outside::{Clock as _, Millis};
-use crate::signin::{self, ATTEMPT_MS, Directory};
+use crate::signin::{self, ATTEMPT_MS, Attempt, Directory};
 use crate::system::GUARD_MS;
 use crate::testkit::{
     CATALOG_DIGEST, FakeClock, FakeDraw, FakeHolder, FakeHome, FakeLockWatch, FakeLog,
@@ -1639,6 +1640,32 @@ fn an_asset_goes_by_http_under_the_stream_that_covers_it() {
     assert_eq!(ret["msg"]["refusal"]["reason"], "not_granted");
 }
 
+/// The device is open, and its keyring is not: a home says so by a word of its
+/// own, and its person can be asked once more.
+#[test]
+fn a_keyring_that_is_locked_is_no_locked_device() {
+    let mut app = App::live();
+    app.holder.lock(true);
+    app.watch.enter(DeviceState::KeyLocked);
+    let now = app.now();
+    let acts = app.homes.device(DeviceState::KeyLocked, now);
+    app.done(acts);
+    app.says("alice", &json!({"t": "revoke", "reason": "expired"}));
+    let told = app.told();
+    let home = told.iter().rfind(|it| it["t"] == "home").unwrap();
+    assert_eq!(home["home"]["state"], "key_locked");
+    let attempt = Attempt {
+        id: AttemptId::draw(&FakeDraw::default()),
+        expires_at: 1,
+    };
+    assert_eq!(
+        app.holder.create_pending(&attempt),
+        Err(HolderError::Locked)
+    );
+    app.homes.keys().asks_to_open();
+    assert!(app.holder.create_pending(&attempt).is_ok());
+}
+
 #[test]
 fn a_locked_device_cancels_what_was_to_be_signed() {
     let mut app = App::live();
@@ -2684,6 +2711,32 @@ fn a_program_that_can_show_nothing_ends() {
             assert_eq!(ends, main != main_first, "{last:?}");
         }
         assert!(!last.is_empty());
+    }
+}
+
+/// A device that does not say when it is locked signs nothing, ever. Whoever
+/// is at it is told so, signed in or not, and adds no key to their account.
+#[test]
+fn nobody_signs_in_where_the_lock_cannot_be_watched() {
+    for signed_in in [false, true] {
+        let watch = Arc::new(FakeLockWatch::refusing("no login manager"));
+        let holder = Arc::new(FakeHolder::new([3; 32], watch.clone()));
+        let mut app = App::new();
+        let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
+        app.homes = homes_of(keys, following(&holder, signed_in));
+        let now = app.now();
+        let acts = app.homes.begin(Ok(Kept::default()), None, now);
+        app.done(acts);
+        let said = json!({"page": "sign_in", "step": "failed", "why": "lock_unwatched",
+            "account": {"id": FakeLog::new(1).account().to_string(), "name": "alice"}});
+        assert_eq!(app.shown["page"], said, "signed in: {signed_in}");
+        app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+        assert_eq!(app.shown["page"], said, "signed in: {signed_in}");
+        // The account's log is read as at every start. No key is made, and no
+        // page opened to add one.
+        let read = ["read"];
+        assert_eq!(app.did(), read[..usize::from(signed_in)]);
+        assert_eq!(holder.holds(), Holds::Own);
     }
 }
 

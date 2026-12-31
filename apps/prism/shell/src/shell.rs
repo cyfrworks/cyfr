@@ -132,6 +132,9 @@ impl Shell {
             told.tell(Box::new(|homes, now| homes.device(state, now)));
         });
         let keys = Keys::new(holder.clone(), watch, on);
+        if let Some(why) = keys.fault() {
+            eprintln!("{why}");
+        }
         let release = Version::parse(env!("CYFR_RELEASE")).expect("a release has a version");
         let directory = Address::parse(DIRECTORY).expect("an address");
         let sign_in = SignIn::new(holder, directory.clone(), account);

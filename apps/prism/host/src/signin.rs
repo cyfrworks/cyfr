@@ -30,7 +30,7 @@ use prima::json::{Members, Value, object};
 use prima::words::titled;
 
 use crate::curves::Curves;
-use crate::keys::{Holder, PublicKey, leaving_no_seed};
+use crate::keys::{Holder, HolderError, PublicKey, leaving_no_seed};
 use crate::links::{AttemptId, Page, Return};
 use crate::outside::{Draw, Millis, Wall};
 use crate::wire::{Fields, Text, Unfit};
@@ -203,6 +203,26 @@ pub enum Failure {
     KeyUnopened,
     /// What was kept here does not read, so nobody knows who was signed in.
     Unread,
+    /// What keeps the device's key is locked. Its own window may be asking
+    /// the person to open it.
+    KeyLocked,
+    /// The device does not say when it is locked, so its key would sign
+    /// nothing.
+    LockUnwatched,
+}
+
+impl From<HolderError> for Failure {
+    fn from(error: HolderError) -> Self {
+        match error {
+            HolderError::Locked => Self::KeyLocked,
+            HolderError::Absent
+            | HolderError::SignedOut
+            | HolderError::OtherRecord
+            | HolderError::PresenceExpired
+            | HolderError::Cancelled
+            | HolderError::Unavailable => Self::NoKey,
+        }
+    }
 }
 
 /// What the person is shown of it.
@@ -458,8 +478,9 @@ impl SignIn {
             id: AttemptId::draw(draw),
             expires_at: now.saturating_add(ATTEMPT_MS),
         };
-        let Ok(key) = leaving_no_seed(|| self.holder.create_pending(&attempt)) else {
-            return vec![Act::Show(Step::Failed(Failure::NoKey))];
+        let key = match leaving_no_seed(|| self.holder.create_pending(&attempt)) {
+            Ok(key) => key,
+            Err(error) => return vec![Act::Show(Step::Failed(error.into()))],
         };
         let pending = Pending {
             attempt,
@@ -734,14 +755,20 @@ impl SignIn {
                 // A process that ended between adopting the key and forgetting
                 // its record finds it the device's already.
                 let has_it = |it: &Self| it.known_kid() == Some(pending.kid);
-                if !has_it(self) && self.holder.adopt().is_ok() {
-                    // It was made here, and opened as it was.
-                    self.is_shut = false;
-                }
-                if !has_it(self) {
+                let adopted = if has_it(self) {
+                    Ok(())
+                } else {
+                    let adopted = self.holder.adopt();
+                    if adopted.is_ok() {
+                        // It was made here, and opened as it was.
+                        self.is_shut = false;
+                    }
+                    adopted.and_then(|()| has_it(self).then_some(()).ok_or(HolderError::Absent))
+                };
+                if let Err(error) = adopted {
                     self.phase = Phase::Idle;
                     let mut acts = self.destroys();
-                    acts.push(Act::Show(Step::Failed(Failure::NoKey)));
+                    acts.push(Act::Show(Step::Failed(error.into())));
                     return acts;
                 }
                 state

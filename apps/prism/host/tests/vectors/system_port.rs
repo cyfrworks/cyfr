@@ -74,6 +74,7 @@ fn state(json: &Json) -> State {
         State::Live,
         State::Lost,
         State::Locked,
+        State::KeyLocked,
         State::Mismatch,
         State::SignedOut,
     ];

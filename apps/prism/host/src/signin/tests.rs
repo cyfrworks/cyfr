@@ -916,3 +916,25 @@ fn whoever_was_in_by_a_key_that_does_not_open_says_anew_that_the_account_is_thei
     assert!(is_confirming(&device.read(11)));
     assert!(!device.sign_in.is_signed_in());
 }
+
+/// A keyring that is locked is no failure to have a key: its person can open
+/// it, and begin again.
+#[test]
+fn a_key_store_that_is_locked_is_said() {
+    let mut device = Device::signed_out();
+    let locked = Some(Step::Failed(Failure::KeyLocked));
+    device.holder.lock(true);
+    let acts = device.sign_in.start("Laptop", &device.draw, 0);
+    assert_eq!((acts.len(), shown(&acts)), (1, locked.as_ref()));
+    assert!(!device.sign_in.is_under_way());
+
+    // It was open as the key was made, and is locked as the account lists it.
+    device.holder.lock(false);
+    let pending = device.start(0);
+    device.log.add(device.offered(&pending));
+    let back = device.done(&pending, pending.kid);
+    device.sign_in.returned(&back, 1);
+    device.holder.lock(true);
+    assert_eq!(shown(&device.read(2)), locked.as_ref());
+    assert!(!device.sign_in.is_signed_in());
+}
