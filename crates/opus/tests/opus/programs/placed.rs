@@ -533,7 +533,11 @@ async fn a_program_is_renewed_where_it_was_made_ready() {
         tokio::time::pause();
         tokio::time::advance(Duration::from_secs(5)).await;
         tokio::time::resume();
-        node.until_heard(Operation::Renew).await;
+        // Nothing else ends this wait where the home renews no more. A lease is over
+        // after 15 seconds, so a slow machine does not come this far.
+        let heard = node.until_heard(Operation::Renew);
+        let heard = tokio::time::timeout(Duration::from_secs(60), heard).await;
+        heard.expect("nothing is renewed any more");
         node.lets_go(Operation::Renew);
         node.until_answered(Operation::Renew).await;
         home.types("shell", session, "typed").await.unwrap();
