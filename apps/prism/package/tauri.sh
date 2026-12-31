@@ -21,6 +21,17 @@ own() { if command -v cygpath >/dev/null; then cygpath -w "$1"; else printf '%s'
 printf -v CARGO_ENCODED_RUSTFLAGS '%s\x1f%s' \
   "--remap-path-prefix=$(own "${CARGO_HOME:-$HOME/.cargo}")=/cargo" "--remap-path-prefix=$(own "$root")=/cyfr"
 export CARGO_ENCODED_RUSTFLAGS
+# For the C of a dependency's, on Windows: Microsoft's compiler reads this, and
+# so does the Clang that is there for Arm. Each knows its own word for it, warns
+# of the other's, and is told both names a folder has there.
+if command -v cygpath >/dev/null; then
+  home=${CARGO_HOME:-$HOME/.cargo} CL=
+  for name in "$(cygpath -w "$home")" "$(cygpath -d "$home")"; do
+    CL+="/d1trimfile:$name\\ /clang:-ffile-prefix-map=$name=. "
+  done
+  # Git's shell would take these for paths of its own, and change them.
+  export CL MSYS2_ENV_CONV_EXCL=CL
+fi
 cd "$root/apps/prism/shell"
 exec node "$root/apps/prism/package/node_modules/@tauri-apps/cli/tauri.js" \
   "$1" --ci --config "{\"version\":\"$version\"}" "${@:2}"
