@@ -930,13 +930,20 @@ test("a card says how long it may still be answered, and so does the count once 
   passes(2_000);
   assert.equal(time(), "This can be answered for 119 more seconds.");
   passes(90_500);
-  // Never more than there is. The count holds nothing back: a press is taken as ever.
-  assert.equal(time(), "This can be answered for 28 more seconds.");
+  // Half a second of it is left as well. The count holds nothing back: a press is taken as ever.
+  assert.equal(time(), "This can be answered for 29 more seconds.");
   press("Later");
-  assert.deepEqual([kernel.system.open, count.hidden, count.textContent], [false, false, "1 waiting, for 28 more seconds"]);
-  passes(27_000);
-  assert.equal(count.textContent, "1 waiting, for 1 more second");
-  passes(5_000);
+  assert.deepEqual([kernel.system.open, count.hidden, count.textContent], [false, false, "1 waiting, for 29 more seconds"]);
+  // Its time is over once nothing of it is left, and not before: on both surfaces.
+  passes(27_501);
+  for (const left of [999, 1]) {
+    assert.equal(count.textContent, "1 waiting, for 1 more second", `${left} ms`);
+    count.click();
+    assert.equal(time(), "This can be answered for 1 more second.", `${left} ms`);
+    kernel.clock.advance(GUARD_MS);
+    press("Later");
+    passes(left === 999 ? 998 : 1);
+  }
   // Its time is over by this browser's clock, and the home has not said what came of it, as while it is out of reach: no moment is promised, however long that takes.
   assert.equal(count.textContent, "1 waiting, its time is over");
   count.click();
@@ -946,8 +953,10 @@ test("a card says how long it may still be answered, and so does the count once 
   }
   kernel.clock.advance(GUARD_MS);
   press("Later");
+  // A browser that translates the page writes over neither.
+  assert.deepEqual([count, kernel.system.elements.find((made) => made.getAttribute("class") === "time")].map((made) => made?.getAttribute("translate")), ["no", "no"]);
   // The widest it ever says stands behind it, so that it is as wide from the first.
-  assert.deepEqual(count.getAttribute("data-room")?.split("\n"), ["1 waiting, its time is over", "1 waiting, for 119 more seconds", "1 waiting, until 30 Sept, 00:00"]);
+  assert.deepEqual(count.getAttribute("data-room")?.split("\n"), ["1 waiting, its time is over", "1 waiting, for 120 more seconds", "1 waiting, until 30 Sept, 00:00"]);
   // Of two, the first that runs out is counted.
   asks(3, { card: OTHER_CARD, deadline: now + 40_000 });
   kernel.clock.advance(GUARD_MS);

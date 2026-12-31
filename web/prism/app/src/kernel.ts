@@ -195,9 +195,9 @@ export class Kernel {
     this.#bridge.unread(unread);
   }
 
-  /** Asks to save a file, which its person allows in the kernel's bar. The kernel reads it of the home itself. Resolves to whether they did. Where `called` calls it off, the bar asks no more. */
-  async download(file: Saved, called?: AbortSignal): Promise<boolean> {
-    return "saved" in ((await this.#asks({ t: "host", act: "download", arg: file }, called)) as object);
+  /** Asks to save a file, which its person allows in the kernel's bar. The kernel reads it of the home itself. Resolves to whether they did. */
+  async download(file: Saved): Promise<boolean> {
+    return "saved" in ((await this.#asks({ t: "host", act: "download", arg: file })) as object);
   }
 
   /**

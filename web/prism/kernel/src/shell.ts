@@ -143,8 +143,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   const signOut = el("button", { type: "button" }, "Sign out");
   const security = el("button", { type: "button" }, "Security");
   const signedIn = el("span", { class: "own", hidden: "" }, security, signOut);
-  /** The cards its person set aside, counted: pressed, they are asked again. */
-  const aside = browser.guard.button("", () => layer.resume(), { class: "aside", hidden: "" }, "nothing");
+  /** The cards its person set aside, counted: pressed, they are asked again. It counts down, so no browser translates it. */
+  const aside = browser.guard.button("", () => layer.resume(), { class: "aside", translate: "no", hidden: "" }, "nothing");
   /** What a link's page says of itself while nobody is signed in, with the way on: the same as the button in the bar. */
   const outside = el("section", { class: "outside" });
   const on = el("button", { type: "button", class: "approve" });
