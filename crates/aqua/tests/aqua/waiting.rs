@@ -912,7 +912,7 @@ mod of_the_homes_own {
 
     use super::super::assistant::hears;
     use super::super::live::{closes, in_time, live, live_in_a_file, opened, say, signs_in, up_to};
-    use super::super::turns::{Home, calls, ended, in_a_word, raw, says, until_it_waits, waiting};
+    use super::super::turns::{Home, calls, ended, raw, says, until_it_waits, waiting};
 
     fn writes_a_file(path: &str) -> Result<RunState, Refusal> {
         let file = json!({ "path": path, "content": { "text": "Milk" } });
