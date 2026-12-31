@@ -1876,6 +1876,7 @@ impl Homes {
                 acts.push(Act::Guide);
                 self.show_rows(now, acts);
             }
+            Submit::Homes(HomesAct::SignOut) => acts.extend(self.sign_out(now)),
             Submit::SignIn(act) => self.signs_in(act, now, acts),
             Submit::Update => self.update_begins(number, now, acts),
             Submit::LetGo => self.lets_go(number, now, acts),

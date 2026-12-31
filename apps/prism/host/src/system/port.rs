@@ -343,7 +343,10 @@ mod tests {
             seq: 7,
             home: None,
         };
-        let page = Page::Homes { homes: Vec::new() };
+        let page = Page::Homes {
+            homes: Vec::new(),
+            account: None,
+        };
         let told = [
             ToSystem::Page {
                 showing: showing(),
