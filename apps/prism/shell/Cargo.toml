@@ -17,7 +17,10 @@ workspace = true
 prism-host.workspace = true
 prism-net.workspace = true
 prism-platform.workspace = true
+reqwest.workspace = true
 semver.workspace = true
+# Tauri's own macro names it, for a plugin that reads the configuration.
+serde_json.workspace = true
 tauri.workspace = true
 tauri-plugin-dialog.workspace = true
 tauri-plugin-opener.workspace = true
