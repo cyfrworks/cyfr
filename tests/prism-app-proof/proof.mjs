@@ -24,16 +24,13 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { join, resolve } from "node:path";
 
-import { click, theirs, until } from "../../web/prism/test/browser.mjs";
-import { APP } from "../../web/prism/test/person.mjs";
-import { person } from "../slice-proof/acts.mjs";
+import { theirs, until } from "../../web/prism/test/browser.mjs";
 import { keeping, run, stack } from "../slice-proof/stack.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 /** The name of the account pages, which the app is built with. */
 const ACCOUNTS = "cyfr.run";
 const NAME = "ada";
-const KERNEL = /^https:\/\/home\.test\/(login)?(#.*)?$/;
 const KEY = `sk-proj-${randomBytes(36).toString("base64url")}`;
 
 const [program, IMAGE, pictures] = process.argv.slice(2).filter((it) => !it.startsWith("--")).map((it, nth) => (nth === 1 ? it : resolve(it)));
@@ -49,11 +46,14 @@ const desk = `${home.name}-desk`;
 const accounts = `${home.name}-accounts`;
 const open = new Set();
 
+/** Lays what is at `from` on this machine into a container, to be read there at `to`. */
+const laid = (from, to) => ["--mount", `type=bind,src=${from},dst=${to},readonly`];
+
 /** Starts the account pages, and the desktop with its person seated at it. */
 async function desktop() {
   const pages = join(ROOT, "web/account/dist");
   const standin = join(ROOT, "tests/registry-stand-in/standin.py");
-  await run("docker", ["run", "--detach", "--name", accounts, ...home.beside, "--network-alias", ACCOUNTS, "--volume", `${pages}:/pages:ro`, "--volume", `${standin}:/standin.py:ro`,
+  await run("docker", ["run", "--detach", "--name", accounts, ...home.beside, "--network-alias", ACCOUNTS, ...laid(pages, "/pages"), ...laid(standin, "/standin.py"),
     "--entrypoint", "python3", IMAGE, "-I", "/standin.py", "--address", "0.0.0.0", "--port", 443, "--state", "/tmp/state", "--ready-file", "/tmp/ready",
     "--origin", `https://${ACCOUNTS}`, "--directory", `https://${ACCOUNTS}`, "--pages", "/pages", "--tls", "/tls/tls.crt", "/tls/tls.key"]);
   // Its systemd keeps the container's own cgroups, for which it may mount. The
@@ -62,7 +62,8 @@ async function desktop() {
   await run("docker", ["run", "--detach", "--name", desk, ...home.beside, "--memory", "4g", "--pids-limit", 2000, "--shm-size", "1g",
     "--cap-add", "SYS_ADMIN", "--security-opt", "apparmor=unconfined", "--security-opt", "seccomp=unconfined", "--cgroupns", "private",
     "--tmpfs", "/run", "--tmpfs", "/tmp", "--tmpfs", "/sys/devices/virtual/tty", "--volume", "/dev/null:/sys/power/state", "--env", "container=docker",
-    "--volume", "/opt/google/chrome:/opt/google/chrome:ro", "--volume", `${program}:/usr/local/bin/prism:ro`, IMAGE]);
+    ...laid("/opt/google/chrome", "/opt/google/chrome"), ...laid(program, "/usr/local/bin/prism"),
+    ...laid(join(ROOT, "apps/prism/platform/src/linux/run.cyfr.app.policy"), "/usr/share/polkit-1/actions/run.cyfr.app.policy"), IMAGE]);
   const root = (script) => run("docker", ["exec", desk, "timeout", 30, "sh", "-ec", script]);
   // It believes the proof's authority as a computer does that has it in its
   // system's store, and its browser by its own rule for that.
@@ -87,6 +88,7 @@ async function hand(of, does, ...rest) {
 const sees = (what) => hand("prism", "sees", what);
 const presses = (role, name) => hand("prism", "presses", role, name);
 const types = (role, name, words) => hand("prism", "types", role, name, words);
+const scrolls = () => hand("prism", "scrolls");
 const shows = () => text(hand("prism", "shows"));
 const opens = () => ada("--unit=prism", "/usr/local/bin/prism");
 let pictured = 0;
@@ -167,25 +169,22 @@ async function slice() {
   await picture("the-application");
   said("the link of the home's operator is pasted, the home lets the device in, and its application is there");
 
-  // ── closed, and opened again ────────────────────────────────
-  await ada("--pipe", "--wait", "xdotool", "key", "alt+F4");
-  await until("the app's end", async () => (await text(run("docker", ["exec", desk, "pgrep", "-x", "prism"], { check: false }))) === "");
-  said("its window is closed, and the app ends");
-
-  // Meanwhile its person gives their Aqua what it thinks with, in the browser.
-  await ada("xdg-open", "https://home.test/");
-  const { page: web } = await tab(KERNEL, held);
-  const { sign, store } = person(web, KERNEL, "use-passkey");
-  await web.waitFor(KERNEL, "the sign-in", () => [...document.querySelectorAll("button")].some((it) => it.textContent === "Sign in" && it.checkVisibility()));
-  await web.call(KERNEL, click, "button", "Sign in");
-  await sign();
-  await web.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
-  await store("api_key", "OpenAI", KEY, "api.openai.com");
-  said("the same person signs in at the home in the browser, and stores a model's key there");
-  await opens();
-  await sees("Live · home.test");
-  assert.ok(!(await shows()).includes("Sign in"), "nobody is asked to sign in");
-  said("opened again, the app is signed in and at the home it was at");
+  // ── what its Aqua thinks with ───────────────────────────────
+  await presses("button", "Add a credential");
+  await types("entry", "Name", "OpenAI");
+  await types("password text", "Secret", KEY);
+  await types("entry", "Hosts it may be sent to", "api.openai.com");
+  await ada("--pipe", "--wait", "xdotool", "key", "Return");
+  await sees("Store this credential");
+  await scrolls();
+  await presses("button", "Sign");
+  await hand("polkit", "sees", "To sign what CYFR shows you, confirm that it is you");
+  await picture("is-it-you");
+  await ada("--pipe", "--wait", "xdotool", "type", "lovelace");
+  await hand("polkit", "presses", "button", "Authenticate");
+  await sees("Stored");
+  await presses("button", "Close");
+  said("a model's key is sealed in the app's own form, signed for once the desktop knows its person by their password, and stored");
 
   // ── a turn, and its card ────────────────────────────────────
   await types("entry", "Message", "Hello there");
@@ -200,15 +199,14 @@ async function slice() {
   assert.equal(asked.length, 1);
   said("allowed once, the run goes on: the model was asked once, and its answer is in the thread");
 
-  // ── a secret, sealed by the app's own WebView ───────────────
-  await presses("button", "Add a credential");
-  await types("entry", "Name", "Another key");
-  await types("password text", "Secret", KEY);
-  await types("entry", "Hosts it may be sent to", "api.example.com");
-  await ada("--pipe", "--wait", "xdotool", "key", "Return");
-  await sees("Fingerprint of the limits sealed with this secret");
-  await picture("sealed");
-  said("a secret typed into the app's own form is sealed there, and the home asks for it to be signed for");
+  // ── closed, and opened again ────────────────────────────────
+  await ada("--pipe", "--wait", "xdotool", "key", "alt+F4");
+  await until("the app's end", async () => (await text(run("docker", ["exec", desk, "pgrep", "-x", "prism"], { check: false }))) === "");
+  await opens();
+  await sees("Live · home.test");
+  await sees("You said: Hello there");
+  await picture("opened-again");
+  said("closed and opened again, the app asks nobody to sign in, and is at the home it was at");
 }
 
 try {
