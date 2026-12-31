@@ -83,6 +83,7 @@ func TestWhatIsNoPathOrPortIsRedacted(t *testing.T) {
 		"CYFR_HTTP_PORT":          {"s3cr3t-value", "70000", "00080", "host-name:8080", "8080-8090", "8080/udp", "-8080", "12345678", "[::1:8080", "127.0.0.1]:80", "[[::1]]:8443", "[127.0.0.1]:8080", "::1:8080", "[fe80::1%eth0]:8080", "127.0.0.1:0"},
 		"CYFR_HTTPS_PORT":         {"s3cr3t-value"},
 		"CYFR_LOCUS_KVM":          {"/dev/sda1", "s3cr3t-value"},
+		"CYFR_LOCUS_APPARMOR":     {"cyfr-locus-s3cr3t", "s3cr3t-value"},
 		"CYFR_LOCUS_TUN":          {"/dev/kvm"},
 	} {
 		for _, value := range values {
@@ -104,6 +105,7 @@ func TestWhatIsNoPathOrPortIsRedacted(t *testing.T) {
 		"CYFR_RESTORE_INCOMPLETE": {"/home/me/cyfr/backups/20261227T225658Z", `C:\Users\me\cyfr\backups\20261227T225658Z`},
 		"CYFR_HTTP_PORT":          {"8080", "127.0.0.1:8080", "[::1]:8080", "65535"},
 		"CYFR_LOCUS_KVM":          {"/dev/kvm"},
+		"CYFR_LOCUS_APPARMOR":     {"cyfr-locus-1748f8a78d80", "docker-default"},
 		"CYFR_LOCUS_TUN":          {"/dev/net/tun"},
 	} {
 		for _, value := range values {

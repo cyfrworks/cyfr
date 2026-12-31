@@ -1135,7 +1135,9 @@ func ownFolder(ctx context.Context, out io.Writer) error {
 // without a word; with every one there it reaches no network, and a pull that
 // fails, of an image no service builds, ends it before the start. At a
 // terminal a first start with no browser address last asks whether the person
-// wants another way in (askWayIn).
+// wants another way in (askWayIn). A CYFR whose Locus does not come up
+// (awaitLocus) is said to run and nothing in it, with its addresses and its
+// setup link, and ends as withoutLocus.
 func runUp(ctx context.Context, out io.Writer, pull bool) error {
 	opened, err := openEngine(".")
 	if err != nil {
@@ -1211,6 +1213,12 @@ func runUp(ctx context.Context, out io.Writer, pull bool) error {
 		startErr = withBootFatal(ctx, e, head, startErr)
 	}
 	firstStart := startErr == nil && setupMinted != ""
+	// CYFR is open before its Locus is, and stays open where that refuses to
+	// start, so what is said of the start waits for it.
+	var down *access.LocusDown
+	if local := (startedLocally{}); startErr == nil || errors.As(startErr, &local) {
+		down = awaitLocus(ctx, e, out)
+	}
 	select {
 	case <-interrupts:
 		release()
@@ -1223,14 +1231,23 @@ func runUp(ctx context.Context, out io.Writer, pull bool) error {
 	default:
 	}
 	if startErr != nil {
-		if local := (startedLocally{}); errors.As(startErr, &local) {
+		if down != nil {
+			fmt.Fprintln(out, withoutLocus{down}.Error()+".")
+		} else if local := (startedLocally{}); errors.As(startErr, &local) {
 			warnLocusWall(context.WithoutCancel(ctx), e, out)
 		}
 		sayUnusedSetup(out, words, startErr)
 		return startErr
 	}
-	fmt.Fprintln(out, "CYFR is running.")
-	warnLocusWall(context.WithoutCancel(ctx), e, out)
+	// Why Locus is down is the command's failure, its last words.
+	var failed error
+	if down != nil {
+		fmt.Fprintln(out, "CYFR is running, but nothing can run in it yet, because its Locus is not up.")
+		failed = withoutLocus{down}
+	} else {
+		fmt.Fprintln(out, "CYFR is running.")
+		warnLocusWall(context.WithoutCancel(ctx), e, out)
+	}
 	// The link, where it is on, read under the lock from the stack this
 	// started: one that is not ready in its time is said, never a failed
 	// start, and an interrupt ends the wait at once, the stack left as started.
@@ -1254,13 +1271,13 @@ func runUp(ctx context.Context, out io.Writer, pull bool) error {
 		fmt.Fprintln(out, strings.Join(where, "\n"))
 	}
 	if !firstStart {
-		return nil
+		return failed
 	}
 	fmt.Fprintln(out, "\n"+setupNext(out, head, words))
 	// Last, where there is no other way in yet, the question of one, whose
-	// command takes the lock itself.
-	if words.Browser != "" || !askTerminal() {
-		return nil
+	// command takes the lock itself. Where Locus is down that comes first.
+	if failed != nil || words.Browser != "" || !askTerminal() {
+		return failed
 	}
 	fmt.Fprintln(out)
 	// The start is done, so its exit status is cyfr up's, whatever comes of

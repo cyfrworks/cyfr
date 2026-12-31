@@ -28,7 +28,7 @@ const redactMin = 4
 // redactor is the engine's last pass over what leaves it: every error,
 // receipt, status and log line, and every receipt and journal it writes,
 // has each occurrence of each value .env assigns to a name that is not a
-// head key, nor a path or port of plainSettings, replaced by <redacted>: the
+// head key, nor a path, port or profile of plainSettings, replaced by <redacted>: the
 // value as written, quotes and all, as compose reads it, each line of either,
 // and each of these as a path of another system has it (redactable), whatever
 // is redactMin characters or longer. A value is read leniently: a line
@@ -86,9 +86,10 @@ func publishedNames(dir string) []string {
 var engineWords = slices.Concat([]string{CyfrService, serveService, BrowserNone, BrowserTailnet, BrowserDomain, BrowserProxy, "localhost", redactedText}, headKeys(), trustKeys)
 
 // plainSettings are the settings of .env beside the head's that say where a
-// file is or which port is opened, each with whether a value is one: such a
-// value keeps nothing secret, and a sentence about a file that is not there, or
-// a port that is taken, names it. Any other value there is anyone's guess, a key
+// file is, which port is opened or which profile confines Locus, each with
+// whether a value is one: such a value keeps nothing secret, and a sentence
+// about a file that is not there, a port that is taken, or a profile that is
+// another names it. Any other value there is anyone's guess, a key
 // on the wrong line or one that another setting puts in it ($) among them, and is
 // redacted as every setting's is.
 var plainSettings = map[string]func(value string) bool{
@@ -101,7 +102,12 @@ var plainSettings = map[string]func(value string) bool{
 	KVMSetting:                func(v string) bool { return v == "/dev/kvm" },
 	TunSetting:                func(v string) bool { return v == "/dev/net/tun" },
 	ProjectVar:                projectPattern.MatchString,
+	"CYFR_LOCUS_APPARMOR":     profileName.MatchString,
 }
+
+// profileName is the name of an AppArmor profile a release's Locus runs under,
+// or one of Docker's own two words for a container's.
+var profileName = regexp.MustCompile(`^(cyfr-locus-[0-9a-f]{12}|docker-default|unconfined)$`)
 
 // fromRoot is the beginning of a path from the root of a disk, as either kind of
 // system writes one: what is said of a .env is the same wherever it is read.

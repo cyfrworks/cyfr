@@ -114,8 +114,8 @@ func confinement(read func(string) ([]byte, error)) (enforced bool, err error) {
 	if name == "" {
 		return true, fmt.Errorf("the image names no AppArmor profile at %s", ProfileNameFile)
 	}
-	under := fmt.Sprintf("Run `%s` on the host, and start the stack under it as docker-compose.yml names it from .env's CYFR_LOCUS_APPARMOR, which cyfr up and cyfr update write",
-		fmt.Sprintf(LoadProfile, name))
+	under := fmt.Sprintf("Run `%s` on the host, and have CYFR_LOCUS_APPARMOR in .env name %s, which docker-compose.yml starts Locus under",
+		fmt.Sprintf(LoadProfile, name), name)
 	if unread != nil {
 		return true, fmt.Errorf("%w, so nothing shows that this release's profile %s is enforced. %s", unread, name, under)
 	}

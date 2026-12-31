@@ -340,7 +340,7 @@ Settings are lines of `.env` in CYFR's folder. Each start reads them, so change 
 - a restore that was cut short. Run the same `cyfr restore` again;
 - a damaged database. [Restore a snapshot](#backup-and-restore).
 
-`cyfr` ends with status 0 when it is done and 1 when it failed. Status 3 is for a CYFR that started, but on this machine alone, because Tailscale is not ready. Status 130 means you interrupted a question.
+`cyfr` ends with status 0 when it is done and 1 when it failed. Status 3 is for a CYFR that started, but on this machine alone, because Tailscale is not ready. Status 4 is for a CYFR that is open with its Locus down, so that nothing can run in it: `cyfr up` says why, and `cyfr access status` says it again. Status 130 means you interrupted a question.
 
 ### Backup and restore
 
