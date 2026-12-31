@@ -22,7 +22,7 @@ use prism_host::system::page::{
     SignInAct, SignInPage, Submit,
 };
 use prism_host::system::port::{AccountFace, Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
-use prism_host::system::{Act, DECISION_MS, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES};
+use prism_host::system::{Act, Asked, DECISION_MS, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES};
 use prism_host::testkit::{
     FakeClock, FakeDraw, FakeHolder, FakeLockWatch, FakePresence, signed_in, wait_for,
 };
@@ -108,9 +108,7 @@ fn page_of(json: &Json) -> Page {
             },
             other => panic!("{other}"),
         }),
-        "works" => Page::Works {
-            lost: json["lost"].as_bool().unwrap(),
-        },
+        "works" => Page::Works,
         "notice" => Page::Notice(match text(&json["notice"]) {
             "card" => Notice::Card {
                 title: string(&json["title"]),
@@ -357,6 +355,8 @@ struct Desk {
     seq: u64,
     /// The last page or question.
     number: u64,
+    /// The last thing a form asked for.
+    asked: Option<Asked>,
     /// The last card that was to be settled, and the last prompt.
     settling: Option<CardId>,
     prompt: Option<CardFace>,
@@ -387,6 +387,7 @@ impl Desk {
             tokens: Vec::new(),
             seq: 0,
             number: 0,
+            asked: None,
             settling: None,
             prompt: None,
         }
@@ -455,12 +456,22 @@ impl Desk {
                 }
                 Act::EndPrompt(_) => json!({"end_prompt": true}),
                 Act::Submitted { submit, .. } => json!({"submit": submit_json(&submit)}),
-                Act::Call { op, args, .. } => {
+                Act::Call { asked, op, args } => {
+                    self.asked = Some(asked);
                     json!({"call": {"op": op, "args": read_json(args.as_str())}})
                 }
-                Act::Copy { text, .. } => json!({"copy": text.0}),
-                Act::Visit { .. } => json!({"visit": true}),
-                Act::SignOut { .. } => json!({"sign_out": true}),
+                Act::Copy { asked, text } => {
+                    self.asked = Some(asked);
+                    json!({"copy": text.0})
+                }
+                Act::Visit { asked } => {
+                    self.asked = Some(asked);
+                    json!({"visit": true})
+                }
+                Act::SignOut { asked } => {
+                    self.asked = Some(asked);
+                    json!({"sign_out": true})
+                }
                 Act::Answered { yes, .. } => json!({"answer": yes}),
                 Act::Closed { .. } => json!({"unanswered": true}),
                 Act::Unmade => panic!("the surface is made"),
@@ -590,7 +601,8 @@ impl Desk {
             },
             ("answers", call) => {
                 let id = integer(&call["id"]);
-                let told = self.surface.came(self.number, id, answer_of(call));
+                let asked = self.asked.expect("something was asked for");
+                let told = self.surface.came(Asked { id, ..asked }, answer_of(call));
                 told.into_iter().map(Act::Tell).collect()
             }
             ("changes", lost) => {

@@ -34,9 +34,9 @@ use crate::bridge::{
 use crate::catalog::Catalog;
 use crate::commands::{Command, MAIN, SYSTEM};
 use crate::keys::{Attended, CardFace, PresenceError};
-use crate::links::Page as Address;
+use crate::links::{GrantState, Page as Address};
 use crate::lock::{DeviceState, Keys};
-use crate::oauth::{Grants, Redeem};
+use crate::oauth::{self, Grants, Redeem};
 use crate::outside::{Draw, Now, Steady, Tries};
 use crate::refusals::Fault;
 use crate::signin::{self, SignIn};
@@ -47,7 +47,7 @@ use crate::system::form::{self, AUTHORIZE, Came, Done, Form};
 use crate::system::menu::Entry;
 use crate::system::page::{Fact, HomeRow, HomesAct, MAX_LISTED, Notice, Page, SignInPage, Submit};
 use crate::system::port::{Asks, HomeFace, ToSystem};
-use crate::system::{self, Busy, Place, Settle, Surface};
+use crate::system::{self, Asked, Busy, Place, Settle, Surface};
 use crate::transport::{Errand, Net, Post};
 use crate::wire::{Raw, Text};
 
@@ -103,8 +103,12 @@ pub enum Act {
     /// open, a log to read (`Homes::account_read`), and that the person is
     /// signed in, whose homes are then the caller's to enroll.
     SignIn(signin::Act),
-    /// Opens a provider's page. Its return is `Homes::returned`'s.
-    Provider(Address),
+    /// Opens a provider's page, and says so by `Homes::replied`. Its return is
+    /// `Homes::returned`'s.
+    Provider {
+        asker: Asker,
+        page: Address,
+    },
     /// Posts a provider's code to its home, under its session.
     Redeem(Redeem),
     /// No window is left and none is to come: the person closed the last one,
@@ -168,7 +172,7 @@ pub enum Act {
 }
 
 /// Who asked the host for something: a request of one page of one generation's,
-/// or one of the form with this page's number.
+/// or one of a form's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Asker {
     App {
@@ -178,10 +182,7 @@ pub enum Asker {
         load: u64,
         id: u64,
     },
-    Form {
-        page: u64,
-        id: u64,
-    },
+    Form(Asked),
 }
 
 impl Asker {
@@ -209,19 +210,17 @@ enum Errands {
         verdict: Verdict,
         title: String,
     },
-    /// The call `id` of the form with this page's number.
     Form {
-        page: u64,
-        id: u64,
+        asked: Asked,
         form: Form,
     },
     Signed(Signed),
 }
 
-/// A form's call that its person signed for, while the page of this number
-/// says that it is at work.
+/// A form's call that its person signed for.
 struct Signed {
-    page: u64,
+    /// The page that says it is at work, where it was presented.
+    page: Option<u64>,
     form: Form,
     /// What its card was called.
     title: String,
@@ -342,6 +341,12 @@ impl Open {
             changed: false,
             visits: None,
         }
+    }
+
+    /// Whether it sends its person to the provider's page of this grant.
+    fn is_for(&self, grant: &GrantState) -> bool {
+        let state = self.visits.as_ref().and_then(oauth::state_of);
+        state.as_ref() == Some(grant)
     }
 }
 
@@ -927,8 +932,8 @@ impl Homes {
                 self.synced(home, out, now, acts);
             }
             By::Form(form) => {
-                let lost = self.homes[at].sync.state() != State::Live;
-                let page = self.works(home, form, Page::Works { lost }, now, acts);
+                let is_live = self.homes[at].sync.state() == State::Live;
+                let page = is_live.then(|| self.follow_up(home, form, Page::Works, now, acts));
                 let errand = Errands::Signed(Signed { page, form, title });
                 self.run(home, errand, call, now, acts);
             }
@@ -1008,7 +1013,7 @@ impl Homes {
                     self.card_over(home, card, signed, now, acts);
                 }
             }
-            Errands::Form { page, id, form } => {
+            Errands::Form { asked, form } => {
                 match &answer {
                     // The form has ended: its card is asked next.
                     Err(refusal) if let Some(card) = refusal.card() => {
@@ -1018,17 +1023,17 @@ impl Homes {
                             refusal: refusal.clone(),
                         };
                         self.hold(home, card, held, now, acts);
-                        return self.close_page(page, FormEnd::Signing, now, acts);
+                        return self.close_page(asked.page, FormEnd::Signing, now, acts);
                     }
                     Ok(_) if form.operation(&call.op).is_some_and(|it| !it.reads) => {
-                        if let Some(Opened::Form(open)) = self.opened.get_mut(&page) {
+                        if let Some(Opened::Form(open)) = self.opened.get_mut(&asked.page) {
                             open.changed = true;
                         }
                         self.tell_signed(home, acts);
                     }
                     Ok(_) | Err(_) => {}
                 }
-                self.told(page, id, answer, acts);
+                self.told(asked, answer, acts);
             }
             Errands::Signed(signed) => {
                 // What it was signed for stands otherwise by now: it waits
@@ -1042,7 +1047,10 @@ impl Homes {
                         refusal: refusal.clone(),
                     };
                     self.hold(home, card, held, now, acts);
-                    return self.close_page(signed.page, FormEnd::Signing, now, acts);
+                    if let Some(page) = signed.page {
+                        self.close_page(page, FormEnd::Signing, now, acts);
+                    }
+                    return;
                 }
                 if answer.is_ok() {
                     self.tell_signed(home, acts);
@@ -1063,9 +1071,16 @@ impl Homes {
         }))
     }
 
-    /// Has the page of a form's call that is at work presented, and answers
-    /// its number.
-    fn works(&mut self, home: &Home, form: Form, page: Page, now: Now, acts: &mut Vec<Act>) -> u64 {
+    /// Has a page presented that says how a form's call stands which was
+    /// signed for, and answers its number.
+    fn follow_up(
+        &mut self,
+        home: &Home,
+        form: Form,
+        page: Page,
+        now: Now,
+        acts: &mut Vec<Act>,
+    ) -> u64 {
         let place = self.at(home).and_then(|at| self.place(at));
         let (number, shown) = self.surface.queue_page(place, page, now.steady);
         let open = Opened::Form(Open::of(home, None, form));
@@ -1075,7 +1090,7 @@ impl Homes {
     }
 
     /// Says what a form's call came to that its person signed for, in the
-    /// place of the page that said it was at work.
+    /// place of the page that says it is at work, where that stands still.
     fn became(
         &mut self,
         home: &Home,
@@ -1097,13 +1112,14 @@ impl Homes {
             title,
             came: Came::from(answer),
         };
-        let says = self.form_page(form, None, Some(done));
-        let number = if self.opened.contains_key(&page) {
-            let shown = self.surface.replace_page(page, says, now.steady);
-            self.surfaced(shown, now, acts);
-            page
-        } else {
-            self.works(home, form, says, now, acts)
+        let came = self.form_page(form, None, Some(done));
+        let number = match page.filter(|page| self.opened.contains_key(page)) {
+            Some(page) => {
+                let shown = self.surface.replace_page(page, came, now.steady);
+                self.surfaced(shown, now, acts);
+                page
+            }
+            None => self.follow_up(home, form, came, now, acts),
         };
         if let Some(Opened::Form(open)) = self.opened.get_mut(&number) {
             open.visits = visits;
@@ -1126,26 +1142,31 @@ impl Homes {
         self.synced(home, out, now, acts);
     }
 
-    /// Whether the home is reached now: each page of it that says so, or that
-    /// hears of it, is told.
+    /// Whether the home is reached now: a form that follows something of it is
+    /// told. That something is at work there is not said while it is not, and
+    /// how that ended is once it is known.
     fn reaches(&mut self, home: &Home, is: bool, now: Now, acts: &mut Vec<Act>) {
-        let lost = !is;
         let told = self.surface.reaches(home, is);
         self.tells(told, acts);
-        let pages: Vec<(u64, bool)> = self
-            .opened
-            .iter()
-            .filter_map(|(number, opened)| match opened {
-                Opened::Form(open) if open.home == *home => Some((*number, open.follows.is_some())),
-                Opened::Form(_) | Opened::Own(_) | Opened::Question { .. } => None,
-            })
-            .collect();
-        for (number, follows) in pages {
-            let works = self.surface.works(number, lost, now.steady);
-            self.surfaced(works, now, acts);
-            if follows {
-                self.tells(self.surface.changes(number, lost), acts);
+        for (number, opened) in &self.opened {
+            if let Opened::Form(open) = opened
+                && open.home == *home
+                && open.follows.is_some()
+            {
+                self.tells(self.surface.changes(*number, !is), acts);
             }
+        }
+        let Some(at) = self.at(home).filter(|_| !is) else {
+            return;
+        };
+        let at_work = |(errand, _): &(Errands, Call)| match errand {
+            Errands::Signed(signed) => signed.page,
+            Errands::Settle { .. } | Errands::Form { .. } => None,
+        };
+        let errands = self.homes[at].errands.values();
+        let pages: Vec<u64> = errands.filter_map(at_work).collect();
+        for page in pages {
+            self.close_page(page, FormEnd::Closed, now, acts);
         }
     }
 
@@ -1219,26 +1240,26 @@ impl Homes {
                 system::Act::Submitted { number, submit } => {
                     self.submitted(number, submit, now, acts);
                 }
-                system::Act::Call {
-                    number,
-                    id,
-                    op,
-                    args,
-                } => self.called(number, id, (&op, args), now, acts),
-                system::Act::Copy { number, id, text } => {
-                    let asker = Asker::Form { page: number, id };
+                system::Act::Call { asked, op, args } => {
+                    self.called(asked, (&op, args), now, acts);
+                }
+                system::Act::Copy { asked, text } => {
+                    let asker = Asker::Form(asked);
                     acts.push(Act::Copy { asker, text });
                 }
-                system::Act::Visit { number } => {
-                    if let Some(Opened::Form(open)) = self.opened.get_mut(&number)
-                        && let Some(page) = open.visits.take()
-                    {
-                        acts.push(Act::Provider(page));
-                        self.close_page(number, FormEnd::Closed, now, acts);
+                system::Act::Visit { asked } => {
+                    let page = match self.opened.get(&asked.page) {
+                        Some(Opened::Form(open)) => open.visits.clone(),
+                        Some(Opened::Own(_) | Opened::Question { .. }) | None => None,
+                    };
+                    let asker = Asker::Form(asked);
+                    match page {
+                        Some(page) => acts.push(Act::Provider { asker, page }),
+                        None => self.refuse(asker, Fault::Malformed, acts),
                     }
                 }
-                system::Act::SignOut { number } => {
-                    self.close_page(number, FormEnd::Done, now, acts);
+                system::Act::SignOut { asked } => {
+                    self.close_page(asked.page, FormEnd::Done, now, acts);
                     acts.extend(self.sign_out(now));
                 }
                 system::Act::Answered { number, yes } => {
@@ -1273,23 +1294,16 @@ impl Homes {
     }
 
     /// A form calls its home, in the session it was opened in.
-    fn called(
-        &mut self,
-        page: u64,
-        id: u64,
-        (op, args): (&str, Raw),
-        now: Now,
-        acts: &mut Vec<Act>,
-    ) {
-        let Some(Opened::Form(open)) = self.opened.get(&page) else {
+    fn called(&mut self, asked: Asked, (op, args): (&str, Raw), now: Now, acts: &mut Vec<Act>) {
+        let Some(Opened::Form(open)) = self.opened.get(&asked.page) else {
             return;
         };
         let (home, form) = (open.home.clone(), open.form);
         if form::is_carried(op, &args.value()) {
             let call = self.fresh(op, args);
-            self.run(&home, Errands::Form { page, id, form }, call, now, acts);
+            self.run(&home, Errands::Form { asked, form }, call, now, acts);
         } else {
-            self.told(page, id, Err(Fault::Malformed.rejection()), acts);
+            self.told(asked, Err(Fault::Malformed.rejection()), acts);
         }
     }
 
@@ -1978,7 +1992,7 @@ impl Homes {
                     realm.says(ret, acts);
                 }
             }
-            Asker::Form { page, id } => self.told(page, id, Ok(Raw::of(&object([]))), acts),
+            Asker::Form(asked) => self.told(asked, Ok(Raw::of(&object([]))), acts),
         }
     }
 
@@ -1990,13 +2004,13 @@ impl Homes {
                     realm.says(ret, acts);
                 }
             }
-            Asker::Form { page, id } => self.told(page, id, Err(fault.rejection()), acts),
+            Asker::Form(asked) => self.told(asked, Err(fault.rejection()), acts),
         }
     }
 
     /// Tells a form what it asked came to.
-    fn told(&mut self, page: u64, id: u64, answer: Answer, acts: &mut Vec<Act>) {
-        let told = self.surface.came(page, id, answer);
+    fn told(&mut self, asked: Asked, answer: Answer, acts: &mut Vec<Act>) {
+        let told = self.surface.came(asked, answer);
         self.tells(told, acts);
     }
 

@@ -1266,7 +1266,13 @@ fn security() -> Page {
 #[test]
 fn a_forms_calls_go_with_its_presentation() {
     let mut desk = Desk::new();
-    let number = desk.page(security());
+    let page = desk.page(security());
+    let asked = |desk: &Desk, id: u64| Asked {
+        page,
+        showing: desk.surface.shown.as_ref().unwrap().seq,
+        id,
+    };
+    let answer = || Ok(Raw::of(&prima::json::object([])));
     let call = |desk: &Desk, id: u64, op: &str| json!({"t": "call", "token": desk.token, "id": id, "op": op, "args": {}});
     for id in 1..=32 {
         let call = call(&desk, id, "vault.list");
@@ -1274,40 +1280,53 @@ fn a_forms_calls_go_with_its_presentation() {
     }
     let more = call(&desk, 33, "vault.list");
     assert_eq!(desk.respond(more), ["ret 33: busy"]);
-    assert!(
-        desk.surface
-            .came(number, 1, Ok(Raw::of(&prima::json::object([]))))
-            .is_some()
-    );
+    let (first, second) = (asked(&desk, 1), asked(&desk, 2));
+    assert!(desk.surface.came(first, answer()).is_some());
     let more = call(&desk, 34, "vault.list");
     assert_eq!(desk.respond(more), ["call vault.list"]);
     // The window it stands over is another now, and it is shown anew.
     let now = desk.now();
     let acts = desk.surface.owned_anew(now);
     assert_eq!(desk.heard(acts), ["destroyed", "shown"]);
-    assert!(
-        desk.surface
-            .came(number, 2, Ok(Raw::of(&prima::json::object([]))))
-            .is_none()
-    );
-    let first = call(&desk, 1, "vault.list");
-    assert_eq!(desk.respond(first), ["call vault.list"]);
+    for id in 1..=2 {
+        let call = call(&desk, id, "vault.list");
+        assert_eq!(desk.respond(call), ["call vault.list"]);
+    }
+    assert!(desk.surface.came(second, answer()).is_none());
+    let second = asked(&desk, 2);
+    assert!(desk.surface.came(second, answer()).is_some());
 }
 
-/// What is at work stays through the end of its window, and whatever is said
-/// of it by then says it anew.
+/// That something is at work is said while there is nothing else to show: it
+/// is in nobody's way, and goes for good as anything comes.
 #[test]
-fn what_is_at_work_outlasts_its_window() {
+fn what_is_at_work_gives_way_to_whatever_comes() {
     let mut desk = Desk::new();
-    let number = desk.page(Page::Works { lost: false });
-    let (instance, now) = (desk.instance, desk.now());
+    desk.page(Page::Works);
+    assert_eq!(desk.surface.busy(), None);
+    assert_eq!(desk.card("bob", line(1)), ["unanswered", "shown"]);
+    // One that was set aside is not asked, and is nothing to give way to.
+    let mut desk = Desk::showing(line(1));
+    desk.pass(GUARD_MS);
+    let aside = json!({"t": "closed", "token": desk.token});
+    assert_eq!(desk.respond(aside), ["closed answered", "destroyed"]);
+    let now = desk.now();
+    let (_, acts) = desk.surface.queue_page(None, Page::Works, now);
+    assert_eq!(desk.heard(acts), ["shown"]);
+    // Nor does it come while something else is there.
+    let mut desk = Desk::showing(line(1));
+    let now = desk.now();
+    let (_, acts) = desk.surface.queue_page(None, Page::Works, now);
+    assert_eq!(desk.heard(acts), ["unanswered"]);
+    // It goes on being said in another window, and ends with its own.
+    let mut desk = Desk::new();
+    desk.page(Page::Works);
+    let now = desk.now();
+    let acts = desk.surface.owned_anew(now);
+    assert_eq!(desk.heard(acts), ["destroyed", "shown"]);
+    let instance = desk.instance;
     let acts = desk.surface.gone(instance, now);
-    assert_eq!(desk.heard(acts), ["shown"]);
-    assert!(desk.surface.works(number, false, now).is_empty());
-    let acts = desk.surface.works(number, true, now);
-    assert_eq!(desk.heard(acts), ["shown"]);
-    let acts = desk.surface.close(number, now);
-    assert_eq!(desk.heard(acts), ["closed answered", "destroyed"]);
+    assert_eq!(desk.heard(acts), ["unanswered"]);
 }
 
 #[test]

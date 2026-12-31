@@ -90,6 +90,11 @@ pub enum Returned {
     NotFinished,
 }
 
+/// The grant that a provider's page is for.
+pub(crate) fn state_of(page: &Page) -> Option<GrantState> {
+    GrantState::parse(&page.parameter("state")?)
+}
+
 /// The grants this process has open.
 #[derive(Default)]
 pub struct Grants {
@@ -109,10 +114,7 @@ impl Grants {
         let page = Page::within(&answer.url, MAX_URL_CHARS)
             .filter(|page| page.as_str().starts_with("https://"))
             .ok_or(Unopenable::Address)?;
-        let state = page
-            .parameter("state")
-            .and_then(|state| GrantState::parse(&state))
-            .ok_or(Unopenable::State)?;
+        let state = state_of(&page).ok_or(Unopenable::State)?;
         if now >= answer.expires_at {
             return Err(Unopenable::Expired);
         }

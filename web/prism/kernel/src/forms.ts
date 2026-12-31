@@ -188,7 +188,7 @@ export interface Host {
   /** Something was done here for its person that nothing was signed for: the application may show what was there before. */
   changed(): void;
   /** Signs its person out of their account on this computer, where the account is the app's own. */
-  signOut?(): void;
+  signOut?(): Promise<Outcome>;
   /** Its person is done with the form that stands there, which stands until `goes`. Where there is none to hear it, a form goes by itself. */
   leaves?(): void;
 }
@@ -201,7 +201,7 @@ export class Forms extends FormDialog {
   /** Says that something was done here that nothing was signed for. */
   readonly changed: () => void;
   /** Signs out of the account on this computer, where that is for the forms to do. */
-  readonly signOut: (() => void) | undefined;
+  readonly signOut: (() => Promise<Outcome>) | undefined;
   readonly #host: Host;
 
   constructor(home: Home, asked: () => boolean, guard: Guard, host: Host) {

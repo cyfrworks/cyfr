@@ -35,7 +35,7 @@ export type Notice = { notice: "card"; title: string; why: Exclude<Why, "answere
 export type HostPage =
   /** `accounts` is the host of the account service, `entry` the credential whose secret is replaced, and `done` what a call came to that its person signed for: the form says that first. */
   | { page: "form"; form: FormName; accounts: string; entry?: string; done?: { op: string; args: Record<string, unknown>; title: string } & Outcome }
-  | { page: "works"; lost: boolean }
+  | { page: "works" }
   | ({ page: "notice" } & Notice)
   | { page: "homes"; homes: HomeRow[] }
   | { page: "sign_in"; step: "start" }
@@ -69,8 +69,8 @@ export type Submission =
 
 /** What answers what is presented, each by a command of its own: `system_` and its name. `closed` says that its person is done with a page or a question, and of a card that they set it aside. */
 export type Response = { t: "verdict"; verdict: Verdict } | { t: "submit"; submit: Submission } | { t: "answer"; yes: boolean } | { t: "closed" };
-/** What a form asks while it stands, all by `system_call`: a call to its home, text for the clipboard, the provider's page the last answer named, or to sign out of the account on this computer. */
-export type Request = { t: "call"; id: number; op: string; args: Record<string, unknown> } | { t: "copy"; id: number; text: string } | { t: "visit" } | { t: "sign_out" };
+/** What a form asks while it stands, all by `system_call` and each answered by its number: a call to its home, text for the clipboard, the provider's page the last answer named, or to sign out of the account on this computer. */
+export type Request = { t: "call"; id: number; op: string; args: Record<string, unknown> } | { t: "copy"; id: number; text: string } | { t: "visit"; id: number } | { t: "sign_out"; id: number };
 export type FromSurface = Response | Request;
 
 /** The command `message` goes by. */

@@ -79,11 +79,9 @@ pub enum Page {
     },
     SignIn(SignInPage),
     Form(Box<form::Shown>),
-    /// What its person signed for is being done. Nothing closes it, and it
-    /// says so where the home is out of reach.
-    Works {
-        lost: bool,
-    },
+    /// What its person signed for is being done. Its person may close it, and
+    /// nothing else waits for it.
+    Works,
     Notice(Notice),
 }
 
@@ -155,7 +153,7 @@ impl Submit {
             }
             // A form calls its home, and sends nothing here.
             // Nor does what is only read.
-            Page::Form(_) | Page::Works { .. } | Page::Notice(_) => Err(Unfit("page")),
+            Page::Form(_) | Page::Works | Page::Notice(_) => Err(Unfit("page")),
         }
     }
 }

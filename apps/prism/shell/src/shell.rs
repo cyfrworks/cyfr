@@ -159,11 +159,11 @@ impl Shell {
     }
 
     /// Opens an address of the host's own in the system's own window for it,
-    /// where there is one. The one before is taken away: its return is waited
-    /// for no more.
-    pub(crate) fn opens(&self, address: &str) {
+    /// and answers whether there is one. The one before is taken away: its
+    /// return is waited for no more.
+    pub(crate) fn opens(&self, address: &str) -> bool {
         let Some(sessions) = self.sessions.clone() else {
-            return;
+            return false;
         };
         let (app, address) = (self.app.clone(), address.to_owned());
         let opened = tauri::async_runtime::spawn(async move {
@@ -176,6 +176,7 @@ impl Shell {
         if let Some(before) = held(&self.session).replace(opened) {
             before.abort();
         }
+        true
     }
 
     pub(crate) fn begin(&self, pending: Option<Pending>) {
@@ -298,7 +299,7 @@ impl Shell {
             }
             Act::Redeem(code) => self.network.redeem(code),
             Act::SignIn(act) => account::carry(self, act),
-            Act::Provider(page) => grants::provider(self, &page),
+            Act::Provider { asker, page } => grants::provider(self, asker, &page),
             Act::Mismatch { home, older } => homes::mismatch(self, &home, older),
             Act::Revoked { home, reason } => homes::revoked(self, &home, &reason),
             Act::Add { page, address } => homes::add(self, page, &address),

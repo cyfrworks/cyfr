@@ -10,7 +10,7 @@
 
 use prima::identity::grammar::Home;
 
-use super::{Act, Homes};
+use super::{Act, Homes, Opened};
 use crate::bridge::FormEnd;
 use crate::links::{Page as Address, Return};
 use crate::oauth::{Authorizing, Returned};
@@ -138,6 +138,13 @@ impl Homes {
                 // may begin again.
                 match of {
                     Some(Returned::Redeem(it)) if is_its(&it.home, it.epoch) => {
+                        // The page that sent its person there is done with.
+                        let is_from = |opened: &Opened| matches!(opened, Opened::Form(open) if open.is_for(&it.state));
+                        let mut pages = self.opened.iter();
+                        let page = pages.find(|(_, opened)| is_from(opened));
+                        if let Some(page) = page.map(|(number, _)| *number) {
+                            self.close_page(page, FormEnd::Done, now, &mut acts);
+                        }
                         acts.push(Act::Redeem(it));
                     }
                     Some(Returned::Redeem(_) | Returned::NotFinished) | None => {

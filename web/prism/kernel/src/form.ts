@@ -14,6 +14,9 @@ import { refused } from "./wire/rejection.ts";
 /** What is said while the home is out of reach. */
 export const RECONNECTS = "Reconnecting…";
 
+/** What is said while something that was signed for is being done. */
+export const AT_WORK = "Your CYFR is doing what you signed for";
+
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
 
@@ -110,7 +113,7 @@ export class FormDialog {
     this.end("closed", false);
     this.#works = is;
     this.dialog.setAttribute("aria-busy", "true");
-    const title = is.lost ? RECONNECTS : "Your CYFR is doing what you signed for";
+    const title = is.lost ? RECONNECTS : AT_WORK;
     this.dialog.replaceChildren(this.whose, el("h2", { id: "form-title" }, title), el("p", {}, "How it ended is said here."), ...(is.publishes && !is.lost ? [el("p", {}, "Publishing can take a few minutes. Leave this tab open: you can go on in another.")] : []), this.notice);
     if (!this.dialog.open) this.dialog.showModal();
     this.#shown();

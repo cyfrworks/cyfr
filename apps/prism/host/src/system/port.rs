@@ -206,9 +206,11 @@ pub enum FromSystem {
     /// To open the provider's page that the last answer named.
     Visit {
         token: String,
+        id: u64,
     },
     SignOut {
         token: String,
+        id: u64,
     },
 }
 
@@ -242,8 +244,8 @@ impl FromSystem {
             | Self::Closed { token }
             | Self::Call { token, .. }
             | Self::Copy { token, .. }
-            | Self::Visit { token }
-            | Self::SignOut { token } => token,
+            | Self::Visit { token, .. }
+            | Self::SignOut { token, .. } => token,
         }
     }
 
@@ -265,13 +267,15 @@ impl FromSystem {
             "verdict" => &["t", "token", "verdict"],
             "submit" => &["t", "token", "submit"],
             "answer" => &["t", "token", "yes"],
-            "closed" | "visit" | "sign_out" => &["t", "token"],
+            "closed" => &["t", "token"],
+            "visit" | "sign_out" => &["t", "token", "id"],
             "call" => &["t", "token", "id", "op", "args"],
             "copy" => &["t", "token", "id", "text"],
             _ => return Err(Unfit("t")),
         };
         fields.only(WHOLE, own, &[])?;
         let token = fields.need("token", Value::as_text)?.to_owned();
+        let id = || fields.need("id", Value::as_integer);
         Ok(match kind {
             "verdict" => Self::Verdict {
                 token,
@@ -287,7 +291,7 @@ impl FromSystem {
             },
             "call" => Self::Call {
                 token,
-                id: fields.need("id", Value::as_integer)?,
+                id: id()?,
                 op: fields
                     .need("op", |it| text_of(it, prima::op::MAX_NAME_BYTES))?
                     .to_owned(),
@@ -295,15 +299,15 @@ impl FromSystem {
             },
             "copy" => Self::Copy {
                 token,
-                id: fields.need("id", Value::as_integer)?,
+                id: id()?,
                 text: Text(
                     fields
                         .need("text", |it| text_of(it, MAX_COPY_CHARS))?
                         .to_owned(),
                 ),
             },
-            "visit" => Self::Visit { token },
-            "sign_out" => Self::SignOut { token },
+            "visit" => Self::Visit { token, id: id()? },
+            "sign_out" => Self::SignOut { token, id: id()? },
             _ => Self::Closed { token },
         })
     }

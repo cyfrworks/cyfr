@@ -210,7 +210,7 @@ async function run(keep, pictures) {
   await opens("pair", "takes a Chat bot token", { "vault.list": { entries: { more: false, entries: [{ ...credential, name: "Bot", kind: "chat" }] } } });
   await opens("share", "One person", { "vault.list": { entries: { more: false, entries: [credential] } } });
   await opens("security", "Sign out of this app");
-  await says({ t: "page", showing: { token: "works", seq: 30, home: alice }, page: { page: "works", lost: false } });
+  await says({ t: "page", showing: { token: "works", seq: 30, home: alice }, page: { page: "works" } });
   await picture("works");
   await says({ t: "page", showing: { token: "done", seq: 31, home: alice }, page: { page: "form", form: "security", accounts: "accounts.example", done: { op: "invitation.create", args: { label: "Sam" }, title: "Invite Sam", ok: { invited: { code: "K7Q2M", expires_at: Date.UTC(2027, 0, 7) } } } } });
   await picture("invited");

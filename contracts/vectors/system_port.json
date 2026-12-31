@@ -23,7 +23,7 @@
     {"why": "one for what a credential holds instead", "page": {"page": "form", "form": "secret", "accounts": "cyfr.run", "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798"}, "refused": [{"why": "anything, since it calls its home", "submit": {"page": "form"}, "field": "page"}, {"why": "another page's", "submit": {"page": "homes", "act": {"add": {"address": "https://bob.example"}}}, "field": "page"}]},
     {"why": "one that says what became of what was signed for", "page": {"page": "form", "form": "share", "accounts": "cyfr.run", "done": {"op": "share.create", "args": {"subject": "ent_01a09fee-045b-770b-b745-a62792bb8798", "audience": {"everyone": {}}}, "title": "Share this credential", "ok": {"shared": {}}}}, "refused": [{"why": "anything, since it calls its home", "submit": {"page": "form"}, "field": "page"}, {"why": "another page's", "submit": {"page": "homes", "act": {"add": {"address": "https://bob.example"}}}, "field": "page"}]},
     {"why": "and what did not", "page": {"page": "form", "form": "secret", "accounts": "cyfr.run", "done": {"op": "vault.put", "args": {"entry": "ent_01a09fee-045b-770b-b745-a62792bb8798"}, "title": "Store this credential", "refusal": {"class": "conflict", "reason": "entry_taken", "message": "There is one of that name.", "stage": "handler"}}}, "refused": [{"why": "anything, since it calls its home", "submit": {"page": "form"}, "field": "page"}, {"why": "another page's", "submit": {"page": "homes", "act": {"add": {"address": "https://bob.example"}}}, "field": "page"}]},
-    {"why": "what is at work", "page": {"page": "works", "lost": false}, "refused": [{"why": "anything, since it calls its home", "submit": {"page": "form"}, "field": "page"}, {"why": "another page's", "submit": {"page": "homes", "act": {"add": {"address": "https://bob.example"}}}, "field": "page"}]},
+    {"why": "what is at work", "page": {"page": "works"}, "refused": [{"why": "anything, since it calls its home", "submit": {"page": "form"}, "field": "page"}, {"why": "another page's", "submit": {"page": "homes", "act": {"add": {"address": "https://bob.example"}}}, "field": "page"}]},
     {"why": "that a card is over, which its person was looking at", "page": {"page": "notice", "notice": "card", "title": "Send a request (1)", "why": "expired"}, "refused": [{"why": "anything, since it is only read", "submit": {"page": "notice"}, "field": "page"}, {"why": "another page's", "submit": {"page": "homes", "act": {"add": {"address": "https://bob.example"}}}, "field": "page"}]},
     {"why": "that what came back from a provider is of nothing that is open here", "page": {"page": "notice", "notice": "not_finished"}, "refused": [{"why": "anything, since it is only read", "submit": {"page": "notice"}, "field": "page"}, {"why": "another page's", "submit": {"page": "homes", "act": {"add": {"address": "https://bob.example"}}}, "field": "page"}]}
   ],
@@ -34,8 +34,8 @@
     {"command": "system_closed", "why": "a page or a question its person is done with, or a card they set aside", "text": "{\"t\": \"closed\", \"token\": \"$1\"}"},
     {"command": "system_call", "why": "a call of a form's", "text": "{\"t\": \"call\", \"token\": \"$1\", \"id\": 1, \"op\": \"vault.list\", \"args\": {}}"},
     {"command": "system_call", "why": "text it puts on the clipboard", "text": "{\"t\": \"copy\", \"token\": \"$1\", \"id\": 2, \"text\": \"https://alice.example/invite#K7Q2MXW9D\"}"},
-    {"command": "system_call", "why": "that its person goes to the provider's page", "text": "{\"t\": \"visit\", \"token\": \"$1\"}"},
-    {"command": "system_call", "why": "that they sign out", "text": "{\"t\": \"sign_out\", \"token\": \"$1\"}"}
+    {"command": "system_call", "why": "that its person goes to the provider's page", "text": "{\"t\": \"visit\", \"token\": \"$1\", \"id\": 3}"},
+    {"command": "system_call", "why": "that they sign out", "text": "{\"t\": \"sign_out\", \"token\": \"$1\", \"id\": 4}"}
   ],
   "unread": [
     {"why": "nothing", "text": "", "field": "message"},
@@ -316,28 +316,34 @@
       {"page": {"page": "sign_in", "step": "start"}, "gives": [{"tell": {"t": "page", "showing": {"token": "$1", "home": null}, "page": {"page": "sign_in", "step": "start"}}}]},
       {"passes_ms": 400, "gives": [{"tell": {"t": "arm", "token": "$1"}}]},
       {"says": {"t": "call", "token": "$1", "id": 1, "op": "vault.list", "args": {}}, "gives": []},
-      {"says": {"t": "visit", "token": "$1"}, "gives": []},
-      {"says": {"t": "sign_out", "token": "$1"}, "gives": []}
+      {"says": {"t": "visit", "token": "$1", "id": 1}, "gives": []},
+      {"says": {"t": "sign_out", "token": "$1", "id": 2}, "gives": []}
     ]},
     {"why": "a form hears of what it follows, and its person signs out there", "steps": [
       {"page": {"page": "form", "form": "security", "accounts": "cyfr.run"}, "home": "https://alice.example", "gives": [{"tell": {"t": "page", "showing": {"token": "$1", "home": {"name": "Alice", "origin": "https://alice.example", "account": {"id": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5", "name": "alice"}}}, "page": {"page": "form", "form": "security", "accounts": "cyfr.run"}}}]},
       {"changes": false, "gives": [{"tell": {"t": "changes", "token": "$1", "lost": false}}]},
       {"changes": true, "gives": [{"tell": {"t": "changes", "token": "$1", "lost": true}}]},
-      {"says": {"t": "sign_out", "token": "$1"}, "gives": []},
+      {"says": {"t": "visit", "token": "$1", "id": 1}, "gives": [{"tell": {"t": "ret", "token": "$1", "id": 1, "refusal": {"class": "conflict", "reason": "guarded"}}}]},
+      {"says": {"t": "sign_out", "token": "$1", "id": 2}, "gives": [{"tell": {"t": "ret", "token": "$1", "id": 2, "refusal": {"class": "conflict", "reason": "guarded"}}}]},
       {"passes_ms": 400, "gives": [{"tell": {"t": "arm", "token": "$1"}}]},
-      {"says": {"t": "visit", "token": "$1"}, "gives": [{"visit": true}]},
-      {"says": {"t": "sign_out", "token": "$1"}, "gives": [{"sign_out": true}]}
+      {"says": {"t": "visit", "token": "$1", "id": 3}, "gives": [{"visit": true}]},
+      {"answers": {"id": 3, "ok": {}}, "gives": [{"tell": {"t": "ret", "token": "$1", "id": 3, "ok": {}}}]},
+      {"says": {"t": "sign_out", "token": "$1", "id": 4}, "gives": [{"sign_out": true}]}
     ]},
     {"why": "nobody signs out from another form", "steps": [
       {"page": {"page": "form", "form": "pair", "accounts": "cyfr.run"}, "home": "https://alice.example", "gives": [{"tell": {"t": "page", "showing": {"token": "$1", "home": {"name": "Alice", "origin": "https://alice.example", "account": {"id": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5", "name": "alice"}}}, "page": {"page": "form", "form": "pair", "accounts": "cyfr.run"}}}]},
       {"passes_ms": 400, "gives": [{"tell": {"t": "arm", "token": "$1"}}]},
-      {"says": {"t": "sign_out", "token": "$1"}, "gives": []}
+      {"says": {"t": "sign_out", "token": "$1", "id": 1}, "gives": [{"tell": {"t": "ret", "token": "$1", "id": 1, "refusal": {"class": "forbidden", "reason": "kernel_only"}}}]}
     ]},
-    {"why": "what is at work is closed by nothing", "steps": [
-      {"page": {"page": "works", "lost": false}, "home": "https://alice.example", "gives": [{"tell": {"t": "page", "showing": {"token": "$1", "home": {"name": "Alice", "origin": "https://alice.example", "account": {"id": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5", "name": "alice"}}}, "page": {"page": "works", "lost": false}}}]},
+    {"why": "what is at work calls nothing, and its person puts it away", "steps": [
+      {"page": {"page": "works"}, "home": "https://alice.example", "gives": [{"tell": {"t": "page", "showing": {"token": "$1", "home": {"name": "Alice", "origin": "https://alice.example", "account": {"id": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5", "name": "alice"}}}, "page": {"page": "works"}}}]},
       {"passes_ms": 400, "gives": [{"tell": {"t": "arm", "token": "$1"}}]},
-      {"says": {"t": "closed", "token": "$1"}, "gives": [{"tell": {"t": "close", "token": "$1", "why": "replaced"}}, {"tell": {"t": "page", "showing": {"token": "$2", "home": {"name": "Alice", "origin": "https://alice.example", "account": {"id": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5", "name": "alice"}}}, "page": {"page": "works", "lost": false}}}]},
-      {"says": {"t": "call", "token": "$2", "id": 1, "op": "vault.list", "args": {}}, "gives": []}
+      {"says": {"t": "call", "token": "$1", "id": 1, "op": "vault.list", "args": {}}, "gives": []},
+      {"says": {"t": "closed", "token": "$1"}, "gives": [{"unanswered": true}, {"tell": {"t": "close", "token": "$1", "why": "answered"}}]}
+    ]},
+    {"why": "what is at work gives way to a card of another home", "steps": [
+      {"page": {"page": "works"}, "home": "https://alice.example", "gives": [{"tell": {"t": "page", "showing": {"token": "$1", "home": {"name": "Alice", "origin": "https://alice.example", "account": {"id": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5", "name": "alice"}}}, "page": {"page": "works"}}}]},
+      {"card": {"card": "card_01a09fee-045b-770b-b745-a62792bb8703", "revision": 0, "kind": "line", "state": "open", "title": "Send a request (3)", "facts": [{"label": "To", "value": "example.com", "untrusted": false}], "verdicts": ["deny", "allow_once"]}, "home": "https://bob.example", "gives": [{"unanswered": true}, {"tell": {"t": "close", "token": "$1", "why": "replaced"}}, {"tell": {"t": "card", "showing": {"token": "$2", "home": {"name": "Bob", "origin": "https://bob.example", "account": {"id": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5", "name": "alice"}}}, "card": {"card": "card_01a09fee-045b-770b-b745-a62792bb8703", "revision": 0, "kind": "line", "state": "open", "title": "Send a request (3)", "facts": [{"label": "To", "value": "example.com", "untrusted": false}], "verdicts": ["deny", "allow_once"]}}}]}
     ]}
   ],
   "hidden": [
