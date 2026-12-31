@@ -40,7 +40,7 @@ export function automation(ground: Ground): View {
 
   // What a schedule last started is a run of this list: they are read again together.
   let schedules: Listing | undefined;
-  const ran = runs(ground, page, () => void schedules?.again());
+  const ran = runs(ground, page, () => void schedules?.again(), ends);
 
   const starts = (of: { reagent: string } | { thread: string }) => ("reagent" in of ? of.reagent : "a note to your Aqua");
   const threads = new Choices("You have no thread of your own but the days'. Begin one first.");

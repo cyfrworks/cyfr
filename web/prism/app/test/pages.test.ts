@@ -5,7 +5,7 @@
 // what each button asks the home for, and what is never on a screen.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 
 import { APPEARANCE_PATH, Appearance } from "../src/appearance.ts";
@@ -32,7 +32,7 @@ import { ME, OTHER_PERSON, RUN, reads } from "../../kernel/test/stub-roster.ts";
 import { fixtureDigest, fixtureId, idAt } from "../../test/fixture-names.ts";
 import { type Choice, titled } from "../../shared/src/names.ts";
 import { FakeKernel, refusal } from "./home.ts";
-import { Page, happens, page, settle } from "./page.ts";
+import { Page, comesToFront, happens, page, settle } from "./page.ts";
 
 /** What a thread's page asks of the list above it, where nothing is asked. */
 const update = async () => {};
@@ -1695,6 +1695,8 @@ test("a run that returned its error is told from one that did what it was asked,
   // One that their Aqua started says so, and leads to the thread it did in.
   assert.deepEqual(rows.slice(2, 4).map((row) => row.textContent.includes("your Aqua")), [false, true]);
   const itsOwn = await shown(run(on, fixtureId("exec", 5)));
+  itsOwn.button("All runs").click();
+  assert.deepEqual(gone.at(-1), { page: "automation" });
   assert.ok(itsOwn.tagged("dd").some((fact) => fact.textContent === "your Aqua"));
   itsOwn.button("Open the thread").click();
   assert.deepEqual(gone.at(-1), { page: "thread", thread: THREAD });
@@ -5546,7 +5548,7 @@ test("the defaults that may be changed are named, and none are offered where the
   const { ground: on } = await ground({
     "entry.inspect": (args: Json) => {
       const { entry: held } = reads("entry.inspect", args) as Json;
-      return { entry: { ...held, active: "0.5.0", described: { ...held.described, manifest: { title: "One", ...(defaults ? { defaults } : {}) } } } };
+      return { entry: { ...held, active: "0.5.0", follows: "pinned", described: { ...held.described, manifest: { title: "One", ...(defaults ? { defaults } : {}) } } } };
     },
   });
   const said = form(await shown(entry(on, "r:local.http")), "Change its defaults").classed("quiet")[0]?.textContent ?? "";
@@ -5618,7 +5620,7 @@ test("only the last reading of an entry draws its page, however late one before 
     });
     const made = await shown(entry(on, first));
     isHeld = true;
-    rowOf(made, "2.0.0").button("Use this version").click();
+    await twice(rowOf(made, "2.0.0"), "Use this version");
     await turns();
     // What is on the screen can still be used.
     const off = form(made, "Switch this off");
@@ -5633,6 +5635,221 @@ test("only the last reading of an entry draws its page, however late one before 
     assert.deepEqual([form(made, "Switch this off"), form(made, "Change its defaults")], [undefined, undefined], late);
     assert.doesNotMatch(made.textContent, /Not just now|could not be read/, late);
   }
+});
+
+/** An entry of two versions, of which `active` is in use, and what each says of itself. */
+const versioned = (entry: string, active: string | undefined, more: Json = {}) => ({
+  "entry.inspect": ({ entry: asked }: Json) => {
+    const version = asked.split(":")[2] ?? active;
+    const versions = ["0.2.0", "0.1.1"].map((version) => ({ version, digest: fixtureDigest(1), origin: "pulled", stored_at: 1 }));
+    return { entry: { entry, versions, origin: "pulled", ...(active ? { active, follows: "pinned" } : {}), ...(version ? { described: { version, digest: fixtureDigest(1), manifest: { title: `As of ${version}`, defaults: { days: 3 } } } } : {}), ...more } };
+  },
+  "entry.activate": ({ entry }: Json) => ({ activated: { entry, revision: 2 } }),
+});
+
+test("choosing another version says first that what was always allowed goes on, and only where one is in use", async () => {
+  const { ground: on, kernel } = await ground(versioned("r:alice.weather", "0.1.1", { offered: "0.2.0" }));
+  const made = await shown(entry(on, "r:alice.weather"));
+  const note = () => made.classed("asks").map(({ textContent }) => textContent).join("");
+  for (const [at, label] of [[rowOf(made, "0.2.0"), "Use this version"], [made, "Use 0.2.0"]] as [Page, string][]) {
+    at.button(label).click();
+    assert.equal(note(), `${label}: press againWhat you always allowed it goes on. What this version asks for beyond that, it asks you.`);
+    at.button(`${label}: press again`).dispatch("blur");
+  }
+  assert.deepEqual(kernel.asked("entry.activate"), []);
+  await twice(rowOf(made, "0.2.0"), "Use this version");
+  assert.deepEqual(kernel.asked("entry.activate"), [{ entry: "r:alice.weather:0.2.0" }]);
+  // Nothing was allowed where none is in use, nor a scroll at any time.
+  for (const [named, active] of [["r:alice.weather", undefined], ["s:alice.pack", "0.1.1"]] as const) {
+    const { ground: on, kernel } = await ground(versioned(named, active));
+    rowOf(await shown(entry(on, named)), "0.2.0").button("Use this version").click();
+    await settle();
+    assert.deepEqual(kernel.asked("entry.activate"), [{ entry: `${named}:0.2.0` }]);
+  }
+});
+
+test("an entry that is not in use shows what its newest version says of itself, under its number", async () => {
+  const headings = (made: Page) => made.tagged("h2").map(({ textContent }) => textContent).filter((said) => said.includes("of itself"));
+  const { ground: on } = await ground(versioned("r:alice.weather", undefined));
+  const made = await shown(entry(on, "r:alice.weather"));
+  assert.deepEqual(headings(made), ["What 0.2.0 says of itself"]);
+  assert.ok(made.textContent.includes("As of 0.2.0"));
+  // It is not in use for that: there is nothing to run, nor to change.
+  assert.deepEqual([form(made, "Run"), form(made, "Change its defaults")], [undefined, undefined]);
+  const { ground: used } = await ground(versioned("r:alice.weather", "0.1.1"));
+  assert.deepEqual(headings(await shown(entry(used, "r:alice.weather"))), ["What it says of itself"]);
+});
+
+test("changing the defaults says that the release chooses the version no more, where it did", async () => {
+  for (const follows of ["release", "pinned"]) {
+    const { ground: on } = await ground(versioned("r:local.http", "0.1.1", { follows }));
+    const says = form(await shown(entry(on, "r:local.http")), "Change its defaults").textContent;
+    assert.equal(says.includes("From then on you choose its versions: a new one is offered, and no release changes it by itself."), follows === "release", follows);
+  }
+});
+
+test("a copy is named as the page says to, with or without its kind, and what is no name is answered with one", async () => {
+  const { ground: on, kernel } = await ground({ ...versioned("r:local.http", "0.1.1"), "entry.fork": ({ into }: Json) => ({ forked: { entry: into } }) });
+  const made = await shown(entry(on, "r:local.http"));
+  for (const wrong of ["my-http", "Alice.http", "@alice.http", "r:alice.http:1.0.0", "alice."]) {
+    await fill(made, "Make your own", { Yours: wrong });
+    assert.match(form(made, "Make your own").classed("trouble")[0]?.textContent ?? "", /^Write a name like yourname\.thing, or local\.thing/, wrong);
+  }
+  assert.deepEqual(kernel.asked("entry.fork"), []);
+  for (const right of ["alice.http", "local.my-http", "r:alice.example.http"]) await fill(made, "Make your own", { Yours: right });
+  assert.deepEqual(kernel.asked("entry.fork").map(({ into }) => into), ["r:alice.http", "r:local.my-http", "r:alice.example.http"]);
+  // What is written here is local: a name of one's own is come to by a copy.
+  const list = await shown(entries(on));
+  await fill(list, "Write your own", { What: "r", Name: "alice.http" });
+  assert.match(form(list, "Write your own").classed("trouble")[0]?.textContent ?? "", /give the last part alone.*Make your own/);
+  assert.deepEqual(kernel.asked("source.write"), []);
+});
+
+test("Entries leads to the guide to writing a reagent, open in the scroll that is here", async () => {
+  const { ground: on, gone } = await ground();
+  (await shown(entries(on))).button("How to write a reagent").click();
+  const place = gone[0] as { page: "entries"; entry: string; file: string };
+  assert.equal(place.entry, "s:local.cyfr");
+  const shipped = readdirSync(new URL("../../../../seed/entries/local/s/cyfr/", import.meta.url));
+  for (const version of shipped) assert.ok(existsSync(new URL(`../../../../seed/entries/local/s/cyfr/${version}/${place.file}`, import.meta.url)), version);
+
+  // It is open there, also where no version of the scroll is in use, and is not opened again as the page is read anew.
+  for (const active of ["0.1.1", undefined]) {
+    const { "entry.inspect": inspects, ...rest } = versioned("s:local.cyfr", active);
+    const { ground: on, kernel } = await ground({
+      ...rest,
+      "entry.inspect": (args: Json) => {
+        const version = args.entry.split(":")[2];
+        if (args.file) return { held: { version, digest: fixtureDigest(1), path: args.file, content: { text: "How a reagent is written" } } };
+        const { entry } = inspects(args) as Json;
+        return { entry: { ...entry, ...(entry.described ? { described: { ...entry.described, files: { digest: fixtureDigest(1), files: [{ path: "SKILL.md", bytes: 1 }], more: true } } } : {}) } };
+      },
+    });
+    const made = await shown(entry(on, place.entry, place.file));
+    await turns();
+    assert.ok(made.classed("file-preview")[0]?.textContent.includes("How a reagent is written"), active);
+    rowOf(made, active === undefined ? "0.1.1" : "0.2.0").button("Use this version").click();
+    await turns();
+    assert.equal(kernel.asked("entry.inspect").filter(({ file }) => file).length, 1);
+  }
+});
+
+test("what comes of a press is brought into sight, and what a page reads by itself moves nobody", async () => {
+  const seen: string[] = [];
+  const watched = (made: Page) => {
+    seen.length = 0;
+    // The page's own two, under its head: each form has some too.
+    for (const line of (made.children as Page[]).filter(({ classList }) => classList.contains("trouble") || classList.contains("feedback"))) (line as unknown as { scrollIntoView(): void }).scrollIntoView = () => void seen.push(line.textContent);
+  };
+  let isThere = true;
+  const { ground: on } = await ground({
+    ...chosen([], [], ["https://registry.cyfr.run"]),
+    "registry.search": { published: { registry: "https://registry.cyfr.run", entries: [{ entry: "r:alice.weather:1.0.0", description: "Weather" }] } },
+    "entry.pull": refusal("registry_has_none", "The registry has no such version."),
+    "registry.inspect": () => (isThere ? (chosen([], [], ["https://registry.cyfr.run"]) as Json)["registry.inspect"] : refusal("store_unavailable", "Not just now.", "unavailable")),
+    "entry.search": (args: Json) => (isThere ? reads("entry.search", args) : refusal("store_unavailable", "Not just now.", "unavailable")),
+  });
+  const made = await shown(entries(on));
+  watched(made);
+  made.button("Get").click();
+  await settle();
+  assert.deepEqual(seen, ["The registry has no such version. Check the entry’s name and its version."]);
+
+  // A list and the registries that cannot be read as the page is, or as its home is back, say so where they are.
+  isThere = false;
+  const view = entries(on);
+  watched(view.element as unknown as Page);
+  const failed = await shown(view);
+  view.anew?.();
+  await settle();
+  assert.ok(failed.textContent.includes("Not just now."));
+  assert.deepEqual(seen, []);
+  // Asked for once more, it is said in sight.
+  failed.button("Try again").click();
+  await settle();
+  assert.deepEqual(seen, ["Not just now."]);
+
+  // What went well is as much in sight.
+  const home = writes("r:local.mine", { revision: 3, origin: "built" });
+  home.files.set("src/lib.rs", "a");
+  const mine = await shown(entry((await ground(home.answers)).ground, "r:local.mine"));
+  watched(mine);
+  mine.button("Check this source").click();
+  await turns();
+  assert.deepEqual(seen, ["It can be built as r:local.mine:0.1.0. The version is what cyfr-manifest.json says."]);
+});
+
+test("a form that closes takes the focus only where the page has it", async () => {
+  const { ground: on } = await ground(versioned("r:local.http", "0.1.1"));
+  const made = await shown(entry(on, "r:local.http"));
+  const off = form(made, "Switch this off");
+  for (const has of [false, true]) {
+    off.open = true;
+    const [summary, send] = [off.tagged("summary")[0], off.button("Cancel")] as [Page, Page];
+    send.focus();
+    // A card of the kernel's comes over the page, which has the focus no more.
+    comesToFront(has);
+    send.click();
+    assert.deepEqual([off.open, document.activeElement === (summary as unknown as Element)], [false, has]);
+  }
+});
+
+test("the runs are read again as one begins or ends, as far as they are shown, and not under whoever is at a row", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  let state = "parked";
+  const of = (n: number, state: string): Json => ({ run: fixtureId("exec", n), entry: "r:local.http:2.0.4", function: "api#fetch", origin: "interactive", started_at: n, state });
+  const { ground: on, kernel } = await ground({
+    "run.list": ({ before, named }: Json) => ({ runs: before ? { runs: [of(1, "completed")] } : named ? { runs: [of(2, state)] } : { runs: [of(2, state)], next: fixtureId("exec", 2) } }),
+  });
+  const view = automation(on);
+  const made = await shown(view);
+  const runs = made.classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Runs") as Page;
+  const states = () => runs.classed("row").map((row) => row.classed("pill")[0]?.textContent);
+  const asked = () => kernel.asked("run.list").length;
+  const wait = async () => {
+    at.mock.timers.tick(1000);
+    await turns();
+  };
+  const changes = (item: Json) => kernel.says("runs.changes", item, 1);
+  assert.deepEqual(states(), ["Parked"]);
+  // What the stream begins with is read once, when it has said all of it.
+  for (let n = 0; n < 5; n++) changes({ item: { refresh: true, data: { kind: "completed" } } });
+  await wait();
+  assert.equal(asked(), 1);
+  changes({ snapshot: { at: 1, revision: 1 } });
+  await wait();
+  assert.equal(asked(), 2);
+
+  runs.button("More").click();
+  await turns();
+  assert.deepEqual([states(), asked()], [["Parked", "Completed"], 3]);
+  // The question was answered elsewhere. However often that is said by then, both pages are read once.
+  state = "completed";
+  for (let n = 0; n < 5; n++) changes({ item: { refresh: false, data: { kind: "completed" } } });
+  await wait();
+  assert.deepEqual([states(), asked()], [["Completed", "Completed"], 5]);
+
+  // Whoever is at a row of the page keeps it until they leave it.
+  const [details] = runs.classed("row").map((row) => row.button("Details")) as [Page];
+  details.focus();
+  changes({ item: { refresh: false, data: { kind: "started" } } });
+  await wait();
+  assert.deepEqual([asked(), details.isConnected], [5, true]);
+  (document.body as unknown as Page).focus();
+  await wait();
+  assert.equal(asked(), 7);
+
+  // Other runs that are looked for are listed from their first page on.
+  const filter = runs.tagged("input")[0] as Page;
+  filter.value = "http";
+  filter.dispatch("change");
+  await turns();
+  assert.equal(asked(), 8);
+  // The page is left, and nothing more is read.
+  changes({ item: { refresh: false, data: { kind: "started" } } });
+  view.end?.();
+  await wait();
+  assert.deepEqual([asked(), kernel.reading.has("runs.changes")], [8, false]);
 });
 
 test("removing an entry names what is paused with it", async () => {
@@ -6069,6 +6286,39 @@ test("a source is built as the version its manifest names, and the page says how
   await wait();
   assert.equal(kernel.asked("entry.inspect").length, asked);
   view.end?.();
+});
+
+test("an entry's page is drawn with its new version as the build ends, and says that there is one where its person is at something", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const headings = (made: Page) => made.tagged("h2").map(({ textContent }) => textContent);
+  for (const isTyping of [false, true]) {
+    const home = writes("r:local.mine", { revision: 3 });
+    home.files.set("src/lib.rs", "a");
+    const { ground: on } = await ground(home.answers);
+    const view = entry(on, "r:local.mine");
+    const made = await shown(view);
+    await fill(made, "Build this", {});
+    await turns();
+    assert.equal(headings(made)[0], "Not built yet");
+    if (isTyping) {
+      const fresh = form(made, "New file");
+      fresh.open = true;
+      (fresh.tagged("textarea")[0] as Page).value = "what I wrote";
+    }
+    Object.assign(home.state, { origin: "built", versions: [{ version: "0.1.0", digest: fixtureDigest(1), origin: "built", stored_at: 1 }], build: { ...home.state.build, state: "built" } });
+    at.mock.timers.tick(3000);
+    await turns();
+    if (isTyping) {
+      assert.equal(headings(made)[0], "Built");
+      assert.match(made.textContent, /Version 0\.1\.0 is built\./);
+      assert.equal(form(made, "New file").tagged("textarea")[0]?.value, "what I wrote");
+      made.button("Show it").click();
+      await turns();
+    }
+    assert.ok(!headings(made).includes("Not built yet") && !headings(made).includes("Built"));
+    assert.ok(rowOf(made, "0.1.0").button("Use this version"));
+    view.end?.();
+  }
 });
 
 test("a build is of what is saved: what is not is said, and is saved and built at one press", async () => {
@@ -6709,7 +6959,8 @@ test("a version of one's own is published by a second press at its button, to th
   const made = await shown(entry(on, "r:alice.weather"));
   assert.equal(offered(made), 1);
   // Two digests stand there, and each says what it is of.
-  assert.deepEqual(made.tagged("span").map(({ textContent }) => textContent).filter((said) => said.startsWith("Stored as")), [`Stored as ${stored.slice(0, 19)}…`, `Stored as ${stored.slice(0, 19)}…`]);
+  assert.deepEqual(made.tagged("span").map(({ textContent }) => textContent).filter((said) => said.startsWith("Stored here as")), [`Stored here as ${stored.slice(0, 19)}…`, `Stored here as ${stored.slice(0, 19)}…`]);
+  assert.deepEqual([made, domain, local].map(({ textContent }) => textContent.includes("A release has another digest of its own.")), [true, true, true]);
   const publish = made.tagged("button").find(({ textContent }) => textContent === "Publish this") as Page;
   const note = () => made.classed("asks").map(({ textContent }) => textContent).join("");
   const press = async () => (publish.click(), settle());
@@ -6719,7 +6970,7 @@ test("a version of one's own is published by a second press at its button, to th
   // The first press sends nothing: it reads where the release would go, and says at the button the registry, the version, the release's whole digest and what cannot be taken back.
   await press();
   assert.deepEqual([looked(), sent()], [[{ entry: "r:alice.weather:1.0.0", release: {} }], []]);
-  assert.equal(note(), `Make it public: press againVersion 1.0.0 goes to ${at} as ${digest}, unsigned. That is the release’s digest. Anyone can get it from the registry, and what they got cannot be taken back. Your CYFR asks you to sign for it, on a card that says the same.`);
+  assert.equal(note(), `Make it public: press againVersion 1.0.0 goes to ${at} as ${digest}, unsigned. That is the release’s digest. Anyone can get it from the registry, and what they got cannot be taken back. Your CYFR asks you to sign for it, on a card that says the same. Everyone can read its name, its description and the rest of its manifest, its functions and its WIT, and gets the program. Its source stays here. To publish it signed, hold your namespace to your key first, in Settings, under Registries.`);
   await press();
   assert.deepEqual(sent(), [{ entry: "r:alice.weather:1.0.0", registry: at, digest }]);
   assert.ok(made.textContent.includes(`Version 1.0.0 is public at ${at} as ${digest}. You sent no signature this time.`));
@@ -6738,7 +6989,7 @@ test("a version of one's own is published by a second press at its button, to th
   const bundle = '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json"}';
   (field() as Page).value = ` ${bundle} `;
   await press();
-  assert.equal(note(), `Make it public: press againVersion 1.0.0 goes to ${at} as ${digest}, with your signature beside it. That is the release’s digest. Anyone can get it from the registry, and what they got cannot be taken back. Your CYFR asks you to sign for it, on a card that says the same.`);
+  assert.equal(note(), `Make it public: press againVersion 1.0.0 goes to ${at} as ${digest}, with what you pasted as its signature, which is checked before anything is sent. That is the release’s digest. Anyone can get it from the registry, and what they got cannot be taken back. Your CYFR asks you to sign for it, on a card that says the same. Everyone can read its name, its description and the rest of its manifest, its functions and its WIT, and gets the program. Its source stays here.`);
   // What the home refuses of a signature is said in a publisher's words, and the signature stays to be mended.
   refuses = refusal("signature_refused", "This is not signed by the key its namespace is held to.", "forbidden");
   await press();
@@ -6780,7 +7031,6 @@ test("a version of one's own is published by a second press at its button, to th
   assert.ok(made.textContent.includes("Your CYFR asks you to sign for this. It is published once you do."));
   for (const [reason, says] of [
     ["destination_mismatch", "is not sent to publish"],
-    ["registry_credential_missing", "Publishing needs a publishing key."],
     ["signature_not_published", "its signature is not beside it yet. Publish it again to finish."],
     ["release_not_taken", "The registry took this version down"],
     ["signature_unknown", "whether that is beside it is not known. Publish it again to make sure."],
@@ -6794,6 +7044,41 @@ test("a version of one's own is published by a second press at its button, to th
     await press();
     assert.ok(made.textContent.includes(says), reason);
   }
+
+  // Where there is no key, the way to one stands under the versions, as an address to press, whichever press met it.
+  const missing = refusal("registry_credential_missing", "The home's own words.");
+  const keyless = async () => {
+    await turns();
+    assert.deepEqual([note(), made.textContent.includes("Publishing needs a publishing key. For registry.cyfr.run, make one at cyfr.run/account/publishing; for another registry, make it there.")], ["", true]);
+    kernel.hosted.length = 0;
+    made.button("cyfr.run/account/publishing").click();
+    assert.deepEqual(kernel.hosted, [["open_link", "https://cyfr.run/account/publishing"]]);
+  };
+  refuses = missing;
+  await press();
+  await press();
+  await keyless();
+  const fresh = await ground({ "entry.inspect": ({ release: looks }: Json) => (looks ? missing : { entry: { entry: "r:alice.weather", versions: [{ version: "1.0.0", digest: stored, origin: "built", stored_at: 1 }] } }) });
+  const none = await shown(entry(fresh.ground, "r:alice.weather"));
+  none.button("Publish this").click();
+  await turns();
+  assert.deepEqual([none.classed("asks").length, none.button("cyfr.run/account/publishing").textContent], [0, "cyfr.run/account/publishing"]);
+});
+
+test("before a scroll is published its page says that every file in it can be read", async () => {
+  const { ground: on } = await ground({
+    "entry.inspect": ({ release: looks, entry: named }: Json) => (looks ? { release: { entry: named, registry: "https://registry.cyfr.run", digest: fixtureDigest(1), to_sign: false } } : { entry: { entry: "s:alice.pack", active: "1.0.0", versions: [{ version: "1.0.0", digest: fixtureDigest(1), origin: "built", stored_at: 1 }] } }),
+  });
+  const made = await shown(entry(on, "s:alice.pack"));
+  made.button("Publish this").click();
+  await settle();
+  const says = made.classed("asks")[0]?.textContent ?? "";
+  assert.ok(says.includes("the rest of its manifest, and every file in it.") && !says.includes("source"), says);
+});
+
+test("whoever's key a registry refuses is told that what is public needs none", async () => {
+  const { ground: on } = await ground({ ...chosen([], [], ["https://registry.cyfr.run"]), "registry.search": refusal("registry_refused", "The home's own words.") });
+  assert.ok((await shown(entries(on))).textContent.includes("The registry refused the credential chosen for it. Choose another for it in Settings, under Registries, or none, which is enough for what is public."));
 });
 
 test("every reason a registry is refused for is told with what to do, and in the home's words where no catalog file has it", async () => {

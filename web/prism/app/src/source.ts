@@ -129,8 +129,16 @@ interface Edit {
   revision: number;
 }
 
+/** What the page of an entry does as a build of it ends. */
+interface Ends {
+  /** Whether its person is at something on the page that would be lost if it was drawn again. */
+  isBusy(): boolean;
+  /** `entry` is built, and the page stays as it is. */
+  built(entry: string): void;
+}
+
 /** The parts of the page of the entry `named` that are about its source. `again` reads the entry again and draws its page. */
-export function source(ground: Ground, page: Page, named: string, again: () => Promise<void>) {
+export function source(ground: Ground, page: Page, named: string, again: (isAsked?: boolean) => Promise<void>, ends: Ends) {
   const { kernel } = ground;
   let over = false;
   /** The entry itself, whatever it was asked for by. */
@@ -239,7 +247,7 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
     "build.compile",
     isReagent ? [{ name: "libraries", optional: true, about: "Two reagents at most, each at one version.", make: () => rows(libraries(ground), [], { adds: "Add a reagent" }) }] : [],
     ({ libraries = [] }) => ({ entry: own, ...(libraries.length > 0 ? { libraries: libraries.map(exactly) } : {}) }),
-    again,
+    () => again(),
     undefined,
     undefined,
     {
@@ -331,13 +339,13 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
   const logged = el("pre", { class: "log", hidden: "" });
   /** The build whose log is there, or is to be. */
   let logOf: string | undefined;
-  /** Shows what `build` said, from its start. */
-  async function log(build: string): Promise<void> {
+  /** Shows what `build` said, from its start, and `says` why it could not be read. */
+  async function log(build: string, says = (sentence: string) => page.say(sentence)): Promise<void> {
     logOf = build;
     const said: string[] = [];
     for (let from: number | undefined = 0; from !== undefined; ) {
       const start: number = from;
-      const answer = await page.does(() => kernel.call("entry.inspect", { entry: named, log: build, ...(start > 0 ? { from: start } : {}) }));
+      const answer = await page.does(() => kernel.call("entry.inspect", { entry: named, log: build, ...(start > 0 ? { from: start } : {}) }), undefined, says);
       if (over || logOf !== build || !answer || !("log" in answer)) return;
       said.push(answer.log.text);
       from = answer.log.next;
@@ -349,7 +357,7 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
   let waits: ReturnType<typeof setTimeout> | undefined;
   /** Which build is followed: the one before it is not any more. */
   let followed = 0;
-  /** How the last build stands, asked again until it has ended: what else is on the page stays as it is. */
+  /** How the last build stands, asked again until it has ended. Then the page is drawn again with what it made, unless its person is at something there. */
   function building(build: Build): HTMLElement {
     clearTimeout(waits);
     const mine = ++followed;
@@ -360,7 +368,7 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
       logged.replaceChildren();
     }
     const state = el("span", { role: "status" }, stands(build));
-    const look = button("Show the new version", again, { hidden: "" });
+    const look = button("Show the new version", () => again(), { hidden: "" });
     const follow = async () => {
       const now = (await find(ground, named).catch(() => undefined))?.build;
       if (over || mine !== followed) return;
@@ -368,7 +376,10 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
       if (now) state.textContent = stands(now);
       if (!now || goesOn(now)) return void (waits = setTimeout(follow, ASKED_EVERY));
       look.hidden = now.state !== "built";
-      if (now.reason === "failed") await log(build.build);
+      if (now.reason === "failed") await log(build.build, (sentence) => page.notes(sentence));
+      if (now.state !== "built") return;
+      if (ends.isBusy()) ends.built(now.entry);
+      else await again(false);
     };
     if (goesOn(build)) waits = setTimeout(follow, ASKED_EVERY);
     return part("Last build", row(build.entry, state, button("Log", () => log(build.build)), look), logged);

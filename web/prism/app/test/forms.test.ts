@@ -380,6 +380,7 @@ test("a draft and what stands in its way outlast the rows around them being read
   await rest();
   assert.deepEqual([rows(), stands()], [2, [true, "My draft.", "There is a a.txt"]]);
   view.button("Use 0.6.0").click();
+  view.button("Use 0.6.0: press again").click();
   await rest();
   assert.deepEqual([rows(), stands()], [1, [true, "My draft.", "There is a a.txt"]]);
 });

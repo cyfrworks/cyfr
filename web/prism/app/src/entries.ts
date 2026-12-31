@@ -30,10 +30,18 @@ const isMine = (origin: Origin) => origin === "built" || origin === "forked";
 const LOCAL_STAYS = "What is called local never leaves this CYFR. To publish it, make a copy of your own under your namespace below: yourname.thing in the place of local.thing.";
 /** Where a version of an entry came from. */
 const CAME: Record<Origin, string> = { seed: "came with CYFR", built: "built here", pulled: "from a registry", forked: "made from another" };
+/** A part of a name. */
+const LABEL = "[a-z0-9](?:[a-z0-9-]*[a-z0-9])?";
+const IS_LABEL = new RegExp(`^${LABEL}$`);
+/** An entry's whole name, without a version. */
+const IS_NAME = new RegExp(`^[rst]:${LABEL}(?:\\.${LABEL})+$`);
+/** Where a person makes a key to publish with at CYFR's own registry. */
+const KEYS = "cyfr.run/account/publishing";
+/** The guide to writing a reagent, which is in the scroll that comes with CYFR. */
+const GUIDE = { entry: "s:local.cyfr", file: "skills/builder/references/reagent-guide.md" };
 /** What publishing is refused for, in a publisher's words where a reason is told otherwise to whoever gets an entry, or is in no catalog. */
 const UNPUBLISHED: Record<string, string> = {
   destination_mismatch: "The credential chosen for this registry is not sent to publish. Store a publishing key under Credentials, as a registry login that is a publishing key, and choose it in Settings, under Registries.",
-  registry_credential_missing: "Publishing needs a publishing key. Make one at the registry, store it under Credentials as a registry login that is a publishing key, and choose it in Settings, under Registries.",
   // The same call again, where the first is still at work or its answer was kept nowhere: what became of it is the registry's to say.
   answer_lost: "Whether this was published is not known. Look whether the registry has this version before you publish it again.",
   call_in_progress: "Your CYFR is still publishing this. Look whether the registry has this version in a minute, before you publish it again.",
@@ -41,6 +49,8 @@ const UNPUBLISHED: Record<string, string> = {
   signature_missing: "Paste the signature first: this namespace is held to a key here.",
   signature_refused: "This signature is not by the key the namespace is held to, or not of this digest. Sign the digest shown here with that key.",
 };
+/** Whether publishing was refused for want of a key. */
+const isKeyless = (error: unknown) => error instanceof Refused && error.refusal.reason === "registry_credential_missing";
 const unpublished = (error: unknown): string => (error instanceof Refused ? (UNPUBLISHED[error.refusal.reason] ?? why(error, "")) : "That could not be published.");
 /** The two lines that sign the release of `digest` with a key of its person's own, outside CYFR: an in-toto statement of the digest, and `cosign` over it. */
 const signs = (digest: string): string =>
@@ -53,10 +63,27 @@ const REMOVED = "Removes every stored version of this entry, its source, its bui
 const REMOVED_UNBUILT = "Removes its source, its builds and every approval you gave for it.";
 /** Said where a version is another than the one whose files were being read. */
 const REMADE = "This version was removed and made again meanwhile. This is what it holds now.";
+/** What changing the defaults of an entry comes to beside that, where a release still chooses its version. */
+const CHOSEN = "From then on you choose its versions: a new one is offered, and no release changes it by itself.";
+/** What becomes of what was always allowed an entry as another version of it is chosen. */
+const ALLOWED = "What you always allowed it goes on. What this version asks for beyond that, it asks you.";
+/** What is public of a release, by the kind of its entry. */
+const PUBLIC: Record<string, string> = {
+  r: "Everyone can read its name, its description and the rest of its manifest, its functions and its WIT, and gets the program. Its source stays here.",
+  s: "Everyone can read its name, its description and the rest of its manifest, and every file in it.",
+  t: "Everyone can read its name, its description and the rest of its manifest, and gets its pages.",
+};
 /** What a copy of an entry is, by the kind of entry. */
 const COPIED = "It has a name of your own and stays as it is until you change it.";
 const COPIED_REAGENT = "It has a name of your own and does what this one does. A copy brings no source: to change what it does, you write its source.";
 const at = (entry: string, version: string) => `${unversioned(entry)}:${version}`;
+const versionOf = (entry: string) => entry.slice(entry.lastIndexOf(":") + 1);
+/** The whole name of what a person calls their copy of `entry`: of its kind, where they wrote none. */
+function wholly(entry: string, called: string): string {
+  const name = called.includes(":") ? called : `${entry[0]}:${called}`;
+  if (!IS_NAME.test(name)) throw new Missing("Write a name like yourname.thing, or local.thing for one that stays here, with lowercase letters, digits and hyphens and no version.");
+  return name;
+}
 
 /** What of `defaults` may be changed, and how that is written. */
 function changeable(defaults: Record<string, unknown>): string {
@@ -114,7 +141,8 @@ export function entries(ground: Ground): View {
   const pull = page.form("entry.pull", [{ name: "entry", like: "Entry reference and version" }, { name: "registry", optional: true, like: "https://registry.example" }], ({ entry, registry }) => ({ entry, ...(registry ? { registry } : {}) }), (done) => (got(page, done), found.again()), "Get an entry from a registry");
   pull.classList.add("primary");
   const own = ({ kind, name }: Record<string, string>) => {
-    if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(name ?? "")) throw new Missing("A name has lowercase letters, digits and hyphens, as in my-thing.");
+    if (/[.:@]/.test(name ?? "")) throw new Missing("What you write here is called local.my-thing: give the last part alone. To have it under a name of your own, build it first, then use Make your own on its page.");
+    if (!IS_LABEL.test(name ?? "")) throw new Missing("A name has lowercase letters, digits and hyphens, as in my-thing.");
     return `${kind}:local.${name}`;
   };
   let begun = "";
@@ -155,7 +183,7 @@ export function entries(ground: Ground): View {
       "div",
       { class: "page-columns" },
       el("div", {},
-        part("Installed entries", el("p", { class: "quiet" }, "A reagent is a small program that CYFR runs for you. A scroll is a set of instructions for a program that your Aqua thinks with."), el("div", { class: "acts filter-bar", role: "group", "aria-label": "Filter entries" }, text, kind), found.element),
+        part("Installed entries", el("p", { class: "quiet" }, "A reagent is a small program that CYFR runs for you. A scroll is a set of instructions for a program that your Aqua thinks with."), el("p", { class: "quiet" }, button("How to write a reagent", () => go({ page: "entries", ...GUIDE }), { class: "link" })), el("div", { class: "acts filter-bar", role: "group", "aria-label": "Filter entries" }, text, kind), found.element),
         published(page, () => found.again()),
       ),
       part("Toolchains", toolchains.element),
@@ -173,7 +201,8 @@ const HELPS = {
   },
 };
 
-export function entry(ground: Ground, named: string): View {
+/** The page of the entry `named`, with its `file` open where it is a scroll. */
+export function entry(ground: Ground, named: string, file?: string): View {
   const { kernel, go } = ground;
   const page = new Page(ground, named);
   const about = el("div", { class: "detail-content" }, el("p", { class: "quiet", role: "status" }, "Reading the entry…"));
@@ -193,26 +222,51 @@ export function entry(ground: Ground, named: string): View {
     }
     return (used?.manifest as { defaults?: Record<string, unknown> } | undefined)?.defaults ?? {};
   };
-  const read = async () => {
+  /** What an entry that is not in use says of itself in its newest version, before that is chosen. */
+  const newest = async ({ entry, described, versions }: Inspected, say: (sentence: string) => void): Promise<Inspected["described"]> => {
+    const [latest] = versions;
+    if (described || !latest) return described;
+    const answer = await page.does(() => kernel.call("entry.inspect", { entry: at(entry, latest.version) }), "What it says of itself could not be read. Open the page again to see it.", say);
+    return answer && "entry" in answer ? answer.entry.described : undefined;
+  };
+  /** Reads the entry and draws its page. Why it could not is said in sight where its person `isAsked` for. */
+  const read = async (isAsked = true) => {
     const mine = ++readings;
     const isLast = () => !over && mine === readings;
-    const say = (sentence: string) => void (isLast() && page.say(sentence));
+    const say = (sentence: string) => void (isLast() && (isAsked ? page.say(sentence) : page.notes(sentence)));
     const answer = await page.does(() => kernel.call("entry.inspect", { entry: named }), "This entry could not be read.", say);
     if (!isLast()) return;
     if (answer && "entry" in answer) {
       const offered = await defaults(answer.entry, say);
+      const says = await newest(answer.entry, say);
       if (!isLast()) return;
-      about.replaceChildren(...drawn(answer.entry, offered));
+      about.replaceChildren(...drawn(answer.entry, offered, says));
       shown = true;
     } else if (!shown) {
-      about.replaceChildren(button("Try again", read));
+      about.replaceChildren(button("Try again", () => read()));
     }
   };
-  const written = source(ground, page, named, () => read());
+  const again = () => read();
   const input = (fields: object) => fields as Record<string, unknown>;
 
   /** Where a release that has to be signed says how, and takes its signature. */
   const signing = el("div", { class: "signing" });
+  /** What is said first of an entry that has no version. */
+  const unbuilt = el("div", {});
+  const written = source(ground, page, named, read, {
+    isBusy: () => page.isFilledIn || signing.children.length > 0,
+    built(entry) {
+      unbuilt.replaceChildren(part("Built", el("p", { class: "quiet" }, `Version ${versionOf(entry)} is built.`), el("div", { class: "acts" }, button("Show it", again))));
+    },
+  });
+  /** Says how one comes to a key to publish with, where there is none. */
+  const keyless = () => {
+    signing.replaceChildren(el("p", { role: "status" },
+      "Publishing needs a publishing key. For registry.cyfr.run, make one at ",
+      button(KEYS, () => ground.asks.open(`https://${KEYS}`), { class: "link" }),
+      "; for another registry, make it there. Store it under Credentials as a registry login that is a publishing key, and choose it in Settings, under Registries."));
+    signing.scrollIntoView({ block: "nearest" });
+  };
   /**
    * A button that publishes a version of its person's own. Its first press sends nothing: the home says where the
    * release would go and what it hashes to. The second asks for that digest to be published, which its person signs
@@ -239,8 +293,8 @@ export function entry(ground: Ground, named: string): View {
       field.focus();
     };
     const look = async (): Promise<Found<Shown>> => {
-      const asked = await kernel.call("entry.inspect", { entry: named, release: {} }).catch((error: unknown) => ({ trouble: unpublished(error) }));
-      if ("trouble" in asked) return asked;
+      const asked = await kernel.call("entry.inspect", { entry: named, release: {} }).catch((error: unknown) => (isKeyless(error) ? { instead: keyless } : { trouble: unpublished(error) }));
+      if ("trouble" in asked || "instead" in asked) return asked;
       if (!("release" in asked)) return { trouble: "That could not be read. Nothing was published." };
       const { registry, digest, to_sign } = asked.release;
       const signed = waits?.field.isConnected ? waits : undefined;
@@ -256,7 +310,7 @@ export function entry(ground: Ground, named: string): View {
       }
       if (signed && signed.digest !== digest) return { instead: () => asks(digest, `Version ${version} is another release by now${pasted === "" ? "" : ", so what you pasted signs the one before and was taken out"}. Sign this one with the key the namespace is held to, on your own machine:`) };
       if (to_sign && pasted === "") return { instead: () => asks(digest, `Version ${version} is signed before it is published: this namespace is held to a key here. Sign it with that key, on your own machine:`) };
-      const comes = `Version ${version} goes to ${registry} as ${digest}${to_sign ? ", with your signature beside it" : ", unsigned"}. That is the release’s digest. ${words("entry.publish").sentence} Your CYFR asks you to sign for it, on a card that says the same.`;
+      const comes = `Version ${version} goes to ${registry} as ${digest}${to_sign ? ", with what you pasted as its signature, which is checked before anything is sent" : ", unsigned"}. That is the release’s digest. ${words("entry.publish").sentence} Your CYFR asks you to sign for it, on a card that says the same. ${PUBLIC[named.charAt(0)]}${to_sign ? "" : " To publish it signed, hold your namespace to your key first, in Settings, under Registries."}`;
       return { label: "Make it public", seen: { registry, digest, ...(to_sign ? { signature: pasted } : {}) }, comes };
     };
     const run = async ({ registry, digest, signature: signed }: Shown) => {
@@ -268,6 +322,7 @@ export function entry(ground: Ground, named: string): View {
         signing.replaceChildren();
         page.feedback(`Version ${version} is public at ${done.published.registry} as ${done.published.digest}${done.published.signed ? ", with its signature beside it." : ". You sent no signature this time."}`);
       } catch (error) {
+        if (isKeyless(error)) return keyless();
         // It is signed for on the kernel's card, which says what comes of it once that is done.
         page.say(error instanceof Refused && error.refusal.class === "confirmation_required" ? "Your CYFR asks you to sign for this. It is published once you do." : unpublished(error));
       }
@@ -275,47 +330,52 @@ export function entry(ground: Ground, named: string): View {
     return sure("Publish this", run, { look, reads: "Reading what would be public…" });
   }
 
-  function drawn(inspected: Inspected, defaults: Record<string, unknown>): HTMLElement[] {
+  function drawn(inspected: Inspected, defaults: Record<string, unknown>, says: Inspected["described"]): HTMLElement[] {
     const { entry, active, offered, follows, origin, described, versions, changes, unused } = inspected;
     const using = active ? at(entry, active) : undefined;
     // One that is not built yet says what to do itself, and of a tincture there is nothing to do first.
     const kind = versions.length === 0 || isTincture(entry) ? undefined : isScroll(entry) ? "scroll" : "reagent";
     page.helps(kind && HELPS[kind][active === undefined ? "unused" : "used"]);
+    /** Has `version` used from now on. Where another one is, that says first what becomes of what was allowed: a scroll asks for nothing, so nothing was allowed it. */
+    const uses = (version: string, label?: string) => page.act("entry.activate", { entry: at(entry, version) }, again, label, active === undefined || isScroll(entry) ? undefined : ALLOWED);
     const stored = versions.map(({ version, digest, origin, stored_at }) => row(
       version,
       el("span", { class: "metadata" },
         version === active && pill("In use"),
         el("span", {}, CAME[origin]),
         el("span", { class: "numeric" }, when(stored_at)),
-        el("span", {}, "Stored as ", el("code", { title: digest }, `${digest.slice(0, 19)}…`)),
+        el("span", {}, "Stored here as ", el("code", { title: digest }, `${digest.slice(0, 19)}…`)),
       ),
       isScroll(entry) && button("Its files", () => reader.replaceChildren(held(at(entry, version)))),
-      version !== active && page.act("entry.activate", { entry: at(entry, version) }, read),
+      version !== active && uses(version),
       isMine(origin) && !isLocal(entry) && publishes(at(entry, version), version),
     ));
     // It was written, and never built.
     const isUnbuilt = versions.length === 0 && origin === undefined;
-    const parts = isUnbuilt ? [part("Not built yet", el("p", { class: "quiet" }, "It is used once you built it and chose the version. “Build this” is under Source."))] : [
+    if (isUnbuilt) unbuilt.replaceChildren(part("Not built yet", el("p", { class: "quiet" }, "It is used once you built it and chose the version. “Build this” is under Source.")));
+    const parts: HTMLElement[] = isUnbuilt ? [unbuilt] : [
       part(
         "Active version",
         facts({ version: active ?? "—", newer: offered, follows, where_from: origin && CAME[origin] }),
-        offered !== undefined && page.act("entry.activate", { entry: at(entry, offered) }, read, `Use ${offered}`),
+        offered !== undefined && uses(offered, `Use ${offered}`),
       ),
-      part("Versions", el("div", { class: "rows" }, ...stored, stored.length === 0 && el("p", { class: "quiet" }, "No versions are stored.")), isLocal(entry) && versions.some(({ origin }) => isMine(origin)) && el("p", { class: "quiet" }, LOCAL_STAYS), signing),
+      part("Versions", el("div", { class: "rows" }, ...stored, stored.length === 0 && el("p", { class: "quiet" }, "No versions are stored.")), versions.some(({ origin }) => origin === "pulled" || (isMine(origin) && !isLocal(entry))) && el("p", { class: "quiet" }, "A release has another digest of its own."), isLocal(entry) && versions.some(({ origin }) => isMine(origin)) && el("p", { class: "quiet" }, LOCAL_STAYS), signing),
     ];
     if (isScroll(entry)) {
       opened++;
-      reader.replaceChildren(...(described ? [held(at(entry, described.version))] : []));
+      const version = described?.version ?? (file === undefined ? undefined : versions[0]?.version);
+      reader.replaceChildren(...(version === undefined ? [] : [held(at(entry, version), file === undefined ? undefined : { path: file })]));
+      file = undefined;
       parts.push(reader);
     }
-    if (described) parts.push(part("What it says of itself", facts(described.manifest)));
+    if (says) parts.push(part(described ? "What it says of itself" : `What ${says.version} says of itself`, facts(says.manifest)));
     if (changes) {
       const idle = (unused ?? []).map(({ default: name, address, version }) => el("p", { class: "quiet" },
         `Version ${active}, which is in use, ${address ? `does not send to your ${name}: it has an address of its own` : `does not use your ${name}`}. ${version ? `Version ${version} does${address ? " send there" : ""}.` : address ? "No version here can send to what you wrote. Write https:// and the name of a host, with a path if it needs one, and no port." : "No version here does."}`));
       parts.push(part("Changed defaults", facts(changes), ...idle));
     }
-    if (using && (Object.keys(defaults).length > 0 || changes)) parts.push(page.form("entry.activate", [{ name: "changes", kind: "json", value: changes ? JSON.stringify(changes, null, 2) : "{}" }], ({ changes }) => ({ entry: using, changes }), read, "Change its defaults", changeable(defaults), { of: () => entry }));
-    if (using) parts.push(page.form("entry.deactivate", [], () => ({ entry }), read, undefined, SWITCHED_OFF, { of: () => entry }));
+    if (using && (Object.keys(defaults).length > 0 || changes)) parts.push(page.form("entry.activate", [{ name: "changes", kind: "json", value: changes ? JSON.stringify(changes, null, 2) : "{}" }], ({ changes }) => ({ entry: using, changes }), again, "Change its defaults", `${changeable(defaults)}${follows === "release" ? ` ${CHOSEN}` : ""}`, { of: () => entry }));
+    if (using) parts.push(page.form("entry.deactivate", [], () => ({ entry }), again, undefined, SWITCHED_OFF, { of: () => entry }));
     if (using && !isTincture(entry) && !isScroll(entry)) {
       parts.push(page.form("run.start", [{ name: "function", like: "api#fetch" }, { name: "input", kind: "json", value: "{}" }], ({ function: called, input: given }) => ({ entry: using, function: called, input: input(given) }), ({ started }) => go({ page: "automation", run: started.run }), undefined, undefined, { of: () => entry, ended: () => "The run was started." }));
       const functions = el("div", {});
@@ -326,7 +386,7 @@ export function entry(ground: Ground, named: string): View {
       parts.push(part("Functions", button("Show its functions", show), functions));
     }
     const copied = using ?? (versions[0] && at(entry, versions[0].version));
-    if (copied) parts.push(page.form("entry.fork", [{ name: "into", like: `${entry[0]}:local.mine` }], ({ into }) => ({ entry: copied, into }), ({ forked }) => go({ page: "entries", entry: forked.entry }), undefined, isTincture(entry) || isScroll(entry) ? COPIED : COPIED_REAGENT, { of: () => entry }));
+    if (copied) parts.push(page.form("entry.fork", [{ name: "into", like: "yourname.thing" }], ({ into }) => ({ entry: copied, into: wholly(entry, into) }), ({ forked }) => go({ page: "entries", entry: forked.entry }), undefined, isTincture(entry) || isScroll(entry) ? COPIED : COPIED_REAGENT, { of: () => entry }));
     parts.push(...written.draw(inspected));
     parts.push(part("Remove entry", el("p", { class: "quiet" }, isUnbuilt ? REMOVED_UNBUILT : REMOVED), !isUnbuilt && !isScroll(entry) && started(entry), page.act("entry.remove", { entry }, () => go({ page: "entries" }))));
     return parts;
@@ -350,8 +410,8 @@ export function entry(ground: Ground, named: string): View {
   let over = false;
   /** Which of the readers that were opened is the last: whatever another one asked for is dropped. */
   let opened = 0;
-  /** The files of `version`, and the one at `again` open, where it was being read as the version became another. */
-  function held(version: string, again?: string): HTMLElement {
+  /** The files of `version`, and the one that `opens` open, with a `note` where it was being read as the version became another. */
+  function held(version: string, opens?: { path: string; note?: string }): HTMLElement {
     const mine = ++opened;
     pictures.end();
     /** Which files these are: a version that was removed and made again has others. */
@@ -369,7 +429,7 @@ export function entry(ground: Ground, named: string): View {
       const isWanted = () => !over && mine === opened && read === reading;
       const file = await whole(kernel, page, version, path, isWanted, digest);
       if (!file || !isWanted()) return;
-      if (file === "changed") return reader.replaceChildren(held(version, path));
+      if (file === "changed") return reader.replaceChildren(held(version, { path, note: REMADE }));
       pictures.end();
       shown.replaceChildren(el("h3", {}, called), el("div", {}, ...preview(file, path, pictures, ground.asks)), el("div", { class: "acts" }, button("Close", close)));
       shown.hidden = false;
@@ -388,18 +448,18 @@ export function entry(ground: Ground, named: string): View {
         }
         const files = "entry" in answer ? answer.entry.described?.files : undefined;
         digest = files?.digest;
-        if (again !== undefined) void show(again, again, REMADE);
-        again = undefined;
+        if (opens) void show(opens.path, opens.path, opens.note);
+        opens = undefined;
         return { items: files?.files ?? [], next: files?.more ? files.files.at(-1)?.path : undefined };
       },
       (file, _, called) => row(called, bytes(file.bytes), button("Read", () => show(file.path, called))),
       "This version holds no files.",
       ({ path }) => [path, path],
     );
-    return part(`Files of ${version.slice(version.lastIndexOf(":") + 1)}`, list.element, shown);
+    return part(`Files of ${versionOf(version)}`, list.element, shown);
   }
 
-  void read();
+  void read(false);
   return {
     element: page.element,
     end() {

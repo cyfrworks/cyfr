@@ -214,7 +214,7 @@ export function workspace(transport: Transport): void {
       case "thread":
         return (threadShown = thread((threadHere = place.thread ?? threads.today), place.fresh));
       case "entries":
-        return place.entry ? entry(ground, place.entry) : entries(ground);
+        return place.entry ? entry(ground, place.entry, place.file) : entries(ground);
       case "automation":
         return place.run ? run(ground, place.run) : automation(ground);
       case "files":

@@ -7,7 +7,7 @@
 
 import type { Appearance } from "./appearance.ts";
 import { type Args, type Done, type Operation, words } from "./catalog.ts";
-import { type Child, type View, button, el, sure } from "./dom.ts";
+import { type Child, type View, button, el, focuses, sure } from "./dom.ts";
 import { help } from "./help.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import type { Posture } from "./layout.ts";
@@ -298,18 +298,31 @@ export class Page implements View {
     return this;
   }
 
+  /** Says why something its person pressed for was not done, in sight wherever on the page they pressed. */
   say(sentence: string): void {
+    this.notes(sentence);
+    if (sentence !== "") this.#trouble.scrollIntoView?.({ block: "nearest" });
+  }
+
+  /** Says why something was not done that the page did by itself. Its person may be reading anywhere on it, and is moved nowhere. */
+  notes(sentence: string): void {
     this.#feedback.textContent = "";
     this.#trouble.textContent = sentence;
   }
 
-  /** Acknowledges an action in the page's quiet status area. */
+  /** Acknowledges what its person did, in the page's quiet status area and in sight wherever on the page they pressed. */
   feedback(sentence: string): void {
     this.#trouble.textContent = "";
     this.#feedback.textContent = sentence;
+    if (sentence !== "") this.#feedback.scrollIntoView?.({ block: "nearest" });
   }
 
-  /** Acknowledges what its person asked for and is there now, with the way `on` to it, in sight wherever on the page they pressed. */
+  /** Whether its person has a form open on it, with what they may have typed there. */
+  get isFilledIn(): boolean {
+    return [...this.element.querySelectorAll<HTMLDetailsElement>(".form")].some(({ open }) => open);
+  }
+
+  /** Acknowledges what its person asked for and is there now, with the way `on` to it, in sight as any other. */
   arrived(sentence: string, on: HTMLElement): void {
     this.feedback("");
     this.#feedback.replaceChildren(`${sentence} `, on);
@@ -571,7 +584,7 @@ export class Page implements View {
     const close = () => {
       ends();
       folded.open = false;
-      summary.focus();
+      focuses(summary);
     };
     // No form element: a sandboxed page submits none.
     const filling = el("div", { class: "filling" }, ...made.map(({ field, label, element }) => {

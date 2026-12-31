@@ -29,6 +29,11 @@ export function button(label: string, run: () => unknown, attributes: Record<str
   return made;
 }
 
+/** Gives `element` the focus where the page has it. Under a card of its CYFR's it has not, and a page that takes it from there is closed. */
+export function focuses(element: HTMLElement): void {
+  if (document.hasFocus()) element.focus();
+}
+
 /** A button that is a picture: what it does is its name, and no text of the page's. */
 export function icon(name: string, picture: SymbolName, run: () => unknown): HTMLButtonElement {
   const made = button("", run, { class: "icon", "aria-label": name, title: name });
