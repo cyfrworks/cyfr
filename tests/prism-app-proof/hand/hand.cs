@@ -359,7 +359,8 @@ static class Hand
             var asked = JsonSerializer.Deserialize<string[]>(line)!;
             object answer;
             try { answer = new { did = Does(asked[0], asked[1..]) }; }
-            catch (Never why) { answer = new { never = why.Message }; }
+            // What Windows refuses is said as well, and it goes on.
+            catch (Exception why) when (why is Never or ExternalException or InvalidOperationException) { answer = new { never = why.Message }; }
             Console.WriteLine(JsonSerializer.Serialize(answer));
         }
     }

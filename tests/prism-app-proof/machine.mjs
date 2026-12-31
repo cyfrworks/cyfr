@@ -37,7 +37,7 @@ function archive(files) {
   };
   const folders = new Set(Object.keys(files).flatMap((name) => name.split("/").slice(0, -1).map((_, nth, parts) => parts.slice(0, nth + 1).join("/"))));
   for (const folder of [...folders].sort()) entry(folder, 0o040755);
-  for (const [name, data] of Object.entries(files)) entry(name, 0o100644, Buffer.from(data));
+  for (const [name, data] of Object.entries(files)) entry(name, name.endsWith(".sh") ? 0o100755 : 0o100644, Buffer.from(data));
   entry("TRAILER!!!", 0);
   return Buffer.concat(pieces);
 }
@@ -138,8 +138,10 @@ export async function machine({ folder, homes, directory, accounts, keeps }) {
     const pages = await accounts(tls, begins);
     const inside = {};
     const begun = [];
+    // All at once: one that is free again could be given twice.
+    const free = await ports(5 * homes.length);
     for (const [nth, { host, id }] of homes.entries()) {
-      const [world, steered, home, whole, edge] = await ports(5);
+      const [world, steered, home, whole, edge] = free.splice(0, 5);
       const said = await begins(`world-${nth}`, process.execPath, join(ROOT, "tests/slice-proof/world.mjs"), tls, join(ROOT, "contracts/vectors/directory_wire.json"), world, steered);
       const out = await door({ [directory]: pages, ...Object.fromEntries(OUTSIDE.map((name) => [name, world])) });
       doors.push(out);
@@ -159,6 +161,7 @@ export async function machine({ folder, homes, directory, accounts, keeps }) {
         }) });
     }
     files["tls/root.crt"] = root;
+    files["home.sh"] = await readFile(join(ROOT, "tests/prism-app-proof/machine/home.sh"));
     const front = await door({ [directory]: pages, ...inside }, 443);
     doors.push(front);
 
