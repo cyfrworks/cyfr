@@ -10,9 +10,10 @@ use opus::ports::Called;
 use prima::{Generation, MessageId, Refusal, Revision, RunId, ScopeSet, Seq, ThreadId, TurnId};
 use sanctum::{BegunBy, Place};
 
+use crate::engine::TURN_MS;
 use crate::messages;
 use crate::tables::{
-    Author, FenceRow, OPEN_FENCE, STEP_OF_RUN, StepRow, TURN, ThreadKind, TurnRow,
+    Author, FenceRow, LIVE_TURN, OPEN_FENCE, STEP_OF_RUN, StepRow, TURN, ThreadKind, TurnRow,
 };
 use crate::tiles::dated;
 
@@ -47,6 +48,18 @@ impl opus::ports::RunReaders for Readers {
         let run = run.to_string();
         let step: Option<StepRow> = rows.one(STEP_OF_RUN, [("run", Value::Text(&run))])?;
         Ok(step.is_some())
+    }
+
+    /// The turn that goes on in `thread` waits its hour, from when it began or
+    /// was last taken up.
+    fn waits_until(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        thread: ThreadId,
+    ) -> Result<Option<u64>, Refusal> {
+        let thread = thread.to_string();
+        let live: Option<TurnRow> = rows.one(LIVE_TURN, [("thread", Value::Text(&thread))])?;
+        Ok(live.map(|turn| turn.since.saturating_add(TURN_MS)))
     }
 
     /// A Daily one by its day, any other by its title, and one with somebody of the crew by

@@ -520,15 +520,26 @@ pub enum End {
     Refused { reason: BoundaryRefusal },
 }
 
-const OUT_OF_TIME: &str = "Execution timeout after ";
+const OUT_OF_TIME: &str = "Execution timeout";
 
-/// The sentence a runner closes a run in that it stopped at its budget of
-/// `budget_ms`. More may follow it.
-pub fn out_of_time(budget_ms: u64) -> String {
-    format!("{OUT_OF_TIME}{budget_ms}ms")
+/// The sentence a runner closes a run in that used up its own time, the
+/// `timeout_ms` of its assignment. More may follow it.
+pub fn out_of_time(timeout_ms: u64) -> String {
+    format!("{OUT_OF_TIME} after {timeout_ms}ms")
 }
 
-/// Whether `error` is that sentence. None of the others a runner has begins so,
+/// The same of a run that was over at its deadline: it waited for its person
+/// for so long that it had no more time, though it had not used up its own.
+pub fn waited_too_long() -> String {
+    format!("{OUT_OF_TIME}: it waited at cards for as long as a run may")
+}
+
+/// The same of a run that was over with the one that called it.
+pub fn caller_out_of_time() -> String {
+    format!("{OUT_OF_TIME}: the run that called it was out of time")
+}
+
+/// Whether `error` is one of those. None of the others a runner has begins so,
 /// whatever its guest does.
 pub fn is_out_of_time(error: &str) -> bool {
     error.starts_with(OUT_OF_TIME)
@@ -1685,7 +1696,9 @@ mod tests {
     #[test]
     fn a_run_out_of_time_is_known_by_its_sentence() {
         assert_eq!(out_of_time(1_000), "Execution timeout after 1000ms");
-        assert!(is_out_of_time(&out_of_time(1_000)));
+        for why in [out_of_time(1_000), waited_too_long(), caller_out_of_time()] {
+            assert!(is_out_of_time(&why), "{why}");
+        }
         let vectors = vectors("host_api");
         for case in vectors.cases("outcome_cases") {
             let Some(error) = case["outcome"]["error"].as_str() else {

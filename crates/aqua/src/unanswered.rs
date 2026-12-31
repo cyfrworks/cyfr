@@ -55,7 +55,8 @@ fn of(why: &Refusal) -> Unanswered {
         "program_no_room" => Unanswered::NothingRuns,
         // The Gate says the second, of a run it cannot say was started.
         "run_uncertain" | "answer_lost" => Unanswered::ModelUnsure,
-        "run_lapsed" => Unanswered::NobodyAllowed,
+        "run_lapsed" | "model_unanswered_by_person" => Unanswered::NobodyAllowed,
+        "model_denied_by_person" => Unanswered::SaidNo,
         "run_stopped" => Unanswered::RunStopped,
         "storage_depleted" => Unanswered::NoRoom,
         "session_ended" => Unanswered::ProgramFailed,

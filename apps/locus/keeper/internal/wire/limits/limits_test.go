@@ -17,6 +17,7 @@ type wireSections struct {
 	Version   json.RawMessage `json:"version"`
 	Durations json.RawMessage `json:"durations"`
 	Ceiling   json.RawMessage `json:"ceiling"`
+	AtCardsMs uint64          `json:"at_cards_ms"`
 }
 
 // The ceiling's timeout is the platform's, Prima.Limits.Ceiling's, and
@@ -33,6 +34,13 @@ func TestTheCeilingsTimeoutIsThePlatformsHardCeiling(t *testing.T) {
 	}
 	if ms, ok := Duration(CeilingTimeout); !ok || ms != 1_800_000 {
 		t.Fatalf("the ceiling's timeout reads as %d, %v", ms, ok)
+	}
+}
+
+// How long a run waits at cards is what the home gives its deadline for it.
+func TestARunWaitsAtCardsForAsLongAsTheHomeSays(t *testing.T) {
+	if said := wireVectors(t).AtCardsMs; said != AtCardsMs {
+		t.Fatalf("a run waits at cards for %d ms; the vector's %d", AtCardsMs, said)
 	}
 }
 

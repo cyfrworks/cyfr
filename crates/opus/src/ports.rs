@@ -250,6 +250,17 @@ pub trait RunReaders: Send + Sync {
     /// Whether anything of this athanor still waits for `run`.
     fn waits(&self, rows: &AthanorRead<'_, '_>, run: RunId) -> Result<bool, Refusal>;
 
+    /// By when whoever waits in `thread` for what they started there has waited
+    /// for as long as they do, as things stand: what they started is over with
+    /// them. None where nobody there waits.
+    fn waits_until(
+        &self,
+        _rows: &AthanorRead<'_, '_>,
+        _thread: ThreadId,
+    ) -> Result<Option<u64>, Refusal> {
+        Ok(None)
+    }
+
     /// What `thread`, one of this athanor's own, is called to its person, who
     /// is asked about a note in it. None where nobody has it.
     fn called(

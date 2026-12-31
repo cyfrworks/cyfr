@@ -32,7 +32,10 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
-use arca::{AthanorGrant, AthanorTx, HomeTx, Lane, ScopedRead, ScopedTx, StoreError, WriteTx};
+use arca::{
+    AthanorGrant, AthanorRead, AthanorTx, HomeTx, Lane, ScopedRead, ScopedTx, StoreError, Tx as _,
+    WriteTx,
+};
 use compendium::{Compendium, Moved, Need, Runnable};
 use prima::digest::Digest;
 use prima::json::{Value, object};
@@ -40,13 +43,14 @@ use prima::locus::envelope::Retry;
 use prima::locus::host_api::{CallFields, Callback, Pin};
 use prima::{Actor, CardId, Class, Generation, PersonId, Reason, Refusal, RunId, ScopeId};
 use sanctum::cards::{Allowed, Checked, Fact, Line, LineKind};
-use sanctum::{Execution, Reader, SHARE_USED_UP, Sanctum, asking};
+use sanctum::{Execution, Reader, SHARE_USED_UP, Sanctum, UNANSWERED, asking};
 
 use crate::core::run::Event;
 use crate::core::{self, Asked, Standing};
 use crate::locus::host::{Answer, Call, Presenter};
 use crate::locus::{LocusClient, read_attempt_id};
 use crate::places::{BUSY, CALL_WAITS, Place, Use};
+use crate::ports::RunReaders;
 use crate::runs::{
     Answered, EXPIRED, Ending, RUN_EVENTS, RunEnd, UncertainPost, settle, settle_anywhere,
     undecided,
@@ -145,6 +149,7 @@ fn answered<T, S>(answer: Answer) -> Result<T, Halt<S>> {
 struct Of {
     sanctum: Arc<Sanctum>,
     compendium: Arc<Compendium>,
+    readers: Arc<dyn RunReaders>,
     /// Who called, and by which nonce, as its header said and its keys
     /// signed.
     call: Arc<CallFields>,
@@ -271,24 +276,26 @@ impl Of {
         })
     }
 
-    /// Its run, as whoever decides a question of it is asked.
+    /// Its run, as whoever decides a question of it in `tx` is asked.
     fn asker<'a, 't, 'x>(
         &'a self,
+        tx: &WriteTx<'x>,
         live: &'a Live<'t, 'x>,
         runnable: &'a Runnable,
         looked: &'a Looked,
-    ) -> Asker<'a, 't, 'x> {
-        Asker {
+    ) -> Result<Asker<'a, 't, 'x>, Refusal> {
+        let (rows, ends) = (tx.read_athanor(&live.grant), live.attempt.deadline);
+        Ok(Asker {
             sanctum: &self.sanctum,
             rows: &live.rows,
             run: &live.run,
             person: live.attempt.person,
             fence: self.fence,
-            deadline: live.attempt.deadline,
+            until: asked_until(&*self.readers, &rows, &live.run, ends)?,
             runnable,
             holder: live.holder,
             looked,
-        }
+        })
     }
 
     /// Ends the run, and owes its worker service the word.
@@ -361,12 +368,33 @@ fn by_number(error: &'static str, ask_no: u64) -> Answer {
 /// already holds.
 fn standing_answer(standing: &Standing, ask_no: u64) -> Option<Answer> {
     Some(match standing {
-        Standing::Waiting => by_number("asked", ask_no),
+        // Whoever waits for the answer is told there that nobody gave one.
+        Standing::Waiting | Standing::Unanswered => by_number("asked", ask_no),
         Standing::Denied => by_number("line_denied", ask_no),
         Standing::Spent => by_number("spent", ask_no),
         Standing::Mismatch => by_number("call_mismatch", ask_no),
         Standing::Decide | Standing::Allowed(_) => return None,
     })
+}
+
+/// By when an answer to what `run` asks comes too late, though its person had
+/// their time: it is over at its `deadline`, however long it waited for answers,
+/// and with the turn it is of, if that is sooner. None of one that nobody
+/// watches: its card is left for its person, and outlasts it.
+pub(crate) fn asked_until(
+    readers: &dyn RunReaders,
+    rows: &AthanorRead<'_, '_>,
+    run: &rows::Run,
+    deadline: Option<u64>,
+) -> Result<Option<u64>, Refusal> {
+    if !run.origin.is_watched() {
+        return Ok(None);
+    }
+    let turn = run.thread.map(|thread| readers.waits_until(rows, thread));
+    Ok(deadline
+        .into_iter()
+        .chain(turn.transpose()?.flatten())
+        .min())
 }
 
 /// A run that asks, in the transaction its question is decided in.
@@ -376,8 +404,8 @@ struct Asker<'a, 't, 'x> {
     run: &'a rows::Run,
     person: PersonId,
     fence: Generation,
-    /// When its runner stops it, and so how long it waits for an answer.
-    deadline: Option<u64>,
+    /// By when an answer comes too late for it (`asked_until`).
+    until: Option<u64>,
     runnable: &'a Runnable,
     /// Whether its attempt was shown a credential, and what the teller has
     /// looked at for it.
@@ -425,7 +453,7 @@ fn asks(tx: &WriteTx<'_>, by: &Asker<'_, '_, '_>, guarded: Guarded) -> Result<Ve
         digest: question,
         kind,
         facts,
-        until: by.deadline,
+        until: by.until,
     };
     let (state, verdict) = match cards.check(tx, line)? {
         Checked::Allowed(allowed) => (Asked::Allowed(None), Verdict::Allowed(allowed)),
@@ -433,6 +461,9 @@ fn asks(tx: &WriteTx<'_>, by: &Asker<'_, '_, '_>, guarded: Guarded) -> Result<Ve
         // Nobody said no to it, so nothing is written down: whoever asks
         // under the number again is decided anew.
         Checked::Refused(why) if why.reason == SHARE_USED_UP => return Ok(Verdict::Refused(why)),
+        Checked::Refused(why) if why.reason == UNANSWERED => {
+            (Asked::Unanswered, Verdict::Refused(why))
+        }
         Checked::Refused(why) => (Asked::Denied, Verdict::Refused(why)),
     };
     rows::decide(rows, run.id, ask_no, &core::Line { digest, state })?;
@@ -452,10 +483,10 @@ fn asks(tx: &WriteTx<'_>, by: &Asker<'_, '_, '_>, guarded: Guarded) -> Result<Ve
 /// The permission of a guarded call, if it was given one now, and the pin
 /// its number already holds. A number that needs no decision is answered as
 /// it stands.
-fn decide(
-    tx: &WriteTx<'_>,
+fn decide<'x>(
+    tx: &WriteTx<'x>,
     of: &Of,
-    live: &Live<'_, '_>,
+    live: &Live<'_, 'x>,
     runnable: &Runnable,
     looked: &Looked,
     guarded: Guarded,
@@ -474,9 +505,10 @@ fn decide(
         guarded.kind,
         LineKind::Credential { .. } | LineKind::Secret { .. }
     );
-    match asks(tx, &of.asker(live, runnable, looked), guarded)? {
+    match asks(tx, &of.asker(tx, live, runnable, looked)?, guarded)? {
         Verdict::Allowed(allowed) => Ok((Some(allowed), None)),
         Verdict::Asked(_) => answered(by_number("asked", ask_no)),
+        Verdict::Refused(why) if why.reason == UNANSWERED => answered(by_number("asked", ask_no)),
         // Nobody said no: there is no credential to say it of.
         Verdict::Refused(why) if credential && why.class == Class::NotFound => {
             answered(match moved {
@@ -500,10 +532,10 @@ fn decide(
 /// The permission of a call that is made once: its number answers nothing
 /// more. One that was given its permission before, and did not use it, is
 /// spent too, since no permission is kept from one call to the next.
-fn once(
-    tx: &WriteTx<'_>,
+fn once<'x>(
+    tx: &WriteTx<'x>,
     of: &Of,
-    live: &Live<'_, '_>,
+    live: &Live<'_, 'x>,
     runnable: &Runnable,
     looked: &Looked,
     guarded: Guarded,
@@ -649,6 +681,7 @@ impl Opus {
         (is_its && is_one).then_some(Of {
             sanctum: self.sanctum.clone(),
             compendium: self.compendium.clone(),
+            readers: self.readers.clone(),
             call: Arc::new(fields.clone()),
             locus: locus.clone(),
             scope,

@@ -201,8 +201,8 @@ var wit = []Source{
 		"\n" +
 		"/// Ask a person before an action that cannot be undone, and wait for the\n" +
 		"/// answer. Only `allowed` lets the action go ahead. An ask has no\n" +
-		"/// `error`: an ask CYFR could not make or record, or whose answer was\n" +
-		"/// lost, is `none(unavailable)`. In a run nobody watches, an ask no\n" +
+		"/// `error`: an ask CYFR could not make or record, that nobody answered,\n" +
+		"/// or whose answer was lost, is `none(unavailable)`. In a run nobody watches, an ask no\n" +
 		"/// permission covers ends the run, its question left for the person.\n" +
 		"interface ask {\n" +
 		"    record request {\n" +
@@ -221,7 +221,8 @@ var wit = []Source{
 		"    enum unanswered {\n" +
 		"        /// The action is not declared, or the request is malformed.\n" +
 		"        invalid,\n" +
-		"        /// CYFR could not ask or record just now.\n" +
+		"        /// Nobody answered in the time there is for it, or CYFR could not\n" +
+		"        /// ask or record just now.\n" +
 		"        unavailable,\n" +
 		"    }\n" +
 		"\n" +
@@ -276,8 +277,10 @@ var wit = []Source{
 		"interface clock {\n" +
 		"    use types.{error};\n" +
 		"\n" +
-		"    /// Wait so many milliseconds. A run has one sleep at a time: a second\n" +
-		"    /// while one is pending is refused.\n" +
+		"    /// Wait so many milliseconds of the run's own time, which stands still\n" +
+		"    /// while a question of the run, or of one it called, waits for its\n" +
+		"    /// person. A run has one sleep at a time: a second while one is pending\n" +
+		"    /// is refused.\n" +
 		"    sleep: async func(milliseconds: u64) -> result<_, error>;\n" +
 		"}\n" +
 		"\n" +

@@ -26,7 +26,7 @@ use crate::locus::host::Answer;
 use crate::locus::{now_ms, random};
 use crate::runs::{
     CLAIM_MS, Ending, Given, LEASE_MS, RUN_EVENTS, RUN_STARTED, RunEnd, UNASSIGNABLE,
-    UNDELIVERABLE, call_document, settle, timeout_ms, undecided,
+    UNDELIVERABLE, call_document, over_by, settle, timeout_ms, undecided,
 };
 use crate::{Opus, rows};
 
@@ -237,8 +237,8 @@ impl Opus {
         rows::claim(&live.home, id, runner, tx.now().0 + LEASE_MS)?;
         rows::set_attempt(&live.rows, id, Generation::FIRST, Attempt::Attached)?;
         rows::tell(&live.rows, id, &rows::Told::State("running", None))?;
-        // It is stopped no later than the one that waits for it.
-        let own = now_ms() + timeout_ms(&runnable)?;
+        // It is over no later than the one that waits for it.
+        let own = over_by(timeout_ms(&runnable)?);
         let deadline = live.attempt.deadline.map_or(own, |above| own.min(above));
         rows::give_out(&live.home, id, deadline)?;
         live.rows.signal(RUN_STARTED);

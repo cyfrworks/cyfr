@@ -971,6 +971,43 @@ test("a card says how long it may still be answered, and so does the count once 
   kernel.end();
 });
 
+test("a card that was set aside goes from the count by itself once its time is over, with nobody pressing anything", async () => {
+  const kernel = await document_();
+  const count = kernel.header.elements.at(-1) as FakeElement;
+  kernel.home.greet();
+  const tells = (seq: number, more: Json) => kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq, data: { ...line, revision: seq, deadline: Date.now() + 300_000, ...more } });
+  tells(1, {});
+  kernel.clock.advance(GUARD_MS);
+  kernel.system.querySelectorAll("button").find((made) => made.textContent === "Later")?.click();
+  assert.deepEqual([kernel.system.open, count.hidden], [false, false]);
+  tells(2, { state: "expired", verdicts: [] });
+  assert.deepEqual([kernel.system.open, count.hidden, calledBy(kernel.home)], [false, true, []]);
+  kernel.end();
+});
+
+test("a card's time is the home's: where this device's clock is wrong it shows another, and the home alone says whether an answer came in time", async (t) => {
+  const now = Date.UTC(2026, 11, 31, 9, 0);
+  for (const [wrong, says] of [[1_200_000, /^Its time is over\. Waiting for this CYFR/], [-1_200_000, /^This can be answered until /]] as const) {
+    const clock = t.mock.method(Date, "now", () => now + wrong);
+    const kernel = await document_();
+    kernel.home.greet();
+    application(kernel);
+    await settle();
+    const said = (name: string) => kernel.system.elements.find((made) => made.getAttribute("class") === name)?.textContent ?? "";
+    kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: { ...line, deadline: now + 300_000 } });
+    assert.match(said("time"), says);
+    kernel.clock.advance(GUARD_MS);
+    kernel.system.querySelectorAll("button").find((made) => made.textContent === "Allow once")?.click();
+    const asked = kernel.home.sent.filter(({ op }) => op === "system.settle");
+    assert.equal(asked.length, 1, `${wrong}`);
+    const message = "This card has expired.";
+    kernel.home.say({ t: "ret", id: asked[0]?.id, refusal: { class: "conflict", reason: "card_settled", message, stage: "handler" } });
+    await until(() => said("status") === message);
+    kernel.end();
+    clock.mock.restore();
+  }
+});
+
 test("whatever moves an answer has all wait anew, in the step that moved it: on a card, in a form, and in the bar", async () => {
   const kernel = await document_();
   kernel.home.greet();

@@ -903,6 +903,8 @@ pub mod thread {
         ProgramUnsure,
         #[serde(rename = "nobody_allowed")]
         NobodyAllowed,
+        #[serde(rename = "said_no")]
+        SaidNo,
         #[serde(rename = "run_stopped")]
         RunStopped,
         #[serde(rename = "no_room")]

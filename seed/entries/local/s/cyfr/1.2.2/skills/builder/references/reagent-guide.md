@@ -457,7 +457,7 @@ No manifest reaches a private address. Only the operator of a CYFR can name a pr
 | `max_response_size` | 5 MiB | 50 MiB |
 | `rate_limit`, as `{"requests": 100, "window": "1m"}` | 100 in 1 minute | 10,000, and a window of 30 minutes |
 
-The timeout keeps running while a person reads a card. A reagent that asks needs one long enough for that.
+The timeout is for the run's own work. It stands still while the run waits at a card, and while a reagent it called does, so set it for the work alone. So do the clock your code measures by (`std::time::Instant`) and every wait on it, `clock.sleep` among them: a deadline of your own does not give up on the person. `SystemTime` is the real time. A card is open for five minutes. All of a run's waits together are 30 minutes at the most, and a run that somebody's Aqua started is over with its answer. Where a card could not be open for its five minutes any more, nobody is asked, and the call fails as if nobody had answered.
 
 ### `needs`
 
@@ -514,6 +514,8 @@ A call outside the manifest is refused at once. Within it, CYFR asks the run's p
 The person answers **Deny**, **Allow once** or **Always allow**. An answer of always is for this reagent as one maker makes it, and not for one version of it. It is for what the card names: that host with the manifest's methods and schemes, that credential at its hosts, or that act below the declared folder. When another version of the same maker is chosen, what was always allowed goes on, and where that version asks for something else, a list of methods that is only shorter among it, the person is asked. Who goes back to an older version has every later one ask for everything again, until it is chosen once more. What comes under the same name from another registry, or by another key, is another reagent, and asks for everything anew. A version nobody chose has none of these answers, and can be given none: while its run waits, its cards can be allowed once. **Security**, in Prism's bar, takes an answer back.
 
 A denied call fails as `line_denied`. Do nothing more, and say so in your result.
+
+**When nobody answers** within five minutes, nothing is done and nobody said no. The call is `refused` as `http_error`, `storage_error` or `credentials_unavailable`, and its `message` says that nobody answered the card. Your code goes on with the time it had left. Do not make the same call again to ask once more: say in your result what is left undone.
 
 **A run nobody watches** cannot wait. At a question with no answer it ends as `lapsed`, and its card stays for the person. The run is over by then, so nobody can allow it once. If they allow it always, the next run goes through. A schedule, a webhook or a feed that names a version nobody chose does not choose it, and what such a version asks there can be allowed neither once nor always. So before you put a reagent on a schedule, choose its version, run it once by hand and always allow what it needs, and name hosts exactly.
 
@@ -724,7 +726,7 @@ The card is called **Allow what a reagent asks**. It names your reagent, the act
 
 **When.** Before any effect of that operation, and again for the next one. A batch of one action asks once, with the whole batch as its operation. When you cannot tell which action something is, ask under the harsher one, or decline it.
 
-**What to do with the answer.** Only `allowed` lets the action go ahead. On `denied` and on `none`, do nothing and say so. `invalid` means the manifest does not name the action, or that the words cannot be shown. `unavailable` means that CYFR could not ask just now. You are not told whether the person answered now or earlier, so never write "you allowed this just now".
+**What to do with the answer.** Only `allowed` lets the action go ahead. On `denied` and on `none`, do nothing and say so. `invalid` means the manifest does not name the action, or that the words cannot be shown. `unavailable` means that nobody answered within five minutes, or that CYFR could not ask just now. You are not told whether the person answered now or earlier, so never write "you allowed this just now".
 
 More than 60 asks in a minute, counted over a run and all it started, wait their turn.
 
@@ -920,7 +922,7 @@ tool: async func(name: string, action: string, args: json) -> result<json, error
 sleep: async func(milliseconds: u64) -> result<_, error>;
 ```
 
-A run has one sleep at a time. A second is refused as `sleep_pending`. Race a sleep against another call to give that call a deadline of your own.
+A run has one sleep at a time. A second is refused as `sleep_pending`. Race a sleep against another call to give that call a deadline of your own. It goes by [your run's own time](#caps): while a person is asked, the deadline waits with you.
 
 ### The run's host budget
 

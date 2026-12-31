@@ -9,7 +9,9 @@
 
 use prima::json::MAX_DEPTH;
 use prima::locus::envelope::{MAX_ARGUMENT_DEPTH, MAX_ARGUMENT_VALUES, MAX_BODY_BYTES};
-use prima::locus::host_api::Callback;
+use prima::locus::host_api::{self, Callback};
+
+use crate::time::Over;
 
 /// An attempt whose lease CYFR no longer holds for it.
 pub const LEASE_LOST: &str = "Execution lease lost: the row is no longer this attempt's to finish";
@@ -47,18 +49,24 @@ pub const UNWATCHED_ASK: &str =
 /// What a guarded call is answered when the person said no to its line.
 pub const LINE_DENIED: &str = "The person answered no to this call";
 
+/// What a guarded call is answered when nobody answered its question.
+pub const UNANSWERED: &str = "Nobody answered the card for this, so it was not done";
+
 /// The uncertain end of a call never asked again.
 pub const UNCERTAIN: &str = "The call's answer was lost and its effect is unknown";
 
-/// A run past its budget.
-pub fn timeout(budget_ms: u64) -> String {
-    prima::locus::host_api::out_of_time(budget_ms)
+/// A run that is over by `over`, of which `timeout_ms` was its own time.
+pub fn timeout(over: Over, timeout_ms: u64) -> String {
+    match over {
+        Over::Own => host_api::out_of_time(timeout_ms),
+        Over::Deadline => host_api::waited_too_long(),
+        Over::Caller => host_api::caller_out_of_time(),
+    }
 }
 
-/// A run stopped past its budget while a request of its, or of a run it called,
+/// The same, `timeout`, while a request of the run, or of a run it called,
 /// waited for a connection.
-pub fn timeout_unconnected(budget_ms: u64) -> String {
-    let timeout = timeout(budget_ms);
+pub fn unconnected(timeout: &str) -> String {
     format!(
         "{timeout} while a request waited for a connection: this run and those \
          beside it had as many open as they may"

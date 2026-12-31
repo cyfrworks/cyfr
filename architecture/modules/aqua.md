@@ -283,13 +283,14 @@ AwaitTool ──CardRaised──▶ AwaitCard
 AwaitTool ──WriteHeld──▶ AwaitCard               (decides RequestScopeCard, then Wait)
 AwaitCard ──CardSettled(allow)──▶ AwaitTool      (what waited is made again, and checked again)
 AwaitCard ──CardSettled(deny)──▶ AwaitBrain      (the brain is told it was denied)
+AwaitCard ──CardSettled(unanswered)──▶ AwaitBrain  (the brain is told that nobody answered in time)
 non-terminal ──Stop──▶ Ended(stopped)       non-terminal ──budget spent──▶ Ended(budget)
 non-terminal ──Timeout(turn)──▶ Ended(timeout)
 ```
 
 Terminal `Ended(_)` states are absorbing and accept no further transitions. An unwatched turn that reaches an uncovered line ends as `waiting`; Sanctum's card outlasts the turn, and settling the card starts a new turn from the transcript. Ending a turn settles all runs it started.
 
-The one-hour deadline runs from the start of the turn. When a person answers a card their turn itself is waiting on, the whole turn gets a fresh hour, including any other calls it still has in flight. A live turn taken up when its home starts again also gets a fresh hour. If a card holds only a run started by the turn, that wait counts toward the turn's deadline and is also bounded by the run's own time limit. The deadline ends a wait for the brain or a tool, and Aqua checks it again in the transaction that would accept the answer or make the next write.
+The one-hour deadline runs from the start of the turn. When a card their turn itself is waiting on is answered, or runs out after its five minutes ([sanctum.md](sanctum.md) §4.10), the whole turn gets a fresh hour, including any other calls it still has in flight. Of one that ran out the brain is told that its person said neither yes nor no, to say what is left undone, and not to ask again by itself. Should it ask for the same all the same, that is refused without a card for as long as the turn goes on. A live turn taken up when its home starts again also gets a fresh hour. If a card holds only a run started by the turn, that wait counts toward the turn's deadline. Such a run is over with its turn, so in the last five minutes of the hour it asks nobody any more, and goes on as if nobody had answered ([opus.md](opus.md) §4.2). The deadline ends a wait for the brain or a tool, and Aqua checks it again in the transaction that would accept the answer or make the next write.
 
 **Stop-versus-reply ordering (first committed terminal event wins).** Terminal `Ended(_)` states accept no further events and emit zero decisions (no stray `PostMessage`, no `CallTool`, and no unexpected log):
 
@@ -303,7 +304,7 @@ The one-hour deadline runs from the start of the turn. When a person answers a c
 
 **One place asks whether a turn may begin.** `Turns::begin` asks `Sanctum::may_go_on` for the person and the standing that asked, in the transaction that begins the turn. Whose standing acts no more has it ended unanswered, and what comes after it is next. Whose account cannot be read ([sanctum.md](sanctum.md) §4.7) has it wait as it is, and so does a turn that is under way: its carrier leaves it, a home that opens passes it by, and `aqua.next` takes both up on `sanctum.person.resumed`. Ending a turn asks neither.
 
-**A turn that fails says why.** `thread.events` carries, with `failed`, one of the closed reasons of `Unanswered` in `contracts/catalog/thread.yaml`. `crates/aqua/src/unanswered.rs` alone reads it from how the turn ended; the words of a provider, a program, or a reagent are in none of them. Prism holds one entry for each, with what its person can do next (`web/prism/app/src/unanswered.ts`), and a chat is told it in the same words.
+**A turn that fails says why.** `thread.events` carries, with `failed`, one of the closed reasons of `Unanswered` in `contracts/catalog/thread.yaml`. `crates/aqua/src/unanswered.rs` alone reads it from how the turn ended; the words of a provider, a program, or a reagent are in none of them. A model that was not asked since its person said no to its key, or did not answer the card for it, is told as that (`said_no`, `nobody_allowed`), whatever its reagent answered. Prism holds one entry for each, with what its person can do next (`web/prism/app/src/unanswered.ts`), and a chat is told it in the same words.
 
 **What has to wait holds up nobody else.** `Turns::begin` takes the oldest that may go on, of the settled turns first and then of what was said. A message it passes over, a chat's while its person's directory is unread, is marked on its own row (`waits`): it is told to no other turn, a later answer does not count as its answer, and it is answered in its place once it may be. A stop holds it back with the rest, also one that comes as its turn has just begun, and a program is told it then with what the person says next. A turn that is under way and has to wait does keep its thread: what is said behind it is answered once the account is read, or once the person says more or stops it.
 

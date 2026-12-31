@@ -2733,16 +2733,13 @@ async fn a_card_moves_as_its_machine_says_and_no_other_way() {
     let (mut number, mut moved, mut met) = (0, BTreeSet::new(), BTreeSet::new());
     for line in [true, false] {
         for state in &all {
-            // A line has no time to run out, only what a run or a turn asked
-            // is left, and a confirmation is withdrawn by the restore that
-            // ends it.
-            let never = if line { "expired" } else { "left" };
-            if *state == never || !line && *state == "withdrawn" {
+            // Only what a run or a turn asked is left, and a confirmation is
+            // withdrawn by the restore that ends it.
+            if !line && ["left", "withdrawn"].contains(state) {
                 continue;
             }
             met.insert(*state);
             for on in &events {
-                let nothing_happens = if line { "deadline" } else { "leave" };
                 number += 1;
                 let (it, steps) = raises(line, state, number).await;
                 for step in steps {
@@ -2753,8 +2750,8 @@ async fn a_card_moves_as_its_machine_says_and_no_other_way() {
                 let counted = home.counts().await;
                 let did = happens(&it, on).await;
                 let to = rules.moves("card", state, on);
-                // It is withdrawn by its asker, which is a run or a turn.
-                let to = to.filter(|_| *on != nothing_happens && (line || *on != "withdraw"));
+                // It is left, or withdrawn, by its asker: a run or a turn.
+                let to = to.filter(|_| line || !["leave", "withdraw"].contains(on));
                 let now = card_state(sanctum, it.card).await;
                 assert_eq!(now, to.unwrap_or(state), "{what}");
                 let answered = ["settle", "use"].contains(on);

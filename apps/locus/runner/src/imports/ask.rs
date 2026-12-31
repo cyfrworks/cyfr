@@ -16,8 +16,10 @@
 //! request CYFR could not read is `none(invalid)`: an ask has no `error`.
 //! A question whose waiter goes stays answerable until it is decided, its
 //! deadline passes or its attempt ends, and an answer then acts on
-//! nothing but a standing permission the person chose. The run's budget
-//! ends the loop with the run. An ask CYFR refuses `asked`, an unwatched
+//! nothing but a standing permission the person chose. While a question is
+//! waited on, its run's own time stands still (`crate::time`): one that nobody
+//! answered in its time is `none(unavailable)`, and the run goes on with what
+//! it had left. An ask CYFR refuses `asked`, an unwatched
 //! run's that no standing answer covers, ends the run there: its question
 //! stays for the person, and the ask is answered nothing.
 //!
@@ -107,12 +109,14 @@ impl<U: Send + 'static> ask::HostWithStore<U> for HasSelf<Guest> {
 
 /// Wait on the question numbered `ask_no` until it is decided, each time as
 /// long as CYFR holds an answer: what it was answered, none for an answer that
-/// is no decision, or the outcome that ended the wait unanswered.
+/// is no decision, or the outcome that ended the wait unanswered. The run's own
+/// time stands still meanwhile.
 async fn decided(
     host: &crate::attempt::Host,
     ask_no: u64,
     ticket: &Ticket,
 ) -> wasmtime::Result<Result<Option<Answer>, Outcome>> {
+    let _still = host.time().stands_still();
     loop {
         let call = args([
             ("ask_no", Value::from(ask_no)),
@@ -134,10 +138,11 @@ async fn decided(
 /// Wait on the question numbered `ask_no`, a guarded call's, under the
 /// call's `ticket` until it is decided: none once the person, or a
 /// permission of theirs, allowed or denied it, the call to be posted again
-/// under its number for CYFR to answer as decided; otherwise CYFR's word for
-/// what ended the wait. The call was not posted again, so nothing of it was
-/// done, whatever became of the wait's own answer: one that is no decision,
-/// or that did not come, is a home that could not say, `unavailable`.
+/// under its number for CYFR to answer as decided; otherwise what ended the
+/// wait. The call was not posted again, so nothing of it was done, whatever
+/// became of the wait's own answer: that nobody answered in time
+/// (`Reading::Unanswered`), or one that is no decision or did not come, from a
+/// home that could not say, `unavailable`.
 pub async fn waited(
     host: &crate::attempt::Host,
     ask_no: u64,
@@ -145,6 +150,9 @@ pub async fn waited(
 ) -> wasmtime::Result<Option<Outcome>> {
     Ok(match decided(host, ask_no, ticket).await? {
         Ok(Some(Answer::Allowed | Answer::Denied)) => None,
+        Ok(Some(Answer::None(Unanswered::Unavailable))) => {
+            Some(Outcome::Answered(Reading::Unanswered))
+        }
         Err(refused @ Outcome::Answered(Reading::Refused(_))) => Some(refused),
         Ok(_) | Err(_) => Some(Outcome::Answered(Reading::Refused("unavailable"))),
     })

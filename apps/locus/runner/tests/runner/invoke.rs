@@ -31,6 +31,7 @@ use crate::support::{self, Job, PROBE, Reply, Service, TEST_WASM, Upstream, call
 use cyfr_runner::budget;
 use cyfr_runner::control;
 use cyfr_runner::host::Keyed;
+use cyfr_runner::time::Over;
 use cyfr_runner::words;
 
 const SOON: Duration = Duration::from_secs(60);
@@ -1379,7 +1380,7 @@ fn a_call_its_guest_drops_stops_its_child_which_closes_abandoned_before_its_pare
 }
 
 #[test]
-fn a_parent_stopped_while_its_child_runs_stops_the_child_which_closes_abandoned() {
+fn a_child_is_over_with_the_time_of_its_parent_and_failed_for_that() {
     let mut service = Service::start();
     let mut job = probe("in-turn", json!({"ops": [run("spin", &json!({}))]}));
     job.timeout_ms = 8_000;
@@ -1408,18 +1409,129 @@ fn a_parent_stopped_while_its_child_runs_stops_the_child_which_closes_abandoned(
     assert_eq!(last["clean"], json!(false), "{last}");
     assert_eq!(
         calls(&service, "fail", &job)[0].args["outcome"]["error"],
-        words::timeout(8_000)
+        words::timeout(Over::Own, 8_000)
     );
-    // What the child did by then is not known, and so not what came of all
-    // that its parent asked for.
+    // Neither asked for anything, so nothing is in doubt of either.
     assert_eq!(
         calls(&service, "fail", &job)[0].args["outcome"]["abandoned"],
-        json!(true)
+        json!(false)
     );
     let fail = calls(&service, "fail", &child);
     assert_eq!(fail.len(), 1, "{:?}", service.ops());
-    assert_eq!(fail[0].args["outcome"]["abandoned"], json!(true));
-    assert_eq!(fail[0].args["outcome"]["error"], words::CANCELLED);
+    let outcome = &fail[0].args["outcome"];
+    assert_eq!(outcome["abandoned"], json!(false));
+    assert_eq!(outcome["error"], words::timeout(Over::Caller, 120_000));
+}
+
+#[test]
+fn a_parent_stands_still_while_its_child_waits_for_their_person() {
+    // Both have two seconds of their own, and their person takes three.
+    let ask = json!({"ops": [{"ask": {"action": "send_it", "summary": "Send it",
+                                      "operation": "{}"}}]});
+    let mut service = Service::start();
+    let mut job = probe("in-turn", json!({"ops": [run("in-turn", &ask)]}));
+    job.timeout_ms = 2_000;
+    let mut child = child(&job, "in-turn", ask);
+    child.timeout_ms = 2_000;
+    let warm = job
+        .child(PROBE, &call(&function("echo"), json!({"text": ""})))
+        .bound(json!({}));
+    let mut admitted = admitting(vec![child.clone()]);
+    service.assign(
+        &warm,
+        Box::new(move |call, job| match call.op.as_str() {
+            "question_ask" => Reply::Ok(json!({"pending": true})),
+            "question_wait" => Reply::Later(Duration::from_secs(3), json!({"answer": "allowed"})),
+            _ => admitted(call, job),
+        }),
+    );
+    assert_eq!(service.frame(SOON)["clean"], json!(true));
+    support::assign_next(&mut service, &warm, &job);
+    let last = Seen::default().last(&service);
+    assert_eq!(last["type"], "complete", "{last}");
+    assert_eq!(last["clean"], json!(true), "{last}");
+    for of in [&child, &job] {
+        assert_eq!(
+            calls(&service, "complete", of).len(),
+            1,
+            "{:?}",
+            service.ops()
+        );
+    }
+}
+
+/// Has `job` run once its probe's compile is kept, where each question is
+/// answered yes after `answered`, and answers its last line.
+fn asks_for_a_while(
+    service: &mut Service,
+    job: &Job,
+    child: Option<&Job>,
+    answered: Duration,
+) -> Value {
+    let warm = job
+        .child(PROBE, &call(&function("echo"), json!({"text": ""})))
+        .bound(json!({}));
+    let mut admitted = admitting(child.into_iter().cloned().collect());
+    service.assign(
+        &warm,
+        Box::new(move |call, job| match call.op.as_str() {
+            "question_ask" => Reply::Ok(json!({"pending": true})),
+            "question_wait" => Reply::Later(answered, json!({"answer": "allowed"})),
+            _ => admitted(call, job),
+        }),
+    );
+    assert_eq!(service.frame(SOON)["clean"], json!(true));
+    support::assign_next(service, &warm, job);
+    Seen::default().last(service)
+}
+
+fn sends_it() -> Value {
+    json!({"ask": {"action": "send_it", "summary": "Send it", "operation": "{}"}})
+}
+
+#[test]
+fn a_deadline_that_a_reagent_sets_itself_does_not_give_up_on_a_person() {
+    // It gives its child a second and a half, and their person takes three.
+    let ask = json!({"ops": [sends_it()]});
+    let mut service = Service::start();
+    let job = probe(
+        "dropping",
+        json!({"ops": [run("in-turn", &ask)], "after": 1_500, "then": []}),
+    );
+    let child = child(&job, "in-turn", ask);
+    let last = asks_for_a_while(&mut service, &job, Some(&child), Duration::from_secs(3));
+    assert_eq!(last["clean"], json!(true), "{last}");
+    assert!(
+        calls(&service, "fail", &child).is_empty(),
+        "{:?}",
+        service.ops()
+    );
+    assert_eq!(calls(&service, "complete", &child).len(), 1);
+    assert_eq!(calls(&service, "complete", &job).len(), 1);
+}
+
+#[test]
+fn a_guest_measures_and_sleeps_by_its_runs_own_time() {
+    // It sleeps for a second beside a question that waits for three: by its own
+    // clock no more than that second went by, all of which it slept.
+    let mut service = Service::start();
+    let ops = json!({"ops": [sends_it(), {"sleep": 1_000}]});
+    let job = probe("together", ops);
+    asks_for_a_while(&mut service, &job, None, Duration::from_secs(3));
+    let millis = output(&service, &job)["millis"].as_u64().expect("its time");
+    assert!((1_000..2_500).contains(&millis), "{millis}");
+    // One that is longer than its own time is not cut short: the run is over
+    // first, once that time is.
+    let mut service = Service::start();
+    let ops = json!({"ops": [sends_it(), {"sleep": 60_000}]});
+    let mut job =
+        Job::new(PROBE, &call(&function("together"), ops)).bound(json!({"timeout": "2s"}));
+    job.timeout_ms = 2_000;
+    asks_for_a_while(&mut service, &job, None, Duration::from_secs(3));
+    let fail = calls(&service, "fail", &job);
+    assert_eq!(fail.len(), 1, "{:?}", service.ops());
+    let error = words::timeout(Over::Own, 2_000);
+    assert_eq!(fail[0].args["outcome"]["error"], error);
 }
 
 #[test]
@@ -1451,14 +1563,18 @@ fn a_child_out_of_time_is_told_to_its_parent_as_it_is_closed() {
         let closed = calls(&service, "fail", &child);
         assert_eq!(closed.len(), 1, "{function}: {:?}", service.ops());
         let outcome = &closed[0].args["outcome"];
-        assert_eq!(outcome["error"], words::timeout(3_000), "{function}");
+        assert_eq!(
+            outcome["error"],
+            words::timeout(Over::Own, 3_000),
+            "{function}"
+        );
         assert_eq!(outcome["abandoned"], json!(unknown), "{function}");
         let told =
             calls(&service, "complete", &job)[0].args["outcome"]["output"]["results"][0].clone();
         let expected = if unknown {
             uncertain("admit_child")
         } else {
-            failed("child_failed", &words::timeout(3_000))
+            failed("child_failed", &words::timeout(Over::Own, 3_000))
         };
         assert_eq!(told, expected, "{function}");
     }
@@ -1500,7 +1616,7 @@ fn what_a_child_leaves_in_doubt_is_in_doubt_of_its_parent() {
         let fail = calls(&service, "fail", &job);
         assert_eq!(fail.len(), 1, "{lost}: {:?}", service.ops());
         let outcome = &fail[0].args["outcome"];
-        assert_eq!(outcome["error"], words::timeout(4_000), "{lost}");
+        assert_eq!(outcome["error"], words::timeout(Over::Own, 4_000), "{lost}");
         assert_eq!(outcome["uncertain"], json!([]), "{lost}");
         assert_eq!(outcome["abandoned"], json!(lost));
     }
@@ -1674,8 +1790,11 @@ fn a_run_past_its_budget_says_that_a_request_waited_for_a_connection() {
     assert_eq!(service.calls_of("egress_pin").len(), 6);
     let told = |job: &Job| calls(&service, "fail", job)[0].args["outcome"]["error"].clone();
     // The one that called the one that waits is told, and its sibling is not.
-    assert_eq!(told(&job), json!(words::timeout_unconnected(12_000)));
-    assert_eq!(told(&computes), json!(words::timeout(6_000)));
+    assert_eq!(
+        told(&job),
+        json!(words::unconnected(&words::timeout(Over::Own, 12_000)))
+    );
+    assert_eq!(told(&computes), json!(words::timeout(Over::Own, 6_000)));
 }
 
 #[test]
@@ -2250,6 +2369,7 @@ async fn a_child_whose_stop_is_given_before_it_starts_runs_nothing_and_closes_ca
         keyed: kid.keyed(),
         child: true,
         unconnected: Arc::default(),
+        time: Arc::default(),
     };
     parent.family.lock().expect("the family").push(kid.clone());
     assert!(relay.admit(&kid.attempt).await);
@@ -2301,6 +2421,7 @@ async fn a_call_its_guest_posts_once_its_attempts_stop_is_given_is_not_sent() {
         runner.relay.clone(),
         runner.control.clone(),
         stop.clone(),
+        Arc::default(),
         Arc::default(),
     );
     let budget = cyfr_runner::budget::Budget::new();
@@ -2605,7 +2726,10 @@ async fn a_parent_stopped_while_its_childs_frame_is_written_runs_nothing_of_the_
     assert_eq!(fail.len(), 1, "{ops:?}");
     // Nothing ran that it asked for.
     assert_eq!(fail[0].args["outcome"]["abandoned"], false);
-    assert_eq!(fail[0].args["outcome"]["error"], words::timeout(8_000));
+    assert_eq!(
+        fail[0].args["outcome"]["error"],
+        words::timeout(Over::Own, 8_000)
+    );
     assert!(!ops.contains(&"release_child"), "{ops:?}");
     let of_child: Vec<&str> = calls
         .iter()

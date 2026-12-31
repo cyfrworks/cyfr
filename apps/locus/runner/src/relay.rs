@@ -1256,7 +1256,7 @@ impl Unconnected {
 
     /// Whether one waits now. A run that keeps answers open leaves fewer
     /// places for those it calls, and where none are left what they ask waits
-    /// until its run's budget ends.
+    /// until its run's time is over.
     pub fn any(&self) -> bool {
         self.waits.load(Ordering::Acquire) > 0
     }

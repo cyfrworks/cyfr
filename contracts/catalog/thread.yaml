@@ -477,6 +477,8 @@ $defs:
       - program_unsure
       # Something needed its person's yes, and nobody was there to give it.
       - nobody_allowed
+      # Its person said no to something its model needed.
+      - said_no
       # The run that asked the model was stopped.
       - run_stopped
       # The home's disk is nearly full.

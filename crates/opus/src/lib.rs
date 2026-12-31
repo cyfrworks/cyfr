@@ -76,8 +76,8 @@ pub use programs::{
     SESSION_ENDS,
 };
 pub use runs::{
-    Answered, Origin, RUN_ENDED, RUN_ENDS, RUN_EVENTS, RUN_STARTED, RunEnd, RunEnded, RunEvent,
-    RunState, RunView, Runs, Stopped, UncertainPost,
+    Answered, NotAllowed, Origin, RUN_ENDED, RUN_ENDS, RUN_EVENTS, RUN_STARTED, RunEnd, RunEnded,
+    RunEvent, RunState, RunView, Runs, Stopped, UncertainPost,
 };
 pub use schedules::{SCHEDULE_FIRED, ScheduleFired, Schedules};
 pub use toolservers::ToolServers;

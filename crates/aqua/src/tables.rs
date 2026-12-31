@@ -5,7 +5,7 @@
 
 use std::str::FromStr;
 
-use aqua_core::{Asks, Mark, TurnState};
+use aqua_core::{Asks, Mark, Settlement, TurnState};
 use arca::{Head, Record, Row, StoreError, Value, WallTime};
 use prima::canvas::Pointing;
 use prima::digest::Digest;
@@ -141,7 +141,7 @@ arca::statements! { AquaTables;
         turn_id, thread_id, person_id, seq, asked, fence, live, shown, state, member,
         standing_id, standing_rev, beside, read_scopes, ended, brain_program, brain_session,
         brain_began, brain_posts, brain_heard, brain_unheard, crew_revisions,
-        settled_call, settled_allowed, stopped_by, at, record, began_after
+        settled_call, settled_as, stopped_by, at, record, began_after
     );
     SAVE_TURN = update aqua_turns
         set "seq = :seq, asked = :asked, fence = :fence, live = :live, shown = :shown, state = :state,
@@ -149,7 +149,7 @@ arca::statements! { AquaTables;
             brain_began = :brain_began,
             brain_posts = :brain_posts, brain_heard = :brain_heard,
             brain_unheard = :brain_unheard, settled_call = :settled_call,
-            settled_allowed = :settled_allowed, stopped_by = :stopped_by, at = :at, record = :record,
+            settled_as = :settled_as, stopped_by = :stopped_by, at = :at, record = :record,
             began_after = :began_after"
         where "turn_id = :turn";
     TURN = query "SELECT t.* FROM own_aqua_turns t WHERE t.turn_id = :turn";
@@ -239,7 +239,7 @@ arca::statements! { AquaTables;
             AND s.card_id IS NULL AND s.run_id IS NULL
         LIMIT 1";
 
-    ADD_SETTLED = insert aqua_settled (card_id, allowed, at);
+    ADD_SETTLED = insert aqua_settled (card_id, settled_as, at);
     SETTLED = query "SELECT s.* FROM own_aqua_settled s WHERE s.card_id = :card";
     DROP_SETTLED = delete aqua_settled where "card_id = :card";
     DROP_ALL_SETTLED = delete aqua_settled where "at >= 0";
@@ -664,7 +664,7 @@ pub(crate) struct TurnRow {
     /// The revisions of the crew it began with.
     pub(crate) crew: Pinned,
     /// The call a card it ended at was settled for, and how.
-    pub(crate) settled: Option<(String, bool)>,
+    pub(crate) settled: Option<(String, Settlement)>,
     /// The chat its person stopped it from, where it was one.
     pub(crate) stopped_by: Option<StandingId>,
     /// When it began, or was last taken up.
@@ -681,7 +681,7 @@ pub(crate) struct TurnRow {
 impl Record for TurnRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         let call = text(row, "settled_call")?;
-        let allowed = unless_null(row, "settled_allowed", || flag(row, "settled_allowed"))?;
+        let how = unless_null(row, "settled_as", || settlement(row))?;
         Ok(Self {
             id: parsed(row, "turn_id")?,
             thread: parsed(row, "thread_id")?,
@@ -701,7 +701,7 @@ impl Record for TurnRow {
             heard: Seq(number(row, "brain_heard")?),
             unheard: number(row, "brain_unheard")?,
             crew: read_json(row, "crew_revisions")?,
-            settled: call.zip(allowed),
+            settled: call.zip(how),
             stopped_by: unless_null(row, "stopped_by", || parsed(row, "stopped_by"))?,
             since: number(row, "at")?,
             record: Seq(number(row, "record")?),
@@ -1028,12 +1028,32 @@ impl Record for StandsRow {
     }
 }
 
+/// How a card was settled, as `settled_as` says it.
+pub(crate) const fn settled_as(how: Settlement) -> &'static str {
+    match how {
+        Settlement::Allowed => "allowed",
+        Settlement::Denied => "denied",
+        Settlement::Unanswered => "unanswered",
+    }
+}
+
+fn settlement(row: &Row<'_>) -> Result<Settlement, StoreError> {
+    let word = row.text("settled_as")?;
+    let all = [
+        Settlement::Allowed,
+        Settlement::Denied,
+        Settlement::Unanswered,
+    ];
+    let known = all.into_iter().find(|how| settled_as(*how) == word);
+    known.ok_or(StoreError::Internal)
+}
+
 /// How a card was settled before any step said it waits at it.
-pub(crate) struct SettledRow(pub(crate) bool);
+pub(crate) struct SettledRow(pub(crate) Settlement);
 
 impl Record for SettledRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        flag(row, "allowed").map(Self)
+        settlement(row).map(Self)
     }
 }
 

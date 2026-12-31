@@ -47,6 +47,7 @@ not.
 | `others` | Bob is refused the card with the same words as one that never was. Alice is refused a verdict it does not offer (`verdict_not_allowed_here`) |
 | `allow_once` | OpenAI Home is sent, once. No standing answer is left, and the card takes no second answer (`card_settled`) |
 | `deny` | the next run asks anew. Denied, it sends nothing, and is told that the person said no |
+| `waits` | `r:local.http`, which has 30 seconds for its own work, asks for a request. Its card is open for five minutes. Alice allows it after 35 seconds, and the run goes on and completes |
 | `default` | OpenAI Work is made the first. The next card names it, and it is the one that is sent |
 | `allow_always` | the standing answer names the reagent, and no version of it, the key and the host. The next run asks nobody and sends that key, and so does the one after, when no key is marked and OpenAI Home comes first by its name |
 | `first` | OpenAI Home is made the first. The next card names it, though OpenAI Work is always allowed. Denied, nothing is sent, and the standing answer stays. With none marked again, OpenAI Work is sent and nobody is asked |

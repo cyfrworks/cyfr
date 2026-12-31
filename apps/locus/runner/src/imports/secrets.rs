@@ -142,6 +142,9 @@ async fn disclosed(
             refusal: "line_denied",
             ..
         }) => Err(refused(words::LINE_DENIED_KIND, words::LINE_DENIED)),
+        Outcome::Answered(Reading::Unanswered) => {
+            Err(refused(words::CREDENTIALS_KIND, words::UNANSWERED))
+        }
         Outcome::Answered(Reading::Refused(_) | Reading::Line { .. }) => Err(unavailable()),
         Outcome::Answered(Reading::Failed(message)) => {
             Err(super::failed(words::CREDENTIALS_KIND, message.as_str()))

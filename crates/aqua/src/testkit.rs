@@ -59,6 +59,12 @@ pub const TILES_READ_BEFORE: &str = "card.list";
 /// puts in a thread was called a tile.
 pub const BEFORE_TILES: &str = "
     PRAGMA ignore_check_constraints = ON;
+    ALTER TABLE aqua_turns ADD COLUMN settled_allowed INTEGER;
+    UPDATE aqua_turns SET settled_allowed = settled_as = 'allowed' WHERE settled_as IS NOT NULL;
+    ALTER TABLE aqua_turns DROP COLUMN settled_as;
+    ALTER TABLE aqua_settled ADD COLUMN allowed INTEGER NOT NULL DEFAULT 0;
+    UPDATE aqua_settled SET allowed = settled_as = 'allowed';
+    ALTER TABLE aqua_settled DROP COLUMN settled_as;
     UPDATE aqua_steps SET decision = 'put_cards' WHERE decision = 'put_tiles';
     UPDATE aqua_messages SET body = replace(replace(replace(body, ' T', ' C'), '/T', '/C'),
         'with tile.list.', 'with card.list.')
@@ -261,7 +267,7 @@ arca::statements! { Older;
 }
 
 /// The columns that later migrations give a table those leave.
-const ADDED_SINCE: [&str; 8] = [
+const ADDED_SINCE: [&str; 9] = [
     "stopped_at",
     "waits",
     "record",
@@ -270,6 +276,7 @@ const ADDED_SINCE: [&str; 8] = [
     "handed_out",
     "standing_rev",
     "began_after",
+    "settled_as",
 ];
 
 /// A table that a later migration makes.

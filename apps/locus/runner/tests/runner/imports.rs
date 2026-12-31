@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::support::{self, Job, PROBE, Reply, Service, call, standard};
 use cyfr_runner::recipient::Recipient;
+use cyfr_runner::time::Over;
 use cyfr_runner::words;
 
 const SOON: Duration = Duration::from_secs(60);
@@ -373,9 +374,9 @@ fn a_storage_call_that_came_to_nothing_is_the_error_the_shape_of_its_answer_says
 
 #[test]
 fn a_storage_call_that_ends_while_the_person_is_waited_for_is_refused_and_not_made_again() {
-    // Asked about, and not made again: nothing of it was done, whether CYFR
-    // could not read the question any more, the attempt is over, or the
-    // wait's own answer is no decision or never came.
+    // Asked about, and not made again: nothing of it was done, whether nobody
+    // answered, the attempt is over, or the wait's own answer is no decision
+    // or never came.
     let ends: [Vec<Reply>; 4] = [
         vec![Reply::Ok(json!({"answer": {"none": "unavailable"}}))],
         vec![Reply::Error("ended", json!({}))],
@@ -402,7 +403,7 @@ fn a_storage_call_that_ends_while_the_person_is_waited_for_is_refused_and_not_ma
     assert_eq!(
         results(&service, &job),
         [
-            unavailable.clone(),
+            refused(words::STORAGE_KIND, words::UNANSWERED),
             refused(words::STORAGE_KIND, words::STORAGE_NOT_CURRENT),
             unavailable.clone(),
             unavailable,
@@ -1561,13 +1562,13 @@ fn an_ask_answered_in_no_shape_the_wire_knows_is_unavailable_and_asked_no_more()
 
 #[test]
 fn a_guest_stopped_while_it_waits_on_an_ask_waits_no_more_after_its_close() {
-    // The run's budget stops the probe as it waits on an open question: the
+    // The run's deadline stops the probe as it waits on an open question: the
     // stop is the attempt's, not the import's.
     let mut service = Service::start();
     let mut job = probe("together", json!({"ops": [drop_users()]}));
-    // The budget holds the probe's compile too, which takes seconds on a
-    // loaded host: the probe asks within it, and waits out the rest.
-    job.timeout_ms = 15_000;
+    // That holds the probe's compile too, which takes seconds on a loaded
+    // host: the probe asks within it, and waits out the rest.
+    (job.timeout_ms, job.at_cards_ms) = (15_000, 0);
     service.assign(
         &job,
         Box::new(|call, job| match call.op.as_str() {
@@ -1604,7 +1605,7 @@ fn a_guest_stopped_while_it_waits_on_an_ask_waits_no_more_after_its_close() {
     );
     assert_eq!(
         service.calls_of("fail")[0].args["outcome"]["error"],
-        words::timeout(15_000)
+        words::timeout(Over::Deadline, 15_000)
     );
     assert_eq!(service.exit_after_close(SOON).code(), Some(0));
 }
@@ -1612,6 +1613,45 @@ fn a_guest_stopped_while_it_waits_on_an_ask_waits_no_more_after_its_close() {
 // ============================================================================
 // cyfr:host/clock
 // ============================================================================
+
+/// What a guest waits for by WASI's monotonic clock is its run's own time: it
+/// stands still while a question of the run waits, by the clock and by each wait
+/// on it.
+#[tokio::test]
+async fn wasis_monotonic_clock_and_what_waits_on_it_stand_still_with_the_run() {
+    use cyfr_runner::imports::Guest;
+    use wasmtime::component::Resource;
+    use wasmtime_wasi::WasiView as _;
+    use wasmtime_wasi::p2::bindings::clocks::monotonic_clock::Host as _;
+    use wasmtime_wasi::p2::bindings::io::poll::Host as _;
+
+    const LONG: Duration = Duration::from_millis(100);
+    let long = u64::try_from(LONG.as_nanos()).expect("so short");
+    let parent = Job::new(PROBE, "{}");
+    let run = crate::held::unread(&parent, Box::new(standard)).await;
+    let time = run.host.time().clone();
+    time.begins(Duration::from_secs(30), Duration::from_secs(60));
+    let mut guest = Guest::new(Arc::new(run));
+    let waits = time.stands_still();
+    let now = guest.now().expect("the time");
+    let ready = [
+        guest.subscribe_duration(long).expect("a wait"),
+        guest.subscribe_instant(now + long).expect("a wait"),
+    ];
+    for pollable in &ready {
+        let one = vec![Resource::new_borrow(pollable.rep())];
+        let polled = tokio::time::timeout(3 * LONG, guest.ctx().table.poll(one)).await;
+        assert!(polled.is_err(), "it waited for no person");
+    }
+    assert_eq!(guest.now().expect("the time"), now);
+    drop(waits);
+    for pollable in &ready {
+        let one = vec![Resource::new_borrow(pollable.rep())];
+        let polled = tokio::time::timeout(SOON, guest.ctx().table.poll(one)).await;
+        assert_eq!(polled.expect("it is ready").expect("a poll"), [0]);
+    }
+    assert!(guest.now().expect("the time") >= now + long);
+}
 
 #[test]
 fn a_second_sleep_while_one_is_pending_is_refused_at_once() {

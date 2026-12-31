@@ -10,8 +10,8 @@
 //! (`wire`) and as a function takes them (`boundary`).
 //!
 //! On them runs the engine: the loop over a runner's assignments (`subtree`),
-//! one attempt from attach to close (`attempt`), the engine and its bounds
-//! (`engine`, `budget`), what a reagent imports (`imports`), the runner's own
+//! one attempt from attach to close (`attempt`) and the time it has for its work
+//! (`time`), the engine and its bounds (`engine`, `budget`), what a reagent imports (`imports`), the runner's own
 //! system-call filter (`filter`) and its own sentences (`words`).
 
 #![forbid(unsafe_code)]
@@ -28,6 +28,7 @@ pub mod imports;
 pub mod recipient;
 pub mod relay;
 pub mod subtree;
+pub mod time;
 pub mod wire;
 pub mod words;
 

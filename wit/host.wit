@@ -160,8 +160,8 @@ interface events {
 
 /// Ask a person before an action that cannot be undone, and wait for the
 /// answer. Only `allowed` lets the action go ahead. An ask has no
-/// `error`: an ask CYFR could not make or record, or whose answer was
-/// lost, is `none(unavailable)`. In a run nobody watches, an ask no
+/// `error`: an ask CYFR could not make or record, that nobody answered,
+/// or whose answer was lost, is `none(unavailable)`. In a run nobody watches, an ask no
 /// permission covers ends the run, its question left for the person.
 interface ask {
     record request {
@@ -180,7 +180,8 @@ interface ask {
     enum unanswered {
         /// The action is not declared, or the request is malformed.
         invalid,
-        /// CYFR could not ask or record just now.
+        /// Nobody answered in the time there is for it, or CYFR could not
+        /// ask or record just now.
         unavailable,
     }
 
@@ -235,8 +236,10 @@ interface invoke {
 interface clock {
     use types.{error};
 
-    /// Wait so many milliseconds. A run has one sleep at a time: a second
-    /// while one is pending is refused.
+    /// Wait so many milliseconds of the run's own time, which stands still
+    /// while a question of the run, or of one it called, waits for its
+    /// person. A run has one sleep at a time: a second while one is pending
+    /// is refused.
     sleep: async func(milliseconds: u64) -> result<_, error>;
 }
 

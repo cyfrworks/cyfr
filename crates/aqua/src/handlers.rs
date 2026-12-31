@@ -853,7 +853,7 @@ mod tests {
 
     use arca::Value;
 
-    use aqua_core::{BrainEnd, TurnEvent};
+    use aqua_core::{BrainEnd, Settlement, TurnEvent};
     use compendium::testkit::Shelf;
     use opus::testkit::Scripted;
     use prima::Catalog;
@@ -1125,9 +1125,11 @@ mod tests {
             let of = engine.clone();
             let started = store.write(Lane::Normal, move |tx| {
                 let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me)));
-                let next = of
-                    .turns(tx, &rows)
-                    .card_settled(card, true, Some(prima::Seq(1)))?;
+                let next = of.turns(tx, &rows).card_settled(
+                    card,
+                    Settlement::Allowed,
+                    Some(prima::Seq(1)),
+                )?;
                 Ok::<_, Refusal>(next.is_some())
             });
             assert!(!started.await.unwrap());

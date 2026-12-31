@@ -38,6 +38,7 @@ export const UNANSWERED: Record<Unanswered, Told> = {
   program_failed: { says: "The program it thinks with could not go on. Ask again. If that does not help, see how it stands under Programs.", way: PROGRAMS },
   program_unsure: { says: "It is not known whether the program it thinks with was asked this: it may have done it already. Look at what it has changed before you ask again." },
   nobody_allowed: { says: "It needed your OK and did not have it. Ask again, and answer the card that comes." },
+  said_no: { says: "You said no to what it needed to ask its model. Ask again, and allow it this time." },
   run_stopped: { says: "The run that asked its model was stopped. Ask again if you like." },
   no_room: { says: "The disk of this CYFR is nearly full. Delete files that are not needed, then ask again.", way: ["Open Files", { page: "files" }] },
   nothing_runs: { says: "This CYFR cannot run anything just now. Ask again in a few minutes. If that does not help, tell whoever looks after it." },

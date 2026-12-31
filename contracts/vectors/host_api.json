@@ -1622,7 +1622,7 @@
       {
         "name": "unavailable",
         "callback": "question_wait",
-        "why": "CYFR could not read the question just now",
+        "why": "nobody answered in the time the card was open, or nobody was asked who could still have been waited for",
         "fields": {
           "athanor_id": "ath_01a09fee-045b-770b-b745-a62792bb8798",
           "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",

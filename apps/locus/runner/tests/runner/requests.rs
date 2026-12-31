@@ -23,6 +23,7 @@ use crate::support::{
 };
 use cyfr_runner::imports::http::{RELAY_GRACE, Url, remove_dot_segments};
 use cyfr_runner::relay::{self, INITIAL_CREDIT};
+use cyfr_runner::time::Over;
 use cyfr_runner::words;
 
 const SOON: Duration = Duration::from_secs(60);
@@ -2365,7 +2366,11 @@ fn a_run_whose_budget_ends_while_a_request_waits_for_its_answer_names_that_reque
         let fail = service.calls_of("fail");
         assert_eq!(fail.len(), 1, "{op}: {:?}", service.ops());
         let outcome = &fail[0].args["outcome"];
-        assert_eq!(outcome["error"], words::timeout(job.timeout_ms), "{op}");
+        assert_eq!(
+            outcome["error"],
+            words::timeout(Over::Own, job.timeout_ms),
+            "{op}"
+        );
         assert_eq!(outcome["abandoned"], true, "{op}");
         assert_eq!(
             outcome["uncertain"],
@@ -2419,7 +2424,7 @@ fn a_run_whose_budget_ends_while_a_call_never_asked_again_waits_names_that_call_
         fail[0].args,
         json!({"outcome": {"attempt": job.attempt, "execution_id": job.execution_id, "fence": 2,
                            "abandoned": true, "status": "failed",
-                           "error": words::timeout(job.timeout_ms),
+                           "error": words::timeout(Over::Own, job.timeout_ms),
                            "uncertain": [{"key": nonce_of(&read[0]), "op": "storage"}]}})
     );
 }
@@ -2526,7 +2531,11 @@ fn a_run_stopped_at_its_budget_failed_unless_something_it_asked_for_is_in_doubt(
         let fail = service.calls_of("fail");
         assert_eq!(fail.len(), 1, "{of}: {:?}", service.ops());
         let outcome = &fail[0].args["outcome"];
-        assert_eq!(outcome["error"], words::timeout(job.timeout_ms), "{of}");
+        assert_eq!(
+            outcome["error"],
+            words::timeout(Over::Own, job.timeout_ms),
+            "{of}"
+        );
         let sent = &service.frames_of("fetch")[0];
         let name = sent["call_id"].as_str().unwrap_or("pin_1");
         let named = if abandoned {
@@ -2585,54 +2594,112 @@ fn a_request_that_is_lost_as_its_run_is_closed_is_in_doubt_whenever_that_comes()
 }
 
 #[test]
-fn a_run_that_waits_for_its_person_at_its_budget_failed_for_its_time() {
-    // What waits at a card was not done, so nothing of it is in doubt: a
-    // question of the run's own, and a request that is asked about first.
-    for op in [
-        json!({"ask": {"action": "send_it", "summary": "Send it", "operation": "{}"}}),
-        get(&at("/a")),
-        attached(&at("/a")),
-        json!({"read": "notes/a.txt"}),
+fn a_run_goes_on_with_what_it_had_left_once_nobody_answered_and_says_so() {
+    // Two seconds of its own, and three until nobody answered, twice over.
+    let nobody = |kind| refused(kind, words::UNANSWERED);
+    for (op, told) in [
+        (
+            sends_it(),
+            json!({"ok": {"answered": {"none": "unavailable"}}}),
+        ),
+        (get(&at("/a")), nobody("http_error")),
+        (attached(&at("/a")), nobody("http_error")),
+        (reads(), nobody(words::STORAGE_KIND)),
     ] {
         let mut service = Service::start();
         let first = Job::new(
             PROBE,
             &call("test:probe/api@0.1.0#echo", json!({"text": ""})),
         );
-        service.assign_fetching(
-            &first,
-            Box::new(|call, job| match call.op.as_str() {
-                "question_ask" => Reply::Ok(json!({"pending": true})),
-                "egress_pin" | "storage" => {
-                    Reply::Error("asked", json!({"ask_no": call.args["ask_no"]}))
-                }
-                "question_wait" => Reply::Silent,
-                _ => standard(call, job),
-            }),
-            Box::new(|fetch, job| {
-                let job = &of_fetch(fetch, job);
-                let asked = json!({"v": 5, "error": "asked", "ask_no": fetch["ask_no"],
-                                   "call_id": fetch["call_id"]});
-                let refusal = support::answered_refusal(job, &asked, &support::Signed::default());
-                vec![refusal, Upstream::End(Some("refused"))]
-            }),
-        );
-        assert_eq!(service.frame(SOON)["clean"], true, "{op}");
-        let mut job = in_turn(vec![op.clone()]);
+        waits_at_a_card(&mut service, &first, || {
+            let none = json!({"answer": {"none": "unavailable"}});
+            Reply::Later(Duration::from_secs(3), none)
+        });
+        let mut job = in_turn(vec![op.clone(), op.clone()]);
         job.timeout_ms = 2_000;
         assign_next(&mut service, &first, &job);
-        let ended = loop {
-            let line = service.line(SOON);
-            if line["type"] != "event" {
-                break line;
+        let ended = last(&service);
+        assert_eq!(ended["type"], "complete", "{op}: {ended}");
+        assert_eq!(service.calls_of("question_wait").len(), 2, "{op}");
+        let closes = service.calls_of("complete");
+        let own = closes.iter().filter(|call| call.attempt == job.attempt);
+        let outcomes: Vec<&Value> = own.map(|call| &call.args["outcome"]).collect();
+        assert_eq!(outcomes.len(), 1, "{op}: {:?}", service.ops());
+        let results = &outcomes[0]["output"]["results"];
+        assert_eq!(*results, json!([told, told]), "{op}");
+        assert_eq!(outcomes[0]["uncertain"], json!([]), "{op}");
+    }
+}
+
+/// Asks its person's leave for something, and reads a file.
+fn sends_it() -> Value {
+    json!({"ask": {"action": "send_it", "summary": "Send it", "operation": "{}"}})
+}
+fn reads() -> Value {
+    json!({"read": "notes/a.txt"})
+}
+
+/// Has `service` run `first`, whose compile is kept, and then ask about each
+/// guarded call there is, whose wait it answers with `answer`.
+fn waits_at_a_card(
+    service: &mut Service,
+    first: &Job,
+    answer: impl Fn() -> Reply + Send + 'static,
+) {
+    service.assign_fetching(
+        first,
+        Box::new(move |call, job| match call.op.as_str() {
+            "question_ask" => Reply::Ok(json!({"pending": true})),
+            "egress_pin" | "storage" => {
+                Reply::Error("asked", json!({"ask_no": call.args["ask_no"]}))
             }
-        };
+            "question_wait" => answer(),
+            _ => standard(call, job),
+        }),
+        Box::new(|fetch, job| {
+            let job = &of_fetch(fetch, job);
+            let asked = json!({"v": 5, "error": "asked", "ask_no": fetch["ask_no"],
+                               "call_id": fetch["call_id"]});
+            let refusal = support::answered_refusal(job, &asked, &support::Signed::default());
+            vec![refusal, Upstream::End(Some("refused"))]
+        }),
+    );
+    assert_eq!(service.frame(SOON)["clean"], true);
+}
+
+/// The last line of a runner that is not one of its events.
+fn last(service: &Service) -> Value {
+    loop {
+        let line = service.line(SOON);
+        if line["type"] != "event" {
+            return line;
+        }
+    }
+}
+
+#[test]
+fn a_run_that_still_waits_for_its_person_at_its_deadline_failed_for_its_time() {
+    // What waits at a card was not done, so nothing of it is in doubt: a
+    // question of the run's own, and a request that is asked about first.
+    for op in [sends_it(), get(&at("/a")), attached(&at("/a")), reads()] {
+        let mut service = Service::start();
+        let first = Job::new(
+            PROBE,
+            &call("test:probe/api@0.1.0#echo", json!({"text": ""})),
+        );
+        waits_at_a_card(&mut service, &first, || Reply::Silent);
+        let mut job = in_turn(vec![op.clone()]);
+        (job.timeout_ms, job.at_cards_ms) = (2_000, 1_000);
+        assign_next(&mut service, &first, &job);
+        let ended = last(&service);
         assert_eq!(ended["type"], "complete", "{op}: {ended}");
         assert_eq!(service.calls_of("question_wait").len(), 1, "{op}");
         let fail = service.calls_of("fail");
         assert_eq!(fail.len(), 1, "{op}: {:?}", service.ops());
         let outcome = &fail[0].args["outcome"];
-        assert_eq!(outcome["error"], words::timeout(job.timeout_ms), "{op}");
+        // Its own time was not used up, and it does not say so.
+        let error = words::timeout(Over::Deadline, 2_000);
+        assert_eq!(outcome["error"], error, "{op}");
         assert_eq!(outcome["uncertain"], json!([]), "{op}");
         assert_eq!(outcome["abandoned"], false, "{op}");
     }

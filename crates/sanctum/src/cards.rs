@@ -237,9 +237,9 @@ pub struct Line {
     pub kind: LineKind,
     /// What is shown of it.
     pub facts: Vec<Fact>,
-    /// When whoever asks is stopped, which ends the wait of an open card: a
-    /// run's attempt has such a time. None for a turn, which waits for its
-    /// person.
+    /// When whoever asks is over at the latest, however long it waited: a
+    /// run's attempt has such a time, and none is asked for it on a card that
+    /// would be open past that. None for a turn.
     pub until: Option<u64>,
 }
 
@@ -1334,7 +1334,7 @@ impl Cards {
     }
 
     /// Leaves a line or an ask that nobody watches for its person: it waits
-    /// for them with no deadline, and whoever asked goes on without it. It
+    /// for them without an end, and whoever asked goes on without it. It
     /// joins the transaction that ends what asked, so that neither is so
     /// without the other, and the asker's ending leaves it be
     /// (`Withdrawal::AskerEnded`). A confirmation is not left.

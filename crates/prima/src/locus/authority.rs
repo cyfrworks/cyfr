@@ -275,8 +275,9 @@ mod tests {
         let vectors = vectors("authority_wire");
         vectors.assert_sections(
             &["version", "read", "refused", "durations", "egress"],
-            // What a platform caps every limit at: the owner of runs says it.
-            &["ceiling"],
+            // What a platform caps every limit at, and how long a run waits at
+            // cards: the owner of runs says both.
+            &["ceiling", "at_cards_ms"],
         );
         assert_eq!(vectors.section("version"), 1);
         for case in vectors.cases("read") {
