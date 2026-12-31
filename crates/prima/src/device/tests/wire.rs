@@ -15,7 +15,7 @@ use super::{Json, Said, key, refusal, said, value};
 use crate::device::Signer as _;
 use crate::device::wire::{
     Admission, CONTINUOUS_FIELDS, Close, DEVICE_TYPES, FromDevice, FromHome, HOME_TYPES,
-    MAX_ARGS_BYTES, PROTOCOL, Unread,
+    MAX_ARGS_BYTES, PROTOCOL, Unread, rate_limited, retry_after_s,
 };
 
 /// Reads what `sender` sent, and answers its type and what it writes back to.
@@ -35,6 +35,26 @@ fn first(kind: &str) -> Value {
     let cases = vectors("device").cases("messages").iter();
     let mut of = cases.filter(|case| case["message"]["type"] == kind);
     value(&of.next().unwrap()["message"])
+}
+
+#[test]
+fn a_device_reads_when_it_may_come_again() {
+    assert_eq!(retry_after_s(&rate_limited(41)), Some(41));
+    for other in [
+        "",
+        "rate_limited",
+        "rate_limited; retry_after_s=",
+        "rate_limited; retry_after_s=+4",
+        "rate_limited; retry_after_s=4 ",
+        "later; retry_after_s=4",
+        "rate_limited; retry_after_s=99999999999999999999",
+    ] {
+        assert_eq!(retry_after_s(other), None, "{other}");
+    }
+    for close in Close::ALL {
+        assert_eq!(Close::of(close.code()), Some(close));
+    }
+    assert_eq!(Close::of(1000), None);
 }
 
 #[test]

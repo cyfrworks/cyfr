@@ -125,6 +125,16 @@ textarea {
   white-space: pre-wrap;
 }
 
+/* The name stands within its quotation marks. */
+.facts #device-name {
+  display: inline;
+}
+
+.facts code {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 1.05rem;
+}
+
 /* On a narrow page a label stands above its values, which have all of it. */
 @media (max-width: 34rem) {
   .facts {
