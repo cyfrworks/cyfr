@@ -22,7 +22,7 @@ use crate::open::{NOT_FOUND, is_there};
 use crate::ops::CanvasChanges;
 use crate::ops::canvas::{Batch, BatchGoneItem, Change};
 use crate::ports::OwnThreads;
-use crate::rows::{CHANGED, REPLAYED, load, revision, sound};
+use crate::rows::{CHANGED, REPLAYED, load, load_gone_after, revision, sound};
 use crate::scene::doc::Doc;
 use crate::scene::view;
 use crate::tables::{LOG_AFTER, LogRow, integer};
@@ -158,7 +158,9 @@ fn page(
     if first.revision != after.0 + 1 {
         return Err(GAP);
     }
-    let doc = load(rows, &id, true)?;
+    // Whatever one of these touched and is not there went with it, or after.
+    let mut doc = load(rows, &id)?;
+    load_gone_after(rows, &id, &mut doc, after.0)?;
     let mut told = BTreeMap::new();
     let changes = log.into_iter().map(|row| {
         let data = change(&doc, &row, &mut told)?;
@@ -186,10 +188,10 @@ pub(crate) fn change(
     let (mut nodes, mut gone, mut shown, mut bytes) = (Vec::new(), Vec::new(), Vec::new(), 256);
     for id in touched {
         let Some(node) = doc.get(id) else {
-            let at = doc
-                .gone
-                .get(id)
-                .ok_or(StoreError::Corrupt { statement: "GONE" })?;
+            // It is no longer remembered when that went.
+            let Some(at) = doc.gone.get(id) else {
+                return Ok(REREAD);
+            };
             let item = BatchGoneItem {
                 at: at.at,
                 node: id.to_string(),

@@ -408,11 +408,13 @@ fn held(
     batch: &Checked,
 ) -> Result<(Doc, Kept), Refusal> {
     let thread = thread.to_string();
-    let mut doc = load(rows, &thread, true)?;
+    let mut doc = load(rows, &thread)?;
     let kept = match batch.ops() {
         [Op::Undo(undone)] => rows::kept(rows, &thread, *undone)?,
         _ => Kept::Unasked,
     };
+    let gone = batch::asks_gone(&doc, batch, &kept);
+    rows::load_gone(rows, &thread, &mut doc, gone)?;
     let asked = batch::asks_names(&doc, batch, &kept);
     rows::load_names(rows, &thread, &mut doc, asked)?;
     Ok((doc, kept))

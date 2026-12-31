@@ -58,7 +58,7 @@ pub(crate) async fn read(
     let read = store.read(move |tx| {
         let rows = look(&call, tx, &*parts.threads, call.args().thread)?;
         let thread = call.args().thread.to_string();
-        let mut doc = load(&rows, &thread, false)?;
+        let mut doc = load(&rows, &thread)?;
         let asked = asks_names(&doc, call.args().of.as_ref());
         load_names(&rows, &thread, &mut doc, asked)?;
         let acts = |of: ActsOf<'_>| kept_acts(&rows, &thread, of);
