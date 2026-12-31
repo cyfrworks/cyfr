@@ -544,7 +544,7 @@ TAKES_THE_RUNNER = {"if": CANDIDATE_ALONE, "run": "scripts/runner.sh take cyfr-l
 # runs none: it is of sources, or of what no image holds.
 HOME, LOCUS, HOSTS = "cyfr:ci", "cyfr-locus:ci", "cyfr-enterprise:ci"
 RUNS = {
-    **dict.fromkeys(["stack", "custody", "link", "compose-core-a", "compose-core-b", "slice", "teller", "shared-thread",
+    **dict.fromkeys(["stack", "custody", "link", "compose-core-a", "compose-core-b", "slice", "desktop", "teller", "shared-thread",
                      "chat", "card", "consent", "real-programs"], {HOME}),
     **dict.fromkeys(["locus-bins", "locus", "builder", "backends-core", "backends-drivers", "backends-machine"], {LOCUS}),
     **dict.fromkeys(["locus-home", "compose-locus", "backends-e2e", "update"], {HOME, LOCUS}),
