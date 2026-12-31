@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -96,8 +97,13 @@ type side struct {
 	// wraps has something be done as its homes are asked, or is nil.
 	wraps func(Homes) Homes
 	runs  bool
-	// moves has the node's transfers go on too, as cyfr-hostd does.
-	moves     bool
+	// answers is how long another node's word is waited for that it has a home, or as long as ever.
+	answers time.Duration
+	// silent is how long a claim has to stand before a home is taken by it, or as long as ever.
+	silent time.Duration
+	// mute has the node's transfers not go on.
+	mute      bool
+	others    atomic.Pointer[transfer.Transfers]
 	transfers *transfer.Transfers
 	// rests has no standby go on while hostd.db holds something for a restore, as is so of
 	// cyfr-hostd.
@@ -148,9 +154,15 @@ func (s *side) starts() {
 	config := homes.Config{
 		Root: s.root, Rows: rows, Machine: &s.host, Users: homes.DefaultUsers, Known: homes.Known, MostOpen: 8,
 		WakeWithin: homes.WakeWithin, DrainWithin: homes.DrainWithin, Quiet: homes.Quiet, Log: log,
+		Has: func(ctx context.Context, home store.Home, had homes.Had) error {
+			if asks := s.others.Load(); asks != nil {
+				return asks.Has(ctx, home, had)
+			}
+			return &homes.Unanswered{Node: had.Node, Why: "nobody is heard yet", Final: s.rests}
+		},
 	}
 	s.book = &places.Book{Key: s.key, Group: s.host.Group.(*replica.Group), Rows: rows, Log: log}
-	stands := Config{Key: s.key, Rows: rows, Book: s.book, Witness: s.witness, Group: s.host.Group.(*replica.Group), Log: log, Looks: 10 * time.Millisecond, Now: s.time.now}
+	stands := Config{Key: s.key, Rows: rows, Book: s.book, Witness: s.witness, Group: s.host.Group.(*replica.Group), Log: log, Looks: 10 * time.Millisecond, Now: s.time.now, Answers: s.answers}
 	if s.change != nil {
 		s.change(&config, &stands)
 	}
@@ -168,11 +180,12 @@ func (s *side) starts() {
 		s.Standbys = still(stands)
 	} else if s.Standbys, err = Start(stands); err != nil {
 		s.Fatal(err)
-	} else if s.moves {
-		s.transfers, err = transfer.Start(transfer.Config{Key: s.key, Homes: s.Node, Rows: rows, Book: s.book, Witness: s.witness, Group: s.host.Group.(*replica.Group), Log: log, Listens: 20 * time.Millisecond, Looks: 10 * time.Millisecond})
+	} else if !s.mute {
+		s.transfers, err = transfer.Start(transfer.Config{Key: s.key, Homes: s.Node, Rows: rows, Book: s.book, Witness: s.witness, Group: s.host.Group.(*replica.Group), Log: log, Listens: 20 * time.Millisecond, Looks: 10 * time.Millisecond, Silent: s.silent})
 		if err != nil {
 			s.Fatal(err)
 		}
+		s.others.Store(s.transfers)
 	}
 	s.runs = true
 }
@@ -186,6 +199,7 @@ func (s *side) stops() {
 	s.Standbys.Stop()
 	if s.transfers != nil {
 		s.transfers.Stop()
+		s.others.Store(nil)
 		s.transfers = nil
 	}
 	within, done := context.WithTimeout(context.Background(), time.Minute)
@@ -193,6 +207,12 @@ func (s *side) stops() {
 	if err := errors.Join(s.Node.Stop(within), s.rows.Close()); err != nil {
 		s.Error(err)
 	}
+}
+
+// clear has nobody stand by for the home any more, whatever becomes of what is here of it.
+func (s *side) clear(home string) error {
+	_, err := s.Standbys.Clear(s.Context(), home)
+	return err
 }
 
 func (s *side) again() {

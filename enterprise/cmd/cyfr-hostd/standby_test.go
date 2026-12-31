@@ -181,6 +181,291 @@ func TestAHomeIsTakenOverFromADaemonThatIsKilled(t *testing.T) {
 	refused(second, "start cyfr-hostd first", "standby", "clear", home)
 }
 
+// What a node made for a home that it stands by for no more is gone but for a certificate, which
+// cannot be deleted. The command goes on with that as it is typed again, by the home's name; and
+// it goes on by itself, also once cyfr-hostd is started again. The other node is trusted for as long.
+func TestAStandbyThatCannotBeClearedWholeIsClearedLater(t *testing.T) {
+	t.Parallel()
+	for _, how := range []string{"by itself", "started again"} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			again := how == "started again"
+			bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+			args, _ := keeps(t, first, bucket)
+			others, _ := keeps(t, second, bucket)
+			a, b := must(t, first, args...), must(t, second, others...)
+			home, _ := creates(t, first, "home.example")
+			to := knows(t, first, second)
+			from := knows(t, second, first)
+			does(t, first, "home", "replicate", home)
+			does(t, first, "standby", "set", home, "--to", to)
+			a.ask("home.example")
+			current(t, first, second)
+			stays := filepath.Join(second, "certs", "home.example")
+			if err := os.MkdirAll(filepath.Join(stays, "x"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				refuses(t, second, "goes by itself", "standby", "clear", "home.example")
+				if is := standsBy(t, second); is.State != "leaving" {
+					t.Errorf("it is listed as %+v", is)
+				}
+				if _, err := os.Lstat(filepath.Join(second, "homes", home)); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("the home is there: %v", err)
+				}
+			}
+			refuses(t, second, "stands by for a home", "node", "untrust", from)
+			if again {
+				b.ends(b.terminate)
+			}
+			if err := os.RemoveAll(stays); err != nil {
+				t.Fatal(err)
+			}
+			if again {
+				// It takes such a certificate away by itself as it starts.
+				b = must(t, second, others...)
+			}
+			eventually(t, "it is over", func() bool { return standsBy(t, second).State == "cleared" && standsBy(t, first).State == "cleared" })
+			does(t, second, "node", "untrust", from)
+			a.ends(a.terminate)
+			b.ends(b.terminate)
+		})
+	}
+}
+
+// While a restore is under way no other node is heard, and none says that it has the home. So all that
+// the node has of it stays by a clear, which ends the standby all the same, and the operator is told.
+func TestAClearDuringARestoreTakesNothingAway(t *testing.T) {
+	t.Parallel()
+	bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+	args, _ := keeps(t, first, bucket)
+	others, _ := keeps(t, second, bucket)
+	a, b := must(t, first, args...), must(t, second, others...)
+	home, _ := creates(t, first, "home.example")
+	to := knows(t, first, second)
+	from := knows(t, second, first)
+	does(t, first, "home", "replicate", home)
+	does(t, first, "standby", "set", home, "--to", to)
+	a.ask("home.example")
+	current(t, first, second)
+	b.ends(b.terminate)
+	puts := copied(t, second)
+	rows(t, second) // It is opened since.
+	puts()
+	b = must(t, second, others...)
+	keyring := filepath.Join(second, "homes", home, "teller", "keyring.json")
+	has, err := os.ReadFile(keyring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, said, exit := types(t, second, "standby", "clear", "home.example")
+	if exit != operator.Done || !strings.HasPrefix(out, "cleared, with a copy left: ") || !strings.Contains(said, "nothing of it is deleted") || !strings.Contains(said, "deletes its copy by this") {
+		t.Errorf("it ended with %d, printed %q, and said %s", exit, out, said)
+	}
+	if is, state := standsBy(t, second).State, stateOf(t, second, home); is != "cleared" || state != "barred" {
+		t.Errorf("the standby is %s, and the home %s", is, state)
+	}
+	if now, err := os.ReadFile(keyring); err != nil || !bytes.Equal(now, has) {
+		t.Errorf("its keys are others: %v", err)
+	}
+	// It holds up nothing, and goes by its operator's word that it is removed.
+	does(t, second, "node", "untrust", from)
+	does(t, second, "home", "remove", home, "--yes")
+	if claim := claimOf(t, bucket, home); claim == nil || claim.Retired {
+		t.Errorf("its claim is %+v", claim)
+	}
+	eventually(t, "the home's own node hears of it", func() bool { return standsBy(t, first).State == "cleared" })
+	if _, status := a.ask("home.example"); status != http.StatusOK {
+		t.Errorf("it answers %d", status)
+	}
+	a.ends(a.terminate)
+	b.ends(b.terminate)
+}
+
+// A node stands by for a home no more, and the home's own node sends it to that very one, which
+// is not done with that yet: a certificate cannot be deleted there. The home comes
+// once it is, and nothing that is done for the standby takes it away.
+func TestAHomeComesToTheNodeThatStoodByOnceThatIsOver(t *testing.T) {
+	t.Parallel()
+	bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+	args, _ := keeps(t, first, bucket)
+	others, _ := keeps(t, second, bucket)
+	a, b := must(t, first, args...), must(t, second, others...)
+	home, _ := creates(t, first, "home.example")
+	to := knows(t, first, second)
+	knows(t, second, first)
+	does(t, first, "home", "replicate", home)
+	does(t, first, "standby", "set", home, "--to", to)
+	a.ask("home.example")
+	current(t, first, second)
+	stays := filepath.Join(second, "certs", "other.example")
+	if err := os.MkdirAll(filepath.Join(stays, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	refuses(t, second, "goes by itself", "standby", "clear", "home.example")
+	eventually(t, "the home's own node hears of it", func() bool { return standsBy(t, first).State == "cleared" })
+	id := transfers(t, first, home, to)
+	for until := time.Now().Add(5 * time.Second); time.Now().Before(until); time.Sleep(50 * time.Millisecond) {
+		if is := stateOf(t, second, home); is != "" {
+			t.Fatalf("it is %s there, and the standby is %s", is, standsBy(t, second).State)
+		}
+	}
+	if is, why := state(t, first, id); is != "preparing" {
+		t.Errorf("it is %s: %s", is, why)
+	}
+	if err := os.RemoveAll(stays); err != nil {
+		t.Fatal(err)
+	}
+	comes(t, first, id, "done")
+	if is := standsBy(t, second).State; is != "cleared" {
+		t.Errorf("the standby is %s", is)
+	}
+	if is, status := b.ask("home.example"); status != http.StatusOK || is.Home != home {
+		t.Errorf("it answers %d as %+v", status, is)
+	}
+	a.ends(a.terminate)
+	b.ends(b.terminate)
+}
+
+// The other way round: a transfer is given up, and the node that the home was to go to is not
+// done with that yet, for the same reason. The home's own node has that one stand by meanwhile,
+// which it does once it is, and nothing that is done for the transfer takes that away.
+func TestANodeStandsByOnceATransferToItIsOver(t *testing.T) {
+	t.Parallel()
+	bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+	args, _ := keeps(t, first, bucket)
+	others, _ := keeps(t, second, bucket)
+	a, b := must(t, first, args...), must(t, second, others...)
+	home, _ := creates(t, first, "home.example")
+	to := knows(t, first, second)
+	knows(t, second, first)
+	does(t, first, "home", "replicate", home)
+	a.ask("home.example")
+	bucket.Breaks(func(r *http.Request) int {
+		if r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/bundle") {
+			return http.StatusServiceUnavailable
+		}
+		return 0
+	})
+	id := transfers(t, first, home, to)
+	eventually(t, "it is on its way there", func() bool { return stateOf(t, second, home) == "moving" })
+	stays := filepath.Join(second, "certs", "other.example")
+	if err := os.MkdirAll(filepath.Join(stays, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	does(t, first, "transfer", "abandon", id)
+	bucket.Breaks(nil)
+	eventually(t, "the home is gone there", func() bool { return stateOf(t, second, home) == "" })
+	does(t, first, "standby", "set", home, "--to", to)
+	for until := time.Now().Add(5 * time.Second); time.Now().Before(until); time.Sleep(50 * time.Millisecond) {
+		if is := stateOf(t, second, home); is != "" {
+			is, why := state(t, second, id)
+			t.Fatalf("it stands by, and the transfer is %s there: %s", is, why)
+		}
+	}
+	if err := os.RemoveAll(stays); err != nil {
+		t.Fatal(err)
+	}
+	a.ask("home.example")
+	current(t, first, second)
+	if is, _ := state(t, second, id); is != "abandoned" {
+		t.Errorf("the transfer is %s", is)
+	}
+	a.ends(a.terminate)
+	b.ends(b.terminate)
+}
+
+// A standby that was cleared stuck halfway as a backup was made: a folder of the home's could not be
+// deleted. That was mended, the node stood by again and took the home over, and is put back. Its
+// operator types what its lists name, and nothing that object storage has of the home goes by that:
+// the home's first node has it back.
+func TestAHomeStaysWhereItsNodeIsPutBackToAClearThatWasStuck(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root deletes any folder")
+	}
+	t.Parallel()
+	bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+	args, _ := keeps(t, first, bucket)
+	others, _ := keeps(t, second, bucket)
+	a, b := must(t, first, args...), must(t, second, others...)
+	home, _ := creates(t, first, "home.example")
+	to := knows(t, first, second)
+	knows(t, second, first)
+	does(t, first, "home", "replicate", home)
+	does(t, first, "standby", "set", home, "--to", to)
+	a.ask("home.example")
+	current(t, first, second)
+	stays := filepath.Join(second, "homes", home, "home", "stays")
+	if err := errors.Join(os.MkdirAll(filepath.Join(stays, "x"), 0o700), os.Chmod(stays, 0o500)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(stays, 0o700) })
+	refuses(t, second, "goes by itself", "standby", "clear", home)
+	if is := stateOf(t, second, home); is != "removed" {
+		t.Errorf("it is %s", is)
+	}
+	b.ends(b.terminate)
+	puts := copied(t, second)
+	if err := os.Chmod(stays, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b = must(t, second, others...)
+	eventually(t, "it is over", func() bool { return standsBy(t, second).State == "cleared" && standsBy(t, first).State == "cleared" })
+	does(t, first, "standby", "set", home, "--to", to)
+	a.ask("home.example")
+	current(t, first, second)
+	a.ends(a.terminate)
+	takesOver(t, second, home, time.Now())
+	b.ends(b.terminate)
+	puts()
+	b = must(t, second, others...)
+	types(t, second, "node", "unbar") // No home is held, and the trust in the other node is.
+	b.ends(b.terminate)
+	b = must(t, second, others...)
+	eventually(t, "it is listed", func() bool { return strings.Contains(standsBy(t, second).Why, "standby clear "+home) })
+	if why := standsBy(t, second).Why; strings.Contains(why, "takeover") {
+		t.Errorf("it is listed as %q", why)
+	}
+	does(t, second, "standby", "clear", home)
+	if is := stateOf(t, second, home); is != "" {
+		t.Errorf("it is listed as %s", is)
+	}
+	refuses(t, second, "no home has this id", "home", "remove", home, "--yes")
+	if claim := claimOf(t, bucket, home); claim == nil || claim.Retired || claim.Owner != to {
+		t.Fatalf("its claim is %+v", claim)
+	}
+	a = must(t, first, args...)
+	eventually(t, "the first node hears of it", func() bool { return standsBy(t, first).State == "taken" })
+	types(t, first, "node", "unbar", home)
+	id := ""
+	eventually(t, "it can be had back", func() bool {
+		var all []struct{ ID, State, Why string }
+		if err := json.Unmarshal([]byte(does(t, first, "transfer", "list", "--json")), &all); err != nil {
+			t.Fatal(err)
+		}
+		for _, one := range all {
+			if one.State != "done" && one.State != "abandoned" && strings.Contains(one.Why, "transfer abandon") {
+				id = one.ID
+			}
+		}
+		return id != ""
+	})
+	for until := time.Now().Add(40 * time.Second); ; time.Sleep(time.Second) {
+		_, said, exit := types(t, first, "transfer", "abandon", id)
+		if exit == operator.Done {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal(said)
+		}
+	}
+	if is, status := a.ask("home.example"); status != http.StatusOK || is.Home != home {
+		t.Errorf("it answers %d as %+v; the home is %s", status, is, stateOf(t, first, home))
+	}
+	a.ends(a.terminate)
+	b.ends(b.terminate)
+}
+
 // frozen stops the process and all that it started, and is what has them go on: a
 // machine that is cut off, and comes back as it was.
 func frozen(t *testing.T, pids ...int) (thaw func()) {

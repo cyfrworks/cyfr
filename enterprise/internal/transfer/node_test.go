@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -62,6 +63,8 @@ type side struct {
 	log     *hosttest.Log
 	// change is how it is another than the usual, each time it starts.
 	change func(*homes.Config, *homes.Host)
+	// others is its Transfers once they are there, by which other nodes are asked for a home.
+	others atomic.Pointer[Transfers]
 	// wraps has something be done as its rows are written, or is nil.
 	wraps func(Rows) Rows
 	// knows has something be done as where a home keeps something is written down, or is nil.
@@ -141,6 +144,12 @@ func (s *side) starts() {
 	config := homes.Config{
 		Root: s.root, Rows: rows, Machine: &s.host, Users: homes.DefaultUsers, Known: homes.Known, MostOpen: 8,
 		WakeWithin: homes.WakeWithin, DrainWithin: homes.DrainWithin, Quiet: homes.Quiet, Log: log,
+		Has: func(ctx context.Context, home store.Home, had homes.Had) error {
+			if asks := s.others.Load(); asks != nil {
+				return asks.Has(ctx, home, had)
+			}
+			return &homes.Unanswered{Node: had.Node, Why: "nobody is heard yet", Final: s.waits}
+		},
 	}
 	if s.change != nil {
 		s.change(&config, &s.host)
@@ -173,6 +182,7 @@ func (s *side) starts() {
 	if err != nil {
 		s.Fatal(err)
 	}
+	s.others.Store(s.Transfers)
 	s.runs = true
 }
 

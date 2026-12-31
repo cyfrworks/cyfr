@@ -157,12 +157,15 @@ func (n *Node) onStandby(ctx context.Context, id string, do func(context.Context
 }
 
 // Await is the key that what the teller of a home keeps that this node stands by
-// for is to come sealed to. first is before there is anything here of the home:
-// what an earlier try has made is taken away then, which nobody counts on, and all
+// for is to come sealed to. first is before there is anything here of the home, which
+// had is of: what an earlier try has made is taken away then, which nobody counts on, and all
 // of it is made. anew is as Machine has it.
-func (n *Node) Await(ctx context.Context, id, standby string, first, anew bool) (to Recipient, err error) {
+func (n *Node) Await(ctx context.Context, id, standby string, first *Had, anew bool) (to Recipient, err error) {
 	err = n.onStandby(ctx, id, func(ctx context.Context, home *Home) error {
-		if first {
+		if first != nil {
+			if err := n.mayGo(ctx, home, *first); err != nil {
+				return err
+			}
 			if err := n.Machine.Unmake(ctx, home.here(), false); err != nil {
 				return err
 			}
@@ -203,6 +206,16 @@ func (n *Node) Opening(id string) bool {
 	home.mu.Lock()
 	defer home.mu.Unlock()
 	return home.state == store.Standby && home.life != nil
+}
+
+// As is the state that the home is in here, or none where there is no such home. One that this
+// node stands by for is removed from before the first of it is taken away.
+func (n *Node) As(id string) store.State {
+	home, err := n.home(id)
+	if err != nil {
+		return ""
+	}
+	return home.listed().State
 }
 
 // Claim opens a home that this node stands by for, in the place of that version

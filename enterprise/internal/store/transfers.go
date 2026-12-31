@@ -179,6 +179,11 @@ func isFree(tx *sql.Tx, home string) error {
 	return err
 }
 
+// Stays is ErrTransferring while a transfer of the home is not over here.
+func (s *Store) Stays(home string) error {
+	return s.write(func(tx *sql.Tx) error { return staysPut(tx, home) })
+}
+
 // staysPut fails while a transfer of the home is not over.
 func staysPut(tx *sql.Tx, home string) error {
 	return isNone(tx, ErrTransferring, "SELECT 1 FROM transfers WHERE home_id = ? AND state NOT IN ('done', 'abandoned')", home)
@@ -199,10 +204,14 @@ func isNone(tx *sql.Tx, why error, rows string, values ...any) error {
 // and nobody opens it. The node it comes from is known by the key from, or it is
 // ErrUntrusted. kept is whether something is kept here under its id, which the home has
 // from then on, and shown are its handovers: it is *Elses where that is not by the word of
-// the node it comes from.
+// the node it comes from. It is ErrStandby while this node has yet to be done with standing by
+// for the home, which takes away whatever is here of it.
 func (s *Store) Expect(h Home, kept bool, shown [][]byte, t Transfer, from ed25519.PublicKey) error {
 	return s.write(func(tx *sql.Tx) error {
 		if err := isTrusted(tx, t.From, from); err != nil {
+			return err
+		}
+		if err := isAlone(tx, h.ID); err != nil {
 			return err
 		}
 		if err := add(tx, h); err != nil {

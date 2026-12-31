@@ -61,6 +61,8 @@ type Machine interface {
 	// away with what is in it. What the home's programs keep on this machine is a part
 	// of that where disks says so, and stays else.
 	Make(context.Context, store.Home) error
+	// Mends makes the folders of a home that are not there any more, but for its teller's.
+	Mends(store.Home) error
 	Unmake(ctx context.Context, home store.Home, disks bool) error
 	// Clear ends what an earlier node left running of the home, which has as
 	// long as any home that drains to end by itself.
@@ -178,7 +180,11 @@ type Config struct {
 	// Alone is a node that serves nobody, of an operator's command while no
 	// other runs: no home opens by itself, or for a request.
 	Alone bool
-	Log   *slog.Logger
+	// Has is nil where another node has just said that it has the home and what opens it, as had
+	// says who that may be, and else *Unanswered. It is asked before what opens a home goes from
+	// here (mayGo), and nothing goes where there is nobody to ask.
+	Has func(ctx context.Context, home store.Home, had Had) error
+	Log *slog.Logger
 }
 
 // The deadlines and the quiet a node has where nobody says otherwise.

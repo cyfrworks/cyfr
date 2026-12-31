@@ -285,16 +285,16 @@ func TestAHomeIsWithdrawnFromThisMachineAlone(t *testing.T) {
 			return nil
 		}
 		b.rows.breaks("row gone")
-		if err := b.node.Withdraw(t.Context(), "one"); err == nil {
+		if err := b.node.Withdraw(t.Context(), "one", Had{}); err == nil {
 			t.Error("its row is there and it is gone")
 		}
 		b.rows.breaks()
 		for range 2 {
-			if err := b.node.Withdraw(t.Context(), "one"); err != nil {
+			if err := b.node.Withdraw(t.Context(), "one", Had{}); err != nil {
 				t.Error(err)
 			}
 		}
-		b.did("row removed", "unmake", "row gone", "unmake", "row gone")
+		b.did("custody", "row removed", "unmake", "row gone", "custody", "unmake", "row gone")
 		if storage {
 			t.Error("what the storage has of it is taken away")
 		}
@@ -309,7 +309,7 @@ func TestAHomeIsWithdrawnFromThisMachineAlone(t *testing.T) {
 					t.Error("what the storage has of one that has gone is taken away")
 				}
 			}
-			if err := b.node.Depart(b.Context(), "one", true); (err == nil) != departs {
+			if err := b.node.Depart(b.Context(), "one", true, Had{}); (err == nil) != departs {
 				t.Errorf("one that is %s has gone from here: %v", state, err)
 			}
 			if !departs {
@@ -317,15 +317,15 @@ func TestAHomeIsWithdrawnFromThisMachineAlone(t *testing.T) {
 				b.did()
 				return
 			}
-			b.did("row removed", "unmake, disks too", "row gone")
-			if err := b.node.Depart(b.Context(), "one", true); err != nil {
+			b.did("custody", "row removed", "unmake, disks too", "row gone")
+			if err := b.node.Depart(b.Context(), "one", true, Had{}); err != nil {
 				t.Error(err)
 			}
 			b.did()
 		}, lives)
 	}
 	goes(t, store.Closed, settled, func(b bench) {
-		if err := b.node.Withdraw(b.Context(), "one"); err == nil {
+		if err := b.node.Withdraw(b.Context(), "one", Had{}); err == nil {
 			t.Error("a home that goes nowhere is withdrawn")
 		}
 		b.is(store.Closed)
@@ -358,4 +358,79 @@ func TestWhatProgramsKeepIsLookedAtOnceNothingKeepsMore(t *testing.T) {
 		}
 		b.did("look, closed true", "moving")
 	}, lives)
+}
+
+// What opens a home goes from here by nothing but another node's word of now that it has the home, or
+// by its operator's that the home is to be removed. Without that nothing of the home goes, whoever has
+// it go and for whatever. Of one that nothing here opens nobody is asked.
+func TestWhatOpensAHomeStaysUntilAnotherNodeHasIt(t *testing.T) {
+	no := &Unanswered{Node: "a", Why: "it is off"}
+	for name, one := range map[string]struct {
+		state store.State
+		does  func(b bench) error
+	}{
+		"it does not come":          {store.Moving, func(b bench) error { return b.node.Withdraw(b.Context(), "one", Had{Node: "a"}) }},
+		"it is not stood by for":    {store.Standby, func(b bench) error { return b.node.Withdraw(b.Context(), "one", Had{Node: "a"}) }},
+		"it was being taken away":   {store.Removed, func(b bench) error { return b.node.Withdraw(b.Context(), "one", Had{Node: "a"}) }},
+		"it went":                   {store.Moving, func(b bench) error { return b.node.Depart(b.Context(), "one", true, Had{Node: "a"}) }},
+		"a key is made for it anew": {store.Moving, func(b bench) error { _, err := b.node.Prepare(b.Context(), "one", "t", &Had{Node: "a"}); return err }},
+		"it is stood by for anew": {store.Standby, func(b bench) error {
+			_, err := b.node.Await(b.Context(), "one", "s", &Had{Node: "a"}, true)
+			return err
+		}},
+	} {
+		for _, has := range []string{"nobody", "another", "nothing opens it"} {
+			t.Run(name+", "+has, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					asked := 0
+					b := changed(t, []store.Home{{ID: "one", Host: host, Folder: "/srv/homes/one", State: one.state, Replicated: true}}, func(c *Config, b bench) {
+						c.Has = func(_ context.Context, home store.Home, had Had) error {
+							if asked++; home.ID != "one" || had.Node != "a" {
+								t.Errorf("%s is asked for %s", had.Node, home.ID)
+							}
+							if has == "another" {
+								return nil
+							}
+							return no
+						}
+					}, lives)
+					if strings.HasPrefix(has, "nothing") {
+						b.machine.custody = func(_ context.Context, what string) error {
+							if what == "custody" {
+								return ErrKeyless
+							}
+							return nil
+						}
+					}
+					if err := one.does(b); has == "nobody" && !errors.Is(err, no) || has != "nobody" && err != nil {
+						t.Errorf("it is answered %v", err)
+					}
+					if want := map[bool]int{true: 1}[!strings.HasPrefix(has, "nothing")]; asked != want {
+						t.Errorf("it is asked %d times, and not %d", asked, want)
+					}
+					if has == "nobody" {
+						b.did("custody")
+						b.is(one.state)
+					}
+				})
+			})
+		}
+	}
+	synctest.Test(t, func(t *testing.T) {
+		b := changed(t, []store.Home{{ID: "one", Host: host, State: store.Moving}}, func(c *Config, b bench) {
+			c.Has = func(context.Context, store.Home, Had) error { return no }
+		}, lives)
+		b.machine.custody = func(context.Context, string) error { return ErrKeyless }
+		if err := b.node.Withdraw(b.Context(), "one", Had{Node: "a", Sent: true}); !errors.Is(err, no) {
+			t.Errorf("the key to what was sent goes: %v", err)
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		b := changed(t, []store.Home{{ID: "one", Host: host, State: store.Barred}}, func(c *Config, b bench) {
+			c.Has = func(context.Context, store.Home, Had) error { t.Error("another node is asked"); return no }
+		}, lives)
+		if err := b.node.Remove(b.Context(), "one"); err != nil {
+			t.Errorf("its operator has it removed: %v", err)
+		}
+	})
 }
