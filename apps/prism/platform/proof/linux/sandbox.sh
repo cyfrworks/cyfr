@@ -4,7 +4,8 @@
 #
 # Opens the app as ada's desktop does, and looks from outside at the process of
 # its page. It has to be shut in; and where it cannot be, there is no page, and
-# a window that says why.
+# a window that says why. And it looks at who has the keyboard as the app
+# starts: it takes it from no other program.
 set -euo pipefail
 
 # The engine builds no sandbox where it takes itself to be in a container.
@@ -42,6 +43,35 @@ closes() {
   until_so eval '! pgrep -x prism >/dev/null'
   systemctl --user --machine=ada@.host stop opened 2>/dev/null || true
 }
+
+# Another program, which keeps what is typed into it.
+other() { as_ada xdotool search --name '^OTHER$' | tail -1; }
+has_keyboard() { as_ada xdotool getwindowname "$(as_ada xdotool getwindowfocus)" 2>/dev/null; }
+is_at() { [ "$(has_keyboard)" = "$1" ]; }
+types() {
+  as_ada xdotool type --delay 5 "$1"
+  as_ada xdotool key Return
+}
+
+echo "The keyboard"
+of_ada --unit=other xterm -T OTHER -e sh -c 'cat >/tmp/typed'
+until_so eval '[ -n "$(other)" ]'
+as_ada xdotool windowactivate "$(other)" 2>/dev/null
+until_so is_at OTHER
+echo "  a start that nobody pressed for leaves it where it is, and what is typed arrives there"
+opens
+until_so window
+sleep 1
+types unasked
+until_so grep -qx unasked /tmp/typed
+is_at OTHER || fails "the keyboard is with $(has_keyboard)"
+closes
+echo "  a start that its person pressed for has it"
+is_at OTHER || fails "the keyboard is with $(has_keyboard) before the app is started"
+opens --setenv=DESKTOP_STARTUP_ID=a-press
+until_so is_at CYFR
+closes
+systemctl --user --machine=ada@.host stop other
 
 echo "The app's pages"
 echo "  each runs shut in, though the sandbox is switched off from outside"

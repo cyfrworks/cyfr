@@ -6,4 +6,5 @@ Exec=/usr/bin/prism %u
 Icon=run.cyfr.app
 StartupNotify=true
 StartupWMClass=prism
+StartupNotify=true
 Categories=Office;
