@@ -18,7 +18,7 @@ import { el } from "./dom.ts";
 import { RECONNECTS } from "./form.ts";
 import { Forms } from "./forms.ts";
 import { CATALOG_DIGEST } from "./gen/catalog_digest.ts";
-import { AT_WORK, type Outcome } from "./outcome.ts";
+import { AT_WORK, type Outcome, copied } from "./outcome.ts";
 import { showOwn } from "./own.ts";
 import { type Clock, type Dial, type Posted, type Ready, Sync } from "./sync.ts";
 import { account } from "../../shared/src/names.ts";
@@ -269,7 +269,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   // The line is as high as its window is narrow.
   globalThis.addEventListener?.("resize", () => fits());
   const { guard } = browser;
-  const forms = new Forms(confirmations, () => layer.open, guard, { alone, shown: () => void (fits(), signedIn.hidden || who()), copy: (text) => browser.copy(text), changed: () => void ((changed = true), renews()) });
+  const forms = new Forms(confirmations, () => layer.open, guard, { alone, shown: () => void (fits(), signedIn.hidden || who()), copy: (text) => copied(browser.copy(text)), changed: () => void ((changed = true), renews()) });
   const bar = new Bar(guard, () => layer.open || forms.dialog.open, () => gives());
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
@@ -338,10 +338,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     if (said === says) return;
     said = says;
     for (const { dialog, whose: said } of [layer, forms]) {
-      const row = el("span", { class: "who" }, says, ...(now === UNSAID ? [" ", guard.button("Try again", () => void who(), {}, "nothing")] : []));
+      const row = el("div", { class: "who" }, says, ...(now === UNSAID ? [" ", guard.button("Try again", () => void who(), {}, "nothing")] : []));
       // The button that asked again goes with what it stood in: the focus it had stays in its dialog.
       const focused = said.contains(document.activeElement);
-      said.replaceChildren(el("span", {}, location.origin), " ", row);
+      said.replaceChildren(el("div", {}, location.origin), " ", row);
       if (focused) dialog.focus({ preventScroll: true });
     }
     fits();

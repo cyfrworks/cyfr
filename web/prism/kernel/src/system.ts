@@ -10,7 +10,7 @@ import { native } from "../../shared/src/native.ts";
 import { Guard } from "./guard.ts";
 import style from "./kernel.css";
 import { surface } from "./surface.ts";
-import type { ToSurface } from "./wire/surface.ts";
+import { type ToSurface, commandOf } from "./wire/surface.ts";
 
 const sheet = new CSSStyleSheet();
 sheet.replaceSync(style);
@@ -22,7 +22,7 @@ guard.watch(window, () => !document.hasFocus());
 const host = native();
 if (host) {
   // An answer the host refuses is of a presentation that is gone.
-  const { tell, looks } = surface(guard, (token, answer) => void host.invoke(`system_${answer.t}`, { message: JSON.stringify({ ...answer, token }) }).catch(() => {}));
+  const { tell, looks } = surface(guard, (token, answer) => void host.invoke(commandOf(answer), { message: JSON.stringify({ ...answer, token }) }).catch(() => {}));
   setInterval(looks, 50);
   void host.invoke("system_listen", { channel: host.channel((message) => tell(message as ToSurface)) });
 }

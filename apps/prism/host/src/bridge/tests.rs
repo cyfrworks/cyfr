@@ -128,14 +128,14 @@ fn each_message_is_taken() {
         }
     };
     for (name, form) in [
-        ("secret_form", Form::Secret(None)),
+        ("secret_form", Form::Secret),
         ("pair_form", Form::Pair),
         ("share_form", Form::Share),
         ("security", Form::Security),
-        ("homes", Form::Homes),
     ] {
-        assert_eq!(act(host(0, name)), HostAct::Form(form));
+        assert_eq!(act(host(0, name)), HostAct::Form(form, None));
     }
+    assert_eq!(act(host(0, "homes")), HostAct::Homes);
     let with = |name: &str, arg: Json| {
         let mut msg = host(0, name);
         msg["arg"] = arg;
@@ -356,6 +356,44 @@ fn numbers_rise_and_the_rest_name_one_that_is_open() {
     assert_eq!(bridge.reply(8, &Reply::Form(FormEnd::Done)), None);
 }
 
+/// The list of homes is the host's own: it is asked for whatever became of
+/// the session, and counts in none where none is there.
+#[test]
+fn the_list_of_homes_is_asked_for_in_no_session() {
+    let mut bridge = Bridge::new(Catalog::GENERATED);
+    let opens = |id| {
+        let act = HostAct::Homes;
+        Ok(Some(FromApp::Host { id, act }))
+    };
+    // Before the first session there is, by an application that has asked for
+    // other things and keeps them for it.
+    assert_eq!(said(&mut bridge, &host(9, "homes")), opens(9));
+    assert_eq!(
+        fault(said(&mut bridge, &host(9, "homes"))),
+        Fault::NumberReused
+    );
+    assert_eq!(
+        fault(said(&mut bridge, &host(10, "security"))),
+        Fault::EpochOver
+    );
+    let done = json_of(&bridge.reply(9, &Reply::Form(FormEnd::Closed)).unwrap());
+    assert_eq!(
+        done,
+        json!({"epoch": 0, "msg": {"t": "ret", "id": 9, "ok": {"state": "closed"}}})
+    );
+    bridge.enable();
+    said(&mut bridge, &op(1, "message.send")).unwrap();
+    // And once the session is over, or was never agreed on.
+    bridge.raise(1);
+    for (id, why) in [(12, Fault::EpochOver), (13, Fault::CatalogMismatch)] {
+        bridge.shut(why);
+        assert_eq!(said(&mut bridge, &host(id, "homes")), opens(id));
+        assert_eq!(fault(said(&mut bridge, &op(id, "message.send"))), why);
+    }
+    let of_another = json!({"epoch": 0, "msg": host(14, "homes")}).to_string();
+    assert_eq!(fault(bridge.receive(&of_another)), Fault::EpochOver);
+}
+
 #[test]
 fn a_message_of_another_epoch_does_nothing() {
     let mut bridge = Bridge::new(Catalog::GENERATED);
@@ -493,14 +531,19 @@ fn what_is_told_is_in_the_envelope() {
     };
     let mut home = json!({"t": "home", "home": {"origin": "https://alice.example",
         "name": "Alice", "epoch": 1, "activation": "", "state": "lost"}});
-    assert_eq!(json_of(&bridge.home(&says, None, None)), home);
+    assert_eq!(json_of(&bridge.home(&says, Beside::default())), home);
     home["draft"] = "Hel".into();
-    assert_eq!(json_of(&bridge.home(&says, Some("Hel"), None)), home);
+    let mut beside = Beside {
+        draft: Some("Hel"),
+        ..Beside::default()
+    };
+    assert_eq!(json_of(&bridge.home(&says, beside)), home);
     home["page"] = "settings.registries".into();
-    assert_eq!(
-        json_of(&bridge.home(&says, Some("Hel"), PageName::parse("settings.registries"))),
-        home
-    );
+    beside.page = PageName::parse("settings.registries");
+    assert_eq!(json_of(&bridge.home(&says, beside)), home);
+    home["signed"] = true.into();
+    beside.signed = true;
+    assert_eq!(json_of(&bridge.home(&says, beside)), home);
     let state = json!({"t": "sys_state", "open": true, "waiting": 2});
     assert_eq!(json_of(&Bridge::sys_state(true, 2)), state);
 }

@@ -33,6 +33,8 @@ export interface Ground {
   posture(): Posture;
   /** Whether the host has a bar of its own over this page, with the way to Security, as a browser's has. */
   readonly bar: boolean;
+  /** What opens this home in its person's browser, where they are not in one. */
+  elsewhere(): (() => void) | undefined;
 }
 
 /** What Security is called to whoever is sent there, with where it is where that is not this page. */

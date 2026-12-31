@@ -14,14 +14,16 @@ use prism_host::assets::DESK_CACHE_BYTES;
 use prism_host::bridge::Reply;
 use prism_host::catalog::Catalog;
 use prism_host::commands::{Command, MAIN, SYSTEM};
+use prism_host::kept::{Kept, Unread};
 use prism_host::keys::Presence;
 use prism_host::links::Sessions;
 use prism_host::lock::Keys;
 use prism_host::outside::{Alarm, Clock, Millis, Now, SystemDraw};
 use prism_host::prima::GateRejection;
+use prism_host::prima::identity::grammar::Address;
 use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
-use prism_host::signin::{Pending, SignIn};
+use prism_host::signin::{Account, SignIn};
 use prism_host::transport::{Program, Telling};
 use prism_net::Network;
 use prism_platform::Platform;
@@ -31,13 +33,25 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager as _, Resource, Webview};
 use tokio::sync::Notify;
 
-use crate::rest::{self, account, copy, grants, homes, open, pick, save};
-use crate::store::Kept;
-use crate::{links, windows};
+use crate::links::Early;
+use crate::rest::{copy, dialog, grants, open, pick, save};
+use crate::store::Store;
+use crate::update::Updates;
+use crate::{computer, menu, windows};
 
-fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+/// The directory the app's account is of, whose pages a sign-in opens.
+const DIRECTORY: &str = "https://cyfr.run";
+
+/// What the person is told as what the host asks can be shown no more: beside
+/// the application, and where there is no window at all.
+const GIVEN_UP: &str = "CYFR’s own window stopped again and again on this computer. \
+     Nothing was answered for you.\n\nTry again, or open your CYFR in a browser.";
+const NO_WINDOW: &str = "CYFR cannot keep a window open on this computer, and closes.\n\n\
+     Start it again, or open your CYFR in a browser.";
 
 /// The most a call waits for its WebView to be told which it is.
 const TOLD_WITHIN: Duration = Duration::from_secs(5);
@@ -86,6 +100,8 @@ pub struct Shell {
     /// The page that is open in the system's own window for it.
     session: Mutex<Option<JoinHandle<()>>>,
     network: Network,
+    store: Store,
+    updates: Updates,
     clock: Arc<dyn Clock>,
     homes: Mutex<Homes>,
     /// When the ticking sleeps to.
@@ -111,7 +127,8 @@ impl Shell {
         app: AppHandle,
         clock: Arc<dyn Clock>,
         platform: Platform,
-        kept: &Kept,
+        store: Store,
+        account: Option<Account>,
     ) -> Self {
         let Platform {
             holder,
@@ -125,16 +142,21 @@ impl Shell {
             told.tell(Box::new(|homes, now| homes.device(state, now)));
         });
         let keys = Keys::new(holder.clone(), watch, on);
+        if let Some(why) = keys.fault() {
+            eprintln!("{why}");
+        }
         let release = Version::parse(env!("CYFR_RELEASE")).expect("a release has a version");
-        let sign_in = SignIn::new(holder, &kept.origin, kept.account.clone());
-        let network = Network::new(Arc::new(Told(app.clone())));
+        let directory = Address::parse(DIRECTORY).expect("an address");
+        let sign_in = SignIn::new(holder, directory.clone(), account);
+        let runtime = tauri::async_runtime::handle().inner().clone();
+        let network = Network::new(Arc::new(Told(app.clone())), directory, runtime);
         let homes = Homes::new(
             Catalog::GENERATED,
             release,
             Arc::new(SystemDraw),
             keys,
             sign_in,
-            &kept.device,
+            &computer::name(),
             DESK_CACHE_BYTES,
         );
         Self {
@@ -144,6 +166,8 @@ impl Shell {
             sessions,
             session: Mutex::default(),
             network,
+            store,
+            updates: Updates::default(),
             clock,
             homes: Mutex::new(homes),
             alarm: Mutex::default(),
@@ -161,13 +185,9 @@ impl Shell {
         &self.app
     }
 
-    pub(crate) fn network(&self) -> &Network {
-        &self.network
-    }
-
     /// Opens an address of the host's own in the system's own window for it,
-    /// and answers whether there is one. The one before is taken away: its
-    /// return is waited for no more.
+    /// where there is one, which it answers. The one before is taken away:
+    /// its return is waited for no more.
     pub(crate) fn opens(&self, address: &str) -> bool {
         let Some(sessions) = self.sessions.clone() else {
             return false;
@@ -186,7 +206,7 @@ impl Shell {
         true
     }
 
-    pub(crate) fn begin(&self, pending: Option<Pending>) {
+    pub(crate) fn begin(&self, kept: Result<Kept, Unread>) {
         windows::clear(&self.app);
         let app = self.app.clone();
         tauri::async_runtime::spawn(async move {
@@ -199,13 +219,19 @@ impl Shell {
                 shell.with(Homes::tick);
             }
         });
-        let link = links::first();
-        self.with(|homes, now| homes.begin(pending, link.as_deref(), now));
+        let mut early = self.app.state::<Early>().begin().into_iter();
+        let first = early.next();
+        self.with(|homes, now| homes.begin(kept, first.as_deref(), now));
+        for link in early {
+            self.with(|homes, now| homes.returned(&link, now));
+        }
     }
 
     /// How long the ticking sleeps, which is told to the alarm while nothing
     /// else can change what is due.
     fn sleeps(&self) -> Millis {
+        // What nobody told the host, as that the device was unlocked, it sees
+        // for itself within this.
         const LONGEST_MS: Millis = 60_000;
         let homes = held(&self.homes);
         let now = self.clock.now();
@@ -218,16 +244,18 @@ impl Shell {
 
     /// Tells the host something, and does what it says.
     pub fn with(&self, then: impl FnOnce(&mut Homes, Now) -> Vec<Act>) {
-        let late = {
+        let (late, aside) = {
             let mut homes = held(&self.homes);
             let now = self.clock.now();
             let acts = then(&mut homes, now);
             held(&self.acts).extend(acts);
-            held(&self.alarm).is_late_for(homes.due(now))
+            let late = held(&self.alarm).is_late_for(homes.due(now));
+            (late, homes.aside())
         };
         if late {
             self.changed.notify_one();
         }
+        menu::counts(&self.app, aside);
         self.carry_all();
     }
 
@@ -246,10 +274,18 @@ impl Shell {
         });
     }
 
-    /// The person quits, or there is no window to be had.
+    /// The person quits, or was told why there is no window.
     pub fn quit(&self, code: i32) {
         self.quit.store(true, Ordering::Release);
+        #[cfg(target_os = "linux")]
+        self.app.state::<crate::sandbox::Sandbox>().is_well();
         self.app.exit(code);
+    }
+
+    /// Ends the program and starts the one that is in its place now.
+    pub(crate) fn restart(&self) {
+        self.quit.store(true, Ordering::Release);
+        self.app.request_restart();
     }
 
     pub(crate) fn is_quit(&self) -> bool {
@@ -276,12 +312,8 @@ impl Shell {
             Act::CreateSystem { instance } => self.make(SYSTEM, instance),
             Act::DestroyMain { generation, .. } => self.unmake(MAIN, generation),
             Act::DestroySystem { instance } => self.unmake(SYSTEM, instance),
-            Act::Quit { failed } => {
-                if failed {
-                    eprintln!("CYFR can show no window on this system.");
-                }
-                self.quit(i32::from(failed));
-            }
+            Act::Quit { failed: true } => dialog::says(&self.app, NO_WINDOW, |shell| shell.quit(1)),
+            Act::Quit { failed: false } => self.quit(0),
             Act::ToMain {
                 generation,
                 payload,
@@ -317,13 +349,18 @@ impl Shell {
                     prompt.abort();
                 }
             }
-            Act::Redeem(code) => self.network.redeem(code),
-            Act::SignIn(act) => account::carry(self, act),
-            Act::Provider(page) => grants::provider(self, &page),
-            Act::NotFinished => grants::not_finished(self),
-            Act::Mismatch { home, older } => homes::mismatch(self, &home, older),
-            Act::Revoked { home, reason } => homes::revoked(self, &home, &reason),
-            Act::Submitted { number, submit, .. } => rest::submitted(self, number, submit),
+            Act::Update(version) => self.updates.take(self, version),
+            Act::StopUpdate => self.updates.stop(),
+            Act::CopyCommand { page, command } => copy::command(self, page, &command),
+            Act::Redeem(code) => self.network.hand_in(code),
+            Act::Keep(kept) => {
+                let is_kept = self.store.keep(*kept);
+                self.with(|homes, now| homes.was_kept(is_kept, now));
+            }
+            Act::Open(address) => open::address(self, &address.0),
+            Act::Visit(home) => open::home(self, &home),
+            Act::Read(account) => self.network.read(&account),
+            Act::Provider { asker, page } => grants::provider(self, asker, &page),
             Act::Browse { asker, page } => open::link(self, asker, &page),
             Act::Copy { asker, text } => copy::copy(self, asker, &text),
             Act::Pick {
@@ -331,15 +368,16 @@ impl Shell {
                 accept,
                 many,
             } => pick::pick(self, asker, &accept, many),
-            Act::Save { asker, saved } => save::ask(self, asker, &saved),
-            Act::Agreed { asker } => save::agreed(self, asker),
-            Act::GiveUp { asker } => save::give_up(self, asker),
-            Act::Compose { asker, .. } => {
-                self.with(|homes, _| homes.replied(asker, Err(Fault::NotGranted.rejection())));
+            Act::Save { asker, name } => save::ask(self, asker, name),
+            Act::Write { asker, bytes } => save::write(self, asker, bytes),
+            // Where the application is given up, the list of homes says so. The
+            // list and all else the host asks have no page to say it on, and
+            // where there is no other window the program ends with a word.
+            Act::Unmade { webview } => {
+                if webview == SYSTEM && self.app.get_webview_window(MAIN).is_some() {
+                    dialog::says(&self.app, GIVEN_UP, |_| ());
+                }
             }
-            // What waits for it waits on, and is tried again once the program
-            // is woken.
-            Act::Unmade { .. } => {}
         }
     }
 
@@ -397,12 +435,34 @@ impl Shell {
         changed
     }
 
-    /// The platform took the window of `label` away, and its label is free.
+    /// Whether there is a window of `label` to be used, and not one that
+    /// could not be made as it has to be and goes.
+    pub(crate) fn has(&self, label: &str) -> bool {
+        held(&self.made).contains_key(label)
+    }
+
+    /// The person closed the window of `label`, which goes now.
+    pub(crate) fn dismissed(&self, label: &str) {
+        let made = held(&self.made).get(label).copied();
+        if let Some(generation) = made {
+            self.with(|homes, now| homes.system_dismissed(generation, now));
+        }
+    }
+
+    /// The platform took the window of `label` away, and its label is free once
+    /// this has returned: only then does the framework let go of the window. On
+    /// a Mac it keeps its WebViews by their labels, and would strike off with
+    /// this one another that had been made meanwhile, whose page then never
+    /// comes. So the host is told from another thread, and what it has made is
+    /// made after this.
     pub(crate) fn destroyed(&self, label: &str) {
         let made = self.tell_made(|made| made.remove_entry(label));
         windows::arrange(&self.app);
         if let Some((label, generation)) = made {
-            self.gone(label, generation);
+            let app = self.app.clone();
+            tauri::async_runtime::spawn(async move {
+                app.state::<Self>().gone(label, generation);
+            });
         }
     }
 

@@ -5,7 +5,7 @@
 
 use prism_host::Text;
 use prism_host::bridge::Reply;
-use prism_host::commands::MAIN;
+use prism_host::commands::{MAIN, SYSTEM};
 use prism_host::realm::Asker;
 use tauri::{AppHandle, Manager as _};
 
@@ -40,9 +40,14 @@ pub(crate) fn copy(shell: &Shell, asker: Asker, text: &Text) {
 /// before a copy, so none is made behind their back, while they are in another
 /// program and may paste there.
 fn is_in_use(app: &AppHandle, asker: Asker) -> bool {
-    let main = app.get_webview_window(MAIN);
-    let asked = main.filter(|main| told_of(main) == Some(asker.generation));
-    asked.is_some_and(|main| main.is_focused().unwrap_or(false))
+    let asked = match asker {
+        Asker::App { generation, .. } => {
+            let main = app.get_webview_window(MAIN);
+            main.filter(|main| told_of(main) == Some(generation))
+        }
+        Asker::Form { .. } => app.get_webview_window(SYSTEM),
+    };
+    asked.is_some_and(|window| window.is_focused().unwrap_or(false))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -56,6 +61,24 @@ fn put(text: &str) -> std::io::Result<()> {
     let clipboard = gtk::Clipboard::default(&display).ok_or(std::io::ErrorKind::NotFound)?;
     clipboard.set_text(text);
     Ok(())
+}
+
+/// The command by which a person installs a newer release where the app does
+/// not. They pressed for it on the system surface, which the host held to its
+/// guard: no window is looked at here.
+pub(crate) fn command(shell: &Shell, page: u64, command: &str) {
+    let (app, command) = (shell.app().clone(), command.to_owned());
+    // The clipboard is the thread's that has the windows.
+    let _ = shell.app().run_on_main_thread(move || {
+        let came = put(&command).map_err(|_| {
+            undone(
+                "not_copied",
+                "This computer did not let that be copied. Nothing was copied.",
+            )
+        });
+        let shell = app.state::<Shell>();
+        shell.with(|homes, now| homes.command_copied(page, came, now));
+    });
 }
 
 #[cfg(all(test, target_os = "linux"))]

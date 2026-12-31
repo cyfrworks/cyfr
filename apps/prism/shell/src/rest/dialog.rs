@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The system's own windows for files, over the application's: the host has
-//! one open at a time. The framework's plugin has them. It is begun here and
-//! never registered: registered, it would put a script of its own into every
-//! document.
+//! The system's own windows, over the application's: those for files, of which
+//! the host has one open at a time, and one that says what no page can. The
+//! framework's plugin has them. It is begun here and never registered:
+//! registered, it would put a script of its own into every document.
 
 use std::error::Error;
 
@@ -13,12 +13,12 @@ use prism_host::commands::MAIN;
 use prism_host::realm::Asker;
 use tauri::plugin::Plugin as _;
 use tauri::{AppHandle, Manager as _, Wry};
-use tauri_plugin_dialog::{DialogExt as _, FileDialogBuilder};
+use tauri_plugin_dialog::{DialogExt as _, FileDialogBuilder, MessageDialogKind};
 
 use crate::shell::told_of;
 use crate::{Shell, windows};
 
-pub(crate) fn begin(app: &AppHandle) -> Result<(), Box<dyn Error>> {
+pub(super) fn begin(app: &AppHandle) -> Result<(), Box<dyn Error>> {
     tauri_plugin_dialog::init().initialize(app, Default::default())
 }
 
@@ -36,7 +36,7 @@ pub(crate) fn choose<T: 'static>(
     // over is there until it is.
     let shown = shell.app().run_on_main_thread(move || {
         let main = app.get_webview_window(MAIN);
-        let Some(main) = main.filter(|main| told_of(main) == Some(asker.generation)) else {
+        let Some(main) = main.filter(|main| told_of(main).is_some_and(|of| asker.is_of(of))) else {
             return over(&app.state::<Shell>(), asker);
         };
         shows(
@@ -55,6 +55,19 @@ pub(crate) fn choose<T: 'static>(
     if shown.is_err() {
         over(shell, asker);
     }
+}
+
+/// Says `what`, and does `then` once its person has closed that.
+pub(crate) fn says(app: &AppHandle, what: &str, then: impl FnOnce(&Shell) + Send + 'static) {
+    eprintln!("{what}");
+    let message = app.dialog().message(what).title("CYFR");
+    let message = message.kind(MessageDialogKind::Error);
+    let message = match app.get_webview_window(MAIN) {
+        Some(main) => message.parent(&main),
+        None => message,
+    };
+    let app = app.clone();
+    message.show(move |_| then(&app.state::<Shell>()));
 }
 
 /// None was shown.

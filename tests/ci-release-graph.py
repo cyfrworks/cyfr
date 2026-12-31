@@ -588,7 +588,7 @@ TAKES_THE_RUNNER = {"if": CANDIDATE_ALONE, "run": "scripts/runner.sh take cyfr-l
 # runs none: it is of sources, or of what no image holds.
 HOME, LOCUS, HOSTS = "cyfr:ci", "cyfr-locus:ci", "cyfr-enterprise:ci"
 RUNS = {
-    **dict.fromkeys(["stack", "custody", "link", "compose-core-a", "compose-core-b", "slice", "teller", "shared-thread",
+    **dict.fromkeys(["stack", "custody", "link", "compose-core-a", "compose-core-b", "slice", "desktop", "teller", "shared-thread",
                      "chat", "card", "consent", "real-programs"], {HOME}),
     **dict.fromkeys(["locus-bins", "locus", "builder", "backends-core", "backends-drivers", "backends-machine"], {LOCUS}),
     **dict.fromkeys(["locus-home", "compose-locus", "backends-e2e", "update"], {HOME, LOCUS}),
@@ -599,7 +599,7 @@ HOSTING_PROOFS = {
     "tests/release-boot/enterprise.sh": "hosting", "tests/release-boot/enterprise-image.sh": "hosting",
     "tests/multi-home-smoke/run.sh": "homes"}
 RUNS_NONE = {
-    "workspace", "workspace-tests", "parts", "prism-native", "prism-native-systems", "enterprise", "enterprise-moves", "keeper", "home-image", "runner", "runner-release",
+    "workspace", "workspace-tests", "parts", "prism-native", "prism-native-documents", "prism-native-systems", "enterprise", "enterprise-moves", "keeper", "home-image", "runner", "runner-release",
     "test-programs", "directlaunch", "directlaunch-builds", "seed", "tooling", "tooling-host", "codex", "hostd", "harness",
     "rings", "update-plan",
     # These two build an older commit's, which is no release's.
@@ -1038,6 +1038,21 @@ ACTION_BUILD = {
 }
 
 
+# A build whose cache has a layer that cannot be read is made once more, by the
+# same step without the cache, and no other failure is.
+ACTION_AGAIN = "steps.build.outcome == 'failure'"
+ACTION_ASKS = {
+    "if": ACTION_AGAIN,
+    "shell": "bash",
+    "env": {"IMAGE": "${{ inputs.image }}"},
+    "run": """\
+unread=$(docker buildx history logs 2>&1 | grep 'httpReadSeeker: failed open' | tail -n 1) || exit 1
+[ "$IMAGE" = locus ] || exit 1
+echo "::warning::a layer could not be read, so the image is built once more, without the layer cache: ${unread#*ERROR: }"
+""",
+}
+
+
 def builds_an_image(step):
     return any(a in str(step.get("uses", "")) for a in BUILD_ACTIONS) or bool(BUILD_RUN.search(str(step.get("run", ""))))
 
@@ -1060,8 +1075,18 @@ def check_ci_builds(workflows, actions):
     steps = (actions["image-build"].get("runs") or {}).get("steps") or []
     builds = [i for i, s in enumerate(steps) if builds_an_image(s)]
     keys = [i for i, s in enumerate(steps) if s.get("id") == ACTION_KEY["id"]]
-    if len(builds) != 1 or not str(steps[builds[0]].get("uses", "")).startswith("docker/build-push-action@") or "if" in steps[builds[0]]:
+    if not builds or not str(steps[builds[0]].get("uses", "")).startswith("docker/build-push-action@") or "if" in steps[builds[0]]:
         return f"{IMAGE_BUILD} does not build once, through build-push-action"
+    first = steps[builds[0]]
+    without = {key: value for key, value in (first.get("with") or {}).items() if key != "cache-from"}
+    again = {"name": "Build it without the layer cache", "if": ACTION_AGAIN, "uses": first["uses"], "with": without}
+    if (first.get("id"), first.get("continue-on-error")) != ("build", True) or [steps[i] for i in builds[1:]] != [again]:
+        return f"{IMAGE_BUILD} builds a second time otherwise than the first time without the layer cache"
+    if len(steps) != builds[0] + 3 or builds[1] != builds[0] + 2:
+        return f"{IMAGE_BUILD} does not ask, between its two builds and in one step, whether a layer could not be read, and end with the second"
+    reason = step_differs(steps[builds[0] + 1], ACTION_ASKS)
+    if reason:
+        return f"{IMAGE_BUILD}: {reason}"
     if len(keys) != 1 or keys[0] > builds[0]:
         return f"{IMAGE_BUILD} does not read the archive's key once before it builds"
     reason = step_differs(steps[keys[0]], ACTION_KEY)
@@ -3205,6 +3230,14 @@ def action_build(change):
     return on_action(lambda runs: change(ci_step(runs, lambda s: "build-push-action" in str(s.get("uses")))))
 
 
+def action_again(change):
+    return on_action(lambda runs: change(ci_step(runs, lambda s: s.get("name") == "Build it without the layer cache")))
+
+
+def action_asks(change):
+    return on_action(lambda runs: change(ci_step(runs, lambda s: "buildx history logs" in str(s.get("run")))))
+
+
 def action_key(change):
     return on_action(lambda runs: change(ci_step(runs, lambda s: s.get("id") == "apt-key")))
 
@@ -3229,6 +3262,18 @@ CI_BUILD_MUTANTS = [
     ("the action's BuildKit by a tag that moves", on_action(lambda runs: ci_step(runs, lambda s: "setup-buildx" in str(s.get("uses"))).pop("with"))),
     ("the action building a second time with no key", on_action(lambda runs: runs["steps"].append(
         {"name": "Build again", "shell": "bash", "run": "docker build -f Dockerfile.locus ."}))),
+    ("the action's second build with the cache", action_again(lambda s: s["with"].update({"cache-from": "type=registry,ref=ghcr.io/cyfrworks/cyfr-buildcache:locus"}))),
+    ("the action's second build with no key", action_again(lambda s: s["with"].pop("build-args"))),
+    ("the action's second build whatever came of the first", action_again(lambda s: s.update({"if": "always()"}))),
+    ("the action's second build after any failure", action_asks(lambda s: s.update(run=s["run"].replace("|| exit 1", "|| true")))),
+    ("the action's second build though the question was refused", action_asks(lambda s: s.update({"continue-on-error": True}))),
+    ("the action's second build with the question answered before it is asked", action_asks(lambda s: s.update(run="exit 0\n" + s["run"]))),
+    ("the action's question with no pipefail", action_asks(lambda s: s.update(shell="bash {0}"))),
+    ("the action's question asked of the home's image too", action_asks(lambda s: s.update(run=s["run"].replace('[ "$IMAGE" = locus ] || exit 1\n', "")))),
+    ("the action with a step after its second build", on_action(lambda runs: runs["steps"].append({"shell": "bash", "run": "true"}))),
+    ("the action's second build with nothing asked", on_action(lambda runs: runs["steps"].pop(-2))),
+    ("the action's first build failing without a word", action_build(lambda s: s.pop("continue-on-error"))),
+    ("the action building a third time", on_action(lambda runs: runs["steps"].append(dict(runs["steps"][-1])))),
 ]
 
 

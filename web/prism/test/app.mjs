@@ -610,6 +610,17 @@ await proof(async (keep) => {
   step("each theme is chosen from a picture of it, takes the whole page and the painted board, is saved in the person's own files, and is there after a reload");
 
   // ── the thread as a world ──────────────────────────────
+  // This browser draws without a graphics chip, and a world far slower than the page puts up with. How long a frame took is said to it here: thirty a second, but for the step that shows what comes of a slow one.
+  await page.call(APP, () => {
+    const asks = globalThis.requestAnimationFrame.bind(globalThis);
+    let [last, said] = [0, 0];
+    globalThis.took = (ms) => Math.min(ms, 33);
+    globalThis.requestAnimationFrame = (run) => asks((ms) => {
+      // All that is drawn in one frame is told the same.
+      if (ms !== last) [last, said] = [ms, said + globalThis.took(ms - last)];
+      run(said);
+    });
+  });
   const lens = (name) => {
     [...document.querySelectorAll(".cv-lens button")].find((made) => made.textContent === name).click();
     return document.querySelector(".cv-world canvas") !== null;
@@ -704,10 +715,33 @@ await proof(async (keep) => {
     for (const type of ["mousePressed", "mouseReleased"]) await page.devtools("Input.dispatchMouseEvent", { type, x: x + width / 2, y: y + from + height / 2, button: "left", clickCount: 1 });
   };
   await page.call(APP, () => document.querySelector(".cv-world-ground").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", cancelable: true })));
-  await sleep(1500);
+  // It is gone to in so many frames, which take this browser far longer: on a slow computer longer than any one call is waited for.
+  await page.call(APP, () => {
+    globalThis.framesLeft = 60;
+    const next = () => void (--globalThis.framesLeft > 0 && requestAnimationFrame(next));
+    next();
+  });
+  await until("the way to the newest message", () => page.call(APP, () => globalThis.framesLeft <= 0), 60_000);
   await pressAt();
   await page.waitFor(APP, "the panel of what the pointer pressed", () => document.querySelector(".cv-world-panel:not([hidden]) h3") !== null);
   step("a control in the world's panel is the node's own and acts in the home, an item is pointed at in the chat, and a press of the pointer opens what it meets");
+
+  const tooSlow = "This computer draws it too slowly, so this is a still picture.";
+  /** What stands over the world, and whether anything still draws it. */
+  const still = () => {
+    const [failed, pictures] = [document.querySelector(".cv-world-failed"), [...document.querySelectorAll(".cv-world-ground canvas")]];
+    return failed.checkVisibility() && { says: failed.querySelector("p").textContent, keys: [...failed.querySelectorAll("button")].filter((made) => made.checkVisibility()).map((made) => made.textContent), drawn: pictures.map((canvas) => canvas.getContext("webgl2") !== null) };
+  };
+  await page.call(APP, () => void (globalThis.took = () => 120));
+  const before = await page.call(APP, surface);
+  assert.deepEqual(await page.waitFor(APP, "the world as a still picture", still), { says: `${tooSlow} Everything here is on the board in Studio too.`, keys: ["Try 3D again", "Back to Studio"], drawn: [false] });
+  assert.deepEqual(await page.call(APP, surface), before, "the picture has the place of the world");
+  const from = await page.call(KERNEL, () => document.querySelector("iframe").getBoundingClientRect().y);
+  assert.ok((await page.call(KERNEL, looksOf, (await page.screenshot()).toString("base64"), { ...before, y: Math.round(before.y + from) })).colours > 5_000, "and is what was last drawn");
+  await page.call(APP, () => void (globalThis.took = () => 33));
+  await press("Try 3D again", ".cv-world-failed button");
+  await page.waitFor(APP, "the world again", () => document.querySelector(".cv-world-note").textContent === "" && document.querySelector(".cv-world-failed").hidden && document.querySelector(".cv-world-canvas").width > 300);
+  step("a world this computer draws too slowly stands still as its last picture, says why, and is tried again");
 
   await page.resize(360, 740);
   await press("On the canvas", ".tabs button");
@@ -909,4 +943,4 @@ await proof(async (keep) => {
   const expected = /favicon\.ico|focus-without-user-activation|probe\/docs/;
   assert.deepEqual(page.troubles.filter((trouble) => !expected.test(trouble)), [], "no error of Prism's own");
   console.log(`\n${passed} steps passed`);
-}, 120_000);
+}, 240_000);

@@ -36,7 +36,7 @@ Prima sits at the base of the Rust workspace and allows no I/O or upward depende
 | Layer | Layer 0 |
 | Language | Rust |
 | Linked into | `cyfrd`, `cyfr-teller`, `cyfr-runner`, and Prism's native host through `prism-host` |
-| Allowed dependencies | `serde`, `serde_json`, `sha2`, `hmac`, `aes-gcm`, `hkdf`, `base64`, `zeroize`, `subtle`, `ipnet`, `uuid` (parsing and formatting only) |
+| Allowed dependencies | `serde`, `serde_json`, `sha2`, `sha1` (for a WebSocket's opening alone, by the feature `websocket`, which `emissary` and `prism-host` turn on and the teller does not), `hmac`, `aes-gcm`, `hkdf`, `base64`, `zeroize`, `subtle`, `ipnet`, `uuid` (parsing and formatting only) |
 | Forbidden dependencies | Any workspace crate, `tokio`, `std::fs`, `std::net` sockets, `std::env`, `std::time::{SystemTime, Instant}`, `getrandom`, `tracing` |
 | Unsafe code | `#![forbid(unsafe_code)]` |
 | Enforcement | `clippy.toml` disallowed types and methods; workspace manifest check |
@@ -147,6 +147,7 @@ pub enum Class {
 - `Class` alone determines the HTTP status code, MCP error code, and guest `types.error` variant via three total functions pinned to `guest_error.json` and `mcp_wire.json`.
 - `message` is a human-readable sentence for end users. It never includes a type name, filesystem path, or debug representation.
 - `Uncertain` is never converted into a failure or a success by any layer above the one that raised it.
+- `Class::is_trouble` names the classes that are trouble of the home's own, which may pass. A refusal of one of them that was made before the call's owner had it says nothing of what became of the call (`GateRejection::says_nothing`), and the call can be made again under its key. The home and the native host both go by that one rule.
 - Step-up confirmation replies carry the raised `CardId` in a typed Gate/wire confirmation envelope alongside `Class::ConfirmationRequired` ([sanctum.md](sanctum.md) §4.10), preserving the closed 16-variant `Class` enum.
 
 ### 3.3 Secrets
@@ -239,7 +240,7 @@ Each submodule in `crates/prima` owns a focused pure domain and pins its wire gr
 | `identity::directory` | What an account's directory answers whoever reads its log, page by page, and the registry beside it of the account's name. A home and the native host both read them | `registry_wire.json` (`answers`) |
 | `identity`, `confirm` | Key logs, sign-in requests, and confirmation records. A passkey or the recovery code changes an account; an entry that a device's key signs spoils its log until a recovery ([SECURITY.md](../SECURITY.md) §2.1) | Identity group ([contracts.md](contracts.md) §4.4) |
 | `device::{wire, cert, proof, unlock, login}` | The device protocol (§3.6) | `device.json`, `device_cert.json`, `device_unlock.json`, `login_directory.json` |
-| `websocket` | The client's half of a WebSocket, as bytes: a home's to a chat platform, and the native host's to a home | — |
+| `websocket` | By the feature of its name. The client's half of a WebSocket, as bytes: a home's to a chat platform, and the native host's to a home | — |
 | `canvas` | `Pointing` and the shapes inside it (§3.5) | `canvas_pointing.json` (shape and bounds; [Canvas](canvas.md) reads the outcomes) |
 | `link` | `cyfr-link-control/v1` | `link.json` |
 | `mcp` | Message shapes and error codes | `mcp_wire.json` |

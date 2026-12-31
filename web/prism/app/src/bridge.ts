@@ -20,7 +20,7 @@ export interface Home {
   epoch: number;
   /** The home's activation, as its last `ready` named it. */
   activation: string;
-  state: "live" | "lost" | "locked" | "mismatch" | "signed_out";
+  state: "live" | "lost" | "locked" | "key_locked" | "mismatch" | "signed_out";
 }
 
 export type ToHost =
@@ -129,7 +129,9 @@ export class HostBridge {
   /** Posts one message under the epoch of this realm's home. */
   post(msg: ToHost): void {
     if (this.#closed) return this.#failed(msg, unavailable);
-    if (this.#waiting) {
+    // The list of homes is the host's own: it waits for no session, and opens under whatever epoch there is.
+    const isHosts = msg.t === "host" && msg.act === "homes" && this.home !== undefined;
+    if (this.#waiting && !isHosts) {
       if (msg.t === "cancel" || msg.t === "unsub") {
         this.#waiting = this.#waiting.filter((waiting) => !("id" in waiting) || waiting.id !== msg.id);
       } else {

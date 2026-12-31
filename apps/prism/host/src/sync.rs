@@ -30,7 +30,7 @@ use prima::{Activation, CardId, SessionId};
 use semver::Version;
 
 use crate::catalog::Catalog;
-use crate::outside::{Draw, Millis, Steady};
+use crate::outside::{Draw, Millis, Retry, Steady};
 use crate::refusals::Fault;
 use crate::release::is_one;
 use crate::wire::{Raw, Text};
@@ -49,9 +49,6 @@ pub const SILENCE_MS: Millis = 10_000;
 /// The most credit a stream has at once.
 pub const MAX_CREDIT: u32 = 1_024;
 
-const FIRST_RETRY_MS: Millis = 250;
-const LAST_RETRY_MS: Millis = 8_000;
-
 /// Reasons of an end that are the host's own.
 pub const SESSION: &str = "session";
 pub const ACTIVATION_CHANGED: &str = "activation_changed";
@@ -64,6 +61,8 @@ pub enum State {
     Live,
     Lost,
     Locked,
+    /// What keeps the device's key is locked, and the device is not.
+    KeyLocked,
     Mismatch,
     SignedOut,
 }
@@ -74,6 +73,7 @@ impl State {
             Self::Live => "live",
             Self::Lost => "lost",
             Self::Locked => "locked",
+            Self::KeyLocked => "key_locked",
             Self::Mismatch => "mismatch",
             Self::SignedOut => "signed_out",
         }
@@ -127,6 +127,10 @@ pub enum Out {
         number: u64,
         call: Call,
     },
+    /// Gives the post of this number up: nobody waits for its answer.
+    GiveUp {
+        number: u64,
+    },
     /// How the home stands now.
     State(State),
     Answer {
@@ -142,6 +146,14 @@ pub enum Out {
         to: Owner,
         reason: String,
     },
+    /// The session ended before a call was answered. One that `may_be_done`
+    /// was on its way, and is made once: nobody can tell what became of it.
+    /// Any other can be made under another session as it was.
+    Unanswered {
+        to: Owner,
+        call: Call,
+        may_be_done: bool,
+    },
     /// Another opening of the same home, under the same session.
     Activation(Activation),
     /// Another session: what the one before it began is over, and ends next.
@@ -150,15 +162,18 @@ pub enum Out {
     Agreed,
     /// The two are on different catalogs.
     Mismatch(Older),
-    /// The session is over, or there is none. What it began ends next.
-    Revoked(String),
+    /// The session is over, or there is none. What it began ends next, and
+    /// the home is dialed again once it is started under another.
+    Revoked,
 }
 
 struct Asked {
     /// None once whoever asked is gone.
     owner: Option<Owner>,
     call: Call,
-    replay: Replay,
+    /// It is made once at the most, and is not sent again where its answer is
+    /// lost.
+    once: bool,
     sent: bool,
     http: bool,
 }
@@ -192,7 +207,9 @@ pub struct Sync {
     next: u64,
     calls: BTreeMap<u64, Asked>,
     streams: BTreeMap<u64, Stream>,
-    retry: Millis,
+    retry: Retry,
+    /// Which release the home last said it is.
+    of: Option<Version>,
 }
 
 impl Sync {
@@ -208,8 +225,15 @@ impl Sync {
             next: 1,
             calls: BTreeMap::new(),
             streams: BTreeMap::new(),
-            retry: FIRST_RETRY_MS,
+            retry: Retry::default(),
+            of: None,
         }
+    }
+
+    /// Which release the home is, as it said last. None before it said so,
+    /// and of a build of no release.
+    pub fn home_release(&self) -> Option<&Version> {
+        self.of.as_ref()
     }
 
     pub fn state(&self) -> State {
@@ -246,11 +270,12 @@ impl Sync {
         }
     }
 
-    /// Ends the connection and everything asked over it.
-    pub fn stop(&mut self) -> Vec<Out> {
+    /// Ends the connection and everything asked over it. The home stands as
+    /// `state` from then on.
+    pub fn stop(&mut self, state: State) -> Vec<Out> {
         let mut out = self.hang_up();
         self.over(&mut out);
-        self.enter(State::SignedOut, &mut out);
+        self.enter(state, &mut out);
         out
     }
 
@@ -316,35 +341,36 @@ impl Sync {
         if let Link::Open { agreed, .. } = self.link {
             // Only a connection that held is a reason to come back quickly.
             if agreed.is_some_and(|agreed| now >= agreed + SILENCE_MS) {
-                self.retry = FIRST_RETRY_MS;
+                self.retry.reset();
             }
         }
-        // Between half the wait and all of it: hosts a home dropped
-        // together do not all come back at once.
-        let [drawn] = self.draw.bytes::<1>();
-        let wait = self.retry / 2 + self.retry * Millis::from(drawn) / (2 * 255);
+        let wait = self.retry.next(&*self.draw);
         self.link = Link::Waiting { until: now + wait };
-        self.retry = (self.retry * 2).min(LAST_RETRY_MS);
         self.unanswered(&mut out);
         self.enter(State::Lost, &mut out);
         out
     }
 
-    /// The socket is gone, and with it the answers to what was sent: a call
-    /// that is made once is over, and any other waits to be repeated.
+    /// The home is lost, and with it the answers to what was sent, at the HTTP
+    /// door too: a connection that leads nowhere does not say so. A call that
+    /// is made once is over, and any other waits to be repeated.
     fn unanswered(&mut self, out: &mut Vec<Out>) {
+        self.gives_up(out);
         let mut over = Vec::new();
         for (number, asked) in &mut self.calls {
-            if asked.sent && !asked.http {
-                asked.sent = false;
-                if asked.owner.is_none() || asked.replay == Replay::Never {
-                    over.push(*number);
-                }
+            if std::mem::take(&mut asked.sent) && (asked.owner.is_none() || asked.once) {
+                over.push(*number);
             }
         }
         for number in over {
             self.answered(number, Err(Fault::Uncertain.rejection()), out);
         }
+    }
+
+    /// Gives up every post that is on its way.
+    fn gives_up(&self, out: &mut Vec<Out>) {
+        let posts = self.calls.iter().filter(|(_, it)| it.sent && it.http);
+        out.extend(posts.map(|(number, _)| Out::GiveUp { number: *number }));
     }
 
     fn enter(&mut self, state: State, out: &mut Vec<Out>) {
@@ -369,8 +395,15 @@ impl Sync {
                 reason: SESSION.to_owned(),
             });
         }
-        for number in self.calls.keys().copied().collect::<Vec<_>>() {
-            self.answered(number, Err(Fault::Uncertain.rejection()), out);
+        self.gives_up(out);
+        for (_, asked) in std::mem::take(&mut self.calls) {
+            if let Some(to) = asked.owner {
+                out.push(Out::Unanswered {
+                    to,
+                    may_be_done: asked.sent && asked.once,
+                    call: asked.call,
+                });
+            }
         }
     }
 
@@ -392,12 +425,15 @@ impl Sync {
         }
         let number = self.number();
         let declared = self.catalog.operation(&call.op);
+        // What is signed for the home does once by its card, and says so of a
+        // second call: that is made again as any other.
+        let once = declared.is_none_or(|it| it.replay == Replay::Never && !it.signed);
         let http = declared.is_some_and(|it| it.http)
             || Self::frame(number, &call).len() > MAX_FRAME_BYTES;
         let asked = Asked {
             owner: Some(owner),
-            replay: declared.map_or(Replay::Never, |it| it.replay),
             call,
+            once,
             sent: false,
             http,
         };
@@ -556,7 +592,7 @@ impl Sync {
         let agreed = agreed.is_some();
         match FromHome::read(text) {
             Some(FromHome::Ready(ready)) => self.ready(ready, now),
-            Some(FromHome::Revoke { reason }) => self.revoked(reason),
+            Some(FromHome::Revoke { .. }) => self.revoked(),
             Some(FromHome::Ping) => vec![Out::Send(Text(ToHome::Pong {}.write()))],
             Some(FromHome::Ev { id, seq, data }) if agreed => self.item(id, seq, data),
             Some(FromHome::End { id, reason }) if agreed => {
@@ -601,12 +637,14 @@ impl Sync {
     }
 
     fn ready(&mut self, ready: Ready, now: Steady) -> Vec<Out> {
+        let of = ready.release.as_deref().map(Version::parse);
+        self.of = of.and_then(Result::ok).filter(is_one);
         if !self.catalog.agrees(ready.catalog) {
-            return self.disagree(ready.release.as_deref());
+            return self.disagree();
         }
         // A home names no session to whoever has none here.
         let Some(session) = ready.session else {
-            return self.revoked("no_session".to_owned());
+            return self.revoked();
         };
         // One that names no release is not whole, and is passed over.
         if ready.release.is_none() {
@@ -663,10 +701,9 @@ impl Sync {
     }
 
     /// The home is on another catalog, or does not say which it is on.
-    fn disagree(&mut self, release: Option<&str>) -> Vec<Out> {
+    fn disagree(&mut self) -> Vec<Out> {
         // A build of no release says nothing of its age.
-        let home = release.and_then(|release| Version::parse(release).ok());
-        let both = home.filter(|home| is_one(home) && is_one(&self.release));
+        let both = self.of.as_ref().filter(|_| is_one(&self.release));
         let older = match both.map(|home| home.cmp_precedence(&self.release)) {
             Some(std::cmp::Ordering::Less) => Older::Home,
             Some(std::cmp::Ordering::Greater) => Older::Host,
@@ -689,11 +726,11 @@ impl Sync {
         out
     }
 
-    fn revoked(&mut self, reason: String) -> Vec<Out> {
+    fn revoked(&mut self) -> Vec<Out> {
         let mut out = self.hang_up();
-        out.push(Out::Revoked(reason));
+        out.push(Out::Revoked);
         self.over(&mut out);
-        self.enter(State::SignedOut, &mut out);
+        self.enter(State::Lost, &mut out);
         out
     }
 }

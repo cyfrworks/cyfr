@@ -73,11 +73,12 @@ test("nothing of ours reads text as markup, in whichever ring", async () => {
   ] as const) await assert.rejects(planted(file, code), new RegExp(`${file.replaceAll(".", "\\.")} names ${name}`));
 });
 
-test("the desktop app's system document is one page and one script beside it, and the script holds nothing of a browser's host", async () => {
-  const { system } = await import(at("../build.mjs"));
-  const out = join(copy.root, "native");
-  await system(out, copy.root);
-  assert.deepEqual((await readdir(out)).sort(), ["system.html", "system.js"]);
+test("the desktop app has the application a home serves, and its own system document of one page and one script, which holds nothing of a browser's host", async () => {
+  const out = at("../native");
+  const { app } = JSON.parse(await readFile(at("../dist/manifest.json"), "utf8"));
+  const served = app.files.filter((name: string) => !["index.html", "inventory.json"].includes(name));
+  assert.deepEqual((await readdir(out)).sort(), [...served, "OFL.txt", "app.html", "system.html", "system.js"].sort());
+  for (const [name, as] of [...served.map((name: string) => [name, name]), ["app.html", "index.html"]]) assert.deepEqual(await readFile(join(out, name)), await readFile(at(`../dist/${app.root}${as}`)), name);
   const [page, script] = await Promise.all(["system.html", "system.js"].map((name) => readFile(join(out, name), "utf8"))) as [string, string];
   assert.match(page, /<script src="system\.js" defer><\/script>/);
   // The stricter of the two policies it is under says what it may load and whom it may ask.

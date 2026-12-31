@@ -15,7 +15,7 @@ import { fixtureDigest } from "../../test/fixture-names.ts";
 
 import { Appearance } from "../src/appearance.ts";
 import { type CanvasOptions, type CanvasView, canvasView } from "../src/canvas/board.ts";
-import { HIDDEN_MS, LOSSES, RESTORE_MS, type Frame, type Region, type Seen, type Staging, dollied, panned, turned } from "../src/canvas/viewport3d.ts";
+import { HIDDEN_MS, LOSSES, RESTORE_MS, TOO_SLOW, type Frame, type Region, type Seen, type Staging, dollied, panned, turned } from "../src/canvas/viewport3d.ts";
 import type { Acted, Asset, CanvasPort, Form, Kinds, NodeView, Pointing } from "../src/canvas/types.ts";
 import { Tiles } from "../src/tiles.ts";
 import { BLOB, FakeHome, GlbFile, SQUARE, THREAD, batch, clock, ktx2, later, model, page as paged, png, settle, view } from "./canvas.ts";
@@ -122,6 +122,8 @@ class FakeStage implements Staging {
 }
 
 interface Opened {
+  /** Runs what waits for the next frame, which begins at `ms`. */
+  run(ms: number): void;
   home: FakeHome;
   made: CanvasView;
   root: Page;
@@ -144,7 +146,7 @@ interface Opened {
   node(id: string): Page;
 }
 
-async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "desk" | "hand"; answers?: Record<string, unknown>; assets?: Asset[]; files?: Record<string, ArrayBuffer>; asset?: CanvasPort["asset"]; bitmap?: CanvasOptions["bitmap"]; extensions?: CanvasOptions["extensions"]; block?: Staging["block"]; loading?: Promise<unknown>; card?: Card } = {}): Promise<Opened> {
+async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "desk" | "hand"; answers?: Record<string, unknown>; assets?: Asset[]; files?: Record<string, ArrayBuffer>; asset?: CanvasPort["asset"]; bitmap?: CanvasOptions["bitmap"]; extensions?: CanvasOptions["extensions"]; block?: Staging["block"]; loading?: Promise<unknown>; card?: Card; elsewhere?: (() => void) | undefined } = {}): Promise<Opened> {
   page();
   // A canvas here takes every call a painter makes of it, and keeps what was drawn onto it from another.
   const copied: Opened["copied"] = [];
@@ -174,6 +176,7 @@ async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "de
     shared: more.shared ?? true,
     name: (person) => NAMES[person] ?? person,
     asks: { open() {}, copy() {} },
+    elsewhere: () => more.elsewhere,
     posture: () => held.as,
     ...(more.bitmap ? { bitmap: more.bitmap } : {}),
     ...(more.extensions ? { extensions: more.extensions } : {}),
@@ -204,7 +207,7 @@ async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "de
     if (!found) throw new Error(`${id} is not mounted`);
     return found;
   };
-  return { home, made, root, stage, asked, pointed, time, drawing, held, copied, painted, filled, loads: () => loads, frame: () => frames.splice(0).forEach((run, nth) => run(16 * (nth + 1))), node };
+  return { home, made, root, stage, asked, pointed, time, drawing, held, copied, painted, filled, loads: () => loads, frame: () => frames.splice(0).forEach((run, nth) => run(16 * (nth + 1))), run: (ms: number) => frames.splice(0).forEach((run) => run(ms)), node };
 }
 /** A canvas with one scene on it, whose person may walk it another way, over what loads its 3D. */
 async function canvasOf(appearance: Appearance, load: CanvasOptions["load"], worlds: string[]): Promise<{ root: Page; made: CanvasView }> {
@@ -2425,18 +2428,100 @@ test("a screen that comes to be held in a hand holds a hand's ledger, and a scen
   assert.deepEqual([ledger.of("yard"), words(yard, "cv-scene-note"), drawing.count("set"), (yard.classed("cv-poster")[0] as Page).hidden], [PLATE_BYTES, [""], sets + 1, true]);
 });
 
+/** A screen of two pixels for each of the page's, with the scenes `room` and `hall` on it, of which `hall` stands still. */
+async function twoPaced(plays: boolean, elsewhere?: () => void) {
+  (globalThis as { devicePixelRatio?: number }).devicePixelRatio = 2;
+  const scenes = [view("room", { scene: {} }, at(100, 100, 300, 200)), view("hall", { scene: {} }, at(500, 100, 300, 200))];
+  const opened = await canvas(scenes, { elsewhere });
+  await settle(8);
+  if (plays) opened.drawing.plays.add("room");
+  opened.home.says("canvas.changes", batch(5, scenes.map((node) => ({ ...node, changed: 5 }))));
+  await settle(8);
+  const [slot, hall] = ["room", "hall"].map((id) => opened.node(id).classed("cv-content")[0]) as [Page, Page];
+  slot.rect = { x: 100, y: 100, width: 300, height: 200 };
+  hall.rect = { x: 500, y: 100, width: 300, height: 200 };
+  let ms = 0;
+  const says = (id: string) => opened.node(id).classed("cv-scene-note")[0]!.textContent;
+  const keys = () => opened.node("room").classed("cv-views")[0]!.tagged("button").map(({ textContent }) => textContent);
+  /** Four seconds of frames that take `each` ms, and how `room` stood in them, one way after another: how dense it was drawn, or that it was not. */
+  const goes = (each: number, meanwhile = () => {}) => {
+    const stood: unknown[] = [];
+    for (const from = ms; ms < from + 4000; ) {
+      meanwhile();
+      ms += each;
+      opened.run(ms);
+      const stands = says("room") || opened.drawing.did.filter(([what]) => what === "resize").at(-1)?.[3];
+      if (stands !== stood.at(-1)) stood.push(stands);
+    }
+    return stood;
+  };
+  return { ...opened, slot, goes, says, keys };
+}
+
+test("a scene that plays is drawn with fewer pixels where it is slow, and stands as its last picture where that is slow too", async () => {
+  let browsed = 0;
+  const { drawing, node, goes, says, keys, root } = await twoPaced(true, () => browsed++);
+  assert.deepEqual([goes(17), keys()], [[2], ["Everything"]]);
+  assert.deepEqual(goes(50), [2, 1], "twenty a second is a picture that can be turned");
+  assert.deepEqual(goes(120), [1, TOO_SLOW]);
+  assert.doesNotMatch(TOO_SLOW, /graphics|chip|GPU/i);
+  assert.deepEqual(keys(), ["Try again", "Open in your browser"]);
+  assert.deepEqual([node("room").classed("cv-poster")[0]!.hidden, drawing.live.has("room")], [false, false], "its last picture stands, and nothing of it is on the graphics card");
+  assert.deepEqual([says("hall"), drawing.live.has("hall")], ["", true], "the one that stands still is let be");
+  // Nothing moves any more, and nothing is drawn for it.
+  goes(17);
+  const drawn = drawing.did.length;
+  goes(17);
+  assert.equal(drawing.did.length, drawn);
+  root.button("Open in your browser").click();
+  assert.equal(browsed, 1);
+  root.button("Try again").click();
+  await settle(8);
+  assert.deepEqual([goes(17), keys(), drawing.live.has("room")], [[2], ["Everything"], true], "all of it is tried again");
+  delete (globalThis as { devicePixelRatio?: number }).devicePixelRatio;
+});
+
+test("a scene that is turned by hand is held to the same, by the frames while it is turned and by none between", async () => {
+  const { slot, goes, says, keys } = await twoPaced(false);
+  let x = 0;
+  slot.dispatch("pointerdown", { pointerId: 1, pointerType: "mouse", clientX: 0, clientY: 0 });
+  const turns = () => slot.dispatch("pointermove", { pointerId: 1, clientX: ++x, clientY: 0 });
+  // A hand that turns it now and then, on a computer that is quick, is not a slow computer.
+  let nth = 0;
+  assert.deepEqual(goes(17, () => nth++ % 20 === 0 && turns()), [2]);
+  assert.deepEqual(goes(120, turns), [2, 1, TOO_SLOW]);
+  assert.deepEqual([says("hall"), keys()], ["", ["Try again"]], "who is in a browser is sent to none");
+  delete (globalThis as { devicePixelRatio?: number }).devicePixelRatio;
+
+  // Held still, it is drawn no more.
+  const still = await twoPaced(false);
+  still.slot.dispatch("pointerdown", { pointerId: 1, pointerType: "mouse", clientX: 0, clientY: 0 });
+  still.slot.dispatch("pointermove", { pointerId: 1, clientX: 5, clientY: 0 });
+  still.goes(17);
+  const drawn = still.drawing.count("frame");
+  still.goes(17);
+  assert.equal(still.drawing.count("frame"), drawn);
+  delete (globalThis as { devicePixelRatio?: number }).devicePixelRatio;
+});
+
 test("a session that begins again is a whole reading that begins again: the document, and who is here", async () => {
-  const { home, made } = await canvas([view("a", { note: { text: "a" } }, at(40, 40, 200, 200))]);
+  const { home, made, root } = await canvas([view("a", { note: { text: "a" } }, at(40, 40, 200, 200))]);
+  /** What the canvas says of itself, and whether it offers to be read again. */
+  const says = () => [root.classed("cv-standing")[0]?.textContent, made.store.trouble, !(root.classed("cv-again")[0] as Page).hidden];
   home.says("canvas.presence", { you: 11, here: [], left: [], done: true });
   // The session ends: every stream of it ends with it.
   home.ends("canvas.changes", "session");
   home.ends("canvas.presence", "session");
+  // That is no fault of the canvas, and no press brings it back.
+  assert.deepEqual(says(), ["", undefined, false]);
   made.reach(false);
   assert.deepEqual([made.store.standing, made.presence.you], ["over", undefined]);
+  assert.deepEqual(says(), ["Out of reach. What you see is as it was.", undefined, false]);
   const reads = home.asked("canvas.read").length;
   made.reach(true);
   await settle();
   assert.deepEqual([made.store.standing, home.asked("canvas.read").length, home.reading.get("canvas.presence")?.stopped, made.store.size], ["live", reads + 1, false, 1]);
+  assert.deepEqual(says(), ["", undefined, false]);
 });
 
 test("an activation change starts a fresh first page before the old page can supply a cursor", async () => {
