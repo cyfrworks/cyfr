@@ -83,6 +83,9 @@ fn take(from: &Path, to: &Path) -> io::Result<()> {
     })
 }
 
+#[cfg(windows)]
+pub use system::front;
+
 /// Puts plain text on the clipboard. On Linux that is the window toolkit's,
 /// which the program has.
 #[cfg(not(target_os = "linux"))]

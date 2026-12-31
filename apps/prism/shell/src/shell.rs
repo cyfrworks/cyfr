@@ -335,7 +335,7 @@ impl Shell {
             Act::Redeem(code) => self.network.hand_in(code),
             Act::Keep(kept) => self.store.keep(*kept),
             Act::Open(address) => open::address(self, &address.0),
-            Act::Visit(home) => open::home(&home),
+            Act::Visit(home) => open::home(self, &home),
             Act::Read(account) => self.network.read(&account),
             Act::Provider { asker, page } => grants::provider(self, asker, &page),
             Act::Browse { asker, page } => open::link(self, asker, &page),
