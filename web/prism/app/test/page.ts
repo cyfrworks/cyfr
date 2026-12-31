@@ -183,11 +183,11 @@ export class Page {
     this.children = [];
     this.append(...children);
   }
-  replaceWith(other: Page): void {
+  replaceWith(...others: Page[]): void {
     const { parentElement } = this;
     if (!parentElement) return;
-    parentElement.children = parentElement.children.map((child) => (child === this ? other : child));
-    other.parentElement = parentElement;
+    parentElement.children = parentElement.children.flatMap((child) => (child === this ? others : [child]));
+    for (const other of others) other.parentElement = parentElement;
     this.#leaves();
   }
   remove(): void {
@@ -291,7 +291,17 @@ export function page(): Page {
     innerHeight: 800,
     requestAnimationFrame: (run: (at: number) => void) => void setImmediate(() => run(performance.now())),
     ResizeObserver: class {
-      observe(): void {}
+      readonly #hears = () => this.told();
+      readonly told: () => void;
+      constructor(told: () => void) {
+        this.told = told;
+      }
+      observe(on: Page): void {
+        on.addEventListener("resized", this.#hears);
+      }
+      unobserve(on: Page): void {
+        on.removeEventListener("resized", this.#hears);
+      }
       disconnect(): void {}
     },
     addEventListener: defaultView.addEventListener.bind(defaultView),

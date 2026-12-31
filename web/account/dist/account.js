@@ -651,15 +651,18 @@
     const facts = isObject(preview) ? factsOf(preview) : null;
     const named2 = isObject(preview) && Object.hasOwn(preview, "resource") ? [preview.resource] : [];
     if (!facts || !named2.every(isText)) refuse("invalid_field", { field: "record" });
-    return { what: [request.title, ...named2].join(" "), facts };
+    const unsaid = named2.filter((on) => !facts.some(([, lines]) => lines.length === 1 && lines[0] === on));
+    return { what: request.title, facts: [...facts, ...unsaid.map((on) => ["On", [on]])] };
   }
+  var PRIVATE = /^http:\/\/h-[a-z2-7]{16}\.localhost(?::[0-9]+)?$/;
+  var cyfrAt = (audience) => PRIVATE.test(audience) ? "your CYFR on this computer" : audience;
   function factsOf({ athanor, home, details = {}, labels }) {
     if (!isObject(details) || !isText(athanor) || !isText(home)) return null;
     const names2 = Object.keys(details).sort();
     const pairs = labels === void 0 ? names2.map((name) => [name, name]) : labels;
     if (!Array.isArray(pairs) || !pairs.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every(isText))) return null;
     if (JSON.stringify(pairs.map(([name]) => name).sort()) !== JSON.stringify(names2)) return null;
-    const facts = [["In", `\u2068${athanor}\u2069 at ${home}`], ...pairs.map(([name, label]) => [label, details[name]])].map(([label, value]) => [label, [value].flat()]);
+    const facts = [["CYFR", cyfrAt(home)], ...pairs.map(([name, label]) => [label, details[name]])].map(([label, value]) => [label, [value].flat()]);
     return facts.every(([, lines]) => lines.every(isText)) ? facts : null;
   }
   var digest = (request) => sha256(utf8(jcs(request)));
@@ -1155,7 +1158,7 @@
     none_yet: "No passkey was used. If you are new to CYFR, get your @name first. If you already have an @name, try again, or use your recovery code.",
     none_picked: "No passkey was used. Try again. If yours was removed, use another one, or your recovery code.",
     made_not_added: "A new passkey was made on your device but was not added to your account, so it signs in nowhere. Press Add a passkey to try again, or delete that passkey from your device.",
-    already_held: "This device or password manager already has your passkey. Make the new one on another.",
+    already_held: "You have a passkey there already. If a computer of yours is lost or stolen, first sign it out of your Google or Apple account or password manager, or remove it there. Then press Add a passkey again and choose another device or a security key, or use your recovery code.",
     timed_out: "That took too long. Try again.",
     label_empty: "Give the key a name.",
     label_invalid: "Use plain letters, digits and signs for the name, 64 at most.",
@@ -1197,8 +1200,6 @@
     element2.textContent = text;
     element2.hidden = text === "";
   }
-  var PRIVATE = /^http:\/\/h-[a-z2-7]{16}\.localhost(?::[0-9]+)?$/;
-  var cyfrAt = (audience) => PRIVATE.test(audience) ? "your CYFR" : audience;
   function tell(doc, id, error) {
     say(doc, id, words(error));
     if (error.detail?.request) showWayBack(doc, error.detail.request);
@@ -1262,7 +1263,7 @@
     element2.tabIndex = -1;
     element2.focus();
   }
-  function keyRow(doc, { kid: kid2, name, label, current: current2 }, remove, says = { press: "Remove", question: `Remove ${label}? It stops working at every CYFR.` }) {
+  function keyRow(doc, { kid: kid2, name, label, current: current2 }, remove, says = { press: "Remove", question: `Remove ${label}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every device it let in. In a browser of your own, sign in again. Beside a device of your own, press Let back in, under Security.` }) {
     const row = doc.createElement("li");
     row.setAttribute("data-kid", kid2);
     const text = doc.createElement("span");
@@ -1695,10 +1696,14 @@
       if (!removals.has(kid2)) removals.set(kid2, removing(env2, place, session, kid2));
       session = { ...session, ...await removals.get(kid2)() };
       draw();
+      say(doc, "removed-note", "Removed. Was your recovery code with it, on paper or in a file? Then whoever has it can still open your account. If you have it too, use it and press Replace everything.");
+      $(doc, "removed-way").hidden = false;
     }).then(note);
     const draw = () => {
       const rows = listing(session, deviceNames(env2.storage), session.passkey.kid).map((key) => keyRow(doc, key, (button) => remove(button, key.kid)));
       $(doc, "keys").replaceChildren(...rows);
+      say(doc, "removed-note", "");
+      $(doc, "removed-way").hidden = true;
       only(doc, "list");
     };
     const add = $(doc, "add-passkey");
@@ -2577,11 +2582,18 @@
     let afterSaved = null;
     let unfinished = null;
     const retry = $(doc, "retry");
+    const asksToReplace = (is) => {
+      $(doc, "replace").hidden = is;
+      $(doc, "replacing").hidden = !is;
+    };
     const draw = () => {
       const rows = listing(recovery2, deviceNames(env2.storage)).map((key) => keyRow(doc, key, (button) => act(button, () => recovery2.removeKey(key.kid))));
       $(doc, "keys").replaceChildren(...rows);
       $(doc, "no-keys").hidden = rows.length > 0;
-      say(doc, "added-note", recovery2.landed?.kind === "add_key" ? "Your passkey is added. Your recovery code still works." : "");
+      const { kind } = recovery2.landed ?? {};
+      say(doc, "removed-note", kind === "remove_key" ? "Removed. Was your recovery code with it, on paper or in a file? Then whoever has it can still open your account: press Replace everything." : "");
+      say(doc, "added-note", kind === "add_key" ? "Your passkey is added. Your recovery code still works." : kind === "recover" ? "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey." : "");
+      asksToReplace(false);
       for (const id of ["listed", "adding", "codes"]) $(doc, id).hidden = recovery2.spoiled;
       say(doc, "spoiled", recovery2.spoiled ? "This account was changed by a device alone, so it cannot be used as it is. Replace everything, and it can be used again." : "");
       only(doc, "account");
@@ -2607,7 +2619,7 @@
           retry.hidden = !recovery2.pending && !unsent;
           if (unfinished) {
             if (retry.hidden) unfinished = null;
-            say(doc, "code-note", unfinished ? "Your new recovery code may not work until this is done." : "Your new recovery code does not work. Make another.");
+            say(doc, "code-note", unfinished ? "Keep both recovery codes until this is done. The new one may not work yet." : "Your new recovery code does not work. Make another.");
           }
           throw error;
         }
@@ -2651,18 +2663,32 @@
     });
     const addPasskey = $(doc, "add-passkey");
     addPasskey.addEventListener("click", () => act(addPasskey, () => recovery2.addPasskey()));
-    const showCode = async (change2) => {
+    const showCode = async (change2, old) => {
       const { code, key } = await recovery2.drawCode();
       drawCode(doc, $(doc, "code"), code);
+      $(doc, "old-code").textContent = `${old} Both begin alike, since that part names your account. Tell them apart by how they end.`;
       $(doc, "copy").textContent = "Copy";
       $(doc, "copy").onclick = () => copyCode($(doc, "copy"), code);
       afterSaved = () => change2(key);
       only(doc, "show-code");
     };
     const addCode = $(doc, "add-code");
-    addCode.addEventListener("click", () => retryFirst() || attempt(doc, addCode, "account-error", () => showCode((key) => recovery2.addCode(key))));
+    addCode.addEventListener("click", () => retryFirst() || attempt(doc, addCode, "account-error", () => showCode((key) => recovery2.addCode(key), "Your old code keeps working.")));
     const replace = $(doc, "replace");
-    replace.addEventListener("click", () => retryFirst() || attempt(doc, replace, "account-error", () => showCode((key) => recovery2.replace(key))));
+    replace.addEventListener("click", () => {
+      if (retryFirst()) return;
+      asksToReplace(true);
+      focusOn($(doc, "replacing-text"));
+    });
+    $(doc, "replace-no").addEventListener("click", () => {
+      asksToReplace(false);
+      replace.focus();
+    });
+    const yes = $(doc, "replace-yes");
+    yes.addEventListener(
+      "click",
+      () => attempt(doc, yes, "account-error", () => showCode((key) => recovery2.replace(key), "Keep your old code until this page says that everything is replaced."))
+    );
     $(doc, "print").addEventListener("click", () => env2.print());
     const saved = $(doc, "saved");
     saved.addEventListener("click", () => {

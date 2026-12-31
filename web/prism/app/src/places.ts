@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
+import type { PickedFile } from "./kernel.ts";
+
 export const SECTIONS = ["appearance", "credentials", "shares", "chats", "devices", "aqua", "servers", "registries", "usage", "people", "home"] as const;
 export type Section = (typeof SECTIONS)[number];
+
+/** Files that were picked for a message and are too large for one, and the shared thread they are to be offered in, where they were for one. */
+export interface Puts {
+  files: readonly PickedFile[];
+  thread?: string;
+}
 
 export type Place =
   /** Today's thread, where none is named. */
@@ -10,5 +18,6 @@ export type Place =
   /** Of a scroll, with the file of its that is to be read. */
   | { page: "entries"; entry?: string; file?: string }
   | { page: "automation"; run?: string }
-  | { page: "files"; path?: string }
+  /** With files that were picked elsewhere, which are put in the folder as it opens. */
+  | { page: "files"; path?: string; puts?: Puts }
   | { page: "settings"; section: Section };

@@ -335,6 +335,17 @@ func TestTheReadmesNginxSiteIsTheTemplates(t *testing.T) {
 	}
 }
 
+// The site passes on the address as the browser says it, with its port, which
+// nginx's $host leaves out: a CYFR that hears another one signs nobody in.
+func TestNginxsSitePassesOnTheWholeAddress(t *testing.T) {
+	site := nginxSite(access.Head{Host: "cyfr.example.com:8443", Publish: access.DefaultPublish})
+	for _, line := range []string{"proxy_set_header Host $http_host;", "proxy_set_header X-Forwarded-Proto $scheme;"} {
+		if !strings.Contains(site, "        "+line+"\n") {
+			t.Errorf("nginx's site lacks %q:\n%s", line, site)
+		}
+	}
+}
+
 // personsProxy stands a person's proxy in for cyfr.example.com:8443,
 // serving handler over HTTPS, for every request the check makes. Its
 // certificate is trusted here alone, as one a person made is; receipt is the
@@ -356,8 +367,19 @@ func personsProxy(t *testing.T, handler http.Handler, receipt ...[]byte) {
 	proxyClient = &http.Client{Transport: transport}
 }
 
+// forwards is a proxy to the CYFR at to that passes on what CYFR asks for: the
+// Host as the browser says it, and the scheme.
+func forwards(to *url.URL) http.Handler {
+	return &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
+		r.SetURL(to)
+		r.SetXForwarded()
+		r.Out.Host = r.In.Host
+	}}
+}
+
 // cyfrBehind is a CYFR's proxy listener as a proxy reaches it: its sign-in
-// page, and the live connection for a page at its own address alone.
+// page, and the live connection for a page at its own address alone, by the
+// scheme the proxy says, or by either where it says none.
 func cyfrBehind(t *testing.T) *url.URL {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -365,6 +387,11 @@ func cyfrBehind(t *testing.T) *url.URL {
 		_, _ = w.Write([]byte(`<!doctype html><div data-account-directory="https://cyfr.run"></div>`))
 	})
 	mux.HandleFunc(strings.SplitN(livePath, "?", 2)[0], func(w http.ResponseWriter, r *http.Request) {
+		scheme, host, _ := strings.Cut(r.Header.Get("Origin"), "://")
+		if told := r.Header.Get("X-Forwarded-Proto"); host != r.Host || told != "" && told != scheme {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		if ws, err := websocket.Accept(w, r, nil); err == nil {
 			_, _, _ = ws.Read(r.Context())
 		}
@@ -377,7 +404,7 @@ func cyfrBehind(t *testing.T) *url.URL {
 
 // Their own proxy's change prints nginx's site and leaves it in CYFR's
 // folder, then checks the address once they say it is served: a proxy
-// that does not pass the WebSocket upgrade, one that cannot reach CYFR,
+// that does not pass the WebSocket upgrade, the port or the scheme, one that cannot reach CYFR,
 // another site, and an address this machine cannot reach are each said,
 // and asked again; a proxy that passes both ends it.
 func TestOwnProxyGetsItsSiteAndIsChecked(t *testing.T) {
@@ -388,14 +415,29 @@ func TestOwnProxyGetsItsSiteAndIsChecked(t *testing.T) {
 		said  string
 	}{
 		{"it serves CYFR", func(t *testing.T) {
-			personsProxy(t, httputil.NewSingleHostReverseProxy(cyfrBehind(t)), []byte("a public log's receipt"))
+			personsProxy(t, forwards(cyfrBehind(t)), []byte("a public log's receipt"))
 		}, "A CYFR answers at " + home + ": its sign-in page and its live connection both come through.\n"},
 		{"a certificate trusted here alone", func(t *testing.T) {
-			personsProxy(t, httputil.NewSingleHostReverseProxy(cyfrBehind(t)))
+			personsProxy(t, forwards(cyfrBehind(t)))
 		}, home + " brings CYFR, by a certificate this computer trusts and no public authority issued. " +
 			"A browser on another computer warns and stops, until that computer trusts it too."},
+		{"it does not say the scheme", func(t *testing.T) {
+			to := cyfrBehind(t)
+			personsProxy(t, &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
+				r.SetURL(to)
+				r.Out.Host = r.In.Host
+			}}, []byte("a public log's receipt"))
+		}, home + " brings CYFR to a browser, and the CYFR app cannot sign in there. Your proxy must pass X-Forwarded-Proto, as the site above does."},
+		{"it loses the port", func(t *testing.T) {
+			to := cyfrBehind(t)
+			personsProxy(t, &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
+				r.SetURL(to)
+				r.SetXForwarded()
+				r.Out.Host, _, _ = strings.Cut(r.In.Host, ":")
+			}}, []byte("a public log's receipt"))
+		}, home + " brings CYFR's sign-in page, and the live connection its pages need does not come through ("},
 		{"it drops the upgrade", func(t *testing.T) {
-			next := httputil.NewSingleHostReverseProxy(cyfrBehind(t))
+			next := forwards(cyfrBehind(t))
 			personsProxy(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				r.Header.Del("Upgrade")
 				next.ServeHTTP(w, r)

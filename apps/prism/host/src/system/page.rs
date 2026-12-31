@@ -52,6 +52,11 @@ pub enum Note {
     /// Nobody the system trusts vouches for who answers there. It is tried
     /// again.
     Untrusted {},
+    /// It says that it is at another address than the one it was added by. It
+    /// is tried again.
+    Elsewhere {
+        says: String,
+    },
     /// It did not let this device in.
     Refused {
         says: String,
@@ -75,7 +80,10 @@ pub enum Note {
 impl Note {
     /// Whether it goes with the try it is of.
     pub(crate) fn is_for_now(&self) -> bool {
-        matches!(self, Self::Later { .. } | Self::Untrusted {})
+        matches!(
+            self,
+            Self::Later { .. } | Self::Untrusted {} | Self::Elsewhere { .. }
+        )
     }
 }
 
@@ -136,6 +144,10 @@ pub enum Notice {
     /// An answer came to a card that was over by then: what the card was
     /// called, and what its home said became of it, in the home's own words.
     Late { title: String, says: String },
+    /// The home of the card that is called this went out of reach while the
+    /// system asked whether its person is there. `again` where the card is
+    /// asked again once the home is back.
+    Lost { title: String, again: bool },
     /// What was signed for came to nothing, or nobody knows what it came to,
     /// and whoever had asked for it is gone: what its card was called, and why.
     Undone {

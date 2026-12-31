@@ -209,6 +209,10 @@ func (m *machine) Custody(ctx context.Context, _ store.Home) (store.Custody, err
 	return store.Custody{Generation: 7, Revision: "first"}, m.moves(ctx, "custody")
 }
 
+func (m *machine) Finishes(ctx context.Context, _ store.Home) (store.Custody, error) {
+	return store.Custody{Generation: 9, Revision: "last"}, m.moves(ctx, "finishes")
+}
+
 func (m *machine) Follow(ctx context.Context, _ store.Home, heard func(store.Custody)) error {
 	heard(store.Custody{Generation: 7, Revision: "first"})
 	return m.moves(ctx, "follow")

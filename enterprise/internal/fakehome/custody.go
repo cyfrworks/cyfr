@@ -41,8 +41,9 @@ const (
 	// SecretBegins is how every fake keyring's secret begins.
 	SecretBegins = "teller-secret-"
 	// custodyFault is what has a command misbehave: `end CODE WORDS` as a teller
-	// has it, and `cut`, which has an import end once the keyring is there and
-	// before it says so. follow has none.
+	// has it, `floor`, which has an import end before the keyring is there, `half`,
+	// which has it end once that is and the folder waits still, and `cut`, which has
+	// it end once all is there and before it says so. follow has none.
 	custodyFault = "custody-fault"
 )
 
@@ -107,9 +108,15 @@ func (b bundled) info() []byte {
 	return fmt.Appendf(nil, "%d %s %s %s %d", b.V, b.Home, b.Transfer, b.KID, b.Generation)
 }
 
+// waits is whether the folder waits for what is to come to it.
+func waits(folder string) bool {
+	_, err := os.Stat(filepath.Join(folder, pendingFile))
+	return err == nil
+}
+
 // serves has the folder be one that a teller may begin in, with a keyring.
 func serves(folder string) error {
-	if _, err := os.Stat(filepath.Join(folder, pendingFile)); err == nil {
+	if waits(folder) {
 		return refusal("import_pending")
 	}
 	path := filepath.Join(folder, keyringFile)
@@ -175,7 +182,7 @@ func moves() (code int, err error) {
 	case "export":
 		err = export(folder, home, transfer)
 	case "import":
-		err = imports(folder, home, transfer, fault == "cut")
+		err = imports(folder, home, transfer, fault)
 	case "custody":
 		if err = kept(folder); err == nil {
 			err = tells("CUSTODY", custodyOf(folder))
@@ -229,12 +236,14 @@ func tells(name string, value any) error {
 // kept fails unless there is something to move.
 func kept(folder string) error {
 	switch {
-	case floorOf(folder) == 0:
+	case floorOf(folder) == 0 || waits(folder) && Keyring(folder) == "":
 		return refusal("never_served")
+	case waits(folder):
+		return refusal("import_pending")
 	case Keyring(folder) == "":
 		return refusal("custody_unreadable")
 	}
-	return serves(folder)
+	return nil
 }
 
 func pending(folder string) (is pendingKey, private *ecdh.PrivateKey, err error) {
@@ -321,7 +330,7 @@ func export(folder, home, transfer string) error {
 	return errors.Join(tells("CUSTODY", custodyOf(folder)), tells("BUNDLE", b))
 }
 
-func imports(folder, home, transfer string, cut bool) error {
+func imports(folder, home, transfer, fault string) error {
 	text, err := io.ReadAll(os.Stdin)
 	if err != nil {
 		return err
@@ -336,8 +345,14 @@ func imports(folder, home, transfer string, cut bool) error {
 	if err != nil {
 		return err
 	}
+	switch {
+	case is.Home != home:
+		return refusal("other_home")
+	case is.Transfer != transfer:
+		return refusal("no_import_key")
+	}
 	var b bundled
-	if is.Home != home || is.Transfer != transfer || json.Unmarshal(text, &b) != nil || b.Home != home || b.Transfer != transfer {
+	if json.Unmarshal(text, &b) != nil || b.Home != home || b.Transfer != transfer {
 		return refusal("bundle_unopened")
 	}
 	key, err := hpke.NewDHKEMPrivateKey(private)
@@ -352,10 +367,24 @@ func imports(folder, home, transfer string, cut bool) error {
 	if b.Generation < floorOf(folder) {
 		return refusal("bundle_older")
 	}
-	if err := errors.Join(raises(folder, b.Generation), os.WriteFile(filepath.Join(folder, keyringFile), secret, 0o400), os.Remove(filepath.Join(folder, pendingFile))); err != nil {
+	// One that was cut off has a keyring there by now, which nobody writes to.
+	if err := raises(folder, b.Generation); err != nil {
 		return err
 	}
-	if cut {
+	if fault == "floor" {
+		leave(tellerFailed)
+	}
+	path := filepath.Join(folder, keyringFile)
+	if err := errors.Join(os.WriteFile(path+".new", secret, 0o400), os.Rename(path+".new", path)); err != nil {
+		return err
+	}
+	if fault == "half" {
+		leave(tellerFailed)
+	}
+	if err := os.Remove(filepath.Join(folder, pendingFile)); err != nil {
+		return err
+	}
+	if fault == "cut" {
 		leave(tellerFailed)
 	}
 	return tells("IMPORTED", map[string]int64{"generation": b.Generation})

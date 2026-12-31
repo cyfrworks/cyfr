@@ -361,7 +361,7 @@ Choose the address once. Another address signs every browser out. Accounts and p
 
 **A domain.** Point the domain's DNS at the server and open ports 80 and 443. Caddy gets the certificate. `CYFR_HTTP_PORT` and `CYFR_HTTPS_PORT` in `.env` move the ports on this machine. A public certificate is still issued only where the domain's own 80 and 443 reach them.
 
-**Your own proxy.** It runs on the same machine and forwards to `127.0.0.1:4001`, or where `--publish` says. It passes on `Host`, `X-Forwarded-For`, `X-Forwarded-Proto` and the WebSocket upgrade. `--proxy-hops 1` says that CYFR believes this one proxy about who is calling. For nginx, `cyfr` prints the site with your address filled in and writes it to `nginx-site.conf` in CYFR's folder. It changes nothing of nginx. This is the site for `cyfr access browser proxy --domain cyfr.example.com:8443 --proxy-hops 1`:
+**Your own proxy.** It runs on the same machine and forwards to `127.0.0.1:4001`, or where `--publish` says. It passes on `Host`, `X-Forwarded-For`, `X-Forwarded-Proto` and the WebSocket upgrade. Without `X-Forwarded-Proto` the desktop app cannot sign in, and where that or the port in `Host` is another than the browser has, nobody can: the app then names both addresses, and `docker compose logs cyfrd` the one CYFR was told. `--proxy-hops 1` says that CYFR believes this one proxy about who is calling. For nginx, `cyfr` prints the site with your address filled in and writes it to `nginx-site.conf` in CYFR's folder. It changes nothing of nginx. This is the site for `cyfr access browser proxy --domain cyfr.example.com:8443 --proxy-hops 1`:
 
 ```nginx
 map $http_upgrade $connection_upgrade {
@@ -378,7 +378,7 @@ server {
     location / {
         proxy_pass http://127.0.0.1:4001;
         proxy_http_version 1.1;
-        proxy_set_header Host $host;
+        proxy_set_header Host $http_host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header Upgrade $http_upgrade;
@@ -599,7 +599,7 @@ Other machines are not trusted before `node unbar` either. If you have stopped t
 rm /var/lib/cyfr-hostd/hostd.run    # or where your --root is
 ```
 
-If the files of one CYFR are lost, its restore cannot be declared, and no new CYFR is made on the machine while it waits. `cyfr-hostd home remove <id or name>` takes it away, and the others go on. If another machine stands by for it, have that one take it over first (`cyfr-hostd standby takeover`), then type `cyfr-hostd standby clear` and `home remove` here. If it was on its way to another machine, `cyfr-hostd transfer abandon` comes first.
+If the files of one CYFR are lost and it is kept in a bucket, `cyfr-hostd node unbar` has it open by what the bucket has, as long as its `teller` folder is there. That is as it was left, but for the last seconds, so nobody has to sign in again. If the bucket was put back too, type `cyfr-hostd node bar <id or name>` and then `cyfr-hostd node unbar <id or name>` once it has opened: that signs everybody out. Without a bucket its restore cannot be declared, and no new CYFR is made on the machine while it waits. `cyfr-hostd home remove <id or name>` takes it away, and the others go on. If another machine stands by for it, have that one take it over first (`cyfr-hostd standby takeover`), then type `cyfr-hostd standby clear` and `home remove` here. If it was on its way to another machine, `cyfr-hostd transfer abandon` comes first.
 
 A CYFR that is kept in a bucket too belongs to the machine it was on, which the bucket knows by `node.key` in `--root`. Restore it there, with that file still in place. On a machine with another key it does not open.
 

@@ -266,7 +266,10 @@ impl Homes {
         let name = self.homes[at].name.clone();
         let is_added = |it: &mut Adding| it.home == *home;
         let host = home.host();
-        let goes_on = matches!(door, Door::Unreached | Door::Untrusted | Door::Failed(_));
+        let goes_on = matches!(
+            door,
+            Door::Unreached | Door::Untrusted | Door::Failed(_) | Door::Elsewhere(_)
+        );
         let (note, why_not) = match door {
             Door::Admitted(client) => {
                 self.homes[at].note = None;
@@ -305,11 +308,20 @@ impl Homes {
                     "The certificate at that address is none that this computer trusts, so nothing was sent there. It may have run out, or be for another address. This app goes on trying until you close this window.",
                 ),
             ),
+            Door::Elsewhere(at) => {
+                let says = at.as_str().to_owned();
+                let message = format!(
+                    "That CYFR says that it is at {says}, and not at {}, so this computer did not sign in there. Whoever runs it can put that right: its log says how. This app goes on trying.",
+                    home.as_str()
+                );
+                let why = turned_away(Class::InvalidArgument, "elsewhere", message, "");
+                (Some(Note::Elsewhere { says }), why)
+            }
             Door::Failed(None) => (
                 self.homes[at].note.take_if(|it| !it.is_for_now()),
                 not_added(
                     "not_this_time",
-                    "Something answers there, but this computer did not get in this time. If a proxy stands before that CYFR, it has to let WebSockets through. This app goes on trying until you close this window.",
+                    "Something answers there, but this computer did not get in this time. This app goes on trying until you close this window.",
                 ),
             ),
             Door::Failed(Some((class, message))) => {

@@ -72,7 +72,7 @@ func (n *Node) Custody(ctx context.Context, id string) (is store.Custody, err er
 		if open {
 			return ErrAwake
 		}
-		is, err = n.Machine.Custody(ctx, home.row)
+		is, err = n.opens(ctx, home.row)
 		return err
 	})
 	return is, err
@@ -82,7 +82,7 @@ func (n *Node) Custody(ctx context.Context, id string) (is store.Custody, err er
 // neither open nor asleep now, and no home is closed for it, also one that somebody opens at this moment.
 func (n *Node) Keys(ctx context.Context, id string) error {
 	has := func(ctx context.Context, home *Home) error {
-		_, err := n.Machine.Custody(ctx, home.told())
+		_, err := n.opens(ctx, home.told())
 		return err
 	}
 	home, err := n.home(id)
@@ -190,7 +190,7 @@ func (n *Node) Receive(ctx context.Context, id, standby string, bundle []byte, i
 // Holds is what the teller here has of a home that this node stands by for.
 func (n *Node) Holds(ctx context.Context, id string) (is store.Custody, err error) {
 	err = n.onStandby(ctx, id, func(ctx context.Context, home *Home) error {
-		is, err = n.Machine.Custody(ctx, home.row)
+		is, err = n.opens(ctx, home.row)
 		return err
 	})
 	return is, err
