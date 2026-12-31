@@ -86,7 +86,7 @@ On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs Docker where it is missing
 http://localhost:4000/setup#<64 letters and digits>
 ```
 
-Open it in a browser on that computer and press **Set up this CYFR**. (With the [CYFR app](#the-cyfr-app), paste it there instead.) Your browser goes to the account pages at [cyfr.run](https://cyfr.run), where you sign in with your `@name` or get one. Its [terms](https://cyfr.run/legal/terms) and [privacy policy](https://cyfr.run/legal/privacy) are there to read first. A new `@name` comes with a passkey and a recovery code: keep the code somewhere safe, since it is the way back if you lose your passkeys. Then you are back in your CYFR as its first person and its administrator.
+Open it in a browser on that computer and press **Set up this CYFR**. (Or install the [CYFR app](#the-cyfr-app), sign in there, and paste the link under **Add a CYFR**.) Your browser goes to the account pages at [cyfr.run](https://cyfr.run), where you sign in with your `@name` or get one. Its [terms](https://cyfr.run/legal/terms) and [privacy policy](https://cyfr.run/legal/privacy) are there to read first. A new `@name` comes with a passkey and a recovery code: keep the code somewhere safe, since it is the way back if you lose your passkeys. Then you are back in your CYFR as its first person and its administrator.
 
 The link is told once and kept nowhere. If you lost it, make a new one:
 
@@ -137,7 +137,7 @@ Its files are on the [release's page](https://github.com/cyfrworks/cyfr/releases
 | System | File | Install it |
 |---|---|---|
 | macOS 14 or later, on Apple silicon | `CYFR-<version>-macos-arm64.dmg` | Open it and drag CYFR to **Applications** |
-| Windows | `CYFR-<version>-windows-x64.exe`, or `-windows-arm64.exe` on Arm | Open it. It needs no administrator, and installs for you alone |
+| Windows 10 or later | `CYFR-<version>-windows-x64.exe`, or `-windows-arm64.exe` on Arm | Open it. It needs no administrator, and installs for you alone |
 | Ubuntu 24.04, Debian 13, or later | `CYFR-<version>-linux-amd64.deb`, or `-linux-arm64.deb` on Arm | `sudo apt install ./CYFR-<version>-linux-amd64.deb` |
 | Fedora 40 or later | `CYFR-<version>-linux-amd64.rpm`, or `-linux-arm64.rpm` on Arm | `sudo dnf install ./CYFR-<version>-linux-amd64.rpm` |
 
@@ -147,7 +147,7 @@ The Linux packages are not signed. [Check the download](#verifying-releases) bef
 
 ### Sign in
 
-1. Press **Sign in**. Your browser opens on your account's page.
+1. Press **Sign in**. Your browser opens on your account's page. If you have no `@name` yet, press **Get your @name** there first.
 2. Press **They match** there only if the app shows the same name and code. Then use your passkey.
 3. Back in the app, press **This is me**.
 4. Under **Add a CYFR**, paste its address, its setup link or an invitation. A CYFR on this computer is at `http://localhost:4000`. One elsewhere needs [an address](#reaching-it-from-other-devices) that begins with `https://`.
@@ -156,7 +156,7 @@ The Linux packages are not signed. [Check the download](#verifying-releases) bef
 
 ### Update it
 
-On macOS and Windows the app asks when a newer release is there. Press **Update**: it installs it and starts again. On Linux it fetches the package and shows the command that installs it.
+The app asks when a newer release is there. Press **Update**. On macOS and Windows it installs it and starts again. On Linux it fetches and checks the package, and shows the command that installs it.
 
 Keep the app and your CYFR at the same release. An app of another release may not open your CYFR. It then says which of the two to update.
 
@@ -166,7 +166,7 @@ Keep the app and your CYFR at the same release. An app of another release may no
 |---|---|---|
 | macOS | Drag CYFR from **Applications** to the Bin | `~/Library/Application Support/run.cyfr.app` |
 | Windows | **Settings → Apps → Installed apps** | `%LOCALAPPDATA%\run.cyfr.app`, unless you tick **Delete the application data** |
-| Linux | `sudo apt remove cyfr`, or `sudo dnf remove cyfr` | `~/.local/share/run.cyfr.app`, and "CYFR: this device's key" in your keyring |
+| Linux | `sudo apt remove cyfr`, or `sudo dnf remove cyfr` | `~/.local/share/run.cyfr.app`, and "CYFR: the key of this device" in your keyring |
 
 What stays is the app's key and its list of your CYFRs, so that it opens them again if you install it again. If you will not, delete that too, and remove the computer from [your devices](https://cyfr.run/account/devices).
 
