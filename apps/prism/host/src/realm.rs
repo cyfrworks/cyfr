@@ -154,6 +154,9 @@ pub enum Act {
         page: u64,
         address: String,
     },
+    /// Something is there that the person has not seen, or nothing is: the
+    /// window says so in its title, and never what.
+    Unread(bool),
     /// The home and this app are on different catalogs.
     Mismatch {
         home: Home,
@@ -166,12 +169,21 @@ pub enum Act {
     },
 }
 
-/// Who asked the host for something: a request of one generation's, or one of
-/// the form with this page's number.
+/// Who asked the host for something: a request of one page of one generation's,
+/// or one of the form with this page's number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Asker {
-    App { generation: u64, id: u64 },
-    Form { page: u64, id: u64 },
+    App {
+        generation: u64,
+        /// How often the page was loaded anew before this one: each counts its
+        /// requests from the first.
+        load: u64,
+        id: u64,
+    },
+    Form {
+        page: u64,
+        id: u64,
+    },
 }
 
 impl Asker {
@@ -267,6 +279,8 @@ impl Enrolled {
 struct Realm {
     generation: u64,
     home: Home,
+    /// How often its page was loaded anew.
+    load: u64,
     bridge: Bridge,
     broker: Broker,
     /// Whether its document has handed over its channel.
@@ -1483,11 +1497,25 @@ impl Homes {
         let Some(at) = self.at(&home) else {
             return;
         };
-        let enrolled = &self.homes[at];
         self.generation += 1;
+        self.main = Main::Shown(Box::new(self.page_of(at, 0, now)));
+        acts.push(Act::CreateMain {
+            generation: self.generation,
+            home,
+        });
+        // What the host is asking stands over this window from now.
+        let anew = self.surface.owned_anew(now.steady);
+        self.surfaced(anew, now, acts);
+    }
+
+    /// The host's side of a page of this generation that was asked nothing
+    /// yet, the `load`th after the first.
+    fn page_of(&self, at: usize, load: u64, now: Now) -> Realm {
+        let enrolled = &self.homes[at];
         let mut realm = Realm {
             generation: self.generation,
-            home: home.clone(),
+            home: enrolled.home.clone(),
+            load,
             bridge: Bridge::new(self.catalog),
             broker: Broker::new(self.room),
             listens: false,
@@ -1507,14 +1535,7 @@ impl Homes {
         if enrolled.sync.is_agreed() {
             realm.broker.connected(now.steady);
         }
-        self.main = Main::Shown(Box::new(realm));
-        acts.push(Act::CreateMain {
-            generation: self.generation,
-            home,
-        });
-        // What the host is asking stands over this window from now.
-        let anew = self.surface.owned_anew(now.steady);
-        self.surfaced(anew, now, acts);
+        realm
     }
 
     /// The `main` WebView of `generation` is gone, its process and its data
@@ -1576,32 +1597,43 @@ impl Homes {
         self.main = Main::Waiting { home, until };
     }
 
-    /// The application of `generation` hands over its channel, once. It is
-    /// told its home first, and what its person had not sent.
-    pub fn bridge_listen(&mut self, generation: u64) -> Result<Vec<Act>, Fault> {
-        let at = self.shown().and_then(|home| self.at(home));
-        let state = at.map(|at| self.state_of(at));
+    /// The application of `generation` hands over its channel. It is told
+    /// its home first, and what its person had not sent. One that does so
+    /// again is a page that was loaded anew: what the page before it had
+    /// asked for goes with that.
+    pub fn bridge_listen(&mut self, generation: u64, now: Now) -> Result<Vec<Act>, Fault> {
+        let mut acts = Vec::new();
+        let Some(at) = self.shown().and_then(|home| self.at(home)) else {
+            return Err(Fault::EpochOver);
+        };
+        match std::mem::replace(&mut self.main, Main::None) {
+            Main::Shown(realm) if realm.generation == generation && realm.listens => {
+                let next = self.page_of(at, realm.load + 1, now);
+                self.end_realm(*realm, now, &mut acts);
+                self.main = Main::Shown(Box::new(next));
+                acts.push(Act::Unread(false));
+            }
+            main => self.main = main,
+        }
+        let state = self.state_of(at);
         let Main::Shown(realm) = &mut self.main else {
             return Err(Fault::EpochOver);
         };
-        if realm.generation != generation || realm.listens {
+        if realm.generation != generation {
             return Err(Fault::EpochOver);
         }
         realm.listens = true;
         self.tries.reset();
-        let mut acts = Vec::new();
-        if let (Some(at), Some(state)) = (at, state) {
-            let enrolled = &self.homes[at];
-            let says = says(enrolled, state);
-            realm.told[0] = realm.bridge.home(&says, Beside::default()).json;
-            let first = Beside {
-                draft: enrolled.draft.as_deref(),
-                page: enrolled.page,
-                signed: false,
-            };
-            let first = realm.bridge.home(&says, first);
-            realm.says([first], &mut acts);
-        }
+        let enrolled = &self.homes[at];
+        let says = says(enrolled, state);
+        realm.told[0] = realm.bridge.home(&says, Beside::default()).json;
+        let first = Beside {
+            draft: enrolled.draft.as_deref(),
+            page: enrolled.page,
+            signed: false,
+        };
+        let first = realm.bridge.home(&says, first);
+        realm.says([first], &mut acts);
         self.tell(&mut acts);
         Ok(acts)
     }
@@ -1636,8 +1668,12 @@ impl Homes {
         let (Some(at), Some(realm)) = (self.at(home), self.realm_mut()) else {
             return;
         };
-        let generation = realm.generation;
-        let asker = |id| Asker::App { generation, id };
+        let (generation, load) = (realm.generation, realm.load);
+        let asker = |id| Asker::App {
+            generation,
+            load,
+            id,
+        };
         let out = match said {
             FromApp::Op { id, call } => {
                 realm.calls.insert(id, call.clone());
@@ -1678,8 +1714,10 @@ impl Homes {
                 self.homes[at].page = Some(page);
                 Vec::new()
             }
-            // A window is called by its home alone.
-            FromApp::Unread(_) => Vec::new(),
+            FromApp::Unread(unread) => {
+                acts.push(Act::Unread(unread));
+                Vec::new()
+            }
             FromApp::Host { id, act } => {
                 let asker = asker(id);
                 self.host(home, asker, act, now, acts);
@@ -1824,7 +1862,7 @@ impl Homes {
         let (realm, Asker::App { id, .. }) = (self.realm()?, asker) else {
             return None;
         };
-        let waits = asker.is_of(realm.generation) && realm.bridge.waits(id);
+        let waits = realm.is_asked_by(asker) && realm.bridge.waits(id);
         waits.then(|| realm.home.clone())
     }
 
@@ -1863,8 +1901,8 @@ impl Homes {
 
     fn reply(&mut self, asker: Asker, reply: &Reply, acts: &mut Vec<Act>) {
         match asker {
-            Asker::App { generation, id } => {
-                if let Some(realm) = self.realm_mut().filter(|it| it.generation == generation) {
+            Asker::App { id, .. } => {
+                if let Some(realm) = self.realm_mut().filter(|it| it.is_asked_by(asker)) {
                     let ret = realm.bridge.reply(id, reply);
                     realm.says(ret, acts);
                 }
@@ -1875,8 +1913,8 @@ impl Homes {
 
     fn refuse(&mut self, asker: Asker, fault: Fault, acts: &mut Vec<Act>) {
         match asker {
-            Asker::App { generation, id } => {
-                if let Some(realm) = self.realm_mut().filter(|it| it.generation == generation) {
+            Asker::App { id, .. } => {
+                if let Some(realm) = self.realm_mut().filter(|it| it.is_asked_by(asker)) {
                     let ret = realm.bridge.refuse(id, fault);
                     realm.says(ret, acts);
                 }
@@ -1980,6 +2018,12 @@ fn says(enrolled: &Enrolled, state: State) -> HomeSays<'_> {
 }
 
 impl Realm {
+    /// Whether `asker` is of the page that is there now.
+    fn is_asked_by(&self, asker: Asker) -> bool {
+        matches!(asker, Asker::App { generation, load, .. }
+            if (generation, load) == (self.generation, self.load))
+    }
+
     /// What an answer says of the threads the person sits in. One that is
     /// not in their list any more, once all of it was read, and one a seat
     /// was taken away in, are given out nothing of.
