@@ -387,9 +387,10 @@ jobs:
           ARCHITECTURE: ${{ matrix.architecture }}
         run: |
           set -euo pipefail
+          name=$(python3 -I scripts/release/app.py names "windows-$ARCHITECTURE")
           installer=$(apps/prism/package/windows/package.sh)
           mkdir package
-          mv "$installer" "package/$(python3 -I scripts/release/app.py names "windows-$ARCHITECTURE")"
+          mv "$installer" "package/$name"
 
       - name: Set the installer aside with the run
         id: handed

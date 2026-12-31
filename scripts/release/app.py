@@ -45,7 +45,7 @@ makes and verifies what is in them.
 
 Exit 0, 1 when something is not as it has to be, 64 on usage.
 """
-import base64, hashlib, json, os, struct, subprocess, sys, tempfile
+import base64, hashlib, json, os, shutil, struct, subprocess, sys, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -59,11 +59,12 @@ SYSTEMS = {
     "linux-amd64": "Linux, on x64",
     "linux-arm64": "Linux, on Arm",
 }
-# An Ed25519 key as PKCS #8 has it, before its 32 bytes.
-SECRET, PUBLIC = bytes.fromhex("302e020100300506032b657004220420"), bytes.fromhex("302a300506032b6570032100")
-TEST = SECRET + hashlib.sha256(b"The test key of CYFR's updates. It is no secret, and no release trusts it.").digest()
+# An Ed25519 key as PKCS #8 has it, and its public half as SPKI does, before the
+# 32 bytes of each.
+PKCS8, SPKI = bytes.fromhex("302e020100300506032b657004220420"), bytes.fromhex("302a300506032b6570032100")
+TEST = PKCS8 + hashlib.sha256(b"The test key of CYFR's updates. It is no secret, and no release trusts it.").digest()
 # Its public half, which a build says on systems whose OpenSSL is another.
-TEST_TRUSTED = "dW50cnVzdGVkIGNvbW1lbnQ6IHRoZSBrZXkgb2YgQ1lGUidzIHVwZGF0ZXMKUldRSjZGZENxTW9GVTJ0N1Y1Y1pYbFR0aGQ3K0ppNFk5VXR4QUhudmxJV0I1cDdVSFZNWXMrcEUK"
+TEST_PUBLIC = "dW50cnVzdGVkIGNvbW1lbnQ6IHRoZSBrZXkgb2YgQ1lGUidzIHVwZGF0ZXMKUldRSjZGZENxTW9GVTJ0N1Y1Y1pYbFR0aGQ3K0ppNFk5VXR4QUhudmxJV0I1cDdVSFZNWXMrcEUK"
 # Whom the certificate names that Windows' signing is tried with.
 TRIAL = b"A trial of the signing of CYFR"
 
@@ -86,9 +87,9 @@ def openssl(*args, **files):
 def public_half(key):
     """The public key of a secret one, as the updater reads it."""
     said = openssl("pkey", "-in", "{key}", "-pubout", "-outform", "DER", key=key)
-    if said.returncode or not said.stdout.startswith(PUBLIC) or len(said.stdout) != len(PUBLIC) + 32:
+    if said.returncode or not said.stdout.startswith(SPKI) or len(said.stdout) != len(SPKI) + 32:
         raise Refused("the key of the updates is no Ed25519 key")
-    half = said.stdout[len(PUBLIC):]
+    half = said.stdout[len(SPKI):]
     return encoded("untrusted comment: the key of CYFR's updates", b"Ed" + hashlib.blake2b(half, digest_size=8).digest() + half)
 
 
@@ -127,7 +128,7 @@ def verify(public, path, version, signature):
     except (TypeError, ValueError):
         raise Refused(f"the signature of {path.name} is none")
     for data, over in ((digest(path), made[10:]), (made[10:] + comment.encode(), whole)):
-        said = openssl("pkeyutl", "-verify", "-pubin", "-inkey", "{key}", "-rawin", "-in", "{data}", "-sigfile", "{over}", key=PUBLIC + key[10:], data=data, over=over)
+        said = openssl("pkeyutl", "-verify", "-pubin", "-inkey", "{key}", "-rawin", "-in", "{data}", "-sigfile", "{over}", key=SPKI + key[10:], data=data, over=over)
         if said.returncode or made[:2] != b"ED" or made[2:10] != key[2:10]:
             raise Refused(f"the signature of {path.name} is not the updates' key's")
     if comment != f"file:{path.name}\tversion:{version}":
@@ -136,7 +137,9 @@ def verify(public, path, version, signature):
 
 def version():
     """The version in the names, which a test's is not a release's in."""
-    of = subprocess.run([ROOT / "scripts/release/version.sh"], check=True, capture_output=True, text=True).stdout.strip()
+    # By the shell that is first on the path: Windows starts no script by
+    # itself, and has a shell of its own that is another.
+    of = subprocess.run([shutil.which("bash"), "scripts/release/version.sh"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
     return of if for_release() else f"{of}-test"
 
 
@@ -147,15 +150,15 @@ def for_release():
     return said == "true"
 
 
-def trusted():
+def public_key():
     """The public key an app that is compiled here trusts."""
     if not for_release():
-        return TEST_TRUSTED
+        return TEST_PUBLIC
     try:
         key = (PACKAGE / "updates.pub").read_text().strip()
     except FileNotFoundError:
         raise Refused("a release has no key of its own for its updates yet: scripts/release/app.py new-key makes it")
-    if key == TEST_TRUSTED:
+    if key == TEST_PUBLIC:
         raise Refused("apps/prism/package/updates.pub is the test key's, which no release trusts")
     return key
 
@@ -225,7 +228,7 @@ def packed(folder, *more):
 
 def sign_updates(folder):
     key = os.environ.get("UPDATES_KEY", "").encode() if for_release() else TEST
-    if public_half(key) != trusted():
+    if public_half(key) != public_key():
         raise Refused("UPDATES_KEY is not the other half of apps/prism/package/updates.pub")
     packed(folder)
     of = version()
@@ -243,7 +246,7 @@ def held(folder):
                 signatures[name] = json.loads(said)["platforms"][target]["signature"]
             except (KeyError, TypeError, ValueError):
                 raise Refused(f"latest.json has no signature of {name}")
-            verify(trusted(), folder / name, of, signatures[name])
+            verify(public_key(), folder / name, of, signatures[name])
     if said != latest(of, signatures):
         raise Refused(f"latest.json is not of {of} and these packages")
 
@@ -278,13 +281,13 @@ apps/prism/package/updates.pub is the public half, and goes to main.""")
 def main(argv):
     match argv:
         case ["systems"]:
-            trusted()
+            public_key()
             for kind in dict.fromkeys(system.partition("-")[0] for system in SYSTEMS):
                 print(f"{kind}={json.dumps([system.partition('-')[2] for system in carried() if system.startswith(f'{kind}-')])}")
         case ["names", system] if system in SYSTEMS:
             print("\n".join(every(system, version())))
         case ["trusts"]:
-            print(trusted())
+            print(public_key())
         case ["packed", folder]:
             packed(Path(folder))
         case ["sign", folder]:
