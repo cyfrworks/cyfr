@@ -673,6 +673,7 @@ fn a_node_with_any_number_of_marks_is_removed_and_put_back() {
             by,
             made: at,
             shaped: None,
+            stood: None,
         };
         marks.insert(format!("rows.none{nth}"), mark);
     }

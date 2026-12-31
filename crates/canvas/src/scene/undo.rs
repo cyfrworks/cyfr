@@ -110,6 +110,8 @@ pub(crate) enum Put {
         value: Option<Json>,
         /// Since when that value's entry had been there.
         since: Option<u64>,
+        /// Which revision had written that, or taken it out.
+        wrote: Option<u64>,
         /// What it named.
         holds: Vec<Grasp>,
         /// Where in its list the entry was.
@@ -121,6 +123,8 @@ pub(crate) enum Put {
         node: Was,
         inside: Option<Was>,
         order: i64,
+        /// Which revision had put it there.
+        wrote: Option<u64>,
     },
     /// Nodes that were removed together, each after what it was inside.
     Restore { nodes: Vec<Snapshot> },

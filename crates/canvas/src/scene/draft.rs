@@ -258,14 +258,18 @@ impl Draft {
     }
 
     /// What is newer of the property `what` of `node` than what this is held
-    /// against. Nobody knows of one that may have been taken out since and has
-    /// no mark any more: it is told at revision 0, by whoever names it.
+    /// against. What an undo put back is no newer to another undo than what it
+    /// was before. Nobody knows of one that may have been taken out since and
+    /// has no mark any more: it is told at revision 0, by whoever names it.
     pub(crate) fn newer(&self, node: &Node, what: &str) -> Option<News> {
         let Some(mark) = node.mark(what) else {
             let is_unknown = self.is_newer(node.bag.held().folded);
             return is_unknown.then(|| self.news(&node.id, what, 0, self.by));
         };
-        let is_newer = self.is_newer(mark.at);
+        let is_newer = match self.since {
+            Since::Read(_) => self.is_newer(mark.at),
+            Since::Undone(undone) => self.is_newer(mark.at) && !mark.stood_at(undone),
+        };
         is_newer.then(|| self.news(&node.id, what, mark.at, mark.by))
     }
 
@@ -357,6 +361,20 @@ impl Draft {
             by: self.by,
             made: since.unwrap_or(self.revision),
             shaped: None,
+            stood: None,
+        }
+    }
+
+    /// The mark of what an undo puts back, which the revision `wrote` had
+    /// written.
+    pub(crate) fn mark_back(&self, since: Option<u64>, wrote: Option<u64>) -> Mark {
+        let stood = match self.since {
+            Since::Undone(undone) => wrote.map(|wrote| (wrote, undone)),
+            Since::Read(_) => None,
+        };
+        Mark {
+            stood,
+            ..self.mark_since(since)
         }
     }
 
@@ -368,12 +386,15 @@ impl Draft {
         let mark = node.mark(what).copied();
         let was = node.value(what).cloned();
         let made = mark.filter(|_| was.is_some()).map(|mark| mark.made);
+        // What has no mark was not taken out later than any that is folded.
+        let wrote = mark.map_or(node.bag.held().folded, |mark| mark.wrote());
         if !self.is_new_here(id) {
             let grasp = was.as_ref().and_then(|it| self.grasp(id, what, it));
             self.puts.push(Put::Value {
                 node: Was::of(node),
                 what: what.to_owned(),
                 since: made,
+                wrote: Some(wrote),
                 holds: grasp.into_iter().collect(),
                 place: node.place_of(what),
                 stands: (what == "fills").then(|| self.standing(node)).flatten(),
@@ -675,6 +696,7 @@ impl Draft {
             by: self.by,
             made: self.revision,
             shaped: None,
+            stood: None,
         };
         let marks = kinds::each(&props).map(|(what, _)| (what, mark));
         let marks = marks.chain([("place".to_owned(), mark)]).collect();
@@ -757,8 +779,8 @@ impl Draft {
         found.into_iter().map(Was::of).collect()
     }
 
-    /// Puts the node `id` inside `inside` at `order`.
-    pub(crate) fn moves(&mut self, id: &NodeId, inside: Option<NodeId>, order: i64) {
+    /// Puts the node `id` inside `inside` at `order`, at `mark`.
+    pub(crate) fn moves(&mut self, id: &NodeId, inside: Option<NodeId>, order: i64, mark: Mark) {
         self.writes += 1;
         let Some(node) = self.doc.get(id) else {
             return;
@@ -769,14 +791,11 @@ impl Draft {
                 node: Was::of(node),
                 inside: container.map(Was::of),
                 order: node.order,
+                wrote: node.mark("place").map(Mark::wrote),
             });
         }
-        let mark = Mark {
-            at: self.revision,
-            by: self.by,
-            made: node.made,
-            shaped: None,
-        };
+        let made = node.made;
+        let mark = Mark { made, ..mark };
         self.doc.moves(id, inside, order);
         self.doc.change(id, |node| node.placed_at(mark));
         self.signs(id);

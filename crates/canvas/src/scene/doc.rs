@@ -72,9 +72,23 @@ pub(crate) struct Mark {
     /// Of a parameter whose value alone was written since: when anything else
     /// of it was written last, and by whom.
     pub(crate) shaped: Option<(u64, By)>,
+    /// Of what an undo put back: which revision had written it, and which one
+    /// is undone, until which it was there.
+    pub(crate) stood: Option<(u64, u64)>,
 }
 
 impl Mark {
+    /// Whether what is there is what was there once the revision `at` was
+    /// done: nothing was written since, or that was undone.
+    pub(crate) fn stood_at(&self, at: u64) -> bool {
+        self.at <= at || self.stood.is_some_and(|(from, to)| from <= at && at < to)
+    }
+
+    /// Which revision wrote what is there: not the undo that put it back.
+    pub(crate) fn wrote(&self) -> u64 {
+        self.stood.map_or(self.at, |(from, _)| from)
+    }
+
     /// When whatever a person is shown of it but its value was written last,
     /// and by whom.
     pub(crate) fn shaped(&self) -> (u64, By) {
@@ -84,25 +98,30 @@ impl Mark {
 
 /// `[57, "hand", "usr_…", 12]`: when, through what, by whom, and since when it
 /// has been there. With `[12, "aqua", "usr_…"]` after that where its value
-/// alone was written since.
+/// alone was written since, or null there where `[12, 41]` comes after it: an
+/// undo of revision 41 put back what revision 12 had written.
 #[derive(Serialize, Deserialize)]
 struct MarkRow(
     u64,
     ByThrough,
     PersonId,
     u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")] Option<(u64, ByThrough, PersonId)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    Option<Option<(u64, ByThrough, PersonId)>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] Option<(u64, u64)>,
 );
 
 impl From<MarkRow> for Mark {
-    fn from(MarkRow(at, through, person, made, shaped): MarkRow) -> Self {
+    fn from(MarkRow(at, through, person, made, shaped, stood): MarkRow) -> Self {
         let by = By { person, through };
+        let shaped = shaped.flatten();
         let shaped = shaped.map(|(at, through, person)| (at, By { person, through }));
         Self {
             at,
             by,
             made,
             shaped,
+            stood,
         }
     }
 }
@@ -114,9 +133,11 @@ impl From<Mark> for MarkRow {
             by,
             made,
             shaped,
+            stood,
         } = mark;
         let shaped = shaped.map(|(at, by)| (at, by.through, by.person));
-        Self(at, by.through, by.person, made, shaped)
+        let shaped = (shaped.is_some() || stood.is_some()).then_some(shaped);
+        Self(at, by.through, by.person, made, shaped, stood)
     }
 }
 
@@ -352,8 +373,9 @@ impl Node {
 
     /// Has it hold `value` as `what`, or nothing, written at `mark`. An entry
     /// that is new to its list comes at `place` in it, or last. What was not
-    /// there is not taken out, and has no mark of that. Answers the node it no
-    /// longer holds on to for that.
+    /// there is not taken out, and has no mark of that. An undo leaves its own
+    /// on what a batch had put there and taken out again. Answers the node it
+    /// no longer holds on to for that.
     pub(crate) fn writes(
         &mut self,
         what: &str,
@@ -367,7 +389,8 @@ impl Node {
         self.assets.extend(assets.map(str::to_owned));
         let is_there = value.is_some();
         let was = write(Arc::make_mut(&mut held.props), what, value, place);
-        if is_there || was.is_some() {
+        let is_back = mark.stood.is_some() && held.marks.contains_key(what);
+        if is_there || was.is_some() || is_back {
             held.marks.insert(what.to_owned(), mark);
         }
         for asset in was.iter().flat_map(|it| kinds::assets(what, it)) {

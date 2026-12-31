@@ -420,7 +420,7 @@ impl Draft {
             return Err(self.is_told_or(container.unwrap_or(&id), "kind", no::NOT_HELD));
         }
         self.touches(&id, "place")?;
-        self.moves(&id, inside, order);
+        self.moves(&id, inside, order, self.mark_since(None));
         Ok(())
     }
 

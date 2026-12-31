@@ -535,6 +535,32 @@ proptest! {
         }
     }
 
+    /// Whatever a hand did goes back one batch at a time, the newest first, to
+    /// how it all began.
+    #[test]
+    fn one_batch_after_another_is_undone_the_newest_first(batches in batches()) {
+        let mut board = begun();
+        let begun = board.revision();
+        let mut stood = vec![board.timeless()];
+        for (_, _, ops) in batches {
+            let at = board.revision();
+            board.does(By::hand(person(1)), at, named(&board, &json!(ops)));
+            if board.revision() > at {
+                stood.push(board.timeless());
+            }
+        }
+        for (at, before) in (begun + 1..).zip(&stood[..stood.len() - 1]).collect::<Vec<_>>().into_iter().rev() {
+            match board.hand(json!([{ "undo": at }])) {
+                // What did nothing has nothing to undo.
+                Came::Applied(left) | Came::Changed(left) => {
+                    prop_assert!(left.is_empty(), "undo {at}: {left:?}");
+                }
+                Came::Refused(why) => prop_assert!(false, "undo {at}: {why}"),
+            }
+            prop_assert_eq!(&board.timeless(), before, "undo {}", at);
+        }
+    }
+
     /// Whatever came since, a batch is undone as far as it goes: what is left
     /// is told, and what is there holds together.
     #[test]

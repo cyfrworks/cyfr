@@ -55,6 +55,65 @@ fn a_batch_undone_gives_back_what_was_there_and_undone_again_what_it_did() {
     }
 }
 
+/// Whoever takes back one thing after another comes to how it all began, and
+/// what was put back on the way there is in no way of it.
+#[test]
+fn one_thing_after_another_is_undone_the_newest_first() {
+    let mut board = Board::default();
+    let model = json!({ "add": { "node": "m", "is": { "model": recipe() } } });
+    let wide = json!({ "key": "wide", "value": 5, "least": 0, "most": 10 });
+    let mut stood = vec![board.timeless()];
+    for ops in [
+        json!([note("a"), note("c")]),
+        json!([note("b"), group("g"), scene("s"), inside("s", model)]),
+        json!([text("a", "one")]),
+        json!([text("a", "two")]),
+        json!([align("a", "b")]),
+        json!([named_as("a", "A"), align("a", "c"), { "remove": "c" }]),
+        json!([{ "remove": "b" }]),
+        json!([into("a", "g")]),
+        json!([{ "set": { "node": "m", "to": { "model": { "params": [wide] } } } }]),
+        json!([{ "remove": "g" }]),
+        json!([note("d"), { "remove": "m" }]),
+    ] {
+        board.hand(ops.clone()).applied();
+        stood.push(board.timeless());
+    }
+    while let Some(before) = stood.len().checked_sub(2) {
+        let at = before as u64 + 1;
+        assert_eq!(board.hand(undo(at)).applied(), [], "{at}");
+        // As a home keeps it from one to the next.
+        board.stored(|_, props| props);
+        assert_eq!(board.timeless(), stood[before], "{at}");
+        stood.pop();
+    }
+}
+
+/// What an undo put back is as old as it was to another undo, and to nobody
+/// else: whoever had read what stood there in between is told.
+#[test]
+fn what_an_undo_put_back_is_still_newer_than_what_was_undone() {
+    let mut board = Board::default();
+    board.hand(json!([note("a")])).applied();
+    board.hand(json!([text("a", "one")])).applied();
+    board.hand(json!([text("a", "two")])).applied();
+    board.hand(undo(3)).applied();
+    // It was taken back, and is not there to be taken back again.
+    assert_eq!(board.hand(undo(3)).changed(), told(&[("a", "text")]));
+    let turn = board.aqua(3, json!([text("a", "three")]));
+    assert_eq!(turn.changed(), told(&[("a", "text")]));
+    // Somebody else's in between stays, with all that is older.
+    board
+        .does(By::hand(person(2)), 4, json!([text("a", "theirs")]))
+        .applied();
+    assert_eq!(board.hand(undo(2)).changed(), told(&[("a", "text")]));
+    // They take it back themselves, and what is older goes on.
+    let theirs = board.does(By::hand(person(2)), 5, undo(5));
+    assert_eq!(theirs.applied(), []);
+    assert_eq!(board.hand(undo(2)).applied(), []);
+    assert_eq!(value(&board, "a", "text"), "a");
+}
+
 #[test]
 fn what_somebody_did_since_stays_and_the_rest_goes_back() {
     let mut board = Board::default();

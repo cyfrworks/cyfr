@@ -24,7 +24,7 @@ use serde_json::Value as Json;
 
 use crate::ops::canvas::OutlinedKind;
 use crate::scene::bounds;
-use crate::scene::doc::{Bag, By, Node, Weight};
+use crate::scene::doc::{Bag, By, Mark, Node, Weight};
 use crate::scene::draft::{Draft, News, Step, Stop};
 use crate::scene::kinds::{self, Grip};
 use crate::scene::undo::{Grasp, Of, Piece, Put, Snapshot, Was};
@@ -804,6 +804,7 @@ impl Draft {
                 what,
                 value,
                 since,
+                wrote,
                 place,
                 stands,
                 ..
@@ -825,7 +826,7 @@ impl Draft {
                 };
                 // So an undo is undone alike.
                 self.records(&node.id, what);
-                let mark = self.mark_since(*since);
+                let mark = self.mark_back(*since, *wrote);
                 self.writes(&node.id, what, value, mark, *place);
                 Ok(())
             }
@@ -833,6 +834,7 @@ impl Draft {
                 node,
                 inside,
                 order,
+                wrote,
             } => {
                 self.still(node)?;
                 let inside = inside.as_ref().filter(|_| is_first);
@@ -844,7 +846,8 @@ impl Draft {
                     }
                 }
                 let inside = inside.map(|it| it.id.clone());
-                self.moves(&node.id, inside, *order);
+                let mark = self.mark_back(None, *wrote);
+                self.moves(&node.id, inside, *order, mark);
                 Ok(())
             }
             Put::Restore { nodes } => self.restores(said, nodes),
@@ -887,7 +890,11 @@ impl Draft {
             let ties = ties.filter(|(what, value)| kinds::holding(what, value).is_some());
             for what in ties.map(|(what, _)| what).chain(["place".to_owned()]) {
                 if let Some(mark) = held.marks.get_mut(&what) {
-                    (mark.at, mark.by) = (self.revision, self.by);
+                    let made = Some(mark.made);
+                    *mark = Mark {
+                        shaped: mark.shaped,
+                        ..self.mark_back(made, Some(mark.wrote()))
+                    };
                 }
             }
             let node = Node {
