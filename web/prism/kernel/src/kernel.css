@@ -33,9 +33,12 @@ aside q, dd, pre, .row p { white-space: pre-wrap; }
 .own { display: flex; gap: 8px; }
 /* The cards that were set aside, counted. */
 .aside { white-space: nowrap; }
-/* What counts down moves nothing beside it: on a telephone the time on a card has two lines at one moment and one at the next, and room for two from the first. */
-.aside, .time { font-variant-numeric: tabular-nums; }
-.time { min-height: 2.9em; margin: 8px 0 0; color: var(--quiet); }
+/* What counts down is one line at one moment and two at the next on a narrow page. The longest it says stands behind it unseen, so that it has the room of that from the first and moves nothing. */
+.aside, .time { display: grid; font-variant-numeric: tabular-nums; }
+.time { margin: 8px 0 0; color: var(--quiet); }
+.time > span, .time::before { grid-area: 1 / 1; }
+.time::before, .aside::after { content: attr(data-room); visibility: hidden; }
+.aside::after { height: 0; white-space: pre; }
 .row { gap: 8px; padding: 6px 0; }
 .row p { flex: 1 1 12rem; margin: 0; }
 h3 { margin: 16px 0 4px; font-size: 1rem; }

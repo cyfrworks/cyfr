@@ -3240,14 +3240,15 @@ test("what is downloaded before a file is replaced is the one that was described
   for (const prompt of [() => open, upload]) {
     for (const isDuring of [false, true]) {
       assert.ok(prompt().textContent.includes(`It is ${size} bytes`), `${size}`);
-      const saved = kernel.hosted.length;
+      const saved = kernel.saved.length;
       if (!isDuring) changes();
-      kernel.download = (of) => (isDuring && changes(), download(of));
+      // It changes once it was saved, and before it is looked at again.
+      kernel.download = async (of, called) => (await download(of, called)) && (isDuring && changes(), true);
       prompt().button("Download the one that is here").click();
       for (let turn = 0; turn < 3; turn++) await shown(view);
       size++;
       // One that is another already is not saved at all.
-      assert.deepEqual([kernel.hosted.length - saved, prompt().textContent.includes(`It is ${size} bytes`)], [isDuring ? 1 : 0, true]);
+      assert.deepEqual([kernel.saved.length - saved, prompt().textContent.includes(`It is ${size} bytes`)], [isDuring ? 1 : 0, true]);
       assert.match(made.classed("trouble")[0]?.textContent ?? "", /a\.bin was changed or removed meanwhile/);
     }
     // The other prompt is still of the one it was made of: it is not replaced by that.
@@ -3259,6 +3260,50 @@ test("what is downloaded before a file is replaced is the one that was described
   upload().button("Replace it unseen").click();
   await shown(view);
   assert.deepEqual([kernel.asked("file.write").at(-1)?.seen, held["data/a.bin"].text], [9, "mine"]);
+});
+
+test("a file is asked about as it is pressed for before it is replaced, though it is still looked at: a question that came later would take the keyboard from what is typed by then", async () => {
+  const held: Json = { "data/a.bin": { revision: 5, text: "\u00ff", isBinary: true } };
+  const holds = holding(held as never);
+  let looks: (() => void) | undefined;
+  let isHeld = false;
+  const { ground: on, kernel } = await ground({
+    ...holds,
+    "file.read": async (args: Json) => {
+      if (isHeld) await new Promise<void>((resolve) => (looks = resolve));
+      return holds["file.read"](args);
+    },
+    "file.list": () => ({ files: { files: [{ file: { name: "a.bin", revision: held["data/a.bin"].revision, size: 1, written_at: 1 } }] } }),
+  });
+  const view = files(on);
+  const made = await shown(view);
+  const rest = async () => {
+    for (let turn = 0; turn < 3; turn++) await shown(view);
+  };
+  kernel.picked = [picked("a.bin", "mine")];
+  made.button("Put files here").click();
+  await rest();
+  await fill(made, "New text file", { Called: "a.bin", Content: "typed" });
+  await rest();
+  const upload = () => made.classed("row").find((row) => /Leave it out/.test(row.textContent))?.parentElement as Page;
+  // Its person takes their time in the bar.
+  let called: AbortSignal | undefined;
+  kernel.download = (_, by) => (kernel.hosted.push(["download", "data/a.bin"]), new Promise((_resolve, reject) => ((called = by), by?.addEventListener("abort", () => reject(refusal("cancelled", "That was called off.", "cancelled"))))));
+  for (const prompt of [() => form(made, "New text file"), upload]) {
+    const asked = kernel.hosted.length;
+    isHeld = true;
+    prompt().button("Download the one that is here").click();
+    assert.equal(kernel.hosted.length - asked, 1, "asked within the press");
+    await settle();
+    assert.equal(called?.aborted, false);
+    // It is another by then: the bar asks no more, nothing went wrong, and what there is now is described.
+    held["data/a.bin"].revision += 1;
+    isHeld = false;
+    looks?.();
+    await rest();
+    assert.equal(called?.aborted, true);
+    assert.match(made.classed("trouble")[0]?.textContent ?? "", /a\.bin was changed or removed meanwhile/);
+  }
 });
 
 test("whatever turns a question away does so from the first press on, and what is read by then counts for nothing", async () => {
@@ -3452,7 +3497,7 @@ test("a prompt goes with the file it is about, and an answer that comes late bri
     prompt.button(offered).click();
     await rest();
   }
-  assert.deepEqual(kernel.hosted, []);
+  assert.deepEqual(kernel.saved, []);
   assert.throws(() => open.button(offered));
   assert.deepEqual([open.classed("send")[0]?.textContent, open.classed("trouble")[0]?.textContent, open.tagged("textarea")[0]?.value], ["New text file", "What was here is gone. Nothing was saved, and what you filled in is still here.", "typed"]);
   assert.match(upload().textContent, /The one that was here is gone, and this one was not put here\./);
@@ -3465,7 +3510,7 @@ test("a prompt goes with the file it is about, and an answer that comes late bri
   await rest();
   let come: () => void = () => {};
   const download = kernel.download.bind(kernel);
-  kernel.download = async (of) => (await new Promise<void>((resolve) => (come = resolve)), download(of));
+  kernel.download = async (of, called) => (await new Promise<void>((resolve) => (come = resolve)), download(of, called));
   open.button(offered).click();
   await rest();
   path.value = "c.txt";

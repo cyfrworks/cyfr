@@ -85,7 +85,14 @@ function folder(ground: Ground, at: string): View {
         // The kernel saves whatever is there then. No revision comes back, so what is at this one before and after was this one throughout.
         const isStill = () => kernel.call("file.read", { path }).then(({ piece }) => piece.revision === revision, isAnother);
         const save = async () => {
-          const isIt = await page.does(async () => (await isStill()) && (await kernel.download({ kind: "file", path }).then(() => true, isAnother)) && isStill());
+          const isIt = await page.does(async () => {
+            // The kernel's bar asks as this is pressed: it takes the keyboard then, and not later from whatever else is typed in. It asks no more once what is there is found to be another.
+            const gone = new AbortController();
+            const was = isStill();
+            void was.then((is) => is || gone.abort(), () => gone.abort());
+            const asked = kernel.download({ kind: "file", path }, gone.signal).then(() => true, (why) => !gone.signal.aborted && isAnother(why));
+            return (await was) && (await asked) && isStill();
+          });
           // A prompt that is there no more is asked about no more, whatever became of its file.
           if (isIt === false && (await anew())) page.say(`${name} was changed or removed meanwhile, and what was saved, if anything was, may be another than was described here. This is how it stands now.`);
         };

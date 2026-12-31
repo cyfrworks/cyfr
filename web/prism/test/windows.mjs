@@ -242,6 +242,10 @@ async function slice() {
       const app = document.querySelector("dialog.form select");
       app.value = "telegram";
       app.dispatchEvent(new Event("change"));
+    });
+    // What an app asks for stands above the key and moves it, which has all wait anew.
+    await sleep(GUARD_MS + 100);
+    await page.call(KERNEL, () => {
       document.querySelector("dialog.form .status").textContent = "untouched";
       document.querySelector("dialog.form button[type=submit]").click();
     });

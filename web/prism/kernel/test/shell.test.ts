@@ -937,7 +937,17 @@ test("a card says how long it may still be answered, and so does the count once 
   passes(27_000);
   assert.equal(count.textContent, "1 waiting, for 1 more second");
   passes(5_000);
-  assert.equal(count.textContent, "1 waiting, for a moment more");
+  // Its time is over by this browser's clock, and the home has not said what came of it, as while it is out of reach: no moment is promised, however long that takes.
+  assert.equal(count.textContent, "1 waiting, its time is over");
+  count.click();
+  for (const later of [0, 600_000]) {
+    passes(later);
+    assert.equal(time(), "Its time is over. Waiting for this CYFR to say what came of it.");
+  }
+  kernel.clock.advance(GUARD_MS);
+  press("Later");
+  // The widest it ever says stands behind it, so that it is as wide from the first.
+  assert.deepEqual(count.getAttribute("data-room")?.split("\n"), ["1 waiting, its time is over", "1 waiting, for 119 more seconds", "1 waiting, until 30 Sept, 00:00"]);
   // Of two, the first that runs out is counted.
   asks(3, { card: OTHER_CARD, deadline: now + 40_000 });
   kernel.clock.advance(GUARD_MS);
@@ -947,6 +957,8 @@ test("a card says how long it may still be answered, and so does the count once 
   kernel.clock.advance(GUARD_MS);
   press("Later");
   assert.equal(count.textContent, "2 waiting, one for 40 more seconds");
+  passes(41_000);
+  assert.equal(count.textContent, "2 waiting, the time of one is over");
   kernel.end();
 });
 

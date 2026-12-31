@@ -356,10 +356,11 @@ async function slice() {
     return page.call(KERNEL, () => {
       const time = document.querySelector("dialog.system .time");
       const written = document.createRange();
-      written.selectNodeContents(time);
+      written.selectNodeContents(time.firstElementChild);
       return {
         says: time.textContent.replace(/\d+/g, "0"),
         lines: new Set([...written.getClientRects()].map(({ top }) => Math.round(top))).size,
+        held: document.body.getAttribute("data-held"),
         at: [...document.querySelectorAll("dialog.system .answers button")].map((made) => [made.textContent, ...["x", "y", "width", "height"].map((side) => made.getBoundingClientRect()[side])]),
       };
     });
@@ -367,17 +368,19 @@ async function slice() {
   const lines = new Set();
   for (const width of [320, 360, 375, 390, 430]) {
     await page.resize(width, 740);
+    await sleep(GUARD_MS + 100);
     const first = await counts(300);
     assert.match(first.says, /^This can be answered until /);
     lines.add(first.lines);
-    for (const seconds of [118, 98, 9, 0]) {
+    for (const seconds of [118, 98, 9, -5]) {
       const now = await counts(seconds);
       lines.add(now.lines);
-      assert.deepEqual(now.at, first.at, `the answers stay where they are with ${seconds} seconds left, ${width} pixels wide`);
+      assert.deepEqual([now.at, now.held], [first.at, ""], `the answers stay where they are and as they are with ${seconds} seconds left, ${width} pixels wide`);
     }
+    assert.equal((await counts(-5)).says, "Its time is over. Waiting for this CYFR to say what came of it.");
   }
-  // It was tried where that matters: the time is written on one line at one moment and on two at another.
-  assert.deepEqual([...lines].sort(), [1, 2]);
+  // It was tried where that matters: the time is written on one line at one moment and on more at another.
+  assert.ok(lines.has(1) && lines.has(2), [...lines].join());
   // Whatever else moves the answers has them wait anew, before a press can come: the press that was on its way for one of them is none on another.
   await page.resize(390, 740);
   await sleep(GUARD_MS + 100);
@@ -392,13 +395,44 @@ async function slice() {
   assert.equal(isMoved, true, "the answers moved");
   await sleep(100);
   assert.equal(await page.call(KERNEL, says, CARD, "Send it in time?"), true, "a press as they moved is not taken");
-  await page.call(KERNEL, () => void (Date.now = since));
+  // Set aside, it is counted in the bar, and so is another: nothing beside the count and nothing of the page beneath moves as that counts down.
+  const other = home.raise({ kind: "line", title: "And this one?", verdicts: ["deny", "allow_once"], deadline: Date.now() + 900_000 });
   await sleep(GUARD_MS + 50);
-  await page.call(KERNEL, click, "dialog.system button", "Allow once");
-  assert.equal(await within(timed, "the card's answer at the home"), "allow_once");
-  await page.waitFor(KERNEL, "the card answered", () => !document.querySelector("dialog.system").open);
+  await page.call(KERNEL, click, "dialog.system button", "Later");
+  await page.waitFor(KERNEL, "the other card", says, CARD, "And this one?");
+  await sleep(GUARD_MS + 50);
+  await page.call(KERNEL, click, "dialog.system button", "Later");
+  await page.waitFor(KERNEL, "both counted", () => document.querySelector("header .aside").textContent.startsWith("2 waiting") && !document.querySelector("dialog.system").open);
+  const barred = async (seconds) => {
+    await page.call(KERNEL, (seconds) => {
+      const ahead = 600_000 - seconds * 1_000;
+      Date.now = () => since() + ahead;
+    }, seconds);
+    await sleep(120);
+    return page.call(KERNEL, () => {
+      const at = (made) => ["x", "y", "width", "height"].map((side) => made.getBoundingClientRect()[side]);
+      return { says: document.querySelector("header .aside").textContent, at: [document.querySelector("header"), document.querySelector("main"), ...document.querySelectorAll("header button:not([hidden])")].map(at), fits: document.documentElement.scrollWidth <= innerWidth };
+    });
+  };
+  for (const width of [320, 390, 480, 520, 560, 600, 700]) {
+    await page.resize(width, 740);
+    const first = await barred(300);
+    assert.match(first.says, /^2 waiting, one until /);
+    assert.equal(first.fits, true, `${width}`);
+    for (const seconds of [119, 98, 9, -5]) assert.deepEqual((await barred(seconds)).at, first.at, `the bar and the page stay where they are with ${seconds} seconds left, ${width} pixels wide`);
+    assert.equal((await barred(-5)).says, "2 waiting, the time of one is over");
+  }
+  await page.call(KERNEL, () => void (Date.now = since));
   await page.resize(1280, 900);
-  step("a card's answers stand still as its time counts down, on every telephone, and whatever else moves them has them wait anew");
+  await page.call(KERNEL, () => document.querySelector("header .aside").click());
+  for (const [asked, title] of [[timed, "Send it in time?"], [other, "And this one?"]]) {
+    await page.waitFor(KERNEL, "the card again", says, CARD, title);
+    await sleep(GUARD_MS + 100);
+    await page.call(KERNEL, click, "dialog.system button", "Allow once");
+    assert.equal(await within(asked, "the card's answer at the home"), "allow_once");
+  }
+  await page.waitFor(KERNEL, "the cards answered", () => !document.querySelector("dialog.system").open);
+  step("a card's answers stand still as its time counts down and is over, on every telephone, and so do the bar and the page beneath the count; whatever else moves an answer has all wait anew");
 
   // ── a card set aside ───────────────────────────────────────
   const aside = home.raise({ kind: "line", title: "Send it later?", verdicts: ["deny", "allow_once", "allow_always"] });

@@ -16,6 +16,8 @@ export const refusal = (reason: string, message: string, cls = "conflict") => ne
 export class FakeKernel {
   readonly calls: [op: string, args: Json][] = [];
   readonly hosted: [act: string, arg?: string][] = [];
+  /** Every file that was saved: its person says yes to each a moment after it is asked about, if it was not called off by then. */
+  readonly saved: string[] = [];
   readonly reading = new Map<string, Follower<any>>();
   /** Whoever reads a stream without following it, by the stream's name. */
   readonly heard = new Map<string, { item(item: unknown, seq: string): void }>();
@@ -114,8 +116,12 @@ export class FakeKernel {
     this.hosted.push(["copy", text]);
     return true;
   }
-  async download(file: Saved): Promise<boolean> {
-    this.hosted.push(["download", file.kind === "file" ? file.path : `${file.thread} ${file.message} ${file.index}`]);
+  async download(file: Saved, called?: AbortSignal): Promise<boolean> {
+    const name = file.kind === "file" ? file.path : `${file.thread} ${file.message} ${file.index}`;
+    this.hosted.push(["download", name]);
+    await new Promise((resolve) => setImmediate(resolve));
+    if (called?.aborted) throw refusal("cancelled", "That was called off.", "cancelled");
+    this.saved.push(name);
     return true;
   }
   async replace(entry: string): Promise<Json> {
