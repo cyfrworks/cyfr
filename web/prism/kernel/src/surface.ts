@@ -59,6 +59,9 @@ const ENDED: Record<Extract<Notice, { notice: "card" }>["why"], [title: string, 
 /** What is said of a provider's page that led back to nothing that is open here. */
 const NOT_FINISHED = ["That account was not connected", "Connect it again from its credential."] as const;
 
+/** What is said where the app is locked because this computer's keyring is. */
+const KEYRING = { stands: "locked, as your keyring is", says: "Your computer’s keyring is locked, so this app is too." } as const;
+
 /** What each question is called, and its yes. */
 const QUESTIONS = { open_link: ["Open this in your browser?", "Open"], download: ["Save this file?", "Save"] } as const;
 
@@ -198,19 +201,23 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     }
   }
 
-  function homes(mine: Presented, form: FormDialog, { homes }: Extract<HostPage, { page: "homes" }>): void {
+  function homes(mine: Presented, form: FormDialog, { homes, locked }: Extract<HostPage, { page: "homes" }>): void {
     const address = line({ required: "", autocapitalize: "none", spellcheck: "false", placeholder: "https://" });
     /** Has the host show `home`: one is opened at a time. */
-    const opens = async (home: string) => {
+    const acts = async (act: Extract<Submission, { page: "homes" }>["act"]) => {
       if (mine.taken) return;
-      const outcome = await sends(mine, { page: "homes", act: { show: { home } } });
+      const outcome = await sends(mine, { page: "homes", act });
       if ("refusal" in outcome) form.status.textContent = outcome.refusal.message;
     };
+    const opens = (home: string) => acts({ show: { home } });
+    /** Why it is locked, where that is the keyring: the system's own window for it may have been put away, and a press asks for it again. */
+    const keyring = locked === "keyring" ? [el("div", { class: "row" }, el("p", {}, KEYRING.says), guard.button("Unlock", () => void acts({ unlock: {} })))] : [];
+    const stands = (state: HomeRow["state"]) => (state === "locked" && locked === "keyring" ? KEYRING.stands : STANDS[state]);
     const rows = homes.map(({ home, name, origin, state, waiting, shown }) =>
       el("div", { class: "row" },
-        el("p", {}, el("strong", {}, name), ` ${origin}, ${[STANDS[state], waiting > 0 && `${waiting} waiting for you`].filter(Boolean).join(", ")}`),
+        el("p", {}, el("strong", {}, name), ` ${origin}, ${[stands(state), waiting > 0 && `${waiting} waiting for you`].filter(Boolean).join(", ")}`),
         ...(shown ? [el("span", {}, "Open now")] : [guard.button("Open", () => void opens(home))])));
-    void form.ask("Your CYFRs", homes.length > 0 ? "" : "None is here yet.", [...rows, el("h3", {}, "Add a CYFR"), field("Its address, or a link you were given to it", address)], () => sends(mine, { page: "homes", act: { add: { address: address.value.trim() } } }), { sends: "Add", closes: "Close" });
+    void form.ask("Your CYFRs", homes.length > 0 ? "" : "None is here yet.", [...keyring, ...rows, el("h3", {}, "Add a CYFR"), field("Its address, or a link you were given to it", address)], () => sends(mine, { page: "homes", act: { add: { address: address.value.trim() } } }), { sends: "Add", closes: "Close" });
   }
 
   /** Says what is over. It is only read, and its one key says that its person has. */

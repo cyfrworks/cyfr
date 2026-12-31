@@ -42,7 +42,8 @@ export type HostPage =
   | { page: "update"; step: "fetching" | "installing"; newer: string }
   /** The system installs it, by this command of its person's. */
   | { page: "update"; step: "fetched"; newer: string; command: string }
-  | { page: "homes"; homes: HomeRow[] }
+  /** `locked` where the app is locked because what keeps this computer's key is, and not because the computer is: its person can have it asked to open again. */
+  | { page: "homes"; homes: HomeRow[]; locked?: "keyring" }
   | { page: "sign_in"; step: "start" }
   | { page: "sign_in"; step: "waiting"; name: string; code: string }
   | { page: "sign_in"; step: "confirm_account"; account: AccountFace }
@@ -69,7 +70,7 @@ export type ToSurface =
 
 /** What a page of the app's own sends. */
 export type Submission =
-  | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } }
+  | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } | { unlock: object } }
   | { page: "sign_in"; act: { start: object } | { cancel: object } | { confirm: object } }
   /** To begin the update or, once it is fetched for the system to install, to have its command on the clipboard. */
   | { page: "update" };
