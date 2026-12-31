@@ -132,21 +132,22 @@ Prism is one page at CYFR's address. The strip on its left holds your threads, a
 
 **Threads**
 
-- **Today** is your daily thread with Aqua, one a day.
+- **Today** is your daily thread with Aqua, one a day. Aqua is told when you wrote, by the clock of the device you write on. What comes from a paired chat or a script it is told in UTC, so say there whose time you mean.
 - **Your threads** are for one piece of work each. **Begin a thread** makes one.
 - **With your crew**: a crew member is another assistant beside Aqua, with instructions, tools and a model of its own. You begin a thread with one under **Begin a thread**, as **With one of your crew**, and it stands here from then on.
 - **Shared threads** are for talking with other people, in a pair or a group. Everyone in one is equal: each can rename it and draw on its canvas, and in a group each can add or remove people. A pair stays the two of you. Whoever is added reads everything in the thread, also what was said before they came. No Aqua answers there. You can ask yours about a shared thread without anyone else there seeing it. It answers in **Today**, where only you read it. When Aqua would put something there that someone in the thread could not read before, CYFR asks you first.
+- On a canvas's board, **Remove** above a thing takes it off, and **Undo** takes back what you or your Aqua did there since you opened it, the last first.
 - A dot beside a thread, and before CYFR in the browser tab's title, says that there is something you have not seen.
 
 **Pages**
 
 - **Entries** holds your reagents and scrolls. You look one up, choose the version you use or switch it off, get one from a registry, or write and build your own. A reagent's functions are read and run there, and each file of a scroll is read there.
-- **Automation** shows every run and what it returned. Below it are schedules, feeds, webhooks and programs.
+- **Automation** shows every run and what it returned. Below it are schedules, feeds, webhooks and programs. A schedule starts a reagent, or writes your Aqua a note: in one thread, or under **Today**, whichever day that is.
 - **Files** holds your files. You can offer a copy to someone you share a thread with.
 - **Settings** holds how Prism looks, credentials, shares, paired chats, devices, your Aqua with its crew, memory and notes, tool servers, registries and usage. An administrator also has **People** and the limits of this CYFR.
 - **?** beside a page's title says what to do there first.
 
-**Cards.** CYFR asks on a card before a run reaches a new host, uses a credential, touches a file, or does what its reagent says needs a yes. You answer no, once, or always. Always is for that reagent and what the card names, in each version you choose that is from the same maker. What has the same name from another registry, or by another key, is another reagent, and asks anew. **Later** sets a card aside without answering it: it waits, the bar at the top counts what waits, and pressing the count asks again. A card of a run goes with the run's time all the same, and says how long it can be answered. A run has 30 seconds for the whole of it, unless its reagent sets more or less, whatever of that has passed when it asks. A card you sign for something you have just asked for in that tab has no Later: **Cancel** takes you back to where you asked. **Security**, in the bar at the top, lists what you answered for good, and takes it back. A run that nobody watches, from a schedule or a webhook, stops at a question it has no answer for, and leaves its card for you, which has no time. That run is over as it leaves the card, so there is nothing to allow once: what you always allow there holds from the next one on.
+**Cards.** CYFR asks on a card before a run reaches a new host, uses a credential, touches a file, or does what its reagent says needs a yes. You answer no, once, or always. Always is for that reagent and what the card names, in each version you choose that is from the same maker. What has the same name from another registry, or by another key, is another reagent, and asks anew. **Later** sets a card aside without answering it: it waits, the bar at the top counts what waits, and pressing the count asks again. A card of a run goes with the run's time all the same, and says how long it can be answered. A run has 30 seconds for the whole of it, unless its reagent sets more or less, whatever of that has passed when it asks. A card you sign for something you have just asked for in that tab has no Later: **Cancel** takes you back to where you asked. **Security**, in the bar at the top, lists what you answered for good, and takes it back. It also shows where you are signed in, and signs another browser or computer out. The passkey there can sign in again until you remove it at your account pages. A run that nobody watches, from a schedule or a webhook, stops at a question it has no answer for, and leaves its card for you, which has no time. That run is over as it leaves the card, so there is nothing to allow once: what you always allow there holds from the next one on.
 
 **Credentials.** You type a secret into CYFR's own form, with the hosts it may be sent to and the one place in a request where it goes. It is sealed in your browser and opened only by the part of CYFR that keeps the keys. Nobody can read it back. You can share the use of one with a person, a thread or everyone here. They can use it, and read that it is yours, what you call it, what kind it is and the hosts it goes to, also when you change them. They never see what it holds.
 
@@ -221,7 +222,7 @@ On the program's row under **Automation → Programs**, end a terminal session b
 
 ### Reagents
 
-A CYFR ships five: `r:local.http` reads the web, `r:local.files` works with your files, `r:local.github-actions` says how a build on GitHub stands, and `r:local.openai` and `r:local.openrouter` ask models. Aqua can build you others: ask for one in a thread. [The reagent guide](seed/entries/local/s/cyfr/1.2.1/skills/builder/references/reagent-guide.md) is the full guide.
+A CYFR ships five: `r:local.http` reads the web, `r:local.files` finds, reads and changes your files, `r:local.github-actions` says how a build on GitHub stands, and `r:local.openai` and `r:local.openrouter` ask models. Aqua can build you others: ask for one in a thread. [The reagent guide](seed/entries/local/s/cyfr/1.2.1/skills/builder/references/reagent-guide.md) is the full guide.
 
 ### Tool servers
 

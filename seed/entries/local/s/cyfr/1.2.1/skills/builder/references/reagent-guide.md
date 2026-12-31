@@ -941,7 +941,7 @@ Beside its own memory, a run holds what crosses between it and CYFR, and that is
 
 Three things start a run that nobody watches. Prism has all three under **Automation**.
 
-**A schedule** (`schedule.set`) starts one function with fixed arguments, or a note to Aqua in a thread. What a run answers is in `run.list` and `run.get`, and comes to no thread. To have somebody told, set the schedule to start a note to Aqua, and let Aqua run the reagent and say what is new.
+**A schedule** (`schedule.set`) starts one function with fixed arguments, or a note to Aqua, in a thread or under Today. What a run answers is in `run.list` and `run.get`, and comes to no thread. To have somebody told, set the schedule to start a note to Aqua, and let Aqua run the reagent and say what is new.
 
 - Answer how things stand now, whole. No time and no moving count in it: the same standing gives the same answer, so that news is easy to tell.
 - What went wrong is an `err`, in one fixed sentence.
@@ -1003,7 +1003,7 @@ Shapes nest at most 8 deep. A function that returns a `result` answers `{"ok": â
 | Reagent | What it does |
 |---|---|
 | `r:local.http` | Reads the web: a page as Markdown, a raw request, a page's links and what it says of itself |
-| `r:local.files` | Works with files: text, lines, edits, searching and a tree |
+| `r:local.files` | Works with files: finds them by name or by what is written in them, reads and edits text and lines, and draws a folder as a tree |
 | `r:local.github-actions` | Says how the checks of a pull request, a branch, a commit or a run on GitHub stand |
 | `r:local.openai` | OpenAI's models |
 | `r:local.openrouter` | OpenRouter's models |
