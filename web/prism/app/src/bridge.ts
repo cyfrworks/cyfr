@@ -35,6 +35,7 @@ export type ToHost =
   | { t: "unread"; unread: boolean }
   | { t: "host"; id: number; act: "secret_form"; arg?: string }
   | { t: "host"; id: number; act: "pair_form" | "share_form" | "security" | "homes" }
+  | { t: "host"; id: number; act: "cards" }
   | { t: "host"; id: number; act: "open_link" | "copy"; arg: string }
   | { t: "host"; id: number; act: "download"; arg: Saved }
   | { t: "host"; id: number; act: "pick"; arg: { accept: string[]; many: boolean } };
@@ -42,7 +43,7 @@ export type ToHost =
 export type ToApp = { t: "ret"; id: number; ok: unknown } | { t: "ret"; id: number; refusal: Refusal } | { t: "ev"; id: number; seq: string; data: unknown } | { t: "end"; id: number; reason: string };
 
 export type FromApp = { epoch: number; msg: ToHost };
-export type FromHost = { epoch: number; msg: ToApp } | { t: "home"; home: Home; draft?: string; page?: Page; entry?: string; signed?: true; refused?: { op: string; args: Record<string, unknown>; why?: string } } | { t: "sys_state"; open: boolean; waiting: number };
+export type FromHost = { epoch: number; msg: ToApp } | { t: "home"; home: Home; bar?: true; draft?: string; page?: Page; entry?: string; signed?: true; refused?: { op: string; args: Record<string, unknown>; why?: string } } | { t: "sys_state"; open: boolean; waiting: number };
 
 /** The pages a host is told of, each by its name: which one its person is on, and nothing of what it shows. */
 export const PAGES = ["thread", "entries", "automation", "files", ...SECTIONS.map((section) => `settings.${section}` as const)] as const;
@@ -77,8 +78,8 @@ export interface Handed {
 
 /** What the bridge tells of the home, and whom it hands the rest to. */
 export interface Bridged {
-  /** The home as it changes. The first message may carry a draft, and the page its person was on, with the entry they signed to publish from there. Any may carry a call that is handed back, once, or say that what its person signed for, or did on a page of the kernel's, is done (`signed`): what was read before may be of before that. A new session or activation sets `restarted`. */
-  home(home: Home, more: { draft?: string; page?: Page; entry?: string; signed?: true; refused?: Handed; restarted: boolean }): void;
+  /** The home as it changes. The first message says whether its host has a bar of its own, and may carry a draft, and the page its person was on, with the entry they signed to publish from there. Any may carry a call that is handed back, once, or say that what its person signed for, or did on a page of the kernel's, is done (`signed`): what was read before may be of before that. A new session or activation sets `restarted`. */
+  home(home: Home, more: { bar?: boolean; draft?: string; page?: Page; entry?: string; signed?: true; refused?: Handed; restarted: boolean }): void;
   /** One message of this epoch's, or of the host's own: a kernel hears it. */
   heard(message: ToApp | { t: "sys_state"; open: boolean; waiting: number }): void;
   closed(refusal: Refusal): void;
@@ -107,6 +108,8 @@ export class HostBridge {
   /** Startup messages, until the host announces its first live session. */
   #waiting: ToHost[] | undefined = [];
   #closed = false;
+  /** Whether something is unread, as it was last said. */
+  #unread = false;
 
   constructor(transport: Transport, to: Bridged) {
     this.#transport = transport;
@@ -161,8 +164,9 @@ export class HostBridge {
     this.post({ t: "page", page });
   }
 
-  /** Tells the host whether something is unread. */
+  /** Tells the host whether something is unread. It holds that for one session, and is told again in the next. */
   unread(unread: boolean): void {
+    this.#unread = unread;
     this.post({ t: "unread", unread });
   }
 
@@ -180,10 +184,11 @@ export class HostBridge {
         this.#waiting = undefined;
         for (const msg of waiting) this.post(msg);
       }
+      if (restarted && this.#unread) this.post({ t: "unread", unread: true });
       const page = first ? PAGES.find((name) => name === message.page) : undefined;
       const { refused } = message;
       const handed = isHeld(refused) && typeof refused.op === "string" && isHeld(refused.args) ? { refused: { op: refused.op, args: refused.args as Record<string, unknown>, why: typeof refused.why === "string" ? refused.why : "" } } : {};
-      this.#to.home(home, { ...(first && typeof message.draft === "string" ? { draft: message.draft } : {}), ...(page ? { page } : {}), ...(page === "entries" && typeof message.entry === "string" ? { entry: message.entry } : {}), ...(message.signed === true ? { signed: true } : {}), ...handed, restarted });
+      this.#to.home(home, { ...(first ? { bar: message.bar === true } : {}), ...(first && typeof message.draft === "string" ? { draft: message.draft } : {}), ...(page ? { page } : {}), ...(page === "entries" && typeof message.entry === "string" ? { entry: message.entry } : {}), ...(message.signed === true ? { signed: true } : {}), ...handed, restarted });
       return;
     }
     if (message.t === "sys_state") return this.#to.heard(message as { t: "sys_state"; open: boolean; waiting: number });

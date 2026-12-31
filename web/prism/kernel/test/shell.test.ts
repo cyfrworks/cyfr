@@ -290,7 +290,7 @@ test("a session's kernel reads its cards and mounts the application the home nam
   const app = application(kernel);
   await until(() => app.messages.length === 2);
   assert.deepEqual(app.messages, [
-    { t: "home", home: { origin: "https://home.example", name: "home.example", epoch: 1, activation: "act_1", state: "live" } },
+    { t: "home", home: { origin: "https://home.example", name: "home.example", epoch: 1, activation: "act_1", state: "live" }, bar: true },
     { t: "sys_state", open: false, waiting: 0 },
   ]);
   // A bundle named as no bundle is not loaded.
@@ -876,7 +876,9 @@ test("a call of the application's that is refused once it was signed for is hand
   }
 });
 
-test("cards that are set aside are counted in the bar, with when the first runs out where that is soon, and are asked again from there", async () => {
+test("cards that are set aside are counted in the bar, with when the first runs out where that is soon, and are asked again from there", async (t) => {
+  // At noon, by the clock of wherever this runs: a time of another day is said with its day.
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 31, 12) });
   const kernel = await document_();
   kernel.home.greet("app1");
   const app = application(kernel);

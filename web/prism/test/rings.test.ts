@@ -119,6 +119,7 @@ function rings(store = new FakeStore()) {
     },
     draft() {},
     page() {},
+    cards() {},
     unread() {},
   });
   bridge.raise(1);
