@@ -99,7 +99,7 @@ fn shown(acts: &[Act]) -> Option<&Step> {
 }
 
 fn is_confirming(acts: &[Act]) -> bool {
-    matches!(shown(acts), Some(Step::ConfirmAccount { handle }) if handle == "alice")
+    matches!(shown(acts), Some(Step::ConfirmAccount(account)) if account.name == "alice")
 }
 
 fn link(pending: &Pending, account: Identifier) -> String {

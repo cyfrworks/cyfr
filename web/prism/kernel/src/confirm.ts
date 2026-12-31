@@ -253,7 +253,12 @@ export class Confirmations implements Home {
   sign(card: Card): string | undefined {
     if (!this.#asked(card.card)) return elsewhere().message;
     this.#note(card);
-    this.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
+    try {
+      this.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
+    } catch {
+      // Back from the account's pages nobody would know what was signed. The card waits as it did.
+      return "This browser could not keep what you are about to sign for. Make room in its storage, and sign again.";
+    }
     return undefined;
   }
 

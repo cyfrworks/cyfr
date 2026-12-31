@@ -425,7 +425,8 @@ test("the cards the catalog lets a home show are cards here, and what it refuses
   assert.deepEqual([...kinds].sort(), ["ask", "fresh_confirmation", "line", "restore_checklist"]);
   assert.deepEqual([...waiting].sort(), [...kinds].sort());
   assert.ok(shared.refused.length > 0);
-  for (const { why, card } of shared.refused) assert.equal(readCard(card), undefined, why);
+  assert.ok(shared.unshown.length > 0);
+  for (const { why, card } of [...shared.refused, ...shared.unshown]) assert.equal(readCard(card), undefined, why);
 });
 
 test("a line that is asked each time offers no answer that would stand, and is answered as any line is", async () => {
@@ -1366,5 +1367,37 @@ test("a publication whose connection goes while it is at work is asked again und
     await settle();
     // Not that it was done in another window: what the home says the first came to, or that it is still at work.
     assert.deepEqual(await waits, { refusal });
+  }
+});
+
+test("a card that is signed for where the tab has room for nothing more is not left for, says so, and is cancelled as before", async () => {
+  const { layer, dialog, button, home, store, left, confirmations, wait } = layered("vault.put");
+  void confirmations.call("vault.put", VAULT_PUT);
+  home.say({ t: "ret", id: home.sent.at(-1)!.id, refusal: vectors.confirm.rejection });
+  await settle();
+  layer.take(fresh);
+  wait(GUARD_MS);
+  store.setItem = () => {
+    throw new Error("QuotaExceededError");
+  };
+  button("Sign").click();
+  assert.deepEqual(left, []);
+  assert.match(dialog.textContent, /This browser could not keep what you are about to sign for\./);
+  store.setItem = (key, value) => void store.held.set(key, value);
+  wait(GUARD_MS);
+  button("Cancel").click();
+  await settle();
+  assert.deepEqual([home.sent.at(-1)?.op, home.sent.at(-1)?.args.verdict], ["system.settle", "cancel"]);
+});
+
+test("a deadline that is no time there is says none, in a card and of one that was set aside", () => {
+  const { layer, dialog, button, asides, wait } = layered();
+  for (const deadline of [Number.MAX_SAFE_INTEGER, -Number.MAX_SAFE_INTEGER]) {
+    layer.take({ ...line, deadline });
+    assert.equal(dialog.all.some((made) => made.getAttribute("class") === "time"), false);
+    wait(GUARD_MS);
+    button("Later").click();
+    assert.deepEqual(asides.at(-1), [1, undefined]);
+    layer.clear(true);
   }
 });
