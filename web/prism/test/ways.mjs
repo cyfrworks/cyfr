@@ -4,12 +4,15 @@
 // The application as it stands on a host with no bar of its own, as the CYFR
 // app is: the ways to Security, to the homes and to the cards that wait are in
 // its strip. The host here is the kernel over the stub home, which keeps to
-// itself that it has a bar.
+// itself that it has a bar. And what the thread says of an Aqua that has no
+// key, to whoever runs the CYFR and to a guest, and where the keyboard is once
+// a file was attached.
 //
 //   node build.mjs && node test/ways.mjs [folder for pictures]
 
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -60,12 +63,12 @@ await proof(async (keep) => {
   const page = keep(await browser({ flags: ["--enable-unsafe-swiftshader"] }));
   await page.devtools("Page.addScriptToEvaluateOnNewDocument", { source: `if (top === self) (${barless})();` });
   const { sign } = person(page, KERNEL);
-  const shoot = async (name) => {
+  const shoot = async (name, of = page) => {
     if (!pictures) return;
     for (const scheme of ["light", "dark"]) {
-      await page.devtools("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
+      await of.devtools("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
       await sleep(150);
-      const { data } = await page.devtools("Page.captureScreenshot", { format: "png" });
+      const { data } = await of.devtools("Page.captureScreenshot", { format: "png" });
       await writeFile(join(pictures, `${name}-${scheme}.png`), Buffer.from(data, "base64"));
     }
   };
@@ -93,6 +96,79 @@ await proof(async (keep) => {
   await page.waitFor(KERNEL, "the host's page", says, FORM, "Security");
   await page.call(KERNEL, shut, GUARD_MS);
   step("Security opens the host's own page");
+
+  // ── a file is attached, and its person types on ───────────
+  const folder = keep({ close: () => rm(folder.at, { recursive: true, force: true }), at: await mkdtemp(join(tmpdir(), "prism-ways-")) });
+  const file = join(folder.at, "expenses december.txt");
+  await writeFile(file, "rent 900\n");
+  /** The message box: what is in it, where its caret is, and whether what is typed goes to it. */
+  const box = () => page.call(APP, () => {
+    const box = document.querySelector(".composer textarea");
+    return { value: box.value, caret: box.selectionStart, typed: document.hasFocus() && document.activeElement === box };
+  });
+  const asks = (is) => page.waitFor(KERNEL, is ? "the host asking for files" : "nothing asked", (is) => {
+    const bar = document.querySelector("header aside");
+    return (!bar.hidden && bar.textContent.includes("Choose files from this device?")) === is;
+  }, is);
+  /** Presses a key of the application's with the keyboard on it, as a press leaves it, and says yes to the host. */
+  const opens = async (label) => {
+    await page.call(APP, (label) => {
+      const key = [...document.querySelectorAll("button")].find((made) => (made.getAttribute("aria-label") ?? made.textContent) === label);
+      key.focus();
+      key.click();
+    }, label);
+    await asks(true);
+    await sleep(GUARD_MS + 50);
+    await page.call(KERNEL, click, "header aside button", "Choose");
+    await page.waitFor(KERNEL, "the window of files", () => document.querySelector("body > input[type=file]") !== null);
+  };
+  /** The files `paths` are chosen in the system's window, or it is put away. */
+  const chooses = async (paths) => {
+    if (paths.length === 0) return page.call(KERNEL, () => void document.querySelector("body > input[type=file]").dispatchEvent(new Event("cancel")));
+    const { result } = await page.devtools("Runtime.evaluate", { expression: "document.querySelector('body > input[type=file]')" });
+    await page.devtools("DOM.setFileInputFiles", { files: paths, objectId: result.objectId });
+  };
+  // A window that is asked for by no press of a person's is not opened by this browser: the proof chooses in its field.
+  await page.devtools("Page.setInterceptFileChooserDialog", { enabled: true });
+  await page.call(APP, () => {
+    const box = document.querySelector(".composer textarea");
+    box.focus();
+    box.value = "See .";
+    box.dispatchEvent(new Event("input"));
+    box.setSelectionRange(4, 4);
+  });
+  await opens("Attach files");
+  await chooses([file]);
+  await page.waitFor(APP, "the file with the message", () => document.querySelector(".composer .chosen")?.textContent.includes("expenses december.txt"));
+  await page.waitFor(APP, "the keyboard in the message box", () => document.hasFocus() && document.activeElement === document.querySelector(".composer textarea"));
+  await page.type("my expenses");
+  await asks(false);
+  assert.deepEqual(await box(), { value: "See my expenses.", caret: 15, typed: true }, "what is typed after a file was chosen is the message, where the caret was, and its space opens nothing");
+  await opens("Attach files");
+  await chooses([]);
+  await page.waitFor(APP, "the keyboard in the message box again", () => document.hasFocus() && document.activeElement === document.querySelector(".composer textarea"));
+  await page.type(" too");
+  await asks(false);
+  assert.deepEqual(await box(), { value: "See my expenses too.", caret: 19, typed: true }, "and so after the window was put away");
+  // The host's own question is put away with its Cancel: the same.
+  await page.call(APP, () => {
+    const key = document.querySelector('.composer button[aria-label="Attach files"]');
+    key.focus();
+    key.click();
+  });
+  await asks(true);
+  await page.call(KERNEL, click, "header aside button", "Cancel");
+  await page.waitFor(APP, "the keyboard in the message box a third time", () => document.hasFocus() && document.activeElement === document.querySelector(".composer textarea"));
+  assert.equal((await box()).caret, 19);
+  await shoot("attached");
+  // Nothing of it is left for what is said next.
+  await page.call(APP, () => {
+    document.querySelector(".composer .chosen button").click();
+    const box = document.querySelector(".composer textarea");
+    box.value = "";
+    box.dispatchEvent(new Event("input"));
+  });
+  step("once a file is chosen, or its window put away, what is typed is the message, with the caret where it was, and no space opens the window again");
 
   const before = await page.call(APP, rail);
   await page.call(APP, say, "What is the weather?");
@@ -141,6 +217,49 @@ await proof(async (keep) => {
   await page.call(KERNEL, click, "header aside button", "Cancel");
   step("what is drawn too slowly here is opened in the person's browser from where it stands");
 
+  // ── nothing was said yet, and its Aqua has no key ─────────
+  const FIRST = {
+    runs: ["This CYFR is yours to run", "It begins on an OpenAI model and needs a key for that. Add yours, or choose something else. Then write below."],
+    guest: ["Welcome", "It begins on an OpenAI model and has no key for that yet. Whoever runs this CYFR can share one with you, or you can add your own."],
+  };
+  const UNANSWERED = {
+    runs: "Your Aqua could not answer. There is no key here for its model. Add one from the model’s provider, then ask again.",
+    guest: "Your Aqua could not answer. It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own.",
+  };
+  /** A CYFR in which nothing was said yet and no key is there, as `who` meets it: what stands first, and what the first thing they say comes to. */
+  const keyless = async (who) => {
+    const home = keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)), unused: true, guest: who === "guest" }));
+    const at = keep(await browser({ flags: ["--enable-unsafe-swiftshader"] }));
+    await at.devtools("Page.addScriptToEvaluateOnNewDocument", { source: `if (top === self) (${barless})();` });
+    await at.resize(1440, 900);
+    await at.goto(`${home.origin}/login`);
+    await at.waitFor(KERNEL, "the sign-in button", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
+    await at.call(KERNEL, () => [...document.querySelectorAll("button")].find((made) => made.textContent === "Sign in").click());
+    await person(at, KERNEL).sign();
+    const first = () => {
+      const told = document.querySelector(".message-empty .first");
+      const seen = (made) => made.checkVisibility();
+      return told?.checkVisibility() ? [told.querySelector("strong").textContent, [...told.querySelectorAll("p")].filter(seen).map((made) => made.textContent)[1], [...told.querySelectorAll("button")].filter(seen).map((made) => made.textContent).slice(0, 2)] : undefined;
+    };
+    await at.waitFor(APP, "what stands first", first);
+    assert.deepEqual(await at.call(APP, first), [...FIRST[who], ["Add a credential", "Open Your Aqua"]], who);
+    await shoot(`first-${who}`, at);
+    await at.call(APP, say, "Hello, where do I find Mira?");
+    const turn = () => {
+      const told = document.querySelector(".turn");
+      const keys = [...(told?.querySelectorAll("button") ?? [])].map((made) => made.textContent);
+      return told?.checkVisibility() && keys.length > 0 ? [keys.reduce((said, key) => said.replace(key, ""), told.textContent), keys] : undefined;
+    };
+    await at.waitFor(APP, "why it did not answer", turn);
+    assert.deepEqual(await at.call(APP, turn), [UNANSWERED[who], ["Add a credential"]], who);
+    await shoot(`unanswered-${who}`, at);
+    assert.deepEqual(at.troubles.filter((trouble) => !/favicon\.ico|focus-without-user-activation/.test(trouble)), [], "no error of Prism's own");
+  };
+  await keyless("runs");
+  step("whoever runs the CYFR is told to add a key, before anything is said and where their Aqua could not answer");
+  await keyless("guest");
+  step("a guest is told that their Aqua has no key yet, that whoever runs the CYFR can share one, and that they may add their own");
+
   assert.deepEqual(page.troubles.filter((trouble) => !/favicon\.ico|focus-without-user-activation/.test(trouble)), [], "no error of Prism's own");
   console.log(`\n${passed} steps passed`);
-}, 60_000);
+}, 180_000);

@@ -18,7 +18,7 @@ import { aquaFace, brew, symbol } from "./icons.ts";
 import { apart, givenAt } from "../../shared/src/names.ts";
 import { type Asked, type Desk, type Draft, Drafts, type Unsent } from "./drafts.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
-import type { Attached, Author, PlacedTile, Unanswered } from "./gen/thread.ts";
+import type { Attached, Author, PlacedTile } from "./gen/thread.ts";
 import { type PickedFile, Refused } from "./kernel.ts";
 import { drawn } from "./markdown.ts";
 import { Choices, type Ground, bytes, facts, picker, row, when } from "./parts.ts";
@@ -28,7 +28,7 @@ import { TODAY, first } from "./first.ts";
 import { help } from "./help.ts";
 import { type Change, type Stands, dateOf, day, dayIn } from "./threads.ts";
 import { UNSEATED } from "./stopped.ts";
-import { UNANSWERED } from "./unanswered.ts";
+import { type Way, unanswered } from "./unanswered.ts";
 
 /** What a window hears as its person comes back to it. */
 const SEEN = ["focus", "visibilitychange"];
@@ -441,7 +441,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       canvas?.spoke();
     }
     showHistory(state);
-    const failed = state.turn?.why && UNANSWERED[state.turn.why];
+    const failed = state.turn?.why && unanswered(state.turn.why, people.me?.administrator === true);
     // Who answers this one. Who answers next is as the one it is with stands now.
     const who = answered();
     const does = thread.working ? `${who} is working…` : state.turn?.state === "failed" ? [`${who} could not answer.`, failed?.says].filter(Boolean).join(" ") : "";
@@ -494,7 +494,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   }
 
   /** A button to where something is put right. */
-  function leads([label, to]: NonNullable<(typeof UNANSWERED)[Unanswered]["way"]>): HTMLElement {
+  function leads([label, to]: Way): HTMLElement {
     return button(label, () => (to === "credential" ? asked(() => kernel.form("secret_form"), "That form could not be opened.") : ground.go(to)));
   }
 
@@ -615,9 +615,20 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     }
   });
 
-  /** Has files chosen for what is being written. */
+  /**
+   * Has files chosen for what is being written. Once they are chosen, or the window was put away, the box has the keyboard
+   * again, with the caret where it was: what is typed next is the message, and no key press goes to the button that opened
+   * the window. Whoever went on to something else of the page meanwhile keeps that.
+   */
   function chooseFiles(): void {
-    void desk.picks(async (called) => {
+    void picksFiles().then(() => {
+      const at = document.activeElement;
+      if (at === files || at === document.body || at === null) focuses(body, { preventScroll: true });
+    });
+  }
+
+  function picksFiles(): Promise<void> {
+    return desk.picks(async (called) => {
       let picked: PickedFile[];
       try {
         picked = await kernel.pick({ accept: [], many: true }, called);

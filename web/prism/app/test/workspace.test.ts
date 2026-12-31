@@ -476,7 +476,10 @@ test("whoever has said nothing here yet is told whose CYFR it is, what today's t
       const told = blank().classed("first")[0] as Page;
       assert.deepEqual([blank().hidden, told.tagged("strong")[0]?.textContent, told.tagged("p").map(({ textContent }) => textContent)], [false, runs ? "This CYFR is yours to run" : "Welcome", [
         "Today is your thread with your Aqua, a new one each day.",
-        "It begins on an OpenAI model and needs a key for that. Add yours, unless somebody shares one with you, or choose something else. Then write below.",
+        // Said by who reads it: whoever runs it adds a key, and anybody else is told who can share one.
+        runs
+          ? "It begins on an OpenAI model and needs a key for that. Add yours, or choose something else. Then write below."
+          : "It begins on an OpenAI model and has no key for that yet. Whoever runs this CYFR can share one with you, or you can add your own.",
         ...(runs ? ["You let people in, and set what each may take up."] : []),
       ]]);
       assert.deepEqual(told.tagged("button").map(({ textContent }) => textContent), ["Add a credential", "Open Your Aqua", ...(runs ? ["People", "Limits"] : [])]);
@@ -487,7 +490,9 @@ test("whoever has said nothing here yet is told whose CYFR it is, what today's t
       const stream = at.reading().findLast(({ stream }) => stream === "thread.events");
       at.says({ t: "ev", id: stream?.id, seq: "2", data: { turn: { id: "t1", state: "failed", why: "key_missing" } } });
       const turn = at.body.classed("turn")[0] as Page;
-      assert.match(turn.textContent, /There was no key here for its model/);
+      assert.equal(turn.textContent.replace("Add a credential", ""), runs
+        ? "Your Aqua could not answer. There is no key here for its model. Add one from the model’s provider, then ask again."
+        : "Your Aqua could not answer. It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own.");
       assert.ok(turn.button("Add a credential"));
     }
   }

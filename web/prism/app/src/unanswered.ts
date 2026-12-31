@@ -7,18 +7,22 @@
 import type { Unanswered } from "./gen/thread.ts";
 import type { Place } from "./places.ts";
 
+/** Where a person does something about it: a page, or the kernel's form for a credential. */
+export type Way = [label: string, to: Place | "credential"];
+
 interface Told {
   /** What happened, and what its person can do about it. */
   says: string;
-  /** Where they do it: a page, or the kernel's form for a credential. */
-  way?: [label: string, to: Place | "credential"];
+  /** The same for whoever does not run this CYFR, where they can do another thing about it. A chat, which cannot tell who reads it, says this. */
+  guest?: string;
+  way?: Way;
 }
 
-const THE_CREW: Told["way"] = ["Open Your Aqua", { page: "settings", section: "aqua" }];
-const PROGRAMS: Told["way"] = ["Open your programs", { page: "automation" }];
+const THE_CREW: Way = ["Open Your Aqua", { page: "settings", section: "aqua" }];
+const PROGRAMS: Way = ["Open your programs", { page: "automation" }];
 
-export const UNANSWERED: Record<Unanswered, Told> = {
-  key_missing: { says: "There was no key here for its model. Add one from the model’s provider, then ask again. A key somebody shares with you works once the model’s address is the one it is for.", way: ["Add a credential", "credential"] },
+const UNANSWERED: Record<Unanswered, Told> = {
+  key_missing: { says: "There is no key here for its model. Add one from the model’s provider, then ask again.", guest: "It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own.", way: ["Add a credential", "credential"] },
   key_elsewhere: { says: "No key fitted where this model was asked, at the address you set for it. If somebody shared a key with you, they may have ended that. Add one for that address, or undo the change on the reagent’s page under Entries.", way: ["Add a credential", "credential"] },
   key_refused: { says: "The model’s provider did not take the key. Replace it with one that works, then ask again.", way: ["Open Credentials", { page: "settings", section: "credentials" }] },
   model_unknown: { says: "The model chosen for it does not exist where it was asked for. Choose another.", way: THE_CREW },
@@ -45,4 +49,10 @@ export const UNANSWERED: Record<Unanswered, Told> = {
   spent: { says: "It took as many steps as one answer may. Ask it to go on from here." },
   too_long: { says: "It took longer than one answer may. Ask it to go on, or for less at once." },
   fault: { says: "Something went wrong in this CYFR. Ask again. If that does not help, tell whoever looks after it." },
+};
+
+/** Why it gave no answer, said to who reads it: `runs` where they run this CYFR. */
+export const unanswered = (why: Unanswered, runs: boolean): { says: string; way?: Way } => {
+  const { says, guest, way } = UNANSWERED[why];
+  return { says: runs ? says : (guest ?? says), ...(way && { way }) };
 };
