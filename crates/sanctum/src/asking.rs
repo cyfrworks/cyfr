@@ -211,6 +211,7 @@ impl Cards {
             digest,
             kind,
             facts,
+            until: None,
         };
         match self.check(tx, line)? {
             Checked::Allowed(allowed) => {

@@ -85,12 +85,19 @@ function folder(ground: Ground, at: string): View {
         // The kernel saves whatever is there then. No revision comes back, so what is at this one before and after was this one throughout.
         const isStill = () => kernel.call("file.read", { path }).then(({ piece }) => piece.revision === revision, isAnother);
         const save = async () => {
-          const isIt = await page.does(async () => (await isStill()) && (await kernel.download({ kind: "file", path }).then(() => true, isAnother)) && isStill());
+          const isThere = stays();
+          const isIt = await page.does(async () => {
+            let waits = false;
+            if (!(await isStill().finally(() => void (waits = isThere())))) return false;
+            // The kernel's bar takes the keyboard as it asks. That is so of whoever waits for it, and of nobody who types something else by now.
+            if (!waits) return void page.say(`You went on to something else, so nothing was saved. Press “${DOWNLOAD}” again.`);
+            return (await kernel.download({ kind: "file", path }).then(() => true, isAnother)) && isStill();
+          });
           // A prompt that is there no more is asked about no more, whatever became of its file.
           if (isIt === false && (await anew())) page.say(`${name} was changed or removed meanwhile, and what was saved, if anything was, may be another than was described here. This is how it stands now.`);
         };
         return {
-          shown: [el("p", {}, `${why}. It is ${bytes(size)}, written ${written}. Download it to look at it before it is replaced.`), button("Download the one that is here", save)],
+          shown: [el("p", {}, `${why}. It is ${bytes(size)}, written ${written}. Download it to look at it before it is replaced.`), button(DOWNLOAD, save)],
           send: "Replace it unseen",
         };
       },
@@ -172,6 +179,21 @@ function folder(ground: Ground, at: string): View {
     ),
   );
   return { element: page.element, anew: () => page.anew(), end: () => left.abort() };
+}
+
+/** What saves the file that another would replace. */
+const DOWNLOAD = "Download the one that is here";
+
+/** Begins as something is pressed, and says once what came of it is there whether its person waits for that: they pressed no key, nothing else, and went nowhere on the page since. */
+function stays(): () => boolean {
+  let is = true;
+  const goes = (event: Event) => void (is &&= (event as KeyboardEvent).repeat === true);
+  const ways = ["keydown", "pointerdown", "focusin"];
+  for (const way of ways) addEventListener(way, goes, true);
+  return () => {
+    for (const way of ways) removeEventListener(way, goes, true);
+    return is;
+  };
 }
 
 /** Takes a refusal that a file is gone, was changed as it was read, or ends before where it was to be read on from, for its being another than was asked for. */

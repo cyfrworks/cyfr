@@ -124,15 +124,48 @@ test("a click on its way to a card or a form that closes is no answer to what th
 });
 
 test("a file that was read while a card or a form came is asked about beneath neither", async () => {
-  for (const came of ["card_open", "form_open", "question_open"]) {
+  for (const came of ["card_open", "form_open"]) {
     const { says, told, bar, card, forms, answer, saved } = bridged();
     says({ t: "host", id: 1, act: "download", arg: { kind: "file", path: "data/setup.exe" } });
     if (came === "card_open") card.waits = true;
-    else if (came === "form_open") void forms.secret();
-    else says({ t: "host", id: 2, act: "copy", arg: "x" });
+    else void forms.secret();
     await answer({ ok: { piece: { content: { text: "MZ" }, revision: 1, size: 2 } } });
-    assert.deepEqual([rets(told), saved, bar.hidden], [[[1, came]], [], came !== "question_open"], came);
+    assert.deepEqual([rets(told), saved, bar.hidden], [[[1, came]], [], true], came);
   }
+});
+
+test("a file is asked about as it is pressed for: the keys are the question's from then on, and nothing takes them as it is read", async (t) => {
+  t.after(() => mock.restoreAll());
+  const reads = () => {
+    const at = bridged();
+    at.says({ t: "host", id: 1, act: "download", arg: { kind: "file", path: "data/a" } });
+    const [cancel, save] = at.bar.querySelectorAll("button") as [FakeElement, FakeElement];
+    assert.deepEqual([at.bar.hidden, at.bar.querySelectorAll("p")[0]?.textContent, at.document.activeElement === cancel, save.hidden], [false, "Reading the file…", true, true]);
+    return { ...at, cancel, save };
+  };
+  const piece = { ok: { piece: { content: { text: "a" }, revision: 1, size: 1 } } };
+  // Its person goes on elsewhere meanwhile: the focus stays there as the file is read, and Save waits anew from when it is there.
+  const { document, bar, answer, save, saved, told } = reads();
+  const elsewhere = document.createElement("textarea");
+  elsewhere.focus();
+  pass();
+  await answer(piece);
+  assert.deepEqual([bar.querySelectorAll("p")[0]?.textContent, document.activeElement === elsewhere, save.hidden], ["Save a, 1 byte?", true, false]);
+  save.click();
+  await settle();
+  assert.deepEqual(saved, []);
+  pass(GUARD_MS * 2);
+  save.click();
+  await settle();
+  assert.deepEqual([saved.length, rets(told), bar.hidden], [1, [[1, { saved: {} }]], true]);
+  mock.restoreAll();
+  // A no is answered while the file is still read, and what is read then is saved and asked about no more.
+  const no = reads();
+  no.cancel.click();
+  await settle();
+  assert.deepEqual([rets(no.told), no.bar.hidden], [[[1, { cancelled: {} }]], true]);
+  await no.answer(piece);
+  assert.deepEqual([rets(no.told).length, no.saved, no.bar.hidden], [1, [], true]);
 });
 
 test("a file is saved once its person says so, read of the home whole and of one revision, as bytes of no type", async (t) => {

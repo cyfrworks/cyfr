@@ -563,6 +563,13 @@ export async function stubHome(options: Options): Promise<StubHome> {
         say({ turn: { id: stopped.id, state: "stopped" } }, args.thread);
         return { ok: { stopped: { turn: stopped.id } } };
       }
+      case "file.list": {
+        const { files } = (reads(op, args) as Json).files;
+        const kept = [...written].filter(([path]) => path.startsWith(args.folder) && !path.slice(args.folder.length).includes("/")).map(([path, { bytes, revision }]) => ({ file: { name: path.slice(args.folder.length), revision, size: bytes.length, written_at: 1 } }));
+        const nameOf = (one: Json) => one.folder ?? one.file.name;
+        const all = [...files.filter((one: Json) => !kept.some(({ file }) => file.name === nameOf(one))), ...kept].filter((one) => nameOf(one) > (args.after ?? ""));
+        return { ok: { files: { files: all.sort((one, other) => (nameOf(one) < nameOf(other) ? -1 : 1)) } } };
+      }
       case "file.read": {
         const held = written.get(args.path);
         const ok = held ? { piece: { content: { base64: held.bytes.toString("base64") }, revision: held.revision, size: held.bytes.length } } : reads(op, args);

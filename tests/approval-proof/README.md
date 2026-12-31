@@ -48,7 +48,8 @@ not.
 | `allow_once` | OpenAI Home is sent, once. No standing answer is left, and the card takes no second answer (`card_settled`) |
 | `deny` | the next run asks anew. Denied, it sends nothing, and is told that the person said no |
 | `default` | OpenAI Work is made the first. The next card names it, and it is the one that is sent |
-| `allow_always` | the standing answer names the reagent, the key and the host. The next run asks nobody and sends that key, and so does the one after, though OpenAI Home comes first by then |
+| `allow_always` | the standing answer names the reagent, the key and the host. The next run asks nobody and sends that key, and so does the one after, when no key is marked and OpenAI Home comes first by its name |
+| `first` | OpenAI Home is made the first. The next card names it, though OpenAI Work is always allowed. Denied, nothing is sent, and the standing answer stays. With none marked again, OpenAI Work is sent and nobody is asked |
 | `forget` | the answer is taken back (`system.forget`), and the next run asks again |
 | `revoke` | OpenAI Home is ended, and the standing answer about it goes along. The next card names OpenAI Work, which is ended while the card waits. The card is withdrawn, the run asks again and is told that no credential fits, and nothing is sent, nor any other key in its place |
 

@@ -8,7 +8,7 @@
 //! `system.settle`, and which surface may give which verdict is decided
 //! here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -185,6 +185,10 @@ pub struct Line {
     pub kind: LineKind,
     /// What is shown of it.
     pub facts: Vec<Fact>,
+    /// When whoever asks is stopped, which ends the wait of an open card: a
+    /// run's attempt has such a time. None for a turn, which waits for its
+    /// person.
+    pub until: Option<u64>,
 }
 
 /// One labelled fact on a card. What an outsider wrote is `untrusted`, and
@@ -194,6 +198,9 @@ pub struct Fact {
     pub label: String,
     pub value: String,
     pub untrusted: bool,
+    /// Told on the home's own page alone, and to no chat: its person may not
+    /// want the chat's app to read it.
+    pub private: bool,
 }
 
 prima::lengths_only! {
@@ -215,6 +222,15 @@ impl Fact {
             label: label.to_owned(),
             value: value.to_string(),
             untrusted: false,
+            private: false,
+        }
+    }
+
+    /// The same, told on the home's own page alone.
+    pub fn kept_from_chats(self) -> Self {
+        Self {
+            private: true,
+            ..self
         }
     }
 
@@ -797,6 +813,8 @@ pub struct Defining {
     pub first: Vec<Also>,
     /// The credentials the thing is given by it.
     pub given: Vec<EntryId>,
+    /// What else of the thing its card holds for, and does not show.
+    pub kept: Option<Digest>,
 }
 
 /// All that a card of a change is made of.
@@ -834,6 +852,7 @@ pub(crate) fn preview(
         labels: decl.labels,
         as_written: decl.as_written,
         called,
+        said: first.iter().map(|it| it.name).collect(),
     };
     let named = |arg: &str| words.says(arg, args.get(arg)?);
     let says = |said: Vec<Also>, details: &mut BTreeMap<_, _>, labels: &mut Vec<_>| {
@@ -844,8 +863,7 @@ pub(crate) fn preview(
     };
     says(first, &mut details, &mut labels);
     for (name, label) in decl.labels {
-        let value = args.get(name).filter(|_| !details.contains_key(*name));
-        if let Some(value) = value {
+        if let Some(value) = args.get(name) {
             let at = At {
                 path: (*name).to_owned(),
                 label: (*label).to_owned(),
@@ -898,6 +916,8 @@ struct Words<'a> {
     /// What is said as JSON writes it, by its path.
     as_written: &'a [&'static str],
     called: &'a Called,
+    /// What the owner of the thing says itself, by what its detail is named.
+    said: BTreeSet<&'static str>,
 }
 
 /// Something a call says: its path from the argument that holds it, and what a
@@ -940,6 +960,9 @@ impl Words<'_> {
         details: &mut BTreeMap<String, Detail>,
         labels: &mut Vec<(String, String)>,
     ) {
+        if self.said.contains(at.name().as_str()) {
+            return;
+        }
         if self.as_written.contains(&at.path.as_str()) {
             return written(at, value, details, labels);
         }

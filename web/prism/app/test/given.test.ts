@@ -66,6 +66,9 @@ test("what has to be there and is plain has a field, and the rest begins with wh
   const bare = given(watch, undefined).elements.at(-1) as unknown as Page;
   assert.deepEqual(JSON.parse((bare.tagged("textarea")[0] as Page).value), { follow: { "pull-request": 0 } });
   assert.equal(given({ name: "api#ping" }, undefined).elements[0]?.textContent, "api#ping is given nothing.");
+  // What a webhook starts is given what was sent, though its person fills nothing in.
+  const hook = { name: "api#hook", params: [{ name: "webhook", type: "string" }] };
+  assert.equal(given(hook, undefined, {}, "webhook").elements[0]?.textContent, "api#hook is given the delivery, and nothing else.");
 });
 
 test("an argument that is given twice is said, and neither of the two is taken", () => {

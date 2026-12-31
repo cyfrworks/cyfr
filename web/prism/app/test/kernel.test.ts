@@ -6,11 +6,13 @@ import { test } from "node:test";
 
 import { type Operation, families, words } from "../src/catalog.ts";
 import { CREDIT, Kernel, Refused } from "../src/kernel.ts";
+import { Page, comesToFront, page } from "./page.ts";
 
 type Json = Record<string, any>;
 
 /** The application's client over a kernel that says what a test scripts. */
 function ported() {
+  page();
   const posted: Json[] = [];
   const told: Json[] = [];
   let hear: (message: unknown) => void = () => {};
@@ -132,4 +134,58 @@ test("the catalog has words for every operation the application may name", () =>
   assert.ok(count > 80, `${count}`);
   // What only the kernel may call is in none of them.
   for (const op of ["system.settle", "vault.put", "vault.intake", "session.end", "share.create"]) assert.equal(words(op as Operation), undefined, op);
+});
+
+test("what had the keyboard as the kernel's bar asked has it again once the page does, and takes it from nothing that has it by then", async () => {
+  const { kernel, heard } = ported();
+  const [field, other] = [new Page("textarea"), new Page("input")];
+  document.body.append(...([field, other] as unknown as Node[]));
+  const has = () => (document.activeElement as unknown as Page).tagName;
+  const moment = () => new Promise<void>((resolve) => setTimeout(resolve, 1));
+  let id = 0;
+  /** The bar asks: it has the keyboard, and the page forgets what had it. */
+  const asks = (run: () => Promise<unknown>) => {
+    field.focus();
+    const answer = run().catch(() => {});
+    id++;
+    comesToFront(false);
+    document.body.focus();
+    return answer;
+  };
+  const answers = async (answer: Promise<unknown>, ok: Json) => {
+    heard({ t: "ret", id, ok });
+    await answer;
+    await moment();
+  };
+  const each: [run: () => Promise<unknown>, ok: Json][] = [
+    [() => kernel.copy("text"), { copied: {} }],
+    [() => kernel.openLink("https://a.example/"), { cancelled: {} }],
+    [() => kernel.pick({ accept: [], many: false }), { picked: [] }],
+    [() => kernel.download({ kind: "file", path: "data/a" }), { saved: {} }],
+  ];
+  for (const [run, ok] of each) {
+    await answers(asks(run), ok);
+    // The page has not the focus yet, as under a card that came over the question: nothing is taken.
+    assert.equal(has(), "body");
+    comesToFront(true);
+    assert.equal(has(), "textarea");
+  }
+  // The page has it already as the answer comes.
+  const early = asks(() => kernel.copy("text"));
+  comesToFront(true);
+  await answers(early, { copied: {} });
+  assert.equal(has(), "textarea");
+  // Its person went elsewhere on the page meanwhile.
+  const late = asks(() => kernel.copy("text"));
+  comesToFront(true);
+  other.focus();
+  await answers(late, { copied: {} });
+  assert.equal(has(), "input");
+  // The button that asked is held back until its answer.
+  const held = asks(() => kernel.copy("text").finally(() => void (field.disabled = false)));
+  field.disabled = true;
+  field.focus = () => void (field.disabled || Page.prototype.focus.call(field));
+  comesToFront(true);
+  await answers(held, { copied: {} });
+  assert.equal(has(), "textarea");
 });

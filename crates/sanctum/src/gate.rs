@@ -531,8 +531,9 @@ pub(crate) struct Met {
     pub(crate) confirmation: Option<CardId>,
     /// When it was first made (`RawCall::first_at`).
     pub(crate) first_at: Option<WallTime>,
-    /// The arguments of a change that defines something: what its card said of
-    /// that is asked once more as the change is made. None for any other call.
+    /// The arguments of a change that defines something, or gives it back: what
+    /// its card said of that is asked once more as the change is made. None for
+    /// any other call.
     pub(crate) defining: Option<Arc<Members>>,
     /// What the call is counted as. None for one that is not counted: a
     /// subscription, and a read that is not written down.
@@ -828,8 +829,9 @@ pub(crate) struct Admission {
     /// entry says it has one. It changes nothing then, whatever room there is
     /// by the time it is answered.
     pub(crate) unwritten: bool,
-    /// The arguments of a change that defines something: what its card said of
-    /// that is asked once more as the change is made. None for any other call.
+    /// The arguments of a change that defines something, or gives it back: what
+    /// its card said of that is asked once more as the change is made. None for
+    /// any other call.
     pub(crate) defining: Option<Arc<Members>>,
 }
 
@@ -1503,7 +1505,8 @@ impl Gate {
         if O::DECL.fresh.is_some() && !is_used && signs {
             let read = json::read(raw.args.get().as_bytes()).map_err(|_| malformed())?;
             let asked = Arguments::of(&read).ok_or_else(malformed)?;
-            if O::DECL.fresh == Some(Fresh::ProgramDefinition) {
+            let is_defining = [Fresh::ProgramDefinition, Fresh::RestoreReenable];
+            if O::DECL.fresh.is_some_and(|row| is_defining.contains(&row)) {
                 met.defining = Some(Arc::new(asked.0.clone()));
             }
             judge.fresh(&self.core, O::DECL, met, &basis, asked).await?;

@@ -793,6 +793,7 @@ fn line(number: u64, kind: LineKind) -> Line {
         digest: Digest::of(b"what is about to be done"),
         kind,
         facts: Vec::new(),
+        until: None,
     }
 }
 

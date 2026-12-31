@@ -6,6 +6,7 @@
 
 import { HostBridge, type Bridged, type Page, type ToHost, type Transport } from "./bridge.ts";
 import type { Answer, Args, Operation, Streams } from "./catalog.ts";
+import { focused, focuses } from "./dom.ts";
 
 /** An asset's bytes, whole. */
 export interface AssetBytes {
@@ -165,17 +166,17 @@ export class Kernel {
 
   /** Asks to open a web page in a tab of its own, which its person allows in the kernel's bar. Resolves to whether they did. */
   async openLink(url: string): Promise<boolean> {
-    return "opened" in ((await this.#ask({ t: "host", act: "open_link", arg: url })) as object);
+    return "opened" in ((await this.#asks({ t: "host", act: "open_link", arg: url })) as object);
   }
 
   /** Asks to copy plain text, which its person allows in the kernel's bar. Resolves to whether they did. */
   async copy(text: string): Promise<boolean> {
-    return "copied" in ((await this.#ask({ t: "host", act: "copy", arg: text })) as object);
+    return "copied" in ((await this.#asks({ t: "host", act: "copy", arg: text })) as object);
   }
 
   /** Asks the host to pick local files, until `called` calls it off. A cancelled picker gives no files. */
   async pick(arg: { accept: string[]; many: boolean }, called?: AbortSignal): Promise<PickedFile[]> {
-    const answer = (await this.#ask({ t: "host", act: "pick", arg }, called)) as { picked?: PickedFile[] };
+    const answer = (await this.#asks({ t: "host", act: "pick", arg }, called)) as { picked?: PickedFile[] };
     return answer.picked ?? [];
   }
 
@@ -196,7 +197,27 @@ export class Kernel {
 
   /** Asks to save a file, which its person allows in the kernel's bar. The kernel reads it of the home itself. Resolves to whether they did. */
   async download(file: Saved): Promise<boolean> {
-    return "saved" in ((await this.#ask({ t: "host", act: "download", arg: file })) as object);
+    return "saved" in ((await this.#asks({ t: "host", act: "download", arg: file })) as object);
+  }
+
+  /**
+   * Asks for what its person answers in the kernel's bar. The bar has the keyboard meanwhile, and a browser forgets what had
+   * it on this page: that has it again once the page does, unless something else here got it.
+   */
+  async #asks(message: Request, called?: AbortSignal): Promise<unknown> {
+    const { activeElement, body } = document;
+    let had: EventTarget | null = activeElement;
+    const moves = ({ target }: FocusEvent) => void (had = target);
+    document.addEventListener("focusin", moves);
+    try {
+      return await this.#ask(message, called);
+    } finally {
+      document.removeEventListener("focusin", moves);
+      // Whoever asked may hold its button back while it waits, and lets go of it first.
+      setTimeout(() => {
+        if (had && had !== body && focused() === body) focuses(had as HTMLElement, { preventScroll: true });
+      });
+    }
   }
 
   #heard(data: Parameters<Bridged["heard"]>[0]): void {

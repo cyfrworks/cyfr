@@ -361,7 +361,7 @@ cyfr restore 20261016T120000Z      # puts one back
 A restore replaces everything CYFR holds now, on the release the snapshot was taken on. It needs free space on the disk holding CYFR's folder for the snapshot's size plus about 5%, and checks a copy of the snapshot before replacing anything live. If CYFR's folder holds a `Caddyfile`, `.env.locus`, or Compose override that the snapshot lacks, move that file aside first or the restore is refused (restoring the same folder from an update's snapshot removes an untouched release `Caddyfile` that the update added where there was none). At a terminal it asks you to type the name of CYFR's folder first. If `cyfr up` says a restore was cut short, run the same `cyfr restore` command again. Afterwards nothing acts for anybody by itself:
 
 - everyone signs in again, and devices, shares and answers of "always" are gone. Let a device of yours back in under **Security**;
-- credentials, paired chats, schedules, webhooks and feeds are suspended until each person turns their own on again. **Security** has the credentials and the chats;
+- credentials, paired chats, schedules, webhooks and feeds are suspended until each person presses **Use again** for their own under **Security**;
 - someone you removed after the snapshot was taken can sign in again. Remove them again;
 - a program's sign-in works as it did in the snapshot.
 

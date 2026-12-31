@@ -9,7 +9,7 @@ import { Bridge, mount } from "./app.ts";
 import { Assets } from "./assets.ts";
 import { Bar } from "./bar.ts";
 import { fromBase64Url } from "./bytes.ts";
-import { type Guard, SystemLayer } from "./cards.ts";
+import { type Guard, LONGEST, SystemLayer, lasts } from "./cards.ts";
 import { AT_WORK, Confirmations, type Door, type Handoff, type Link, type Store } from "./confirm.ts";
 import { el } from "./dom.ts";
 import { Forms, RECONNECTS } from "./forms.ts";
@@ -90,6 +90,11 @@ const AGAIN_MS = 5 * 60_000;
 const TAKEN = "What was open beneath took the keyboard, so it was closed. It opens again when you are done here.";
 /** Where the tab keeps which page of the application its person is on, over a visit to the account's pages too. */
 const PAGE = "cyfr.page";
+/** Where the tab keeps what its person has not sent, beside the session it was written in, over that visit and a reload too. */
+const DRAFT = "cyfr.draft";
+/** How soon the cards are read again once their stream ended though the session goes on: later each time, up to the last of these, until a stream has stood for so long. */
+const CARDS_AGAIN_MS = [1_000, 5_000, 30_000];
+const CARDS_STEADY_MS = 60_000;
 const TITLE = "CYFR";
 /** How often the kernel looks whether the application has the keyboard while its person is asked something. */
 const KEYS_MS = 50;
@@ -138,8 +143,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   const signOut = el("button", { type: "button" }, "Sign out");
   const security = el("button", { type: "button" }, "Security");
   const signedIn = el("span", { class: "own", hidden: "" }, security, signOut);
-  /** The cards its person set aside, counted: pressed, they are asked again. */
-  const aside = browser.guard.button("", () => layer.resume(), { class: "aside", hidden: "" }, "nothing");
+  /** The cards its person set aside, counted: pressed, they are asked again. It counts down, so no browser translates it. */
+  const aside = browser.guard.button("", () => layer.resume(), { class: "aside", translate: "no", hidden: "" }, "nothing");
   /** What a link's page says of itself while nobody is signed in, with the way on: the same as the button in the bar. */
   const outside = el("section", { class: "outside" });
   const on = el("button", { type: "button", class: "approve" });
@@ -164,6 +169,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   let lent: (HTMLElement & { disabled?: boolean }) | undefined;
   let wanted: string | undefined;
   let cards: number | undefined;
+  /** When the cards are read again, or their stream has stood, and how often it ended before that. */
+  let turn: unknown;
+  let ended = 0;
   let activation = "";
   /** The id of the session this page is of. */
   let own = "";
@@ -173,6 +181,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   let silent = SILENT_MS;
   /** What its person has not sent yet, as the application last said it: it is given to the application that is loaded next in this session. */
   let draft = "";
+  /** Something was done in the kernel's own page that the application may not show yet. */
+  let changed = false;
   /** Which session this is, from 1. What a session began is not finished in the next, nor after it. */
   let session = 1;
   /** A call of an application's that was signed for and then refused by the home, until that application has heard of it: `to` is the frame that was told, which may be gone before it heard. */
@@ -215,11 +225,13 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         handed = published = undefined;
         works();
         reading++;
-        browser.clock.cancel(again);
-        soon = 0;
+        for (const timer of [again, turn]) browser.clock.cancel(timer);
+        soon = ended = 0;
         whose();
         wanted = undefined;
-        draft = "";
+        // A home of another release is opened anew in the same session: what was written goes on there.
+        if (reason === "mismatch") draft = "";
+        else holds("");
         place = undefined;
         held.clear();
         try {
@@ -258,8 +270,14 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   // The line is as high as its window is narrow.
   globalThis.addEventListener?.("resize", () => fits());
   const { guard } = browser;
-  const forms = new Forms(confirmations, () => layer.open, guard, { alone, shown: () => void (fits(), signedIn.hidden || who()), copy: (text) => browser.copy(text) });
-  const bar = new Bar(guard, () => layer.open || forms.dialog.open);
+  const forms = new Forms(confirmations, () => layer.open, guard, { alone, shown: () => void (fits(), signedIn.hidden || who()), copy: (text) => browser.copy(text), changed: () => void ((changed = true), renews()) });
+  const bar = new Bar(guard, () => layer.open || forms.dialog.open, () => gives());
+  /** Shows what the guard holds back, and decides nothing of it. */
+  const waits = () => {
+    const now = guard.held.join(" ");
+    if (document.body.getAttribute("data-held") !== now) document.body.setAttribute("data-held", now);
+  };
+  guard.shows = waits;
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign: (card) => confirmations.sign(card),
@@ -268,8 +286,12 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     shown: () => void (fits(), signedIn.hidden || who()),
     later(count, until) {
       // What was set aside is counted in the bar, with when the first of it runs out, where one does: setting a card aside stops no deadline.
-      const soon = until !== undefined ? `${count === 1 ? "," : ", one"} until ${new Date(until).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : "";
-      [aside.hidden, aside.textContent] = [count === 0, `${count} waiting${soon}`];
+      const say = (left?: string) => `${count} waiting, ${count === 1 ? (left ?? "its time is over") : left ? `one ${left}` : "the time of one is over"}`;
+      const says = until === undefined ? `${count} waiting` : say(lasts(until));
+      aside.hidden = count === 0;
+      // It is as wide as the widest it says of its time: what stands beside it and beneath it stays where it is.
+      aside.setAttribute("data-room", until === undefined ? "" : [say(), ...LONGEST.map(say)].join("\n"));
+      if (aside.textContent !== says) aside.textContent = says;
     },
     state(open, waiting) {
       shown?.tell({ t: "sys_state", open, waiting });
@@ -376,6 +398,32 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     if (shown.spoke()) handed = undefined;
   }
 
+  /** Tells the application, once nothing of the kernel's own is open over it, that something was done there: what it shows may be of before. What was still on its way as the last page closed is told as it is done. */
+  function renews(): void {
+    if (!changed || !shown || asked()) return;
+    changed = false;
+    shown.tell({ ...home(), signed: true });
+  }
+
+  /** Holds what its person has not sent, in the tab too, for this session alone. One the tab has no room for leaves none that is older. */
+  function holds(said: string): void {
+    draft = said;
+    try {
+      browser.store.removeItem(DRAFT);
+      if (said) browser.store.setItem(DRAFT, JSON.stringify({ session_id: own, draft: said }));
+    } catch {}
+  }
+
+  /** What the tab holds that was not sent in the session `id`. What it holds of another is dropped. */
+  function unsent(id: string): string {
+    try {
+      const kept: unknown = JSON.parse(browser.store.getItem(DRAFT) ?? "null");
+      if (isObject(kept) && kept.session_id === id && typeof kept.draft === "string") return kept.draft;
+      browser.store.removeItem(DRAFT);
+    } catch {}
+    return "";
+  }
+
   function ready(told: Ready): void {
     signIn.hidden = true;
     outside.replaceChildren();
@@ -386,6 +434,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     browser.arrived();
     confirmations.session(told.session_id);
     void who();
+    // The page is of this session from here on, and goes on with what was written in it.
+    if (own !== told.session_id) draft = unsent(told.session_id);
     // Another activation is another run of the home, whose streams have ended by now.
     [activation, own] = [told.activation, told.session_id];
     shown?.tell(home());
@@ -428,6 +478,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   /** Reads the cards that wait, on the lane that needs no credit. */
   function watch(): void {
     if (cards !== undefined) return;
+    browser.clock.cancel(turn);
+    turn = browser.clock.after(CARDS_STEADY_MS, () => void (ended = 0));
     confirmations.hearing();
     cards = sync.sub("system.cards", {}, {
       ev(_seq, item) {
@@ -439,7 +491,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         layer.clear();
         confirmations.unheard();
         // Past what the home replays, or of another run of it: read what waits now, from the start.
-        if (reason === "gap" || reason === "activation_changed") watch();
+        if (reason === "gap" || reason === "activation_changed") return watch();
+        // It ended for something at the home that passes. While the session goes on a card that comes is asked: the cards are read again in a while.
+        browser.clock.cancel(turn);
+        if (!signedIn.hidden) turn = browser.clock.after(CARDS_AGAIN_MS[ended++] ?? CARDS_AGAIN_MS.at(-1)!, watch);
       },
     });
   }
@@ -502,6 +557,25 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     dialog.focus({ preventScroll: true });
   }
 
+  /** What its person is asked with, and where each of its controls stood when that was last looked at. */
+  let stood: [on: HTMLElement | undefined, at: string] = [undefined, ""];
+  /**
+   * Has all wait anew where a control of what is asked stands elsewhere than
+   * it did, whatever moved it: a press that was meant for one would fall on
+   * the next. It is looked at in the step that changes anything there, before
+   * a press can come, and again and again for what changes nothing of the
+   * page, as a font that has come. How far a dialog is scrolled is its
+   * person's doing, and no move.
+   */
+  function moves(): void {
+    const on = asked() ?? (bar.asks ? bar.element : undefined);
+    const place = ({ offsetLeft, offsetTop, offsetWidth, offsetHeight }: HTMLElement) => [offsetLeft, offsetTop, offsetWidth, offsetHeight].join();
+    const { x, y } = on?.getBoundingClientRect() ?? {};
+    const at = on ? [x, y, place(on), ...[...on.querySelectorAll<HTMLElement>("input, select, textarea, button, a")].map(place)].join(" ") : "";
+    if (on === stood[0] && at !== stood[1]) guard.arm();
+    stood = [on, at];
+  }
+
   /** Gives the application the focus where nothing has it and nothing of the kernel's is open: what it shows is before its person's eyes, and what they type is for it. */
   function gives(): void {
     if (!asked() && (document.activeElement ?? document.body) === document.body) shown?.focus();
@@ -538,7 +612,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     unload("epoch_over");
     // What was read for one application is given to no other.
     const assets = new Assets((body, signal) => browser.post("/api/v2/call/canvas.asset", body, { signal }), browser.clock, browser.room);
-    const bridge = new Bridge({ sync, calls: confirmations, forms, bar, assets, host: browser, tell: (...said) => shown?.tell(...said), draft: (said) => void (draft = said), page: keep, unread: titled, app: wanted });
+    const bridge = new Bridge({ sync, calls: confirmations, forms, bar, assets, host: browser, tell: (...said) => shown?.tell(...said), draft: holds, page: keep, unread: titled, app: wanted });
     let spoke = false;
     const heard = (data: unknown) => {
       if (!spoke && status.textContent === BUSY) status.textContent = "";
@@ -558,6 +632,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         load();
       });
     shown = { hash: wanted, bridge, assets, spoke: () => spoke, ...mount(stage, wanted, heard, came) };
+    // It reads all it shows after what was done before it was there.
+    changed = false;
     bridge.raise(session);
     bridge.enable();
     assets.connected(true);
@@ -630,9 +706,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   });
 
   // What waited for a form to close is loaded once it has.
-  forms.dialog.addEventListener("close", load);
+  forms.dialog.addEventListener("close", () => (load(), renews()));
   // A card closes after the application was told how the cards stand: what waits to be handed over is, once the last of the kernel's dialogs is closed, whichever it was.
-  layer.dialog.addEventListener("close", () => hand());
+  layer.dialog.addEventListener("close", () => (hand(), renews()));
   for (const dialog of [layer.dialog, forms.dialog]) {
     dialog.addEventListener("focusin", ({ target }) => {
       if (target !== dialog) lent = undefined;
@@ -647,7 +723,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       gives();
     });
     // Whatever the kernel changes in its dialog is looked at in the same step, before the page hears of anything else.
-    new MutationObserver(stays).observe(dialog, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"] });
+    new MutationObserver(() => (stays(), moves())).observe(dialog, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"] });
   }
   // The page is told as it loses the focus, and decides then. The focus is given back a moment later, when every browser lets it be. A frame that had the focus before its person was asked tells nothing, so the kernel looks as well.
   globalThis.addEventListener?.("blur", (event) => {
@@ -664,11 +740,17 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   const looks = () => {
     within = asked()?.contains(document.activeElement) === true;
     if (taking(false)) back();
+    // The guard's time passes by itself, and so does a card's.
+    layer.passes();
+    moves();
+    waits();
     browser.clock.after(KEYS_MS, looks);
   };
   looks();
   whose();
-  document.body.append(el("header", {}, el("strong", {}, "CYFR"), status, signIn, signedIn, bar.element, aside), stage, forms.dialog, layer.dialog);
+  const header = el("header", {}, el("strong", {}, "CYFR"), status, signIn, signedIn, bar.element, aside);
+  new MutationObserver(moves).observe(header, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden"] });
+  document.body.append(header, stage, forms.dialog, layer.dialog);
   const left = confirmations.returned();
   const { page } = browser;
   if (page === "/setup" || page === "/invite") {
@@ -679,6 +761,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     const isOne = page === "/setup" ? /^[0-9a-f]{64}$/.test(word) : isKey(word);
     if (isOne) {
       confirmations.clear();
+      holds("");
       return invited(page === "/setup" ? { kind: "setup", token: word } : { kind: "invite", code: word });
     }
     if (word !== "") notice = "This link opens nothing.";

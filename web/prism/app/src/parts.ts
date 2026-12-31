@@ -61,7 +61,7 @@ export interface Field {
   like?: string;
   /** The most characters it takes, where a person may well reach that. */
   most?: number;
-  /** Its text is read to the letter: the spaces at its ends are its own. */
+  /** Its text is read to the letter: the spaces at its ends are its own, and a number is the digits that were typed. */
   exact?: boolean;
   /** What is sent where nobody touched it: a control does not show every text, nor every document, as it is. */
   was?: unknown;
@@ -240,8 +240,10 @@ export interface Listing {
 /** A place on a page for what is chosen there. */
 export interface Detail {
   element: HTMLElement;
-  /** Something is chosen: what says how it is shown, and why it could not be. */
-  chooses(): { shows(...what: Node[]): void; says(sentence: string): void };
+  /** Something is chosen, `of` a thing where it goes with that: what says how it is shown, and why it could not be. */
+  chooses(of?: string): { shows(...what: Node[]): void; says(sentence: string): void };
+  /** The thing `of` is there no more: what stands there of it goes, and what still comes for it is not shown. What is of another stays. */
+  ended(of: string): void;
 }
 
 export class Page implements View {
@@ -619,14 +621,27 @@ export class Page implements View {
   detail(): Detail {
     const element = el("div", { class: "setting-detail" });
     const turn = turns();
-    const chooses = () => {
+    /** What was asked for last, and what stands there: another may be asked for and not come. */
+    let [asked, shown]: (string | undefined)[] = [];
+    const chooses = (of?: string) => {
+      asked = of;
       const isMine = turn();
       return {
-        shows: (...what: Node[]) => void (isMine() && element.replaceChildren(...what)),
+        shows: (...what: Node[]) => {
+          if (!isMine()) return;
+          element.replaceChildren(...what);
+          shown = what.length > 0 ? of : undefined;
+        },
         says: (sentence: string) => void (isMine() && this.say(sentence)),
       };
     };
-    return { element, chooses };
+    const ended = (of: string) => {
+      if (asked === of) turn();
+      if (shown !== of) return;
+      element.replaceChildren();
+      shown = undefined;
+    };
+    return { element, chooses, ended };
   }
 
   anew(): boolean {
@@ -973,7 +988,7 @@ function control({ kind = "text", value, options = [], choices, optional, like, 
     if (isLeft && was !== undefined) return was;
     const typed = isLeft || kind === "long" || exact ? stands() : element.value.trim();
     if (typed === "") return undefined;
-    if (kind === "number") return Number.isFinite(Number(typed)) ? Number(typed) : undefined;
+    if (kind === "number" && !exact) return Number.isFinite(Number(typed)) ? Number(typed) : undefined;
     return kind === "json" ? object(typed, label) : typed;
   };
   const clear = () => {

@@ -335,6 +335,7 @@ pub(crate) fn shows(
     let gives = |at: &At, first| Defining {
         first,
         given: reached(at).1.map(|it| it.entry).into_iter().collect(),
+        kept: None,
     };
     let may_be = |name: &str, at: &At, patterns: Option<&Vec<String>>| {
         is_said_as_one(name, patterns)?;

@@ -70,7 +70,7 @@ export function shares(ground: Ground, page: Page): void {
     uses.replaceChildren(part("Used today by", rows.length > 0 ? el("div", { class: "rows" }, ...rows) : empty("No one has used this share today.")));
   };
   const offered = el("div", { class: "rows" });
-  const noOffers = empty("Nothing has been shared with you yet.");
+  const noOffers = empty("Nothing is shared with you now.");
   const list = page.list(
     async () => {
       await read();
