@@ -508,34 +508,42 @@ impl Surface {
         Ok((number, self.advance(now)))
     }
 
-    /// A page says something else now: it is presented anew.
+    /// A page says something else now: it is presented anew. One that says
+    /// what it said stands as it is, unless whoever sent something from it
+    /// waits to hear.
     pub fn replace_page(&mut self, number: u64, page: Page, now: Steady) -> Vec<Act> {
         let is_it = |item: &Item| item.number() == Some(number);
         if let Some(item) = self.waiting.iter_mut().find(|item| is_it(item)) {
             item.subject = Subject::Page { number, page };
             return Vec::new();
         }
-        let Some(shown) = self.shown.take_if(|shown| is_it(&shown.item)) else {
+        let is_new = |shown: &mut Shown| {
+            let says = |subject: &Subject| matches!(subject, Subject::Page { page: it, .. } if *it == page);
+            let works = matches!(shown.stage, Stage::Working);
+            is_it(&shown.item) && (works || !says(&shown.item.subject))
+        };
+        let Some(shown) = self.shown.take_if(is_new) else {
             return Vec::new();
         };
-        let subject = Subject::Page { number, page };
         let item = Item {
-            subject,
+            subject: Subject::Page { number, page },
             ..shown.item
         };
         self.again(&shown.token, item, now)
     }
 
     /// What was submitted was not done: the page is presented anew, and says
-    /// why not.
+    /// why not. One that has said so stands as it is, with what its person
+    /// typed since, and says this now.
     pub fn finish(&mut self, number: u64, why: GateRejection, now: Steady) -> Vec<Act> {
-        let is_it = |shown: &mut Shown| {
-            shown.item.number() == Some(number) && matches!(shown.stage, Stage::Working)
-        };
-        match self.shown.take_if(is_it) {
-            Some(shown) => self.again_saying(&shown.token, shown.item, why, now),
-            None => Vec::new(),
+        let is_it = |shown: &Shown| shown.item.number() == Some(number);
+        let works = |shown: &mut Shown| is_it(shown) && matches!(shown.stage, Stage::Working);
+        if let Some(shown) = self.shown.take_if(works) {
+            return self.again_saying(&shown.token, shown.item, why, now);
         }
+        let stands = self.shown.as_ref().is_some_and(is_it);
+        let said = stands.then(|| self.say(None, why)).flatten();
+        said.into_iter().collect()
     }
 
     /// The page `number` has done what it was for, and closes.

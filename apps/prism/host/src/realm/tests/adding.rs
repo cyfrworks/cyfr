@@ -239,20 +239,15 @@ fn a_home_whose_person_has_to_let_the_device_in_is_kept_and_says_where() {
 fn what_is_not_added_is_said_on_the_page_and_leaves_nothing() {
     let elsewhere = Address::parse("https://accounts.example").unwrap();
     for (names, lets, reason) in [
-        (None, Lets::In, "unreached"),
         (Some(Err(Unnamed::Missing)), Lets::In, "no_home"),
         (Some(Ok(elsewhere)), Lets::In, "other_directory"),
         (Some(Ok(directory())), Lets::Nobody, "not_let_in"),
-        (Some(Ok(directory())), Lets::Later, "not_now"),
-        (Some(Ok(directory())), Lets::Unheard, "broken_off"),
     ] {
         let mut app = App::asks_to_add(lets);
         app.carol().names = names;
         app.adds(CAROL);
-        match lets {
-            Lets::Nobody => app.hangs_up("carol", Close::Unproven),
-            Lets::Later | Lets::Unheard => app.hangs_up("carol", Close::TryAgain),
-            Lets::In | Lets::Wait => {}
+        if lets == Lets::Nobody {
+            app.hangs_up("carol", Close::Unproven);
         }
         assert_eq!(app.says_why(), format!("say \"{reason}\""));
         assert!(
@@ -274,6 +269,84 @@ fn what_is_not_added_is_said_on_the_page_and_leaves_nothing() {
             "{reason}"
         );
     }
+}
+
+#[test]
+fn a_home_that_does_not_let_the_device_in_yet_is_tried_again_beside_the_page() {
+    for (names, lets, reason) in [
+        (None, Lets::In, "unreached"),
+        (Some(Ok(directory())), Lets::Later, "not_now"),
+        (Some(Ok(directory())), Lets::Unheard, "not_this_time"),
+    ] {
+        let tries = |app: &mut App| match lets {
+            Lets::Later | Lets::Unheard => app.hangs_up("carol", Close::TryAgain),
+            Lets::In | Lets::Wait | Lets::Nobody => {}
+        };
+        let mut app = App::asks_to_add(lets);
+        app.carol().names = names;
+        app.adds(CAROL);
+        tries(&mut app);
+        assert_eq!(app.says_why(), format!("say \"{reason}\""));
+        // The page stands as it is, whatever is typed in it, and says it once.
+        let page = app.shown.clone();
+        let heard = app.carol().texts.len();
+        for ms in [1_000, 2_000, 4_000] {
+            app.pass(ms);
+            tries(&mut app);
+            assert_eq!(app.says_why(), "", "{reason}");
+        }
+        assert_eq!(app.shown, page, "{reason}");
+        // The others are lost, so the list is another, and says it too.
+        app.pass(8_000);
+        tries(&mut app);
+        assert_ne!(app.shown, page, "{reason}");
+        assert_eq!(app.says_why(), format!("say \"{reason}\""));
+        assert!(lets == Lets::In || app.carol().texts.len() > heard);
+        assert_eq!(app.row(CAROL), Json::Null, "it is none of theirs yet");
+        assert_eq!(app.keeps(), [], "{reason}");
+        // It is there, and the person sees it without another press.
+        (app.carol().lets, app.carol().names) = (Lets::In, Some(Ok(directory())));
+        app.pass(10_000);
+        assert!(!app.homes.surface.is_open(), "{reason}");
+        assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
+    }
+}
+
+/// A setup link is good once. The home let its person in by it, and its word
+/// of that never came.
+#[test]
+fn a_link_that_let_its_person_in_unheard_is_not_brought_again() {
+    let link = format!("{CAROL}/setup#{}", "0f".repeat(32));
+    for presses in [false, true] {
+        let mut app = App::asks_to_add(Lets::Unheard);
+        app.adds(&link);
+        app.hangs_up("carol", Close::TryAgain);
+        // Each time it waits longer.
+        for ms in [1_000, 2_000, 4_000] {
+            app.pass(ms);
+            app.hangs_up("carol", Close::TryAgain);
+        }
+        app.carol().lets = Lets::In;
+        if presses {
+            app.adds(&link);
+        } else {
+            app.pass(10_000);
+        }
+        assert_eq!(app.keeps(), [("carol.example".to_owned(), true)]);
+        assert!(!app.homes.surface.is_open());
+    }
+}
+
+#[test]
+fn whatever_is_sent_next_is_in_the_place_of_what_is_tried() {
+    let mut app = App::asks_to_add(Lets::Later);
+    app.adds(CAROL);
+    app.hangs_up("carol", Close::TryAgain);
+    app.adds("alice example");
+    assert_eq!(app.homes.at(&origin("carol")), None);
+    let heard = app.carol().texts.len();
+    app.pass(60_000);
+    assert_eq!(app.carol().texts.len(), heard);
 }
 
 #[test]
