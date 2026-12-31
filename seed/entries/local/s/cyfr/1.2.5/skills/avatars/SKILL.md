@@ -9,8 +9,10 @@ CYFR's avatars are put together from parts: a character, its eyes, and what
 it wears. The parts that ship are beside this scroll, one SVG file each, in a
 folder for each slot. This scroll is for drawing another in their style.
 
-No screen here shows an avatar or lets one be chosen. Say so before you draw
-one, so that the person knows it is a picture to keep.
+Each of the person's crew has a face on their screen, put together from the
+parts that ship by that one's name. No screen lets a face be chosen or takes a
+part of the person's own. Say so before you draw one, so that they know it is a
+picture to keep.
 
 ## Drawing a part
 
