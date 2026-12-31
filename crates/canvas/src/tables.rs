@@ -80,8 +80,8 @@ arca::statements! { CanvasTables;
     DROP_NODE = delete canvas_nodes where "thread_id = :thread AND node = :node";
 
     GONE = query "SELECT g.* FROM own_canvas_gone g WHERE g.thread_id = :thread";
-    ADD_GONE = insert canvas_gone (thread_id, node, revision, person_id, by_hand);
-    DROP_GONE = delete canvas_gone where "thread_id = :thread AND node = :node";
+    ADD_GONE = insert canvas_gone (thread_id, node, made, revision, person_id, by_hand, went);
+    DROP_GONE = delete canvas_gone where "thread_id = :thread AND node = :node AND made = :made";
     TRIM_GONE = delete canvas_gone where "thread_id = :thread AND revision <= :through";
 
     ADD_LOG = insert canvas_log (thread_id, revision, person_id, by_hand, nodes, at);
@@ -264,7 +264,9 @@ impl Record for Node {
     }
 }
 
-pub(crate) struct GoneRow(pub(crate) NodeId, pub(crate) Gone);
+/// A node that is not there, when it was made, when it went, and which revision
+/// it went by.
+pub(crate) struct GoneRow(pub(crate) (NodeId, u64), pub(crate) Gone, pub(crate) u64);
 
 impl Record for GoneRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
@@ -272,7 +274,9 @@ impl Record for GoneRow {
             at: number(row, "revision")?,
             by: by(row)?,
         };
-        Ok(Self(node_id(row, "node")?, gone))
+        let went = unless_null(row, "went", || number(row, "went"))?;
+        let node = (node_id(row, "node")?, number(row, "made")?);
+        Ok(Self(node, gone, went.unwrap_or(gone.at)))
     }
 }
 

@@ -72,21 +72,15 @@ pub(crate) struct Mark {
     /// Of a parameter whose value alone was written since: when anything else
     /// of it was written last, and by whom.
     pub(crate) shaped: Option<(u64, By)>,
-    /// Of what an undo put back: which revision had written it, and which one
-    /// is undone, until which it was there.
-    pub(crate) stood: Option<(u64, u64)>,
+    /// Of what an undo put back: the revision that had written it.
+    pub(crate) back: Option<u64>,
 }
 
 impl Mark {
-    /// Whether what is there is what was there once the revision `at` was
-    /// done: nothing was written since, or that was undone.
-    pub(crate) fn stood_at(&self, at: u64) -> bool {
-        self.at <= at || self.stood.is_some_and(|(from, to)| from <= at && at < to)
-    }
-
-    /// Which revision wrote what is there: not the undo that put it back.
+    /// Which revision wrote what is there. An undo writes nothing of its own:
+    /// what it puts back is what it was.
     pub(crate) fn wrote(&self) -> u64 {
-        self.stood.map_or(self.at, |(from, _)| from)
+        self.back.unwrap_or(self.at)
     }
 
     /// When whatever a person is shown of it but its value was written last,
@@ -98,8 +92,8 @@ impl Mark {
 
 /// `[57, "hand", "usr_…", 12]`: when, through what, by whom, and since when it
 /// has been there. With `[12, "aqua", "usr_…"]` after that where its value
-/// alone was written since, or null there where `[12, 41]` comes after it: an
-/// undo of revision 41 put back what revision 12 had written.
+/// alone was written since, or null there where `41` comes after it: an undo
+/// put back what revision 41 had written.
 #[derive(Serialize, Deserialize)]
 struct MarkRow(
     u64,
@@ -108,11 +102,11 @@ struct MarkRow(
     u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     Option<Option<(u64, ByThrough, PersonId)>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] Option<(u64, u64)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] Option<u64>,
 );
 
 impl From<MarkRow> for Mark {
-    fn from(MarkRow(at, through, person, made, shaped, stood): MarkRow) -> Self {
+    fn from(MarkRow(at, through, person, made, shaped, back): MarkRow) -> Self {
         let by = By { person, through };
         let shaped = shaped.flatten();
         let shaped = shaped.map(|(at, through, person)| (at, By { person, through }));
@@ -121,7 +115,7 @@ impl From<MarkRow> for Mark {
             by,
             made,
             shaped,
-            stood,
+            back,
         }
     }
 }
@@ -133,11 +127,11 @@ impl From<Mark> for MarkRow {
             by,
             made,
             shaped,
-            stood,
+            back,
         } = mark;
         let shaped = shaped.map(|(at, by)| (at, by.through, by.person));
-        let shaped = (shaped.is_some() || stood.is_some()).then_some(shaped);
-        Self(at, by.through, by.person, made, shaped, stood)
+        let shaped = (shaped.is_some() || back.is_some()).then_some(shaped);
+        Self(at, by.through, by.person, made, shaped, back)
     }
 }
 
@@ -389,7 +383,7 @@ impl Node {
         self.assets.extend(assets.map(str::to_owned));
         let is_there = value.is_some();
         let was = write(Arc::make_mut(&mut held.props), what, value, place);
-        let is_back = mark.stood.is_some() && held.marks.contains_key(what);
+        let is_back = mark.back.is_some() && held.marks.contains_key(what);
         if is_there || was.is_some() || is_back {
             held.marks.insert(what.to_owned(), mark);
         }
@@ -412,6 +406,18 @@ impl Node {
         }
         self.holds.extend(now);
         let_go
+    }
+
+    /// Which revision wrote each thing that is there of it, and where it is.
+    pub(crate) fn written(&self) -> Digest {
+        let held = self.bag.held();
+        let there = kinds::each(&held.props).map(|(what, _)| what);
+        let there: BTreeSet<String> = there.chain(["place".to_owned()]).collect();
+        let written = there.into_iter().map(|what| {
+            let wrote = held.marks.get(&what).map_or(0, Mark::wrote);
+            format!("{what} {wrote}\n")
+        });
+        Digest::of(written.collect::<String>().as_bytes())
     }
 
     /// Folds what it keeps of what was taken out, as `Held::folds` does.
@@ -672,6 +678,11 @@ pub(crate) struct Doc {
     pub(crate) assets: BTreeMap<String, Asset>,
     /// As far as anyone asks of them.
     pub(crate) gone: BTreeMap<NodeId, Gone>,
+    /// Which revision removed each node that is not there, by its id and when
+    /// it was made. An undo removes nothing of its own: a node it has gone
+    /// again went by the one that had removed it before, or by 0 where none
+    /// had.
+    pub(crate) went: BTreeMap<(NodeId, u64), u64>,
     /// What a change found, in the order they were made: of each node, what
     /// the first since the last mark did.
     log: Vec<(NodeId, Option<Node>)>,

@@ -114,6 +114,40 @@ fn what_an_undo_put_back_is_still_newer_than_what_was_undone() {
     assert_eq!(value(&board, "a", "text"), "a");
 }
 
+/// Somebody took back what they had done themselves. Nobody puts it back by
+/// taking back what they did before that, at whichever window.
+#[test]
+fn what_somebody_took_back_stays_gone() {
+    let (ana, ben) = (By::hand(person(1)), By::hand(person(2)));
+    let takes = |board: &mut Board, by, at| board.does(by, board.revision(), undo(at));
+    let mut board = Board::default();
+    board.does(ana, 0, json!([note("a")])).applied();
+    board.does(ben, 1, json!([text("a", "ben's")])).applied();
+    board.does(ana, 2, json!([text("a", "ana's")])).applied();
+    takes(&mut board, ana, 3).applied();
+    takes(&mut board, ben, 2).applied();
+    board.does(ana, 5, json!([text("a", "again")])).applied();
+    takes(&mut board, ana, 6).applied();
+    // Her other window heard of 3, 4, 6 and 7 as of what she did.
+    takes(&mut board, ana, 7).applied();
+    takes(&mut board, ana, 6).applied();
+    for at in [4, 3] {
+        assert_eq!(takes(&mut board, ana, at).changed(), told(&[("a", "text")]));
+        assert_eq!(value(&board, "a", "text"), "a");
+    }
+
+    // Nor a note of his that she had removed and brought back.
+    let mut board = Board::default();
+    board.does(ben, 0, json!([note("b")])).applied();
+    board.does(ana, 1, json!([{ "remove": "b" }])).applied();
+    takes(&mut board, ana, 2).applied();
+    takes(&mut board, ben, 1).applied();
+    for at in [3, 2] {
+        assert_eq!(takes(&mut board, ana, at).changed(), told(&[("b", "gone")]));
+        assert!(!board.has("b"));
+    }
+}
+
 #[test]
 fn what_somebody_did_since_stays_and_the_rest_goes_back() {
     let mut board = Board::default();

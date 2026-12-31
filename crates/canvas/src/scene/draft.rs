@@ -113,6 +113,9 @@ pub(crate) struct Draft {
     pub(crate) fresh: BTreeSet<NodeId>,
     /// Those it brings back, for one that undoes.
     pub(crate) restored: BTreeSet<NodeId>,
+    /// Those it takes out again, for one that undoes, and which revision had
+    /// removed each before, or 0 where none had.
+    pub(crate) again: BTreeMap<NodeId, u64>,
     /// Those it was to add and did not.
     missing: BTreeSet<NodeId>,
     /// Those it says it removes. What else goes with them it does not say.
@@ -152,6 +155,7 @@ impl Draft {
             sources,
             fresh: BTreeSet::new(),
             restored: BTreeSet::new(),
+            again: BTreeMap::new(),
             missing: BTreeSet::new(),
             removed: BTreeSet::new(),
             stops: Heard::default(),
@@ -258,18 +262,14 @@ impl Draft {
     }
 
     /// What is newer of the property `what` of `node` than what this is held
-    /// against. What an undo put back is no newer to another undo than what it
-    /// was before. Nobody knows of one that may have been taken out since and
-    /// has no mark any more: it is told at revision 0, by whoever names it.
+    /// against. Nobody knows of one that may have been taken out since and has
+    /// no mark any more: it is told at revision 0, by whoever names it.
     pub(crate) fn newer(&self, node: &Node, what: &str) -> Option<News> {
         let Some(mark) = node.mark(what) else {
             let is_unknown = self.is_newer(node.bag.held().folded);
             return is_unknown.then(|| self.news(&node.id, what, 0, self.by));
         };
-        let is_newer = match self.since {
-            Since::Read(_) => self.is_newer(mark.at),
-            Since::Undone(undone) => self.is_newer(mark.at) && !mark.stood_at(undone),
-        };
+        let is_newer = self.is_newer(mark.at);
         is_newer.then(|| self.news(&node.id, what, mark.at, mark.by))
     }
 
@@ -361,21 +361,25 @@ impl Draft {
             by: self.by,
             made: since.unwrap_or(self.revision),
             shaped: None,
-            stood: None,
+            back: None,
         }
     }
 
     /// The mark of what an undo puts back, which the revision `wrote` had
     /// written.
     pub(crate) fn mark_back(&self, since: Option<u64>, wrote: Option<u64>) -> Mark {
-        let stood = match self.since {
-            Since::Undone(undone) => wrote.map(|wrote| (wrote, undone)),
-            Since::Read(_) => None,
-        };
         Mark {
-            stood,
+            back: wrote,
             ..self.mark_since(since)
         }
+    }
+
+    /// Which revision wrote what is there as the property `what` of `node`,
+    /// or took it out. What has no mark of that went no later than any that is
+    /// folded.
+    fn wrote(node: &Node, what: &str) -> u64 {
+        node.mark(what)
+            .map_or(node.bag.held().folded, |mark| mark.wrote())
     }
 
     /// Counts that the property `what` of the node `id` is about to change,
@@ -386,15 +390,14 @@ impl Draft {
         let mark = node.mark(what).copied();
         let was = node.value(what).cloned();
         let made = mark.filter(|_| was.is_some()).map(|mark| mark.made);
-        // What has no mark was not taken out later than any that is folded.
-        let wrote = mark.map_or(node.bag.held().folded, |mark| mark.wrote());
         if !self.is_new_here(id) {
             let grasp = was.as_ref().and_then(|it| self.grasp(id, what, it));
             self.puts.push(Put::Value {
                 node: Was::of(node),
                 what: what.to_owned(),
                 since: made,
-                wrote: Some(wrote),
+                wrote: Some(Self::wrote(node, what)),
+                left: None,
                 holds: grasp.into_iter().collect(),
                 place: node.place_of(what),
                 stands: (what == "fills").then(|| self.standing(node)).flatten(),
@@ -696,7 +699,7 @@ impl Draft {
             by: self.by,
             made: self.revision,
             shaped: None,
-            stood: None,
+            back: None,
         };
         let marks = kinds::each(&props).map(|(what, _)| (what, mark));
         let marks = marks.chain([("place".to_owned(), mark)]).collect();
@@ -723,6 +726,8 @@ impl Draft {
         let node = node.naming();
         self.records_alone(Put::Remove {
             nodes: vec![Was::of(&node)],
+            wrote: BTreeMap::new(),
+            left: BTreeMap::new(),
         });
         self.writes += 1;
         self.fresh.insert(id.clone());
@@ -739,7 +744,7 @@ impl Draft {
         let mut told = BTreeSet::new();
         for piece in &mut pieces {
             piece.puts.retain_mut(|put| match put {
-                Put::Remove { nodes } => {
+                Put::Remove { nodes, .. } => {
                     // Those that an undo brought back are told all together.
                     let [node] = &nodes[..] else {
                         return true;
@@ -755,7 +760,43 @@ impl Draft {
             });
         }
         pieces.retain(|piece| !piece.puts.is_empty());
+        for put in pieces.iter_mut().flat_map(|piece| &mut piece.puts) {
+            self.leaves(put);
+        }
         pieces
+    }
+
+    /// Writes down of what `put` is about which revision wrote what the batch
+    /// leaves there: itself, or for what an undo put back the one that had.
+    fn leaves(&self, put: &mut Put) {
+        let wrote = |was: &Was, what: &str| {
+            let node = self.doc.get(&was.id)?;
+            Some(Self::wrote(node, what))
+        };
+        match put {
+            Put::Value {
+                node, what, left, ..
+            } => *left = wrote(node, what),
+            Put::Place { node, left, .. } => *left = wrote(node, "place"),
+            Put::Restore { nodes, left } => {
+                let again = nodes.iter().filter_map(|it| {
+                    let id = &it.node.id;
+                    Some((id.clone(), *self.again.get(id)?))
+                });
+                *left = again.collect();
+            }
+            Put::Remove { nodes, wrote, left } => {
+                let back = || nodes.iter().filter(|it| self.restored.contains(&it.id));
+                let went = |it: &Was| {
+                    let went = self.doc.went.get(&(it.id.clone(), it.made))?;
+                    Some((it.id.clone(), *went))
+                };
+                *wrote = back().filter_map(went).collect();
+                let written =
+                    back().filter_map(|it| Some((it.id.clone(), self.doc.get(&it.id)?.written())));
+                *left = written.collect();
+            }
+        }
     }
 
     /// The outermost of those that the batch added and that the node `id`, one
@@ -791,7 +832,8 @@ impl Draft {
                 node: Was::of(node),
                 inside: container.map(Was::of),
                 order: node.order,
-                wrote: node.mark("place").map(Mark::wrote),
+                wrote: Some(Self::wrote(node, "place")),
+                left: None,
             });
         }
         let made = node.made;
@@ -868,7 +910,11 @@ impl Draft {
             .filter_map(|id| Snapshot::of(self, id))
             .collect();
         if !snapshots.is_empty() {
-            self.records_alone(Put::Restore { nodes: snapshots });
+            let left = BTreeMap::new();
+            self.records_alone(Put::Restore {
+                nodes: snapshots,
+                left,
+            });
         }
         self.writes += goes.len();
         for id in goes.iter().rev() {
