@@ -481,10 +481,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** How it goes with what was asked of the person's Aqua alone. A turn that was begun before it is of something else. */
   function says({ message, thread: of }: Asked): string {
-    const turn = elsewhere?.thread.state.turn;
     const on = dayIn(of);
     const where = on === day() ? "Today" : `your thread of ${dateOf(on)}`;
-    switch (turn && givenAt(turn.id) >= givenAt(message) ? turn.state : "working") {
+    switch (elsewhere?.thread.since(givenAt(message))?.state) {
       case "answered": return `Your Aqua has answered you in ${where}.`;
       case "waiting": return `Your Aqua is waiting for you in ${where}.`;
       case "failed": return `Your Aqua could not answer you. You see why in ${where}.`;

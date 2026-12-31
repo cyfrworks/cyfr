@@ -1141,6 +1141,9 @@ test("a shared thread says how it goes with what was asked there of one's Aqua a
     turns(seq, state);
     assert.equal(line(), `${words}Open it`);
   }
+  // An older one that waited at a card goes on after it, and is no news of this.
+  turns(13, "working", asked - 1);
+  assert.equal(line(), "Your Aqua has answered you in Today.Open it");
   // It is the same button all along, and keeps the keyboard. Nothing of it is among what everyone reads, or can be stopped here.
   assert.deepEqual([at.body.button("Open it") === way, at.body.button("Stop").hidden, (at.body.classed("said")[0] as Page).children.length], [true, true, 0]);
   // It stands there still as its person comes back, and says the day once that is over.

@@ -114,6 +114,10 @@ arca::statements! { AquaTables;
     // said after it is.
     HOLD_MESSAGE = update aqua_messages set "waits = :waits"
         where "thread_id = :thread AND seq = :seq";
+    // The first that its person said since, to be answered.
+    SAID_SINCE = query "SELECT m.* FROM own_aqua_messages m
+        WHERE m.thread_id = :thread AND m.seq > :answered AND m.author = 'person'
+        ORDER BY m.seq LIMIT 1";
     FIRST_WAITING = query "SELECT m.* FROM own_aqua_messages m
         WHERE m.thread_id = :thread AND m.waits = 1 ORDER BY m.seq LIMIT 1";
     // A stop holds all of that back too.
@@ -172,6 +176,11 @@ arca::statements! { AquaTables;
     SETTLED_TURNS = query "SELECT t.* FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.live = 0 AND t.settled_call IS NOT NULL
         ORDER BY t.asked";
+    // Those that ended at a card which nobody has settled, the last first.
+    TURNS_AT_CARDS = query "SELECT t.* FROM own_aqua_turns t
+        WHERE t.thread_id = :thread AND t.live = 0 AND t.ended = 'waiting'
+            AND t.settled_call IS NULL
+        ORDER BY t.asked DESC LIMIT :limit";
     OPEN_FENCE = query "SELECT t.fence, t.read_scopes, t.thread_id, t.beside, t.standing_id,
             t.record
         FROM own_aqua_turns t WHERE t.turn_id = :turn AND t.live = 1";
@@ -227,7 +236,10 @@ arca::statements! { AquaTables;
         where "turn_id = :turn AND seq = :seq";
     NOTE_CARD = update aqua_steps set "card_id = :card_id"
         where "turn_id = :turn AND seq = :seq";
-    STEP_OF_CARD = query "SELECT s.* FROM own_aqua_steps s WHERE s.card_id = :card";
+    // The last that waits there: a call that is made again may wait at the
+    // card it had.
+    STEP_OF_CARD = query "SELECT s.* FROM own_aqua_steps s WHERE s.card_id = :card
+        ORDER BY s.seq DESC LIMIT 1";
     // Of a turn that goes on: one that ended waits for nothing. They are
     // few, and each finds its own steps, however many there ever were.
     STEP_OF_RUN = query "SELECT s.* FROM own_aqua_turns t

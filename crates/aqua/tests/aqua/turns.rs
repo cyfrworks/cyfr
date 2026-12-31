@@ -853,7 +853,7 @@ pub(crate) fn ended(answer: &serde_json::Value) -> Result<RunState, Refusal> {
 }
 
 /// What the model reagent answers when the model says `content`.
-fn model(content: &serde_json::Value) -> serde_json::Value {
+pub(crate) fn model(content: &serde_json::Value) -> serde_json::Value {
     json!({ "ok": {
         "model": "m",
         "content": content,

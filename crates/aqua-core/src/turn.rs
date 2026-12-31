@@ -355,6 +355,8 @@ pub struct TurnState {
     pub offered: ToolList,
     /// Everything it drew on. It only grows.
     pub read_scopes: ScopeSet,
+    /// The calls that are out. Of a turn that ended at a card, those that
+    /// wait at one.
     pub pending: Vec<PendingCall>,
     pub held: Option<HeldWrite>,
     pub budget: TurnBudget,
@@ -508,6 +510,9 @@ pub enum TurnEvent {
         widening: Widening,
     },
     ScheduleFired(ScheduleNote),
+    /// Something else goes on in its thread while it waits at its cards: it
+    /// ends there, and each of them waits for its person still.
+    SetAside,
     Stop(StopReason),
     /// It cannot be carried on, for this, and nobody stopped it.
     Failed(Refusal),
@@ -697,6 +702,7 @@ impl TurnState {
         let (idle, asked) = (self.phase == Phase::Idle, self.phase == Phase::AwaitBrain);
         match event {
             TurnEvent::Stop(_) => self.end(EndReason::Stopped),
+            TurnEvent::SetAside if self.phase == Phase::AwaitCard => self.end(EndReason::Waiting),
             TurnEvent::Failed(why) => self.end(EndReason::Failed(why)),
             TurnEvent::Timeout(TimerId::Turn) => self.end(EndReason::Timeout),
             TurnEvent::Timeout(TimerId::Brain) if asked => self.end(EndReason::Timeout),
@@ -726,7 +732,8 @@ impl TurnState {
             TurnEvent::CardSettled { call, outcome } => self.settled(&call, outcome),
             TurnEvent::WriteHeld { call, widening } => self.holds(&call, widening),
             TurnEvent::Recovered(steps) => self.recovered(steps),
-            TurnEvent::Timeout(TimerId::Brain)
+            TurnEvent::SetAside
+            | TurnEvent::Timeout(TimerId::Brain)
             | TurnEvent::UserMessage(_)
             | TurnEvent::ScheduleFired(_)
             | TurnEvent::BrainDrew(_)
@@ -738,7 +745,8 @@ impl TurnState {
 
     fn end(&mut self, why: EndReason) -> Vec<Decision> {
         self.phase = Phase::Ended(why.clone());
-        self.pending.clear();
+        let waits = why == EndReason::Waiting;
+        self.pending.retain(|it| waits && it.card.is_some());
         self.held = None;
         self.saying = Delta::default();
         self.answering = false;
@@ -997,47 +1005,48 @@ impl TurnState {
         vec![Decision::RequestScopeCard(widening)]
     }
 
-    /// A turn that ended at a card nobody watched goes on from what was
-    /// said, now that the card is settled: the call that waited is made
-    /// again, or the brain is told no. Whatever else was out then was not
-    /// done.
+    /// A turn that ended at a card goes on from what was said, now that the
+    /// card is settled: the call that waited is made again, or the brain is
+    /// told no. So is each that waited at another card, which waits at that
+    /// one again or hears what became of it. Whatever else was out then was
+    /// not done.
     fn goes_on_from(&mut self, call: &CallId, outcome: Settlement) -> Vec<Decision> {
+        let waited = std::mem::take(&mut self.pending);
         let left: Vec<ToolCall> = self
             .transcript
             .last_calls()
             .filter(|(_, came)| !came)
             .map(|(call, _)| call.clone())
             .collect();
-        let mut again = None;
+        let mut again = Vec::new();
         for asked in left {
-            let dropped = if asked.id != *call {
-                Some(DROPPED)
-            } else if let Some(why) = outcome.refusal() {
-                Some(why)
-            } else {
-                match self.decision(&asked) {
-                    Ok(decision) => {
-                        again = Some((asked.clone(), decision));
-                        None
-                    }
-                    Err(why) => Some(why),
+            let is_it = asked.id == *call;
+            let made = match outcome.refusal() {
+                Some(why) if is_it => Err(why),
+                _ if is_it || waited.iter().any(|it| it.call.id == asked.id) => {
+                    self.decision(&asked)
                 }
+                _ => Err(DROPPED),
             };
-            if let Some(why) = dropped {
-                self.transcript.0.push(Message::Tool {
+            match made {
+                Ok(decision) => {
+                    self.pending.push(PendingCall {
+                        call: asked,
+                        card: None,
+                    });
+                    again.push(decision);
+                }
+                Err(why) => self.transcript.0.push(Message::Tool {
                     call: asked.id,
                     outcome: ToolOutcome::Refused(why),
-                });
+                }),
             }
         }
-        match again {
-            Some((call, decision)) => {
-                self.pending.push(PendingCall { call, card: None });
-                self.phase = Phase::AwaitTool;
-                vec![decision]
-            }
-            None => self.ask(),
+        if again.is_empty() {
+            return self.ask();
         }
+        self.phase = Phase::AwaitTool;
+        again
     }
 
     /// The home opened again on this turn. What a step came to and the turn

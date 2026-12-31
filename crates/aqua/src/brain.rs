@@ -100,7 +100,7 @@ fn model_input(
 /// An individually oversized message still gets its own turn and refusal.
 pub(crate) fn pending_count(
     messages: &[Message],
-    context: Option<&Message>,
+    context: &[Message],
     offered: &ToolList,
     model: &Model,
     who: &Crewed,
@@ -110,9 +110,7 @@ pub(crate) fn pending_count(
     while first < last {
         let count = (first + last).div_ceil(2);
         let mut transcript = messages[..count].to_vec();
-        if let Some(context) = context {
-            transcript.insert(count - 1, context.clone());
-        }
+        transcript.splice(count - 1..count - 1, context.iter().cloned());
         let request = BrainRequest {
             transcript: Transcript(transcript),
             tools: offered.clone(),

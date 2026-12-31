@@ -948,6 +948,41 @@ fn a_turn_nobody_watches_ends_at_a_card_and_goes_on_from_it_when_it_is_settled()
     }
 }
 
+/// Something else goes on in its thread while a turn waits at two cards: it
+/// ends there, and goes on once one of them is settled. What waited at the
+/// other is asked about again, and is not told as undone.
+#[test]
+fn a_turn_that_is_set_aside_goes_on_with_all_that_waited_for_its_person() {
+    let calls = [call("c1"), call("c2"), call("c3")].map(TurnEvent::BrainToolCall);
+    let (state, _) = after(asked(), calls.into_iter().chain([asked_all()]));
+    // While it does anything itself there is nothing to be set aside.
+    assert_eq!(step(&state, TurnEvent::SetAside), (state.clone(), vec![]));
+    let raised = [raised("c1", 1), raised("c2", 2), came("c3", scope(1))];
+    let (state, _) = after(state, raised);
+    assert_eq!(state.phase, Phase::AwaitCard);
+    let (ended, decided) = step(&state, TurnEvent::SetAside);
+    assert_eq!(decided, [Decision::EndTurn(EndReason::Waiting)]);
+    assert_eq!(ended.phase, Phase::Ended(EndReason::Waiting));
+
+    let from = TurnState {
+        phase: Phase::Idle,
+        ..ended
+    };
+    for (outcome, again) in [
+        (Settlement::Allowed, vec!["c1", "c2"]),
+        (Settlement::Denied, vec!["c2"]),
+        (Settlement::Unanswered, vec!["c2"]),
+    ] {
+        let (state, decided) = step(&from, settled("c1", outcome));
+        let made: Vec<_> = again
+            .iter()
+            .map(|it| Decision::CallTool(call(it)))
+            .collect();
+        assert_eq!((decided, &state.phase), (made, &Phase::AwaitTool));
+        assert!(state.pending.iter().all(|it| it.card.is_none()));
+    }
+}
+
 fn record(decision: Decision, outcome: Option<ToolOutcome>, repeatable: bool) -> StepRecord {
     StepRecord {
         decision,
@@ -1393,6 +1428,7 @@ fn any_event() -> impl Strategy<Value = TurnEvent> {
         Just(said("Hello.")),
         Just(TurnEvent::BrainDone(BrainEnd::Failed(WHY))),
         Just(STOP),
+        Just(TurnEvent::SetAside),
         Just(TurnEvent::Timeout(TimerId::Turn)),
         Just(TurnEvent::Timeout(TimerId::Brain)),
     ];
@@ -1491,7 +1527,10 @@ proptest! {
                 Phase::AwaitTool => prop_assert!(!at_card),
                 Phase::AwaitCard => prop_assert!(at_card),
                 Phase::Ended(why) => {
-                    prop_assert!(next.pending.is_empty() && next.held.is_none());
+                    // What waits at a card outlasts a turn that ends there.
+                    let waits = *why == EndReason::Waiting;
+                    let mut left = next.pending.iter();
+                    prop_assert!(left.all(|it| waits && it.card.is_some()) && next.held.is_none());
                     let ends = decided.iter().filter(|it| matches!(it, Decision::EndTurn(_)));
                     let first = !matches!(state.phase, Phase::Ended(_));
                     prop_assert_eq!(ends.count(), usize::from(first));
