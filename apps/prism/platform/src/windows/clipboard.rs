@@ -24,7 +24,7 @@ pub fn copy(text: &str) -> io::Result<()> {
     // A line ends here with both characters.
     let text = text.replace("\r\n", "\n").replace('\n', "\r\n");
     let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
-    put(&units).map_err(io::Error::from)
+    put(&units).map_err(|why| io::Error::other(why.message()))
 }
 
 fn put(units: &[u16]) -> Result<()> {
