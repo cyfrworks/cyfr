@@ -26,6 +26,7 @@ import { fileURLToPath } from "node:url";
 
 import { theirs, until } from "../../web/prism/test/browser.mjs";
 import { machine } from "./machine.mjs";
+import { TOO_SLOW } from "./stores.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 /** Where the browser that has the passkey is asked, on this computer alone. */
@@ -127,11 +128,30 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
     const { hand } = person;
     browser = spawn(system.chrome, ["--headless=new", `--remote-debugging-port=${DEVTOOLS.split(":")[1]}`, `--user-data-dir=${join(scratch, "browser")}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: "ignore" });
     let pictured = 0;
+    /** What was pressed last. */
+    let pressed;
     const desk = {
       /** Its homes run on processors that are emulated. */
       isEmulated: true,
-      sees: (what, of = "prism") => hand("sees", of, what),
-      presses: (role, called, of = "prism") => hand("presses", of, role, called),
+      /**
+       * They look for `what`. A home whose processors are emulated may be too
+       * slow for what they asked for last. Then it says so, and they press for
+       * it again.
+       */
+      async sees(what, of = "prism") {
+        for (let tries = 1; ; tries++) {
+          try {
+            return await hand("sees", of, what);
+          } catch (why) {
+            if (tries === 3 || !(await hand("shows", of)).includes(TOO_SLOW)) throw why;
+            await hand("presses", ...pressed);
+          }
+        }
+      },
+      presses(role, called, of = "prism") {
+        pressed = [of, role, called];
+        return hand("presses", ...pressed);
+      },
       types: (role, called, words) => hand("types", "prism", role, called, words),
       /** Answers the card that stands with `label`, once its end has been read. */
       async answers(label) {
@@ -165,6 +185,8 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
         };
         return { page, passkeys };
       },
+      /** What the system starts is in front, whoever had it started. */
+      starts: () => desk.opens(),
       /** The page that the app had the system's browser open. */
       async signsIn(where, credentials) {
         await system.lets?.(desk);

@@ -715,12 +715,13 @@ await proof(async (keep) => {
     for (const type of ["mousePressed", "mouseReleased"]) await page.devtools("Input.dispatchMouseEvent", { type, x: x + width / 2, y: y + from + height / 2, button: "left", clickCount: 1 });
   };
   await page.call(APP, () => document.querySelector(".cv-world-ground").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", cancelable: true })));
-  // It is gone to in so many frames, which take this browser far longer.
-  await page.call(APP, () => new Promise((resolve) => {
-    let left = 60;
-    const next = () => (--left > 0 ? requestAnimationFrame(next) : resolve());
+  // It is gone to in so many frames, which take this browser far longer: on a slow computer longer than any one call is waited for.
+  await page.call(APP, () => {
+    globalThis.framesLeft = 60;
+    const next = () => void (--globalThis.framesLeft > 0 && requestAnimationFrame(next));
     next();
-  }));
+  });
+  await until("the way to the newest message", () => page.call(APP, () => globalThis.framesLeft <= 0), 60_000);
   await pressAt();
   await page.waitFor(APP, "the panel of what the pointer pressed", () => document.querySelector(".cv-world-panel:not([hidden]) h3") !== null);
   step("a control in the world's panel is the node's own and acts in the home, an item is pointed at in the chat, and a press of the pointer opens what it meets");
@@ -942,4 +943,4 @@ await proof(async (keep) => {
   const expected = /favicon\.ico|focus-without-user-activation|probe\/docs/;
   assert.deepEqual(page.troubles.filter((trouble) => !expected.test(trouble)), [], "no error of Prism's own");
   console.log(`\n${passed} steps passed`);
-}, 120_000);
+}, 240_000);

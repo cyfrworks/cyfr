@@ -32,8 +32,10 @@ mount --bind "$at/locus" /locus
 mount --bind "$at/locus/public" /run/cyfr-locus
 
 # The world's names lead to an address of this home's alone, and from there to
-# the host.
-world=127.0.1.$((nth + 1))
+# the host. It is a private one, which a home sends to where its operator says
+# so, and not the machine's own, which it never sends to.
+world=10.0.3.$((nth + 1))
+ip address add "$world/32" dev lo
 { echo '127.0.0.1 localhost'; sed "s/^/$world /" "$told/names"; } >"$at/hosts"
 mount --bind "$at/hosts" /etc/hosts
 socat "TCP-LISTEN:443,bind=$world,fork,reuseaddr" "TCP:10.0.2.2:$(cat "$told/outside")" &
@@ -51,5 +53,11 @@ while :; do
   group=$teller as $teller /built/cyfr-teller --dir /teller --socket /run/teller/teller.sock --home-uid $cyfrd --locus-identities /run/cyfr-locus/locus.json || code=$?
   echo "ended with $code"
 done 2>&1 | says teller &
-# What it writes its state to is the home's own user's, as it asks.
-as $cyfrd sh -c '/built/cyfrd serve --description /run/home/description.json 5>&1 2>&1 | cat' | says cyfrd
+# A home that did nothing for 14 s gives itself up, as where the whole machine
+# is put away and brought back, and whoever keeps it starts it again. What it
+# writes its state to is the home's own user's, as it asks.
+while :; do
+  as $cyfrd sh -c '/built/cyfrd serve --description /run/home/description.json 5>&1 2>&1 | cat'
+  echo "ended"
+  sleep 1
+done | says cyfrd

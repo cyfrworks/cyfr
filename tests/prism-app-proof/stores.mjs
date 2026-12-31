@@ -5,6 +5,9 @@
 
 import { until } from "../../web/prism/test/browser.mjs";
 
+/** What the app says of a change that its home was too slow for. */
+export const TOO_SLOW = "That took too long.";
+
 /** Has its person fill in the form for the credential `name`, and send it. */
 export async function asks(desk, name, secret) {
   await desk.presses("button", "Add a credential");
@@ -27,9 +30,12 @@ export async function stores(desk, name, secret, said) {
     await desk.isThere();
     const [, how] = await until("how it ended", async () => /^heading: (Stored|That was not done)$/m.exec(await desk.shows()));
     const why = await desk.shows();
+    // The window that asks has the keyboard again as the system's question
+    // goes. Where it has not, a press only brings it to the front.
     await desk.presses("button", "Close");
+    await until("what says so to close by one press", async () => !new RegExp(`^heading: ${how}$`, "m").test(await desk.shows()));
     if (how === "Stored") return;
-    if (!desk.isEmulated || tries === 3 || !why.includes("That took too long.")) throw new Error(`${name} was not stored: ${why.slice(0, 400)}`);
+    if (!desk.isEmulated || tries === 3 || !why.includes(TOO_SLOW)) throw new Error(`${name} was not stored: ${why.slice(0, 400)}`);
     said("the emulated home was too slow for that, and its person does it again");
   }
 }

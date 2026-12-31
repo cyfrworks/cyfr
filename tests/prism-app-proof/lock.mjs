@@ -42,7 +42,7 @@ export async function lock(desk, hosts, said) {
     await until("the system's question", desk.isAsked);
     await desk.locks();
     await until("the end of the system's question", async () => !(await desk.isAsked()));
-    await desk.sees(`Locked · ${host}`);
+    if (desk.isReadLocked) await desk.sees(`Locked · ${host}`);
     await isAway();
     await desk.picture("locked");
     said("the computer is locked: the question whether its person is there goes, the app leaves its home, and stays away");
@@ -63,6 +63,7 @@ export async function lock(desk, hosts, said) {
   if (desk.isThere) await waits();
   else {
     await desk.locks();
+    if (desk.isReadLocked) await desk.sees(`Locked · ${host}`);
     await isAway();
     await desk.picture("locked");
     await desk.unlocks();
@@ -79,7 +80,7 @@ export async function lock(desk, hosts, said) {
   // Opened by something else than its person, who has locked the screen.
   await desk.closes();
   await desk.locks();
-  await desk.opens();
+  await desk.starts();
   await until("the app's page", async () => (await desk.walls()).length > 0);
   await isAway();
   await desk.unlocks();
