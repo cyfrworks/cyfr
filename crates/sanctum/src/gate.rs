@@ -798,6 +798,9 @@ pub(crate) struct Basis {
     /// cannot be read still has that: nothing keeps a person from ending
     /// what is theirs.
     pub(crate) reduces: bool,
+    /// Whether it is a right to what is the home's own, which its person has
+    /// for as long as they administer the home.
+    pub(crate) of_the_home: bool,
 }
 
 impl Basis {
@@ -1036,8 +1039,9 @@ pub(crate) trait Judge:
     fn administers(&self, rows: &Rows<'_, '_>, found: &Found) -> Result<bool, Refusal>;
 
     /// Whether what `basis` stood on still stands, as `rows` have it: the
-    /// rows it was found by, and its session's own. That its owner holds an
-    /// attempt or a step open is the Gate's to ask.
+    /// rows it was found by, its session's own, and that its person
+    /// administers the home where it is a right to the home's own. That its
+    /// owner holds an attempt or a step open is the Gate's to ask.
     fn stands(&self, rows: &Rows<'_, '_>, basis: &Basis) -> Result<StandingRev, Refusal>;
 }
 
@@ -1152,13 +1156,13 @@ impl Core {
 
     /// What `caller`'s right stands on, which is so in `tx`: the rows that
     /// were found there, the session it calls in and the attempt or the
-    /// step it is.
+    /// step it is, for what is declared to reach `scope`.
     fn stands(
         &self,
         tx: &ReadTx<'_>,
         caller: &Caller,
         found: Found,
-        reduces: bool,
+        (scope, reduces): (ScopeClass, bool),
     ) -> Result<Basis, Refusal> {
         let basis = Basis {
             found,
@@ -1167,6 +1171,7 @@ impl Core {
             execution: caller.execution(),
             taking: None,
             reduces,
+            of_the_home: scope == ScopeClass::Home,
         };
         self.enter(tx, &basis).map(drop)?;
         Ok(basis)
@@ -1190,6 +1195,7 @@ impl Core {
             execution: Some(claim),
             taking: None,
             reduces: false,
+            of_the_home: false,
         })
     }
 
@@ -1469,7 +1475,7 @@ impl Gate {
             let found = core.judge.admit(&core, tx, O::DECL, &asked)?;
             let rows = core.rows(tx);
             let reduces = room::only_takes_away(&core, &rows, O::DECL, &found, &said)?;
-            let basis = core.stands(tx, &asked.caller, found, reduces)?;
+            let basis = core.stands(tx, &asked.caller, found, (O::DECL.scope, reduces))?;
             let earlier = match asked.idem.as_ref().filter(|_| asked.once) {
                 Some(idem) => holder(&core, &rows, found.person, idem.as_str(), tx.now().0)?,
                 None => Holder::Nobody,
@@ -1672,7 +1678,7 @@ impl Gate {
         let (core, asked) = (self.core.clone(), met.clone());
         let found = self.core.store.read(move |tx| {
             let found = core.judge.open(&core, tx, S::DECL, &asked)?;
-            core.stands(tx, &asked.caller, found, false)
+            core.stands(tx, &asked.caller, found, (S::DECL.scope, false))
         });
         let basis = found.await?;
         Ok((subject, basis, revoked.ok_or(NOBODY)?, reach))

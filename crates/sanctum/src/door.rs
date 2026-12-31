@@ -5,25 +5,28 @@
 //! ends when someone is let in no more.
 //!
 //! An administrator keeps the door, the invitations and the home's
-//! settings, and erases what someone who was removed left behind. None of
+//! settings, and erases what someone who was removed left behind. Whoever
+//! asks for any of it is held to that they administer the home in each
+//! transaction that enters by their call (`Judge::stands`). None of
 //! it opens anyone's athanor: whoever administers a home is handed no grant
 //! and no seat by doing so.
 
 use std::sync::Arc;
 
-use arca::{Tx, WriteTx};
+use arca::WriteTx;
 use prima::digest::Digest;
 use prima::identity::Identifier;
-use prima::{AthanorId, Class, Operation, PersonId, Reason, Refusal};
+use prima::op::ScopeClass;
+use prima::{AthanorId, Class, OpName, Operation, PersonId, Reason, Refusal};
 
 use crate::events::{StandingChange, StandingChanged, standing_changed};
-use crate::gate::NOWHERE;
-use crate::ops::DoorAllowAnswer;
+use crate::handlers::SERVES;
+use crate::ops::{DoorAllowAnswer, VaultPut};
 use crate::people::{self, Drawn, draw};
 use crate::purge::{self, RETENTION_MS};
-use crate::rows::{AthanorRow, AthanorState, CardState, Door, DoorRow, PersonRow};
+use crate::rows::{AthanorRow, AthanorState, CardRow, CardState, Door, DoorRow, PersonRow};
 use crate::tables::RowsMut;
-use crate::{Admitted, Core, Repeat, deck, entropy, shared_threads, standings};
+use crate::{Core, deck, entropy, shared_threads, standings};
 
 /// How long an invitation waits for whoever it is for.
 pub(crate) const INVITATION_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
@@ -70,30 +73,6 @@ const NO_INVITATION: Refusal = Refusal::new(
 pub(crate) fn account(text: &str) -> Result<String, Refusal> {
     let identifier = Identifier::parse(text).ok_or(NOT_AN_ACCOUNT)?;
     Ok(identifier.to_string())
-}
-
-/// The caller of a call that administers the home, if they still do in
-/// `tx`: their right is read again there, and so is that they administer.
-/// Whoever does not is told what anyone is of what is not there.
-pub(crate) fn administrator<'x, O: Operation>(
-    core: &Core,
-    tx: &impl Tx<'x>,
-    call: &Admitted<O>,
-) -> Result<PersonRow, Refusal> {
-    drop(call.enter(tx)?);
-    let row = core.rows(tx).person(call.person())?;
-    row.filter(PersonRow::administers).ok_or(NOWHERE)
-}
-
-/// The same for a call that is made again under its key.
-pub(crate) fn administrator_again<'x, O: Operation>(
-    core: &Core,
-    tx: &impl Tx<'x>,
-    call: &Repeat<O>,
-) -> Result<PersonRow, Refusal> {
-    call.stands(tx)?;
-    let row = core.rows(tx).person(call.person())?;
-    row.filter(PersonRow::administers).ok_or(NOWHERE)
 }
 
 /// Writes the rule of the door for `account`, in the place of any other. One
@@ -243,9 +222,25 @@ pub(crate) fn depart(core: &Arc<Core>, tx: &WriteTx<'_>, id: PersonId) -> Result
     Ok(())
 }
 
+/// Whether `card` asks its person to sign for what only an administrator may
+/// do: what is the home's own, or a client at a provider, which serves
+/// everyone.
+fn is_an_administrators(core: &Core, card: &CardRow) -> Result<bool, Refusal> {
+    let asked = OpName::parse(&card.asker).and_then(|name| core.catalog.operation(&name));
+    Ok(match asked {
+        Some(decl) if decl.name == VaultPut::NAME => {
+            let (_, record) = deck::signing(card)?;
+            record.preview.details.contains_key(SERVES)
+        }
+        Some(decl) => decl.scope == ScopeClass::Home,
+        None => false,
+    })
+}
+
 /// Makes the person of `named` an administrator, or one no more: the
-/// invitations they gave that nobody has used are taken back with it. The
-/// home keeps one at least.
+/// invitations they gave that nobody has used are taken back with it, and so
+/// are the cards that wait for what they may do no more. The home keeps one
+/// at least.
 pub(crate) fn administers(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
@@ -259,13 +254,20 @@ pub(crate) fn administers(
         return Err(LAST_ADMINISTRATOR);
     }
     if person.administrator != administers {
+        // What they have open is theirs either way and goes on. What is the
+        // home's own asks this of the row each time (`Judge::stands`).
         person.administrator = administers;
-        // What they were admitted to before stands on the row as it was.
-        person.rev += 1;
         rows.set_person(&person)?;
         if !administers {
             rows.drop_invitations_of(person.id)?;
-            core.rights.end_person(tx, person.id);
+            if let Some(athanor) = rows.athanor_of(person.id)? {
+                for mut card in rows.cards_waiting(athanor.id)? {
+                    if is_an_administrators(core, &card)? {
+                        card.state = CardState::Withdrawn;
+                        deck::close(&rows, &mut card)?;
+                    }
+                }
+            }
             // Whoever was joining by an invitation of theirs joins no more.
             core.link.changed(tx);
         }

@@ -638,10 +638,8 @@ async fn a_home_keeps_one_administrator() {
         json!({ "promoted": { "account": bobs, "person": person } })
     );
 
-    // His session was opened before: he signs in again, and administers.
-    let people = home.sanctum.people();
-    let opened = people.sign_in(signed(&home, &bob()).await).await.unwrap();
-    let bob_admin = caller_of(&home, opened).await;
+    // He administers in the session he had opened before.
+    let bob_admin = bob_here;
     assert_eq!(
         door(&home, &bob_admin, "people")
             .await
@@ -682,6 +680,132 @@ async fn a_home_keeps_one_administrator() {
         )),
         unknown
     );
+}
+
+/// Whoever is made an administrator, by a setup link or by another, and
+/// whoever is one no more goes on with all they have open: what they read,
+/// what they asked for of their own, what works for them and their session.
+#[tokio::test]
+async fn what_someone_has_open_goes_on_as_they_come_to_administer_the_home_and_as_they_cease_to() {
+    let home = home();
+    let admin = home.alice().await;
+    let bob_here = bob_joins(&home, &admin).await;
+    let (sanctum, him) = (&home.sanctum, person_of(&bob_here));
+    let subject = RawSubject(serde_json::value::to_raw_value(&json!({})).unwrap().into());
+    let gate = sanctum.gate();
+    let stream = gate.open::<SystemCards>(&bob_here, subject).await.unwrap();
+    let call = gate.admit::<Probe>(&bob_here, raw(json!({}))).await;
+    let open = Arc::new((stream, call.unwrap()));
+    let works = sanctum.watch_execution(him, None);
+    let goes_on = async |administers: bool| {
+        let held = open.clone();
+        let read = sanctum.store().read(move |tx| {
+            let (stream, call) = &*held;
+            stream.read(tx)?;
+            call.administers(tx)
+        });
+        assert_eq!(read.await, Ok(administers));
+        assert!(!open.0.revoked().is_cancelled() && !works.is_cancelled());
+        assert_eq!(asks(&home, &bob_here).await, Ok(()));
+    };
+    let made = async |administers: bool| {
+        let sanctum = sanctum.clone();
+        let made = home.sanctum.store().write(Lane::Normal, move |tx| {
+            testing::administers(&sanctum, tx, him, administers)
+        });
+        made.await.unwrap();
+    };
+    goes_on(false).await;
+
+    let token = sanctum.mint_setup_token().await.unwrap();
+    let people = sanctum.people();
+    people
+        .setup(signed(&home, &bob()).await, &token)
+        .await
+        .unwrap();
+    goes_on(true).await;
+    demotes(&home, &admin, &bob()).await;
+    goes_on(false).await;
+    made(true).await;
+    goes_on(true).await;
+    made(false).await;
+    goes_on(false).await;
+}
+
+/// What is the home's own is entered while whoever asks administers it, as the
+/// transaction that enters has it, whichever crate asks for it there and
+/// whether the call is its first or is made again.
+#[tokio::test]
+async fn a_call_for_the_homes_own_is_over_once_its_person_administers_the_home_no_more() {
+    let home = home();
+    let admin = home.alice().await;
+    let bob_admin = bob_administers(&home, &admin).await;
+    let him = person_of(&bob_admin);
+    let (gate, store) = (home.sanctum.gate(), home.sanctum.store());
+    let over = Err("right_ended".to_owned());
+    let entered =
+        |entered: Result<(), Refusal>| entered.map_err(|why| why.reason.as_str().to_owned());
+
+    let reads = gate.admit::<SettingsGet>(&bob_admin, raw(json!({}))).await;
+    let reads = Arc::new(reads.unwrap());
+    let enters = async || {
+        let call = reads.clone();
+        entered(store.read(move |tx| call.enter(tx).map(drop)).await)
+    };
+    assert_eq!(enters().await, Ok(()));
+    demotes(&home, &admin, &bob()).await;
+    assert_eq!(enters().await, over);
+
+    // The same of a call that is made again under its key.
+    let made = |administers: bool| {
+        let sanctum = home.sanctum.clone();
+        home.sanctum.store().write(Lane::Normal, move |tx| {
+            testing::administers(&sanctum, tx, him, administers)
+        })
+    };
+    made(true).await.unwrap();
+    let account = json!({ "account": alice().identifier });
+    let promotes = async |call: RawCall| {
+        call!(
+            home,
+            &bob_admin,
+            DoorPromote,
+            DoorHandlers::promote / promote_repeat,
+            call
+        )
+    };
+    let card = asked(promotes(keyed("once", account.clone())).await);
+    answer(home.signs(&bob_admin, &bob(), card).await);
+    let mut call = keyed("once", account);
+    call.confirmation = Some(card);
+    answer(promotes(call.clone()).await);
+    let (sanctum, came) = (home.sanctum.clone(), Arc::new(Mutex::new(Vec::new())));
+    let told = came.clone();
+    let again = gate.answer::<DoorPromote>(
+        &bob_admin,
+        call,
+        |_| Box::pin(async { panic!("it was done") }),
+        move |call| {
+            Box::pin(async move {
+                let call = Arc::new(call);
+                for administers in [true, false] {
+                    let (held, by) = (sanctum.clone(), call.clone());
+                    let made = sanctum.store().write(Lane::Normal, move |tx| {
+                        testing::administers(&held, tx, him, administers)
+                    });
+                    made.await?;
+                    let entered = sanctum.store().read(move |tx| by.enter(tx).map(drop));
+                    let entered = entered.await;
+                    told.lock().unwrap().push(entered);
+                }
+                Err(sanctum::Repeat::<DoorPromote>::unanswerable())
+            })
+        },
+    );
+    again.await.unwrap_err();
+    let came = std::mem::take(&mut *came.lock().unwrap());
+    let came: Vec<_> = came.into_iter().map(entered).collect();
+    assert_eq!(came, [Ok(()), over]);
 }
 
 #[tokio::test]
