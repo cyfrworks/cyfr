@@ -668,6 +668,22 @@ test("what a person may keep is read and typed in gigabytes, and goes back to th
   };
   for (const [text, bytes] of [["9007199.254740988", 9_007_199_254_740_988], ["0.1", 100_000_000], [".5", 500_000_000], ["5.", 5_000_000_000], ["1.2300000000000", 1_230_000_000], ["0", 0]] as const) assert.equal(await typed(text), bytes, text);
   for (const text of ["0.0000000001", "1e3", "-1", "."]) assert.equal(await typed(text), "Say how many gigabytes in digits, with nine at the most behind the point.", text);
+  // A browser says nothing of what it cannot read as a number, but that it is there: a limit is not taken away for it, whichever it is.
+  for (const label of ["Gigabytes a person may keep", "People in one shared thread"]) {
+    const { ground: on, kernel } = await ground({ "settings.get": () => ({ settings: { caps: { athanor_bytes: 50, seats_per_thread: 20 }, revision: 1 } }), "settings.update": { updated: { revision: 2 } } });
+    const made = await shown(settings(on, "home"));
+    const change = form(made, words("settings.update").title);
+    const field = change.tagged("label").find((held) => held.tagged("span")[0]?.textContent === label)?.tagged("input")[0] as Page;
+    change.open = true;
+    Object.assign(field, { value: "", validity: { badInput: true } });
+    change.button(words("settings.update").title).click();
+    await settle();
+    assert.deepEqual([kernel.asked("settings.update"), change.classed("trouble")[0]?.textContent], [[], `${label} cannot be read. Write it in digits.`]);
+    Object.assign(field, { validity: { badInput: false } });
+    change.button(words("settings.update").title).click();
+    await settle();
+    assert.equal(kernel.asked("settings.update").length, 1, "one that was left empty is no limit");
+  }
   assert.equal(await typed("9007199.254740992"), "That is more gigabytes than can be said here. Leave it empty for no limit.");
 });
 
