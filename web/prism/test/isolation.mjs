@@ -189,6 +189,7 @@ async function isolated() {
   await page.goto(home.origin);
   await page.waitFor(APP, "the application again", () => document.querySelector(".composer textarea") !== null);
   await page.call(APP, (to) => void (location.href = to), `${home.accounts}/probe/away/navigation`).catch(() => {});
+  await sleep(700);
   assert.deepEqual(arrived("away"), []);
   step("the parent policy blocks frame navigation to another origin");
 }
