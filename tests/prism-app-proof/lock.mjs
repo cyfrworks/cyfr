@@ -52,6 +52,10 @@ export async function lock(desk, hosts, said) {
     await desk.sees("Store this credential");
     assert.doesNotMatch(await desk.shows(), new RegExp(`${KEPT}.* sent to`), "it is stored, and nobody signed");
     await desk.picture("unlocked");
+    // The system's question and the card went with the lock, and the desktop
+    // may have given the keyboard to another program's window. A press counts
+    // only in a window that has it, so the first brings the card's back to it.
+    await desk.presses("heading", "Store this credential");
     await desk.answers("Sign");
     await desk.isThere();
     await desk.presses("button", "Close");

@@ -1,7 +1,25 @@
 {
-  "comment": "What a call that was not done is answered, on every surface of a home that carries JSON: the refusal's class, reason, message and stage, and, exactly when the class is confirmation_required, the card its person settles first. crates/prima (GateRejection) writes and reads it, crates/emissary (src/sync.rs) writes it in a /sync ret, and Prism's kernel (web/prism/kernel/src/wire/rejection.ts) reads it there. classes and stages are every one there is, in order. confirm is the one a card's id makes. rejections are read and written back as they are, each with the card it names or null. refused are none, each with why. rets are answers and rejections as the ret frame of /sync, and calls the frames a kernel makes one with, each the frame's text byte for byte: a call that was answered with a card is made again the same, naming it.",
+  "comment": "What a call that was not done is answered, on every surface of a home that carries JSON: the refusal's class, reason, message and stage, and, exactly when the class is confirmation_required, the card its person settles first. crates/prima (GateRejection) writes and reads it, crates/emissary (src/sync.rs) writes it in a /sync ret, and Prism's kernel (web/prism/kernel/src/wire/rejection.ts) reads it there. classes and stages are every one there is, in order. trouble says of each class whether a refusal of it says nothing of what became of the call where it met the call before its owner had it, at any stage but handler: such a class is trouble of the home's own, which may pass, and the call can be made again as it was. crates/prima (Class::is_trouble, GateRejection::says_nothing) and Prism's application (saysNothing in web/prism/app/src/kernel.ts) are both held to it. confirm is the one a card's id makes. rejections are read and written back as they are, each with the card it names or null. refused are none, each with why. rets are answers and rejections as the ret frame of /sync, and calls the frames a kernel makes one with, each the frame's text byte for byte: a call that was answered with a card is made again the same, naming it.",
   "classes": ["unauthenticated", "forbidden", "confirmation_required", "setup_required", "invalid_argument", "not_found", "conflict", "stale", "rate_limited", "not_owner", "unavailable", "corrupt", "timeout", "cancelled", "uncertain", "internal"],
   "stages": ["surface", "known", "shaped", "who", "whose", "where", "may", "room", "fresh", "once", "recorded", "handler"],
+  "trouble": [
+    {"class": "unauthenticated", "says_nothing": true},
+    {"class": "forbidden", "says_nothing": false},
+    {"class": "confirmation_required", "says_nothing": false},
+    {"class": "setup_required", "says_nothing": false},
+    {"class": "invalid_argument", "says_nothing": false},
+    {"class": "not_found", "says_nothing": false},
+    {"class": "conflict", "says_nothing": false},
+    {"class": "stale", "says_nothing": false},
+    {"class": "rate_limited", "says_nothing": true},
+    {"class": "not_owner", "says_nothing": true},
+    {"class": "unavailable", "says_nothing": true},
+    {"class": "corrupt", "says_nothing": true},
+    {"class": "timeout", "says_nothing": true},
+    {"class": "cancelled", "says_nothing": true},
+    {"class": "uncertain", "says_nothing": false},
+    {"class": "internal", "says_nothing": true}
+  ],
   "confirm": {"card": "card_01a09fee-045b-770b-b745-a62792bb8798", "rejection": {"class": "confirmation_required", "reason": "confirmation_required", "message": "Confirm this change first.", "stage": "fresh", "card": "card_01a09fee-045b-770b-b745-a62792bb8798"}},
   "rejections": [
     {"why": "a change that waits for its person's signature", "rejection": {"class": "confirmation_required", "reason": "confirmation_required", "message": "Confirm this change first.", "stage": "fresh", "card": "card_01a09fee-045c-770b-b745-a62792bb8799"}, "card": "card_01a09fee-045c-770b-b745-a62792bb8799"},

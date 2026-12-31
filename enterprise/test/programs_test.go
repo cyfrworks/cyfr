@@ -187,7 +187,9 @@ func TestASetupLinkIsMadeByTheHomeAndToldOnce(t *testing.T) {
 func TestEveryHomeIsBarredAndDeclaredByItsOwnWord(t *testing.T) {
 	t.Parallel()
 	n := start(t, 3, nil)
-	n.ask(n.Homes[0].Host, "/")
+	for _, home := range n.Homes { // None has a file to declare a restore of before it was open once.
+		n.ask(home.Host, "/")
+	}
 	if held, err := n.Bar(t.Context(), n.Homes[0].ID, n.Homes[1].ID, n.Homes[2].ID); err != nil || len(held) != 3 {
 		t.Fatalf("%v are held, %v", held, err)
 	}

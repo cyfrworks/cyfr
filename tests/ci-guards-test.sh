@@ -2175,7 +2175,7 @@ plant_unit "vocabulary.sh refuses a path that is gone, spelled in parts" \
 
 # A seed root nobody named is refused however many files it holds: a list
 # as long as this one outlives a reader that stops at its first line.
-# What the pages say of a value between marks that were typed by hand.
+# A value between marks that were typed by hand.
 plant_marks() {
   label=$1
   printf '%s\n' "$3" > "$2"
@@ -2193,6 +2193,10 @@ plant_marks "vocabulary.sh refuses a value with one such mark, in the kernel" \
   web/prism/kernel/src/vocabulary-plant.ts 'export const says = (name: string) => `“${name} asks`;'
 plant_marks "vocabulary.sh refuses marks joined to a value, on the account's pages" \
   web/account/src/vocabulary-plant.js 'export const says = (name) => "It calls itself “" + name + "” now"'
+plant_marks "vocabulary.sh refuses a value between marks typed by hand, in Rust" \
+  crates/aqua/src/vocabulary_plant.rs 'fn says(asked: &str) -> String { format!("It was for “{asked}”.") }'
+plant_marks "vocabulary.sh refuses a value between marks typed by hand, in Go" \
+  apps/codex/cmd/vocabulary_plant.go 'var says = fmt.Sprintf("It was for “%s”.", asked)'
 
 label="vocabulary.sh refuses another root of seed/, of many files"
 mkdir -p seed/elsewhere/scrolls/cyfr/skills/avatars

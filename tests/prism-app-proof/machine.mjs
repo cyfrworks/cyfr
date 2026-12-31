@@ -58,8 +58,11 @@ function asked(words) {
   return "";
 }
 
-/** Has it listen to this computer alone, and says at which port. */
-const listens = (server, port = 0) => new Promise((resolve, reject) => server.once("error", reject).listen(port, "127.0.0.1", () => resolve(server.address().port)));
+/** Has it listen, and says at which port: to this computer alone, but for 443 on a Mac, which gives that to one who is not root at every address or at none. */
+const listens = (server, port = 0) => new Promise((resolve, reject) => {
+  const host = process.platform === "darwin" && port === 443 ? undefined : "127.0.0.1";
+  server.once("error", reject).listen({ port, host }, () => resolve(server.address().port));
+});
 /** Ports of this computer's that nobody has. */
 async function ports(many) {
   const servers = Array.from({ length: many }, () => createServer());

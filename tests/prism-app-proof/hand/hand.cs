@@ -90,8 +90,14 @@ static class Hand
         var programs = Programs(name);
         foreach (AutomationElement window in AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition))
         {
-            try { if (programs.Contains(window.Current.ProcessId)) Looks(window.GetUpdatedCache(asks)); }
-            catch (Exception why) when (why is ElementNotAvailableException or COMException) { }
+            for (var again = true; again;)
+            {
+                again = false;
+                try { if (programs.Contains(window.Current.ProcessId)) Looks(window.GetUpdatedCache(asks)); }
+                catch (Exception why) when (why is ElementNotAvailableException or COMException) { }
+                // What Windows' own reader comes to where the window changed as it was read.
+                catch (IndexOutOfRangeException) { again = true; Thread.Sleep(20); }
+            }
         }
         return found;
     }
@@ -194,7 +200,7 @@ static class Hand
             if (DwmGetWindowAttribute(window, 14, out var cloaked, 4) == 0 && cloaked != 0) return true;
             GetWindowThreadProcessId(window, out var id);
             string whose;
-            try { whose = Process.GetProcessById(id).ProcessName; } catch (ArgumentException) { return true; }
+            try { whose = Process.GetProcessById(id).ProcessName; } catch (Exception why) when (why is ArgumentException or InvalidOperationException) { return true; }
             if (Furniture.Contains(whose)) return true;
             var (title, kind) = (new StringBuilder(200), new StringBuilder(200));
             GetWindowTextW(window, title, 200);

@@ -721,6 +721,38 @@
     };
   }
 
+  // device_names.js
+  var KEY2 = "cyfr-device-names";
+  var MOST = 64;
+  function deviceNames(storage2) {
+    const read2 = () => {
+      try {
+        const kept = JSON.parse(storage2.getItem(KEY2));
+        return Array.isArray(kept) ? kept : [];
+      } catch (_error) {
+        return [];
+      }
+    };
+    const write2 = (named2) => {
+      try {
+        storage2.setItem(KEY2, JSON.stringify(named2));
+      } catch (_error) {
+      }
+    };
+    return {
+      /** The device `kid` was put on `account` here, and called itself `name`. */
+      keep: (account, kid2, name) => write2([...read2().filter((one) => one.kid !== kid2), { account, kid: kid2, name }].slice(-MOST)),
+      /** The names of the keys that the log read to `state` lists, by their kids. Those of its account that it lists no more are kept no longer. */
+      listed({ identifier: identifier2, keys: keys2 }) {
+        const kept = read2();
+        const isListed = ({ account, kid: kid2 }) => account === identifier2 && keys2.some((key) => key.kid === kid2);
+        const left = kept.filter((one) => one.account !== identifier2 || isListed(one));
+        if (left.length < kept.length) write2(left);
+        return new Map(left.filter(isListed).map(({ kid: kid2, name }) => [kid2, name]));
+      }
+    };
+  }
+
   // registry.js
   var PROTOCOL3 = "cyfr-registry-request/v2";
   var HANDLE_PROTOCOL = "cyfr-handle/v1";
@@ -1123,7 +1155,7 @@
     none_yet: "No passkey was used. If you are new to CYFR, get your @name first. If you already have an @name, try again, or use your recovery code.",
     none_picked: "No passkey was used. Try again. If yours was removed, use another one, or your recovery code.",
     made_not_added: "A new passkey was made on your device but was not added to your account, so it signs in nowhere. Press Add a passkey to try again, or delete that passkey from your device.",
-    already_held: "This device or password manager already has your passkey. Make the new one on another.",
+    already_held: "You have a passkey there already. If a computer of yours is lost or stolen, first sign it out of your Google or Apple account or password manager, or remove it there. Then press Add a passkey again and choose another device or a security key, or use your recovery code.",
     timed_out: "That took too long. Try again.",
     label_empty: "Give the key a name.",
     label_invalid: "Use plain letters, digits and signs for the name, 64 at most.",
@@ -1230,11 +1262,19 @@
     element2.tabIndex = -1;
     element2.focus();
   }
-  function keyRow(doc, { kid: kid2, label, current: current2 }, remove, says = { press: "Remove", question: `Remove ${label}? It stops working at every CYFR.` }) {
+  function keyRow(doc, { kid: kid2, name, label, current: current2 }, remove, says = { press: "Remove", question: `Remove ${label}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every device it let in. In a browser of your own, sign in again. Beside a device of your own, press Let back in, under Security.` }) {
     const row = doc.createElement("li");
     row.setAttribute("data-kid", kid2);
     const text = doc.createElement("span");
     text.textContent = label;
+    if (name !== void 0) {
+      const calls = doc.createElement("span");
+      calls.className = "calls";
+      const own = doc.createElement("q");
+      own.textContent = name;
+      calls.append("Calls itself ", own);
+      text.prepend(calls);
+    }
     row.append(text);
     if (current2) return row;
     const ask = doc.createElement("button");
@@ -1407,6 +1447,23 @@
     }
     return dir.read(identifier2);
   }
+  function removing(env2, place, session, kid2) {
+    let kept = null;
+    return async () => {
+      const retry = kept !== null;
+      if (!retry) {
+        const read3 = await place.directory.read(session.identifier);
+        const lists = (own) => read3.state.keys.some((key) => key.kid === own);
+        if (!lists(session.passkey.kid)) refuse("unknown_passkey");
+        if (!lists(kid2)) return read3;
+        kept = await signedByPasskey(env2, session, next(read3.state, "remove_key", { kid: kid2 }, { at: env2.now(), signer: session.passkey.kid }));
+      }
+      const read2 = await appendOnce(place.directory, session.identifier, kept, retry, () => kept = null);
+      kept = null;
+      deviceNames(env2.storage).listed(read2.state);
+      return read2;
+    };
+  }
   var toldApart = (items, text, code) => items.map((item) => items.filter((other) => text(other) === text(item)).length > 1 ? `${text(item)} (${code(item)})` : text(item));
   function addedAt(entries) {
     const added = /* @__PURE__ */ new Map();
@@ -1416,10 +1473,11 @@
     }
     return added;
   }
-  function listing({ state, entries }, current2 = null) {
+  function listing({ state, entries }, names2, current2 = null) {
     const added = addedAt(entries);
+    const called2 = names2.listed(state);
     const keys2 = state.keys.map(({ kid: kid2, kind }) => {
-      const key = { kid: kid2, kind, ...added.get(kid2), current: kid2 === current2 };
+      const key = { kid: kid2, kind, name: called2.get(kid2), ...added.get(kid2), current: kid2 === current2 };
       return { ...key, label: keyLabel(key) };
     });
     const labels = toldApart(keys2, ({ label }) => label, ({ kid: kid2 }) => grouped(shortCode(kid2)));
@@ -1466,24 +1524,27 @@
     return {
       /**
        * May be called again until it resolves: to the account and the kid of the
-       * app's that it lists, the offered key's or `known`.
+       * app's that it lists, the offered key's or `known`, and the `session` of
+       * the passkey that answered. `isAdded` is whether an entry of this page's
+       * put it there, and not an older one.
        */
       async add() {
         inTime();
         const retry = kept !== null;
         if (!retry) {
-          const session = await namedByPasskey(env2, place.directory, own());
-          const account2 = session.identifier;
+          const session2 = await namedByPasskey(env2, place.directory, own());
+          const account2 = session2.identifier;
           if (expected && account2 !== expected) refuse("other_account", { name: await shownName(place, expected).catch(() => null) });
           inTime();
-          const listed3 = [device.kid, known].find((kid2) => session.state.keys.some((key) => key.kind === "device" && key.kid === kid2));
-          if (listed3) return { account: account2, kid: listed3 };
-          kept = { account: account2, entry: await deviceAdded(env2, session, device) };
+          const listed3 = [device.kid, known].find((kid2) => session2.state.keys.some((key) => key.kind === "device" && key.kid === kid2));
+          if (listed3) return { account: account2, kid: listed3, session: session2, isAdded: false };
+          kept = { session: session2, entry: await deviceAdded(env2, session2, device) };
         }
-        const { account, entry } = kept;
+        const { session, entry } = kept;
+        const account = session.identifier;
         await appendOnce(directory2, account, entry, retry, () => kept = null);
         inTime();
-        return { account, kid: device.kid };
+        return { account, kid: device.kid, session, isAdded: true };
       },
       /** Whether an entry was sent of which nobody knows what became: the next press sends it again, whoever is meant by then. */
       isPending: () => kept !== null,
@@ -1491,7 +1552,7 @@
       async landed() {
         if (!kept) return false;
         try {
-          const { state } = await place.directory.read(kept.account);
+          const { state } = await place.directory.read(kept.session.identifier);
           return state.keys.some((key) => key.kid === device.kid);
         } catch (_error) {
           return null;
@@ -1552,13 +1613,31 @@
       ends("left", noneLink(request));
       $(doc, "devices").focus();
     };
+    const offersRemoval = (session) => {
+      const takeOff = removing(env2, place, session, request.device.kid);
+      const remove = $(doc, "remove");
+      remove.addEventListener(
+        "click",
+        () => attempt(doc, remove, "remove-error", async () => {
+          await takeOff();
+          $(doc, "called-off").hidden = true;
+          ends("removed", noneLink(request));
+        })
+      );
+      $(doc, "called-off").hidden = false;
+    };
     const match = $(doc, "match");
     match.addEventListener(
       "click",
       () => attempt(doc, match, "ask-error", async () => {
         try {
-          const link2 = doneLink(request, await add.add());
+          const added = await add.add();
+          const link2 = doneLink(request, added);
           ends("added", link2);
+          if (added.isAdded) {
+            deviceNames(env2.storage).keep(added.account, added.kid, request.name);
+            offersRemoval(added.session);
+          }
           env2.navigate(link2);
         } catch (error) {
           if (add.isPending()) other.hidden = true;
@@ -1581,12 +1660,8 @@
   var devices_exports = {};
   __export(devices_exports, {
     addition: () => addition,
-    removal: () => removal,
     run: () => run2
   });
-  function removal(env2, session, kid2) {
-    return signedByPasskey(env2, session, next(session.state, "remove_key", { kid: kid2 }, { at: env2.now(), signer: session.passkey.kid }));
-  }
   async function addition(env2, session, name) {
     const listed3 = session.state.keys.filter((key) => key.kind === "passkey").map((key) => unb64(key.credential_id, 1, 1023));
     const own = await newPasskey(env2, session.identifier, name, listed3);
@@ -1608,30 +1683,21 @@
     }
     only(doc, "ask");
     let session = null;
-    const kept = /* @__PURE__ */ new Map();
+    let kept = null;
+    const removals = /* @__PURE__ */ new Map();
     const reread = async () => {
       const read2 = await place.directory.read(session.identifier);
       if (!read2.state.keys.some((key) => key.kid === session.passkey.kid)) refuse("unknown_passkey");
       session = { ...session, ...read2 };
     };
-    const send = async (what, retry) => {
-      const read2 = await appendOnce(place.directory, session.identifier, kept.get(what), retry, () => kept.delete(what));
-      kept.delete(what);
-      session = { ...session, ...read2 };
-    };
-    const note = () => say(doc, "add-note", kept.has("add") ? "Press Add a passkey again to add the one you made." : "");
+    const note = () => say(doc, "add-note", kept ? "Press Add a passkey again to add the one you made." : "");
     const remove = (button, kid2) => attempt(doc, button, "list-error", async () => {
-      const retry = kept.has(kid2);
-      if (!retry) {
-        await reread();
-        if (!session.state.keys.some((key) => key.kid === kid2)) return draw();
-        kept.set(kid2, await removal(env2, session, kid2));
-      }
-      await send(kid2, retry);
+      if (!removals.has(kid2)) removals.set(kid2, removing(env2, place, session, kid2));
+      session = { ...session, ...await removals.get(kid2)() };
       draw();
     }).then(note);
     const draw = () => {
-      const rows = listing(session, session.passkey.kid).map((key) => keyRow(doc, key, (button) => remove(button, key.kid)));
+      const rows = listing(session, deviceNames(env2.storage), session.passkey.kid).map((key) => keyRow(doc, key, (button) => remove(button, key.kid)));
       $(doc, "keys").replaceChildren(...rows);
       only(doc, "list");
     };
@@ -1639,12 +1705,14 @@
     add.addEventListener(
       "click",
       () => attempt(doc, add, "list-error", async () => {
-        const retry = kept.has("add");
+        const retry = kept !== null;
         if (!retry) {
           await reread();
-          kept.set("add", await addition(env2, session, await shownName(place, session.identifier)));
+          kept = await addition(env2, session, await shownName(place, session.identifier));
         }
-        await send("add", retry);
+        const read2 = await appendOnce(place.directory, session.identifier, kept, retry, () => kept = null);
+        kept = null;
+        session = { ...session, ...read2 };
         draw();
       }).then(note)
     );
@@ -2510,7 +2578,7 @@
     let unfinished = null;
     const retry = $(doc, "retry");
     const draw = () => {
-      const rows = listing(recovery2).map((key) => keyRow(doc, key, (button) => act(button, () => recovery2.removeKey(key.kid))));
+      const rows = listing(recovery2, deviceNames(env2.storage)).map((key) => keyRow(doc, key, (button) => act(button, () => recovery2.removeKey(key.kid))));
       $(doc, "keys").replaceChildren(...rows);
       $(doc, "no-keys").hidden = rows.length > 0;
       say(doc, "added-note", recovery2.landed?.kind === "add_key" ? "Your passkey is added. Your recovery code still works." : "");

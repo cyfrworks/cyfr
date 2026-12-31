@@ -24,6 +24,8 @@ test("every section is held", () => {
     "rejections",
     "rets",
     "stages",
+    // The application's to keep to (`saysNothing`, `app/test/kernel.test.ts`).
+    "trouble",
   ]);
   assert.deepEqual(vectors.classes, classes);
   assert.deepEqual(vectors.stages, stages);

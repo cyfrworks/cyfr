@@ -140,11 +140,14 @@ impl Homes {
     /// The home's session is over, its connection with it, and it stands as
     /// `state`.
     fn ends(&mut self, home: &Home, state: State, now: Now, acts: &mut Vec<Act>) {
-        self.session_over(home, now, acts);
+        self.session_over(home, state != State::SignedOut, now, acts);
         acts.extend(self.with(home, now, |sync| sync.stop(state)));
-        // Whoever is signed in there next may be another.
+        // Whoever is signed in there next may be another: nothing that was
+        // being written is kept for them, nor for a page that is made anew.
+        // The application lets go of it too, and can say so no more by then.
         if let Some(at) = self.at(home).filter(|_| state == State::SignedOut) {
             self.homes[at].owed.clear();
+            self.homes[at].draft = None;
         }
     }
 

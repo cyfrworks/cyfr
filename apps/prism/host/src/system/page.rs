@@ -98,15 +98,19 @@ pub struct HomeRow {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "step", rename_all = "snake_case")]
 pub enum SignInPage {
-    /// `account` is the one this app has, where it has one, and `others`
+    /// `accounts` is the host of the account pages, which the browser opens
+    /// at, `account` the one this app has, where it has one, and `others`
     /// whether homes are kept of any other.
     Start {
+        accounts: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         account: Option<AccountFace>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         others: bool,
     },
+    /// The page is open at `accounts`, and shows this name and code.
     Waiting {
+        accounts: String,
         name: String,
         code: String,
     },
@@ -132,6 +136,10 @@ pub enum Notice {
     /// An answer came to a card that was over by then: what the card was
     /// called, and what its home said became of it, in the home's own words.
     Late { title: String, says: String },
+    /// The home of the card that is called this went out of reach while the
+    /// system asked whether its person is there. `again` where the card is
+    /// asked again once the home is back.
+    Lost { title: String, again: bool },
     /// What was signed for came to nothing, or nobody knows what it came to,
     /// and whoever had asked for it is gone: what its card was called, and why.
     Undone {
@@ -173,8 +181,11 @@ pub enum UpdatePage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "page", rename_all = "snake_case")]
 pub enum Page {
+    /// The homes of `account`, which is signed in.
     Homes {
         homes: Vec<HomeRow>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        account: Option<AccountFace>,
     },
     SignIn(SignInPage),
     Form(Box<form::Shown>),
@@ -216,6 +227,9 @@ pub enum HomesAct {
     /// (`links::GUIDE`), in the system's browser. A list with nothing in it
     /// offers it.
     Guide,
+    /// Signs its person out of their account, as the menu does. A list that
+    /// says who is signed in offers it.
+    SignOut,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -268,10 +282,11 @@ impl Submit {
             fields.need("page", |it| (it.as_text() == Some(name)).then_some(()))
         };
         match page {
-            Page::Homes { homes } => {
+            Page::Homes { homes, account } => {
                 of("homes")?;
                 fields.only("submit", &["page", "act"], &[])?;
-                Ok(Self::Homes(homes_act(fields.need("act", case)?, homes)?))
+                let act = fields.need("act", case)?;
+                Ok(Self::Homes(homes_act(act, homes, account.is_some())?))
             }
             Page::SignIn(step) => {
                 of("sign_in")?;
@@ -301,7 +316,11 @@ impl Submit {
     }
 }
 
-fn homes_act((act, held): (&str, &Value), homes: &[HomeRow]) -> Result<HomesAct, Unfit> {
+fn homes_act(
+    (act, held): (&str, &Value),
+    homes: &[HomeRow],
+    is_signed_in: bool,
+) -> Result<HomesAct, Unfit> {
     let fields = Fields::of(held, "act")?;
     let listed = |it: &Value| {
         let named = home(it)?;
@@ -352,6 +371,10 @@ fn homes_act((act, held): (&str, &Value), homes: &[HomeRow]) -> Result<HomesAct,
             own(&[])?;
             HomesAct::Guide
         }
+        "sign_out" if is_signed_in => {
+            own(&[])?;
+            HomesAct::SignOut
+        }
         _ => return Err(Unfit("act")),
     })
 }
@@ -360,7 +383,9 @@ fn homes_act((act, held): (&str, &Value), homes: &[HomeRow]) -> Result<HomesAct,
 fn sign_in_act(value: &Value, step: &SignInPage) -> Option<SignInAct> {
     let (act, held) = case(value)?;
     let (begins, has_one, has_others) = match step {
-        SignInPage::Start { account, others }
+        SignInPage::Start {
+            account, others, ..
+        }
         | SignInPage::Failed {
             account, others, ..
         } => (true, account.is_some(), *others),

@@ -1,5 +1,5 @@
 {
- "comment": "What people, the threads they share and what somebody wrote as a title are called, on the pages (web/prism/shared/src/names.ts) and on a card of the home's (crates/sanctum/src/called.rs, crates/prima/src/words.rs). unseen is every character that nobody sees, from the first to the last of each run, in hexadecimal: Unicode's Cc, Cf and Default_Ignorable_Code_Point, and the blank of Braille. marks are what reads as a quotation mark, in runs as those: a double one does wherever it stands, and a single one where another stands beside it, since by itself it is an apostrophe. quoted is what somebody wrote as it is said among other words: between marks, with one apostrophe for each run of marks in it. titles are what is left of one that has any of them in it, and refused are no titles: nothing of them is seen. choices are things to choose from, each by its id, and what each is shown as so that no two read alike, and credentials are the same of those that can be shared, each by its id and its name. A letter of a title is left as it is written here: both compare and show it composed.",
+ "comment": "What people, the threads they share and what somebody wrote as a title are called, on the pages (web/prism/shared/src/names.ts) and on a card of the home's (crates/prima/src/words.rs, crates/sanctum/src/called.rs). unseen is every character that nobody sees, from the first to the last of each run, in hexadecimal: Unicode's Cc, Cf and Default_Ignorable_Code_Point, and the blank of Braille. marks are what reads as a quotation mark, in runs as those: a double one does wherever it stands, and a single one where another stands beside it, since by itself it is an apostrophe. quoted is what somebody wrote as it is said among other words: between marks, with one apostrophe for each run of marks in it. titles are what is left of one that has any of them in it, and refused are no titles: nothing of them is seen. choices are things to choose from, each by its id, and what each is shown as so that no two read alike, and credentials are the same of those that can be shared, each by its id and its name. A letter of a title is left as it is written here: both compare and show it composed.",
  "unseen": [
   ["0", "1f"],
   ["7f", "9f"],
@@ -60,6 +60,7 @@
    ["2c8", "2c8"],
    ["2ca", "2cb"],
    ["2f4", "2f4"],
+   ["374", "374"],
    ["384", "384"],
    ["55a", "55b"],
    ["55d", "55d"],
@@ -67,7 +68,8 @@
    ["7f4", "7f5"],
    ["1fbd", "1fbd"],
    ["1fbf", "1fbf"],
-   ["1ffe", "1ffe"],
+   ["1fef", "1fef"],
+   ["1ffd", "1ffe"],
    ["2018", "201b"],
    ["2032", "2032"],
    ["2035", "2035"],

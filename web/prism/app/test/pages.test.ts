@@ -17,10 +17,12 @@ import type { View } from "../src/dom.ts";
 import { el, sure } from "../src/dom.ts";
 import { Drafts } from "../src/drafts.ts";
 import { entries, entry } from "../src/entries.ts";
-import { files } from "../src/files.ts";
+import { files, preview } from "../src/files.ts";
+import { Pictures } from "../src/blobs.ts";
 import { Choices, type Ground, Page as Lists, picker, when } from "../src/parts.ts";
 import { People } from "../src/people.ts";
 import { type Place, SECTIONS } from "../src/places.ts";
+import type { PickedFile } from "../src/kernel.ts";
 import { ASKS, plain } from "../src/programs.ts";
 import { REFUSED } from "../src/refusals.ts";
 import { run } from "../src/runs.ts";
@@ -294,9 +296,25 @@ test("a credential is shown by its name and where it goes; a new one is the kern
   assert.ok(made.classed("row")[0]?.textContent.includes("sent to api.openai.com · used first"));
   assert.deepEqual(made.tagged("input"), [], "there is no field to type a secret in");
   kernel.comes = { state: "signing" };
+  kernel.asking = true;
   made.button("Add a credential").click();
   await settle();
-  assert.deepEqual([kernel.hosted, made.classed("trouble")[0]?.textContent], [[["secret_form"]], "Your CYFR asks you to sign for this. It is done once you do."]);
+  const said = () => [made.classed("trouble")[0]?.textContent, made.classed("feedback")[0]?.textContent];
+  assert.deepEqual([kernel.hosted, said()], [[["secret_form"]], ["", "Your CYFR asks you to sign for this. It is done once you do."]]);
+  // Its card is over, however it ended: nothing is asked any more.
+  kernel.over.pop()?.();
+  assert.deepEqual(said(), ["", ""]);
+  // What the page said since is another's.
+  made.button("Add a credential").click();
+  await settle();
+  made.classed("feedback")[0]!.textContent = "Copied.";
+  kernel.over.pop()?.();
+  assert.deepEqual(said(), ["", "Copied."]);
+  // The card was over before the page heard of its form.
+  kernel.asking = false;
+  made.button("Add a credential").click();
+  await settle();
+  assert.deepEqual(said(), ["", ""]);
 
   made.button("Change").click();
   await settle();
@@ -480,11 +498,11 @@ test("a credential that is only renamed is asked for nothing else, whatever its 
   assert.deepEqual(await changes({ "Paths, of those it may now, one on each line": "/a,\n/v1,b" }), { entry: fixtureId("ent", 1), destination: { ...destination, paths: ["/a,", "/v1,b"] } });
 });
 
-test("what waits for a signature says so, and what is refused says why", async () => {
+test("what was not signed says so, and what is refused says why", async () => {
   const { ground: on, kernel } = await ground({ "pairing.remove": refusal("confirmation_required", "Confirm this change first.", "confirmation_required") });
   const made = await shown(settings(on, "devices"));
   await twice(made, "Remove this device");
-  assert.deepEqual([kernel.asked("pairing.remove"), made.classed("trouble")[0]?.textContent], [[{ device: "k1" }], "Your CYFR asks you to sign for this. It is done once you do."]);
+  assert.deepEqual([kernel.asked("pairing.remove"), made.classed("trouble")[0]?.textContent], [[{ device: "k1" }], "This was not signed, so nothing was done."]);
 });
 
 test("what a paired device calls itself now is said between marks, and one that nobody sees is not said", async () => {
@@ -4705,6 +4723,7 @@ test("where who is here could not be read, nobody is said to have left, and an o
   await on.people.refresh();
   for (let turn = 0; turn < 3; turn++) await shown(view);
   assert.deepEqual([words(), thread.value], [["Choose one", "Someone (…8702)"], SHARED]);
+  assert.equal((open.tagged("select")[0] as Page).value, OTHER_PERSON, "there is nobody else to choose");
   // Said by a home that knows: the other one left.
   everyone = { everyone: { more: false, people: [{ person: ME, name: "me" }] } };
   await on.people.refresh();
@@ -5115,7 +5134,7 @@ test("what is attached is read here, no more and no larger than a message carrie
     for (let turn = 0; turn < 5; turn++) await settle();
   };
   await pick(new File([new Uint8Array(344_065)], "big.bin"));
-  assert.match(threadTrouble(made), /big\.bin is over 344\.1 kB/);
+  assert.match(threadTrouble(made), /“big\.bin” is over 344\.1 kB/);
   await pick(new File(["a"], "a"), new File(["b"], "b"), new File(["c"], "c"));
   assert.match(threadTrouble(made), /2 files at most/);
   await pick(new File([Buffer.from("hi")], "cat.png", { type: "image/png" }), new File(["x"], "x.svg", { type: "image/svg+xml" }));
@@ -5135,6 +5154,59 @@ test("what is attached is read here, no more and no larger than a message carrie
   assert.ok((made.classed("said")[0] as Page).textContent.includes("dog.png, 2.0 kB"));
   assert.equal(made.tagged("img").length, 1);
   assert.deepEqual(kernel.asked("message.attachment"), []);
+});
+
+test("a picture is shown at once to whoever sent it from here, whichever comes first, the message or the answer to its sending", async (t) => {
+  t.mock.method(URL, "createObjectURL", () => "blob:null/1");
+  t.mock.method(URL, "revokeObjectURL", () => {});
+  const picked = { name: "cat.png", media: "image/png", size: 2, bytes: new Uint8Array([104, 105]).buffer };
+  const attachments = [{ name: "cat.png", media_type: "image/png", size: 2 }];
+  const id = fixtureId("msg", 1);
+  /** A picture on its way to the home, which has not answered. */
+  const sends = async () => {
+    const answer = later<unknown>();
+    const piece = later<unknown>();
+    const { ground: on, kernel } = await ground({ "message.send": () => answer.promise, "message.attachment": () => piece.promise });
+    const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
+    kernel.picked = [picked];
+    made.button("Attach files").click();
+    await turns();
+    made.button("Send").click();
+    await turns();
+    const figure = () => made.tagged("figure")[0] as Page;
+    return {
+      kernel,
+      figure,
+      comes: () => kernel.says(THREAD, { message: { id, body: "", at: 1, author: { person: ME }, attachments } }, 1),
+      answers: async () => (answer.resolve({ sent: { message: id, seq: 1, thread: THREAD } }), turns()),
+      reads: async () => (piece.resolve({ piece: { name: "cat.png", media_type: "image/png", size: 2, base64: "aGk=" } }), turns()),
+      stands: () => [figure().tagged("img").length, figure().tagged("button").map(({ textContent }) => textContent)],
+    };
+  };
+  const [SHOWN, NAMED, ASKED] = [[1, ["Save"]], [0, ["Save", "Show"]], [1, ["Save", "Hide"]]];
+
+  const answered = await sends();
+  await answered.answers();
+  assert.deepEqual(answered.stands(), SHOWN, "the answer comes first");
+  answered.comes();
+  assert.deepEqual(answered.stands(), SHOWN, "and then the message");
+
+  const said = await sends();
+  said.comes();
+  assert.deepEqual(said.stands(), NAMED, "the message comes first, and is nobody's of here yet");
+  await said.answers();
+  assert.deepEqual([said.stands(), said.kernel.asked("message.attachment")], [SHOWN, []], "and then the answer");
+
+  // Its person was quicker: what they asked for is done once, and is theirs to put away.
+  for (const isRead of [true, false]) {
+    const pressed = await sends();
+    pressed.comes();
+    pressed.figure().button("Show").click();
+    if (isRead) await pressed.reads();
+    await pressed.answers();
+    if (!isRead) await pressed.reads();
+    assert.deepEqual(pressed.stands(), ASKED, `read before the answer: ${isRead}`);
+  }
 });
 
 test("blank words and an empty file cannot make a message", async () => {
@@ -5162,6 +5234,67 @@ test("blank words and an empty file cannot make a message", async () => {
   assert.deepEqual(kernel.asked("message.send"), [{ thread: THREAD, body: "\uFEFF\u0085\u200B", attachments: [{ name: "photo.png", media_type: "image/png", base64: "AQI=" }] }]);
 });
 
+test("a file that was sent without a type is shown as the picture its ending says it is, and one of another type is not", async (t) => {
+  const drawn: Blob[] = [];
+  t.mock.method(URL, "createObjectURL", (blob: Blob) => (drawn.push(blob), `blob:null/${drawn.length}`));
+  t.mock.method(URL, "revokeObjectURL", () => {});
+  const untyped = "application/octet-stream";
+  const files: [name: string, type: string, shows: string | undefined][] = [
+    ["cat.png", untyped, "image/png"],
+    ["CAT.JPG", untyped, "image/jpeg"],
+    ...["jpeg", "jpe", "jfif", "pjpeg", "pjp"].map((ending): (typeof files)[number] => [`cat.${ending}`, untyped, "image/jpeg"]),
+    ["cat.svg", untyped, undefined],
+    // An ending that every object in JavaScript has something of is none of a picture's.
+    ["cat.constructor", untyped, undefined],
+    ["cat", untyped, undefined],
+    // A type that says something counts, whatever the ending.
+    ["cat.png", "text/plain", undefined],
+    ["cat", "image/webp", "image/webp"],
+  ];
+  const of = (message: string) => files.findIndex((_, nth) => message === fixtureId("msg", nth + 1));
+  const { ground: on, kernel } = await ground({ "message.attachment": ({ message }: Json) => {
+    const [name, media_type] = files[of(message)] ?? [];
+    return { piece: { name, media_type, size: 3, base64: btoa("cat") } };
+  } });
+  const view = threadView(on, { known() {}, changed() {}, update }, SHARED);
+  const made = await shown(view);
+  for (const [nth, [name, media_type]] of files.entries()) kernel.says(SHARED, { message: { id: fixtureId("msg", nth + 1), body: "", at: 1, author: { person: OTHER_PERSON }, attachments: [{ name, media_type, size: 3 }] } }, nth + 1);
+  for (const [nth, [name, , type]] of files.entries()) {
+    const figure = made.tagged("figure")[nth] as Page;
+    figure.button("Show").click();
+    await shown(view);
+    assert.equal(threadTrouble(made), "", name);
+    assert.deepEqual([figure.tagged("img").length, figure.tagged("pre").map(({ textContent }) => textContent), drawn.at(-1)?.type], type ? [1, [], type] : [0, ["cat"], drawn.at(-1)?.type], name);
+  }
+  assert.deepEqual(drawn.map(({ type }) => type), ["image/png", ...Array.from({ length: 6 }, () => "image/jpeg"), "image/webp"]);
+});
+
+test("what is called a picture and is none says what it is instead, in a thread and among the files", async (t) => {
+  t.mock.method(URL, "createObjectURL", () => "blob:null/1");
+  t.mock.method(URL, "revokeObjectURL", () => {});
+  const [text, none] = [btoa("a note"), "//4="];
+  for (const [base64, tag, says] of [[text, "pre", /^a note$/], [none, "p", /^It is no text and no picture this page shows\./]] as const) {
+    const size = atob(base64).length;
+    const { ground: on, kernel } = await ground({
+      "message.attachment": { piece: { name: "notes.png", media_type: "image/png", size, base64 } },
+      "file.read": { file: { path: "notes.png", revision: 1, size, content: { base64 } } },
+    });
+    const view = threadView(on, { known() {}, changed() {}, update }, SHARED);
+    const made = await shown(view);
+    kernel.says(SHARED, { message: { id: fixtureId("msg", 1), body: "", at: 1, author: { person: OTHER_PERSON }, attachments: [{ name: "notes.png", media_type: "image/png", size }] } }, 1);
+    made.button("Show").click();
+    await shown(view);
+    const figure = made.tagged("figure")[0] as Page;
+    figure.tagged("img")[0]?.dispatch("error");
+    assert.deepEqual([figure.tagged("img"), figure.tagged("button").map(({ textContent }) => textContent)], [[], ["Save", "Hide"]]);
+    assert.match(figure.tagged(tag)[0]?.textContent ?? "", says);
+    const file = el("div", {}, ...preview(Uint8Array.from(atob(base64), (unit) => unit.charCodeAt(0)), "a/notes.png", new Pictures(), on.asks)) as unknown as Page;
+    file.tagged("img")[0]?.dispatch("error");
+    assert.deepEqual([file.tagged("img").length, file.tagged(tag).length], [0, 1]);
+    assert.match(file.textContent, says);
+  }
+});
+
 test("a file of a message's is shown once it is asked for, as a picture or as its letters, and saved by the kernel", async (t) => {
   const drawn: Blob[] = [];
   t.mock.method(URL, "createObjectURL", (blob: Blob) => (drawn.push(blob), "blob:null/1"));
@@ -5187,7 +5320,8 @@ test("a file of a message's is shown once it is asked for, as a picture or as it
   assert.deepEqual(kernel.asked("message.attachment").map(({ thread, message, index }) => [thread, message, index]), [[SHARED, first, 0], [SHARED, first, 1], [SHARED, second, 0], [SHARED, third, 0]]);
   assert.deepEqual([figure(0).tagged("img").map(({ src }) => src), drawn.map(({ type }) => type)], [["blob:null/1"], ["image/png"]]);
   assert.deepEqual([figure(1).tagged("pre")[0]?.children, made.tagged("script")], [["<script>alert(1)</script>"], []]);
-  assert.match(figure(2).textContent, /no text and no picture/);
+  // What the page says of one is no text of a file's, and stands in no box of one.
+  assert.deepEqual([figure(2).tagged("pre"), figure(2).tagged("p")[0]?.textContent], [[], "It is no text and no picture this page shows. Save it to open it elsewhere."]);
   assert.equal(threadTrouble(made), "There is no such file there.");
   // What was not read can be asked for again. What is shown is saved all the same, by its place and never its bytes.
   assert.deepEqual(figure(3).tagged("button").map(({ textContent, disabled }) => [textContent, disabled]), [["Save", false], ["Show", false]]);
@@ -5210,9 +5344,12 @@ test("whoever reads further up is shown their own message as it is sent, and wha
   const [said, below] = [made.classed("said")[0] as Page, made.classed("said-below")[0] as Page];
   says("m1", 1, OTHER_PERSON);
   await shown(view);
-  // Scrolled back, far from the end.
-  Object.assign(said, { scrollHeight: 900, scrollTop: 0, clientHeight: 300 });
-  said.dispatch("scroll");
+  // Scrolled back from the end, far from it.
+  Object.assign(said, { scrollHeight: 900, clientHeight: 300 });
+  for (const scrollTop of [600, 0]) {
+    said.scrollTop = scrollTop;
+    said.dispatch("scroll");
+  }
   assert.equal(below.hidden, true, "nothing came since the end was in view");
   says("m2", 2, OTHER_PERSON);
   await shown(view);
@@ -5236,6 +5373,84 @@ test("whoever reads further up is shown their own message as it is sent, and wha
   assert.deepEqual([said.scrollTop, below.hidden], [0, false]);
   below.click();
   assert.equal(said.scrollTop, 900);
+  view.end?.();
+});
+
+/** A thread of three lines on the screen, of a page that is `tall`, whose lines and own box get another height as they are told to. */
+async function laidOut() {
+  const { ground: on, kernel } = await ground();
+  const view = threadView(on, { known() {}, changed() {}, update }, SHARED);
+  const made = await shown(view);
+  const said = made.classed("said")[0] as Page;
+  let [tall, top] = [300, 0];
+  Object.defineProperty(said, "scrollHeight", { get: () => Math.max(tall, said.clientHeight) });
+  Object.defineProperty(said, "scrollTop", { get: () => top, set: (to: number) => (top = Math.max(0, Math.min(to, said.scrollHeight - said.clientHeight))) });
+  said.clientHeight = 300;
+  const says = async (seq: number, more: number) => {
+    tall += more;
+    kernel.says(SHARED, { message: { id: fixtureId("msg", seq), body: "a line", at: 1, author: { person: OTHER_PERSON } } }, seq);
+    await shown(view);
+  };
+  for (const seq of [1, 2, 3]) await says(seq, 200);
+  const line = () => said.children.at(-1) as Page;
+  /** Its reader scrolls, or the browser says that the thread was. */
+  const scrolls = (to = top) => ((said.scrollTop = to), said.dispatch("scroll"));
+  /** Something in a line gets its height, which the browser tells before it draws it. */
+  const grows = (by: number, tells = true) => ((tall += by), tells && line().dispatch("resized"));
+  return { view, made, said, says, scrolls, grows, line, isAtEnd: () => top === tall - said.clientHeight, below: made.classed("said-below")[0] as Page, at: () => top };
+}
+
+test("a thread that is read at its end stays there as something in it gets its height later", async () => {
+  const { view, said, says, scrolls, grows, line, isAtEnd, below } = await laidOut();
+  assert.equal(isAtEnd(), true);
+  // A picture has its height once it is read, and an answer is laid out in pieces.
+  for (const by of [160, 20, 400]) {
+    grows(by);
+    assert.equal(isAtEnd(), true, `${by} more`);
+  }
+  // What the page scrolled is told only now, as a line has grown already: nobody went up.
+  await says(4, 50);
+  grows(160, false);
+  scrolls();
+  line().dispatch("resized");
+  assert.equal(isAtEnd(), true, "the word of an older scroll comes between");
+  // What comes next is at the end too, and says of nothing that it is below.
+  grows(160, false);
+  await says(5, 50);
+  assert.deepEqual([isAtEnd(), below.hidden], [true, true]);
+  // The box that is written in takes some of its room.
+  said.clientHeight = 200;
+  said.dispatch("resized");
+  assert.equal(isAtEnd(), true, "the thread itself is made smaller");
+  // Out of sight it has no size, and once it is back it is at its end.
+  said.clientHeight = 0;
+  said.dispatch("resized");
+  said.clientHeight = 200;
+  said.dispatch("resized");
+  assert.equal(isAtEnd(), true);
+  view.end?.();
+});
+
+test("whoever reads further up stays where they are as something below gets its height, until they are at the end again", async () => {
+  const { view, says, scrolls, grows, isAtEnd, below, at } = await laidOut();
+  scrolls(250);
+  grows(160);
+  assert.equal(at(), 250);
+  await says(4, 50);
+  grows(400);
+  assert.deepEqual([at(), below.hidden], [250, false]);
+  // Nor does going down some of the way bring them to the end.
+  scrolls(300);
+  grows(20);
+  assert.equal(at(), 300);
+  below.click();
+  assert.equal(isAtEnd(), true);
+  grows(160);
+  assert.equal(isAtEnd(), true, "they followed the way to the end");
+  scrolls(100);
+  scrolls(100_000);
+  grows(20);
+  assert.equal(isAtEnd(), true, "or scrolled there");
   view.end?.();
 });
 
@@ -6097,13 +6312,36 @@ test("a picker shows what it is handed by its words, finds in a long list, and k
   assert.deepEqual([shows(one), kept.read()], [["You have none."], "gone"]);
 });
 
+test("a thread in which nothing was offered says so, and where the files are that were sent in it", async () => {
+  const garden = "sth_01a09fee-045b-770b-b745-a62792bb8701";
+  const { ground: on, gone } = await ground({
+    "shared_thread.list": { threads: { more: false, threads: [{ thread: garden, title: "Garden", archived: false, others: [OTHER_PERSON], seated: 2 }] } },
+    "shared_thread.people": { people: { more: false, people: [ME, OTHER_PERSON] } },
+    "file.offers": { offers: { offers: [] } },
+  });
+  const view = files(on);
+  const made = await shown(view);
+  // Offered and sent are two things, and the part says so before a thread is chosen.
+  const sent = "Files sent with a message are not listed here: they are in the thread itself.";
+  assert.ok(made.textContent.includes(`Choose a shared thread to see the copies of files offered to you or by you in it, or to offer some. ${sent}`), made.textContent);
+  const thread = made.tagged("select")[0] as Page;
+  thread.value = garden;
+  thread.dispatch("change");
+  await shown(view);
+  assert.ok(made.textContent.includes(`No copy of a file was offered to you or by you in this thread. ${sent}`), made.textContent);
+  made.button("Open the thread").click();
+  assert.deepEqual(gone.at(-1), { page: "thread", thread: garden });
+});
+
 test("files are offered to whoever was chosen of the thread that is chosen, and to nobody while who sits there is not known", async () => {
   const [garden, plans] = ["sth_01a09fee-045b-770b-b745-a62792bb8701", "sth_01a09fee-045b-770b-b745-a62792bb8702"];
-  const seats = { people: { more: false, people: [ME, OTHER_PERSON] } };
+  const seats = { people: { more: false, people: [ME, OTHER_PERSON, fixtureId("usr", 5)] } };
+  const everyone = [ME, OTHER_PERSON, fixtureId("usr", 5)].map((person, nth) => ({ person, name: ["me", "bob", "eve"][nth] }));
   let sits: unknown = seats;
   let come: (offers: unknown) => void = () => {};
   const { ground: on, kernel } = await ground({
     "shared_thread.list": { threads: { more: false, threads: [garden, plans].map((thread, at) => ({ thread, title: ["Garden", "Plans"][at], archived: false, others: [OTHER_PERSON], seated: 2 })) } },
+    "shared_thread.everyone": { everyone: { more: false, people: everyone } },
     "shared_thread.people": () => sits,
     "file.offers": ({ thread }: Json) => (thread === garden ? { offers: { offers: [] } } : new Promise((resolve) => (come = resolve))),
     "file.offer": { offered: { offer: "ofr_1", expires_at: 1 } },
@@ -6207,6 +6445,7 @@ test("an open form of Files says who somebody is as that changes, and keeps who 
     "shared_thread.people": ({ thread }: Json) => (thread === late ? new Promise((resolve) => (come = resolve)) : { people: { more: false, people: [ME, EVE, OTHER_EVE] } }),
     "file.offers": { offers: { offers: [] } },
     "file.offer": { offered: { offer: fixtureId("ofr", 1), expires_at: 1 } },
+    "file.list": ({ folder }: Json) => ({ files: { files: folder === "data/" ? [{ folder: "plans" }] : [{ file: { name: "week.md", revision: 1, size: 1, written_at: 1 } }] } }),
   });
   const view = files(on);
   const made = await shown(view);
@@ -6219,9 +6458,12 @@ test("an open form of Files says who somebody is as that changes, and keeps who 
   await chooses(thread, group);
   const open = form(made, "Offer files to someone");
   open.open = true;
-  const [to, paths] = [open.tagged("select")[0] as Page, open.tagged("input")[0] as Page];
+  const to = open.tagged("select")[0] as Page;
+  const chosen = () => open.classed("chosen")[0]?.tagged("button").map(({ textContent }) => textContent);
   await chooses(to, EVE);
-  paths.value = "plans/week.md";
+  open.dispatch("toggle");
+  await shown(view);
+  await chooses(open.tagged("select")[1] as Page, "data/plans/week.md");
   const words = (of: Page) => of.tagged("option").map((option) => option.textContent);
   const nobody = "Someone (…8702)";
   assert.deepEqual([words(thread), words(to)], [["Choose one", "With @eve alone", `Group with @eve, ${nobody}: “Plans”`, "Group with @eve: “Late”"], ["Choose one", "@eve", nobody]]);
@@ -6230,10 +6472,10 @@ test("an open form of Files says who somebody is as that changes, and keeps who 
   everyone.people[2] = { person: OTHER_EVE, name: "eve" };
   await on.people.refresh();
   assert.deepEqual([words(thread), words(to)], [["Choose one", "With @eve (…b8702) alone", "Group with @eve (…b8702), @eve (…a8702): “Plans”", "Group with @eve (…b8702): “Late”"], ["Choose one", "@eve (…b8702)", "@eve (…a8702)"]]);
-  assert.deepEqual([thread.value, to.value, paths.value, open.open], [group, EVE, "plans/week.md", true]);
+  assert.deepEqual([thread.value, to.value, chosen(), open.open], [group, EVE, ["plans/week.md ×"], true]);
   open.button("Offer files to someone").click();
   await shown(view);
-  assert.deepEqual(kernel.asked("file.offer"), [{ thread: group, to: EVE, files: ["plans/week.md"] }]);
+  assert.deepEqual(kernel.asked("file.offer"), [{ thread: group, to: EVE, files: ["data/plans/week.md"] }]);
 
   // While who sits in another thread is still being read, a name that changes brings back nobody of the last one.
   await chooses(thread, late);
@@ -7658,7 +7900,7 @@ async function buildsIn(made: Page): Promise<void> {
   assert.deepEqual([offeredIn(row, "Reagent"), offeredIn(row, "Version")], [["Choose one", "r:local.http", "r:local.mine"], ["Choose one", "2.1.0", "2.0.4, in use"]]);
   await says(row, "Version", "2.0.4, in use");
 }
-const read = (path: string) => readFileSync(new URL(`../../../../seed/entries/local/s/cyfr/1.2.3/skills/builder/${path}`, import.meta.url), "utf8");
+const read = (path: string) => readFileSync(new URL(`../../../../seed/entries/local/s/cyfr/1.2.4/skills/builder/${path}`, import.meta.url), "utf8");
 const turns = async (count = 8) => { for (let turn = 0; turn < count; turn++) await settle(); };
 const rowOf = (on: Page, name: string) => on.classed("row").find((row) => row.tagged("strong")[0]?.textContent === name) as Page;
 const areaOf = (on: Page) => on.classed("source")[0] as Page;
@@ -8580,11 +8822,11 @@ test("a version of one's own is published by a second press at its button, to th
   assert.ok(made.textContent.includes(`Version 1.0.0 is public at ${at} as ${later}, with its signature beside it.`));
   // A key that is not sent to publish, no key at all, and what a registry said or did not say of a release are said with what to do.
   toSign = false;
-  // It is signed for on the kernel's card: the page says so, and nothing of it is said to be public.
+  // It is signed for on the kernel's card, and comes back once that is over unsigned: nothing of it is said to be public.
   refuses = refusal("confirmation_required", "Confirm this change first.", "confirmation_required");
   await press();
   await press();
-  assert.ok(made.textContent.includes("Your CYFR asks you to sign for this. It is published once you do."));
+  assert.ok(made.textContent.includes("This was not signed, so nothing was published."));
   for (const [reason, says] of [
     ["destination_mismatch", "is not sent to publish"],
     ["signature_not_published", "its signature is not beside it yet. Publish it again to finish."],
@@ -8653,6 +8895,144 @@ test("every reason a registry is refused for is told with what to do, and in the
   const made = await shown(entries(on));
   await fill(made, "Get an entry from a registry", { Entry: "r:alice.weather" });
   assert.ok(made.textContent.includes("The disk is full."));
+});
+
+/** A person's files with one shared thread, whose other people are `seated`; `held` are the files, by their paths, and what is written becomes one. */
+async function sharing(held: Record<string, number>, seated: string[] = [OTHER_PERSON]) {
+  const isIn = (folder: string) => (path: string) => path.startsWith(folder);
+  const list = ({ folder, after = "" }: Json) => {
+    const names = [...new Set(Object.keys(held).filter(isIn(folder)).map((path) => path.slice(folder.length).replace(/\/.*/, "/")))].sort().filter((name) => name > after);
+    const files = names.slice(0, 200).map((name) => (name.endsWith("/") ? { folder: name.slice(0, -1) } : { file: { name, revision: 1, size: held[folder + name], written_at: 1 } }));
+    return { files: { files, ...(names.length > 200 && { next: names[199] }) } };
+  };
+  return ground({
+    "shared_thread.list": { threads: { more: false, threads: [{ thread: SHARED, kind: seated.length === 1 ? "pair" : "group", title: "Plans", archived: false, others: seated, seated: seated.length + 1 }] } },
+    "shared_thread.people": () => ({ people: { more: false, people: [ME, ...seated] } }),
+    "file.offers": { offers: { offers: [] } },
+    "file.offer": { offered: { offer: fixtureId("ofr", 1), expires_at: 1 } },
+    "file.list": list,
+    "file.read": { piece: { revision: 1, size: 3, content: { text: "old" } } },
+    "file.write": ({ path, behind = 0 }: Json) => (path in held && behind === 0 ? { changed: { revision: 4 } } : ((held[path] = 1), { written: { revision: 1 } })),
+  });
+}
+const OFFER = "Offer files to someone";
+const labels = (of: Page | undefined) => of?.tagged("option").map((option) => option.textContent).slice(1);
+const picks = async (from: Page, of: string) => {
+  from.value = of;
+  from.dispatch("change");
+  await turns();
+};
+
+test("files are offered by choosing them of those that are there, several at once and whatever is in a name, and the only other person is filled in", async () => {
+  const shot = "Screenshot from 2027-01-01 05-22-36, 2.png";
+  const { ground: on, kernel } = await sharing({ [`data/${shot}`]: 1, "data/notes.md": 1, "data/a/deep/one.txt": 1, "data/b/two.txt": 1 });
+  const made = await shown(files(on));
+  await picks(made.tagged("select")[0] as Page, SHARED);
+  const open = form(made, OFFER);
+  assert.equal(kernel.asked("file.list").length, 1, "what there is to choose is read once somebody offers");
+  open.open = true;
+  await turns();
+  const [to, paths] = open.tagged("select") as [Page, Page];
+  assert.equal(to.value, OTHER_PERSON);
+  assert.deepEqual(labels(paths), [shot, "notes.md", "b/two.txt", "a/deep/one.txt"], "the nearest first, by what they are called");
+  assert.ok(open.tagged("input").every((field) => field.getAttribute("type") === "search"), "nobody types a path");
+  open.button(OFFER).click();
+  await turns();
+  assert.match(open.classed("trouble")[0]?.textContent ?? "", /^Files is missing/);
+  for (const path of [`data/${shot}`, "data/a/deep/one.txt", "data/notes.md"]) await picks(paths, path);
+  open.button("notes.md ×").click();
+  open.button(OFFER).click();
+  await turns();
+  assert.deepEqual(kernel.asked("file.offer"), [{ thread: SHARED, to: OTHER_PERSON, files: [`data/${shot}`, "data/a/deep/one.txt"] }]);
+  assert.deepEqual([to.value, open.classed("chosen")[0]?.hidden], [OTHER_PERSON, true], "and once it is sent, for the next");
+});
+
+test("whoever is filled in stands there only while there is nobody else, and whoever was chosen stays", async () => {
+  const seated = [OTHER_PERSON];
+  await sharing({});
+  const whom = new Choices("Nobody else.", { ofPeople: true, takesOnly: true });
+  const one = picker("To", whom);
+  const select = (one.element as unknown as Page).tagged("select")[0] as Page;
+  const reads = () => whom.again(async () => seated.map((person): Choice => [person, person]));
+  await reads();
+  assert.equal(select.value, OTHER_PERSON);
+  seated.push("another");
+  await reads();
+  assert.equal(select.value, "", "its person says to whom");
+  select.value = OTHER_PERSON;
+  select.dispatch("change");
+  seated.pop();
+  await reads();
+  seated.push("another");
+  await reads();
+  assert.equal(select.value, OTHER_PERSON);
+});
+
+test("there are only so many files to choose from, which is said, and a folder of its own has its own", async () => {
+  const many = Object.fromEntries(Array.from({ length: 1_300 }, (_, nth) => [`data/f${String(nth).padStart(4, "0")}`, 1]));
+  const { ground: on, kernel } = await sharing({ ...many, "data/z/last.txt": 1 });
+  const says = async (at?: string) => {
+    const made = await shown(files(on, at));
+    await picks(made.tagged("select")[0] as Page, SHARED);
+    const open = form(made, OFFER);
+    open.open = true;
+    await turns(30);
+    return [labels(open.tagged("select")[1])?.length, open.textContent.includes("There are more files here than are listed.")];
+  };
+  assert.deepEqual(await says(), [1_000, true]);
+  assert.equal(kernel.asked("file.list").length, 6, "the page's own, and five of 200");
+  assert.deepEqual(await says("data/z/"), [1, false]);
+  // One that was just put there is among them, wherever it stands in that order.
+  const puts = { files: [{ name: "zz.jpg", media: "", size: 3, bytes: new ArrayBuffer(3) }], thread: SHARED };
+  const made = await shown(files(on, undefined, puts));
+  await turns(40);
+  assert.deepEqual(form(made, OFFER).classed("chosen")[0]?.tagged("button").map(({ textContent }) => textContent), ["zz.jpg ×"]);
+});
+
+test("a picture too large for a message goes to Files at a press, and is ready there to be offered to the thread it was for", async () => {
+  const large = (name: string, size = 344_065) => ({ name, media: "image/jpeg", size, bytes: new ArrayBuffer(size) });
+  const held: Record<string, number> = {};
+  const { ground: on, kernel, gone } = await sharing(held);
+  const thread = await shown(threadView(on, { known() {}, changed() {}, update }, SHARED));
+  const attaches = async (...picked: PickedFile[]) => {
+    kernel.picked = picked;
+    thread.button("Attach files").click();
+    await turns();
+  };
+  await attaches(large("IMG 1.jpg"), large("small.jpg", 3));
+  assert.equal(threadTrouble(thread), "“IMG 1.jpg” is over 344.1 kB, the most a message carries.");
+  assert.ok(thread.button("Take small.jpg off"), "what fits is attached");
+  thread.button("Put it in Files and offer it here").click();
+  const place = gone.at(-1) as Extract<Place, { page: "files" }>;
+  assert.deepEqual([place.page, place.puts?.thread, place.puts?.files.map(({ name }) => name)], ["files", SHARED, ["IMG 1.jpg"]]);
+  const made = await shown(files(on, place.path, place.puts));
+  await turns(20);
+  const open = form(made, OFFER);
+  assert.deepEqual([held["data/IMG 1.jpg"], open.open, open.hidden, (made.tagged("select")[0] as Page).value], [1, true, false, SHARED]);
+  assert.equal(made.classed("feedback")[0]?.textContent, "“IMG 1.jpg” is in Files. Offer it under Offered files.");
+  assert.deepEqual([(open.tagged("select")[0] as Page).value, open.classed("chosen")[0]?.tagged("button").map(({ textContent }) => textContent)], [OTHER_PERSON, ["IMG 1.jpg ×"]]);
+  open.button(OFFER).click();
+  await turns();
+  assert.deepEqual(kernel.asked("file.offer"), [{ thread: SHARED, to: OTHER_PERSON, files: ["data/IMG 1.jpg"] }]);
+  // Two are one press as well, and where one is there already its person is asked: nothing is written over, and it is not chosen meanwhile.
+  await attaches(large("IMG 1.jpg"), large("IMG 2.jpg"));
+  assert.equal(threadTrouble(thread), "2 files are over 344.1 kB, the most a message carries.");
+  thread.button("Put them in Files and offer them here").click();
+  const { puts } = gone.at(-1) as typeof place;
+  const again = await shown(files(on, undefined, puts));
+  await turns(20);
+  assert.deepEqual(form(again, OFFER).classed("chosen")[0]?.tagged("button").map(({ textContent }) => textContent), ["IMG 2.jpg ×"]);
+  assert.match(again.textContent, /There is one here already/);
+  // A thread of one's own has nobody to offer it to.
+  const own = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
+  kernel.picked = [large("IMG 3.jpg")];
+  own.button("Attach files").click();
+  await turns();
+  own.button("Put it in Files").click();
+  assert.equal((gone.at(-1) as typeof place).puts?.thread, undefined);
+  const alone = await shown(files(on, undefined, (gone.at(-1) as typeof place).puts));
+  await turns(20);
+  assert.equal(alone.classed("feedback")[0]?.textContent, "“IMG 3.jpg” is in Files.");
 });
 
 test("offering files is acknowledged in the quiet status area", async () => {

@@ -88,6 +88,8 @@ export interface Bridged {
 const isHeld = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 const unavailable: Refusal = { class: "unavailable", reason: "bridge_closed", message: "The application's connection to its host was closed.", stage: "surface" };
+/** What a host says of what names a session that is over. It took nothing of it. */
+const over: Refusal = { class: "stale", reason: "epoch_over", message: "The session this was asked in is over.", stage: "surface" };
 const uncertain: Refusal = { class: "uncertain", reason: "uncertain", message: "The host did not acknowledge the message.", stage: "surface" };
 
 function postRefusal(error: unknown): Refusal {
@@ -108,6 +110,8 @@ export class HostBridge {
   /** Startup messages, until the host announces its first live session. */
   #waiting: ToHost[] | undefined = [];
   #closed = false;
+  /** What the host was asked and has not answered, each with the epoch it was asked under. */
+  readonly #asked = new Map<number, number>();
   /** Whether something is unread, as it was last said. */
   #unread = false;
 
@@ -142,6 +146,9 @@ export class HostBridge {
     }
     const home = this.home;
     if (!home) return this.#failed(msg, unavailable);
+    if (msg.t === "op" || msg.t === "sub" || msg.t === "asset" || msg.t === "host") this.#asked.set(msg.id, home.epoch);
+    // Whoever lets go of one waits for nothing of it.
+    else if (msg.t === "unsub" || msg.t === "cancel") this.#asked.delete(msg.id);
     const dropped = (error: unknown) => this.#failed(msg, postRefusal(error));
     try {
       void this.#transport.post({ epoch: home.epoch, msg })?.catch(dropped);
@@ -151,7 +158,13 @@ export class HostBridge {
   }
 
   #failed(msg: ToHost, refusal: Refusal): void {
-    if ("id" in msg && msg.t !== "cancel" && msg.t !== "unsub") this.#to.heard({ t: "ret", id: msg.id, refusal });
+    if ("id" in msg && msg.t !== "cancel" && msg.t !== "unsub") this.#tells({ t: "ret", id: msg.id, refusal });
+  }
+
+  /** Says what the host answered, or what is answered in its place: nobody waits for that any more. A stream goes on past what it says. */
+  #tells(msg: ToApp): void {
+    if (msg.t !== "ev") this.#asked.delete(msg.id);
+    this.#to.heard(msg);
   }
 
   /** Hands the host what the person has not sent yet. The newest replaces the one before. Answers whether it was small enough to hand over. */
@@ -181,6 +194,8 @@ export class HostBridge {
       // What waited under an epoch that is over was answered by the host already.
       if (this.home && this.home.epoch > home.epoch) return;
       this.home = home;
+      // A host answers all it took in a session before it tells of the next. What is unanswered now it never took: it was on its way here as that session ended, and nothing more is said under its epoch.
+      for (const [id, epoch] of [...this.#asked]) if (epoch < home.epoch) this.#tells({ t: "ret", id, refusal: over });
       if (home.state === "live" && this.#waiting) {
         const waiting = this.#waiting;
         this.#waiting = undefined;
@@ -196,6 +211,6 @@ export class HostBridge {
     if (message.t === "sys_state") return this.#to.heard(message as { t: "sys_state"; open: boolean; waiting: number });
     // Nothing is delivered under an epoch that is over, or one that has not begun.
     if (typeof message.epoch !== "number" || message.epoch !== this.home?.epoch || !isHeld(message.msg)) return;
-    this.#to.heard(message.msg as ToApp);
+    this.#tells(message.msg as ToApp);
   }
 }

@@ -240,7 +240,9 @@ test("a kernel told of another session carries nothing of the last one over: it 
   // The end is told before the next session's word, and by then the kernel is connected again.
   assert.deepEqual([told.revoked, told.ready.map(({ session_id, app }) => [session_id, app]), told.connected], [["session_changed"], [[SESSION, "app1"], [OTHER, "app2"]], [true, false, true]]);
   assert.deepEqual(ended, ["session_changed", "session_changed", "session_changed"]);
-  for (const outcome of [await sent, await queued] as Json[]) assert.deepEqual([outcome.refusal.class, outcome.refusal.reason, outcome.refusal.stage], ["unauthenticated", "session_changed", "surface"]);
+  // Of the one that was on its way nobody knows what became of it. The one that waited never left, and was not done.
+  const became = async (asked: Promise<unknown>) => (({ refusal }) => [refusal.class, refusal.reason, refusal.stage])((await asked) as Json);
+  assert.deepEqual([await became(sent), await became(queued)], [["uncertain", "uncertain", "surface"], ["unauthenticated", "session_changed", "surface"]]);
   for (const id of [thread, late]) {
     sync.credit(id, 1);
     sync.unsub(id);
@@ -385,7 +387,8 @@ test("a revoke ends every stream and call, and opens nothing again", async () =>
 
   assert.deepEqual(ended, ["signed_out"]);
   assert.deepEqual(told.revoked, ["signed_out"]);
-  assert.equal(((await answer) as Json).refusal.class, "unauthenticated");
+  // It was on its way: it may have been done.
+  assert.equal(((await answer) as Json).refusal.class, "uncertain");
   assert.equal(home.last.closed, true);
   clock.advance(60_000);
   assert.equal(home.sockets.length, 1);
@@ -619,7 +622,7 @@ test("a posted call crosses a socket loss once and ends with the session", async
     assert.equal(told.posted.length, 1);
     if (session === OTHER) {
       const ended = (await answer) as Json;
-      assert.deepEqual([ended.refusal.class, ended.refusal.reason], ["unauthenticated", "session_changed"]);
+      assert.deepEqual([ended.refusal.class, ended.refusal.reason], ["uncertain", "uncertain"]);
     }
     resolve({ sent: { seq: 1 } });
     if (session === SESSION) assert.deepEqual(await answer, { ok: { sent: { seq: 1 } } });

@@ -22,7 +22,8 @@ import (
 //	admin restore-declare  that the home was restored, and the restore's id
 //
 // A restore that is declared takes away what is made before the home has
-// opened once, so it makes no link until then, as cyfrd does not.
+// opened once, so it makes no link until then, as cyfrd does not. None is declared of
+// a home of which there is no file, as cyfrd declares none: a link makes one.
 //
 // It is told of the home as serve is, by the one descriptor. A file `fault`
 // in the home's folder has it misbehave: `says WORDS` answers that, `denies
@@ -65,6 +66,11 @@ func (h *home) admin() (why string, err error) {
 		}
 		select {}
 	}
+	file := filepath.Join(h.told.Folder, generationFile)
+	_, there := numberAt(file)
+	if !there && os.Args[2] == "restore-declare" {
+		return "unrestorable", errors.New("there is no home in the folder")
+	}
 	declared := filepath.Join(h.told.Folder, declaredFile)
 	if _, err := os.Stat(declared); err == nil && os.Args[2] == "setup-link" {
 		return "denied", errors.New("a restore of this home is declared, and takes away what is made before the home has opened once")
@@ -93,6 +99,12 @@ func (h *home) admin() (why string, err error) {
 	}
 	switch os.Args[2] {
 	case "setup-link":
+		// A home that has no file yet has one by this, of no opening.
+		if !there && h.told.Replica == nil {
+			if err := writesNumber(file, 0); err != nil {
+				return "corrupt", err
+			}
+		}
 		fmt.Printf("https://%s/setup#%s-%d\n", h.told.Host, h.told.HomeID, made)
 	case "restore-declare":
 		if err := os.WriteFile(declared, nil, 0o600); err != nil {
