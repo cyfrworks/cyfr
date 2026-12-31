@@ -178,9 +178,11 @@ pub(crate) fn goes(window: &tauri::Window) -> tauri::Result<()> {
 
 #[cfg(target_os = "linux")]
 fn leaves(window: &tauri::Window) -> tauri::Result<()> {
-    use gtk::prelude::{BoxExt as _, WidgetExt as _};
-    use webkit2gtk::WebViewExt as _;
-    // The end of the page comes back here.
+    use gtk::prelude::{
+        BoxExt as _, Cast as _, ContainerExt as _, GtkWindowExt as _, WidgetExt as _,
+        WindowGroupExt as _,
+    };
+    // A page that ended by itself before its window was left says so later.
     if IS_LEFT.swap(true, Ordering::AcqRel) {
         return Ok(());
     }
@@ -190,9 +192,18 @@ fn leaves(window: &tauri::Window) -> tauri::Result<()> {
     says.show();
     if let Some(main) = app.get_webview_window(MAIN) {
         main.with_webview(|webview| {
+            // A page ends with the window it is in: with one of its own, that
+            // nobody sees.
             let webview = webview.inner();
-            webview.hide();
-            webview.terminate_web_process();
+            let its = gtk::Window::new(gtk::WindowType::Toplevel);
+            if let Some(Ok(within)) = webview.parent().map(|it| it.downcast::<gtk::Container>()) {
+                within.remove(&webview);
+            }
+            its.add(&webview);
+            // Else it does not close while the window that asks is there.
+            gtk::WindowGroup::new().add_window(&its);
+            its.realize();
+            its.close();
         })?;
     }
     calls_from(app);

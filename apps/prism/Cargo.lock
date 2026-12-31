@@ -2985,7 +2985,6 @@ dependencies = [
  "tauri-plugin-updater",
  "tauri-runtime-wry",
  "tokio",
- "webkit2gtk",
  "zeroize",
 ]
 
