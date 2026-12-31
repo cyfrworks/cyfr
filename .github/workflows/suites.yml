@@ -309,6 +309,9 @@ jobs:
       - name: Test them
         run: cargo test --manifest-path apps/prism/Cargo.toml --locked --workspace
 
+      - name: Test what Linux brings at a desktop's own services
+        run: apps/prism/platform/proof/linux/run.sh
+
       - *cargo-deny-cache
       - *cargo-deny
 
