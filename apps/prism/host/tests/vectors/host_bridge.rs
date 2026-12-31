@@ -89,7 +89,7 @@ const fn lane(lane: Lane) -> &'static str {
 /// The generation and the number of a request of the application's.
 fn asked(asker: Asker) -> [u64; 2] {
     match asker {
-        Asker::App { generation, id } => [generation, id],
+        Asker::App { generation, id, .. } => [generation, id],
         Asker::Form { .. } => panic!("no form asked"),
     }
 }
@@ -654,7 +654,7 @@ impl Host {
                     }
                 }
                 Act::Prompt(face) => self.prompt = Some(face),
-                Act::Net { .. } => {}
+                Act::Net { .. } | Act::Unread(_) => {}
                 other => panic!("{other:?}"),
             }
         }
@@ -729,7 +729,8 @@ fn a_generation_is_one_homes_and_is_over_with_it() {
                     let acts = host.homes.show(&origin(home), host.now());
                     host.done(acts);
                     assert_eq!(step["generation"], host.generation, "{why}");
-                    let acts = host.homes.bridge_listen(host.generation).unwrap();
+                    let now = host.now();
+                    let acts = host.homes.bridge_listen(host.generation, now).unwrap();
                     host.done(acts);
                 }
                 ("posts", message) => {
@@ -750,9 +751,11 @@ fn a_generation_is_one_homes_and_is_over_with_it() {
                     }
                 }
                 ("listens", generation) => {
-                    let listened = host.homes.bridge_listen(integer(generation));
-                    let refused = listened.err();
-                    assert_eq!(refused, Some(fault(&step["refusal"])), "{why}");
+                    let now = host.now();
+                    let listened = host.homes.bridge_listen(integer(generation), now);
+                    let refused = step.get("refusal").map(fault);
+                    assert_eq!(listened.as_ref().err().copied(), refused, "{why}");
+                    host.done(listened.unwrap_or_default());
                 }
                 ("answers", home) => {
                     let home = origin(home);
@@ -782,6 +785,7 @@ fn a_generation_is_one_homes_and_is_over_with_it() {
                 ("did", asker) => {
                     let asker = Asker::App {
                         generation: integer(&asker[0]),
+                        load: 0,
                         id: integer(&asker[1]),
                     };
                     let acts = host.homes.replied(asker, Ok(reply_of(&step["ok"])));

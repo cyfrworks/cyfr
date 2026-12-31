@@ -11,6 +11,10 @@
 // which a second assertion, restricted to that passkey, signs. The key itself
 // signs nothing here.
 //
+// A person with no account, or no passkey here, goes on from the start to the
+// page that makes one, which carries the request (`new.js`, `recover.js`) and
+// comes back here with it.
+//
 // The app takes an answer until the request's time ends. From then on the page
 // asks for nothing and writes nothing (`sign_in_over`). The time is by this
 // browser's clock, which is the app's own.
@@ -39,6 +43,17 @@ export async function readDevice(text) {
   } catch (_error) {
     return refuse("bad_link")
   }
+}
+
+/** Go to this page with the app's request `text`, once the page that carried it has made the person a passkey. */
+export const goToDevice = (env, text) => env.navigate(`device#${text}`)
+
+/** Show `start-again`, the way back to the app, which begins the sign-in anew: `request` takes no answer any more. */
+export function showWayToApp(doc, request) {
+  const again = $(doc, "start-again")
+  again.textContent = "Return to the CYFR app"
+  again.setAttribute("href", noneLink(request))
+  again.hidden = false
 }
 
 /** Whether the app takes no answer to `request` any more at `now`. */
@@ -120,6 +135,7 @@ export async function run(doc, env) {
   const code = grouped(shortCode(request.device.kid))
   $(doc, "device-name").textContent = request.name
   $(doc, "device-code").textContent = code
+  for (const page of ["new", "recover"]) $(doc, `${page}-link`).setAttribute("href", `${page}#device=${env.location.hash.slice(1)}`)
   only(doc, "ask")
 
   const add = adding(env, place, request)
