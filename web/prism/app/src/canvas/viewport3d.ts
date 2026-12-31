@@ -198,6 +198,8 @@ export class Viewports {
   readonly #to: Viewing;
   readonly #clock: Clock;
   readonly #shown = new Map<NodeId, Shown>();
+  /** How its person left each scene they moved in: at a look, or at the whole of it. Any other is looked at from where it opens, as it is by now. */
+  readonly #left = new Map<NodeId, Look | "whole">();
   /** What is drawn on. Another takes its place once its context was given up. */
   #canvas = this.#surface();
   readonly #resume = button("Draw 3D again", () => this.#remake(), { class: "cv-resume", hidden: "" });
@@ -328,6 +330,8 @@ export class Viewports {
     const eligible = JSON.stringify([[...fit.scenes.keys()], [...fit.assets.keys()]]);
     const all = told.all || eligible !== this.#eligible;
     this.#eligible = eligible;
+    // Another scene of the same name is nothing its person moved in.
+    for (const node of told.remade) this.#left.delete(node);
     for (const [scene, shown] of this.#shown) {
       if (!this.#to.store.view(scene) || shown.evicted) continue;
       if (all || [...told.nodes].some((node) => shown.members.has(node) || this.#within(node, scene))) void this.#make(scene);
@@ -369,12 +373,21 @@ export class Viewports {
     if (this.#shown.size > 0) this.#ask();
   }
 
-  /** Looks at a scene from a place: a camera of the document, or the whole of it. */
-  look(scene: NodeId, look: Look): void {
+  /** Its person looks at a scene from a place: a camera of the document, or the whole of it, which it then stays fitted to. */
+  look(scene: NodeId, left: Look | "whole"): void {
     const shown = this.#shown.get(scene);
-    if (!shown) return;
-    shown.look = { ...look, target: { ...look.target } };
+    if (!shown?.seen) return;
+    this.#left.set(scene, left);
+    this.#looks(scene, shown, shown.seen);
     this.#ask();
+  }
+
+  /** Has a scene be looked at from where its person left it, or else from where it opens: the camera it names, or the whole of it. */
+  #looks(scene: NodeId, shown: Shown, { bookmarks, around }: Seen): void {
+    const left = this.#left.get(scene);
+    const opens = propsOf(this.#to.store.view(scene), "scene")?.opens_at;
+    const look = left === "whole" ? around : (left ?? bookmarks.find(({ node }) => node === opens)?.look ?? around);
+    shown.look = { ...look, target: { ...look.target } };
   }
 
   /** The app is hidden: nothing is drawn, and in a hand what is on the graphics card is let go after a while. */
@@ -855,8 +868,7 @@ export class Viewports {
     settles();
     // What is on the screen now is this: the document at this revision, with these nodes in it.
     shown.drawn = { making, revision: store.revision, mades: new Map(nodes.map(({ node, made: at }) => [node, at])) };
-    const opens = propsOf(view, "scene")?.opens_at;
-    shown.look ??= { ...(shown.seen.bookmarks.find(({ node }) => node === opens)?.look ?? shown.seen.around) };
+    this.#looks(scene, shown, shown.seen);
     shown.poster.hidden = true;
 
     // What is said beside the scene is said of what it holds now, each time it is made: what it draws without stays said.
@@ -874,7 +886,7 @@ export class Viewports {
     delete shown.why;
     shown.notes = [...[...skipped].map(([node, why]) => `${store.view(node)?.name ?? node} is not drawn: ${why}`), ...new Set(notes)].join(" ");
     this.#says(shown);
-    shown.views.replaceChildren(...[{ name: "Everything", look: shown.seen.around }, ...shown.seen.bookmarks].map(({ name, look }) => button(name, () => this.look(scene, look))));
+    shown.views.replaceChildren(...[{ name: "Everything", look: "whole" as const }, ...shown.seen.bookmarks].map(({ name, look }) => button(name, () => this.look(scene, look))));
     shown.words.replaceChildren(...shown.seen.labels.map(({ says }) => el("span", { class: "cv-word" }, says)));
     this.#ask();
   }
@@ -988,6 +1000,7 @@ export class Viewports {
     const looks = (change: (look: Look) => Look) => {
       if (!shown.look) return;
       shown.look = change(shown.look);
+      this.#left.set(scene, shown.look);
       this.#pace.turns();
       this.#turning = scene;
       this.#ask();
