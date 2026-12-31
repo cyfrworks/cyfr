@@ -6,16 +6,24 @@ package fakehome
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestMain(m *testing.M) {
 	Main()
+	// The fake teller takes nothing that it is not to be handed, and what this process was itself started
+	// with may have been left open for whatever it starts: cyfr-hostd closes that for each program too.
+	if err := unix.CloseRange(3, math.MaxUint32, unix.CLOSE_RANGE_CLOEXEC); err != nil {
+		panic(err)
+	}
 	os.Exit(m.Run())
 }
 
