@@ -17,7 +17,7 @@
 // The proof steers it on a port of its own, over plain HTTP, and reads from
 // it each request it was made, without its credential (`asked.mjs`).
 //
-//   node world.mjs <folder of tls.crt and tls.key> <fixture>
+//   node world.mjs <folder of tls.crt and tls.key> <fixture> [<port> <steering port>]
 
 import { readFileSync } from "node:fs";
 import { createServer as plain } from "node:http";
@@ -27,7 +27,7 @@ import { asked, json, keep, sha256 } from "./asked.mjs";
 import { discord, gateway, happening, telegram, whatsapp } from "./chats.mjs";
 import { model, release } from "./model.mjs";
 
-const [folder, fixture] = process.argv.slice(2);
+const [folder, fixture, port = 443, steered = 8080] = process.argv.slice(2);
 const { directory, entries, keys } = JSON.parse(readFileSync(fixture, "utf8"));
 const LOG = [entries["genesis-alice"], entries["add-passkey"]];
 const PERSON = `per_${sha256(LOG[0])}`;
@@ -140,4 +140,4 @@ const steering = plain(async (request, response) => {
       return json(response, { error: "not_found" }, 404);
   }
 });
-world.listen(443, () => steering.listen(8080, () => process.stdout.write('{"listening":true}\n')));
+world.listen(port, () => steering.listen(steered, () => process.stdout.write('{"listening":true}\n')));

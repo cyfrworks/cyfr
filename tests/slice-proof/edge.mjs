@@ -5,15 +5,18 @@
 // home's name and passes each request, and each socket, to the home's own
 // socket as it came, saying only that it came over https.
 //
-//   node edge.mjs <folder of tls.crt and tls.key> <the home's socket>
+//   node edge.mjs <folder of tls.crt and tls.key> <the home's socket> [<port>]
+//
+// The home's socket is a file, or a port of this machine's that leads to it.
 
 import { readFileSync } from "node:fs";
 import { request as ask } from "node:http";
 import { createServer } from "node:https";
 
-const [folder, socketPath] = process.argv.slice(2);
+const [folder, leads, port = 443] = process.argv.slice(2);
+const AT = /^\d+$/.test(leads) ? { host: "127.0.0.1", port: Number(leads) } : { socketPath: leads };
 
-const passed = ({ method, url, headers }) => ({ socketPath, method, path: url, headers: { ...headers, "x-forwarded-proto": "https" } });
+const passed = ({ method, url, headers }) => ({ ...AT, method, path: url, headers: { ...headers, "x-forwarded-proto": "https" } });
 const head = ({ statusCode, statusMessage, rawHeaders }) => {
   const lines = [`HTTP/1.1 ${statusCode} ${statusMessage}`];
   for (let at = 0; at < rawHeaders.length; at += 2) lines.push(`${rawHeaders[at]}: ${rawHeaders[at + 1]}`);
@@ -50,4 +53,4 @@ server.on("upgrade", (request, socket, first) => {
   home.end();
 });
 
-server.listen(443, () => process.stdout.write('{"listening":true}\n'));
+server.listen(port, () => process.stdout.write('{"listening":true}\n'));
