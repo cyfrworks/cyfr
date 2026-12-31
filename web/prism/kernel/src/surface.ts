@@ -29,10 +29,12 @@ const AS_IT_WAS = () => refused("conflict", "shown_again", "");
 /** What a call comes to whose form is gone: nobody is there to be told. */
 const GONE = () => refused("cancelled", "form_closed", "");
 
+/** How long a sign-in may take, as the host counts it (`native_sign_in.json`, `attempt_ms`). */
+const SIGN_IN_LASTS = "ten minutes";
 /** Why a sign-in came to nothing, and what to do about it. */
 const FAILED: Record<Failure, string> = {
   not_answered: "You did not sign in in your browser. Try again when you are ready.",
-  expired: "That took longer than ten minutes. Try again.",
+  expired: `That took longer than ${SIGN_IN_LASTS}. Try again.`,
   not_listed: "Your account does not list this computer. Try again, and confirm in your browser that both show the same code.",
   not_trusted: "The record of your account does not hold together, so this app does not go by it. Nobody was signed in.",
   unreachable: "Your account’s record could not be read. This app goes on trying.",
@@ -68,6 +70,8 @@ const NOTES: Record<string, [said: string, does?: "again" | "browser" | "open"]>
   unlike: ["It and this app do not match. Update both.", "browser"],
   stopped: ["It stopped again and again on this computer.", "open"],
 };
+/** What the waiting page says beside the check: how long there is, and what to do where the sign-in was called off in the browser, of which nothing tells the app. */
+const CALLED_OFF = `Finish there within ${SIGN_IN_LASTS}. Called it off in the browser? Press Cancel here too.`;
 /** What the first window says to whoever has no account: it is got where one signs in. */
 const NEWCOMER = "New to CYFR? You get your account there first: an @name of your own, and a passkey.";
 /** What the letters behind an account's name are, where its person is asked whether it is theirs: so it is "this" account, which the account's pages call "your" to whoever has just made it. Of an account that holds no name, nothing is said of one. */
@@ -258,11 +262,11 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     };
     switch (page.step) {
       case "start":
-        return void form.ask("Sign in to CYFR", "Your browser opens. Sign in there with your passkey, and you come back here.", page.account ? held(page) : [el("p", {}, NEWCOMER), ...held(page)], () => act({ start: {} }), { sends: signsIn(page.account), closes: "Close", onward: true });
+        return void form.ask("Sign in to CYFR", `Your browser opens at ${page.accounts}. Sign in there with your passkey, and you come back here.`, page.account ? held(page) : [el("p", {}, NEWCOMER), ...held(page)], () => act({ start: {} }), { sends: signsIn(page.account), closes: "Close", onward: true });
       case "failed":
         return void form.ask("You are not signed in", FAILED[page.why], held(page), () => act({ start: {} }), { sends: "Try again", closes: "Close", onward: true });
       case "waiting":
-        return void form.ask("Go on in your browser", "The page is in your browser, perhaps in front of this window. If the name or the code is not the same there, press Cancel.", [el("dl", {}, el("dt", {}, "This computer"), el("dd", {}, page.name), el("dt", {}, "Code"), el("dd", { class: "code" }, page.code))], undefined, { closes: "Cancel" });
+        return void form.ask("Go on in your browser", `The page is in your browser, at ${page.accounts}, perhaps in front of this window. If the name or the code is not the same there, press Cancel.`, [el("dl", {}, el("dt", {}, "This computer"), el("dd", {}, page.name), el("dt", {}, "Code"), el("dd", { class: "code" }, page.code)), el("p", {}, CALLED_OFF)], undefined, { closes: "Cancel" });
       case "confirm_account":
         return void form.ask("Is this you?", "This computer is on the account below. If that is yours, this app uses it from now on.", [el("p", { class: "account" }, account(page.account.id, page.account.name)), el("p", {}, idSaid(page.account))], () => act({ confirm: {} }), { sends: "This is me", callsOff: true });
     }
@@ -295,7 +299,9 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     const keyring = page.homes.some(({ state }) => state === "key_locked") ? [el("div", { class: "row" }, el("p", {}, KEYRING_LOCKED), goes(mine, form, "Unlock keyring", { page: "homes", act: { unlock: {} } }))] : [];
     /** Whoever has none yet is told what one is and the two ways to one. The page that says how to start one is the host's own to name. */
     const none = page.homes.length > 0 ? [] : [el("p", {}, INVITED), el("div", { class: "row" }, el("p", {}, OWN), goes(mine, form, "How to install cyfr", does({ guide: {} })))];
-    void form.ask("Your CYFRs", page.homes.length > 0 ? "" : NO_CYFR_YET, [...keyring, ...page.homes.map(row), ...none, el("h3", {}, "Add a CYFR"), field("A link to it, or its address", address)], () => sends(mine, does({ add: { address: address.value.trim() } })), { sends: "Add", closes: "Close" });
+    /** Who is signed in, and the way out: with no CYFR yet no window has the menu that signs out. */
+    const whose = page.account ? [el("div", { class: "row" }, el("p", {}, `Signed in as ${account(page.account.id, page.account.name)}`), goes(mine, form, "Sign out", does({ sign_out: {} })))] : [];
+    void form.ask("Your CYFRs", page.homes.length > 0 ? "" : NO_CYFR_YET, [...keyring, ...page.homes.map(row), ...none, el("h3", {}, "Add a CYFR"), field("A link to it, or its address", address), ...whose], () => sends(mine, does({ add: { address: address.value.trim() } })), { sends: "Add", closes: "Close" });
   }
 
   /** Says that what was asked for is being done, or that the home cannot just now. Closed, it is asked again all the same, unless its person lets go of it. */

@@ -115,6 +115,7 @@ fn page_of(json: &Json) -> Page {
                 waiting: spelled(&it["waiting"]),
                 shown: it["shown"].as_bool().unwrap(),
             }),
+            account: json.get("account").map(account),
         },
         "update" => {
             let names = |name: &str| each(&json[name], string);
@@ -138,10 +139,12 @@ fn page_of(json: &Json) -> Page {
         }
         "sign_in" => Page::SignIn(match text(&json["step"]) {
             "start" => SignInPage::Start {
+                accounts: string(&json["accounts"]),
                 account: json.get("account").map(account),
                 others: json.get("others").is_some(),
             },
             "waiting" => SignInPage::Waiting {
+                accounts: string(&json["accounts"]),
                 name: string(&json["name"]),
                 code: string(&json["code"]),
             },
@@ -227,6 +230,7 @@ fn submit_json(submit: &Submit) -> Json {
             HomesAct::Browse { home } => json!({"browse": {"home": home.as_str()}}),
             HomesAct::Unlock => json!({"unlock": {}}),
             HomesAct::Guide => json!({"guide": {}}),
+            HomesAct::SignOut => json!({"sign_out": {}}),
         }}),
         Submit::LetGo => json!({"page": "works", "act": {"let_go": {}}}),
         Submit::SignIn(act) => json!({"page": "sign_in", "act": match act {
