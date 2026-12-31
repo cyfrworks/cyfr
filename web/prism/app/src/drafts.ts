@@ -21,7 +21,7 @@
 
 import type { Args } from "./catalog.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
-import type { Kernel } from "./kernel.ts";
+import type { PickedFile, Kernel } from "./kernel.ts";
 
 export interface Draft {
   readonly text: string;
@@ -106,8 +106,8 @@ export class Desk {
   unsent: Unsent[] = [];
   /** The one of those that those that are going wait for: they were sent after it, and it was refused, or nobody knows of it. */
   holds: Unsent | undefined;
-  /** Why the last one is written again, or why no files came for it, until the next is sent. */
-  last: { why: string } | undefined;
+  /** Why the last one is written again, or why files did not come for it, with those that are too large for a message, until the next is sent. */
+  last: { why: string; tooLarge?: readonly PickedFile[] } | undefined;
   /** What went last, where that was asked of the person's own Aqua alone. It stands until its person goes there, or something else is sent. */
   asked: Asked | undefined;
   /** Its person chooses files for what is being written. They are that draft's from when they are asked for: it is not sent before they are there, or are let go of. */
@@ -144,17 +144,17 @@ export class Desk {
     this.#changed();
   }
 
-  /** Has files chosen by `pick` for what is being written, once at a time. Why there are none is said as what became of the last one. */
-  async picks(pick: (called: AbortSignal) => Promise<{ files: readonly Attachment[]; why?: string }>): Promise<void> {
+  /** Has files chosen by `pick` for what is being written, once at a time. Why some are not there is said as what became of the last one. */
+  async picks(pick: (called: AbortSignal) => Promise<{ files: readonly Attachment[]; why?: string; tooLarge?: readonly PickedFile[] }>): Promise<void> {
     if (this.picking || this.isOver) return;
     const mine = (this.picking = new AbortController());
     this.#tells();
-    const { files, why } = await pick(mine.signal);
+    const { files, why, tooLarge } = await pick(mine.signal);
     // Let go of meanwhile, they are no draft's.
     if (this.picking !== mine) return;
     this.picking = undefined;
     if (files.length > 0) this.write({ ...this.draft, files: [...this.draft.files, ...files] });
-    if (why !== undefined) this.last = { why };
+    if (why !== undefined) this.last = { why, ...(tooLarge && { tooLarge }) };
     this.#tells();
   }
 
@@ -388,6 +388,13 @@ export class Drafts {
       this.#desks.delete(thread);
       desk.ends();
     }
+  }
+
+  /** Lets go of every one of them, and has the host hold none: its person is let in here no more, and nothing they wrote stays on this computer. */
+  forget(): void {
+    for (const desk of this.#desks.values()) desk.ends();
+    this.#desks.clear();
+    this.#hold();
   }
 
   /** Has the host hold the words of all of them, or as many as it holds: whichever was written longest ago gives way, on its way, given back or not. */

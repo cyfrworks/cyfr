@@ -90,6 +90,8 @@ export function howEnded({ state, verdict, answered_on: on, undone }: Pick<Card,
   if (verdict === "cancel" || verdict === "deny") return [`${verdict === "deny" ? "Denied" : "Called off"} ${where}`, undone ?? "It was not done."];
   return [`${verdict === "sign" ? "Signed" : "Answered"} ${where}`, "Nothing more to do here."];
 }
+/** What is said once before a card is cancelled that goes with what its person filled in to a form. */
+const GOES = "Press Cancel again to throw away what you filled in.";
 
 /** What is said of a card that is asked in the place of one that was signed. */
 const CHANGED = "Nothing was done: something changed since you signed, or too long passed. This shows how it stands now.";
@@ -153,6 +155,10 @@ export class CardDialog {
   /** How often the card was shown this moment: what scrolls it now is its browser, on the way to what has the focus. */
   #settling = 0;
   #busy = false;
+  /** What its person filled in to a form goes with the card. */
+  #filled = false;
+  /** They were told so by the last press, which was the one that says no. */
+  #told = false;
   /** Whether the end of the card has been before its person. Until it has, nothing that approves is taken: the answers stay in sight while the card scrolls, and what is agreed to is read first. */
   #read = true;
   /** Says that there is more to read, in the row of the answers. */
@@ -179,10 +185,12 @@ export class CardDialog {
     return this.#card;
   }
 
-  /** Asks `card`, from its beginning. `again` says that it is asked in the place of one its person signed, and `aside` that it may be set aside. */
-  show(card: Card, { again, aside }: { again: boolean; aside: boolean }): void {
+  /** Asks `card`, from its beginning. `again` says that it is asked in the place of one its person signed, `aside` that it may be set aside, and `filled` that what they filled in to a form goes with it. */
+  show(card: Card, { again, aside, filled }: { again: boolean; aside: boolean; filled: boolean }): void {
     this.#card = card;
     this.#busy = false;
+    this.#filled = filled;
+    this.#told = false;
     this.#read = false;
     this.dialog.removeAttribute("data-long");
     this.passes();
@@ -205,9 +213,8 @@ export class CardDialog {
       el("dl", {}, ...facts),
       // What would be sent is read in the card's own length, down to its end, and a line too wide for the card is broken.
       ...(card.payload ? [el("pre", { class: "untrusted" }, card.payload)] : []),
-      this.#status,
       ...(runsOut(card) === undefined ? [] : [el("p", { class: "time", translate: "no", "data-room": OVER }, this.#time)]),
-      el("div", { class: "answers" }, ...buttons, ...later, this.#more),
+      el("div", { class: "answers" }, this.#status, ...buttons, ...later, this.#more),
       this.notice,
     ];
     // A card longer than its window is read from its beginning.
@@ -258,8 +265,9 @@ export class CardDialog {
     this.dialog.replaceChildren(...this.#made);
     this.#asker.shown();
     this.#asker.guard.arm();
-    // A card with no safe answer has none of its approving ones under the focus: the dialog has it.
-    ([...this.dialog.querySelectorAll("button")].find((made) => made.getAttribute("class") === "safe") ?? this.dialog).focus({ preventScroll: true });
+    // A card with no safe answer has none of its approving ones under the focus: the dialog has it. So it has while what is typed is meant for the system's own window: the safe one would throw away what was asked for.
+    const safest = this.#asker.guard.lent ? undefined : [...this.dialog.querySelectorAll("button")].find((made) => made.getAttribute("class") === "safe");
+    (safest ?? this.dialog).focus({ preventScroll: true });
     const put = () => void (this.dialog.scrollTop = this.#at);
     this.#at = at;
     this.#settling++;
@@ -296,6 +304,12 @@ export class CardDialog {
       // The press is answered by why it did not count, said anew for whoever hears the page.
       this.#more.textContent = "";
       return void setTimeout(() => this.#reads());
+    }
+    const isTold = this.#told;
+    this.#told = verdict === "cancel";
+    if (verdict === "cancel" && this.#filled && !isTold) {
+      this.#status.textContent = GOES;
+      return this.#asker.guard.arm();
     }
     this.#busy = true;
     this.#asker.answered(card, verdict);

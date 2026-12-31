@@ -107,6 +107,7 @@ function rings(store = new FakeStore()) {
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign: (card) => confirmations.sign(card),
     isAgain: ({ card }) => confirmations.isAgain(card),
+    isFilled: ({ card }) => confirmations.isFilled(card),
     own: ({ card }) => confirmations.holds(card),
     answered: ({ card }) => confirmations.answers(card),
     over() {},

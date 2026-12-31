@@ -1012,6 +1012,8 @@ export class Viewports {
     // A finger turns a scene only once a tap has given it the focus: until then it moves the board.
     slot.addEventListener("click", () => focuses(slot));
     slot.addEventListener("pointerdown", (event: PointerEvent) => {
+      // A press on a button of its own is that button's, which gets no click where the scene takes hold of the pointer.
+      if (shown.views.contains(event.target as Node)) return;
       if (event.pointerType === "touch" && document.activeElement !== slot) return;
       event.stopPropagation();
       focuses(slot);

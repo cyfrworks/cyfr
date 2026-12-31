@@ -68,6 +68,14 @@ const checklist: Card = {
   verdicts: ["dismiss"],
 };
 
+/** Cancels the card that is asked, which goes with what was filled in to a form: that is said at the first press, and done at the next. */
+function cancels({ button, wait }: { button(label: string): FakeElement; wait(ms: number): void }): void {
+  button("Cancel").click();
+  assert.match((button("Cancel").parent as FakeElement).parent!.textContent, /Press Cancel again to throw away what you filled in\./);
+  wait(GUARD_MS);
+  button("Cancel").click();
+}
+
 /** The System Layer over a fake home, as the kernel document wires it. */
 function layered(...malformedCalls: string[]) {
   const document = fakeDocument();
@@ -95,6 +103,7 @@ function layered(...malformedCalls: string[]) {
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign: (card) => confirmations.sign(card),
     isAgain: ({ card }) => confirmations.isAgain(card),
+    isFilled: ({ card }) => confirmations.isFilled(card),
     own: ({ card }) => confirmations.holds(card),
     answered: ({ card }) => confirmations.answers(card),
     over: (card) => void over.push(howEnded(card).join(" ")),
@@ -113,7 +122,7 @@ test("a card is shown as the home stored it, in plain text, with the answers it 
   layer.take(line);
   assert.equal(dialog.open, true);
   assert.deepEqual([dialog.getAttribute("aria-labelledby"), dialog.getAttribute("aria-describedby")], ["card-title", "card-whose card-sentence"]);
-  const [whose, title, sentence, facts, , answers] = dialog.elements as [FakeElement, FakeElement, FakeElement, FakeElement, FakeElement, FakeElement];
+  const [whose, title, sentence, facts, answers] = dialog.elements as [FakeElement, FakeElement, FakeElement, FakeElement, FakeElement];
   // The kernel's own line stands above all a card says.
   assert.equal(whose, layer.whose as unknown as FakeElement);
   assert.deepEqual([title.getAttribute("id"), title.textContent], ["card-title", "Send your OpenAI key?"]);
@@ -128,7 +137,7 @@ test("a card is shown as the home stored it, in plain text, with the answers it 
 
   // The safe answer is first and has the focus.
   assert.deepEqual(answers.querySelectorAll("button").map((made) => made.textContent), ["Deny", "Always allow", "Allow once", "Later"]);
-  assert.equal(document.activeElement, answers.elements[0]);
+  assert.equal(document.activeElement, answers.querySelectorAll("button")[0]);
 });
 
 /** What a shown card is made of: each part's tag, class and text, down to its answers. */
@@ -161,7 +170,6 @@ test("each of the four kinds is shown as what it is, with its own answers and no
     ["h2", null, "Send an email"],
     ["p", null, "Tell Sam the build is green"],
     ["pre", "untrusted", ask.payload],
-    ["p", "status", ""],
   ]);
   assert.deepEqual(dialog.querySelectorAll("pre")[0]?.children, [ask.payload]);
   assert.equal(dialog.all.some(({ tagName }) => tagName === "a"), false);
@@ -215,7 +223,7 @@ test("a card left to be signed is held to nothing: come back to, or its leaving 
   button("Cancel").click();
   assert.equal(home.sent.some(({ op }) => op === "system.settle"), false);
   wait(GUARD_MS);
-  button("Cancel").click();
+  cancels({ button, wait });
   assert.equal(home.sent.at(-1)?.args.verdict, "cancel");
 });
 
@@ -1384,7 +1392,7 @@ test("a tab that did not ask for a change neither signs nor settles its card", a
   wait(GUARD_MS);
   button("Sign").click();
   assert.deepEqual(left, []);
-  assert.equal(dialog.querySelectorAll("p")[1]?.textContent, elsewhere().message);
+  assert.equal(dialog.querySelectorAll("p").find((made) => made.getAttribute("class") === "status")?.textContent, elsewhere().message);
   assert.equal(store.getItem("cyfr.handoff"), null);
 
   // Even handed a signature, it sends none: the card stays open for the tab that asked.
@@ -1421,7 +1429,7 @@ test("a card that did not settle, or was cancelled, makes no call", async () => 
 
   layer.take(fresh);
   wait(GUARD_MS);
-  button("Cancel").click();
+  cancels({ button, wait });
   assert.equal(home.sent.at(-1)?.args.verdict, "cancel");
   assert.equal(store.getItem("cyfr.waiting"), "{}");
 });
@@ -1510,7 +1518,7 @@ test("a card that is signed for where the tab has room for nothing more is not l
   assert.match(dialog.textContent, /This browser could not keep what you are about to sign for\./);
   store.setItem = (key, value) => void store.held.set(key, value);
   wait(GUARD_MS);
-  button("Cancel").click();
+  cancels({ button, wait });
   await settle();
   assert.deepEqual([home.sent.at(-1)?.op, home.sent.at(-1)?.args.verdict], ["system.settle", "cancel"]);
 });
