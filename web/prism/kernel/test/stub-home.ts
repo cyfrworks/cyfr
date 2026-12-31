@@ -30,6 +30,12 @@ export interface Options {
   dist: string;
   /** Every socket is a signed-in session's, whatever it carries. */
   signedIn?: boolean;
+  /** Its person came in by an invitation, and runs nothing of it. */
+  guest?: boolean;
+  /** Its person has said nothing here yet, and their Aqua has no key: there is no thread, and what is said to it fails for want of one. */
+  unused?: boolean;
+  /** A key is shared with its person that is for another address than their Aqua's model is asked at. */
+  lent?: boolean;
   port?: number;
   accountPort?: number;
   /** Where the account's pages are, when they are on a site of their own: whoever opens the home there answers for them, with `signPage`. */
@@ -248,7 +254,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
   /** What each message carries, by its id. */
   const attached = new Map<string, Json[]>();
   /** The person's own threads, today's first. */
-  const threads: Json[] = [{ id: thread, kind: "daily", title: "", day, archived: false, at: Date.now() }];
+  const today = (): Json => ({ id: thread, kind: "daily", title: "", day, archived: false, at: Date.now() });
+  const threads: Json[] = options.unused ? [] : [today()];
   /** What was written among the person's files since the home began, by its path. */
   const written = new Map<string, { bytes: Buffer; revision: number }>();
   let cardSeq = 0;
@@ -502,6 +509,11 @@ export async function stubHome(options: Options): Promise<StubHome> {
         const message = id("msg");
         // What is asked of one's Aqua alone, beside a shared thread, is said in today's.
         const of = args.aside ? thread : (args.thread ?? thread);
+        // Today's is there from the first thing said in it.
+        if (of === thread && !knows(thread)) {
+          threads.unshift(today());
+          listsChanged();
+        }
         if (args.attachments) attached.set(message, args.attachments);
         const attachments = args.attachments?.map(({ name, media_type, base64 }: Json) => ({ name, media_type, size: Buffer.from(base64, "base64").length }));
         const seq = say({ message: { at: Date.now(), author: { person: ME }, body: args.body, id: message, ...(attachments ? { attachments } : {}) } }, of);
@@ -618,11 +630,23 @@ export async function stubHome(options: Options): Promise<StubHome> {
         if (args.server === "taken") return { refusal: refusal("conflict", "server_exists", "You have a server called that already.", "handler") };
         return { ok: { created: { server: args.server, revision: 1 } } };
       }
+      case "athanor.get": {
+        const { athanor } = reads(op, args) as Json;
+        return { ok: { athanor: { ...athanor, administrator: !options.guest } } };
+      }
       default: {
-        const ok = reads(op, args);
+        const ok = lent(op, args) ?? reads(op, args);
         return ok ? { ok } : { refusal: refusal("not_found", "not_offered_here", "There is no such operation here.", "known") };
       }
     }
+  }
+
+  /** What is read where a key for another address is shared with the person: that key, and where their Aqua's model is asked. */
+  function lent(op: string, args: Json): Json | undefined {
+    if (!options.lent) return undefined;
+    if (op === "share.list" && !args.share) return { shares: { more: false, yours: [], offered: [{ share: "shr_01a09fee-045b-770b-b745-a62792bb8771", name: "Studio’s model", kind: "api_key", hosts: ["models.studio.test"], owner: OTHER_PERSON }] } };
+    if (op !== "entry.inspect" || args.entry !== "r:local.openai" || args.file || args.webhook || args.functions) return undefined;
+    return { entry: { ...(reads(op, args) as Json).entry, described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } } } } };
   }
 
   /** One turn of the Aqua's: a model call its person is asked about, then its answer. */
@@ -630,6 +654,10 @@ export async function stubHome(options: Options): Promise<StubHome> {
     const mine = { id: id("turn") } as { id: string; card?: string };
     turn = mine;
     say({ turn: { id: mine.id, state: "working" } }, of);
+    if (options.unused) {
+      turn = undefined;
+      return void say({ turn: { id: mine.id, state: "failed", why: "key_missing" } }, of);
+    }
     const asked = line("Send your OpenAI key?", "Your Aqua asks a model to answer.", [
       fact("To", "https://api.openai.com/v1/chat/completions"),
       fact("With", "OpenAI key"),

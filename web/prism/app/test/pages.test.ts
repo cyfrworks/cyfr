@@ -4745,13 +4745,101 @@ test("an open group that is titled as a pair is called never looks like the pair
   assert.deepEqual([says(pair), says(group)], [["@bob", "With @bob"], ["@bob", "Group with @bob and 1 more"]]);
 });
 
+test("an Aqua without a key says so to who reads it: whoever runs the CYFR adds one, and anybody else is told who can share one", async () => {
+  for (const [runs, says] of [
+    [true, "Your Aqua could not answer. There is no key here for its model. Add one from the model’s provider, then ask again."],
+    [false, "Your Aqua could not answer. It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own. Then ask again."],
+  ] as const) {
+    const { ground: on, kernel } = await ground({ "athanor.get": athanor(runs) });
+    const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
+    kernel.says(THREAD, { turn: { id: "t", state: "failed", why: "key_missing" } }, 1);
+    const turn = made.classed("turn")[0] as Page;
+    // Why is said once it is known what is shared with them: the words do not change under their eyes.
+    assert.equal(turn.textContent, "Your Aqua could not answer.");
+    await settle();
+    // Its one key is the same for both: either may add a key of their own.
+    assert.deepEqual([turn.textContent.replace("Add a credential", ""), turn.tagged("button").map(({ textContent }) => textContent)], [says, ["Add a credential"]]);
+  }
+});
+
+test("whoever was lent a key that is for another address is told which, and where their Aqua's model is asked", async () => {
+  const lent = (name: string, ...hosts: string[]) => ({ share: fixtureId("shr", name.length), name, kind: "api_key", hosts, owner: OTHER_PERSON });
+  const model = (changes?: Json) => ({
+    "crew.inspect": { crew: { crew: { name: "aqua", revision: 1, retired: false, offered: false, release: { brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } } } } } },
+    "entry.inspect": { entry: { entry: "r:local.openai", active: "2.1.0", versions: [], described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } } }, ...(changes ? { changes } : {}) } },
+  });
+  const ELSE = " Choose a model at that address under Your Aqua, or get a key for api.openai.com. Then ask again.";
+  const NONE = "Your Aqua could not answer. It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own. Then ask again.";
+  for (const [offered, changes, says, way] of [
+    // One, by whom, and where it goes.
+    [[lent("Studio’s model", "models.studio.test")], undefined, `Your Aqua could not answer. It has no key for api.openai.com, where its model is asked. “Studio’s model”, which @bob shares with you, is for models.studio.test.${ELSE}`, "Open Your Aqua"],
+    // Several are named together.
+    [[lent("Studio", "models.studio.test"), lent("GitHub", "api.github.com", "models.studio.test")], undefined, `Your Aqua could not answer. It has no key for api.openai.com, where its model is asked. What is shared with you (“Studio”, “GitHub”) is for models.studio.test, api.github.com.${ELSE}`, "Open Your Aqua"],
+    // One that goes where the model is asked was not what was missing there: nothing is said of it.
+    [[lent("Studio", "models.studio.test")], { base_url: "https://models.studio.test" }, NONE, "Add a credential"],
+    [[], undefined, NONE, "Add a credential"],
+  ] as const) {
+    // Whoever runs the CYFR may be lent one too, and reads the same of it.
+    for (const runs of offered.length > 0 && !changes ? [false, true] : [false]) {
+      const { ground: on, kernel } = await ground({ "athanor.get": athanor(runs), "share.list": { shares: { yours: [], offered, more: false } }, ...model(changes) });
+      const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
+      kernel.says(THREAD, { turn: { id: "t", state: "failed", why: "key_missing" } }, 1);
+      await settle();
+      const turn = made.classed("turn")[0] as Page;
+      assert.deepEqual([turn.textContent.replace(way, ""), turn.tagged("button").map(({ textContent }) => textContent)], [says, [way]]);
+    }
+  }
+  // What cannot be read of their Aqua leaves what a missing key says.
+  const { ground: on, kernel } = await ground({ "athanor.get": athanor(false), "share.list": { shares: { yours: [], offered: [lent("Studio", "models.studio.test")], more: false } }, "crew.inspect": () => Promise.reject(new Error("away")) });
+  const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
+  kernel.says(THREAD, { turn: { id: "t", state: "failed", why: "key_missing" } }, 1);
+  await settle();
+  assert.equal((made.classed("turn")[0] as Page).textContent.replace("Add a credential", ""), NONE);
+});
+
+test("once files are chosen, or their window is put away, the message box has the keyboard again", async () => {
+  const { ground: on, kernel } = await ground();
+  const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
+  const [box, attach] = [made.tagged("textarea")[0] as Page, made.button("Attach files") as unknown as Page];
+  const has = () => document.activeElement as unknown as Page;
+  const file = { name: "a.txt", media: "text/plain", size: 2, bytes: new Uint8Array(Buffer.from("hi")).buffer };
+  // A press leaves the focus on its key. Chosen or put away, what is typed next is the message.
+  for (const picked of [[file], []]) {
+    kernel.picked = picked;
+    attach.focus();
+    attach.click();
+    await settle();
+    assert.equal(has(), box, picked.length ? "chosen" : "put away");
+  }
+  // While another window is before the page nothing is taken from it: the box has the keyboard as the page does.
+  comesToFront(false);
+  attach.focus();
+  attach.click();
+  await settle();
+  assert.equal(has(), attach);
+  comesToFront(true);
+  assert.equal(has(), box);
+  // Whoever went on to something else of the page meanwhile keeps that.
+  let chosen: (files: (typeof file)[]) => void = () => {};
+  kernel.pick = () => new Promise((resolve) => (chosen = resolve));
+  attach.focus();
+  attach.click();
+  await settle();
+  const send = made.button("Send") as unknown as Page;
+  send.focus();
+  chosen([file]);
+  await settle();
+  assert.equal(has(), send);
+});
+
 test("an Aqua that could not answer says why, and leads to where its person puts that right", async () => {
   const { ground: on, kernel, gone } = await ground();
   const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
   const told = () => (made.classed("turn")[0] as Page).textContent;
   const ends = (why: string, seq: number) => kernel.says(THREAD, { turn: { id: "t", state: "failed", why } }, seq);
   ends("key_missing", 1);
-  assert.match(told(), /^Your Aqua could not answer\. There was no key here for its model\. Add one from the model’s provider, then ask again\. A key somebody shares with you works once the model’s address is the one it is for\./);
+  await settle();
+  assert.match(told(), /^Your Aqua could not answer\. There is no key here for its model\. Add one from the model’s provider, then ask again\./);
   made.button("Add a credential").click();
   await settle();
   assert.deepEqual(kernel.hosted.at(-1), ["secret_form"]);

@@ -497,27 +497,45 @@ test("whoever has said nothing here yet is told whose CYFR it is, what today's t
   const none = { threads: { threads: [] } };
   const me = (administrator: boolean) => ({ athanor: { ...reads("athanor.get", {})?.athanor, administrator } });
   const github = { entry: fixtureId("ent", 1), name: "GitHub", kind: "api_key", state: "live", hosts: ["api.github.com"], default: true, disclosable: false };
+  const model = {
+    "crew.inspect": { crew: { crew: { name: "aqua", revision: 1, retired: false, offered: false, release: { brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } } } } } },
+    "entry.inspect": { entry: { entry: "r:local.openai", active: "2.1.0", versions: [], described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } } } } },
+  };
+  // One that was lent and goes elsewhere is said, to whoever reads it: they have one, and are not told to get one shared.
+  const LENT = "It has no key for api.openai.com, where its model is asked. “GitHub”, which @bob shares with you, is for api.github.com. Choose a model at that address under Your Aqua, or get a key for api.openai.com.";
   for (const runs of [true, false]) {
-    // A key for something else, of their own or lent to them, is none for a model.
+    // A key of their own for something else is none for a model.
     for (const [entries, offered] of [[[], []], [[github], []], [[], [{ share: fixtureId("shr", 1), name: github.name, kind: github.kind, hosts: github.hosts, owner: OTHER_PERSON }]]]) {
-      const at = await opened(1200, { "thread.list": none, "athanor.get": me(runs), "vault.list": { entries: { entries, more: false } }, "share.list": { shares: { yours: [], offered, more: false } }, "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } });
+      const at = await opened(1200, { "thread.list": none, "athanor.get": me(runs), "vault.list": { entries: { entries, more: false } }, "share.list": { shares: { yours: [], offered, more: false } }, "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } }, ...model });
+      const lent = offered !== undefined && offered.length > 0;
       const blank = () => at.body.classed("message-empty")[0] as Page;
       const told = blank().classed("first")[0] as Page;
       assert.deepEqual([blank().hidden, told.tagged("strong")[0]?.textContent, told.tagged("p").map(({ textContent }) => textContent)], [false, runs ? "This CYFR is yours to run" : "Welcome", [
         "Today is your thread with your Aqua, a new one each day.",
-        "It begins on an OpenAI model and needs a key for that. Add yours, unless somebody shares one with you, or choose something else. Then write below.",
+        // Said by who reads it: whoever runs it adds a key, and anybody else is told who can share one.
+        lent
+          ? `${LENT} Then write below.`
+          : runs
+            ? "It begins on an OpenAI model and needs a key for that. Add yours, or choose something else. Then write below."
+            : "It begins on an OpenAI model and has no key for that yet. Whoever runs this CYFR can share one with you, or you can add your own.",
         ...(runs ? ["You let people in, and set what each may take up."] : []),
       ]]);
-      assert.deepEqual(told.tagged("button").map(({ textContent }) => textContent), ["Add a credential", "Open Your Aqua", ...(runs ? ["People", "Limits"] : [])]);
+      assert.deepEqual(told.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), ["Add a credential", "Open Your Aqua", ...(runs ? ["People", "Limits"] : [])]);
       // Once something was said none of it is there: whether a key fits is said by what comes of that.
       composer(at).type("hello");
       await at.press("Send");
       assert.equal(blank().hidden, true);
       const stream = at.reading().findLast(({ stream }) => stream === "thread.events");
       at.says({ t: "ev", id: stream?.id, seq: "2", data: { turn: { id: "t1", state: "failed", why: "key_missing" } } });
+      await settle();
       const turn = at.body.classed("turn")[0] as Page;
-      assert.match(turn.textContent, /There was no key here for its model/);
-      assert.ok(turn.button("Add a credential"));
+      const way = lent ? "Open Your Aqua" : "Add a credential";
+      assert.equal(turn.textContent.replace(way, ""), `Your Aqua could not answer. ${lent
+        ? `${LENT} Then ask again.`
+        : runs
+          ? "There is no key here for its model. Add one from the model’s provider, then ask again."
+          : "It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own. Then ask again."}`);
+      assert.ok(turn.button(way));
     }
   }
 });
