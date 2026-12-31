@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { mock, test } from "node:test";
 
-import { GUARD_MS, Guard } from "../src/cards.ts";
+import { GUARD_MS, Guard } from "../src/guard.ts";
 import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import { fixtureId } from "../../test/fixture-names.ts";

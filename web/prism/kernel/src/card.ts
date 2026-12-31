@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// One card, as its person is asked it: in plain text, as the home stored it,
+// in a dialog of the browser's top layer that no frame can draw over, with
+// the answers it offers and no others. Which card is asked, and what becomes
+// of an answer, is for whoever shows it.
+
+import { el, trapFocus } from "./dom.ts";
+import type { Guard } from "./guard.ts";
+import { isObject } from "./wire/port.ts";
+import { isCardId } from "./wire/rejection.ts";
+
+/** The four kinds of card, and what this screen may answer each (`sanctum::cards`). A card offers some of these and no other. */
+export const kinds = {
+  line: ["deny", "allow_once", "allow_always"],
+  ask: ["deny", "allow_once", "allow_always"],
+  fresh_confirmation: ["cancel", "sign"],
+  restore_checklist: ["dismiss"],
+} as const;
+export type Kind = keyof typeof kinds;
+export type Verdict = (typeof kinds)[Kind][number];
+
+export interface Fact {
+  label: string;
+  value: string;
+  /** Written by an outsider: text that may say anything. */
+  untrusted: boolean;
+}
+
+/** One item of `system.cards`. A restore's checklist lists what was suspended as its facts. */
+export interface Card {
+  card: string;
+  revision: number;
+  kind: Kind;
+  state: "open" | "left" | "settled" | "expired" | "withdrawn";
+  title: string;
+  sentence?: string;
+  facts: Fact[];
+  verdicts: Verdict[];
+  /** Until when it may be answered, in milliseconds since 1970. */
+  deadline?: number;
+  /** When it was asked, of one that was left for its person: they were not there. */
+  asked_at?: number;
+  /** What it was answered with, once it was. */
+  verdict?: Verdict;
+  /** What the account's pages sign, with `sign` among the verdicts. */
+  signing?: string;
+  /** Which of the lines a line is: one of `secret` asks to disclose one. */
+  line?: string;
+  /** What exactly would be done, as it would be sent: text of an outsider's. */
+  payload?: string;
+}
+
+const words: Record<Verdict, string> = { deny: "Deny", cancel: "Cancel", dismiss: "Dismiss", allow_once: "Allow once", allow_always: "Always allow", sign: "Sign" };
+const safe = (verdict: Verdict) => verdict === "deny" || verdict === "cancel" || verdict === "dismiss";
+const said = (value: unknown) => typeof value === "string" && value !== "";
+
+/** Under how much time what is left is said in seconds, which count down. */
+const SHORT_MS = 2 * 60_000;
+/** How long something may still be answered that runs out at `deadline`, by this browser's clock: to the second that has begun, and nothing once that is over. What came of it then is the home's to say, however long that takes. */
+export function lasts(deadline: number): string | undefined {
+  const left = deadline - Date.now();
+  if (left >= SHORT_MS) {
+    const [day, at] = [new Date(deadline), new Date(deadline).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })];
+    return `until ${day.toDateString() === new Date().toDateString() ? "" : `${day.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, `}${at}`;
+  }
+  const seconds = Math.ceil(left / 1_000);
+  return seconds > 0 ? `for ${seconds} more second${seconds === 1 ? "" : "s"}` : undefined;
+}
+/** Until when `card` may be answered, where it runs out at a time there is: what a home says may be any number. */
+export const runsOut = ({ deadline }: Card): number | undefined => (deadline === undefined || Number.isNaN(new Date(deadline).getTime()) ? undefined : deadline);
+/** The longest that `lasts` says of each kind. What it stands in keeps room for them, so that nothing moves as one takes the place of another. */
+export const LONGEST = [`for ${SHORT_MS / 1_000} more seconds`, "until 30 Sept, 00:00"] as const;
+/** What a card says once its time is over: the longest of all it says of its time. */
+const OVER = "Its time is over. Waiting for this CYFR to say what came of it.";
+
+/** What is said of a card that is asked in the place of one that was signed. */
+const CHANGED = "Nothing was done: something changed since you signed, or too long passed. This shows how it stands now.";
+
+/** `value` as a card, or nothing when it is none. */
+export function readCard(value: unknown): Card | undefined {
+  if (!isObject(value)) return undefined;
+  const { card, revision, kind, state, title, sentence, facts, verdicts: offered, deadline, signing, line, payload, asked_at } = value;
+  const known = typeof kind === "string" && Object.hasOwn(kinds, kind);
+  const may: readonly unknown[] = known ? kinds[kind as Kind] : [];
+  const whole =
+    known &&
+    isCardId(card) &&
+    Number.isSafeInteger(revision) &&
+    ["open", "left", "settled", "expired", "withdrawn"].includes(state as string) &&
+    said(title) &&
+    (asked_at === undefined || (Number.isSafeInteger(asked_at) && (asked_at as number) >= 0)) &&
+    [sentence, line, payload].every((text) => text === undefined || typeof text === "string") &&
+    (deadline === undefined || Number.isSafeInteger(deadline)) &&
+    Array.isArray(offered) &&
+    offered.every((verdict) => may.includes(verdict)) &&
+    // A card to sign that names nothing to sign is none. Neither is an ask that does not show what would be done.
+    (offered.includes("sign") ? said(signing) : signing === undefined) &&
+    // One that no longer waits needs none of it to be taken down.
+    (kind !== "ask" || said(payload) || (state !== "open" && state !== "left")) &&
+    Array.isArray(facts) &&
+    facts.every((fact) => isObject(fact) && typeof fact.label === "string" && typeof fact.value === "string" && typeof fact.untrusted === "boolean");
+  return whole ? (value as unknown as Card) : undefined;
+}
+
+/** What a card that is asked has of whoever shows it. */
+export interface Asker {
+  /** What holds back every press on it. */
+  guard: Guard;
+  /** A card is shown, now: who is signed in is read anew for it. */
+  shown(): void;
+  /** Its person gave `card` this answer. It takes no other before something is said of this one (`says`) or a card is shown. */
+  answered(card: Card, verdict: Verdict): void;
+  /** Its person set `card` aside. */
+  later(card: Card): void;
+}
+
+/** The dialog a card is asked in, one card at a time. */
+export class CardDialog {
+  readonly dialog = el("dialog", { class: "system", tabindex: "-1", "aria-labelledby": "card-title", "aria-describedby": "card-whose card-sentence" });
+  /** What the kernel says of itself while a card is asked: not the card's words, and none of an answer's. */
+  readonly notice = el("div", { class: "notice", role: "status", hidden: "" });
+  /** Which CYFR asks, and of which account: the kernel's own line, above whatever a card says. */
+  readonly whose = el("div", { class: "whose", id: "card-whose", role: "status" });
+  readonly #asker: Asker;
+  #card: Card | undefined;
+  /** How long the card may still be answered, where it runs out. A browser that translates the page leaves it as it is: it would write over each second, and this over that again, and the answers would move with every one. */
+  readonly #time = el("span");
+  /** What became of the last answer it was given. */
+  #status = el("p");
+  /** What the card is made of, its safe answer the first of its buttons. */
+  #made: HTMLElement[] = [];
+  /** How far down the card its reader is. */
+  #at = 0;
+  /** How often the card was shown this moment: what scrolls it now is its browser, on the way to what has the focus. */
+  #settling = 0;
+  #busy = false;
+
+  constructor(asker: Asker) {
+    this.#asker = asker;
+    this.dialog.addEventListener("scroll", () => {
+      if (this.dialog.open && !this.#settling) this.#at = this.dialog.scrollTop;
+    });
+    // Only an answer closes a card. A browser closes one all the same when Escape is pressed again, or before
+    // anything else was: a card that is still asked is shown again as it closes, its approving answers waiting anew.
+    this.dialog.addEventListener("cancel", (event) => event.preventDefault());
+    this.dialog.addEventListener("close", () => {
+      if (this.#card && !this.dialog.open) this.#show(this.#at);
+    });
+    trapFocus(this.dialog, () => [...this.dialog.querySelectorAll("button")]);
+  }
+
+  /** The card that is asked. */
+  get card(): Card | undefined {
+    return this.#card;
+  }
+
+  /** Asks `card`, from its beginning. `again` says that it is asked in the place of one its person signed, and `aside` that it may be set aside. */
+  show(card: Card, { again, aside }: { again: boolean; aside: boolean }): void {
+    this.#card = card;
+    this.#busy = false;
+    this.passes();
+
+    this.#status = el("p", { class: "status", role: "status" });
+    const { guard } = this.#asker;
+    const offered = [...card.verdicts].sort((a, b) => Number(safe(b)) - Number(safe(a)));
+    // Setting it aside answers nothing and stops no deadline: the card waits, out of the way, until it is taken up again. It is said as a no is: once the card has stood, whoever is signed in.
+    const later = aside ? [guard.button("Later", () => void (this.#busy || this.#card !== card || this.#asker.later(card)), { class: "safe" }, "guard")] : [];
+    // What approves waits until its person can see who is signed in. What says no does not.
+    const buttons = offered.map((verdict) => guard.button(words[verdict], () => this.#answer(card, verdict), { class: safe(verdict) ? "safe" : "approve" }, safe(verdict) ? "guard" : "all"));
+    const facts = card.facts.flatMap((fact) => [el("dt", {}, fact.label), el("dd", fact.untrusted ? { class: "untrusted" } : {}, fact.value)]);
+    if (card.asked_at !== undefined) facts.push(el("dt", {}, "Asked at"), el("dd", {}, new Date(card.asked_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })));
+    this.dialog.setAttribute("class", `system ${card.kind}${card.line === "secret" ? " secret" : ""}`);
+    this.#made = [
+      this.whose,
+      el("h2", { id: "card-title" }, card.title),
+      el("p", { id: "card-sentence" }, card.sentence ?? ""),
+      ...(again ? [el("p", { class: "changed", role: "status" }, CHANGED)] : []),
+      el("dl", {}, ...facts),
+      ...(card.payload ? [el("pre", { class: "untrusted" }, card.payload)] : []),
+      this.#status,
+      ...(runsOut(card) === undefined ? [] : [el("p", { class: "time", translate: "no", "data-room": OVER }, this.#time)]),
+      el("div", { class: "answers" }, ...buttons, ...later),
+      this.notice,
+    ];
+    // A card longer than its window is read from its beginning.
+    this.#show(0);
+  }
+
+  /** Nothing is asked any more. */
+  shut(): void {
+    this.#card = undefined;
+    if (this.dialog.open) this.dialog.close();
+  }
+
+  /** Puts an open card over what the kernel itself opened since, the one thing that ever stands over a card. Uncovered, its approving answers wait anew. */
+  raise(): void {
+    if (!this.dialog.open) return;
+    const at = this.dialog.scrollTop;
+    this.dialog.close();
+    this.#show(at);
+  }
+
+  /** Says how long the card may still be answered. It is said again as time passes. */
+  passes(): void {
+    const deadline = this.#card && runsOut(this.#card);
+    const left = deadline === undefined ? undefined : lasts(deadline);
+    const says = left === undefined ? OVER : `This can be answered ${left}.`;
+    if (this.#time.textContent !== says) this.#time.textContent = says;
+  }
+
+  /** Says what became of the last answer, and takes one again. */
+  says(what: string): void {
+    this.#status.textContent = what;
+    this.#busy = false;
+  }
+
+  /** Shows the card `at` that far down, its approving answers waiting anew and its safe answer under the focus. A browser scrolls a dialog it opens to what has the focus there, at once or a moment after, whatever it is asked: so the dialog is opened empty, the card is put in it then, and it is put where it belongs again once its browser has done that, before it is drawn. */
+  #show(at: number): void {
+    if (!this.dialog.open) {
+      this.dialog.replaceChildren();
+      this.dialog.showModal();
+    }
+    this.dialog.replaceChildren(...this.#made);
+    this.#asker.shown();
+    this.#asker.guard.arm();
+    // A card with no safe answer has none of its approving ones under the focus: the dialog has it.
+    ([...this.dialog.querySelectorAll("button")].find((made) => made.getAttribute("class") === "safe") ?? this.dialog).focus({ preventScroll: true });
+    const put = () => void (this.dialog.scrollTop = this.#at);
+    this.#at = at;
+    this.#settling++;
+    put();
+    setTimeout(put, 0);
+    requestAnimationFrame(() => {
+      put();
+      this.#settling--;
+    });
+  }
+
+  #answer(card: Card, verdict: Verdict): void {
+    if (this.#busy) return;
+    this.#busy = true;
+    this.#asker.answered(card, verdict);
+  }
+}

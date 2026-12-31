@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// What holds back every press that answers, sends or changes something: in a
+// card, a form, the bar and the kernel's own page alike.
+
+import { el } from "./dom.ts";
+
+/** Nothing that gives anything to anybody is pressed this soon after it is shown. */
+export const GUARD_MS = 400;
+
+/** What a guard watches: the kernel's window, or what stands for one. */
+export interface Watched {
+  addEventListener(type: string, heard: (event: Event) => void, capture?: boolean): void;
+  setInterval(run: () => void, ms: number): unknown;
+  setTimeout(run: () => void, ms: number): unknown;
+}
+
+/** How often a guard looks whether its window has the focus: often enough that it never runs out while the window does not. */
+const LOOK_MS = GUARD_MS / 8;
+
+/** The one press there is: what went down on a control, and what it presses. */
+interface Press {
+  /** Which key or pointer went down. */
+  by: string;
+  /** Which button of a pointer: the left is 0 and the middle 1. */
+  button?: number;
+  on: EventTarget | null;
+  /** What it presses: a form's key, for Enter in one of the form's fields. */
+  presses: HTMLElement;
+  /** It may be pressed: it was armed as this went down, or waits for nothing. */
+  armed: boolean;
+  /** No key that repeats made it. */
+  whole: boolean;
+}
+
+/** What a press on a control or anywhere within it does. */
+interface Pressed {
+  control: HTMLElement;
+  waits: Waits;
+}
+
+/**
+ * What a control waits for before a press of it counts. Whatever says yes,
+ * sends or changes something waits for `all`: the guard, and the kernel's
+ * line saying who is signed in. What says no or sets something aside waits
+ * for the `guard` alone. What closes, looks, or changes only what is typed
+ * waits for `nothing`, and needs a press whole.
+ */
+export type Waits = "all" | "guard" | "nothing";
+
+/**
+ * What holds every answer, in a card, a form, the bar and the kernel's own
+ * page alike. There is one press at a time: one key or one pointer that
+ * goes down on a control once it is armed and comes up on it. A second
+ * thing that goes down ends it and begins none, and so does whatever comes,
+ * goes or moves in between. The guard keeps nothing of what was ended: a
+ * pointer's click that is no press is known by itself, and Enter and Space
+ * click nothing, since the guard presses for them as they come up. A click
+ * that says no pointer made it is what reads the page to its person, and
+ * waits for the guard alone.
+ */
+export class Guard {
+  #until = 0;
+  /** The press that is down. */
+  #press: Press | undefined;
+  /** The pointer's press that came up where it went down, until its browser clicks. */
+  #up: Press | undefined;
+  /** What a key presses, by the control or by what the control's press may begin in. */
+  readonly #pressed = new WeakMap<object, Pressed>();
+  /** What a key presses now, as it comes up: the one click that is taken whole. */
+  #pressing: HTMLElement | undefined;
+  /** Whether the kernel's line says who is signed in. */
+  #sure = false;
+  /** Where Enter is down for something of the field's own, as it takes a word of a way of writing or opens a list to choose from: what a browser makes of that key there is no press. */
+  #writing: EventTarget | null | undefined;
+  /** The window did not have the focus when the guard last looked. */
+  #away = false;
+  /** Hears whenever something begins to be held back, or the line comes to say who is signed in. That the guard's time is over is told to nobody. */
+  shows: () => void = () => {};
+  readonly #now: () => number;
+
+  constructor(now: () => number) {
+    this.#now = now;
+  }
+
+  /** Something came, went, moved or was come back to: the press that is on its way is over, and whatever is pressed waits anew. */
+  arm(): void {
+    this.#until = this.#now() + GUARD_MS;
+    this.#press = this.#up = undefined;
+    this.shows();
+  }
+
+  /** The line says who is signed in, or says it no more. All waits anew as it comes to say it: what was read before is not what is pressed for. */
+  sure(is: boolean): void {
+    if (is) this.arm();
+    this.#sure = is;
+    this.shows();
+  }
+
+  get holds(): boolean {
+    return this.#now() < this.#until;
+  }
+
+  /** What is held back now, by what it waits for: a press of it does nothing yet. */
+  get held(): Waits[] {
+    return this.holds ? ["guard", "all"] : this.#sure ? [] : ["all"];
+  }
+
+  /**
+   * Hears of `page` what its person presses, and what changes beneath them:
+   * its size, whether it is seen, and whether its window has the focus,
+   * which `away` says it has not. The page's own frame having the focus is
+   * the window having it: a click back into the page comes from there. The
+   * page looks as it loses the focus and as it gets it back, and again and
+   * again besides, since a frame that has the focus hears alone of its going
+   * to another window. All waits anew where the window was seen without the
+   * focus, and nowhere else.
+   */
+  watch(page: Watched, away: () => boolean): void {
+    /** What a key that went down on `target` presses: Enter a control or a form's field, Space a button. */
+    const keyed = (key: string, target: EventTarget | null): Pressed | undefined => {
+      const tag = (target as Element | null)?.tagName?.toLowerCase();
+      if (key === " " ? tag !== "button" : key !== "Enter" || !["button", "a", "input"].includes(tag ?? "")) return undefined;
+      for (let at = target as Node | null; at; at = at.parentNode) if (this.#pressed.has(at)) return this.#pressed.get(at);
+      return undefined;
+    };
+    /** Whether what is kept of Enter is kept for a list to choose from. */
+    const listed = () => (this.#writing as Element | null | undefined)?.tagName?.toLowerCase() === "select";
+    /** Begins the press of `by` on `presses`, or ends the one there is: a second thing that goes down is none itself. */
+    const begins = (by: string, on: EventTarget | null, { control, waits }: Pressed, button?: number) => {
+      this.#up = undefined;
+      this.#press = this.#press ? undefined : { by, on, presses: control, armed: waits === "nothing" || !this.holds, whole: true, ...(button === undefined ? {} : { button }) };
+    };
+    page.addEventListener("keydown", (event) => {
+      const { key, code, repeat, target, isComposing, keyCode, metaKey } = event as KeyboardEvent;
+      // A key that belongs to a way of writing, as Enter that takes a word of it, is that way's own, and no press. Some browsers send the form it is in all the same: that is held back until the key is up.
+      if (isComposing || keyCode === 229) return void ((code || key).endsWith("Enter") && (this.#writing = target));
+      // Enter on a list to choose from is that list's, to open it or to choose in it. A browser that sends the form with it presses nothing.
+      this.#writing = key === "Enter" ? target : undefined;
+      if (!listed()) this.#writing = undefined;
+      const by = code || key;
+      const pressed = keyed(key, target);
+      // The key is the guard's to press with: its browser clicks nothing for it.
+      if (pressed) event.preventDefault();
+      // A key that goes down with the command key held may never be told to come up: it is a second thing, and no press.
+      if (metaKey) this.#press = this.#up = undefined;
+      else if (repeat) {
+        // A key that is held presses nothing, and one that was down before anything here could be pressed never began.
+        if (this.#press?.by === by) this.#press.whole = false;
+      } else if (pressed) begins(by, target, pressed);
+      // Any other key that goes down is a second thing: Tab that takes the focus elsewhere and back, as much as a letter.
+      else this.#press = this.#up = undefined;
+    }, true);
+    page.addEventListener("keyup", (event) => {
+      const { key, code, target } = event as KeyboardEvent;
+      const press = this.#press;
+      // Enter that opened a list comes up in that list, and not here: whatever key comes up next says that the list is done with.
+      if ((code || key).endsWith("Enter") || listed()) this.#writing = undefined;
+      if (keyed(key, target)) event.preventDefault();
+      // What comes up is let go wherever it comes up, and presses only where it went down.
+      if (press?.by !== (code || key)) return;
+      this.#press = undefined;
+      if (target !== press.on || !press.whole || !press.armed) return;
+      this.#pressing = press.presses;
+      press.presses.click();
+      this.#pressing = undefined;
+    }, true);
+    page.addEventListener("pointerdown", (event) => {
+      const { pointerId, button, target } = event as PointerEvent;
+      if (listed()) this.#writing = undefined;
+      begins(`pointer ${pointerId}`, target, { control: target as HTMLElement, waits: "all" }, button);
+    }, true);
+    // A mouse tells of its second button by no pointer of its own: it ends the press as any second thing does.
+    page.addEventListener("mousedown", (event) => {
+      if ((event as MouseEvent).button !== (this.#press ?? this.#up)?.button) this.#press = this.#up = undefined;
+    }, true);
+    const lifts = (event: Event) => {
+      const press = this.#press;
+      if (press?.by !== `pointer ${(event as PointerEvent).pointerId}`) return;
+      this.#press = undefined;
+      // It came up where it went down, by the button that went down, and was not taken away.
+      if (event.type === "pointerup" && event.target === press.on && (event as PointerEvent).button === press.button) this.#up = press;
+    };
+    for (const lifted of ["pointerup", "pointercancel"]) page.addEventListener(lifted, lifts, true);
+    for (const moved of ["resize", "visibilitychange", "pageshow"]) page.addEventListener(moved, () => this.arm());
+    /** Looks whether the window has the focus. */
+    const look = () => {
+      const was = this.#away;
+      this.#away = away();
+      if (was || this.#away) this.arm();
+    };
+    page.addEventListener("blur", () => {
+      // A key comes up where the focus went, so its press is over, and so is what is kept of Enter that took a word. A pointer comes up where it went down, whoever has the focus: a script that takes the focus for the page's own frame keeps nobody from pressing.
+      if (this.#press?.button === undefined) this.#press = undefined;
+      this.#writing = undefined;
+      look();
+      // Where the focus went is known a moment later in every browser.
+      page.setTimeout(look, 0);
+    });
+    page.addEventListener("focus", look);
+    page.setInterval(look, LOOK_MS);
+  }
+
+  /**
+   * Has `control` do `pressed` when it is pressed, and nothing when it is
+   * clicked any other way: a link is not followed then, and a form is not
+   * sent. What it waits for is said by `waits`, and is everything where
+   * nothing is said: whatever says yes, sends or changes something is
+   * pressed only once it has stood for the guard and the kernel's line says
+   * who is signed in. Enter presses it from
+   * anywhere in `within`: a form's key is pressed in its fields. A link is
+   * followed by the middle button as by the left, and nothing else is
+   * pressed by it.
+   */
+  on<Control extends HTMLElement>(control: Control, pressed: (event: Event) => void, waits: Waits = "all", within: Node = control): Control {
+    const heard = (event: Event) => {
+      if (event.type === "auxclick" && (event as MouseEvent).button !== 1) return;
+      if (this.#counts(event, control, waits, within)) pressed(event);
+      else event.preventDefault();
+    };
+    this.#pressed.set(within, { control, waits });
+    control.setAttribute("data-waits", waits);
+    control.addEventListener("click", heard);
+    if (control.tagName.toLowerCase() === "a") control.addEventListener("auxclick", heard);
+    return control;
+  }
+
+  /** A button that does `pressed`, and is no form's to send unless it says so. */
+  button(label: string, pressed: (event: Event) => void, attributes: Record<string, string> = {}, waits: Waits = "all"): HTMLButtonElement {
+    return this.on(el("button", { type: "button", ...attributes }, label), pressed, waits);
+  }
+
+  /** Whether the click that is heard now on `control`, whose press may begin `within`, presses it. */
+  #counts(event: Event, control: HTMLElement, waits: Waits, within: Node): boolean {
+    if (waits === "all" && !this.#sure) return false;
+    const free = waits === "nothing";
+    if (this.#pressing === control) return true;
+    // A click says whether a pointer made it. One that no pointer made, and no key can make here, is a press whole: but for the one a browser makes of Enter that is a field's own, as it takes a word there or opens a list.
+    if (!((event as MouseEvent).detail > 0)) return !(this.#writing && within.contains(this.#writing as Node)) && (free || !this.holds);
+    // A pointer's click is the press of the pointer that went down on this control and came up on it, by the button that clicks. Not every browser says which pointer clicked, so the one that came up last is it.
+    const press = this.#up;
+    this.#press = this.#up = undefined;
+    return press !== undefined && press.button === (event.type === "auxclick" ? 1 : 0) && control.contains(press.on as Node | null) && (free || press.armed);
+  }
+}
