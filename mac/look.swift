@@ -33,6 +33,14 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "press" {
   }
   print("no such button"); exit(1)
 }
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "type" {
+  // What the file holds, letter by letter, and Return.
+  for unit in Array((try! String(contentsOfFile: CommandLine.arguments[2], encoding: .utf8)).utf16) {
+    for down in [true, false] { let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)!; e.keyboardSetUnicodeString(stringLength: 1, unicodeString: [unit]); e.post(tap: .cghidEventTap); usleep(15000) }
+  }
+  for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: down)!.post(tap: .cghidEventTap); usleep(15000) }
+  exit(0)
+}
 print("trusted:", AXIsProcessTrusted(), "screen:", CGPreflightScreenCaptureAccess(), "post:", CGPreflightPostEventAccess())
 for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]] ?? [] { print("window:", w["kCGWindowOwnerName"] ?? "", "|", w["kCGWindowName"] ?? "", "layer", w["kCGWindowLayer"] ?? "") }
 for app in NSWorkspace.shared.runningApplications where CommandLine.arguments.dropFirst().contains(where: { app.localizedName?.contains($0) == true }) {

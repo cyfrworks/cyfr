@@ -25,7 +25,7 @@ jobs:
           sleep 2; curl -sS -o /dev/null -w 'curl: %{http_code}\n' https://cyfr.run/ || true
           ./look Finder | head -20
           ./ask 'https://cyfr.run/account/device#what-it-asks' >out/ask.log 2>&1 &
-          sleep 3; ./look | grep -v '^session'; ./look press Continue
+          for i in $(seq 1 20); do ./look press Continue && break; sleep 1; done
           for i in 1 2 3 4; do sleep 2; screencapture -x out/ask-$i.png; echo "--- $i"; ./look Safari | head -40; done
           cat out/ask.log out/page.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -56,28 +56,13 @@ jobs:
         run: |
           cd mac; ./look | tail -1
           ./lock; sleep 3; ./look | tail -1; screencapture -x out/locked.png || echo "no picture"
+          ./look type /tmp/own; sleep 3; echo "typed from inside:"; ./look | tail -1; screencapture -x out/typed.png || true
+          ./look | tail -1 | grep -q 'locked no' && { ./lock; sleep 3; echo "locked again:"; ./look | tail -1; }
           vnc() { perl -e 'alarm 40; exec @ARGV' vncdo -s 127.0.0.1::5900 "$@" 2>&1 | tail -3 | sed "s/$(cat /tmp/own)/…/g"; echo "vncdo ${PIPESTATUS[0]}"; }
-          vnc -p lovelace capture out/vnc-1.png
-          vnc -p lovelace key space pause 1 typefile /tmp/own pause 0.5 key enter pause 3 capture out/vnc-3.png
-          sleep 2; ./look | tail -1
-          vnc -u "$(whoami)" -p "$(cat /tmp/own)" key space pause 1 typefile /tmp/own pause 0.5 key enter pause 3 capture out/vnc-4.png
+          vnc -u "$(whoami)" -p "$(cat /tmp/own)" move 500 400 pause 1 typefile /tmp/own pause 0.5 key enter pause 3 capture out/vnc.png
+          sleep 2; echo "typed by the sharing:"; ./look | tail -1; screencapture -x out/shared.png || true
+          vnc -u "$(whoami)" -p "$(cat /tmp/own)" --force-caps move 510 410 pause 1 typefile /tmp/own pause 0.5 key enter pause 3 capture out/vnc-2.png
           sleep 2; ./look | tail -1; screencapture -x out/after.png || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with: { name: lock, path: mac/out }
-  home:
-    runs-on: macos-26
-    timeout-minutes: 8
-    steps:
-      - name: A small Linux, emulated
-        run: |
-          sysctl -n hw.model hw.ncpu hw.memsize kern.hv_support || true
-          time HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install -q qemu 2>&1 | tail -2
-          base=https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/aarch64/netboot
-          curl -fsSO $base/vmlinuz-virt; curl -fsSO $base/initramfs-virt; ls -la
-          for accel in tcg; do
-            echo "== $accel"; s=$(date +%s)
-            (qemu-system-aarch64 -M virt -accel $accel,$( [ $accel = tcg ] && echo thread=multi || echo ipa-granule-size=0x1000) -cpu $( [ $accel = tcg ] && echo cortex-a72 || echo host) -smp 3 -m 1536 -nographic -no-reboot -kernel vmlinuz-virt -initrd initramfs-virt -append "console=ttyAMA0 modules=virtio_net" >boot-$accel.log 2>&1 || true) &
-            for i in $(seq 1 30); do sleep 2; grep -q -i "init\b.*done\|Mounting boot media\|emergency\|/ #\|login:" boot-$accel.log && break; done
-            echo "$(( $(date +%s) - s )) s"; tail -5 boot-$accel.log; pkill qemu; sleep 1
-          done
