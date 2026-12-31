@@ -19,12 +19,14 @@ import { inventory, written } from "../../crates/teller/tests/custody-proof/scan
 import { until } from "../../web/prism/test/browser.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
-const IMAGE = "node:22-slim";
+export const IMAGE = "node:22-slim";
 export const USERS = { cyfrd: 10001, teller: 10002, locus: 10003, world: 10004 };
 /** Where a credential may go: the model, and what each chat app is reached at. */
 const KEYED = ["api.openai.com", "api.telegram.org", "discord.com", "gateway.discord.gg", "gateway-slice.discord.gg", "graph.facebook.com"];
 /** What the world answers as. */
 export const OUTSIDE = ["dir.test", "wttr.in", ...KEYED];
+/** Where the desktop app looks for a newer release. No home asks there. */
+export const GITHUB = ["api.github.com", "github.com"];
 export const HOME = "abcdefghijklmnop";
 const SERVICE = "wrk_slice";
 /** Every part, by the name its log goes by. */
@@ -100,7 +102,7 @@ export async function certificates(folder, names, authority) {
   if (authority) for (const file of ["root.key", "root.crt"]) await copyFile(join(authority, file), join(folder, file));
   else await openssl("req", "-x509", ...key, "-keyout", "root.key", "-out", "root.crt", "-days", 2, "-subj", "/CN=slice proof");
   await openssl("req", ...key, "-keyout", "tls.key", "-out", "tls.csr", "-subj", `/CN=${names[0]}`);
-  await writeFile(join(folder, "names"), `subjectAltName=${[...new Set([...names, ...OUTSIDE])].map((name) => `DNS:${name}`).join(",")}\n`);
+  await writeFile(join(folder, "names"), `subjectAltName=${[...new Set([...names, ...OUTSIDE, ...GITHUB])].map((name) => `DNS:${name}`).join(",")}\n`);
   await openssl("x509", "-req", "-in", "tls.csr", "-CA", "root.crt", "-CAkey", "root.key", "-CAcreateserial", "-days", 2, "-extfile", "names", "-out", "tls.crt");
   const { publicKey } = new X509Certificate(await readFile(join(folder, "tls.crt")));
   return {

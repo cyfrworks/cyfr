@@ -1550,8 +1550,8 @@ jobs:
           npm ci --prefix apps/prism/package --ignore-scripts --no-audit --no-fund
           scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends appstream desktop-file-utils dpkg-dev rpm
 
-      - name: Compile the app's package, and one whose application was taken over
-        run: tests/prism-app-proof/packages.sh --debug packages ours taken
+      - name: Compile the app's package, and the two that the proof has beside it
+        run: tests/prism-app-proof/packages.sh --debug packages ours taken older
 
       - *home-image-here
       - *home-candidate
@@ -1562,7 +1562,7 @@ jobs:
       - name: Test the package at a desktop
         run: |
           sudo sysctl --quiet kernel.apparmor_restrict_unprivileged_userns=0
-          node tests/prism-app-proof/proof.mjs packages/ours.deb packages/taken.deb "$RUNNER_TEMP/pictures"
+          node tests/prism-app-proof/proof.mjs packages/ours.deb packages "$RUNNER_TEMP/pictures" --x11
         env:
           RELEASE_BOOT_IMAGE: cyfr:ci
 

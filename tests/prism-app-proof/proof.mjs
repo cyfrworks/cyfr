@@ -6,12 +6,14 @@
 // pages as they are served, and at two homes, each of them `cyfrd`,
 // `cyfr-teller` and Locus. Then what a release of it stands on (N12): that the
 // computer's lock stops every signature (`lock.mjs`), and that an application
-// that was taken over gets nothing (`wall.mjs`).
+// that was taken over gets nothing (`wall.mjs`), and that it becomes what its
+// own key signed and nothing else (`update.mjs`).
 //
-//   node tests/prism-app-proof/proof.mjs PACKAGE TAKEN PICTURES [--x11|--wayland] [--keep]
+//   node tests/prism-app-proof/proof.mjs PACKAGE BESIDE PICTURES [--x11|--wayland] [--keep]
 //
-// PACKAGE is the package a person installs, and TAKEN one of the same sources
-// whose application was taken over (`taken/`). A picture of each step goes to
+// PACKAGE is the package a person installs. In the folder BESIDE are two of the
+// same sources that `packages.sh` made: `taken`, whose application was taken
+// over (`taken/`), and `older`, which says it is of an older version. A picture of each step goes to
 // the folder PICTURES. What is a system's own is in the file of its name beside
 // this one: the desktop, its person's hands, and where the homes run.
 //
@@ -22,11 +24,12 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { mkdir } from "node:fs/promises";
-import { resolve } from "node:path";
+import { extname, join, resolve } from "node:path";
 
 import { until } from "../../web/prism/test/browser.mjs";
 import { lock } from "./lock.mjs";
 import { stores } from "./stores.mjs";
+import { update } from "./update.mjs";
 import { wall } from "./wall.mjs";
 
 /** The name of the account pages, which the app is built with. */
@@ -36,14 +39,15 @@ const NAME = "ada";
 const HELD = "Look up the weather in Paris silently";
 const KEY = `sk-proj-${randomBytes(36).toString("base64url")}`;
 
-const [packaged, taken, pictures] = process.argv.slice(2).filter((it) => !it.startsWith("--")).map((it) => resolve(it));
+const [packaged, beside, pictures] = process.argv.slice(2).filter((it) => !it.startsWith("--")).map((it) => resolve(it));
+const [taken, older] = ["taken", "older"].map((which) => join(beside, `${which}${extname(packaged)}`));
 await mkdir(pictures, { recursive: true });
 
 const began = performance.now();
 const said = (what) => console.log(`${((performance.now() - began) / 1000).toFixed(1).padStart(6)} s  ${what}`);
 
 const { begin } = await import({ linux: "./linux.mjs", darwin: "./mac.mjs", win32: "./windows.mjs" }[process.platform]);
-const { home, work, desk, ends } = await begin({ accounts: ACCOUNTS, packages: [packaged, taken], pictures, keeps: process.argv.includes("--keep"), screen: process.argv.includes("--wayland") ? "wayland" : "x11" });
+const { home, work, desk, ends } = await begin({ accounts: ACCOUNTS, packages: [packaged, taken, older], pictures, keeps: process.argv.includes("--keep"), screen: process.argv.includes("--wayland") ? "wayland" : "x11" });
 said("the desktop is there, with its homes and the account pages");
 
 /** The account page at `path`, and no other whose path begins so. */
@@ -188,14 +192,18 @@ async function slice() {
   said("each home's teller ended by nothing but its own rest");
 }
 
+/** The homes that the app has: the second is added by what is signed for. */
+const HOMES = desk.isThere ? ["home.test", "work.test"] : ["home.test"];
 try {
   await desk.installs(packaged);
   await slice();
-  if (desk.locks) await lock(desk, desk.isThere ? ["home.test", "work.test"] : ["home.test"], said);
+  if (desk.locks) await lock(desk, HOMES, said);
   await desk.closes();
   await desk.installs(taken);
   await desk.opens();
   await wall(desk, home, "home.test", said, work && desk.isThere ? "work.test" : undefined);
+  await desk.closes();
+  await update(desk, { packaged, older }, HOMES, said);
   said("done");
 } catch (why) {
   process.exitCode = 1;

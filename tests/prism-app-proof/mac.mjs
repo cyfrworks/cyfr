@@ -62,6 +62,7 @@ const MAC = {
         await run("ditto", [join(volume, "CYFR.app"), APP]);
         await run("hdiutil", ["detach", "-quiet", volume]);
       },
+      version: () => text(run("defaults", ["read", `${APP}/Contents/Info`, "CFBundleShortVersionString"], { check: false })),
       opens: () => run("open", ["--stdout", join(scratch, "said"), "--stderr", join(scratch, "said"), APP]),
       async closes() {
         await hand("goes", "prism");

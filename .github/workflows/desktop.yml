@@ -227,15 +227,15 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ env.KEPT_DAYS }}
 
-      # For the proof alone: the same app, with an application that was taken over.
-      - name: Compile one whose application was taken over
-        run: tests/prism-app-proof/packages.sh taken taken
+      # For the proof alone, and of the same sources.
+      - name: Compile one whose application was taken over, and one of an older version
+        run: tests/prism-app-proof/packages.sh beside taken older
 
-      - name: Set that one aside with the run
+      - name: Set those two aside with the run
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: taken-macos-arm64
-          path: taken/*
+          name: beside-macos-arm64
+          path: beside/*
           if-no-files-found: error
           retention-days: ${{ env.KEPT_DAYS }}
 
@@ -315,7 +315,7 @@ jobs:
           shasum -a 256 package/*.dmg | tee -a "$GITHUB_STEP_SUMMARY"
 
   mac-proof:
-    name: The package, held to its wall and its lock on a Mac
+    name: The package, held to its wall, its lock and an update on a Mac
     needs: [mac-sign, homes]
     runs-on: macos-26
     timeout-minutes: 30
@@ -337,11 +337,11 @@ jobs:
           path: package
           merge-multiple: true
 
-      - name: Set out the one whose application was taken over
+      - name: Set out the two that were made for the proof
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: taken-macos-arm64
-          path: taken
+          name: beside-macos-arm64
+          path: beside
 
       - name: Set out the homes
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -358,7 +358,7 @@ jobs:
       - name: Test it as its person uses it
         env:
           PROOF_MACHINE: homes/machine
-        run: node tests/prism-app-proof/proof.mjs package/*.dmg taken/taken.dmg pictures
+        run: node tests/prism-app-proof/proof.mjs package/*.dmg beside pictures
 
       - name: Set the pictures aside
         if: always()
@@ -438,15 +438,15 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ env.KEPT_DAYS }}
 
-      # For the proof alone: the same app, with an application that was taken over.
-      - name: Compile one whose application was taken over
-        run: tests/prism-app-proof/packages.sh taken taken
+      # For the proof alone, and of the same sources.
+      - name: Compile one whose application was taken over, and one of an older version
+        run: tests/prism-app-proof/packages.sh beside taken older
 
-      - name: Set that one aside with the run
+      - name: Set those two aside with the run
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: taken-windows-${{ matrix.architecture }}
-          path: taken/*
+          name: beside-windows-${{ matrix.architecture }}
+          path: beside/*
           if-no-files-found: error
           retention-days: ${{ env.KEPT_DAYS }}
 
@@ -586,7 +586,7 @@ jobs:
           sha256sum package/*.exe | tee -a "$GITHUB_STEP_SUMMARY"
 
   windows-proof:
-    name: The installer, held to its wall and its lock on Windows (${{ matrix.architecture }})
+    name: The installer, held to its wall, its lock and an update on Windows (${{ matrix.architecture }})
     needs: [web, windows-sign, homes]
     runs-on: *windows-machine
     timeout-minutes: 30
@@ -612,11 +612,11 @@ jobs:
           path: package
           merge-multiple: true
 
-      - name: Set out the one whose application was taken over
+      - name: Set out the two that were made for the proof
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: taken-windows-${{ matrix.architecture }}
-          path: taken
+          name: beside-windows-${{ matrix.architecture }}
+          path: beside
 
       - name: Set out the homes
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -633,7 +633,7 @@ jobs:
       - name: Test it as its person uses it
         env:
           PROOF_MACHINE: homes/machine
-        run: node tests/prism-app-proof/proof.mjs package/*.exe taken/taken.exe pictures
+        run: node tests/prism-app-proof/proof.mjs package/*.exe beside pictures
 
       - name: Set the pictures aside
         if: always()
@@ -707,15 +707,15 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ env.KEPT_DAYS }}
 
-      # For the proof alone: the same app, with an application that was taken over.
-      - name: Compile one whose application was taken over
-        run: tests/prism-app-proof/packages.sh taken taken
+      # For the proof alone, and of the same sources.
+      - name: Compile one whose application was taken over, and one of an older version
+        run: tests/prism-app-proof/packages.sh beside taken older
 
-      - name: Set that one aside with the run
+      - name: Set those two aside with the run
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: taken-linux-${{ matrix.arch }}
-          path: taken/*
+          name: beside-linux-${{ matrix.arch }}
+          path: beside/*
           if-no-files-found: error
           retention-days: ${{ env.KEPT_DAYS }}
 
@@ -830,7 +830,7 @@ jobs:
           sha256sum packages/*."$PACKAGE" | tee -a "$GITHUB_STEP_SUMMARY"
 
   linux-proof:
-    name: The package, held to its wall and its lock at a desktop of ${{ matrix.screen }} (${{ matrix.arch }})
+    name: The package, held to its wall, its lock and an update at a desktop of ${{ matrix.screen }} (${{ matrix.arch }})
     needs: [web, linux-package, linux-compile, homes]
     strategy:
       fail-fast: false
@@ -857,11 +857,11 @@ jobs:
           path: package
           merge-multiple: true
 
-      - name: Set out the one whose application was taken over
+      - name: Set out the two that were made for the proof
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: taken-linux-${{ matrix.arch }}
-          path: taken
+          name: beside-linux-${{ matrix.arch }}
+          path: beside
 
       - name: Set out the homes
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -889,7 +889,7 @@ jobs:
         env:
           RELEASE_BOOT_IMAGE: cyfr:ci
           SCREEN: ${{ matrix.screen }}
-        run: node tests/prism-app-proof/proof.mjs package/*.deb taken/taken.deb pictures "--$SCREEN"
+        run: node tests/prism-app-proof/proof.mjs package/*.deb beside pictures "--$SCREEN"
 
       - name: Set the pictures aside
         if: always()

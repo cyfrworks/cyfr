@@ -17,7 +17,7 @@
 // and what comes of it goes back the same way.
 
 import { spawn } from "node:child_process";
-import { appendFile, mkdtemp, readFile, rm } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer, request as ask } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,12 +25,15 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 import { theirs, until } from "../../web/prism/test/browser.mjs";
+import { GITHUB } from "../slice-proof/stack.mjs";
 import { machine } from "./machine.mjs";
 import { TOO_SLOW } from "./stores.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 /** Where the browser that has the passkey is asked, on this computer alone. */
 const DEVTOOLS = "127.0.0.1:9222";
+/** The port of this computer's at which GitHub is stood in for. */
+const RELEASES = 8702;
 
 /** What the system's browser is shown in place of the account's page. */
 const HANDS_ON = `<!doctype html><title>Sign in</title><h1>The account's page is open in another browser</h1><script>
@@ -101,6 +104,8 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
   relay.asked = new Promise((resolve) => (relay.asks = resolve));
   relay.link = new Promise((resolve) => (relay.answers = resolve));
   const pagesOpen = new Map();
+  /** What GitHub has, for `releases.mjs`, and what it was asked for. */
+  const releases = { folder: join(scratch, "releases") };
   let pages;
   let homes;
   let person;
@@ -121,7 +126,13 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
       folder: process.env.PROOF_MACHINE,
       homes: [{ host: "home.test", id: "abcdefghijklmnop" }, { host: "work.test", id: "ponmlkjihgfedcba" }],
       directory: accounts,
-      accounts: async (tls, begins) => (pages = await served({ accounts, scratch, tls, begins, relay, isSystems, python })).port,
+      async beside(tls, begins) {
+        pages = await served({ accounts, scratch, tls, begins, relay, isSystems, python });
+        await mkdir(releases.folder);
+        releases.asked = await begins("releases", process.execPath, join(ROOT, "tests/prism-app-proof/releases.mjs"), tls, releases.folder, RELEASES);
+        await releases.asked.until(/^listening$/m);
+        return { [accounts]: pages.port, ...Object.fromEntries(GITHUB.map((name) => [name, RELEASES])) };
+      },
       keeps,
     });
     await system.believes(join(homes.tls, "root.crt"), homes.names);
@@ -132,6 +143,7 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
     /** What was pressed last. */
     let pressed;
     const desk = {
+      releases,
       /** Its homes run on processors that are emulated. */
       isEmulated: true,
       /**
