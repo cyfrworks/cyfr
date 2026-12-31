@@ -6,7 +6,6 @@
 //! comes back is drawn it anew.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::pin::pin;
 use std::sync::Arc;
 use std::task::Poll;
 
@@ -54,7 +53,7 @@ type Look<S, T> = dyn for<'t, 'x> Fn(
 struct Projection<S: Stream, T> {
     store: Store,
     grant: Arc<Grant<S>>,
-    changed: [Receiver<u64>; 2],
+    changed: Vec<Receiver<u64>>,
     look: Arc<Look<S, T>>,
     telling: Telling<T>,
     /// What its reader has, each item by the digest of what it was.
@@ -147,8 +146,7 @@ where
                         data,
                     });
                 }
-                let [one, other] = &mut self.changed;
-                either(one, other).await?;
+                rises(&mut self.changed).await?;
                 // Whoever reads comes back, and is drawn it anew.
                 self.looks(false).await.ok()?;
             }
@@ -156,12 +154,12 @@ where
     }
 }
 
-/// Waits until one of the two rises. None once either's store is gone.
-async fn either(one: &mut Receiver<u64>, other: &mut Receiver<u64>) -> Option<()> {
-    let (mut one, mut other) = (pin!(one.changed()), pin!(other.changed()));
-    let rises = std::future::poll_fn(|cx| match one.as_mut().poll(cx) {
-        Poll::Ready(changed) => Poll::Ready(changed),
-        Poll::Pending => other.as_mut().poll(cx),
+/// Waits until one of `heads` rises. None once their store is gone.
+async fn rises(heads: &mut [Receiver<u64>]) -> Option<()> {
+    let mut heads: Vec<_> = heads.iter_mut().map(|it| Box::pin(it.changed())).collect();
+    let rises = std::future::poll_fn(|cx| {
+        let mut polled = heads.iter_mut().map(|it| it.as_mut().poll(cx));
+        polled.find(Poll::is_ready).unwrap_or(Poll::Pending)
     });
     rises.await.ok()
 }
@@ -173,7 +171,7 @@ async fn either(one: &mut Receiver<u64>, other: &mut Receiver<u64>) -> Option<()
 pub async fn projects<S, T>(
     store: &Store,
     grant: Grant<S>,
-    heads: [Head; 2],
+    heads: impl IntoIterator<Item = Head>,
     after: Option<Seq>,
     telling: Telling<T>,
     look: impl for<'t, 'x> Fn(
@@ -193,7 +191,7 @@ where
     let mut projection = Projection {
         store: store.clone(),
         grant: Arc::new(grant),
-        changed: heads.map(|head| store.signal(head)),
+        changed: heads.into_iter().map(|head| store.signal(head)).collect(),
         look: Arc::new(look),
         telling,
         shown: BTreeMap::new(),

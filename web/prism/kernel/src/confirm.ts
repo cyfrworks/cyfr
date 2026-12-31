@@ -184,6 +184,25 @@ export class Confirmations {
     return outcome;
   }
 
+  /** Reads the projection `stream` of its person's own until what this returns is called: `item` is told each thing it says. One that ends for the home beginning again, or for what was missed, is read again from its start. */
+  follows(stream: string, item: (item: unknown) => void): () => void {
+    let held: number | undefined;
+    const read = () => {
+      held = this.#sync.sub(stream, {}, {
+        ev: (_seq, said) => {
+          this.#sync.credit(held as number, 1);
+          if (isObject(said) && isObject(said.item)) item(said.item.data);
+        },
+        end: (reason) => {
+          held = undefined;
+          if (reason === "gap" || reason === "activation_changed") read();
+        },
+      }, 16);
+    };
+    read();
+    return () => void (held !== undefined && this.#sync.unsub(held));
+  }
+
   /** Every page of the list `held` in what `op` answers as `name`, each asked for after the last `key` of the one before. Nothing when it cannot be read whole. */
   async list(op: string, name: string, key: string, held = name): Promise<Record<string, unknown>[] | undefined> {
     const all: Record<string, unknown>[] = [];

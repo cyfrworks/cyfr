@@ -15,14 +15,14 @@ use compendium::ops::{
     EntrySearchArgs, SourceHandlers, SourceWrite, SourceWriteAnswer, SourceWriteArgs,
 };
 use compendium::ports::Facts;
-use compendium::testkit::{FakeBuilds, fill, seed_folder};
-use compendium::{Compendium, SHIPPED, Shipped};
+use compendium::testkit::{FakeBuilds, fill, keeps, seed_folder};
+use compendium::{Compendium, Provenance, SHIPPED, Shipped};
 use prima::json::Document;
 use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
-use prima::{AthanorId, Class, Refusal};
+use prima::{AthanorId, Class, Refusal, RunId};
 use sanctum::EntryFacts;
-use sanctum::testing::{Outside, athanor_of, people, person};
+use sanctum::testing::{Outside, athanor_of, numbered, people, person};
 use serde_json::json;
 use tokio::sync::oneshot::{Receiver, Sender, channel};
 
@@ -182,6 +182,48 @@ async fn an_entry_is_found_by_its_name_its_kind_and_what_it_says() {
     }
     assert_eq!(told[0], told[1]);
     assert_eq!(told[0].class, Class::NotFound);
+}
+
+/// Where an entry came from is where the version of it in use did, and where
+/// none is, the one that was stored last: a list and its page say the same.
+#[tokio::test]
+async fn an_entry_came_from_where_its_version_in_use_did() {
+    const MINE: &str = "r:local.mine";
+    let home = Home::filled().await;
+    fork(&home, "r:local.http:2.0.4", MINE).await.unwrap();
+    let origins = async || {
+        let EntryInspectAnswer::Entry { origin, .. } = inspect(&home, MINE).await.unwrap() else {
+            panic!("an entry")
+        };
+        let args = EntrySearchArgs {
+            after: None,
+            kind: None,
+            text: Some(MINE.to_owned()),
+        };
+        let call = home.admit::<EntrySearch>(args).await;
+        let found = EntryHandlers::search(&*home.compendium, call).await;
+        let EntrySearchAnswer::Entries { entries, .. } = found.unwrap();
+        [origin, entries[0].origin]
+    };
+    assert_eq!(origins().await, [Some(Origin::Forked); 2]);
+
+    let built = Provenance::Built {
+        build: RunId::mint(1, numbered(1)),
+        source_revision: 1,
+        toolchain: "a toolchain".to_owned(),
+        toolchain_digest: None,
+        libraries: Vec::new(),
+    };
+    let next = entry("r:local.mine:2.1.0");
+    let next = Shipped::read(&release("next", "mine", "2.1.0", ""), &next).unwrap();
+    let kept = keeps(&home.compendium, athanor_of(me()), next, built);
+    kept.await.unwrap();
+    home.activate("r:local.mine:2.0.4").await.unwrap();
+    assert_eq!(origins().await, [Some(Origin::Forked); 2]);
+    home.activate("r:local.mine:2.1.0").await.unwrap();
+    assert_eq!(origins().await, [Some(Origin::Built); 2]);
+    home.deactivate(MINE).await.unwrap();
+    assert_eq!(origins().await, [Some(Origin::Built); 2]);
 }
 
 #[tokio::test]

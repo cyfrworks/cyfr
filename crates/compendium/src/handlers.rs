@@ -282,6 +282,12 @@ fn described(
         }
         _ => Vec::new(),
     };
+    // Where the one that runs came from, or the last that was stored where
+    // none does, as a list of entries has it.
+    let is = match active {
+        Some(active) => versions.iter().find(|it| it.version == active.version),
+        None => versions.iter().max_by_key(|it| (it.stored_at, &it.version)),
+    };
     let answer = EntryInspectAnswer::Entry {
         active: active.map(|it| it.version.clone()),
         build: builds::last(rows, &name)?.map(|row| row.view.into()),
@@ -291,7 +297,7 @@ fn described(
         },
         follows: active.map(|it| it.follows.into()),
         offered: entries::offered(&versions, active),
-        origin: rows::origin(rows, &name)?.map(Into::into),
+        origin: is.map(|it| it.origin.into()),
         described: held.map(describe).transpose()?,
         source: None,
         unused: (!unused.is_empty()).then_some(unused),

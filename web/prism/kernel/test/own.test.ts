@@ -70,7 +70,7 @@ async function shown(answers: Record<string, Json> = {}, may = () => true, says:
     for (let more = home.sent.slice(answered); more.length > 0; more = home.sent.slice(answered)) {
       answered = home.sent.length;
       asked.push(...more);
-      for (const { id, op, args } of more) {
+      for (const { id, op, args } of more.filter(({ t }) => t === "call")) {
         const paged = { answers: args.after ? { answers: ANSWERS.slice(1), more: false } : { answers: [ANSWERS[0]], more: true } };
         const said = says({ op, args });
         const outcome = answers[op] ?? { ok: said ?? (op === "system.answers" ? paged : (HELD[op] ?? { done: {} })) };
@@ -78,7 +78,7 @@ async function shown(answers: Record<string, Json> = {}, may = () => true, says:
       }
       await settle();
     }
-    return asked.map(({ op, args }) => [op, args]);
+    return asked.filter(({ t }) => t === "call").map(({ op, args }) => [op, args]);
   };
   // The page can be inspected after its reads finish, before its answer on dismissal.
   const showing = showOwn(calls, forms, may);
@@ -174,6 +174,34 @@ test("beside where its person is signed in stands what signing out ends, what it
   assert.ok(texts.includes("Each is one browser at one address. Signing out closes this CYFR there at once, or as soon as that browser is back online. What already runs for you goes on. A passkey on that computer can still sign in again. Removing the passkey at accounts.example stops that, usually within five minutes, and signs out every browser and device it let in."), texts.join("\n"));
   // Sign-ins that the home does not tell of are not shown as none.
   assert.equal((await shown({ "session.list": { ok: { listed: { more: false, devices: [] } } } })).status(), "Not all of this could be read. Open this page again.");
+});
+
+test("where its person is signed in follows each sign-in and sign-out while the page is open, and is read no more once it is closed", async () => {
+  const [mine, other] = (HELD["session.list"] as Json).listed.sessions;
+  const later = { ...other, session: "ses_01a09fee-045b-770b-b745-a62792bb8803", opened_at: OPENED + 60_000 };
+  let sessions = [mine, other];
+  const { page, rows, home, answer, pass, press, button, showing } = await shown({}, () => true, ({ op }) => (op === "session.list" ? { listed: { more: false, devices: [], sessions } } : undefined));
+  const there = () => rows().map((row) => row.querySelectorAll("p")[0]?.textContent ?? "").filter((words) => words.startsWith("Signed in "));
+  const sub = home.sent.find(({ t, stream }) => t === "sub" && stream === "session.changes") as Json;
+  let seq = 0;
+  const says = (listed: Json[]) => {
+    sessions = listed;
+    home.say({ t: "ev", id: sub.id, seq: ++seq, data: { item: { refresh: seq === 1, data: { sessions: listed.map(({ session }) => session) } } } });
+    return answer();
+  };
+  // Those that stand there already are not read again.
+  assert.deepEqual((await says([mine, other])).filter(([op]) => op === "session.list"), []);
+  await says([later, mine, other]);
+  assert.deepEqual(there(), [`${signedIn(OPENED + 60_000)} at http://127.0.0.1:4000`, `${signedIn(OPENED)} at https://home.example, this browser`, `${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000`]);
+  // What came above it moved the row under the pointer.
+  assert.deepEqual(await press(signedIn(OPENED - 86_400_000), "Sign out", true), []);
+  await says([mine]);
+  assert.deepEqual([there(), page.open], [[`${signedIn(OPENED)} at https://home.example, this browser`], true]);
+  pass();
+  button("Close").click();
+  await showing;
+  await settle();
+  assert.ok(home.sent.some(({ t, id }) => t === "unsub" && id === sub.id));
 });
 
 test("a paired device is said to stay paired where there is one, or where it is not known whether there is", async () => {

@@ -78,10 +78,10 @@ arca::statements! { CompendiumTables;
     VERSIONS = query "SELECT v.entry, v.version, v.manifest_digest, v.provenance, v.stored_at, v.source_scopes,
             EXISTS (SELECT 1 FROM own_compendium_chosen c WHERE c.entry = v.entry AND c.version = v.version) AS chosen
         FROM own_compendium_versions v WHERE v.entry = :entry ORDER BY v.version";
-    // One of its versions says what an entry is: the one that runs, or the
-    // last that was stored where none does.
-    ENTRIES = query "SELECT e.entry AS entry, e.origin, a.version AS active, a.follows, v.version, v.manifest,
-            v.source_scopes
+    // One of its versions says what an entry is and where it came from: the
+    // one that runs, or the last that was stored where none does.
+    ENTRIES = query "SELECT e.entry AS entry, a.version AS active, a.follows, v.version, v.manifest,
+            v.provenance, v.source_scopes
         FROM own_compendium_entries e
         LEFT JOIN own_compendium_activations a ON a.entry = e.entry
         JOIN own_compendium_versions v ON v.entry = e.entry

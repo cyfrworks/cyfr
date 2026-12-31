@@ -94,7 +94,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     el("p", {}, isShared(named) ? "Send the first message to everyone here." : ""),
   );
   /** In its place, for whoever has said nothing here at all. */
-  let begins: HTMLElement | undefined;
+  let begins: ReturnType<typeof first> | undefined;
   const history = el("p", { class: "message-empty quiet", role: "status", hidden: "" });
   // The journal has no end-of-replay notice. Only a fresh create confirms an empty thread.
   let empty = kept.fresh === true;
@@ -732,11 +732,15 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       }
       // Today's is empty for as long as there is none.
       if (named === undefined) empty = is.empty !== undefined && thread.state.items.length === 0;
-      if (is.empty === "first" && !begins) blank.replaceChildren((begins = first(ground)));
+      if (is.empty === "first" && !begins) blank.replaceChildren((begins = first(ground)).element);
       head();
       tools?.stands(now);
       wait();
       draw(thread.state);
+    },
+    anew() {
+      begins?.again();
+      return true;
     },
     reach(reached, restarted) {
       if (restarted) empty = false;

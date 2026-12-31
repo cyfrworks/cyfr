@@ -12,10 +12,11 @@ use prima::device::unlock::{SESSION_LIFETIME_MS, TICKET_LIFETIME_MS};
 use prima::device::wire::{Admission, FromDevice, Hello};
 use prima::identity::Identifier;
 use prima::json as wire;
+use prima::op::Projected;
 use sanctum::ops::{
     AthanorGet, AthanorHandlers, DoorDeny, DoorHandlers, InvitationCreate, InvitationHandlers,
-    PairingHandlers, PairingReadmit, PairingRemove, PairingSettle, PairingWaiting, SessionEnd,
-    SessionHandlers, SessionList, SessionLock, SessionUnlock,
+    PairingHandlers, PairingReadmit, PairingRemove, PairingSettle, PairingWaiting, SessionChanges,
+    SessionEnd, SessionHandlers, SessionList, SessionLock, SessionUnlock,
 };
 use sanctum::{DEVICES, Greeted, LetIn, NewSession, PersonCaller, Waits};
 
@@ -1372,6 +1373,57 @@ async fn a_person_sees_their_own_sessions_and_ends_the_one_they_are_in() {
     home.clock.advance_ms(SESSION_LIFETIME_MS);
     let left = home.listed(&other).await;
     assert_eq!(left["sessions"].as_array().unwrap().len(), 1);
+}
+
+/// Whoever reads where they are signed in hears of each sign-in and sign-out
+/// of theirs, and of nobody else's.
+#[tokio::test]
+async fn a_reader_hears_where_they_are_signed_in_as_it_changes() {
+    let home = home_of_both();
+    let me = home.alice().await;
+    drop(home.bob_comes(&me).await);
+    let id = |caller: &Caller| caller.session().unwrap().id();
+    let subject = RawSubject(serde_json::value::to_raw_value(&json!({})).unwrap().into());
+    let grant = home.sanctum.gate().open::<SessionChanges>(&me, subject);
+    let grant = grant.await.unwrap();
+    let mut stream = SessionHandlers::changes(&*home.sanctum, grant, None)
+        .await
+        .unwrap();
+    let mut hears = async || {
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            loop {
+                if let Projected::Item { data, .. } = stream.next().await?.data {
+                    return Some(data.sessions);
+                }
+            }
+        });
+        heard.await.unwrap()
+    };
+    assert_eq!(hears().await, Some(vec![id(&me)]));
+
+    drop(home.signs_in(&bob_and_device()).await.unwrap());
+    home.clock.advance_ms(1);
+    let other = home.alice().await;
+    assert_eq!(hears().await, Some(vec![id(&other), id(&me)]));
+
+    // One that a device opens is one more, and all of it goes with the device.
+    let device = device_of(&home.lets_device_in(&me, &alice()).await);
+    home.clock.advance_ms(1);
+    let unlocked = home.unlocks(&device, &alice()).await;
+    let all = vec![unlocked.session().id(), id(&other), id(&me)];
+    assert_eq!(hears().await, Some(all));
+    home.removes_device(&me, &alice()).await;
+    assert_eq!(hears().await, Some(vec![id(&other), id(&me)]));
+
+    let ends = async |session: SessionId| {
+        let args = raw(json!({ "session": session }));
+        answer(call!(home, &me, SessionEnd, SessionHandlers::end, args))
+    };
+    ends(id(&other)).await;
+    assert_eq!(hears().await, Some(vec![id(&me)]));
+    // It ends with the session it is read in.
+    ends(id(&me)).await;
+    assert_eq!(hears().await, None);
 }
 
 /// However many sessions there are, the one that asks is among those said.

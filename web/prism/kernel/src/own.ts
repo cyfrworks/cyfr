@@ -12,6 +12,7 @@
 import type { Confirmations } from "./confirm.ts";
 import { el } from "./dom.ts";
 import { CHATS, type Filled, type Forms } from "./forms.ts";
+import type { Outcome } from "./sync.ts";
 import { isObject } from "./wire/port.ts";
 import { apart, titled } from "../../shared/src/names.ts";
 
@@ -50,6 +51,9 @@ type Row = { of: unknown; name: unknown; made: (called: string) => HTMLElement }
 
 /** The most sign-ins the home tells of (`maxItems` of `session.list`): this window's, and the newest of the others. */
 const MOST_SIGN_INS = 64;
+
+/** Which sign-ins these are, whether the home lists them or names them by their ids alone. */
+const idsOf = (sessions: unknown): string => (Array.isArray(sessions) ? sessions.map((one) => (isObject(one) ? one.session : one)).sort().join() : "");
 
 /** What there is under `title`, each called so that whoever lets one in or ends it knows which: by its name as that is `seen`, where that is not as any name is. What of it was `unread` is said, and is never taken for nothing. */
 function part(title: string, rows: readonly Row[], none: string, unread: readonly (string | false)[], seen?: (words: string) => string): HTMLElement[] {
@@ -108,14 +112,41 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     ...(known ?? []).filter(({ state }) => state === "admitted").map(({ device, name, calls_itself }) => row(device, name, `${since(calls_itself)} is paired, and opens this CYFR as you`, [["Remove", "pairing.remove", { device }, "takes"]])),
     ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name, calls_itself }) => row(device, name, `${since(calls_itself)} removed`, [["Let back in", "pairing.readmit", { device }]])),
   ];
-  const listed = "ok" in signedIn && isObject(signedIn.ok) && isObject(signedIn.ok.listed) && Array.isArray(signedIn.ok.listed.sessions) ? signedIn.ok.listed.sessions.filter(isObject) : undefined;
+  const listedIn = (answer: Outcome) => ("ok" in answer && isObject(answer.ok) && isObject(answer.ok.listed) && Array.isArray(answer.ok.listed.sessions) ? answer.ok.listed.sessions.filter(isObject) : undefined);
+  const listed = listedIn(signedIn);
   /** The paired device that opened a session, by the name it has here. */
   const by = (opened: unknown) => {
     const name = opened === undefined ? undefined : known?.find(({ device }) => device === opened)?.name;
     return opened === undefined ? "" : `, opened by ${typeof name === "string" ? name : "a paired device"}`;
   };
-  const sessions = (listed ?? []).map(({ session, address, opened_at, here, device }) =>
-    row(session, `Signed in ${new Date(Number(opened_at)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`, ` at ${address}${by(device)}${here === true ? ", this browser" : ""}`, [["Sign out", "session.end", { session }, "takes"]]));
+  /** Where its person is signed in, as the home `listed` it. */
+  const places = (listed: readonly Record<string, unknown>[] | undefined): HTMLElement[] => {
+    const sessions = (listed ?? []).map(({ session, address, opened_at, here, device }) =>
+      row(session, `Signed in ${new Date(Number(opened_at)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`, ` at ${address}${by(device)}${here === true ? ", this browser" : ""}`, [["Sign out", "session.end", { session }, "takes"]]));
+    return [
+      ...part("Where you are signed in", sessions, "Nowhere.", [!listed && "Your sign-ins"]),
+      ...(sessions.length < MOST_SIGN_INS ? [] : [el("p", {}, "You may be signed in at more places, longer ago than these. Sign out here what you do not need, then open this page again to see them.")]),
+    ];
+  };
+  const signIns = el("div", {}, ...places(listed));
+  /** Those that stand there, by their ids. */
+  let stand = idsOf(listed);
+  /** Which reading of them is the last. */
+  let reads = 0;
+  /** They are `others` than stand there: they are read again, and where that cannot be done they stay as they were. */
+  const follows = async (others: unknown) => {
+    const mine = ++reads;
+    if (idsOf(others) === stand) return;
+    const now = listedIn(await calls.call("session.list", {}));
+    if (mine !== reads || !now) return;
+    stand = idsOf(now);
+    const isThere = signIns.contains(document.activeElement);
+    signIns.replaceChildren(...places(now));
+    // The keyboard was at a row that is gone.
+    if (isThere) forms.dialog.focus({ preventScroll: true });
+    // What stands beneath them moved under the pointer.
+    forms.guard.arm();
+  };
   const answered = (answers ?? []).map(({ answer, caller, about, may_be_for_any }) => {
     const broaden: Act[] = may_be_for_any === true ? [["Allow for any reagent", "system.broaden", { answer }]] : [];
     const forget: Act = ["Forget", "system.forget", { answer }, "takes"];
@@ -132,8 +163,7 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
   const filled = forms.ask("Security", "What may act for you here.", [
     // Whoever waits to be let in is first: it is what this page is mostly opened for.
     ...part("Devices", devices, "None is paired, and none waits.", [!waiting && "Who asks to sign in", !known && "Your devices"]),
-    ...part("Where you are signed in", sessions, "Nowhere.", [!listed && "Your sign-ins"]),
-    ...(sessions.length < MOST_SIGN_INS ? [] : [el("p", {}, "You may be signed in at more places, longer ago than these. Sign out here what you do not need, then open this page again to see them.")]),
+    signIns,
     el("p", {}, `Each is one browser at one address. Signing out closes this CYFR there at once, or as soon as that browser is back online. What already runs for you goes on.${calls.accounts && ` A passkey on that computer can still sign in again. Removing the passkey at ${calls.accounts} stops that, usually within five minutes, and signs out every browser and device it let in.`}`),
     ...(known?.some(({ state }) => state === "admitted") === false ? [] : [el("p", {}, "A paired device stays paired when you sign out, and can open this CYFR again. To end that, remove it above, under Devices.")]),
     // The home spells out what an answer is about, as on the card: every space of it counts.
@@ -145,5 +175,9 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
   ], undefined, called);
   // What could not be read is said where it would stand, and what to do about it here.
   if (!waiting || !known || !answers || !entries || !chats || !schedules || !feeds || !webhooks || !listed || "refusal" in me) forms.status.textContent = "Not all of this could be read. Open this page again.";
-  return filled;
+  const stop = calls.follows("session.changes", (said) => void (isObject(said) && follows(said.sessions)));
+  return filled.finally(() => {
+    reads++;
+    stop();
+  });
 }

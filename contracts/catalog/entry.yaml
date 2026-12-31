@@ -95,6 +95,7 @@ operations:
         required: [entry, versions]
         properties:
           entry: { $ref: "#/$defs/Entry" }
+          # Of the active version, or of the last that was stored where none is.
           origin: { $ref: "#/$defs/Origin" }
           active: { $ref: "#/$defs/Version" }
           follows: { $ref: "#/$defs/Follows" }
@@ -577,6 +578,7 @@ $defs:
     required: [entry, description]
     properties:
       entry: { $ref: "#/$defs/Entry" }
+      # Of the active version, or of the last that was stored where none is.
       # None where it has a source alone, and was never built.
       origin: { $ref: "#/$defs/Origin" }
       description: { type: string, maxLength: 2048 }

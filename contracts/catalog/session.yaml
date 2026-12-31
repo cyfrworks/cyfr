@@ -126,7 +126,28 @@ operations:
     words:
       title: Unlock
 
+streams:
+  # Those `session.list` says, by their ids, as the stream opens and each time
+  # they are others: whoever hears it reads that list again.
+  session.changes:
+    summary: Where you are signed in, each time that is another place.
+    subject: { type: object, additionalProperties: false, properties: {} }
+    item: { $ref: "#/$defs/GoingOn" }
+    lane: interactive
+    kind: projection
+    replay_window: { items: 0 }
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+
 $defs:
+  GoingOn:
+    type: object
+    additionalProperties: false
+    required: [sessions]
+    properties:
+      sessions: { type: array, maxItems: 64, items: { $ref: "#/$defs/SessionId" } }
   Challenge:
     type: object
     additionalProperties: false

@@ -38,8 +38,9 @@ use crate::link;
 use crate::live::whose;
 use crate::ops::{PairingReadmit, PairingRemove};
 use crate::people::{
-    Arrival, Curves, Drawn, NewSession, Reading, Signs, draw, end_session, end_sessions_where,
-    held_of, keep, known_by, reading, setup_known_by, sign_in_at, ticket_known_by,
+    Arrival, Curves, Drawn, NewSession, Reading, SESSIONS, Signs, draw, end_session,
+    end_sessions_where, held_of, keep, known_by, reading, setup_known_by, sign_in_at,
+    ticket_known_by,
 };
 use crate::rates::{Client, Counted, Kind, Tried};
 use crate::rows::{DeviceRow, DeviceState, Kept, PersonRow, SessionRow};
@@ -1333,6 +1334,7 @@ impl Devices {
                 ended: false,
             };
             rows.add_session(&row)?;
+            rows.signal(SESSIONS);
             crate::names::arrives(&core, tx, person)?;
             let (sessions, expires_at) = (core.sessions.clone(), WallTime(row.expires_at));
             tx.after_commit(move || sessions.begin(row.id, expires_at));

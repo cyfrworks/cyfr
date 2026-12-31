@@ -28,13 +28,13 @@ use sanctum::ops::{
     AthanorErase, AthanorGet, AthanorHandlers, ChannelCreate, ChannelList, ChannelRevoke,
     ChannelUpdate, DecisionHandlers, DecisionList, DoorAllow, DoorDemote, DoorDeny, DoorHandlers,
     DoorList, DoorPromote, InvitationCreate, InvitationHandlers, InvitationRevoke, PairingHandlers,
-    PairingReadmit, PairingRemove, PairingSettle, PairingWaiting, SessionEnd, SessionHandlers,
-    SessionList, SessionLock, SessionUnlock, SettingsGet, SettingsHandlers, SettingsUpdate,
-    ShareAudience, ShareCreate, ShareHandlers, ShareList, ShareRevoke, SharedThreadAdd,
-    SharedThreadCreate, SharedThreadEveryone, SharedThreadHandlers, SharedThreadList,
-    SharedThreadPair, SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers,
-    SystemBroaden, SystemCard, SystemForget, SystemReenable, VaultAuthorize, VaultList,
-    VaultProviders, VaultRevoke, VaultUpdate,
+    PairingReadmit, PairingRemove, PairingSettle, PairingWaiting, SessionChanges, SessionEnd,
+    SessionHandlers, SessionList, SessionLock, SessionUnlock, SettingsGet, SettingsHandlers,
+    SettingsUpdate, ShareAudience, ShareCreate, ShareHandlers, ShareList, ShareRevoke,
+    SharedThreadAdd, SharedThreadCreate, SharedThreadEveryone, SharedThreadHandlers,
+    SharedThreadList, SharedThreadPair, SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate,
+    SystemAnswers, SystemBroaden, SystemCard, SystemForget, SystemReenable, VaultAuthorize,
+    VaultList, VaultProviders, VaultRevoke, VaultUpdate,
 };
 use sanctum::testing::{
     CODE, Decision, Made, card_state, decisions, known, last_decision, lodger, numbered, signed_in,
@@ -654,6 +654,7 @@ fn streams() -> Vec<(StreamName, Opens)> {
         })
     }
     vec![
+        (SessionChanges::NAME, opens::<SessionChanges>),
         (SystemCards::NAME, opens::<SystemCards>),
         (Said::NAME, opens::<Said>),
         (Told::NAME, opens::<Told>),

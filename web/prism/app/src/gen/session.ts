@@ -9,6 +9,9 @@ export interface SessionListArgs {
 }
 export type SessionListAnswer = { listed: { devices: Array<Device>; more: boolean; sessions: Array<Session> } };
 
+/** Where you are signed in, each time that is another place. */
+export type SessionChangesSubject = Record<string, never>;
+
 export interface Device {
   at: Time;
   calls_itself?: string;
@@ -18,6 +21,10 @@ export interface Device {
 }
 
 export type DeviceKey = string;
+
+export interface GoingOn {
+  sessions: Array<SessionId>;
+}
 
 export interface Session {
   address: string;
@@ -37,6 +44,7 @@ export interface Operations {
 }
 
 export interface Streams {
+  "session.changes": { subject: SessionChangesSubject; item: { item: { refresh: boolean; data: GoingOn } } | { snapshot: { at: number; revision: number } } | { resync: Record<string, never> } };
 }
 
 export const operations = {
@@ -49,7 +57,12 @@ export const operations = {
   }
 } as const;
 
-export const streams = {} as const;
+export const streams = {
+  "session.changes": {
+    "kind": "projection",
+    "lane": "interactive"
+  }
+} as const;
 
 /** What your Aqua may do of `session`, and whether you are asked first: `none` asks nothing, `scoped` may be allowed once or for good within what its card says, and `once_only` is asked every time. */
 export const turns = {} as const;

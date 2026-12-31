@@ -5,3 +5,5 @@
 
 /** What the kernel forwards for the application, of `session`. */
 export const operations: readonly string[] = ["session.list"];
+/** The streams the application may read. */
+export const streams: readonly string[] = ["session.changes"];

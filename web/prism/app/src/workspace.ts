@@ -192,10 +192,11 @@ export function workspace(transport: Transport): void {
 
   /**
    * Reads the page anew that is open. Where its person typed or pressed something, or is in it by the keyboard, that
-   * stays, and only what the page lists is read anew. A thread and a run hear of what is new by themselves.
+   * stays, and only what the page lists is read anew. A thread hears of what is new by itself, but for what it says before anything was said there, and a run of all of it.
    */
   function rereads(): void {
-    if (!people.me || !at || !shown || at.page === "thread" || (at.page === "automation" && at.run !== undefined)) return;
+    if (!people.me || !at || !shown || (at.page === "automation" && at.run !== undefined)) return;
+    if (at.page === "thread") return void shown.anew?.();
     const [focused, top, tall] = [document.activeElement, main.scrollTop, shown.element.offsetHeight];
     if (isUsed || (focused !== main && main.contains(focused))) {
       if (!shown.anew?.()) trouble.textContent = "This page may still show what was there before. Open it again to see what is there now.";
