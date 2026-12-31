@@ -1216,9 +1216,33 @@ pub mod entry {
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct StoredPulled {
+        pub digest: String,
+        pub signed: bool,
+    }
+    ::prima::object_only!(StoredPulled);
+    impl ::std::fmt::Debug for StoredPulled {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("StoredPulled")
+        }
+    }
+    impl ::prima::op::Bounded for StoredPulled {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("digest", &self.digest, 71, 71)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Stored {
         pub digest: String,
         pub origin: Origin,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub pulled: Option<StoredPulled>,
         pub stored_at: u64,
         pub version: String,
     }
@@ -1231,6 +1255,9 @@ pub mod entry {
     impl ::prima::op::Bounded for Stored {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("digest", &self.digest, 71, 71)?;
+            if let Some(value) = &self.pulled {
+                ::prima::op::check_within("pulled", value)?;
+            }
             ::prima::op::check_integer(
                 "stored_at",
                 i128::from(self.stored_at),
