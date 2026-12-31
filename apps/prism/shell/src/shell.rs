@@ -198,6 +198,8 @@ impl Shell {
     /// How long the ticking sleeps, which is told to the alarm while nothing
     /// else can change what is due.
     fn sleeps(&self) -> Millis {
+        // What nobody told the host, as that the device was unlocked, it sees
+        // for itself within this.
         const LONGEST_MS: Millis = 60_000;
         let homes = held(&self.homes);
         let now = self.clock.now();
