@@ -125,6 +125,9 @@ pub(crate) enum By<'a> {
         /// What it says was written from: the card that was pressed, or
         /// the turn that ordered the build.
         read: &'a ScopeSet,
+        /// How far the clock is from UTC that it was fired by, in minutes, if
+        /// it was by one.
+        zone: Option<i64>,
         /// The place among the home's records of what asked for this, where
         /// that was before it is said.
         asked: Option<Seq>,
@@ -174,6 +177,12 @@ pub(crate) fn add(
         By::Caller(call, ..) => call.args().pointing.as_ref().map(json).transpose()?,
         By::Aqua { .. } | By::Home { .. } => None,
     };
+    // Whose clock it is concerns their own Aqua, and nobody they sit with.
+    let zone = match (by, thread) {
+        (By::Caller(call, ..), ThreadRef::Own(_)) => call.args().zone,
+        (By::Home { zone, .. }, _) => *zone,
+        (By::Caller(..), ThreadRef::Shared(_)) | (By::Aqua { .. }, _) => None,
+    };
     let (thread_id, message_id) = (thread.to_string(), id.to_string());
     let (person, sources) = (person.to_string(), json(sources)?);
     let standing = via.map(|(id, _)| id.to_string());
@@ -211,6 +220,7 @@ pub(crate) fn add(
         ("surface", Value::Text(surface)),
         ("beside", maybe(beside.as_deref())),
         ("pointing", maybe(pointing.as_deref())),
+        ("zone", zone.map_or(Value::Null, Value::Integer)),
         ("idem", maybe(key)),
         ("at", integer(at.0)),
         ("record", integer(record.0)),

@@ -31,6 +31,7 @@ fn person(body: &str) -> Message {
         id: MessageId::mint(1, [1; 10]),
         body: body.to_owned(),
         points: None,
+        sent: None,
     }
 }
 
@@ -126,6 +127,7 @@ fn fired() -> TurnEvent {
     TurnEvent::ScheduleFired(ScheduleNote {
         schedule: "s".to_owned(),
         body: "Water the plants.".to_owned(),
+        sent: None,
     })
 }
 
@@ -377,6 +379,7 @@ fn a_schedule_s_note_is_what_the_brain_is_asked() {
     let (state, decided) = step(&idle(), fired());
     let note = Message::Note {
         body: "Water the plants.".to_owned(),
+        sent: None,
     };
     assert_eq!(state.transcript.0, [note]);
     assert!(matches!(decided[..], [Decision::CallBrain(_)]));
@@ -1065,6 +1068,7 @@ fn shortening_keeps_the_context_and_calls_of_the_remaining_exchange() {
     let mut whole = vec![
         Message::Note {
             body: "A webhook".to_owned(),
+            sent: None,
         },
         Message::Aqua {
             body: "An earlier reply".to_owned(),
@@ -1177,6 +1181,7 @@ fn a_state_is_stored_and_read_back() {
         id: MessageId::mint(1, [1; 10]),
         body: "This one".to_owned(),
         points: Some(points("plate")),
+        sent: None,
     };
     for state in [
         idle(),
@@ -1214,11 +1219,15 @@ fn nothing_a_brain_wrote_is_printed() {
             card: None,
         }],
         transcript: Transcript(vec![
-            Message::Note { body: text() },
+            Message::Note {
+                body: text(),
+                sent: None,
+            },
             Message::Person {
                 id: MessageId::mint(1, [1; 10]),
                 body: text(),
                 points: Some(points(WRITTEN)),
+                sent: None,
             },
             Message::Tool {
                 call: named(),
@@ -1253,6 +1262,7 @@ fn nothing_a_brain_wrote_is_printed() {
         TurnEvent::ScheduleFired(ScheduleNote {
             schedule: "s".to_owned(),
             body: text(),
+            sent: None,
         }),
     ];
     let decisions = [

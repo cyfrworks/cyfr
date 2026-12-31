@@ -39,12 +39,12 @@ impl Consumer for Wake {
         if record.is(ACTED) {
             return used(engine, (tx, &rows), record);
         }
-        let (standing, surface) = if record.is(SCHEDULE_FIRED) {
-            let ScheduleFired { schedule, .. } = record.read()?;
-            (schedule, "schedule")
+        let (standing, surface, zone) = if record.is(SCHEDULE_FIRED) {
+            let ScheduleFired { schedule, zone, .. } = record.read()?;
+            (schedule, "schedule", zone)
         } else {
             let WebhookReceived { webhook } = record.read()?;
-            (webhook, "webhook")
+            (webhook, "webhook", None)
         };
         let note = engine.opus.take_note(tx, &rows, record)?;
         // What fired acts for its person still, or it begins nothing. One that
@@ -76,6 +76,7 @@ impl Consumer for Wake {
             surface,
             key: &key,
             read: &drew_on,
+            zone,
             asked: Some(record.seq()),
         };
         messages::note(&rows, ThreadRef::Own(note.thread), &by, &note.note)?;
@@ -107,6 +108,7 @@ fn used<'x>(
         surface: "canvas",
         key: &key,
         read: &told.source_scopes,
+        zone: None,
         asked: Some(record.seq()),
     };
     messages::note(rows, ThreadRef::Own(thread), &by, &pressed::said(&told))?;

@@ -17,7 +17,7 @@ import { Threads } from "../src/threads.ts";
 import { workspace } from "../src/workspace.ts";
 import { asRead, begun } from "../../shared/src/names.ts";
 import { ME, OTHER_PERSON, reads } from "../../kernel/test/stub-roster.ts";
-import { FakeKernel, refusal } from "./home.ts";
+import { FakeKernel, given, refusal } from "./home.ts";
 import { later } from "./canvas.ts";
 import { type Page, comesToFront, happens, page, settle } from "./page.ts";
 
@@ -88,7 +88,7 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
     for (let turn = 0; turn < 8; turn++) await settle();
   };
   await turns();
-  const asked = (op: string) => posted.filter((message) => message.op === op).map(({ args }) => args);
+  const asked = (op: string) => posted.filter((message) => message.op === op).map(({ args }) => given(op, args));
   const reading = () => posted.filter(({ t }) => t === "sub").map(({ id, stream, args }) => ({ id, stream, args }));
   /** The lists may not be as they were. */
   const moves = async () => {

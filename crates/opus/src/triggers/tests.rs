@@ -2210,7 +2210,7 @@ async fn a_notes_record_never_says_what_it_says() {
             "opus.schedule.fired".to_owned(),
             format!("{schedule}/{now}"),
             scope.clone(),
-            json!({ "schedule": schedule, "due_at": now }).to_string(),
+            json!({ "schedule": schedule, "due_at": now, "zone": 0 }).to_string(),
         ],
         [
             "opus.webhook.received".to_owned(),

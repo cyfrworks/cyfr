@@ -57,7 +57,7 @@ use prima::task::{BoxFuture, Token};
 use sanctum::{OutwardHttp, Sanctum};
 
 pub use core::egress::EgressPolicy;
-pub use core::fire::utc;
+pub use core::fire::{by_clock, utc};
 pub use feeds::Feeds;
 pub use files::{FileAt, Files, OFFER_CHANGED};
 pub use host::{Aloud, Spoken};

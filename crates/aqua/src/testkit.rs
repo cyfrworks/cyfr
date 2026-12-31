@@ -56,6 +56,7 @@ pub async fn delivers(aqua: &Aqua, name: &str) -> Result<Delivery, StoreError> {
 /// a turn said by which right they were asked for.
 pub const BEFORE_RIGHTS: &str = "
     DROP TABLE aqua_seen;
+    ALTER TABLE aqua_messages DROP COLUMN zone;
     ALTER TABLE aqua_messages DROP COLUMN standing_rev;
     ALTER TABLE aqua_turns DROP COLUMN standing_rev;
     ALTER TABLE aqua_turns DROP COLUMN began_after;

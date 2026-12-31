@@ -2002,11 +2002,23 @@ fn told(
                     Some(_) => Board::Elsewhere,
                 },
             }),
+            sent: Some(sent(message)),
         },
         Author::Home => Message::Note {
             body: message.body.clone(),
+            sent: Some(sent(message)),
         },
     })
+}
+
+/// When `message` was sent, as a brain is told it: by the clock of whoever sent
+/// it, or in UTC and that this is no clock of theirs.
+fn sent(message: &MessageRow) -> String {
+    let at = opus::by_clock(message.at.0, message.zone.unwrap_or(0));
+    match message.zone {
+        Some(_) => format!("Sent on {at}, by your person's clock."),
+        None => format!("Sent on {at}. Your person's own clock is not known here."),
+    }
 }
 
 /// An attachment-only message has a description for a brain that reads text.
@@ -2036,6 +2048,7 @@ fn asked(rows: &impl ScopedRead, question: MessageRow) -> Result<TurnEvent, Refu
             schedule: question
                 .via
                 .map_or_else(String::new, |(id, _)| id.to_string()),
+            sent: Some(sent(&question)),
             body: question.body,
         }),
         _ => {

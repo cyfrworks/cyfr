@@ -54,6 +54,10 @@ pub struct ScheduleFired {
     pub schedule: StandingId,
     /// The time it was due, in Unix milliseconds.
     pub due_at: u64,
+    /// How far the clock it goes by is from UTC, in minutes. None for one that
+    /// is due once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<i64>,
 }
 
 const NO_TIME: Refusal = Refusal::new(
@@ -205,13 +209,16 @@ fn startable<O: Operation>(
     Ok(())
 }
 
-/// When something starts, as a card says it.
+/// When something starts, as a card says it: a line of five fields in words
+/// too, where few of them say it.
 fn said(when: &When) -> String {
     match when {
         When::Cron(Cron { expression, zone }) => {
-            let ahead = if *zone < 0 { '-' } else { '+' };
-            let (hours, minutes) = (zone.abs() / 60, zone.abs() % 60);
-            format!("{expression} at UTC{ahead}{hours:02}:{minutes:02}")
+            let zone = fire::zone_said(*zone);
+            match fire::often(expression) {
+                Some(often) => format!("{often}, {zone} ({expression})"),
+                None => format!("{expression} at {zone}"),
+            }
         }
         When::At(at) => fire::utc(*at),
     }
@@ -437,16 +444,21 @@ fn came_due(
 }
 
 /// Has the schedule `id` say a note, which was written from what `drew_on`
-/// names, as it fires for `due_at` by the revision `by` of its standing.
+/// names, as it fires for `due_at`, one of the times `when` names, by the
+/// revision `by` of its standing.
 pub(crate) fn says(
     rows: &AthanorTx<'_, '_>,
     (id, by): (StandingId, Revision),
-    due_at: u64,
+    (due_at, when): (u64, &When),
     (note, drew_on): (&Note, &ScopeSet),
 ) -> Result<(), Refusal> {
     let fired = ScheduleFired {
         schedule: id,
         due_at,
+        zone: match when {
+            When::Cron(cron) => Some(cron.zone),
+            When::At(_) => None,
+        },
     };
     let record = OutboxRecord {
         kind: SCHEDULE_FIRED,
@@ -482,7 +494,12 @@ pub(crate) fn fire(acts: &Acts<'_, '_>, due_at: u64) -> Result<Option<Begun>, Re
             .map(Some),
         Starts::Thread(note) => {
             let said = (note, &schedule.drew_on);
-            says(rows, (id, acts.live.revision()), due_at, said)?;
+            says(
+                rows,
+                (id, acts.live.revision()),
+                (due_at, &schedule.when),
+                said,
+            )?;
             Ok(None)
         }
     };

@@ -401,7 +401,8 @@
                 "y": 1000000
               }
             },
-            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798",
+            "zone": 840
           },
           "expect": "accepted",
           "why": "every argument at its most"
@@ -481,7 +482,8 @@
                 "y": 1000000
               }
             },
-            "thr_01a09fee-045b-770b-b745-a62792bb8798"
+            "thr_01a09fee-045b-770b-b745-a62792bb8798",
+            840
           ],
           "expect": "refused",
           "why": "as a list of its members"
@@ -3411,6 +3413,53 @@
           },
           "expect": "refused",
           "why": "thread a number"
+        },
+        {
+          "args": {
+            "body": "a"
+          },
+          "expect": "accepted",
+          "why": "zone left out"
+        },
+        {
+          "args": {
+            "body": "a",
+            "zone": null
+          },
+          "expect": "refused",
+          "why": "zone null"
+        },
+        {
+          "args": {
+            "body": "a",
+            "zone": -841
+          },
+          "expect": "refused",
+          "why": "zone one below its least"
+        },
+        {
+          "args": {
+            "body": "a",
+            "zone": 841
+          },
+          "expect": "refused",
+          "why": "zone one past its most"
+        },
+        {
+          "args": {
+            "body": "a",
+            "zone": -839.5
+          },
+          "expect": "refused",
+          "why": "zone a fraction"
+        },
+        {
+          "args": {
+            "body": "a",
+            "zone": "-840"
+          },
+          "expect": "refused",
+          "why": "zone a text"
         },
         {
           "args": {

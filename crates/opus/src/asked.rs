@@ -380,7 +380,7 @@ async fn a_turn_sets_a_schedule_as_its_person_allows() {
             &was[0].1,
             [
                 ("Called", "Mornings"),
-                ("When", "0 8 * * 1-5 at UTC-03:30"),
+                ("When", "Monday to Friday at 08:00, UTC-03:30 (0 8 * * 1-5)"),
                 ("Starts", &noted),
                 ("Says", "Good morning"),
             ]
