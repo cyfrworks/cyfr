@@ -99,7 +99,7 @@ Compendium registers its tables with `arca::domain!` under the `compendium_` pre
 | Table | Holds |
 |---|---|
 | `compendium_entries` | `(athanor_id, kind, namespace, name)`; origin (`seed`, `built`, `pulled`, `forked`); revision; for an entry that is switched off, the revision its last activation stood at |
-| `compendium_versions` | `(athanor_id, entry, version)`; manifest (canonical JSON) and its digest; artifact digest and blob; a reagent's WIT and JSON form; a scroll's file list; provenance; `source_scopes`; how many bytes these keep beside the artifact, which its person is charged for with it. Immutable after insert |
+| `compendium_versions` | `(athanor_id, entry, version)`; manifest (canonical JSON) and its digest; artifact digest and blob; a reagent's WIT and JSON form, and how many reagents are built into it; a scroll's file list; provenance; `source_scopes`; how many bytes these keep beside the artifact, which its person is charged for with it. Immutable after insert |
 | `compendium_activations` | `(athanor_id, entry)` → version; `follows` (`release` or `pinned`); revision |
 | `compendium_changes` | `(athanor_id, entry)` → what was changed of its defaults, whether a version runs or none does; its `source_scopes`; and how many bytes it is, which its person is charged for |
 | `compendium_builds` | One build order: source revision, toolchain, state (`queued`, `running`, `ended`), outcome, artifact digest, log blob, `source_scopes` |
@@ -178,6 +178,7 @@ Every incoming reagent passes through a strict validation pipeline before storag
 
 - **Feature check.** A component using any refused WebAssembly feature is rejected before storage; the list and verdicts are defined in `reagent_features.json`.
 - **Import check.** Every import must belong to `cyfr:host@1.0.0` (as declared in `wit/host.wit`) or the WASI 0.2 packages linked by `cyfr-runner` (excluding `wasi:sockets`). Any other import rejects the version so an unlinkable or networked reagent never reaches Locus.
+- **What is built in.** How many reagents are built into a version is counted from its bytes as it is checked, whoever it is from: each part that has a memory of its own, but for the reagent itself. A run's assignment says it, two at the most, and its runner refuses a reagent that would hold more memories than that allows for. The number is a bound on what a run may hold, and no proof of where any part came from: that is said by the provenance of a version this athanor built, and by nothing for a part of one that was pulled.
 
 **Storing a scroll.** A scroll's artifact is every file of its pack but the manifest, in one deterministic tar (sorted paths, mode `0644`, no times or owners), so the same files always have the same digest. It is refused unless:
 

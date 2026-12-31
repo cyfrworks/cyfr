@@ -54,12 +54,12 @@ arca::domain! {
 arca::statements! { CompendiumTables;
     // An entry's versions, by the one named or by the one that runs.
     VERSION = query "SELECT v.entry, v.version, v.manifest, v.artifact_digest, v.artifact_bytes,
-            v.wit, v.functions, v.scroll_files, v.provenance, v.source_scopes
+            v.wit, v.functions, v.libraries, v.scroll_files, v.provenance, v.source_scopes
         FROM own_compendium_versions v WHERE v.entry = :entry AND v.version = :version";
     DIGESTS = query "SELECT v.manifest_digest, v.artifact_digest, v.wit_digest, v.provenance
         FROM own_compendium_versions v WHERE v.entry = :entry AND v.version = :version";
     ACTIVE_VERSION = query "SELECT v.entry, v.version, v.manifest, v.artifact_digest, v.artifact_bytes,
-            v.wit, v.functions, v.scroll_files, v.provenance, v.source_scopes
+            v.wit, v.functions, v.libraries, v.scroll_files, v.provenance, v.source_scopes
         FROM own_compendium_activations a JOIN own_compendium_versions v
             ON v.entry = a.entry AND v.version = a.version
         WHERE a.entry = :entry";
@@ -91,7 +91,7 @@ arca::statements! { CompendiumTables;
     TOUCH_ENTRY = update compendium_entries set "revision = revision + 1" where "entry = :entry";
     DROP_ENTRY = delete compendium_entries where "entry = :entry";
     ADD_VERSION = insert compendium_versions (entry, version, manifest, manifest_digest,
-        artifact_digest, artifact_holder, artifact_bytes, wit, wit_digest, functions, scroll_files,
+        artifact_digest, artifact_holder, artifact_bytes, wit, wit_digest, functions, libraries, scroll_files,
         provenance, source_scopes, stored_bytes, stored_at);
     DROP_VERSIONS = delete compendium_versions where "entry = :entry";
 
