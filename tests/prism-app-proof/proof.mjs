@@ -113,6 +113,8 @@ async function goes(host) {
   await sees(`Live · ${host}`);
 }
 const shows = () => text(hand("prism", "shows"));
+/** Whether the picture that is sent is on the screen, as one. */
+const isPictured = async () => /^image: cat\.png$/m.test(await shows());
 /** Starts the app as a menu does that its person pressed in: with when that was, by the X server's clock. A start that nobody pressed for takes the keyboard from nobody. */
 async function opens() {
   const pressed = await text(run("docker", ["exec", desk, "python3", "-c", "import time; print(time.monotonic_ns() // 1000000 % 2**32)"]));
@@ -278,6 +280,22 @@ async function slice() {
   }
   said("neither home holds a word of the other");
 
+  // ── a picture ───────────────────────────────────────────────
+  // It is picked in the desktop's own window for files, which takes an address
+  // as it is typed, and nothing but its name says what it is.
+  await run("docker", ["exec", "--user", "ada", desk, "convert", "-size", "320x200", "gradient:red-blue", "/home/ada/cat.png"]);
+  await presses("button", "Attach files");
+  await sees("Open");
+  await ada("--pipe", "--wait", "xdotool", "key", "ctrl+l");
+  await ada("--pipe", "--wait", "xdotool", "type", "--delay", "20", "/home/ada/cat.png");
+  await picture("a-picture-is-picked");
+  await ada("--pipe", "--wait", "xdotool", "key", "Return");
+  await sees("cat.png ×");
+  await presses("button", "Send");
+  await until("the picture that was sent", isPictured);
+  await picture("the-picture-that-was-sent");
+  said("a picture picked in the desktop's own window is sent, and shown as one in the thread");
+
   // ── closed, and opened again ────────────────────────────────
   // At the home that is not the first of its list, where it opens by itself.
   await goes("work.test");
@@ -287,6 +305,13 @@ async function slice() {
   await sees("Live · work.test");
   await picture("opened-again");
   said("closed and opened again, the app asks nobody to sign in, and is at the home it was at");
+  await goes("home.test");
+  await sees("cat.png,");
+  assert.ok(!(await isPictured()), "it is read once its person asks for it");
+  await presses("button", "Show");
+  await until("the picture as the home has it", isPictured);
+  await picture("the-picture-as-the-home-has-it");
+  said("the picture is shown again, read from the home");
 
   for (const each of [home, work]) await each.rested();
   said("each home's teller ended by nothing but its own rest");
