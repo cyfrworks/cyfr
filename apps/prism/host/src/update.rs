@@ -435,6 +435,30 @@ mod tests {
     }
 
     #[test]
+    fn a_file_by_another_name_is_no_package_of_the_release() {
+        let vectors = prima::testkit::own_vectors("app_packages");
+        let version = Version::parse(prima::testkit::text(vectors.section("version"))).unwrap();
+        for case in vectors.cases("refused") {
+            let (name, why) = (prima::testkit::text(&case["name"]), &case["why"]);
+            let targets = SYSTEMS.iter().flat_map(|it| it.updates);
+            let of = |(_, _, target): &(_, _, &str)| {
+                let said = signed(&format!("file:{name}\tversion:{version}"));
+                ((*target).to_owned(), json!({"signature": said}))
+            };
+            let platforms: serde_json::Map<_, _> = targets.map(of).collect();
+            let manifest = json!({ "platforms": platforms }).to_string();
+            for (by, ..) in HERE.updates {
+                let update = Update::of(&version, *by, manifest.as_bytes());
+                assert!(update.is_none(), "{name}: {why}");
+            }
+            for by in ALL {
+                let mut made = SYSTEMS.iter().filter_map(|it| it.update(&version, by));
+                assert!(made.all(|(file, _)| file != name), "{name}: {why}");
+            }
+        }
+    }
+
+    #[test]
     fn only_a_release_is_older_and_only_than_a_later_one() {
         let of = |text| Version::parse(text).unwrap();
         assert!(is_newer(&of("0.5.0-alpha.10"), &of("0.5.0-alpha.9")));
