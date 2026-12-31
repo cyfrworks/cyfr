@@ -100,7 +100,8 @@ pub fn proof(computer: &Computer) {
     step("no seed passes over the bus as it is, and nobody reads the program's memory");
     let signs = heard(|| assert_eq!(app.signs_by(&newest), Ok(true)));
     let named = prism_host::prima::b64::encode_url(&newest.0);
-    let lookup = format!("secret-tool lookup application run.cyfr.app key {named}");
+    // One name in 64 begins with a dash, and is no option.
+    let lookup = format!("secret-tool lookup -- application run.cyfr.app key {named}");
     let seed = Command::new("sh")
         .args(["-c", &lookup])
         .output()
