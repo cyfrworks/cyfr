@@ -331,14 +331,14 @@ impl Guest for Greeter {
 export!(Greeter);
 ```
 
-The build lays the library's WIT beside yours, so write none of it yourself. In Prism, name the library under **Built in**, in the form that builds:
+The build lays the library's WIT beside yours, so write none of it yourself. In Prism, name the library under **Built in**, in the form that builds. Once the build has ended, run it:
 
 ```
 build.compile {"entry": "r:local.greeter", "libraries": ["r:local.tidy:0.1.0"]}
 run.start     {"entry": "r:local.greeter:0.1.0", "function": "api#greet", "input": {"name": "  Ada   Lovelace "}}
 ```
 
-It answers `"Hello, Ada Lovelace."`.
+`run.get` then has its answer, `"Hello, Ada Lovelace."`.
 
 ### Testing the logic
 
@@ -511,11 +511,11 @@ A call outside the manifest is refused at once. Within it, CYFR asks the run's p
 | **Show a secret to code** | A value that the reagent reads itself |
 | **Allow what a reagent asks** | An action the reagent [asks about itself](#cyfrhostask--asking-before-an-action) |
 
-The person answers **Deny**, **Allow once** or **Always allow**. An answer of always is for this reagent, and not for one version of it. It is for what the card names: that host with the manifest's methods and schemes, that credential at its hosts, or that act below the declared folder. When another version is chosen, what was always allowed goes on, and what that version asks for beyond it is asked. A version nobody chose has none of these answers, and each of its cards can be allowed once. **Security**, in Prism's bar, takes an answer back.
+The person answers **Deny**, **Allow once** or **Always allow**. An answer of always is for this reagent as one maker makes it, and not for one version of it. It is for what the card names: that host with the manifest's methods and schemes, that credential at its hosts, or that act below the declared folder. When another version of the same maker is chosen, what was always allowed goes on, and what that version asks for beyond it is asked. What comes under the same name from another registry, or by another key, is another reagent, and asks for everything anew. A version nobody chose has none of these answers, and can be given none: while its run waits, its cards can be allowed once. **Security**, in Prism's bar, takes an answer back.
 
 A denied call fails as `line_denied`. Do nothing more, and say so in your result.
 
-**A run nobody watches** cannot wait. At a question with no answer it ends as `lapsed`, and its card stays for the person. If they allow it always, the next run goes through. So before you put a reagent on a schedule, choose its version, run it once by hand and always allow what it needs, and name hosts exactly.
+**A run nobody watches** cannot wait. At a question with no answer it ends as `lapsed`, and its card stays for the person. The run is over by then, so nobody can allow it once. If they allow it always, the next run goes through. A schedule, a webhook or a feed that names a version nobody chose does not choose it, and what such a version asks there can be allowed neither once nor always. So before you put a reagent on a schedule, choose its version, run it once by hand and always allow what it needs, and name hosts exactly.
 
 ## What CYFR offers
 
@@ -953,7 +953,8 @@ Three things start a run that nobody watches. Prism has all three under **Automa
 record webhook-request {
     /// Those of the delivery's headers that CYFR passes on, with lower-case
     /// names: `content-type`, `user-agent`, `x-github-event`,
-    /// `x-github-delivery`, `x-gitlab-event` and `x-request-id`.
+    /// `x-github-delivery`, `x-gitlab-event` and `x-request-id`. The one
+    /// that signs the delivery is never passed on, whichever it is.
     headers: list<tuple<string, string>>,
     /// The body as it came. One that is not UTF-8 text is refused before
     /// any reagent runs.
