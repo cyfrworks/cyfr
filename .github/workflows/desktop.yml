@@ -630,11 +630,15 @@ jobs:
 
   packages:
     name: What a release has of it
-    needs: [mac-sign, mac-check, windows-sign, windows-check, linux-package, linux-check]
-    # Not every system need have been made, and none may have failed. A branch's
+    needs: [web, mac-sign, mac-check, windows-sign, windows-check, linux-package, linux-check]
+    # Each system that was made has passed its check, by the check's own word:
+    # one that is cut off by its bound has not failed. A branch's app for macOS
     # is not signed, so there it is not whole.
     if: >-
-      !failure() && !cancelled() &&
+      !cancelled() &&
+      (needs.web.outputs.macos == '[]' || needs.mac-check.result == 'success') &&
+      (needs.web.outputs.windows == '[]' || needs.windows-check.result == 'success') &&
+      (needs.web.outputs.linux == '[]' || needs.linux-check.result == 'success') &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
