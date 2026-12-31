@@ -84,8 +84,8 @@ private final class Watch: NSObject, Sendable {
     note { $0.isLocked = !isSaid }
   }
 
-  // Whoever unlocks it is there, whether or not the wake was told.
-  @objc func unlocked() { note { $0 = Noticed() } }
+  // Any program of the person's can post this one, so it ends no sleep.
+  @objc func unlocked() { note { $0.isLocked = false } }
   @objc func sleeps() { note { $0.asleepUntil = .max } }
 
   @objc func woke() {
