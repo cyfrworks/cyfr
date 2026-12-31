@@ -11,7 +11,7 @@
 // it.
 
 import { el } from "./dom.ts";
-import { aquaFace } from "./icons.ts";
+import { aquaFace } from "../../shared/src/aqua.ts";
 import { SOUL } from "./settings/aqua.ts";
 
 /** What of a part stands behind the whole character, and what before what was drawn until then: shapes, as text. */
