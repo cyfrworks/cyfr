@@ -91,13 +91,17 @@ func said(_ of: AXUIElement, _ role: String) -> String {
   return its.split(whereSeparator: \.isWhitespace).joined(separator: " ")
 }
 
-func programs(_ name: String) -> [NSRunningApplication] {
-  NSWorkspace.shared.runningApplications.filter {
-    switch name {
-    case "prism": $0.bundleIdentifier == "run.cyfr.app"
-    case "*": $0.bundleIdentifier != "run.cyfr.app"
-    default: $0.localizedName == name
-    }
+/// The programs that go by `name`: the app, one by what it is called, or `*`, whoever else has a window on the screen, since what the system itself asks is no program's that it lists.
+func programs(_ name: String) -> [pid_t] {
+  let listed = NSWorkspace.shared.runningApplications
+  let app = listed.filter { $0.bundleIdentifier == "run.cyfr.app" }.map(\.processIdentifier)
+  switch name {
+  case "prism": return app
+  case "*":
+    let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
+    let owners = (windows as? [[String: Any]] ?? []).compactMap { $0["kCGWindowOwnerPID"] as? pid_t }
+    return Set(owners).subtracting(app).sorted()
+  default: return listed.filter { $0.localizedName == name }.map(\.processIdentifier)
   }
 }
 
@@ -116,8 +120,11 @@ func things(_ name: String) -> [Thing] {
     for child in value(at, "AXChildren") as [AXUIElement]? ?? [] { looks(child, window, depth + 1) }
   }
   for program in programs(name) {
-    let windows: [AXUIElement] = value(AXUIElementCreateApplication(program.processIdentifier), "AXWindows") ?? []
-    for window in windows { if let box = frame(window) { looks(window, box, 0) } }
+    let its = AXUIElementCreateApplication(program)
+    let windows: [AXUIElement] = value(its, "AXWindows") ?? []
+    for window in windows.isEmpty ? value(its, "AXChildren") ?? [] : windows {
+      if let box = frame(window) { looks(window, box, 0) }
+    }
   }
   return found
 }
@@ -261,7 +268,7 @@ func unheld() throws -> [String] {
   let checks = try hidden(nil, "sandbox_check", (@convention(c) (pid_t, UnsafePointer<CChar>?, Int32) -> Int32).self)
   var all = [pid_t](repeating: 0, count: 8192)
   let many = proc_listallpids(&all, Int32(all.count * MemoryLayout<pid_t>.size))
-  let app = programs("prism").map(\.processIdentifier)
+  let app = programs("prism")
   var path = [CChar](repeating: 0, count: 4096)
   return all.prefix(Int(max(many, 0))).filter {
     proc_pidpath($0, &path, UInt32(path.count)) > 0
@@ -295,7 +302,7 @@ func does(_ what: String, _ rest: [String]) throws -> Any {
       usleep(20_000)
     }
   case "keys": try presses(rest)
-  case "goes": programs(rest[0]).first?.activate()
+  case "goes": programs(rest[0]).first.flatMap(NSRunningApplication.init(processIdentifier:))?.activate()
   case "windows": return watch.names
   case "screen": return onScreen().map(\.whose)
   case "locked": return isLocked()
