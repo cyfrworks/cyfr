@@ -756,6 +756,7 @@ async fn a_native_hosts_sync_goes_on_for_as_long_as_its_device_is_there() {
         .header("origin", ORIGIN)
         .header("cookie", &cookie);
     let mut nobody = Kernel::opens(&house, Ingress::Loopback, ask).await.unwrap();
+    nobody.says(&json!({ "t": "hello", "v": 1 })).await;
     let none = json!({ "t": "revoke", "reason": "no_session" });
     assert_eq!(nobody.hears().await, none);
 }
