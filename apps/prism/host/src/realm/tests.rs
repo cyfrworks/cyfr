@@ -368,6 +368,13 @@ impl App {
         self.responds(Command::SystemClosed, json!({"t": "closed"}));
     }
 
+    /// The person takes up again what was set aside, by the program's menu.
+    fn takes_up(&mut self) {
+        let now = self.now();
+        let acts = self.homes.pressed(Entry::Cards, now);
+        self.done(acts);
+    }
+
     /// The person signs the `nth` card of alice's, and the home takes it.
     fn signs(&mut self, nth: u8) {
         self.card("alice", &confirmation("alice", nth));
@@ -633,6 +640,7 @@ fn another_session_is_another_epoch() {
     app.app(&op(1, "message.send"));
     app.app(&sub(2, "thread.events"));
     app.card("alice", &confirmation("alice", 1));
+    app.takes_up();
     app.verdict("sign");
     app.told.clear();
     app.reconnects("alice", ACT, 2);
@@ -804,23 +812,53 @@ fn a_card_that_was_set_aside_is_asked_again_from_the_application() {
 fn a_card_that_a_call_of_the_application_waits_for_is_not_set_aside() {
     let mut app = App::live();
     app.app(&op(1, "message.send"));
+    app.answers("alice", "message.send", &needs(1));
     app.card("alice", &confirmation("alice", 1));
+    assert_eq!(app.shown["own"], true);
+    app.closes();
+    assert!(app.homes.surface.instance().is_some(), "it is asked still");
+    // A line that is presented as a call comes to wait for it is so anew.
+    let mut app = App::live();
+    app.app(&op(1, "message.send"));
+    app.card("alice", &line(1));
     assert_eq!(app.shown.get("own"), None);
     let before = app.shown["showing"]["token"].clone();
     app.answers("alice", "message.send", &needs(1));
     assert_eq!(app.shown["own"], true);
     assert_ne!(app.shown["showing"]["token"], before);
-    app.closes();
-    assert!(app.homes.surface.instance().is_some(), "it is asked still");
-    // Set aside before the call came to wait for it, it is asked again.
+}
+
+/// Somebody began it in a browser, or on another device: it is counted, and
+/// takes nobody from what they are at here.
+#[test]
+fn a_card_to_sign_that_was_begun_elsewhere_does_not_come_up_by_itself() {
     let mut app = App::live();
     app.card("alice", &confirmation("alice", 1));
-    app.closes();
+    assert_eq!(app.homes.surface.instance(), None);
+    assert_eq!(app.homes.aside(), 1);
+    let waits = json!({"t": "sys_state", "open": false, "waiting": 1});
+    assert_eq!(app.told().last(), Some(&waits));
+    // Every other card opens as it comes.
+    app.card("alice", &line(2));
+    assert_eq!(app.shown["card"]["card"], card_id(2).to_string());
+    app.verdict("deny");
+    app.answers("alice", "system.settle", &json!({"ok": {}}));
+    // Taken up, it may be signed here.
+    app.takes_up();
+    assert_eq!(app.shown["card"]["card"], card_id(1).to_string());
+    app.verdict("sign");
+    app.attends();
+    let settle = app.answers("alice", "system.settle", &json!({"ok": {}}));
+    assert!(settle["args"]["signed"].is_string());
+    // One that a call of this app comes to wait for is asked at once,
+    // whichever of the two came first.
+    let mut app = App::live();
+    app.card("alice", &confirmation("alice", 1));
     assert_eq!(app.homes.surface.instance(), None);
     app.app(&op(1, "message.send"));
     app.answers("alice", "message.send", &needs(1));
     assert_eq!(app.shown["own"], true);
-    assert!(app.homes.surface.instance().is_some());
+    assert_eq!(app.homes.aside(), 0);
 }
 
 #[test]
@@ -1344,6 +1382,7 @@ fn an_asset_goes_by_http_under_the_stream_that_covers_it() {
 fn a_locked_device_cancels_what_was_to_be_signed() {
     let mut app = App::live();
     app.card("alice", &confirmation("alice", 1));
+    app.takes_up();
     app.verdict("sign");
     let now = app.now();
     app.homes
@@ -1632,6 +1671,7 @@ fn an_attempt_expires_by_the_date() {
 fn the_date_arms_nothing_and_keeps_nothing_waiting() {
     let mut app = App::live();
     app.card("alice", &confirmation("alice", 1));
+    app.takes_up();
     let token = app.shown["showing"]["token"].clone();
     let verdict = |app: &mut App| {
         let now = app.now();

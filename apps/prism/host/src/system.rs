@@ -26,7 +26,8 @@
 //!
 //! **A card can be set aside.** It waits as before, and its home hears
 //! nothing of it: it is presented no more until its person takes up again
-//! what they set aside, or a call made in this app comes to wait for it.
+//! what they set aside, or a call made in this app comes to wait for it. A
+//! card to sign that no call of this app waits for starts so.
 //!
 //! **A home that is out of reach asks nothing.** Its card is taken down as
 //! the home goes, and asked again when it is back, so that no window stands
@@ -695,6 +696,14 @@ impl Surface {
                 self.waiting.push_front(item);
                 return self.end(Why::Replaced, now);
             }
+        }
+        // What is to be signed and was begun elsewhere, in a browser or on
+        // another device, does not come up by itself: it starts set aside,
+        // counted, and may be signed here once its person takes it up.
+        let is_known =
+            self.shown.iter().map(|it| &it.item).any(&is_it) || self.waiting.iter().any(&is_it);
+        if !is_known && item.card().is_some_and(Card::is_signed) && !self.own.has(&item) {
+            self.aside.put(&home, id);
         }
         match self.waiting.iter_mut().find(|item| is_it(item)) {
             Some(held) if is_older(held) => {

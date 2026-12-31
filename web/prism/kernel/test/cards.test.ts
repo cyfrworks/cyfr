@@ -166,8 +166,9 @@ test("each of the four kinds is shown as what it is, with its own answers and no
   button("Always allow").click();
   await settled("allow_always", ask);
 
-  // The confirmation only offers cancel and sign.
+  // The confirmation only offers cancel and sign. No call of this tab waits for it, so it is taken up from the count.
   layer.take(fresh);
+  layer.resume();
   assert.equal(dialog.getAttribute("class"), "system fresh_confirmation");
   assert.deepEqual(labels(), ["Cancel", "Sign", "Later"]);
   assert.equal(document.activeElement, button("Cancel"));
@@ -322,6 +323,8 @@ test("a card is set aside for later: it answers nothing, the next is asked, and 
   const next = { ...fresh, deadline: late };
   layer.take({ ...line, deadline: soon });
   layer.take(next);
+  // What is to be signed and was begun elsewhere starts set aside: here it is taken up, and asked in its turn.
+  layer.resume();
   const title = () => dialog.querySelectorAll("h2")[0]?.textContent;
   // Later is the last answer of every card, a safe one, and waits as a no does: a press at once is not taken.
   assert.deepEqual([button("Later").getAttribute("class"), dialog.querySelectorAll("button").at(-1)?.textContent, title()], ["safe", "Later", line.title]);
@@ -426,6 +429,7 @@ test("cards are asked one at a time in the stream's order, and one that ended is
   const { layer, dialog, states, wait, button, home } = layered();
   layer.take(line);
   layer.take(fresh);
+  layer.resume();
   assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, line.title);
   assert.deepEqual(states.at(-1), [true, 2]);
 
@@ -458,7 +462,11 @@ test("the cards the catalog lets a home show are cards here, and what it refuses
     if (card.state === "open" || card.state === "left") waiting.add(card.kind);
     const { layer, dialog } = layered();
     layer.take(card);
-    assert.equal(dialog.open, (card.state === "open" || card.state === "left") && card.verdicts.length > 0, why);
+    const waits = (card.state === "open" || card.state === "left") && card.verdicts.length > 0;
+    // One to sign that no call of this tab waits for is counted, and asked once it is taken up.
+    assert.equal(dialog.open, waits && !card.verdicts.includes("sign"), why);
+    layer.resume();
+    assert.equal(dialog.open, waits, why);
   }
   assert.deepEqual([...kinds].sort(), ["ask", "fresh_confirmation", "line", "restore_checklist"]);
   assert.deepEqual([...waiting].sort(), [...kinds].sort());
@@ -1295,8 +1303,10 @@ test("a card that ends with nobody waiting for it here takes the call the tab ke
 
 test("a tab that did not ask for a change neither signs nor settles its card", async () => {
   const { layer, dialog, button, home, store, left, confirmations, wait } = layered();
-  // The card of a change another tab asked for comes to every tab.
+  // The card of a change another tab asked for comes to every tab, set aside, and is taken up from the count.
   layer.take(fresh);
+  assert.equal(dialog.open, false);
+  layer.resume();
   wait(GUARD_MS);
   button("Sign").click();
   assert.deepEqual(left, []);
@@ -1357,6 +1367,8 @@ test("a call that another card is asked for is signed for again in the tab that 
     layer.take({ ...fresh, card: NEXT });
     wait(GUARD_MS);
     await says({ refusal: { ...vectors.confirm.rejection, card: NEXT } });
+    // Where the tab could not keep the call, the card is nobody's here, and is taken up from the count.
+    if (!isKept) layer.resume();
     const { outcome } = (await signed) as Json;
     assert.deepEqual([outcome.refusal.reason, confirmations.holds(NEXT)], [isKept ? "confirmation_required" : "not_kept", isKept]);
     // What it says of the change came under the pointer: its approving answer waits anew.
@@ -1371,6 +1383,7 @@ test("a call that another card is asked for is signed for again in the tab that 
   // A tab that never held the call shows the card as any, and signs it no more than it might the first.
   const stranger = layered();
   stranger.layer.take({ ...fresh, card: NEXT });
+  stranger.layer.resume();
   stranger.wait(GUARD_MS);
   stranger.button("Sign").click();
   assert.deepEqual([stranger.left, stranger.dialog.textContent.includes("Something changed"), stranger.dialog.textContent.includes(elsewhere().message)], [[], false, true]);
