@@ -374,6 +374,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       // The host made the call, and tells the application itself.
       changed() {},
       signOut: () => asks(mine, { t: "sign_out" }),
+      inApp: true,
       leaves,
     });
     return forms;

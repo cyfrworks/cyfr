@@ -34,8 +34,12 @@ export const told = (label: string, control: HTMLElement, says: string) => {
 
 /** A field for one line of text, which nothing but its person fills in. */
 export const line = (attributes: Record<string, string> = {}) => el("input", { autocomplete: "off", ...attributes });
-/** A field for a secret: no keyboard learns it, and nothing checks how it is spelled. */
-export const hidden = () => line({ type: "password", required: "", autocorrect: "off", autocapitalize: "none", spellcheck: "false" });
+/**
+ * The one field for a secret: no keyboard learns it, nothing checks how it is spelled, and a screen reader hears that it
+ * is hidden. A browser offers to keep a password whatever else its field says, and never a code that is good for one
+ * time, so that is what this one is called there. The app's own window offers nothing (`inApp`).
+ */
+export const hidden = (inApp = false) => line({ type: "password", required: "", autocomplete: inApp ? "off" : "one-time-code", autocorrect: "off", autocapitalize: "none", spellcheck: "false" });
 
 export class FormDialog {
   readonly dialog = el("dialog", { class: "form", tabindex: "-1", "aria-labelledby": "form-title", "aria-describedby": "form-whose" });

@@ -169,6 +169,8 @@ test("a secret is sealed in this window: the host is handed what is sealed and n
   const { types, press, says, calls, answered, form, token } = await opened("secret");
   types({ Name: "OpenAI", Secret: KEY, Hosts: "api.openai.com" });
   const field = form().querySelectorAll("input").find((made) => made.getAttribute("type") === "password") as FakeElement;
+  // No browser is there that would offer to keep it.
+  assert.equal(field.getAttribute("autocomplete"), "off");
   await press("Continue");
   await until(() => calls.some(({ op }) => op === "vault.put"));
   await settle();
