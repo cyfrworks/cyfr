@@ -17,6 +17,8 @@ mod computer;
 mod links;
 mod menu;
 mod rest;
+#[cfg(target_os = "linux")]
+mod sandbox;
 mod shell;
 mod store;
 mod update;
@@ -33,6 +35,8 @@ use store::Store;
 /// Runs the program until it is quit.
 pub fn run() {
     prism_net::provide();
+    #[cfg(target_os = "linux")]
+    sandbox::begin();
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             commands::bridge_post,
@@ -46,6 +50,8 @@ pub fn run() {
         ])
         .on_menu_event(|app, event| menu::pressed(app, &event))
         .setup(|app| {
+            #[cfg(target_os = "linux")]
+            app.manage(sandbox::Sandbox::watched());
             app.manage(menu::Waiting::default());
             #[cfg(target_os = "macos")]
             app.set_menu(menu::bar(app.handle())?)?;
