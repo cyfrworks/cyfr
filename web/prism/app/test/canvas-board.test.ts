@@ -1021,6 +1021,44 @@ test("a control, a scrollbar and a locked node keep the mouse, and a finger on w
   assert.deepEqual(home.asked("canvas.apply").map(({ ops }) => ops), [[{ set: { node: "long", rect: { x: 540, y: 520, w: 200, h: 100 } } }]]);
 });
 
+test("an item is removed by its line, or by Delete once it is picked out on the board or in the outline, and Undo is there once there is something to take back", async () => {
+  const taken = (home: FakeHome) => home.asked("canvas.apply").map(({ ops }) => ops.map((op: { remove: string }) => op.remove));
+  const { home, root, stage, node } = await canvas([view("a", { note: { text: "A" } }, at(100, 100, 100, 100)), view("ring", { shape: { form: "ellipse" } }, at(500, 100, 100, 100)), view("ring2", { shape: { form: "ellipse" } }, at(650, 100, 100, 100)), view("fixed", { note: { text: "F" } }, { ...at(850, 100, 100, 100), locked: true }), lunch(fixtureDigest(1))], { answers: { "canvas.apply": APPLIED } });
+  assert.equal(root.button("Undo").disabled, true);
+  // One that is locked offers nothing.
+  assert.equal(node("fixed").classed("cv-remove").length, 0);
+  // Nothing is picked out: Delete is nobody's.
+  stage.dispatch("keydown", { key: "Delete" });
+  const element = root as Page;
+  const deletes = (target: Page, key = "Delete") => element.dispatch("keydown", { key, target });
+  deletes(stage);
+  await settle();
+  assert.deepEqual(taken(home), []);
+  node("a").button("Remove A").click();
+  await settle();
+  assert.deepEqual([taken(home), document.activeElement], [[["a"]], stage]);
+  // Several that are only painted, by a Mac's Delete.
+  drags(stage, stage, [450, 50], [800, 250]);
+  deletes(stage, "Backspace");
+  await settle();
+  assert.deepEqual(taken(home)[1], ["ring", "ring2"]);
+  // Where a person types, or at a button, it is that one's own.
+  deletes(node("lunch").tagged("input")[0] as Page);
+  deletes(root.button("Fit"));
+  deletes(root.classed("cv-add")[0]?.tagged("textarea")[0] as Page);
+  await settle();
+  assert.equal(taken(home).length, 2);
+  deletes(root.classed("cv-outline")[0]?.tagged("ul")[0] as Page);
+  await settle();
+  assert.equal(taken(home).length, 3);
+
+  // What a hand just did here is there to be taken back.
+  assert.equal(root.button("Undo").disabled, false);
+  root.button("Undo").click();
+  await settle();
+  assert.deepEqual([home.asked("canvas.apply").at(-1)?.ops, root.button("Undo").disabled], [[{ undo: 5 }], true]);
+});
+
 test("a mouse that takes hold of one of several that are picked out moves them all, and one that left the board before it moved holds nothing", async () => {
   const { home, stage, node, made } = await canvas([view("a", { note: { text: "A" } }, at(100, 100, 100, 100)), view("b", { note: { text: "B" } }, at(300, 100, 100, 100))], { answers: { "canvas.apply": APPLIED } });
   const words = (id: string) => node(id).classed("cv-text")[0] as Page;

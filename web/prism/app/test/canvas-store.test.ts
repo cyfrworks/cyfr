@@ -13,6 +13,7 @@ import { DESK, preflightCanvas } from "../src/canvas/preflight.ts";
 import { CanvasStore, type Notice, type Told, whyNot } from "../src/canvas/store.ts";
 import type { Asset, FormField, NodeView } from "../src/canvas/types.ts";
 import { FakeHome, THREAD, batch, later, page, settle, view } from "./canvas.ts";
+import { refusal } from "./home.ts";
 
 const note = (node: string, text: string, changed = 1, more: Partial<NodeView> = {}) => view(node, { note: { text } }, { changed, rect: { x: 0, y: 0, w: 200, h: 200 }, ...more });
 const seen = (store: CanvasStore, node: string) => ({ made: store.view(node)?.made ?? 0, face: store.view(node)?.face });
@@ -22,7 +23,7 @@ function opened(answers: Record<string, unknown>) {
   const home = new FakeHome(answers);
   const notices: Notice[] = [];
   const told: Told[] = [];
-  const store = new CanvasStore(home, THREAD, (notice) => notices.push(notice));
+  const store = new CanvasStore(home, THREAD, (notice) => notices.push(notice), (person) => person === "per_me");
   store.watch((change) => told.push(change));
   store.open();
   return { home, store, notices, told };
@@ -657,4 +658,116 @@ test("a question keyed by a name every object has is a question like any other: 
   store.fill("signup", seen(store, "signup"), "constructor", { words: "Ana" });
   assert.equal(await store.send("signup", seen(store, "signup")), "acted");
   assert.deepEqual(home.asked("canvas.act")[0]?.did, { sent: [{ key: "constructor", value: { words: "Ana" } }] });
+});
+
+const applied = (revision: number, replaced: object[] = []) => ({ applied: { revision, replaced, more: 0 } });
+/** What somebody did, as every screen is told of it. */
+const did = (revision: number, person: string, nodes: NodeView[], through: "hand" | "aqua" = "hand", gone: { node: string; at: number }[] = []) => ({ batch: { ...batch(revision, nodes, gone).batch, by: { person, through } } });
+/** What was asked to be written, each as the first operation of its batch. */
+const wrote = (home: FakeHome) => home.asked("canvas.apply").map(({ ops }) => ops[0]);
+
+test("what is removed is named once, whatever else is picked out with it: what holds on to it before it, what is inside it not at all, and what is locked stays", async () => {
+  const at = { rect: { x: 0, y: 0, w: 10, h: 10 } };
+  const nodes = [
+    view("card", { card: { title: "Card" } }, at),
+    view("inner", { note: { text: "inner" } }, { ...at, inside: "card" }),
+    view("line", { connector: { from: { node: "inner" }, to: { node: "other" } } }),
+    view("about", { annotation: { text: "why", about: { node: "line" } } }, at),
+    view("looks", { inspector: { of: "about" } }, at),
+    view("other", { note: { text: "other" } }, at),
+    view("fixed", { note: { text: "fixed" } }, { ...at, locked: true }),
+  ];
+  const { home, store, notices } = opened({ "canvas.read": page(4, nodes), "canvas.apply": applied(5) });
+  await settle();
+  store.remove(["card", "inner", "other", "line", "about", "looks", "fixed"]);
+  await settle();
+  const ops: { remove: string }[] = home.asked("canvas.apply")[0]?.ops;
+  const names = ops.map(({ remove }) => remove);
+  assert.deepEqual([...names].sort(), ["about", "card", "line", "looks", "other"]);
+  const comes = ["looks", "about", "line", "card"].map((node) => names.indexOf(node));
+  assert.deepEqual([comes, names.indexOf("other") > names.indexOf("line")], [comes.toSorted((a, b) => a - b), true]);
+  store.remove(["fixed"]);
+  await settle();
+  assert.deepEqual([home.asked("canvas.apply").length, notices], [1, [{ node: "fixed", says: "It is locked, and was not removed." }]]);
+});
+
+test("Undo takes back what its person and their Aqua did, the last first and each once, and never what somebody else did or a press", async () => {
+  let revision = 10;
+  const { home, store } = opened({ "canvas.read": page(4, [note("a", "a")]), "canvas.apply": () => applied(++revision) });
+  await settle();
+  assert.equal(store.undoes, false);
+  home.says("canvas.changes", did(5, "per_me", [note("b", "b", 5)], "aqua"));
+  home.says("canvas.changes", did(6, "per_ana", [note("c", "c", 6)]));
+  home.says("canvas.changes", did(7, "per_me", [form("f1", FIELDS, { changed: 7, acted: { last: 7, people: 1 } })]));
+  store.write([{ set: { node: "a", name: "A" } }]);
+  await settle();
+  // The same change is told on the stream too, and is one doing.
+  home.says("canvas.changes", did(11, "per_me", [note("a", "a", 11)]));
+  home.says("canvas.changes", did(9, "per_me", [], "hand", [{ node: "b", at: 9 }]));
+  for (const nth of [0, 1, 2]) {
+    assert.equal(store.undoes, true);
+    store.undo();
+    // Another press while one is on its way asks nothing more.
+    assert.equal(store.undoes, false);
+    store.undo();
+    // What takes it back is told of before its answer, or after it, and is nothing to take back.
+    if (nth === 1) home.says("canvas.changes", did(revision, "per_me", [note("b", "b", revision)]));
+    await settle();
+    if (nth !== 1) home.says("canvas.changes", did(revision, "per_me", [note("a", "a", revision)]));
+  }
+  assert.deepEqual([wrote(home).slice(1), store.undoes], [[{ undo: 11 }, { undo: 9 }, { undo: 5 }], false]);
+  assert.ok(home.asked("canvas.apply").every(({ ops }) => ops.length === 1));
+  store.undo();
+  await settle();
+  assert.equal(wrote(home).length, 4);
+});
+
+test("an undo goes alone and after what is on its way, and takes that back", async () => {
+  const answers = [later<unknown>(), later<unknown>(), later<unknown>()];
+  let nth = 0;
+  const { home, store } = opened({ "canvas.read": page(4, [note("a", "a"), note("b", "b")]), "canvas.apply": () => answers[nth++]?.promise });
+  await settle();
+  home.says("canvas.changes", did(5, "per_me", [note("b", "b", 5)]));
+  store.write([{ set: { node: "a", name: "A" } }]);
+  store.undo();
+  await settle();
+  assert.deepEqual(wrote(home), [{ set: { node: "a", name: "A" } }]);
+  answers[0]?.resolve(applied(6));
+  await settle();
+  assert.deepEqual(wrote(home)[1], { undo: 6 });
+  // What is done meanwhile waits for it.
+  store.write([{ set: { node: "b", name: "B" } }]);
+  await settle();
+  assert.equal(wrote(home).length, 2);
+  answers[1]?.resolve(applied(7));
+  await settle();
+  assert.deepEqual([wrote(home)[2], store.undoes], [{ set: { node: "b", name: "B" } }, true]);
+});
+
+test("what could not be taken back is said, and only what may still be is asked for again", async () => {
+  const newer = { node: "a", what: "text", by: { person: "per_ana", through: "hand" }, at: 9 };
+  const cases: [answer: unknown, says: string | undefined, again: boolean][] = [
+    [applied(8), undefined, false],
+    [applied(8, [newer]), "Some of that was not taken back: it was changed or used since.", false],
+    [{ changed: { revision: 8, newer: [newer], more: 0 } }, "That was not taken back: it was changed or used since.", false],
+    [refusal("history_gone", "That is too long ago to be undone."), "That is too long ago to be undone.", false],
+    [refusal("too_many", "Wait a little."), "Wait a little.", true],
+    [new Error("no answer"), "That could not be taken back.", true],
+  ];
+  for (const [answer, says, again] of cases) {
+    const { home, store, notices } = opened({ "canvas.read": page(4, [note("a", "a")]), "canvas.apply": () => answer });
+    await settle();
+    home.says("canvas.changes", did(5, "per_me", [note("a", "a", 5)]));
+    store.undo();
+    await settle();
+    assert.deepEqual([notices.map((notice) => notice.says), store.undoes], [says === undefined ? [] : [says], again], says);
+  }
+  // Out of reach nothing is asked, and it is there once the home is.
+  const { home, store, notices } = opened({ "canvas.read": page(4, [note("a", "a")]), "canvas.apply": applied(8) });
+  await settle();
+  home.says("canvas.changes", did(5, "per_me", [note("a", "a", 5)]));
+  store.reach(false, false);
+  store.undo();
+  await settle();
+  assert.deepEqual([wrote(home), notices.map(({ says }) => says), store.undoes], [[], ["Your CYFR cannot be reached. Nothing was changed."], true]);
 });

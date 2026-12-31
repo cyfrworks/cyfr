@@ -1033,12 +1033,12 @@ select + .filled { margin-block-start: var(--space-2); }
 /* The one press that sends keeps the look of every such press: the bar's own buttons are plain. */
 .cv-bar .cv-add button.send { padding: 6px var(--space-4); border-color: transparent; background: var(--action-bg); }
 .cv-standing { margin: 0; font-size: 13px; }
-.outline-toggle .glyph { display: none; }
+:is(.outline-toggle, .cv-undo) .glyph { display: none; }
 .cv-follow input { margin: 0; }
 @container (max-width: 400px) {
-  .cv-zoom, .outline-toggle span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .outline-toggle .glyph { display: block; }
-  .cv-bar .outline-toggle { display: grid; place-items: center; padding: 0; }
+  .cv-zoom, :is(.outline-toggle, .cv-undo) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  :is(.outline-toggle, .cv-undo) .glyph { display: block; }
+  .cv-bar :is(.outline-toggle, .cv-undo) { display: grid; place-items: center; padding: 0; }
   .cv-bar { gap: 0; }
   .cv-bar button { padding-inline: var(--space-1); }
   .cv-follow { padding-inline: var(--space-1); font-size: 12px; }
@@ -1139,6 +1139,8 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-strip button { min-height: 20px; padding: 0 8px; font-size: 1em; line-height: 18px; white-space: nowrap; }
 /* It stays for a moment once a pointer left the node: it may be wider, and the way to its end leads past the node's corner. */
 .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-strip:not(.cv-told) { opacity: 0; pointer-events: none; transition: opacity 0s 400ms, pointer-events 0s 400ms allow-discrete; }
+/* The way to remove an item is there once the item is looked at, also where its line always is, and by the keyboard. */
+.cv-node:not(:hover, :focus-within, .cv-picked) > .cv-told > .cv-remove { position: absolute; opacity: 0; pointer-events: none; }
 .cv-cut > .cv-strip, .cv-cut > .cv-status { display: none; }
 .cv-ask { background: var(--accent-soft); color: var(--accent-strong); }
 .cv-poster { position: absolute; }

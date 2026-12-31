@@ -49,6 +49,8 @@ export interface Drawing {
   select(node: NodeId, row?: string): void;
   /** A slider is held at `value`, or let go. */
   moving(node: NodeId, value: number | undefined): void;
+  /** Takes a node off the canvas. */
+  remove(node: NodeId): void;
   /** Fills the stage with a scene, or gives it back. */
   inspect(node: NodeId): void;
   /** What became of the last use of a control is said beside it, wherever it is drawn by then. */
@@ -151,6 +153,7 @@ function strip(view: NodeView, drawing: Drawing): HTMLElement {
   const shows = propsOf(view, "card")?.shows;
   if (shows !== undefined) parts.push(button("Open card", () => drawing.showCard(shows), { class: "cv-all", "aria-label": `Open the card ${called(view)} shows, to read all of it and answer it` }));
   if (kind === "scene") parts.push(button("Inspect", () => drawing.inspect(view.node), { class: "cv-inspect-on", "aria-label": `Look at ${called(view)} on the whole stage` }));
+  if (!view.locked) parts.push(button("Remove", () => drawing.remove(view.node), { class: "cv-remove", "aria-label": `Remove ${called(view)}`, title: "Undo brings it back" }));
   return el("div", { class: `cv-strip${acted || kind === "form" || shows !== undefined ? " cv-told" : ""}` }, ...parts);
 }
 

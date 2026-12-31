@@ -13,6 +13,7 @@ import type { Appearance } from "../appearance.ts";
 import { type CardView, type Cards, cardView } from "../cards.ts";
 import { type View, button, el, floating, focuses } from "../dom.ts";
 import type { Posture } from "../layout.ts";
+import { symbol } from "../icons.ts";
 import type { Asks } from "../markdown.ts";
 import { when } from "../parts.ts";
 import { LENSES } from "../themes.ts";
@@ -195,9 +196,11 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const unadded = el("p", { class: "trouble", role: "alert" });
   const add: HTMLButtonElement = button("Add", addNote, { class: "send" });
   const adding = floating(el("details", { class: "cv-add" }, el("summary", { title: "Puts a note of yours on this canvas" }, "Add a note"), el("div", { class: "form-panel" }, words, unadded, el("div", { class: "form-actions" }, add))));
-  const bar = el("header", { class: "cv-bar" }, status, options.appearance && el("div", { class: "cv-lens", role: "group", "aria-label": "View" }, ...lenses.map(({ press }) => press)), ...looks, adding, flip);
+  const undo = button("Undo", () => store.undo(), { title: "Takes back the last thing that you or your Aqua did here since you opened it", class: "cv-undo" });
+  undo.replaceChildren(symbol("undo"), el("span", {}, "Undo"));
+  const bar = el("header", { class: "cv-bar" }, status, options.appearance && el("div", { class: "cv-lens", role: "group", "aria-label": "View" }, ...lenses.map(({ press }) => press)), ...looks, adding, undo, flip);
 
-  const store = new CanvasStore(port, thread, notice);
+  const store = new CanvasStore(port, thread, notice, (person) => name(person) === "You");
   const presence = new Presence(
     port,
     thread,
@@ -304,6 +307,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       moving = value === undefined ? undefined : { node, value };
       tell();
     },
+    remove: (node) => removes([node]),
     inspect: (node) => {
       // From a world a scene is opened on the board, and never closed: there is none open there to close.
       if (world.isShown) return leaves(node);
@@ -453,6 +457,12 @@ export function canvasView(options: CanvasOptions): CanvasView {
     outline.draw();
     tell();
     repaint();
+  }
+
+  /** Takes nodes off the canvas. Whoever pressed what goes with them is on the board then. */
+  function removes(nodes: readonly NodeId[]): void {
+    store.remove(nodes);
+    focuses(stage.hidden ? flip : stage);
   }
 
   function clear(): void {
@@ -926,6 +936,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     }
     status.textContent = store.standing === "reading" ? "Reading…" : store.standing === "live" ? (store.away ? "Out of reach. What you see is as it was." : "") : "";
     trouble.textContent = store.trouble ?? "";
+    undo.disabled = !store.undoes;
     // What is not followed, or is out of reach, is read and not written: it looks it, and says the way back.
     const ended = store.standing === "over" || store.standing === "fault";
     again.hidden = !ended;
@@ -1178,6 +1189,13 @@ export function canvasView(options: CanvasOptions): CanvasView {
     event.preventDefault();
     sync();
     tell();
+  });
+  // On the board or in the outline, and never where a person types or presses something. A Mac's own Delete is said to be Backspace.
+  element.addEventListener("keydown", (event: KeyboardEvent) => {
+    const on = event.target as HTMLElement;
+    if (!["Delete", "Backspace"].includes(event.key) || selected.length === 0 || quiet(on) || !(stage.contains(on) || outline.element.contains(on))) return;
+    event.preventDefault();
+    store.remove(selected);
   });
   follow.addEventListener("change", () => {
     presence.followed = follow.checked;

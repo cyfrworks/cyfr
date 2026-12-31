@@ -653,6 +653,7 @@ The renderer draws one thread's canvas document ([canvas.md](canvas.md) §4.1–
 **Layer 2 — semantic DOM.** The transcript and the structured catalog (cards, tables, forms, charts, sliders, inspectors, Markdown) are real elements placed over the board, so selection, copy and paste, input methods, and assistive technology work natively.
 
 - **What a mouse on them does.** On a control, a scrollbar, and a locked node it is theirs. On any other words it moves their node, until a press without a movement has picked that node out alone: then it selects them. The line above a node, which says who drew it, always moves it.
+- **Taking away, and taking back.** *Remove* in the line above a node takes it off the canvas, and so does Delete for all that is picked out, on the board or in the outline. A locked node stays. *Undo* in the bar takes back what this person or their Aqua did on the canvas since this page of it was opened, the last first ([canvas.md](canvas.md) §4.7). A press and a sent form change nothing and are passed over. An undo goes alone, after what is on its way.
 - Only nodes near the viewport are mounted. A flat **outline** of every node (name and kind, virtualized) stays mounted, so keyboard and screen-reader users reach nodes that are culled or drawn only in Layer 1 or 3.
 - The catalog has no field for a secret and no control styled as a host surface.
 - In the hand posture a canvas opens as a single column of its nodes in outline order, with the board, at the home's rectangles, one tap away.
