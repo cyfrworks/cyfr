@@ -143,7 +143,8 @@ pub enum Act {
     Agreed {
         asker: Asker,
     },
-    /// Has the person pick files of theirs.
+    /// Has the person pick files of theirs, in the system's own window.
+    /// `Homes::chosen` is told once that has closed, whatever came of it.
     Pick {
         asker: Asker,
         accept: Vec<String>,
@@ -261,6 +262,8 @@ struct Realm {
     listed: Option<(BTreeSet<ThreadRef>, String)>,
     /// What it was told last of its home, and of the host's asking.
     told: [String; 2],
+    /// Whether one of the system's windows for files is open over it.
+    chooses: bool,
 }
 
 enum Main {
@@ -1386,6 +1389,7 @@ impl Homes {
             covers: BTreeMap::new(),
             listed: None,
             told: [String::new(), String::new()],
+            chooses: false,
         };
         realm.bridge.raise(enrolled.epoch);
         if enrolled.sync.state() == State::Mismatch {
@@ -1472,9 +1476,10 @@ impl Homes {
         match std::mem::replace(&mut self.main, Main::None) {
             Main::Shown(mut realm) if realm.generation == generation && realm.listens => {
                 realm.marks(false, &mut acts);
-                let load = realm.load + 1;
+                let (load, chooses) = (realm.load + 1, realm.chooses);
                 self.end_realm(*realm, now, &mut acts);
-                self.main = Main::Shown(Box::new(self.page_of(at, load, now)));
+                let page = self.page_of(at, load, now);
+                self.main = Main::Shown(Box::new(Realm { chooses, ..page }));
             }
             main => self.main = main,
         }
@@ -1610,6 +1615,10 @@ impl Homes {
             self.refuse(asker, busy(open), acts);
             return;
         }
+        if self.realm().is_some_and(|realm| realm.chooses) {
+            self.refuse(asker, Fault::QuestionOpen, acts);
+            return;
+        }
         match act {
             HostAct::Form(Form::Homes) => {
                 let page = self.switcher();
@@ -1632,11 +1641,14 @@ impl Homes {
             }
             HostAct::Copy(text) => acts.push(Act::Copy { asker, text }),
             HostAct::Download(saved) => acts.push(Act::Save { asker, saved }),
-            HostAct::Pick { accept, many } => acts.push(Act::Pick {
-                asker,
-                accept,
-                many,
-            }),
+            HostAct::Pick { accept, many } => {
+                self.chooses(asker, true);
+                acts.push(Act::Pick {
+                    asker,
+                    accept,
+                    many,
+                });
+            }
         }
     }
 
@@ -1737,6 +1749,20 @@ impl Homes {
                 self.surfaced(shown, now, acts);
             }
             Err(open) => self.refuse(asker, busy(open), acts),
+        }
+    }
+
+    /// The system's window for files that `asker` had open has closed.
+    pub fn chosen(&mut self, asker: Asker) -> Vec<Act> {
+        self.chooses(asker, false);
+        Vec::new()
+    }
+
+    fn chooses(&mut self, asker: Asker, is_open: bool) {
+        let realm = self.realm_mut();
+        // It is over the window, whichever page has been loaded there since.
+        if let Some(realm) = realm.filter(|realm| realm.generation == asker.generation) {
+            realm.chooses = is_open;
         }
     }
 

@@ -569,7 +569,9 @@ A browser session alone signs nothing.
 
 No host reads the clipboard for the application. A picked file's bytes go to the application; its path does not. An address that is not a plain `https` (or loopback `http`) page, or that carries credentials, is `malformed`. The site is the host as a browser writes it, a number as the address it leads to, and the port where it is not the scheme's own. Both hosts are held to the same cases (`sites` of `host_bridge.json`).
 
-What the device itself did not do is refused as `unavailable`, by a reason and in words of that host's own: `not_opened` where the native host found no browser that takes the address. The native host calls the opener and registers it nowhere: registered, it would run a script in every document.
+What the device itself did not do is refused as `unavailable`, by a reason and in words of that host's own: `not_opened` where the native host found no browser that takes the address, `not_read` where a picked file cannot be read. The native host calls the framework's opener and its file windows and registers neither: registered, each would run a script in every document.
+
+The native host has one of the system's file windows open at a time, over the application's, and until that closes answers whatever else the application asks of the host itself `question_open`, also where the application called it off meanwhile. It reads what was picked only within the bounds of §3.1, and only plain files. That window knows a file by its ending alone, so it shows every file unless each entry of `accept` is one, as `.png`; and `media` is empty.
 
 ### 4.11 Assets
 
@@ -828,7 +830,7 @@ The main WebView reaches two application commands and the system WebView five. T
 | `main` (application) | `bridge_post`, `bridge_listen` | Denied: every other application command, every `core:` permission, every plugin command |
 | `system` (desktop system document) | `system_listen`, `system_verdict`, `system_submit`, `system_answer`, `system_closed` | Denied likewise |
 
-No capability includes `core:default`. The updater, opener, dialog, and single-instance plugins are called from Rust alone *(Not built yet: nothing calls them)* and granted to no WebView.
+No capability includes `core:default`. The updater, opener, dialog, and single-instance plugins are called from Rust alone *(the updater and single-instance: Not built yet)* and granted to no WebView.
 
 **3. The framework's channel transport is a second inventory, pinned apart.** `bridge_listen` and `system_listen` each hand the host a Tauri `ipc::Channel`. Tauri delivers a small channel message by running it into the WebView, and a large one—every asset—by having the WebView fetch it through an internal transport command of its own, which Tauri dispatches outside the permission tables. That command is not an application command and no capability grants it. It is held to this:
 

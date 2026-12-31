@@ -46,6 +46,7 @@ pub fn run() {
             let folder = app.path().app_local_data_dir()?;
             let platform = prism_platform::open(&folder, clock.clone());
             let kept = store::read();
+            rest::dialog::begin(app.handle())?;
             app.manage(Shell::new(app.handle().clone(), clock, platform, &kept));
             app.state::<Shell>().begin(kept.pending);
             Ok(())

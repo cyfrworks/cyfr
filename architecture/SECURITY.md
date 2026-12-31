@@ -467,7 +467,7 @@ Where an engine exempts peer connections from policy, a compromised application 
 |---|---|
 | Capability files | Two: `main` with `bridge_post` and `bridge_listen`; `system` with the five `system_*` commands. Neither includes `core:default` |
 | Declared application commands | The seven above, and the one pinned channel transport |
-| Tauri plugins | `updater`, `single-instance`, `opener`, and `dialog`, at exact versions, called from Rust alone and granted to no WebView *(linked; what calls them is Not built yet)*. `dialog` brings a fifth, `fs`, which is linked and never registered. None that tells a return link as an event of the framework's, to whatever may listen |
+| Tauri plugins | `updater`, `single-instance`, `opener`, and `dialog`, at exact versions, called from Rust alone and granted to no WebView *(`updater` and `single-instance` are linked, and nothing calls them yet: Not built yet)*. `dialog` brings a fifth, `fs`, which is linked and never registered. None that tells a return link as an event of the framework's, to whatever may listen |
 | `kernel_only` and `door: http` | Generated from the catalog into both hosts; `canvas.asset` is the one `door: http` operation |
 | glTF extensions | The fourteen of [canvas.md](modules/canvas.md) §4.11, each with a loader in the bundle; no quantized or compressed geometry |
 | Build inventory | One WebAssembly module (Basis transcoder, with Zstandard unpacking built in) and up to two worker sources (the transcoder's and the picking hierarchy's) |

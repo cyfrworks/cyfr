@@ -55,7 +55,8 @@ impl Resource for Made {
     }
 }
 
-fn told_of(webview: &impl tauri::Manager<tauri::Wry>) -> Option<u64> {
+/// The generation that instance was made under.
+pub(crate) fn told_of(webview: &impl tauri::Manager<tauri::Wry>) -> Option<u64> {
     let table = webview.resources_table();
     let mut names = table.names();
     let told = names.find_map(|(id, name)| (name == MADE).then_some(id))?;

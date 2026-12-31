@@ -1017,6 +1017,43 @@ fn a_link_is_opened_once_its_person_said_yes() {
 }
 
 #[test]
+fn nothing_is_asked_beside_a_window_for_files() {
+    let mut app = App::live();
+    let mut pick = host(1, "pick");
+    pick["arg"] = json!({"accept": [], "many": false});
+    app.app(&pick);
+    assert_eq!(app.did(), ["pick [] false"]);
+    let refused = |app: &mut App, id: u64| {
+        let mut copy = host(id, "copy");
+        copy["arg"] = "a".into();
+        app.told.clear();
+        app.app(&copy);
+        let told = app.told();
+        let reason = told.iter().find_map(|it| it["msg"].get("refusal"));
+        (app.did(), reason.map(|it| it["reason"].clone()))
+    };
+    let is_open = (vec![], Some(json!("question_open")));
+    assert_eq!(refused(&mut app, 2), is_open);
+    // The application called it off, and it is on the screen all the same.
+    app.app(&json!({"t": "cancel", "id": 1}));
+    app.did();
+    assert_eq!(refused(&mut app, 3), is_open);
+    let asker = Asker {
+        generation: app.homes.generation,
+        load: 0,
+        id: 1,
+    };
+    // And so it is once the page has loaded anew.
+    let now = app.now();
+    let acts = app.homes.bridge_listen(asker.generation, now).unwrap();
+    app.done(acts);
+    assert_eq!(refused(&mut app, 1), is_open);
+    let acts = app.homes.chosen(asker);
+    app.done(acts);
+    assert_eq!(refused(&mut app, 2), (vec!["copy".to_owned()], None));
+}
+
+#[test]
 fn a_file_is_saved_once_its_person_said_yes() {
     let mut app = App::live();
     let mut save = host(1, "download");
