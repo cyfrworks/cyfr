@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Management;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+// A person's hand and eye on Windows, for tries.rs: what is on the screen, and
+// a press, a key and a window's own button as the system's input. And what no
+// hand does: the end of a program's pages.
+static class Hand {
+  delegate bool Each(IntPtr window, IntPtr with);
+  struct Box { public int left, top, right, bottom; }
+  [DllImport("user32")] static extern bool SetProcessDPIAware();
+  [DllImport("user32")] static extern bool EnumWindows(Each each, IntPtr with);
+  [DllImport("user32")] static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32")] static extern bool GetWindowRect(IntPtr window, out Box box);
+  [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+  [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int most);
+  [DllImport("user32")] static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+  [DllImport("user32")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32")] static extern void mouse_event(uint what, int x, int y, uint data, UIntPtr extra);
+  [DllImport("user32")] static extern void keybd_event(byte key, byte scan, uint what, UIntPtr extra);
+
+  /// The windows on the screen of the processes `of`, and what each is called.
+  static IEnumerable<KeyValuePair<IntPtr, string>> Windows(ICollection<uint> of) {
+    var all = new List<KeyValuePair<IntPtr, string>>();
+    EnumWindows((window, _) => {
+      Box box; uint process;
+      GetWindowThreadProcessId(window, out process);
+      if (!of.Contains(process) || !IsWindowVisible(window) || !GetWindowRect(window, out box)) return true;
+      if (box.right <= box.left || box.bottom <= box.top) return true;
+      var title = new StringBuilder(200);
+      GetWindowText(window, title, 200);
+      all.Add(new KeyValuePair<IntPtr, string>(window, title.ToString()));
+      return true;
+    }, IntPtr.Zero);
+    return all;
+  }
+
+  /// The processes that `parent` started, by what their command line has.
+  static List<uint> Children(uint parent, string with) {
+    var all = new List<uint>();
+    var asks = "SELECT ProcessId, CommandLine FROM Win32_Process WHERE ParentProcessId = " + parent;
+    foreach (var it in new ManagementObjectSearcher(asks).Get())
+      if (((string)it["CommandLine"] ?? "").Contains(with)) all.Add((uint)it["ProcessId"]);
+    return all;
+  }
+
+  static int Main(string[] said) {
+    SetProcessDPIAware();
+    switch (said[0]) {
+      case "windows":
+        // The engine is a child of the program's.
+        var its = Children(uint.Parse(said[1]), "");
+        its.Add(uint.Parse(said[1]));
+        foreach (var window in Windows(its)) Console.WriteLine("{0} {1}", window.Key, window.Value);
+        return 0;
+      case "press":
+        SetCursorPos(int.Parse(said[1]), int.Parse(said[2]));
+        foreach (var what in new uint[] { 1, 2, 4 }) {
+          mouse_event(what, 0, 0, 0, UIntPtr.Zero);
+          Thread.Sleep(50);
+        }
+        return 0;
+      case "key":
+        // The one that has the A.
+        foreach (var what in new uint[] { 0, 2 }) keybd_event(0x41, 0, what, UIntPtr.Zero);
+        return 0;
+      case "close":
+        // What the button in its corner says to a window that has one.
+        foreach (var window in Windows(new[] { uint.Parse(said[1]) }))
+          if (window.Value != "") PostMessage(window.Key, 0x10, IntPtr.Zero, IntPtr.Zero);
+        return 0;
+      case "end":
+        // The pages' processes are children of the engine's.
+        foreach (var engine in Children(uint.Parse(said[1]), "msedgewebview2"))
+          foreach (var page in Children(engine, "--type=renderer")) Process.GetProcessById((int)page).Kill();
+        return 0;
+      default:
+        Console.Error.WriteLine("windows PID, press X Y, key, close PID or end PID");
+        return 2;
+    }
+  }
+}

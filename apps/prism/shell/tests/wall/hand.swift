@@ -3,7 +3,7 @@
 
 import AppKit
 
-// A person's hand and eye on a Mac, for wall.rs: what is on the screen, and a
+// A person's hand and eye on a Mac, for tries.rs: what is on the screen, and a
 // press, a key and a window's own button as the system's input. Whoever runs
 // it has to be let control the computer (System Settings, Accessibility).
 

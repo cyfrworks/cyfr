@@ -4,9 +4,11 @@
 //! What a page could have WebView2 put on the screen beside it.
 
 use std::io;
+use std::sync::mpsc::channel;
 
 use webview2_com::CallDevToolsProtocolMethodCompletedHandler as Done;
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller;
+use webview2_com::wait_with_pump;
 use windows::core::{PCWSTR, w};
 
 /// DevTools' word for no window to pick files in: who asks for files is then
@@ -38,14 +40,20 @@ fn tell(controller: &ICoreWebView2Controller) -> webview2_com::Result<()> {
     let settings = unsafe { view.Settings() }?;
     // SAFETY: the settings are held by `settings`.
     unsafe { settings.SetAreDefaultScriptDialogsEnabled(false) }?;
-    for (method, with) in FILES {
-        let view = view.clone();
-        let calls = move |done| {
-            // SAFETY: both texts are the program's own and end in a zero, and
-            // WebView2 counts who holds the handler.
-            Ok(unsafe { view.CallDevToolsProtocolMethod(method, with, &done) }?)
-        };
-        Done::wait_for_async_operation(Box::new(calls), Box::new(|came, _| came))?;
+    // Both are asked before either is waited for: a page has its document from
+    // this very thread, which hands it on as it waits. So none runs untold.
+    let asked = FILES.map(|(method, with)| {
+        let (tells, told) = channel();
+        let done = Done::create(Box::new(move |came, _| {
+            let _ = tells.send(came);
+            Ok(())
+        }));
+        // SAFETY: both texts are the program's own and end in a zero, and
+        // WebView2 counts who holds the handler.
+        unsafe { view.CallDevToolsProtocolMethod(method, with, &done) }.map(|()| told)
+    });
+    for told in asked {
+        wait_with_pump(told?)??;
     }
     Ok(())
 }
