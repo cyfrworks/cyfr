@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use prism_host::commands::{DOCUMENT_START, MAIN, SYSTEM, document_of, is_embedded};
 use tauri::webview::NewWindowResponse;
 use tauri::{
-    AppHandle, Manager as _, Resource, UserAttentionType, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder, WindowEvent,
+    AppHandle, Manager as _, Resource, UserAttentionType, WebviewUrl, WebviewWindowBuilder,
+    WindowEvent,
 };
 
 use crate::Shell;
@@ -165,7 +165,7 @@ pub(crate) fn ended(window: &tauri::Window) {
 
 /// Hears of that where the framework does not tell it.
 #[cfg(target_os = "linux")]
-fn dying(window: &WebviewWindow) -> tauri::Result<()> {
+fn dying(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     use gtk::prelude::ObjectExt as _;
     let its = window.as_ref().window();
     window.with_webview(move |webview| {
@@ -189,7 +189,7 @@ fn disturbed(shell: &Shell) {
 /// says so. Losing the focus, which it does tell, is what covering a window
 /// by another program's most often comes with.
 #[cfg(target_os = "linux")]
-fn covering(app: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> {
+fn covering(app: &AppHandle, window: &tauri::WebviewWindow) -> tauri::Result<()> {
     use gtk::prelude::{ObjectExt as _, ToValue as _, WidgetExtManual as _};
     let window = window.gtk_window()?;
     window.add_events(gtk::gdk::EventMask::VISIBILITY_NOTIFY_MASK);
