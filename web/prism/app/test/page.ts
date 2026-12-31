@@ -146,6 +146,9 @@ export class Page {
     for (let one = other ?? undefined; one; one = one.parentElement) if (one === this) return true;
     return false;
   }
+  get id(): string {
+    return this.getAttribute("id") ?? "";
+  }
   get isConnected(): boolean {
     return this.parentElement?.isConnected ?? !this.#isOut;
   }
