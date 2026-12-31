@@ -676,3 +676,14 @@ fn it_is_asked_for_a_move_whole_or_not_at_all() {
     assert!(all(scratch.path()).is_empty());
     assert!(process::own_user(crate::testing::own_user()).is_err());
 }
+
+/// Whoever hears `keyring_exists` takes the import for over. So it is said once
+/// `import.json` stays away for good, and never where that is not known.
+#[test]
+fn an_import_is_over_once_the_folder_is_synced() {
+    let (scratch, folder) = holding(&json!({"keyring.json": "{}"}));
+    let again = |folder: &Folder| import(folder, (home(), MOVE), b"");
+    assert_eq!(why(again(&folder)), "keyring_exists");
+    let unsynced = again(&Folder::unsynced(scratch.path()));
+    assert!(matches!(unsynced, Err(Stop::Failed(_))));
+}

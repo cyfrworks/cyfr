@@ -61,6 +61,14 @@ impl Folder {
         }
     }
 
+    /// The folder at `path` as one that is read and that nothing makes last: the
+    /// system syncs nothing by such a descriptor.
+    #[cfg(test)]
+    pub(crate) fn unsynced(path: &Path) -> Self {
+        let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        Self(rustix::fs::open(path, flags, Mode::empty()).unwrap())
+    }
+
     /// Where `name` is, for what takes a path: by the folder's own descriptor,
     /// and so short enough for a socket's wherever the folder is.
     pub(crate) fn at(&self, name: &str) -> PathBuf {
