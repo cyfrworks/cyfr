@@ -3013,7 +3013,7 @@ fn asked_from(
 /// is decided of the credential that card showed: once it no longer covers
 /// the request the call is refused, whatever else would. The card of a run that
 /// is not watched is left for its person at once, and is one that waits for
-/// them already where that asks the very same (`waits_already`).
+/// them already where that is the same to them (`waits_already`).
 pub(crate) fn line(
     core: &Core,
     tx: &WriteTx<'_>,
@@ -3169,13 +3169,15 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line, is_watched: bool) -> Resul
     Ok(Checked::Asked(row.id))
 }
 
-/// The card that a run which is over left for its person, and that asks them the
-/// very same as `row` would: the same code the same thing, begun by the same,
-/// and shown to the last word as it is there. The answer to it is the answer to
-/// both, since what is allowed is allowed to the next run alone.
+/// The card that a run which is over left for its person, and that is the same to
+/// them as `row` would be: it says the same to the last word, what began it
+/// included, and what they always allow by it covers the same, of the same code
+/// and with the credential as it stands. The two calls may differ in what no card
+/// shows, as in what stands behind a page's `?` or in what a file is to hold:
+/// neither is made by the answer, which is for the next run.
 fn waits_already(rows: &Rows<'_, '_>, row: &CardRow) -> Kept<Option<CardId>> {
     let asks = |it: &CardRow| {
-        (it.kind, it.digest, it.manifest, it.tool) == (row.kind, row.digest, row.manifest, row.tool)
+        (it.kind, it.manifest, it.tool) == (row.kind, row.manifest, row.tool)
             && (&it.line, it.entry, it.stood) == (&row.line, row.entry, row.stood)
             && (it.thread, it.audience_rev) == (row.thread, row.audience_rev)
             && it.shown == row.shown

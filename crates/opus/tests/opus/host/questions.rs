@@ -497,6 +497,39 @@ async fn a_run_nobody_watches_leaves_its_card_and_ends_where_it_asks() {
     assert_eq!(home.run(next).await.unwrap().state, RunState::Running);
 }
 
+/// A feed asks for what is new since a time, or writes the day's text to one
+/// file: each run's call is another, and reads the same on a card.
+#[tokio::test]
+async fn runs_nobody_watches_leave_one_card_for_what_reads_the_same() {
+    let (home, mut worker, browser) = live().await;
+    let storage = json!({ "paths": ["data/notes/"], "actions": ["read", "write"] });
+    let declares = json!({ "caps": { "storage": storage } });
+    home.holds_reagent("writer", declares).await;
+    for at in 1..=3 {
+        let (_, mut runner) = scheduled(&home, &mut worker).await;
+        let page = format!("https://page.test/news?since={at}");
+        let asked = runner.call(Callback::EgressPin, &pin(at, &page)).await;
+        assert_eq!(asked.refused().0, "asked");
+        assert_eq!(waiting(&home, &browser).await.len(), 1, "page {at}");
+    }
+    for at in 1..=3 {
+        let whose = (home.me, home.athanor);
+        let writes = ("r:local.writer", "api#go");
+        let run = starts(&home.opus, whose, Origin::Schedule, writes);
+        run.await.unwrap();
+        let started = worker.started.recv().await.unwrap();
+        let mut runner = Runner::of(&home.opus, &started, "run_one");
+        assert_eq!(runner.attach(&started).await, answer("{}"));
+        let text = prima::b64::encode(format!("day {at}").as_bytes());
+        let args = json!({
+            "action": "write", "ask_no": at, "path": "data/notes/today.txt", "content": text,
+        });
+        let asked = runner.call(Callback::Storage, &args.to_string()).await;
+        assert_eq!(asked.refused().0, "asked");
+        assert_eq!(waiting(&home, &browser).await.len(), 2, "text {at}");
+    }
+}
+
 #[tokio::test]
 async fn whatever_a_run_nobody_watches_asks_for_ends_it() {
     let (home, mut worker, browser) = live().await;

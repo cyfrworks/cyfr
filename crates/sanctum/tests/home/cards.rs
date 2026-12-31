@@ -447,8 +447,8 @@ async fn a_line_of_each_kind_is_asked_answered_left_and_withdrawn() {
 
 /// A person is asked once for what every run of a feed would ask them while
 /// nobody watches: the next one finds the card of the one before, as they left
-/// it. What is anything else, or begun by something else, has a card of its own,
-/// and so has a run that somebody watches.
+/// it, whatever differs that no card shows. What reads otherwise, or was begun by
+/// something else, has a card of its own, and so has a run that somebody watches.
 #[tokio::test]
 async fn what_waits_for_a_person_already_is_not_asked_by_the_next_run_nobody_watches() {
     let of_runs = kinds().into_iter().filter(|kind| !kind.of_turn);
@@ -475,7 +475,9 @@ async fn what_waits_for_a_person_already_is_not_asked_by_the_next_run_nobody_wat
         assert_eq!((was.state, was.deadline), (CardState::Left, None), "{on}");
         for at in [2, 3] {
             home.clock.advance_ms(MINUTE_MS);
-            let checked = home.checks_unwatched(by_run(at, "code")).await;
+            let mut line = by_run(at, "code");
+            line.digest = Digest::of(&[at]);
+            let checked = home.checks_unwatched(line).await;
             assert_eq!(asked_card(checked), left, "{on}");
         }
         let waiting = home.waiting(&me).await;
@@ -487,7 +489,7 @@ async fn what_waits_for_a_person_already_is_not_asked_by_the_next_run_nobody_wat
             home.checks_unwatched(by_run(4, "other code")).await,
         )];
         let mut other = by_run(5, "code");
-        other.digest = Digest::of(b"something else");
+        other.facts.push(Fact::said("Page", "/another"));
         others.push(asked_card(home.checks_unwatched(other).await));
         home.begins_by(another);
         others.push(asked_card(home.checks_unwatched(by_run(6, "code")).await));

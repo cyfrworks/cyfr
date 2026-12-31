@@ -1215,7 +1215,8 @@ impl Cards {
     /// The same for a run that nobody watches, which ends in `tx` where its
     /// person has to be asked. The card is left for them as it is raised, as
     /// `leave` does it. Where one of an earlier run of what began this one waits
-    /// for them that asks the very same, that is the card, and none is raised.
+    /// for them that says and covers the same, that is the card, and none is
+    /// raised.
     pub fn check_unwatched(&self, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Refusal> {
         self.core.judge.line(&self.core, tx, line, false)
     }
