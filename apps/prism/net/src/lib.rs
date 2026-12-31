@@ -76,13 +76,16 @@ struct Reached {
     way: Arc<Way>,
     sockets: BTreeMap<Line, (Socket, Orders)>,
     posts: BTreeMap<Errand, AbortHandle>,
-    /// The page that is read, or the ticket that is redeemed.
-    asks: Option<AbortHandle>,
+    /// The page that is read.
+    looks: Option<AbortHandle>,
+    /// The ticket that is redeemed.
+    redeems: Option<AbortHandle>,
 }
 
 impl Drop for Reached {
     fn drop(&mut self) {
-        for task in self.posts.values().chain(&self.asks) {
+        let asks = self.looks.iter().chain(&self.redeems);
+        for task in self.posts.values().chain(asks) {
             task.abort();
         }
     }
@@ -133,7 +136,8 @@ impl Shared {
                 way: Arc::new(way),
                 sockets: BTreeMap::new(),
                 posts: BTreeMap::new(),
-                asks: None,
+                looks: None,
+                redeems: None,
             };
             homes.insert(home.as_str().to_owned(), reached);
         }
@@ -319,7 +323,7 @@ impl Transport for Network {
                 };
                 shared.tell(tells).await;
             });
-            if let Some(before) = reached.asks.replace(looks.abort_handle()) {
+            if let Some(before) = reached.looks.replace(looks.abort_handle()) {
                 before.abort();
             }
         });
@@ -372,7 +376,7 @@ impl Transport for Network {
                 let tells = move |homes: &mut Homes, now| homes.redeemed(&at, number, came, now);
                 shared.tell(tells).await;
             });
-            if let Some(before) = reached.asks.replace(redeems.abort_handle()) {
+            if let Some(before) = reached.redeems.replace(redeems.abort_handle()) {
                 before.abort();
             }
         });
