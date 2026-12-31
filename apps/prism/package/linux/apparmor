@@ -2,8 +2,10 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # Lets the CYFR app make user namespaces, which Ubuntu keeps from a program
-# that no profile names: the web engine holds each page's process in one. It
-# takes nothing else from the app and gives it nothing else.
+# that no profile names: the web engine holds each page's process in one. What
+# the app starts keeps the profile, and any program can enter it by its name, as
+# it can Ubuntu's own. It takes nothing else from the app and gives it nothing
+# else.
 
 abi <abi/4.0>,
 
