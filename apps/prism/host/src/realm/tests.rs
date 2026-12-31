@@ -195,6 +195,7 @@ impl App {
                 Act::Agreed { .. } => "agreed".to_owned(),
                 Act::Browse { page, .. } => format!("browse {}", page.host()),
                 Act::GiveUp { .. } => "give up".to_owned(),
+                Act::Unread(unread) => format!("unread {unread}"),
                 Act::Submitted { submit, .. } => format!("submitted {submit:?}"),
                 Act::Mismatch { older, .. } => format!("mismatch {older:?}"),
                 Act::Door { door, .. } => format!("{door:?}"),
@@ -294,7 +295,10 @@ impl App {
     }
 
     fn listens(&mut self) {
-        let acts = self.homes.bridge_listen(self.homes.generation).unwrap();
+        let acts = self
+            .homes
+            .bridge_listen(self.homes.generation, self.now())
+            .unwrap();
         self.done(acts);
     }
 
@@ -543,13 +547,9 @@ fn a_webview_that_dies_is_made_again_for_its_home() {
 }
 
 #[test]
-fn a_document_listens_once_before_it_posts() {
+fn a_document_listens_before_it_posts() {
     let mut app = App::live();
     let generation = app.homes.generation;
-    assert_eq!(
-        app.homes.bridge_listen(generation).err(),
-        Some(Fault::EpochOver)
-    );
     let now = app.now();
     let acts = app.homes.main_gone(generation, now);
     app.done(acts);
@@ -559,10 +559,56 @@ fn a_document_listens_once_before_it_posts() {
         Err(Fault::EpochOver)
     );
     assert_eq!(
-        app.homes.bridge_listen(generation).err(),
+        app.homes.bridge_listen(generation, now).err(),
         Some(Fault::EpochOver)
     );
-    assert!(app.homes.bridge_listen(next).is_ok());
+    assert!(app.homes.bridge_listen(next, now).is_ok());
+}
+
+#[test]
+fn a_page_that_is_loaded_anew_goes_on_and_hears_nothing_of_the_one_before_it() {
+    let mut app = App::live();
+    let generation = app.homes.generation;
+    app.app(&json!({"t": "draft", "draft": "half a"}));
+    app.app(&json!({"t": "page", "page": "settings.shares"}));
+    app.app(&json!({"t": "unread", "unread": true}));
+    app.app(&op(1, "message.send"));
+    app.app(&sub(2, "thread.events"));
+    app.app(&json!({"t": "host", "id": 3, "act": "copy", "arg": "a"}));
+    app.app(&json!({"t": "host", "id": 4, "act": "homes"}));
+    assert!(app.homes.surface.is_open());
+    app.did();
+    app.told();
+    app.listens();
+    assert_eq!(app.homes.generation, generation, "its window stays");
+    assert!(!app.homes.surface.is_open(), "the page it had asked for");
+    assert_eq!(app.did(), ["unread false"]);
+    let told = app.told();
+    assert_eq!(told[0]["t"], "home");
+    assert_eq!(told[0]["draft"], "half a");
+    assert_eq!(told[0]["page"], "settings.shares");
+    assert_eq!(
+        told[1],
+        json!({"t": "sys_state", "open": false, "waiting": 0})
+    );
+    assert_eq!(told.len(), 2);
+    // Its numbers begin again, and none is answered with what the page before
+    // it had asked under the same.
+    app.app(&json!({"t": "host", "id": 3, "act": "copy", "arg": "b"}));
+    let asker = Asker {
+        generation,
+        load: 0,
+        id: 3,
+    };
+    let acts = app.homes.replied(asker, Ok(Reply::Copied));
+    app.done(acts);
+    app.answers("alice", "message.send", &json!({"ok": {}}));
+    assert_eq!(app.told(), Vec::<Json>::new());
+    let acts = app
+        .homes
+        .replied(Asker { load: 1, ..asker }, Ok(Reply::Copied));
+    app.done(acts);
+    assert_eq!(app.told()[0]["msg"]["ok"], json!({"copied": {}}));
 }
 
 #[test]
@@ -737,6 +783,7 @@ fn enters(app: &mut App) {
     assert_eq!(app.did(), ["compose Secret(None)"]);
     let asker = Asker {
         generation: app.homes.generation,
+        load: 0,
         id: 1,
     };
     let page = Page::Secret {
@@ -971,6 +1018,7 @@ fn a_link_is_opened_once_its_person_said_yes() {
     assert_eq!(app.did(), ["browse example.com"]);
     let asker = Asker {
         generation: app.homes.generation,
+        load: 0,
         id: 1,
     };
     let acts = app.homes.replied(asker, Ok(Reply::Opened));
@@ -1012,6 +1060,7 @@ fn a_file_is_saved_once_its_person_said_yes() {
     assert_eq!(app.did().len(), 1);
     let asker = Asker {
         generation: app.homes.generation,
+        load: 0,
         id: 1,
     };
     let facts = vec![Fact {
@@ -1211,6 +1260,102 @@ fn a_session_that_is_over_is_followed_by_the_next() {
     );
 }
 
+/// However a home stands just then, a lock ends all there is of it at the
+/// network, and an unlock brings it back by itself.
+#[test]
+fn a_lock_and_an_unlock_reach_every_home_however_it_stands() {
+    let turns = |app: &mut App, state: DeviceState| {
+        app.watch.enter(state);
+        let now = app.now();
+        let acts = app.homes.device(state, now);
+        app.done(acts);
+    };
+    let revoke = json!({"t": "revoke", "reason": "expired"});
+    let is_live = |_: &mut App| {};
+    let is_lost = |app: &mut App| app.loses("alice");
+    let lapsed = |app: &mut App| {
+        let door = app.doors.get_mut(origin("alice").as_str()).unwrap();
+        door.open.clear();
+        app.says("alice", &revoke);
+    };
+    let stands: [&dyn Fn(&mut App); 3] = [&is_live, &is_lost, &lapsed];
+    for stand in stands {
+        for says_late in [false, true] {
+            let mut app = App::live();
+            stand(&mut app);
+            let (before, now) = (app.socket("alice"), app.now());
+            turns(&mut app, DeviceState::Locked);
+            assert_eq!(std::mem::take(&mut app.left), ["alice", "bob"]);
+            if says_late {
+                // The home says so once nobody is there any more.
+                let text = revoke.to_string();
+                let acts = app.homes.text(&origin("alice"), before, &text, now);
+                app.done(acts);
+            }
+            app.pass(120_000);
+            turns(&mut app, DeviceState::Unlocked);
+            assert!(app.doors.values().all(|it| it.open.len() == 1));
+            assert_ne!(app.socket("alice"), before, "it is dialed anew");
+            app.told.clear();
+            app.connects("alice", ACT, 2);
+            let told = app.told();
+            let home = told.iter().rfind(|it| it["t"] == "home").unwrap();
+            assert_eq!(home["home"]["state"], "live");
+        }
+    }
+}
+
+/// A home that is over is so at the network too, whoever ends it and however
+/// it stands: its person, who signs out or removes it, or the home itself.
+#[test]
+fn a_home_that_is_over_leaves_nothing_at_the_network() {
+    let signs_out = |app: &mut App| {
+        let now = app.now();
+        let acts = app.homes.sign_out(now);
+        app.done(acts);
+    };
+    let removes = |app: &mut App| {
+        let now = app.now();
+        let acts = app.homes.remove(&origin("bob"), now);
+        app.done(acts);
+    };
+    let closes = |app: &mut App, close: Close| {
+        let (home, now) = (origin("bob"), app.now());
+        let at = app.homes.at(&home).unwrap();
+        let socket = app.homes.homes[at].socket(Line::Device);
+        let why = Closed {
+            code: close.code(),
+            reason: String::new(),
+        };
+        let acts = app.homes.closed(&home, socket, Some(&why), now);
+        app.done(acts);
+    };
+    let is_ended = |app: &mut App| closes(app, Close::StandingEnded);
+    // Its channel is lost, and waits to be dialed again.
+    let channel_goes = |app: &mut App| closes(app, Close::Closing);
+    let nothing = |_: &mut App| {};
+    let ends: [&dyn Fn(&mut App); 3] = [&signs_out, &removes, &is_ended];
+    let stands: [&dyn Fn(&mut App); 3] = [&nothing, &|app| app.loses("bob"), &channel_goes];
+    for (nth, end) in ends.iter().enumerate() {
+        for stand in stands {
+            let mut app = App::live();
+            stand(&mut app);
+            if nth == 2 {
+                // It is there again by then: only a home that is there ends it.
+                app.pass(250);
+            }
+            end(&mut app);
+            let bobs = app.left.iter().filter(|it| *it == "bob").count();
+            assert_eq!(bobs, 1, "{nth}");
+            // What ends after it has nothing left to end.
+            if nth == 2 {
+                signs_out(&mut app);
+                assert_eq!(app.left.iter().filter(|it| *it == "bob").count(), 1);
+            }
+        }
+    }
+}
+
 /// The home ends the device: nothing goes on, and the account's log is read,
 /// which says whether it is this home's alone to say.
 #[test]
@@ -1229,6 +1374,7 @@ fn a_home_that_ends_the_device_is_left_and_the_account_asked() {
     };
     ends(&mut app);
     assert_eq!(app.did(), ["revoked alice.example", "read"]);
+    assert_eq!(std::mem::take(&mut app.left), ["alice"]);
     let told = app.told();
     let home = told.iter().rfind(|it| it["t"] == "home").unwrap();
     assert_eq!(home["home"]["state"], "signed_out");
@@ -1484,6 +1630,7 @@ fn security_page_settles_waiting_devices_at_the_home() {
         let device = "waiting-device";
         let asker = Asker {
             generation: app.homes.generation,
+            load: 0,
             id: 1,
         };
         app.app(&host(asker.id, "security"));
@@ -1526,6 +1673,7 @@ fn signing_out_ends_everything_and_asks_to_sign_in() {
     app.app(&host(1, "security"));
     let asker = Asker {
         generation: app.homes.generation,
+        load: 0,
         id: 1,
     };
     let page = Page::Security {
@@ -1940,4 +2088,56 @@ fn a_program_that_can_show_nothing_ends() {
         }
         assert!(!last.is_empty());
     }
+}
+
+#[test]
+fn a_piece_of_a_file_is_the_page_s_that_asked_for_it() {
+    let bytes = |of: &str| [b"\x89PNG\r\n\x1a\n", of.as_bytes()].concat();
+    let blob = |of: &str| Digest::of(&bytes(of)).to_string();
+    let asks = |app: &mut App, of: &str| {
+        app.app(&sub(1, "canvas.changes"));
+        let stream = app.frame("alice", "sub")["id"].clone();
+        let item = json!({"t": "ev", "id": stream, "seq": 1, "data": {}});
+        app.says("alice", &item);
+        app.app(&json!({"t": "asset", "id": 2, "thread": THREAD, "blob": blob(of)}));
+        app.told();
+        app.posts.pop_front().unwrap()
+    };
+    let one = bytes("one");
+    let piece = json!({"piece": {"media": "png", "size": one.len(),
+        "base64": prima::b64::encode(&one)}});
+    let answer = Raw::parse(&piece.to_string()).unwrap();
+    // Its page is loaded anew, or its WebView dies and is made again, while
+    // the answer is on its way.
+    for dies in [false, true] {
+        let mut app = App::live();
+        let (home, before) = asks(&mut app, "one");
+        let now = app.now();
+        if dies {
+            let acts = app.homes.main_gone(app.homes.generation, now);
+            app.done(acts);
+        }
+        app.listens();
+        let (_, after) = asks(&mut app, "two");
+        assert_ne!(before.errand, after.errand);
+        let came = Some(Ok(answer.clone()));
+        let acts = app.homes.posted(&home, before.errand, came, now);
+        app.done(acts);
+        assert_eq!(app.told(), Vec::<Json>::new());
+    }
+}
+
+#[test]
+fn a_window_says_nothing_of_a_home_that_signed_its_person_out() {
+    let mut app = App::live();
+    app.app(&json!({"t": "unread", "unread": true}));
+    assert_eq!(app.did(), ["unread true"]);
+    app.says("alice", &json!({"t": "revoke", "reason": "signed_out"}));
+    assert!(app.did().contains(&"unread false".to_owned()));
+    // Another home's end is none of this window's.
+    let mut app = App::live();
+    app.app(&json!({"t": "unread", "unread": true}));
+    app.did();
+    app.says("bob", &json!({"t": "revoke", "reason": "signed_out"}));
+    assert!(!app.did().contains(&"unread false".to_owned()));
 }
