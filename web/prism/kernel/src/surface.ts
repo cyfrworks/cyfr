@@ -280,7 +280,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     void form.ask("Your CYFRs", page.homes.length > 0 ? "" : first, [...page.homes.map(row), el("h3", {}, "Add a CYFR"), field("Its address, or a link you were given to it", address)], () => sends(mine, does({ add: { address: address.value.trim() } })), { sends: "Add", closes: "Close" });
   }
 
-  /** Says that what was signed for is being done, or that the home cannot just now. Closed, it is asked again all the same, unless its person lets go of it. */
+  /** Says that what was asked for is being done, or that the home cannot just now. Closed, it is asked again all the same, unless its person lets go of it. */
   function works(mine: Presented, form: FormDialog, later: boolean): void {
     const [title, sentence] = later ? ["Your CYFR cannot do this just now", "It is asked again by itself. "] : [AT_WORK, ""];
     void form.ask(title, `${sentence}You can close this. How it ended is said once it is known.`, later ? [goes(mine, form, "Stop asking", { page: "works", act: { let_go: {} } })] : []);
@@ -339,8 +339,9 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     if (done) {
       const { op, args, title, ...came } = done;
       forms.done({ op, args, idem: "" }, came, title);
-      // There may be nothing to say of it.
-      return forms.open ? undefined : say(mine, { t: "closed" });
+      // There may be nothing to say of it. The form of what was signed for is done with then, and any other says itself how all stands now.
+      if (forms.open) return;
+      if (title !== undefined) return say(mine, { t: "closed" });
     }
     void forms.ask(READING[form], "Reading…", [], undefined, { closes: "Cancel" });
     const reading = forms.open;

@@ -14,8 +14,8 @@ import { refused } from "./wire/rejection.ts";
 /** What is said while the home is out of reach. */
 export const RECONNECTS = "Reconnecting…";
 
-/** What is said while something that was signed for is being done. */
-export const AT_WORK = "Your CYFR is doing what you signed for";
+/** What is said while something that was asked for is being done, and the page it was asked from is gone. */
+export const AT_WORK = "Your CYFR is doing what you asked for";
 
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
