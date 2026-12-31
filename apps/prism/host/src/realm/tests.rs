@@ -762,6 +762,49 @@ fn a_call_whose_card_is_not_signed_is_answered_as_the_home_did() {
     assert_eq!(again["confirmation"], card_id(1).to_string());
 }
 
+#[test]
+fn a_card_that_was_set_aside_is_asked_again_from_the_application() {
+    let mut app = App::live();
+    app.card("alice", &line(1));
+    app.closes();
+    assert_eq!(app.homes.surface.instance(), None, "nothing is asked now");
+    // It waits, and the application is told so, and may open a page.
+    let asking = json!({"t": "sys_state", "open": false, "waiting": 1});
+    assert_eq!(app.told().last(), Some(&asking));
+    app.app(&host(1, "homes"));
+    assert_eq!(app.shown["page"]["page"], "homes");
+    app.closes();
+    app.app(&host(2, "cards"));
+    assert_eq!(app.shown["card"]["card"], card_id(1).to_string());
+    let shown = json!({"epoch": 1, "msg": {"t": "ret", "id": 2, "ok": {"shown": {}}}});
+    assert!(app.told().contains(&shown));
+}
+
+/// What the application itself waits for is before its person until they
+/// answer it.
+#[test]
+fn a_card_that_a_call_of_the_application_waits_for_is_not_set_aside() {
+    let mut app = App::live();
+    app.app(&op(1, "message.send"));
+    app.card("alice", &confirmation("alice", 1));
+    assert_eq!(app.shown.get("own"), None);
+    let before = app.shown["showing"]["token"].clone();
+    app.answers("alice", "message.send", &needs(1));
+    assert_eq!(app.shown["own"], true);
+    assert_ne!(app.shown["showing"]["token"], before);
+    app.closes();
+    assert!(app.homes.surface.instance().is_some(), "it is asked still");
+    // Set aside before the call came to wait for it, it is asked again.
+    let mut app = App::live();
+    app.card("alice", &confirmation("alice", 1));
+    app.closes();
+    assert_eq!(app.homes.surface.instance(), None);
+    app.app(&op(1, "message.send"));
+    app.answers("alice", "message.send", &needs(1));
+    assert_eq!(app.shown["own"], true);
+    assert!(app.homes.surface.instance().is_some());
+}
+
 /// A call is kept for its card in the session it was made in, and no longer.
 #[test]
 fn a_call_that_waits_for_a_card_ends_with_its_session() {

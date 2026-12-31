@@ -4,7 +4,7 @@
 // The desktop app's system document in a browser, under its own policy and
 // over a host that says what this proof has it say: it hands over its
 // channel first, a card is pressed by a mouse and by keys and answers once
-// and not before the host's guard is over, a page keeps what was typed in
+// and not before the host's guard is over, and is set aside, a page keeps what was typed in
 // it, what its person is done with stands until the host has it go, the
 // kernel's own forms read and call their home by the host, and all
 // of it is laid out in the app's window.
@@ -98,7 +98,12 @@ async function run(keep, pictures) {
   await page.type("\n");
   assert.deepEqual((await asked()).at(-1), ["system_verdict", { t: "verdict", verdict: "deny", token: "two" }]);
   await says({ t: "close", token: "two", why: "answered" });
-  step("a card is answered once, by a mouse and by a key, and not before the host's guard is over");
+  await says({ t: "card", showing: { token: "aside", seq: 3, home: alice }, card });
+  await arms("aside");
+  await press("Later");
+  assert.deepEqual((await asked()).at(-1), ["system_closed", { t: "closed", token: "aside" }]);
+  await says({ t: "close", token: "aside", why: "answered" });
+  step("a card is answered once, by a mouse and by a key, and not before the host's guard is over, and is set aside by Later");
 
   const { page: list } = pages.find(({ page }) => page.page === "homes");
   await says({ t: "page", showing: { token: "three", seq: 3, home: null }, page: list });

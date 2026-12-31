@@ -24,6 +24,10 @@
 //! says that it is gone, and the next is asked for only then. One that cannot
 //! be made is tried again a few times, and then not until something changes.
 //!
+//! **A card can be set aside.** It waits as before, and its home hears
+//! nothing of it: it is presented no more until its person takes up again
+//! what they set aside, or a call made in this app comes to wait for it.
+//!
 //! ***Sign* becomes a pending decision**, which the host holds alone. It
 //! names the card, its revision and its record. A signature consumes it, and
 //! whatever ends the card, the session, the surface or the device's being
@@ -178,6 +182,11 @@ impl Item {
             Subject::Card(card) => Some(card),
             Subject::Page { .. } | Subject::Question { .. } => None,
         }
+    }
+
+    /// Whether it is the card `card` of `home`.
+    fn is_card(&self, home: &Home, card: CardId) -> bool {
+        self.is_of(home) && self.card().is_some_and(|it| it.id == card)
     }
 
     /// The number a page or a question is known by.
@@ -348,6 +357,36 @@ impl Shown {
     }
 }
 
+/// Cards, each by the home that asks it.
+#[derive(Default)]
+struct Cards(Vec<(Home, CardId)>);
+
+impl Cards {
+    fn has(&self, item: &Item) -> bool {
+        self.0.iter().any(|(home, card)| item.is_card(home, *card))
+    }
+
+    /// Lists the card, and answers whether it was not listed before.
+    fn put(&mut self, home: &Home, card: CardId) -> bool {
+        let is_new = !self.0.iter().any(|it| it.0 == *home && it.1 == card);
+        if is_new {
+            self.0.push((home.clone(), card));
+        }
+        is_new
+    }
+
+    /// Lists the card no more, and answers whether it was listed.
+    fn take(&mut self, home: &Home, card: CardId) -> bool {
+        let before = self.0.len();
+        self.0.retain(|it| it.0 != *home || it.1 != card);
+        self.0.len() < before
+    }
+
+    fn end(&mut self, home: &Home) {
+        self.0.retain(|it| it.0 != *home);
+    }
+}
+
 /// The surface itself: a window or a view of the platform's.
 enum Document {
     None,
@@ -379,6 +418,11 @@ pub struct Surface {
     tries: Tries,
     waiting: VecDeque<Item>,
     shown: Option<Shown>,
+    /// The cards their person set aside. Each waits, and none is presented.
+    aside: Cards,
+    /// The cards that a call made in this app waits for. None of them is set
+    /// aside: its person has just asked for it here.
+    own: Cards,
     /// The last number given to an instance, a presentation, a page, a
     /// question or a decision.
     last: u64,
@@ -393,6 +437,8 @@ impl Surface {
             tries: Tries::default(),
             waiting: VecDeque::new(),
             shown: None,
+            aside: Cards::default(),
+            own: Cards::default(),
             last: 0,
         }
     }
@@ -440,10 +486,20 @@ impl Surface {
             .count()
     }
 
+    /// How many cards wait that their person set aside.
+    pub fn aside(&self) -> usize {
+        self.aside.0.len()
+    }
+
+    /// Where the first of what waits is that was not set aside.
+    fn next(&self) -> Option<usize> {
+        self.waiting.iter().position(|item| !self.aside.has(item))
+    }
+
     /// What is presented or about to be, which nothing opens over.
     pub fn busy(&self) -> Option<Busy> {
         let item = self.shown.as_ref().map(|it| &it.item);
-        let item = item.or(self.waiting.front())?;
+        let item = item.or(self.next().map(|at| &self.waiting[at]))?;
         Some(match item.subject {
             Subject::Card(_) => Busy::Card,
             Subject::Page { .. } => Busy::Form,
@@ -574,6 +630,8 @@ impl Surface {
         let (home, id, revision) = (place.home.clone(), card.id, card.revision);
         let is_it = |item: &Item| item.is_of(&home) && item.card().is_some_and(|it| it.id == id);
         if !card.waits() {
+            self.aside.take(&home, id);
+            self.own.take(&home, id);
             self.waiting.retain(|item| !is_it(item));
             return match &self.shown {
                 Some(shown) if is_it(&shown.item) => {
@@ -632,6 +690,27 @@ impl Surface {
                 self.closed(&shown.token, Why::SettledElsewhere, now)
             }
             Err(why) => self.again_saying(&shown.token, shown.item, why, now),
+        }
+    }
+
+    /// Its person takes up again every card they set aside, the first of
+    /// them first.
+    pub fn resume(&mut self, now: Steady) -> Vec<Act> {
+        self.aside = Cards::default();
+        self.advance(now)
+    }
+
+    /// A call made in this app came to wait for the card `card` of `home`.
+    /// It is set aside no more, and where it is presented it is so anew, as
+    /// one that cannot be.
+    pub fn own(&mut self, home: &Home, card: CardId, now: Steady) -> Vec<Act> {
+        let is_new = self.own.put(home, card);
+        let was_aside = self.aside.take(home, card);
+        let is_it = |shown: &mut Shown| shown.is_live() && shown.item.is_card(home, card);
+        match self.shown.take_if(|shown| is_new && is_it(shown)) {
+            Some(shown) => self.again(&shown.token, shown.item, now),
+            None if was_aside => self.advance(now),
+            None => Vec::new(),
         }
     }
 
@@ -726,7 +805,7 @@ impl Surface {
             acts.push(Act::Open(false));
         }
         self.unowned = false;
-        if self.waiting.is_empty() {
+        if self.next().is_none() {
             return self.advance(now);
         }
         self.document = Document::Going { number };
@@ -768,12 +847,12 @@ impl Surface {
             return Vec::new();
         }
         match self.document {
-            Document::Up { number, .. } if self.waiting.is_empty() || self.unowned => {
+            Document::Up { number, .. } if self.next().is_none() || self.unowned => {
                 self.unowned = false;
                 self.document = Document::Going { number };
                 vec![Act::Destroy(number)]
             }
-            Document::None if !self.waiting.is_empty() => {
+            Document::None if self.next().is_some() => {
                 let number = self.number();
                 self.document = Document::Up {
                     number,
@@ -781,10 +860,13 @@ impl Surface {
                 };
                 vec![Act::Create(number)]
             }
-            Document::Up { listens: true, .. } => match self.waiting.pop_front() {
-                Some(item) => vec![Act::Open(true), self.present(item, now)],
-                None => Vec::new(),
-            },
+            Document::Up { listens: true, .. } => {
+                let next = self.next().and_then(|at| self.waiting.remove(at));
+                match next {
+                    Some(item) => vec![Act::Open(true), self.present(item, now)],
+                    None => Vec::new(),
+                }
+            }
             Document::None
             | Document::Up { .. }
             | Document::Going { .. }
@@ -805,6 +887,7 @@ impl Surface {
             Subject::Card(card) => ToSystem::Card {
                 showing,
                 card: card.clone(),
+                own: self.own.has(&item),
             },
             Subject::Page { page, .. } => ToSystem::Page {
                 showing,
@@ -1012,6 +1095,24 @@ impl Surface {
                 acts.extend(self.closed(&token, Why::Answered, now));
                 acts
             }
+            // Of a card it says that its person set it aside, which is taken
+            // as an answer is: once armed, and of no card of this app's own.
+            FromSystem::Closed { .. } if shown.item.card().is_some() => {
+                if !armed || self.own.has(&shown.item) {
+                    return Vec::new();
+                }
+                let Some(shown) = self.shown.take() else {
+                    return Vec::new();
+                };
+                if let (Some(place), Some(card)) = (&shown.item.place, shown.item.card()) {
+                    self.aside.put(&place.home, card.id);
+                }
+                // It waits behind what was set aside before it.
+                let behind = self.waiting.iter().rposition(|item| self.aside.has(item));
+                self.waiting
+                    .insert(behind.map_or(0, |at| at + 1), shown.item);
+                self.closed(&shown.token, Why::Answered, now)
+            }
             FromSystem::Closed { .. } => {
                 let Some(shown) = self.shown.take() else {
                     return Vec::new();
@@ -1167,6 +1268,8 @@ impl Surface {
     /// asked in it closes.
     pub fn over(&mut self, home: &Home, now: Steady) -> Vec<Act> {
         let mut acts = Vec::new();
+        self.aside.end(home);
+        self.own.end(home);
         self.waiting.retain(|item| {
             let is_its = item.is_of(home);
             if is_its {

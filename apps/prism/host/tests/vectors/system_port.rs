@@ -517,7 +517,7 @@ impl Desk {
     }
 
     fn happens(&mut self, step: &'static Json) -> Vec<Act> {
-        const HAPPENS: [&str; 14] = [
+        const HAPPENS: [&str; 16] = [
             "card",
             "page",
             "ask",
@@ -526,6 +526,8 @@ impl Desk {
             "says",
             "settled",
             "finished",
+            "resumes",
+            "own",
             "presence",
             "locks",
             "over",
@@ -582,6 +584,12 @@ impl Desk {
                 let lost = lost.as_bool().unwrap();
                 let told = self.surface.changes(self.number, lost);
                 told.into_iter().map(Act::Tell).collect()
+            }
+            ("resumes", _) => self.surface.resume(now),
+            ("own", card) => {
+                let home = Home::parse(text(&step["home"])).unwrap();
+                let card = CardId::parse(text(card)).unwrap();
+                self.surface.own(&home, card, now)
             }
             ("presence", presence) => self.decided(presence),
             ("locks", _) => {

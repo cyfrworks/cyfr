@@ -40,7 +40,8 @@ export type HostPage =
 export type Question = "open_link" | "download";
 
 export type ToSurface =
-  | { t: "card"; showing: Showing; card: Card }
+  /** `own` where a call made in this app waits for the card: such a card is not set aside. */
+  | { t: "card"; showing: Showing; card: Card; own?: true }
   | { t: "page"; showing: Showing; page: HostPage }
   | { t: "ask"; showing: Showing; ask: Question; facts: Fact[] }
   /** Nothing changed for the guard's time: it is answered from now on. */
@@ -59,7 +60,7 @@ export type Submission =
   | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } }
   | { page: "sign_in"; act: { start: object } | { cancel: object } | { confirm: object } };
 
-/** What answers what is presented, each by a command of its own: `system_` and its name. */
+/** What answers what is presented, each by a command of its own: `system_` and its name. `closed` says that its person is done with a page or a question, and of a card that they set it aside. */
 export type Response = { t: "verdict"; verdict: Verdict } | { t: "submit"; submit: Submission } | { t: "answer"; yes: boolean } | { t: "closed" };
 /** What a form asks while it stands, all by `system_call`: a call to its home, text for the clipboard, the provider's page the last answer named, or to sign out of the account on this computer. */
 export type Request = { t: "call"; id: number; op: string; args: Record<string, unknown> } | { t: "copy"; id: number; text: string } | { t: "visit" } | { t: "sign_out" };

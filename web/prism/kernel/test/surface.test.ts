@@ -25,7 +25,7 @@ test("a card is asked under its home's own line, and an answer goes back by the 
   const token = shows({ t: "card", card: line });
   assert.equal(card.open, true);
   assert.equal((card.elements[0] as FakeElement).textContent, `Alice https://alice.example ${ALICE}`);
-  assert.deepEqual(labels(), ["Deny", "Allow once"]);
+  assert.deepEqual(labels(), ["Deny", "Allow once", "Later"]);
   button("Allow once").click();
   assert.deepEqual(answered, [{ t: "verdict", verdict: "allow_once", token }]);
   // One answer is on its way: no other is given.
@@ -33,6 +33,28 @@ test("a card is asked under its home's own line, and an answer goes back by the 
   assert.equal(answered.length, 1);
   says({ t: "close", token, why: "answered" });
   assert.deepEqual([card.open, form().open], [false, false]);
+});
+
+test("a card is set aside by Later once the host takes an answer, and one this app waits for cannot be", () => {
+  const { shows, says, wait, card, button, answered, labels, form } = surfaced();
+  says({ t: "card", showing: { token: "t", seq: 1, home: alice }, card: line });
+  wait(10 * GUARD_MS);
+  button("Later").click();
+  assert.deepEqual(answered, []);
+  says({ t: "arm", token: "t" });
+  button("Later").click();
+  assert.deepEqual(answered, [{ t: "closed", token: "t" }]);
+  // It stands until the host has it go.
+  assert.equal(card.open, true);
+  // The window moved as it was pressed: the host took nothing, and says once more that it takes an answer.
+  says({ t: "arm", token: "t" });
+  assert.match(card.textContent, /Press it again\./);
+  button("Later").click();
+  assert.equal(answered.length, 2);
+  says({ t: "close", token: "t", why: "answered" });
+  assert.deepEqual([card.open, form().open], [false, false]);
+  shows({ t: "card", card: line, own: true });
+  assert.deepEqual(labels(), ["Deny", "Allow once"]);
 });
 
 test("nothing is answered before the host says that its guard is over, however long that takes", () => {
