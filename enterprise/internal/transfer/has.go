@@ -36,6 +36,8 @@ type question struct {
 	// opening that it has to have had the home open by, or a later one.
 	id, to string
 	least  int64
+	// kid is the key that what the node sent is sealed to, where the home is offered to this one.
+	kid string
 	// said is whether it is there for that node, and at when this node began to ask it: what is
 	// said to it is said after that.
 	said bool
@@ -72,11 +74,11 @@ func (e *Transfers) looksAt(ctx context.Context, t *under) (*replica.Claim, stri
 // another for another node: what was said before is no answer to it.
 func (e *Transfers) wonders(ctx context.Context, t *under, to string, least int64) (is answer, why string, err error) {
 	row := e.row(t)
-	return e.wonder(ctx, &t.asked, row.Home, row.Host, to, least)
+	return e.wonder(ctx, &t.asked, row.Home, row.Host, to, least, "")
 }
 
 // wonder is wonders by the question asked, which is of mu, of any home.
-func (e *Transfers) wonder(ctx context.Context, asked *question, home, host, to string, least int64) (is answer, why string, err error) {
+func (e *Transfers) wonder(ctx context.Context, asked *question, home, host, to string, least int64, kid string) (is answer, why string, err error) {
 	if _, err := e.Rows.Trusted(to); errors.Is(err, store.ErrUntrusted) {
 		return silent, "", nil // Nothing that it says is heard.
 	} else if err != nil {
@@ -85,11 +87,11 @@ func (e *Transfers) wonder(ctx context.Context, asked *question, home, host, to 
 	e.mu.Lock()
 	was := *asked
 	e.mu.Unlock()
-	if was.to != to || was.least != least {
+	if was.to != to || was.least != least || was.kid != kid {
 		if err := e.unask(ctx, asked); err != nil {
 			return silent, "", err
 		}
-		was = question{id: newID(), to: to, least: least, at: time.Now()}
+		was = question{id: newID(), to: to, least: least, kid: kid, at: time.Now()}
 	}
 	sets := func(now question) {
 		e.mu.Lock()
@@ -98,7 +100,7 @@ func (e *Transfers) wonder(ctx context.Context, asked *question, home, host, to 
 	}
 	if !was.said {
 		sets(was)
-		if err := e.box.Say(ctx, to, was.id, confirm, said{Home: home, Host: host, Generation: least}); err != nil {
+		if err := e.box.Say(ctx, to, was.id, confirm, said{Home: home, Host: host, Generation: least, KID: kid}); err != nil {
 			return silent, "", err
 		}
 		was.said = true
@@ -145,22 +147,18 @@ func (e *Transfers) Has(ctx context.Context, home store.Home, had homes.Had) err
 	if had.Said && node == had.Node && !again {
 		return nil // Or it was removed since, by its operator's word.
 	}
-	if node == e.self || node == "" {
+	switch {
+	case node == e.self:
 		return &homes.Unanswered{Node: node, Why: "the home is this node's by its claim, and no other says that it has it", Final: true}
+	case node == "" && claim != nil:
+		return nil // It is removed, by the word of an operator of the node that had it.
+	case node == "":
+		return &homes.Unanswered{Why: "the home has no claim, and no other node is known to have it", Final: true}
 	}
 	if e.rests {
 		return &homes.Unanswered{Node: node, Why: "no other node is heard before the restore here is over", Final: true}
 	}
-	asked := e.question(home.ID, node, had.Opening)
-	e.mu.Lock()
-	old := asked.id != "" && since(asked.at) > justNow
-	e.mu.Unlock()
-	if old {
-		if err := e.unask(ctx, asked); err != nil {
-			return err
-		}
-	}
-	is, why, err := e.wonder(ctx, asked, home.ID, home.Host, node, had.Opening)
+	is, why, err := e.just(ctx, e.question(home.ID, node, had.Opening), home.ID, home.Host, node, had.Opening, "")
 	switch {
 	case err != nil:
 		return err
@@ -177,6 +175,75 @@ func (e *Transfers) Has(ctx context.Context, home store.Home, had homes.Had) err
 	return &homes.Unanswered{Node: node, Why: fmt.Sprintf("the node %s has not said that it has the home", node)}
 }
 
+// just is wonder, but that the node has it only where it has just said so.
+func (e *Transfers) just(ctx context.Context, asked *question, home, host, to string, least int64, kid string) (is answer, why string, err error) {
+	e.mu.Lock()
+	old := asked.id != "" && since(asked.at) > justNow
+	e.mu.Unlock()
+	if old {
+		if err := e.unask(ctx, asked); err != nil {
+			return silent, "", err
+		}
+	}
+	return e.wonder(ctx, asked, home, host, to, least, kid)
+}
+
+// givesBack fails unless a home that is on its way here may be given back to the node that sent it, by
+// this one's operator. It is offered to this node, and what was sent opens by the key that is here: that
+// may be the last that opens the home, where the other one was put back since, or is lost. So that one
+// is asked before the claim is moved. If it has nothing of the home all stays here as it is. If it
+// does not say, the operator has to mean it (Unmeant).
+func (e *Transfers) givesBack(ctx context.Context, t *under, row store.Transfer, meant bool) error {
+	claim, _, err := e.Group.Claim(ctx, row.Home)
+	if err != nil {
+		return err
+	}
+	if claim == nil || claim.Retired || claim.Owner != row.From || claim.OfferedTo != e.self {
+		return nil
+	}
+	if row.KID == "" {
+		return nil // Nothing here opens it.
+	}
+	if sent, err := e.wasSent(ctx, row); err != nil || !sent {
+		return err
+	}
+	for until := time.Now().Add(e.Answers); ; {
+		is, why := silent, ""
+		_, err := e.Rows.Trusted(row.From)
+		heard := err == nil && !e.rests
+		if err != nil && !errors.Is(err, store.ErrUntrusted) {
+			return err
+		}
+		if heard {
+			if is, why, err = e.just(ctx, &t.asked, row.Home, row.Host, row.From, max(row.Predecessor, 1), row.KID); err != nil {
+				return err
+			}
+		}
+		switch {
+		case is == has:
+			return nil
+		case is == hasNot:
+			// It is asked anew the next time: a later backup may have the home there by then.
+			if err := e.unask(ctx, &t.asked); err != nil {
+				return err
+			}
+			return fmt.Errorf("the node %s, which sent the home, says that it does not have it any more. What is here may be the last that opens the home, so nothing was done, and it stays here: `cyfr-hostd transfer list` says what the home waits for. That node says: %s", row.From, why)
+		case !heard || time.Now().After(until):
+			if meant {
+				return nil
+			}
+			return &Unmeant{Node: row.From, Sent: true}
+		}
+		select {
+		case <-time.After(min(e.Looks, e.Listens)):
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-e.ctx.Done():
+			return errStops
+		}
+	}
+}
+
 // since is how long ago that was: by the wall's clock too, where that says more. The other one stands
 // still while the machine is put to sleep, and what was said before that is not of now.
 func since(at time.Time) time.Duration {
@@ -189,7 +256,7 @@ func (e *Transfers) question(home, node string, least int64) *question {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, t := range e.under {
-		if t.Home == home && t.asked.to == node && t.asked.least == least {
+		if t.Home == home && t.asked.to == node && t.asked.least == least && t.asked.kid == "" {
 			return &t.asked
 		}
 	}
@@ -252,12 +319,15 @@ func (e *Transfers) waits(t *under, format string, more ...any) {
 
 // gone is of a home that went to the node, and of which that one says nothing, or nothing is
 // heard: what may be so, and what ends that.
-func (e *Transfers) gone(row store.Transfer, node string, here store.State, keyless bool) string {
+func (e *Transfers) gone(row store.Transfer, node string, here store.State, keys keyed) string {
 	if here == "" {
 		return e.nothing(row)
 	}
-	if keyless {
+	if keys.none {
 		return "That node may not trust this one: `cyfr-hostd node trust` there has it answer. " + bars(row)
+	}
+	if keys.unknown != nil {
+		return "That node may not trust this one: `cyfr-hostd node trust` there has it answer. " + keys.says()
 	}
 	return fmt.Sprintf("That node may not trust this one: `cyfr-hostd node trust` there has it answer. If that machine is gone for good, `cyfr-hostd transfer abandon %s` has the home open here again, by what the object storage has of it, once its claim has stood still for %s: the node %s must not come back with this home then, and where it does the home stays shut there", row.ID, e.Silent, node)
 }
@@ -267,22 +337,35 @@ func (e *Transfers) nothing(row store.Transfer) string {
 	return fmt.Sprintf("Nothing of the home is here, and what this node sent of it stays for that one, which has to trust this one. `cyfr-hostd transfer abandon %s` ends this transfer", row.ID)
 }
 
-// keyless is whether nothing is here that opens the home, of which something is: this node was put
-// back to before it had that. It is asked once in each process, since only another restore has it be
-// otherwise.
-func (e *Transfers) keyless(ctx context.Context, t *under, here store.State) (bool, error) {
+// keyed is whether what opens a home is here, of which something is. none is that nothing does: this
+// node was put back to before it had that. unknown is why its teller could not be asked.
+type keyed struct {
+	none    bool
+	unknown error
+}
+
+// says is what an operator is told where it is not known.
+func (k keyed) says() string {
+	return fmt.Sprintf("Whether what is here opens the home is not known, and is asked again: %s", letters.Printed(k.unknown.Error()))
+}
+
+// keyed asks the home's teller. What it says is so for as long as this process runs, since only another
+// restore has it be otherwise. One that could not be asked has said nothing.
+func (e *Transfers) keyed(ctx context.Context, t *under, here store.State) (is keyed, err error) {
 	if here != store.Moving {
-		return false, nil
+		return keyed{}, nil
 	}
 	if t.keys == nil {
 		err := e.Homes.Keys(ctx, e.row(t).Home)
 		if errors.Is(err, homes.ErrAwake) || ctx.Err() != nil {
-			return false, err
+			return keyed{}, err
 		}
-		is := err == nil
-		t.keys = &is
+		if err != nil && !errors.Is(err, homes.ErrKeyless) {
+			return keyed{unknown: err}, nil
+		}
+		t.keys = &keyed{none: err != nil}
 	}
-	return !*t.keys, nil
+	return *t.keys, nil
 }
 
 // bars is what an operator types of a home that nothing here opens, once no other node does either.
@@ -304,12 +387,15 @@ func gave(row store.Transfer, signed identity.Handover) bool {
 
 // lacking is of a home that the node has by its claim, or is offered, and says that it does not
 // have.
-func (e *Transfers) lacking(row store.Transfer, node, why string, here store.State, keyless bool) error {
+func (e *Transfers) lacking(row store.Transfer, node, why string, here store.State, keys keyed) error {
 	if here == "" {
 		return fmt.Errorf("the node %s, which the home went to, says that it does not have it. %s. That node says: %s", node, e.nothing(row), why)
 	}
-	if keyless {
+	if keys.none {
 		return fmt.Errorf("the node %s, which the home went to, says that it does not have it, and nothing is here that opens it. %s. That node says: %s", node, bars(row), why)
+	}
+	if keys.unknown != nil {
+		return fmt.Errorf("the node %s, which the home went to, says that it does not have it. %s. If that stays so, `cyfr-hostd transfer abandon %s` has the home be barred here, and takes nothing of it away. That node says: %s", node, keys.says(), row.ID, why)
 	}
 	return fmt.Errorf("the node %s says that it does not have the home, which is that one's by its claim: `cyfr-hostd transfer abandon %s` has the home open here again, by what the object storage has of it, once its claim has stood still for %s. That node says: %s", node, row.ID, e.Silent, why)
 }
@@ -347,15 +433,15 @@ func (e *Transfers) lets(ctx context.Context, t *under, row store.Transfer) erro
 		if err != nil {
 			return err
 		}
-		keyless, err := e.keyless(ctx, t, here)
+		keys, err := e.keyed(ctx, t, here)
 		if err != nil {
 			return err
 		}
 		switch {
 		case is == hasNot:
-			return e.lacking(row, node, why, here, keyless)
+			return e.lacking(row, node, why, here, keys)
 		case is == silent:
-			more := e.gone(row, node, here, keyless)
+			more := e.gone(row, node, here, keys)
 			if _, err := e.Rows.Trusted(node); errors.Is(err, store.ErrUntrusted) {
 				e.waits(t, "the home is the node %s's by its claim, which is not trusted here: whether it has the home is not heard, and nothing of the home is deleted here. `cyfr-hostd node trust` has it be heard. %s", node, more)
 				return nil
@@ -479,17 +565,17 @@ func (e *Transfers) removes(ctx context.Context, t *under, at *string, late bool
 	case has:
 		return true, e.parts(ctx, t, row, signed)
 	case hasNot:
-		return true, e.lacking(row, claim.Owner, why, here, false)
+		return true, e.lacking(row, claim.Owner, why, here, keyed{})
 	}
 	if _, err := e.Rows.Trusted(claim.Owner); errors.Is(err, store.ErrUntrusted) {
-		return true, fmt.Errorf("nothing is deleted: the home is the node %s's by its claim, which is not trusted here, and whether it has the home is not heard. `cyfr-hostd node trust` has it be heard. %s", claim.Owner, e.gone(row, claim.Owner, here, false))
+		return true, fmt.Errorf("nothing is deleted: the home is the node %s's by its claim, which is not trusted here, and whether it has the home is not heard. `cyfr-hostd node trust` has it be heard. %s", claim.Owner, e.gone(row, claim.Owner, here, keyed{}))
 	} else if err != nil {
 		return true, err
 	}
 	if !late {
 		return false, nil
 	}
-	return true, fmt.Errorf("nothing is deleted: the node %s has the home by its claim, and has not said that it is there. What is here may be the last of it. %s", claim.Owner, e.gone(row, claim.Owner, here, false))
+	return true, fmt.Errorf("nothing is deleted: the node %s has the home by its claim, and has not said that it is there. What is here may be the last of it. %s", claim.Owner, e.gone(row, claim.Owner, here, keyed{}))
 }
 
 // forgets takes away what the two nodes said of the transfer, and what this one asked.
@@ -550,7 +636,7 @@ func (e *Transfers) known(ctx context.Context, t *under, row store.Transfer) err
 		e.since(row, "the home is this node's by its claim")
 		return e.stays(ctx, t, row, homes.Closed)
 	}
-	keyless, err := e.keyless(ctx, t, here)
+	keys, err := e.keyed(ctx, t, here)
 	if err != nil {
 		return err
 	}
@@ -558,8 +644,10 @@ func (e *Transfers) known(ctx context.Context, t *under, row store.Transfer) err
 	switch {
 	case here == "":
 		stay = e.nothing(row)
-	case keyless:
+	case keys.none:
 		stay = "Nothing is here that opens it, and it goes on to that node. " + bars(row)
+	case keys.unknown != nil:
+		stay = "It goes on to that node. " + keys.says()
 	}
 	if _, err := e.Rows.Trusted(claim.OfferedTo); errors.Is(err, store.ErrUntrusted) {
 		return fmt.Errorf("the home was offered to the node %s, which has not taken it and is not trusted here: `cyfr-hostd node trust` has it go there. %s", claim.OfferedTo, stay)
@@ -573,8 +661,8 @@ func (e *Transfers) known(ctx context.Context, t *under, row store.Transfer) err
 	if err != nil {
 		return err
 	}
-	if is == hasNot && (here == "" || keyless) {
-		return e.lacking(row, claim.OfferedTo, why, here, keyless)
+	if is == hasNot && (here == "" || keys.none || keys.unknown != nil) {
+		return e.lacking(row, claim.OfferedTo, why, here, keys)
 	}
 	if is == hasNot {
 		return e.declined(ctx, t, row, why)
@@ -637,14 +725,23 @@ func (e *Transfers) regains(ctx context.Context, t *under, meant bool) (told str
 }
 
 // Unmeant is of a transfer that ends only by what its operator has to mean: by taking the home from the
-// node that has it by its claim, and that has not said whether it does, or, where Keyless says so, by
-// keeping it from the node that it is offered to, though nothing is here that opens it.
+// node that has it by its claim, and that has not said whether it does. Where Keyless says so it is by
+// keeping it from the node that it is offered to, though nothing is here that opens it, or, as Unknown
+// has it, though it is not known whether anything does. Where Sent says so it is by giving it back to
+// the node that sent it, and that has not said whether it has it still.
 type Unmeant struct {
-	Node    string
-	Keyless bool
+	Node          string
+	Keyless, Sent bool
+	Unknown       string
 }
 
 func (t *Unmeant) Error() string {
+	if t.Sent {
+		return fmt.Sprintf("this gives the home back to the node %s, which sent it and has not said that it has it still. If that one was put back, or is gone for good, what is here is the last that opens the home. It is given up by this: the home opens nowhere then, and is barred here. Left alone, what opens it stays here", t.Node)
+	}
+	if t.Unknown != "" {
+		return fmt.Sprintf("whether what is here opens the home is not known, and it is on its way to the node %s, which opens it by what was sent as soon as it is there. This keeps it from there: if nothing here opens the home it opens nowhere then, and it is barred here. What is known of it: %s", t.Node, t.Unknown)
+	}
 	if t.Keyless {
 		return fmt.Sprintf("nothing is here that opens the home, and it is on its way to the node %s, which opens it by what was sent as soon as it is there. This keeps it from there, and is for where that machine is gone for good: the home opens nowhere then, and is barred here", t.Node)
 	}
@@ -703,10 +800,16 @@ func (e *Transfers) regain(ctx context.Context, t *under, meant bool, opens *boo
 		if claim.OfferedTo != "" {
 			if err := e.Homes.Keys(ctx, row.Home); errors.Is(err, homes.ErrAwake) || ctx.Err() != nil {
 				return "", true, err
-			} else if err != nil && !meant {
-				return "", true, &Unmeant{Node: claim.OfferedTo, Keyless: true}
-			} else if err != nil {
+			} else if none := errors.Is(err, homes.ErrKeyless); err != nil && !none {
+				told, as = Unread, homes.Barred
+				if !meant {
+					return "", true, &Unmeant{Node: claim.OfferedTo, Unknown: letters.Printed(err.Error())}
+				}
+			} else if none {
 				told, as = Keyless, homes.Barred
+				if !meant {
+					return "", true, &Unmeant{Node: claim.OfferedTo, Keyless: true}
+				}
 			}
 		}
 		if err := e.asks(ctx, func() error { return e.back(ctx, row, "") }); errors.Is(err, replica.ErrElsewhere) {
@@ -725,8 +828,12 @@ func (e *Transfers) regain(ctx context.Context, t *under, meant bool, opens *boo
 		return "", true, fmt.Errorf("the node %s says that the home is there: %w", claim.Owner, replica.ErrHanded)
 	}
 	if !*opens {
-		if err := e.Homes.Keys(ctx, row.Home); err != nil {
-			return barred("nothing is here that opens the home: " + letters.Printed(err.Error()))
+		if err := e.Homes.Keys(ctx, row.Home); errors.Is(err, homes.ErrKeyless) {
+			return barred("nothing is here that opens the home")
+		} else if err != nil && !late {
+			return "", false, nil // It is asked again.
+		} else if err != nil {
+			return barred("whether what is here opens the home is not known: " + letters.Printed(err.Error()))
 		}
 		*opens = true
 	}

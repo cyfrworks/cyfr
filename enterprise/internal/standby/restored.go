@@ -127,16 +127,29 @@ func (e *Standbys) stood(ctx context.Context, t *under, row store.Stand, is rest
 	if gone && !word {
 		return fmt.Errorf("hostd.db was put back, and by then this node had begun to take away what it had of the home, which it does not open any more: %s. `cyfr-hostd standby clear %s` takes away the rest, or has the home be barred here where what opens it is here still", is.Why, row.Home)
 	}
+	mine := is.What == restored.Unclear && is.Node == e.self
+	keyless := false
+	if mine {
+		var err error
+		if keyless, err = e.keyless(ctx, row.Home, here); err != nil && !word && is.Standby == "" {
+			return fmt.Errorf("hostd.db was put back, and %w: %s. `cyfr-hostd standby clear %s` has the home be this node's, and barred, and takes nothing of it away", err, is.Why, row.Home)
+		}
+		// By its operator's word it is barred all the same, and nothing of it goes.
+	}
+	if keyless && !word && is.Standby == "" {
+		return fmt.Errorf("hostd.db was put back, to before this node had what opens the home: %s. The node %s had the home before, and may have that still: `cyfr-hostd standby clear %s` here, and `cyfr-hostd node unbar %s` there, have it be had back there", is.Why, row.Primary, row.Home, row.Home)
+	}
 	// ours has the home be this node's, and be barred: what is here of it is from before.
 	ours := func(why string) error {
-		if gone {
+		if gone || keyless {
 			// The rest goes first, unless what opens the home is here still. A home of which something
 			// is left is this node's own once the standby is over, and to remove it would be to delete
-			// what object storage has of it.
+			// what object storage has of it. Nor is it to open by keys that a teller makes where it
+			// finds none.
 			err := e.Homes.Withdraw(ctx, row.Home, homes.Had{Node: row.Primary, Opening: max(row.Covers, 1)})
 			if err == nil {
 				row.State, row.Pinned = store.StandbyCleared, ""
-				return e.ends(t, row, why+". This node had begun to take away what it had of it, and has nothing of it any more")
+				return e.ends(t, row, why+". Nothing was here that opens the home, and what there was of it is gone")
 			}
 			if !errors.As(err, new(*homes.Unanswered)) {
 				return fmt.Errorf("not all that this node made for the home is gone: %w", err)
@@ -171,12 +184,15 @@ func (e *Standbys) stood(ctx context.Context, t *under, row store.Stand, is rest
 	case restored.Unclear:
 		if !word {
 			more := ""
-			if is.Node == e.self {
+			switch {
+			case is.Standby != "":
+				more = fmt.Sprintf("The node %s stands by for it by now, and may alone have what its teller kept last: `cyfr-hostd standby takeover %s`, typed there, has it open there. If that is refused there, or that machine is gone for good: ", is.Standby, row.Home)
+			case mine:
 				more = fmt.Sprintf("`cyfr-hostd standby takeover %s` has it open here, if this node took it over. Else ", row.Home)
 			}
 			return fmt.Errorf("hostd.db was put back, and whose the home is by now is not to be told: %s. %s`cyfr-hostd standby clear %s` has this node stand by for it no more", is.Why, more, row.Home)
 		}
-		if is.Node == e.self {
+		if mine {
 			return ours("by its operator's word, since hostd.db was put back: " + is.Why)
 		}
 	}
@@ -189,6 +205,22 @@ func (e *Standbys) stood(ctx context.Context, t *under, row store.Stand, is rest
 	return e.leaves(ctx, t, row, putBack+is.Why)
 }
 
+// keyless is whether a home that is here as one that this node stands by for has nothing here that
+// opens it: what its teller keeps had not come.
+func (e *Standbys) keyless(ctx context.Context, home string, here store.State) (bool, error) {
+	if here != store.Standby {
+		return false, nil
+	}
+	_, err := e.Homes.Holds(ctx, home)
+	if errors.Is(err, homes.ErrKeyless) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("whether what is here opens the home is not known: %w", err)
+	}
+	return false, nil
+}
+
 // again has a home be open here that this node took over before hostd.db was put back, by its
 // operator's word that it did: its claim names this node, and nothing else says so.
 func (e *Standbys) again(ctx context.Context, t *under, row store.Stand) error {
@@ -197,8 +229,10 @@ func (e *Standbys) again(ctx context.Context, t *under, row store.Stand) error {
 		return err
 	}
 	here := e.Homes.As(row.Home)
-	gone := here == "" || here == store.Removed
-	if is.What != restored.Unclear || is.Node != e.self || claim.Retired || claim.OfferedTo != "" || gone {
+	keyless, unread := e.keyless(ctx, row.Home, here)
+	// As with every takeover: what opens the home is here, and no other node has a later one.
+	lacks := keyless || unread != nil || here == "" || here == store.Removed || is.Standby != ""
+	if is.What != restored.Unclear || is.Node != e.self || claim.Retired || claim.OfferedTo != "" || lacks {
 		if err := e.settles(ctx, t, row, false); err != nil {
 			return err
 		}

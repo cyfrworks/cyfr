@@ -294,6 +294,10 @@ declared and does not open here, and is named. That node is asked whether it has
 once or as cyfr-hostd is started again: ` + "`transfer list`" + ` says what it waits for, and how
 the home opens here again. Named by itself a home that is closed is asked for too.
 
+A home that is this node's, and that nothing here opens, stays barred, and is named with
+what leads out of that. It holds up no other. Nor does one whose restore cannot be
+declared for a reason of its own: the others are, and that one is named, and waits.
+
 Held are the homes that ` + "`node bar`" + ` barred, and every home of a hostd.db that was
 put back, one too that was on its way to another node: it is on it still, and this
 is run if it stays. Held too is the trust in every node that such a hostd.db names: one
@@ -320,7 +324,8 @@ first.
 
 --on-disk is for deleting what is here before a snapshot is put back. It goes by what is
 on the disk alone, so it answers where hostd.db is damaged or gone too. It prints what is
-beside hostd.db as well, and "-" for each hostname. It is no list for a snapshot.
+beside hostd.db and beside each home's folders as well, and "-" for each hostname. It is
+no list for a snapshot.
 
 --null prints the paths alone, each ended by a NUL, as xargs -0 reads them. A path may have a
 space in it, so nothing else is to be cut into words. --json prints the same for a program.`,
@@ -496,6 +501,12 @@ The same is asked where this node was put back to before it had what opens the h
 has handed it on since: the other node opens it by what was sent, and this one cannot. It
 is for where that machine is gone for good. The home is barred here then: a later backup
 may have what opens it, and ` + "`home remove`" + ` takes it away.
+
+On the node that the home was to come to, once it was handed over, the other node is asked
+first whether it has the home still. If it does, it has it back. If it says that it does
+not, nothing is done: what was sent here may be the last that opens the home, which stays here. If it says nothing within 15 seconds, the hostname or --yes is asked for in
+the same way. What is given up by that is said before: the home is barred here, and opens
+nowhere if the other node has nothing of it either.
 
 ` + "`transfer list`" + ` says what a transfer waits for. A home that the other node took over, or
 that went there long ago, has a transfer by itself where that node says that it has

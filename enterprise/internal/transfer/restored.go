@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
-	"github.com/cyfrworks/cyfr/enterprise/internal/letters"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/restored"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
@@ -70,6 +69,15 @@ func (e *Transfers) settles(ctx context.Context, t *under, row store.Transfer, w
 	}
 	next := row
 	next.Restored = store.Known
+	if back, err := e.cameBack(ctx, row); err != nil {
+		return "", err
+	} else if back {
+		// It was being taken away as the backup was made, and has come back since. Nobody takes it
+		// away by the word from before, and it opens by a restore, as any home that was put back.
+		e.since(row, "hostd.db was put back to when what was here of the home was being taken away, and the home is this node's by its claim")
+		next.State = store.TransferDone
+		return IsBarred, e.barred(ctx, t, next)
+	}
 	switch is.What {
 	case restored.Ours:
 		// What this node wrote to hand the home over may be on its way still.
@@ -102,6 +110,11 @@ func (e *Transfers) settles(ctx context.Context, t *under, row store.Transfer, w
 		}
 		return "", replica.ErrHanded
 	case restored.Coming:
+		if is.Standby != "" && here == store.Moving && !word {
+			// It would open by itself. It has been open here since the backup, and another node
+			// stands by for it by now.
+			return "", fmt.Errorf("hostd.db was put back, and %s. The node %s stands by for the home by now, and may alone have what its teller kept last: `cyfr-hostd standby takeover %s`, typed there, has it open there. If that is refused there, or that machine is gone for good: `cyfr-hostd transfer abandon %s` ends the transfer, and says what becomes of the home here", is.Why, is.Standby, row.Home, row.ID)
+		}
 		return e.comes(ctx, t, row, is, here, word)
 	case restored.Elsewhere:
 		if row.To != e.self {
@@ -160,6 +173,23 @@ func (e *Transfers) settles(ctx context.Context, t *under, row store.Transfer, w
 	return e.ends(ctx, t, next, here, as)
 }
 
+// cameBack is whether the home was being taken away here, is this node's by its claim all the same, and
+// what opens it is here.
+func (e *Transfers) cameBack(ctx context.Context, row store.Transfer) (bool, error) {
+	if left, err := e.isLeft(row.Home); err != nil || !left {
+		return false, err
+	}
+	claim, _, err := e.Group.Claim(ctx, row.Home)
+	if err != nil || claim == nil || claim.Retired || claim.Owner != e.self || claim.OfferedTo != "" {
+		return false, err
+	}
+	err = e.Homes.Keys(ctx, row.Home)
+	if errors.Is(err, homes.ErrKeyless) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // comes is of a home that its claim offers to this node, or names it for: the transfer goes on
 // where its teller has what that needs, or gets it by what the other node sent. It is opened by
 // what object storage has of it then, as any home that comes.
@@ -196,19 +226,25 @@ func (e *Transfers) comes(ctx context.Context, t *under, row store.Transfer, is 
 			return NotHere, err
 		}
 		next.State = store.TransferDone
-		return IsBarred, e.barred(ctx, t, next)
+		return Keyless, e.barred(ctx, t, next)
 	case mine:
-		// It has been open here since the backup, and its teller had what is not here any more.
-		e.since(row, "hostd.db was put back since, and the home is this node's by its claim. A backup from before it came has nothing that opens it")
+		// It has been open here since the backup.
 		next.State = store.TransferDone
+		why, told := "hostd.db was put back since, and the home is this node's by its claim", IsBarred
 		if here != store.Moving {
+			e.since(row, why)
 			return Stays, e.is(t, next, e.Rows.MoveTransfer)
 		}
-		// The node that had it may have been put back too, and have what opens it by that.
-		if err := e.lacks(ctx, row.Home, row.From); err != nil {
-			return "", err
+		if err := e.Homes.Keys(ctx, row.Home); errors.Is(err, homes.ErrKeyless) {
+			// Its teller had what is not here any more. The node that had it may have been put back
+			// too, and have what opens it by that.
+			why, told = why+". A backup from before it came has nothing that opens it", Keyless
+			if err := e.lacks(ctx, row.Home, row.From); err != nil {
+				return "", err
+			}
 		}
-		return IsBarred, e.barred(ctx, t, next)
+		e.since(row, why)
+		return told, e.barred(ctx, t, next)
 	}
 	return "", fmt.Errorf("hostd.db was put back, and %s: what is here does not open it, since the key to what the node %s sent was made after the backup, or that node is not heard here. `cyfr-hostd node trust` has it be heard, and `cyfr-hostd transfer abandon %s` gives the home back to it", is.Why, row.From, row.ID)
 }
@@ -376,7 +412,8 @@ func (e *Transfers) asksOf(home store.Home) (asked bool, err error) {
 // confirms answers the node that asks whether this one has a home that is this one's by its
 // claim: it has if the home has been open here, by that opening or a later one, and what opens it
 // is here still. One that is on its way here, or that this node stands by for, may be yet, and is
-// not answered before that. Of one that is another's by now it says nothing. What it answered
+// not answered before that. Of one that is another's by now it says nothing. Of one that it offers to
+// the node that asks it says whether it could have it back, if that is what is asked. What it answered
 // before is not what counts, but what is so now.
 func (e *Transfers) confirms(id, from string, asked *said, there []string) error {
 	row := store.Transfer{ID: id, Home: asked.Home, Host: asked.Host, From: from, To: e.self}
@@ -389,7 +426,7 @@ func (e *Transfers) confirms(id, from string, asked *said, there []string) error
 		return err
 	}
 	yes, why := int64(0), "nothing of the home is there"
-	if claim != nil && claim.Owner == e.self && claim.OfferedTo == from {
+	if claim != nil && claim.Owner == e.self && claim.OfferedTo == from && asked.KID == "" {
 		why = "the home is offered to the node that asks, and opens for nobody else"
 	} else if i := slices.IndexFunc(rows, func(home store.Home) bool { return home.ID == row.Home }); i >= 0 {
 		home := rows[i]
@@ -402,8 +439,11 @@ func (e *Transfers) confirms(id, from string, asked *said, there []string) error
 			if errors.Is(err, homes.ErrAwake) {
 				return nil // It is asked again.
 			}
+			if err != nil && !errors.Is(err, homes.ErrKeyless) {
+				return fmt.Errorf("whether what is here opens the home %s is not known, and another node asks: %w", home.ID, err)
+			}
 			if yes = home.Generation; err != nil {
-				yes, why = 0, "nothing that opens the home is there: "+letters.Printed(err.Error())
+				yes, why = 0, "nothing that opens the home is there"
 			}
 		case home.State == store.Moving || home.State == store.Standby:
 			return nil
@@ -466,6 +506,12 @@ func (e *Transfers) here(home string) (store.State, error) {
 	return "", err
 }
 
+// isLeft is whether the home was being taken away here, and something of it is here still.
+func (e *Transfers) isLeft(home string) (bool, error) {
+	rows, err := e.Rows.Homes()
+	return slices.ContainsFunc(rows, func(row store.Home) bool { return row.ID == home && row.State == store.Removed }), err
+}
+
 // ends has the transfer be over, and the home be as it is said, if it is here. It is what the
 // operator is told of that.
 func (e *Transfers) ends(ctx context.Context, t *under, row store.Transfer, here store.State, as homes.Stays) (told string, err error) {
@@ -478,6 +524,9 @@ func (e *Transfers) ends(ctx context.Context, t *under, row store.Transfer, here
 		}
 		if as == homes.Barred {
 			return NotOurs, nil
+		}
+		if err := e.Homes.Keys(ctx, row.Home); errors.Is(err, homes.ErrKeyless) {
+			return Keyless, nil
 		}
 		return IsBarred, nil
 	}
@@ -627,8 +676,9 @@ func (e *Transfers) lost(about, to string, asked *said) error {
 // Abandons is Abandon on a node where no transfer goes on, since hostd.db was put back and
 // homes are held yet: one whose files are lost can be declared no more, and is not removed
 // while it is on its way. A home that stays is held as before. One that was handed over since
-// is held no more, and that is replica.ErrHanded still.
-func Abandons(ctx context.Context, config Config, id string) (is string, err error) {
+// is held no more, and that is replica.ErrHanded still. No other node is heard then, so what is asked
+// for with Unmeant is so each time without meant.
+func Abandons(ctx context.Context, config Config, id string, meant bool) (is string, err error) {
 	e := still(config)
 	defer e.end()
 	e.rests = true
@@ -641,7 +691,7 @@ func Abandons(ctx context.Context, config Config, id string) (is string, err err
 		return "", e.over(id)
 	}
 	e.under[id] = &under{Transfer: rows[i], at: make(chan struct{}, 1), stirred: make(chan struct{}, 1)}
-	if is, err = e.Abandon(ctx, id, false); errors.Is(err, replica.ErrHanded) {
+	if is, err = e.Abandon(ctx, id, meant); errors.Is(err, replica.ErrHanded) {
 		err = fmt.Errorf("%w. No restore waits for it any more", err)
 	}
 	return is, err
