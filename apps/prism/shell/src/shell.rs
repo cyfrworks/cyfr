@@ -11,12 +11,14 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use prism_host::assets::DESK_CACHE_BYTES;
+use prism_host::bridge::Reply;
 use prism_host::catalog::Catalog;
 use prism_host::commands::{Command, MAIN, SYSTEM};
 use prism_host::keys::Presence;
 use prism_host::lock::Keys;
 use prism_host::outside::{Alarm, Clock as _, Millis, Now, SystemClock, SystemDraw};
-use prism_host::realm::{Act, Homes};
+use prism_host::prima::GateRejection;
+use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
 use prism_host::signin::{Pending, SignIn};
 use prism_host::transport::{Program, Telling};
@@ -186,6 +188,21 @@ impl Shell {
         self.carry_all();
     }
 
+    /// Does for `asker` what takes its time, off the thread that carries the
+    /// acts out, and tells the host what it came to.
+    pub(crate) fn answer(
+        &self,
+        asker: Asker,
+        work: impl FnOnce() -> Result<Reply, GateRejection> + Send + 'static,
+    ) {
+        let app = self.app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let came = work();
+            let shell = app.state::<Self>();
+            shell.with(|homes, _| homes.replied(asker, came));
+        });
+    }
+
     /// The person quits, or there is no window to be had.
     pub fn quit(&self, code: i32) {
         self.quit.store(true, Ordering::Release);
@@ -248,7 +265,7 @@ impl Shell {
             Act::EndPrompt(decision) => self.presence.end(decision),
             Act::Redeem(code) => self.network.redeem(code),
             Act::SignIn(act) => account::carry(self, act),
-            Act::Provider(page) => grants::provider(self, &page),
+            Act::Provider(page) => grants::provider(&page),
             Act::NotFinished => grants::not_finished(self),
             Act::Mismatch { home, older } => homes::mismatch(self, &home, older),
             Act::Revoked { home, reason } => homes::revoked(self, &home, &reason),
@@ -264,7 +281,7 @@ impl Shell {
             Act::Agreed { asker } => save::agreed(self, asker),
             Act::GiveUp { asker } => save::give_up(self, asker),
             Act::Compose { asker, .. } => {
-                self.with(|homes, _| homes.replied(asker, Err(Fault::NotGranted)));
+                self.with(|homes, _| homes.replied(asker, Err(Fault::NotGranted.rejection())));
             }
             // What waits for it waits on, and is tried again once the program
             // is woken.

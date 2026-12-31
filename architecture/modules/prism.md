@@ -569,6 +569,8 @@ A browser session alone signs nothing.
 
 No host reads the clipboard for the application. A picked file's bytes go to the application; its path does not. An address that is not a plain `https` (or loopback `http`) page, or that carries credentials, is `malformed`.
 
+What the device itself did not do is refused as `unavailable`, by a reason and in words of that host's own: `not_opened` where the native host found no browser that takes the address. The native host calls the opener and registers it nowhere: registered, it would run a script in every document.
+
 ### 4.11 Assets
 
 Every picture, model, and texture a canvas shows is an asset of its thread, reached only as `(thread, blob)`, where `blob` is its content hash ([canvas.md](canvas.md) §4.11). The application asks its host by `asset(thread, blob)`.
