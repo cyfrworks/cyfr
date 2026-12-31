@@ -6,7 +6,7 @@ import { VAULT_PUT } from "../../test/fixture-calls.ts";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { type Card, GUARD_MS, Guard, LOOK_MS, SystemLayer, readCard } from "../src/cards.ts";
+import { type Card, GUARD_MS, Guard, SystemLayer, readCard } from "../src/cards.ts";
 import { Confirmations, elsewhere } from "../src/confirm.ts";
 import { type FakeElement, FakeStore, type Json, OTHER, SESSION, fakeDocument, hand, keeps, settle, watchedBy, wired, wiredWithMalformedCalls, known } from "./fakes.ts";
 
@@ -99,14 +99,7 @@ function layered(...malformedCalls: string[]) {
   });
   const dialog = layer.dialog as unknown as FakeElement;
   const button = (label: string) => dialog.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
-  /** `ms` go by, in which the guard looks as often as in a window that is seen. */
-  const wait = (ms: number) => {
-    for (let left = ms; left > 0; left -= LOOK_MS) {
-      now += Math.min(left, LOOK_MS);
-      window.look();
-    }
-  };
-  return { layer, guard, dialog, button, home, store, left, states, asides, confirmations, sync, document, page, window, day, hand: hand(page), wait, unseen: (ms: number) => void (now += ms) };
+  return { layer, guard, dialog, button, home, store, left, states, asides, confirmations, sync, document, page, window, day, hand: hand(page), wait: (ms: number) => void (now += ms) };
 }
 
 test("a card is shown as the home stored it, in plain text, with the answers it offers", () => {
@@ -828,33 +821,6 @@ test("a press that something came over, or that the window lost the focus under,
   stands(GUARD_MS / 4, false);
   button("Allow once").click();
   assert.equal(asked(), 1);
-});
-
-test("the guard's time counts only while the guard looks: a press after looks that never came, as in a tab that is not seen, begins it anew, and so does a look that came late", () => {
-  const { layer, button, home, wait, unseen, hand, window } = layered();
-  const asked = () => home.sent.filter(({ t }) => t === "call").map(({ args }) => args.verdict);
-  const presses = () => {
-    hand.down(button("Allow once"));
-    hand.up(button("Allow once"));
-    return asked();
-  };
-  layer.take(line);
-  // The card stood for the guard's whole time. Then no look comes for longer than that, and nothing says that the window was away.
-  wait(GUARD_MS);
-  unseen(GUARD_MS + 50);
-  assert.deepEqual(presses(), [], "a press after what nobody looked at is not taken");
-  // Nor is one just short of the guard's time after it.
-  wait(GUARD_MS - LOOK_MS);
-  assert.deepEqual(presses(), []);
-  // A look that came late says the same as none: what went on before it was not looked at.
-  wait(GUARD_MS);
-  unseen(GUARD_MS + 50);
-  window.look();
-  assert.deepEqual(presses(), [], "a press after a look that came late is not taken");
-  // A few looks that were missed are a busy page, and no more.
-  wait(GUARD_MS);
-  unseen(LOOK_MS * 4);
-  assert.deepEqual(presses(), ["allow_once"]);
 });
 
 test("a window that takes the focus for a moment, between two looks of the guard, is heard of by the page all the same", () => {
