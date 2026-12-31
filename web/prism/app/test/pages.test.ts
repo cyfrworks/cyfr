@@ -5,7 +5,7 @@
 // what each button asks the home for, and what is never on a screen.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 
 import { APPEARANCE_PATH, Appearance } from "../src/appearance.ts";
@@ -32,6 +32,7 @@ import { ME, OTHER_PERSON, RUN, reads } from "../../kernel/test/stub-roster.ts";
 import { fixtureDigest, fixtureId, idAt } from "../../test/fixture-names.ts";
 import { type Choice, titled } from "../../shared/src/names.ts";
 import { FakeKernel, refusal } from "./home.ts";
+import { later } from "./canvas.ts";
 import { Page, comesToFront, happens, page, settle } from "./page.ts";
 
 /** What a thread's page asks of the list above it, where nothing is asked. */
@@ -102,6 +103,9 @@ function chooses(made: Page, legend: string, which: "all" | "only" | "", names: 
   }
 }
 
+/** What it comes to that someone is added to a shared thread, and that they leave it. */
+const [ADDS, LEAVES] = [words("shared_thread.add").sentence, words("shared_thread.remove").sentence];
+
 /** The part `label` of a row, which is one a person can see. */
 function partIn(row: Page, label: string): Page {
   const part = row.tagged("input", "select", "textarea").find((one) => one.getAttribute("aria-label") === label);
@@ -141,9 +145,11 @@ async function rowsOf(made: Page, legend: string, adds: string, filled: Record<s
   return field.classed("filled-row");
 }
 /** Presses a button that asks to be pressed again. */
-async function twice(on: Page, label: string): Promise<void> {
+async function twice(on: Page, label: string, asks?: string): Promise<void> {
   on.button(label).click();
-  on.button(`${label}: press again`).click();
+  // One that asks something else than its label looks first.
+  if (asks !== undefined) await settle();
+  on.button(`${asks ?? label}: press again`).click();
   await settle();
 }
 
@@ -3451,6 +3457,39 @@ test("a thread is said in, its cards read and answered where they were put, its 
   assert.equal(kernel.reading.size, 0);
 });
 
+test("the panel of a thread closes once it was renamed, and stays open where that was refused or its person closed it and went on", async () => {
+  const { ground: on } = await ground();
+  let answer = later<Error | undefined>();
+  const made = await shown(threadView(on, { title: "Plans", known() {}, changed() {}, async update() {
+    const refused = await answer.promise;
+    if (refused) throw refused;
+  } }, THREAD));
+  const manage = made.classed("manage")[0] as Page & { open: boolean };
+  const [summary, name, body] = [manage.tagged("summary")[0], manage.tagged("input")[0], made.tagged("textarea")[0]] as [Page, Page, Page];
+  const renames = () => {
+    answer = later();
+    manage.open = true;
+    name.value = "Garden";
+    name.focus();
+    manage.button("Rename").click();
+  };
+  renames();
+  answer.resolve(refusal("unavailable", "Your CYFR is out of reach."));
+  await settle();
+  assert.deepEqual([manage.open, manage.classed("trouble")[0]?.textContent], [true, "Your CYFR is out of reach."]);
+  renames();
+  assert.equal(manage.open, true);
+  answer.resolve(undefined);
+  await settle();
+  assert.deepEqual([manage.open, document.activeElement], [false, summary]);
+  renames();
+  manage.open = false;
+  body.focus();
+  answer.resolve(undefined);
+  await settle();
+  assert.deepEqual([manage.open, document.activeElement], [false, body]);
+});
+
 test("files that were attached and not sent are attached still when their person comes back, and are sent with the words", async () => {
   const { ground: on, kernel } = await ground({ "message.send": { sent: { message: "m9", seq: 9, thread: THREAD } } });
   const desk = new Drafts(kernel.as).at(THREAD);
@@ -3522,7 +3561,7 @@ test("whoever is seated or unseated by the person themselves is told to the list
   manage.dispatch("toggle");
   for (let turn = 0; turn < 3; turn++) await settle();
   // What it comes to is said before it is done.
-  assert.match(manage.textContent, /Whoever leaves or is removed: They read nothing said there after this, and what they share with this thread ends for good\. What they said stays\./);
+  assert.ok(manage.textContent.includes(`Whoever leaves or is removed: ${LEAVES}`));
   await twice(manage, "Remove");
   await settle();
   assert.deepEqual([kernel.asked("shared_thread.remove"), changes], [[{ thread: SHARED, person: OTHER_PERSON }], [{}]]);
@@ -3560,7 +3599,11 @@ test("someone is added to a group by what they are called, of those who are not 
   everyone.people[2] = { person: EVE, name: "eve" };
   await on.people.refresh();
   assert.deepEqual([words(), who.value], [["Choose one", "@eve"], EVE]);
+  // What it comes to is asked first, at the button, with who it is.
   manage.button("Add someone").click();
+  await settle();
+  assert.deepEqual([manage.classed("asks")[0]?.textContent, kernel.asked("shared_thread.add")], [`Add @eve: press again${ADDS}`, []]);
+  manage.button("Add @eve: press again").click();
   for (let turn = 0; turn < 5; turn++) await settle();
   assert.deepEqual([kernel.asked("shared_thread.add"), changes, words(), who.value], [[{ thread: SHARED, person: EVE }], [{}], ["Nobody is left to add."], ""]);
 
@@ -3873,8 +3916,7 @@ test("whoever was chosen and cannot be any more is not added, and is asked for a
   assert.deepEqual([trouble(), kernel.asked("shared_thread.add")], ["Whoever you chose cannot be chosen any more. Choose again.", []]);
   everyone.people = here;
   await on.people.refresh();
-  add.click();
-  await settle();
+  await twice(manage, "Add someone", "Add @eve");
   assert.deepEqual(kernel.asked("shared_thread.add"), [{ thread: SHARED, person: EVE }]);
 });
 
@@ -3933,9 +3975,11 @@ test("nobody is added while who sits in a thread is read again, and who was chos
   const [who, add] = [manage.tagged("select")[0] as Page, manage.button("Add someone")];
   const words = () => who.tagged("option").map((option) => option.textContent);
   const presses = async () => {
-    // A press that a browser would not let through comes to nothing either.
-    add.dispatch("click");
-    await rests();
+    // A press that a browser would not let through comes to nothing either, and nor does the one after it.
+    for (let times = 0; times < 2; times++) {
+      add.dispatch("click");
+      await rests();
+    }
   };
   const opens = () => ((manage.open = true), manage.dispatch("toggle"));
   opens();
@@ -4108,9 +4152,9 @@ test("who is here to choose from is read again where it could not be", async () 
 test("an open group that is titled as a pair is called never looks like the pair", async () => {
   const { ground: on } = await ground();
   const pair = await shown(threadView(on, { kind: "pair", with: OTHER_PERSON, known() {}, changed() {}, update }, SHARED));
-  const group = await shown(threadView(on, { kind: "group", title: "@bob", known() {}, changed() {}, update }, SHARED.replace(/.$/, "1")));
+  const group = await shown(threadView(on, { kind: "group", title: "@bob", others: [OTHER_PERSON], seated: 3, known() {}, changed() {}, update }, SHARED.replace(/.$/, "1")));
   const says = (made: Page) => [made.tagged("h1")[0]?.textContent, made.classed("with")[0]?.textContent];
-  assert.deepEqual([says(pair), says(group)], [["@bob", "With @bob"], ["@bob", "Group"]]);
+  assert.deepEqual([says(pair), says(group)], [["@bob", "With @bob"], ["@bob", "Group with @bob and 1 more"]]);
 });
 
 test("an Aqua that could not answer says why, and leads to where its person puts that right", async () => {
@@ -4119,7 +4163,7 @@ test("an Aqua that could not answer says why, and leads to where its person puts
   const told = () => (made.classed("turn")[0] as Page).textContent;
   const ends = (why: string, seq: number) => kernel.says(THREAD, { turn: { id: "t", state: "failed", why } }, seq);
   ends("key_missing", 1);
-  assert.match(told(), /^Your Aqua could not answer\. There is no key here for its model\. Add one from the model’s provider, then ask again\./);
+  assert.match(told(), /^Your Aqua could not answer\. There is no key here for its model\. Add one from the model’s provider, then ask again\. A key somebody shares with you works once the model’s address is the one it is for\./);
   made.button("Add a credential").click();
   await settle();
   assert.deepEqual(kernel.hosted.at(-1), ["secret_form"]);
@@ -4132,8 +4176,37 @@ test("an Aqua that could not answer says why, and leads to where its person puts
   assert.equal(told(), "Your Aqua could not answer.");
   ends("provider_silent", 3);
   assert.equal(told(), "Your Aqua could not answer. The model’s provider did not answer. Ask again in a few minutes.");
-  kernel.says(THREAD, { turn: { id: "u", state: "working" } }, 4);
+  ends("key_elsewhere", 4);
+  assert.match(told(), /at the address you set as its base_url\. If somebody shared a key with you, they may have ended that\./);
+  kernel.says(THREAD, { turn: { id: "u", state: "working" } }, 5);
   assert.equal(told(), "Your Aqua is working…");
+});
+
+test("a question whose turn was stopped says so where it stands, whatever is asked after it and however often the thread is read", async () => {
+  const { ground: on, kernel } = await ground();
+  const asks = (nth: number, body: string) => ({ message: { id: `m${nth}`, at: nth, author: { person: ME }, body } });
+  const lines = (made: Page) => (made.classed("said")[0] as Page).children.map((line) => (line as Page).textContent.replace(/Copy$/, ""));
+  const [ONE, SCOUT] = ["Your Aqua was stopped before it answered.", "scout was stopped before it answered."];
+  const reads = () => {
+    kernel.says(THREAD, asks(1, "What is due?"), 1);
+    kernel.says(THREAD, { turn: { id: "t", state: "stopped" } }, 3);
+    kernel.says(THREAD, asks(2, "And tomorrow?"), 4);
+  };
+  const view = threadView(on, { known() {}, changed() {}, update }, THREAD);
+  const made = await shown(view);
+  kernel.says(THREAD, asks(1, "What is due?"), 1);
+  kernel.says(THREAD, { turn: { id: "t", state: "working" } }, 2);
+  assert.deepEqual(lines(made), ["What is due?"]);
+  reads();
+  kernel.says(THREAD, { turn: { id: "u", state: "working" } }, 5);
+  assert.deepEqual([lines(made), made.classed("turn")[0]?.textContent], [["What is due?", ONE, "And tomorrow?"], "Your Aqua is working…"]);
+  kernel.says(THREAD, { turn: { id: "u", state: "stopped", member: "scout" } }, 6);
+  assert.deepEqual([lines(made), made.classed("turn")[0]?.textContent], [["What is due?", ONE, "And tomorrow?", SCOUT], ""]);
+  view.end?.();
+  // Its person comes back: the home says of each turn how it changed last, at its place.
+  const again = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
+  reads();
+  assert.deepEqual(lines(again), ["What is due?", ONE, "And tomorrow?"]);
 });
 
 test("who answers next in the thread of one of the crew is said by how they stand now, and an old answer only says who gave it", async () => {
@@ -6350,6 +6423,12 @@ test("a form that closes under a card of the kernel's, or behind another window,
     comesToFront(true);
     assert.equal(document.activeElement, isElsewhere ? other : summary);
   }
+});
+
+test("nothing of the application moves the focus but by the one way that leaves it with whoever has it", () => {
+  const src = new URL("../src/", import.meta.url);
+  const moves = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".ts") && /\.focus\(/.test(readFileSync(new URL(file, src), "utf8")));
+  assert.deepEqual(moves, ["dom.ts"]);
 });
 
 const details: [string, string, (on: Ground) => View, string][] = [

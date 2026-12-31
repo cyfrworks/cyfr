@@ -921,7 +921,7 @@ export function pickers(label: string, choices: Choices): Omit<Control, "read" |
       return button(`${words} ×`, () => {
         chosen = chosen.filter((other) => other !== of);
         show();
-        one.element.querySelector("select")?.focus();
+        focuses(one.element.querySelector("select"));
       }, { "aria-label": `Take ${words} off` });
     }));
   };
