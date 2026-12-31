@@ -21,6 +21,9 @@ unsafe extern "C" {
 const AT_FDCWD: c_int = -100;
 const RENAME_NOREPLACE: c_uint = 1;
 
+/// What a disk without links answers: `EPERM`, `ENOSYS` or `EOPNOTSUPP`.
+pub const NO_LINKS: &[i32] = &[1, 38, 95];
+
 #[expect(unsafe_code, reason = "std has no rename that replaces nothing")]
 pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
     let from = CString::new(from.as_os_str().as_bytes())?;

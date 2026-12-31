@@ -13,6 +13,9 @@ unsafe extern "C" {
 
 const RENAME_EXCL: c_uint = 4;
 
+/// What a disk without links answers: `ENOTSUP`.
+pub const NO_LINKS: &[i32] = &[45];
+
 #[expect(unsafe_code, reason = "std has no rename that replaces nothing")]
 pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
     let from = CString::new(from.as_os_str().as_bytes())?;
