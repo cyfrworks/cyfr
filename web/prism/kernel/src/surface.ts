@@ -56,13 +56,13 @@ const STANDS: Record<HomeRow["state"], string> = {
 
 /** What there is to say of a home beside that, by its name, and what its person can do from here where that is not to open it. */
 const NOTES: Record<string, [said: string, does?: "again" | "browser" | "open"]> = {
-  waits: ["It waits for you to let this computer in."],
+  waits: ["It waits for you to let this computer in.", "browser"],
   later: ["It cannot let this computer in now, and is asked again."],
   untrusted: ["Its certificate is none that this computer trusts, so nothing is sent there."],
   refused: ["It did not let this computer in.", "again"],
   ended: ["It lets this computer in no more.", "again"],
   no_home: ["What answers there is no CYFR.", "again"],
-  other_directory: ["Whoever uses it has their account elsewhere. This app cannot sign in there.", "again"],
+  other_directory: ["Whoever uses it has their account elsewhere. This app cannot sign in there.", "browser"],
   app_older: ["This app is older than it. Update this app.", "browser"],
   home_older: ["It is older than this app. Update it with “cyfr update”, where it runs.", "browser"],
   unlike: ["It and this app do not match. Update both.", "browser"],
@@ -270,13 +270,14 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       const says = (of as { says?: string } | undefined)?.says;
       const key = (label: string, act: Act) => goes(mine, form, label, does(act));
       const browser = () => key("Open in browser", { browse: { home } });
-      const opens = may === "open" ? [key("Open again", { show: { home } }), browser()] : [may === "browser" ? browser() : may === "again" ? key("Ask again", { add: { address: origin } }) : said ? "" : shown ? el("p", {}, "Open now") : key("Open", { show: { home } })];
+      const opens = may === "open" ? [key("Open again", { show: { home } }), browser()] : [may === "browser" ? browser() : may === "again" ? key("Ask again", { add: { address: origin } }) : said ? "" : shown ? el("p", { class: "now" }, "Open now") : key("Open", { show: { home } })];
       const called = line({ required: "", maxlength: "80", value: name });
       return el("div", { class: "row" },
         el("p", {}, el("strong", {}, name), ` ${origin}`, said ? "" : `, ${[STANDS[state], waiting > 0 && `${waiting} waiting for you`].filter(Boolean).join(", ")}`, ...(said ? [el("br"), said, ...(says ? [" It says: ", el("q", {}, says)] : [])] : [])),
-        ...opens,
-        guard.button("Rename", () => aside(mine, form, again, `Rename ${quoted(name)}`, "", [field("Its name in this app", called)], () => does({ rename: { home, name: called.value.trim() } }), "Save", "Cancel")),
-        guard.button("Remove", () => aside(mine, form, again, `Remove ${quoted(name)} from this app?`, "Nothing in it changes. It lists this computer under Security until you remove it there.", [], () => does({ remove: { home } }), "Remove", "Keep")));
+        el("div", { class: "beside" },
+          ...opens,
+          guard.button("Rename", () => aside(mine, form, again, `Rename ${quoted(name)}`, "", [field("Its name in this app", called)], () => does({ rename: { home, name: called.value.trim() } }), "Save", "Cancel")),
+          guard.button("Remove", () => aside(mine, form, again, `Remove ${quoted(name)} from this app?`, "Nothing in it changes. It lists this computer under Security until you remove it there.", [], () => does({ remove: { home } }), "Remove", "Keep"))));
     };
     /** Why it is locked, where that is the keyring: the system's own window for it may have been put away, and a press asks for it again. */
     const keyring = page.homes.some(({ state }) => state === "key_locked") ? [el("div", { class: "row" }, el("p", {}, KEYRING_LOCKED), goes(mine, form, "Unlock keyring", { page: "homes", act: { unlock: {} } }))] : [];

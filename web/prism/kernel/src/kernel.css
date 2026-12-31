@@ -8,6 +8,8 @@
   --quiet: light-dark(#5d6068, #a3a6ad);
   --line: light-dark(#d9d7d0, #383b41);
   --accent: light-dark(#1f5fd1, #8db3ff);
+  --unread: light-dark(#e3e7f0, #2c313b);
+  --unread-ink: light-dark(#3f4553, #c5cad4);
   font: 15px/1.45 system-ui, sans-serif;
 }
 html, body { height: 100%; margin: 0; }
@@ -42,6 +44,9 @@ aside q, dd, pre, .row p { white-space: pre-wrap; }
 .aside::after { height: 0; white-space: pre; }
 .row { gap: 8px; padding: 6px 0; }
 .row p { flex: 1 1 12rem; margin: 0; }
+/* What says that a CYFR is the one that is open stands where its key would, as wide as its words. */
+.row p.now { flex: none; }
+.row .beside { align-items: center; }
 h3 { margin: 16px 0 4px; font-size: 1rem; }
 main { position: relative; flex: 1; overflow: hidden; }
 iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
@@ -93,9 +98,9 @@ p.changed { font-weight: 600; border-left: 3px solid var(--accent); padding-left
 /* The answers stay in sight while what is above them scrolls: there is always something to press, and what is agreed to is read above it. */
 .answers {
   position: sticky; bottom: -20px; z-index: 1; justify-content: flex-end; gap: 8px; margin: 12px -20px -20px; padding: 8px 20px 20px;
-  background: light-dark(#ffffff, #212327);
+  border-top: 1px solid var(--line); background: light-dark(#ffffff, #212327);
 }
-/* A card that was not read to its end says so over its answers, and what approves looks as what waits does. */
+/* A card that was not read to its end says so over its answers, and what approves is plainly not to be pressed yet, and still read. */
 .answers .more { display: none; order: -1; flex-basis: 100%; min-height: 1.45em; margin: 0; text-align: right; color: var(--quiet); font-size: 0.85rem; }
 /* A card that began longer than its window keeps the line for it, so that no answer moves as the word goes. */
 [data-long] .answers .more { display: block; }
@@ -105,5 +110,5 @@ dialog.system pre { max-height: none; }
 @media (max-height: 32rem) {
   .whose, .answers { position: static; }
 }
-[data-unread] .approve { opacity: 0.45; cursor: default; }
+[data-unread] .approve { border-color: var(--line); background: var(--unread); color: var(--unread-ink); cursor: default; }
 [hidden] { display: none; }

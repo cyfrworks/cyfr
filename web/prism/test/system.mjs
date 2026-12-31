@@ -72,8 +72,12 @@ async function run(keep, pictures) {
       const dialog = [...document.querySelectorAll("dialog")].find(({ open }) => open);
       return [dialog.offsetWidth, dialog.offsetHeight, dialog.scrollWidth <= dialog.clientWidth];
     }), [WINDOW.width, WINDOW.height, true], name);
+    // A row's keys stand on one line, however many they are: none is left alone under the others.
+    assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] .row")].filter((row) => new Set([...row.querySelectorAll("button")].map((made) => Math.round(made.getBoundingClientRect().top))).size > 1).map((row) => row.innerText)), [], name);
     if (!pictures) return;
     shots++;
+    // What a guard held back has come to look itself again: nothing is pictured halfway there.
+    await call(() => Promise.allSettled(document.getAnimations().map((moving) => moving.finished)).then(() => null));
     // As it looks by day and by night.
     for (const look of ["light", "dark"]) {
       await page.devtools("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: look }] });
@@ -161,6 +165,23 @@ async function run(keep, pictures) {
   });
   const before = await stood();
   assert.equal(before[1], "", "the guard is over");
+  // What approves is read while the card is: its words stand out from it as text has to, by day and by night, and nothing of it is faded.
+  for (const look of ["light", "dark"]) {
+    await page.devtools("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: look }] });
+    await page.waitFor(PAGE, "the guard to be over", () => document.body.getAttribute("data-held") === "" && document.getAnimations().length === 0);
+    const [faded, apart] = await call(() => {
+      const light = (colour) => {
+        const [red, green, blue] = colour.match(/[\d.]+/g).slice(0, 3).map((part) => (part / 255 <= 0.03928 ? part / 255 / 12.92 : ((part / 255 + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+      };
+      const { opacity, color, backgroundColor } = getComputedStyle([...document.querySelectorAll("dialog[open] button")].find((made) => made.textContent === "Allow once"));
+      const [ink, ground] = [light(color), light(backgroundColor)];
+      return [opacity, (Math.max(ink, ground) + 0.05) / (Math.min(ink, ground) + 0.05)];
+    });
+    assert.deepEqual([faded, apart >= 4.5], ["1", true], `${look}: ${apart}`);
+  }
+  await page.devtools("Emulation.setEmulatedMedia", { features: [] });
+  await page.waitFor(PAGE, "the guard to be over", () => document.body.getAttribute("data-held") === "");
   await picture("card-long");
   await press("Allow once");
   assert.notEqual((await asked()).at(-1)[1].token, "long", "it was not read to its end");
@@ -305,8 +326,10 @@ async function run(keep, pictures) {
   const numbers = (await asked()).filter(([, { t, token }]) => t === "call" && token === "form-security").map(([, { id }]) => id);
   assert.deepEqual([numbers.length > 9, numbers], [true, [...numbers].sort((one, other) => one - other)], "each call is there before the next");
   await says({ t: "page", showing: { token: "works", seq: 30, home: alice }, page: { page: "works" } });
+  await arms("works");
   await picture("works");
   await says({ t: "page", showing: { token: "done", seq: 31, home: alice }, page: { page: "form", form: "security", accounts: "accounts.example", done: { op: "invitation.create", args: { label: "Sam" }, title: "Invite Sam", ok: { invited: { code: "K7Q2M", expires_at: Date.UTC(2027, 0, 7) } } } } });
+  await arms("done");
   await picture("invited");
   assert.deepEqual(await call(() => window.host.refused), [], "nothing the document does is against its policy");
   step("each of the kernel's forms fits the app's window, and the document's policy refuses none of it");
