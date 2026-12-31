@@ -676,8 +676,9 @@ func (e *Transfers) lost(about, to string, asked *said) error {
 // Abandons is Abandon on a node where no transfer goes on, since hostd.db was put back and
 // homes are held yet: one whose files are lost can be declared no more, and is not removed
 // while it is on its way. A home that stays is held as before. One that was handed over since
-// is held no more, and that is replica.ErrHanded still.
-func Abandons(ctx context.Context, config Config, id string) (is string, err error) {
+// is held no more, and that is replica.ErrHanded still. No other node is heard then, so what is asked
+// for with Unmeant is so each time without meant.
+func Abandons(ctx context.Context, config Config, id string, meant bool) (is string, err error) {
 	e := still(config)
 	defer e.end()
 	e.rests = true
@@ -690,7 +691,7 @@ func Abandons(ctx context.Context, config Config, id string) (is string, err err
 		return "", e.over(id)
 	}
 	e.under[id] = &under{Transfer: rows[i], at: make(chan struct{}, 1), stirred: make(chan struct{}, 1)}
-	if is, err = e.Abandon(ctx, id, false); errors.Is(err, replica.ErrHanded) {
+	if is, err = e.Abandon(ctx, id, meant); errors.Is(err, replica.ErrHanded) {
 		err = fmt.Errorf("%w. No restore waits for it any more", err)
 	}
 	return is, err

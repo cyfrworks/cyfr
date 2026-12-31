@@ -211,7 +211,7 @@ func (n *Node) Expect(ctx context.Context, is Leaving, as store.State, written f
 		return &Declined{fmt.Errorf("the home has %d MiB, and there is room for %d here", is.Bytes>>20, free>>20)}
 	}
 	if err := n.clears(ctx, is.Host); err != nil {
-		if no := new(Unanswered); errors.As(err, &no) && no.Final {
+		if no := new(Unanswered); errors.As(err, &no) && no.Final || errors.Is(err, errStands) {
 			return &Declined{err}
 		}
 		return err

@@ -391,8 +391,10 @@ func (n *Node) Create(ctx context.Context, host string) (string, error) {
 }
 
 // clears takes away what is left of the last home at host, whose name another is to have. Nobody has
-// typed that this one is to be removed: of a home that was put back to when it was being taken away,
-// what opens it may be here, and be the last. It goes by the one rule for that (mayGo).
+// typed that this one is to be removed. A home that was put back to when it was being taken away may have
+// come back since. If it is this node's by its claim it goes for no name, whatever is here of it: what
+// object storage has of it would go too, and another node or a backup may have what opens that. And of
+// any other, what opens it may be here, and be the last: it goes by the one rule for that (mayGo).
 func (n *Node) clears(ctx context.Context, host string) error {
 	left := n.leftAt(host)
 	if left == "" {
@@ -402,13 +404,25 @@ func (n *Node) clears(ctx context.Context, host string) error {
 	if err != nil {
 		return err
 	}
-	if home.told().Replicated {
-		err = home.put(ctx, []store.State{store.Removed}, func(ctx context.Context) error {
-			return n.mayGo(ctx, home, Had{Opening: max(home.told().Generation, 1)})
-		})
-		if errors.As(err, new(*Unanswered)) {
-			return fmt.Errorf("the last home at %s, %s, is not all gone here: %w. `cyfr-hostd home remove %s` takes it away for good, with what object storage has of it, if this node has it", host, left, err, left)
+	err = home.put(ctx, []store.State{store.Removed}, func(ctx context.Context) error {
+		is, _, err := home.asked(ctx)
+		if err != nil {
+			return err
 		}
+		if is.Claimed && is.What != restored.Elsewhere {
+			_, none := n.Machine.Custody(ctx, home.here())
+			return stands(host, left, is.Standby, none == nil)
+		}
+		if !is.Claimed && !home.told().Replicated {
+			return nil // It was here alone.
+		}
+		return n.mayGo(ctx, home, Had{Opening: max(home.told().Generation, 1)})
+	})
+	if errors.Is(err, errStands) {
+		return err
+	}
+	if errors.As(err, new(*Unanswered)) {
+		return fmt.Errorf("the last home at %s, %s, is not all gone here: %w. `cyfr-hostd home remove %s` takes it away for good, with what object storage has of it, if this node has it", host, left, err, left)
 	}
 	if err == nil {
 		err = n.Remove(ctx, left)
@@ -417,6 +431,22 @@ func (n *Node) clears(ctx context.Context, host string) error {
 		return fmt.Errorf("what is left of the last home at %s: %w", host, err)
 	}
 	return nil
+}
+
+// errStands is of a home at whose name no other is made: nobody had it removed.
+var errStands = errors.New("nobody had it removed")
+
+// stands is what leads out where the last home at host is this node's by its claim still, for which that
+// has the node standby stand by, or none. keys is whether what opens it is here.
+func stands(host, home, standby string, keys bool) error {
+	leads := "A backup of this node, or a node that had the home before, may have what opens it"
+	switch {
+	case keys:
+		leads = "What opens it is here: `cyfr-hostd standby list` and `cyfr-hostd transfer list` say what has it open again"
+	case standby != "":
+		leads = fmt.Sprintf("The node %s stands by for it, and may have what opens it: `cyfr-hostd standby takeover %s`, typed there, has it open there", standby, home)
+	}
+	return fmt.Errorf("the last home at %s, %s, is this node's by its claim, though not all of it is here: %w. %s. `cyfr-hostd home remove %s` takes it away for good, with all that object storage has of it", host, home, errStands, leads, home)
 }
 
 // leftAt is the home that was at host and is not all gone, or nothing.

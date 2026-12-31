@@ -1436,7 +1436,7 @@ func TestALostHomeIsWhatItIsByNowDuringTheRestoreToo(t *testing.T) {
 			if found, err := a.rows.Held(); err != nil || found.Homes != 1 {
 				t.Fatalf("a restore waits for %+v, %v", found, err)
 			}
-			told, err := Abandons(t.Context(), a.Transfers.Config, id)
+			told, err := Abandons(t.Context(), a.Transfers.Config, id, false)
 			if handed := one.told == ""; told != one.told || handed != errors.Is(err, replica.ErrHanded) || handed != (err != nil) {
 				t.Errorf("it is told %q, %v", told, err)
 			}

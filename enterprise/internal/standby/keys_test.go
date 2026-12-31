@@ -6,6 +6,7 @@ package standby
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -468,7 +469,7 @@ func TestNoHomeIsMadeInThePlaceOfOneWhoseKeysAreLeft(t *testing.T) {
 	was := b.is().Teller.Keyring
 	back()
 	claim := string(bucket.Get(claimKey(home)))
-	if _, err := b.Create(t.Context(), host); err == nil || !strings.Contains(err.Error(), "home remove "+home) || !strings.Contains(err.Error(), "nothing of it is deleted") {
+	if _, err := b.Create(t.Context(), host); err == nil || !strings.Contains(err.Error(), "home remove "+home) || !strings.Contains(err.Error(), "What opens it is here: `cyfr-hostd standby list`") {
 		t.Errorf("it is told %v", err)
 	}
 	b.has(home, store.Removed, was)
@@ -483,5 +484,111 @@ func TestNoHomeIsMadeInThePlaceOfOneWhoseKeysAreLeft(t *testing.T) {
 	}
 	if is := b.is(); is.Home != home || is.Teller.Keyring != was {
 		t.Errorf("it answers %+v, and its teller had %q", is, was)
+	}
+}
+
+// halfway is a machine on which what a teller keeps goes, and the rest of the home does not, for as long
+// as it is so.
+type halfway struct {
+	homes.Machine
+	is *atomic.Bool
+}
+
+func (h halfway) Unmake(ctx context.Context, row store.Home, disks bool) error {
+	if h.is.Load() {
+		return errors.Join(os.RemoveAll(filepath.Join(row.Folder, "teller")), errors.New("its folder home is not to be deleted"))
+	}
+	return h.Machine.Unmake(ctx, row, disks)
+}
+
+// What this node had made for a home that did not come was half gone as it was backed up, its keys first.
+// The home came since, and the other node stands by for it, with all that opens it. This one is put back.
+// By its claim the home is this node's, and nothing here opens it. It goes for no other home at its name,
+// made here or coming here, and nor does what object storage has of it: the other node is named, and has
+// the home open there.
+func TestAHomeWhoseKeysAreElsewhereGoesForNoName(t *testing.T) {
+	t.Parallel()
+	for name, comes := range map[string]bool{"home create": false, "another home comes at the name": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := two(t)
+			keyring := a.is().Teller.Keyring
+			half := new(atomic.Bool)
+			b.change = func(config *homes.Config, _ *Config) { config.Machine = halfway{config.Machine, half} }
+			b.again()
+			free := holds(bucket, func(method, key string, _ []byte) bool {
+				return method == http.MethodPut && strings.HasPrefix(key, "transfers/") && strings.HasSuffix(key, "/bundle")
+			})
+			first, err := a.transfers.Begin(t.Context(), home, b.key.ID(), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "it has made its key", func() bool { rows, err := b.rows.Transfers(); return err == nil && len(rows) == 1 && rows[0].KID != "" }, b)
+			half.Store(true)
+			if _, err := b.transfers.Abandon(t.Context(), first, false); err == nil {
+				t.Fatal("it is all gone")
+			}
+			back := b.backup()
+			half.Store(false)
+			free()
+			b.again()
+			eventually(t, "it is over", func() bool {
+				rows, err := a.rows.Transfers()
+				return err == nil && b.state(home) == "" && rows[0].State.Finished() && a.state(home) != store.Moving
+			}, a, b)
+			a.is()
+			if _, err := a.transfers.Begin(t.Context(), home, b.key.ID(), false); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "it came", func() bool { return b.state(home) == store.Open && a.state(home) == "" }, a, b)
+			if err := b.Appoint(t.Context(), home, a.key.ID()); err != nil {
+				t.Fatal(err)
+			}
+			hearsOf(t, b, a, home, b.is().Generation)
+			keeps(t, b, a, home)
+			back()
+			claim := string(bucket.Get(claimKey(home)))
+			says := func(why string) {
+				t.Helper()
+				for _, what := range []string{"nobody had it removed", "The node " + a.key.ID() + " stands by", "standby takeover " + home + "`, typed there", "home remove " + home} {
+					if !strings.Contains(why, what) {
+						t.Errorf("it says %q, and nothing of %q", why, what)
+					}
+				}
+			}
+			if comes {
+				c := at(t, bucket)
+				trusts(t, b, c)
+				other := c.makes(host)
+				if _, err := c.transfers.Begin(t.Context(), other, b.key.ID(), false); err != nil {
+					t.Fatal(err)
+				}
+				why := ""
+				eventually(t, "it is not taken", func() bool {
+					all, err := c.transfers.List()
+					if err != nil || len(all) != 1 || !all[0].State.Finished() {
+						return false
+					}
+					why = all[0].Why
+					return true
+				}, b, c)
+				says(why)
+			} else if _, err := b.Create(t.Context(), host); err == nil {
+				t.Error("another home is made at its name")
+			} else {
+				says(err.Error())
+			}
+			if now := string(bucket.Get(claimKey(home))); now != claim {
+				t.Errorf("its claim is %s, and was %s", now, claim)
+			}
+			b.stops()
+			a.stands(bucket, home, replica.SilentFor)
+			if err := a.Standbys.TakeOver(t.Context(), home); err != nil {
+				t.Fatal(err)
+			}
+			if is := a.is(); is.Home != home || is.Teller.Keyring != keyring {
+				t.Errorf("it answers %+v, and its teller had %q", is, keyring)
+			}
+		})
 	}
 }

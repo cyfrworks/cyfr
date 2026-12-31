@@ -191,7 +191,7 @@ func (e *Transfers) just(ctx context.Context, asked *question, home, host, to st
 // givesBack fails unless a home that is on its way here may be given back to the node that sent it, by
 // this one's operator. It is offered to this node, and what was sent opens by the key that is here: that
 // may be the last that opens the home, where the other one was put back since, or is lost. So that one
-// is asked before the claim is moved. If it has nothing of the home the home goes on coming here. If it
+// is asked before the claim is moved. If it has nothing of the home all stays here as it is. If it
 // does not say, the operator has to mean it (Unmeant).
 func (e *Transfers) givesBack(ctx context.Context, t *under, row store.Transfer, meant bool) error {
 	claim, _, err := e.Group.Claim(ctx, row.Home)
@@ -227,7 +227,7 @@ func (e *Transfers) givesBack(ctx context.Context, t *under, row store.Transfer,
 			if err := e.unask(ctx, &t.asked); err != nil {
 				return err
 			}
-			return fmt.Errorf("the node %s, which sent the home, says that it does not have it any more. What is here may be the last that opens the home, so nothing was done, and the home goes on coming here: `cyfr-hostd transfer list` says how far it is. That node says: %s", row.From, why)
+			return fmt.Errorf("the node %s, which sent the home, says that it does not have it any more. What is here may be the last that opens the home, so nothing was done, and it stays here: `cyfr-hostd transfer list` says what the home waits for. That node says: %s", row.From, why)
 		case !heard || time.Now().After(until):
 			if meant {
 				return nil
@@ -737,7 +737,7 @@ type Unmeant struct {
 
 func (t *Unmeant) Error() string {
 	if t.Sent {
-		return fmt.Sprintf("this gives the home back to the node %s, which sent it and has not said that it has it still. If that one was put back, or is gone for good, what is here is the last that opens the home. It is given up by this: the home opens nowhere then, and is barred here. Left alone, the home goes on coming here", t.Node)
+		return fmt.Sprintf("this gives the home back to the node %s, which sent it and has not said that it has it still. If that one was put back, or is gone for good, what is here is the last that opens the home. It is given up by this: the home opens nowhere then, and is barred here. Left alone, what opens it stays here", t.Node)
 	}
 	if t.Unknown != "" {
 		return fmt.Sprintf("whether what is here opens the home is not known, and it is on its way to the node %s, which opens it by what was sent as soon as it is there. This keeps it from there: if nothing here opens the home it opens nowhere then, and it is barred here. What is known of it: %s", t.Node, t.Unknown)

@@ -50,6 +50,7 @@ type node struct {
 	// elsewhere are the homes that are other nodes' by their claims, and unasked is whether
 	// there is nobody to ask.
 	elsewhere []homes.Another
+	keyless   []string
 	unasked   bool
 	// at is the node that has the home which is removed here, or taken from it.
 	at string
@@ -133,7 +134,7 @@ func (n *node) Bar(_ context.Context, ids ...string) ([]string, error) {
 }
 
 func (n *node) Unbar(_ context.Context, ids ...string) (homes.Unbarred, error) {
-	is := homes.Unbarred{Declared: []homes.Declared{{Home: one, Restore: "rst_one"}}, Elsewhere: n.elsewhere, Unasked: n.unasked}
+	is := homes.Unbarred{Declared: []homes.Declared{{Home: one, Restore: "rst_one"}}, Elsewhere: n.elsewhere, Keyless: n.keyless, Unasked: n.unasked}
 	if len(ids) == 0 {
 		is.Skipped = []string{two}
 		return is, nil
@@ -807,6 +808,20 @@ func TestANodeSaysHowItStands(t *testing.T) {
 	}
 	if out := itself(t, &node{is: &down}, Command{Do: "node stop"}).Out; !strings.HasPrefix(out, "stopped: ") {
 		t.Errorf("it printed %q", out)
+	}
+}
+
+// A home that nothing here opens is told of beside those that were declared, with what leads out. The
+// command did what it is for.
+func TestAHomeWithoutKeysIsToldOfBesideTheOthers(t *testing.T) {
+	answer, _ := Run(t.Context(), &node{keyless: []string{two}}, database, Command{Do: "node unbar"})
+	if answer.Exit != Done || !strings.HasSuffix(answer.Out, "CYFR_RESTORE_DECLARED=1\n") {
+		t.Errorf("%+v", answer)
+	}
+	for _, what := range []string{"the home " + two + " stays barred", "nothing is here that opens it", "cyfr-hostd node unbar " + two, "a later backup", "cyfr-hostd home remove " + two} {
+		if !strings.Contains(answer.Err, what) {
+			t.Errorf("it says %q, and nothing of %q", answer.Err, what)
+		}
 	}
 }
 

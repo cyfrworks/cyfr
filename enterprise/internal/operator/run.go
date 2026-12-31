@@ -182,6 +182,7 @@ const (
 const (
 	barsFor     = "a barred home opens again by `cyfr-hostd node unbar` alone, which declares a restore: that signs every person of the home out, and suspends their credentials, paired chats, schedules, webhooks and feeds until each person turns them on again. `cyfr-hostd home remove` takes one away whose files are lost"
 	elsewhere   = "the home %s does not open here, and no restore of it is declared: %s. " + restored.Removes
+	keyless     = "the home %s stays barred, and no restore of it is declared: nothing is here that opens it. A node that had it before may have that still: `cyfr-hostd node unbar %s` there has it be had back, or says what does. Or a later backup of this machine has it. If neither does, `cyfr-hostd home remove %s` takes it away for good, with what object storage has of it"
 	unasked     = "this cyfr-hostd has no object storage to ask whether a home went to another node since the backup. If one was kept in a bucket by then, type `cyfr-hostd node bar` with it before it opens, start `cyfr-hostd serve` with `--replica-bucket`, and type `cyfr-hostd node unbar` again"
 	again       = "this cyfr-hostd started while a restore was under way, and has to do with no other node before it is started again"
 	trusts      = "trusted again, as when the backup was made: %s. `cyfr-hostd node untrust` takes out one that is not to be"
@@ -315,6 +316,9 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		}
 		for _, one := range is.Elsewhere {
 			answer.Err += fmt.Sprintf("cyfr-hostd: "+elsewhere+"\n", one.Home, one.Why)
+		}
+		for _, one := range is.Keyless {
+			answer.Err += fmt.Sprintf("cyfr-hostd: "+keyless+"\n", one, one, one)
 		}
 		if is.Unasked && len(is.Declared) > 0 {
 			answer.Err += "cyfr-hostd: " + unasked + "\n"

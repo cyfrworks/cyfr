@@ -780,6 +780,16 @@ func (e *Transfers) claim(ctx context.Context, row store.Transfer, least int64) 
 	return claim, nil
 }
 
+// shows is whether the claim is of the home by the very opening that something was sent of, without a word
+// of the other node's that it was that: it offers the home by that opening, or is this node's by the
+// next, as its first here. A later one says nothing of what was sent.
+func shows(claim *replica.Claim, row store.Transfer, opening int64) bool {
+	if claim.Owner == row.From {
+		return claim.Generation == opening
+	}
+	return claim.OfferedTo == "" && claim.Generation == opening+1
+}
+
 // imports has the teller of the home have what came sealed, once the home's
 // claim says too that it was handed over, and this node's witness how far the home
 // had come by the other's. Both are here before the home may be opened: one that
@@ -806,8 +816,10 @@ func (e *Transfers) imports(ctx context.Context, t *under, row store.Transfer, h
 	if sealed.mark() != handed.mark() {
 		return errTwo
 	}
-	if _, err := e.claim(ctx, row, handed.Generation); err != nil {
+	if claim, err := e.claim(ctx, row, handed.Generation); err != nil {
 		return err
+	} else if !said && !shows(claim, row, sealed.Generation) {
+		return fmt.Errorf("the other node says that the home does not come, and the home's claim, by opening %d, that it does. What was sent is of opening %d, and is not what the claim is of: it may be of an earlier transfer, or the home was open here since. A later backup of this node may have what opens it", claim.Generation, sealed.Generation)
 	}
 	generation, err := e.Homes.Import(ctx, row.Home, row.ID, sealed.Bundle)
 	if err != nil {
@@ -843,7 +855,7 @@ func (e *Transfers) leaves(ctx context.Context, t *under, row store.Transfer, ov
 		if err != nil {
 			return err
 		}
-		if row.State == store.TransferPreparing && claim.Owner == row.From && sealed != nil && sealed.KID == row.KID {
+		if row.State == store.TransferPreparing && sealed != nil && sealed.KID == row.KID {
 			return e.imports(ctx, t, row, nil)
 		}
 		return errors.New("the other node says that the home does not come, and the home's claim that it does")
