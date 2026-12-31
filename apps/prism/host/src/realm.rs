@@ -36,12 +36,12 @@ use crate::catalog::Catalog;
 use crate::channel::{Channel, Door};
 use crate::commands::{Command, MAIN, SYSTEM};
 use crate::keys::{Attended, CardFace, PresenceError};
-use crate::links::{Page as Address, is_here};
+use crate::links::{Page as Address, is_this_computer};
 use crate::lock::{DeviceState, Keys};
 use crate::oauth::{Grants, Redeem};
 use crate::outside::{Draw, Now, Steady, Tries};
 use crate::refusals::{Fault, refused};
-use crate::signin::{self, SignIn};
+use crate::signin::{self, SignIn, device_name};
 use crate::sync::frame::Answer;
 use crate::sync::{self, Call, Older, Owner, Reading, State, Sync};
 use crate::system::card::{Card, CardState, Verdict};
@@ -364,7 +364,7 @@ pub struct Homes {
     /// Whether the person closed the last page of the host's own that there
     /// was, and did not send anything from it.
     dismissed: bool,
-    /// What this device calls itself, to the account pages and to every home.
+    /// What this device calls itself, to the account pages and to its homes.
     device: String,
     grants: Grants,
     main: Main,
@@ -430,7 +430,7 @@ impl Homes {
             sign_in_page: None,
             step: SignInPage::Start,
             dismissed: false,
-            device: signin::device_name(device),
+            device: device_name(device),
             grants: Grants::default(),
             main: Main::None,
             tries: Tries::default(),
@@ -508,7 +508,7 @@ impl Homes {
         if self.at(&home).is_some() {
             return Err(Unenrolled::Already);
         }
-        if !home.as_str().starts_with("https://") && !is_here(&home) {
+        if !home.as_str().starts_with("https://") && !is_this_computer(home.host()) {
             return Err(Unenrolled::InTheClear);
         }
         if self.homes.len() >= MAX_LISTED {

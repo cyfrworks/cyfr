@@ -1343,8 +1343,10 @@ fn a_home_that_is_over_leaves_nothing_at_the_network() {
 fn a_device_calls_itself_the_same_everywhere() {
     let long = "\u{5bb6}".repeat(30);
     for (written, name) in [
+        // As Linux says what a computer is called.
+        ("Laptop\n", "Laptop".to_owned()),
         ("Laptop\u{200f}", "Laptop".to_owned()),
-        ("Two   words\n", "Two words".to_owned()),
+        ("Two   words", "Two words".to_owned()),
         (long.as_str(), "\u{5bb6}".repeat(21)),
     ] {
         let watch = Arc::new(FakeLockWatch::unlocked());

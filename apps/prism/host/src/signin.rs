@@ -269,9 +269,9 @@ fn grouped(code: &str) -> String {
     groups.join(" ")
 }
 
-/// What a computer called `written` calls itself, to the account pages and to
-/// every home: on one line, with nothing in it that nobody sees, and no longer
-/// than a device's name is.
+/// What a computer that its system says is called `written` calls itself: on
+/// one line, with nothing in it that nobody sees, and no longer than a
+/// device's name is.
 pub fn device_name(written: &str) -> String {
     let mut name = titled(written).unwrap_or_else(|| UNNAMED.to_owned());
     while !is_name(&name) {
@@ -354,7 +354,7 @@ impl SignIn {
         self.ends(Step::Start, now)
     }
 
-    /// The person begins, on a computer that calls itself `name` (`device_name`).
+    /// The person begins, on a device that calls itself `name`.
     pub fn start(&mut self, name: &str, draw: &dyn Draw, now: Wall) -> Vec<Act> {
         match &mut self.phase {
             Phase::Idle if self.account.as_ref().is_some_and(|it| it.signed_in) => {
