@@ -142,3 +142,6 @@ export function apart(choices: readonly Choice[], own: readonly string[] = [], s
 
 /** `credentials`, each by its id and its name, as they are called among other words: by their names between marks, with a number behind them where another reads alike. */
 export const lendable = (credentials: readonly Choice[]): readonly Choice[] => apart(credentials.map(([entry, name]) => [entry, quoted(name)]));
+
+/** What both rings say where the app is locked because this computer's keyring is, and not the computer. */
+export const KEYRING_LOCKED = "This computer’s keyring is locked. Unlock it to go on.";

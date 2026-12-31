@@ -56,6 +56,7 @@ use crate::system::port::{Asks, HomeFace, ToSystem};
 use crate::system::{self, Asked, Busy, Place, Settle, Surface};
 use crate::transport::{Errand, Line, Net, Post};
 use crate::wire::{Raw, Text};
+use update::Newer;
 
 const CARDS: &str = "system.cards";
 const SETTLE: &str = "system.settle";
@@ -100,8 +101,9 @@ pub enum Act {
         instance: u64,
         told: ToSystem,
     },
-    /// This WebView could not be made, again and again. It is tried no more
-    /// before `Homes::wake`.
+    /// This WebView could not be made or ended by itself, again and again. It
+    /// is tried no more before `Homes::wake`, or before its person asks for
+    /// something.
     Unmade {
         webview: &'static str,
     },
@@ -125,7 +127,8 @@ pub enum Act {
     /// `Homes::handed_in` is told whether the home took it.
     Redeem(Redeem),
     /// No window is left and none is to come: the person closed the last one,
-    /// or none can be made, which `failed` says. The program ends.
+    /// or it was given up, which `failed` says and its person is told. The
+    /// program ends.
     Quit {
         failed: bool,
     },
@@ -156,6 +159,19 @@ pub enum Act {
         asker: Asker,
         accept: Vec<String>,
         many: bool,
+    },
+    /// The person said yes to this release: it is fetched. `Homes::installs`
+    /// is asked before it is put in place, or `Homes::fetched` told of it
+    /// where the system does that. Where it comes to nothing,
+    /// `Homes::not_updated` is told why.
+    Update(Version),
+    /// They think better of it: nothing more is fetched.
+    StopUpdate,
+    /// Puts the command on the clipboard by which they install it.
+    /// `Homes::command_copied` is told what came of it.
+    CopyCommand {
+        page: u64,
+        command: String,
     },
     /// Opens the page in the system's browser, and says so by
     /// `Homes::replied`.
@@ -345,6 +361,8 @@ enum Opened {
         asker: Asker,
         link: Option<Address>,
     },
+    /// The one of a newer release (`update.rs`).
+    Update,
 }
 
 impl Opened {
@@ -354,6 +372,7 @@ impl Opened {
             Self::Own(asker) => *asker,
             Self::Form(open) => open.asker,
             Self::Question { asker, .. } => Some(*asker),
+            Self::Update => None,
         }
     }
 }
@@ -413,8 +432,8 @@ pub struct Homes {
     sign_in_page: Option<u64>,
     step: Step,
     trial: Trial,
-    /// Whether the person closed the last page of the host's own that there
-    /// was, and did not send anything from it.
+    /// Whether the last page of the host's own that there was closed, and
+    /// nothing was sent from it.
     dismissed: bool,
     /// What this device calls itself, to the account pages and to its homes.
     device: String,
@@ -426,6 +445,9 @@ pub struct Homes {
     /// assets.
     pieces: u64,
     opened: BTreeMap<u64, Opened>,
+    /// The newer release there is, and how far its person and the app are
+    /// with it.
+    newer: Option<Newer>,
     /// The last number given to anything of the host's own: a call, a socket,
     /// a ticket, a home as it was enrolled. The cards of each home are read as
     /// none.
@@ -496,6 +518,7 @@ impl Homes {
             generation: 0,
             pieces: 0,
             opened: BTreeMap::new(),
+            newer: None,
             last: 0,
         }
     }
@@ -624,6 +647,7 @@ impl Homes {
         let out = then(&mut self.homes[at].sync);
         let mut acts = Vec::new();
         self.synced(home, out, now, &mut acts);
+        self.follow_rows(now, &mut acts);
         self.tell(&mut acts);
         acts
     }
@@ -862,7 +886,7 @@ impl Homes {
                 let anew = matches!(reason, sync::GAP | sync::ACTIVATION_CHANGED);
                 let followed = match self.opened.get(&page) {
                     Some(Opened::Form(open)) => open.follows,
-                    Some(Opened::Own(_) | Opened::Question { .. }) | None => None,
+                    Some(Opened::Own(_) | Opened::Question { .. } | Opened::Update) | None => None,
                 };
                 if let Some(stream) = followed.filter(|_| anew) {
                     self.follow(home, page, stream, now, acts);
@@ -1295,7 +1319,9 @@ impl Homes {
                 system::Act::Visit { asked } => {
                     let page = match self.opened.get(&asked.page) {
                         Some(Opened::Form(open)) => open.visits.clone(),
-                        Some(Opened::Own(_) | Opened::Question { .. }) | None => None,
+                        Some(Opened::Own(_) | Opened::Question { .. } | Opened::Update) | None => {
+                            None
+                        }
                     };
                     let asker = Asker::Form(asked);
                     match page {
@@ -1329,6 +1355,10 @@ impl Homes {
                         Opened::Own(None) => {
                             self.dismissed = true;
                             self.sign_in_page = self.sign_in_page.filter(|it| *it != number);
+                            continue;
+                        }
+                        Opened::Update => {
+                            self.update_closed(acts);
                             continue;
                         }
                         Opened::Form(open) if open.changed => Reply::Form(FormEnd::Done),
@@ -1372,7 +1402,15 @@ impl Homes {
                 acts.push(Act::Visit(home));
                 self.show_rows(now, acts);
             }
+            // The system's own window for it comes, or it is open by now:
+            // either is told by the device's state, and the list follows it.
+            // What was pressed is done, and the list stands.
+            Submit::Homes(HomesAct::Unlock) => {
+                self.keys.asks_to_open();
+                self.show_rows(now, acts);
+            }
             Submit::SignIn(act) => self.signs_in(act, now, acts),
+            Submit::Update => self.update_begins(number, now, acts),
         }
     }
 
@@ -1380,10 +1418,14 @@ impl Homes {
     /// its number.
     fn present(&mut self, page: Page, now: Now, acts: &mut Vec<Act>) -> u64 {
         let (number, shown) = self.surface.queue_page(None, page, now.steady);
-        self.opened.insert(number, Opened::Own(None));
+        self.presented(number, shown, now, acts);
+        number
+    }
+
+    fn presented(&mut self, page: u64, shown: Vec<system::Act>, now: Now, acts: &mut Vec<Act>) {
+        self.opened.insert(page, Opened::Own(None));
         self.dismissed = false;
         self.surfaced(shown, now, acts);
-        number
     }
 
     /// Says something of the host's own that is over, once what is presented
@@ -1391,6 +1433,16 @@ impl Homes {
     pub fn says(&mut self, notice: Notice, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
         self.present(Page::Notice(notice), now, &mut acts);
+        self.tell(&mut acts);
+        acts
+    }
+
+    /// The same, before the list of the homes or a sign-in that stands there.
+    fn says_first(&mut self, notice: Notice, now: Now) -> Vec<Act> {
+        let mut acts = Vec::new();
+        let page = Page::Notice(notice);
+        let (number, shown) = self.surface.tell_page(page, now.steady);
+        self.presented(number, shown, now, &mut acts);
         self.tell(&mut acts);
         acts
     }
@@ -1409,7 +1461,9 @@ impl Homes {
 
     /// The system document of `instance` hands over its channel.
     pub fn system_listen(&mut self, instance: u64, now: Now) -> Vec<Act> {
-        self.on_surface(now, |surface| surface.listen(instance, now.steady))
+        let mut acts = self.on_surface(now, |surface| surface.listen(instance, now.steady));
+        self.says_of_adding(now, &mut acts);
+        acts
     }
 
     /// A response of that document's, by the command it came by.
@@ -1432,8 +1486,14 @@ impl Homes {
         acts
     }
 
-    /// The surface of `instance` is gone: it was to be, or the system closed
-    /// it, or its process died.
+    /// The person closes the window of the surface of `instance` itself.
+    /// `system_gone` is told next.
+    pub fn system_dismissed(&mut self, instance: u64, now: Now) -> Vec<Act> {
+        self.on_surface(now, |surface| surface.dismissed(instance))
+    }
+
+    /// The surface of `instance` is gone: it was to be, or its person closed
+    /// it, or it ended by itself, which closes nothing.
     pub fn system_gone(&mut self, instance: u64, now: Now) -> Vec<Act> {
         let mut acts = self.on_surface(now, |surface| surface.gone(instance, now.steady));
         self.stay_seen(now, &mut acts);
@@ -1493,10 +1553,11 @@ impl Homes {
         if self.unlocked {
             self.tries_key_anew(now, &mut acts);
             acts.extend(self.wake(now));
-            return acts;
+        } else {
+            self.rest(now, &mut acts);
+            acts.extend(self.on_surface(now, |surface| surface.locked(now.steady)));
         }
-        self.rest(now, &mut acts);
-        acts.extend(self.on_surface(now, |surface| surface.locked(now.steady)));
+        self.follow_rows(now, &mut acts);
         acts
     }
 
@@ -1951,7 +2012,7 @@ impl Homes {
             Ok((number, shown)) => {
                 let follows = match &opened {
                     Opened::Form(open) => open.follows,
-                    Opened::Own(_) | Opened::Question { .. } => None,
+                    Opened::Own(_) | Opened::Question { .. } | Opened::Update => None,
                 };
                 self.opened.insert(number, opened);
                 self.surfaced(shown, now, acts);
@@ -2186,6 +2247,7 @@ impl Homes {
             .chain(main)
             .chain(sign_in)
             .chain(self.trial.again)
+            .chain(self.newer_is_due().then_some(now.steady))
             .chain(self.unkept)
             .min()
     }
@@ -2209,6 +2271,7 @@ impl Homes {
             acts.extend(self.with(&home, now, |sync| sync.tick(now.steady)));
         }
         acts.extend(self.on_surface(now, |surface| surface.tick(now.steady)));
+        acts.extend(self.newer_again(now));
         if let Some(realm) = self.realm_mut() {
             let asked = realm.broker.tick(now.steady);
             realm.brokered(asked, &mut acts);
@@ -2341,3 +2404,4 @@ mod adding;
 mod door;
 #[cfg(test)]
 mod tests;
+mod update;

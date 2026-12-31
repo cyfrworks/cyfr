@@ -61,6 +61,7 @@
     }}
   ],
   "beside": [
+    "app_packages.json",
     "canvas_layout.json",
     "canvas_ops.json",
     "canvas_pointing.json",

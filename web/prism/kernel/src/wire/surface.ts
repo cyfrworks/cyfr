@@ -20,7 +20,7 @@ export type Showing = { token: string; seq: number; home: HomeFace | null };
 export type Note = { waits: { says: string } } | { later: { says: string } } | { refused: { says: string } } | { [name in "untrusted" | "ended" | "no_home" | "other_directory" | "app_older" | "home_older" | "unlike" | "stopped"]?: object };
 
 /** One home in the list of a person's own. */
-export type HomeRow = { home: string; name: string; origin: string; state: "live" | "lost" | "locked" | "mismatch" | "signed_out"; note?: Note; waiting: number; shown: boolean };
+export type HomeRow = { home: string; name: string; origin: string; state: "live" | "lost" | "locked" | "key_locked" | "mismatch" | "signed_out"; note?: Note; waiting: number; shown: boolean };
 
 /** Why a sign-in ended without one. */
 export type Failure = "not_answered" | "expired" | "not_listed" | "not_trusted" | "unreachable" | "no_key" | "key_locked" | "lock_unwatched" | "other_account" | "key_unopened" | "unread";
@@ -45,6 +45,11 @@ export type HostPage =
   | { page: "form"; form: FormName; accounts: string; entry?: string; done?: { op: string; args: Record<string, unknown>; title: string } & Outcome }
   | { page: "works" }
   | ({ page: "notice" } & Notice)
+  /** A newer release of the app: `this` and `newer` are the two versions, `older` the CYFRs of an older release than the newer one and `unknown` those that have not said theirs, each by its name, and `why` what came of it before. */
+  | { page: "update"; step: "asks"; this: string; newer: string; older: string[]; unknown: string[]; why: string | null }
+  | { page: "update"; step: "fetching" | "installing"; newer: string }
+  /** The system installs it, by this command of its person's. */
+  | { page: "update"; step: "fetched"; newer: string; command: string }
   | { page: "homes"; homes: HomeRow[] }
   /** `account` is the one this app has, where it has one, and `others` that CYFRs of any other are kept. */
   | { page: "sign_in"; step: "start"; account?: AccountFace; others?: true }
@@ -73,8 +78,10 @@ export type ToSurface =
 
 /** What a page of the app's own sends. */
 export type Submission =
-  | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } | { rename: { home: string; name: string } } | { remove: { home: string } } | { browse: { home: string } } }
-  | { page: "sign_in"; act: { start: object } | { another: object } | { forget: object } | { forget_others: object } | { cancel: object } | { confirm: object } };
+  | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } | { rename: { home: string; name: string } } | { remove: { home: string } } | { browse: { home: string } } | { unlock: object } }
+  | { page: "sign_in"; act: { start: object } | { another: object } | { forget: object } | { forget_others: object } | { cancel: object } | { confirm: object } }
+  /** To begin the update or, once it is fetched for the system to install, to have its command on the clipboard. */
+  | { page: "update" };
 
 /** What answers what is presented, each by a command of its own: `system_` and its name. `closed` says that its person is done with a page or a question, and of a card that they set it aside. */
 export type Response = { t: "verdict"; verdict: Verdict } | { t: "submit"; submit: Submission } | { t: "answer"; yes: boolean } | { t: "closed" };

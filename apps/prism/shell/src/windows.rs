@@ -5,16 +5,131 @@
 //! embedded document that it never leaves, and keeps nothing: its store is
 //! made with it and goes with it.
 
-use prism_host::commands::{DOCUMENT_START, MAIN, SYSTEM, document_of, is_embedded};
-use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Manager as _, Resource, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::Shell;
+use prism_host::commands::{DOCUMENT_START, MAIN, SYSTEM, document_of, is_embedded};
+#[cfg(windows)]
+use tauri::webview::PlatformWebview;
+use tauri::webview::{NewWindowResponse, PermissionResponse};
+use tauri::{
+    AppHandle, Manager as _, Resource, UserAttentionType, WebviewUrl, WebviewWindowBuilder,
+    WindowEvent,
+};
+
+use crate::shell::held;
+use crate::{Shell, refuse};
+
+/// Where the keyboard is, by what CYFR's own windows tell: each says when it
+/// has it and when it has it no more, and none says where it went then.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Keyboard {
+    /// With another program, or with nobody.
+    Elsewhere,
+    /// The window of this label has it.
+    In(&'static str),
+    /// The window of this label had it a moment ago. Its person went to
+    /// another program, or the window goes, which it may say first.
+    Left(&'static str),
+    /// CYFR's to take: a window of its own had it as it went, or the program
+    /// was started by its person.
+    Ours,
+}
+
+/// CYFR takes the keyboard from no other program, and this is the one place
+/// that says whose it is: a window is made with the focus, and is given it,
+/// only where it is not `Elsewhere`.
+static KEYBOARD: Mutex<Keyboard> = Mutex::new(Keyboard::Ours);
+
+/// Whether the keyboard was handed on to the window that asks since it came
+/// to CYFR, or since that window was made. A desktop that gives it straight
+/// back to the application is not answered by handing it on again.
+static WAS_HANDED_ON: AtomicBool = AtomicBool::new(false);
+
+/// Whether the application's window was put away as its page ended by
+/// itself: the one made in its place does not come up by itself either.
+static WAS_PUT_AWAY: AtomicBool = AtomicBool::new(false);
+
+/// The program was started by nobody's press: its person is elsewhere.
+#[cfg(target_os = "linux")]
+pub(crate) fn starts_unasked() {
+    *held(&KEYBOARD) = Keyboard::Elsewhere;
+}
+
+/// Whose the keyboard is now. A window that had it and is not there had it
+/// as it went, however it went.
+fn keyboard(app: &AppHandle) -> Keyboard {
+    let mut keyboard = held(&KEYBOARD);
+    if let Keyboard::In(label) | Keyboard::Left(label) = *keyboard
+        && app.get_webview_window(label).is_none()
+    {
+        *keyboard = Keyboard::Ours;
+    }
+    *keyboard
+}
+
+/// The window of `label` says that it has the keyboard, or has it no more.
+fn focused(app: &AppHandle, label: &'static str, has: bool) {
+    let mut keyboard = held(&KEYBOARD);
+    if has {
+        let came = std::mem::replace(&mut *keyboard, Keyboard::In(label));
+        drop(keyboard);
+        // It came to the application while CYFR asks, by a press on that
+        // window or as another program's went: it is CYFR's already, and
+        // goes on to the window that asks.
+        if label == MAIN
+            && let Some(asking) = app.get_webview_window(SYSTEM)
+        {
+            let is_from_it = matches!(came, Keyboard::In(SYSTEM) | Keyboard::Left(SYSTEM));
+            let is_given_back = is_from_it && WAS_HANDED_ON.load(Ordering::Acquire);
+            if !is_given_back {
+                WAS_HANDED_ON.store(true, Ordering::Release);
+                let _ = asking.set_focus();
+            }
+        }
+    } else if *keyboard == Keyboard::In(label) {
+        *keyboard = Keyboard::Left(label);
+        // Asked from another thread, it is looked at after whatever the
+        // windows have to say now.
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = app.clone().run_on_main_thread(move || stays(&app, label));
+        });
+    }
+}
+
+/// The window of `label` lost the keyboard and is there still: its person is
+/// at another program.
+fn stays(app: &AppHandle, label: &'static str) {
+    let mut keyboard = held(&KEYBOARD);
+    if *keyboard == Keyboard::Left(label) && app.get_webview_window(label).is_some() {
+        *keyboard = Keyboard::Elsewhere;
+        WAS_HANDED_ON.store(false, Ordering::Release);
+    }
+}
+
+/// The room that is left for the bar a desktop draws over a window, which
+/// nobody tells before the window is there.
+const FRAME: f64 = 48.0;
 
 const TITLE: &str = "CYFR";
 /// The title while something is there that the person has not seen. It stands
 /// where others see it, and says no more.
 const UNREAD: &str = "• CYFR";
+
+/// Both WebViews reach no network: the documents and the port to the host are
+/// the program's own schemes. All else of WebKitGTK's goes by a proxy where
+/// nobody listens: at that port only what root starts could. On a Mac
+/// `prism_platform::refuse` says the same.
+#[cfg(target_os = "linux")]
+const NOWHERE: &str = "http://127.0.0.1:9";
+/// What WebView2 is started with: what the framework gives it where it is
+/// given nothing else, and that it finds no host. It sends the request of a
+/// navigation before it asks whether there may be one, and a request that is
+/// sent has said what its address says.
+#[cfg(windows)]
+const ENGINE: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+     --host-resolver-rules=\"MAP * ~NOTFOUND\"";
 
 /// Where each WebView is told that its data is, one folder for each
 /// generation. On Windows that is its own store and browser process, which a
@@ -39,7 +154,7 @@ pub(crate) fn clear(app: &AppHandle) {
 
 /// Makes the window of `label`, and tells its WebView which it is: `made` is
 /// kept in that instance alone.
-pub(crate) fn make<R: Resource>(
+pub fn make<R: Resource>(
     app: &AppHandle,
     label: &'static str,
     generation: u64,
@@ -55,7 +170,10 @@ pub(crate) fn make<R: Resource>(
         .initialization_script_for_all_frames(DOCUMENT_START)
         .on_navigation(move |url| is_embedded(label, url.as_str()))
         .on_new_window(|_, _| NewWindowResponse::Deny)
-        .on_download(|_, _| false);
+        .on_download(|_, _| false)
+        // Else WebView2 asks the person itself, beside the system surface, and
+        // WebKit on a Mac asks nobody and grants.
+        .on_permission_request(|_, _| PermissionResponse::Deny);
     // The framework gives the program's scheme to one context for each folder
     // it is told, and on Linux a private WebView has a context of its own. So
     // with one folder for them all only the first would load.
@@ -66,61 +184,116 @@ pub(crate) fn make<R: Resource>(
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     let _ = generation;
+    #[cfg(windows)]
+    {
+        window = window.additional_browser_args(ENGINE);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        window = window.proxy_url(NOWHERE.parse().expect("it is an address"));
+    }
     // A Mac has the program's menu whatever window there is. Elsewhere a
     // menu is a window's, and the application's has it.
     #[cfg(not(target_os = "macos"))]
     if label == MAIN {
         window = window.menu(crate::menu::bar(app)?);
     }
+    // Where CYFR is not the program in front, a window of its own opens
+    // without the focus, and the system is asked to call for its person's
+    // attention. One that stands for a window that was put away is put away.
+    let is_away = label == MAIN && WAS_PUT_AWAY.swap(false, Ordering::AcqRel);
+    let calls = is_away || keyboard(app) == Keyboard::Elsewhere;
+    window = window.focused(!calls);
     if label == SYSTEM {
-        window = window.inner_size(520.0, 640.0).resizable(false).center();
+        WAS_HANDED_ON.store(false, Ordering::Release);
+        // No higher than its screen has room for, with the bar a desktop
+        // draws over it: what it shows scrolls then, with its answers in
+        // sight.
+        window = window
+            .inner_size(520.0, 640.0)
+            .prevent_overflow_with_margin(tauri::LogicalSize::new(0.0, FRAME))
+            .resizable(false);
         if let Some(main) = app.get_webview_window(MAIN) {
             window = window.parent(&main)?;
         }
+    } else {
+        // At first all of the application side by side, the bar over the board
+        // in one line, or as much of that as there is room for. And never so
+        // little that anything of its strip is cut off.
+        window = window
+            .inner_size(1280.0, 800.0)
+            .min_inner_size(400.0, 640.0)
+            .prevent_overflow();
     }
-    let window = window.build()?;
+    let window = window.center().build()?;
     window.resources_table().add(made);
-    #[cfg(target_os = "linux")]
-    {
-        dying(&window)?;
-        if label == SYSTEM {
-            covering(app, &window)?;
-        }
-    }
-    let app = app.clone();
+    // Whose the keyboard is, each window says by itself, wherever it was made.
+    let its = app.clone();
     window.on_window_event(move |event| {
-        let shell = app.state::<Shell>();
-        match event {
-            // Closing the application's window quits. So does closing the
-            // host's where there is no other; over the application it only
-            // puts off what is asked.
-            WindowEvent::CloseRequested { .. }
-                if label == MAIN || app.get_webview_window(MAIN).is_none() =>
-            {
-                shell.quit(0);
-            }
-            WindowEvent::Focused(true) if label == MAIN => {
-                shell.with(|homes, now| homes.wake(now));
-            }
-            WindowEvent::Focused(_)
-            | WindowEvent::Moved(_)
-            | WindowEvent::Resized(_)
-            | WindowEvent::ScaleFactorChanged { .. }
-                if label == SYSTEM =>
-            {
-                disturbed(&shell);
-            }
-            _ => {}
+        if let WindowEvent::Focused(has) = event {
+            focused(&its, label, *has);
         }
     });
-    Ok(())
+    let is_told = refuse::every_window(&window);
+    #[cfg(not(target_os = "macos"))]
+    let is_told = is_told.and_then(|()| dying(&window));
+    #[cfg(target_os = "linux")]
+    let is_told = is_told.and_then(|()| match label {
+        SYSTEM => covering(app, &window),
+        _ => Ok(()),
+    });
+    if is_told.is_err() {
+        // WebView2 alone can refuse. None stays open whose engine does as a
+        // page says.
+        let _ = window.destroy();
+    } else if is_away {
+        let _ = window.minimize();
+    } else if calls {
+        let _ = window.request_user_attention(Some(UserAttentionType::Informational));
+    }
+    is_told
+}
+
+/// What happened to the window of `label`, from the moment it is there: its
+/// person may close it before its page is.
+pub(crate) fn happened(app: &AppHandle, label: &str, event: &WindowEvent) {
+    let shell = app.state::<Shell>();
+    match event {
+        // By now the window's label is free for the next.
+        WindowEvent::Destroyed => shell.destroyed(label),
+        // Closing the application's window quits. So does closing the host's
+        // where there is no other; over the application it only puts off what
+        // is asked.
+        WindowEvent::CloseRequested { .. }
+            if label == MAIN || app.get_webview_window(MAIN).is_none() =>
+        {
+            shell.quit(0);
+        }
+        // The host is told of that: a window that goes by itself puts off
+        // nothing.
+        WindowEvent::CloseRequested { .. } => shell.dismissed(label),
+        WindowEvent::Focused(true) if label == MAIN && shell.has(MAIN) => {
+            shell.with(|homes, now| homes.wake(now));
+        }
+        WindowEvent::Focused(_)
+        | WindowEvent::Moved(_)
+        | WindowEvent::Resized(_)
+        | WindowEvent::ScaleFactorChanged { .. }
+            if label == SYSTEM =>
+        {
+            disturbed(&shell);
+        }
+        _ => {}
+    }
 }
 
 /// The process of a page ended by itself, or never began. Its window goes: it
 /// would stand there empty, and the host would not know.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn ended(window: &tauri::Window) {
     eprintln!("the page of the {} window ended by itself", window.label());
+    if window.label() == MAIN {
+        WAS_PUT_AWAY.store(window.is_minimized().unwrap_or(false), Ordering::Release);
+    }
     let _ = window.destroy();
 }
 
@@ -136,6 +309,28 @@ fn dying(window: &tauri::WebviewWindow) -> tauri::Result<()> {
             None
         });
     })
+}
+
+#[cfg(windows)]
+fn dying(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    let its = window.as_ref().window();
+    tell(window, move |webview| {
+        prism_platform::page_ends(&webview.controller(), move || ended(&its))
+    })
+}
+
+/// Has `does` done to the engine of a window, and says how it went. Here, on
+/// the thread that made it, that is before this returns.
+#[cfg(windows)]
+pub(crate) fn tell(
+    window: &tauri::WebviewWindow,
+    does: impl FnOnce(PlatformWebview) -> std::io::Result<()> + Send + 'static,
+) -> tauri::Result<()> {
+    let (tells, told) = std::sync::mpsc::channel();
+    window.with_webview(move |webview| {
+        let _ = tells.send(does(webview));
+    })?;
+    Ok(told.try_recv().map_err(std::io::Error::other)??)
 }
 
 fn disturbed(shell: &Shell) {
@@ -183,11 +378,19 @@ pub(crate) fn front(app: &AppHandle, press: Option<String>) {
         let Some(window) = windows.find_map(|label| app.get_webview_window(label)) else {
             return;
         };
-        let _ = window.unminimize();
+        // On Linux a start may come with no press of anybody's: a window that
+        // was put away stays so then, and the desktop is told.
         #[cfg(target_os = "linux")]
-        if let Ok(window) = window.gtk_window() {
-            crate::press::front(&window, press.as_deref());
+        {
+            if press.is_some() {
+                let _ = window.unminimize();
+            }
+            if let Ok(window) = window.gtk_window() {
+                crate::press::front(&window, press.as_deref());
+            }
         }
+        #[cfg(not(target_os = "linux"))]
+        let _ = window.unminimize();
         // The start that was pressed for handed on its right to the front.
         #[cfg(windows)]
         if let Ok(window) = window.hwnd() {
@@ -199,17 +402,35 @@ pub(crate) fn front(app: &AppHandle, press: Option<String>) {
     });
 }
 
-/// While the host asks, the application takes no pointer and no key: its
-/// window is disabled for just as long as there is a system window, whichever
-/// of the two was made first.
-pub(crate) fn arrange(app: &AppHandle) {
-    let Some(main) = app.get_webview_window(MAIN) else {
+/// While the host asks, the application takes no pointer and no key, for just as
+/// long as there is a system window, whichever of the two was made first.
+///
+/// Each system has its own way. Windows disables a window. On Linux the system
+/// window is modal to the program: GTK ends the program where a window is
+/// disabled while its page has one open to choose a day in. On macOS the
+/// framework disables a window by a sheet, which lies over the system window
+/// too and takes its presses, so every window but the system's is held.
+pub fn arrange(app: &AppHandle) {
+    let system = app.get_webview_window(SYSTEM);
+    let main = app.get_webview_window(MAIN);
+    #[cfg(target_os = "macos")]
+    prism_platform::hold(system.as_ref().and_then(|it| it.ns_window().ok()));
+    #[cfg(target_os = "linux")]
+    if let Some(asking) = system.as_ref().and_then(|it| it.gtk_window().ok()) {
+        use gtk::prelude::GtkWindowExt as _;
+        asking.set_modal(true);
+    }
+    let Some(main) = main else {
         return;
     };
-    let system = app.get_webview_window(SYSTEM);
+    #[cfg(windows)]
     let _ = main.set_enabled(system.is_none());
-    let _ = match system {
-        Some(system) => system.set_focus(),
-        None => main.set_focus(),
+    // The keyboard goes from one of CYFR's windows to the other: what asks
+    // has it where the application had it, and the application where what
+    // asked had it as it went.
+    let _ = match (system, keyboard(app)) {
+        (Some(system), Keyboard::In(MAIN) | Keyboard::Left(MAIN)) => system.set_focus(),
+        (None, Keyboard::Ours) => main.set_focus(),
+        _ => Ok(()),
     };
 }
