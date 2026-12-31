@@ -212,7 +212,7 @@ export function entry(ground: Ground, named: string): View {
   const input = (fields: object) => fields as Record<string, unknown>;
 
   /** Where a release that has to be signed says how, and takes its signature. */
-  const signing = el("div", {});
+  const signing = el("div", { class: "signing" });
   /**
    * A button that publishes a version of its person's own. Its first press sends nothing: the home says where the
    * release would go and what it hashes to. The second asks for that digest to be published, which its person signs
@@ -230,6 +230,7 @@ export function entry(ground: Ground, named: string): View {
       waits = { digest, field };
       signing.replaceChildren(
         el("p", { role: "status" }, says),
+        el("p", {}, el("code", {}, "cosign"), " comes from sigstore.dev, and ", el("code", {}, "cosign generate-key-pair"), " makes cosign.key, and cosign.pub for whoever holds this namespace to it."),
         el("p", {}, "The release’s digest, which is what you sign: ", el("code", {}, digest)),
         el("div", { class: "code" }, el("pre", {}, el("code", {}, lines)), copyButton("Copy these lines", () => ground.asks.copy(lines))),
         el("p", {}, "Paste what release.sigstore.json holds, then press Publish this again."),

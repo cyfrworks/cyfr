@@ -72,18 +72,20 @@ It needs what [every consent proof needs](#running-one), and no more.
 ## What the consent proofs have in common
 
 They are `tests/identity-proof/`, `tests/join-proof/`, `tests/pairing-proof/`,
-`tests/share-proof/`, `tests/file-offer-proof/`, `tests/approval-proof/` and
-`tests/handle-proof/`. Each one's `run.sh` names itself in `PROOF`, sources
+`tests/share-proof/`, `tests/file-offer-proof/`, `tests/approval-proof/`,
+`tests/handle-proof/` and `tests/publish-proof/`. Each one's `run.sh` names itself in `PROOF`, sources
 `tests/identity-proof/lib.sh` and has a `proof.mjs` beside it.
 
 **Whom they ask.** A home is asked at its public doors alone: `/auth/*`,
-`/api/v2/call/*`, `/sync` and `/device/websocket`. None of its rows is read. No
+`/api/v2/call/*`, `/sync` and `/device/websocket`, and in the publish proof by
+the screens it serves. None of its rows is read. No
 program has a way in for a proof: what a home starts with is written before it
 is opened, by `cyfr-fixture`, which is in no release, or it starts empty and its
 operator is given a setup link.
 
 **Two ways to run.** `proof_in_browser` runs `proof.mjs` in Playwright's image,
-for a proof whose people are browsers: identity, join, pairing and handle.
+for a proof whose people are browsers: identity, join, pairing, handle and
+publish.
 `proof_at_home` runs it on this machine, for one whose people sign in with their
 accounts' own keys, as their browsers would (`tests/lib/home.mjs`): share,
 file-offer and approval. [`tests/browser/README.md`](../browser/README.md) says
@@ -112,7 +114,7 @@ share proofs need Go too, for Locus.
 | `RELEASE_BOOT_KEEP=1` | keeps the scratch folder, and says where it is |
 | `PROOF_OUT` | the folder the proof and `run.sh` share. It is in the scratch folder unless this names another |
 
-GitHub runs all of them but the handle proof on the image of the change, in the
+GitHub runs all of them but the handle and publish proofs on the image of the change, in the
 `consent` suite of `.github/workflows/suites.yml`.
 
 ### What a run leaves

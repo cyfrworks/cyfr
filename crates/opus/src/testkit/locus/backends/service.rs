@@ -1425,11 +1425,11 @@ impl Service {
                 self.invoke(route, &header, body).await?
             }
         };
-        self.changes();
         let mut state = lock(&self.state);
         if let Some(at) = state.under_way.iter().position(|it| *it == operation) {
             state.under_way.remove(at);
         }
+        self.changes();
         if let Some(at) = state.loses.iter().position(|it| *it == operation) {
             state.loses.remove(at);
             return None;

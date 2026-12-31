@@ -372,6 +372,18 @@ impl FakeBackends {
         assert!(heard.await.is_some(), "the service started again meanwhile");
     }
 
+    /// Waits until every `operation` that was heard is answered.
+    pub async fn until_answered(&self, operation: Operation) {
+        let service = self.service();
+        let answered = service.until(None, |state, _| {
+            (!state.under_way.contains(&operation)).then_some(())
+        });
+        assert!(
+            answered.await.is_some(),
+            "the service started again meanwhile"
+        );
+    }
+
     /// All that was handed to the process `session`: each line, or each
     /// input of its terminal's, in order.
     pub fn told(&self, session: &str) -> Vec<Vec<u8>> {
