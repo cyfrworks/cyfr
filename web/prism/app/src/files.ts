@@ -295,6 +295,9 @@ function file(ground: Ground, path: string): View {
 
 type Offers = Extract<FileOffersAnswer, { offers: unknown }>["offers"]["offers"];
 
+/** What the list of offers does not show, and where that is. */
+const SENT = "Files sent with a message are not listed here: they are in the thread itself.";
+
 /** Copies offered in a shared thread: to someone, and to this person, who has them put in the folder `at`, whose list is `here`. */
 function offers(ground: Ground, page: Page, at: string, here: Listing): HTMLElement {
   const { kernel, people, go } = ground;
@@ -354,7 +357,8 @@ function offers(ground: Ground, page: Page, at: string, here: Listing): HTMLElem
       found.push(...answer.offers.offers);
       before = answer.offers.next;
     }
-    if (found.length === 0) return shown.replaceChildren(el("p", { class: "quiet", role: "status" }, "No files are offered in this thread."));
+    // Offered and sent are two things: whoever looks here for what was sent with a message is told where that is.
+    if (found.length === 0) return shown.replaceChildren(el("p", { class: "quiet", role: "status" }, "Nobody has offered a copy of a file in this thread. ", SENT), button("Open the thread", () => go({ page: "thread", thread: chosen })));
     const rows = new Rows<Offers[number]>(shown, ({ offer, from, to, state, expires_at }, what) => {
       const open = state === "offered";
       const mine = from === people.me?.person;
@@ -368,5 +372,5 @@ function offers(ground: Ground, page: Page, at: string, here: Listing): HTMLElem
     page.feedback("Offered.");
   }, "Offer files to someone");
   offer.hidden = true;
-  return part("Offered files", el("p", { class: "quiet" }, "Choose a shared thread to see the files offered in it, or to offer some."), thread.element, whole, shown, offer);
+  return part("Offered files", el("p", { class: "quiet" }, `Choose a shared thread to see the copies of files offered in it, or to offer some. ${SENT}`), thread.element, whole, shown, offer);
 }

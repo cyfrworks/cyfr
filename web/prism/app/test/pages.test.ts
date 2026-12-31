@@ -6130,6 +6130,27 @@ test("a picker shows what it is handed by its words, finds in a long list, and k
   assert.deepEqual([shows(one), kept.read()], [["You have none."], "gone"]);
 });
 
+test("a thread in which nothing was offered says so, and where the files are that were sent in it", async () => {
+  const garden = "sth_01a09fee-045b-770b-b745-a62792bb8701";
+  const { ground: on, gone } = await ground({
+    "shared_thread.list": { threads: { more: false, threads: [{ thread: garden, title: "Garden", archived: false, others: [OTHER_PERSON], seated: 2 }] } },
+    "shared_thread.people": { people: { more: false, people: [ME, OTHER_PERSON] } },
+    "file.offers": { offers: { offers: [] } },
+  });
+  const view = files(on);
+  const made = await shown(view);
+  // Offered and sent are two things, and the part says so before a thread is chosen.
+  const sent = "Files sent with a message are not listed here: they are in the thread itself.";
+  assert.ok(made.textContent.includes(`Choose a shared thread to see the copies of files offered in it, or to offer some. ${sent}`), made.textContent);
+  const thread = made.tagged("select")[0] as Page;
+  thread.value = garden;
+  thread.dispatch("change");
+  await shown(view);
+  assert.ok(made.textContent.includes(`Nobody has offered a copy of a file in this thread. ${sent}`), made.textContent);
+  made.button("Open the thread").click();
+  assert.deepEqual(gone.at(-1), { page: "thread", thread: garden });
+});
+
 test("files are offered to whoever was chosen of the thread that is chosen, and to nobody while who sits there is not known", async () => {
   const [garden, plans] = ["sth_01a09fee-045b-770b-b745-a62792bb8701", "sth_01a09fee-045b-770b-b745-a62792bb8702"];
   const seats = { people: { more: false, people: [ME, OTHER_PERSON] } };
