@@ -957,8 +957,13 @@ fn a_window_its_person_closes_is_a_way_out() {
     assert_eq!(desk.dismisses(), ["shown"]);
     assert_eq!(asked(&desk), Some(("bob", "Card 2")));
     assert_eq!(desk.surface.aside(), 1);
-    // So is one whose person is looked for, and nothing is signed.
-    let mut desk = Desk::showing(confirmation(1));
+    // So is one to sign that was begun elsewhere and taken up here, whose
+    // person is looked for, and nothing is signed.
+    let mut desk = Desk::new();
+    assert!(desk.card("alice", confirmation(1)).is_empty());
+    let now = desk.now();
+    let acts = desk.surface.resume(now);
+    assert_eq!(desk.heard(acts), ["shown"]);
     desk.arm();
     desk.verdict("sign");
     assert_eq!(desk.dismisses(), ["end prompt"]);

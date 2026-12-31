@@ -227,6 +227,13 @@ pub fn make<R: Resource>(
     }
     let window = window.center().build()?;
     window.resources_table().add(made);
+    // Its page has the keyboard as soon as its person comes to the window, and
+    // takes their first press. The framework sees to that where a window is
+    // made with the focus, and on Windows for every one.
+    #[cfg(not(windows))]
+    if calls {
+        let _ = window.as_ref().set_focus();
+    }
     // Whose the keyboard is, each window says by itself, wherever it was made.
     let its = app.clone();
     window.on_window_event(move |event| {
