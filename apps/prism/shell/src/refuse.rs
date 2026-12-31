@@ -2,9 +2,9 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What a page could have its engine put on the screen beside the page: a
-//! window to pick files or a colour in, or to print from. None is opened from
-//! a WebView, whoever asks and whatever its person pressed: it would lie over
-//! the system window, and what a person picks is the host's to ask for
+//! window to pick files or a colour in, or to print from, and itself over all
+//! of the screen. None is given to a WebView, whoever asks and whatever its
+//! person pressed: it would lie over the system window or all around it, and what a person picks is the host's to ask for
 //! (`rest/pick.rs`). It is the engine that is told. What an engine has no such
 //! word for has no name in a page (`DOCUMENT_START`), and what it asks a
 //! person's leave for is denied where the window is made.
@@ -17,7 +17,12 @@ pub(crate) fn every_window(of: &WebviewWindow) -> tauri::Result<()> {
     of.with_webview(|webview| {
         // Each asks whether it was seen to. One that was, and was given
         // nothing, comes to nothing.
-        for asks in ["print", "run-color-chooser", "run-file-chooser"] {
+        for asks in [
+            "enter-fullscreen",
+            "print",
+            "run-color-chooser",
+            "run-file-chooser",
+        ] {
             let webview = webview.inner();
             webview.connect_local(asks, false, |_| Some(true.to_value()));
         }
