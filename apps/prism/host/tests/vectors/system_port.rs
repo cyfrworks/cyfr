@@ -172,6 +172,7 @@ fn page_of(json: &Json) -> Page {
             },
             "lost" => Notice::Lost {
                 title: string(&json["title"]),
+                again: json["again"].as_bool().unwrap(),
             },
             "undone" => Notice::Undone {
                 title: string(&json["title"]),
@@ -366,6 +367,7 @@ fn what_was_typed_and_a_token_are_never_printed() {
         let showing = Showing {
             token: TOKEN.to_owned(),
             seq: 1,
+            rests: false,
             home: None,
         };
         let mut desk = Desk::new(&vectors());
@@ -610,7 +612,7 @@ impl Desk {
     }
 
     fn happens(&mut self, step: &'static Json) -> Vec<Act> {
-        const HAPPENS: [&str; 17] = [
+        const HAPPENS: [&str; 18] = [
             "card",
             "page",
             "ask",
@@ -624,6 +626,7 @@ impl Desk {
             "presence",
             "reaches",
             "locks",
+            "leaves",
             "over",
             "answers",
             "changes",
@@ -698,11 +701,16 @@ impl Desk {
             ("locks", _) => {
                 self.watch.enter(DeviceState::Locked);
                 assert!(!self.keys.is_unlocked());
-                self.surface.locked(now)
+                self.surface.locked(true, now)
+            }
+            ("leaves", stays) => {
+                let told = self.surface.leaves(self.instance, now);
+                assert_eq!(told.is_some(), stays.as_bool().unwrap());
+                told.unwrap_or_default()
             }
             ("over", home) => {
                 let home = Home::parse(text(home)).unwrap();
-                self.surface.over(&home, now)
+                self.surface.over(&home, step.get("ends").is_none(), now)
             }
             (_, _) => self.surface.withdraw(self.number, now),
         }

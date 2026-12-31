@@ -897,7 +897,7 @@ impl Homes {
             sync::Out::End { to, reason } => self.ended(home, to, &reason, now, acts),
             // It is told with the home, once everything has ended.
             sync::Out::Activation(_) => {}
-            sync::Out::SessionChanged => self.session_over(home, now, acts),
+            sync::Out::SessionChanged => self.session_over(home, true, now, acts),
             sync::Out::Agreed => self.agreed(home, now, acts),
             sync::Out::Mismatch(older) => {
                 if let Some(realm) = self.realm_of(home) {
@@ -907,7 +907,7 @@ impl Homes {
             }
             // The device asks for another over its channel.
             sync::Out::Revoked => {
-                self.session_over(home, now, acts);
+                self.session_over(home, true, now, acts);
                 self.homes[at].channel.session_over(now.steady);
             }
         }
@@ -943,14 +943,15 @@ impl Homes {
         }
     }
 
-    /// The home's session is over: what it asked closes, what waited in it
-    /// is answered, and nothing more is taken under its epoch.
-    fn session_over(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
+    /// The home's session is over, `again` where another follows it: what it
+    /// asked closes, what waited in it is answered, and nothing more is taken
+    /// under its epoch.
+    fn session_over(&mut self, home: &Home, again: bool, now: Now, acts: &mut Vec<Act>) {
         if let Some(at) = self.at(home) {
             self.homes[at].session_over();
         }
         self.grants.over(home);
-        let closed = self.surface.over(home, now.steady);
+        let closed = self.surface.over(home, again, now.steady);
         self.surfaced(closed, now, acts);
         if let Some(realm) = self.realm_of(home) {
             realm.bridge.shut(Fault::EpochOver);
@@ -1937,7 +1938,14 @@ impl Homes {
     /// The person closes the window of the surface of `instance` itself.
     /// `system_gone` is told next.
     pub fn system_dismissed(&mut self, instance: u64, now: Now) -> Vec<Act> {
-        self.on_surface(now, |surface| surface.dismissed(instance))
+        self.on_surface(now, |surface| surface.dismissed(instance, now.steady))
+    }
+
+    /// The person is about to close it, and it stays: what they typed in it
+    /// goes with it, which its document says first. None where it goes.
+    pub fn system_leaves(&mut self, instance: u64, now: Now) -> Option<Vec<Act>> {
+        let told = self.surface.leaves(instance, now.steady)?;
+        Some(self.on_surface(now, |_| told))
     }
 
     /// The surface of `instance` is gone: it was to be, or its person closed
@@ -2003,7 +2011,9 @@ impl Homes {
             acts.extend(self.wake(now));
         } else {
             // A prompt goes for that, and not for a home that is left for it.
-            acts.extend(self.on_surface(now, |surface| surface.locked(now.steady)));
+            // A keyring that is locked leaves the screen as it is.
+            let hides = state != DeviceState::KeyLocked;
+            acts.extend(self.on_surface(now, |surface| surface.locked(hides, now.steady)));
             self.rest(now, &mut acts);
         }
         self.follow_rows(now, &mut acts);

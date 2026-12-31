@@ -268,7 +268,7 @@ async function run(keep, pictures) {
   await press("Cancel");
   assert.deepEqual((await asked()).slice(signing), [["system_verdict", { t: "verdict", verdict: "cancel", token: "unsigned" }]]);
   await says({ t: "close", token: "unsigned", why: "answered" });
-  await says({ t: "page", showing: { token: "gone", seq: 5, home: alice }, page: { page: "notice", notice: "lost", title: signed.title } });
+  await says({ t: "page", showing: { token: "gone", seq: 5, home: alice }, page: { page: "notice", notice: "lost", title: signed.title, again: true } });
   await arms("gone");
   await picture("card-lost");
   await says({ t: "close", token: "gone", why: "answered" });
@@ -376,15 +376,27 @@ async function run(keep, pictures) {
   await opens("secret", "Add a credential");
   await fills("Name", "Mine");
   const typed = (await asked()).length;
+  const key = (type, autoRepeat = false) => page.devtools("Input.dispatchKeyEvent", { type, autoRepeat, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   const escape = async () => {
-    for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await key("keyDown");
+    await key("keyUp");
     await sleep(50);
   };
+  // Held for a second, and pressed twice at once: neither closes it.
+  await key("keyDown");
+  for (let nth = 0; nth < 20; nth++) await key("keyDown", true).then(() => sleep(50));
+  await key("keyUp");
+  await fills("Name", "2");
   await escape();
-  assert.deepEqual([(await asked()).length, await call(() => document.querySelector("dialog[open] .status").textContent)], [typed, "Press Cancel again to throw away what you typed."]);
+  await escape();
+  // The host is told that something is typed there, and that it was said: the window's own close goes by that.
+  const said = (await asked()).slice(typed).map(([, { t, is }]) => [t, is]);
+  assert.deepEqual([said.every(([t]) => t === "typed"), said.at(-1)], [true, ["typed", false]]);
+  assert.equal(await call(() => document.querySelector("dialog[open] .status").textContent), "Press Cancel again to throw away what you typed.");
   await picture("form-cancel-said-once");
+  await sleep(400);
   await escape();
-  assert.deepEqual((await asked()).slice(typed), [["system_closed", { t: "closed", token: "form-secret" }]]);
+  assert.deepEqual((await asked()).at(-1), ["system_closed", { t: "closed", token: "form-secret" }]);
   step("a form that holds what was typed is closed by a second press, which it says");
 
   await opens("pair", "takes a Chat bot token", { "vault.list": { entries: { more: false, entries: [{ ...credential, name: "Bot", kind: "chat" }] } } });

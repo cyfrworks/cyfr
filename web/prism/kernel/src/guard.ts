@@ -88,6 +88,8 @@ export class Guard {
   #away = false;
   /** Until when what is typed is meant for a window of the system's: for as long as that is there, and then until the keys have rested. */
   #lent = 0;
+  /** The key that went down last is held, and repeats. */
+  #repeats = false;
   /** Hears whenever something begins to be held back, or the line comes to say who is signed in. That the guard's time is over is told to nobody. */
   shows: () => void = () => {};
   readonly #now: () => number;
@@ -133,6 +135,11 @@ export class Guard {
     return this.#now() < this.#lent;
   }
 
+  /** Whether the key that is down is held, and repeats: a browser closes a dialog at each repeat of Escape, and only the first is its person's. */
+  get repeats(): boolean {
+    return this.#repeats;
+  }
+
   get holds(): boolean {
     return this.#awaits || this.#now() < this.#until || this.lent;
   }
@@ -169,6 +176,7 @@ export class Guard {
     };
     page.addEventListener("keydown", (event) => {
       const { key, code, repeat, target, isComposing, keyCode, metaKey } = event as KeyboardEvent;
+      this.#repeats = repeat;
       if (this.lent) {
         // It is typed for the system's window: nothing here hears of it, and the keys have not rested.
         event.preventDefault();
@@ -197,6 +205,7 @@ export class Guard {
     }, true);
     page.addEventListener("keyup", (event) => {
       const { key, code, target } = event as KeyboardEvent;
+      this.#repeats = false;
       const press = this.#press;
       // Enter that opened a list comes up in that list, and not here: whatever key comes up next says that the list is done with.
       if ((code || key).endsWith("Enter") || listed()) this.#writing = undefined;

@@ -17,6 +17,9 @@ export const RECONNECTS = "Reconnecting…";
 /** What is said while something that was asked for is being done, and the page it was asked from is gone. */
 export const AT_WORK = "Your CYFR is doing what you asked for";
 
+/** What is said, after how, before a form is closed with what its person typed in it. */
+const GOES = "again to throw away what you typed.";
+
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
 
@@ -75,7 +78,8 @@ export class FormDialog {
     });
     // Escape closes a form before the browser says so: it is ended as it is pressed, and what it began goes no further.
     this.dialog.addEventListener("cancel", (event) => {
-      const stays = this.#stays !== undefined || this.#unread() || this.#tells();
+      // One that is held closes nothing more: each repeat of it comes here.
+      const stays = this.#stays !== undefined || this.guard.repeats || this.#unread() || this.#tells();
       // A browser does not let every Escape be held back, and says that the dialog closed only later: what Escape came to is kept then, whatever the time is by then.
       if (stays && this.#open) this.#open.kept = true;
       if (stays || this.#leaves) event.preventDefault();
@@ -97,22 +101,39 @@ export class FormDialog {
     return this.#open !== undefined && (this.guard.lent || (this.#open.says && this.guard.holds));
   }
 
-  /** What is said before a form that is closed by `closes` is closed with what its person typed in it. */
-  readonly #warning = (closes: string) => `Press ${closes} again to throw away what you typed.`;
-
-  /** Tells its person that what they typed goes with the form they are about to close, and answers whether it told them now. It is closed by the next press while those words stand there, and by none that does not have them before it. */
-  #tells(): boolean {
+  /** Whether the open form holds something its person typed. */
+  #isTyped(): boolean {
     const open = this.#open;
-    if (!open || ![...open.typed].some((field) => open.form.contains(field) && field.value !== "")) return false;
-    const warning = this.#warning(open.closes);
-    if (this.status.textContent === warning) return false;
-    this.status.textContent = warning;
+    return open !== undefined && [...open.typed].some((field) => open.form.contains(field) && field.value !== "");
+  }
+
+  /** Whether it stands there that what they typed goes with the form at the next press. */
+  #isTold(): boolean {
+    return this.status.textContent?.endsWith(GOES) === true;
+  }
+
+  /** Whether what its person typed would go with the form now, and they are not told so. */
+  get untold(): boolean {
+    return this.#isTyped() && !this.#isTold();
+  }
+
+  /** Tells its person that what they typed goes with the form they are about to close, and answers whether it stays. The next press closes it, once those words have stood for the guard's time: two that are meant as one do not. None closes it that does not find them there. */
+  #tells(how = `Press ${this.#open?.closes}`): boolean {
+    if (!this.#isTyped()) return false;
+    if (this.#isTold()) return this.guard.holds;
+    this.status.textContent = `${how} ${GOES}`;
+    this.guard.arm();
     return true;
   }
 
   /** Its person goes on with the form: that the next press closes it is so no more, and is said no more. Whatever else is said there stands. */
   #goesOn(): void {
-    if (this.#open && this.status.textContent === this.#warning(this.#open.closes)) this.status.textContent = "";
+    if (this.#open && this.#isTold()) this.status.textContent = "";
+  }
+
+  /** Its person is about to close the window that the form stands in. */
+  leaves(): void {
+    if (this.#open && !this.#tells("Close this window")) this.end();
   }
 
   /** Whether the dialog that a browser closed is opened again: over what an Escape came to that was held back, once, or a word that only just came. */

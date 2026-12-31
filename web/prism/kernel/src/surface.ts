@@ -22,6 +22,8 @@ import type { AccountFace, Failure, FormName, FromSurface, HomeFace, HomeRow, Ho
 
 /** What is said while the system asks whether its person is there, for as long as the card may be answered. Closing this window ends that, and the card is asked again. */
 const PRESENCE = "Your computer asks whether it is you. If you see no such window, close this one and sign again.";
+/** What is said once they were there: the computer asks no more, and the card is signed. */
+const SIGNED = "Signed. Waiting for your CYFR.";
 /** What is said of an answer the host did not take: something moved or came between as it was given. */
 const NOT_TAKEN = "Something moved as you pressed. Press it again.";
 /** What a page comes to that the host shows again as it was, and says nothing of. */
@@ -84,8 +86,8 @@ const ENDED: Record<Extract<Notice, { notice: "card" }>["why"], [title: string, 
   expired: ["Too late to answer", "Nothing was allowed."],
   withdrawn: ["No longer asked", ""],
 };
-/** What is said where a card went because its CYFR did, while the system asked for it. */
-const LOST = ["Your CYFR is out of reach", "It went out of reach while your computer asked whether it is you. Nothing was signed. You are asked again once it is back, if there is still time."] as const;
+/** What is said where a card went because its CYFR did, while the system asked for it, and whether it is asked again. */
+const lost = (again: boolean): [title: string, sentence: string] => ["Your CYFR is out of reach", `It went out of reach while your computer asked whether it is you. Nothing was signed.${again ? " You are asked again once it is back, if there is still time." : ""}`];
 /** What stands over the home's own words for an answer that came to a card that was over. */
 const LATE = "Your answer was not taken";
 /** What is said of a provider's page that led back to nothing that is open here. */
@@ -113,6 +115,8 @@ interface Presented {
   no: FromSurface;
   /** An answer to its card is on its way. */
   given?: true;
+  /** The host was told that something is typed in its form that goes with it unsaid. */
+  typed?: boolean;
   /** Hears what became of what the page sent. */
   taken?: ((outcome: Outcome) => void) | undefined;
   /** Who waits for a call, by its number. */
@@ -161,9 +165,11 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   }
 
   /** Something is presented from here on. The host's guard is not over before the host says so. */
-  function holds(token: string, its: Presented): Presented {
-    [its.token, its.armed] = [token, false];
+  function holds({ token, rests }: Showing, its: Presented): Presented {
+    [its.token, its.armed, its.typed] = [token, false, false];
     guard.awaits(true);
+    // The document that the system was asking under may have been another: what is typed on is meant for that all the same.
+    if (rests) guard.lends();
     guard.back();
     // Who is signed in is the host's own to know, and stands on the line from the first.
     guard.sure(true);
@@ -182,9 +188,10 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   }
 
   /** Presents something new, in `form` where it is a page or a question. */
-  function begins<Form extends FormDialog | undefined>({ token, home }: Showing, form: (mine: Presented) => Form, page?: string): [mine: Presented, form: Form] {
+  function begins<Form extends FormDialog | undefined>(showing: Showing, form: (mine: Presented) => Form, page?: string): [mine: Presented, form: Form] {
     ends();
-    const mine = holds(token, { token, armed: false, no: { t: "closed" }, calls: new Map(), ...(page === undefined ? {} : { page }) });
+    const { token, home } = showing;
+    const mine = holds(showing, { token, armed: false, no: { t: "closed" }, calls: new Map(), ...(page === undefined ? {} : { page }) });
     const made = form(mine);
     whose((made ?? asked).whose, home);
     if (made) {
@@ -309,7 +316,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   function says(form: FormDialog, notice: Notice): void {
     if (notice.notice === "not_finished") return void form.ask(...NOT_FINISHED, []);
     if (notice.notice === "not_kept") return void form.ask(...NOT_KEPT, []);
-    const [title, sentence] = notice.notice === "late" ? [LATE, notice.says] : notice.notice === "lost" ? LOST : notice.notice === "undone" ? undone(notice.refusal) : ENDED[notice.why];
+    const [title, sentence] = notice.notice === "late" ? [LATE, notice.says] : notice.notice === "lost" ? lost(notice.again) : notice.notice === "undone" ? undone(notice.refusal) : ENDED[notice.why];
     void form.ask(title, sentence, [el("dl", {}, el("dt", {}, "Card"), el("dd", {}, notice.title))]);
   }
 
@@ -395,7 +402,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     const told = JSON.stringify(page);
     if (now?.page === told && (now.form?.open || now.form?.left)) {
       // The same page again: what was typed in it stands, all waits anew, and whoever sent it hears next what became of that. Whoever was done with it is so still.
-      holds(showing.token, now);
+      holds(showing, now);
       return guard.arm();
     }
     if (page.page === "form" && showing.home) {
@@ -417,6 +424,9 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     looks() {
       asked.passes();
       asking.looks();
+      // The window's own close is the host's to hear, which has to know by then whether something would go unsaid.
+      const typed = now?.form?.untold === true;
+      if (now && (now.typed === true) !== typed) say(now, { t: "typed", is: (now.typed = typed) });
     },
     tell(message) {
       if (message.t === "card") {
@@ -451,6 +461,10 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
         case "wait":
           guard.lends();
           return asked.waits(PRESENCE);
+        case "signed":
+          return asked.waits(SIGNED);
+        case "leaves":
+          return now.form?.leaves();
         case "say":
           delete now.given;
           if (asked.card) asked.says(message.refusal.message);

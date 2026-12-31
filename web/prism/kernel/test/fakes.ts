@@ -341,10 +341,11 @@ export class FakeElement {
 
   /** Tells this element's listeners of an event, and resolves to the event. */
   dispatch(type: string, with_: Json = {}): Json {
-    const event = { type, defaultPrevented: false, preventDefault: () => void (event.defaultPrevented = true), stopImmediatePropagation() {}, ...with_ };
+    let stopped = false;
+    const event = { type, defaultPrevented: false, preventDefault: () => void (event.defaultPrevented = true), stopImmediatePropagation: () => void (stopped = true), ...with_ };
     const listeners = this.#listeners.get(type) ?? [];
     this.#listeners.set(type, listeners.filter(({ once }) => !once));
-    for (const { run } of listeners) run(event);
+    for (const { run } of listeners) if (!stopped) run(event);
     const handler = (this as unknown as Record<string, unknown>)[`on${type}`];
     if (typeof handler === "function") handler.call(this, event);
     // What is typed in a field is heard of by whatever it is in.
@@ -472,10 +473,14 @@ export function hand(watched: FakeElement) {
       key("keyup", on, letter, `Key${letter.toUpperCase()}`);
       return went;
     },
+    /** Escape goes down in `dialog`, or is still down: a browser cancels the dialog at each. */
+    escape(dialog: FakeElement, repeat = false): void {
+      if (!key("keydown", dialog, "Escape", "Escape", repeat).defaultPrevented) dialog.dispatch("cancel");
+    },
     /** Space goes down on `on`, or is still down. */
     space: (on: FakeElement, repeat = false) => void key("keydown", on, " ", "Space", repeat),
     /** A key comes up over `on`. A browser clicks a button that Space comes up on. */
-    release(on: FakeElement, pressed: "Enter" | " ", code = pressed === " " ? "Space" : "Enter") {
+    release(on: FakeElement, pressed: "Enter" | " " | "Escape", code = pressed === " " ? "Space" : pressed) {
       const came = key("keyup", on, pressed, code);
       if (pressed === " " && on.tagName === "button" && !came.defaultPrevented) on.dispatch("click", { pointerId: -1, detail: 0 });
     },

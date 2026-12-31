@@ -187,6 +187,8 @@ impl Desk {
                 "armed".to_owned()
             }
             ToSystem::Wait { .. } => "wait".to_owned(),
+            ToSystem::Signed { .. } => "signed".to_owned(),
+            ToSystem::Leaves { .. } => "leaves".to_owned(),
             ToSystem::Say { field, refusal, .. } => match field {
                 Some(field) => format!("say {field}"),
                 None => format!("say: {}", refusal.refusal().reason.as_str()),
@@ -229,7 +231,7 @@ impl Desk {
             "verdict" => Command::SystemVerdict,
             "submit" => Command::SystemSubmit,
             "answer" => Command::SystemAnswer,
-            "call" => Command::SystemCall,
+            "call" | "typed" => Command::SystemCall,
             _ => Command::SystemClosed,
         };
         let text = Zeroizing::new(message.to_string());
@@ -246,7 +248,7 @@ impl Desk {
 
     /// The person closes its window, which goes by that.
     fn dismisses(&mut self) -> Vec<String> {
-        let acts = self.surface.dismissed(self.instance);
+        let acts = self.surface.dismissed(self.instance, self.now());
         let mut heard = self.heard(acts);
         heard.extend(self.falls());
         heard
@@ -289,7 +291,7 @@ impl Desk {
         self.watch.enter(DeviceState::Locked);
         assert!(!self.keys.is_unlocked());
         let now = self.now();
-        let acts = self.surface.locked(now);
+        let acts = self.surface.locked(true, now);
         self.heard(acts)
     }
 
@@ -474,7 +476,7 @@ fn a_sign_is_made_once_with_its_person_there() {
     let acts = desk
         .surface
         .decided(face.decision, Ok(one), &desk.keys, now);
-    let [Act::Settle(settle)] = &acts[..] else {
+    let [Act::Tell(ToSystem::Signed { .. }), Act::Settle(settle)] = &acts[..] else {
         panic!("{acts:?}");
     };
     assert_eq!(
@@ -517,7 +519,7 @@ fn a_prompt_that_fails_shows_the_card_anew_and_says_why() {
         assert!(desk.verdict("sign").is_empty(), "it is guarded again");
         desk.arm();
         assert_eq!(desk.verdict("sign"), ["wait", "prompt"]);
-        assert_eq!(desk.attends(), ["settle Sign signed"]);
+        assert_eq!(desk.attends(), ["signed", "settle Sign signed"]);
     }
 }
 
@@ -543,7 +545,7 @@ fn a_decision_that_is_over_never_signs() {
     let (settled, expired, withdrawn) = (state("settled"), state("expired"), state("withdrawn"));
     let over: Ends = |desk| {
         let now = desk.now();
-        let acts = desk.surface.over(&home("alice"), now);
+        let acts = desk.surface.over(&home("alice"), true, now);
         desk.heard(acts)
     };
     let gone: Ends = |desk| {
@@ -568,11 +570,7 @@ fn a_decision_that_is_over_never_signs() {
             &withdrawn,
             &["end prompt", "closed withdrawn", "shown"],
         ),
-        (
-            "revoked",
-            &over,
-            &["end prompt", "closed revoked", "destroyed"],
-        ),
+        ("revoked", &over, &["end prompt", "closed revoked", "shown"]),
         ("the surface is gone", &gone, &["end prompt"]),
         (
             "locked",
@@ -599,7 +597,7 @@ fn a_person_takes_as_long_as_the_card_may_be_answered() {
     desk.verdict("sign");
     assert_eq!(desk.surface.due(), None);
     assert!(desk.pass(5 * 60_000).is_empty());
-    assert_eq!(desk.attends(), ["settle Sign signed"]);
+    assert_eq!(desk.attends(), ["signed", "settle Sign signed"]);
 }
 
 /// The presence itself is good for a while and no longer, as where the device
@@ -642,7 +640,7 @@ fn a_card_says_that_nobody_answered_until_it_is_answered() {
     assert_eq!(desk.dismisses(), again);
     desk.arm();
     assert_eq!(desk.verdict("sign"), ["wait", "prompt"]);
-    assert_eq!(desk.attends(), ["settle Sign signed"]);
+    assert_eq!(desk.attends(), ["signed", "settle Sign signed"]);
     let busy = Err(refused(Class::Unavailable, "busy", "Not now."));
     assert_eq!(desk.settled(1, busy), ["shown", "say: busy"]);
 }
@@ -1066,13 +1064,13 @@ fn a_window_its_person_closes_is_a_way_out() {
     surface.card(place("alice"), line(1), 0);
     let (page, _) = surface.queue_page(None, start(), 0);
     let instance = surface.instance().unwrap();
-    assert!(surface.dismissed(instance + 1).is_empty());
-    let acts = surface.dismissed(instance);
+    assert!(surface.dismissed(instance + 1, 0).is_empty());
+    let acts = surface.dismissed(instance, 0);
     assert!(
         matches!(acts[..], [Act::Closed { number }] if number == page),
         "{acts:?}"
     );
-    assert!(surface.dismissed(instance).is_empty());
+    assert!(surface.dismissed(instance, 0).is_empty());
     assert_eq!((surface.waiting(&home("alice")), surface.aside()), (1, 0));
 }
 
@@ -1164,7 +1162,7 @@ fn a_card_that_is_set_aside_is_so_until_it_is_over() {
     desk.arm();
     desk.closed();
     let now = desk.now();
-    assert!(desk.surface.over(&home("alice"), now).is_empty());
+    assert!(desk.surface.over(&home("alice"), true, now).is_empty());
     assert_eq!(desk.surface.aside(), 0);
     assert_eq!(desk.card("alice", line(2)), ["shown"]);
 }
@@ -1213,15 +1211,11 @@ fn a_card_that_ends_before_its_persons_eyes_is_said_to_have() {
             ["unanswered", "closed answered", "destroyed"]
         );
     }
-    let mut desk = Desk::showing(confirmation(1));
-    desk.arm();
-    desk.verdict("sign");
+    // A session that ends takes its cards with it, and says so itself.
+    let mut desk = Desk::showing(line(1));
     let now = desk.now();
-    let acts = desk.surface.over(&home("alice"), now);
-    assert_eq!(
-        desk.heard(acts),
-        ["end prompt", "closed revoked", "destroyed"]
-    );
+    let acts = desk.surface.over(&home("alice"), true, now);
+    assert_eq!(desk.heard(acts), ["closed revoked", "destroyed"]);
     // One that was never before its person goes unsaid, and so does one
     // that they answered.
     let mut desk = Desk::showing(line(1));
@@ -1301,7 +1295,7 @@ fn a_card_goes_while_its_home_is_out_of_reach_and_is_asked_again_after() {
         reach(&mut desk, "alice", false),
         ["end prompt", "closed withdrawn", "shown"]
     );
-    let page = json!({"page": "notice", "notice": "lost", "title": "Card 1"});
+    let page = json!({"page": "notice", "notice": "lost", "title": "Card 1", "again": true});
     assert_eq!(desk.shown["page"], page);
     assert!(desk.attends().is_empty());
     assert!(reach(&mut desk, "alice", true).is_empty());
@@ -1546,7 +1540,7 @@ fn a_session_that_is_over_closes_what_it_asked() {
     desk.card("bob", line(2));
     desk.card("alice", line(3));
     let now = desk.now();
-    let acts = desk.surface.over(&home("alice"), now);
+    let acts = desk.surface.over(&home("alice"), true, now);
     assert_eq!(desk.heard(acts), ["closed revoked", "shown"]);
     assert_eq!(
         (
@@ -1740,7 +1734,7 @@ fn a_surface_that_was_there_first_is_made_again() {
     assert_eq!(desk.attends(), ["destroyed", "shown", "say: not_answered"]);
     desk.arm();
     desk.verdict("sign");
-    assert_eq!(desk.attends(), ["settle Sign signed"]);
+    assert_eq!(desk.attends(), ["signed", "settle Sign signed"]);
     // One that has not spoken yet was made too early all the same.
     let mut surface = Surface::new(Arc::new(FakeDraw::default()));
     let acts = surface.card(place("alice"), line(1), 0);
@@ -1755,4 +1749,150 @@ fn a_surface_that_was_there_first_is_made_again() {
     assert!(matches!(surface.gone(first, 0)[..], [Act::Create(_)]));
     // With nothing to ask there is no surface to make.
     assert!(owned(&mut Desk::new()).is_empty());
+}
+
+/// Whoever types for the system's prompt as their home's session ends types on.
+/// The window stays, with a page that is only read, and what that says of being
+/// asked again is so.
+#[test]
+fn a_window_stays_before_whoever_types_for_a_prompt_that_is_gone() {
+    let over = |desk: &mut Desk, again: bool| {
+        let now = desk.now();
+        let acts = desk.surface.over(&home("alice"), again, now);
+        desk.heard(acts)
+    };
+    let lost = |again: bool| json!({"page": "notice", "notice": "lost", "title": "Card 1", "again": again});
+    for again in [true, false] {
+        let mut desk = Desk::showing(confirmation(1));
+        desk.arm();
+        desk.verdict("sign");
+        assert_eq!(
+            over(&mut desk, again),
+            ["end prompt", "closed revoked", "shown"]
+        );
+        assert_eq!(
+            (&desk.shown["page"], &desk.shown["showing"]["rests"]),
+            (&lost(again), &true.into())
+        );
+        // The next session ends as well, before they have looked.
+        assert_eq!(over(&mut desk, false), ["closed revoked", "shown"]);
+        assert_eq!(desk.shown["page"], lost(false));
+        // They close it: from then on they type for nothing else.
+        assert_eq!(
+            desk.closed(),
+            ["unanswered", "closed answered", "destroyed"]
+        );
+    }
+    // They put the prompt off, and the session ends a moment later.
+    let mut desk = Desk::showing(confirmation(1));
+    desk.arm();
+    desk.verdict("sign");
+    desk.presence.fails(PresenceError::Cancelled);
+    desk.attends();
+    assert_eq!(over(&mut desk, true), ["closed revoked", "shown"]);
+    // Or once they have rested by any clock, or answered here: nothing is said.
+    let mut desk = Desk::showing(confirmation(1));
+    desk.arm();
+    desk.verdict("sign");
+    desk.presence.fails(PresenceError::Cancelled);
+    desk.attends();
+    desk.pass(TYPES_ON_MS);
+    assert_eq!(over(&mut desk, true), ["closed revoked", "destroyed"]);
+    let mut desk = Desk::showing(confirmation(1));
+    desk.arm();
+    desk.verdict("sign");
+    desk.attends();
+    assert_eq!(over(&mut desk, true), ["closed revoked", "destroyed"]);
+}
+
+/// One that was begun elsewhere and taken up here is asked again in the next
+/// session as it was, and not set aside anew: its person was at it.
+#[test]
+fn a_card_that_was_being_signed_is_asked_again_in_the_next_session() {
+    for again in [true, false] {
+        let mut desk = Desk::new();
+        assert!(desk.card("alice", confirmation(1)).is_empty());
+        let now = desk.now();
+        let acts = desk.surface.resume(now);
+        desk.heard(acts);
+        desk.arm();
+        desk.verdict("sign");
+        // The end of a session may be told once more as the next begins.
+        for _ in 0..2 {
+            let now = desk.now();
+            let acts = desk.surface.over(&home("alice"), again, now);
+            desk.heard(acts);
+        }
+        assert!(desk.card("alice", confirmation(1)).is_empty());
+        let comes: &[&str] = if again {
+            &["shown", "say: not_answered"]
+        } else {
+            &["destroyed"]
+        };
+        let closes = ["unanswered", "closed answered"];
+        assert_eq!(desk.closed(), [&closes, comes].concat());
+        assert_eq!(desk.surface.aside(), usize::from(!again));
+        if !again {
+            // Taken up anew it is asked as if for the first time.
+            let now = desk.now();
+            let acts = desk.surface.resume(now);
+            assert_eq!(desk.heard(acts), ["shown"]);
+        }
+    }
+}
+
+/// The document that heard of the prompt may be gone with what it knew.
+#[test]
+fn a_document_that_is_made_anew_after_a_prompt_is_told_to_rest() {
+    let rests = |desk: &Desk| desk.shown["showing"].get("rests").is_some();
+    let mut desk = Desk::showing(confirmation(1));
+    assert!(!rests(&desk));
+    desk.arm();
+    desk.verdict("sign");
+    // Its process ends during the prompt.
+    let now = desk.now();
+    let acts = desk.surface.gone(desk.instance, now);
+    assert_eq!(desk.heard(acts), ["end prompt"]);
+    let until = desk.surface.due().unwrap();
+    assert_eq!(desk.pass(until - now), ["shown", "say: not_answered"]);
+    assert!(rests(&desk));
+    // The application's window is made anew after it.
+    let now = desk.now();
+    let acts = desk.surface.owned_anew(now);
+    assert_eq!(
+        desk.heard(acts),
+        ["destroyed", "shown", "say: not_answered"]
+    );
+    assert!(rests(&desk));
+    desk.pass(TYPES_ON_MS);
+    let now = desk.now();
+    let acts = desk.surface.owned_anew(now);
+    desk.heard(acts);
+    assert!(!rests(&desk), "nobody types for as long as that");
+    // Nor does whoever pressed something here since.
+    let mut desk = Desk::showing(confirmation(1));
+    desk.arm();
+    desk.verdict("sign");
+    desk.presence.fails(PresenceError::Cancelled);
+    desk.attends();
+    assert!(rests(&desk));
+    desk.arm();
+    desk.verdict("cancel");
+    let busy = Err(refused(Class::Unavailable, "busy", "Not now."));
+    assert_eq!(desk.settled(1, busy), ["shown", "say: busy"]);
+    assert!(!rests(&desk));
+    // A computer that is locked has a screen of its own to type to. One whose
+    // keyring alone is locked has not.
+    for (hides, is) in [(true, false), (false, true)] {
+        let mut desk = Desk::showing(confirmation(1));
+        desk.arm();
+        desk.verdict("sign");
+        let now = desk.now();
+        let acts = desk.surface.locked(hides, now);
+        assert_eq!(
+            desk.heard(acts),
+            ["end prompt", "shown", "say: not_answered"]
+        );
+        assert_eq!(rests(&desk), is);
+    }
 }

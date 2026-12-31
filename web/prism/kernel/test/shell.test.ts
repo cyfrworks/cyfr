@@ -2637,7 +2637,10 @@ test("a tab with no room for what was written keeps nothing older in its place, 
   }
   assert.equal(JSON.stringify([...store.held.values()]).includes("not-a-real-key"), false);
   // It holds what was typed, which is said before it goes.
-  for (let presses = 0; presses < 2; presses++) kernel.form.querySelectorAll("button")[0]?.click();
+  for (let presses = 0; presses < 2; presses++) {
+    kernel.form.querySelectorAll("button")[0]?.click();
+    kernel.clock.advance(GUARD_MS);
+  }
   // The application that is loaded after the form has the newest words all the same.
   await until(() => kernel.frames().length === 1);
   assert.equal(await givenBack(kernel), "newer");

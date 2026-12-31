@@ -102,13 +102,15 @@ test("a sign says what it waits for and takes nothing else, and a refusal is sai
 const unanswered = { class: "unavailable", reason: "not_answered", message: "Your computer got no answer to whether it is you. Nothing was signed. Press Sign to be asked again.", stage: "surface" };
 
 test("what is typed for the system's own window answers no card and is typed nowhere else, until the keys have rested", async () => {
-  const { shows, says, wait, card, button, answered, document, hand } = surfaced();
+  const { shows, says, wait, card, button, answered, document, hand, window } = surfaced();
   const token = shows({ t: "card", card: fresh, own: true });
   // As any card comes, the one that says no has the focus.
   assert.equal(document.activeElement, button("Cancel"));
   button("Sign").click();
   says({ t: "wait", token });
-  // The system's window is there, and this one hears what is typed all the same.
+  // The system's window is there, and this one hears what is typed all the same. Nothing else of the page does.
+  let heard = 0;
+  window.addEventListener("keydown", () => void heard++);
   for (const letter of "love") assert.equal(hand.types(button("Cancel"), letter).defaultPrevented, true);
   // It goes from before them, and they type on.
   says({ t: "close", token, why: "replaced" });
@@ -132,11 +134,41 @@ test("what is typed for the system's own window answers no card and is typed now
   }
   assert.equal(document.body.getAttribute("data-held"), "guard all");
   assert.deepEqual(answered.map(({ verdict }) => verdict), ["sign"]);
+  assert.equal(heard, 0, "it is a password, and nobody's here");
   // The keys have rested: what is pressed is meant for the card.
   wait(1);
   hand.enter(button("Sign"));
   hand.release(button("Sign"), "Enter");
   assert.deepEqual(answered.map(({ verdict, token }) => [verdict, token]), [["sign", token], ["sign", next]]);
+  assert.equal(heard, 1);
+});
+
+test("a document that is made anew after the system's window begins with the rest, as its host says", () => {
+  const { says, wait, card, button, answered, document, hand } = surfaced();
+  says({ t: "card", showing: { token: "anew", seq: 1, home: alice, rests: true }, card: fresh, own: true });
+  assert.equal(document.activeElement, card, "no answer has the focus");
+  wait(GUARD_MS);
+  says({ t: "arm", token: "anew" });
+  for (let nth = 0; nth < 3; nth++) {
+    hand.enter(button("Cancel"));
+    hand.release(button("Cancel"), "Enter");
+    wait(REST_MS - 1);
+  }
+  assert.deepEqual(answered, []);
+  wait(1);
+  hand.enter(button("Cancel"));
+  hand.release(button("Cancel"), "Enter");
+  assert.deepEqual(answered, [{ t: "verdict", verdict: "cancel", token: "anew" }]);
+});
+
+test("a card says that the computer asks for as long as it does, and then that it is signed", () => {
+  const { shows, says, card } = surfaced();
+  const token = shows({ t: "card", card: fresh, own: true });
+  says({ t: "wait", token });
+  assert.match(card.textContent, /If you see no such window, close this one and sign again\./);
+  says({ t: "signed", token });
+  assert.match(card.textContent, /Signed\. Waiting for your CYFR\./);
+  assert.doesNotMatch(card.textContent, /close this one/);
 });
 
 test("nor does it close what is shown after the system's window, or fill in anything there", async () => {
@@ -145,7 +177,7 @@ test("nor does it close what is shown after the system's window, or fill in anyt
     says({ t: "wait", token: shows({ t: "card", card: fresh, own: true }) });
     return shows({ t: "page", page }, home);
   };
-  const lost = asked({ page: "notice", notice: "lost", title: "Store this credential" });
+  const lost = asked({ page: "notice", notice: "lost", title: "Store this credential", again: true });
   assert.match(form().textContent, /Your CYFR is out of reach.*Nothing was signed\. You are asked again once it is back, if there is still time\.CardStore this credential/);
   assert.equal(document.activeElement, form());
   hand.enter(button("Close"));
@@ -159,6 +191,9 @@ test("nor does it close what is shown after the system's window, or fill in anyt
   button("Close").click();
   await settle();
   assert.deepEqual(answered, [{ t: "closed", token: lost }]);
+  // Where no session follows, nobody is told that they are asked again.
+  shows({ t: "page", page: { page: "notice", notice: "lost", title: "Store this credential", again: false } });
+  assert.match(form().textContent, /Nothing was signed\.CardStore this credential/);
   // A field is typed in by nobody who types a password for the system.
   asked({ page: "homes", homes: [] }, null);
   assert.equal(document.activeElement, form());

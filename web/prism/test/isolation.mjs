@@ -521,6 +521,7 @@ async function hostile() {
   await page.call(KERNEL, () => clearInterval(busy));
   await page.call(KERNEL, click, "dialog.form button", "Cancel");
   await page.waitFor(KERNEL, "that what was typed goes with it", () => document.querySelector("dialog.form .status").textContent === "Press Cancel again to throw away what you typed.");
+  await sleep(GUARD_MS + 100);
   await page.call(KERNEL, click, "dialog.form button", "Cancel");
   await page.waitFor(APP, "the application loaded anew, on the page its person was on", () => document.body.getAttribute("data-page") === "settings");
   assert.equal(await page.call(KERNEL, () => document.querySelector("dialog.form").open), false);

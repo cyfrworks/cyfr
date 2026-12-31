@@ -307,12 +307,13 @@ test("a form that holds what its person typed says so before it is closed, by it
   const says = /Press Cancel again to throw away what you typed\./;
   const closed = (answered: Json[]) => answered.filter(({ t }) => t === "closed").length;
   for (const by of ["key", "Escape", "a browser"]) {
-    const { form, types, button, answered } = await opened("secret");
+    const { form, types, button, answered, wait } = await opened("secret");
     const leaves = async () => {
       if (by === "key") button("Cancel").click();
       else if (by === "Escape") form().dispatch("cancel");
       else form().close();
       await settle();
+      wait(GUARD_MS);
     };
     types({ Name: "OpenAI", Secret: KEY });
     await leaves();
@@ -332,6 +333,59 @@ test("a form that holds what its person typed says so before it is closed, by it
   empty.types({ Name: "" });
   await empty.press("Cancel");
   assert.equal(closed(empty.answered), 1);
+});
+
+test("two presses that are meant as one, and an Escape that is held, close no form that holds what its person typed", async () => {
+  const warning = "Press Cancel again to throw away what you typed.";
+  for (const by of ["a double click", "Escape twice", "Escape held", "a browser that closes at Escape all the same"]) {
+    const { form, status, types, button, answered, wait, hand } = await opened("secret");
+    types({ Name: "OpenAI" });
+    for (let nth = 0; nth < 20; nth++) {
+      if (by === "a double click" && nth < 2) button("Cancel").click();
+      else if (by === "Escape twice" && nth < 2) hand.escape(form());
+      else if (by.startsWith("Escape held") || by.startsWith("a browser")) hand.escape(form(), nth > 0);
+      if (by.startsWith("a browser")) form().close();
+      await settle();
+      wait(by === "a double click" || by === "Escape twice" ? (GUARD_MS - 1) / 20 : 50);
+    }
+    assert.deepEqual([status(), form().open, answered.some(({ t }) => t === "closed")], [warning, true, false], by);
+    // Let go of, and once the words have stood, one press closes it.
+    hand.release(form(), "Escape");
+    wait(GUARD_MS);
+    hand.escape(form());
+    await settle();
+    assert.equal(answered.some(({ t }) => t === "closed"), true, by);
+  }
+});
+
+test("a window that is closed with something typed in it says so first, and the host knows before it is whether there is anything to say", async () => {
+  const { form, status, types, says, token, press, answered, wait, looks } = await opened("secret");
+  const typed = () => {
+    looks();
+    return answered.filter(({ t }) => t === "typed").map(({ is }) => is);
+  };
+  assert.deepEqual(typed(), []);
+  types({ Name: "OpenAI" });
+  assert.deepEqual([typed(), typed()], [[true], [true]], "it is said once");
+  says({ t: "leaves", token });
+  assert.deepEqual([status(), form().open], ["Close this window again to throw away what you typed.", true]);
+  assert.deepEqual(typed(), [true, false], "they were told");
+  types({ Name: "OpenAI 2" });
+  assert.deepEqual([status(), typed()], ["", [true, false, true]]);
+  // Shown anew under another token the host knows nothing of it, and is told again.
+  says({ t: "page", showing: { token: "anew", seq: 9, home: alice }, page: { page: "form", form: "secret", accounts: ACCOUNTS } });
+  assert.deepEqual([typed(), answered.at(-1)], [[true, false, true, true], { t: "typed", is: true, token: "anew" }]);
+  // Whichever way they were told, either closes it from then on.
+  says({ t: "leaves", token: "anew" });
+  wait(GUARD_MS);
+  says({ t: "arm", token: "anew" });
+  await press("Cancel");
+  assert.equal(answered.at(-1)?.t, "closed");
+  // One in which nothing is typed any more has nothing to say.
+  const empty = await opened("secret");
+  empty.says({ t: "leaves", token: empty.token });
+  await settle();
+  assert.deepEqual(empty.answered.filter(({ t }) => t !== "call"), [{ t: "closed", token: empty.token }]);
 });
 
 test("whoever goes on with a form that they were about to close is told so no more, and told anew before the next press closes it", async () => {

@@ -133,8 +133,9 @@ pub enum Notice {
     /// called, and what its home said became of it, in the home's own words.
     Late { title: String, says: String },
     /// The home of the card that is called this went out of reach while the
-    /// system asked whether its person is there.
-    Lost { title: String },
+    /// system asked whether its person is there. `again` where the card is
+    /// asked again once the home is back.
+    Lost { title: String, again: bool },
     /// What was signed for came to nothing, or nobody knows what it came to,
     /// and whoever had asked for it is gone: what its card was called, and why.
     Undone {
