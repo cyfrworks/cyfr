@@ -11,7 +11,7 @@ import { Pictures, fromBase64, isPicture, textOf, toBase64 } from "./blobs.ts";
 import { type CanvasView, canvasView } from "./canvas/board.ts";
 import { LIGHTS, type Spoken } from "./canvas/landmarks.ts";
 import { canvasPort } from "./canvas/port.ts";
-import { Tiles, kindName, tileView } from "./tiles.ts";
+import { Tiles, tileView } from "./tiles.ts";
 import { words } from "./catalog.ts";
 import { type Child, type View, button, copyButton, el, floating, focuses, icon, isCovered, shut, sure, uncovered } from "./dom.ts";
 import { aquaFace, brew, symbol } from "./icons.ts";
@@ -584,8 +584,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** A tile where it was put, as the home has it now. A tile is heard of in a thread that is known. */
   function drawTile(tile: PlacedTile, item: Item): Omit<Shown, "item"> {
-    const view = tileView(tiles as Tiles, tile.id, { aqua: (person) => signs(item, { aqua: person }), placed: { title: tile.title, tile_kind: tile.tile_kind, by: () => signs(item, tile.author) } });
-    const element = el("li", { class: "tile", "aria-label": `${kindName(tile.tile_kind)}: ${tile.title}` }, view.element);
+    const element = el("li", { class: "tile" });
+    const called = (name: string) => element.setAttribute("aria-label", name);
+    const view = tileView(tiles as Tiles, tile.id, { aqua: (person) => signs(item, { aqua: person }), called, placed: { title: tile.title, tile_kind: tile.tile_kind, by: () => signs(item, tile.author) } });
+    element.append(view.element);
     const dated = () => element.setAttribute("title", when(tile.at));
     dated();
     people.says(element, view.named);

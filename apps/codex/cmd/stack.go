@@ -56,7 +56,7 @@ const (
 // What a declared restore takes away at the next start, and what its people
 // do then.
 const (
-	restoreTakesAway = "its next start signs everyone out and takes away every device, share, answer you gave for good and paired chat the snapshot holds"
+	restoreTakesAway = "its next start signs everyone out and takes away every device, share, answer given for good and paired chat the snapshot holds"
 	restoreNext      = "Once CYFR runs, everyone signs in again. Their pages say what there is to set up anew, and an administrator's lists who is admitted: someone removed since the snapshot is admitted again until removed anew."
 )
 

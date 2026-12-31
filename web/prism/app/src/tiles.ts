@@ -253,6 +253,8 @@ export class Tiles {
 export interface Shown {
   /** What the Aqua of a person is called. */
   aqua(person: string): string;
+  /** Hears what the tile is called as it is drawn now: by what it is, and its title. */
+  called?(name: string): void;
   /** What the thread says of the tile where it was put, before the tile is read. */
   placed?: { title: string; tile_kind: string; by(): string };
   /**
@@ -284,7 +286,7 @@ let drawings = 0;
  * is drawn anew whenever it is read as another, and what a person has picked
  * or written stays while the question is the one they are answering.
  */
-export function tileView(tiles: Tiles, id: string, { aqua, placed, brief }: Shown): TileView {
+export function tileView(tiles: Tiles, id: string, { aqua, called, placed, brief }: Shown): TileView {
   const shared = isShared(tiles.thread);
   const head = el("div", { class: "tile-head" });
   const by = el("span", { class: "by" });
@@ -293,7 +295,7 @@ export function tileView(tiles: Tiles, id: string, { aqua, placed, brief }: Show
   const said = el("p", { class: "tile-said quiet", role: "status" });
   const trouble = el("p", { class: "trouble", role: "alert" });
   const acts = el("div", { class: "acts", hidden: "" });
-  const element = el("div", { class: "tile", "data-tile": id }, head, form, said, trouble, acts);
+  const element = el("div", { class: "tile-view", "data-tile": id }, head, form, said, trouble, acts);
   /** What is drawn, as it was written: what is read as the same is not drawn anew. */
   let was = "";
   /** The question the form is of. */
@@ -392,6 +394,8 @@ export function tileView(tiles: Tiles, id: string, { aqua, placed, brief }: Show
     named();
     keep();
     acts.hidden = brief === true || tile?.stands !== "open";
+    const is = tile ?? placed;
+    if (is) called?.(`${kindName(is.tile_kind)}: ${is.title}`);
     if (tile === undefined) {
       const title = placed && el("h3", {}, placed.title);
       const kind = placed && el("p", { class: "tile-kind quiet" }, kindName(placed.tile_kind));

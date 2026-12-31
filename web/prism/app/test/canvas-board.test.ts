@@ -1174,7 +1174,7 @@ test("a box that shows a tile of the thread is read where it stands, says who pu
   const refused = Object.assign(new Error("This is in the thread no more."), { name: "Refused" });
   const { node, home, made, root } = await canvas(nodes, { shared: false, answers: { "tile.list": ({ tile }: { tile: string }) => (tile === fixtureId("til", 1) ? { tiles: { tiles: [asks] } } : refused), "tile.act": { acted: { tiles: [{ tile: fixtureId("til", 1), revision: 2 }] } } } });
   await settle();
-  const shown = node("ask").classed("tile")[0] as Page;
+  const shown = node("ask").classed("tile-view")[0] as Page;
   assert.deepEqual([home.asked("tile.list")[0], node("ask").tagged("h3").map((title) => title.textContent)], [{ thread: THREAD, tile: fixtureId("til", 1) }, ["Hosting", "Where should it run?"]]);
   // Ben drew the node, and Ana's Aqua put the tile it shows: each is said.
   assert.deepEqual([words(node("ask"), "cv-by"), words(shown, "by")], [["Drawn by Ben"], ["Ana’s Aqua"]]);

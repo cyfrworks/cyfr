@@ -1105,6 +1105,7 @@ mod of_the_homes_own {
             drop(carried);
             kept.closes().await;
             drop(home);
+            arca::testkit::by_hand(&kept.folder, aqua::testkit::BEFORE_TILES);
             arca::testkit::by_hand(&kept.folder, aqua::testkit::BEFORE_RIGHTS);
             arca::testkit::by_hand(&kept.folder, opus::testkit::BEFORE_RIGHTS);
 

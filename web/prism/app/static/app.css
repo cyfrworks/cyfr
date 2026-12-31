@@ -684,8 +684,8 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .said > li.home { white-space: pre-wrap; color: var(--ink-secondary); background: var(--surface-raised); }
 .said > li.tile { background: var(--surface-raised); border-inline-start: 2px solid var(--accent); }
 /* A tile of the thread, where it was put and on the canvas alike. */
-.tile { display: grid; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
-.tile :is(h3, p) { margin: 0; }
+.tile-view { display: grid; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
+.tile-view :is(h3, p) { margin: 0; }
 .tile-head { display: grid; gap: var(--space-1); justify-items: start; }
 .tile-kind { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: 12px; }
 .tile-text { justify-self: stretch; }
@@ -693,7 +693,7 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .tile-choices { display: grid; gap: var(--space-1); }
 .tile-choice { display: flex; align-items: baseline; gap: var(--space-2); }
 .tile-form textarea { width: 100%; }
-.tile > .acts { justify-content: end; font-size: 13px; }
+.tile-view > .acts { justify-content: end; font-size: 13px; }
 .talk > .tile-stopped > :not(:empty) { margin: var(--space-2) var(--space-4) 0; }
 .tile-goes { font-size: 13px; overflow-wrap: anywhere; }
 .said > li[data-by]::before, .by {

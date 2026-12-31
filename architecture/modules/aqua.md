@@ -433,4 +433,4 @@ No test in `aqua-core`, `aqua`, or `aqua-memory` starts Locus, Docker, or a brow
 | Canvas's operations, `Told`, and a scripted `asked` | `aqua` | `canvas::testkit::FakeCanvas` |
 | `aqua_memory::CaptureSource` | `aqua-memory` | `aqua_memory::testkit::FakeCaptureSource` (in-memory scripted `CapturedMessage`/`CapturedTurn` map honoring `CaptureScope`) |
 
-`crates/aqua` publishes the five catalog files for `thread`, `message`, `crew`, `note`, and `tile` along with `aqua::testkit` (a scripted thread store behind Aqua's handlers), and `crates/aqua-memory` publishes `memory.yaml` along with `aqua_memory::testkit`, so Prism's application and the chat gateway can generate their calls independently.
+`crates/aqua` publishes the five catalog files with operations, for `thread`, `message`, `crew`, `note`, and `tile`, and `tiles.yaml`, which has the stream `tiles.changes`, along with `aqua::testkit` (a scripted thread store behind Aqua's handlers), and `crates/aqua-memory` publishes `memory.yaml` along with `aqua_memory::testkit`, so Prism's application and the chat gateway can generate their calls independently.

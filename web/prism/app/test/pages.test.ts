@@ -3689,12 +3689,19 @@ test("a tile its Aqua changed is drawn as it is now once the home says the threa
   held = { ...task, revision: 2, mark: "done", stands: "done", closed_at: 2 };
   changed();
   await settle();
-  assert.deepEqual([kernel.asked("tile.list").length, placed(), made.classed("tile")[0]?.classed("acts")[0]?.hidden], [2, "Your AquaTask · T1DoneMove the blog", true]);
+  assert.deepEqual([kernel.asked("tile.list").length, placed(), made.classed("tile-view")[0]?.classed("acts")[0]?.hidden], [2, "Your AquaTask · T1DoneMove the blog", true]);
+  // What it is and its title may both be others by then: what is read out of it is what is drawn.
+  const called = () => made.classed("tile")[0]?.getAttribute("aria-label");
+  assert.equal(called(), "Task: Move the blog");
+  held = { ...task, revision: 3, tile_kind: "note", title: "Blog moved" };
+  changed();
+  await settle();
+  assert.deepEqual([placed(), called()], ["Your AquaNote · T1Blog moved", "Note: Blog moved"]);
   // Nothing is read once nobody looks.
   view.end?.();
   changed();
   await settle();
-  assert.equal(kernel.asked("tile.list").length, 2);
+  assert.equal(kernel.asked("tile.list").length, 3);
 });
 
 test("a thread is said in, its tiles read and answered where they were put, its text copied by the kernel, and what was not said is not lost", async () => {
@@ -7211,7 +7218,7 @@ async function buildsIn(made: Page): Promise<void> {
   assert.deepEqual([offeredIn(row, "Reagent"), offeredIn(row, "Version")], [["Choose one", "r:local.http", "r:local.mine"], ["Choose one", "2.1.0", "2.0.4, in use"]]);
   await says(row, "Version", "2.0.4, in use");
 }
-const read = (path: string) => readFileSync(new URL(`../../../../seed/entries/local/s/cyfr/1.2.1/skills/builder/${path}`, import.meta.url), "utf8");
+const read = (path: string) => readFileSync(new URL(`../../../../seed/entries/local/s/cyfr/1.2.2/skills/builder/${path}`, import.meta.url), "utf8");
 const turns = async (count = 8) => { for (let turn = 0; turn < count; turn++) await settle(); };
 const rowOf = (on: Page, name: string) => on.classed("row").find((row) => row.tagged("strong")[0]?.textContent === name) as Page;
 const areaOf = (on: Page) => on.classed("source")[0] as Page;

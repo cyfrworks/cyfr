@@ -52,11 +52,23 @@ pub async fn delivers(aqua: &Aqua, name: &str) -> Result<Delivery, StoreError> {
     crate::consumers::deliver(&aqua.engine, aqua.shipped.clone(), name).await
 }
 
-/// What makes the file of a closed home one that was left before a message and
-/// a turn said by which right they were asked for.
-pub const BEFORE_RIGHTS: &str = "
+/// What makes the file of a closed home one that was left before what an Aqua
+/// puts in a thread was called a tile.
+pub const BEFORE_TILES: &str = "
+    UPDATE aqua_tiles
+    SET tile_id = replace(tile_id, 'til_', 'tcd_'),
+        inside = replace(inside, 'til_', 'tcd_'),
+        follows = replace(follows, 'til_', 'tcd_');
     ALTER TABLE aqua_tiles RENAME COLUMN tile_id TO card_id;
     ALTER TABLE aqua_tiles RENAME TO aqua_cards;
+    UPDATE aqua_crew_revisions SET tools = replace(tools, 'tile.list', 'card.list')
+    WHERE tools IS NOT NULL;
+    DELETE FROM migrations WHERE domain = 'aqua_' AND number >= 12;
+";
+
+/// What makes that one, in its turn, one that was left before a message and a
+/// turn said by which right they were asked for.
+pub const BEFORE_RIGHTS: &str = "
     DROP TABLE aqua_seen;
     ALTER TABLE aqua_messages DROP COLUMN zone;
     ALTER TABLE aqua_messages DROP COLUMN standing_rev;

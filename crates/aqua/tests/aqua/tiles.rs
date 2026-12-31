@@ -7,27 +7,32 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use aqua::Crew;
 use aqua::ops::tile::{Tile, TileAsks, TileStands};
 use aqua::ops::{
-    ThreadHandlers, ThreadUpdate, TileAct, TileActAnswer, TileHandlers, TileList, TileListAnswer,
-    TileOpenLink, TileOpenLinkAnswer, TilesChanges, TilesHandlers,
+    CrewSetArgs, ThreadHandlers, ThreadUpdate, TileAct, TileActAnswer, TileHandlers, TileList,
+    TileListAnswer, TileOpenLink, TileOpenLinkAnswer, TilesChanges, TilesHandlers,
 };
 use arca::Lane;
+use arca::testkit::{by_hand, read_by_hand};
+use canvas::ops::{CanvasHandlers, CanvasRead, CanvasReadAnswer};
 use opus::RunState;
 use opus::testkit::Scripted;
 use prima::json::{Document, write};
 use prima::op::Projected;
 use prima::task::BoxFuture;
 use prima::{
-    Class, PersonId, Refusal, ScopeId, ScopeSet, SharedThreadId, StandingId, ThreadId, ThreadRef,
-    TileId, TurnId,
+    Catalog, Class, PersonId, Refusal, ScopeId, ScopeSet, SharedThreadId, StandingId, ThreadId,
+    ThreadRef, TileId, TurnId,
 };
-use sanctum::testing::{AllowGate, Parts, athanor_of, people, person};
+use sanctum::testing::{self, AllowGate, Parts, athanor_of, people, person};
 use sanctum::{Event, RawSubject, Source};
 use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
 
 use super::assistant::{admitted, read_by, workspace};
+use super::pressed::draws;
+use super::seed::{Place, Release};
 use super::turns::{Home, Named, calls, ended, home, home_of, me, says, turns_of, until_it_waits};
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
@@ -899,6 +904,150 @@ fn shapes() -> BTreeMap<(String, bool), BTreeSet<String>> {
         }
     }
     shapes
+}
+
+/// What `item`, which names tiles and threads, names each as.
+fn parsed<Id: std::str::FromStr<Err: std::fmt::Debug>>(id: &Value) -> Id {
+    id.as_str()
+        .unwrap()
+        .parse()
+        .unwrap_or_else(|why| panic!("{id}: {why:?}"))
+}
+
+/// Whoever reads the vector reads what this home can say: threads and tiles,
+/// each by an id of its own, and nothing it never sends.
+#[test]
+fn the_vector_has_what_a_canvas_can_be_told_and_no_more() {
+    let kinds: Vec<_> = shapes().into_keys().collect();
+    let all = [("thread", false), ("thread", true), ("tile", false)];
+    assert_eq!(kinds, all.map(|(kind, own)| (kind.to_owned(), own)));
+    let fixture = include_str!("../../../../contracts/vectors/tiles_stream.json");
+    let fixture: Value = serde_json::from_str(fixture).unwrap();
+    for binding in fixture["bindings"].as_object().unwrap().values() {
+        parsed::<ThreadRef>(&binding["subject"]);
+        let picture = binding["picture"].as_array().unwrap();
+        assert_eq!(picture[0]["id"], binding["subject"]);
+        let mut drawn = BTreeMap::new();
+        for item in picture {
+            if item["kind"] == "thread" {
+                parsed::<ThreadRef>(&item["id"]);
+                assert_eq!(item["at_work"], json!([]), "{item}");
+                let changed = item["revision"].as_u64().unwrap() / 1_000;
+                assert_eq!(item["at"], opus::utc(changed), "{item}");
+                continue;
+            }
+            let id: TileId = parsed(&item["id"]);
+            assert!(drawn.insert(item["order"].as_u64(), id).is_none(), "{item}");
+            if !item["inside"].is_null() {
+                parsed::<TileId>(&item["inside"]);
+            }
+            for after in item["after"].as_array().unwrap() {
+                parsed::<TileId>(after);
+            }
+            assert_eq!(
+                (&item["jobs_more"], &item["files_more"]),
+                (&json!(0), &json!(0))
+            );
+            let words = |of: &str| item[of].as_str().unwrap();
+            let asks = item["asks"].as_str().unwrap_or("none");
+            let choices: Vec<String> =
+                serde_json::from_value(item["choices"].clone()).unwrap_or_default();
+            let question = aqua_core::Question {
+                title: words("title"),
+                text: words("text"),
+                asks: aqua_core::Asks::parse(asks).unwrap(),
+                choices: &choices,
+            };
+            assert_eq!(item["question"], json!(question.digest()), "{item}");
+            for at in ["at", "made_at"] {
+                assert_eq!(words(at).len(), opus::utc(0).len(), "{item}");
+            }
+        }
+        let named = binding["tiles"].as_array().unwrap();
+        let named: Vec<TileId> = named.iter().map(parsed).collect();
+        assert_eq!(named, drawn.into_values().collect::<Vec<_>>());
+    }
+}
+
+/// What a thread of a home that was made before held is there when it is
+/// opened now, by the names of now: its tiles, how they are linked, the canvas
+/// that shows one, what an undo of it brings back, and what one of the crew
+/// may use.
+#[tokio::test]
+async fn an_older_homes_thread_has_its_tiles_and_a_canvas_that_shows_them() {
+    let (place, release) = (Place::new(), Release::of("v1"));
+    let opens = || {
+        let parts = Parts {
+            catalog: canvas::ops::declare(Catalog::default()),
+            ..Parts::default()
+        };
+        place.opens_of(parts, aqua::DOMAIN, &release)
+    };
+    let (home, lease) = opens();
+    testing::resident(&home.sanctum, me()).await;
+    let thread = workspace(&home).await;
+    let own = ThreadRef::Own(thread);
+    let tiles = json!([
+        { "as": "move", "tile_kind": "group", "title": "Move" },
+        { "as": "write", "tile_kind": "task", "title": "Write", "inside": "move" },
+        { "tile_kind": "question", "title": "Where?", "asks": "words", "after": ["write"] },
+    ]);
+    let put = puts(&home, thread, tiles).await.unwrap();
+    let [group, task, question] = [0, 1, 2].map(|at| put[at].0);
+    let frames = json!([
+        { "add": { "node": "plan", "is": { "box": { "title": "Plan", "shows": task } } } },
+        { "add": { "node": "ask", "is": { "box": { "shows": question } } } },
+    ]);
+    draws(&home, own, 0, frames).await;
+    let other = json!([{ "set": { "node": "plan", "to": { "box": { "shows": group } } } }]);
+    draws(&home, own, 1, other).await;
+    draws(&home, own, 2, json!([{ "remove": "ask" }])).await;
+    let args = json!({ "name": "ada", "seen": 0, "text": "You count.", "tools": ["tile.list"] });
+    let sets = home.sanctum.store().write(Lane::Normal, move |tx| {
+        let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me())));
+        let args: CrewSetArgs = serde_json::from_value(args).unwrap();
+        Crew::set(&rows, &args, |_| Ok(None)).map(drop)
+    });
+    sets.await.unwrap();
+    let shows = async |home: &Home| {
+        let all = json!({ "thread": own });
+        let call = admitted::<CanvasRead>(home, me(), "r", &all).await;
+        let CanvasReadAnswer::Canvas { nodes, .. } = home.canvas.read(call).await.unwrap() else {
+            panic!("the whole of it")
+        };
+        let nodes = nodes.iter().map(|it| serde_json::to_value(it).unwrap());
+        let shown = nodes.map(|it| (it["node"].to_string(), it["is"]["box"]["shows"].clone()));
+        shown.collect::<BTreeMap<_, _>>()
+    };
+    let stands = async |home: &Home| {
+        let listed = list(home, thread, json!({})).await;
+        (home.read(me(), thread).await, listed, shows(home).await)
+    };
+    let stood = stands(&home).await;
+    assert_eq!(
+        stood.2,
+        BTreeMap::from([(r#""plan""#.to_owned(), json!(group))])
+    );
+    drop(home);
+    lease.release().await.unwrap();
+    by_hand(&place.0, aqua::testkit::BEFORE_TILES);
+    by_hand(&place.0, canvas::testkit::BEFORE_BOXES);
+    let old = "SELECT (SELECT count(*) FROM aqua_cards WHERE card_id LIKE 'tcd_%') AS tiles,
+        (SELECT count(*) FROM canvas_nodes WHERE kind = 'card') AS frames";
+    let old = read_by_hand(&place.0, old).remove(0).into_iter();
+    assert_eq!(old.map(|(_, value)| value).collect::<Vec<_>>(), ["3", "1"]);
+
+    let (home, lease) = opens();
+    assert_eq!(stands(&home).await, stood);
+    draws(&home, own, 3, json!([{ "undo": 3 }])).await;
+    draws(&home, own, 4, json!([{ "undo": 2 }])).await;
+    let was = [("plan", task), ("ask", question)];
+    let was = was.map(|(node, tile)| (format!("{node:?}"), json!(tile)));
+    assert_eq!(shows(&home).await, BTreeMap::from(was));
+    drop(home);
+    lease.release().await.unwrap();
+    let may = "SELECT tools FROM aqua_crew_revisions WHERE name = 'ada'";
+    assert_eq!(read_by_hand(&place.0, may)[0][0].1, r#"["tile.list"]"#);
 }
 
 /// A thread is drawn as the one a canvas is open on, or as another beside it.

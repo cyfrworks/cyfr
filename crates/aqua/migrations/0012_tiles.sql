@@ -5,6 +5,14 @@
 -- asks its person on.
 ALTER TABLE aqua_cards RENAME TO aqua_tiles;
 ALTER TABLE aqua_tiles RENAME COLUMN card_id TO tile_id;
+UPDATE aqua_tiles
+SET tile_id = replace(tile_id, 'tcd_', 'til_'),
+    inside = replace(inside, 'tcd_', 'til_'),
+    follows = replace(follows, 'tcd_', 'til_');
+
+-- What a person lets one of their crew use has the operation by its name.
+UPDATE aqua_crew_revisions SET tools = replace(tools, '"card.list"', '"tile.list"')
+WHERE tools IS NOT NULL;
 
 -- What a turn decided, each committed before it is done.
 CREATE TABLE aqua_steps_next (
