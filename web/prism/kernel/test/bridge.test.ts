@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { Card } from "../src/cards.ts";
+import type { Card } from "../src/card.ts";
 import { CREDIT } from "../src/sync.ts";
 import { bridged } from "./bridged.ts";
 import { type FakeElement, type Json, SESSION, keeps, opensShare, settle } from "./fakes.ts";
@@ -148,6 +148,17 @@ test("a call's key is what the home takes for one, and nothing else is carried",
   assert.deepEqual(sent().map(({ idem }) => idem), good);
   assert.deepEqual(told.map(({ id }) => id), none.map((_, at) => good.length + at));
   assert.ok(told.every((msg) => "refusal" in msg && msg.refusal.reason === "malformed"));
+});
+
+test("the cards that were set aside are asked again at the application's word, and not while its person is asked something", async () => {
+  const { says, told, card, aside } = bridged();
+  says({ t: "host", id: 1, act: "cards" });
+  await settle();
+  assert.deepEqual([aside.asked, told], [1, [{ t: "ret", id: 1, ok: { shown: {} } }]]);
+  card.waits = true;
+  says({ t: "host", id: 2, act: "cards" });
+  await settle();
+  assert.deepEqual([aside.asked, (told[1] as Json).refusal.reason], [1, "card_open"]);
 });
 
 test("no form is opened over a card that waits, whoever asks", async () => {

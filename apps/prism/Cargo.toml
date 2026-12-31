@@ -33,7 +33,6 @@ ed25519-dalek = { version = "3.0.0", default-features = false, features = ["zero
 getrandom = { version = "0.4.4", default-features = false }
 # Of the version Tauri has it in: what a window there says of being covered.
 gtk = { version = "0.19.0", default-features = false }
-hpke = { version = "0.15.3", default-features = false, features = ["aes", "alloc", "nistp"] }
 hyper = { version = "1.13.1", default-features = false, features = ["client", "http1"] }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
 prima = { path = "../../crates/prima" }
@@ -67,6 +66,11 @@ toml = { version = "1.2.3", default-features = false, features = ["parse", "serd
 windows = { version = "0.62.2", default-features = false, features = ["Security_Credentials_UI", "Win32_Security_Cryptography", "Win32_System_Power", "Win32_System_RemoteDesktop"] }
 zbus = { version = "5.19.0", default-features = false, features = ["blocking-api", "tokio"] }
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
+
+# What a person installs carries no symbols. Nor does it name a path of the
+# machine it was compiled on, which is package/tauri.sh's to see to.
+[profile.release]
+strip = "symbols"
 
 [profile.dev]
 debug = "line-tables-only"

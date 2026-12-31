@@ -5,7 +5,7 @@
 
 import { el } from "../dom.ts";
 import { titled } from "../../../shared/src/names.ts";
-import { type Ground, type Page, empty, part, pill, row, when } from "../parts.ts";
+import { type Ground, type Page, empty, part, pill, row, security, when } from "../parts.ts";
 
 /** How a device stands, as its row says it. */
 const STANDS = { admitted: "Paired", suspended: "Suspended", removed: "Removed" };
@@ -29,7 +29,7 @@ export function devices(ground: Ground, page: Page): void {
   const waiting = page.list(async () => ({ items: (await kernel.call("pairing.waiting", {})).waiting.devices }), ({ at }, _, called) => row(called, `asked ${when(at)}`), "No devices are waiting to be paired.", ({ device, name }) => [device, name]);
   page.add(
     part("Paired devices", list.element),
-    part("Pairing requests", el("p", { class: "quiet" }, "Open Security in the CYFR bar to answer a pairing request."), waiting.element),
-    part("Active sessions", el("p", { class: "quiet" }, "To sign a browser out, open Security in the CYFR bar. Its passkey can still sign in again. Removing the passkey at cyfr.run, under Your devices, stops that, usually within five minutes, and signs out every browser and device it let in. Left alone, a browser stays signed in for 14 days."), sessions),
+    part("Pairing requests", el("p", { class: "quiet" }, `Open ${security(ground)} to answer a pairing request.`), waiting.element),
+    part("Active sessions", el("p", { class: "quiet" }, `To sign a browser out, open ${security(ground)}. Its passkey can still sign in again. Removing the passkey at cyfr.run, under Your devices, stops that, usually within five minutes, and signs out every browser and device it let in. Left alone, a browser stays signed in for 14 days.`), sessions),
   );
 }

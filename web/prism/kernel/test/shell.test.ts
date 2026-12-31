@@ -10,7 +10,7 @@ import { VAULT_PUT } from "../../test/fixture-calls.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
 import { toBase64Url } from "../src/bytes.ts";
 import { elsewhere } from "../src/confirm.ts";
-import { GUARD_MS, Guard } from "../src/cards.ts";
+import { GUARD_MS, Guard } from "../src/guard.ts";
 import { boot } from "../src/shell.ts";
 import { BUILT, FakeClock, type FakeDocument, type FakeElement, FakeHome, FakeStore, type Json, OTHER, SESSION, fakeDocument, opensShare, send, settle, until, SAM, WHOSE } from "./fakes.ts";
 import { curve } from "./teller.ts";
@@ -290,7 +290,7 @@ test("a session's kernel reads its cards and mounts the application the home nam
   const app = application(kernel);
   await until(() => app.messages.length === 2);
   assert.deepEqual(app.messages, [
-    { t: "home", home: { origin: "https://home.example", name: "home.example", epoch: 1, activation: "act_1", state: "live" } },
+    { t: "home", home: { origin: "https://home.example", name: "home.example", epoch: 1, activation: "act_1", state: "live" }, bar: true },
     { t: "sys_state", open: false, waiting: 0 },
   ]);
   // A bundle named as no bundle is not loaded.

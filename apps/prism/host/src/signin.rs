@@ -30,7 +30,7 @@ use prima::words::titled;
 
 use crate::curves::Curves;
 use crate::keys::{Holder, HolderError, PublicKey};
-use crate::links::{AttemptId, Return};
+use crate::links::{AttemptId, Page, Return};
 use crate::outside::{Draw, Millis, Wall};
 use crate::wire::{Fields, Text, Unfit};
 
@@ -308,6 +308,12 @@ impl SignIn {
             Phase::Waiting(pending) => Some(pending.attempt.id),
             Phase::Idle | Phase::Reading { .. } | Phase::Confirming { .. } => None,
         }
+    }
+
+    /// The host of the account service, as a person knows it.
+    pub(crate) fn accounts(&self) -> String {
+        let host = Page::parse(&self.origin).map(|page| page.host().to_owned());
+        host.unwrap_or_default()
     }
 
     pub fn account(&self) -> Option<&Account> {

@@ -30,6 +30,7 @@ use crate::links::Page;
 use crate::refusals::Fault;
 use crate::sync::frame::Answer;
 use crate::sync::{Call, REFUSED, Reading, SESSION, State};
+use crate::system::form::Form;
 use crate::wire::{Fields, Raw, Text, Unfit, text, written};
 
 /// The most bytes of one message as JSON, and how deep it goes.
@@ -63,17 +64,6 @@ pub const MAX_OPEN_STREAMS: usize = 60;
 pub const MAX_WAITING: usize = 128;
 /// The most bytes the arguments of what is open come to.
 pub const MAX_OPEN_BYTES: usize = 8 * 1024 * 1024;
-
-/// A page of the host's own that the application may ask for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Form {
-    /// For a new credential, or for what the one it names holds instead.
-    Secret(Option<EntryId>),
-    Pair,
-    Share,
-    Security,
-    Homes,
-}
 
 /// What a person saves: a file of theirs in the home, or one attached to a
 /// message. It names nothing on the device.
@@ -127,11 +117,20 @@ impl PageName {
 /// What the application asks of the host itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostAct {
-    Form(Form),
+    /// A form of CYFR's own, and the credential a secret is entered for in the
+    /// place of what it holds.
+    Form(Form, Option<EntryId>),
+    /// The homes, to show another or to add one.
+    Homes,
+    /// To ask again the cards that were set aside.
+    Cards,
     OpenLink(Page),
     Copy(Text),
     Download(Saved),
-    Pick { accept: Vec<String>, many: bool },
+    Pick {
+        accept: Vec<String>,
+        many: bool,
+    },
 }
 
 /// What the application says, once it is held to the bridge.
@@ -231,6 +230,8 @@ pub enum FormEnd {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reply {
     Form(FormEnd),
+    /// The cards that were set aside are asked again.
+    Shown,
     Opened,
     Copied,
     Saved,
@@ -247,6 +248,14 @@ pub struct HomeSays<'a> {
     /// None until the home first named one.
     pub activation: Option<Activation>,
     pub state: State,
+}
+
+/// What the application is told beside its home.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Beside<'a> {
+    pub draft: Option<&'a str>,
+    pub page: Option<PageName>,
+    pub signed: bool,
 }
 
 /// What is said to the application under one epoch.
@@ -354,12 +363,9 @@ impl Bridge {
     /// What the realm's home is now, whenever anything of it changes. The
     /// first word alone carries what the host held for the application: a
     /// draft, and the page its person was on.
-    pub fn home(
-        &self,
-        home: &HomeSays<'_>,
-        draft: Option<&str>,
-        page: Option<PageName>,
-    ) -> Payload {
+    /// `signed` is said of any word: something was changed at the home by its
+    /// person, and not by the application.
+    pub fn home(&self, home: &HomeSays<'_>, beside: Beside<'_>) -> Payload {
         let mut said = json!({"t": "home", "home": {
             "origin": home.origin,
             "name": home.name,
@@ -367,11 +373,14 @@ impl Bridge {
             "activation": home.activation.map(|it| it.to_string()).unwrap_or_default(),
             "state": home.state.name(),
         }});
-        if let Some(draft) = draft {
+        if let Some(draft) = beside.draft {
             said["draft"] = draft.into();
         }
-        if let Some(page) = page {
+        if let Some(page) = beside.page {
             said["page"] = page.name().into();
+        }
+        if beside.signed {
+            said["signed"] = true.into();
         }
         Payload {
             json: said.to_string(),
@@ -418,6 +427,7 @@ impl Bridge {
                 FormEnd::Signing => "signing",
                 FormEnd::Closed => "closed",
             }}),
+            Reply::Shown => json!({"shown": {}}),
             Reply::Opened => json!({"opened": {}}),
             Reply::Copied => json!({"copied": {}}),
             Reply::Saved => json!({"saved": {}}),
@@ -748,20 +758,20 @@ impl HostAct {
             "secret_form" => {
                 let entry = arg.map(|it| it.as_text().and_then(|it| EntryId::parse(it).ok()));
                 let entry = entry.map(|it| it.ok_or(unfit)).transpose()?;
-                return Ok(Self::Form(Form::Secret(entry)));
+                return Ok(Self::Form(Form::Secret, entry));
             }
             "pair_form" => Some(Form::Pair),
             "share_form" => Some(Form::Share),
             "security" => Some(Form::Security),
-            "homes" => Some(Form::Homes),
             _ => None,
         };
-        if let Some(form) = form {
-            return if arg.is_none() {
-                Ok(Self::Form(form))
-            } else {
-                Err(unfit)
-            };
+        let bare = match act {
+            "homes" => Some(Self::Homes),
+            "cards" => Some(Self::Cards),
+            _ => form.map(|form| Self::Form(form, None)),
+        };
+        if let Some(bare) = bare {
+            return arg.is_none().then_some(bare).ok_or(unfit);
         }
         let arg = arg.ok_or(unfit)?;
         let read = match act {

@@ -90,6 +90,7 @@ fn an_operation_is_as_the_catalog_says_or_is_none() {
         };
         let says = Operation {
             name: held.name,
+            reads: it.get("effect").and_then(Value::as_text) == Some("read"),
             kernel_only: is_kernels(it),
             http,
             replay,

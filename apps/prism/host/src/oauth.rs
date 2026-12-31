@@ -10,10 +10,12 @@
 //! here, and the connection is begun again.
 
 use prima::identity::grammar::Home;
+use prima::json::Value;
 use prima::{EntryId, Secret};
 
 use crate::links::{GrantState, Page, Return};
 use crate::outside::Wall;
+use crate::wire::{Fields, Unfit};
 
 /// Where a home takes the code.
 pub const CALLBACK_PATH: &str = "/auth/oauth/callback";
@@ -28,6 +30,20 @@ pub struct Authorizing {
     pub entry: EntryId,
     pub url: String,
     pub expires_at: Wall,
+}
+
+impl Authorizing {
+    /// The answer `value` is.
+    pub(crate) fn read(value: &Value) -> Result<Self, Unfit> {
+        let fields = Fields::of(value, "answer")?.only("answer", &["authorizing"], &[])?;
+        let of = Fields::of(fields.need("authorizing", Some)?, "authorizing")?;
+        let of = of.only("authorizing", &["entry", "url", "expires_at"], &[])?;
+        Ok(Self {
+            entry: of.need("entry", |it| EntryId::parse(it.as_text()?).ok())?,
+            url: of.need("url", Value::as_text)?.to_owned(),
+            expires_at: of.need("expires_at", Value::as_integer)?,
+        })
+    }
 }
 
 /// Why no browser is opened for a grant.

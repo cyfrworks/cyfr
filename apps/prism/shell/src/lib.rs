@@ -40,6 +40,7 @@ pub fn run() {
             commands::system_submit,
             commands::system_answer,
             commands::system_closed,
+            commands::system_call,
         ])
         .setup(|app| {
             let clock: Arc<dyn Clock> = Arc::new(SystemClock::start());

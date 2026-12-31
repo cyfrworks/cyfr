@@ -29,7 +29,7 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager as _, Resource, Webview};
 use tokio::sync::Notify;
 
-use crate::rest::{self, account, copy, grants, homes, open, pick, save};
+use crate::rest::{account, copy, grants, homes, open, pick, save};
 use crate::store::Kept;
 use crate::{links, windows};
 
@@ -276,6 +276,7 @@ impl Shell {
             Act::ToSystem { instance, told } => {
                 self.send(SYSTEM, instance, InvokeResponseBody::Json(told.write()));
             }
+            Act::Unread(unread) => windows::marks(&self.app, unread),
             Act::Prompt(face) => {
                 let app = self.app.clone();
                 let presence = self.presence.clone();
@@ -302,7 +303,7 @@ impl Shell {
             Act::NotFinished => grants::not_finished(self),
             Act::Mismatch { home, older } => homes::mismatch(self, &home, older),
             Act::Revoked { home, reason } => homes::revoked(self, &home, &reason),
-            Act::Submitted { number, submit, .. } => rest::submitted(self, number, submit),
+            Act::Add { page, address } => homes::add(self, page, &address),
             Act::Browse { asker, page } => open::link(self, asker, &page),
             Act::Copy { asker, text } => copy::copy(self, asker, &text),
             Act::Pick {
@@ -313,9 +314,6 @@ impl Shell {
             Act::Save { asker, saved } => save::ask(self, asker, &saved),
             Act::Agreed { asker } => save::agreed(self, asker),
             Act::GiveUp { asker } => save::give_up(self, asker),
-            Act::Compose { asker, .. } => {
-                self.with(|homes, _| homes.replied(asker, Err(Fault::NotGranted)));
-            }
             // What waits for it waits on, and is tried again once the program
             // is woken.
             Act::Unmade { .. } => {}
@@ -429,7 +427,7 @@ impl Shell {
 
     pub(crate) fn bridge_listen(&self, generation: u64, channel: Channel) -> Result<(), Fault> {
         let mut taken = Ok(());
-        self.with(|homes, _| match homes.bridge_listen(generation) {
+        self.with(|homes, now| match homes.bridge_listen(generation, now) {
             Ok(acts) => {
                 held(&self.channels).insert(MAIN, (generation, channel));
                 acts

@@ -16,30 +16,35 @@ pub const CATALOG_DIGEST: &str =
 pub const OPERATIONS: &[Operation] = &[
     Operation {
         name: "note.count",
+        reads: true,
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
     },
     Operation {
         name: "note.erase",
+        reads: false,
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
     },
     Operation {
         name: "note.publish",
+        reads: false,
         kernel_only: true,
         http: false,
         replay: Replay::Never,
     },
     Operation {
         name: "note.show",
+        reads: true,
         kernel_only: false,
         http: true,
         replay: Replay::Safe,
     },
     Operation {
         name: "note.write",
+        reads: false,
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,

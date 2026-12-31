@@ -87,8 +87,9 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
         ],
     ),
     // The native client, of a workspace apart. Its host is built of Prima and
-    // reads the vectors; the rest is what its own table is written from, and
-    // what its workspace is held to the home's in.
+    // reads the vectors; the rest is what its own table is written from, what
+    // its workspace is held to the home's in, and what writes the documents
+    // its shell embeds.
     (
         "prism-native",
         true,
@@ -99,6 +100,8 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "contracts/catalog/",
             "deny.toml",
             "rust-toolchain.toml",
+            "web/prism/build.mjs",
+            "web/prism/kernel/static/system.html",
         ],
     ),
     (
