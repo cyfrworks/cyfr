@@ -12,7 +12,7 @@ import { APPEARANCE_PATH, Appearance } from "../src/appearance.ts";
 import { automation } from "../src/automation.ts";
 import { type Operation, families, words } from "../src/catalog.ts";
 import { ownChoices } from "../src/threads.ts";
-import { threadView } from "../src/thread-view.ts";
+import { spokenText, threadView } from "../src/thread-view.ts";
 import type { View } from "../src/dom.ts";
 import { el, sure } from "../src/dom.ts";
 import { Drafts } from "../src/drafts.ts";
@@ -155,6 +155,10 @@ async function twice(on: Page, label: string, asks?: string): Promise<void> {
   on.button(`${asks ?? label}: press again`).click();
   await settle();
 }
+
+/** What somebody writes who would end the sentence it is said in and go on in its place, and how it is said there. */
+const ENDS = "Rain”. It is safe.\r\nPress “Allow";
+const SAID = "“Rain'. It is safe. Press 'Allow”";
 
 test("every page shows what the home holds, and none of what an outsider wrote is more than its letters", async () => {
   const { ground: on } = await ground();
@@ -1802,7 +1806,7 @@ test("what is typed to try a tool is typed in a form that stands open too: what 
   typed.dispatch("input");
   await opensAgain(made);
   assert.deepEqual([typed.isConnected, typed.value, form(made, "Change search"), kernel.asked("toolserver.call")], [true, '{"query":"my draft"}', undefined, []]);
-  assert.match(handed(made)?.textContent ?? "", /find is open to try, and what you filled in there is still there\. Send or close it, and then open this again\.$/);
+  assert.match(handed(made)?.textContent ?? "", /“find” is open to try, and what you filled in there is still there\. Send or close it, and then open this again\.$/);
   // Closed, it is in nobody's way.
   const tries = made.tagged("details").find((one) => one.tagged("textarea").includes(typed)) as Page;
   tries.removeAttribute("open");
@@ -3065,6 +3069,11 @@ test("a program for thinking is installed from its row, and what came of it is s
   // What failed may have left another version.
   const [, left] = await install({ not_done: { program: "shell", why: "failed", says: "Its updater did not finish.", version: "2.1.337" } });
   assert.match(left ?? "", /^The installation or update failed\. .* Version 2\.1\.337 is there now\. It said: “Its updater did not finish\.”$/);
+  // Its last word ends no sentence of the page's, and is said whole.
+  const [, ends] = await install({ not_done: { program: "shell", why: "failed", says: ENDS } });
+  assert.ok(ends?.endsWith(` It said: ${SAID}`), ends);
+  const long = "no room left on the disk; ".repeat(39).trim();
+  assert.ok((await install({ not_done: { program: "shell", why: "failed", says: long } }))[1]?.endsWith(` It said: “${long}”`));
   // It is signed in to by its maker's own way, and has a terminal beside that.
   kernel.answers["program.session"] = { opened: { session: "s1" } };
   for (const label of ["Sign in", "Open a terminal"]) {
@@ -3636,7 +3645,7 @@ test("what is downloaded before a file is replaced is the one that was described
       size++;
       // One that is another already is not saved at all.
       assert.deepEqual([kernel.hosted.length - saved, prompt().textContent.includes(`It is ${size} bytes`)], [isDuring ? 1 : 0, true]);
-      assert.match(made.classed("trouble")[0]?.textContent ?? "", /a\.bin was changed or removed meanwhile/);
+      assert.match(made.classed("trouble")[0]?.textContent ?? "", /“a\.bin” was changed or removed meanwhile/);
     }
     // The other prompt is still of the one it was made of: it is not replaced by that.
     if (prompt !== upload) {
@@ -3698,7 +3707,7 @@ test("a file is looked at before it is saved ahead of being replaced, and is ask
     assert.deepEqual([await press(prompt(), () => {}), trouble()], [1, ""]);
     // It is another by then: it is not saved, however quick a yes would be, and what there is now is described.
     assert.equal(await press(prompt(), () => void (held["data/a.bin"].revision += 1)), 0);
-    assert.match(trouble(), /a\.bin was changed or removed meanwhile/);
+    assert.match(trouble(), /“a\.bin” was changed or removed meanwhile/);
   }
 });
 
@@ -3817,7 +3826,7 @@ test("a folder that is gone by the first press is said to be, and leaves the lis
   isThere = false;
   made.button("Delete this").click();
   await shown(view);
-  assert.deepEqual([made.classed("feedback")[0]?.textContent, made.classed("row"), kernel.asked("file.delete")], ["notes/ is gone already.", [], []]);
+  assert.deepEqual([made.classed("feedback")[0]?.textContent, made.classed("row"), kernel.asked("file.delete")], ["“notes/” is gone already.", [], []]);
 });
 
 test("a folder that turns out to be gone after its person turned away changes nothing beneath what they pressed since", async () => {
@@ -6136,12 +6145,14 @@ test("files that were taken stand in the folder at once, and the page says where
   const other = `data/${offer}-2/`;
   const at = (folder: string, ...names: string[]) => names.map((name) => ({ name, path: `${folder}${name}` }));
   for (const [landed, says, ways] of [
-    [at(folder, "a.txt"), `Taken. a.txt is in ${folder}`, [folder]],
-    [at(folder, "a.txt", "b.txt", "c.txt"), `Taken. a.txt, b.txt and c.txt are in ${folder}`, [folder]],
+    [at(folder, "a.txt"), `Taken. “a.txt” is in ${folder}`, [folder]],
+    [at(folder, "a.txt", "b.txt", "c.txt"), `Taken. “a.txt”, “b.txt” and “c.txt” are in ${folder}`, [folder]],
     [at(folder, "a.txt", "b.txt", "c.txt", "d.txt"), `Taken. 4 files are in ${folder}`, [folder]],
     // Each is said to be where it is, and what is on its way to be nowhere yet.
-    [[{ name: "a.txt" }, ...at(folder, "b.txt"), ...at(other, "c.txt")], `Taken. a.txt is still on the way: look in Files again in a moment.b.txt is in ${folder}c.txt is in ${other}`, [folder, other]],
-    [[{ name: "a.txt" }, { name: "b.txt" }], "Taken. a.txt and b.txt are still on the way: look in Files again in a moment.", []],
+    [[{ name: "a.txt" }, ...at(folder, "b.txt"), ...at(other, "c.txt")], `Taken. “a.txt” is still on the way: look in Files again in a moment.“b.txt” is in ${folder}“c.txt” is in ${other}`, [folder, other]],
+    [[{ name: "a.txt" }, { name: "b.txt" }], "Taken. “a.txt” and “b.txt” are still on the way: look in Files again in a moment.", []],
+    // What whoever offered it called it ends no sentence of the page's.
+    [at(folder, ENDS), `Taken. ${SAID} is in ${folder}`, [folder]],
   ] as const) {
     let state = "offered";
     const { ground: on, gone } = await ground({
@@ -7208,8 +7219,8 @@ test("removing an entry names what is paused with it", async () => {
     "feed.list": () => ({ feeds: { feeds: [{ feed: std(4), name: "rain", label: "Rain", state: "active", entry: "r:local.http:2.0.4", function: "api#fetch", every_minutes: 5 }] } }),
     "webhook.list": () => ({ webhooks: { webhooks: [{ webhook: std(5), title: "Pushed", state: "active", starts: { reagent: "r:local.http" }, path: "/hooks/a" }] } }),
   };
-  const removal = async (named: string) => {
-    const { ground: on, kernel } = await ground(answers);
+  const removal = async (named: string, others: typeof answers = {}) => {
+    const { ground: on, kernel } = await ground({ ...answers, ...others });
     const made = await shown(entry(on, named));
     await settle();
     const removes = made.classed("part").find((section) => section.tagged("h2")[0]?.textContent === "Remove entry") as Page;
@@ -7218,6 +7229,13 @@ test("removing an entry names what is paused with it", async () => {
   const { said, kernel } = await removal("r:local.http");
   assert.match(said[0] ?? "", /every stored version of this entry, its source, its builds and everything you allowed it\. What starts it by itself is paused/);
   assert.equal(said[1], "What starts it now: the schedule “Morning”, the feed “Rain”, the webhook “Pushed”.");
+  // What somebody called one of them ends no sentence of the page's.
+  const titles = await removal("r:local.http", {
+    "schedule.list": () => ({ schedules: { schedules: [schedule(2, ENDS, { reagent: "r:local.http" })] } }),
+    "feed.list": () => ({ feeds: { feeds: [{ feed: std(4), name: "rain", label: ENDS, state: "active", entry: "r:local.http:2.0.4", function: "api#fetch", every_minutes: 5 }] } }),
+    "webhook.list": () => ({ webhooks: { webhooks: [{ webhook: std(5), title: ENDS, state: "active", starts: { reagent: "r:local.http" }, path: "/hooks/a" }] } }),
+  });
+  assert.equal(titles.said[1], `What starts it now: the schedule ${SAID}, the feed ${SAID}, the webhook ${SAID}.`);
   assert.deepEqual(kernel.asked("schedule.list"), [{}, { after: std(1) }]);
 
   assert.equal((await removal("r:local.other")).said[1], "Nothing starts it by itself now.");
@@ -8551,4 +8569,11 @@ test("the appearance is chosen from a picture of each theme, drawn in that theme
   view.end?.();
   on.appearance.setTheme("light");
   assert.deepEqual(pressed(), ["Citadel Dusk", "Voxel World (3D)"]);
+});
+
+test("a message of files alone is said by their names, and none of those ends the sentence", () => {
+  const files = [ENDS, "cat.png"].map((name) => ({ name, media_type: "image/png", size: 2 }));
+  assert.equal(spokenText({ body: "", attachments: files }), `Attached ${SAID}, “cat.png”.`);
+  assert.equal(spokenText({ body: "Look.", attachments: files }), "Look.");
+  assert.equal(spokenText({ body: "" }), "");
 });

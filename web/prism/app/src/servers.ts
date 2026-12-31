@@ -11,6 +11,7 @@ import { Choices, type Field, type Ground, type Listing, Missing, Page, facts, p
 import { programChoices } from "./programs.ts";
 import { type NamedWords, named } from "./rows.ts";
 import { credentialChoices, listed } from "./settings/credentials.ts";
+import { quoted } from "../../shared/src/names.ts";
 
 const TOOLS: NamedWords = { all: "Every tool it offers", only: "Only these", one: "A tool", like: "search, or read_* for each that begins so" };
 
@@ -230,7 +231,7 @@ export function servers(ground: Ground, page: Page): () => void {
     });
     form.setAttribute("open", "");
     shows(part(title, description !== undefined && el("p", {}, description), facts({ takes: input_schema }), form, returned, button("All its tools", () => chooses(server).shows(offered(server)))));
-    edits(form, `${title} is open to try`);
+    edits(form, `${quoted(title)} is open to try`);
   }
   /** The form that connects a server, begun empty or `filled` in with what was handed back, for a server of that name. */
   const connects = (filled?: { server: string; at: At; tools?: Patterns }) =>

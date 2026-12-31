@@ -16,6 +16,7 @@ import { SHOWN, there } from "./there.ts";
 import { why } from "./thread.ts";
 import { seated, sharedChoices } from "./threads.ts";
 import { byWords } from "../../shared/src/lists.ts";
+import { quoted } from "../../shared/src/names.ts";
 
 /** Where a person's files begin. */
 export const ROOT = "data/";
@@ -50,7 +51,7 @@ function folder(ground: Ground, at: string): View {
           if (whole) return { label: `Delete ${whole.files.toLocaleString()} ${whole.files === 1 ? "file" : "files"} in ${called}`, seen: whole.digest, comes: words("file.delete").sentence };
           return {
             instead() {
-              page.feedback(`${called} is gone already.`);
+              page.feedback(`${quoted(called)} is gone already.`);
               again();
             },
           };
@@ -95,7 +96,7 @@ function folder(ground: Ground, at: string): View {
             return (await kernel.download({ kind: "file", path }).then(() => true, isAnother)) && isStill();
           });
           // A prompt that is there no more is asked about no more, whatever became of its file.
-          if (isIt === false && (await anew())) page.say(`${nameOf(path)} was changed or removed meanwhile, and what was saved, if anything was, may be another than was described here. This is how it stands now.`);
+          if (isIt === false && (await anew())) page.say(`${quoted(nameOf(path))} was changed or removed meanwhile, and what was saved, if anything was, may be another than was described here. This is how it stands now.`);
         };
         return {
           shown: [el("p", {}, `${why}. It is ${bytes(size)}, written ${written}. Download it to look at it before it is replaced.`), button(DOWNLOAD, save)],
@@ -329,7 +330,7 @@ function offers(ground: Ground, page: Page, at: string, here: Listing): HTMLElem
     const at = new Map<string | undefined, string[]>();
     for (const { name, path } of files) {
       const folder = path === undefined ? undefined : parentOf(path);
-      at.set(folder, [...(at.get(folder) ?? []), name]);
+      at.set(folder, [...(at.get(folder) ?? []), quoted(name)]);
     }
     const are = (names: string[]) => (names.length === 1 ? `${names[0]} is` : names.length <= NAMED ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)} are` : `${names.length} files are`);
     const says = [...at].flatMap(([folder, names]) => [

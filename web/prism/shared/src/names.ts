@@ -69,17 +69,17 @@ export const titled = (title: string | undefined): string | undefined => (title 
 
 /** The most characters of what somebody wrote that are said between marks, and compared, with a sign where it goes on: a card of the home's has room for no more. */
 const MOST_QUOTED = 120;
-/** `text` between marks, with none of them in it: whatever somebody wrote there is taken for no other words. None where nothing of it is seen. */
-const withinMarks = (text: string | undefined): string | undefined => {
+/** `text` between marks, with none of them in it and no more than `most` characters: whatever somebody wrote there is taken for no other words. None where nothing of it is seen. */
+const withinMarks = (text: string | undefined, most = MOST_QUOTED): string | undefined => {
   const seen = titled(text);
   if (seen === undefined) return undefined;
   const all = [...seen];
-  const said = all.length <= MOST_QUOTED ? seen : `${all.slice(0, MOST_QUOTED - 1).join("")}…`;
+  const said = all.length <= most ? seen : `${all.slice(0, most - 1).join("")}…`;
   return `“${said.replace(/[“”„‟"]/g, "'")}”`;
 };
 
-/** What a credential is called among other words: whatever its name is, it is taken for none of them, nor for where the credential goes. By itself, in a field or a row, a name stands as it is. */
-export const quoted = (name: string): string => withinMarks(name) ?? "No name";
+/** What somebody else wrote as it is said among other words, a name or up to `most` characters of what a program said: whatever it is, it is taken for none of them, and ends no sentence. By itself, in a field or a row, it stands as it is. */
+export const quoted = (name: string, most?: number): string => withinMarks(name, most) ?? "No name";
 
 /** When `id` was given, in milliseconds: it is a UUIDv7, whose first 48 bits are that time. */
 export const givenAt = (id: string): number => parseInt(letters(id).slice(0, 12), 16);

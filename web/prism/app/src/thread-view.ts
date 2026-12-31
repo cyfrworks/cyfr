@@ -15,7 +15,7 @@ import { Tiles, tileView } from "./tiles.ts";
 import { words } from "./catalog.ts";
 import { type Child, type View, button, copyButton, el, floating, focuses, icon, isCovered, shut, sure, uncovered } from "./dom.ts";
 import { aquaFace, brew, symbol } from "./icons.ts";
-import { apart, givenAt } from "../../shared/src/names.ts";
+import { apart, givenAt, quoted } from "../../shared/src/names.ts";
 import { type Asked, type Desk, type Draft, Drafts, type Unsent } from "./drafts.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
 import type { Attached, Author, PlacedTile, Unanswered } from "./gen/thread.ts";
@@ -86,6 +86,10 @@ export interface ThreadView extends View {
   /** The home said how it stands, or a change of it is on its way. */
   stands(now: Stands): void;
 }
+
+/** What a message says where its files are not drawn: its words, or which files it is of. */
+export const spokenText = ({ body, attachments }: Pick<Said, "body" | "attachments">): string =>
+  messageSendHasWords(body) ? body : (attachments?.length ? `Attached ${attachments.map(({ name }) => quoted(name)).join(", ")}.` : "");
 
 export function threadView(ground: Ground, kept: Kept, named?: string, live = true, desk: Desk = new Drafts(ground.kernel).at("")): ThreadView {
   const { kernel, people } = ground;
@@ -349,8 +353,6 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** Whether words are an Aqua's or the home's, and so Markdown. What a person wrote is shown as they wrote it. */
   const isMarkdown = ({ mine, author }: Said): boolean => !mine && author !== undefined && !("person" in author);
-  const spokenText = ({ body, attachments }: Said): string =>
-    messageSendHasWords(body) ? body : (attachments?.length ? `Attached ${attachments.map(({ name }) => name).join(", ")}.` : "");
 
   /** The newest of what stands in the thread, as a world tells it. */
   const spoken = (): Spoken[] =>

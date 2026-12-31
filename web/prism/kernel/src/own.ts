@@ -15,7 +15,7 @@ import { CHATS, type Forms } from "./forms.ts";
 import { readList } from "./home.ts";
 import type { Outcome } from "./outcome.ts";
 import { isObject } from "./wire/port.ts";
-import { apart, titled } from "../../shared/src/names.ts";
+import { apart, quoted, titled } from "../../shared/src/names.ts";
 
 /** Something its person can do about one thing here. One that `takes` something away, or refuses it, is done whoever the line says is signed in; anything else waits for that. */
 type Act = [label: string, op: string, args: Record<string, unknown>, takes?: "takes"];
@@ -79,7 +79,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
         // What it says now moves the rows beneath it under the pointer.
         forms.guard.arm();
         if (!("refusal" in outcome)) {
-          made.replaceChildren(el("p", {}, `${called}: done.`));
+          made.replaceChildren(el("p", {}, el("strong", {}, called.slice(0, most)), called.slice(most), ": done."));
           forms.changed();
         }
         // A change to sign for is asked by the home's card, over this page.
@@ -106,7 +106,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   /** What a device calls itself since its person let it in by the name it has here. */
   const since = (now: unknown) => {
     const seen = typeof now === "string" ? titled(now) : undefined;
-    return seen === undefined ? "" : `, which calls itself ${seen} now,`;
+    return seen === undefined ? "" : `, which calls itself ${quoted(seen)} now,`;
   };
   const devices = [
     ...(waiting ?? []).map(({ device, name }) => row(device, name, " asks to sign in as you", [["Refuse", "pairing.settle", { device, verdict: "refuse" }, "takes"], ["Let in", "pairing.settle", { device, verdict: "admit" }]])),
@@ -119,7 +119,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   /** The paired device that opened a session, by the name it has here. */
   const by = (opened: unknown) => {
     const name = opened === undefined ? undefined : known?.find(({ device }) => device === opened)?.name;
-    return opened === undefined ? "" : `, opened by ${typeof name === "string" ? name : "a paired device"}`;
+    return opened === undefined ? "" : `, opened by ${typeof name === "string" ? quoted(name) : "a paired device"}`;
   };
   /** Where its person is signed in, as the home `listed` it. */
   const places = (listed: readonly Record<string, unknown>[] | undefined): HTMLElement[] => {
