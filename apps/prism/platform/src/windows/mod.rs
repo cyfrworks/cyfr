@@ -13,6 +13,7 @@ use crate::Platform;
 
 mod clipboard;
 mod lock;
+mod presence;
 mod publish;
 mod zone;
 
@@ -20,9 +21,10 @@ pub use clipboard::copy;
 pub use publish::{NO_LINKS, move_new};
 pub use zone::came_from_elsewhere;
 
-pub fn open(_folder: &Path, _clock: Arc<dyn Clock>) -> Platform {
+pub fn open(_folder: &Path, clock: Arc<dyn Clock>) -> Platform {
     Platform {
         watch: Arc::new(lock::Watch::default()),
+        presence: Arc::new(presence::Hello(clock)),
         ..crate::absent::open()
     }
 }
