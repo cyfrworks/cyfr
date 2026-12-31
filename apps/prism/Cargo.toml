@@ -65,7 +65,7 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 # Of the version Tauri has it in.
 windows = { version = "0.62.2", default-features = false, features = ["Security_Credentials_UI", "Win32_Security_Cryptography", "Win32_System_Power", "Win32_System_RemoteDesktop"] }
-zbus = { version = "5.19.0", default-features = false, features = ["tokio"] }
+zbus = { version = "5.19.0", default-features = false, features = ["blocking-api", "tokio"] }
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
 
 [profile.dev]

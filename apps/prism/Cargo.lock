@@ -2915,6 +2915,7 @@ dependencies = [
 name = "prism-platform"
 version = "0.0.0"
 dependencies = [
+ "ed25519-dalek",
  "prism-host",
  "windows",
  "zbus",
