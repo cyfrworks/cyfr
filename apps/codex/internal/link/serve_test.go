@@ -801,9 +801,9 @@ func start(t *testing.T, clk clock) *rig {
 	return r
 }
 
-// startWith is start with prepare run on the rig before the service
-// starts: its Config set from the environment, on relay region 1 with no
-// region file, and its endpoint made.
+// startWith is start with prepare run on the rig before its endpoint is
+// served and the service starts: its Config set from the environment, on
+// relay region 1 with no region file, and its endpoint made.
 func startWith(t *testing.T, clk clock, prepare func(*rig)) *rig {
 	t.Helper()
 	dm := relay(t)
@@ -819,13 +819,6 @@ func startWith(t *testing.T, clk clock, prepare func(*rig)) *rig {
 	}
 	r := &rig{secret: strings.Repeat("5e", 32), keyText: keyText, logs: &syncBuffer{}}
 	r.ep = newEndpoint(r.secret)
-	ln, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hs := &http.Server{Handler: r.ep, ErrorLog: log.New(io.Discard, "", 0)}
-	go hs.Serve(&takes{Listener: ln, ep: r.ep})
-	t.Cleanup(func() { hs.Close(); r.ep.closeControl() })
 
 	r.cfg, err = ConfigFromEnv(env(map[string]string{KeyVar: keyText, SecretVar: r.secret, SocketVar: socket, PortVar: fmt.Sprint(testPort)}, nil))
 	if err != nil {
@@ -838,6 +831,14 @@ func startWith(t *testing.T, clk clock, prepare func(*rig)) *rig {
 	if prepare != nil {
 		prepare(r)
 	}
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := &http.Server{Handler: r.ep, ErrorLog: log.New(io.Discard, "", 0)}
+	go hs.Serve(&takes{Listener: ln, ep: r.ep})
+	t.Cleanup(func() { hs.Close(); r.ep.closeControl() })
+
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	r.svc, err = Start(ctx, r.cfg)
