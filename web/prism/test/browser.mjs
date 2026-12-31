@@ -268,6 +268,8 @@ async function driven(address, finds, ends) {
   }
 
   return {
+    /** Where the browser's DevTools are, for another of its pages. */
+    address,
     troubles,
     carried,
     /** How many requests to `path` are under way. */

@@ -456,7 +456,7 @@ Host pages are not cards. Entering a secret, pairing a chat, choosing a share's 
 
 **`kernel_only` operations**—`system.settle`, `system.cards`, `vault.intake`, `vault.put`, `vault.authorize`, and every other the catalog marks—are called only by a host's own code, from a generated list embedded in each host.
 
-**A typed secret** is sealed where it is typed, by WebCrypto in the document whose form it is, the same code on both hosts. `teller_intake.json` holds it to the message, byte for byte, for every kind a person can enter.
+**A typed secret** is sealed where it is typed, by WebCrypto in the document whose form it is, the same code on both hosts. `teller_intake.json` holds it to the message, byte for byte, for every kind a person can enter. One field takes it, `hidden` in `kernel/src/form.ts`: a password's, so that it is masked and a screen reader hears that it is hidden, and named in a browser as a code for one time, which Chrome does not offer to keep. Whoever presses the key in Chrome's or Firefox's address bar can still have it kept.
 
 | Part | Value |
 |---|---|

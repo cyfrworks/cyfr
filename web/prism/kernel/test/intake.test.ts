@@ -237,8 +237,8 @@ test("the form seals what was typed, sends only what is sealed, and waits for th
   const [paths] = dialog.querySelectorAll("textarea") as FakeElement[];
   const [kind] = dialog.querySelectorAll("select") as FakeElement[];
   assert.deepEqual([kind?.value, methods?.value, placement?.value], ["api_key", "POST", "authorization: Bearer {}"]);
-  // Nothing fills a secret in, learns it, or checks how it is spelled.
-  assert.deepEqual(["type", "autocomplete", "autocorrect", "autocapitalize", "spellcheck"].map((of) => secret?.getAttribute(of)), ["password", "off", "off", "none", "false"]);
+  // No browser offers to keep a secret, no keyboard learns it, and nothing checks how it is spelled.
+  assert.deepEqual(["type", "autocomplete", "autocorrect", "autocapitalize", "spellcheck"].map((of) => secret?.getAttribute(of)), ["password", "one-time-code", "off", "none", "false"]);
   name!.value = " OpenAI ";
   secret!.value = SECRET;
   hosts!.value = "API.OpenAI.com, api.example.com";
