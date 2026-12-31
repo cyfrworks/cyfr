@@ -19,6 +19,7 @@ function kept(first?: string) {
   page();
   const file = { text: first, revision: first === undefined ? 0 : 3 };
   const kernel = new FakeKernel({
+    "file.list": ({ folder, after }: Json) => ({ files: { files: ["notes.md", "prism-appearance.json", "zebra.txt"].filter((name) => `${folder}${name}` !== APPEARANCE_PATH || file.text !== undefined).filter((name) => name > after).map((name) => ({ file: { name, revision: 3, size: 2, written_at: 1 } })) } }),
     "file.read": ({ path }: Json) => {
       assert.equal(path, APPEARANCE_PATH);
       return file.text === undefined ? refusal("file_not_found", "There is no such file.", "not_found") : { piece: { content: { text: file.text }, revision: file.revision, size: Buffer.byteLength(file.text) } };
@@ -44,7 +45,8 @@ test("a home nothing was chosen in shows CYFR Classic on the board, and says not
   appearance.reach(true);
   await turns();
   assert.deepEqual([appearance.get(), theme(), appearance.kept], [{ theme: "system", lens: "studio" }, null, "current"]);
-  assert.deepEqual(kernel.asked("file.write"), []);
+  // Nothing is asked for that is not there: a home records that as a refusal of its person's.
+  assert.deepEqual([kernel.asked("file.read"), kernel.asked("file.write")], [[], []]);
 });
 
 test("what was kept is shown once the home is live, and a choice is shown at once and written over the revision that was read", async () => {
@@ -282,8 +284,8 @@ test("what a file says of no theme and no view there is is not taken, nor is a f
     assert.deepEqual([appearance.get(), theme()], [{ theme: "system", lens: "studio" }, null], text);
   }
   // The bytes a home sends may be spelled either way.
-  const { appearance, kernel } = kept();
   const text = JSON.stringify({ theme: "dark", lens: "voxel" });
+  const { appearance, kernel } = kept(text);
   kernel.answers["file.read"] = { piece: { content: { base64: btoa(text) }, revision: 1, size: text.length } };
   appearance.reach(true);
   await turns();

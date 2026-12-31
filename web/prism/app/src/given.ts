@@ -208,7 +208,7 @@ export function given(called: Described, is: Given | undefined, example: Given =
     const says = others.map(({ name, type }) => `${name}${isLeftOut(type) ? ", which may be left out" : ""}: ${isLeftOut(type) ? some(kindOf(type)[1]) : form(type)}.`);
     elements.push(labelled(own.size > 0 ? "And with" : "With", text, el("span", { class: "quiet" }, `A JSON object. ${says.join(" ")}`)));
   }
-  if (elements.length === 0) elements.push(el("p", { class: "quiet" }, `${called.name} is given nothing.`));
+  if (elements.length === 0) elements.push(el("p", { class: "quiet" }, `${called.name} is given ${fills === undefined ? "nothing" : "the delivery, and nothing else"}.`));
   return {
     elements,
     isUntouched: () => text.value === began && [...own.values()].every((field) => field.isUntouched()),

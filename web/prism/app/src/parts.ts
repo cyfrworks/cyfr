@@ -240,8 +240,10 @@ export interface Listing {
 /** A place on a page for what is chosen there. */
 export interface Detail {
   element: HTMLElement;
-  /** Something is chosen: what says how it is shown, and why it could not be. */
-  chooses(): { shows(...what: Node[]): void; says(sentence: string): void };
+  /** Something is chosen, `of` a thing where it goes with that: what says how it is shown, and why it could not be. */
+  chooses(of?: string): { shows(...what: Node[]): void; says(sentence: string): void };
+  /** The thing `of` is there no more: what was chosen of it goes, and what still comes for it is not shown. */
+  ended(of: string): void;
 }
 
 export class Page implements View {
@@ -619,14 +621,19 @@ export class Page implements View {
   detail(): Detail {
     const element = el("div", { class: "setting-detail" });
     const turn = turns();
-    const chooses = () => {
+    let chosen: string | undefined;
+    const chooses = (of?: string) => {
+      chosen = of;
       const isMine = turn();
       return {
         shows: (...what: Node[]) => void (isMine() && element.replaceChildren(...what)),
         says: (sentence: string) => void (isMine() && this.say(sentence)),
       };
     };
-    return { element, chooses };
+    const ended = (of: string) => {
+      if (chosen === of) chooses().shows();
+    };
+    return { element, chooses, ended };
   }
 
   anew(): boolean {

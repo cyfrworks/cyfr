@@ -287,7 +287,8 @@ test("a credential is shown by its name and where it goes; a new one is the kern
 
   made.button("Change").click();
   await settle();
-  assert.ok(made.textContent.includes("Sent as authorization: Bearer {}"));
+  assert.ok(made.textContent.includes("Sent as authorization: Bearer {}, with POST. Replace changes both."));
+  assert.ok(form(made, "Change “OpenAI”").textContent.includes("What you always allowed with another asks about this one next."));
   // Only what was changed is asked for: a narrower destination alone takes authority away.
   await fill(made, "Change “OpenAI”", { "Hosts it may be sent to, of those it may now": "api.openai.com" });
   assert.deepEqual(kernel.asked("vault.update"), [{ entry: fixtureId("ent", 1), destination: { ...destination, hosts: ["api.openai.com"] } }]);
@@ -296,6 +297,42 @@ test("a credential is shown by its name and where it goes; a new one is the kern
   made.button("End this credential: press again").click();
   await settle();
   assert.deepEqual(kernel.asked("vault.revoke"), [{ entry: fixtureId("ent", 1) }]);
+});
+
+test("what is open for a thing goes as that thing is ended, and what is open for another stays", async () => {
+  const [ONE, OTHER] = [fixtureId("std", 1), fixtureId("std", 2)];
+  const schedule = (id: string, title: string) => ({ schedule: id, revision: 1, title, state: "active", starts: { reagent: "r:local.http" }, when: { at: 1 } });
+  const feed = (n: number, name: string) => ({ feed: fixtureId("std", n), name, label: name, revision: 1, state: "active", entry: "r:local.http", function: "api#fetch", every_minutes: 60 });
+  const key = (n: number, name: string) => ({ entry: fixtureId("ent", n), name, kind: "api_key", hosts: ["a.example"], placement: "authorization: Bearer {}", default: false, disclosable: false, revision: 1, state: "live" });
+  const { ground: on } = await ground({
+    "schedule.list": { schedules: { schedules: [schedule(ONE, "Morning"), schedule(OTHER, "Evening")] } },
+    "schedule.inspect": ({ schedule: id }: Json) => ({ schedule: { ...schedule(id, id === ONE ? "Morning" : "Evening"), exact: true, starts: { thread: { thread: THREAD, note: "Look" } } } }),
+    "schedule.delete": ({ schedule: id }: Json) => ({ deleted: { schedule: id } }),
+    "feed.list": { feeds: { feeds: [feed(3, "news"), feed(4, "weather")] } },
+    "feed.inspect": ({ name }: Json) => ({ feed: { ...feed(3, name), exact: true, input: {}, shape: { type: "json" } } }),
+    "feed.delete": ({ name }: Json) => ({ deleted: { name } }),
+    "vault.list": ({ entry }: Json) => (entry ? { entry: { entry: { ...key(entry === fixtureId("ent", 1) ? 1 : 2, entry === fixtureId("ent", 1) ? "Old" : "New"), destination: { hosts: ["a.example"], scheme: "https", port: 443, methods: ["GET"], paths: [] } } } } : { entries: { entries: [key(1, "Old"), key(2, "New")], more: false } }),
+    "vault.revoke": ({ entry }: Json) => ({ revoked: { entry } }),
+  });
+  const made = { automation: await shown(automation(on)), credentials: await shown(settings(on, "credentials")) };
+  for (const [page, first, second, ends, marks] of [["automation", "Morning", "Evening", "End this schedule", false], ["automation", "news", "weather", "End this feed", false], ["credentials", "Old", "New", "End this credential", true]] as const) {
+    const at = made[page];
+    const rowOf = (name: string) => at.classed("row").find((row) => row.tagged("strong")[0]?.textContent === name) as Page;
+    const open = () => at.tagged("summary").map(({ textContent }) => textContent).filter((title) => /^Change /.test(title));
+    const change = (name: string) => `Change ${marks ? `“${name}”` : name}`;
+    const press = async (name: string, label: string) => {
+      rowOf(name).button(label).click();
+      await turns();
+    };
+    await press(first, "Change");
+    assert.deepEqual(open().filter((title) => title === change(first)), [change(first)]);
+    await press(second, ends);
+    await press(second, `${ends}: press again`);
+    assert.ok(open().includes(change(first)), `${second} is ended, and ${first} stays open`);
+    await press(first, ends);
+    await press(first, `${ends}: press again`);
+    assert.equal(open().includes(change(first)), false, first);
+  }
 });
 
 test("what a credential holds is replaced in the kernel's form, and code is kept from it on the page", async () => {
@@ -309,7 +346,7 @@ test("what a credential holds is replaced in the kernel's form, and code is kept
   });
   const made = await shown(settings(on, "credentials"));
   const labels = made.classed("row").map((row) => row.tagged("button").map((button) => button.textContent));
-  assert.deepEqual(labels.map((of) => of.filter((label) => label !== "End this credential")), [["Change", "Replace"], ["Change", "Connect again"], ["Change"]]);
+  assert.deepEqual(labels.map((of) => of.filter((label) => label !== "End this credential")), [["Change", "Replace"], ["Change", "Connect again"], []]);
   const reads = kernel.asked("vault.list").length;
   kernel.comes = { state: "done" };
   for (const label of ["Replace", "Connect again"]) made.button(label).click();
@@ -545,6 +582,32 @@ test("where there is a limit on what a person keeps, the page says what goes onc
     const said = made.classed("quiet").find((line) => line.textContent === "When you keep more than your limit, your oldest finished runs are deleted to make room.") as Page;
     assert.equal(said.hidden, hidden);
   }
+});
+
+test("what a person may keep is read and typed in gigabytes, and goes back to the byte where nobody changed it", async () => {
+  for (const [bytes, said] of [[50_000_000_000, "50"], [1_500_000_000, "1.5"], [1000, "0.000001"], [9_007_199_254_740_991, "9,007,199.25474099"]] as const) {
+    const { ground: on, kernel } = await ground({ "settings.get": () => ({ settings: { caps: { athanor_bytes: bytes, seats_per_thread: 5 }, revision: 1 } }), "settings.update": { updated: { revision: 2 } } });
+    const made = await shown(settings(on, "home"));
+    const label = "Gigabytes a person may keep";
+    assert.equal(made.classed("row").find((row) => row.textContent.startsWith(label))?.textContent, `${label}${said}`);
+    const title = words("settings.update").title;
+    await fill(made, title, { "People in one shared thread": "6" });
+    await fill(made, title, { [label]: "2.5" });
+    assert.deepEqual(kernel.asked("settings.update").map(({ caps }) => caps), [{ athanor_bytes: bytes, seats_per_thread: 6 }, { athanor_bytes: 2_500_000_000, seats_per_thread: 5 }]);
+  }
+});
+
+test("what others share is said of now: whoever had something shared with them before is not told that they never did", async () => {
+  const { ground: on } = await ground({ "share.list": { shares: { yours: [], offered: [], more: false } }, "vault.list": { entries: { entries: [], more: false } } });
+  const made = await shown(settings(on, "shares"));
+  assert.ok(made.classed("part").some((held) => held.textContent === "Shared with youNothing is shared with you now."));
+});
+
+test("memory that was used is never said to be none", async () => {
+  const used = (amount: number) => ({ day: 20_000, kind: "run", amount });
+  const { ground: on } = await ground({ "usage.read": { usage: { yours: [used(0), used(1), used(359_999), used(360_000)], others: [] } } });
+  const made = await shown(settings(on, "usage"));
+  assert.deepEqual(made.tagged("td").map(({ textContent }) => textContent).filter((said) => said.includes("GB hours")), ["0.0 GB hours", "less than 0.1 GB hours", "less than 0.1 GB hours", "0.1 GB hours"]);
 });
 
 test("a run says what its person had changed of the reagent's defaults as it began", async () => {

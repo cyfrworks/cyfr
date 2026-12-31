@@ -28,23 +28,35 @@ function decision({ title, actor, came_to, why, at, more, ended_at }: Decision):
   return row(title ?? "Something this CYFR does not know", el("span", { class: "setting-meta" }, pill(came, tone), said.filter(Boolean).join(" · ")));
 }
 
+/** What a person keeps is counted in bytes, and said and typed in gigabytes. */
+const GB = 1e9;
+
 /** What a CYFR holds everyone to, which its home tells and lets change only whoever administers it. */
 function limits({ kernel }: Ground, page: Page): HTMLElement {
   // Said only where there is a limit to be over.
   const over = el("p", { class: "quiet", hidden: "" }, "When you keep more than your limit, your oldest finished runs are deleted to make room.");
   const loading = el("p", { class: "loading", role: "status" }, "Reading limits…");
   const caps = el("div", {}, loading);
-  const names = { athanor_bytes: "Bytes a person may keep", pairs_per_person: "People one person may talk with alone", seats_per_thread: "People in one shared thread", shared_threads_made: "Shared threads one person may make" };
+  const names = { athanor_bytes: "Gigabytes a person may keep", pairs_per_person: "People one person may talk with alone", seats_per_thread: "People in one shared thread", shared_threads_made: "Shared threads one person may make" };
   const read = async () => {
     const answer = await page.does(() => kernel.call("settings.get", {}), "The limits for this CYFR could not be read.", (sentence) => sentence !== "" && caps.replaceChildren(el("p", { class: "trouble", role: "alert" }, sentence)));
     if (!answer) return;
     const { caps: held, revision } = answer.settings;
-    over.hidden = held.athanor_bytes === undefined;
-    const said = Object.entries(names).map(([name, label]) => {
-      const value = held[name as keyof typeof names];
-      return row(label, value === undefined ? "No limit" : value.toLocaleString());
-    });
-    const change = page.form("settings.update", Object.entries(names).map(([name, label]) => ({ name, label, kind: "number" as const, optional: true, ...(held[name as keyof typeof names] === undefined ? {} : { value: held[name as keyof typeof names] as number }) })), (filled) => ({ caps: filled, revision }), read);
+    const { athanor_bytes: most } = held;
+    over.hidden = most === undefined;
+    const shown: typeof held = { ...held, ...(most === undefined ? {} : { athanor_bytes: most / GB }) };
+    const limits = Object.entries(names).map(([name, label]) => ({ name, label, value: shown[name as keyof typeof names] }));
+    const said = limits.map(({ label, value }) => row(label, value === undefined ? "No limit" : value.toLocaleString(undefined, { maximumFractionDigits: 9 })));
+    const change = page.form(
+      "settings.update",
+      limits.map(({ name, label, value }) => ({ name, label, kind: "number" as const, optional: true, ...(value === undefined ? {} : { value }) })),
+      ({ athanor_bytes: typed, ...others }) => ({
+        // What nobody changed goes back to the byte.
+        caps: { ...others, ...(typed === undefined ? {} : { athanor_bytes: typed === shown.athanor_bytes ? most : Math.round(typed * GB) }) },
+        revision,
+      }),
+      read,
+    );
     caps.replaceChildren(el("div", { class: "rows" }, ...said), change);
   };
   void read();

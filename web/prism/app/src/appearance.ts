@@ -174,11 +174,20 @@ export class Appearance {
     throw new Error("changed as it was read");
   }
 
+  /** Whether there is such a file: one that is not there is looked for in its folder, and not asked for, so that nobody is told of a refusal. */
+  async #isThere(): Promise<boolean> {
+    const at = APPEARANCE_PATH.lastIndexOf("/") + 1;
+    const [folder, name] = [APPEARANCE_PATH.slice(0, at), APPEARANCE_PATH.slice(at)];
+    // The names come in their order: from the one it is, less its last letter, it is among the first.
+    const { files } = (await this.#kernel.call("file.list", { folder, after: name.slice(0, -1) })).files;
+    return files.some((one) => "file" in one && one.file.name === name);
+  }
+
   /** Reads the file. What was chosen here and is not written stands over what it says. One that is not read whole changes nothing, and is written over by nothing. */
   async #read(): Promise<boolean> {
     this.#stale = false;
     try {
-      const { text, revision } = await this.#whole();
+      const { text, revision } = (await this.#isThere()) ? await this.#whole() : { text: "", revision: 0 };
       this.#seen = revision;
       this.#show({ ...lookIn(text), ...this.#chosen });
     } catch (error) {
