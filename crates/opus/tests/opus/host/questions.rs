@@ -4,11 +4,15 @@
 //! What a reagent asks its person leave for, and what becomes of a run that
 //! asks where nobody is there.
 
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
+
 use arca::ScopedTx;
 use opus::Origin;
 use opus::testkit::starts;
 use prima::RunId;
 use sanctum::testing::card_state;
+use sanctum::{Event, Source};
 
 use super::children::child;
 use super::vectors::{Case, cases_of, wire};
@@ -224,14 +228,32 @@ pub(super) async fn watched(
     (run, runner)
 }
 
-/// The first card its person is shown, as it stands once it is left.
-pub(super) async fn left(home: &Home, browser: &sanctum::Caller) -> sanctum::ops::system::Card {
+/// The cards its person is shown, from the first that waits.
+async fn cards(
+    home: &Home,
+    browser: &sanctum::Caller,
+) -> Source<Event<sanctum::ops::system::Card>> {
     use sanctum::ops::{SystemCards, SystemHandlers};
     let every = serde_json::value::to_raw_value(&json!({})).unwrap();
     let every = sanctum::RawSubject(every.into());
     let shown = home.sanctum.gate().open::<SystemCards>(browser, every);
     let shown = SystemHandlers::cards(&*home.sanctum, shown.await.unwrap(), None);
-    let mut shown = shown.await.unwrap();
+    shown.await.unwrap()
+}
+
+/// The cards that wait for its person now.
+async fn waiting(home: &Home, browser: &sanctum::Caller) -> Vec<CardId> {
+    let (mut shown, mut waiting) = (cards(home, browser).await, Vec::new());
+    let mut now = Context::from_waker(Waker::noop());
+    while let Poll::Ready(card) = pin!(shown.next()).poll(&mut now) {
+        waiting.push(card.unwrap().data.card);
+    }
+    waiting
+}
+
+/// The first card its person is shown, as it stands once it is left.
+pub(super) async fn left(home: &Home, browser: &sanctum::Caller) -> sanctum::ops::system::Card {
+    let mut shown = cards(home, browser).await;
     let left = async {
         loop {
             let card = shown.next().await.unwrap().data;
@@ -449,6 +471,14 @@ async fn a_run_nobody_watches_leaves_its_card_and_ends_where_it_asks() {
     let again = runner.call(Callback::QuestionAsk, &drops(4, "more")).await;
     assert_eq!(again.refused().0, "ended");
 
+    // The next one that asks the same ends there as well, and its person has the
+    // one card.
+    let (next, mut runner) = scheduled(&home, &mut worker).await;
+    plays(&mut runner, "unwatched").await;
+    let ended = home.run(next).await.unwrap().state;
+    assert_eq!(ended, RunState::Ended(RunEnd::Lapsed));
+    assert_eq!(waiting(&home, &browser).await, [card.card]);
+
     // Its person comes back to the card, and what they say of it reaches the
     // next run, and never the one that is over.
     let told = home.events(run).await;
@@ -465,6 +495,39 @@ async fn a_run_nobody_watches_leaves_its_card_and_ends_where_it_asks() {
     let allowed = runner.call(Callback::QuestionAsk, &again).await;
     assert_eq!(allowed, answer(ALLOWED));
     assert_eq!(home.run(next).await.unwrap().state, RunState::Running);
+}
+
+/// A feed asks for what is new since a time, or writes the day's text to one
+/// file: each run's call is another, and reads the same on a card.
+#[tokio::test]
+async fn runs_nobody_watches_leave_one_card_for_what_reads_the_same() {
+    let (home, mut worker, browser) = live().await;
+    let storage = json!({ "paths": ["data/notes/"], "actions": ["read", "write"] });
+    let declares = json!({ "caps": { "storage": storage } });
+    home.holds_reagent("writer", declares).await;
+    for at in 1..=3 {
+        let (_, mut runner) = scheduled(&home, &mut worker).await;
+        let page = format!("https://page.test/news?since={at}");
+        let asked = runner.call(Callback::EgressPin, &pin(at, &page)).await;
+        assert_eq!(asked.refused().0, "asked");
+        assert_eq!(waiting(&home, &browser).await.len(), 1, "page {at}");
+    }
+    for at in 1..=3 {
+        let whose = (home.me, home.athanor);
+        let writes = ("r:local.writer", "api#go");
+        let run = starts(&home.opus, whose, Origin::Schedule, writes);
+        run.await.unwrap();
+        let started = worker.started.recv().await.unwrap();
+        let mut runner = Runner::of(&home.opus, &started, "run_one");
+        assert_eq!(runner.attach(&started).await, answer("{}"));
+        let text = prima::b64::encode(format!("day {at}").as_bytes());
+        let args = json!({
+            "action": "write", "ask_no": at, "path": "data/notes/today.txt", "content": text,
+        });
+        let asked = runner.call(Callback::Storage, &args.to_string()).await;
+        assert_eq!(asked.refused().0, "asked");
+        assert_eq!(waiting(&home, &browser).await.len(), 2, "text {at}");
+    }
 }
 
 #[tokio::test]

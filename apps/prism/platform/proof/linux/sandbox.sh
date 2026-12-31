@@ -50,9 +50,10 @@ until_so page >/dev/null
 until_so eval '! witness >/dev/null'
 page="$(page)" app="$(app)"
 until_so window
+# The app is where every program of ada's is, and lets none of them look.
 for space in mnt net pid user; do
-  its="$(as_ada readlink "/proc/$page/ns/$space")" own="$(as_ada readlink "/proc/$app/ns/$space")"
-  [ "$its" != "$own" ] || fails "the page has the app's own $space namespace"
+  its="$(as_ada readlink "/proc/$page/ns/$space")" own="$(as_ada readlink "/proc/self/ns/$space")"
+  { [ -n "$its" ] && [ "$its" != "$own" ]; } || fails "the page has the $space namespace of any program of ada's"
 done
 grep -qx 'Seccomp:[[:space:]]*2' "/proc/$page/status" || fails "the page's system calls are not filtered"
 closes

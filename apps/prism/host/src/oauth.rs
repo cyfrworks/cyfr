@@ -85,15 +85,24 @@ impl std::fmt::Debug for Redeem {
 #[derive(Debug)]
 pub enum Returned {
     Redeem(Redeem),
-    /// No grant waits for it: it was not finished here, was cancelled, has
-    /// lapsed or was used. The person is offered to begin again.
+    /// It brought its code before. Its page's button may be pressed twice.
+    Again,
+    /// No grant waits for it: it was not finished here, was cancelled or has
+    /// lapsed. The person is offered to begin again.
     NotFinished,
+}
+
+/// The grant that a provider's page is for.
+pub(crate) fn state_of(page: &Page) -> Option<GrantState> {
+    GrantState::parse(&page.parameter("state")?)
 }
 
 /// The grants this process has open.
 #[derive(Default)]
 pub struct Grants {
     pending: Vec<Pending>,
+    /// Those whose codes were handed on, until each would have lapsed.
+    used: Vec<Pending>,
 }
 
 impl Grants {
@@ -109,10 +118,7 @@ impl Grants {
         let page = Page::within(&answer.url, MAX_URL_CHARS)
             .filter(|page| page.as_str().starts_with("https://"))
             .ok_or(Unopenable::Address)?;
-        let state = page
-            .parameter("state")
-            .and_then(|state| GrantState::parse(&state))
-            .ok_or(Unopenable::State)?;
+        let state = state_of(&page).ok_or(Unopenable::State)?;
         if now >= answer.expires_at {
             return Err(Unopenable::Expired);
         }
@@ -135,6 +141,7 @@ impl Grants {
             return None;
         };
         self.pending.retain(|it| now < it.expires_at);
+        self.used.retain(|it| now < it.expires_at);
         // Each is compared, so that how long it takes says nothing of which.
         let found = self
             .pending
@@ -143,17 +150,35 @@ impl Grants {
             .fold(None, |found, (at, it)| {
                 (it.state == state).then_some(at).or(found)
             });
+        let is_used = self
+            .used
+            .iter()
+            .fold(false, |found, it| (it.state == state) | found);
         let Some(at) = found else {
-            return Some(Returned::NotFinished);
+            return Some(if is_used {
+                Returned::Again
+            } else {
+                Returned::NotFinished
+            });
         };
         let held = self.pending.swap_remove(at);
-        Some(Returned::Redeem(Redeem {
-            home: held.home,
+        let redeem = Redeem {
+            home: held.home.clone(),
             epoch: held.epoch,
             entry: held.entry,
-            state: held.state,
+            state: held.state.clone(),
             code,
-        }))
+        };
+        self.used.push(held);
+        Some(Returned::Redeem(redeem))
+    }
+
+    /// The home did not take the code of the grant with `state`, which waits
+    /// there still: its link may bring it again.
+    pub fn untaken(&mut self, state: &GrantState) {
+        if let Some(at) = self.used.iter().position(|it| it.state == *state) {
+            self.pending.push(self.used.swap_remove(at));
+        }
     }
 
     /// The person cancels: a later link for it finds nothing.
@@ -165,6 +190,7 @@ impl Grants {
     /// The home's session is over, and every grant it asked for with it.
     pub fn over(&mut self, home: &Home) {
         self.pending.retain(|it| it.home != *home);
+        self.used.retain(|it| it.home != *home);
     }
 }
 
@@ -199,6 +225,7 @@ mod tests {
         match returned {
             Some(Returned::Redeem(redeem)) => Some(redeem),
             Some(Returned::NotFinished) => None,
+            Some(Returned::Again) => panic!("it was used"),
             None => panic!("a grant's return is read as one"),
         }
     }
@@ -209,7 +236,7 @@ mod tests {
         let page = grants
             .begin(&home(), 3, &answer(1, &format!("&state=n.{DRAWN}")), 0)
             .unwrap();
-        assert_eq!(page.host(), "provider.example");
+        assert_eq!(page.site(), "provider.example");
         grants
             .begin(&home(), 3, &answer(2, &format!("&state=n%2E{OTHER}")), 0)
             .unwrap();
@@ -220,11 +247,17 @@ mod tests {
         );
         assert_eq!(redeem.state.as_str(), format!("n.{DRAWN}"));
         assert_eq!(redeem.code.expose_secret(), "c0de");
-        assert!(
-            redeemed(grants.returned(back(DRAWN), 999)).is_none(),
-            "it is used"
-        );
+        let again = grants.returned(back(DRAWN), 999);
+        assert!(matches!(again, Some(Returned::Again)), "{again:?}");
+        // The home did not take it, and the button on its page is there still.
+        let state = GrantState::parse(&format!("n.{DRAWN}")).unwrap();
+        grants.untaken(&state);
+        let redeem = redeemed(grants.returned(back(DRAWN), 999)).unwrap();
+        assert_eq!((redeem.epoch, redeem.entry), (3, entry(1)));
         assert!(redeemed(grants.returned(back(OTHER), 999)).is_some());
+        // Not once its time is over.
+        grants.untaken(&state);
+        assert!(redeemed(grants.returned(back(DRAWN), 1_000)).is_none());
     }
 
     #[test]
@@ -248,6 +281,11 @@ mod tests {
         let mut over = begun();
         over.over(&home());
         assert!(redeemed(over.returned(back(DRAWN), 0)).is_none());
+        let mut used = begun();
+        assert!(redeemed(used.returned(back(DRAWN), 0)).is_some());
+        used.over(&home());
+        used.untaken(&GrantState::parse(&format!("n.{DRAWN}")).unwrap());
+        assert!(redeemed(used.returned(back(DRAWN), 0)).is_none());
         let mut elsewhere = begun();
         elsewhere.over(&Home::parse("https://bob.example").unwrap());
         assert!(redeemed(elsewhere.returned(back(DRAWN), 0)).is_some());

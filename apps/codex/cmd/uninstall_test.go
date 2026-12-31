@@ -822,11 +822,13 @@ func TestUninstallLeavesAndNamesTheInstalledParts(t *testing.T) {
 			}
 			if c.data {
 				data := s.appData()
-				part := [2]string{"the CYFR app's own data and its key, in " + data, ". Without it, this computer is a new device to the account signed in to the app, and to each CYFR that let it in by that key, where somebody has to let it in again. This command removes it:\n    " + removal(data, false) + "\n"}
+				const lost = "Without it, this computer is a new device to the account signed in to the app, and to each CYFR that let it in by that key, where somebody has to let it in again."
+				what := "the CYFR app's own data and its key, in " + data
 				if c.system == "linux" {
-					c.parts = append(c.parts, [2]string{"the CYFR app's key, \"CYFR: this device's key\" in this desktop's keyring", ", which you remove in the desktop's own app for passwords and keys. Without it, this computer is a new device to the account signed in to the app, and to each CYFR that let it in by that key, where somebody has to let it in again.\n"})
-					part = [2]string{"the CYFR app's own data, in " + data, removes(removal(data, false))}
+					what = "the CYFR app's own data, in " + data
+					c.parts = append(c.parts, [2]string{"the CYFR app's key, \"CYFR: the key of this device\" in this desktop's keyring", ", which you remove in the desktop's own app for passwords and keys. " + lost + "\n"})
 				}
+				part := [2]string{what, ". " + lost + " This command removes it:\n    " + removal(data, false) + "\n"}
 				c.parts = append(c.parts, part)
 			}
 			parts := installedParts(c.system, machine.there)
@@ -852,6 +854,18 @@ func TestUninstallLeavesAndNamesTheInstalledParts(t *testing.T) {
 				t.Errorf("a computer with no other part is told of one:\n%s%s", plan.String(), left)
 			}
 		})
+	}
+}
+
+// The uninstall names the app's key as the desktop's keyring shows it, which is
+// as the app put it there.
+func TestTheAppsKeyHasTheNameTheAppGivesIt(t *testing.T) {
+	app, err := os.ReadFile(filepath.FromSlash("../../prism/platform/src/linux/keyring.rs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(app), "\""+keyringItem+"\"") {
+		t.Errorf("the app does not call its key %q", keyringItem)
 	}
 }
 

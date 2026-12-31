@@ -41,6 +41,13 @@ pub fn tables(root: &Path) -> Result<String, String> {
     std::fs::read_to_string(root.join(AUTHORITY)).map_err(|why| format!("{AUTHORITY}: {why}"))
 }
 
+/// The same tables, as they are judged by.
+pub fn judged(root: &Path) -> Result<Authority, String> {
+    let value: Value =
+        serde_json::from_str(&tables(root)?).map_err(|why| format!("{AUTHORITY}: {why}"))?;
+    authority(&schema(root)?, &value)
+}
+
 /// The one YAML document `text` spells. A member given twice is refused.
 pub fn yaml(name: &str, text: &str) -> Result<Value, String> {
     let read: serde_yaml_ng::Value =

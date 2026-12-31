@@ -21,7 +21,7 @@ export interface Home {
   follows(stream: string, hears: { heard(): void; lost(): void }): { again(): void; end(): void };
   /** Whether a call that waits for `card` is kept here, to be made again. */
   holds(card: string): boolean;
-  /** Takes its person to `url`, a provider's page that the last answer named. */
+  /** Takes its person to `url`, a provider's page that the last answer named, or says on the page that is open why it could not. */
   visit(url: string): void;
 }
 

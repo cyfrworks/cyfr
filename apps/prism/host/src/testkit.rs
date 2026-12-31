@@ -26,9 +26,15 @@ use crate::keys::{
 };
 use crate::lock::{DeviceState, Keys, LockWatch, WatchError};
 use crate::outside::{Clock, Draw, Millis, Now, Wall};
+use crate::realm::Homes;
 use crate::signin::{Account, Attempt, SignIn};
-use crate::transport::{Errand, Net, Post, Transport};
+use crate::system::page::{Note, Page};
+use crate::transport::{Errand, Net, Post, Socket, Transport};
 use crate::wire::Text;
+
+mod home;
+
+pub use home::{CERTIFICATE_MS, FakeHome, Lets, at_the_doors};
 
 /// Clocks that stand still until they are moved.
 pub struct FakeClock {
@@ -112,16 +118,25 @@ impl FakeTransport {
 }
 
 impl Transport for FakeTransport {
-    fn dial(&self, home: &Home) {
-        self.put(home, Net::Dial);
+    fn look(&self, home: &Home) {
+        self.put(home, Net::Look);
     }
 
-    fn send(&self, home: &Home, text: &str) {
-        self.put(home, Net::Send(Text(text.to_owned())));
+    fn dial(&self, home: &Home, socket: Socket) {
+        self.put(home, Net::Dial(socket));
     }
 
-    fn close(&self, home: &Home) {
-        self.put(home, Net::Close);
+    fn send(&self, home: &Home, socket: Socket, text: &str) {
+        self.put(home, Net::Send(socket, Text(text.to_owned())));
+    }
+
+    fn close(&self, home: &Home, socket: Socket) {
+        self.put(home, Net::Close(socket));
+    }
+
+    fn redeem(&self, home: &Home, number: u64, ticket: &str) {
+        let ticket = Text(ticket.to_owned());
+        self.put(home, Net::Redeem { number, ticket });
     }
 
     fn post(&self, home: &Home, post: &Post) {
@@ -132,8 +147,8 @@ impl Transport for FakeTransport {
         self.put(home, Net::Abort(errand));
     }
 
-    fn renew(&self, home: &Home) {
-        self.put(home, Net::Renew);
+    fn leave(&self, home: &Home) {
+        self.put(home, Net::Leave);
     }
 }
 
@@ -196,6 +211,8 @@ impl LockWatch for FakeLockWatch {
 struct Seeds {
     own: Option<[u8; 32]>,
     pending: Option<[u8; 32]>,
+    /// Whether the device's own is sealed by something that is not here.
+    is_shut: bool,
 }
 
 /// What a holder in memory holds.
@@ -231,7 +248,7 @@ impl FakeHolder {
         let holder = Self::empty(watch);
         *held(&holder.seeds) = Seeds {
             own: Some(seed),
-            pending: None,
+            ..Seeds::default()
         };
         holder
     }
@@ -249,6 +266,12 @@ impl FakeHolder {
     pub fn of_seed(seed: [u8; 32]) -> Self {
         let watch = Arc::new(FakeLockWatch::unlocked());
         Self::new(seed, watch)
+    }
+
+    /// The device's own key is not to be opened, as on another computer than
+    /// the one it was made on, or is again.
+    pub fn shuts(&self, is_shut: bool) {
+        held(&self.seeds).is_shut = is_shut;
     }
 
     /// Locks what keeps the keys, or opens it.
@@ -281,7 +304,11 @@ impl FakeHolder {
         if self.watch.state() != DeviceState::Unlocked {
             return Err(HolderError::Locked);
         }
-        let seed = self.open()?.own.ok_or(HolderError::Absent)?;
+        let seeds = self.open()?;
+        let seed = seeds.own.ok_or(HolderError::Absent)?;
+        if seeds.is_shut {
+            return Err(HolderError::Unavailable);
+        }
         Ok(opened(&seed).sign(message))
     }
 }
@@ -304,6 +331,7 @@ impl Holder for FakeHolder {
     fn adopt(&self) -> Result<(), HolderError> {
         let mut seeds = self.open()?;
         seeds.own = Some(seeds.pending.take().ok_or(HolderError::Absent)?);
+        seeds.is_shut = false;
         Ok(())
     }
 
@@ -315,6 +343,11 @@ impl Holder for FakeHolder {
     fn destroy_device(&self) -> Result<(), HolderError> {
         let gone = self.open()?.own.take();
         gone.map(|_| ()).ok_or(HolderError::Absent)
+    }
+
+    /// Its person opens it at once.
+    fn asks_to_open(&self) {
+        self.lock(false);
     }
 
     fn sign_unattended(&self, what: Unattended<'_>) -> Result<Signature, HolderError> {
@@ -337,11 +370,20 @@ pub fn following(holder: &Arc<FakeHolder>, signed_in: bool) -> SignIn {
     let (seq, head) = log.head();
     let account = Account {
         identifier: log.account(),
+        handle: Some("alice".to_owned()),
         seq,
         head,
         signed_in,
     };
-    SignIn::new(holder.clone(), "https://account.example", Some(account))
+    SignIn::new(holder.clone(), directory(), Some(account))
+}
+
+/// What there is to say of a home, as its person's list has it.
+pub fn note_of(homes: &Homes, home: &Home) -> Option<Note> {
+    let Page::Homes { homes } = homes.switcher() else {
+        return None;
+    };
+    homes.into_iter().find(|it| it.home == home.as_str())?.note
 }
 
 /// `holder`'s key behind `watch`, for a person who is signed in.
@@ -442,6 +484,11 @@ pub fn confirm_signing(home: &Home, title: &str, nth: u8) -> String {
     fragment(&request.to_json())
 }
 
+/// The directory every account here is of.
+pub fn directory() -> Address {
+    Address::parse("https://account.example").expect("an address")
+}
+
 /// An account's log, kept by its recovery key alone.
 pub struct FakeLog {
     recovery: SigningKey,
@@ -452,7 +499,7 @@ impl FakeLog {
     pub fn new(seed: u8) -> Self {
         let recovery = SigningKey::from_bytes(&[seed; 32]);
         let public = recovery.verifying_key().to_bytes();
-        let directory = Address::parse("https://account.example").expect("an address");
+        let directory = directory();
         let mut log = Self {
             recovery,
             entries: Vec::new(),

@@ -13,6 +13,7 @@ import { type Credential, destinationOf, documentOf, newEntry, readIntake, seale
 import { isPlaced, misplaced, placeAt, placementOf } from "../src/placement.ts";
 import { misdirected } from "../../shared/src/destinations.ts";
 import { canonical } from "../src/jcs.ts";
+import { copied } from "../src/outcome.ts";
 import { refused } from "../src/wire/rejection.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
 import { type FakeDocument, type FakeElement, FakeStore, type Json, LENT, LENT_IN, fakeDocument, hand, opensShare, send, settle, unguarded, until, watchedBy, wired, known } from "./fakes.ts";
@@ -228,7 +229,7 @@ test("the form seals what was typed, sends only what is sealed, and waits for th
   sync.start();
   home.greet();
   const store = new FakeStore();
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}, () => {}), () => false, known(new Guard(unguarded())), { alone() {}, shown() {}, async copy() {}, changed() {} });
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}, () => {}), () => false, known(new Guard(unguarded())), { alone() {}, shown() {}, copy: async () => ({ ok: {} }), changed() {} });
   const dialog = forms.dialog as unknown as FakeElement;
 
   const filled = forms.secret();
@@ -357,7 +358,7 @@ test("each chat app is paired with what it needs beside its bot, and with nothin
   const { sync, home } = wired();
   sync.start();
   home.greet();
-  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, known(new Guard(unguarded())), { alone() {}, shown() {}, async copy() {}, changed() {} });
+  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, known(new Guard(unguarded())), { alone() {}, shown() {}, copy: async () => ({ ok: {} }), changed() {} });
   const dialog = forms.dialog as unknown as FakeElement;
   const held = [[fixtureId("ent", 1), "Bot", "chat"], [fixtureId("ent", 2), "App token", "chat"], [fixtureId("ent", 3), "App secret", "signing"], [fixtureId("ent", 4), "OpenAI", "api_key"]].map(([entry, name, kind]) => ({ entry, name, kind, state: "live" }));
   held.push({ entry: fixtureId("ent", 5), name: "Old secret", kind: "signing", state: "revoked" });
@@ -411,7 +412,7 @@ test("a script of its person's own is given a token, with no bot, and the token 
   const { sync, home } = wired();
   sync.start();
   home.greet();
-  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, known(new Guard(unguarded())), { alone() {}, shown() {}, async copy() {}, changed() {} });
+  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, known(new Guard(unguarded())), { alone() {}, shown() {}, copy: async () => ({ ok: {} }), changed() {} });
   const dialog = forms.dialog as unknown as FakeElement;
   void forms.pair();
   home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: { entries: { entries: [], more: false } } });
@@ -453,7 +454,7 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   sync.start();
   home.greet();
   const store = new FakeStore();
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}, () => {}), () => false, known(new Guard(unguarded())), { alone() {}, shown() {}, async copy() {}, changed() {} });
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", () => {}, () => {}), () => false, known(new Guard(unguarded())), { alone() {}, shown() {}, copy: async () => ({ ok: {} }), changed() {} });
   const dialog = forms.dialog as unknown as FakeElement;
 
   const filled = forms.secret();
@@ -546,7 +547,7 @@ function forms_(clock: () => number = unguarded()) {
     if (clipboard.refuses) throw new Error("not allowed");
     clipboard.copied.push(text);
   };
-  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", (url) => void left.push(url), () => {}), () => false, known(new Guard(clock)), { alone() {}, shown() {}, copy, changed() {} });
+  const forms = new Forms(new Confirmations(sync, store, "https://accounts.example", (url) => void left.push(url), () => {}), () => false, known(new Guard(clock)), { alone() {}, shown() {}, copy: (text) => copied(copy(text)), changed() {} });
   const dialog = forms.dialog as unknown as FakeElement;
   const submit = () => send(dialog);
   const button = (label: string) => dialog.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
@@ -667,7 +668,7 @@ test("the form for a secret takes the application down before it is drawn, whoev
   const { sync } = wired();
   /** Whether the form was open each time the application was taken down. */
   const down: boolean[] = [];
-  const forms: Forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, known(new Guard(unguarded())), { alone: () => void down.push(forms.dialog.open), shown() {}, async copy() {}, changed() {} });
+  const forms: Forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, known(new Guard(unguarded())), { alone: () => void down.push(forms.dialog.open), shown() {}, copy: async () => ({ ok: {} }), changed() {} });
   const dialog = forms.dialog as unknown as FakeElement;
   const title = () => dialog.querySelectorAll("h2")[0]?.textContent;
   // The application asks for it.
@@ -705,7 +706,7 @@ test("a form sends nothing before the kernel's line says who is signed in, and i
   fakeDocument();
   const { sync } = wired();
   const guard = new Guard(unguarded());
-  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, guard, { alone() {}, shown() {}, async copy() {}, changed() {} });
+  const forms = new Forms(new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {}), () => false, guard, { alone() {}, shown() {}, copy: async () => ({ ok: {} }), changed() {} });
   const dialog = forms.dialog as unknown as FakeElement;
   const what = (globalThis.document as unknown as FakeDocument).createElement("input");
   what.value = "word";

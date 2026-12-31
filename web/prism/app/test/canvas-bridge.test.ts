@@ -181,6 +181,29 @@ test("a native answer that carries bytes is one binary message, with the bytes p
   assert.deepEqual([...new Uint8Array((told[0] as typeof read).msg.ok.bytes)], [1, 2, 3, 4]);
 });
 
+/** The host as the framework puts it in a page, which runs each command by `invoke` and says what a test has it `say`. */
+function framed(invoke: (command: string, args: Record<string, unknown>) => Promise<unknown>) {
+  const page = globalThis as { __TAURI_INTERNALS__?: unknown };
+  let [heard, index]: [(said: object) => void, number] = [() => {}, 0];
+  page.__TAURI_INTERNALS__ = { invoke, transformCallback: (runs: typeof heard) => ((heard = runs), 7), unregisterCallback() {} };
+  const host = native() as Native;
+  delete page.__TAURI_INTERNALS__;
+  return { host, say: (message: unknown) => heard({ index: index++, message }) };
+}
+
+test("a command is run once the host has answered the one before, also where it refused that", async () => {
+  const ran: string[] = [];
+  let runs = 0;
+  const { host } = framed(async (command) => {
+    // One that is run later is done sooner.
+    await new Promise((resolve) => setTimeout(resolve, 9 - 4 * runs++));
+    ran.push(command);
+    if (command === "second") throw new Error("refused");
+  });
+  const all = await Promise.allSettled(["first", "second", "third"].map((command) => host.invoke(command, {})));
+  assert.deepEqual([ran, all.map(({ status }) => status)], [["first", "second", "third"], ["fulfilled", "rejected", "fulfilled"]]);
+});
+
 test("a channel tells each message once and in the order the host said them, whichever comes first, and is let go of at its end", async () => {
   const page = globalThis as { __TAURI_INTERNALS__?: unknown };
   assert.equal(native(), undefined, "a browser's page has no such host");
@@ -304,18 +327,15 @@ test("a rejected native listener ends queued requests and later requests", { tim
 
 test("the native bridge posts in request order and delivers a binary answer to Kernel", async () => {
   const messages: unknown[] = [];
-  let receive: (message: unknown) => void = () => {};
   let admitFirst: () => void = () => {};
   const held = new Promise<void>((resolve) => (admitFirst = resolve));
-  const kernel = new Kernel(nativeTransport({
-    channel: (heard) => ((receive = heard), ""),
-    async invoke(command, args) {
-      if (command === "bridge_listen") return;
-      assert.equal(command, "bridge_post");
-      messages.push(JSON.parse(args.message as string));
-      if (messages.length === 1) await held;
-    },
-  }));
+  const { host, say: receive } = framed(async (command, args) => {
+    if (command === "bridge_listen") return;
+    assert.equal(command, "bridge_post");
+    messages.push(JSON.parse(args.message as string));
+    if (messages.length === 1) await held;
+  });
+  const kernel = new Kernel(nativeTransport(host));
   receive({ t: "home", home: home() });
   const blob = `sha256:${"ab".repeat(32)}`;
   const a = kernel.asset("thr_1", blob);

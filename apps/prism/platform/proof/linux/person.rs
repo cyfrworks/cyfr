@@ -26,6 +26,9 @@ const WITHIN: Duration = Duration::from_secs(10);
 /// The person's password, which is their keyring's too, typed and sent.
 pub const PASSWORD: &str = "l o v e l a c e Return";
 
+/// What this program is told where it is started from another session.
+pub const ELSEWHERE: &str = "elsewhere";
+
 /// Says what is held true next.
 pub fn step(what: &str) {
     println!("  {what}");
@@ -102,7 +105,7 @@ fn sign_in_request() -> SignInRequest {
         return_to: Address::parse("https://alice.example/sign-in").unwrap(),
         purpose: Purpose::SignIn,
     };
-    SignInRequest::read(&request.to_json(), &home, 0).unwrap()
+    SignInRequest::of(request, &home).unwrap()
 }
 
 pub fn attempt() -> Attempt {
@@ -132,12 +135,44 @@ impl Computer {
     }
 
     pub fn starts(&self) -> Started {
+        self.starts_and(|_| ())
+    }
+
+    /// The program, whose host `does` something whenever it is told.
+    pub fn starts_and(&self, does: impl Fn(DeviceState) + Send + Sync + 'static) -> Started {
         let platform = prism_platform::open(&self.folder, Arc::new(SystemClock::start()));
         let told = Arc::new(Mutex::new(Vec::new()));
         let hears = told.clone();
-        let on = Box::new(move |state| hears.lock().unwrap().push(state));
+        let on = Box::new(move |state| {
+            hears.lock().unwrap().push(state);
+            does(state);
+        });
         platform.watch.watch(on).unwrap();
         Started { platform, told }
+    }
+
+    /// Everything of the app's that the keyring has.
+    pub fn kept(&self) -> usize {
+        let items = "secret-tool search --all application run.cyfr.app 2>/dev/null";
+        sh(&format!("{items} | grep -c '^secret = ' || true"))
+            .parse()
+            .unwrap()
+    }
+
+    /// eve, who may do nothing here, sends `member` to every connection this
+    /// program has to the system's bus, as if they were the login manager.
+    pub fn eve_says(&self, member: &str) {
+        let me = std::process::id();
+        let names = format!("busctl --system list --no-legend | awk '$2 == \"{me}\" {{print $1}}'");
+        for name in sh(&names).lines() {
+            let of = match member {
+                "NameOwnerChanged" => "/org/freedesktop/DBus org.freedesktop.DBus".to_owned(),
+                _ => format!("{} org.freedesktop.login1.Session", self.session),
+            };
+            sh(&format!(
+                "sudo runuser -u eve -- busctl --system --destination={name} emit {of} {member}"
+            ));
+        }
     }
 
     /// The person's desktop says whether it is locked.
@@ -156,6 +191,19 @@ impl Computer {
         sh(&format!(
             "sudo busctl call org.freedesktop.login1 {session} {of} {member}"
         ));
+    }
+
+    /// What the program says of the lock where it is started from a session of
+    /// ada's that has no screen, as over ssh.
+    pub fn elsewhere(&self) -> String {
+        let of = "--property=PAMName=login --property=User=ada --property=Type=exec";
+        let with = "--setenv=XDG_RUNTIME_DIR --setenv=DBUS_SESSION_BUS_ADDRESS";
+        let run = "sudo --preserve-env=XDG_RUNTIME_DIR,DBUS_SESSION_BUS_ADDRESS systemd-run";
+        let program = env::current_exe().unwrap();
+        let program = program.display();
+        sh(&format!(
+            "{run} --quiet --pipe --wait --collect {of} {with} {program} {ELSEWHERE}"
+        ))
     }
 
     /// The keyring is locked, as it is before its password is typed.

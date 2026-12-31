@@ -4,8 +4,10 @@
 //! The five kinds of fragment, one of each for every family that has it, and
 //! the schema that one of them holds of what a turn calls. What all the
 //! families come to together is one digest (`digest`), and the one table the
-//! native host has of them (`native`).
+//! native host has of them (`native`). What the tables of authority say of a
+//! card is written for both of Prism's hosts (`cards`).
 
+pub mod cards;
 mod conformance;
 pub mod native;
 mod roster;

@@ -9,7 +9,7 @@
 use std::path::Path;
 
 use contracts_gen::stub_home::spelled;
-use contracts_gen::{emit, load, model::Family, shape};
+use contracts_gen::{authority::Authority, emit, load, model::Family, shape};
 use serde_json::Value;
 
 use crate::suite::{GOLDEN, golden_tables};
@@ -201,4 +201,39 @@ fn every_type_that_is_named_is_declared() {
         assert!(count(name) <= 1, "{name}");
     }
     assert_eq!(count("NoteWriteArgs"), 1);
+}
+
+/// What both of Prism's hosts are told of a kind of card: every answer some
+/// card of it takes on the kernel's own surface, and none that it takes on
+/// another alone.
+#[test]
+fn a_kind_of_card_takes_what_its_cards_take_on_the_kernels_surface() {
+    let written = |stays: &dyn Fn(&Value) -> bool| {
+        let mut tables = read(load::AUTHORITY);
+        let settlements = tables["settlements"].as_array_mut().unwrap();
+        settlements.retain(|it| {
+            it["card"]
+                .as_str()
+                .is_some_and(|it| !it.starts_with("line"))
+                || stays(it)
+        });
+        let fragments = emit::cards::fragments(&Authority::read(&tables).unwrap());
+        let of = |path: &str, starts: &str| {
+            let mut lines = fragments[path].lines().map(str::trim);
+            lines.find(|it| it.starts_with(starts)).unwrap().to_owned()
+        };
+        [
+            of("web/prism/kernel/src/gen/cards.ts", "line:"),
+            of("apps/prism/host/src/gen/cards.rs", "Self::Line => &"),
+        ]
+    };
+    let any = written(&|it| it["card"] == "line_secret" || it["verdict"] == "deny");
+    assert_eq!(any[0], r#"line: ["allow_always", "allow_once", "deny"],"#);
+    assert_eq!(
+        any[1],
+        "Self::Line => &[Verdict::AllowAlways, Verdict::AllowOnce, Verdict::Deny],"
+    );
+    let elsewhere = written(&|it| it["surface"] == "channel" || it["verdict"] == "deny");
+    assert_eq!(elsewhere[0], r#"line: ["deny"],"#);
+    assert_eq!(elsewhere[1], "Self::Line => &[Verdict::Deny],");
 }

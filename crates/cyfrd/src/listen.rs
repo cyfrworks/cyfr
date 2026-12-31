@@ -38,10 +38,11 @@ pub(crate) type Connection = Box<dyn AsyncConn>;
 /// A connection that was let in, with its places. Whoever it is handed on to
 /// has them with it, and gives them back by closing it.
 struct Held {
-    connection: Connection,
-    /// Its peer's first: whoever has the listener's room next finds its own
+    /// Given back before it is closed: whoever sees it close finds them free.
+    /// Its peer's goes first: whoever has the listener's room next finds its own
     /// count to be of what is open.
     _places: (Place<Who>, OwnedSemaphorePermit),
+    connection: Connection,
 }
 
 impl AsyncRead for Held {
@@ -369,8 +370,8 @@ impl Accepts {
                 continue;
             };
             let held: Connection = Box::new(Held {
-                connection,
                 _places: (one, room),
+                connection,
             });
             let sealed = AcceptedIngress::seal(way.ingress, peer, held);
             self.connections.effect(name, (self.answers)(sealed));

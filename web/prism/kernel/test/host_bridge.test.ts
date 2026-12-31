@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 import { mock, test } from "node:test";
 
 import { may } from "../src/allow.ts";
+import { savedAs, weighs } from "../src/app.ts";
 import { GUARD_MS } from "../src/guard.ts";
 import { LIMITS, type ToHost, fault, faults, isWithinAPick, readToHost } from "../src/wire/port.ts";
 import { bridged } from "./bridged.ts";
@@ -22,7 +23,7 @@ const vector: Json = JSON.parse(readFileSync(new URL("../../../../contracts/vect
 const enveloped = (msg: unknown, epoch = 1) => ({ epoch, msg });
 
 test("a host counts and refuses as the vector says, and knows of no reason but those", () => {
-  assert.deepEqual(Object.keys(vector).sort(), ["answers", "catalog", "comment", "exchanges", "framing", "generations", "homes", "limits", "malformed", "picks", "refusals", "sizes", "taken", "unread"]);
+  assert.deepEqual(Object.keys(vector).sort(), ["answers", "catalog", "comment", "exchanges", "framing", "generations", "homes", "limits", "malformed", "picks", "refusals", "saves", "sites", "sizes", "taken", "unread"]);
   assert.deepEqual(LIMITS, vector.limits);
   assert.deepEqual(
     faults().map((reason) => ({ reason, class: fault(reason).class })),
@@ -31,6 +32,11 @@ test("a host counts and refuses as the vector says, and knows of no reason but t
   for (const [name, { kernel_only, door }] of Object.entries<Json>(vector.catalog.operations)) assert.deepEqual([may("operations", name), may("http", name)], [!kernel_only, door === "http"], name);
   for (const [name, { kernel_only }] of Object.entries<Json>(vector.catalog.streams)) assert.equal(may("streams", name), !kernel_only, name);
   for (const { why, sizes, handed_over } of vector.picks) assert.equal(isWithinAPick(sizes), handed_over, why);
+  for (const { path, name, size, weighs: says } of vector.saves) assert.deepEqual([savedAs(path), weighs(size)], [name, says], path);
+  for (const { url, site } of vector.sites) {
+    assert.notEqual(typeof readToHost(enveloped({ t: "host", id: 1, act: "open_link", arg: url }), 1), "string", url);
+    assert.equal(new URL(url).host, site);
+  }
 });
 
 test("a malformed message never claims its number, even where the port can answer it", () => {

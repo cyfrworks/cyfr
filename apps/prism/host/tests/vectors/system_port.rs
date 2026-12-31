@@ -18,11 +18,11 @@ use prism_host::sync::State;
 use prism_host::system::card::Card;
 use prism_host::system::form::{self, Came, Done, Form, MAX_FORM_CALLS};
 use prism_host::system::page::{
-    Fact, HomeRow, HomesAct, MAX_ADDRESS_CHARS, MAX_LISTED, MAX_NAME_CHARS, Page, SignInAct,
-    SignInPage, Submit,
+    Fact, HomeRow, HomesAct, MAX_ADDRESS_CHARS, MAX_LISTED, MAX_NAME_CHARS, Note, Notice, Page,
+    SignInAct, SignInPage, Submit,
 };
-use prism_host::system::port::{Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
-use prism_host::system::{Act, DECISION_MS, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES};
+use prism_host::system::port::{AccountFace, Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
+use prism_host::system::{Act, Asked, DECISION_MS, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES};
 use prism_host::testkit::{
     FakeClock, FakeDraw, FakeHolder, FakeLockWatch, FakePresence, signed_in, wait_for,
 };
@@ -31,12 +31,29 @@ use zeroize::Zeroizing;
 
 use crate::{json as read_json, kind_of, spelled, steps, value};
 
+/// Every reason a presentation closes for.
+const WHYS: [Why; 6] = [
+    Why::Answered,
+    Why::SettledElsewhere,
+    Why::Withdrawn,
+    Why::Expired,
+    Why::Revoked,
+    Why::Replaced,
+];
+
 fn vectors() -> Vectors {
     own_vectors("system_port")
 }
 
 fn string(json: &Json) -> String {
     text(json).to_owned()
+}
+
+fn account(json: &Json) -> AccountFace {
+    AccountFace {
+        id: string(&json["id"]),
+        name: json.get("name").map(string),
+    }
 }
 
 /// Each of a list that may be empty.
@@ -57,11 +74,31 @@ fn state(json: &Json) -> State {
         State::Live,
         State::Lost,
         State::Locked,
+        State::KeyLocked,
         State::Mismatch,
         State::SignedOut,
     ];
     let named = all.into_iter().find(|state| state.name() == text(json));
     named.expect("a home stands so")
+}
+
+/// What there is to say of a home, which is written as `json`.
+fn note(json: &Json) -> Note {
+    let (name, of) = json.as_object().unwrap().iter().next().unwrap();
+    let says = || string(&of["says"]);
+    match name.as_str() {
+        "waits" => Note::Waits { says: says() },
+        "later" => Note::Later { says: says() },
+        "untrusted" => Note::Untrusted {},
+        "refused" => Note::Refused { says: says() },
+        "ended" => Note::Ended {},
+        "no_home" => Note::NoHome {},
+        "other_directory" => Note::OtherDirectory {},
+        "app_older" => Note::AppOlder {},
+        "home_older" => Note::HomeOlder {},
+        "unlike" => Note::Unlike {},
+        other => panic!("{other}"),
+    }
 }
 
 /// The page the host has, which is written as `json`.
@@ -73,27 +110,44 @@ fn page_of(json: &Json) -> Page {
                 name: string(&it["name"]),
                 origin: string(&it["origin"]),
                 state: state(&it["state"]),
+                note: it.get("note").map(note),
                 waiting: spelled(&it["waiting"]),
                 shown: it["shown"].as_bool().unwrap(),
             }),
         },
         "sign_in" => Page::SignIn(match text(&json["step"]) {
-            "start" => SignInPage::Start,
+            "start" => SignInPage::Start {
+                account: json.get("account").map(account),
+            },
             "waiting" => SignInPage::Waiting {
                 name: string(&json["name"]),
                 code: string(&json["code"]),
             },
             "confirm_account" => SignInPage::ConfirmAccount {
-                account: string(&json["account"]),
+                account: account(&json["account"]),
             },
             "failed" => SignInPage::Failed {
                 why: string(&json["why"]),
+                account: json.get("account").map(account),
             },
             other => panic!("{other}"),
         }),
-        "works" => Page::Works {
-            lost: json["lost"].as_bool().unwrap(),
-        },
+        "works" => Page::Works,
+        "notice" => Page::Notice(match text(&json["notice"]) {
+            "card" => Notice::Card {
+                title: string(&json["title"]),
+                why: WHYS
+                    .into_iter()
+                    .find(|why| serde_json::to_value(why).unwrap() == json["why"])
+                    .expect("a card ends so"),
+            },
+            "late" => Notice::Late {
+                title: string(&json["title"]),
+                says: string(&json["says"]),
+            },
+            "not_finished" => Notice::NotFinished,
+            other => panic!("{other}"),
+        }),
         "form" => Page::Form(Box::new(form::Shown {
             form: form_of(&json["form"]),
             accounts: string(&json["accounts"]),
@@ -139,9 +193,11 @@ fn submit_json(submit: &Submit) -> Json {
                 json!({"rename": {"home": home.as_str(), "name": name}})
             }
             HomesAct::Remove { home } => json!({"remove": {"home": home.as_str()}}),
+            HomesAct::Browse { home } => json!({"browse": {"home": home.as_str()}}),
         }}),
         Submit::SignIn(act) => json!({"page": "sign_in", "act": match act {
             SignInAct::Start => json!({"start": {}}),
+            SignInAct::Another => json!({"another": {}}),
             SignInAct::Cancel => json!({"cancel": {}}),
             SignInAct::Confirm => json!({"confirm": {}}),
         }}),
@@ -193,7 +249,7 @@ fn a_page_takes_its_own_submission_and_no_other() {
             assert_eq!(field, case["field"].as_str(), "{why}: {case}");
         }
     }
-    assert_eq!(pages.len(), 4, "every page there is");
+    assert_eq!(pages.len(), 5, "every page there is");
 }
 
 #[test]
@@ -211,15 +267,7 @@ fn a_host_counts_as_the_vector_says() {
     });
     assert_eq!(*limits, counts);
 
-    let whys = [
-        Why::Answered,
-        Why::SettledElsewhere,
-        Why::Withdrawn,
-        Why::Expired,
-        Why::Revoked,
-        Why::Replaced,
-    ];
-    let whys = serde_json::to_value(whys).unwrap();
+    let whys = serde_json::to_value(WHYS).unwrap();
     assert_eq!(whys, *vectors.section("whys"));
 }
 
@@ -337,6 +385,8 @@ struct Desk {
     seq: u64,
     /// The last page or question.
     number: u64,
+    /// The last thing a form asked for.
+    asked: Option<Asked>,
     /// The last card that was to be settled, and the last prompt.
     settling: Option<CardId>,
     prompt: Option<CardFace>,
@@ -354,7 +404,7 @@ impl Desk {
         let homes = vectors.cases("homes").iter().map(|it| HomeFace {
             name: string(&it["name"]),
             origin: string(&it["origin"]),
-            account: string(&it["account"]),
+            account: account(&it["account"]),
         });
         Self {
             homes: homes.collect(),
@@ -367,6 +417,7 @@ impl Desk {
             tokens: Vec::new(),
             seq: 0,
             number: 0,
+            asked: None,
             settling: None,
             prompt: None,
         }
@@ -435,12 +486,22 @@ impl Desk {
                 }
                 Act::EndPrompt(_) => json!({"end_prompt": true}),
                 Act::Submitted { submit, .. } => json!({"submit": submit_json(&submit)}),
-                Act::Call { op, args, .. } => {
+                Act::Call { asked, op, args } => {
+                    self.asked = Some(asked);
                     json!({"call": {"op": op, "args": read_json(args.as_str())}})
                 }
-                Act::Copy { text, .. } => json!({"copy": text.0}),
-                Act::Visit { .. } => json!({"visit": true}),
-                Act::SignOut { .. } => json!({"sign_out": true}),
+                Act::Copy { asked, text } => {
+                    self.asked = Some(asked);
+                    json!({"copy": text.0})
+                }
+                Act::Visit { asked } => {
+                    self.asked = Some(asked);
+                    json!({"visit": true})
+                }
+                Act::SignOut { asked } => {
+                    self.asked = Some(asked);
+                    json!({"sign_out": true})
+                }
                 Act::Answered { yes, .. } => json!({"answer": yes}),
                 Act::Closed { .. } => json!({"unanswered": true}),
                 Act::Unmade => panic!("the surface is made"),
@@ -510,7 +571,7 @@ impl Desk {
     }
 
     fn happens(&mut self, step: &'static Json) -> Vec<Act> {
-        const HAPPENS: [&str; 14] = [
+        const HAPPENS: [&str; 16] = [
             "card",
             "page",
             "ask",
@@ -519,6 +580,8 @@ impl Desk {
             "says",
             "settled",
             "finished",
+            "resumes",
+            "own",
             "presence",
             "locks",
             "over",
@@ -568,7 +631,8 @@ impl Desk {
             },
             ("answers", call) => {
                 let id = integer(&call["id"]);
-                let told = self.surface.came(self.number, id, answer_of(call));
+                let asked = self.asked.expect("something was asked for");
+                let told = self.surface.came(Asked { id, ..asked }, answer_of(call));
                 told.into_iter().map(Act::Tell).collect()
             }
             ("changes", lost) => {
@@ -576,10 +640,17 @@ impl Desk {
                 let told = self.surface.changes(self.number, lost);
                 told.into_iter().map(Act::Tell).collect()
             }
+            ("resumes", _) => self.surface.resume(now),
+            ("own", card) => {
+                let home = Home::parse(text(&step["home"])).unwrap();
+                let card = CardId::parse(text(card)).unwrap();
+                let again = step.get("again").is_some();
+                self.surface.own(&home, card, again, now)
+            }
             ("presence", presence) => self.decided(presence),
             ("locks", _) => {
                 self.watch.enter(DeviceState::Locked);
-                assert!(!self.keys.changed(DeviceState::Locked));
+                assert!(!self.keys.is_unlocked());
                 self.surface.locked(now)
             }
             ("over", home) => {

@@ -2159,17 +2159,32 @@ fn a_child_admitted_again_while_it_runs_is_left_as_it_is_and_the_runner_not_clea
     );
     let child = child(&job, "spin", json!({}));
     let twice = child.clone();
+    let mut first = true;
+    let at_work = Arc::new(Mutex::new(false));
+    let runs = at_work.clone();
     service.assign(
         &job,
         Box::new(move |call, job| match call.op.as_str() {
             // CYFR answers the second admission with the child it admitted
-            // first.
-            "admit_child" => Reply::Ok(job.of(&call.attempt).admitted(&twice)),
+            // first, once that one is at work.
+            "admit_child" => {
+                let answer = job.of(&call.attempt).admitted(&twice);
+                if std::mem::take(&mut first) {
+                    return Reply::Ok(answer);
+                }
+                let runs = runs.clone();
+                Reply::When(Box::new(move || *runs.lock().expect("at work")), answer)
+            }
             "release_child" => Reply::Ok(json!(true)),
             _ => standard(call, job),
         }),
     );
     let mut seen = Seen::default();
+    seen.until(&service, |line| {
+        line["name"] == "engine.authority_entered"
+            && line["metadata"]["execution_id"] == child.execution_id
+    });
+    *at_work.lock().expect("at work") = true;
     seen.until(&service, |line| ended(line, "invoke.run"));
     service.send_line(&job.cancel(&child));
     let last = seen.last(&service);
