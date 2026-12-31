@@ -2059,7 +2059,10 @@ async fn whoever_is_asked_to_remove_a_file_of_a_source_is_told_what_is_left_to_r
     let removes = json!({ "entry": entry, "at": NOW, "path": "a.txt", "remove": true });
     let card = home.asked("source.write", &removes).await;
     let (_, said, facts) = home.shown(card).await;
-    assert!(facts.contains(&("Removes".to_owned(), "a.txt".to_owned())));
+    assert!(
+        facts.contains(&("Removes?".to_owned(), "a.txt".to_owned())),
+        "{facts:?}"
+    );
     let said = said.unwrap();
     assert!(said.contains("Read the source under Entries"), "{said}");
 }
