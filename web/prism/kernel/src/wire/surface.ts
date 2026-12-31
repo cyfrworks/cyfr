@@ -31,11 +31,13 @@ export type FormName = "secret" | "pair" | "share" | "security";
 /** Why a presentation closed. */
 export type Why = "answered" | "settled_elsewhere" | "withdrawn" | "expired" | "revoked" | "replaced";
 
-/** What the host says of something that is over, which is only read: that a card its person was looking at is, by what it was called and why its home ended it, that an answer came too late for one, or that what came back from a provider's page is of no connection that is open here. */
+/** What the host says of something that is over, which is only read: that a card its person was looking at is, by what it was called and why its home ended it, that an answer came too late for one, that what was signed for was not done, or that what came back from a provider's page is of no connection that is open here. */
 export type Notice =
   | { notice: "card"; title: string; why: Exclude<Why, "answered" | "revoked" | "replaced"> }
   /** An answer came to a card that was over by then: `says` is what its home said became of it, in the home's own words. */
   | { notice: "late"; title: string; says: string }
+  /** What was signed for came to nothing, or nobody knows what it came to, and whoever had asked for it is gone. */
+  | { notice: "undone"; title: string; refusal: Rejection }
   | { notice: "not_finished" };
 
 /** What stands in the surface: the app's own pages, each with what the host knows for it; a form of the kernel's; that what was signed for is at work; and what the host says of something that is over. */

@@ -7,6 +7,7 @@
 //! document sends is held to the page that is presented, and a member that
 //! is not what it may be is named, so that the page can say which.
 
+use prima::GateRejection;
 use prima::identity::grammar::Home;
 use prima::json::Value;
 use serde::Serialize;
@@ -123,6 +124,12 @@ pub enum Notice {
     /// An answer came to a card that was over by then: what the card was
     /// called, and what its home said became of it, in the home's own words.
     Late { title: String, says: String },
+    /// What was signed for came to nothing, or nobody knows what it came to,
+    /// and whoever had asked for it is gone: what its card was called, and why.
+    Undone {
+        title: String,
+        refusal: GateRejection,
+    },
     /// What came back from a provider's page is of no connection that is
     /// open here.
     NotFinished,

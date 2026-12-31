@@ -15,7 +15,7 @@ import { AT_WORK, FormDialog, field, line } from "./form.ts";
 import { Forms } from "./forms.ts";
 import type { Guard } from "./guard.ts";
 import type { Home } from "./home.ts";
-import type { Outcome } from "./outcome.ts";
+import { type Outcome, undone } from "./outcome.ts";
 import { showOwn } from "./own.ts";
 import { refused } from "./wire/rejection.ts";
 import type { AccountFace, Failure, FormName, FromSurface, HomeFace, HomeRow, HostPage, Notice, Request, Showing, Submission, ToSurface } from "./wire/surface.ts";
@@ -262,7 +262,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   /** Says what is over. It is only read, and its one key says that its person has. */
   function says(form: FormDialog, notice: Notice): void {
     if (notice.notice === "not_finished") return void form.ask(...NOT_FINISHED, []);
-    const [title, sentence] = notice.notice === "late" ? [LATE, notice.says] : ENDED[notice.why];
+    const [title, sentence] = notice.notice === "late" ? [LATE, notice.says] : notice.notice === "undone" ? undone(notice.refusal) : ENDED[notice.why];
     void form.ask(title, sentence, [el("dl", {}, el("dt", {}, "Card"), el("dd", {}, notice.title))]);
   }
 

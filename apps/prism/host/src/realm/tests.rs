@@ -974,9 +974,10 @@ fn a_late_answer_is_told_what_the_home_said_and_no_more() {
     assert_eq!(app.shown["card"]["revision"], 1);
 }
 
-/// A call is kept for its card in the session it was made in, and no longer.
+/// A card may be signed on another device, also while this one was without a
+/// session: the call that waits here for it is made then.
 #[test]
-fn a_call_that_waits_for_a_card_ends_with_its_session() {
+fn a_call_goes_on_once_its_card_was_signed_elsewhere() {
     let mut app = App::live();
     app.app(&op(1, "message.send"));
     app.answers("alice", "message.send", &needs(1));
@@ -985,7 +986,8 @@ fn a_call_that_waits_for_a_card_ends_with_its_session() {
     signed["state"] = "settled".into();
     signed["verdict"] = "sign".into();
     app.card("alice", &signed);
-    assert!(!app.sent["alice"].iter().any(|it| it["t"] == "call"));
+    let call = app.answers("alice", "message.send", &json!({"ok": {"sent": {}}}));
+    assert_eq!(call["confirmation"], card_id(1).to_string());
 }
 
 /// What a form sends of a credential: it is sealed before it comes here.
@@ -2807,3 +2809,4 @@ fn a_window_says_nothing_of_a_home_that_signed_its_person_out() {
 }
 
 mod adding;
+mod carried;

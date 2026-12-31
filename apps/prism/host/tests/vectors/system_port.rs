@@ -145,6 +145,10 @@ fn page_of(json: &Json) -> Page {
                 title: string(&json["title"]),
                 says: string(&json["says"]),
             },
+            "undone" => Notice::Undone {
+                title: string(&json["title"]),
+                refusal: spelled(&json["refusal"]),
+            },
             "not_finished" => Notice::NotFinished,
             other => panic!("{other}"),
         }),

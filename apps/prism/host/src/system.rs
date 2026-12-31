@@ -799,6 +799,13 @@ impl Surface {
         self.advance(now)
     }
 
+    /// The card `card` of `home`, where it waits or is presented.
+    pub fn card_of(&self, home: &Home, card: CardId) -> Option<&Card> {
+        let shown = self.shown.iter().map(|it| &it.item);
+        let mut items = shown.chain(&self.waiting);
+        items.find(|item| item.is_card(home, card))?.card()
+    }
+
     /// A call made in this app came to wait for the card `card` of `home`,
     /// `again` where it is one that was made anew for a card its person
     /// signed. The card is set aside no more, and where it is presented it

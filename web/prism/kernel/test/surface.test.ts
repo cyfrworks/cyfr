@@ -389,6 +389,12 @@ test("what the host says is over is only read, and its one key waits for the gua
   shows({ t: "page", page: { page: "notice", notice: "late", title: "Send", says: "This card has expired." } });
   assert.match(form().textContent, /Your answer was not taken.*This card has expired\..*Card.*Send/);
   assert.doesNotMatch(form().textContent, /somewhere else/);
+  // What was signed for and refused, and one whose answer was lost, which may be done.
+  const refusal = { class: "conflict", reason: "entry_taken", message: "There is one of that name.", stage: "handler" };
+  shows({ t: "page", page: { page: "notice", notice: "undone", title: "Store this credential", refusal } });
+  assert.match(form().textContent, /That was not done.*There is one of that name\..*Card.*Store this credential/);
+  shows({ t: "page", page: { page: "notice", notice: "undone", title: "Store this credential", refusal: { ...refusal, class: "uncertain", message: "The answer was lost." } } });
+  assert.match(form().textContent, /That may have been done.*The answer was lost\./);
   // One of no home stands under no line.
   shows({ t: "page", page: { page: "notice", notice: "not_finished" } }, null);
   assert.match(form().textContent, /That account was not connected.*Connect it again from its credential\./);

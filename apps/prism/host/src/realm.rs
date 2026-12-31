@@ -23,7 +23,7 @@ use prima::device::Id;
 use prima::identity::Identifier;
 use prima::identity::grammar::Home;
 use prima::json::{Value, object};
-use prima::op::{IdempotencyKey, Lane};
+use prima::op::{IdempotencyKey, Lane, Replay};
 use prima::{CardId, Class, EntryId, GateRejection, SessionId, ThreadRef, b64};
 use semver::Version;
 use zeroize::Zeroizing;
@@ -42,7 +42,7 @@ use crate::keys::{Attended, CardFace, PresenceError};
 use crate::links::{GrantState, Page as Address, is_this_computer};
 use crate::lock::{DeviceState, Keys};
 use crate::oauth::{self, Grants, Redeem};
-use crate::outside::{Draw, Now, Steady, Tries};
+use crate::outside::{Draw, Now, Steady, Tries, Wall};
 use crate::refusals::{Fault, refused};
 use crate::saving::Saving;
 use crate::signin::{SignIn, Step, device_name};
@@ -52,7 +52,7 @@ use crate::system::card::{Card, CardState, Verdict};
 use crate::system::form::{self, AUTHORIZE, Came, Done, Form};
 use crate::system::menu::Entry;
 use crate::system::page::{Fact, HomesAct, MAX_LISTED, Note, Notice, Page, Submit};
-use crate::system::port::{Asks, HomeFace, ToSystem};
+use crate::system::port::{Asks, HomeFace, ToSystem, Why};
 use crate::system::{self, Asked, Busy, Place, Settle, Surface};
 use crate::transport::{Errand, Line, Net, Post};
 use crate::wire::{Raw, Text};
@@ -241,24 +241,26 @@ enum Errands {
     },
     /// A piece of the file that is being saved.
     Piece(Asker),
-    Signed(Signed),
+    /// A call that is made again: its person signed for it, or the session it
+    /// was made in ended before it was answered.
+    Again {
+        by: By,
+        /// The page that says it is at work, where it was presented.
+        page: Option<u64>,
+        /// What its card was called.
+        title: String,
+    },
 }
 
-/// A form's call that its person signed for.
-struct Signed {
-    /// The page that says it is at work, where it was presented.
-    page: Option<u64>,
-    form: Form,
-    /// What its card was called.
-    title: String,
-}
-
-/// Whose a call is that waits for its card.
+/// Whose a call is that waits for its card, or is made again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum By {
     /// The application's, by its number.
     App(u64),
     Form(Form),
+    /// The application's, of a page or a session that is over: nobody waits
+    /// for the answer, and what its person signed for is done all the same.
+    Past,
 }
 
 /// A call that waits for its card, kept as it was made.
@@ -266,6 +268,30 @@ struct Held {
     by: By,
     call: Call,
     refusal: GateRejection,
+    /// What its card was called and until when it could be answered, where
+    /// the session it was made in ended while the card was there.
+    left: Option<(String, Option<Wall>)>,
+    /// A session has ended since it was made.
+    is_carried: bool,
+}
+
+impl Held {
+    fn of(by: By, call: Call, refusal: GateRejection) -> Self {
+        Self {
+            by,
+            call,
+            refusal,
+            left: None,
+            is_carried: false,
+        }
+    }
+}
+
+/// A call that is made again as soon as its home has a session again.
+struct Owed {
+    by: By,
+    call: Call,
+    title: String,
 }
 
 struct Enrolled {
@@ -289,6 +315,26 @@ struct Enrolled {
     page: Option<PageName>,
     errands: BTreeMap<u64, (Errands, Call)>,
     held: BTreeMap<CardId, Held>,
+    owed: Vec<Owed>,
+}
+
+impl Enrolled {
+    /// The application's page is over: what it asked for is nobody's now.
+    fn page_over(&mut self) {
+        let again = self
+            .errands
+            .values_mut()
+            .filter_map(|(errand, _)| match errand {
+                Errands::Again { by, .. } => Some(by),
+                Errands::Settle { .. } | Errands::Form { .. } | Errands::Piece(_) => None,
+            });
+        let held = self.held.values_mut().map(|it| &mut it.by);
+        for by in again.chain(held) {
+            if matches!(by, By::App(_)) {
+                *by = By::Past;
+            }
+        }
+    }
 }
 
 /// The host's side of one generation.
@@ -603,6 +649,7 @@ impl Homes {
             page: None,
             errands: BTreeMap::new(),
             held: BTreeMap::new(),
+            owed: Vec::new(),
         });
         Ok(())
     }
@@ -766,16 +813,17 @@ impl Homes {
             let asked = realm.broker.connected(now.steady);
             realm.brokered(asked, acts);
         }
+        if begins {
+            self.goes_on(home, now, acts);
+        }
     }
 
     /// The home's session is over: what it asked closes, what waited in it
     /// is answered, and nothing more is taken under its epoch.
     fn session_over(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
         if let Some(at) = self.at(home) {
-            let enrolled = &mut self.homes[at];
-            enrolled.session = None;
-            enrolled.errands.clear();
-            enrolled.held.clear();
+            self.homes[at].session = None;
+            self.carries(at);
         }
         self.grants.over(home);
         let closed = self.surface.over(home, now.steady);
@@ -889,40 +937,197 @@ impl Homes {
                 let Some(call) = self.realm_of(home).and_then(|it| it.calls.remove(&id)) else {
                     return;
                 };
-                if let (Ok(answer), Some(realm)) = (&answer, self.realm_of(home)) {
-                    let over = realm.seats(&call, answer);
-                    realm.brokered(over, acts);
-                }
-                if let Err(refusal) = &answer {
-                    if let Some(card) = refusal.card() {
-                        let held = Held {
-                            by: By::App(id),
-                            call,
-                            refusal: refusal.clone(),
-                        };
+                match &answer {
+                    Err(refusal) if let Some(card) = refusal.card() => {
+                        let held = Held::of(By::App(id), call, refusal.clone());
                         self.hold(home, card, held, now, acts);
-                        return;
                     }
-                    let is_none = matches!(refusal.class(), Class::Forbidden | Class::NotFound);
-                    if let (true, Some(thread)) = (is_none, thread_of(&call.args))
-                        && let Some(realm) = self.realm_of(home)
-                    {
-                        let over = realm.broker.ended(thread);
-                        realm.brokered(over, acts);
-                    }
-                }
-                if let Some(realm) = self.realm_of(home) {
-                    let ret = realm.bridge.answer(id, &answer);
-                    realm.says(ret, acts);
+                    Ok(_) | Err(_) => self.told_app(home, id, &call, &answer, acts),
                 }
             }
         }
     }
 
+    /// Tells the application what its call `id` came to.
+    fn told_app(
+        &mut self,
+        home: &Home,
+        id: u64,
+        call: &Call,
+        answer: &Answer,
+        acts: &mut Vec<Act>,
+    ) {
+        let Some(realm) = self.realm_of(home) else {
+            return;
+        };
+        let over = match answer {
+            Ok(answer) => realm.seats(call, answer),
+            Err(refusal) => {
+                let is_none = matches!(refusal.class(), Class::Forbidden | Class::NotFound);
+                let thread = thread_of(&call.args).filter(|_| is_none);
+                thread.map_or_else(Vec::new, |thread| realm.broker.ended(thread))
+            }
+        };
+        realm.brokered(over, acts);
+        let ret = realm.bridge.answer(id, answer);
+        realm.says(ret, acts);
+    }
+
+    // ----- Calls over the end of a session.
+
+    /// Takes over the end of a session what its person began and is not done:
+    /// each call that waits for its card, that they signed for, or that a form
+    /// made and nobody answered. The home takes it in the next session as it
+    /// would have in this: a card is of a person and of the very call, and so
+    /// is the key it was made under. What only reads ends here.
+    fn carries(&mut self, at: usize) {
+        let enrolled = &mut self.homes[at];
+        enrolled.page_over();
+        for (errand, call) in std::mem::take(&mut enrolled.errands).into_values() {
+            let owed = match errand {
+                // The home may have taken the signature. Where it has not, it
+                // asks for it again.
+                Errands::Settle {
+                    card,
+                    verdict: Verdict::Sign,
+                    title,
+                } => enrolled.held.remove(&card).map(|held| Owed {
+                    by: held.by,
+                    call: Call {
+                        confirmation: Some(card),
+                        ..held.call
+                    },
+                    title,
+                }),
+                Errands::Form { form, .. } => {
+                    let reads = form.operation(&call.op).is_some_and(|it| it.reads);
+                    (!reads).then(|| Owed {
+                        by: By::Form(form),
+                        call,
+                        title: String::new(),
+                    })
+                }
+                Errands::Again { by, title, .. } => Some(Owed { by, call, title }),
+                Errands::Settle { .. } | Errands::Piece(_) => None,
+            };
+            enrolled.owed.extend(owed);
+        }
+        let (home, surface) = (&enrolled.home, &self.surface);
+        enrolled.held.retain(|card, held| {
+            let shown = surface.card_of(home, *card);
+            held.left = shown.map(|it| (it.title.clone(), it.deadline));
+            // One that was carried before and whose card never came is over.
+            let stays = shown.is_some() || !held.is_carried;
+            held.is_carried = true;
+            stays
+        });
+    }
+
+    /// A session began after another: what was carried over goes on in it.
+    /// Its person is told of a card whose time was over by then, since what
+    /// they had asked for was not done.
+    fn goes_on(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
+        let Some(at) = self.at(home) else {
+            return;
+        };
+        for Owed { by, call, title } in std::mem::take(&mut self.homes[at].owed) {
+            let operation = self.catalog.operation(&call.op);
+            if operation.is_some_and(|it| it.replay == Replay::Never) {
+                // It is made once, and may have been.
+                let answer = Err(Fault::Uncertain.rejection());
+                self.came_to(home, (by, None, title), call, answer, now, acts);
+            } else {
+                self.make_again(home, by, call, title, now, acts);
+            }
+        }
+        let mut late = Vec::new();
+        let held = &mut self.homes[at].held;
+        let cards: Vec<(CardId, bool)> = held
+            .iter_mut()
+            .map(|(card, held)| {
+                let over = |until: Option<Wall>| until.is_some_and(|until| until <= now.wall);
+                late.extend(held.left.take().filter(|(_, until)| over(*until)));
+                (*card, held.call.confirmation.is_some())
+            })
+            .collect();
+        for (card, again) in cards {
+            let shown = self.surface.own(home, card, again, now.steady);
+            self.surfaced(shown, now, acts);
+        }
+        for (title, _) in late {
+            let why = Why::Expired;
+            self.notes(home, Notice::Card { title, why }, now, acts);
+        }
+    }
+
+    /// Has something said that is over at `home`, under its line.
+    fn notes(&mut self, home: &Home, notice: Notice, now: Now, acts: &mut Vec<Act>) {
+        let place = self.at(home).and_then(|at| self.place(at));
+        let page = Page::Notice(notice);
+        let (_, shown) = self.surface.queue_page(place, page, now.steady);
+        self.surfaced(shown, now, acts);
+    }
+
+    /// Makes a call again as it was. That it is at work is said where its
+    /// person signed for it and nobody else is there to say so.
+    fn make_again(
+        &mut self,
+        home: &Home,
+        by: By,
+        call: Call,
+        title: String,
+        now: Now,
+        acts: &mut Vec<Act>,
+    ) {
+        let state = self.at(home).map(|at| self.homes[at].sync.state());
+        let is_said = state == Some(State::Live) && call.confirmation.is_some();
+        let page = match by {
+            By::Form(form) if is_said => Some(self.follow_up(home, form, Page::Works, now, acts)),
+            By::Form(_) | By::App(_) | By::Past => None,
+        };
+        self.run(home, Errands::Again { by, page, title }, call, now, acts);
+    }
+
+    /// What a call that was made again came to. Where it was signed for and
+    /// stands otherwise by now, it waits for the card that says how.
+    fn came_to(
+        &mut self,
+        home: &Home,
+        (by, page, title): (By, Option<u64>, String),
+        call: Call,
+        answer: Answer,
+        now: Now,
+        acts: &mut Vec<Act>,
+    ) {
+        if let Err(refusal) = &answer
+            && let Some(card) = refusal.card()
+        {
+            let held = Held::of(by, call, refusal.clone());
+            self.hold(home, card, held, now, acts);
+            if let Some(page) = page {
+                self.close_page(page, FormEnd::Signing, now, acts);
+            }
+            return;
+        }
+        if answer.is_ok() && !matches!(by, By::App(_)) {
+            self.tell_signed(home, acts);
+        }
+        match (by, answer) {
+            (By::App(id), answer) => self.told_app(home, id, &call, &answer, acts),
+            (By::Form(form), answer) => {
+                self.became(home, (form, page), title, (call, answer), now, acts);
+            }
+            (By::Past, Err(refusal)) => {
+                self.notes(home, Notice::Undone { title, refusal }, now, acts);
+            }
+            (By::Past, Ok(_)) => {}
+        }
+    }
+
     // ----- Calls that wait for a card.
 
-    /// Keeps a call until its card is over. It is of the home and the epoch
-    /// it was made in, and is dropped with either.
+    /// Keeps a call until its card is over. It is of the home and of the
+    /// person who is signed in there, and is dropped with either.
     fn hold(&mut self, home: &Home, card: CardId, held: Held, now: Now, acts: &mut Vec<Act>) {
         if let Some(at) = self.at(home) {
             // One that names a card already is made again for what was signed.
@@ -962,21 +1167,7 @@ impl Homes {
             confirmation: Some(card),
             ..held.call
         };
-        match held.by {
-            By::App(id) => {
-                if let Some(realm) = self.realm_of(home) {
-                    realm.calls.insert(id, call.clone());
-                }
-                let out = self.homes[at].sync.call(Owner::App(id), call);
-                self.synced(home, out, now, acts);
-            }
-            By::Form(form) => {
-                let is_live = self.homes[at].sync.state() == State::Live;
-                let page = is_live.then(|| self.follow_up(home, form, Page::Works, now, acts));
-                let errand = Errands::Signed(Signed { page, form, title });
-                self.run(home, errand, call, now, acts);
-            }
-        }
+        self.make_again(home, held.by, call, title, now, acts);
     }
 
     // ----- Calls of the host's own.
@@ -1056,11 +1247,7 @@ impl Homes {
                 match &answer {
                     // The form has ended: its card is asked next.
                     Err(refusal) if let Some(card) = refusal.card() => {
-                        let held = Held {
-                            by: By::Form(form),
-                            call,
-                            refusal: refusal.clone(),
-                        };
+                        let held = Held::of(By::Form(form), call, refusal.clone());
                         self.hold(home, card, held, now, acts);
                         return self.close_page(asked.page, FormEnd::Signing, now, acts);
                     }
@@ -1075,27 +1262,8 @@ impl Homes {
                 self.told(asked, answer, acts);
             }
             Errands::Piece(asker) => self.took_piece(home, asker, answer, now, acts),
-            Errands::Signed(signed) => {
-                // What it was signed for stands otherwise by now: it waits
-                // for the card that says how.
-                if let Err(refusal) = &answer
-                    && let Some(card) = refusal.card()
-                {
-                    let held = Held {
-                        by: By::Form(signed.form),
-                        call,
-                        refusal: refusal.clone(),
-                    };
-                    self.hold(home, card, held, now, acts);
-                    if let Some(page) = signed.page {
-                        self.close_page(page, FormEnd::Signing, now, acts);
-                    }
-                    return;
-                }
-                if answer.is_ok() {
-                    self.tell_signed(home, acts);
-                }
-                self.became(home, signed, (call, answer), now, acts);
+            Errands::Again { by, page, title } => {
+                self.came_to(home, (by, page, title), call, answer, now, acts);
             }
         }
     }
@@ -1134,7 +1302,8 @@ impl Homes {
     fn became(
         &mut self,
         home: &Home,
-        Signed { page, form, title }: Signed,
+        (form, page): (Form, Option<u64>),
+        title: String,
         (call, answer): (Call, Answer),
         now: Now,
         acts: &mut Vec<Act>,
@@ -1200,7 +1369,7 @@ impl Homes {
             return;
         };
         let at_work = |(errand, _): &(Errands, Call)| match errand {
-            Errands::Signed(signed) => signed.page,
+            Errands::Again { page, .. } => *page,
             Errands::Settle { .. } | Errands::Form { .. } | Errands::Piece(_) => None,
         };
         let errands = self.homes[at].errands.values();
@@ -1563,8 +1732,7 @@ impl Homes {
         }
         if let Some(at) = self.at(&home) {
             let enrolled = &mut self.homes[at];
-            let is_apps = |held: &Held| matches!(held.by, By::App(_));
-            enrolled.held.retain(|_, held| !is_apps(held));
+            enrolled.page_over();
             let out = enrolled.sync.drop_app();
             self.synced(&home, out, now, acts);
         }
