@@ -36,6 +36,7 @@ export const operations = {
         "path": "File",
         "remove": "Remove"
       },
+      "sentence": "Nothing runs by this. Read it under Entries before you let it be used.",
       "title": "Write this source"
     }
   }

@@ -620,9 +620,14 @@ async fn a_home_keeps_one_administrator() {
         named(&bobs)
     );
     let card = asked(promote);
-    assert_eq!(
-        home.card(&admin, card).await.verdicts,
-        [Verdict::Cancel, Verdict::Sign]
+    let shown = home.card(&admin, card).await;
+    assert_eq!(shown.verdicts, [Verdict::Cancel, Verdict::Sign]);
+    // Whoever signs is told that it may be turned on them.
+    assert!(
+        shown
+            .sentence
+            .unwrap()
+            .contains("remove them, you among them")
     );
     answer(home.signs(&admin, &alice(), card).await);
     let promoted = call!(

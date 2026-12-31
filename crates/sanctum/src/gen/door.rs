@@ -400,7 +400,7 @@ pub mod door {
             args_schema: None,
             title: "Make an administrator",
             sentence: Some(
-                "They can let people in and remove them, invite, and change this CYFR's settings. They cannot open anyone's athanor.",
+                "They can let people in and remove them, you among them, invite, and change this CYFR's settings. They cannot open anyone's athanor.",
             ),
         };
         type Args = DoorPromoteArgs;

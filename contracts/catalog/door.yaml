@@ -174,7 +174,7 @@ operations:
     comes_to: { promoted: done }
     words:
       title: Make an administrator
-      sentence: They can let people in and remove them, invite, and change this CYFR's settings. They cannot open anyone's athanor.
+      sentence: They can let people in and remove them, you among them, invite, and change this CYFR's settings. They cannot open anyone's athanor.
       labels: { account: Account }
 
   # A home keeps one administrator at least.

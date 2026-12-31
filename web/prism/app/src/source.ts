@@ -27,6 +27,8 @@ const ENDED: Partial<Record<Build["state"], string>> = { queued: "The build is w
 const STATES: Record<Build["state"], string> = { queued: "Waiting for the builder", running: "Building", built: "Built", refused: BUILT_NOTHING.other };
 const stands = ({ state, reason }: Build) => (state === "refused" && reason ? BUILT_NOTHING[reason] : STATES[state]);
 
+/** What a file is saved for, said to whoever writes it. */
+const SAVED = "Nothing runs by this until you build it and use that version.";
 /** What became of what was typed where a file is another by now. */
 const KEPT = "Nothing was written, and what you wrote is still here.";
 
@@ -184,7 +186,7 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
         return isBuiltNext ? undefined : again();
       },
       `Edit ${called}`,
-      undefined,
+      SAVED,
       {
         of: () => fileOf(own, path),
         send: "Save",
@@ -227,7 +229,7 @@ export function source(ground: Ground, page: Page, named: string, again: () => P
     ({ path, content }, over = 0) => ({ entry: own, path, at: (added = over), content: { text: content } }),
     (done) => (moves(added, done), again()),
     "New file",
-    undefined,
+    SAVED,
     {
       of: ({ path }) => fileOf(own, path ?? ""),
       over: { there: ({ path }) => stoodAt(path, (size) => `There is a ${path} in this source already, ${bytes(size)}. Nothing was written, and what you filled in is still here.`), looksFirst: true },
