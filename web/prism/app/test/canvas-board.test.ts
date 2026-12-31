@@ -3344,3 +3344,16 @@ test("what somebody called a node ends no sentence that it is said in", async ()
   await made.store.write([{ remove: "yard" }]);
   assert.ok(root.classed("cv-notices")[0]?.textContent.startsWith(`${said}: Your change was not kept: `), root.classed("cv-notices")[0]?.textContent);
 });
+
+test("a canvas with nothing on it says so once it was read, and one with anything does not", async () => {
+  const bare = (root: Page) => (root.classed("cv-bare")[0] as Page).hidden === false;
+  const { root } = await canvas([]);
+  assert.deepEqual([bare(root), root.classed("cv-bare")[0]?.tagged("strong")[0]?.textContent], [true, "Nothing on the canvas yet"]);
+  const unread = await canvas([], { answers: { "canvas.read": () => new Promise(() => {}) } });
+  assert.equal(bare(unread.root), false);
+  const held = await canvas([view("plan", { box: {} }, at(0, 0, 200, 100))]);
+  assert.equal(bare(held.root), false);
+  held.home.says("canvas.changes", batch(5, [], [{ node: "plan", at: 5 }]));
+  await settle();
+  assert.equal(bare(held.root), true);
+});

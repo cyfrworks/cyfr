@@ -1,0 +1,85 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright 2026 CYFR Works Inc. */
+
+/* What CYFR looks like on the kernel's pages, the desktop app's own among
+ * them: warm greys, ink for what acts, teal for the focus, purple for what
+ * waits, round controls and much air, in light and in dark. They are the
+ * application's roles, by its names and value for value, which
+ * `test/look.test.ts` holds. The kernel's rules name these and no colour of
+ * their own. */
+
+/* Type and rhythm: the same in every theme. */
+:root {
+  --font-sans: Nunito, ui-rounded, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --weight-normal: 520;
+  --weight-medium: 650;
+  --weight-semibold: 760;
+  --weight-bold: 810;
+
+  --radius-2xl: 1.375rem;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --control-height: 36px;
+}
+
+/* The surface, ink and drawing roles. */
+:root {
+  color-scheme: light dark;
+
+  --surface-shell: light-dark(#f6f6f3, #1d1e1c);
+  --surface-ground: light-dark(#f6f6f3, #1d1e1c);
+  --surface-raised: light-dark(#ffffff, #262725);
+  --surface-subtle: light-dark(#eaece7, #383a37);
+  --surface-canvas: light-dark(#f0f1ed, #222320);
+  --surface-inset: light-dark(#e5e8e1, #333632);
+  --surface-overlay: light-dark(#eaece7, #383a37);
+  --surface-scrim: light-dark(#21282152, #00000099);
+
+  --ink-primary: light-dark(#212821, #f4f5ef);
+  --ink-secondary: light-dark(#49534d, #c9cec6);
+  --ink-muted: light-dark(#5b645d, #b4bcb2);
+  --ink-on-accent: light-dark(#ffffff, #19221c);
+  --action-bg: light-dark(#202922, #f4f6ed);
+  --action-hover: light-dark(#101712, #ffffff);
+  --action-hover-ink: light-dark(#ffffff, #19221c);
+  --action-ink: light-dark(#ffffff, #19221c);
+
+  --border-subtle: light-dark(#edf0e9, #343632);
+  --border-default: light-dark(#dfe2db, #414440);
+  /* Control outlines keep their contrast on the raised and overlay surfaces. */
+  --border-strong: light-dark(#797f76, #82897e);
+
+  --accent: light-dark(#0b655f, #78d5c8);
+  --status-good: var(--accent);
+  --status-warn: light-dark(#764d00, #f6cc4c);
+  --status-bad: light-dark(#a72c42, #ffacb5);
+  --status-info: light-dark(#155577, #9dd9f1);
+  --status-good-soft: light-dark(#dcefeb, #1d413c);
+  --status-warn-soft: light-dark(#fbedbd, #4c3612);
+  --status-bad-soft: light-dark(#ffecef, #482c33);
+  --wait-accent: light-dark(#6b34a3, #cba6f3);
+  --wait-mark: light-dark(#8e53c8, #a66fe0);
+  --wait-surface: light-dark(#eee4fa, #37284d);
+
+  --cap-fur: #cda467;
+  --cap-line: light-dark(#6e4f24, #5e4220);
+  --cap-snout: light-dark(#a87c3a, #a0763a);
+  --hat: light-dark(#5f2e8f, #7e48b5);
+  --hat-line: light-dark(#34184c, #3a1c55);
+
+  --overlay-shadow: 0 2px 5px light-dark(#2728200a, #00000021), 0 6px 22px light-dark(#27282014, #00000033);
+
+  /* How round a control is. */
+  --radius-sm: 6px;
+  --radius-md: 0.625rem;
+  --radius-lg: 0.875rem;
+  --radius-pill: 9999px;
+}

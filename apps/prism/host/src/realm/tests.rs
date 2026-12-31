@@ -734,6 +734,41 @@ fn a_webview_that_dies_is_made_again_for_its_home() {
     assert!(told[1..].iter().all(|it| it.get("page").is_none()));
 }
 
+/// A home that lets this computer in no more leaves nothing of what was
+/// being written at the host. The application cannot have the host let go of
+/// it then: nothing but what is the host's own is taken once the session is
+/// over.
+#[test]
+fn a_draft_is_let_go_of_as_the_home_lets_nobody_in() {
+    let mut app = App::live();
+    app.app(&json!({"t": "draft", "draft": "half a"}));
+    let (home, now) = (origin("alice"), app.now());
+    let at = app.homes.at(&home).unwrap();
+    let socket = app.homes.homes[at].socket(Line::Device);
+    let why = Closed {
+        code: Close::StandingEnded.code(),
+        reason: String::new(),
+    };
+    let acts = app.homes.closed(&home, socket, Some(&why), now);
+    app.done(acts);
+    let told = app.told();
+    let home = told.iter().rfind(|it| it["t"] == "home").unwrap();
+    assert_eq!(home["home"]["state"], "signed_out");
+    let (generation, epoch) = (
+        app.homes.generation,
+        app.homes.realm().unwrap().bridge.epoch(),
+    );
+    let lets_go = json!({"t": "draft", "draft": ""});
+    assert_eq!(
+        app.posts_as(generation, epoch, &lets_go),
+        Err(Fault::EpochOver)
+    );
+    app.listens();
+    let told = app.told();
+    assert_eq!(told[0]["t"], "home");
+    assert!(told[0].get("draft").is_none(), "{}", told[0]);
+}
+
 #[test]
 fn a_document_listens_before_it_posts() {
     let mut app = App::live();

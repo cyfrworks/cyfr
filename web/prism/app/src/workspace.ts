@@ -81,7 +81,7 @@ export function workspace(transport: Transport): void {
   let origin = "";
   /** How many cards wait for their person, which is all the host says of them. */
   let cardsWait = 0;
-  /** Which of the strip's ways to the host's own was pressed, until the host is done with what that opened. */
+  /** Which way to the host's own was pressed, until the host is done with what that opened. */
   let pressed: HTMLElement | undefined;
   let shown: View | undefined;
   let threadShown: ThreadView | undefined;
@@ -126,8 +126,9 @@ export function workspace(transport: Transport): void {
       status.setAttribute("data-standing", home.state);
       status.setAttribute("title", `${STANDING[home.state]} · ${home.name}`);
       heldUp.textContent = HELD_UP[home.state] ?? "";
-      // What was read is shown no more once the home began again, or lets this computer in no more.
+      // What was read is shown no more once the home began again, or lets this computer in no more: then nothing that was written is either.
       if (restarted || home.state === "signed_out") forgets(kernel);
+      if (home.state === "signed_out") putOut();
       appearance.reach(live, restarted);
       // What its person sent and is not said yet goes now, or waits and says so.
       drafts.reach(live, restarted);
@@ -141,7 +142,9 @@ export function workspace(transport: Transport): void {
       // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
       if (page) first = entry === undefined ? placeOf(page) : { page: "entries", entry: unversioned(entry) };
       // What its person signed for, or did on a page of the kernel's, is done, or the home is back that was out of reach or began again: what the page shows may be of before.
-      if (signed || (live && (!wasLive || restarted))) rereads();
+      // Let in again, its person is where they were, on that page as it opens anew.
+      if (live && isOut && people.me) letIn(at ?? first);
+      else if (signed || (live && (!wasLive || restarted))) rereads();
       // A call that is handed back is said at the top of the page of the form it was sent from. Its person is taken there, unless they are there or typed something where they are: nothing of that is lost.
       const from = refused && FORMS[refused.op];
       if (!refused || !from) return;
@@ -159,15 +162,17 @@ export function workspace(transport: Transport): void {
       asking.hidden = !isOpen;
       cardsWait = waiting;
       ways();
-      // A browser forgets what had the keyboard on this page while the host asks. Whoever came there from the strip is back at what they pressed, or on the page where that is gone.
-      if (isDone && pressed) {
-        if ([null, pressed, document.body].includes(focused() as HTMLElement | null)) focuses(pressed.hidden ? main : pressed, { preventScroll: true });
-        pressed = undefined;
-      }
+      if (isDone) returns();
       const notice = waiting === 0 ? "CYFR has something open. Close it to go on here." : "Your CYFR is asking you something.";
       asking.replaceChildren(notice, ...(waiting > 1 ? [el("span", { class: "waiting-count" }, ` ${waiting} cards waiting.`)] : []));
     },
   });
+  /** A browser forgets what had the keyboard on this page while the host asks. Whoever pressed a way to what is the host's own is back at that, or on the page where it is gone. */
+  function returns(): void {
+    if (!pressed) return;
+    if ([null, pressed, document.body].includes(focused() as HTMLElement | null)) focuses(pressed.hidden || !pressed.isConnected ? main : pressed, { preventScroll: true });
+    pressed = undefined;
+  }
   const appearance = new Appearance(kernel);
   const drafts = new Drafts(kernel, false);
   const trouble = el("p", { class: "trouble", role: "alert" });
@@ -185,6 +190,7 @@ export function workspace(transport: Transport): void {
       copy: (text) => void kernel.copy(text).catch(says),
     },
     go: (place) => go(place, true),
+    secures: (way) => leads(way, "security"),
     handed(op) {
       const kept = handed;
       if (kept?.op !== op) return undefined;
@@ -218,9 +224,15 @@ export function workspace(transport: Transport): void {
     // A session that ends or begins meanwhile leaves it unanswered. What became of a page of its own is the host's to say.
     asked.catch((error) => void ((error instanceof Refused && error.refusal.class === "uncertain") || says(error)));
   };
+  /** As `opens`, for what a host may show over this page: it says only by its answer that it is closed. */
+  const leads = (way: HTMLElement, to: "security" | "homes") => {
+    const asked = kernel.form(to);
+    opens(way, asked);
+    asked.then(returns, () => {});
+  };
   const waits: HTMLElement = button("", () => opens(waits, kernel.cards()), { class: "host-waits", hidden: "" });
   // Where the host has no bar of its own, it has a menu of its person's CYFRs come up at the name of this one. What stands in it is the host's to know. It says of itself that it is a button and no more: WebKit calls one with a menu a list to choose from, on Linux.
-  const homes: HTMLElement = button("", () => opens(homes, kernel.form("homes")), { class: "home-way" });
+  const homes: HTMLElement = button("", () => leads(homes, "homes"), { class: "home-way" });
   // The strip: whose CYFR it is, the threads, and the pages at its foot. In a hand its parts stand apart.
   const strip = el("div", { class: "strip" }, brand, listed, threads.element, waits, rail);
   heads();
@@ -427,6 +439,37 @@ export function workspace(transport: Transport): void {
   });
   addEventListener("keydown", (event) => void (event.key === "Escape" && drawer(false, true)));
 
+  /** This computer is let in no more, and nothing its person wrote or read is shown since. */
+  let isOut = false;
+  /**
+   * The home lets this computer in no more. Nothing its person wrote or read
+   * stays on it: what they were writing and what did not go are forgotten,
+   * here and at the host, the page they were on is taken away with whatever
+   * was typed in it, and nothing in the strip is shown or pressed.
+   */
+  function putOut(): void {
+    drafts.forget();
+    handed = undefined;
+    if (isOut) return;
+    isOut = true;
+    document.body.setAttribute("data-out", "");
+    for (const part of pressable) part.inert = true;
+    drawer(false);
+    shown?.end?.();
+    shown = threadShown = threadHere = undefined;
+    trouble.textContent = "";
+    main.replaceChildren();
+    people.tidy();
+  }
+
+  /** Its person is let in, and the strip is theirs to press: they are shown `place`. */
+  function letIn(place: Place): void {
+    isOut = false;
+    document.body.removeAttribute("data-out");
+    for (const part of pressable) part.inert = false;
+    go(place);
+  }
+
   let beginning = false;
   /** The page the workspace opens on: the one its person was on, where the host says one. */
   let first: Place = { page: "thread" };
@@ -448,8 +491,9 @@ export function workspace(transport: Transport): void {
     } finally {
       beginning = false;
     }
-    for (const part of pressable) part.inert = false;
-    go(first);
+    // Put out again while that was read, nothing is opened.
+    if (isOut && !live) return;
+    letIn(first);
     threads.follow();
     void people.refresh();
   }

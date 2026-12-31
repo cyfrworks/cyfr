@@ -5,7 +5,7 @@
 // the first thing to do in it.
 
 import { button, el } from "./dom.ts";
-import { aquaFace } from "./icons.ts";
+import { aquaFace } from "../../shared/src/aqua.ts";
 import { keyed } from "./keyed.ts";
 import type { Ground } from "./parts.ts";
 import { lent } from "./unanswered.ts";
