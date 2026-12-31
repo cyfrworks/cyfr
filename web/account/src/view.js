@@ -62,7 +62,7 @@ export function words(error) {
   if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return UNSHOWN
   if (error instanceof Refusal && error.reason === "rate_limited" && error.detail.wait) return tooMany(error.detail.wait)
   if (error instanceof Refusal && error.detail.field === "purpose") return WORDS.bad_link
-  if (error instanceof Refusal && error.reason === "other_account") return `The CYFR app belongs to ${error.detail.name ?? "another account"}. Use a passkey of that account.`
+  if (error instanceof Refusal && error.reason === "other_account") return `The CYFR app belongs to ${error.detail.name ?? "another account"}. Use a passkey of that account, or choose “Use another account” in the app.`
   if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again."
   if (refusedPasskey(error)) return WORDS.cancelled
   if (error?.name === "InvalidStateError") return WORDS.already_held

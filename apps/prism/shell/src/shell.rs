@@ -14,14 +14,16 @@ use prism_host::assets::DESK_CACHE_BYTES;
 use prism_host::bridge::Reply;
 use prism_host::catalog::Catalog;
 use prism_host::commands::{Command, MAIN, SYSTEM};
+use prism_host::kept::{Kept, Unread};
 use prism_host::keys::Presence;
 use prism_host::links::Sessions;
 use prism_host::lock::Keys;
 use prism_host::outside::{Alarm, Clock, Millis, Now, SystemDraw};
 use prism_host::prima::GateRejection;
+use prism_host::prima::identity::grammar::Address;
 use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
-use prism_host::signin::{Pending, SignIn};
+use prism_host::signin::{Account, SignIn};
 use prism_host::transport::{Program, Telling};
 use prism_net::Network;
 use prism_platform::Platform;
@@ -31,13 +33,16 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager as _, Resource, Webview};
 use tokio::sync::Notify;
 
-use crate::rest::{account, copy, grants, homes, open, pick, save};
-use crate::store::Kept;
-use crate::{links, menu, windows};
+use crate::rest::{copy, grants, open, pick, save};
+use crate::store::Store;
+use crate::{computer, links, menu, windows};
 
 pub(crate) fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+/// The directory the app's account is of, whose pages a sign-in opens.
+const DIRECTORY: &str = "https://cyfr.run";
 
 /// The most a call waits for its WebView to be told which it is.
 const TOLD_WITHIN: Duration = Duration::from_secs(5);
@@ -86,6 +91,7 @@ pub struct Shell {
     /// The page that is open in the system's own window for it.
     session: Mutex<Option<JoinHandle<()>>>,
     network: Network,
+    store: Store,
     clock: Arc<dyn Clock>,
     homes: Mutex<Homes>,
     /// When the ticking sleeps to.
@@ -111,7 +117,8 @@ impl Shell {
         app: AppHandle,
         clock: Arc<dyn Clock>,
         platform: Platform,
-        kept: &Kept,
+        store: Store,
+        account: Option<Account>,
     ) -> Self {
         let Platform {
             holder,
@@ -126,15 +133,17 @@ impl Shell {
         });
         let keys = Keys::new(holder.clone(), watch, on);
         let release = Version::parse(env!("CYFR_RELEASE")).expect("a release has a version");
-        let sign_in = SignIn::new(holder, &kept.origin, kept.account.clone());
-        let network = Network::new(Arc::new(Told(app.clone())));
+        let directory = Address::parse(DIRECTORY).expect("an address");
+        let sign_in = SignIn::new(holder, directory.clone(), account);
+        let runtime = tauri::async_runtime::handle().inner().clone();
+        let network = Network::new(Arc::new(Told(app.clone())), directory, runtime);
         let homes = Homes::new(
             Catalog::GENERATED,
             release,
             Arc::new(SystemDraw),
             keys,
             sign_in,
-            &kept.device,
+            &computer::name(),
             DESK_CACHE_BYTES,
         );
         Self {
@@ -144,6 +153,7 @@ impl Shell {
             sessions,
             session: Mutex::default(),
             network,
+            store,
             clock,
             homes: Mutex::new(homes),
             alarm: Mutex::default(),
@@ -161,13 +171,9 @@ impl Shell {
         &self.app
     }
 
-    pub(crate) fn network(&self) -> &Network {
-        &self.network
-    }
-
     /// Opens an address of the host's own in the system's own window for it,
-    /// and answers whether there is one. The one before is taken away: its
-    /// return is waited for no more.
+    /// where there is one, which it answers. The one before is taken away:
+    /// its return is waited for no more.
     pub(crate) fn opens(&self, address: &str) -> bool {
         let Some(sessions) = self.sessions.clone() else {
             return false;
@@ -186,7 +192,7 @@ impl Shell {
         true
     }
 
-    pub(crate) fn begin(&self, pending: Option<Pending>) {
+    pub(crate) fn begin(&self, kept: Result<Kept, Unread>) {
         windows::clear(&self.app);
         let app = self.app.clone();
         tauri::async_runtime::spawn(async move {
@@ -200,12 +206,14 @@ impl Shell {
             }
         });
         let link = links::first();
-        self.with(|homes, now| homes.begin(pending, link.as_deref(), now));
+        self.with(|homes, now| homes.begin(kept, link.as_deref(), now));
     }
 
     /// How long the ticking sleeps, which is told to the alarm while nothing
     /// else can change what is due.
     fn sleeps(&self) -> Millis {
+        // What nobody told the host, as that the device was unlocked, it sees
+        // for itself within this.
         const LONGEST_MS: Millis = 60_000;
         let homes = held(&self.homes);
         let now = self.clock.now();
@@ -319,12 +327,12 @@ impl Shell {
                     prompt.abort();
                 }
             }
-            Act::Redeem(code) => self.network.redeem(code),
-            Act::SignIn(act) => account::carry(self, act),
+            Act::Redeem(code) => self.network.hand_in(code),
+            Act::Keep(kept) => self.store.keep(*kept),
+            Act::Open(address) => open::address(self, &address.0),
+            Act::Visit(home) => open::home(&home),
+            Act::Read(account) => self.network.read(&account),
             Act::Provider { asker, page } => grants::provider(self, asker, &page),
-            Act::Mismatch { home, older } => homes::mismatch(self, &home, older),
-            Act::Revoked { home, reason } => homes::revoked(self, &home, &reason),
-            Act::Add { page, address } => homes::add(self, page, &address),
             Act::Browse { asker, page } => open::link(self, asker, &page),
             Act::Copy { asker, text } => copy::copy(self, asker, &text),
             Act::Pick {
