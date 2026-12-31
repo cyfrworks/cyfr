@@ -137,6 +137,30 @@ for p in \
     fail=1
   fi
 done
+# A card is CYFR's own question to its person and nothing else. What a
+# person's Aqua puts into a thread is a tile, and what stands on a canvas is
+# an item, whose plain frame is a box. The names under which each of these was
+# a card, and a card an approval, are spelled nowhere but in the migrations
+# that made the tables. What a person reads is held to it below.
+for p in \
+  'ThreadCard|THREAD_CARD|[Tt]hread[ _-]cards?\b' \
+  '\bput_cards\b|\bPUT_CARDS\b|\bPutCards?\b' \
+  '\bcard_(kind|key)\b' \
+  '\btcd_[0-9a-f]' \
+  '\bturn_approval\b|\bTurnApproval\b' \
+  '\b([Aa]pproval|[Ss]ystem) cards?\b' \
+  ; do
+  status=0
+  hits="$(git grep -In "$regex" "$p" -- $paths $excl ':(exclude)crates/*/migrations/*')" || status=$?
+  if [ "$status" -gt 1 ]; then
+    echo "::error::the word $p could not be searched for (git grep exited $status)"
+    fail=1
+  elif [ -n "$hits" ]; then
+    echo "::error::a card is CYFR's own question; an Aqua puts tiles, and a canvas holds items: $p"
+    echo "$hits"
+    fail=1
+  fi
+done
 # Folders and files that are gone, spelled as one path or in parts, as a
 # program joins them. They are refused in every tracked file but the seed's
 # shipped entries, which never change once a release has them, and this script.
@@ -366,6 +390,68 @@ for refusal in vector["refusals"]:
     for variant in refusal["variants"]:
         template = re.sub(r"\{[a-z_]+\}", "", variant["template"])
         bad |= found(f"contracts/vectors/access.json refusals {refusal['code']}", template)
+# On a person's screen, and in what their Aqua reads, a card is CYFR's own
+# question alone, and what they allow is not called an approval or their leave.
+# - What draws or tells of tiles and items spells the word nowhere, a graphics
+#   card, and a card of the home's or the kernel's, apart.
+# - The application says it in the sentences below and in no other, each of
+#   them of that question. One that is said no more fails, so the list stays
+#   exact.
+card = word(r"cards?|card's")
+allowed = word(r"approvals?|(?:your|their|for) leave")
+others = re.compile(r"graphics cards?(?:'s)?|card'?s? of the (?:home|kernel)'s|(?:kernel|home)'s own cards", re.I)
+none = ["web/prism/app/src/tiles.ts", "web/prism/app/src/thread.ts", "web/prism/app/src/thread-view.ts", "web/prism/app/src/canvas",
+        "contracts/catalog/tile.yaml", "contracts/catalog/tiles.yaml", "crates/aqua-core/src/tiles.rs", "crates/aqua-core/src/parse.rs",
+        "crates/aqua/src/tiles.rs", "crates/aqua/src/canvas.rs", "crates/canvas/src/scene/kinds.rs",
+        "seed/entries/local/s/cyfr/1.2.1/skills/planner", "seed/entries/local/s/cyfr/1.2.1/skills/canvas"]
+said = {
+    "Your CYFR asks you to sign for it, on a card that says the same.",
+    "Ask again, and answer the card that comes.",
+    " cards waiting.",
+}
+def tracked(*paths):
+    listed = subprocess.run(["git", "ls-files", "-z", "--", *paths], check=True, capture_output=True, text=True).stdout
+    return [path for path in listed.split("\0") if path]
+for path in none:
+    if not tracked(path):
+        print(f"::error::{path}, which says nothing of a card, is not there")
+        bad = True
+for path in tracked(*none):
+    for n, line in enumerate(open(path, encoding="utf-8"), 1):
+        if card.search(others.sub("", line)):
+            print(f"::error::{path}:{n} calls something else than CYFR's own question a card: {line.strip()}")
+            bad = True
+# The words between the quotes of a line that is no comment, without what is
+# put into them.
+quoted = re.compile(r"""(["'`])((?:(?!\1).)*)\1""")
+comment = re.compile(r"\s*(?://|/\*|\*)")
+left = set(said)
+for path in tracked("web/prism/app/src", "web/prism/kernel/src", "crates/emissary/src/chat/unanswered.rs"):
+    if "/gen/" in path or not path.endswith((".ts", ".rs")):
+        continue
+    for n, line in enumerate(open(path, encoding="utf-8"), 1):
+        if comment.match(line):
+            continue
+        for spoken in quoted.finditer(re.sub(r"\$\{[^{}]*\}", "", line)):
+            if allowed.search(spoken[2]):
+                print(f"::error::{path}:{n} says approval or leave, where a card or what was allowed is meant: {spoken[2]}")
+                bad = True
+            rest = others.sub("", spoken[2])
+            for sentence in said:
+                if sentence in rest:
+                    left.discard(sentence)
+                    rest = rest.replace(sentence, "")
+            if "/app/" in path and card.search(rest):
+                print(f"::error::{path}:{n} says card in a sentence that is not among those of CYFR's own question: {spoken[2]}")
+                bad = True
+for sentence in sorted(left):
+    print(f"::error::no page says it any more; take it out of the sentences that say card: {sentence}")
+    bad = True
+for path in files + ["seed/aqua/aqua.md", "seed/aqua/rules.md"]:
+    for n, line in enumerate(open(path, encoding="utf-8"), 1):
+        if allowed.search(code.sub("", line)):
+            print(f"::error::{path}:{n} says approval or leave, where a card or what was allowed is meant: {line.strip()}")
+            bad = True
 sys.exit(1 if bad else 0)
 PY
 exit $fail
