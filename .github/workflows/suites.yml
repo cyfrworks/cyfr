@@ -1543,20 +1543,27 @@ jobs:
           node-version: 26
           package-manager-cache: false
 
-      - name: Set up Prism's packages
-        run: npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
+      - name: Set up Prism's packages, and what packs the app
+        run: |
+          set -euo pipefail
+          npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
+          npm ci --prefix apps/prism/package --ignore-scripts --no-audit --no-fund
+          scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends dpkg-dev rpm
 
-      - name: Compile the app
-        run: cargo build --manifest-path apps/prism/Cargo.toml --locked -p prism
+      - name: Compile the app's package, and one whose application was taken over
+        run: tests/prism-app-proof/packages.sh --debug packages ours taken
 
       - *home-image-here
       - *home-candidate
       - *locus-bins-here
 
-      - name: Test the app at a desktop
-        run: tests/prism-app-proof/slice.sh "$RUNNER_TEMP/pictures"
+      # Ubuntu keeps user namespaces from a program in a container, by which the
+      # engine shuts its pages in.
+      - name: Test the package at a desktop
+        run: |
+          sudo sysctl --quiet kernel.apparmor_restrict_unprivileged_userns=0
+          node tests/prism-app-proof/proof.mjs packages/ours.deb packages/taken.deb "$RUNNER_TEMP/pictures"
         env:
-          PRISM_APP: apps/prism/target/debug/prism
           RELEASE_BOOT_IMAGE: cyfr:ci
 
       - name: Set the pictures aside
