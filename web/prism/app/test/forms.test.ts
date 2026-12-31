@@ -296,7 +296,7 @@ async function sourced(files: Record<string, string | Buffer>, more: Json = {}) 
     return open;
   };
   const elsewhere = (path: string, text: string) => void ((held.files[path] = text), held.revision++);
-  return { kernel, held, view, opens, makes, elsewhere };
+  return { kernel, ground, held, view, opens, makes, elsewhere };
 }
 
 test("a new file of a source whose name was taken meanwhile is written over it only once what is there was shown", async () => {
@@ -383,6 +383,58 @@ test("a draft and what stands in its way outlast the rows around them being read
   view.button("Use 0.6.0: press again").click();
   await rest();
   assert.deepEqual([rows(), stands()], [1, [true, "My draft.", "There is a a.txt"]]);
+});
+
+test("what was typed of a source and not saved stands there again as its person comes back, and says so", async () => {
+  const { ground, held, opens, elsewhere } = await sourced({ "a.txt": "a\r\nb" });
+  const comes = async (named = ENTRY) => {
+    const view = entry(ground, named);
+    await rest();
+    return { view, made: view.element as unknown as Page };
+  };
+  const NOTE = "You typed this before. It is not saved.";
+  const first = await comes();
+  first.made.button("Edit").click();
+  await rest();
+  (form(first.made, "Edit a.txt").tagged("textarea")[0] as Page).value = "a\nmine";
+  const fresh = form(first.made, "New file");
+  fresh.open = true;
+  [(fresh.tagged("input")[0] as Page).value, (fresh.tagged("textarea")[0] as Page).value] = ["new.txt", "new"];
+  first.view.end?.();
+  // The page is left before it was read, which loses nothing either.
+  entry(ground, ENTRY).end?.();
+
+  // It is the entry's, by whichever version its page is come to, and no other's.
+  const other = await comes("t:local.other");
+  assert.equal(form(other.made, "Edit a.txt"), undefined);
+  other.view.end?.();
+  const { view, made } = await comes(`${ENTRY}:0.5.0`);
+  const [edit, add] = [form(made, "Edit a.txt"), form(made, "New file")];
+  assert.deepEqual([edit.open, edit.tagged("textarea")[0]?.value, edit.textContent.includes(NOTE)], [true, "a\nmine", true]);
+  assert.deepEqual([add.open, add.tagged("input")[0]?.value, add.tagged("textarea")[0]?.value, add.textContent.includes(NOTE)], [true, "new.txt", "new", true]);
+  // It is saved over what it was opened as, with the ends of lines the file has.
+  edit.button("Save").click();
+  await rest();
+  assert.deepEqual([held.files["a.txt"], form(made, "Edit a.txt")], ["a\r\nmine", undefined]);
+  // What was cancelled is given up.
+  add.button("Cancel").click();
+  await rest();
+  assert.equal(add.textContent.includes(NOTE), false);
+  view.end?.();
+  const last = await opens();
+  assert.deepEqual([form(last, "Edit a.txt"), form(last, "New file").open, last.textContent.includes(NOTE)], [undefined, false, false]);
+
+  // What was changed elsewhere meanwhile is shown before it is written over.
+  const again = await comes();
+  again.made.button("Edit").click();
+  await rest();
+  (form(again.made, "Edit a.txt").tagged("textarea")[0] as Page).value = "mine once more";
+  again.view.end?.();
+  elsewhere("a.txt", "theirs");
+  const back = form((await comes()).made, "Edit a.txt");
+  back.button("Save").click();
+  await rest();
+  assert.deepEqual([held.files["a.txt"], back.tagged("pre")[0]?.textContent, back.tagged("textarea")[0]?.value], ["theirs", "theirs", "mine once more"]);
 });
 
 test("a file that is edited is saved once, though its editor is closed and opened again meanwhile", async () => {

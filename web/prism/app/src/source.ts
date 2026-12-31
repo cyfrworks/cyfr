@@ -117,17 +117,29 @@ function libraries({ kernel }: Ground): Column[] {
   ];
 }
 
-/** What a person has open and may have changed. */
-interface Edit {
-  /** What the file is called among those of its source. */
+/** A file as it was opened to be changed. */
+interface Opened {
+  path: string;
+  /** What it is called among those of its source. */
   called: string;
-  form: Form;
-  area: HTMLTextAreaElement;
-  /** As it was opened. */
   text: string;
-  /** What it was opened at, or what the source is at since they wrote another file of it. */
+  /** What it was opened at, or what the source is at since its person wrote another file of it. */
   revision: number;
 }
+/** What a person has open and may have changed. */
+interface Edit extends Opened {
+  form: Form;
+  area: HTMLTextAreaElement;
+  /** What the field made of the text. */
+  begun: string;
+}
+/** What was typed of a source and not saved as its page was left: of the file that was open, and of a new one. */
+interface Unsaved {
+  edit?: { file: Opened; typed: string };
+  added?: [path: string, content: string];
+}
+/** That of each entry, for as long as the application is open. */
+const unsaved = new WeakMap<Ground["kernel"], Map<string, Unsaved>>();
 
 /** What the page of an entry does as a build of it ends. */
 interface Ends {
@@ -152,7 +164,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
   /** Which file was opened last: one that comes later takes the place of none. */
   let editing = 0;
   /** What is typed is not saved. An editor that was closed was given up. */
-  const isUnsaved = () => edited !== undefined && edited.form.hasAttribute("open") && edited.area.value !== edited.text;
+  const isUnsaved = () => edited !== undefined && edited.form.hasAttribute("open") && edited.area.value !== edited.begun;
   const close = () => {
     editing++;
     edited = undefined;
@@ -183,6 +195,14 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
     if (!file || !isWanted()) return;
     const text = file.bytes && textOf(file.bytes, true);
     if (text === undefined) return page.say(file.bytes ? "That file is not text." : "That file is too long to edit here.");
+    const { area } = opens({ path, called, text, revision: file.revision });
+    open.scrollIntoView({ block: "nearest" });
+    area.focus({ preventScroll: true });
+  }
+
+  /** Has the form stand open that changes a file, as it was `opened`. */
+  function opens(opened: Opened): Edit {
+    const { path, called, text } = opened;
     const form = page.form(
       "source.write",
       [{ name: "content", kind: "source", exact: true, label: called, value: text, optional: true }],
@@ -208,12 +228,11 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
     );
     const area = form.querySelector("textarea") as HTMLTextAreaElement;
     // What a field makes of its lines is no change of its person's.
-    const at: Edit = { called, form, area, text: area.value, revision: file.revision };
+    const at: Edit = { ...opened, form, area, begun: area.value };
     edited = at;
     form.setAttribute("open", "");
     open.replaceChildren(form);
-    open.scrollIntoView({ block: "nearest" });
-    area.focus({ preventScroll: true });
+    return at;
   }
 
   /** What is at `path` in the source, and else the revision that has nothing there. */
@@ -241,6 +260,43 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
       over: { there: ({ path }) => stoodAt(path, (size) => `There is a ${path} in this source already, ${bytes(size)}. Nothing was written, and what you filled in is still here.`), looksFirst: true },
     },
   );
+
+  const [addedAt, addedText] = [add.querySelector("input") as HTMLInputElement, add.querySelector("textarea") as HTMLTextAreaElement];
+
+  /** Keeps what is typed and not saved, as the page is left. */
+  function keeps(): void {
+    const was: Unsaved = {};
+    if (edited && isUnsaved()) {
+      const { path, called, text, revision, area } = edited;
+      was.edit = { file: { path, called, text, revision }, typed: area.value };
+    }
+    if (add.hasAttribute("open") && addedText.value !== "") was.added = [addedAt.value, addedText.value];
+    if (!was.edit && !was.added) return;
+    const all = unsaved.get(kernel) ?? new Map<string, Unsaved>();
+    unsaved.set(kernel, all.set(own, was));
+  }
+
+  /** Has what was typed before and not saved stand where it was, and say so until its form is closed. */
+  function resumes(): void {
+    const was = unsaved.get(kernel)?.get(own);
+    if (!was) return;
+    unsaved.get(kernel)?.delete(own);
+    const says = (form: Form) => {
+      const note = el("p", { class: "quiet", role: "status" }, "You typed this before. It is not saved.");
+      form.querySelector(".form-panel")?.prepend(note);
+      form.addEventListener("toggle", () => void (form.hasAttribute("open") || note.remove()));
+      form.setAttribute("open", "");
+    };
+    if (was.edit) {
+      const { form, area } = opens(was.edit.file);
+      area.value = was.edit.typed;
+      says(form);
+    }
+    if (was.added) {
+      [addedAt.value, addedText.value] = was.added;
+      says(add);
+    }
+  }
 
   const isReagent = named.startsWith("r:");
   const compile = page.form(
@@ -333,7 +389,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
       } else if (now && (await write(ground, page, entry, starter(entry, latest && raised(latest)), 0))) await again();
       begin.disabled = false;
     });
-    return part("Source", el("p", { class: "quiet" }, "It has no source here. What you write is built into a new version, and the ones that are stored stay as they are."), !entry.startsWith("t:") && el("div", { class: "acts" }, begin), add);
+    return part("Source", el("p", { class: "quiet" }, "It has no source here. What you write is built into a new version, and the ones that are stored stay as they are."), !entry.startsWith("t:") && el("div", { class: "acts" }, begin), open, add);
   }
 
   const logged = el("pre", { class: "log", hidden: "" });
@@ -389,6 +445,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
     draw({ entry, build, source, origin, versions }: Inspected): HTMLElement[] {
       own = entry;
       latest = versions[0]?.version;
+      resumes();
       const parts = build ? [building(build)] : [];
       if (source) parts.push(files(entry, source));
       // What came from elsewhere is changed where it is from.
@@ -397,6 +454,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
     },
     end() {
       over = true;
+      keeps();
       clearTimeout(waits);
     },
   };
