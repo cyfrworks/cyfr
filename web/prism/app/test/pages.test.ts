@@ -6141,12 +6141,12 @@ test("a thread in which nothing was offered says so, and where the files are tha
   const made = await shown(view);
   // Offered and sent are two things, and the part says so before a thread is chosen.
   const sent = "Files sent with a message are not listed here: they are in the thread itself.";
-  assert.ok(made.textContent.includes(`Choose a shared thread to see the copies of files offered in it, or to offer some. ${sent}`), made.textContent);
+  assert.ok(made.textContent.includes(`Choose a shared thread to see the copies of files offered to you or by you in it, or to offer some. ${sent}`), made.textContent);
   const thread = made.tagged("select")[0] as Page;
   thread.value = garden;
   thread.dispatch("change");
   await shown(view);
-  assert.ok(made.textContent.includes(`Nobody has offered a copy of a file in this thread. ${sent}`), made.textContent);
+  assert.ok(made.textContent.includes(`No copy of a file was offered to you or by you in this thread. ${sent}`), made.textContent);
   made.button("Open the thread").click();
   assert.deepEqual(gone.at(-1), { page: "thread", thread: garden });
 });

@@ -358,7 +358,7 @@ function offers(ground: Ground, page: Page, at: string, here: Listing): HTMLElem
       before = answer.offers.next;
     }
     // Offered and sent are two things: whoever looks here for what was sent with a message is told where that is.
-    if (found.length === 0) return shown.replaceChildren(el("p", { class: "quiet", role: "status" }, "Nobody has offered a copy of a file in this thread. ", SENT), button("Open the thread", () => go({ page: "thread", thread: chosen })));
+    if (found.length === 0) return shown.replaceChildren(el("p", { class: "quiet", role: "status" }, "No copy of a file was offered to you or by you in this thread. ", SENT), button("Open the thread", () => go({ page: "thread", thread: chosen })));
     const rows = new Rows<Offers[number]>(shown, ({ offer, from, to, state, expires_at }, what) => {
       const open = state === "offered";
       const mine = from === people.me?.person;
@@ -372,5 +372,5 @@ function offers(ground: Ground, page: Page, at: string, here: Listing): HTMLElem
     page.feedback("Offered.");
   }, "Offer files to someone");
   offer.hidden = true;
-  return part("Offered files", el("p", { class: "quiet" }, `Choose a shared thread to see the copies of files offered in it, or to offer some. ${SENT}`), thread.element, whole, shown, offer);
+  return part("Offered files", el("p", { class: "quiet" }, `Choose a shared thread to see the copies of files offered to you or by you in it, or to offer some. ${SENT}`), thread.element, whole, shown, offer);
 }

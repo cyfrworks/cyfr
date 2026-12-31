@@ -127,8 +127,8 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     const name = opened === undefined ? undefined : known?.find(({ device }) => device === opened)?.name;
     return opened === undefined ? "" : `, opened by ${typeof name === "string" ? quoted(name) : "a paired device"}`;
   };
-  /** Whether a paired device opened a session that is paired still. Signed out, it is in again within seconds, so its row offers no such key: what shuts it out is removing the device, and the row says so. */
-  const comesBack = (opened: unknown) => known?.some(({ device, state }) => device === opened && state === "admitted") === true;
+  /** Whether a paired device opened a session. The home ends those of a device with the device, so it is paired still, whatever this page has read of it. Signed out, it is in again within seconds, so its row offers no such key: what shuts it out is removing the device, and the row says so. */
+  const comesBack = (opened: unknown) => opened !== undefined;
   /** Where its person is signed in, as the home `listed` it. */
   const places = (listed: readonly Record<string, unknown>[] | undefined): HTMLElement[] => {
     const sessions = (listed ?? []).map(({ session, address, opened_at, here, device }) =>

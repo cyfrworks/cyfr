@@ -269,13 +269,13 @@ test("a paired device is said to sign in again by itself where there is one, or 
   // A sign-in that a paired device opened says which, and says that much of one whose name is not known.
   const opened = [{ ...sessions[0], device: "k1" }, { ...sessions[1], device: "k9" }];
   const { rows } = await shown({ "session.list": { ok: { listed: { more: false, sessions: opened, devices: [device("admitted")] } } } });
-  assert.deepEqual(rows().filter((made) => made.textContent.startsWith("Signed in ")).map((made) => made.querySelectorAll("p")[0]?.textContent), [`${signedIn(OPENED)} at https://home.example, opened by “Laptop”, this browser`, `${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000, opened by a paired device`]);
+  assert.deepEqual(rows().filter((made) => made.textContent.startsWith("Signed in ")).map((made) => made.querySelectorAll("p")[0]?.textContent), [`${signedIn(OPENED)} at https://home.example, opened by “Laptop”, this browser`, `${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000, opened by a paired device. It signs in again by itself: to shut it out, remove it under Devices.`]);
 });
 
-test("a sign-in of a device that is paired still is not offered to be signed out, and says what shuts that device out", async () => {
+test("a sign-in that a device opened is not offered to be signed out, and says what shuts that device out", async () => {
   const { sessions } = (HELD["session.list"] as Json).listed;
   const devices = [{ at: 1, device: "k1", name: "Laptop", state: "admitted" }, { at: 1, device: "k2", name: "Old laptop", state: "removed" }];
-  // Of a paired device, of one that was removed, of one that is not known, and of a browser: the first alone comes back by itself.
+  // A CYFR ends a device's sign-ins with the device, so one that names a device is a paired one's, whatever this page has read of the devices: of one it knows as paired, of one it read as removed before that was let back in, of one that was let in since, and of a browser.
   const days = [1, 2, 3, 4].map((ago) => OPENED - ago * 86_400_000);
   const opened = [{ device: "k1" }, { device: "k2" }, { device: "k9" }, {}].map((by, nth) => ({ ...sessions[1], session: `s${nth}`, opened_at: days[nth], ...by }));
   const { rows } = await shown({ "session.list": { ok: { listed: { more: false, sessions: opened, devices } } } });
@@ -284,14 +284,41 @@ test("a sign-in of a device that is paired still is not offered to be signed out
     rows().filter((made) => made.textContent.startsWith("Signed in ")).map((made) => [made.querySelectorAll("p")[0]?.textContent, made.querySelectorAll("button").map((key) => key.textContent)]),
     [
       [`${at(0)}, opened by “Laptop”. It signs in again by itself: to shut it out, remove it under Devices.`, []],
-      [`${at(1)}, opened by “Old laptop”`, ["Sign out"]],
-      [`${at(2)}, opened by a paired device`, ["Sign out"]],
+      [`${at(1)}, opened by “Old laptop”. It signs in again by itself: to shut it out, remove it under Devices.`, []],
+      [`${at(2)}, opened by a paired device. It signs in again by itself: to shut it out, remove it under Devices.`, []],
       [at(3), ["Sign out"]],
     ],
   );
   // The app's own is signed out as the app is, further down, and by no key of its row.
   const own = await shown({ "session.list": { ok: { listed: { more: false, sessions: [{ ...sessions[0], device: "k1" }], devices } } } });
   assert.deepEqual(own.rows().filter((made) => made.textContent.startsWith("Signed in ")).map((made) => [made.querySelectorAll("p")[0]?.textContent, made.querySelectorAll("button").length]), [[`${signedIn(OPENED)} at https://home.example, opened by “Laptop”, this browser`, 0]]);
+});
+
+test("a device that is let in on this page gets no key that signs it out there, nor one whose list could not be read", async () => {
+  const comes = ". It signs in again by itself: to shut it out, remove it under Devices.";
+  const signIns = (rows: FakeElement[]) => rows.filter((row) => row.textContent.startsWith("Signed in ")).map((row) => [row.querySelectorAll("p")[0]?.textContent, row.querySelectorAll("button").length]);
+  const [mine, other] = (HELD["session.list"] as Json).listed.sessions;
+  const session = { ...other, session: "s-new", device: "k-new" };
+  let isIn = false;
+  const made = await shown({}, () => true, ({ op }) => {
+    if (op === "pairing.settle") {
+      isIn = true;
+      return { settled: { admitted: {} } };
+    }
+    return op === "session.list" ? { listed: { more: false, devices: [], sessions: isIn ? [mine, session] : [mine] } } : undefined;
+  });
+  const waits = made.rows().find((row) => row.textContent.includes("asks to sign in as you")) as FakeElement;
+  await made.press((waits.querySelectorAll("strong")[0]?.textContent ?? "").replace(/^“|”$/g, ""), "Let in");
+  const { id } = made.home.sent.find(({ t, stream }) => t === "sub" && stream === "session.changes") as Json;
+  made.home.say({ t: "ev", id, seq: 1, data: { resync: {} } });
+  made.home.say({ t: "ev", id, seq: 2, data: { item: { refresh: true, data: {} } } });
+  await made.answer();
+  // The page read the devices before this one was let in: its sign-in is a paired one's all the same.
+  assert.deepEqual(signIns(made.rows()).at(-1), [`${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000, opened by a paired device${comes}`, 0]);
+  // The first asking is for the devices, the second for the sign-ins.
+  let nth = 0;
+  const unread = await shown({}, () => true, ({ op }) => (op === "session.list" ? (nth++ === 0 ? { nonsense: {} } : { listed: { more: false, devices: [], sessions: [session] } }) : undefined));
+  assert.deepEqual(signIns(unread.rows()), [[`${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000, opened by a paired device${comes}`, 0]]);
 });
 
 test("what a device calls itself ends no sentence of the page's", async () => {
@@ -301,7 +328,7 @@ test("what a device calls itself ends no sentence of the page's", async () => {
   const says = (at: number) => rows()[at]?.querySelectorAll("p")[0];
   const nth = (name: string) => rows().findIndex(isOf(name));
   assert.equal(says(nth("Laptop”, "))?.textContent, `“Laptop”, which calls itself ${said} now, is paired, and opens this CYFR as you`);
-  assert.equal(says(nth("Signed in "))?.textContent, `${signedIn(OPENED)} at https://home.example, opened by ${said}`);
+  assert.equal(says(nth("Signed in "))?.textContent, `${signedIn(OPENED)} at https://home.example, opened by ${said}. It signs in again by itself: to shut it out, remove it under Devices.`);
   // Its row begins with it, and goes on in the same sentence, before and after something was done with it.
   const removed = nth("Laptop'");
   assert.deepEqual([says(removed)?.querySelectorAll("strong")[0]?.textContent, says(removed)?.textContent], [said, `${said} removed`]);
