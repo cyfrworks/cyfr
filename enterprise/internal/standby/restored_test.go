@@ -399,8 +399,7 @@ func TestLine12ANodeThatStandsByNoMoreKeepsWhatItHas(t *testing.T) {
 			if is := b.keyring(home); is == "" || is != had || b.state(home) != store.Standby {
 				t.Errorf("it is %s, and what opens it is %q, and was %q", b.state(home), is, had)
 			}
-			// It asks once whose the homes are that are barred here. This one is not to be yet.
-			eventually(t, "it has looked at what is here", func() bool { is, err := b.rows.Misses(); return err == nil && !is }, b)
+			b.looked()
 			if err := b.clear(home); err != nil {
 				t.Fatal(err)
 			}

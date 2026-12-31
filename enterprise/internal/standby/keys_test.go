@@ -198,6 +198,16 @@ func (s *side) answered(home string) {
 	}
 }
 
+// looked waits until a node that was put back has looked for the homes that are barred here and another's
+// by their claims, which it does once. One that is barred after that stays so until somebody asks.
+func (s *side) looked() {
+	s.Helper()
+	eventually(s.T, "it has looked at what is here", func() bool {
+		is, err := s.rows.Misses()
+		return err == nil && !is
+	}, s)
+}
+
 // The home's own node is away for a moment as the other one is cleared, where the home is barred for
 // that. It is there again, well, and nobody has had the home open since: both know of the same opening.
 // It is asked by that one, and says that it has the home. Nothing leads to its being taken.
@@ -331,6 +341,7 @@ func TestTheKeysStayWhereNobodySaysThatItHasTheHome(t *testing.T) {
 	b.again()
 	b.says(home, "nothing of it is deleted", "standby clear "+home)
 	b.has(home, store.Standby, has)
+	b.looked()
 	told, err := b.Standbys.Clear(t.Context(), home)
 	if err != nil || !strings.Contains(told, "nothing of it is deleted") || !strings.Contains(told, "node unbar") {
 		t.Fatalf("it is told %q, %v", told, err)
@@ -377,6 +388,7 @@ func TestADismissalFromBeforeARestoreDoesNotCount(t *testing.T) {
 			has := b.keyring(home)
 			b.says(home, "hostd.db was put back", "standby clear "+home)
 			if !removed {
+				b.looked()
 				b.Standbys.Answers = 100 * time.Millisecond
 			}
 			told, err := b.Standbys.Clear(t.Context(), home)
