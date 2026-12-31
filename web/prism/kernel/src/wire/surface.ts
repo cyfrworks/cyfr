@@ -81,7 +81,7 @@ export type ToSurface =
 
 /** What a page of the app's own sends. */
 export type Submission =
-  | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } | { rename: { home: string; name: string } } | { remove: { home: string } } | { browse: { home: string } } | { unlock: object } }
+  | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } | { rename: { home: string; name: string } } | { remove: { home: string } } | { browse: { home: string } } | { unlock: object } | { guide: object } }
   | { page: "sign_in"; act: { start: object } | { another: object } | { forget: object } | { forget_others: object } | { cancel: object } | { confirm: object } }
   /** To begin the update or, once it is fetched for the system to install, to have its command on the clipboard. */
   | { page: "update" }

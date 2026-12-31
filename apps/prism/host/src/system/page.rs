@@ -212,6 +212,10 @@ pub enum HomesAct {
     /// Has what keeps this computer's key asked to open, where that alone is
     /// locked.
     Unlock,
+    /// Opens the page that says how a CYFR of one's own is started
+    /// (`links::GUIDE`), in the system's browser. A list with nothing in it
+    /// offers it.
+    Guide,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -343,6 +347,10 @@ fn homes_act((act, held): (&str, &Value), homes: &[HomeRow]) -> Result<HomesAct,
         "unlock" => {
             own(&[])?;
             HomesAct::Unlock
+        }
+        "guide" if homes.is_empty() => {
+            own(&[])?;
+            HomesAct::Guide
         }
         _ => return Err(Unfit("act")),
     })

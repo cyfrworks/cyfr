@@ -8,15 +8,16 @@
 // computer's lock stops every signature (`lock.mjs`), and that an application
 // that was taken over gets nothing (`wall.mjs`).
 //
-//   node tests/prism-app-proof/proof.mjs PACKAGE TAKEN PICTURES [--keep]
+//   node tests/prism-app-proof/proof.mjs PACKAGE TAKEN PICTURES [--x11|--wayland] [--keep]
 //
 // PACKAGE is the package a person installs, and TAKEN one of the same sources
 // whose application was taken over (`taken/`). A picture of each step goes to
 // the folder PICTURES. What is a system's own is in the file of its name beside
 // this one: the desktop, its person's hands, and where the homes run.
 //
-// Everything it makes is removed as it ends, unless it failed and was told to
-// --keep.
+// On Linux the desktop's screen is an X server's, or with --wayland a Wayland
+// compositor's, where the lock is not shown. Everything it makes is removed as it
+// ends, unless it failed and was told to --keep.
 
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -42,7 +43,7 @@ const began = performance.now();
 const said = (what) => console.log(`${((performance.now() - began) / 1000).toFixed(1).padStart(6)} s  ${what}`);
 
 const { begin } = await import({ linux: "./linux.mjs", darwin: "./mac.mjs", win32: "./windows.mjs" }[process.platform]);
-const { home, work, desk, ends } = await begin({ accounts: ACCOUNTS, packages: [packaged, taken], pictures, keeps: process.argv.includes("--keep") });
+const { home, work, desk, ends } = await begin({ accounts: ACCOUNTS, packages: [packaged, taken], pictures, keeps: process.argv.includes("--keep"), screen: process.argv.includes("--wayland") ? "wayland" : "x11" });
 said("the desktop is there, with its homes and the account pages");
 
 /** The account page at `path`, and no other whose path begins so. */
@@ -107,7 +108,7 @@ async function slice() {
   // ── a home ──────────────────────────────────────────────────
   await desk.sees("Your CYFRs");
   await desk.picture("your-cyfrs");
-  await desk.types("entry", "Its address, or a link you were given to it", home.setup);
+  await desk.types("entry", "A link to it, or its address", home.setup);
   await desk.presses("button", "Add");
   await desk.sees("Live · home.test");
   await desk.sees("Today is your thread with your Aqua");
@@ -136,7 +137,7 @@ async function slice() {
   // ── another home, and what is of each ───────────────────────
   await desk.types("entry", "Message", HELD);
   await desk.presses("button", "Your CYFRs");
-  await desk.types("entry", "Its address, or a link you were given to it", work.setup);
+  await desk.types("entry", "A link to it, or its address", work.setup);
   await desk.presses("button", "Add");
   await desk.sees("Live · work.test");
   await desk.sees("Today is your thread with your Aqua");
@@ -190,7 +191,7 @@ async function slice() {
 try {
   await desk.installs(packaged);
   await slice();
-  await lock(desk, desk.isThere ? ["home.test", "work.test"] : ["home.test"], said);
+  if (desk.locks) await lock(desk, desk.isThere ? ["home.test", "work.test"] : ["home.test"], said);
   await desk.closes();
   await desk.installs(taken);
   await desk.opens();

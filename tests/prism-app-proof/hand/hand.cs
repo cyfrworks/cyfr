@@ -179,7 +179,6 @@ static class Hand
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint window, out int process);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(nint window, StringBuilder text, int most);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(nint window, StringBuilder text, int most);
-    [DllImport("user32.dll")] static extern bool SetForegroundWindow(nint window);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(nint window, int what, out int value, int size);
     struct Rect { public int Left, Top, Right, Bottom; }
 
@@ -217,7 +216,7 @@ static class Hand
             var now = OnScreen();
             lock (Came) foreach (var (window, whose) in now) if (known.Add(window)) Came.Add(whose);
             known.IntersectWith(now.Select(it => it.Window));
-            Thread.Sleep(25);
+            Thread.Sleep(5);
         }
     }
 
@@ -339,7 +338,6 @@ static class Hand
                 for (var n = 0; n < 20; n++) { mouse_event(0x800, 0, 0, -120, 0); Thread.Sleep(20); }
                 break;
             case "keys": Keys(rest); break;
-            case "goes": foreach (var it in Process.GetProcessesByName(rest[0])) if (it.MainWindowHandle != 0) SetForegroundWindow(it.MainWindowHandle); break;
             case "windows": lock (Came) return Came.ToArray();
             case "unheld": return Unheld();
             case "picture": Pictured(rest[0]); break;

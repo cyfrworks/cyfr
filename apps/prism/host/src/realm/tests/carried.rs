@@ -59,20 +59,22 @@ struct Signing {
     answer: Json,
 }
 
+/// What happens to an app and at its home.
+type Happens = fn(&mut App, &mut Signing);
+
 struct Waits {
     of: [Json; 2],
     until: Millis,
     signed: Option<Millis>,
     is_spent: bool,
-    /// It was signed in this app.
-    is_here: bool,
+    is_refused: bool,
     /// The reading that was told that it waits.
     told_in: Option<Json>,
 }
 
 impl Waits {
     fn waits(&self, now: Millis) -> bool {
-        self.signed.is_none() && now < self.until
+        self.signed.is_none() && !self.is_refused && now < self.until
     }
 }
 
@@ -177,9 +179,9 @@ impl Signing {
             } else {
                 it.told_in = None;
                 card["state"] = "expired".into();
-                if it.signed.is_some() {
+                if it.signed.is_some() || it.is_refused {
                     card["state"] = "settled".into();
-                    card["verdict"] = "sign".into();
+                    card["verdict"] = if it.is_refused { "cancel" } else { "sign" }.into();
                 }
             }
             app.card("alice", &card);
@@ -196,9 +198,12 @@ impl Signing {
             if !card.waits(now) {
                 return Some(refuses("card_settled"));
             }
-            assert_eq!(call["args"]["verdict"], "sign");
+            if call["args"]["verdict"] == "cancel" {
+                card.is_refused = true;
+                return Some(json!({"ok": {"settled": {}}}));
+            }
             assert!(call["args"]["signed"].is_string());
-            (card.signed, card.is_here) = (Some(now), true);
+            card.signed = Some(now);
             return Some(json!({"ok": {"settled": {}}}));
         }
         if self.begun.contains(&call["idem"]) {
@@ -214,6 +219,10 @@ impl Signing {
         }
         let of = [call["op"].clone(), call["args"].clone()];
         let named = call.get("confirmation").map(Self::nth_of);
+        if named.is_some_and(|nth| self.cards[nth].is_refused) {
+            let no = Refusal::new(Class::Forbidden, CARD_REFUSED, "It was refused.");
+            return Some(refusal(no.at(Stage::Fresh)));
+        }
         let is_signed = named.is_some_and(|nth| {
             let card = &mut self.cards[nth];
             assert_eq!(card.of, of, "a call names the card of another");
@@ -235,7 +244,7 @@ impl Signing {
                 until: now + WAITS_MS,
                 signed: None,
                 is_spent: false,
-                is_here: false,
+                is_refused: false,
                 told_in: None,
             });
             self.cards.len() - 1
@@ -515,6 +524,31 @@ fn a_card_whose_time_is_over_after_a_lock_is_asked_for_again() {
     }
 }
 
+/// So is one whose time is over while its call waits for a home in trouble, that
+/// never had the signature. Whoever lets the next one's time pass as well is
+/// asked no more.
+#[test]
+fn a_card_whose_time_is_over_as_its_call_waits_is_asked_for_again() {
+    let mut home = Signing::new();
+    let mut app = App::stores(&mut home);
+    app.signs_it();
+    home.trouble = Some(Class::Unavailable);
+    app.locks_for(5_000, 2);
+    home.serves(&mut app);
+    home.rests(&mut app, WAITS_MS);
+    home.trouble = None;
+    home.rests(&mut app, 40_000);
+    assert_eq!(app.shown["page"]["why"], "expired", "{}", app.shown);
+    app.closes();
+    assert_eq!(app.shown["card"]["title"], title(2));
+    assert!(app.is_own());
+    home.rests(&mut app, 2 * WAITS_MS);
+    assert_eq!(app.shown["page"]["why"], "expired", "{}", app.shown);
+    app.closes();
+    assert!(!app.homes.surface.is_open(), "{}", app.shown);
+    assert_eq!((app.owes(), home.cards.len()), (0, 2));
+}
+
 /// A person signs on another of their devices while this one is locked. What
 /// they signed for is made here, where it waits; and where that was too long
 /// ago, they are asked again.
@@ -537,6 +571,125 @@ fn what_was_signed_elsewhere_behind_a_lock_is_made_here() {
         assert_eq!(home.done.len(), 1);
         assert!(is_told_signed(&mut app));
         assert!(!app.homes.surface.is_open());
+    }
+}
+
+/// A no stands wherever it was given, and whether or not this app heard that the
+/// home has it: nobody is asked for the same again, nor told what they know.
+#[test]
+fn what_was_refused_is_not_asked_for_again_after_a_lock() {
+    let refuses: [Happens; 3] = [
+        // On another device, behind the lock.
+        |app, home| {
+            app.enters(DeviceState::Locked);
+            home.cards[0].is_refused = true;
+        },
+        // Here, and the home's word of it was not heard.
+        |app, home| {
+            app.verdict("cancel");
+            home.way = Way::Mute;
+            home.serves(app);
+            home.way = Way::Whole;
+            app.enters(DeviceState::Locked);
+        },
+        // On another device, while the home is in trouble here.
+        |app, home| {
+            home.trouble = Some(Class::Unavailable);
+            app.locks_for(1_000, 2);
+            home.serves(app);
+            home.cards[0].is_refused = true;
+            home.trouble = None;
+            app.enters(DeviceState::Locked);
+        },
+    ];
+    let begins: [fn(&mut Signing) -> App; 2] = [App::stores, App::creates];
+    for (nth, refuses) in refuses.into_iter().enumerate() {
+        for begins in begins {
+            let mut home = Signing::new();
+            let mut app = begins(&mut home);
+            refuses(&mut app, &mut home);
+            app.is_back_after(5_000, 3);
+            home.serves(&mut app);
+            assert!(!app.homes.surface.is_open(), "{nth}: {}", app.shown);
+            assert_eq!((home.done.len(), home.cards.len()), (0, 1), "{nth}");
+            assert_eq!(app.owes(), 0, "{nth}");
+        }
+    }
+}
+
+/// Whoever signed here before the computer was locked, with the home having
+/// nothing of it, is told that the card was refused on another device, however
+/// that is heard. Nobody asked them again.
+#[test]
+fn what_was_signed_here_and_refused_elsewhere_is_said_to_be_refused() {
+    let refuses: [Happens; 5] = [
+        // Behind the lock.
+        |app, home| {
+            home.cards[0].is_refused = true;
+            app.is_back_after(5_000, 2);
+        },
+        // Behind the lock, and the home is in trouble at first.
+        |app, home| {
+            home.cards[0].is_refused = true;
+            home.trouble = Some(Class::Unavailable);
+            app.is_back_after(5_000, 2);
+            home.serves(app);
+        },
+        // While the call waits to be made again.
+        |app, home| {
+            home.trouble = Some(Class::Unavailable);
+            app.is_back_after(5_000, 2);
+            home.serves(app);
+            home.cards[0].is_refused = true;
+            home.shows(app);
+        },
+        // While the call is on its way, to a home in trouble.
+        |app, home| {
+            home.trouble = Some(Class::Unavailable);
+            app.is_back_after(5_000, 2);
+            home.shows(app);
+            home.cards[0].is_refused = true;
+            home.serves(app);
+        },
+        // Before the answer is there that asks for the card again.
+        |app, home| {
+            home.way = Way::Late;
+            app.is_back_after(5_000, 2);
+            home.serves(app);
+            home.way = Way::Whole;
+            home.cards[0].is_refused = true;
+            home.shows(app);
+        },
+    ];
+    let begins: [fn(&mut Signing) -> App; 2] = [App::stores, App::creates];
+    for (nth, refuses) in refuses.into_iter().enumerate() {
+        for (by_app, begins) in [false, true].into_iter().zip(begins) {
+            let mut home = Signing::new();
+            let mut app = begins(&mut home);
+            app.signs_it();
+            app.enters(DeviceState::Locked);
+            refuses(&mut app, &mut home);
+            home.trouble = None;
+            home.serves(&mut app);
+            home.rests(&mut app, 10_000);
+            // The card came again meanwhile, and one line says that it is over.
+            if app.shown["page"]["notice"] == "card" {
+                app.closes();
+            }
+            let page = &app.shown["page"];
+            let (said, title_said) = if by_app {
+                assert_eq!(page["notice"], "undone", "{nth}: {}", app.shown);
+                (&page["refusal"], &page["title"])
+            } else {
+                (&page["done"]["refusal"], &page["done"]["title"])
+            };
+            assert_eq!(said["reason"], "card_refused", "{nth}: {}", app.shown);
+            assert_eq!(*title_said, title(1), "{nth}");
+            assert_eq!((home.done.len(), home.cards.len()), (0, 1), "{nth}");
+            assert_eq!(app.owes(), 0, "{nth}");
+            app.closes();
+            assert!(!app.homes.surface.is_open(), "{nth}: {}", app.shown);
+        }
     }
 }
 
@@ -774,44 +927,102 @@ fn what_the_owner_of_a_call_refused_is_not_asked_again() {
     assert_eq!(app.owes(), 0);
 }
 
-/// Whoever signed for what cannot be done just now lets go of it: it is asked
-/// no more, and the application hears why. One that is on its way just then may
-/// be done, and that is what it hears.
+/// Whoever signed for what cannot be done just now lets go of it, and the home
+/// is well from then on: it is asked no more, whether the call waited for its
+/// turn or in a line that had fallen. Of one that was on its way, now, over a
+/// line that fell since or in the session before, it is said that it may have
+/// been done, once.
 #[test]
 fn what_cannot_be_done_just_now_is_let_go_of() {
+    let trouble = Some(Class::Unavailable);
+    // What becomes of the call until it is let go of, and whether it may have
+    // been done by then.
+    let goes: [(bool, Happens); 5] = [
+        // It is asked again soon at first, and then after seconds.
+        (false, |app, home| home.rests(app, 20_000)),
+        // The home restarts: the call is made into a line that is not there.
+        (false, |app, _| {
+            app.loses("alice");
+            app.pass(31_000);
+        }),
+        (true, |app, _| app.pass(GUARD_MS)),
+        // The home did it, and the computer was locked before it said so.
+        (true, |app, home| {
+            home.trouble = None;
+            home.way = Way::Mute;
+            home.rests(app, 20_000);
+            home.did_it_once();
+            home.way = Way::Whole;
+            home.trouble = Some(Class::Unavailable);
+            app.locks_for(1_000, 2);
+            home.serves(app);
+            home.rests(app, 20_000);
+        }),
+        // The home did it, and the line fell before it said so.
+        (true, |app, home| {
+            home.trouble = None;
+            home.way = Way::Mute;
+            home.rests(app, 20_000);
+            home.did_it_once();
+            home.way = Way::Whole;
+            home.trouble = Some(Class::Unavailable);
+            app.loses("alice");
+            app.finds("alice", ACT, 1);
+            home.serves(app);
+            home.rests(app, 20_000);
+        }),
+    ];
     let begins: [fn(&mut Signing) -> App; 2] = [App::stores, App::creates];
-    for (by_app, begins) in [false, true].into_iter().zip(begins) {
-        for is_on_its_way in [false, true] {
+    for (nth, (may_be_done, goes)) in goes.into_iter().enumerate() {
+        for (by_app, begins) in [false, true].into_iter().zip(begins) {
             let mut home = Signing::new();
             let mut app = begins(&mut home);
             app.signs_for(&mut home);
-            home.trouble = Some(Class::Unavailable);
+            home.trouble = trouble;
             home.serves(&mut app);
-            // It is asked again soon at first, and then after seconds.
-            if !is_on_its_way {
-                home.rests(&mut app, 20_000);
-            }
+            goes(&mut app, &mut home);
+            // The page the application had asked from is gone with a session.
+            let is_there = by_app && nth != 3;
             app.told();
-            app.submits(&json!({"page": "works", "act": {"let_go": {}}}));
+            let done = home.done.len();
             assert_eq!(
-                app.sent["alice"].iter().any(|it| it["t"] == "call"),
-                is_on_its_way
+                app.shown["page"],
+                json!({"page": "works", "later": true}),
+                "{nth}"
             );
-            assert!(!app.homes.surface.is_open());
+            app.submits(&json!({"page": "works", "act": {"let_go": {}}}));
             assert_eq!(app.owes(), 0);
+            let is_sent = app.sent["alice"].iter().any(|it| it["t"] == "call");
             let told = app.told();
             let ret = told.iter().find(|it| it["msg"]["t"] == "ret");
             let reason = ret.map(|it| it["msg"]["refusal"]["reason"].as_str().unwrap());
-            let why = if is_on_its_way {
-                "uncertain"
-            } else {
-                "not_now"
-            };
-            assert_eq!(reason, by_app.then_some(why));
-            home.serves(&mut app);
+            let why = if may_be_done { "uncertain" } else { "not_now" };
+            assert_eq!(reason, is_there.then_some(why), "{nth}");
+            // Nobody else says it of a call that has no page.
+            assert_eq!(
+                app.homes.surface.is_open(),
+                may_be_done && !is_there,
+                "{nth}"
+            );
+            if may_be_done && !is_there {
+                let page = &app.shown["page"];
+                assert_eq!(
+                    (&page["notice"], &page["title"]),
+                    (&json!("undone"), &json!(title(1)))
+                );
+                assert_eq!(page["refusal"]["class"], "uncertain");
+            }
             home.trouble = None;
+            if nth == 1 {
+                app.finds("alice", ACT, 1);
+            }
+            home.serves(&mut app);
             home.rests(&mut app, 60_000);
-            assert_eq!(home.done.len(), 0);
+            assert_eq!(home.done.len(), done.max(usize::from(is_sent)), "{nth}");
+            assert!(
+                may_be_done || home.done.is_empty(),
+                "{nth}: it is done all the same"
+            );
         }
     }
 }
@@ -833,19 +1044,22 @@ fn a_line_that_was_closed_comes_back_with_how_it_ended_alone() {
     assert!(app.is_stored(), "{}", app.shown);
 }
 
-/// The card is there before the answer that names it, and may be signed by
-/// then, or refused.
+/// The card is there before the answer that names it. It waits aside until
+/// then as one of a call that was begun elsewhere, and may be taken up and
+/// signed by then, or refused.
 #[test]
 fn a_card_that_is_over_before_its_call_is_answered_is_not_lost() {
     for is_signed in [true, false] {
         let mut home = Signing::new();
         home.way = Way::Late;
         let mut app = App::creates(&mut home);
+        app.takes_up();
         if is_signed {
             app.signs_for(&mut home);
         } else {
             app.verdict("cancel");
             app.answers("alice", SETTLE, &json!({"ok": {}}));
+            home.cards[0].is_refused = true;
         }
         home.way = Way::Whole;
         app.told();
@@ -924,8 +1138,9 @@ impl App {
     }
 
     /// The person signs what they are shown, where it still stands there once
-    /// the guard is over, and is there for it where `attends` says so.
-    fn tries_to_sign(&mut self, attends: bool) {
+    /// the guard is over, and is there for it where `attends` says so. Answers
+    /// what the card is called whose signature is on its way.
+    fn tries_to_sign(&mut self, attends: bool) -> Option<Json> {
         self.pass(GUARD_MS);
         if self.is_asked() {
             let signs = json!({"t": "verdict", "verdict": "sign"});
@@ -934,6 +1149,16 @@ impl App {
         if attends && !self.prompts.is_empty() {
             self.attends();
         }
+        let alices = &self.homes.homes[self.homes.at(&origin("alice")).unwrap()];
+        let mut errands = alices.errands.values();
+        errands.find_map(|(errand, _)| match errand {
+            Errands::Settle {
+                verdict: Verdict::Sign,
+                title,
+                ..
+            } => Some(title.clone().into()),
+            _ => None,
+        })
     }
 
     /// A home that fell silent is there again at once.
@@ -978,9 +1203,9 @@ fn in_every_order_what_was_signed_for_is_done_once_or_spoken_of() {
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let (mut home, mut app) = (Signing::new(), App::live());
         let (mut session, mut asked, mut heard) = (1, 0, Vec::new());
-        let (mut is_in, mut is_alice) = (true, true);
+        let (mut is_in, mut is_alice, mut here) = (true, true, Vec::new());
         for _ in 0..50 {
-            match dice.of(17) {
+            match dice.of(18) {
                 0 | 1 if is_in && is_alice && asked < 12 => {
                     let epoch = app.homes.realm().unwrap().bridge.epoch();
                     let generation = app.homes.generation;
@@ -994,7 +1219,7 @@ fn in_every_order_what_was_signed_for_is_done_once_or_spoken_of() {
                     home.serves(&mut app);
                     home.way = Way::Whole;
                 }
-                6 | 7 if is_in => app.tries_to_sign(dice.of(5) > 0),
+                6 | 7 if is_in => here.extend(app.tries_to_sign(dice.of(5) > 0)),
                 8 if is_in => {
                     app.enters(LOCKS[dice.nth(3)]);
                     is_in = false;
@@ -1031,6 +1256,13 @@ fn in_every_order_what_was_signed_for_is_done_once_or_spoken_of() {
                         card.signed = Some(now);
                     }
                 }
+                // On another device as well.
+                17 => {
+                    let now = app.now().wall;
+                    if let Some(card) = home.cards.iter_mut().find(|it| it.waits(now)) {
+                        card.is_refused = true;
+                    }
+                }
                 // As often as not it is well.
                 14 => home.trouble = troubles.get(dice.nth(16)).copied(),
                 15 => home.is_slow = !home.is_slow,
@@ -1055,7 +1287,7 @@ fn in_every_order_what_was_signed_for_is_done_once_or_spoken_of() {
             app.stays_in(session);
             home.rests(&mut app, 2_000);
             app.hears(&mut heard);
-            app.tries_to_sign(true);
+            here.extend(app.tries_to_sign(true));
             still = if app.homes.surface.is_open() || app.homes.homes[0].due.is_some() {
                 0
             } else {
@@ -1072,20 +1304,28 @@ fn in_every_order_what_was_signed_for_is_done_once_or_spoken_of() {
                 .filter(|it| **it == format!("k{id}"))
                 .count();
             assert!(times <= 1, "{seed}: {id} is done {times} times");
-            let its = |(_, it): &(usize, &Waits)| it.of[1]["n"] == id && it.signed.is_some();
+            let its = |(_, it): &(usize, &Waits)| it.of[1]["n"] == id;
             let cards: Vec<_> = (1..).zip(&home.cards).filter(its).collect();
             let is_told = heard.contains(&id.into())
                 || cards
                     .iter()
                     .any(|(nth, _)| heard.contains(&title(*nth).into()));
-            // What came to nothing is said where it was signed for here.
-            let is_here = cards.iter().any(|(_, it)| it.is_here);
+            // Signed here, whether or not the home ever had that. What came to
+            // nothing is said there.
+            let was_here = |nth: usize| here.contains(&title(nth).into());
+            let is_here = cards.iter().any(|(nth, _)| was_here(*nth));
+            // It was asked for again, with a card that nobody signed here, and
+            // that refused.
+            let is_refused = cards
+                .iter()
+                .any(|(nth, it)| it.is_refused && !was_here(*nth));
+            let is_signed = is_here || cards.iter().any(|(_, it)| it.signed.is_some());
             let is_done = times == 1 && !(is_here && is_for_nothing(&id.into()));
             assert!(
-                cards.is_empty() || is_done || is_told,
+                !is_signed || is_done || is_told || is_refused,
                 "{seed}: {id} was signed for, and nothing is said of it"
             );
-            signed += cards.len();
+            signed += usize::from(is_signed);
         }
     }
     assert!(
@@ -1238,6 +1478,57 @@ fn what_a_form_asked_for_outlasts_every_window_it_had() {
     assert!(!app.sent["alice"].iter().any(|it| it["op"] == op));
 }
 
+/// Its person closes the form while it asks. They hear how that ended, over
+/// nothing that they went on to: the link, and why something was not done. Of a
+/// good end that has no words nothing opens.
+#[test]
+fn whoever_closes_a_form_that_asks_hears_how_it_ended() {
+    let no = refusal(Refusal::new(Class::Forbidden, Reason::new("no"), "No."));
+    for close in [App::closes, App::dismisses] {
+        for (op, args, gives) in plain() {
+            for answer in [json!({"ok": gives}), no.clone()] {
+                for goes_on in [false, true] {
+                    let mut app = App::live();
+                    opens(&mut app, "security");
+                    app.calls(1, op, &args);
+                    close(&mut app);
+                    assert_eq!(form_state(&mut app), Some("closed".into()));
+                    assert!(!app.homes.surface.is_open());
+                    if goes_on {
+                        app.app(&host(2, "homes"));
+                    }
+                    app.answers("alice", op, &answer);
+                    let is_done = answer.get("ok").is_some();
+                    assert_eq!(is_told_signed(&mut app), is_done, "{op}");
+                    if goes_on {
+                        assert_eq!(app.shown["page"]["page"], "homes");
+                        app.closes();
+                    }
+                    let is_said = !is_done || op == "invitation.create";
+                    assert_eq!(app.homes.surface.is_open(), is_said, "{op}");
+                    if is_said {
+                        let done = &app.shown["page"]["done"];
+                        assert_eq!(done["op"], op);
+                        assert_eq!(done.get("ok"), answer.get("ok"));
+                        app.closes();
+                        assert!(!app.homes.surface.is_open());
+                    }
+                }
+            }
+        }
+    }
+    // One of two waits for a signature, which ends the form they were asked
+    // from: the other is said all the same.
+    let mut app = App::live();
+    opens(&mut app, "security");
+    let [(op, args, gives), _] = plain();
+    app.calls(1, op, &args);
+    app.calls(2, "pairing.readmit", &json!({"device": "x"}));
+    app.answers("alice", "pairing.readmit", &needs(1));
+    app.answers("alice", op, &json!({"ok": gives}));
+    assert_eq!(app.shown["page"]["done"]["ok"], gives);
+}
+
 /// Two of them under way: each says how it ended. One that waits for a
 /// signature has its card asked, as ever, and what only reads is asked for by
 /// the page that comes back.
@@ -1250,9 +1541,10 @@ fn each_call_of_a_form_that_ends_is_accounted_for() {
     }
     app.asking_falls();
     app.pass(250);
-    for (op, _, gives) in plain().into_iter().rev() {
-        app.answers("alice", op, &json!({"ok": gives}));
-    }
+    let [(invites, _, gives), (ends, ..)] = plain();
+    let no = Refusal::new(Class::Forbidden, Reason::new("no"), "No.");
+    app.answers("alice", ends, &refusal(no));
+    app.answers("alice", invites, &json!({"ok": gives}));
     let mut said = Vec::new();
     while app.homes.surface.is_open() {
         said.push(app.shown["page"]["done"]["op"].clone());

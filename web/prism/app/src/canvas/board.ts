@@ -20,7 +20,7 @@ import { LENSES } from "../themes.ts";
 import { Camera, Gestures, LEGIBLE, STILL, type Size, type Under, common, freePlace, holds, meets, onScreen } from "./camera.ts";
 import { Palette } from "./colours.ts";
 import { checked } from "./checked.ts";
-import { type Drawing, ELEMENTS, type Mounted, type Plot, aquaOf, called, mount, sliderFigure } from "./controls.ts";
+import { type Drawing, ELEMENTS, type Mounted, type Plot, aquaOf, called, calledAmong, mount, sliderFigure } from "./controls.ts";
 import type { Extensions } from "./extensions.ts";
 import { picture as readPicture } from "./glb.ts";
 import { type Spoken, itemsOf } from "./landmarks.ts";
@@ -231,7 +231,12 @@ export function canvasView(options: CanvasOptions): CanvasView {
   let listed = true;
   let inspected: NodeId | undefined;
   let dirty = false;
+  /** The board was fitted once to what was on it, if anything was. */
   let fitted = false;
+  /** Its person had a hand on the board: they moved it, something on it, or what an item says. From then on it stays where they have it, until *Fit*. To pick something out is none: they may be about to ask of it. */
+  let isTheirs = false;
+  /** What stood on the board itself when that was last looked at. */
+  let stood: ReadonlySet<NodeId> = new Set();
   const mounted = new Map<NodeId, { view: NodeView; why: string | undefined; made: Mounted }>();
   /** Nodes whose elements say something that is no longer so. */
   const old = new Set<NodeId>();
@@ -363,6 +368,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
   function brings(rect: Placed): void {
     const middle = { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 };
     if (holds(camera.seen(size), middle)) return;
+    isTheirs = true;
     [camera.x, camera.y] = [middle.x, middle.y];
     sync();
   }
@@ -491,7 +497,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
 
   function notice({ node, by, says }: Notice): void {
     const of = node === undefined ? undefined : store.view(node);
-    const line = el("li", {}, `${of ? `${called(of)}: ` : ""}${says}${by ? ` It was ${by.through === "aqua" ? `${name(by.person)}’s Aqua` : name(by.person)}.` : ""}`);
+    const line = el("li", {}, `${of ? `${calledAmong(of)}: ` : ""}${says}${by ? ` It was ${by.through === "aqua" ? `${name(by.person)}’s Aqua` : name(by.person)}.` : ""}`);
     notices.append(line);
     clock.after(NOTICE_MS, () => line.remove());
   }
@@ -948,7 +954,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
     // Out of reach it cannot be read, and what went with its session is read again by itself.
     again.hidden = store.away || store.trouble === undefined;
     element.classList.toggle("cv-readonly", ended || store.away);
-    if (store.standing === "live" && !fitted && size.width > 0 && !world.isShown) fit();
+    if (store.standing === "live" && size.width > 0 && !world.isShown && (!fitted || isUnseen())) fit();
+    stood = new Set(store.inside().map(({ node }) => node));
     viewports.changed(change);
     outline.draw();
     sync();
@@ -969,19 +976,39 @@ export function canvasView(options: CanvasOptions): CanvasView {
     return { x, y, w: Math.max(...all.map((rect) => rect.x + rect.w)) - x, h: Math.max(...all.map((rect) => rect.y + rect.h)) - y };
   }
 
+  /** How much of the stage something lies over: the bar floats over its head, and begins beside the messages where those lie over it too. */
+  function covered(): { left: number; top: number } {
+    const [on, over] = [onScreen(stage), onScreen(bar)];
+    return { left: over.x - on.x, top: over.y + over.h - on.y };
+  }
+
+  /**
+   * Whether something new was drawn that does not stand whole in sight, on a board that nobody moved yet and nobody is at:
+   * whoever holds something of it, or writes in it, has it stay as it is. So does one that is too wide by now to be read whole.
+   */
+  function isUnseen(): boolean {
+    if (isTheirs || stage.hidden || pressed || plane.contains(document.activeElement)) return false;
+    const { left, top } = covered();
+    const [all, whole] = [everything(), new Camera()];
+    if (all) whole.fit(all, size, { left, top });
+    if (whole.zoom < LEGIBLE) return false;
+    const [from, to] = [camera.toBoard({ x: left, y: top }, size), camera.toBoard({ x: size.width, y: size.height }, size)];
+    return store.inside().some(({ node, rect, hidden }) => rect && !hidden && !stood.has(node) && !(rect.x >= from.x && rect.y >= from.y && rect.x + rect.w <= to.x && rect.y + rect.h <= to.y));
+  }
+
   function fit(): void {
     if (world.isShown) return world.fit();
     const all = everything();
     fitted = true;
-    // The bar floats over the head of the stage, and begins beside the messages where those lie over it too.
-    const [on, over] = [onScreen(stage), onScreen(bar)];
-    if (all) camera.fit(all, size, { left: over.x - on.x, top: over.y + over.h - on.y });
+    isTheirs = false;
+    if (all) camera.fit(all, size, covered());
     sync();
     tell();
   }
 
   function zoom(factor: number, at: Point = { x: size.width / 2, y: size.height / 2 }): void {
     if (world.isShown) return world.zoom(factor);
+    isTheirs = true;
     camera.zoomAt(factor, at, size);
     sync();
     tell();
@@ -1140,6 +1167,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     const motion = gestures.move(event.pointerId, where);
     if (!motion) return tell();
     stage.setPointerCapture(event.pointerId);
+    if ("pan" in motion) isTheirs = true;
     if ("pan" in motion && !("pinch" in motion)) camera.pan(motion.pan.x, motion.pan.y);
     else if ("pinch" in motion) {
       camera.zoomAt(motion.pinch, motion.at, size);
@@ -1152,6 +1180,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
         read = undefined;
         for (const [node, { made }] of mounted) dress(node, made);
       }
+      isTheirs = true;
       dragging = new Map();
       for (const [node, { rect, made }] of pressed.from) {
         const held = { ...rect, x: Math.round(rect.x + motion.drag.x / camera.zoom), y: Math.round(rect.y + motion.drag.y / camera.zoom) };
@@ -1199,6 +1228,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       // A wheel that a scene with the focus turned to its own use moves nothing else.
       if (event.defaultPrevented || native(event.target)) return;
       event.preventDefault();
+      isTheirs = true;
       if (event.ctrlKey || event.metaKey) camera.zoomAt(Math.exp(-event.deltaY * 0.01), at(event), size);
       else camera.pan(-event.deltaX, -event.deltaY);
       sync();
@@ -1206,6 +1236,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
     },
     { passive: false },
   );
+  // What a wheel, a finger or a key scrolls within an item.
+  stage.addEventListener("scroll", () => void (isTheirs = true), { capture: true, passive: true });
   stage.addEventListener("keydown", (event: KeyboardEvent) => {
     if (event.target !== stage) return;
     const pans: Record<string, [number, number]> = { ArrowLeft: [64, 0], ArrowRight: [-64, 0], ArrowUp: [0, 64], ArrowDown: [0, -64] };
@@ -1217,6 +1249,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     else if (event.key === "Escape") return clear();
     else return;
     event.preventDefault();
+    isTheirs = true;
     sync();
     tell();
   });

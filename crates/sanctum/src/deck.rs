@@ -190,6 +190,12 @@ pub(crate) const NO_SESSION: Refusal = Refusal::new(
     "Sign in to this home to confirm this.",
 )
 .at(Stage::Fresh);
+const REFUSED: Refusal = Refusal::new(
+    Class::Forbidden,
+    prima::refusal::CARD_REFUSED,
+    "This was refused, so it was not done.",
+)
+.at(Stage::Fresh);
 const DENIED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("line_denied"),
@@ -1286,9 +1292,10 @@ fn is_signed(row: &CardRow, now: u64) -> bool {
 }
 
 /// Step 8. The card its person signed for this very call lets it on, for as
-/// long as that is for what its card said. Any other call is answered with the
-/// card that waits for it, raised here when none does. Nobody signs for what is
-/// refused by now: a card that waits for that very call ends with it.
+/// long as that is for what its card said. A call that names one they refused is
+/// refused, wherever they did that. Any other is answered with the card that
+/// waits for it, raised here when none does. Nobody signs for what is refused by
+/// now: a card that waits for that very call ends with it.
 pub(crate) fn fresh(
     core: &Core,
     tx: &WriteTx<'_>,
@@ -1311,11 +1318,12 @@ pub(crate) fn fresh(
 }
 
 /// Whether `why` says that a change cannot be made as things stand. Trouble of
-/// the home's own says nothing of it, and one that waits for its person is not
-/// refused.
+/// the home's own says nothing of it, one that waits for its person is not
+/// refused, and what they said to one card is no word on another.
 fn is_refused(why: &GateRejection) -> bool {
     let class = why.class();
-    !class.is_trouble() && !matches!(class, Class::ConfirmationRequired | Class::Uncertain)
+    let is_open = matches!(class, Class::ConfirmationRequired | Class::Uncertain);
+    !class.is_trouble() && !is_open && *why.refusal() != REFUSED
 }
 
 fn is_confirmed(
@@ -1331,12 +1339,13 @@ fn is_confirmed(
     let of_this_call = |row: &CardRow| is_of_call(row, found.athanor, call);
     let read = |why| GateRejection::from(Refusal::from(why).at(Stage::Fresh));
     let named = repeated_with(&rows, found.athanor, call, change.confirmation).map_err(read)?;
-    // The same call may have used it since this one was looked at (`is_used`).
-    if named
-        .as_ref()
-        .is_some_and(|row| row.state == CardState::Spent)
-    {
-        return Ok(());
+    match named.as_ref().map(|row| (row.state, row.verdict)) {
+        // The same call may have used it since this one was looked at
+        // (`is_used`).
+        Some((CardState::Spent, _)) => return Ok(()),
+        // Whoever wants it after all asks for it anew, naming no card.
+        Some((CardState::Settled, Some(Verdict::Cancel))) => return Err(REFUSED.into()),
+        Some(_) | None => {}
     }
     let defining = defining(core, tx, &change.basis, decl, asked);
     let defining = defining.map_err(|why| why.at(Stage::Fresh))?;

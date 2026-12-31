@@ -5,6 +5,7 @@
 // off.
 
 import type { Kernel } from "./kernel.ts";
+import { quoted } from "../../shared/src/names.ts";
 
 /** All that `page` tells, one answer after another. */
 async function all<Item, After>(page: (after?: After) => Promise<{ items: Item[]; next?: After | undefined }>): Promise<Item[]> {
@@ -37,8 +38,8 @@ export async function starting(kernel: Kernel, entry: string): Promise<string[]>
   ]);
   const active = ({ state }: { state: string }) => state === "active";
   return [
-    ...schedules.filter((one) => active(one) && "reagent" in one.starts && starts(one.starts.reagent)).map(({ title }) => `the schedule “${title}”`),
-    ...feeds.filter((one) => active(one) && starts(one.entry)).map(({ label }) => `the feed “${label}”`),
-    ...webhooks.filter((one) => active(one) && "reagent" in one.starts && starts(one.starts.reagent)).map(({ title }) => `the webhook “${title}”`),
+    ...schedules.filter((one) => active(one) && "reagent" in one.starts && starts(one.starts.reagent)).map(({ title }) => `the schedule ${quoted(title)}`),
+    ...feeds.filter((one) => active(one) && starts(one.entry)).map(({ label }) => `the feed ${quoted(label)}`),
+    ...webhooks.filter((one) => active(one) && "reagent" in one.starts && starts(one.starts.reagent)).map(({ title }) => `the webhook ${quoted(title)}`),
   ];
 }

@@ -27,7 +27,9 @@ import { asked, json, keep, sha256 } from "./asked.mjs";
 import { discord, gateway, happening, telegram, whatsapp } from "./chats.mjs";
 import { model, release } from "./model.mjs";
 
-const [folder, fixture, port = 443, steered = 8080] = process.argv.slice(2);
+const [folder, fixture, port, steered] = process.argv.slice(2);
+/** Where it listens: given ports, to this machine alone. */
+const host = port && "127.0.0.1";
 const { directory, entries, keys } = JSON.parse(readFileSync(fixture, "utf8"));
 const LOG = [entries["genesis-alice"], entries["add-passkey"]];
 const PERSON = `per_${sha256(LOG[0])}`;
@@ -140,4 +142,4 @@ const steering = plain(async (request, response) => {
       return json(response, { error: "not_found" }, 404);
   }
 });
-world.listen(port, () => steering.listen(steered, () => process.stdout.write('{"listening":true}\n')));
+world.listen({ port: port ?? 443, host }, () => steering.listen({ port: steered ?? 8080, host }, () => process.stdout.write('{"listening":true}\n')));

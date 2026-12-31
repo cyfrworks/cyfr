@@ -250,7 +250,8 @@ final class Watch: Sendable {
         for (number, whose) in onScreen() {
           came.withLock { if $0.numbers.insert(number).inserted { $0.names.append(whose) } }
         }
-        usleep(25_000)
+        // A menu that is ended as it opens is there for less than a picture of the screen.
+        usleep(5_000)
       }
     }
   }

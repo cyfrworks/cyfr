@@ -58,7 +58,8 @@ function asked(words) {
   return "";
 }
 
-const listens = (server, port = 0) => new Promise((resolve, reject) => server.once("error", reject).listen(port, () => resolve(server.address().port)));
+/** Has it listen to this computer alone, and says at which port. */
+const listens = (server, port = 0) => new Promise((resolve, reject) => server.once("error", reject).listen(port, "127.0.0.1", () => resolve(server.address().port)));
 /** Ports of this computer's that nobody has. */
 async function ports(many) {
   const servers = Array.from({ length: many }, () => createServer());
@@ -123,7 +124,7 @@ export async function machine({ folder, homes, directory, accounts, keeps }) {
         const match = line.exec(await said());
         if (match) return match;
         const isOver = child.why !== undefined || child.exitCode !== null;
-        if (isOver || performance.now() > end) throw new Error(`${called} ${isOver ? "ended" : "had not come so far"} before it said ${line}: ${child.why ?? (await said()).slice(-2000)}`);
+        if (isOver || performance.now() > end) throw new Error(`${called} ${isOver ? `ended with ${child.exitCode}` : "had not come so far"} before it said ${line}: ${child.why ?? (await said()).slice(-2000)}`);
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
     };

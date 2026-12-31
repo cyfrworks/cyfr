@@ -8,12 +8,13 @@
 //   node edge.mjs <folder of tls.crt and tls.key> <the home's socket> [<port>]
 //
 // The home's socket is a file, or a port of this machine's that leads to it.
+// Given a port of its own, it listens to this machine alone.
 
 import { readFileSync } from "node:fs";
 import { request as ask } from "node:http";
 import { createServer } from "node:https";
 
-const [folder, leads, port = 443] = process.argv.slice(2);
+const [folder, leads, port] = process.argv.slice(2);
 const AT = /^\d+$/.test(leads) ? { host: "127.0.0.1", port: Number(leads) } : { socketPath: leads };
 
 const passed = ({ method, url, headers }) => ({ ...AT, method, path: url, headers: { ...headers, "x-forwarded-proto": "https" } });
@@ -53,4 +54,4 @@ server.on("upgrade", (request, socket, first) => {
   home.end();
 });
 
-server.listen(port, () => process.stdout.write('{"listening":true}\n'));
+server.listen({ port: port ?? 443, host: port && "127.0.0.1" }, () => process.stdout.write('{"listening":true}\n'));

@@ -4,8 +4,8 @@
 #
 # A person at the desktop: they read what its programs tell assistive programs
 # is on the screen, move the mouse there, press, and type. What is pressed is
-# pressed by the X server, as any mouse has it, and nothing is asked of a
-# program itself.
+# pressed by the X server or by the Wayland compositor, as any mouse has it, and
+# nothing is asked of a program itself.
 #
 # It stays for as long as its input is open, as a screen reader does: a program
 # keeps a handle or more for each that comes to it. Each line of its input is
@@ -20,6 +20,9 @@
 #   ["keys", KEY…]                           presses keys, wherever they go
 #   ["writes", TEXT]                         types TEXT, wherever it goes
 import json
+import os
+import socket
+import struct
 import subprocess
 import sys
 import time
@@ -33,6 +36,8 @@ WITHIN = 20
 # How long something has stood there before its person has read it. What the app
 # asks takes no press that comes sooner than that.
 READ = 0.7
+# The most that a program draws around its own window, in all.
+SHADOW = 100
 
 
 class Never(Exception):
@@ -112,9 +117,133 @@ def until(what, look):
     raise Never(what)
 
 
+class X11:
+    """The mouse and the keyboard of an X server."""
+
+    def corner(self, node):
+        """Where the window is whose corner a program tells the places in it from."""
+        return 0, 0
+
+    def does(self, *what):
+        subprocess.run(["xdotool", *what], check=True)
+
+    def presses(self, x, y):
+        self.does("mousemove", str(x), str(y), "sleep", "0.1", "click", "1")
+
+    def scrolls(self, x, y):
+        self.does("mousemove", str(x), str(y), "click", "--repeat", "20", "--delay", "20", "5")
+
+    def keys(self, *names):
+        self.does("key", *names)
+
+    def writes(self, text):
+        self.does("type", "--delay", "20", text)
+
+
+class Wayland:
+    """
+    A mouse and a keyboard that are plugged in to a Wayland compositor (sway).
+
+    No program there is told where on the screen it is. Each tells assistive
+    programs the places in a window from that window's corner, and where the
+    window is only the compositor says.
+    """
+
+    # The compositor's names for what the mouse is made with, which it is asked
+    # for on the wire (wlr-virtual-pointer-unstable-v1): the objects by the
+    # numbers that they are given here.
+    DISPLAY, REGISTRY, SYNC, MICE, MOUSE = 1, 2, 3, 4, 5
+    SEAT = 0
+    LEFT = 0x110
+
+    def __init__(self):
+        # Windows have a keyboard only while there is one. It is this one's, which
+        # presses nothing, and another is there for a moment as something is typed.
+        subprocess.Popen(["wtype", "-s", "2000000000"])
+        self.wire = socket.socket(socket.AF_UNIX)
+        self.wire.connect(os.path.join(os.environ["XDG_RUNTIME_DIR"], os.environ["WAYLAND_DISPLAY"]))
+        self.asks(self.DISPLAY, 1, struct.pack("<I", self.REGISTRY))
+        self.asks(self.DISPLAY, 0, struct.pack("<I", self.SYNC))
+        kind = b"zwlr_virtual_pointer_manager_v1\0"
+        self.asks(self.REGISTRY, 0, struct.pack(f"<II{len(kind)}sII", self.named(kind), len(kind), kind, 1, self.MICE))
+        self.asks(self.MICE, 0, struct.pack("<II", self.SEAT, self.MOUSE))
+        [self.screen] = [it["rect"] for it in self.asked("get_outputs")]
+
+    def asks(self, of, what, told=b""):
+        self.wire.sendall(struct.pack("<II", of, (8 + len(told)) << 16 | what) + told)
+
+    def named(self, kind):
+        """The number by which the compositor offers what is called `kind`."""
+        heard, number = b"", None
+        while True:
+            heard += self.wire.recv(65536)
+            while len(heard) >= 8:
+                of, head = struct.unpack("<II", heard[:8])
+                if len(heard) < head >> 16:
+                    break
+                told, heard = heard[8 : head >> 16], heard[head >> 16 :]
+                if of == self.REGISTRY and told[8:].startswith(kind):
+                    [number] = struct.unpack("<I", told[:4])
+                if of == self.SYNC:
+                    return number
+
+    def asked(self, what):
+        return json.loads(subprocess.run(["swaymsg", "-t", what], check=True, capture_output=True).stdout)
+
+    def corner(self, node):
+        while node.get_parent().get_role_name() != "application":
+            node = node.get_parent()
+        box, all_there, its = node.get_extents(Atspi.CoordType.WINDOW), [self.asked("get_tree")], []
+        for it in all_there:
+            all_there += it["nodes"] + it["floating_nodes"]
+            if it.get("pid") == node.get_process_id():
+                # What a program draws around its window, as a shadow, it counts too.
+                at = it["rect"]
+                its.append((box.width - at["width"], box.height - at["height"], at["x"], at["y"]))
+        wide, high, x, y = min(its, key=lambda it: abs(it[0]) + abs(it[1]), default=(SHADOW + 1, 0, 0, 0))
+        if abs(wide) > SHADOW or abs(high) > SHADOW:
+            raise Never(f"a window of {box.width} by {box.height}")
+        return x - wide // 2, y - high // 2
+
+    def moves(self, what, *told):
+        """Something the mouse does, at a time that only goes on."""
+        self.asks(self.MOUSE, what, struct.pack(f"<I{len(told)}i", time.monotonic_ns() // 1000000 % 2**32, *told))
+        self.asks(self.MOUSE, 4)
+
+    def goes(self, x, y):
+        self.moves(1, x, y, self.screen["width"], self.screen["height"])
+        time.sleep(0.1)
+
+    def presses(self, x, y):
+        self.goes(x, y)
+        self.moves(2, self.LEFT, 1)
+        time.sleep(0.03)
+        self.moves(2, self.LEFT, 0)
+
+    def scrolls(self, x, y):
+        self.goes(x, y)
+        for _ in range(20):
+            # Down, by 15 as the wire has fractions.
+            self.moves(3, 0, 15 * 256)
+            time.sleep(0.02)
+
+    def keys(self, *names):
+        for name in names:
+            *held, key = name.split("+")
+            down, up = [["-M", it] for it in held], [["-m", it] for it in held]
+            subprocess.run(["wtype", *sum(down, []), "-k", key, *sum(up, [])], check=True)
+
+    def writes(self, text):
+        subprocess.run(["wtype", "-d", "20", "--", text], check=True)
+
+
+screen = Wayland() if "WAYLAND_DISPLAY" in os.environ else X11()
+
+
 def place(node):
     box = node.get_extents(Atspi.CoordType.SCREEN)
-    return box.x + box.width // 2, box.y + box.height // 2
+    x, y = screen.corner(node)
+    return x + box.x + box.width // 2, y + box.y + box.height // 2
 
 
 def presses(name, role, called):
@@ -122,24 +251,22 @@ def presses(name, role, called):
         for node, is_, text in lines(name):
             # A field's name goes on with what stands in it.
             if is_ == role and (text == called or role == "entry" and text.startswith(called)):
-                x, y = place(node)
+                try:
+                    x, y = place(node)
+                except (GLib.Error, Never):
+                    continue
                 if x > 0 and y > 0:
                     return x, y
         return None
 
-    x, y = until(f"the {role} {called!r} of {name}", look)
-    xdotool("mousemove", str(x), str(y), "sleep", "0.1", "click", "1")
-
-
-def xdotool(*does):
-    subprocess.run(["xdotool", *does], check=True)
+    screen.presses(*until(f"the {role} {called!r} of {name}", look))
 
 
 def does(what, *rest):
     if what == "keys":
-        return xdotool("key", *rest)
+        return screen.keys(*rest)
     if what == "writes":
-        return xdotool("type", "--delay", "20", *rest)
+        return screen.writes(*rest)
     name, *rest = rest
     if what == "shows":
         return "\n".join(f"{role}: {text}" for _, role, text in lines(name) if text)
@@ -148,12 +275,11 @@ def does(what, *rest):
     elif what == "presses":
         presses(name, *rest)
     elif what == "scrolls":
-        x, y = until(f"a dialog of {name}", lambda: next((place(it) for it, is_, _ in lines(name) if is_ == "dialog"), None))
-        xdotool("mousemove", str(x), str(y), "click", "--repeat", "20", "--delay", "20", "5")
+        screen.scrolls(*until(f"a dialog of {name}", lambda: next((place(it) for it, is_, _ in lines(name) if is_ == "dialog"), None)))
     elif what == "types":
         role, called, text = rest
         presses(name, role, called)
-        xdotool("type", "--delay", "20", text)
+        screen.writes(text)
     return None
 
 

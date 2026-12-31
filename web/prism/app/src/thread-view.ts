@@ -15,11 +15,13 @@ import { Tiles, tileView } from "./tiles.ts";
 import { words } from "./catalog.ts";
 import { type Child, type View, button, copyButton, el, floating, focuses, icon, isCovered, shut, sure, uncovered } from "./dom.ts";
 import { aquaFace, brew, symbol } from "./icons.ts";
-import { apart, givenAt } from "../../shared/src/names.ts";
+import { apart, givenAt, quoted } from "../../shared/src/names.ts";
 import { type Asked, type Desk, type Draft, Drafts, type Unsent } from "./drafts.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
-import type { Attached, Author, PlacedTile, Unanswered } from "./gen/thread.ts";
+import type { Offered } from "./gen/share.ts";
+import type { Attached, Author, PlacedTile } from "./gen/thread.ts";
 import { type PickedFile, Refused } from "./kernel.ts";
+import { keyed } from "./keyed.ts";
 import { drawn } from "./markdown.ts";
 import { Choices, type Ground, bytes, facts, picker, row, when } from "./parts.ts";
 import { FILE_BYTES, type Item, type Said, type State, Thread, attachment, hasMessage, isShared, why } from "./thread.ts";
@@ -28,7 +30,7 @@ import { TODAY, first } from "./first.ts";
 import { help } from "./help.ts";
 import { type Change, type Stands, dateOf, day, dayIn } from "./threads.ts";
 import { UNSEATED } from "./stopped.ts";
-import { UNANSWERED } from "./unanswered.ts";
+import { type Way, lent, unanswered } from "./unanswered.ts";
 
 /** What a window hears as its person comes back to it. */
 const SEEN = ["focus", "visibilitychange"];
@@ -87,11 +89,15 @@ export interface ThreadView extends View {
   stands(now: Stands): void;
 }
 
+/** What a message says where its files are not drawn: its words, or which files it is of. */
+export const spokenText = ({ body, attachments }: Pick<Said, "body" | "attachments">): string =>
+  messageSendHasWords(body) ? body : (attachments?.length ? `Attached ${attachments.map(({ name }) => quoted(name)).join(", ")}.` : "");
+
 export function threadView(ground: Ground, kept: Kept, named?: string, live = true, desk: Desk = new Drafts(ground.kernel).at("")): ThreadView {
   const { kernel, people } = ground;
   const said = el("ol", { class: "said", "aria-label": "Messages", "aria-live": "polite" });
   const blank = el("div", { class: "message-empty", hidden: "" }, symbol("threads"), el("strong", {}, "No messages yet"),
-    el("p", {}, isShared(named) ? "Send the first message to everyone here." : ""),
+    el("p", {}, isShared(named) ? "Send the first message to everyone in this thread." : ""),
   );
   /** In its place, for whoever has said nothing here at all. */
   let begins: ReturnType<typeof first> | undefined;
@@ -110,6 +116,35 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const signs = ({ member, unsigned }: Item, author: Author | undefined) => (unsigned && mayBeCrews() && author && "aqua" in author ? "" : people.by(author, member));
   /** Who answers what was said here last. */
   const answered = () => thread.state.turn?.member ?? "Your Aqua";
+  /** The turn that failed for want of a key, and what was found then: where its model is asked and the keys that are shared with its person, where none of theirs goes there. Not found before it was looked for. */
+  let keyless: { turn: string; found?: { asked: string; lent: Offered[] } | "none" } | undefined;
+  /** Whether what is said of a turn is said anew as a name changes: it names whoever shares a key. */
+  let namesWhoShares = false;
+  /**
+   * Why a turn failed, in words for who reads them. Of a key that is missing it is said once it is known whether one is
+   * shared with them that goes elsewhere: they are not told to have one shared who have one.
+   */
+  function whyNot(last: State["turn"]): { says: string; way?: Way } | undefined {
+    if (last?.why === undefined) return undefined;
+    const runs = people.me?.administrator === true;
+    if (last.why !== "key_missing") return unanswered(last.why, runs);
+    if (keyless?.turn !== last.id) {
+      const mine: NonNullable<typeof keyless> = (keyless = { turn: last.id });
+      void keyed(ground, last.member).catch(() => undefined).then((is) => {
+        if (keyless !== mine) return;
+        mine.found = is && "asked" in is && is.lent.length > 0 ? { asked: is.asked, lent: is.lent } : "none";
+        const anew = () => draw(thread.state);
+        if (mine.found === "none" || namesWhoShares) return anew();
+        namesWhoShares = true;
+        people.says(turn, anew);
+      });
+    }
+    const { found } = keyless;
+    if (found === undefined) return undefined;
+    if (found === "none") return unanswered(last.why, runs);
+    const { says, way } = lent(found.asked, found.lent, (person) => people.name(person));
+    return { says: `${says} Then ask again.`, way };
+  }
   /** The thread where what was asked here of the person's Aqua alone is answered, followed for how that goes. */
   let elsewhere: { of: Asked; thread: Thread } | undefined;
   /** To where it is answered. It is said here no more then. */
@@ -236,6 +271,16 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     (setTimeout(sees, UNCOVERED_MS) as { unref?(): void }).unref?.();
   });
 
+  /** The last of what was said when the end of the thread was last in view. */
+  let ended = 0;
+  /** The way to what was said since, while its person reads further up: it stays where they are, and says so at the foot. */
+  const below = button("New ↓", () => void (said.scrollTop = said.scrollHeight), { class: "said-below", "aria-label": "New messages further down", hidden: "" });
+  function tellBelow(): void {
+    const last = thread.state.items.at(-1)?.place ?? 0;
+    if (said.scrollHeight - said.scrollTop - said.clientHeight < 48) ended = last;
+    below.hidden = last <= ended;
+  }
+
   /** Tells how far its person has seen it: to its end, where that is in their view and they are at this window. */
   function sees(): void {
     if (over || isAway() || isCovered(said) || Date.now() < seesFrom || thread.last === 0 || document.visibilityState === "hidden" || !document.hasFocus()) return;
@@ -289,7 +334,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     body.setAttribute("placeholder", !isShared(named) ? ["Say something", answering()].filter(Boolean).join(" to ") : alone ? "Ask something" : "Say something");
     if (isShared(named) && readers.getAttribute("data-alone") !== String(alone)) {
       readers.setAttribute("data-alone", String(alone));
-      readers.replaceChildren(alone ? aquaFace() : symbol("shared"), alone ? "Only you and your Aqua read this" : "Everyone here reads this");
+      readers.replaceChildren(alone ? aquaFace() : symbol("shared"), alone ? "Only you and your Aqua read this" : "Everyone in this thread reads this");
     }
     chosen.hidden = carried.length === 0 && !picking;
     // Two files may have one name: each is known by where it lies.
@@ -313,7 +358,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** One that did not go, with whom it is for, as it was written: it is sent again as that, or dropped. */
   function drawUnsent(one: Unsent): HTMLElement {
-    const whom = isShared(named) && (one.draft.aside ? "For your Aqua alone: " : "For everyone here: ");
+    const whom = isShared(named) && (one.draft.aside ? "For your Aqua alone: " : "For everyone in this thread: ");
     const again = button("Send again", () => say(one));
     again.disabled = desk.sending !== undefined || !isKnown();
     return el("div", { role: "group", "aria-label": "Not sent" },
@@ -336,7 +381,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (!isShared(named) && !begins) (blank.children[2] as HTMLElement).textContent = ["Send a message to start working", answering()].filter(Boolean).join(" with ") + ".";
     history.hidden = hasItems || !blank.hidden || state.trouble !== undefined;
     history.textContent = history.hidden ? "" : live
-      ? "Messages appear here as your CYFR sends them."
+      ? "Messages appear here as they come."
       : "Earlier messages are out of reach.";
   }
 
@@ -349,8 +394,6 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** Whether words are an Aqua's or the home's, and so Markdown. What a person wrote is shown as they wrote it. */
   const isMarkdown = ({ mine, author }: Said): boolean => !mine && author !== undefined && !("person" in author);
-  const spokenText = ({ body, attachments }: Said): string =>
-    messageSendHasWords(body) ? body : (attachments?.length ? `Attached ${attachments.map(({ name }) => name).join(", ")}.` : "");
 
   /** The newest of what stands in the thread, as a world tells it. */
   const spoken = (): Spoken[] =>
@@ -425,6 +468,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const follows = said.scrollHeight - said.scrollTop - said.clientHeight < 48;
     const now = new Map(state.items.map((item) => [item.place, shown.get(item.place)?.item === item ? (shown.get(item.place) as Shown) : drawItem(item)]));
     const isNew = now.size !== shown.size || [...now].some(([place, held]) => shown.get(place) !== held);
+    // What its person sent from here is shown to them as it comes, wherever they had scrolled to: what others say meanwhile leaves the view where it is.
+    const isSent = sending && [...now].some(([place, { item }]) => !shown.has(place) && "said" in item && item.said.mine);
+    if (isSent) sending = false;
     for (const [place, held] of shown) if (now.get(place) !== held) held.end?.();
     shown = now;
     const here = zoneNow();
@@ -441,7 +487,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       canvas?.spoke();
     }
     showHistory(state);
-    const failed = state.turn?.why && UNANSWERED[state.turn.why];
+    const failed = whyNot(state.turn);
     // Who answers this one. Who answers next is as the one it is with stands now.
     const who = answered();
     const does = thread.working ? `${who} is working…` : state.turn?.state === "failed" ? [`${who} could not answer.`, failed?.says].filter(Boolean).join(" ") : "";
@@ -470,7 +516,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     stop.hidden = !thread.working;
     tellNews();
     // The newest line stays visible when the turn notice takes up room.
-    if (follows && (isNew || noticeChanged)) said.scrollTop = said.scrollHeight;
+    if (isSent || (follows && (isNew || noticeChanged))) said.scrollTop = said.scrollHeight;
+    tellBelow();
     sees();
   }
 
@@ -494,7 +541,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   }
 
   /** A button to where something is put right. */
-  function leads([label, to]: NonNullable<(typeof UNANSWERED)[Unanswered]["way"]>): HTMLElement {
+  function leads([label, to]: Way): HTMLElement {
     return button(label, () => (to === "credential" ? asked(() => kernel.form("secret_form"), "That form could not be opened.") : ground.go(to)));
   }
 
@@ -558,13 +605,17 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       show.disabled = true;
       const read = await asked(() => attachment(kernel, { thread: known as string, message, index }, () => over), "That file could not be read.");
       show.disabled = false;
-      if (read) shows(read);
+      if (!read) return;
+      shows(read);
+      show.replaceWith(hide);
+    });
+    // What was asked to be seen is put away again as it was.
+    const hide = button("Hide", () => {
+      hide.replaceWith(show);
+      element.replaceChildren(label);
     });
     // A picture is shown as one, and all else as the text it is: nothing in a file is run, followed or drawn as a page.
-    const shows = (whole: Uint8Array<ArrayBuffer>) => {
-      show.remove();
-      element.replaceChildren(isPicture(media_type) ? pictures.show(whole, media_type, name) : el("pre", {}, textOf(whole) ?? "It is no text and no picture this page shows. Save it to open it elsewhere."), label);
-    };
+    const shows = (whole: Uint8Array<ArrayBuffer>) => element.replaceChildren(isPicture(media_type) ? pictures.show(whole, media_type, name) : el("pre", {}, textOf(whole) ?? "It is no text and no picture this page shows. Save it to open it elsewhere."), label);
     element.append(label);
     if (bytesHere !== undefined && isPicture(media_type)) shows(fromBase64(bytesHere));
     else label.append(show);
@@ -595,13 +646,16 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   }
 
   /** Sends what is written, or `again` one that did not go. */
+  /** Its person sent something from here that is not shown yet. */
+  let sending = false;
   async function say(again?: Unsent): Promise<void> {
     if (!again) desk.write({ ...desk.draft, text: body.value });
     const { text, files } = again?.draft ?? desk.draft;
     // What is written stays, and is sent when its person sends it again, knowing to whom.
     if (!isKnown() || !hasMessage(text, files)) return;
+    sending = true;
     const outcome = await desk.send((draft) => thread.send(draft), again);
-    if (!outcome || "why" in outcome) return;
+    if (!outcome || "why" in outcome) return void (sending = false);
     if (files.length > 0) sentHere.set(outcome.message, files);
     if (outcome.asked) kept.asked?.(outcome.asked.thread);
   }
@@ -615,9 +669,20 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     }
   });
 
-  /** Has files chosen for what is being written. */
+  /**
+   * Has files chosen for what is being written. Once they are chosen, or the window was put away, the box has the keyboard
+   * again, with the caret where it was: what is typed next is the message, and no key press goes to the button that opened
+   * the window. Whoever went on to something else of the page meanwhile keeps that.
+   */
   function chooseFiles(): void {
-    void desk.picks(async (called) => {
+    void picksFiles().then(() => {
+      const at = document.activeElement;
+      if (at === files || at === document.body || at === null) focuses(body, { preventScroll: true });
+    });
+  }
+
+  function picksFiles(): Promise<void> {
+    return desk.picks(async (called) => {
       let picked: PickedFile[];
       try {
         picked = await kernel.pick({ accept: [], many: true }, called);
@@ -690,7 +755,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   }
 
   talk.append(
-    el("div", { class: "message-log" }, said, blank, history),
+    el("div", { class: "message-log" }, said, blank, history, below),
     turn,
     trouble,
     el("div", { class: "composer" },
@@ -716,6 +781,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   addEventListener("focus", sees);
   document.addEventListener("visibilitychange", sees);
   said.addEventListener("scroll", sees);
+  said.addEventListener("scroll", tellBelow);
   for (const seen of SEEN) addEventListener(seen, moved);
   // What the canvas says of who drew, used or spoke is said anew with their names.
   people.says(element, () => canvas?.named());
@@ -804,7 +870,7 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
   let seated: string[] = [];
   /** Says who sits here, by what each is called now. */
   function whoSits(): void {
-    presence.replaceChildren(symbol(isPair() ? "person" : "shared"), el("span", {}, `${seated.length} here`));
+    presence.replaceChildren(symbol(isPair() ? "person" : "shared"), el("span", {}, seated.length === 1 ? "1 person" : `${seated.length} people`));
     presence.setAttribute("title", seated.map((person) => people.name(person)).join(", "));
   }
   people.says(presence, whoSits);

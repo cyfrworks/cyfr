@@ -56,7 +56,9 @@ const WINDOWS = {
     await writeFile(own, password);
     await run("net", ["user", process.env.USERNAME, password]);
     await rules("HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", "DisableCAD");
-    // Their browser is past its welcome.
+    // They are past the welcome of a computer that is new, which lies over the
+    // screen on arm64, and past their browser's.
+    await run("taskkill", ["/f", "/im", "WWAHost.exe"], { check: false });
     await rules("HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge", "HideFirstRunExperience");
     const session = await shell("(Get-Process -Id $PID).SessionId");
     const program = join(scratch, "hand", "hand.exe");
@@ -72,11 +74,16 @@ const WINDOWS = {
       },
       /** Whatever starts it hands it what it writes to, and would wait for the app's end. */
       opens: () => run("cmd", ["/c", "start", "", app], { stdio: "ignore" }),
+      /** By its window's own button. An app that was opened under the lock takes their first press as what brings it to them, and they press again. */
       async closes() {
-        await hand("goes", "prism");
-        await wait(500);
-        await desk.keys("alt+F4");
-        await until("the app's end", async () => !(await isRunning()));
+        for (let presses = 1; ; presses++) {
+          await desk.presses("button", "Close");
+          try {
+            return await until("the app's end", async () => !(await isRunning()), 5000);
+          } catch (why) {
+            if (presses === 2) throw why;
+          }
+        }
       },
       /** Windows locks the session, as by the key for it. */
       async locks() {
@@ -98,6 +105,8 @@ const WINDOWS = {
     // time they do.
     await its.locks();
     await its.unlocks();
+    // Nothing of Windows' own stays open over the desktop, such as its menu.
+    await hand("keys", "Escape");
     return its;
   },
 };

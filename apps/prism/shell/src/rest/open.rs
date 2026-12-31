@@ -7,7 +7,7 @@
 //! put a script of its own into every document.
 
 use prism_host::bridge::Reply;
-use prism_host::links::Page;
+use prism_host::links::{GUIDE, Page};
 use prism_host::prima::GateRejection;
 use prism_host::prima::identity::grammar::Home;
 use prism_host::realm::Asker;
@@ -36,7 +36,17 @@ pub(crate) fn address(shell: &Shell, address: &str) {
 /// Opens a home as anybody opens it, for a person whom this app cannot show
 /// it.
 pub(crate) fn home(shell: &Shell, home: &Home) {
-    let (app, address) = (shell.app().clone(), home.as_str().to_owned());
+    anybodys(shell, home.as_str());
+}
+
+/// Opens the page that says how a CYFR of one's own is started.
+pub(crate) fn guide(shell: &Shell) {
+    anybodys(shell, GUIDE);
+}
+
+/// Opens a page that anybody may read, and that nothing comes back from.
+fn anybodys(shell: &Shell, address: &str) {
+    let (app, address) = (shell.app().clone(), address.to_owned());
     tauri::async_runtime::spawn_blocking(move || {
         if opened(&app, &address).is_err() {
             eprintln!("no browser could be opened");

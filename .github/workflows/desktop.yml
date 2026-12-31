@@ -353,7 +353,7 @@ jobs:
         run: |
           set -euo pipefail
           npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
-          HOMEBREW_NO_INSTALL_CLEANUP=1 scripts/ci/retry.sh brew install --quiet qemu
+          tests/prism-app-proof/machine/emulator.sh
 
       - name: Test it as its person uses it
         env:
@@ -367,6 +367,7 @@ jobs:
           name: pictures-macos-arm64
           path: pictures
           retention-days: ${{ env.KEPT_DAYS }}
+
   windows-compile:
     name: The app for Windows, compiled (${{ matrix.architecture }})
     needs: web
@@ -585,10 +586,13 @@ jobs:
           sha256sum package/*.exe | tee -a "$GITHUB_STEP_SUMMARY"
 
   windows-proof:
-    name: The installer, held to its wall and its lock on Windows
-    needs: [windows-sign, homes]
-    runs-on: windows-2025
+    name: The installer, held to its wall and its lock on Windows (${{ matrix.architecture }})
+    needs: [web, windows-sign, homes]
+    runs-on: *windows-machine
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: *windows
     defaults: *bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -604,28 +608,27 @@ jobs:
       - name: Set out the package
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          artifact-ids: ${{ needs.windows-sign.outputs.package-x64 }}
+          artifact-ids: ${{ needs.windows-sign.outputs[format('package-{0}', matrix.architecture)] }}
           path: package
           merge-multiple: true
 
       - name: Set out the one whose application was taken over
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: taken-windows-x64
+          name: taken-windows-${{ matrix.architecture }}
           path: taken
 
       - name: Set out the homes
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: homes-amd64
+          name: homes-${{ matrix.architecture == 'arm64' && 'arm64' || 'amd64' }}
           path: homes
 
       - name: Set up what the proof is driven by
         run: |
           set -euo pipefail
           npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
-          scripts/ci/retry.sh choco install qemu --yes --no-progress
-          echo 'C:\Program Files\qemu' >>"$GITHUB_PATH"
+          tests/prism-app-proof/machine/emulator.sh
 
       - name: Test it as its person uses it
         env:
@@ -636,9 +639,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pictures-windows-x64
+          name: pictures-windows-${{ matrix.architecture }}
           path: pictures
           retention-days: ${{ env.KEPT_DAYS }}
+
   linux-compile:
     name: The app for Linux, compiled (${{ matrix.arch }})
     needs: web
@@ -826,10 +830,14 @@ jobs:
           sha256sum packages/*."$PACKAGE" | tee -a "$GITHUB_STEP_SUMMARY"
 
   linux-proof:
-    name: The package, held to its wall and its lock at a Linux desktop
-    needs: [linux-package, linux-compile, homes]
-    # Chrome, the proof's browser, has no build for the other processor.
-    runs-on: ubuntu-24.04
+    name: The package, held to its wall and its lock at a desktop of ${{ matrix.screen }} (${{ matrix.arch }})
+    needs: [web, linux-package, linux-compile, homes]
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(needs.web.outputs.linux) }}
+        screen: [x11, wayland]
+    runs-on: ubuntu-24.04${{ matrix.arch == 'arm64' && '-arm' || '' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -845,26 +853,32 @@ jobs:
       - name: Set out the package
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          artifact-ids: ${{ needs.linux-package.outputs.amd64 }}
+          artifact-ids: ${{ needs.linux-package.outputs[matrix.arch] }}
           path: package
           merge-multiple: true
 
       - name: Set out the one whose application was taken over
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: taken-linux-amd64
+          name: taken-linux-${{ matrix.arch }}
           path: taken
 
       - name: Set out the homes
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: homes-amd64
+          name: homes-${{ matrix.arch }}
           path: homes
 
       - name: Set up what the proof is driven by
         run: |
           set -euo pipefail
           npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
+          # GitHub's machine for arm64 comes without Chrome.
+          if [ ! -d /opt/google/chrome ]; then
+            scripts/ci/retry.sh curl -sSfL -o chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_arm64.deb
+            scripts/ci/retry.sh sudo apt-get update
+            scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends ./chrome.deb
+          fi
           zstd -dc homes/image.tar.zst | docker load
           tar -xf homes/locus-bins.tar
           # Ubuntu keeps user namespaces from a program in a container, by which
@@ -874,15 +888,17 @@ jobs:
       - name: Test it as its person uses it
         env:
           RELEASE_BOOT_IMAGE: cyfr:ci
-        run: node tests/prism-app-proof/proof.mjs package/*.deb taken/taken.deb pictures
+          SCREEN: ${{ matrix.screen }}
+        run: node tests/prism-app-proof/proof.mjs package/*.deb taken/taken.deb pictures "--$SCREEN"
 
       - name: Set the pictures aside
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pictures-linux-amd64
+          name: pictures-linux-${{ matrix.arch }}-${{ matrix.screen }}
           path: pictures
           retention-days: ${{ env.KEPT_DAYS }}
+
   packages:
     name: What a release has of it
     needs: [web, mac-sign, mac-check, mac-proof, windows-sign, windows-check, windows-proof, linux-package, linux-check, linux-proof]
