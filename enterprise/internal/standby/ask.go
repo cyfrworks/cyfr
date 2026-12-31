@@ -140,7 +140,7 @@ func (e *Standbys) left(ctx context.Context, row store.Stand, there []string) (s
 	}
 	yet := fmt.Sprintf("the node %s has not deleted its copy yet, which may have what opens the home. It does so by itself once it hears of this, if it can. ", row.Node)
 	if _, err := e.Rows.Trusted(row.Node); errors.Is(err, store.ErrUntrusted) {
-		return yet + "It is not trusted here, and what it says is not heard: `cyfr-hostd standby list`, typed there, says what it waits for, and what ends that", nil
+		return fmt.Sprintf("the node %s is not trusted here, and nothing more is heard here of its copy, which may have what opens the home. It goes by itself once that machine is back, and has heard that this node has the home. Where it does not, `cyfr-hostd standby list`, typed there, says why, and what ends that", row.Node), nil
 	} else if err != nil {
 		return "", err
 	}
@@ -158,9 +158,9 @@ func (e *Standbys) left(ctx context.Context, row store.Stand, there []string) (s
 // what it has yet where that takes longer than its operator waits. One that is not trusted here is not
 // waited for: it is not heard, and is no node of this one's any more.
 func (e *Standbys) gone(ctx context.Context, row store.Stand) string {
-	until := time.Now().Add(e.Answers)
+	until, ends := time.Now().Add(e.Answers), ". `cyfr-hostd standby list` says so here until it has, or until `cyfr-hostd node untrust` of that machine, as where it is gone for good"
 	if _, err := e.Rows.Trusted(row.Node); errors.Is(err, store.ErrUntrusted) {
-		until = time.Now()
+		until, ends = time.Now(), "" // Nor does the list say anything of it (reads).
 	}
 	for {
 		there, err := e.box.List(ctx)
@@ -176,7 +176,7 @@ func (e *Standbys) gone(ctx context.Context, row store.Stand) string {
 		}
 		wait := time.After(min(e.Looks, time.Second))
 		if !time.Now().Before(until) {
-			return yet + ". `cyfr-hostd standby list` says so here until it has, or until `cyfr-hostd node untrust` of that machine, as where it is gone for good"
+			return yet + ends
 		}
 		select {
 		case <-wait:

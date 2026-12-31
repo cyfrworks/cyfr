@@ -4,15 +4,19 @@
 package transfer
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -700,6 +704,74 @@ func TestLine8AHomeThatWasToComeHereDoes(t *testing.T) {
 	}
 }
 
+// The home came, and was open here, and another node stands by for it since, which has what its teller
+// kept last. Put back to before it had opened here it does not open by itself: that would have the
+// other one stand by no more. It is had there, or this node's operator ends the transfer.
+func TestLine8AHomeThatAnotherNodeStandsByForSinceDoesNotOpen(t *testing.T) {
+	t.Parallel()
+	// Either its keys had come, or it had told the key that they came by since, and what the other
+	// node sent is there still: that one is off since it handed the home over.
+	for name, has := range map[string]bool{"its keys had come": true, "it waited for them": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := two(t)
+			was := a.is(host)
+			fault := filepath.Join(b.root, "homes", home, "home", "fault")
+			free := holds(bucket, points["draining"].refuses)
+			id := begins(t, a, b, home, false)
+			a.comes(id, store.TransferDraining)
+			eventually(t, "it has made its key", func() bool { return b.transfer(id).KID != "" }, b)
+			var back func()
+			if has {
+				if err := os.WriteFile(fault, []byte("end-opened"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				free()
+				b.comes(id, store.TransferClaimed)
+				b.stops()
+				if err := os.Remove(fault); err != nil {
+					t.Fatal(err)
+				}
+				back = b.backup()
+				arrives(t, bucket, a, b, home, id, was)
+			} else {
+				back = b.backup()
+				free()
+				holds(bucket, puts(claimed))
+				b.comes(id, store.TransferClaimed)
+				a.stops()
+				bucket.Breaks(nil)
+				b.comes(id, store.TransferDone)
+				b.is(host)
+			}
+			b.stops()
+			at, other := "group/homes/"+home+"/claim", strings.Repeat("0c", 16)
+			claim := claimOf(t, bucket, home)
+			claim.Standby = other
+			text, err := json.Marshal(claim)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bucket.Put(at, text)
+			back()
+			b.says(id, "The node "+other+" stands by", "standby takeover "+home+"`, typed there", "If that is refused there", "transfer abandon "+id)
+			b.again()
+			b.says(id, "transfer abandon "+id)
+			if now := bucket.Get(at); !bytes.Equal(now, text) || b.state(home) != store.Moving {
+				t.Errorf("its claim is %s, and was %s; the home is %s", now, text, b.state(home))
+			}
+			is := map[bool]string{true: IsBarred, false: Keyless}[has]
+			if told, err := b.Transfers.Abandon(t.Context(), id, false); err != nil || told != is {
+				t.Fatalf("it is told %q, %v", told, err)
+			}
+			// The first node may have all that opens it still, and is off: nothing goes here.
+			if now := bucket.Get(at); !bytes.Equal(now, text) || b.state(home) != store.Barred {
+				t.Errorf("abandoned, its claim is %s, and was %s; the home is %q", now, text, b.state(home))
+			}
+		})
+	}
+}
+
 // The backup is of the moment at which this node had claimed the home, and was ended before the home
 // had answered here once, with a file of its own there. The home has answered since, and gone on. That
 // file is behind by then, and is not what it opens with: it opens by what the object storage has.
@@ -1112,12 +1184,13 @@ func TestAHomeIsNotHandedOverToAKeyThatIsLost(t *testing.T) {
 	free := holds(bucket, offers)
 	id := begins(t, a, b, home, false)
 	a.comes(id, store.TransferShipped)
-	first := a.transfer(id).KID
+	first, claim := a.transfer(id).KID, claimOf(t, bucket, home)
 	back()
 	eventually(t, "it has made another, and told it", func() bool {
 		text := bucket.Get("group/transfers/" + id + "/" + importKey)
 		return text != nil && heard(t, text).Key.KID != first
 	}, b)
+	eventually(t, "no offer from before that is done any more", func() bool { return claimOf(t, bucket, home).Write != claim.Write }, b)
 	free()
 	a.says(id, "another key", "transfer abandon")
 	if claim := claimOf(t, bucket, home); claim.OfferedTo != "" {
@@ -1128,6 +1201,148 @@ func TestAHomeIsNotHandedOverToAKeyThatIsLost(t *testing.T) {
 	}
 	b.comes(id, store.TransferAbandoned)
 	sends(t, bucket, a, b, home)
+}
+
+// The same at the very moment of the offer: the node that hands the home over has heard the first key
+// and its offer is on its way as the other one tells another. Whichever of the two the storage takes
+// first, the home is not handed over to the key that is lost: the offer is not done, or it is given
+// back.
+func TestAHomeIsNotHandedOverToAKeyThatIsLostMeanwhile(t *testing.T) {
+	t.Parallel()
+	for name, offered := range map[string]bool{"before the offer is done": false, "after it": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := two(t)
+			was, back := a.is(host), b.backup()
+			holds(bucket, offers)
+			id := begins(t, a, b, home, false)
+			a.comes(id, store.TransferShipped)
+			first, claim := a.transfer(id).KID, claimOf(t, bucket, home)
+			onItsWay, lets, moves := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			bucket.Breaks(func(r *http.Request) int {
+				text, _ := io.ReadAll(r.Body)
+				r.Body = io.NopCloser(bytes.NewReader(text))
+				switch {
+				case offers(r.Method, r.URL.Path, text):
+					once.Do(func() { close(onItsWay) })
+					<-lets
+				case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/claim"):
+					<-moves
+				}
+				return 0
+			})
+			<-onItsWay
+			back()
+			eventually(t, "it has made another, and told it", func() bool {
+				text := bucket.Get("group/transfers/" + id + "/" + importKey)
+				return text != nil && heard(t, text).Key.KID != first
+			}, b)
+			if offered {
+				close(lets)
+				eventually(t, "the home is offered", func() bool { return claimOf(t, bucket, home).OfferedTo != "" }, a)
+				close(moves)
+				a.comes(id, store.TransferAbandoned)
+				b.comes(id, store.TransferAbandoned)
+			} else {
+				close(moves)
+				for until := time.Now().Add(2 * time.Second); claimOf(t, bucket, home).Write == claim.Write && time.Now().Before(until); {
+					time.Sleep(5 * time.Millisecond)
+				}
+				close(lets)
+				a.says(id, "another key", "transfer abandon")
+				if err := a.givesUp(t.Context(), id); err != nil {
+					t.Fatal(err)
+				}
+				b.comes(id, store.TransferAbandoned)
+			}
+			if now := claimOf(t, bucket, home); now.OfferedTo != "" || now.Owner != a.key.ID() {
+				t.Errorf("its claim is %+v", now)
+			}
+			if is := a.is(host); is.Teller.Keyring != was.Teller.Keyring {
+				t.Errorf("it answers %+v", is)
+			}
+			sends(t, bucket, a, b, home)
+		})
+	}
+}
+
+// The offer is done, and the node that was put back is ended before it has moved the claim, or does
+// not hear that what it told of its other key was kept. The home is handed over meanwhile, to the key
+// that is lost. It is given back all the same, with nothing typed. The key that it made since opens
+// nothing that was sent: nobody is asked for that, and where the other node is off by then it goes too.
+func TestAHomeIsGivenBackByANodeThatWasCutOffAsItToldItsKey(t *testing.T) {
+	t.Parallel()
+	for name, is := range map[string][2]bool{"it is ended in between": {true, false}, "an answer is lost": {false, false}, "it is ended, and the other is off": {true, true}} {
+		ends, off := is[0], is[1]
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := two(t)
+			was, back := a.is(host), b.backup()
+			holds(bucket, offers)
+			id := begins(t, a, b, home, false)
+			a.comes(id, store.TransferShipped)
+			first := a.transfer(id).KID
+			onItsWay, lets, moves := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			var once, lost sync.Once
+			told := func() bool {
+				text := bucket.Get("group/transfers/" + id + "/" + importKey)
+				return text != nil && heard(t, text).Key.KID != first
+			}
+			said := func() bool { return bucket.Get("group/transfers/"+id+"/"+handedOff) != nil }
+			bucket.Breaks(func(r *http.Request) int {
+				text, _ := io.ReadAll(r.Body)
+				r.Body = io.NopCloser(bytes.NewReader(text))
+				switch {
+				case offers(r.Method, r.URL.Path, text):
+					once.Do(func() { close(onItsWay) })
+					<-lets
+				case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/claim"):
+					<-moves
+				case !ends && r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/"+handedOff) && told():
+					// It looks again once the other one has said it.
+					for until := time.Now().Add(5 * time.Second); !said() && time.Now().Before(until); {
+						time.Sleep(time.Millisecond)
+					}
+				}
+				return 0
+			})
+			if !ends {
+				bucket.Loses(func(key string, text []byte) (is bool) {
+					if strings.HasSuffix(key, "/"+importKey) && heard(t, text).Key.KID != first {
+						lost.Do(func() { is = true })
+					}
+					return is
+				})
+			}
+			<-onItsWay
+			back()
+			eventually(t, "it has made another, and told it", told, b)
+			if ends {
+				b.stops()
+			}
+			close(lets)
+			eventually(t, "the home is handed over", said, a)
+			if off {
+				a.stops()
+			}
+			close(moves)
+			if ends {
+				b.starts()
+			}
+			if off {
+				b.comes(id, store.TransferAbandoned)
+				b.gone(home)
+				a.starts()
+			}
+			a.comes(id, store.TransferAbandoned)
+			b.comes(id, store.TransferAbandoned)
+			if is := a.is(host); is.Teller.Keyring != was.Teller.Keyring {
+				t.Errorf("it answers %+v", is)
+			}
+			sends(t, bucket, a, b, home)
+		})
+	}
 }
 
 // Where it is not known whether the claim is moved the key stays, and the same is asked again.
@@ -1221,7 +1436,7 @@ func TestALostHomeIsWhatItIsByNowDuringTheRestoreToo(t *testing.T) {
 			if found, err := a.rows.Held(); err != nil || found.Homes != 1 {
 				t.Fatalf("a restore waits for %+v, %v", found, err)
 			}
-			told, err := Abandons(t.Context(), a.Transfers.Config, id)
+			told, err := Abandons(t.Context(), a.Transfers.Config, id, false)
 			if handed := one.told == ""; told != one.told || handed != errors.Is(err, replica.ErrHanded) || handed != (err != nil) {
 				t.Errorf("it is told %q, %v", told, err)
 			}
@@ -1248,8 +1463,9 @@ func TestALostHomeIsWhatItIsByNowDuringTheRestoreToo(t *testing.T) {
 
 // The home came here, went on being offered to another, and this node ended before it signed that:
 // line 5, on a node whose backup has the home still to come. The operator's word has it be this
-// node's, and be barred, as any that was put back.
-func TestLine5AHomeThatCameSinceAndIsOfferedOn(t *testing.T) {
+// node's, and be barred, as any that was put back. What opened it is not in that backup, and a teller
+// that is started here would make keys of its own: `node unbar` does not open it by those.
+func TestLine5AHomeThatCameSinceOpensByNoKeysMadeNew(t *testing.T) {
 	t.Parallel()
 	bucket, a, b, home := two(t)
 	was := a.is(host)
@@ -1266,15 +1482,129 @@ func TestLine5AHomeThatCameSinceAndIsOfferedOn(t *testing.T) {
 	restores(t, bucket, claim)
 	back()
 	b.says(id, "offers the home to the node", "transfer abandon "+id)
-	if told, err := b.Abandon(t.Context(), id, true); err != nil || told != IsBarred {
+	if told, err := b.Abandon(t.Context(), id, true); err != nil || told != Keyless {
 		t.Errorf("it is told %q, %v", told, err)
 	}
 	if is := b.state(home); is != store.Barred || b.transfer(id).State != store.TransferAbandoned {
 		t.Errorf("it is %s, by %+v", is, b.transfer(id))
 	}
 	b.again()
-	if is, err := b.Unbar(t.Context(), home); err != nil || len(is.Declared) != 1 {
+	if is, err := b.Unbar(t.Context(), home); !errors.Is(err, homes.ErrKeyless) || !strings.Contains(err.Error(), "node unbar") || len(is.Declared) != 0 {
 		t.Errorf("%+v, %v", is, err)
+	}
+	if is := b.state(home); is != store.Barred {
+		t.Errorf("it is %s", is)
+	}
+}
+
+// Both nodes were put back: the home is one's by its claim and by nothing else, and the other has
+// what opens it. The first does not open it by keys made new, and says who may have it. So it is had
+// back there, as it was.
+func TestAHomeThatIsNotUnbarredByKeysMadeNewIsHadBackWhereItWas(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	a.is(host)
+	earlier := a.backup()
+	was := a.is(host)
+	free := holds(bucket, func(method, key string, _ []byte) bool {
+		return method == http.MethodPut && points["draining"].refuses(method, key, nil)
+	})
+	id := begins(t, a, b, home, false)
+	eventually(t, "it has made its key", func() bool { return b.transfer(id).KID != "" }, b)
+	back := b.backup()
+	free()
+	arrives(t, bucket, a, b, home, id, was)
+	back()
+	eventually(t, "it is barred there", func() bool { return b.state(home) == store.Barred }, b)
+	if is, err := b.Unbar(t.Context(), home); !errors.Is(err, homes.ErrKeyless) || len(is.Declared) != 0 {
+		t.Errorf("%+v, %v", is, err)
+	}
+	earlier()
+	id = a.asked(home).ID
+	a.says(id, "does not have the home", "transfer abandon "+id)
+	eventually(t, "the claim has stood still", func() bool { return a.givesUp(t.Context(), id) == nil }, a)
+	if is := a.is(host); is.Teller.Keyring != was.Teller.Keyring {
+		t.Errorf("it answers %+v, and its teller had %q", is, was.Teller.Keyring)
+	}
+}
+
+// jammed is a machine on which nothing of a home goes for as long as it is so: that ends before the first
+// file does.
+type jammed struct {
+	homes.Machine
+	is *atomic.Bool
+}
+
+func (s jammed) Unmake(ctx context.Context, row store.Home, disks bool) error {
+	if s.is.Load() {
+		return errors.New("its groups are there still")
+	}
+	return s.Machine.Unmake(ctx, row, disks)
+}
+
+func (s *side) sticks() (is *atomic.Bool) {
+	is = new(atomic.Bool)
+	s.change = func(config *homes.Config, h *homes.Host) { config.Machine = jammed{h, is} }
+	s.again()
+	return is
+}
+
+// The backup is from when what was here of the home was being taken away, and nothing of it had gone
+// yet: it had gone to another node, or did not come here. The home came since, and is this node's by its
+// claim. What opens it is here by the backup, and is the last. It is barred, and opens by a restore. No
+// home is made at its name in its place.
+func TestAHomeThatCameBackSinceItWasBeingTakenAwayIsBarred(t *testing.T) {
+	t.Parallel()
+	for name, went := range map[string]bool{"it had gone": true, "it had not come": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := two(t)
+			it := map[bool]*side{true: a, false: b}[went]
+			is := it.sticks()
+			was := a.is(host)
+			if went {
+				is.Store(true)
+				begins(t, a, b, home, false)
+			} else {
+				free := holds(bucket, func(method, key string, text []byte) bool {
+					return method == http.MethodPut && strings.HasSuffix(key, "/claim") && bytes.Contains(text, []byte(`"owner":"`+b.key.ID()))
+				})
+				id := begins(t, a, b, home, false)
+				eventually(t, "its keys are there", func() bool { return b.keyring(home) == was.Teller.Keyring }, a, b)
+				is.Store(true)
+				if _, err := b.Abandon(t.Context(), id, false); err == nil {
+					t.Fatal("it is all gone")
+				}
+				free()
+			}
+			left := func() bool {
+				rows, err := it.rows.Homes()
+				return err != nil || slices.ContainsFunc(rows, func(row store.Home) bool { return row.ID == home && row.State == store.Removed })
+			}
+			eventually(t, "it is being taken away", left, a, b)
+			back := it.backup()
+			is.Store(false)
+			it.again() // It would try again later and later.
+			eventually(t, "it is all gone", func() bool { return !left() }, a, b)
+			quiet(t, bucket, a, b)
+			if went {
+				b.is(host)
+				sends(t, bucket, b, a, home)
+			} else {
+				sends(t, bucket, a, b, home)
+			}
+			back()
+			eventually(t, "it is barred", func() bool { return it.state(home) == store.Barred }, it)
+			if _, err := it.Create(t.Context(), host); err == nil {
+				t.Error("another home is made at its name")
+			}
+			if is, err := it.Unbar(t.Context(), home); err != nil || len(is.Declared) != 1 {
+				t.Errorf("%+v, %v", is, err)
+			}
+			if is := it.is(host); is.Teller.Keyring != was.Teller.Keyring {
+				t.Errorf("it answers %+v, and its teller had %q", is, was.Teller.Keyring)
+			}
+		})
 	}
 }
 

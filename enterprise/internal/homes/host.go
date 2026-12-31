@@ -411,7 +411,9 @@ func (h *Host) Quiets(ctx context.Context, root string) error {
 }
 
 // OnDisk is where there is something of homes under the hosting root, by what is on the disk
-// alone. kept is where a home keeps something in the node's Locus, or empty where it does
+// alone. Whatever else is beside a home's two folders is there too, as the one for their sockets:
+// that is held against the users that the home has once another hostd.db is in the place of this one
+// (check). kept is where a home keeps something in the node's Locus, or empty where it does
 // not. That is the home's own where the home was ever open here. Of one that this node only
 // stands by for it is for the other node to say.
 func OnDisk(root string, kept func(store.Home) (string, error)) (parts []Part, err error) {
@@ -428,12 +430,21 @@ func OnDisk(root string, kept func(store.Home) (string, error)) (parts []Part, e
 				return nil, err
 			}
 		}
+		all, err := os.ReadDir(row.Folder)
+		if err != nil {
+			return nil, err
+		}
+		for _, one := range all {
+			if path := filepath.Join(row.Folder, one.Name()); path != part.Home && path != part.Teller {
+				part.Rest = append(part.Rest, path)
+			}
+		}
 		if !(*Host)(nil).Lacks(row) {
 			if part.Kept, err = kept(row); err != nil {
 				return nil, err
 			}
 		}
-		if part.Home != "" || part.Teller != "" || part.Kept != "" {
+		if part.Home != "" || part.Teller != "" || part.Kept != "" || part.Rest != nil {
 			parts = append(parts, part)
 		}
 	}

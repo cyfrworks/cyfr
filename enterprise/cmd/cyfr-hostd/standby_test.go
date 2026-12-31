@@ -375,6 +375,36 @@ func TestANodeStandsByOnceATransferToItIsOver(t *testing.T) {
 	b.ends(b.terminate)
 }
 
+// hasBack has the home be had back at root, from which it was taken over, by what its operator types:
+// the node that did has nothing that opens it any more, and says so.
+func hasBack(t *testing.T, root, home string) {
+	t.Helper()
+	eventually(t, "it hears that the home was taken over", func() bool { return standsBy(t, root).State == "taken" })
+	types(t, root, "node", "unbar", home)
+	id := ""
+	eventually(t, "it can be had back", func() bool {
+		var all []struct{ ID, State, Why string }
+		if err := json.Unmarshal([]byte(does(t, root, "transfer", "list", "--json")), &all); err != nil {
+			t.Fatal(err)
+		}
+		for _, one := range all {
+			if one.State != "done" && one.State != "abandoned" && strings.Contains(one.Why, "transfer abandon") {
+				id = one.ID
+			}
+		}
+		return id != ""
+	})
+	for until := time.Now().Add(40 * time.Second); ; time.Sleep(time.Second) {
+		_, said, exit := types(t, root, "transfer", "abandon", id)
+		if exit == operator.Done {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal(said)
+		}
+	}
+}
+
 // A standby that was cleared stuck halfway as a backup was made: a folder of the home's could not be
 // deleted. That was mended, the node stood by again and took the home over, and is put back. Its
 // operator types what its lists name, and nothing that object storage has of the home goes by that:
@@ -435,32 +465,101 @@ func TestAHomeStaysWhereItsNodeIsPutBackToAClearThatWasStuck(t *testing.T) {
 		t.Fatalf("its claim is %+v", claim)
 	}
 	a = must(t, first, args...)
-	eventually(t, "the first node hears of it", func() bool { return standsBy(t, first).State == "taken" })
-	types(t, first, "node", "unbar", home)
-	id := ""
-	eventually(t, "it can be had back", func() bool {
-		var all []struct{ ID, State, Why string }
-		if err := json.Unmarshal([]byte(does(t, first, "transfer", "list", "--json")), &all); err != nil {
-			t.Fatal(err)
-		}
-		for _, one := range all {
-			if one.State != "done" && one.State != "abandoned" && strings.Contains(one.Why, "transfer abandon") {
-				id = one.ID
-			}
-		}
-		return id != ""
-	})
-	for until := time.Now().Add(40 * time.Second); ; time.Sleep(time.Second) {
-		_, said, exit := types(t, first, "transfer", "abandon", id)
-		if exit == operator.Done {
-			break
-		}
-		if time.Now().After(until) {
-			t.Fatal(said)
-		}
-	}
+	hasBack(t, first, home)
 	if is, status := a.ask("home.example"); status != http.StatusOK || is.Home != home {
 		t.Errorf("it answers %d as %+v; the home is %s", status, is, stateOf(t, first, home))
+	}
+	a.ends(a.terminate)
+	b.ends(b.terminate)
+}
+
+// The node that stands by is put back to before what the home's teller keeps had come to it, after it
+// took the home over. No command has it open the home there, by keys that a teller made for itself.
+// The home's first node has it back, with the keys it had.
+func TestAHomeIsNotOpenedByANodeWithoutItsKeys(t *testing.T) {
+	t.Parallel()
+	withoutItsKeys(t, func(root string, _ bool, more ...string) *daemon { return must(t, root, more...) }, func(root string) string {
+		id, _ := creates(t, root, "home.example")
+		return id
+	})
+}
+
+// The same with the real programs. The real teller does make keys where it finds nothing.
+func TestAHomeOfTheRealProgramsIsNotOpenedWithoutItsKeys(t *testing.T) {
+	t.Parallel()
+	groups := map[string]string{}
+	withoutItsKeys(t, func(root string, other bool, more ...string) *daemon {
+		if _, is := groups[root]; !is {
+			groups[root] = apart(t, root)
+		}
+		if other {
+			more = append(more, "--first-user", "52000", "--last-user", "52999")
+		}
+		return realIn(t, groups[root], root, more...)
+	}, func(root string) string { return makes(t, root, "home.example") })
+}
+
+func withoutItsKeys(t *testing.T, starts func(root string, other bool, more ...string) *daemon, makes func(root string) string) {
+	t.Helper()
+	bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+	args, _ := keeps(t, first, bucket)
+	others, _ := keeps(t, second, bucket)
+	a, b := starts(first, false, args...), starts(second, true, others...)
+	home := makes(first)
+	a.reaches("home.example")
+	keyring := func(root string) string {
+		text, err := os.ReadFile(filepath.Join(root, "homes", home, "teller", "keyring.json"))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		return string(text)
+	}
+	was := keyring(first)
+	to := knows(t, first, second)
+	knows(t, second, first)
+	does(t, first, "home", "replicate", home)
+	bucket.Breaks(func(r *http.Request) int {
+		if r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/bundle") {
+			return http.StatusServiceUnavailable
+		}
+		return 0
+	})
+	does(t, first, "standby", "set", home, "--to", to)
+	a.reaches("home.example")
+	eventually(t, "it stands by, and has nothing yet", func() bool {
+		_, err := os.Lstat(filepath.Join(second, "homes", home, "incoming", "import.json"))
+		is := standsBy(t, second)
+		return err == nil && is.State == "standing" && is.Keys != "current"
+	})
+	b.ends(b.terminate)
+	puts := copied(t, second)
+	b = starts(second, true, others...)
+	bucket.Breaks(nil)
+	current(t, first, second)
+	a.ends(a.terminate)
+	takesOver(t, second, home, time.Now())
+	b.ends(b.terminate)
+	puts()
+	b = starts(second, true, others...)
+	types(t, second, "node", "unbar") // No home is held, and the trust in the other node is.
+	b.ends(b.terminate)
+	b = starts(second, true, others...)
+	eventually(t, "it is listed", func() bool { return strings.Contains(standsBy(t, second).Why, "what opens the home") })
+	refuses(t, second, "what opens the home", "standby", "takeover", home)
+	if keyring(second) != "" {
+		t.Error("its teller has made keys of its own")
+	}
+	does(t, second, "standby", "clear", home)
+	if is := stateOf(t, second, home); is != "" {
+		t.Errorf("it is listed as %s", is)
+	}
+	a = starts(first, false, args...)
+	hasBack(t, first, home)
+	if !a.reaches("home.example") {
+		t.Errorf("it does not open; the home is %s", stateOf(t, first, home))
+	}
+	if is := keyring(first); is == "" || is != was {
+		t.Errorf("its teller has other keys than it had")
 	}
 	a.ends(a.terminate)
 	b.ends(b.terminate)

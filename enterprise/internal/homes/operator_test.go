@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/control"
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/restored"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
@@ -881,6 +882,60 @@ func TestAHomeIsDeclaredOnlyIfItIsThisNodesByItsClaim(t *testing.T) {
 		b.machine.asks = func(_ context.Context, home store.Home) (string, error) { return "rst_" + home.ID, nil }
 		if is, err := b.node.Unbar(t.Context()); err != nil || len(is.Declared) != 1 || !is.Unasked {
 			t.Errorf("with nobody to ask: %+v, %v", is, err)
+		}
+	})
+}
+
+// A node that was put back whole has homes that open, one that nothing here opens, and one whose restore
+// cannot be declared. Without a name all that can be are declared, wherever the two come among them. The
+// one stays barred, and no restore waits for it; the other is named, and waits. By its name the one is
+// refused.
+func TestOneHomeHoldsUpNoOtherAsAllAreDeclared(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var rows []store.Home
+		for _, id := range []string{"1", "2", "3", "4", "5"} {
+			rows = append(rows, store.Home{ID: id, Host: "at" + id + ".example", State: store.Barred, Held: true, Replicated: true})
+		}
+		b := with(t, rows, lives)
+		b.machine.stored = func() (Stored, error) { return Stored{}, nil }
+		asked := ""
+		b.machine.whose = func(home store.Home) (restored.Is, error) {
+			asked = home.ID
+			return restored.Is{What: restored.Ours, Claimed: true, Why: "it is here"}, nil
+		}
+		b.machine.custody = func(_ context.Context, what string) error {
+			if what == "custody" && asked == "1" {
+				return ErrKeyless
+			}
+			return nil
+		}
+		b.machine.asks = func(_ context.Context, home store.Home) (string, error) {
+			if home.ID == "3" {
+				return "", errors.New("it is damaged")
+			}
+			return "rst_" + home.ID, nil
+		}
+		is, err := b.node.Unbar(t.Context())
+		if want := []Declared{{"2", "rst_2"}, {"4", "rst_4"}, {"5", "rst_5"}}; !slices.Equal(is.Declared, want) || !slices.Equal(is.Keyless, []string{"1"}) {
+			t.Errorf("%+v", is)
+		}
+		if err == nil || err.Error() != "3: it is damaged" {
+			t.Errorf("it fails by %v", err)
+		}
+		for id, held := range map[string]bool{"1": false, "3": true} {
+			if home := b.node.all[id]; home.now() != store.Barred || home.isHeld() != held {
+				t.Errorf("%s is %s, held: %t", id, home.now(), home.isHeld())
+			}
+		}
+		if is, err := b.node.Unbar(t.Context(), "1"); !errors.Is(err, ErrKeyless) || len(is.Keyless) != 0 {
+			t.Errorf("%+v, %v", is, err)
+		}
+		// Where the object storage does not answer it is not asked for each of them.
+		b = with(t, rows, lives)
+		times := 0
+		b.machine.whose = func(store.Home) (restored.Is, error) { times++; return restored.Is{}, replica.ErrSilent }
+		if is, err := b.node.Unbar(t.Context()); !errors.Is(err, replica.ErrSilent) || len(is.Declared) != 0 || times != 1 {
+			t.Errorf("%+v, %v, asked %d times", is, err, times)
 		}
 	})
 }
