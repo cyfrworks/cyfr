@@ -5,7 +5,8 @@
 // over a host that says what this proof has it say: it hands over its
 // channel first, a card is pressed by a mouse and by keys and answers once
 // and not before the host's guard is over, a page keeps what was typed in
-// it, and all of it is laid out in the app's window.
+// it, the kernel's own forms read and call their home by the host, and all
+// of it is laid out in the app's window.
 //
 //   node build.mjs && node test/system.mjs [FOLDER FOR PICTURES]
 
@@ -15,10 +16,13 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { browser, proof } from "./browser.mjs";
+import { ANSWERS, HELD } from "../kernel/test/held.ts";
+import { reads } from "../kernel/test/stub-roster.ts";
+import { browser, proof, until } from "./browser.mjs";
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 const { homes, exchanges, pages } = JSON.parse(await readFile(at("../../../contracts/vectors/system_port.json"), "utf8"));
+const { intake } = JSON.parse(await readFile(at("../../../contracts/vectors/teller_intake.json"), "utf8"));
 const [alice] = homes;
 const card = exchanges[0].steps[0].card;
 const PAGE = /^http:\/\/127\.0\.0\.1:\d+\/system\.html$/;
@@ -48,7 +52,8 @@ async function run(keep, pictures) {
   const page = keep(await browser());
   const call = (fn, ...args) => page.call(PAGE, fn, ...args);
   const says = (message) => call((message) => window.host.says(message), message);
-  const asked = () => call(() => window.host.asked.map(([command, { message }]) => [command, message && JSON.parse(message)]));
+  /** What the document said since it handed over its channel. */
+  const asked = () => call(() => window.host.asked.slice(1).map(([command, { message }]) => [command, JSON.parse(message)]));
   let shots = 0;
   const picture = async (name) => {
     // What is laid out for a window of its own is as wide as it, and nothing of it is beyond its edge.
@@ -79,12 +84,12 @@ async function run(keep, pictures) {
   await picture("card-held");
   await sleep(450);
   await press("Allow once");
-  assert.equal((await asked()).length, 1, "the host's guard is not over");
+  assert.deepEqual(await asked(), [], "the host's guard is not over");
   await says({ t: "arm", token: "one" });
   await picture("card");
   await press("Allow once");
   await press("Allow once");
-  assert.deepEqual((await asked()).slice(1), [["system_verdict", { t: "verdict", verdict: "allow_once", token: "one" }]]);
+  assert.deepEqual(await asked(), [["system_verdict", { t: "verdict", verdict: "allow_once", token: "one" }]]);
   await says({ t: "close", token: "one", why: "replaced" });
   await says({ t: "card", showing: { token: "two", seq: 2, home: alice }, card: { ...card, title: "Another" } });
   await arms("two");
@@ -116,8 +121,56 @@ async function run(keep, pictures) {
   }
   await press("Try again");
   assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "sign_in", act: { start: {} } }, token: "sign-in-3" }]);
+  step("each step of a sign-in is shown in the app's window");
+
+  const answers = {
+    ...HELD,
+    "system.answers": { answers: { answers: ANSWERS, more: false } },
+    "vault.intake": { intake: { home: "abcdefghijklmnop", athanor: "ath_01a09fee-045b-770b-b745-a62792bb8798", ...intake } },
+    "shared_thread.everyone": reads("shared_thread.everyone", {}),
+    "shared_thread.list": { threads: { more: false, threads: [] } },
+    "athanor.get": reads("athanor.get", {}),
+  };
+  const credential = { entry: "ent_01a09fee-045b-770b-b745-a62792bb8798", name: "OpenAI", kind: "api_key", hosts: ["api.openai.com"], state: "live", shareable: "now", disclosable: false, revision: 1 };
+  /** Shows a form of the home's, answers what it asks as it asks, and resolves once `shown` stands there. */
+  let answered = (await asked()).length;
+  const answer = async (more = {}) => {
+    for (const [, { t, token, id, op }] of (await asked()).slice(answered)) {
+      answered++;
+      if (t === "call") await says({ t: "ret", token, id, ok: { ...answers, ...more }[op] ?? { done: {} } });
+    }
+  };
+  const opens = async (form, shown, more = {}) => {
+    const token = `form-${form}`;
+    await says({ t: "page", showing: { token, seq: 20, home: alice }, page: { page: "form", form, accounts: "accounts.example" } });
+    await until(`the form ${form}`, async () => (await answer(more), await call((shown) => document.querySelector("dialog[open]").innerText.includes(shown), shown)));
+    await arms(token);
+    await sleep(450);
+    await picture(`form-${form}`);
+    return token;
+  };
+  const secret = await opens("secret", "Add a credential");
+  const fills = (label, text) => call((label) => [...document.querySelectorAll("dialog[open] label")].find((made) => made.innerText.startsWith(label)).querySelector("input").focus(), label).then(() => page.type(text));
+  await fills("Name", "Mine");
+  await fills("Secret", "sk-typed-here");
+  await fills("Hosts it may", "api.example.com\n");
+  await until("the sealed secret", async () => (await answer(), (await asked()).some(([, { op }]) => op === "vault.put")));
+  const sent = await asked();
+  assert.deepEqual(sent.find(([, { op }]) => op === "vault.put")[1].args.sealed.kid, intake.kid);
+  assert.equal(JSON.stringify(sent).includes("sk-typed-here"), false, "the host is never handed what was typed");
+  await until("the form's end", async () => (await answer(), (await asked()).at(-1)[1].t === "closed"));
+  assert.equal((await asked()).at(-1)[1].token, secret);
+  step("a credential is typed, sealed in the page itself, and handed to the host sealed");
+
+  await opens("pair", "takes a Chat bot token", { "vault.list": { entries: { more: false, entries: [{ ...credential, name: "Bot", kind: "chat" }] } } });
+  await opens("share", "One person", { "vault.list": { entries: { more: false, entries: [credential] } } });
+  await opens("security", "Sign out of this app");
+  await says({ t: "page", showing: { token: "works", seq: 30, home: alice }, page: { page: "works", lost: false } });
+  await picture("works");
+  await says({ t: "page", showing: { token: "done", seq: 31, home: alice }, page: { page: "form", form: "security", accounts: "accounts.example", done: { op: "invitation.create", args: { label: "Sam" }, title: "Invite Sam", ok: { invited: { code: "K7Q2M", expires_at: Date.UTC(2027, 0, 7) } } } } });
+  await picture("invited");
   assert.deepEqual(await call(() => window.host.refused), [], "nothing the document does is against its policy");
-  step("each step of a sign-in is shown in the app's window, and the document's policy refuses none of it");
+  step("each of the kernel's forms fits the app's window, and the document's policy refuses none of it");
 }
 
 await proof((keep) => run(keep, process.argv[2]));
