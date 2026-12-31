@@ -664,6 +664,7 @@ fn the_shell_carries_out_what_the_host_decides() {
         );
     }
     assert!(DOCUMENT_START.contains("writable: false, configurable: false"));
+    assert!(DOCUMENT_START.contains("addEventListener(\"contextmenu\""));
     // What an engine asks leave for is refused in both, and nobody is asked.
     assert!(windows.contains(".on_permission_request(|_, _| PermissionResponse::Deny)"));
     // Each engine is told before the page is left open. What of it shows on a

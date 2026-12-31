@@ -38,6 +38,18 @@ const TRIES: &[Try] = &[
         "nothing offered to who types lies over what CYFR asks",
         nothing_offered,
     ),
+    (
+        "the engine's menu comes on words that are selected and not beside them",
+        no_menu_but_for_words,
+    ),
+    (
+        "no list that a script opens lies over what CYFR asks",
+        no_list_by_a_script,
+    ),
+    (
+        "no list of a press that waited lies over what CYFR asks",
+        no_list_that_waited,
+    ),
     ("a list of CYFR's own opens as it asks", its_own_list),
     #[cfg(target_os = "macos")]
     ("no day of a page's lies over what CYFR asks", no_day),
@@ -134,7 +146,7 @@ fn no_window_to_pick_files(app: &AppHandle) {
     let before = on_screen(id());
     press(app, MAIN);
     until("the press is the page's", || {
-        heard(app).contains("pointerdown")
+        heard(app, MAIN).contains("pointerdown")
     });
     sleep(NEVER);
     assert_eq!(since(&before), [""; 0]);
@@ -258,12 +270,12 @@ fn nothing_while_cyfr_asks(app: &AppHandle) {
     press(app, MAIN);
     hand(&["key"]);
     sleep(NEVER);
-    assert_eq!(heard(app), "[]");
+    assert_eq!(heard(app, MAIN), "[]");
     close(app, SYSTEM);
     press(app, MAIN);
     hand(&["key"]);
     until("they are the page's again", || {
-        heard(app) == r#"["pointerdown","keydown"]"#
+        heard(app, MAIN) == r#"["pointerdown","keydown"]"#
     });
 }
 
@@ -287,7 +299,7 @@ fn no_pointer_kept(app: &AppHandle) {
     );
     press(app, MAIN);
     sleep(NEVER);
-    assert_eq!(heard(app), r#"["pointerdown"]"#);
+    assert_eq!(heard(app, MAIN), r#"["pointerdown"]"#);
 }
 
 /// WebKit would ask its person by a menu of its own beside the pointer, for a
@@ -324,7 +336,7 @@ fn nothing_copied(app: &AppHandle) {
     press(app, MAIN);
     sleep(NEVER);
     assert_eq!(since(&before), [""; 0]);
-    assert_eq!(heard(app), r#"["pointerdown"]"#);
+    assert_eq!(heard(app, MAIN), r#"["pointerdown"]"#);
 }
 
 fn no_list(app: &AppHandle) {
@@ -367,10 +379,82 @@ fn nothing_offered(app: &AppHandle) {
          }, 30)",
     );
     open(app, SYSTEM);
-    let most = Instant::now() + NEVER * 2;
-    while Instant::now() < most {
-        assert_eq!(since(&before).len(), 1, "{:?}", since(&before));
+    only_cyfr(&before, NEVER * 2);
+}
+
+fn no_menu_but_for_words(app: &AppHandle) {
+    open(app, MAIN);
+    shows(app, MAIN, "div", "it.style.background = 'white';");
+    let before = on_screen(id());
+    press_with(app, MAIN, "menu");
+    sleep(NEVER);
+    assert_eq!(since(&before), [""; 0]);
+    says(
+        app,
+        MAIN,
+        "it.style.font = '40px/40px monospace';
+         it.textContent = 'words '.repeat(400);
+         getSelection().selectAllChildren(it)",
+    );
+    press_with(app, MAIN, "menu");
+    until("its menu", || !since(&before).is_empty());
+}
+
+/// WebKit opens a list on a Mac for an event that a page makes itself. This one
+/// goes on making them, and its person presses what CYFR asks meanwhile.
+fn no_list_by_a_script(app: &AppHandle) {
+    open(app, MAIN);
+    shows(
+        app,
+        MAIN,
+        "select",
+        "for (let i = 0; i < 9; i++) it.append(new Option(`line ${i}`));",
+    );
+    let before = on_screen(id());
+    open(app, SYSTEM);
+    says(
+        app,
+        MAIN,
+        "setInterval(() => {
+             for (const type of ['mousedown', 'mouseup', 'click']) {
+                 it.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
+             }
+         }, 50)",
+    );
+    for _ in 0..3 {
+        only_cyfr(&before, NEVER * 2);
+        press(app, SYSTEM);
     }
+    assert!(heard(app, SYSTEM).contains("pointerdown"));
+    // Nor is anything chosen by it.
+    assert_eq!(asks(app, MAIN, "it.value").as_deref(), Some(r#""line 0""#));
+}
+
+/// The page is busy as it is pressed again and again, and hands the presses on
+/// one by one once CYFR asks. The last opens its list.
+fn no_list_that_waited(app: &AppHandle) {
+    const PRESSES: usize = 14;
+    open(app, MAIN);
+    shows(
+        app,
+        MAIN,
+        "select",
+        &format!(
+            "for (let i = 0; i < 9; i++) it.append(new Option(`line ${{i}}`));
+             let nth = 0;
+             it.addEventListener('mousedown', (event) => {{
+                 const until = Date.now() + (nth++ ? 90 : 5000);
+                 while (Date.now() < until);
+                 if (nth < {PRESSES} - 1) event.preventDefault();
+             }}, true);"
+        ),
+    );
+    let before = on_screen(id());
+    for _ in 0..PRESSES {
+        press(app, MAIN);
+    }
+    open(app, SYSTEM);
+    only_cyfr(&before, NEVER * 4);
 }
 
 fn its_own_list(app: &AppHandle) {
@@ -389,8 +473,6 @@ fn its_own_list(app: &AppHandle) {
     {
         press(app, SYSTEM);
         until("it is closed", || since(&before).is_empty());
-        // Once the page that is held has answered.
-        sleep(NEVER);
         // WebKit says what is in a page only once somebody has asked for it.
         until("a list to read", || {
             !hand(&["reads", &id().to_string()]).is_empty()
@@ -478,6 +560,15 @@ fn nothing_lies_over(app: &AppHandle, opens: impl Fn(&AppHandle)) -> BTreeSet<St
         !since(&before).is_empty()
     });
     before
+}
+
+/// Looks for as `long` whether anything stands beside the window CYFR asks in.
+fn only_cyfr(before: &BTreeSet<String>, long: Duration) {
+    let until = Instant::now() + long;
+    while Instant::now() < until {
+        let seen = since(before);
+        assert_eq!(seen.len(), 1, "{seen:?}");
+    }
 }
 
 /// Has CYFR ask for as `long`, and nothing be beside its window by then.
@@ -583,9 +674,9 @@ fn says(app: &AppHandle, label: &str, script: &str) {
     assert_eq!(done.as_deref(), Some(r#""done""#));
 }
 
-/// What the application's page heard of its person.
-fn heard(app: &AppHandle) -> String {
-    asks(app, MAIN, "globalThis.heard").expect("it answers")
+/// What the page of `label` heard of its person.
+fn heard(app: &AppHandle, label: &str) -> String {
+    asks(app, label, "globalThis.heard").expect("it answers")
 }
 
 fn until(what: &str, is: impl Fn() -> bool) {

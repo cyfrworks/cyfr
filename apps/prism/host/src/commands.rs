@@ -161,6 +161,10 @@ pub fn admitted(
 /// screen, a picture that floats over every window, or a pointer that is kept
 /// from its person.
 ///
+/// The engine's own menu comes only where one types and on what is selected, to
+/// cut, copy and paste. Elsewhere it would offer to go back or to load the page
+/// anew, which are no steps of the app's.
+///
 /// WebKit does not run it in the empty document that stands in a frame until
 /// the frame's own has come, or for good where the policy keeps that out. So
 /// there each of these is the engine's to refuse too (prism.md §5.3).
@@ -200,7 +204,14 @@ pub const DOCUMENT_START: &str = r#"for (const [of, name, value] of [
   [Navigator.prototype, "usb", undefined],
 ]) {
   Object.defineProperty(of, name, { value, writable: false, configurable: false });
-}"#;
+}
+addEventListener("contextmenu", (event) => {
+  const [at] = event.composedPath();
+  const types = "textarea, input:not([type=button], [type=checkbox], [type=color], [type=file], [type=radio], [type=range], [type=submit])";
+  const selected = getSelection()?.rangeCount ? [...getSelection().getRangeAt(0).getClientRects()] : [];
+  const isOn = ({ left, right, top, bottom }) => left <= event.clientX && event.clientX <= right && top <= event.clientY && event.clientY <= bottom;
+  if (!at.isContentEditable && !at.matches?.(types) && !selected.some(isOn)) event.preventDefault();
+}, true);"#;
 
 #[cfg(test)]
 mod tests {

@@ -57,7 +57,7 @@ private let pressed: NSEvent.EventTypeMask = [
 /// The window that asks, by its address, or 0.
 @MainActor private var asks: UInt = 0
 
-/// When the window that asks was last pressed, as events tell the time.
+/// When the window that asks was last pressed for a menu, as events tell the time.
 @MainActor private var pressedAt: TimeInterval = 0
 
 /// The list or the menu that is open in the program. AppKit runs a loop of its
@@ -65,66 +65,67 @@ private let pressed: NSEvent.EventTypeMask = [
 /// what is pressed there.
 @MainActor private var menu: NSMenu?
 
-/// How many answers in a row the page that is held still owes, each at once,
-/// before nothing it was pressed for is to come any more.
-@MainActor private var owes = 0
+/// What was taken out of one that goes, for as long as it is open.
+@MainActor private var taken: [NSMenuItem] = []
 
-/// Asks the pages that are held until they owe nothing. A page answers after what
-/// it was pressed for before, and one that keeps itself busy answers late. WebKit
-/// hands it the next press of its person's only then, so once is not enough.
-@MainActor private func settle(_ asking: UInt) {
-  guard asks == asking, owes > 0 else { return }
-  let held = NSApplication.shared.windows.filter { address($0) != asking }
-  var views = held.compactMap(\.contentView)
-  var page: WKWebView?
-  while let view = views.popLast(), page == nil {
-    page = view as? WKWebView
+/// Whether a list is open that belongs to a page in `window`. WebKit says so to
+/// nobody, but lays a plain view into the web view that a list is opened from, for
+/// as long as it is open.
+@MainActor private func hasListOpen(_ window: NSWindow) -> Bool {
+  var views = [window.contentView].compactMap { $0 }
+  while let view = views.popLast() {
+    if view is WKWebView, view.subviews.contains(where: { type(of: $0) == NSView.self }) {
+      return true
+    }
     views += view.subviews
   }
-  guard let page else {
-    owes = 0
-    return
-  }
-  // What WebKit has for everybody lends the page a press of its person's with it.
-  let runs = NSSelectorFromString("_evaluateJavaScriptWithoutUserGesture:completionHandler:")
-  guard page.responds(to: runs) else { return }
-  let asked = ProcessInfo.processInfo.systemUptime
-  let answered: @convention(block) (Any?, NSError?) -> Void = { _, _ in
-    MainActor.assumeIsolated {
-      let isAtOnce = ProcessInfo.processInfo.systemUptime - asked < 0.1
-      guard asks == asking else { return }
-      owes = isAtOnce ? owes - 1 : answers
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-        MainActor.assumeIsolated { settle(asking) }
-      }
-    }
-  }
-  page.perform(runs, with: "0", with: answered)
+  return false
 }
 
-private let answers = 5
+/// Whether the menu that begins now is the window's that asks: a list that is
+/// opened from its page alone, by whatever asks for one, or what a press for a
+/// menu there brings a moment later. A page's script needs no press for a list.
+/// Should WebKit lay no such view there one day, or always one, no list is taken
+/// for the asking window's: its own goes then too, and none of a page's stays.
+@MainActor private func isOfWhatAsks() -> Bool {
+  let (its, others) = (NSApplication.shared.windows).reduce(into: (false, false)) { has, window in
+    guard hasListOpen(window) else { return }
+    if address(window) == asks { has.0 = true } else { has.1 = true }
+  }
+  let isPressed = ProcessInfo.processInfo.systemUptime - pressedAt < 1
+  pressedAt = 0
+  return !others && (its || isPressed)
+}
 
 /// Has a list or a menu go that opens while a window asks and is not that
-/// window's. AppKit does not say whose it is, and a page may have WebKit open one
-/// long after the press it is for. So one is taken for the asking window's where
-/// that was pressed a moment ago, once for each press, and in any case once the
-/// page that is held owes nothing: a screen reader presses by no event. The
-/// program's own menu says nothing of a page's, and has what copies and pastes.
+/// window's. The program's own menu says nothing of a page's, and has what copies
+/// and pastes.
 @MainActor private let hearsOfMenus: Void = {
   let center = NotificationCenter.default
   center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { told in
     nonisolated(unsafe) let opened = told.object as? NSMenu
     MainActor.assumeIsolated {
       menu = opened
-      let isIts = ProcessInfo.processInfo.systemUptime - pressedAt < 1
-      pressedAt = 0
-      guard asks != 0, owes > 0, !isIts, opened !== NSApplication.shared.mainMenu else { return }
-      // It cannot be closed before it is open.
+      guard asks != 0, !isOfWhatAsks(), opened !== NSApplication.shared.mainMenu else { return }
+      // It cannot be closed before it is open. Empty, it shows nothing.
+      taken = opened?.items ?? []
+      opened?.removeAllItems()
       DispatchQueue.main.async { opened?.cancelTrackingWithoutAnimation() }
     }
   }
-  center.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: nil) { _ in
-    MainActor.assumeIsolated { menu = nil }
+  center.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: nil) { told in
+    nonisolated(unsafe) let ended = told.object as? NSMenu
+    MainActor.assumeIsolated {
+      let items = taken
+      (menu, taken) = (nil, [])
+      // Whoever opened it is told first that nothing was chosen, and WebKit may
+      // have filled it anew by then.
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          if let ended, ended.items.isEmpty { items.forEach(ended.addItem) }
+        }
+      }
+    }
   }
 }()
 
@@ -144,9 +145,7 @@ func windowsHold(_ asking: UInt) {
     guard asking != 0 else { return }
     if isAnother {
       pressedAt = 0
-      owes = answers
       menu?.cancelTrackingWithoutAnimation()
-      settle(asking)
     }
     closeWhatIsHeld(asking)
     looking = NotificationCenter.default.addObserver(
@@ -164,10 +163,12 @@ func windowsHold(_ asking: UInt) {
     }
     holding = NSEvent.addLocalMonitorForEvents(matching: pressed) { event in
       let (number, at) = (event.windowNumber, event.timestamp)
-      let isPress = [.leftMouseDown, .rightMouseDown, .keyDown].contains(event.type)
+      let isForMenu =
+        event.type == .rightMouseDown
+        || event.type == .leftMouseDown && event.modifierFlags.contains(.control)
       return MainActor.assumeIsolated {
         guard !isHeld(number, asking) else { return true }
-        if isPress { pressedAt = at }
+        if isForMenu { pressedAt = at }
         return false
       } ? nil : event
     }
