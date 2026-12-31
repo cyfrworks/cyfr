@@ -22,7 +22,7 @@ use prima::{AthanorId, PersonId};
 
 use crate::keys::{
     Attended, CardFace, ConfirmRecord, Holder, HolderError, HolderKind, Presence, PresenceError,
-    PresenceKind, PublicKey, Signature, Unattended,
+    PresenceKind, PublicKey, Seed, Signature, Unattended,
 };
 use crate::lock::{DeviceState, Keys, LockWatch, WatchError};
 use crate::outside::{Clock, Draw, Millis, Now, Wall};
@@ -228,8 +228,12 @@ pub struct FakeHolder {
     seeds: Mutex<Seeds>,
 }
 
+fn opened(seed: &[u8; 32]) -> Seed {
+    Seed::new((*seed).into())
+}
+
 fn public(seed: &[u8; 32]) -> PublicKey {
-    PublicKey(SigningKey::from_bytes(seed).verifying_key().to_bytes())
+    opened(seed).key()
 }
 
 impl FakeHolder {
@@ -276,14 +280,17 @@ impl FakeHolder {
             return Err(HolderError::Locked);
         }
         let seed = held(&self.seeds).own.ok_or(HolderError::Absent)?;
-        let signature = SigningKey::from_bytes(&seed).sign(message);
-        Ok(Signature(signature.to_bytes()))
+        Ok(opened(&seed).sign(message))
     }
 }
 
 impl Holder for FakeHolder {
     fn kind(&self) -> HolderKind {
         HolderKind::Chip
+    }
+
+    fn key(&self) -> Option<PublicKey> {
+        held(&self.seeds).own.as_ref().map(public)
     }
 
     fn create_pending(&self, attempt: &Attempt) -> Result<PublicKey, HolderError> {
@@ -332,8 +339,7 @@ pub fn following(holder: &Arc<FakeHolder>, signed_in: bool) -> SignIn {
         head,
         signed_in,
     };
-    let known = Some(holder.key());
-    SignIn::new(holder.clone(), directory(), Some(account), known)
+    SignIn::new(holder.clone(), directory(), Some(account))
 }
 
 /// `holder`'s key behind `watch`, for a person who is signed in.
@@ -378,9 +384,6 @@ impl Presence for FakePresence {
             }
         })
     }
-
-    /// Whoever is asked has answered by the time anybody could.
-    fn end(&self, _: u64) {}
 }
 
 /// What a card's `signing` holds for the `nth` change `home` asks a

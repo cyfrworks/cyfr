@@ -12,11 +12,13 @@
 //! gone once it is used.
 //!
 //! The key stores and the prompts are `prism-platform`'s, behind `Holder`
-//! and `Presence`.
+//! and `Presence`. What signs is here for all of them: a `Seed` is opened by
+//! its store, signs once, and is overwritten.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use ed25519_dalek::{Signer as _, SigningKey};
 use prima::CardId;
 use prima::confirm::Record;
 use prima::digest::Digest;
@@ -24,11 +26,12 @@ use prima::identity::Key;
 use prima::identity::grammar::Home;
 use prima::identity::sign_in::{DeviceAnswer, Purpose, Request, fragment, parse_fragment};
 use prima::task::BoxFuture;
+use zeroize::Zeroizing;
 
 /// How the seed is kept at rest, as a home is told.
 pub use prima::device::wire::Holder as HolderKind;
 
-use crate::outside::{Millis, Steady};
+use crate::outside::{Draw, Millis, Steady};
 use crate::proof::ProofRequest;
 use crate::signin::Attempt;
 
@@ -52,6 +55,42 @@ pub struct Signature(pub [u8; 64]);
 impl std::fmt::Debug for Signature {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("a signature")
+    }
+}
+
+/// A key's seed, open: as its store opened it to sign with, or as it was
+/// drawn and is to be sealed. It is overwritten as it is dropped, and gone
+/// once it has signed.
+///
+/// ```compile_fail
+/// fn twice(seed: prism_host::keys::Seed) {
+///     drop((seed.sign(b"one"), seed.sign(b"two")));
+/// }
+/// ```
+pub struct Seed(Zeroizing<[u8; 32]>);
+
+impl Seed {
+    pub fn new(seed: Zeroizing<[u8; 32]>) -> Self {
+        Self(seed)
+    }
+
+    pub fn drawn(draw: &dyn Draw) -> Self {
+        let mut seed = Zeroizing::new([0; 32]);
+        draw.fill(&mut *seed);
+        Self(seed)
+    }
+
+    /// What its store seals.
+    pub fn bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    pub fn key(&self) -> PublicKey {
+        PublicKey(SigningKey::from_bytes(&self.0).verifying_key().to_bytes())
+    }
+
+    pub fn sign(self, message: &[u8]) -> Signature {
+        Signature(SigningKey::from_bytes(&self.0).sign(message).to_bytes())
     }
 }
 
@@ -233,8 +272,8 @@ pub struct Attended {
 }
 
 impl Attended {
-    /// The person answered the prompt that showed `face` at `now`. Only a
-    /// `Presence` says so.
+    /// The person answered the prompt that showed `face` at `now`, by the
+    /// clock the host has too. Only a `Presence` says so.
     pub fn granted(face: &CardFace, now: Steady) -> Self {
         Self {
             card: face.card,
@@ -267,11 +306,16 @@ impl Attended {
     }
 }
 
-/// Where the device's seed is kept, and what signs with it. An
-/// implementation opens the seed for one signature, only while the device is
-/// unlocked as `lock::LockWatch` says at that moment, and overwrites it.
+/// Where the device's seed is kept. An implementation opens it for one
+/// signature (`Seed`), and only while the device is unlocked as
+/// `lock::LockWatch` says at that moment. It keeps none open, so there is
+/// none to overwrite at a lock. It is asked while the host's state is held,
+/// and never waits for a person: a store that would ask one something is
+/// `HolderError::Unavailable`.
 pub trait Holder: Send + Sync {
     fn kind(&self) -> HolderKind;
+    /// The device's own key, whether or not the device is locked.
+    fn key(&self) -> Option<PublicKey>;
     /// Makes a fresh key for `attempt`, beside the device's own if it has
     /// one.
     fn create_pending(&self, attempt: &Attempt) -> Result<PublicKey, HolderError>;
@@ -313,10 +357,9 @@ pub enum PresenceError {
 /// Asks the person to show that they are there, in the system's own prompt.
 pub trait Presence: Send + Sync {
     fn available(&self) -> PresenceKind;
+    /// Puts the prompt up as it is first polled. Dropped before the person
+    /// has answered, it takes its prompt away: the decision is over.
     fn confirm<'a>(&'a self, face: &'a CardFace) -> BoxFuture<'a, Result<Attended, PresenceError>>;
-    /// Takes the prompt for `decision` away, where it is still up. Its
-    /// `confirm` comes to `PresenceError::Cancelled`.
-    fn end(&self, decision: u64);
 }
 
 #[cfg(test)]
@@ -343,6 +386,20 @@ mod tests {
             record.digest(),
             standing,
         )
+    }
+
+    /// What a store opened, and the key that is made of it to sign, are
+    /// overwritten as they are let go of. That a seed signs once is the
+    /// compiler's to hold (`Seed`).
+    #[test]
+    fn a_seed_does_not_outlive_its_signature() {
+        fn is_overwritten<T: zeroize::ZeroizeOnDrop>(_: &T) {}
+        let seed = Seed::new(Zeroizing::new([3; 32]));
+        is_overwritten(&seed.0);
+        is_overwritten(&SigningKey::from_bytes(seed.bytes()));
+        let key = ed25519_dalek::VerifyingKey::from_bytes(&seed.key().0).unwrap();
+        let signature = ed25519_dalek::Signature::from_bytes(&seed.sign(b"message").0);
+        assert!(key.verify_strict(b"message", &signature).is_ok());
     }
 
     #[test]

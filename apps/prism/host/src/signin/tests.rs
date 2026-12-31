@@ -20,7 +20,7 @@ impl Device {
         let watch = Arc::new(FakeLockWatch::unlocked());
         let holder = Arc::new(FakeHolder::empty(watch));
         Self {
-            sign_in: SignIn::new(holder.clone(), directory(), None, None),
+            sign_in: SignIn::new(holder.clone(), directory(), None),
             holder,
             draw: FakeDraw::default(),
             log: FakeLog::new(1),
@@ -82,8 +82,7 @@ impl Device {
     /// The process ends and another starts, with what was kept.
     fn restarted(&mut self, kept: Option<Pending>, link: Option<&str>, now: Millis) -> Vec<Act> {
         let account = self.sign_in.account().cloned();
-        let known = self.sign_in.known();
-        self.sign_in = SignIn::new(self.holder.clone(), directory(), account, known);
+        self.sign_in = SignIn::new(self.holder.clone(), directory(), account);
         self.sign_in.started(kept, link, now)
     }
 }
@@ -675,7 +674,7 @@ fn a_stale_record_never_costs_the_device_its_key() {
         }
         let known = Some(device.holder.key());
         let account = device.sign_in.account().cloned();
-        device.sign_in = SignIn::new(device.holder.clone(), directory(), account, known);
+        device.sign_in = SignIn::new(device.holder.clone(), directory(), account);
         device.sign_in.started(Some(pending.clone()), None, 5);
         (device, pending, known)
     };

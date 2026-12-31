@@ -1545,7 +1545,7 @@ fn an_attempt_expires_by_the_date() {
     let holder = Arc::new(FakeHolder::empty(watch.clone()));
     let mut app = App::new();
     let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
-    let sign_in = SignIn::new(holder, directory(), None, None);
+    let sign_in = SignIn::new(holder, directory(), None);
     app.homes = homes_of(keys, sign_in);
     let now = app.now();
     let acts = app.homes.begin(None, None, now);
@@ -1783,7 +1783,7 @@ fn a_program_that_shows_nothing_ends() {
         let holder = Arc::new(FakeHolder::empty(watch.clone()));
         let mut app = App::new();
         let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
-        let sign_in = SignIn::new(holder, directory(), None, None);
+        let sign_in = SignIn::new(holder, directory(), None);
         app.homes = homes_of(keys, sign_in);
         let now = app.now();
         let acts = app.homes.begin(None, None, now);
