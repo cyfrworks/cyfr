@@ -671,7 +671,7 @@ async fn a_providers_code_is_handed_in_and_what_came_of_it_is_told() {
             Act::CreateMain { generation, .. } => Some(*generation),
             _ => None,
         });
-        acts.extend(homes.bridge_listen(made.unwrap()).unwrap());
+        acts.extend(homes.bridge_listen(made.unwrap(), now).unwrap());
         acts
     }));
     let state = format!("n.{}", "A".repeat(43));
