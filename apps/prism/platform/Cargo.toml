@@ -21,8 +21,6 @@ multiple_unsafe_ops_per_block = "deny"
 undocumented_unsafe_blocks = "deny"
 
 [dependencies]
-ed25519-dalek.workspace = true
-getrandom.workspace = true
 prism-host.workspace = true
 zeroize.workspace = true
 
