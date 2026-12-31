@@ -10,6 +10,7 @@
 
 use prima::device::wire::Admission;
 use prima::identity::grammar::Home;
+use prima::link::is_private_host;
 
 use crate::links::is_this_computer;
 
@@ -27,7 +28,8 @@ pub struct Way {
 /// Why nobody can be led anywhere by what was pasted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Astray {
-    /// It is no address of a home.
+    /// It is no address of a home, or the name one has by its link, to which
+    /// no address leads.
     NoAddress,
     /// It is a setup link or an invitation, and a part of it is missing.
     Broken,
@@ -44,6 +46,9 @@ impl Way {
         let (authority, page) = rest.split_at(end);
         let authority = authority.to_ascii_lowercase();
         let host = authority.split(':').next().unwrap_or_default();
+        if is_private_host(host) {
+            return Err(Astray::NoAddress);
+        }
         let usual = if is_this_computer(host) {
             "http"
         } else {
@@ -91,10 +96,7 @@ mod tests {
             ("localhost:4000", "http://localhost:4000"),
             ("http://127.0.0.1:4000/login", "http://127.0.0.1:4000"),
             ("http://localhost:80", "http://localhost"),
-            (
-                "h-abcdefghijkl2345.localhost:4000",
-                "http://h-abcdefghijkl2345.localhost:4000",
-            ),
+            ("alice.localhost:4000", "http://alice.localhost:4000"),
             // A page there that brings no word is the home's address.
             ("alice.example/setups#x", "https://alice.example"),
         ] {
@@ -109,6 +111,9 @@ mod tests {
             "ftp://alice.example",
             "https://alice.example:0443x",
             "http://[::1]:4000",
+            "h-abcdefghijkl2345.localhost:4000",
+            "http://H-abcdefghijkl2345.localhost:4000/",
+            "https://h-abcdefghijkl2345.localhost",
         ] {
             assert_eq!(led(pasted), Err(Astray::NoAddress), "{pasted}");
         }

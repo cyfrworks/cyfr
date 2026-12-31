@@ -1436,8 +1436,10 @@ fn a_home_that_is_removed_takes_everything_with_it() {
     };
     assert_eq!(enroll("http://carol.example"), Err(Unenrolled::InTheClear));
     assert_eq!(enroll("http://10.0.0.1:4000"), Err(Unenrolled::InTheClear));
+    let linked = "http://h-xeypbemm44chehc5.localhost:4000";
+    assert_eq!(enroll(linked), Err(Unenrolled::InTheClear));
     assert_eq!(enroll("http://localhost:4000"), Ok(()));
-    assert_eq!(enroll("http://h-one.localhost:4000"), Ok(()));
+    assert_eq!(enroll("http://one.localhost:4000"), Ok(()));
 
     app.did();
     let acts = app.homes.sign_out(now);
