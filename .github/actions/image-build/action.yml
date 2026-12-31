@@ -11,8 +11,9 @@
 # out first; a writer logs in to ghcr.io first.
 #
 # The read is anonymous. A cache that cannot be read (missing, private, the
-# registry down) is a warning from BuildKit and a cold build. A write that
-# fails fails the step.
+# registry down) is a warning from BuildKit and a cold build. One of whose
+# layers the registry does not answer for is a warning from here, and the build
+# goes on without the cache, once. A write that fails fails the step.
 name: Build an image
 description: Build the home's or the Locus image, loading it under its tag, or writing the Locus image's layer cache
 inputs:
@@ -64,6 +65,9 @@ runs:
       with:
         driver-opts: image=${{ steps.buildkit.outputs.image }}
     - name: Build the image
+      id: build
+      # What failed it is asked next.
+      continue-on-error: true
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
       with:
         context: .
@@ -73,4 +77,27 @@ runs:
         tags: ${{ inputs.write == 'false' && (inputs.image == 'locus' && 'cyfr-locus:ci' || 'cyfr:ci') || '' }}
         outputs: ${{ inputs.write == 'true' && 'type=cacheonly' || '' }}
         cache-from: ${{ inputs.image == 'locus' && 'type=registry,ref=ghcr.io/cyfrworks/cyfr-buildcache:locus' || '' }}
+        cache-to: ${{ inputs.write == 'true' && 'type=registry,ref=ghcr.io/cyfrworks/cyfr-buildcache:locus,mode=max,image-manifest=true,oci-mediatypes=true' || '' }}
+    # A registry answers "not found" now and then for a layer it has. BuildKit
+    # takes such an answer for one of its cache's layers as the end of the
+    # build. Any other failure is the build's own, and is not tried again.
+    - name: Whether a layer that could not be read failed it
+      if: steps.build.outcome == 'failure'
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+      run: |
+        unread=$(docker buildx history logs 2>&1 | grep 'httpReadSeeker: failed open' | tail -n 1) || exit 1
+        [ "$IMAGE" = locus ] || exit 1
+        echo "::warning::a layer could not be read, so the image is built once more, without the layer cache: ${unread#*ERROR: }"
+    - name: Build it without the layer cache
+      if: steps.build.outcome == 'failure'
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: .
+        file: ${{ inputs.image == 'locus' && 'Dockerfile.locus' || 'Dockerfile' }}
+        build-args: ${{ inputs.image == 'locus' && format('APT_REFRESH={0}', steps.apt-key.outputs.key) || '' }}
+        load: ${{ inputs.write == 'false' }}
+        tags: ${{ inputs.write == 'false' && (inputs.image == 'locus' && 'cyfr-locus:ci' || 'cyfr:ci') || '' }}
+        outputs: ${{ inputs.write == 'true' && 'type=cacheonly' || '' }}
         cache-to: ${{ inputs.write == 'true' && 'type=registry,ref=ghcr.io/cyfrworks/cyfr-buildcache:locus,mode=max,image-manifest=true,oci-mediatypes=true' || '' }}
