@@ -469,7 +469,7 @@ The account pages take no part in a grant. Return delivery on each platform is �
 
 ### 4.9 The device key and fresh confirmations
 
-A native client holds one Ed25519 device key for its account, as `device.json` and the account log define it. **Hardware seals the seed at rest; signing is software.** The seed is opened into host memory for one signature and overwritten, and no platform key store signs with it. *(`prism-host` defines and consumes the `Holder`, `LockWatch`, `Presence`, and `Transport` traits and enforces fail-closed lock-state checks. What fills them on each platform is Not built yet: `prism-platform` answers that it has no key store, watch, or prompt, and `prism-net` reaches nothing.)*
+A native client holds one Ed25519 device key for its account, as `device.json` and the account log define it. **Hardware seals the seed at rest; signing is software.** The seed is opened into host memory for one signature and overwritten, and no platform key store signs with it. *(`prism-host` defines and consumes the `Holder`, `LockWatch`, `Presence`, and `Transport` traits and enforces fail-closed lock-state checks. `prism-platform` has the watch and the prompt on Windows. The key store there, and all three elsewhere, are Not built yet: it answers that it has none, and `prism-net` reaches nothing.)*
 
 | Platform *(Not built yet)* | How the seed is kept at rest | `holder_kind` the home is told | Without the hardware |
 |---|---|---|---|
@@ -510,6 +510,7 @@ pub trait LockWatch: Send + Sync {
 ```rust
 pub trait Holder: Send + Sync {
     fn kind(&self) -> HolderKind;                                    // Chip | Software
+    fn key(&self) -> Option<PublicKey>;                              // the device's own
     fn create_pending(&self, attempt: &Attempt) -> Result<PublicKey, HolderError>;
     fn adopt(&self) -> Result<(), HolderError>;                      // a pending key the account's log lists
     fn destroy_pending(&self) -> Result<(), HolderError>;            // pending key only; never touches an enrolled key
@@ -522,15 +523,14 @@ pub enum Unattended<'a> { Proof(&'a Proof), SignIn(&'a SignInRequest) }   // con
 
 pub trait Presence: Send + Sync {
     fn available(&self) -> PresenceKind;                             // Biometric | DeviceCredential | None
-    fn confirm<'a>(&'a self, face: &'a CardFace) -> BoxFuture<'a, Result<Attended, PresenceError>>;
-    fn end(&self, decision: u64);                                    // takes the prompt away, where it is still up
+    fn confirm<'a>(&'a self, face: &'a CardFace) -> BoxFuture<'a, Result<Attended, PresenceError>>;   // dropped, it takes its prompt away
 }                                                                    // Cancelled | Failed | LockedOut | Unavailable
 ```
 
 - **Unattended signatures have a typed purpose.** `sign_unattended` takes a parsed proof or sign-in request and nothing else. It refuses anything that parses as a confirmation, so no reconnect path can sign one.
-- **Presence is bound to one pending decision.** `Presence::confirm` is called for a pending decision (§4.6), shows its card's title in the operating system's own prompt where that takes one (polkit does not: the title stays on the system surface), and returns an `Attended` holding that card's ID, revision, and record digest. An `Attended` is not copyable, lasts 30 s, and is consumed by one `sign_confirmation`, which refuses a record whose digest is not the one it holds and refuses once its pending decision was cancelled.
+- **Presence is bound to one pending decision.** `Presence::confirm` is called for a pending decision (§4.6), shows its card's title in the operating system's own prompt where that takes one (polkit does not: the title stays on the system surface), over the window its person pressed in, and returns an `Attended` holding that card's ID, revision, and record digest. An `Attended` is not copyable, lasts 30 s, and is consumed by one `sign_confirmation`, which refuses a record whose digest is not the one it holds and refuses once its pending decision was cancelled.
 - **Presence is the host's check, not the key store's.** The same seed answers reconnect proofs unattended, so no key-store policy can demand a person for one signature and not another. Malware running as the person on an unlocked device is outside this boundary ([SECURITY.md](../SECURITY.md) §1.3).
-- **What stands in for presence.** Face ID or Touch ID, Android's class-3 biometric prompt, or Windows Hello; where none is enrolled, the device's own passcode or PIN; on Linux, polkit asked for an action of CYFR's own that its person authorizes as themselves, by their login password or a fingerprint. Where a device offers none of these, the card offers only *cancel* and a link to a surface that can sign.
+- **What stands in for presence.** Face ID or Touch ID, or Android's class-3 biometric prompt, and where none is enrolled the device's own passcode or PIN; Windows Hello, which is a face, a finger, or the PIN that stands behind both; on Linux, polkit asked for an action of CYFR's own that its person authorizes as themselves, by their login password or a fingerprint. Where a device offers none of these, the card offers only *cancel* and a link to a surface that can sign.
 
 **Signing a `FreshConfirmation`.** The card arrives on lane 0 and is presented (§4.6). A validated *sign* becomes a pending decision; presence is asked for it; the host signs the stored record (`confirmation.json`) and settles with `system.settle {card, revision, verdict: "sign", signed}`. The host then repeats the waiting call with the same `idem`, naming the card. Answered with another card, because what was signed for stands otherwise by then, the call waits for that one as it did for the first. The waiting call is kept in host memory, bound to its home, epoch, and (for an application's call) WebView generation, and ends with any of them; if its card is cancelled or expires while the generation is still live, the application receives the home's `confirmation_required` refusal.
 
