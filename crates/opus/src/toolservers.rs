@@ -1005,6 +1005,7 @@ fn not_now(reason: Option<FailingFor>) -> Refusal {
         Some(FailingFor::Unreadable) => "The server answers something CYFR does not read.",
         Some(FailingFor::TooMany) => "The server offers more tools than CYFR keeps of one.",
         Some(FailingFor::TooLong) => "The server's list of tools is longer than CYFR reads.",
+        Some(FailingFor::Starting) => "The program that the server is has not started yet.",
         Some(FailingFor::Program) => "The program that the server is does not run.",
         None => "The server does not answer as it should.",
     };

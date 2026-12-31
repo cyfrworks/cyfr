@@ -326,7 +326,9 @@ pub mod share {
             summary: "Stop sharing a credential of yours.",
             args_schema: None,
             title: "Stop sharing",
-            sentence: None,
+            sentence: Some(
+                "They use it no more, and what they always allowed with it is gone. A request that was sent already is still answered.",
+            ),
         };
         type Args = ShareRevokeArgs;
         type Answer = ShareRevokeAnswer;

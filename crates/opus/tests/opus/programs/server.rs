@@ -1090,6 +1090,12 @@ async fn a_start_nobody_waits_for_is_given_up() {
     told.greets_with(Greets::Never);
     let no = home.uses(json!({})).await.unwrap_err();
     assert_eq!(refused(&no).1, "tool_server_failing");
+    // Its person is told that it starts, and not that it does not run.
+    let said = home.checks().await.unwrap();
+    assert_eq!(
+        said["checked"],
+        json!({ "server": "mine", "state": "failing", "reason": "starting" })
+    );
     let minutes = |n: u64| tokio::time::sleep(std::time::Duration::from_secs(60 * n));
     minutes(4).await;
     assert_eq!(home.stands().await.0, "open");

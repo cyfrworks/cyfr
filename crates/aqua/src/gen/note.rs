@@ -211,7 +211,7 @@ pub mod note {
             summary: "Throw a note away.",
             args_schema: None,
             title: "Throw this note away",
-            sentence: None,
+            sentence: Some("It is gone for good."),
         };
         type Args = NoteRemoveArgs;
         type Answer = NoteRemoveAnswer;

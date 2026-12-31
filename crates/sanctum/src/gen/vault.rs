@@ -524,7 +524,9 @@ pub mod vault {
             summary: "End a credential for good.",
             args_schema: None,
             title: "End this credential",
-            sentence: None,
+            sentence: Some(
+                "What it holds is deleted for good, and its shares end. Whatever uses it needs another.",
+            ),
         };
         type Args = VaultRevokeArgs;
         type Answer = VaultRevokeAnswer;
