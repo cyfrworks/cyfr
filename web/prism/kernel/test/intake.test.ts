@@ -1318,8 +1318,8 @@ test("a group is chosen as it is called, for everybody who sits there: who they 
   field("With").dispatch("change");
   field("Which thread").value = LENT_IN;
   assert.match(field("Which thread").elements[1]?.textContent ?? "", /and 1 more$/);
-  assert.match(dialog.textContent, /read what you call it, what kind it is and the hosts it goes to\. They never see what it holds\./);
-  assert.match(dialog.textContent, /Everybody who sits there can use it, named here or not, .* They read the same of it\./);
+  assert.match(dialog.textContent, /read that it is yours, what you call it, what kind it is and the hosts it goes to, also when you change them\. They never see what it holds\./);
+  assert.match(dialog.textContent, /Everybody who sits there can use it, named here or not, .* They read the same of it then\./);
   // The fourth of them is another by now. The thread is called as it was, and is what is asked for.
   submit();
   await opensShare(home, group(...seats.slice(0, 3), fixtureId("usr", 6)));

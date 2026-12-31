@@ -527,7 +527,8 @@ async fn a_share_is_signed_for_by_the_names_of_what_it_is_and_whom_it_is_with() 
         assert_eq!(says("Shared until now with"), Some(before));
         let limits = "No limit, for each person and in all";
         assert_eq!(says("Uses a day").as_deref(), Some(limits));
-        let joins = (now == group).then(|| "Can use it too, and reads the same of it".to_owned());
+        let joins =
+            (now == group).then(|| "Can use it too, and reads the same of it then".to_owned());
         assert_eq!(says("Whoever joins later"), joins);
         // A title is what somebody wrote, and nothing else here is.
         for fact in &shown.facts {
@@ -537,7 +538,8 @@ async fn a_share_is_signed_for_by_the_names_of_what_it_is_and_whom_it_is_with() 
         for id in ["usr_", "sth_", "shr_", "ent_"] {
             assert!(!written.contains(id), "{written}");
         }
-        let read = "read what you call it, what kind it is and the hosts it goes to";
+        let read = "read that it is yours, what you call it, what kind it is and the hosts it goes \
+                    to, also when you change them";
         assert!(shown.sentence.unwrap().contains(read));
         answer(home.signs(&me, &alice(), card).await);
         answer(home.audience_call(&me, with(card, args)).await);

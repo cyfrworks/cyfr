@@ -39,7 +39,7 @@ operations:
     comes_to: { shared: done }
     words:
       title: Share this
-      sentence: They can use it, and read what you call it, what kind it is and the hosts it goes to. They never see what it holds. It stays yours, and you can stop sharing at any time.
+      sentence: They can use it, and read that it is yours, what you call it, what kind it is and the hosts it goes to, also when you change them. They never see what it holds. It stays yours, and you can stop sharing at any time.
       labels: { subject: What, audience: Shared with, caps: Uses a day }
 
   share.audience:
@@ -71,7 +71,7 @@ operations:
     comes_to: { shared: done }
     words:
       title: Change who this is shared with
-      sentence: They can use it, and read what you call it, what kind it is and the hosts it goes to. They never see what it holds. It stays yours, and you can stop sharing at any time.
+      sentence: They can use it, and read that it is yours, what you call it, what kind it is and the hosts it goes to, also when you change them. They never see what it holds. It stays yours, and you can stop sharing at any time.
       labels: { share: What, audience: Shared with }
 
   share.revoke:
@@ -131,13 +131,13 @@ operations:
         properties:
           yours:
             type: array
-            maxItems: 100
+            maxItems: 32
             items: { $ref: "#/$defs/Share" }
           # What others share with you: whose it is, what it is called, its
           # kind and its hosts, and nothing of its use.
           offered:
             type: array
-            maxItems: 100
+            maxItems: 32
             items: { $ref: "#/$defs/Offered" }
           more: { type: boolean }
       uses:

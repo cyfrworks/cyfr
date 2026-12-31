@@ -34,8 +34,9 @@ use crate::tables::Rows;
 use crate::{Admitted, Core, Repeat, Sanctum, entropy};
 
 /// How many shares one page holds, those a person made and those others
-/// made together.
-const PAGE: usize = 100;
+/// made together: as many as one frame carries with all the hosts each may
+/// name.
+const PAGE: usize = 32;
 /// The most people one answer says the uses of.
 const MOST_USERS: usize = 1_000;
 
@@ -193,7 +194,7 @@ fn sits(rows: &Rows<'_, '_>, thread: SharedThreadId) -> Kept<(Option<String>, Ve
 /// What a confirmation names whom something is shared with by, and whom it was.
 const AUDIENCE: &str = "audience";
 const UNTIL_NOW: &str = "until_now";
-const JOINS: &str = "Can use it too, and reads the same of it";
+const JOINS: &str = "Can use it too, and reads the same of it then";
 
 /// Whether the detail `name` of a confirmation of `operation` says whom
 /// something is shared with.
