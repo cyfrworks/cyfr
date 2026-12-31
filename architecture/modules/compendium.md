@@ -217,7 +217,7 @@ Each athanor keeps at most one active version per entry in `compendium_activatio
 
 ### 4.6 Provenance
 
-Every version records its origin: `seed`, `built` (build order, source revision, and toolchain digest), `pulled` (registry, repository, OCI digest, and signature bundle), or `forked`. `entry.inspect` says of each pulled version the digest its maker published it under, which is of its image manifest and not the version's own `digest`, and whether the key its namespace was held to then had signed that. Nobody else is known to have signed it. `signed: false` says that the namespace was held to no key, so no signature was looked for, and not that there is none.
+Every version records its origin: `seed`, `built` (build order, source revision, and toolchain digest), `pulled` (registry, repository, OCI digest, and signature bundle), or `forked`. `entry.inspect` says of each pulled version, in its list and of the one it describes, the digest its maker published it under, which is of its image manifest and not the version's own `digest`, and whether the key its namespace was held to then had signed that. Nobody else is known to have signed it. `signed: false` says that the namespace was held to no key, so no signature was looked for, and not that there is none.
 
 ### 4.7 The registry
 

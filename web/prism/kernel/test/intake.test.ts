@@ -385,6 +385,8 @@ test("each chat app is paired with what it needs beside its bot, and with nothin
     // Another was chosen first: nothing of what it needs is left.
     for (const other of ["slack", "whatsapp", platform]) choose(0, other);
     assert.deepEqual(labels().slice(2), asks, platform);
+    // What the app takes is said beside a token that is stored too: it may be another app's.
+    assert.match(dialog.textContent, new RegExp(`${{ telegram: "Telegram", slack: "Slack", discord: "Discord", whatsapp: "WhatsApp" }[platform]} takes .* Store what is missing first`));
     if (platform === "slack") choose(2, fixtureId("ent", 2));
     const { op, args } = sends();
     assert.deepEqual([op, args], ["channel.pair", { platform, bot: fixtureId("ent", 1), ...beside }]);
@@ -472,17 +474,24 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   assert.deepEqual(dialog.querySelectorAll("label").map((label) => label.querySelectorAll("span")[0]?.textContent), ["Chat app"]);
   send(dialog);
   await settle();
-  assert.deepEqual([home.sent.length, dialog.open, dialog.querySelectorAll("p").at(-1)?.textContent], [before, true, "Add your bot's token first: in Settings, under Credentials, a Chat bot token for api.telegram.org."]);
+  assert.deepEqual([home.sent.length, dialog.open, dialog.querySelectorAll("p").at(-1)?.textContent], [before, true, "Telegram takes a Chat bot token for api.telegram.org. Store what is missing first: in Settings, under Credentials."]);
   // Each app's is sent somewhere else, and what was said of one is gone once another is chosen.
   const app = dialog.querySelectorAll("select")[0] as FakeElement;
-  for (const [of, sent] of [["slack", "slack.com."], ["discord", "discord.com and *.discord.gg, with the methods GET and POST."], ["whatsapp", "graph.facebook.com."], ["telegram", "api.telegram.org."]] as const) {
+  const says = () => dialog.querySelectorAll("p").map((made) => made.textContent).filter((said) => said.includes("Store what is missing"));
+  const takes = [
+    ["slack", "Slack takes two Chat bot tokens for slack.com: your bot's own, and the app-level one it connects with."],
+    ["discord", "Discord takes a Chat bot token for discord.com and *.discord.gg, with the methods GET and POST."],
+    ["whatsapp", "WhatsApp takes a Chat bot token for graph.facebook.com, and your app's secret as a Signing secret."],
+    ["telegram", "Telegram takes a Chat bot token for api.telegram.org."],
+  ] as const;
+  for (const [of, stored] of takes) {
     app.value = of;
     app.dispatch("change");
-    assert.deepEqual(dialog.querySelectorAll("p").map((made) => made.textContent).filter((said) => said.startsWith("Add ")), [`Add your bot's token first: in Settings, under Credentials, a Chat bot token for ${sent}`]);
+    assert.deepEqual(says(), [`${stored} Store what is missing first: in Settings, under Credentials.`]);
   }
   app.value = "external";
   app.dispatch("change");
-  assert.equal(dialog.textContent.includes("Add your bot's token"), false);
+  assert.deepEqual(says(), []);
 
   forms.done({ op: "channel.pair", args: {}, idem: "k" }, { ok: { unpaired: { channel: "std_1", code: "PAIR-4729", expires_at: 1 } } });
   assert.deepEqual(dialog.querySelectorAll("p")[0]?.children, ["PAIR-4729"]);
@@ -762,7 +771,7 @@ test("an invitation's link is shown once with what limits it, is copied by a key
   forms.end();
 
   // Made at an address that only this computer answers at, the link opens for nobody else: the dialog says so.
-  const local = "This address opens on this computer alone, and so does the link. Run “cyfr access” to give this CYFR an address others can reach, and make the invitation there.";
+  const local = "This address opens on this computer alone, and so does the link. Whoever runs this CYFR chooses with “cyfr access” how others reach it. Make the invitation at the address it has then.";
   for (const [origin, warned] of [["http://localhost:4000", true], ["http://home.localhost:4000", true], ["http://a.b.localhost", true], ["http://127.0.0.1:4000", true], ["http://127.8.9.1", true], ["http://[::1]:4000", true], ["https://localhost.example", false], ["https://notlocalhost", false], ["http://128.0.0.1", false]] as const) {
     (globalThis as Json).location = { origin };
     forms.done({ op: "invitation.create", args: {}, idem: "" }, invited);

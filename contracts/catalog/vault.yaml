@@ -259,7 +259,7 @@ operations:
     comes_to: { revoked: done }
     words:
       title: End this credential
-      sentence: What it holds is deleted for good, and its shares end. Whatever uses it needs another.
+      sentence: What it holds is deleted here for good, and its shares end. What used it goes on only with another that fits. Where it is from it stays good, until you end it there.
       labels: { entry: Credential }
 
   # What is known of each credential, and never what it holds: nothing

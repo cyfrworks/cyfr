@@ -193,6 +193,17 @@ impl Provenance {
             Self::Forked { .. } => Origin::Forked,
         }
     }
+
+    /// Of a version that came from a registry: the digest of its image
+    /// manifest, and whether it was let in by a signature.
+    pub(crate) const fn pulled(&self) -> Option<(Digest, bool)> {
+        match self {
+            Self::Pulled {
+                digest, signature, ..
+            } => Some((*digest, signature.is_some())),
+            Self::Seed {} | Self::Built { .. } | Self::Forked { .. } => None,
+        }
+    }
 }
 
 /// How an entry or a version of one first got here.

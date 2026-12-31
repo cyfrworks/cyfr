@@ -13,7 +13,7 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use arca::{AthanorGrant, Head, Lane, ScopedRead, Tx, WriteTx};
+use arca::{AthanorGrant, Head, Lane, ScopedRead, ScopedTx, Tx, WriteTx};
 use prima::json::Value;
 use prima::task::{Exit, Work};
 use prima::{Class, Generation, PersonId, Reason, Refusal, RunId};
@@ -28,6 +28,7 @@ use crate::core::tools::{self, Declared, Taking};
 use crate::mcp::client::{Client, Greeted, schema_of};
 use crate::ops::toolserver::{At, FailingFor, ServerState};
 use crate::ops::{ToolserverCheck, ToolserverCheckAnswer};
+use crate::programs::Programs;
 use crate::runs::undecided;
 use crate::tables::OpusTables;
 
@@ -80,6 +81,19 @@ fn failing_for(why: &Refusal, at: &At) -> FailingFor {
             _ => FailingFor::Credential,
         },
     }
+}
+
+/// The same, by what `rows` have of a server that is a program: one that was
+/// given up as it started does not run, and is not said to be starting again
+/// each time it is asked.
+fn fails(rows: &impl ScopedRead, why: &Refusal, at: &At) -> Result<FailingFor, Refusal> {
+    let reason = failing_for(why, at);
+    if let (FailingFor::Starting, At::Program(name)) = (reason, at)
+        && Programs::was_given_up(rows, name)?
+    {
+        return Ok(FailingFor::Program);
+    }
+    Ok(reason)
 }
 
 /// Enters the rows of `person` for as long as the server asked by `ask` is as
@@ -166,7 +180,7 @@ impl ToolServers<'_> {
             }
             match &offers {
                 Ok(tools) => rows::connected(&rows, &found, tools, tools::digest_of(tools))?,
-                Err(why) => rows::failing(&rows, &found, failing_for(why, &found.at))?,
+                Err(why) => rows::failing(&rows, &found, fails(&rows, why, &found.at)?)?,
             }
             let now = tx.now().0;
             rows::change_ask(&home, ask, |ask| {
@@ -274,6 +288,19 @@ impl ToolServers<'_> {
                     (ask.asked_at, ask.due_at, ask.failed) = (None, Some(now), 0);
                 })?;
                 home.signal(ASKS);
+            }
+        }
+        Ok(())
+    }
+
+    /// The program `name` ended by its own fault. Each server of `rows` that is
+    /// this program and was last found to be starting does not run, whether or
+    /// not anybody waits for it or asks it again.
+    pub(crate) fn ends_starting(rows: &impl ScopedTx, name: &str) -> Result<(), Refusal> {
+        for server in rows::servers(rows)? {
+            let is_it = matches!(&server.at, At::Program(program) if program == name);
+            if is_it && matches!(server.reason, Some(FailingFor::Starting)) {
+                rows::failing(rows, &server, FailingFor::Program)?;
             }
         }
         Ok(())
