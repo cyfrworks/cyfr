@@ -4152,7 +4152,7 @@ test("an Aqua that could not answer says why, and leads to where its person puts
   const told = () => (made.classed("turn")[0] as Page).textContent;
   const ends = (why: string, seq: number) => kernel.says(THREAD, { turn: { id: "t", state: "failed", why } }, seq);
   ends("key_missing", 1);
-  assert.match(told(), /^Your Aqua could not answer\. There is no key here for its model\. Add one from the model’s provider, then ask again\. A key somebody shares with you works once the model’s address is the one it is for\./);
+  assert.match(told(), /^Your Aqua could not answer\. There was no key here for its model\. Add one from the model’s provider, then ask again\. A key somebody shares with you works once the model’s address is the one it is for\./);
   made.button("Add a credential").click();
   await settle();
   assert.deepEqual(kernel.hosted.at(-1), ["secret_form"]);

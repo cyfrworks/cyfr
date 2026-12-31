@@ -57,8 +57,8 @@ export interface Kept extends Stands {
   asked?(thread: string): void;
   /** All of it up to `place` is in its person's view, in the window they are at. */
   sees?(place: number): void;
-  /** Its person left it, or who sits in it is another. */
-  changed(change: { gone?: true }): void;
+  /** Its person left it, the home shows it to them no more, or who sits in it is another. */
+  changed(change: { gone?: true; over?: true }): void;
 }
 
 /** One thing of a thread as it is drawn, and what ends with it. */
@@ -395,10 +395,12 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   }
 
   function draw(state: State): void {
-    // Whoever was let out is in the list no more: it is read, and says so.
+    // To whoever was let out, nothing says any more who reads it, and nothing of it can be changed.
     if (state.isOver && !toldOver) {
-      toldOver = true;
-      kept.changed({});
+      toldOver = readers.hidden = true;
+      tools?.ends();
+      head();
+      kept.changed({ over: true });
     }
     if (state.thread && !known) {
       kept.known((known = state.thread));
@@ -639,7 +641,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     // With whom of the crew it is, whether or not that one is there still.
     crew.textContent = is.listed?.member ?? "";
     crew.hidden = crew.textContent === "";
-    kind.hidden = is.kind === undefined && is.with === undefined;
+    kind.hidden = toldOver || (is.kind === undefined && is.with === undefined);
     if (kind.hidden) return;
     kind.setAttribute("class", isOfTwo(is) ? "quiet with pair" : "quiet with");
     const others = people.among(is.others ?? [], (is.seated ?? 1) - 1);
@@ -769,6 +771,8 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
   let title = "";
   /** How it stands. */
   let known: Stands = kept;
+  /** The home shows it to its person no more. */
+  let isOver = false;
   /** Whether it is two people's, by what is known now: one that was opened by its address says so only once the list of threads was read. */
   const isPair = () => isOfTwo(known);
   const rename = button("Rename", () => name.value.trim() !== "" && does(() => kept.update({ title: name.value.trim() }), () => shut(folded)));
@@ -913,7 +917,7 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
   function stands(is: Stands): void {
     const now = is.title ?? "";
     // A day's has none, and nothing else of it is kept either.
-    folded.hidden = is.listed?.kind === "daily";
+    folded.hidden = isOver || is.listed?.kind === "daily";
     // What somebody has begun to type there stays.
     if (name.value === title) name.value = now;
     title = now;
@@ -937,8 +941,13 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
   return {
     element: folded,
     stands,
+    ends(): void {
+      isOver = folded.hidden = presence.hidden = true;
+      live = false;
+      reading++;
+    },
     reach(reached: boolean, restarted: boolean): void {
-      if (!shared || (live === reached && !restarted)) return;
+      if (isOver || !shared || (live === reached && !restarted)) return;
       live = reached;
       reading++;
       if (live) return read();

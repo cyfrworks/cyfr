@@ -257,7 +257,8 @@ export function workspace(transport: Transport): void {
           await threads.change(named, change);
           if (change.archived) leaves(named);
         },
-        changed({ gone }) {
+        changed({ gone, over }) {
+          if (over && named) return threads.over(named);
           if (!gone || !named) return void threads.read();
           // Nothing of it is kept from then on, whether or not a list ever said who sits there.
           drafts.keeps((thread) => thread !== named);

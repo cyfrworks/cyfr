@@ -8,7 +8,7 @@
 /** What a person is told of each, of `what` they were reading. */
 export const STOPPED = {
   ended: (what) => `Your CYFR stopped sending ${what}. Read it again.`,
-  refused: (what) => `Your CYFR has nothing to show of ${what}: it is gone, or not yours to read. Go back and open it again.`,
+  refused: (what) => `Your CYFR has nothing to show of ${what}: it is gone, or not yours to read.`,
   revoked: (what) => `You may read ${what} no more. Ask someone who can to let you in again.`,
   too_many: (what) => `Too much is open at once to read ${what}. Close a tab or a page, then read it again.`,
   busy: (what) => `Too much is open at once to read ${what}. Close a tab or a page, then read it again.`,
@@ -19,6 +19,9 @@ export const STOPPED = {
   activation_changed: (what) => `Your CYFR started anew. Read ${what} again.`,
   mismatch: () => "This page is of another release than your CYFR. Load it again.",
 } satisfies Record<string, (what: string) => string>;
+
+/** What a person is told of a thread several sit in that is not shown to them. */
+export const UNSEATED = "This thread is gone, or you are not in it any more. Somebody who is can add you.";
 
 /** Why `what` stopped, for `reason`. One that came with a sentence of the home's own is told by that. */
 export const stopped = (reason: string, what: string, message?: string): string =>
