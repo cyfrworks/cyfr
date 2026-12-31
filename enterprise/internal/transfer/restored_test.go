@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -1994,9 +1995,11 @@ func TestAHomeThatIsNotToComeGoesOnceItCan(t *testing.T) {
 // home is made at its name in its place.
 func TestAHomeThatCameBackSinceItWasBeingTakenAwayIsBarred(t *testing.T) {
 	t.Parallel()
-	for name, went := range map[string]bool{"it had gone": true, "it had not come": false} {
+	// One that did not come had begun to open by then, and its file was fetched for that or was not yet.
+	for name, one := range map[string]struct{ went, file bool }{"it had gone": {true, true}, "it had not come": {false, false}, "it had not come, and its file had": {false, true}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			went := one.went
 			bucket, a, b, home := two(t)
 			it := map[bool]*side{true: a, false: b}[went]
 			is := it.sticks()
@@ -2010,6 +2013,9 @@ func TestAHomeThatCameBackSinceItWasBeingTakenAwayIsBarred(t *testing.T) {
 				})
 				id := begins(t, a, b, home, false)
 				b.comes(id, store.TransferHandedOff) // Its teller has all that it was sent by then.
+				if one.file {
+					eventually(t, "its file is fetched", func() bool { return !b.host.Lacks(store.Home{Folder: filepath.Join(b.root, "homes", home)}) }, b)
+				}
 				is.Store(true)
 				b.waitsLong()
 				if _, err := b.Abandon(t.Context(), id, false); err == nil || !strings.Contains(err.Error(), "its groups are there still") {
@@ -2022,6 +2028,12 @@ func TestAHomeThatCameBackSinceItWasBeingTakenAwayIsBarred(t *testing.T) {
 				return err != nil || slices.ContainsFunc(rows, func(row store.Home) bool { return row.ID == home && row.State == store.Removed })
 			}
 			eventually(t, "it is being taken away", left, a, b)
+			it.stops()
+			if file := filepath.Join(it.root, "homes", home, "home", "home.db"); !one.file {
+				if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					t.Fatal(err)
+				}
+			}
 			back := it.backup()
 			is.Store(false)
 			it.again() // It would try again later and later.
@@ -2038,8 +2050,8 @@ func TestAHomeThatCameBackSinceItWasBeingTakenAwayIsBarred(t *testing.T) {
 			if _, err := it.Create(t.Context(), host); err == nil {
 				t.Error("another home is made at its name")
 			}
-			// One that did not come has no file here that a restore could be declared of.
-			if is, err := it.Unbar(t.Context(), home); err != nil || len(is.Declared) != map[bool]int{true: 1}[went] || len(is.Fetched) != map[bool]int{false: 1}[went] {
+			// Without a file here there is nothing that a restore could be declared of.
+			if is, err := it.Unbar(t.Context(), home); err != nil || len(is.Declared) != map[bool]int{true: 1}[one.file] || len(is.Fetched) != map[bool]int{false: 1}[one.file] {
 				t.Errorf("%+v, %v", is, err)
 			}
 			if is := it.is(host); is.Teller.Keyring != was.Teller.Keyring {
