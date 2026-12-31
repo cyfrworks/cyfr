@@ -6,6 +6,7 @@
 // contracts/vectors/system_port.json holds both.
 
 import type { Card, Fact, Verdict } from "../card.ts";
+import type { Outcome } from "../outcome.ts";
 import type { Rejection } from "./rejection.ts";
 
 /** Whose account it is. How that is said is `account()`'s, of what both rings share. */
@@ -19,10 +20,27 @@ export type Showing = { token: string; seq: number; home: HomeFace | null };
 export type HomeRow = { home: string; name: string; origin: string; state: "live" | "lost" | "locked" | "mismatch" | "signed_out"; waiting: number; shown: boolean };
 
 /** Why a sign-in ended without one. */
-export type Failure = "not_answered" | "expired" | "not_listed" | "not_trusted" | "unreachable" | "no_key";
+export type Failure = "not_answered" | "expired" | "not_listed" | "not_trusted" | "unreachable" | "no_key" | "key_locked" | "lock_unwatched";
 
-/** The app's own pages, each with what the host read for it. */
+/** The kernel's own forms, by the names the host has for them. */
+export type FormName = "secret" | "pair" | "share" | "security";
+
+/** Why a presentation closed. */
+export type Why = "answered" | "settled_elsewhere" | "withdrawn" | "expired" | "revoked" | "replaced";
+
+/** What the host says of something that is over, which is only read: that a card its person was looking at is, by what it was called and why its home ended it, that an answer came too late for one, or that what came back from a provider's page is of no connection that is open here. */
+export type Notice =
+  | { notice: "card"; title: string; why: Exclude<Why, "answered" | "revoked" | "replaced"> }
+  /** An answer came to a card that was over by then: `says` is what its home said became of it, in the home's own words. */
+  | { notice: "late"; title: string; says: string }
+  | { notice: "not_finished" };
+
+/** What stands in the surface: the app's own pages, each with what the host knows for it; a form of the kernel's; that what was signed for is at work; and what the host says of something that is over. */
 export type HostPage =
+  /** `accounts` is the host of the account service, `entry` the credential whose secret is replaced, and `done` what a call came to that its person signed for: the form says that first. */
+  | { page: "form"; form: FormName; accounts: string; entry?: string; done?: { op: string; args: Record<string, unknown>; title: string } & Outcome }
+  | { page: "works" }
+  | ({ page: "notice" } & Notice)
   | { page: "homes"; homes: HomeRow[] }
   | { page: "sign_in"; step: "start" }
   | { page: "sign_in"; step: "waiting"; name: string; code: string }
@@ -33,7 +51,8 @@ export type HostPage =
 export type Question = "open_link" | "download";
 
 export type ToSurface =
-  | { t: "card"; showing: Showing; card: Card }
+  /** `own` where a call made in this app waits for the card: such a card is not set aside. `again` where it is asked in the place of one its person signed. */
+  | { t: "card"; showing: Showing; card: Card; own?: true; again?: true }
   | { t: "page"; showing: Showing; page: HostPage }
   | { t: "ask"; showing: Showing; ask: Question; facts: Fact[] }
   /** Nothing changed for the guard's time: it is answered from now on. */
@@ -41,12 +60,22 @@ export type ToSurface =
   /** A sign was taken, and the system asks whether its person is there. */
   | { t: "wait"; token: string }
   | { t: "say"; token: string; field?: string; refusal: Rejection }
-  | { t: "close"; token: string; why: "answered" | "settled_elsewhere" | "withdrawn" | "expired" | "revoked" | "replaced" };
+  /** What a form's call came to, by the number it was made under. */
+  | ({ t: "ret"; token: string; id: number } & Outcome)
+  /** What the form follows said something, or cannot be heard for now. */
+  | { t: "changes"; token: string; lost: boolean }
+  | { t: "close"; token: string; why: Why };
 
 /** What a page of the app's own sends. */
 export type Submission =
   | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } }
   | { page: "sign_in"; act: { start: object } | { cancel: object } | { confirm: object } };
 
-/** Each answer, by the one command it goes by: `system_` and its name. */
-export type FromSurface = { t: "verdict"; verdict: Verdict } | { t: "submit"; submit: Submission } | { t: "answer"; yes: boolean } | { t: "closed" };
+/** What answers what is presented, each by a command of its own: `system_` and its name. `closed` says that its person is done with a page or a question, and of a card that they set it aside. */
+export type Response = { t: "verdict"; verdict: Verdict } | { t: "submit"; submit: Submission } | { t: "answer"; yes: boolean } | { t: "closed" };
+/** What a form asks while it stands, all by `system_call` and each answered by its number: a call to its home, text for the clipboard, the provider's page the last answer named, or to sign out of the account on this computer. */
+export type Request = { t: "call"; id: number; op: string; args: Record<string, unknown> } | { t: "copy"; id: number; text: string } | { t: "visit"; id: number } | { t: "sign_out"; id: number };
+export type FromSurface = Response | Request;
+
+/** The command `message` goes by. */
+export const commandOf = ({ t }: FromSurface): string => (t === "verdict" || t === "submit" || t === "answer" || t === "closed" ? `system_${t}` : "system_call");

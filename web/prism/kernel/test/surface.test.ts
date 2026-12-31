@@ -6,52 +6,18 @@
 // to (contracts/vectors/system_port.json).
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { GUARD_MS, Guard } from "../src/guard.ts";
-import { surface } from "../src/surface.ts";
-import type { HomeFace, HostPage, ToSurface } from "../src/wire/surface.ts";
-import { type FakeElement, type Json, fakeDocument, hand, settle, watchedBy } from "./fakes.ts";
+import { GUARD_MS } from "../src/guard.ts";
+import type { HostPage } from "../src/wire/surface.ts";
+import { type FakeElement, type Json } from "./fakes.ts";
+import { alice, bob, settle, surfaced, vectors } from "./surfaced.ts";
 
-const vectors: Json = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/system_port.json", import.meta.url), "utf8"));
-const [alice, bob] = vectors.homes as [HomeFace, HomeFace];
 /** Her account, as both hosts say one. */
 const ALICE = "@alice (…593fabb5)";
 const line: Json = vectors.exchanges[0].steps[0].card;
 const fresh: Json = vectors.exchanges.flatMap(({ steps }: Json) => steps).find(({ card }: Json) => card?.kind === "fresh_confirmation").card;
 
-/** The surface over a host that hears what is answered and says what a test has it say, `ms` apart. */
-function surfaced() {
-  const document = fakeDocument();
-  let now = 0;
-  const guard = new Guard(() => now);
-  const page = document.createElement("window");
-  const window = watchedBy(page);
-  guard.watch(window, () => window.away);
-  const answered: Json[] = [];
-  const { tell, looks } = surface(guard, (token, answer) => void answered.push({ ...answer, token }));
-  const [form, card] = document.body.elements as [FakeElement, FakeElement];
-  let last = 0;
-  const showing = (home: HomeFace | null) => ({ token: `t${++last}`, seq: last, home });
-  const wait = (ms: number) => void (now += ms);
-  const dialogs = [card, form];
-  return {
-    document, answered, form, card, guard, window, wait, looks,
-    says: (message: Json) => tell(message as ToSurface),
-    /** Presents something, and has the host's guard and the page's own be over. */
-    shows(message: Json, home: HomeFace | null = alice): string {
-      const its = showing(home);
-      tell({ ...message, showing: its } as ToSurface);
-      wait(GUARD_MS);
-      tell({ t: "arm", token: its.token });
-      return its.token;
-    },
-    hand: hand(page),
-    button: (label: string) => dialogs.flatMap((dialog) => dialog.querySelectorAll("button")).find((made) => made.textContent === label) as FakeElement,
-    labels: () => dialogs.filter(({ open }) => open).flatMap((dialog) => dialog.querySelectorAll("button")).map((made) => made.textContent),
-  };
-}
 const refusal = { class: "unavailable", reason: "busy", message: "Your CYFR is busy.", stage: "handler" };
 
 test("a card is asked under its home's own line, and an answer goes back by the token it was shown with", () => {
@@ -59,14 +25,36 @@ test("a card is asked under its home's own line, and an answer goes back by the 
   const token = shows({ t: "card", card: line });
   assert.equal(card.open, true);
   assert.equal((card.elements[0] as FakeElement).textContent, `Alice https://alice.example ${ALICE}`);
-  assert.deepEqual(labels(), ["Deny", "Allow once"]);
+  assert.deepEqual(labels(), ["Deny", "Allow once", "Later"]);
   button("Allow once").click();
   assert.deepEqual(answered, [{ t: "verdict", verdict: "allow_once", token }]);
   // One answer is on its way: no other is given.
   button("Deny").click();
   assert.equal(answered.length, 1);
   says({ t: "close", token, why: "answered" });
-  assert.deepEqual([card.open, form.open], [false, false]);
+  assert.deepEqual([card.open, form().open], [false, false]);
+});
+
+test("a card is set aside by Later once the host takes an answer, and one this app waits for cannot be", () => {
+  const { shows, says, wait, card, button, answered, labels, form } = surfaced();
+  says({ t: "card", showing: { token: "t", seq: 1, home: alice }, card: line });
+  wait(10 * GUARD_MS);
+  button("Later").click();
+  assert.deepEqual(answered, []);
+  says({ t: "arm", token: "t" });
+  button("Later").click();
+  assert.deepEqual(answered, [{ t: "closed", token: "t" }]);
+  // It stands until the host has it go.
+  assert.equal(card.open, true);
+  // The window moved as it was pressed: the host took nothing, and says once more that it takes an answer.
+  says({ t: "arm", token: "t" });
+  assert.match(card.textContent, /Press it again\./);
+  button("Later").click();
+  assert.equal(answered.length, 2);
+  says({ t: "close", token: "t", why: "answered" });
+  assert.deepEqual([card.open, form().open], [false, false]);
+  shows({ t: "card", card: line, own: true });
+  assert.deepEqual(labels(), ["Deny", "Allow once"]);
 });
 
 test("nothing is answered before the host says that its guard is over, however long that takes", () => {
@@ -139,13 +127,13 @@ test("a question is answered yes by its key, and closed by whatever else ends it
   const { shows, button, form, answered, labels } = surfaced();
   const facts = [{ label: "Address", value: "example.com", untrusted: true }];
   const first = shows({ t: "ask", ask: "open_link", facts });
-  assert.deepEqual([labels(), form.querySelectorAll("dt, dd").map((made) => made.textContent)], [["Cancel", "Open"], ["Address", "example.com"]]);
+  assert.deepEqual([labels(), form().querySelectorAll("dt, dd").map((made) => made.textContent)], [["Cancel", "Open"], ["Address", "example.com"]]);
   button("Open").click();
   const second = shows({ t: "ask", ask: "download", facts });
   button("Cancel").click();
   await settle();
   const third = shows({ t: "ask", ask: "download", facts });
-  form.dispatch("cancel");
+  form().dispatch("cancel");
   await settle();
   assert.deepEqual(answered, [{ t: "answer", yes: true, token: first }, { t: "closed", token: second }, { t: "closed", token: third }]);
 });
@@ -156,48 +144,48 @@ test("what its person is done with stands, and takes nothing more, until the hos
   says({ t: "ask", showing: { token: "ask", seq: 1, home: alice }, ask: "open_link", facts: [] });
   button("Cancel").click();
   await settle();
-  assert.deepEqual([answered, form.open, form.querySelectorAll("button").map(({ disabled }) => disabled)], [[{ t: "closed", token: "ask" }], true, [true, true]]);
+  assert.deepEqual([answered, form().open, form().querySelectorAll("button").map((made) => made.disabled)], [[{ t: "closed", token: "ask" }], true, [true, true]]);
   says({ t: "close", token: "ask", why: "answered" });
   await settle();
-  assert.equal(form.open, false);
+  assert.equal(form().open, false);
 
   // A sign-in that is under way is called off, which the host takes only then: it is said once it does, and again where it held that back.
   says({ t: "page", showing: { token: "who", seq: 2, home: null }, page: { page: "sign_in", step: "confirm_account", account: alice.account } });
-  form.dispatch("cancel");
+  form().dispatch("cancel");
   // A browser closes a dialog whatever its page says of it.
-  form.close();
+  form().close();
   await settle();
-  assert.deepEqual([answered.length, form.open], [1, true]);
+  assert.deepEqual([answered.length, form().open], [1, true]);
   wait(GUARD_MS);
   says({ t: "arm", token: "who" });
   says({ t: "arm", token: "who" });
   const off = { t: "submit", submit: { page: "sign_in", act: { cancel: {} } }, token: "who" };
-  assert.deepEqual([answered.slice(1), form.open], [[off, off], true]);
+  assert.deepEqual([answered.slice(1), form().open], [[off, off], true]);
   says({ t: "close", token: "who", why: "answered" });
   await settle();
-  assert.equal(form.open, false);
+  assert.equal(form().open, false);
 });
 
 test("a list of homes that is closed while one is being added goes once the host is done with that", async () => {
   const { shows, says, button, form, answered } = surfaced();
   const page = { page: "homes", homes: [] };
   const token = shows({ t: "page", page }, null);
-  (form.querySelectorAll("input")[0] as FakeElement).value = "https://carol.example";
+  (form().querySelectorAll("input")[0] as FakeElement).value = "https://carol.example";
   button("Add").click();
   button("Close").click();
   await settle();
   // The host is at work, and hears nothing.
-  assert.deepEqual([answered.map(({ t }) => t), form.open], [["submit", "closed"], true]);
+  assert.deepEqual([answered.map(({ t }) => t), form().open], [["submit", "closed"], true]);
   says({ t: "close", token, why: "replaced" });
   says({ t: "page", showing: { token: "again", seq: 9, home: null }, page });
   says({ t: "say", token: "again", refusal });
   await settle();
-  assert.deepEqual([answered.length, form.open], [2, true]);
+  assert.deepEqual([answered.length, form().open], [2, true]);
   says({ t: "arm", token: "again" });
   assert.deepEqual(answered.at(-1), { t: "closed", token: "again" });
   says({ t: "close", token: "again", why: "answered" });
   await settle();
-  assert.equal(form.open, false);
+  assert.equal(form().open, false);
 });
 
 /** What the vectors have the host take from the page that is `is`, by the name of its act. */
@@ -207,7 +195,7 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   const { shows, button, form, answered, labels } = surfaced();
   const step = async (page: Json, label: string) => {
     shows({ t: "page", page: { page: "sign_in", ...page } }, null);
-    const [said, keys] = [form.textContent, labels()];
+    const [said, keys] = [form().textContent, labels()];
     button(label).click();
     await settle();
     return [said, keys, answered.at(-1)?.submit ?? answered.at(-1)?.t];
@@ -217,7 +205,7 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   assert.match(said, /Your browser opens on your account’s page/);
   assert.deepEqual([keys, sent], [["Close", "Sign in"], of("start").get("start")]);
   // A page of no home has no home's line.
-  assert.equal((form.elements[0] as FakeElement).hidden, true);
+  assert.equal((form().elements[0] as FakeElement).hidden, true);
   const [waits, only, off] = await step({ step: "waiting", name: "Laptop", code: "96aa d24e a69f 89ca" }, "Cancel");
   assert.match(waits, /Laptop.*96aa d24e a69f 89ca/);
   assert.deepEqual([only, off], [["Cancel"], of("waiting").get("cancel")]);
@@ -229,6 +217,9 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   assert.match(why, /does not list this computer/);
   assert.deepEqual(anew, of("failed").get("start"));
   assert.deepEqual((await step({ step: "failed", why: "expired" }, "Close"))[2], "closed");
+  // Each reason a computer has for it is said, with what to do about it.
+  assert.match((await step({ step: "failed", why: "key_locked" }, "Close"))[0], /keyring is locked\. Unlock it, then try again\./);
+  assert.match((await step({ step: "failed", why: "lock_unwatched" }, "Close"))[0], /signs nothing here\. Use CYFR in your browser\./);
 });
 
 test("the list of homes opens one, adds one, and says what became of it without losing what was typed", async () => {
@@ -236,8 +227,8 @@ test("the list of homes opens one, adds one, and says what became of it without 
   const { page } = vectors.pages.find(({ page }: Json) => page.page === "homes") as { page: HostPage };
   const taken = takes((page) => page.page === "homes");
   const first = shows({ t: "page", page }, null);
-  assert.match(form.textContent, /Alice https:\/\/alice\.example, connected, 2 waiting for youOpen now/);
-  assert.match(form.textContent, /Bob https:\/\/bob\.example, signed out/);
+  assert.match(form().textContent, /Alice https:\/\/alice\.example, connected, 2 waiting for youOpen now/);
+  assert.match(form().textContent, /Bob https:\/\/bob\.example, signed out/);
   button("Open").click();
   assert.deepEqual(answered.at(-1), { t: "submit", submit: taken.get("show"), token: first });
   // One is opened at a time.
@@ -245,7 +236,7 @@ test("the list of homes opens one, adds one, and says what became of it without 
   assert.equal(answered.length, 1);
 
   const token = shows({ t: "page", page: { page: "homes", homes: [] } }, null);
-  const address = form.querySelectorAll("input")[0] as FakeElement;
+  const address = form().querySelectorAll("input")[0] as FakeElement;
   address.value = " https://carol.example ";
   button("Add").click();
   await settle();
@@ -255,8 +246,8 @@ test("the list of homes opens one, adds one, and says what became of it without 
   says({ t: "page", showing: { token: "again", seq: 9, home: null }, page: { page: "homes", homes: [] } });
   says({ t: "say", token: "again", refusal });
   await settle();
-  assert.deepEqual([form.querySelectorAll("input")[0], address.value, address.disabled], [address, " https://carol.example ", false]);
-  assert.match(form.textContent, /Your CYFR is busy\./);
+  assert.deepEqual([form().querySelectorAll("input")[0], address.value, address.disabled], [address, " https://carol.example ", false]);
+  assert.match(form().textContent, /Your CYFR is busy\./);
   button("Add").click();
   assert.equal(answered.at(-1)?.token, token, "all waits anew");
   wait(GUARD_MS);
@@ -265,7 +256,7 @@ test("the list of homes opens one, adds one, and says what became of it without 
   assert.equal(answered.at(-1)?.token, "again");
   says({ t: "close", token: "again", why: "answered" });
   await settle();
-  assert.deepEqual([form.open, answered.filter(({ t }) => t === "closed")], [false, []]);
+  assert.deepEqual([form().open, answered.filter(({ t }) => t === "closed")], [false, []]);
 });
 
 test("what the page sent and the host held back is said to be pressed again", async () => {
@@ -274,15 +265,52 @@ test("what the page sent and the host held back is said to be pressed again", as
   button("Sign in").click();
   says({ t: "arm", token });
   await settle();
-  assert.match(form.textContent, /Press it again\./);
+  assert.match(form().textContent, /Press it again\./);
   button("Sign in").click();
   assert.equal(answered.length, 2);
+});
+
+test("what the host says is over is only read, and its one key waits for the guard as a no does", async () => {
+  const { shows, says, wait, form, button, answered, labels } = surfaced();
+  says({ t: "page", showing: { token: "t", seq: 1, home: alice }, page: { page: "notice", notice: "card", title: "Send a request (1)", why: "settled_elsewhere" } });
+  assert.match(form().textContent, /Answered somewhere else.*Nothing more to do here\..*Card.*Send a request \(1\)/);
+  assert.equal((form().elements[0] as FakeElement).textContent, `Alice https://alice.example ${ALICE}`);
+  assert.deepEqual(labels(), ["Close"]);
+  wait(10 * GUARD_MS);
+  button("Close").click();
+  await settle();
+  assert.deepEqual(answered, []);
+  says({ t: "arm", token: "t" });
+  button("Close").click();
+  await settle();
+  assert.deepEqual(answered, [{ t: "closed", token: "t" }]);
+  shows({ t: "page", page: { page: "notice", notice: "card", title: "Send", why: "expired" } });
+  assert.match(form().textContent, /Too late to answer.*Nothing was allowed\./);
+  // A card its home took back may have been allowed for good on another: nothing is said of that.
+  shows({ t: "page", page: { page: "notice", notice: "card", title: "Send", why: "withdrawn" } });
+  assert.match(form().textContent, /^Alice.*No longer askedCardSend/);
+  assert.doesNotMatch(form().textContent, /allowed/);
+  // An answer that came to a card that was over: what its home said became of it, in its words.
+  shows({ t: "page", page: { page: "notice", notice: "late", title: "Send", says: "This card has expired." } });
+  assert.match(form().textContent, /Your answer was not taken.*This card has expired\..*Card.*Send/);
+  assert.doesNotMatch(form().textContent, /somewhere else/);
+  // One of no home stands under no line.
+  shows({ t: "page", page: { page: "notice", notice: "not_finished" } }, null);
+  assert.match(form().textContent, /That account was not connected.*Connect it again from its credential\./);
+  assert.equal((form().elements[0] as FakeElement).hidden, true);
+});
+
+test("a card that stands for one its person signed says that nothing was done", () => {
+  const { shows, card, labels } = surfaced();
+  shows({ t: "card", card: fresh, own: true, again: true });
+  assert.match(card.textContent, /Nothing was done: something changed since you signed/);
+  assert.deepEqual(labels(), ["Cancel", "Sign"]);
 });
 
 test("a page there is nothing to show of is closed as it comes", () => {
   const { says, answered, form, card } = surfaced();
   says({ t: "page", showing: { token: "t", seq: 1, home: alice }, page: { page: "none" } });
-  assert.deepEqual([answered, form.open, card.open], [[{ t: "closed", token: "t" }], false, false]);
+  assert.deepEqual([answered, form().open, card.open], [[{ t: "closed", token: "t" }], false, false]);
 });
 
 test("whatever a host says in any exchange of the vectors is shown, and nothing stands once the last of it closed", async () => {
@@ -296,7 +324,7 @@ test("whatever a host says in any exchange of the vectors is shown, and nothing 
         await settle();
         if (tell.showing) stands = !answered.some(({ t, token }) => t === "closed" && token === tell.showing.token);
         else if (tell.t === "close" && tell.why !== "replaced") stands = false;
-        assert.equal(form.open || card.open, stands, `${why}: ${JSON.stringify(tell).slice(0, 80)}`);
+        assert.equal(form().open || card.open, stands, `${why}: ${JSON.stringify(tell).slice(0, 80)}`);
       }
     }
   }

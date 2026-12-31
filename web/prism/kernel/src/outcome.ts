@@ -23,5 +23,10 @@ export const OVER = "card_settled";
 /** What a window says whose call another window of its person's carried out, under the one signature there was. */
 export const DONE_ELSEWHERE = "done_elsewhere";
 
+/** The reason of text that was not put on the clipboard. */
+export const NOT_COPIED = "not_copied";
+/** What it came to that a browser `writes` text to its clipboard. */
+export const copied = (writes: Promise<void>): Promise<Outcome> => writes.then((): Outcome => ({ ok: { copied: {} } }), () => ({ refusal: refused("unavailable", NOT_COPIED, "This browser did not let that be copied.") }));
+
 /** The card that `outcome` waits for, if it waits for one. */
 export const cardOf = (outcome: Outcome): string | undefined => ("refusal" in outcome && outcome.refusal.class === "confirmation_required" ? outcome.refusal.card : undefined);

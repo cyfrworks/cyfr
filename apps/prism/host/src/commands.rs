@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The native command boundary: the seven commands the shell declares, and
+//! The native command boundary: the eight commands the shell declares, and
 //! what each requires of whoever calls it.
 //!
 //! The permission tables of the packaged program are one wall. This is the
@@ -26,10 +26,11 @@ pub enum Command {
     SystemSubmit,
     SystemAnswer,
     SystemClosed,
+    SystemCall,
 }
 
 impl Command {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::BridgePost,
         Self::BridgeListen,
         Self::SystemListen,
@@ -37,6 +38,7 @@ impl Command {
         Self::SystemSubmit,
         Self::SystemAnswer,
         Self::SystemClosed,
+        Self::SystemCall,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -48,6 +50,7 @@ impl Command {
             Self::SystemSubmit => "system_submit",
             Self::SystemAnswer => "system_answer",
             Self::SystemClosed => "system_closed",
+            Self::SystemCall => "system_call",
         }
     }
 
@@ -59,7 +62,8 @@ impl Command {
             | Self::SystemVerdict
             | Self::SystemSubmit
             | Self::SystemAnswer
-            | Self::SystemClosed => SYSTEM,
+            | Self::SystemClosed
+            | Self::SystemCall => SYSTEM,
         }
     }
 }
@@ -291,7 +295,7 @@ mod tests {
     }
 
     #[test]
-    fn seven_commands_and_no_other() {
+    fn eight_commands_and_no_other() {
         let names = Command::ALL.map(Command::name);
         let of = |label: &str| {
             Command::ALL
@@ -299,7 +303,7 @@ mod tests {
                 .filter(|it| it.webview() == label)
                 .count()
         };
-        assert_eq!((of(MAIN), of(SYSTEM)), (2, 5));
+        assert_eq!((of(MAIN), of(SYSTEM)), (2, 6));
         let mut once = names.to_vec();
         once.sort_unstable();
         once.dedup();

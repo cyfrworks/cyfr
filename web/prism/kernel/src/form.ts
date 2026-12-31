@@ -14,6 +14,9 @@ import { refused } from "./wire/rejection.ts";
 /** What is said while the home is out of reach. */
 export const RECONNECTS = "Reconnecting…";
 
+/** What is said while something that was signed for is being done. */
+export const AT_WORK = "Your CYFR is doing what you signed for";
+
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
 
@@ -51,30 +54,29 @@ export class FormDialog {
   #works: { publishes: boolean; lost: boolean } | undefined;
 
   /** Hears that its person is done with what stands there, where that goes by another's word. */
-  readonly #left: (() => void) | undefined;
-  /** Its person is done with what stands there, and it has not gone yet. */
-  #lingers = false;
+  readonly #leaves: (() => void) | undefined;
+  #left = false;
 
   /**
-   * `shown` hears of every form as it is shown. Where a host behind this page decides when a form goes, `left` hears
+   * `shown` hears of every form as it is shown. Where a host behind this page decides when a form goes, `leaves` hears
    * each time that its person is done with one: it stands as it is, with nothing typed in it and taking nothing more,
    * until another is asked or the host has it go (`goes`).
    */
-  constructor(guard: Guard, shown: () => void, left?: () => void) {
-    [this.guard, this.#shown, this.#left] = [guard, shown, left];
+  constructor(guard: Guard, shown: () => void, leaves?: () => void) {
+    [this.guard, this.#shown, this.#leaves] = [guard, shown, leaves];
     // A browser says a form closed after the fact: by then another may be open, and this is not its end.
     // A second Escape closes a dialog whatever its page says: the word that something is at work comes straight back.
     this.dialog.addEventListener("close", () => {
       if (this.dialog.open) return;
       if (this.#works) return this.works(this.#works);
       const keeps = this.#keeps();
-      if (keeps || this.#lingers || (this.#left && this.#open)) this.dialog.showModal();
-      if (!keeps && !this.#lingers) this.end();
+      if (keeps || this.#left || (this.#leaves && this.#open)) this.dialog.showModal();
+      if (!keeps && !this.#left) this.end();
     });
     // Escape closes a form before the browser says so: it is ended as it is pressed, and what it began goes no further.
     this.dialog.addEventListener("cancel", (event) => {
       const stays = this.#works !== undefined || this.#unread();
-      if (stays || this.#left) event.preventDefault();
+      if (stays || this.#leaves) event.preventDefault();
       if (!stays) this.end();
     });
     trapFocus(this.dialog, () => this.#controls().filter(({ disabled }) => !disabled));
@@ -111,7 +113,7 @@ export class FormDialog {
     this.end("closed", false);
     this.#works = is;
     this.dialog.setAttribute("aria-busy", "true");
-    const title = is.lost ? RECONNECTS : "Your CYFR is doing what you signed for";
+    const title = is.lost ? RECONNECTS : AT_WORK;
     this.dialog.replaceChildren(this.whose, el("h2", { id: "form-title" }, title), el("p", {}, "How it ended is said here."), ...(is.publishes && !is.lost ? [el("p", {}, "Publishing can take a few minutes. Leave this tab open: you can go on in another.")] : []), this.notice);
     if (!this.dialog.open) this.dialog.showModal();
     this.#shown();
@@ -120,6 +122,11 @@ export class FormDialog {
   /** What was signed for is at work no longer, and nothing is said of how it ended. */
   rests(): void {
     if (this.#works) this.end();
+  }
+
+  /** Whether its person is done with what stands there, and it has not gone yet. */
+  get left(): boolean {
+    return this.#left;
   }
 
   /** The form that is open: whoever waited for something asks whether it still is. */
@@ -135,7 +142,7 @@ export class FormDialog {
    */
   ask(title: string, sentence: string, fields: HTMLElement[], submit?: (live: () => boolean) => Promise<Outcome>, { called, next, sends = "Continue", closes = submit ? "Cancel" : "Close" }: { called?: AbortSignal | undefined; next?: [label: string, go: () => void] | undefined; sends?: string; closes?: string } = {}): Promise<Filled> {
     this.end("closed", false);
-    this.#lingers = false;
+    this.#left = false;
     this.status.textContent = "";
     const live = () => this.#open?.form === form && this.dialog.open;
     called?.addEventListener("abort", () => void (live() && this.end()));
@@ -183,10 +190,10 @@ export class FormDialog {
     this.#works = undefined;
     this.dialog.removeAttribute("aria-busy");
     for (const field of this.dialog.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")) field.value = "";
-    if (shut && this.#left && this.dialog.open) {
-      this.#lingers = true;
+    if (shut && this.#leaves && this.dialog.open) {
+      this.#left = true;
       for (const it of this.#controls()) it.disabled = true;
-      return this.#left();
+      return this.#leaves();
     }
     this.dialog.replaceChildren();
     if (shut && this.dialog.open) this.dialog.close();
@@ -195,7 +202,7 @@ export class FormDialog {
   /** The host has what stands there go. */
   goes(): void {
     this.end("done", false);
-    this.#lingers = false;
+    this.#left = false;
     if (this.dialog.open) this.dialog.close();
   }
 }

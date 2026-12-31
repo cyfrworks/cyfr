@@ -14,7 +14,7 @@ import { el } from "./dom.ts";
 import type { Forms } from "./forms.ts";
 import { showOwn } from "./own.ts";
 import type { Browser } from "./shell.ts";
-import { type Outcome, unreadable } from "./outcome.ts";
+import { type Outcome, copied, unreadable } from "./outcome.ts";
 import type { Seq, Sync } from "./sync.ts";
 import { type Fault, type FromHost, LIMITS, type Page, type Saved, type ToApp, type ToHost, count, fault, isObject, isWithinAPick, readToHost } from "./wire/port.ts";
 import { type Rejection, refused } from "./wire/rejection.ts";
@@ -53,7 +53,10 @@ const MOST: Record<Open["is"], number> = { call: 56, stream: 60, waits: 128 };
 type Reply = Outcome & { bytes?: ArrayBuffer[] };
 const cancelled: Reply = { ok: { cancelled: {} } };
 /** How large a file is, as the page that lists it says it. */
-const weighs = (size: number) => (size < 1000 ? `${size} ${size === 1 ? "byte" : "bytes"}` : size < 1_000_000 ? `${(size / 1000).toFixed(1)} kB` : `${(size / 1_000_000).toFixed(1)} MB`);
+export const weighs = (size: number) => (size < 1000 ? `${size} ${size === 1 ? "byte" : "bytes"}` : size < 1_000_000 ? `${(size / 1000).toFixed(1)} kB` : `${(size / 1_000_000).toFixed(1)} MB`);
+
+/** What a file is saved as: the last name of its `path`, with nothing in it that a screen or a disk reads as more than letters. */
+export const savedAs = (path: string) => path.replace(/^.*\//s, "").replace(/[\p{C}\\/:*?"<>|]|^[. ]+|[. ]+$/gu, "_") || "file";
 
 /** The kernel's end of the port to one page of the application. */
 export class Bridge {
@@ -249,7 +252,7 @@ export class Bridge {
         // Letters may be so wide that few of them are more than the box shows.
         if (!long && box.scrollHeight > box.clientHeight) box.before("all of it? Scroll to read it. ");
         if (!(await asked)) return cancelled;
-        return host.copy(message.arg).then(() => ({ ok: { copied: {} } }), () => ({ refusal: refused("unavailable", "not_copied", "This browser did not let that be copied.") }));
+        return copied(host.copy(message.arg));
       }
       case "pick":
         return this.#pick(message.arg, called);
@@ -343,8 +346,7 @@ export class Bridge {
       }
       // This page holds all of it until it is saved.
       if (size > LIMITS.download_bytes) return { refusal: refused("invalid_argument", "too_large", "That file is over 64 MB, more than this page saves.") };
-      // Its own name, with nothing in it that a screen or a disk reads as more than letters.
-      name ||= String("path" in of ? of.path : piece.name).replace(/^.*\//s, "").replace(/[\p{C}\\/:*?"<>|]|^[. ]+|[. ]+$/gu, "_") || "file";
+      name ||= savedAs(String("path" in of ? of.path : piece.name));
       if (from === 0) {
         // A card or a form may have come while it was read.
         const refusal = this.#covered();

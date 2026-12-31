@@ -15,6 +15,8 @@ use crate::generated::catalog as generated;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Operation {
     pub name: &'static str,
+    /// It changes nothing (`effect: read`).
+    pub reads: bool,
     /// Only a host's own code calls it.
     pub kernel_only: bool,
     /// It goes over HTTP, and never over `/sync` (`door: http`).

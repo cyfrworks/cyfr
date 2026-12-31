@@ -31,11 +31,11 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager as _, Resource, Webview};
 use tokio::sync::Notify;
 
-use crate::rest::{self, account, copy, grants, homes, open, pick, save};
+use crate::rest::{account, copy, grants, homes, open, pick, save};
 use crate::store::Kept;
-use crate::{links, windows};
+use crate::{links, menu, windows};
 
-fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -218,16 +218,18 @@ impl Shell {
 
     /// Tells the host something, and does what it says.
     pub fn with(&self, then: impl FnOnce(&mut Homes, Now) -> Vec<Act>) {
-        let late = {
+        let (late, aside) = {
             let mut homes = held(&self.homes);
             let now = self.clock.now();
             let acts = then(&mut homes, now);
             held(&self.acts).extend(acts);
-            held(&self.alarm).is_late_for(homes.due(now))
+            let late = held(&self.alarm).is_late_for(homes.due(now));
+            (late, homes.aside())
         };
         if late {
             self.changed.notify_one();
         }
+        menu::counts(&self.app, aside);
         self.carry_all();
     }
 
@@ -319,11 +321,10 @@ impl Shell {
             }
             Act::Redeem(code) => self.network.redeem(code),
             Act::SignIn(act) => account::carry(self, act),
-            Act::Provider(page) => grants::provider(self, &page),
-            Act::NotFinished => grants::not_finished(self),
+            Act::Provider { asker, page } => grants::provider(self, asker, &page),
             Act::Mismatch { home, older } => homes::mismatch(self, &home, older),
             Act::Revoked { home, reason } => homes::revoked(self, &home, &reason),
-            Act::Submitted { number, submit, .. } => rest::submitted(self, number, submit),
+            Act::Add { page, address } => homes::add(self, page, &address),
             Act::Browse { asker, page } => open::link(self, asker, &page),
             Act::Copy { asker, text } => copy::copy(self, asker, &text),
             Act::Pick {
@@ -331,12 +332,8 @@ impl Shell {
                 accept,
                 many,
             } => pick::pick(self, asker, &accept, many),
-            Act::Save { asker, saved } => save::ask(self, asker, &saved),
-            Act::Agreed { asker } => save::agreed(self, asker),
-            Act::GiveUp { asker } => save::give_up(self, asker),
-            Act::Compose { asker, .. } => {
-                self.with(|homes, _| homes.replied(asker, Err(Fault::NotGranted.rejection())));
-            }
+            Act::Save { asker, name } => save::ask(self, asker, name),
+            Act::Write { asker, bytes } => save::write(self, asker, bytes),
             // What waits for it waits on, and is tried again once the program
             // is woken.
             Act::Unmade { .. } => {}
