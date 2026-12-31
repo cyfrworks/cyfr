@@ -264,13 +264,10 @@ fn question(offer: Digest, readers: Revision, read: &ScopeSet) -> Result<Digest,
 }
 
 /// What a card shows of an offer beside where it goes and who reads there:
-/// whom it is to, and every file by itself, whole, as its sender has it.
-fn shown(args: &FileOfferArgs) -> Vec<Fact> {
-    let to = Fact {
-        label: "To".to_owned(),
-        value: args.to.to_string(),
-        untrusted: false,
-    };
+/// whom it is to, who is `called` so, and every file by itself, whole, as its
+/// sender has it.
+fn shown(args: &FileOfferArgs, called: String) -> Vec<Fact> {
+    let to = Fact::said("To", called);
     let files = args.files.iter().flat_map(|path| Fact::whole("File", path));
     std::iter::once(to).chain(files).collect()
 }
@@ -319,6 +316,9 @@ fn cleared<'x>(
         question(said.digest, widening.audience_rev, &said.read_scopes)?,
         sanctum.cards(),
     );
+    let called = sanctum
+        .shared_threads()
+        .called(tx, args.to, call.person())?;
     let line = Line {
         by: said.by,
         fence,
@@ -327,7 +327,7 @@ fn cleared<'x>(
         entry: None,
         digest: said.digest,
         kind: LineKind::Aloud { widening },
-        facts: shown(args),
+        facts: shown(args, called),
     };
     match cards.check(tx, line)? {
         Checked::Asked(card) => Ok(Some(card)),

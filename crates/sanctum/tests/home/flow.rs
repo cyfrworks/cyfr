@@ -166,13 +166,14 @@ async fn what_its_person_allowed_is_said_once_to_the_audience_they_were_shown() 
         (shown.kind, shown.line),
         (CardKind::Line, Some(sanctum::ops::system::CardLine::Aloud))
     );
-    // Everyone as their account is known, in the order of their ids.
-    let mut readers = [me, bea, cy].map(|id| {
-        let account = (id == me).then(|| alice().identifier.clone());
-        (id.to_string(), account.unwrap_or_else(|| format!("@{id}")))
-    });
-    readers.sort();
-    let readers = readers.map(|(_, account)| account).join(", ");
+    // Nobody but her has a name, and no two end alike.
+    let ends = |id: PersonId| {
+        let id = id.to_string().replace('-', "");
+        format!("Someone (…{})", &id[id.len() - 4..])
+    };
+    let mut others = [bea, cy];
+    others.sort_by_key(ToString::to_string);
+    let readers = format!("You, {}, {}", ends(others[0]), ends(others[1]));
     let facts: Vec<_> = shown
         .facts
         .iter()
@@ -250,6 +251,79 @@ async fn what_its_person_allowed_is_said_once_to_the_audience_they_were_shown() 
     sits(sanctum, here, &[bea, dot]).await;
     let unseated = refused(home.checks(asks(&said, 6, anew)).await);
     assert_eq!(unseated, "not_found");
+}
+
+/// Whoever is asked reads who hears it by the names everyone here reads: two who
+/// are called alike are told apart, and past the first few they are counted. None
+/// of it is what is asked: with another name it is the same question.
+#[tokio::test]
+async fn a_card_names_whoever_reads_what_is_said() {
+    let home = home();
+    let caller = home.alice().await;
+    let (sanctum, me) = (&home.sanctum, person_of(&caller));
+    let mut others = Vec::new();
+    for (number, name) in [
+        (4001, "sam"),
+        (4002, "sam"),
+        (4003, "kim"),
+        (4004, "lou"),
+        (4005, "max"),
+    ] {
+        let person = testing::neighbour(sanctum, number).await;
+        testing::comes(sanctum, person).await;
+        home.directory
+            .names(&format!("neighbour-{number}.dir.test"), name);
+        others.push((person, name));
+    }
+    testing::reads_names(sanctum).await;
+    let own = ScopeId::Athanor(athanor_of(me));
+    let said = says(me, &[own], WORDS);
+    let reads = async |place, number, count: usize| {
+        let mut all = vec![me];
+        all.extend(others.iter().take(count).map(|(person, _)| *person));
+        sits(sanctum, place, &all).await;
+        let wider = clears(sanctum, (place, me), &said).await.unwrap().unwrap();
+        let card = asked_card(home.checks(asks(&said, number, wider)).await);
+        let facts = home.card(&caller, card).await.facts;
+        let mut of = facts.into_iter().filter(|fact| fact.label == "Read by");
+        let fact = of.next().unwrap();
+        assert!(of.next().is_none() && !fact.untrusted);
+        (card, fact.value)
+    };
+    let called = |at: usize| {
+        let (person, name) = others[at];
+        let id = person.to_string().replace('-', "");
+        match name {
+            "sam" => format!("@sam (…{})", &id[id.len() - 4..]),
+            name => format!("@{name}"),
+        }
+    };
+    let [few, many] = [1, 2].map(thread);
+    let (card, named) = reads(few, 1, 2).await;
+    let mut both = [called(0), called(1)];
+    assert_ne!(both[0], both[1]);
+    let mut listed: Vec<_> = named.split(", ").map(str::to_owned).collect();
+    assert_eq!(listed.remove(0), "You");
+    both.sort();
+    listed.sort();
+    assert_eq!(listed, both);
+
+    let (_, named) = reads(many, 2, 5).await;
+    assert!(
+        named.starts_with("You, @") && named.ends_with(" and 2 more"),
+        "{named}"
+    );
+    assert_eq!(named.matches('@').count(), 3);
+    for account in ["did:", "per_", "usr_", ".dir.test"] {
+        assert!(!named.contains(account), "{named}");
+    }
+
+    // One of them goes by another name since, and it is asked under this card.
+    home.directory.names("neighbour-4001.dir.test", "ann");
+    home.clock.advance_ms(25 * 60 * MINUTE_MS);
+    testing::reads_names(sanctum).await;
+    let (again, _) = reads(few, 1, 2).await;
+    assert_eq!(again, card);
 }
 
 #[tokio::test]

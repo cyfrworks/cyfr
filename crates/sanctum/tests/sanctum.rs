@@ -989,6 +989,7 @@ fn every_kind() -> Vec<LineKind> {
         LineKind::Operation {
             operation: prima::OpName::declared("entry.remove"),
             on: "r:local.reporter".to_owned(),
+            called: None,
             entry: None,
             registry: None,
             elsewhere: false,

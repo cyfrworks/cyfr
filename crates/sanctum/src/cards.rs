@@ -117,6 +117,9 @@ pub enum LineKind {
         /// What it is done to, in one spelling, which is what a standing
         /// answer is for.
         on: String,
+        /// What its person reads in the place of that, where it names something
+        /// by an id: what it is called now, which no answer is for.
+        called: Option<String>,
         /// The entry that is, or that it has run. Once that is removed no
         /// standing answer of it stands (`Cards::forgets`).
         entry: Option<EntryRef>,

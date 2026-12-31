@@ -1932,6 +1932,7 @@ fn named(
         LineKind::Operation {
             operation,
             on,
+            called,
             entry,
             registry,
             elsewhere,
@@ -1965,7 +1966,8 @@ fn named(
                 Some(offer) => format!(" with the credential {}", quoted(&offer.entry.name)),
                 None => " without a credential".to_owned(),
             });
-            let (with, on) = (with.unwrap_or_default(), spelled(on));
+            let on = spelled(called.as_ref().unwrap_or(on));
+            let with = with.unwrap_or_default();
             let at = address.map(|it| format!(" at {it}")).unwrap_or_default();
             let said = Digest::of(said.as_bytes()).to_string();
             let said = if *elsewhere {
@@ -2502,6 +2504,7 @@ fn shown(
         LineKind::Operation {
             operation,
             on,
+            called,
             entry: _,
             registry,
             elsewhere: _,
@@ -2515,7 +2518,7 @@ fn shown(
                     .map(|(_, label)| *label)
             };
             let label = decl.resource.as_ref().and_then(named).unwrap_or("On");
-            facts.extend(whole(label, on));
+            facts.extend(whole(label, called.as_ref().unwrap_or(on)));
             facts.extend(
                 registry
                     .iter()

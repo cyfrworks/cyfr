@@ -128,12 +128,14 @@ pub(super) fn text(kind: &LineKind, facts: &[Fact], written: &[String]) -> Strin
         LineKind::Operation {
             operation: _,
             on,
+            called,
             entry: _,
             registry,
             elsewhere: _,
         } => {
             let registry = registry.iter().map(|it| it.address.clone());
-            std::iter::once(on.clone()).chain(registry).collect()
+            let named = std::iter::once(on.clone()).chain(called.clone());
+            named.chain(registry).collect()
         }
         // Who reads it is not its words, which are its facts.
         LineKind::Aloud { widening: _ } => Vec::new(),

@@ -17,8 +17,9 @@ use prima::{
 };
 
 use crate::Core;
+use crate::called;
 use crate::cards::{Fact, Line, LineKind};
-use crate::deck::{self, MAX_VALUE_CHARS, NOT_A_LINE};
+use crate::deck::{self, NOT_A_LINE};
 use crate::gate::NOWHERE;
 use crate::live::Live;
 use crate::rows::{AnswerRow, CardRow, CardState, SharedThreadRow, ThreadState};
@@ -318,11 +319,13 @@ pub(crate) fn told(rows: &Rows<'_, '_>, mut line: Line) -> Result<Line, Refusal>
         })
     };
     let mut facts = vec![place("In", widening.thread)?];
-    let mut readers = Vec::new();
-    for seat in rows.seats(widening.thread)? {
-        readers.extend(rows.person(seat.person)?.map(|person| person.account));
-    }
-    facts.extend(listed("Read by", &readers));
+    // By the names a page has for them. It is asked of their ids all the same,
+    // and anew once others read there.
+    let whom = line.by.person().ok_or(NOT_A_LINE)?;
+    facts.push(Fact::said(
+        "Read by",
+        called::readers(rows, widening.thread, whom)?,
+    ));
     for scope in widening.sources.iter() {
         facts.push(match scope {
             ScopeId::Shared(thread) => place("Draws on", *thread)?,
@@ -338,25 +341,4 @@ pub(crate) fn told(rows: &Rows<'_, '_>, mut line: Line) -> Result<Line, Refusal>
     facts.append(&mut line.facts);
     line.facts = facts;
     Ok(line)
-}
-
-/// `items` as facts of one label, as many to each as one holds.
-fn listed(label: &str, items: &[String]) -> Vec<Fact> {
-    let mut facts: Vec<Fact> = Vec::new();
-    for item in items {
-        match facts.last_mut() {
-            Some(last)
-                if last.value.chars().count() + 2 + item.chars().count() <= MAX_VALUE_CHARS =>
-            {
-                last.value.push_str(", ");
-                last.value.push_str(item);
-            }
-            _ => facts.push(Fact {
-                label: label.to_owned(),
-                value: item.clone(),
-                untrusted: false,
-            }),
-        }
-    }
-    facts
 }

@@ -124,6 +124,7 @@ fn fetches(entry: &str) -> LineKind {
     LineKind::Operation {
         operation: OpName::declared("test.fetch"),
         on: entry.to_owned(),
+        called: None,
         entry: EntryRef::parse(entry).ok(),
         registry: None,
         elsewhere: false,

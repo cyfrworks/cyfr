@@ -344,12 +344,15 @@ async fn a_turn_sets_a_schedule_as_its_person_allows() {
         "entry": "r:local.http", "function": "api#fetch", "input": { "url": "https://a.example/" },
     } });
     let was = [
-        ("On", format!("{id}, starting a note in {thread}")),
+        (
+            "On",
+            format!(r#""Mornings" ({id}), starting a note in {thread}"#),
+        ),
         ("Changes", "Mornings".to_owned()),
         ("Starts now", format!("A note in {thread}")),
         ("Runs now", "* * * * * at UTC+00:00".to_owned()),
     ];
-    let to_fetch = format!("{id}, starting r:local.http");
+    let to_fetch = format!(r#""Mornings" ({id}), starting r:local.http"#);
     let noted = format!("A note in {thread}");
     for (change, on, so) in [
         (
@@ -444,7 +447,7 @@ async fn a_turn_pauses_and_resumes_as_its_person_allows() {
             let feed = home.rows(home.sender, |rows| Ok(feeds::named(rows, "turned0")?));
             format!("turned0, {}", feed.await.unwrap().unwrap().id)
         } else {
-            args["schedule"].as_str().unwrap().to_owned()
+            format!(r#""Mornings" ({})"#, args["schedule"].as_str().unwrap())
         };
         let [pauses, goes_on] = if family == "feed" {
             let pauses = [("Called", "How many"), ("Starts", fetch)].to_vec();
@@ -1064,33 +1067,85 @@ async fn a_home_whose_disk_is_nearly_full_takes_no_new_yes_and_uses_one_there_wa
     }
 }
 
+/// What each thread is called. One does not read, and any other is nobody's.
+struct Calls(Vec<(ThreadId, String)>);
+
+impl crate::ports::RunReaders for Calls {
+    fn waits(&self, _: &AthanorRead<'_, '_>, _: RunId) -> Result<bool, Refusal> {
+        Ok(false)
+    }
+
+    fn called(&self, _: &AthanorRead<'_, '_>, thread: ThreadId) -> Result<Option<String>, Refusal> {
+        if thread == ThreadId::mint(1, [4; 10]) {
+            return Err(crate::rows::CORRUPT.into());
+        }
+        let known = self.0.iter().find(|(it, _)| *it == thread);
+        Ok(known.map(|(_, called)| called.clone()))
+    }
+}
+
+/// What a yes for good is to is said by what its person calls it, on the card and
+/// so in the list of what they allowed. It is bound to the thread and the schedule
+/// themselves: called something else, they are the same, and another that is
+/// called as they were is another.
+#[tokio::test]
+async fn an_answer_for_good_is_read_by_a_name_and_holds_whatever_that_is_then() {
+    let mut home = shipped_home().await;
+    let [groceries, other] = [6, 7].map(|n| ThreadId::mint(1, [n; 10]));
+    let calls = |known: &[(ThreadId, &str)]| {
+        let known = known.iter().map(|(it, called)| (*it, (*called).to_owned()));
+        std::sync::Arc::new(Calls(known.collect()))
+    };
+    let turn = home.turn(home.sender);
+    let set = |thread: ThreadId, title: &str| {
+        json!({ "title": title, "when": every_minute(),
+            "starts": { "thread": { "thread": thread, "note": "Buy milk" } } })
+    };
+    home.opus.readers = calls(&[(groceries, "Groceries")]);
+    let card = home
+        .is_asked(&turn, "schedule.set", set(groceries, "Milk"))
+        .await;
+    let facts = home.cards().await.pop().unwrap().facts;
+    let named = format!(r#"a note in "Groceries" ({groceries})"#);
+    assert_eq!(said(facts.clone(), "On"), named);
+    let always = facts.iter().find(|it| it.label == "Always allows");
+    assert_eq!(always.unwrap().value, format!("Schedule this: {named}"));
+    home.says(card, Verdict::AllowAlways).await.unwrap();
+
+    home.opus.readers = calls(&[(groceries, "Shopping"), (other, "Groceries")]);
+    let made = home
+        .does(&turn, "schedule.set", set(groceries, "Eggs"))
+        .await;
+    let made = made.unwrap()["set"].take();
+    home.is_asked(&turn, "schedule.set", set(other, "Eggs"))
+        .await;
+
+    let (id, seen) = (made["schedule"].as_str().unwrap(), &made["revision"]);
+    let it = json!({ "schedule": id, "seen": seen });
+    let card = home.is_asked(&turn, "schedule.pause", it.clone()).await;
+    let facts = home.cards().await.pop().unwrap().facts;
+    let named = format!(r#""Eggs" ({id})"#);
+    assert_eq!(said(facts.clone(), "Schedule"), named);
+    let always = facts.iter().find(|it| it.label == "Always allows").unwrap();
+    assert!(
+        always.value.ends_with(&format!(": {named}")),
+        "{}",
+        always.value
+    );
+    home.says(card, Verdict::AllowAlways).await.unwrap();
+    home.does(&turn, "schedule.pause", it).await.unwrap();
+}
+
 /// A card about a note names the thread it goes to by what its person calls it,
 /// between quotes, and by its id: as it is set, set otherwise, paused, resumed
 /// and ended. That is
 /// there whole, however long it is spelled out.
 #[tokio::test]
 async fn a_card_about_a_note_says_which_thread_it_goes_to() {
-    struct Calls([(ThreadId, String); 2]);
-    impl crate::ports::RunReaders for Calls {
-        fn waits(&self, _: &AthanorRead<'_, '_>, _: RunId) -> Result<bool, Refusal> {
-            Ok(false)
-        }
-        fn called(
-            &self,
-            _: &AthanorRead<'_, '_>,
-            thread: ThreadId,
-        ) -> Result<Option<String>, Refusal> {
-            if thread == ThreadId::mint(1, [4; 10]) {
-                return Err(crate::rows::CORRUPT.into());
-            }
-            let known = self.0.iter().find(|(it, _)| *it == thread);
-            Ok(known.map(|(_, called)| called.clone()))
-        }
-    }
     let mut home = shipped_home().await;
     let [garden, planes] = [6, 7].map(|n| ThreadId::mint(1, [n; 10]));
     let (longest, spelled) = longest(120);
-    let known = [(garden, "The \"garden\"".to_owned()), (planes, longest)];
+    let known = vec![(garden, "The \"garden\"".to_owned()), (planes, longest)];
     home.opus.readers = std::sync::Arc::new(Calls(known));
     let turn = home.turn(home.sender);
     let set = |thread: ThreadId, title: &str| {
