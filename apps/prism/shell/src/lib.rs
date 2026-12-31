@@ -30,6 +30,7 @@ use shell::Shell;
 
 /// Runs the program until it is quit.
 pub fn run() {
+    prism_net::provide();
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             commands::bridge_post,

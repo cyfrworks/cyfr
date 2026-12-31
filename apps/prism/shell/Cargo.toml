@@ -17,6 +17,7 @@ workspace = true
 prism-host.workspace = true
 prism-net.workspace = true
 prism-platform.workspace = true
+reqwest.workspace = true
 semver.workspace = true
 tauri.workspace = true
 tauri-plugin-dialog.workspace = true
