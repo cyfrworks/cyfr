@@ -1,0 +1,310 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! The home's end of a device's channel, by the codecs a home reads and
+//! writes it with. It holds a device to its key, as a home does.
+
+use std::collections::{BTreeMap, VecDeque};
+
+use ed25519_dalek::{Signer as _, SigningKey};
+use prima::Class;
+use prima::device::cert::Terms;
+use prima::device::proof::{Binding, Challenge, Purpose};
+use prima::device::unlock::{LOCK, Ticket, UNLOCK, Unlock, challenged, read_lock};
+use prima::device::wire::{FromDevice, FromHome, Intent, Standing};
+use prima::device::{Id, Signer};
+use prima::digest::Digest;
+use prima::identity::grammar::{Address, Home};
+use prima::identity::sign_in::{self, Request};
+use prima::identity::{Identifier, Verifier as _};
+use prima::json::{self, Value, object};
+
+use crate::curves::Curves;
+use crate::keys::PublicKey;
+use crate::outside::Now;
+use crate::realm::{Act, Homes};
+use crate::transport::{Line, Net};
+use crate::wire::Text;
+
+/// What the home's clock says, whatever anybody else's does.
+const NOW: u64 = 1_000;
+
+/// How long a certificate lasts.
+pub const CERTIFICATE_MS: u64 = 3_600_000;
+
+/// What a home does with a device that says hello.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lets {
+    In,
+    Wait,
+    Nobody,
+}
+
+pub struct FakeHome {
+    home: Home,
+    key: PublicKey,
+    installation: SigningKey,
+    pub lets: Lets,
+    account: Option<Identifier>,
+    drawn: u8,
+    asked: Option<Request>,
+    renewing: Option<Challenge>,
+    unlocking: Option<Challenge>,
+    ticket: Option<Ticket>,
+    /// The sessions the device unlocked and has not locked.
+    pub open: Vec<Id>,
+    /// What each hello brought, and each other word by its type.
+    pub heard: Vec<String>,
+}
+
+struct Installation<'a>(&'a SigningKey);
+
+impl Signer for Installation<'_> {
+    fn sign(&self, message: &[u8]) -> [u8; 64] {
+        self.0.sign(message).to_bytes()
+    }
+}
+
+fn id(text: &str) -> Id {
+    Id::parse(text).expect("an id")
+}
+
+impl FakeHome {
+    /// The home at `home`, for the device of `key`.
+    pub fn new(home: Home, key: PublicKey) -> Self {
+        Self {
+            home,
+            key,
+            installation: SigningKey::from_bytes(&[9; 32]),
+            lets: Lets::In,
+            account: None,
+            drawn: 0,
+            asked: None,
+            renewing: None,
+            unlocking: None,
+            ticket: None,
+            open: Vec::new(),
+            heard: Vec::new(),
+        }
+    }
+
+    /// What the home calls the device.
+    pub fn client(&self) -> Id {
+        id(&format!("pcl_{}", self.key.kid().hex()))
+    }
+
+    fn draws(&mut self) -> [u8; 32] {
+        self.drawn += 1;
+        [self.drawn; 32]
+    }
+
+    fn binding(&self) -> Binding {
+        Binding {
+            home: self.home.clone(),
+            athanor: id("ath_1"),
+            client_id: self.client(),
+            device_key: self.key.0,
+        }
+    }
+
+    fn standing(&self) -> Standing {
+        Standing {
+            client_id: self.client(),
+            athanor: id("ath_1"),
+            expires_at: NOW + CERTIFICATE_MS,
+        }
+    }
+
+    fn certificate(&self) -> Box<prima::device::cert::Certificate> {
+        let terms = Terms {
+            kid: self.key.kid(),
+            client_id: self.client(),
+            identifier: self.account.unwrap_or_else(|| {
+                let genesis = Digest::of(b"an account").hex();
+                Identifier::parse(&format!("per_{genesis}")).expect("an account")
+            }),
+            head: Digest::of(b"head"),
+            athanor: id("ath_1"),
+            audience: self.home.clone(),
+            not_before: NOW,
+            expires_at: NOW + CERTIFICATE_MS,
+        };
+        Box::new(
+            terms
+                .issue(&Installation(&self.installation))
+                .expect("terms"),
+        )
+    }
+
+    /// The word that lets the device in.
+    pub fn admits(&self) -> String {
+        written(&FromHome::Admitted {
+            client_id: self.client(),
+            certificate: self.certificate(),
+            standing: self.standing(),
+        })
+    }
+
+    /// Everything the home says to what the device said.
+    pub fn hears(&mut self, text: &str) -> Vec<String> {
+        let message = json::read(text.as_bytes()).expect("a device says JSON");
+        let message = FromDevice::read(&message).expect("a device's message");
+        self.heard.push(message.kind().to_owned());
+        let said = match message {
+            FromDevice::Hello(hello) => {
+                assert_eq!(hello.kid, self.key.kid());
+                if let Some(admission) = &hello.admission {
+                    self.heard.push(format!("{admission:?}"));
+                }
+                self.account = Some(hello.identifier);
+                let return_to = Address::parse(&format!("{}/login", self.home.as_str()));
+                let request = Request {
+                    audience: self.home.clone(),
+                    challenge: self.draws(),
+                    expires_at: NOW + 1,
+                    return_to: return_to.expect("an address"),
+                    purpose: sign_in::Purpose::SignIn,
+                };
+                self.asked = Some(request.clone());
+                vec![FromHome::SignInRequest(Box::new(request))]
+            }
+            FromDevice::SignInAnswer(answer) => {
+                let request = self.asked.take().expect("it was asked");
+                let message = request.digest();
+                let signed = Curves.ed25519(&self.key.0, message.as_bytes(), &answer.signature);
+                assert!(signed && answer.challenge == request.challenge);
+                match self.lets {
+                    Lets::In => return vec![self.admits()],
+                    Lets::Wait => vec![FromHome::Waits("Let it in under Security.".to_owned())],
+                    Lets::Nobody => vec![FromHome::Refused {
+                        class: Class::Forbidden,
+                        message: "This CYFR lets nobody in.".to_owned(),
+                    }],
+                }
+            }
+            FromDevice::Renew { client_id, .. } => {
+                assert_eq!(client_id, self.client());
+                let nonce = self.draws();
+                let challenge = Challenge::issue(self.binding(), Purpose::Renew, nonce, NOW);
+                self.renewing = Some(challenge.clone());
+                vec![FromHome::Challenge(Box::new(challenge))]
+            }
+            FromDevice::Proof(proof) => {
+                let held = self.renewing.take();
+                assert_eq!(proof.verify(held.as_ref(), NOW, &Curves), Ok(()));
+                vec![
+                    FromHome::Certificate(self.certificate()),
+                    FromHome::Standing(self.standing()),
+                ]
+            }
+            FromDevice::Intent(intent) => {
+                let id = intent.id.clone();
+                let outcome = Ok(self.called(&intent));
+                vec![FromHome::Answer { id, outcome }]
+            }
+            FromDevice::Connect { .. } | FromDevice::Capabilities(_) => {
+                panic!("this host says none of it")
+            }
+        };
+        said.iter().map(written).collect()
+    }
+
+    fn called(&mut self, intent: &Intent) -> Value {
+        let args = Value::Object(intent.args.clone());
+        self.heard.push(intent.operation.to_string());
+        match intent.operation.as_str() {
+            UNLOCK => match Unlock::read(&args).expect("arguments") {
+                Unlock::Begin => {
+                    let nonce = self.draws();
+                    let session = id(&format!("ses_{}", self.drawn));
+                    let purpose = Purpose::Unlock { session };
+                    let challenge = Challenge::issue(self.binding(), purpose, nonce, NOW);
+                    self.unlocking = Some(challenge.clone());
+                    challenged(&challenge)
+                }
+                Unlock::Prove(proof) => {
+                    let held = self.unlocking.take();
+                    assert_eq!(proof.verify(held.as_ref(), NOW, &Curves), Ok(()));
+                    let session = held.and_then(|it| it.session().cloned());
+                    let drawn = self.draws();
+                    let session = session.expect("an unlock names its session");
+                    let (ticket, said) = Ticket::issue(drawn, session, NOW);
+                    self.ticket = Some(ticket);
+                    object([("ticketed", said)])
+                }
+            },
+            LOCK => {
+                let proof = read_lock(&args).expect("a proof");
+                let session = proof.challenge().session().expect("a session").clone();
+                let held = Challenge::lock(self.binding(), session.clone());
+                assert_eq!(proof.verify(Some(&held), NOW, &Curves), Ok(()));
+                self.open.retain(|it| *it != session);
+                object([("locked", object([]))])
+            }
+            other => panic!("{other}"),
+        }
+    }
+
+    /// A ticket for a session, as whoever proved the key is given one.
+    pub fn ticketed(&mut self) -> String {
+        let drawn = self.draws();
+        let session = id(&format!("ses_{}", self.drawn));
+        let (ticket, _) = Ticket::issue(drawn, session, NOW);
+        self.ticket = Some(ticket);
+        prima::b64::encode_url(&drawn)
+    }
+
+    /// Whether `ticket` begins a session.
+    pub fn redeems(&mut self, ticket: &str) -> bool {
+        let digest = Ticket::digest_of(ticket);
+        let (Some(held), Some(digest)) = (self.ticket.take(), digest) else {
+            return false;
+        };
+        let session = held.redeem(&digest, NOW).cloned();
+        self.open.extend(session.clone());
+        session.is_ok()
+    }
+}
+
+fn written(message: &FromHome) -> String {
+    json::write(&message.to_json())
+}
+
+/// Has the homes answer what `homes` says over the channel of its device, and
+/// answers what else there is to do, in order. Each home is by its origin.
+pub fn at_the_doors(
+    homes: &mut Homes,
+    doors: &mut BTreeMap<String, FakeHome>,
+    acts: Vec<Act>,
+    now: Now,
+) -> Vec<Act> {
+    let (mut next, mut left) = (VecDeque::from(acts), Vec::new());
+    while let Some(act) = next.pop_front() {
+        let Act::Net { home, net } = act else {
+            left.push(act);
+            continue;
+        };
+        let door = doors.get_mut(home.as_str()).expect("a home there is");
+        next.extend(match net {
+            Net::Look => homes.looked(&home, Some(Ok(super::directory())), now),
+            Net::Dial(socket) if socket.line == Line::Device => homes.opened(&home, socket, now),
+            Net::Send(socket, Text(text)) if socket.line == Line::Device => {
+                let said = door.hears(&text).into_iter();
+                said.flat_map(|it| homes.text(&home, socket, &it, now))
+                    .collect()
+            }
+            Net::Redeem {
+                number,
+                ticket: Text(ticket),
+            } => {
+                let came = door.redeems(&ticket);
+                homes.redeemed(&home, number, came, now)
+            }
+            net => {
+                left.push(Act::Net { home, net });
+                continue;
+            }
+        });
+    }
+    left
+}

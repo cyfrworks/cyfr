@@ -9,12 +9,11 @@
 //! read at that call, and `Unknown` is locked. A watch that could not be
 //! registered leaves the key locked for good, and says why.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use prima::identity::grammar::Home;
-
-use crate::keys::{Attended, ConfirmRecord, Holder, HolderError, PublicKey, Signature, Unattended};
+use crate::keys::{
+    Attended, ConfirmRecord, Holder, HolderError, HolderKind, PublicKey, Signature, Unattended,
+};
 use crate::outside::Steady;
 use crate::signin::SignIn;
 
@@ -53,8 +52,6 @@ pub struct Keys {
     watched: Result<(), WatchError>,
     /// The key of the account that is signed in, and none while nobody is.
     key: Option<PublicKey>,
-    /// When each home is next due a proof with nobody there.
-    renewals: BTreeMap<String, Steady>,
 }
 
 impl Keys {
@@ -70,13 +67,17 @@ impl Keys {
             watch,
             watched,
             key: None,
-            renewals: BTreeMap::new(),
         }
     }
 
     /// Why nothing is ever signed here, where the lock cannot be watched.
     pub fn fault(&self) -> Option<&WatchError> {
         self.watched.as_ref().err()
+    }
+
+    /// How the key is kept at rest.
+    pub fn kind(&self) -> HolderKind {
+        self.holder.kind()
     }
 
     /// The key it signs with, while somebody is signed in.
@@ -89,9 +90,6 @@ impl Keys {
     /// has confirmed it; and nothing else says that they have.
     pub fn follow(&mut self, sign_in: &SignIn) {
         self.key = sign_in.known().filter(|_| sign_in.is_signed_in());
-        if self.key.is_none() {
-            self.renewals.clear();
-        }
     }
 
     /// Whether the device is unlocked at this moment.
@@ -124,48 +122,6 @@ impl Keys {
         let signature = self.holder.sign_confirmation(attended, record)?;
         Ok(record.signed(&key, &signature))
     }
-
-    /// Has a proof made for `home` at `at`. A device that is locked
-    /// schedules none.
-    pub fn renew_at(&mut self, home: &Home, at: Steady) {
-        if self.unlocked().is_ok() {
-            self.renewals.insert(home.as_str().to_owned(), at);
-        }
-    }
-
-    /// When the next proof is due.
-    pub(crate) fn next(&self) -> Option<Steady> {
-        self.renewals.values().min().copied()
-    }
-
-    /// The homes a proof is due for by `now`, each once.
-    pub fn due(&mut self, now: Steady) -> Vec<Home> {
-        if !self.is_unlocked() {
-            self.renewals.clear();
-        }
-        let due: Vec<String> = self
-            .renewals
-            .iter()
-            .filter(|(_, at)| now >= **at)
-            .map(|(home, _)| home.clone())
-            .collect();
-        for home in &due {
-            self.renewals.remove(home);
-        }
-        due.iter().filter_map(|home| Home::parse(home)).collect()
-    }
-
-    /// The device's state changed. On anything but an unlock every proof that
-    /// was to be made is forgotten. It answers whether the device is
-    /// unlocked: where it is not, whoever calls cancels each pending decision
-    /// and its prompt too.
-    pub fn changed(&mut self, state: DeviceState) -> bool {
-        if state == DeviceState::Unlocked && self.is_unlocked() {
-            return true;
-        }
-        self.renewals.clear();
-        false
-    }
 }
 
 #[cfg(test)]
@@ -173,6 +129,8 @@ mod tests {
     use super::*;
     use crate::proof::ProofRequest;
     use crate::testkit::{FakeHolder, FakeLockWatch, following, signed_in};
+    use prima::device::proof::Challenge;
+    use prima::identity::grammar::Home;
     use prima::testkit::vectors;
 
     fn home() -> Home {
@@ -185,7 +143,8 @@ mod tests {
         let mut challenge = vectors.section("challenges")["connect"].clone();
         challenge["device_key"] = prima::b64::encode_url(&holder.key().0).into();
         let challenge = prima::json::read(challenge.to_string().as_bytes()).unwrap();
-        ProofRequest::read(&challenge, &home(), &holder.key(), 0).unwrap()
+        let challenge = Challenge::read(&challenge).unwrap();
+        ProofRequest::of(challenge, &home(), &holder.key()).unwrap()
     }
 
     fn keys(watch: &Arc<FakeLockWatch>) -> (Keys, Arc<FakeHolder>) {
@@ -229,46 +188,17 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_lock_forgets_what_was_to_be_signed() {
-        let watch = Arc::new(FakeLockWatch::unlocked());
-        let (mut keys, _) = keys(&watch);
-        keys.renew_at(&home(), 100);
-        assert!(keys.due(99).is_empty());
-        assert_eq!(keys.due(100), [home()]);
-        assert!(keys.due(200).is_empty(), "each is due once");
-        for state in [DeviceState::Locked, DeviceState::Suspended] {
-            keys.renew_at(&home(), 100);
-            watch.set(state);
-            assert!(!keys.changed(state));
-            keys.renew_at(&home(), 100);
-            watch.set(DeviceState::Unlocked);
-            assert!(keys.changed(DeviceState::Unlocked));
-            assert!(keys.due(1_000).is_empty(), "{state:?}");
-        }
-        // An unlock that is told of late, once the device is locked again.
-        watch.set(DeviceState::Locked);
-        assert!(!keys.changed(DeviceState::Unlocked));
-    }
-
     /// Rule 7: a key an account lists signs nobody in, and signs nothing.
     #[test]
     fn a_listed_key_signs_nothing_until_its_person_is_signed_in() {
         let watch = Arc::new(FakeLockWatch::unlocked());
         let (mut keys, holder) = keys(&watch);
         let proof = asked(&holder);
-        keys.renew_at(&home(), 100);
         keys.follow(&following(&holder, false));
         assert_eq!(keys.key(), None);
         let signed = keys.sign_unattended(Unattended::Proof(&proof));
         assert_eq!(signed, Err(HolderError::SignedOut));
-        assert!(
-            keys.due(1_000).is_empty(),
-            "what was to be proved is forgotten"
-        );
-        keys.renew_at(&home(), 100);
         keys.follow(&following(&holder, true));
-        assert!(keys.due(1_000).is_empty());
         assert!(keys.sign_unattended(Unattended::Proof(&proof)).is_ok());
     }
 }

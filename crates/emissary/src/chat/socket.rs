@@ -16,19 +16,21 @@ use hyper::{HeaderMap, Request, StatusCode, Uri};
 use prima::b64;
 use prima::chat::{Base, BridgeError, Came, Socket};
 use prima::task::BoxFuture;
+use prima::websocket::{Closed, Incoming, Kind, Reader, accept_of, frame};
 use sanctum::Relayed;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at, sleep_until};
 
-use super::websocket::{Incoming, Kind, Reader, frame};
 use crate::AsyncConn;
 use crate::io::{Io, Whole};
 use crate::site::only;
-use crate::socket::accept_of;
 
 /// How long a platform may say nothing before it is asked whether it is
 /// there, and how long it then has to answer.
 const QUIET: Duration = Duration::from_secs(30);
+
+/// The most one message of a platform's spans.
+const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 
 /// The most the head of a platform's answer spans.
 const MAX_HEAD_BYTES: usize = 64 * 1024;
@@ -159,7 +161,7 @@ impl Open {
         Self {
             held: matches!(wire, Wire::Relayed(_)).then(Vec::new),
             wire,
-            reader: Reader::default(),
+            reader: Reader::new(MAX_MESSAGE_BYTES),
             beat: None,
             heard: Instant::now(),
             is_asked: false,
@@ -254,16 +256,16 @@ impl Open {
 
     async fn came(&mut self) -> Result<Came, BridgeError> {
         loop {
-            match self.reader.next() {
+            match self.reader.read() {
                 Ok(Some(Incoming::Text(text))) => return Ok(Came::Text(text)),
                 Ok(Some(Incoming::Ping(ping))) => {
                     self.writes(Kind::Pong, &ping).await?;
                     continue;
                 }
                 Ok(Some(Incoming::Pong)) => continue,
-                Ok(Some(Incoming::Close(code))) => {
+                Ok(Some(Incoming::Close(why))) => {
                     self.leaves().await;
-                    return Ok(Came::Closed(code));
+                    return Ok(Came::Closed(why.map(|Closed { code, .. }| code)));
                 }
                 Ok(None) => {}
                 // What it speaks is no WebSocket: it is left as it is.

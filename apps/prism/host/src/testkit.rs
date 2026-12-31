@@ -27,8 +27,12 @@ use crate::keys::{
 use crate::lock::{DeviceState, Keys, LockWatch, WatchError};
 use crate::outside::{Clock, Draw, Millis, Now, Wall};
 use crate::signin::{Account, Attempt, SignIn};
-use crate::transport::{Errand, Net, Post, Transport};
+use crate::transport::{Errand, Net, Post, Socket, Transport};
 use crate::wire::Text;
+
+mod home;
+
+pub use home::{CERTIFICATE_MS, FakeHome, Lets, at_the_doors};
 
 /// Clocks that stand still until they are moved.
 pub struct FakeClock {
@@ -112,16 +116,25 @@ impl FakeTransport {
 }
 
 impl Transport for FakeTransport {
-    fn dial(&self, home: &Home) {
-        self.put(home, Net::Dial);
+    fn look(&self, home: &Home) {
+        self.put(home, Net::Look);
     }
 
-    fn send(&self, home: &Home, text: &str) {
-        self.put(home, Net::Send(Text(text.to_owned())));
+    fn dial(&self, home: &Home, socket: Socket) {
+        self.put(home, Net::Dial(socket));
     }
 
-    fn close(&self, home: &Home) {
-        self.put(home, Net::Close);
+    fn send(&self, home: &Home, socket: Socket, text: &str) {
+        self.put(home, Net::Send(socket, Text(text.to_owned())));
+    }
+
+    fn close(&self, home: &Home, socket: Socket) {
+        self.put(home, Net::Close(socket));
+    }
+
+    fn redeem(&self, home: &Home, number: u64, ticket: &str) {
+        let ticket = Text(ticket.to_owned());
+        self.put(home, Net::Redeem { number, ticket });
     }
 
     fn post(&self, home: &Home, post: &Post) {
@@ -132,8 +145,8 @@ impl Transport for FakeTransport {
         self.put(home, Net::Abort(errand));
     }
 
-    fn renew(&self, home: &Home) {
-        self.put(home, Net::Renew);
+    fn leave(&self, home: &Home) {
+        self.put(home, Net::Leave);
     }
 }
 
@@ -326,7 +339,7 @@ pub fn following(holder: &Arc<FakeHolder>, signed_in: bool) -> SignIn {
         head,
         signed_in,
     };
-    SignIn::new(holder.clone(), "https://account.example", Some(account))
+    SignIn::new(holder.clone(), directory(), Some(account))
 }
 
 /// `holder`'s key behind `watch`, for a person who is signed in.
@@ -413,6 +426,11 @@ pub fn confirm_signing(home: &Home, title: &str, nth: u8) -> String {
     fragment(&request.to_json())
 }
 
+/// The directory every account here is of.
+pub fn directory() -> Address {
+    Address::parse("https://account.example").expect("an address")
+}
+
 /// An account's log, kept by its recovery key alone.
 pub struct FakeLog {
     recovery: SigningKey,
@@ -423,7 +441,7 @@ impl FakeLog {
     pub fn new(seed: u8) -> Self {
         let recovery = SigningKey::from_bytes(&[seed; 32]);
         let public = recovery.verifying_key().to_bytes();
-        let directory = Address::parse("https://account.example").expect("an address");
+        let directory = directory();
         let mut log = Self {
             recovery,
             entries: Vec::new(),

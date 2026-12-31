@@ -8,7 +8,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use prima::b64;
 use prima::chat::{
     Base, BridgeCx, BridgeError, Came, ChatBridge, Delivered, InboundSink, Need, Outbound,
     Platform, Pushed, RawPush, SocketRequest, Transport,
@@ -16,10 +15,10 @@ use prima::chat::{
 use prima::dest::Method;
 use prima::task::BoxFuture;
 use prima::teller::{Answer, Envelope, Flow, Frame, Job, Template};
+use prima::websocket::accept_of;
 use prima::{Refusal, StandingId};
 use sanctum::testing::{FakeCustody, stop};
 use serde_json::json;
-use sha1::{Digest as _, Sha1};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
 use tokio::sync::{Semaphore, mpsc};
 use tokio::time::timeout;
@@ -253,11 +252,6 @@ fn alone(url: &str) -> SocketRequest {
         url: url.to_owned(),
         near: Base::parse("https://slack.test/".to_owned()).unwrap(),
     }
-}
-
-fn accept_of(key: &str) -> String {
-    let guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-    b64::encode(&Sha1::digest(format!("{key}{guid}")))
 }
 
 /// The head of the request that asks for a socket, as whoever is dialed

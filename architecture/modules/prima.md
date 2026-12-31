@@ -36,7 +36,7 @@ Prima sits at the base of the Rust workspace and allows no I/O or upward depende
 | Layer | Layer 0 |
 | Language | Rust |
 | Linked into | `cyfrd`, `cyfr-teller`, `cyfr-runner`, and Prism's native host through `prism-host` |
-| Allowed dependencies | `serde`, `serde_json`, `sha2`, `hmac`, `aes-gcm`, `hkdf`, `base64`, `zeroize`, `subtle`, `ipnet`, `uuid` (parsing and formatting only) |
+| Allowed dependencies | `serde`, `serde_json`, `sha2`, `sha1` (for a WebSocket's opening alone, as RFC 6455 has it), `hmac`, `aes-gcm`, `hkdf`, `base64`, `zeroize`, `subtle`, `ipnet`, `uuid` (parsing and formatting only) |
 | Forbidden dependencies | Any workspace crate, `tokio`, `std::fs`, `std::net` sockets, `std::env`, `std::time::{SystemTime, Instant}`, `getrandom`, `tracing` |
 | Unsafe code | `#![forbid(unsafe_code)]` |
 | Enforcement | `clippy.toml` disallowed types and methods; workspace manifest check |
@@ -238,6 +238,7 @@ Each submodule in `crates/prima` owns a focused pure domain and pins its wire gr
 | `teller` | Jobs, answers, refusals, `Binding`, and `Recipient` | `teller_wire.json` |
 | `identity`, `confirm` | Key logs, sign-in requests, and confirmation records. A passkey or the recovery code changes an account; an entry that a device's key signs spoils its log until a recovery ([SECURITY.md](../SECURITY.md) §2.1) | Identity group ([contracts.md](contracts.md) §4.4) |
 | `device::{wire, cert, proof, unlock, login}` | The device protocol (§3.6) | `device.json`, `device_cert.json`, `device_unlock.json`, `login_directory.json` |
+| `websocket` | The client's half of a WebSocket, as bytes: a home's to a chat platform, and the native host's to a home | — |
 | `canvas` | `Pointing` and the shapes inside it (§3.5) | `canvas_pointing.json` (shape and bounds; [Canvas](canvas.md) reads the outcomes) |
 | `link` | `cyfr-link-control/v1` | `link.json` |
 | `mcp` | Message shapes and error codes | `mcp_wire.json` |

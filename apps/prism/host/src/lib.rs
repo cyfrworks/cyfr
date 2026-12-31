@@ -18,6 +18,7 @@ pub mod assets;
 pub mod bridge;
 pub mod catalog;
 pub mod catalog_digest;
+pub mod channel;
 pub mod commands;
 mod curves;
 #[path = "gen/mod.rs"]

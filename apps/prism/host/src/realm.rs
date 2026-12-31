@@ -19,6 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use prima::device::Id;
 use prima::identity::grammar::Home;
 use prima::json::{Value, object};
 use prima::op::{IdempotencyKey, Lane};
@@ -31,9 +32,10 @@ use crate::bridge::{
     Beside, Bridge, FormEnd, FromApp, HomeSays, HostAct, PageName, Payload, Refused, Reply, Saved,
 };
 use crate::catalog::Catalog;
+use crate::channel::{Channel, Door};
 use crate::commands::{Command, MAIN, SYSTEM};
 use crate::keys::{Attended, CardFace, PresenceError};
-use crate::links::Page as Address;
+use crate::links::{Page as Address, is_here};
 use crate::lock::{DeviceState, Keys};
 use crate::oauth::{Grants, Redeem};
 use crate::outside::{Draw, Now, Steady, Tries};
@@ -47,7 +49,7 @@ use crate::system::form::{self, AUTHORIZE, Came, Done, Form};
 use crate::system::page::{Fact, HomeRow, HomesAct, MAX_LISTED, Page, SignInPage, Submit};
 use crate::system::port::{Asks, HomeFace, ToSystem};
 use crate::system::{self, Busy, Place, Settle, Surface};
-use crate::transport::{Errand, Net, Post};
+use crate::transport::{Errand, Line, Net, Post};
 use crate::wire::{Raw, Text};
 
 const CARDS: &str = "system.cards";
@@ -161,10 +163,16 @@ pub enum Act {
         home: Home,
         older: Older,
     },
-    /// The home's session is over.
+    /// What came of coming to a home that has not let this device in. What it
+    /// calls one it admitted is to be kept with the home.
+    Door {
+        home: Home,
+        door: Door,
+    },
+    /// The home ended this device, which is to be kept as one it has not let
+    /// in.
     Revoked {
         home: Home,
-        reason: String,
     },
 }
 
@@ -199,6 +207,8 @@ pub struct SignedOut;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unenrolled {
     Already,
+    /// It is on another computer, and nothing on the way there is sealed.
+    InTheClear,
     /// The switcher lists no more.
     TooMany,
 }
@@ -251,7 +261,13 @@ struct Enrolled {
     name: String,
     /// What their account is called.
     account: String,
+    channel: Channel,
     sync: Sync,
+    /// Which of all enrollments of the process it is.
+    nth: u64,
+    /// The last socket of each line, and the last ticket that was posted.
+    sockets: [u64; 2],
+    ticket: u64,
     session: Option<SessionId>,
     /// Counts the home's sessions here.
     epoch: u64,
@@ -388,8 +404,9 @@ pub struct Homes {
     tries: Tries,
     generation: u64,
     opened: BTreeMap<u64, Opened>,
-    /// The last number given to a call of the host's own. The cards of each
-    /// home are read as none.
+    /// The last number given to anything of the host's own: a call, a socket,
+    /// a ticket, a home as it was enrolled. The cards of each home are read as
+    /// none.
     last: u64,
 }
 
@@ -509,15 +526,26 @@ impl Homes {
 
     // ----- The homes.
 
-    /// Adds a home. Nothing is dialed before it has a session.
-    pub fn enroll(&mut self, home: Home, name: &str, account: &str) -> Result<(), Unenrolled> {
+    /// Adds a home, which calls this device `client` where it let it in
+    /// before. Nothing is dialed before `connect`.
+    pub fn enroll(
+        &mut self,
+        home: Home,
+        name: &str,
+        account: &str,
+        client: Option<Id>,
+    ) -> Result<(), Unenrolled> {
         if self.at(&home).is_some() {
             return Err(Unenrolled::Already);
+        }
+        if !home.as_str().starts_with("https://") && !is_here(&home) {
+            return Err(Unenrolled::InTheClear);
         }
         if self.homes.len() >= MAX_LISTED {
             return Err(Unenrolled::TooMany);
         }
         let mut sync = Sync::new(self.catalog, self.release.clone(), self.draw.clone());
+        self.last += 1;
         // It waits with everything else until the two agree, and is the
         // first to be opened then.
         sync.sub(CARDS_OWNER, Lane::System, cards());
@@ -525,7 +553,11 @@ impl Homes {
             home,
             name: name.to_owned(),
             account: account.to_owned(),
+            channel: Channel::new(client, self.draw.clone()),
             sync,
+            nth: self.last,
+            sockets: [0; 2],
+            ticket: 0,
             session: None,
             epoch: 0,
             draft: None,
@@ -534,17 +566,6 @@ impl Homes {
             held: BTreeMap::new(),
         });
         Ok(())
-    }
-
-    /// The home gave the device a session: its socket is dialed under it. No
-    /// home is dialed for a person who has not signed in, whatever their
-    /// account's log lists and whatever the caller holds.
-    pub fn connect(&mut self, home: &Home, now: Now) -> Result<Vec<Act>, SignedOut> {
-        if self.sign_in.is_signed_in() {
-            Ok(self.with(home, now, |sync| sync.start(now.steady)))
-        } else {
-            Err(SignedOut)
-        }
     }
 
     /// Does something with a home's connection, and everything that follows.
@@ -564,18 +585,6 @@ impl Homes {
         acts
     }
 
-    pub fn opened(&mut self, home: &Home, now: Now) -> Vec<Act> {
-        self.with(home, now, |sync| sync.opened(now.steady))
-    }
-
-    pub fn text(&mut self, home: &Home, text: &str, now: Now) -> Vec<Act> {
-        self.with(home, now, |sync| sync.text(text, now.steady))
-    }
-
-    pub fn closed(&mut self, home: &Home, now: Now) -> Vec<Act> {
-        self.with(home, now, |sync| sync.closed(now.steady))
-    }
-
     /// The network, or the app, is back: what failed is tried again.
     pub fn wake(&mut self, now: Now) -> Vec<Act> {
         self.surface.disturbed(now.steady);
@@ -586,6 +595,9 @@ impl Homes {
             self.create(home, now, &mut acts);
         }
         for home in self.origins() {
+            acts.extend(self.at_the_door(&home, now, |channel, device| {
+                channel.wake(device, now.steady)
+            }));
             acts.extend(self.with(&home, now, |sync| sync.wake(now.steady)));
         }
         acts
@@ -605,10 +617,20 @@ impl Homes {
         now: Now,
     ) -> Vec<Act> {
         match errand {
-            Errand::Call(number) => self.with(home, now, |sync| sync.posted(number, came)),
-            Errand::Piece(piece) => {
+            Errand::Call { enrolled, number } => {
+                let is_its = self
+                    .at(home)
+                    .is_some_and(|at| self.homes[at].nth == enrolled);
+                if is_its {
+                    self.with(home, now, |sync| sync.posted(number, came))
+                } else {
+                    Vec::new()
+                }
+            }
+            Errand::Piece { generation, piece } => {
                 let mut acts = Vec::new();
-                if let Some(realm) = self.realm_of(home) {
+                let realm = self.realm_of(home);
+                if let Some(realm) = realm.filter(|it| it.generation == generation) {
                     let came = realm.broker.piece(piece, came, now.steady);
                     realm.brokered(came, &mut acts);
                 }
@@ -630,8 +652,7 @@ impl Homes {
     /// shows it ends, and another home is shown where there is one.
     pub fn remove(&mut self, home: &Home, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
-        self.session_over(home, now, &mut acts);
-        acts.extend(self.with(home, now, Sync::stop));
+        self.leave_home(home, now, &mut acts);
         let shown = self.shown() == Some(home);
         self.homes.retain(|it| it.home != *home);
         if shown {
@@ -655,16 +676,23 @@ impl Homes {
     }
 
     fn synced_one(&mut self, home: &Home, out: sync::Out, now: Now, acts: &mut Vec<Act>) {
+        let Some(at) = self.at(home) else {
+            return;
+        };
+        let enrolled = &mut self.homes[at];
         let mut net = |net| {
             let home = home.clone();
             acts.push(Act::Net { home, net });
         };
         match out {
-            sync::Out::Dial => net(Net::Dial),
-            sync::Out::Send(text) => net(Net::Send(text)),
-            sync::Out::Close => net(Net::Close),
+            sync::Out::Dial => net(enrolled.dials(Line::Sync, &mut self.last)),
+            sync::Out::Send(text) => net(enrolled.sends(Line::Sync, text)),
+            sync::Out::Close => net(enrolled.closes(Line::Sync)),
             sync::Out::Post { number, call } => net(Net::Post(Post {
-                errand: Errand::Call(number),
+                errand: Errand::Call {
+                    enrolled: enrolled.nth,
+                    number,
+                },
                 op: call.op,
                 args: call.args,
                 idem: Some(call.idem),
@@ -692,10 +720,10 @@ impl Homes {
                 let home = home.clone();
                 acts.push(Act::Mismatch { home, older });
             }
-            sync::Out::Revoked(reason) => {
+            // The device asks for another over its channel.
+            sync::Out::Revoked => {
                 self.session_over(home, now, acts);
-                let home = home.clone();
-                acts.push(Act::Revoked { home, reason });
+                self.homes[at].channel.session_over(now.steady);
             }
         }
     }
@@ -1411,10 +1439,13 @@ impl Homes {
 
     /// The device was locked, unlocked, suspended or resumed.
     pub fn device(&mut self, state: DeviceState, now: Now) -> Vec<Act> {
-        if self.keys.changed(state) {
+        if state == DeviceState::Unlocked && self.keys.is_unlocked() {
             return self.wake(now);
         }
-        self.on_surface(now, |surface| surface.locked(now.steady))
+        let mut acts = Vec::new();
+        self.rest(now, &mut acts);
+        acts.extend(self.on_surface(now, |surface| surface.locked(now.steady)));
+        acts
     }
 
     // ----- The application.
@@ -1475,7 +1506,7 @@ impl Homes {
             if let assets::Act::Abort { piece } = piece {
                 acts.push(Act::Net {
                     home: home.clone(),
-                    net: Net::Abort(Errand::Piece(piece)),
+                    net: Net::Abort(Errand::Piece { generation, piece }),
                 });
             }
         }
@@ -2029,7 +2060,8 @@ impl Homes {
     /// When after `now` `tick` has something to do, if nothing happens
     /// before.
     pub fn due(&self, now: Now) -> Option<Steady> {
-        let homes = self.homes.iter().filter_map(|it| it.sync.due());
+        let homes = self.homes.iter();
+        let homes = homes.flat_map(|it| [it.channel.due(), it.sync.due()]);
         let broker = self.realm().and_then(|realm| realm.broker.due(now.steady));
         let main = match self.main {
             Main::Waiting { until, .. } => until,
@@ -2037,19 +2069,21 @@ impl Homes {
         };
         // An attempt ends at a time by the wall.
         let sign_in = self.sign_in.due().map(|at| now.steady_at(at));
-        let renewal = self.keys.next();
         homes
+            .flatten()
             .chain(self.surface.due())
             .chain(broker)
             .chain(main)
             .chain(sign_in)
-            .chain(renewal)
             .min()
     }
 
     pub fn tick(&mut self, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
         for home in self.origins() {
+            acts.extend(self.at_the_door(&home, now, |channel, device| {
+                channel.tick(device, now.steady)
+            }));
             acts.extend(self.with(&home, now, |sync| sync.tick(now.steady)));
         }
         acts.extend(self.on_surface(now, |surface| surface.tick(now.steady)));
@@ -2068,12 +2102,6 @@ impl Homes {
         }
         let done = self.sign_in.tick(now.wall);
         self.signed(done, now, &mut acts);
-        // A proof is due, with nobody there.
-        let due = self.keys.due(now.steady).into_iter();
-        acts.extend(due.map(|home| Act::Net {
-            home,
-            net: Net::Renew,
-        }));
         acts
     }
 }
@@ -2148,12 +2176,13 @@ impl Realm {
     }
 
     fn brokered(&mut self, done: Vec<assets::Act>, acts: &mut Vec<Act>) {
+        let generation = self.generation;
         for act in done {
             match act {
                 assets::Act::Ask { piece, args } => acts.push(Act::Net {
                     home: self.home.clone(),
                     net: Net::Post(Post {
-                        errand: Errand::Piece(piece),
+                        errand: Errand::Piece { generation, piece },
                         op: assets::OPERATION.to_owned(),
                         args,
                         idem: None,
@@ -2162,7 +2191,7 @@ impl Realm {
                 }),
                 assets::Act::Abort { piece } => acts.push(Act::Net {
                     home: self.home.clone(),
-                    net: Net::Abort(Errand::Piece(piece)),
+                    net: Net::Abort(Errand::Piece { generation, piece }),
                 }),
                 assets::Act::Give { to, asset } => {
                     let ret = self.bridge.reply(to, &Reply::Asset(asset));
@@ -2178,5 +2207,6 @@ impl Realm {
 }
 
 mod account;
+mod door;
 #[cfg(test)]
 mod tests;

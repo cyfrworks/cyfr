@@ -245,7 +245,7 @@ impl Desk {
 
     fn locks(&mut self) -> Vec<String> {
         self.watch.enter(DeviceState::Locked);
-        assert!(!self.keys.changed(DeviceState::Locked));
+        assert!(!self.keys.is_unlocked());
         let now = self.now();
         let acts = self.surface.locked(now);
         self.heard(acts)

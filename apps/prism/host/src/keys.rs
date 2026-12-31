@@ -25,14 +25,13 @@ use prima::digest::Digest;
 use prima::identity::Key;
 use prima::identity::grammar::Home;
 use prima::identity::sign_in::{DeviceAnswer, Purpose, Request, fragment, parse_fragment};
-use prima::json::Value;
 use prima::task::BoxFuture;
 use zeroize::Zeroizing;
 
 /// How the seed is kept at rest, as a home is told.
 pub use prima::device::wire::Holder as HolderKind;
 
-use crate::outside::{Draw, Millis, Steady, Wall};
+use crate::outside::{Draw, Millis, Steady};
 use crate::proof::ProofRequest;
 use crate::signin::Attempt;
 
@@ -138,29 +137,27 @@ impl Unattended<'_> {
 pub struct SignInRequest(Request);
 
 impl SignInRequest {
-    /// The request `value` is, asked by `home`. One to confirm a change is
-    /// none, so no path that signs with nobody there can sign one.
-    pub fn read(value: &Value, home: &Home, now: Wall) -> Option<Self> {
-        let request = Request::read(value).ok()?;
-        let asks = request.audience == *home && now < request.expires_at;
+    /// `request`, where `home` asks it. One to confirm a change is none, so no
+    /// path that signs with nobody there can sign one.
+    pub fn of(request: Request, home: &Home) -> Option<Self> {
+        let is_its = request.audience == *home;
         match request.purpose {
-            Purpose::SignIn => asks.then_some(Self(request)),
+            Purpose::SignIn => is_its.then_some(Self(request)),
             Purpose::Confirm { .. } => None,
         }
     }
 
-    pub fn answer(&self, key: &PublicKey, signature: &Signature) -> Value {
+    pub fn answer(&self, key: &PublicKey, signature: &Signature) -> DeviceAnswer {
         answered(&self.0, key, signature)
     }
 }
 
-fn answered(request: &Request, key: &PublicKey, signature: &Signature) -> Value {
-    let answer = DeviceAnswer {
+fn answered(request: &Request, key: &PublicKey, signature: &Signature) -> DeviceAnswer {
+    DeviceAnswer {
         challenge: request.challenge,
         kid: key.kid(),
         signature: signature.0,
-    };
-    answer.to_json()
+    }
 }
 
 /// The change a card asks its person to sign: its record, and the request
@@ -199,7 +196,7 @@ impl ConfirmRecord {
 
     /// What `system.settle` carries as `signed`.
     pub fn signed(&self, key: &PublicKey, signature: &Signature) -> String {
-        fragment(&answered(&self.request, key, signature))
+        fragment(&answered(&self.request, key, signature).to_json())
     }
 }
 
@@ -409,16 +406,14 @@ mod tests {
     fn a_sign_in_request_is_no_confirmation() {
         let vectors = vectors("sign_in");
         let requests = vectors.section("requests");
-        let value = |name: &str| {
+        let request = |name: &str| {
             let request = requests[name]["request"].to_string();
-            prima::json::read(request.as_bytes()).unwrap()
+            Request::read(&prima::json::read(request.as_bytes()).unwrap()).unwrap()
         };
-        let sign_in = SignInRequest::read(&value("sign_in"), &home(), 1).unwrap();
-        assert_eq!(SignInRequest::read(&value("confirm"), &home(), 1), None);
+        let sign_in = SignInRequest::of(request("sign_in"), &home()).unwrap();
+        assert_eq!(SignInRequest::of(request("confirm"), &home()), None);
         let elsewhere = Home::parse("https://bob.example").unwrap();
-        assert_eq!(SignInRequest::read(&value("sign_in"), &elsewhere, 1), None);
-        let ends = sign_in.0.expires_at;
-        assert_eq!(SignInRequest::read(&value("sign_in"), &home(), ends), None);
+        assert_eq!(SignInRequest::of(request("sign_in"), &elsewhere), None);
 
         // Signed here, it is the answer the vectors pin.
         let seed = text(&vectors.section("keys")["device_1"]["seed"]);
@@ -430,7 +425,7 @@ mod tests {
         let answer = sign_in.answer(&holder.key(), &signature);
         let pinned = &vectors.section("answers")["device_sign_in"]["answer"];
         assert_eq!(
-            answer,
+            answer.to_json(),
             prima::json::read(pinned.to_string().as_bytes()).unwrap()
         );
     }

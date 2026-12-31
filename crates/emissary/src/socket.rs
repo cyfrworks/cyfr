@@ -11,7 +11,7 @@ use hyper::header::{
     CONNECTION, HeaderName, HeaderValue, SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_VERSION, UPGRADE,
 };
 use prima::b64;
-use sha1::{Digest as _, Sha1};
+use prima::websocket::accept_of;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
 use crate::site::only;
@@ -76,13 +76,6 @@ impl From<io::Error> for Broken {
 }
 
 const PROTOCOL: Broken = Broken::Refused(Closing::Protocol);
-
-/// The `Sec-WebSocket-Accept` of whoever read `key`.
-pub(crate) fn accept_of(key: &str) -> String {
-    const GUID: &[u8] = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-    let digest = Sha1::new().chain_update(key).chain_update(GUID).finalize();
-    b64::encode(&digest)
-}
 
 /// The `Sec-WebSocket-Accept` of a request that asks for a WebSocket, or
 /// none for one that does not.
@@ -232,6 +225,7 @@ pub(crate) async fn close_with<W: AsyncWrite + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use prima::websocket::{self, Kind};
 
     /// A frame as a client sends it, masked.
     fn sent(first: u8, payload: &[u8]) -> Vec<u8> {
@@ -343,6 +337,27 @@ mod tests {
             panic!("a ping, and then the message")
         };
         assert_eq!((&pinged[..], text.len()), (&b"there?"[..], most.len()));
+    }
+
+    /// It reads what the client's half writes, at every length a head is
+    /// written another way for.
+    #[tokio::test]
+    async fn what_a_client_says_is_read() {
+        let mask = [0x37, 0xfa, 0x21, 0x3d];
+        let texts = [0, 1, 125, 126, 65_535, 65_536].map(|length| "x".repeat(length));
+        let mut bytes: Vec<u8> = Vec::new();
+        for text in &texts {
+            bytes.extend(websocket::frame(Kind::Text, text.as_bytes(), mask));
+        }
+        bytes.extend(websocket::frame(Kind::Ping, b"", mask));
+        bytes.extend(websocket::frame(Kind::Pong, b"yes", mask));
+        let done = Closing::Done.code().to_be_bytes();
+        bytes.extend(websocket::frame(Kind::Close, &done, mask));
+        let (read, ended) = reads(&bytes).await;
+        let texts = texts.into_iter().map(Incoming::Text);
+        let rest = [Incoming::Ping(vec![]), Incoming::Pong, Incoming::Close];
+        assert_eq!(read, texts.chain(rest).collect::<Vec<_>>());
+        assert_eq!(ended, Broken::Cut);
     }
 
     #[tokio::test]
