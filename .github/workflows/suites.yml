@@ -315,8 +315,8 @@ jobs:
       - name: Check its dependency bans, licences and sources
         run: cargo deny --manifest-path apps/prism/Cargo.toml --locked check bans licenses sources
 
-  # What each of the two brings is compiled there alone, and the lints that have
-  # each piece of unsafe code say why it is sound are clippy's.
+  # What each of the two systems brings is compiled there alone, and the lints
+  # that have each piece of unsafe code say why it is sound are clippy's.
   prism-native-systems:
     name: Prism's native client on ${{ matrix.system }}
     if: contains(format(' {0} ', inputs.suites), ' prism-native ')
@@ -324,8 +324,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Apple silicon, the only Mac CYFR is for.
           - { system: macOS, runner: macos-latest }
-          - { system: Windows, runner: windows-latest }
+          - { system: Windows on amd64, runner: windows-latest }
+          - { system: Windows on arm64, runner: windows-11-arm }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:

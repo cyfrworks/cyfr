@@ -55,10 +55,6 @@ pub enum Why {
 pub enum Asks {
     OpenLink,
     Download,
-    /// To become the newer release.
-    Update,
-    /// Nothing: that there is a newer one, and how its person installs it.
-    Newer,
 }
 
 /// Which presentation it is and never the token that answers it.

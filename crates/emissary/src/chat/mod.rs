@@ -18,7 +18,6 @@ mod socket;
 mod speaks;
 mod unanswered;
 mod voice;
-mod websocket;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};

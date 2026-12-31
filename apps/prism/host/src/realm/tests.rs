@@ -167,6 +167,8 @@ impl App {
                     signin::Act::Show(_) => panic!("it is shown here"),
                 },
                 Act::Update(version) => format!("update {version}"),
+                Act::StopUpdate => "stop update".to_owned(),
+                Act::CopyCommand { command, .. } => format!("copy {command}"),
                 Act::Provider(page) => format!("provider {}", page.host()),
                 Act::Redeem(it) => format!("redeem {}", it.home.host()),
                 Act::NotFinished => "not finished".to_owned(),
@@ -179,6 +181,7 @@ impl App {
                 Act::Agreed { .. } => "agreed".to_owned(),
                 Act::Browse { page, .. } => format!("browse {}", page.host()),
                 Act::GiveUp { .. } => "give up".to_owned(),
+                Act::Unread(unread) => format!("unread {unread}"),
                 Act::Submitted { submit, .. } => format!("submitted {submit:?}"),
                 Act::Mismatch { older, .. } => format!("mismatch {older:?}"),
                 Act::Revoked { reason, .. } => format!("revoked {reason}"),
@@ -266,7 +269,10 @@ impl App {
     }
 
     fn listens(&mut self) {
-        let acts = self.homes.bridge_listen(self.homes.generation).unwrap();
+        let acts = self
+            .homes
+            .bridge_listen(self.homes.generation, self.now())
+            .unwrap();
         self.done(acts);
     }
 
@@ -515,13 +521,9 @@ fn a_webview_that_dies_is_made_again_for_its_home() {
 }
 
 #[test]
-fn a_document_listens_once_before_it_posts() {
+fn a_document_listens_before_it_posts() {
     let mut app = App::live();
     let generation = app.homes.generation;
-    assert_eq!(
-        app.homes.bridge_listen(generation).err(),
-        Some(Fault::EpochOver)
-    );
     let now = app.now();
     let acts = app.homes.main_gone(generation, now);
     app.done(acts);
@@ -531,10 +533,56 @@ fn a_document_listens_once_before_it_posts() {
         Err(Fault::EpochOver)
     );
     assert_eq!(
-        app.homes.bridge_listen(generation).err(),
+        app.homes.bridge_listen(generation, now).err(),
         Some(Fault::EpochOver)
     );
-    assert!(app.homes.bridge_listen(next).is_ok());
+    assert!(app.homes.bridge_listen(next, now).is_ok());
+}
+
+#[test]
+fn a_page_that_is_loaded_anew_goes_on_and_hears_nothing_of_the_one_before_it() {
+    let mut app = App::live();
+    let generation = app.homes.generation;
+    app.app(&json!({"t": "draft", "draft": "half a"}));
+    app.app(&json!({"t": "page", "page": "settings.shares"}));
+    app.app(&json!({"t": "unread", "unread": true}));
+    app.app(&op(1, "message.send"));
+    app.app(&sub(2, "thread.events"));
+    app.app(&json!({"t": "host", "id": 3, "act": "copy", "arg": "a"}));
+    app.app(&json!({"t": "host", "id": 4, "act": "homes"}));
+    assert!(app.homes.surface.is_open());
+    app.did();
+    app.told();
+    app.listens();
+    assert_eq!(app.homes.generation, generation, "its window stays");
+    assert!(!app.homes.surface.is_open(), "the page it had asked for");
+    assert_eq!(app.did(), ["unread false"]);
+    let told = app.told();
+    assert_eq!(told[0]["t"], "home");
+    assert_eq!(told[0]["draft"], "half a");
+    assert_eq!(told[0]["page"], "settings.shares");
+    assert_eq!(
+        told[1],
+        json!({"t": "sys_state", "open": false, "waiting": 0})
+    );
+    assert_eq!(told.len(), 2);
+    // Its numbers begin again, and none is answered with what the page before
+    // it had asked under the same.
+    app.app(&json!({"t": "host", "id": 3, "act": "copy", "arg": "b"}));
+    let asker = Asker {
+        generation,
+        load: 0,
+        id: 3,
+    };
+    let acts = app.homes.replied(asker, Ok(Reply::Copied));
+    app.done(acts);
+    app.answers("alice", "message.send", &json!({"ok": {}}));
+    assert_eq!(app.told(), Vec::<Json>::new());
+    let acts = app
+        .homes
+        .replied(Asker { load: 1, ..asker }, Ok(Reply::Copied));
+    app.done(acts);
+    assert_eq!(app.told()[0]["msg"]["ok"], json!({"copied": {}}));
 }
 
 #[test]
@@ -710,6 +758,7 @@ fn enters(app: &mut App) {
     assert_eq!(app.did(), ["compose Secret(None)"]);
     let asker = Asker {
         generation: app.homes.generation,
+        load: 0,
         id: 1,
     };
     let page = Page::Secret {
@@ -942,6 +991,7 @@ fn a_link_is_opened_once_its_person_said_yes() {
     assert_eq!(app.did(), ["browse example.com"]);
     let asker = Asker {
         generation: app.homes.generation,
+        load: 0,
         id: 1,
     };
     let acts = app.homes.replied(asker, Ok(Reply::Opened));
@@ -983,6 +1033,7 @@ fn a_file_is_saved_once_its_person_said_yes() {
     assert_eq!(app.did().len(), 1);
     let asker = Asker {
         generation: app.homes.generation,
+        load: 0,
         id: 1,
     };
     let facts = vec![Fact {
@@ -1299,6 +1350,7 @@ fn security_page_settles_waiting_devices_at_the_home() {
         let device = "waiting-device";
         let asker = Asker {
             generation: app.homes.generation,
+            load: 0,
             id: 1,
         };
         app.app(&host(asker.id, "security"));
@@ -1341,6 +1393,7 @@ fn signing_out_ends_everything_and_asks_to_sign_in() {
     app.app(&host(1, "security"));
     let asker = Asker {
         generation: app.homes.generation,
+        load: 0,
         id: 1,
     };
     let page = Page::Security {
@@ -1751,98 +1804,225 @@ fn a_program_that_can_show_nothing_ends() {
     }
 }
 
-/// What the last question asks, and its facts.
-fn asked(app: &App) -> (String, Vec<(String, String)>) {
-    let facts = app.shown["facts"].as_array().unwrap();
-    let of = |fact: &Json| {
-        (
-            text(&fact["label"]).to_owned(),
-            text(&fact["value"]).to_owned(),
-        )
+#[test]
+fn a_piece_of_a_file_is_the_page_s_that_asked_for_it() {
+    let bytes = |of: &str| [b"\x89PNG\r\n\x1a\n", of.as_bytes()].concat();
+    let blob = |of: &str| Digest::of(&bytes(of)).to_string();
+    let asks = |app: &mut App, of: &str| {
+        app.app(&sub(1, "canvas.changes"));
+        let stream = app.frame("alice", "sub")["id"].clone();
+        let item = json!({"t": "ev", "id": stream, "seq": 1, "data": {}});
+        app.says("alice", &item);
+        app.app(&json!({"t": "asset", "id": 2, "thread": THREAD, "blob": blob(of)}));
+        app.told();
+        app.posts.pop_front().unwrap()
     };
-    (
-        text(&app.shown["ask"]).to_owned(),
-        facts.iter().map(of).collect(),
-    )
+    let one = bytes("one");
+    let piece = json!({"piece": {"media": "png", "size": one.len(),
+        "base64": prima::b64::encode(&one)}});
+    let answer = Raw::parse(&piece.to_string()).unwrap();
+    // Its page is loaded anew, or its WebView dies and is made again, while
+    // the answer is on its way.
+    for dies in [false, true] {
+        let mut app = App::live();
+        let (home, before) = asks(&mut app, "one");
+        let now = app.now();
+        if dies {
+            let acts = app.homes.main_gone(app.homes.generation, now);
+            app.done(acts);
+        }
+        app.listens();
+        let (_, after) = asks(&mut app, "two");
+        assert_ne!(before.errand, after.errand);
+        let came = Some(Ok(answer.clone()));
+        let acts = app.homes.posted(&home, before.errand, came, now);
+        app.done(acts);
+        assert_eq!(app.told(), Vec::<Json>::new());
+    }
+}
+
+#[test]
+fn a_window_says_nothing_of_a_home_that_signed_its_person_out() {
+    let mut app = App::live();
+    app.app(&json!({"t": "unread", "unread": true}));
+    assert_eq!(app.did(), ["unread true"]);
+    app.says("alice", &json!({"t": "revoke", "reason": "signed_out"}));
+    assert!(app.did().contains(&"unread false".to_owned()));
+    // Another home's end is none of this window's.
+    let mut app = App::live();
+    app.app(&json!({"t": "unread", "unread": true}));
+    app.did();
+    app.says("bob", &json!({"t": "revoke", "reason": "signed_out"}));
+    assert!(!app.did().contains(&"unread false".to_owned()));
 }
 
 fn version(text: &str) -> Version {
     Version::parse(text).unwrap()
 }
 
-fn fact_of(label: &str, value: &str) -> (String, String) {
-    (label.to_owned(), value.to_owned())
-}
+impl App {
+    /// There is a newer release.
+    fn hears_of(&mut self, of: &str) {
+        let now = self.now();
+        let acts = self.homes.newer(version(of), now);
+        self.done(acts);
+    }
 
-#[test]
-fn an_update_is_asked_about_first_and_names_the_homes_it_leaves_behind() {
-    let mut app = App::live();
-    app.connects_as("alice", ACT, 1, "2.0.9");
-    app.homes
-        .enroll(origin("carol"), "carol", "alice@account")
-        .unwrap();
-    app.did.clear();
-    let now = app.now();
-    let acts = app.homes.newer(version("2.2.0"), None, now);
-    app.done(acts);
-    let facts = vec![
-        fact_of("This app", "2.1.0"),
-        fact_of("The newer one", "2.2.0"),
-        fact_of("Older CYFRs, which may need an update too", "alice, bob"),
-        fact_of("CYFRs that have not said how old they are", "carol"),
-    ];
-    assert_eq!(asked(&app), ("update".to_owned(), facts));
-    assert_eq!(app.shown["showing"]["home"], Json::Null, "it is of no home");
-    assert_eq!(app.did(), [""; 0], "nothing is done before the answer");
-    app.responds(Command::SystemAnswer, json!({"t": "answer", "yes": true}));
-    assert_eq!(app.did(), ["update 2.2.0"]);
+    /// The page of it that is up.
+    fn update(&self) -> &Json {
+        let page = &self.shown["page"];
+        assert_eq!(page["page"], "update", "{}", self.shown);
+        page
+    }
 
-    // It did not come to anything: its person is told why, and may try again.
-    let now = app.now();
-    let why = crate::update::NotUpdated::NotFetched;
-    let acts = app.homes.not_updated(version("2.2.0"), why, now);
-    app.done(acts);
-    let (ask, facts) = asked(&app);
-    assert_eq!((&*ask, &*facts[0].0), ("update", "Not updated"));
-    app.responds(Command::SystemAnswer, json!({"t": "answer", "yes": false}));
-    assert_eq!(app.did(), [""; 0]);
-}
+    fn begins_update(&mut self) {
+        self.submits(&json!({"page": "update"}));
+    }
 
-#[test]
-fn no_older_release_is_asked_about_and_none_twice() {
-    let mut app = App::live();
-    for (of, asks) in [
-        ("2.1.0", false),
-        ("2.0.0", false),
-        ("2.2.0", true),
-        ("2.2.0", false),
-        ("2.3.0", true),
-    ] {
-        app.shown = Json::Null;
-        let now = app.now();
-        let acts = app.homes.newer(version(of), None, now);
-        app.done(acts);
-        assert_eq!(app.shown != Json::Null, asks, "{of}");
-        if asks {
-            app.responds(Command::SystemClosed, json!({"t": "closed"}));
-            assert_eq!(app.did(), [""; 0], "one that is closed is no yes");
-        }
+    fn closes(&mut self) {
+        self.shown = {
+            self.responds(Command::SystemClosed, json!({"t": "closed"}));
+            Json::Null
+        };
     }
 }
 
 #[test]
-fn where_the_system_installs_the_app_its_person_is_told_how() {
+fn an_update_is_asked_about_and_names_the_homes_as_they_say_their_release() {
     let mut app = App::live();
+    app.homes
+        .enroll(origin("carol"), "carol", "alice@account")
+        .unwrap();
+    app.sent.insert("carol", VecDeque::new());
+    app.did.clear();
+    app.hears_of("2.2.0");
+    let said = json!({"page": "update", "step": "asks", "this": "2.1.0", "newer": "2.2.0",
+        "older": ["alice", "bob"], "unknown": ["carol"], "why": null});
+    assert_eq!(*app.update(), said);
+    assert_eq!(app.shown["showing"]["home"], Json::Null, "it is of no home");
+    // One says so only now.
+    app.connects_as("carol", ACT, 1, "2.2.0");
+    assert_eq!(app.update()["unknown"], json!([]));
+    assert_eq!(app.update()["older"], json!(["alice", "bob"]));
+    assert_eq!(app.did(), [""; 0], "nothing is done before the answer");
+}
+
+#[test]
+fn the_page_of_an_update_stays_until_the_app_starts_anew() {
+    let mut app = App::live();
+    app.hears_of("2.2.0");
+    app.begins_update();
+    assert_eq!(app.did(), ["update 2.2.0"]);
+    assert_eq!(
+        *app.update(),
+        json!({"page": "update", "step": "fetching", "newer": "2.2.0"})
+    );
+    // Nothing begins it twice, and no other takes its place.
+    app.begins_update();
+    app.hears_of("2.3.0");
+    assert_eq!(app.did(), ["say \"malformed\""]);
+    assert_eq!(app.update()["newer"], "2.2.0");
+
+    // It comes to nothing: its person is told why, and may try again.
+    let now = app.now();
+    let why = crate::update::NotUpdated::NotFetched;
+    let acts = app.homes.not_updated(&why, now);
+    app.done(acts);
+    assert_eq!(
+        (&app.update()["step"], &app.update()["why"]),
+        (&json!("asks"), &json!(why.why()))
+    );
+    app.begins_update();
+    assert_eq!(app.did(), ["update 2.2.0"]);
+    let now = app.now();
+    let (goes_on, acts) = app.homes.installs(now);
+    app.done(acts);
+    assert!(goes_on);
+    assert_eq!(app.update()["step"], "installing");
+    // Closed now, it is there again: nothing else may begin.
+    app.responds(Command::SystemClosed, json!({"t": "closed"}));
+    app.pass(1);
+    assert_eq!(app.update()["step"], "installing");
+    assert_eq!(app.did(), [""; 0]);
+}
+
+#[test]
+fn an_update_that_is_closed_is_not_installed() {
+    let mut app = App::live();
+    app.hears_of("2.2.0");
+    app.closes();
+    app.hears_of("2.2.0");
+    app.pass(1);
+    assert_eq!(app.shown, Json::Null, "nor is it asked about again");
+    // A later one is. Its person closes it while it is fetched.
+    app.hears_of("2.3.0");
+    app.begins_update();
+    app.closes();
+    assert_eq!(app.did(), ["update 2.3.0", "stop update"]);
+    let now = app.now();
+    let (goes_on, acts) = app.homes.installs(now);
+    app.done(acts);
+    assert!(!goes_on);
+    assert_eq!(app.shown, Json::Null);
+}
+
+#[test]
+fn a_newer_release_waits_for_whatever_is_up_and_takes_an_older_ones_place() {
+    let mut app = App::live();
+    let now = app.now();
+    let acts = app.homes.open_switcher(now);
+    app.done(acts);
+    for of in ["2.1.0", "2.0.0", "2.2.0", "2.3.0"] {
+        app.hears_of(of);
+        assert_eq!(app.shown["page"]["page"], "homes", "{of}");
+    }
+    app.closes();
+    app.pass(1);
+    assert_eq!(app.update()["newer"], "2.3.0");
+    app.hears_of("2.2.0");
+    assert_eq!(app.update()["newer"], "2.3.0");
+    app.hears_of("2.4.0");
+    assert_eq!(app.update()["newer"], "2.4.0");
+    app.closes();
+    app.pass(1);
+    assert_eq!(app.shown, Json::Null, "there is one page and no more");
+}
+
+#[test]
+fn where_the_system_installs_the_app_its_person_is_given_the_command() {
+    let mut app = App::live();
+    app.hears_of("2.2.0");
+    app.begins_update();
+    assert_eq!(app.did(), ["update 2.2.0"]);
+    let now = app.now();
+    let (said, acts) = app.homes.fetched("sudo it".to_owned(), now);
+    app.done(acts);
+    assert!(said);
+    let fetched =
+        json!({"page": "update", "step": "fetched", "newer": "2.2.0", "command": "sudo it"});
+    assert_eq!(*app.update(), fetched);
+    app.begins_update();
+    assert_eq!(
+        app.did(),
+        ["copy sudo it"],
+        "the app does nothing else of it"
+    );
+    let page = app.homes.newer.as_ref().unwrap().page().unwrap();
     let now = app.now();
     let acts = app
         .homes
-        .newer(version("2.2.0"), Some("sudo it".to_owned()), now);
+        .command_copied(page, Err(Fault::NotGranted.rejection()), now);
     app.done(acts);
-    let (ask, facts) = asked(&app);
+    app.begins_update();
     assert_eq!(
-        (&*ask, facts.last()),
-        ("newer", Some(&fact_of("Install it with", "sudo it")))
+        app.did().last().unwrap(),
+        "copy sudo it",
+        "it is there still"
     );
-    app.responds(Command::SystemAnswer, json!({"t": "answer", "yes": true}));
-    assert_eq!(app.did(), [""; 0], "the app does nothing of it");
+    let now = app.now();
+    let acts = app.homes.command_copied(page, Ok(()), now);
+    app.done(acts);
+    app.shown = Json::Null;
+    app.pass(1);
+    assert_eq!(app.shown, Json::Null);
 }

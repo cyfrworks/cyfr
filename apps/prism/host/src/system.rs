@@ -382,22 +382,6 @@ impl Surface {
         Ok((number, self.advance(now)))
     }
 
-    /// Asks a question of the host's own, once nothing else waits: it is of
-    /// no home, and no card or page has to wait for it.
-    pub fn ask_last(&mut self, asks: Asks, facts: Vec<Fact>, now: Steady) -> (u64, Vec<Act>) {
-        let number = self.number();
-        let subject = Subject::Question {
-            number,
-            asks,
-            facts,
-        };
-        self.waiting.push_back(Item {
-            place: None,
-            subject,
-        });
-        (number, self.advance(now))
-    }
-
     /// A page says something else now: it is presented anew.
     pub fn replace_page(&mut self, number: u64, page: Page, now: Steady) -> Vec<Act> {
         let is_it = |item: &Item| item.number() == Some(number);

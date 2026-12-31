@@ -5,43 +5,110 @@
 //! app for this system.
 //!
 //! The newest release is the one that `cyfr update` and the install script
-//! take (`release_manifest.json`, `selection`). What it is made of is checked
-//! by the key in the program first (the updater of the framework), and by
-//! what the signature says of itself then: it names the file it is of, and so
-//! the version and the system. An older release, or the app of another system,
-//! has a good signature too.
+//! take (`release_manifest.json`, `selection`), and its files are named as
+//! `app_packages.json` has them. The app makes each address itself: a release
+//! says of an update only who signed it. That is checked by the key in the
+//! program first (the updater of the framework), and by what the signature
+//! says of itself then: it names the file it is of, and so the version and the
+//! system. An older release, or the app of another system, has a good
+//! signature too.
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use prima::b64;
 use semver::Version;
 use serde::Deserialize;
+use serde_json::{Value, json};
 
 use crate::release::is_one;
 
 const RELEASES: &str = "https://api.github.com/repos/cyfrworks/cyfr/releases";
 const DOWNLOADS: &str = "https://github.com/cyfrworks/cyfr/releases/download";
+const MANIFEST: &str = "latest.json";
 
 /// What GitHub gives of its list at once.
 const ON_A_PAGE: usize = 100;
 /// The most pages that are read.
 const PAGES: usize = 10;
 
-/// This system, as a release names the files it has for it, and how the name
-/// of the one that an update is ends.
-const SYSTEM: (&str, &str) = if cfg!(target_os = "macos") {
-    ("macos-arm64", ".app.tar.gz")
-} else if cfg!(windows) {
-    if cfg!(target_arch = "aarch64") {
-        ("windows-arm64", ".exe")
+/// The most bytes that are taken of a page of the list, of what a release
+/// says of its updates, and of an update.
+pub const MAX_PAGE_BYTES: usize = 16 << 20;
+pub const MAX_MANIFEST_BYTES: usize = 64 << 10;
+pub const MAX_UPDATE_BYTES: usize = 256 << 20;
+
+/// A system the app is for, as a release names its files.
+struct System {
+    name: &'static str,
+    /// Each package that an app there becomes a newer one by: who installs
+    /// it, how its name ends, and what the release calls it where it says who
+    /// signed it.
+    updates: &'static [(Installs, &'static str, &'static str)],
+}
+
+/// Who puts a newer release in this one's place: the app itself or, on Linux,
+/// its person by the system's own command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Installs {
+    App,
+    Apt,
+    Dnf,
+}
+
+const SYSTEMS: [System; 5] = [
+    System {
+        name: "macos-arm64",
+        updates: &[(Installs::App, ".app.tar.gz", "darwin-aarch64")],
+    },
+    System {
+        name: "windows-x64",
+        updates: &[(Installs::App, ".exe", "windows-x86_64")],
+    },
+    System {
+        name: "windows-arm64",
+        updates: &[(Installs::App, ".exe", "windows-aarch64")],
+    },
+    System {
+        name: "linux-amd64",
+        updates: &[
+            (Installs::Apt, ".deb", "linux-x86_64-deb"),
+            (Installs::Dnf, ".rpm", "linux-x86_64-rpm"),
+        ],
+    },
+    System {
+        name: "linux-arm64",
+        updates: &[
+            (Installs::Apt, ".deb", "linux-aarch64-deb"),
+            (Installs::Dnf, ".rpm", "linux-aarch64-rpm"),
+        ],
+    },
+];
+
+/// The one this program was built for.
+const HERE: &System = {
+    let arm = cfg!(target_arch = "aarch64");
+    &SYSTEMS[if cfg!(target_os = "macos") {
+        0
+    } else if cfg!(windows) {
+        1 + arm as usize
     } else {
-        ("windows-x64", ".exe")
-    }
-} else if cfg!(target_arch = "aarch64") {
-    ("linux-arm64", ".deb")
-} else {
-    ("linux-amd64", ".deb")
+        3 + arm as usize
+    }]
 };
+
+impl System {
+    /// The file that is installed so, and what the release calls it.
+    fn update(&self, version: &Version, by: Installs) -> Option<(String, &'static str)> {
+        let (_, ending, target) = self.updates.iter().find(|(it, ..)| *it == by)?;
+        Some((format!("CYFR-{version}-{}{ending}", self.name), *target))
+    }
+}
+
+fn address(version: &Version, file: &str) -> String {
+    format!("{DOWNLOADS}/{version}/{file}")
+}
 
 /// A release as GitHub lists it.
 #[derive(Deserialize)]
@@ -49,6 +116,14 @@ struct Listed {
     tag_name: String,
     draft: bool,
     prerelease: bool,
+    #[serde(default)]
+    assets: Vec<Asset>,
+}
+
+#[derive(Deserialize)]
+struct Asset {
+    name: String,
+    state: String,
 }
 
 /// There is a release that the list was not read as far as, or may be.
@@ -82,19 +157,38 @@ impl Listing {
         }
     }
 
+    fn first(&self) -> Option<(Version, &Listed)> {
+        let of = |it: &Listed| {
+            let version = Version::parse(&it.tag_name).ok();
+            version.filter(|version| is_one(version) && !it.draft)
+        };
+        let listed = self.listed.iter();
+        listed
+            .filter_map(|it| Some((of(it)?, it)))
+            .max_by(|(one, of_one), (two, of_two)| {
+                let is_whole =
+                    |version: &Version, it: &Listed| !it.prerelease && version.pre.is_empty();
+                let by_kind = is_whole(one, of_one).cmp(&is_whole(two, of_two));
+                by_kind.then_with(|| one.cmp_precedence(two))
+            })
+    }
+
     /// The newest release that is no pre-release and, while there is none,
     /// the newest pre-release.
     pub fn newest(&self) -> Option<Version> {
-        let of = |it: &Listed| {
-            let version = Version::parse(&it.tag_name).ok();
-            let version = version.filter(|version| is_one(version) && !it.draft)?;
-            Some((!it.prerelease && version.pre.is_empty(), version))
+        self.first().map(|(version, _)| version)
+    }
+
+    /// The same, where it has the app for this system. A release may have it
+    /// for some alone, and its files come after it.
+    pub fn offered(&self, by: Installs) -> Option<Version> {
+        let (version, listed) = self.first()?;
+        let has = |file: &str| {
+            let mut assets = listed.assets.iter();
+            assets.any(|it| it.name == file && it.state == "uploaded")
         };
-        let newest = self.listed.iter().filter_map(of).max_by(|one, two| {
-            let by_kind = one.0.cmp(&two.0);
-            by_kind.then_with(|| one.1.cmp_precedence(&two.1))
-        });
-        newest.map(|(_, version)| version)
+        let (file, _) = HERE.update(&version, by)?;
+        (has(&file) && has(MANIFEST)).then_some(version)
     }
 }
 
@@ -103,59 +197,114 @@ pub fn is_newer(version: &Version, own: &Version) -> bool {
     is_one(own) && version.cmp_precedence(own) == Ordering::Greater
 }
 
-/// Where a release says what an update to it is, and who signed that.
+/// Where a release says who signed its updates.
 pub fn manifest(version: &Version) -> String {
-    format!("{DOWNLOADS}/{version}/latest.json")
+    address(version, MANIFEST)
 }
 
-/// Whether a signature is of `version`'s app for this system. It is asked of
-/// one that the updater has verified, with all it says of itself.
-pub fn is_ours(signature: &str, version: &Version) -> bool {
-    let (system, ending) = SYSTEM;
-    let named = format!("file:CYFR-{version}-{system}{ending}");
+/// An update that a release has for this system, and nothing of it is
+/// verified yet.
+pub struct Update {
+    /// Where it is.
+    pub address: String,
+    /// What the framework's updater is told of it.
+    pub announced: Value,
+    /// What it is called.
+    pub file: String,
+    signature: String,
+}
+
+impl Update {
+    /// The one of `version`, by what that release says. None where it says
+    /// nothing of this system, or its signature is of another file: that is
+    /// read before anything is fetched, and once more when it is verified.
+    pub fn of(version: &Version, by: Installs, manifest: &[u8]) -> Option<Self> {
+        #[derive(Deserialize)]
+        struct Manifest {
+            platforms: BTreeMap<String, Signed>,
+        }
+        #[derive(Deserialize)]
+        struct Signed {
+            signature: String,
+        }
+        let (file, target) = HERE.update(version, by)?;
+        let mut manifest: Manifest = serde_json::from_slice(manifest).ok()?;
+        let signature = manifest.platforms.remove(target)?.signature;
+        let address = address(version, &file);
+        let announced = json!({
+            "version": version.to_string(), "url": address, "signature": signature,
+        });
+        let update = Self {
+            address,
+            announced,
+            file,
+            signature,
+        };
+        update.is_ours().then_some(update)
+    }
+
+    /// Whether the signature says that it is of this very file. It is so
+    /// only of one that the updater has verified.
+    pub fn is_ours(&self) -> bool {
+        names(&self.signature, &self.file)
+    }
+}
+
+/// Whether what a signature says of itself names `file`.
+fn names(signature: &str, file: &str) -> bool {
     let text = b64::decode(signature).and_then(|text| String::from_utf8(text).ok());
     let said = text.as_deref().and_then(|text| {
         let line = text.lines().nth(2)?;
         line.strip_prefix("trusted comment: ")
     });
-    said.is_some_and(|said| said.split('\t').any(|it| it == named))
+    said.is_some_and(|said| {
+        said.split('\t')
+            .any(|it| it.strip_prefix("file:") == Some(file))
+    })
 }
 
-/// What a person types on Linux, where the system installs the app and not
-/// the app itself: with `apt`, or else with `dnf`.
-pub fn command(version: &Version, by_apt: bool) -> String {
-    let (system, _) = SYSTEM;
-    let of = |ending| format!("CYFR-{version}-{system}{ending}");
-    if by_apt {
-        let file = of(".deb");
-        format!("curl -fLO {DOWNLOADS}/{version}/{file} && sudo apt install ./{file}")
+/// What a person types to have the system install the package `at` that path,
+/// which was fetched and verified.
+pub fn command(at: &str, by: Installs) -> Option<String> {
+    let is_plain = |it: char| it.is_ascii_alphanumeric() || "/._-+~".contains(it);
+    let at = if at.chars().all(is_plain) {
+        at.to_owned()
     } else {
-        format!("sudo dnf install {DOWNLOADS}/{version}/{}", of(".rpm"))
+        // One word to a shell, whatever is in it.
+        format!("'{}'", at.replace('\'', r"'\''"))
+    };
+    match by {
+        Installs::App => None,
+        Installs::Apt => Some(format!("sudo apt install {at}")),
+        Installs::Dnf => Some(format!("sudo dnf install {at}")),
     }
 }
 
 /// Why the app is still the one it was.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotUpdated {
     /// The release or the network gave no whole file.
     NotFetched,
     /// The signature is not of the key in this program, or is of another
     /// version or another app.
     NotOurs,
+    NoRoom,
     /// The system did not let it be put in this one's place.
     NotInstalled,
+    /// Nor could this one be put back: it is there now.
+    Moved(PathBuf),
 }
 
 impl NotUpdated {
-    pub fn why(self) -> &'static str {
+    pub fn why(&self) -> String {
         match self {
-            Self::NotFetched => "It could not be fetched. Nothing was changed.",
-            Self::NotOurs => {
-                "What came is not signed as this version of CYFR. It was thrown away, and nothing was changed."
-            }
-            Self::NotInstalled => {
-                "It could not be put in the place of this app. On a Mac, move CYFR to Applications first."
-            }
+            Self::NotFetched => "It could not be fetched. Nothing was changed.".to_owned(),
+            Self::NotOurs => "What the release has is not signed as this version of CYFR. It was not taken, and nothing was changed.".to_owned(),
+            Self::NoRoom => "There is not enough room on this computer’s disk. Nothing was changed.".to_owned(),
+            Self::NotInstalled if cfg!(target_os = "macos") => "Your Mac did not let it be put in this app’s place. Open CYFR from Applications, and allow the change if you are asked. Nothing was changed.".to_owned(),
+            Self::NotInstalled if cfg!(target_os = "linux") => "It could not be kept on this computer. Nothing was changed.".to_owned(),
+            Self::NotInstalled => "Windows did not start the installer. Nothing was changed.".to_owned(),
+            Self::Moved(to) => format!("It could not be installed, and this app is no longer in its place. It is at {} now: move it back from there.", to.display()),
         }
     }
 }
@@ -170,25 +319,119 @@ mod tests {
         b64::encode(text.as_bytes())
     }
 
+    /// What a release says of each system, and signs each file as `named`.
+    fn manifest_of(named: impl Fn(&str) -> String) -> Vec<u8> {
+        let version = Version::new(1, 2, 3);
+        let of = |it: &System, by| {
+            let (file, target) = it.update(&version, by)?;
+            let url = "https://elsewhere.example/other";
+            let signed = json!({"url": url, "signature": signed(&named(&file))});
+            Some((target.to_owned(), signed))
+        };
+        let each = SYSTEMS
+            .iter()
+            .flat_map(|it| ALL.into_iter().filter_map(move |by| of(it, by)));
+        let platforms: serde_json::Map<_, _> = each.collect();
+        json!({"version": "9.9.9", "platforms": platforms})
+            .to_string()
+            .into_bytes()
+    }
+
+    const ALL: [Installs; 3] = [Installs::App, Installs::Apt, Installs::Dnf];
+
     #[test]
-    fn a_signature_is_of_one_version_of_one_system() {
-        let (system, ending) = SYSTEM;
-        let version = Version::parse("1.2.3-alpha.4").unwrap();
-        let named = format!("file:CYFR-1.2.3-alpha.4-{system}{ending}\tversion:1.2.3-alpha.4");
-        assert!(is_ours(&signed(&named), &version));
-        for other in [
-            format!("file:CYFR-1.2.3-alpha.3-{system}{ending}\tversion:1.2.3-alpha.4"),
-            format!("file:CYFR-1.2.3-alpha.4-plan9-mips{ending}\tversion:1.2.3-alpha.4"),
-            format!("file:Other-1.2.3-alpha.4-{system}{ending}\tversion:1.2.3-alpha.4"),
-            "version:1.2.3-alpha.4".to_owned(),
-            String::new(),
-        ] {
-            assert!(!is_ours(&signed(&other), &version), "{other}");
+    fn an_update_is_of_one_version_of_one_system_wherever_it_is_said_to_be() {
+        let version = Version::new(1, 2, 3);
+        for (by, ending, _) in HERE.updates {
+            let of =
+                |named: &dyn Fn(&str) -> String| Update::of(&version, *by, &manifest_of(named));
+            let ours = of(&|file| format!("file:{file}\tversion:1.2.3")).unwrap();
+            let own = format!("{DOWNLOADS}/1.2.3/CYFR-1.2.3-{}{ending}", HERE.name);
+            assert_eq!((&ours.address, &ours.announced["url"]), (&own, &json!(own)));
+            assert_eq!(ours.announced["version"], "1.2.3");
+            assert!(ours.is_ours());
+            let others: [&dyn Fn(&str) -> String; 6] = [
+                &|file| format!("file:{}", file.replace("1.2.3", "1.2.2")),
+                &|file| format!("file:{}", file.replace(HERE.name, "plan9-mips")),
+                &|file| format!("file:{}", file.replace("CYFR", "Other")),
+                &|file| format!("file:{file}.sig"),
+                &|file| file.to_owned(),
+                &|_| "version:1.2.3".to_owned(),
+            ];
+            for (at, other) in others.into_iter().enumerate() {
+                assert!(of(other).is_none(), "{at}");
+            }
+            assert!(Update::of(&version, *by, br#"{"platforms": {}}"#).is_none());
+            assert!(Update::of(&version, *by, b"<html>").is_none());
         }
-        // What is said where nobody signed for it.
-        let moved = format!("untrusted comment: {named}\nRUR=\ntrusted comment: \nAAAA\n");
-        assert!(!is_ours(&b64::encode(moved.as_bytes()), &version));
-        assert!(!is_ours("not base64", &version));
+        let not_here = ALL
+            .into_iter()
+            .filter(|by| HERE.update(&version, *by).is_none());
+        for by in not_here {
+            assert!(Update::of(&version, by, &manifest_of(str::to_owned)).is_none());
+        }
+    }
+
+    #[test]
+    fn a_command_is_of_one_file_whatever_the_folder_is_called() {
+        let of = |at| command(at, Installs::Apt).unwrap();
+        assert_eq!(of("/home/a/it.deb"), "sudo apt install /home/a/it.deb");
+        assert_eq!(
+            of("/home/a b/it.deb"),
+            "sudo apt install '/home/a b/it.deb'"
+        );
+        assert_eq!(of("/home/$(a)/it"), "sudo apt install '/home/$(a)/it'");
+        assert_eq!(of("/home/o'b/it"), r"sudo apt install '/home/o'\''b/it'");
+        assert_eq!(command("/it", Installs::App), None);
+    }
+
+    #[test]
+    fn a_signature_names_a_file_only_where_somebody_signed_for_it() {
+        assert!(names(&signed("file:a\tversion:1"), "a"));
+        assert!(!names(&signed("file:ab"), "a"));
+        assert!(!names(&signed(""), "a"));
+        // The line that no signature covers.
+        let moved = "untrusted comment: file:a\nRUR=\ntrusted comment: \nAAAA\n";
+        assert!(!names(&b64::encode(moved.as_bytes()), "a"));
+        assert!(!names("not base64", "a"));
+    }
+
+    #[test]
+    fn a_release_is_offered_once_it_has_the_app_for_this_system() {
+        let (by, ..) = HERE.updates[0];
+        let version = Version::new(1, 2, 3);
+        let (file, _) = HERE.update(&version, by).unwrap();
+        let of = |assets: Vec<Value>| {
+            let newest =
+                json!({"tag_name": "1.2.3", "draft": false, "prerelease": false, "assets": assets});
+            let mut listing = Listing::default();
+            listing.add(json!([newest]).to_string().as_bytes()).unwrap();
+            assert_eq!(listing.newest(), Some(version.clone()));
+            listing.offered(by)
+        };
+        let asset = |name: &str, state: &str| json!({"name": name, "state": state});
+        let manifest = asset(MANIFEST, "uploaded");
+        let whole = vec![manifest.clone(), asset(&file, "uploaded")];
+        assert_eq!(of(whole), Some(version.clone()));
+        assert_eq!(of(vec![manifest.clone()]), None);
+        assert_eq!(of(vec![manifest, asset(&file, "starter")]), None);
+        assert_eq!(of(vec![asset(&file, "uploaded")]), None);
+    }
+
+    #[test]
+    fn the_files_of_a_release_are_named_as_the_release_names_them() {
+        let vectors = prima::testkit::own_vectors("app_packages");
+        let version = Version::parse(prima::testkit::text(vectors.section("version"))).unwrap();
+        assert_eq!(vectors.section("downloads"), DOWNLOADS);
+        let cases = vectors.cases("systems");
+        assert_eq!(cases.len(), SYSTEMS.len());
+        for (system, case) in SYSTEMS.iter().zip(cases) {
+            assert_eq!(case["system"], system.name);
+            let update = |by| system.update(&version, by);
+            let updates = ALL.into_iter().filter_map(update);
+            let updates: BTreeMap<_, _> = updates.map(|(file, target)| (target, file)).collect();
+            assert_eq!(case["updates"], json!(updates));
+        }
     }
 
     #[test]
