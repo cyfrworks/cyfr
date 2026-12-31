@@ -17,7 +17,7 @@
 // and what comes of it goes back the same way.
 
 import { spawn } from "node:child_process";
-import { appendFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, request as ask } from "node:https";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
