@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+#
+# Makes the installer a person installs CYFR with on Windows, of the app that
+# `tauri.sh build --no-bundle` compiled on a machine of the same processor, and
+# prints its path:
+#   apps/prism/package/windows/package.sh
+#
+# The app, its uninstaller, the installer and what that runs are each signed
+# and timestamped, by the certificate of the SHA-1 CERTIFICATE that stands with
+# its key in the store of whoever runs this. It compiles nothing.
+set -euo pipefail
+
+# Tauri signs nothing where it is told no certificate.
+[[ ${CERTIFICATE:-} =~ ^[0-9A-F]{40}$ ]] || { echo "CERTIFICATE is no certificate's SHA-1" >&2; exit 64; }
+
+prism=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+installers=$prism/target/release/bundle/nsis
+rm -rf "$installers"
+"$prism/package/tauri.sh" bundle --bundles nsis --config ../package/links.json \
+  --config "{\"bundle\":{\"windows\":{\"certificateThumbprint\":\"$CERTIFICATE\"}}}" >&2
+
+# Microsoft's own installer of WebView2 is in it, fetched as it was made.
+microsoft=$(cygpath -w "$LOCALAPPDATA/tauri/MicrosoftEdgeWebview2Setup.exe")
+SETUP=$microsoft pwsh -NoProfile -Command '
+  $signature = Get-AuthenticodeSignature -LiteralPath $env:SETUP
+  if ($signature.Status -ne "Valid" -or $signature.SignerCertificate.Subject -notmatch "(^|, )O=Microsoft Corporation(,|$)") {
+    [Console]::Error.WriteLine("the installer of WebView2 is not signed by Microsoft")
+    exit 1
+  }'
+ls "$installers"/*.exe

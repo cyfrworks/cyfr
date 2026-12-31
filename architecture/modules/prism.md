@@ -36,7 +36,7 @@ Everything a model, a reagent, or another person contributes to a thread reaches
 
 | Property | Value |
 |---|---|
-| Native binary | `prism` (shipped as the CYFR app), Tauri 2: desktop `.dmg`, `.msi`, `.deb`/`.rpm`; mobile `.ipa`, `.aab`/`.apk` *(every package but the `.dmg`, mobile targets, and shipping: Not built yet; handheld builds are refused at compile time)* |
+| Native binary | `prism` (shipped as the CYFR app), Tauri 2: desktop `.dmg`, an NSIS installer (`.exe`), `.deb`/`.rpm`; mobile `.ipa`, `.aab`/`.apk` *(every package but those for macOS and Windows, mobile targets, and shipping: Not built yet; handheld builds are refused at compile time)* |
 | Native source | `apps/prism/`, its own Cargo workspace and lockfile, outside the home's |
 | Web source | `web/prism/kernel/`, `web/prism/app/` |
 | Browser delivery | `cyfrd` loads and verifies `/_k/<hash>.js` (kernel) and `/_app/<hash>/*` (application) at startup, then serves them as immutable assets |
@@ -327,7 +327,7 @@ A return link brings the person back from the system browser. It is delivered by
 | Android | A Custom Tab | `onNewIntent` of the single-task activity | The launch intent, matched against the kept attempt | The activity resumes with no link; the host offers Cancel |
 | Windows, Linux | The default browser | The second process hands its argument to the first through `single-instance` and exits | The first process reads its own argument | No signal; the host offers Cancel, and the attempt expires |
 
-On Windows the `.msi` registers the scheme; on Linux the package's desktop entry does.
+On Windows the installer registers the scheme, for the person who installs the app and for nobody else; on Linux the package's desktop entry does *(Not built yet)*. `apps/prism/package/links.json` names it to them, and a test holds that to the host's own.
 
 ### 4.4 The host's `/sync` and catalog agreement
 
@@ -757,18 +757,20 @@ The renderer holds on every engine in §2:
 
 ### 4.15 Packaging, update, storage, and local homes
 
-*(The packages but macOS's, the updater, the `cyfr` CLI sidecar, and Android storage handling below are Not built yet, and no release ships the native client.)*
+*(The packages but macOS's and Windows', the updater, the `cyfr` CLI sidecar, and Android storage handling below are Not built yet, and no release ships the native client.)*
 
 **How a package is made.** `desktop.yml`, started by hand, makes one in three jobs, each on a machine of its own. The first compiles the app, and so runs what every dependency's build script does; it has no signing key, and hands on the unsigned app and its digest. The second takes the app by that digest and, by Apple's own tools alone, signs, notarises, and staples it and the image it makes of it (`apps/prism/package/mac/package.sh`), under the hardened runtime and with no entitlement; it runs for `main` and for release tags alone. The third has no signing key either: it holds the image to all of that, has Gatekeeper judge it, and opens the app (`package/mac/check.sh`). `package/tauri.sh` runs Tauri's command for every system, pinned by the lockfile beside it, and gives the app the version of the tree's release. macOS 14 on Apple silicon is the oldest a Mac may have. The workflow makes no release: the image is kept with its run for a day, and whoever is signed in to GitHub can fetch it there.
 
-| Platform *(updates, and every package but macOS's: Not built yet)* | Package and signing | Update |
+| Platform *(updates, and every package but macOS's and Windows': Not built yet)* | Package and signing | Update |
 |---|---|---|
 | macOS | Developer ID-signed, notarized `.dmg` | The host's updater, verifying the release signature against a key in the binary |
-| Windows | Authenticode-signed `.msi` | The host's updater, the same check |
+| Windows | NSIS installer for amd64 and for arm64, of one person and without an administrator, Authenticode-signed *(by CYFR's own certificate: Not built yet)* | The host's updater, the same check |
 | Linux | `.deb` and `.rpm` from CYFR's signed repository | The system package manager |
 | iOS | App Store and TestFlight | The store |
 | Android | Play (`.aab`) and a signed `.apk` | The store, or the signed `.apk` |
 
+- **For Windows** the same three jobs run on each processor. The second has Tauri sign and pack the app (`package/windows/package.sh`): the app, its uninstaller, the installer, and what the installer runs are each signed and timestamped, by a certificate which that job makes for itself and which no Windows trusts. The installer brings Microsoft's own installer of WebView2, for a Windows without it, and is made only where Microsoft's signature on that holds. It puts the app in `%LOCALAPPDATA%\CYFR`, with a shortcut in the start menu and one on the desktop, and goes over no newer version. The third job runs it as a person who is no administrator (`package/windows/as-person.ps1`, `check.ps1`): it installs, opens the app, opens it by a link, updates an older version, is refused as the older one, and removes the app twice, each time listing what is left.
+- **What a removal leaves on Windows.** The app, its shortcuts, its scheme, its entries in the registry, and what WebView2 had on disk for it go. What the host keeps on the device stays in `%LOCALAPPDATA%\run.cyfr.app`, so that the app installed again finds its key and its homes, unless the person ticks *Delete the application data*. The account lists the device until it is removed there. Three things stay in either case and hold nothing of the person's: the copy of itself the uninstaller runs as, in the folder for temporary files, and Windows' own notes that the program ran and that its scheme was opened.
 - **The updater is the host's.** The application can neither start an update nor name its source. Every desktop artifact's digest is a line of the release's signed `checksums.txt` ([SECURITY.md](../SECURITY.md) §12).
 - **Homes.** The list of homes is a host page, and the switcher (§4.12). Adding one takes an address or an invitation link; removing one ends its realm if it is shown and drops its certificate, its draft, and this device's admission there. Signing out of the account hides every home until the same account signs in again and confirms it.
 - **A home on this computer.** Desktop packages carry the `cyfr` CLI as a sidecar. Only the host runs it, with a fixed argument list, to start a local home and read the address and one-use setup link it prints; the device's first `hello` there brings the setup token. A handheld carries no sidecar.
