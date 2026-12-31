@@ -1081,7 +1081,9 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-plane .cv-strip, .cv-plane .cv-node:not(.cv-selects, .cv-locked, .cv-form, .cv-slider, .cv-toggle, .cv-button) > .cv-content { cursor: grab; -webkit-user-select: none; user-select: none; }
 /* A home sizes a node by its words: twenty units a line, eight between its parts, sixteen around them. */
 .cv-node { position: absolute; display: flex; flex-direction: column; font-size: 14px; line-height: 20px; }
-.cv-node:is(:hover, :focus-within, .cv-picked) { z-index: 1; }
+/* The line above an item may reach over the one beside it. From the lowest: the item that is looked at, a line that stays for a moment after that (2), what is picked out, so that nothing comes over its line as the mouse goes there, and what an item always says above itself, at rest (4), whole over what is close above it. */
+.cv-node:is(:hover, :focus-within) { z-index: 1; }
+.cv-node.cv-picked { z-index: 3; }
 .cv-node.cv-picked > .cv-content { outline: 2px solid var(--accent); outline-offset: 3px; }
 .cv-content { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 16px; overflow: auto; overscroll-behavior: contain; }
 .cv-content :is(h3, h4, h5, h6, p, ul, ol, pre, blockquote, table, dl) { margin: 0; }
@@ -1124,7 +1126,7 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-earlier { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--status-warn); border-radius: var(--radius-md); flex: none; }
 .cv-earlier ul { padding-left: 1.2rem; }
 /* What a control says once it was used stands right above it, on one line, and the line of who drew it above that. */
-.cv-status { position: absolute; left: 0; bottom: 100%; width: max-content; margin: 0 0 4px; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--surface-canvas); color: var(--ink-primary); font-size: 12px; line-height: 18px; pointer-events: none; z-index: 2; }
+.cv-status { position: absolute; left: 0; bottom: 100%; width: max-content; margin: 0 0 4px; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--surface-canvas); color: var(--ink-primary); font-size: 12px; line-height: 18px; pointer-events: none; z-index: 4; }
 .cv-plane .cv-node:has(> .cv-status:not(:empty)) > .cv-strip { margin-bottom: 24px; }
 .cv-status:empty { display: none; }
 .cv-moving { color: var(--accent); }
@@ -1148,7 +1150,7 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-strip button { min-height: 20px; padding: 0 8px; font-size: 1em; line-height: 18px; white-space: nowrap; }
 .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-strip:not(.cv-told) { opacity: 0; pointer-events: none; }
 /* A line that is always there is one row at rest, as wide as its node, and takes no pointer from what is around it: that is met below the nodes, in the place of the row. */
-.cv-plane .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-told { display: block; width: 100%; height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.cv-plane .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-told { z-index: 4; display: block; width: 100%; height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .cv-plane .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-told > button { opacity: 0; }
 .cv-plane .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-told > span + span { margin-inline-start: 4px; }
 .cv-plane .cv-node:has(> .cv-told)::before { content: ""; position: absolute; inset: auto 0 100%; height: 26px; z-index: -1; }

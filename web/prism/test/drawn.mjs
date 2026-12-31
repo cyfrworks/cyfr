@@ -3,7 +3,8 @@
 
 // What a person sees of a drawing as it comes, in this machine's Chrome: the
 // first one on an empty canvas stands whole in sight with nothing pressed,
-// and so does the next. A room is lit whatever its light leaves unsaid.
+// and so does the next. A room is lit whatever its light leaves unsaid. And
+// what they pick out is what the line above it acts on, whatever lies beside.
 //
 //   node build.mjs && node test/drawn.mjs [folder for pictures]
 
@@ -53,16 +54,21 @@ const standing = () => {
 };
 
 await proof(async (keep) => {
-  const home = keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)) }));
-  home.canvas = { revision: 1, nodes: [], assets: [] };
-  const page = keep(await browser({ flags: ["--enable-unsafe-swiftshader"] }));
-  // The kernel's sockets are kept, for what a home says over one that the stub does not.
-  await page.devtools("Page.addScriptToEvaluateOnNewDocument", { source: "globalThis.sockets = []; globalThis.WebSocket = class extends WebSocket { constructor(...given) { super(...given); sockets.push(this); } };" });
-  await page.resize(1280, 860);
-  await page.goto(`${home.origin}/login`);
-  await page.waitFor(KERNEL, "the sign-in button", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
-  await page.call(KERNEL, click, "button", "Sign in");
-  await person(page, KERNEL).sign();
+  /** A CYFR on whose canvas are `nodes`, and its person at it. */
+  const opens = async (nodes) => {
+    const home = keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)) }));
+    home.canvas = { revision: 1, nodes, assets: [] };
+    const page = keep(await browser({ flags: ["--enable-unsafe-swiftshader"] }));
+    // The kernel's sockets are kept, for what a home says over one that the stub does not.
+    await page.devtools("Page.addScriptToEvaluateOnNewDocument", { source: "globalThis.sockets = []; globalThis.WebSocket = class extends WebSocket { constructor(...given) { super(...given); sockets.push(this); } };" });
+    await page.resize(1280, 860);
+    await page.goto(`${home.origin}/login`);
+    await page.waitFor(KERNEL, "the sign-in button", () => [...document.querySelectorAll("button")].some((made) => made.textContent === "Sign in" && !made.hidden));
+    await page.call(KERNEL, click, "button", "Sign in");
+    await person(page, KERNEL).sign();
+    return { home, page };
+  };
+  const { home, page } = await opens([]);
   const { id } = JSON.parse(await until("the canvas being followed", async () => home.heard.findLast((text) => text.includes('"canvas.changes"'))));
   await page.waitFor(APP, "the empty canvas", () => document.querySelector(".cv-stage")?.checkVisibility());
 
@@ -96,6 +102,30 @@ await proof(async (keep) => {
   assert.ok(all.length === 4 && all.every((within) => within >= 0), `what comes after it hangs out of sight: ${all}`);
   step("what is drawn beside it is in sight too, lit by a sky, a point and a spot that say as little");
 
-  assert.deepEqual(page.troubles.filter((trouble) => !/favicon\.ico|focus-without-user-activation/.test(trouble)), [], "no error of Prism's own");
+  // Notes in a row, as one after the other is put beside the last. The line above each is wider than it is, and reaches over the next.
+  const NOTES = ["Order the glue", "Bring the plans", "Call the mill"];
+  const { page: board } = await opens(NOTES.map((text, nth) => ({ ...node(`note_${nth}`, { note: { text } }, { rect: { x: nth * 232, y: 0, w: 200, h: 200 }, by: { person: ME, through: "hand" } }), made: 1, changed: 1 })));
+  const noted = () => board.call(APP, () => [...document.querySelectorAll(".cv-note .cv-text")].map((note) => note.textContent).sort());
+  await board.waitFor(APP, "the notes", (many) => document.querySelectorAll(".cv-note").length === many, NOTES.length);
+  const frame = await board.call(KERNEL, () => (({ x, y }) => ({ x, y }))(document.querySelector("iframe").getBoundingClientRect()));
+  /** Presses the middle of `selector`, which they come to from below, as from the item under it. */
+  const presses = async (selector) => {
+    const to = await board.call(APP, (selector) => (({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 }))(document.querySelector(selector).getBoundingClientRect()), selector);
+    for (const below of [48, 24, 12, 0]) await board.devtools("Input.dispatchMouseEvent", { type: "mouseMoved", x: frame.x + to.x, y: frame.y + to.y + below });
+    await board.press(frame.x + to.x, frame.y + to.y);
+  };
+  await presses('[data-node="note_0"]');
+  await board.waitFor(APP, "the first note picked out", () => document.querySelector(".cv-picked")?.dataset.node === "note_0");
+  const beside = await board.call(APP, () => {
+    const [key, next] = [".cv-picked .cv-remove", '[data-node="note_1"]'].map((one) => document.querySelector(one).getBoundingClientRect());
+    return (key.left + key.right) / 2 > next.left;
+  });
+  assert.ok(beside, "its Remove is above the note beside it");
+  await presses(".cv-picked .cv-remove");
+  await until("one note less", async () => (await noted()).length === 2);
+  assert.deepEqual(await noted(), ["Bring the plans", "Call the mill"], "the one that was picked out is gone, and not the one beside it");
+  step("Remove takes away the note that is picked out, though they come to it over the one beside it");
+
+  for (const { troubles } of [page, board]) assert.deepEqual(troubles.filter((trouble) => !/favicon\.ico|focus-without-user-activation/.test(trouble)), [], "no error of Prism's own");
   console.log(`\n${passed} steps passed`);
 }, 60_000);
