@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// The system port: what the desktop app's host tells its system document,
+// and what that answers. `prism_host::system::port` is the host's side, and
+// contracts/vectors/system_port.json holds both.
+
+import type { Card, Fact, Verdict } from "../card.ts";
+import type { Outcome } from "../outcome.ts";
+import type { Rejection } from "./rejection.ts";
+
+/** Which home asks, by the host's own record of it. */
+export type HomeFace = { name: string; origin: string; account: string };
+/** One presentation, answered by its token once. It is of no home where it is the app's own. */
+export type Showing = { token: string; seq: number; home: HomeFace | null };
+
+/** One home in the list of a person's own. */
+export type HomeRow = { home: string; name: string; origin: string; state: "live" | "lost" | "locked" | "mismatch" | "signed_out"; waiting: number; shown: boolean };
+
+/** Why a sign-in ended without one. */
+export type Failure = "not_answered" | "expired" | "not_listed" | "not_trusted" | "unreachable" | "no_key";
+
+/** The kernel's own forms, by the names the host has for them. */
+export type FormName = "secret" | "pair" | "share" | "security";
+
+/** What stands in the surface: the app's own pages, each with what the host knows for it; a form of the kernel's; and that what was signed for is at work. */
+export type HostPage =
+  /** `accounts` is the host of the account service, `entry` the credential whose secret is replaced, and `done` what a call came to that its person signed for: the form says that first. */
+  | { page: "form"; form: FormName; accounts: string; entry?: string; done?: { op: string; args: Record<string, unknown>; title: string } & Outcome }
+  | { page: "works"; lost: boolean }
+  | { page: "homes"; homes: HomeRow[] }
+  | { page: "sign_in"; step: "start" }
+  | { page: "sign_in"; step: "waiting"; name: string; code: string }
+  | { page: "sign_in"; step: "confirm_account"; account: string }
+  | { page: "sign_in"; step: "failed"; why: Failure };
+
+/** What the host asks before it does what the application asked for. */
+export type Question = "open_link" | "download";
+
+export type ToSurface =
+  | { t: "card"; showing: Showing; card: Card }
+  | { t: "page"; showing: Showing; page: HostPage }
+  | { t: "ask"; showing: Showing; ask: Question; facts: Fact[] }
+  /** Nothing changed for the guard's time: it is answered from now on. */
+  | { t: "arm"; token: string }
+  /** A sign was taken, and the system asks whether its person is there. */
+  | { t: "wait"; token: string }
+  | { t: "say"; token: string; field?: string; refusal: Rejection }
+  /** What a form's call came to, by the number it was made under. */
+  | ({ t: "ret"; token: string; id: number } & Outcome)
+  /** What the form follows said something, or cannot be heard for now. */
+  | { t: "changes"; token: string; lost: boolean }
+  | { t: "close"; token: string; why: "answered" | "settled_elsewhere" | "withdrawn" | "expired" | "revoked" | "replaced" };
+
+/** What a page of the app's own sends. */
+export type Submission =
+  | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } }
+  | { page: "sign_in"; act: { start: object } | { cancel: object } | { confirm: object } };
+
+/** What answers what is presented, each by a command of its own: `system_` and its name. */
+export type Response = { t: "verdict"; verdict: Verdict } | { t: "submit"; submit: Submission } | { t: "answer"; yes: boolean } | { t: "closed" };
+/** What a form asks while it stands, all by `system_call`: a call to its home, text for the clipboard, the provider's page the last answer named, or to sign out of the account on this computer. */
+export type Request = { t: "call"; id: number; op: string; args: Record<string, unknown> } | { t: "copy"; id: number; text: string } | { t: "visit" } | { t: "sign_out" };
+export type FromSurface = Response | Request;
+
+/** The command `message` goes by. */
+export const commandOf = ({ t }: FromSurface): string => (t === "verdict" || t === "submit" || t === "answer" || t === "closed" ? `system_${t}` : "system_call");

@@ -85,5 +85,10 @@ button.approve { border-color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .status { min-height: 1.45em; margin: 8px 0 0; }
 p.changed { font-weight: 600; border-left: 3px solid var(--accent); padding-left: 8px; }
+/* The desktop app asks in a window of its own, which the dialog fills. */
+.surface dialog { width: 100%; height: 100%; max-width: none; max-height: none; border: 0; border-radius: 0; }
+.surface dialog::backdrop { background: var(--ground); }
+.code, .account { font-size: 1.2rem; font-weight: 600; }
+.code { font-family: ui-monospace, monospace; }
 .answers { justify-content: flex-end; gap: 8px; margin-top: 12px; }
 [hidden] { display: none; }

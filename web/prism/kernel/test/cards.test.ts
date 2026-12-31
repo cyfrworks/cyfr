@@ -6,7 +6,9 @@ import { VAULT_PUT } from "../../test/fixture-calls.ts";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { type Card, GUARD_MS, Guard, SystemLayer, readCard } from "../src/cards.ts";
+import { type Card, readCard } from "../src/card.ts";
+import { SystemLayer } from "../src/cards.ts";
+import { GUARD_MS, Guard } from "../src/guard.ts";
 import { Confirmations, elsewhere } from "../src/confirm.ts";
 import { type FakeElement, FakeStore, type Json, OTHER, SESSION, fakeDocument, hand, keeps, settle, watchedBy, wired, wiredWithMalformedCalls, known } from "./fakes.ts";
 

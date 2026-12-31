@@ -10,7 +10,7 @@ import { VAULT_PUT } from "../../test/fixture-calls.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
 import { toBase64Url } from "../src/bytes.ts";
 import { elsewhere } from "../src/confirm.ts";
-import { GUARD_MS, Guard } from "../src/cards.ts";
+import { GUARD_MS, Guard } from "../src/guard.ts";
 import { boot } from "../src/shell.ts";
 import { BUILT, FakeClock, type FakeDocument, type FakeElement, FakeHome, FakeStore, type Json, OTHER, SESSION, fakeDocument, opensShare, send, settle, until, SAM, WHOSE } from "./fakes.ts";
 import { curve } from "./teller.ts";
