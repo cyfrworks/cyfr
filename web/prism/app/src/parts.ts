@@ -996,5 +996,7 @@ function control({ kind = "text", value, options = [], choices, optional, like, 
     element.value = kind === "choice" ? element.value : first;
     tells?.(element.value);
   };
-  return { element, read, clear };
+  // A browser has no text for digits it cannot read: they are no field that was left empty.
+  const wants = () => (kind === "number" && (element as HTMLInputElement).validity?.badInput ? `${label} cannot be read. Write it in digits.` : undefined);
+  return { element, read, clear, wants };
 }

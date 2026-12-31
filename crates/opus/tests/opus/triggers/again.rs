@@ -64,10 +64,15 @@ fn why(refused: Result<(), GateRejection>) -> String {
 
 /// A webhook of a function that takes a delivery, signed for and made.
 async fn hooked(home: &Home, browser: &Caller) -> StandingId {
+    hooked_with(home, browser, json!({ "branch": "main" })).await
+}
+
+/// The same, whose function is given `input` beside the delivery.
+async fn hooked_with(home: &Home, browser: &Caller, input: Value) -> StandingId {
     hook::held(home, hook::LEAST).await;
     let kept = secret(6, true);
     store(&home.sanctum, home.me, CredentialKind::Signing, kept).await;
-    let args = pushing("local:hook/api#push", json!({ "branch": "main" }));
+    let args = pushing("local:hook/api#push", input);
     let waits = makes(home, browser, &args, None).await;
     let card = waits.unwrap_err().card().unwrap();
     signs(&home.sanctum, browser, card).await;
@@ -124,6 +129,8 @@ async fn what_a_restore_suspended_acts_again_by_a_signature_that_reads_all_of_it
     let sent = format!("Whenever something signed is sent to {}", webhooks[0].path);
     let place = format!(r#""The \"garden\"" ({})"#, thread());
     let fetched = r#"{"url":"https://example.com/"}"#;
+    let named = json!({ "name": "many" });
+    let is: Value = asks!(home, &browser, FeedInspect, named, FeedHandlers::inspect).unwrap();
     for (id, expected) in [
         (
             schedule,
@@ -170,7 +177,15 @@ async fn what_a_restore_suspended_acts_again_by_a_signature_that_reads_all_of_it
         ),
     ] {
         let card = asked(&home, &browser, id).await;
-        assert_eq!(said(&home, &browser, card).await, expected);
+        let mut says = said(&home, &browser, card).await;
+        // Its members stand in the order they were written in.
+        if id == feed {
+            let (label, shape) = says.pop().unwrap();
+            assert_eq!(label, "Holds to");
+            let shape: Value = serde_json::from_str(&shape).unwrap();
+            assert_eq!(shape, is["feed"]["shape"]);
+        }
+        assert_eq!(says, expected);
         assert!(!acts(&home, id).await);
         signs(&home.sanctum, &browser, card).await;
         uses_again(&home, &browser, id, Some(card)).await.unwrap();
@@ -222,6 +237,113 @@ async fn what_was_set_otherwise_since_is_asked_about_anew() {
     signs(&home.sanctum, &browser, third).await;
     uses_again(&home, &browser, id, Some(third)).await.unwrap();
     assert!(acts(&home, id).await);
+}
+
+/// What of `label` a card says, by its pieces.
+fn of_label<'f>(facts: &'f [(String, String)], label: &str) -> Vec<&'f str> {
+    let goes_on = format!("{label}, continued");
+    let its = facts
+        .iter()
+        .filter(|(of, _)| *of == label || *of == goes_on);
+    its.map(|(_, value)| value.as_str()).collect()
+}
+
+/// However long a note is, or what a function is given, it is used again: its
+/// card says all of it that a card has room for, and how much more there is.
+#[tokio::test]
+async fn what_takes_long_to_say_is_used_again_too() {
+    let runtime = Runtime::nowhere();
+    let (home, browser) = Home::open_live(&runtime, Hosts::default(), listed(&[])).await;
+    let daily = || cron("0 8 * * *", 0);
+    let noted = |text: String| {
+        let mut args = note(daily());
+        args["starts"]["thread"]["note"] = json!(text);
+        args["title"] = json!("題".repeat(120));
+        (
+            args,
+            "What it writes there",
+            "Not shown of what it writes",
+            text,
+        )
+    };
+    let given = |text: String| {
+        let mut args = fetches(daily());
+        let input = json!({ "url": text });
+        args["starts"]["reagent"]["input"] = input.clone();
+        let label = "Not shown of what it is given";
+        (args, "With", label, input.to_string())
+    };
+    for ((args, label, more, whole), pieces, is_whole) in [
+        (noted("a".repeat(512)), 1, true),
+        (noted("a".repeat(513)), 2, true),
+        (noted("a".repeat(4_096)), 8, true),
+        (noted("語".repeat(4_096)), 5, false),
+        (given("a".repeat(1_100)), 3, true),
+        (given("a".repeat(60_000)), 10, false),
+    ] {
+        home.clock.advance_ms(MINUTE);
+        let (id, _) = sets_by(&home, &browser, None, args).await.unwrap();
+        sanctum::testing::suspend_all(&home.sanctum, home.me, "restore").await;
+        let card = asked(&home, &browser, id).await;
+        let says = said(&home, &browser, card).await;
+        let shown = of_label(&says, label);
+        assert_eq!(shown.len(), pieces, "{says:?}");
+        let shown = shown.concat();
+        assert!(whole.starts_with(&shown));
+        let left = whole.chars().count() - shown.chars().count();
+        assert_eq!(left == 0, is_whole);
+        let rest = (left > 0).then(|| format!("{left} more characters"));
+        assert_eq!(of_label(&says, more), Vec::from_iter(rest.as_deref()));
+        signs(&home.sanctum, &browser, card).await;
+        uses_again(&home, &browser, id, Some(card)).await.unwrap();
+        assert!(acts(&home, id).await);
+    }
+}
+
+/// A webhook that was made with each part of what its function is given said by
+/// itself is used again with all of that said as one.
+#[tokio::test]
+async fn a_webhook_is_used_again_with_whatever_it_was_made_with() {
+    let runtime = Runtime::nowhere();
+    let (home, browser) = Home::open_live(&runtime, Hosts::default(), listed(&[])).await;
+    let [one, other] = ["a", "b"].map(|of| of.repeat(300));
+    let input = json!({ "branch": one, "note": other });
+    let webhook = hooked_with(&home, &browser, input.clone()).await;
+    sanctum::testing::suspend_all(&home.sanctum, home.me, "restore").await;
+    let card = asked(&home, &browser, webhook).await;
+    let says = said(&home, &browser, card).await;
+    assert_eq!(of_label(&says, "With").concat(), input.to_string());
+    signs(&home.sanctum, &browser, card).await;
+    let again = uses_again(&home, &browser, webhook, Some(card)).await;
+    again.unwrap();
+    assert!(acts(&home, webhook).await);
+}
+
+/// What a feed keeps of its results is among what acts again: another shape is
+/// another card, and reads as one.
+#[tokio::test]
+async fn another_shape_of_a_feed_is_said_on_another_card() {
+    let runtime = Runtime::nowhere();
+    let (home, browser) = Home::open_live(&runtime, Hosts::default(), listed(&[])).await;
+    let mut args = counts("many");
+    args["shape"] = json!({ "type": "string" });
+    let feed = feeds_by(&home, &browser, args.clone()).await.unwrap();
+    sanctum::testing::suspend_all(&home.sanctum, home.me, "restore").await;
+    let first = asked(&home, &browser, feed).await;
+    let before = said(&home, &browser, first).await;
+    assert!(of_label(&before, "Holds to")[0].contains(r#""string""#));
+    signs(&home.sanctum, &browser, first).await;
+    let named = json!({ "name": "many" });
+    let is: Value = asks!(home, &browser, FeedInspect, named, FeedHandlers::inspect).unwrap();
+    args["shape"] = json!({ "type": "integer" });
+    args["seen"] = is["feed"]["revision"].clone();
+    args["seen_paused"] = json!(true);
+    feeds_by(&home, &browser, args).await.unwrap();
+    let again = uses_again(&home, &browser, feed, Some(first)).await;
+    let second = again.unwrap_err().card().unwrap();
+    assert_ne!(second, first);
+    let after = said(&home, &browser, second).await;
+    assert!(of_label(&after, "Holds to")[0].contains(r#""integer""#));
 }
 
 /// Nobody signs for what could not go on: its reagent is not in use, also where

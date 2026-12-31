@@ -738,9 +738,14 @@ async fn each_checklist_is_its_persons_alone_and_is_dismissed_in_the_kernel_alon
                 "“Chat app 1”, “Chat app 2”, Telegram “chat-7”",
                 true
             ),
-            a_fact("Suspended schedules", &filled.schedule.to_string(), false),
-            a_fact("Suspended webhooks", &filled.webhook.to_string(), false),
-            a_fact("Suspended feeds", &filled.feed.to_string(), false),
+            // Their names are Opus's to say, and the page has them.
+            a_fact(
+                "Suspended schedules",
+                "1, in Security, but for any whose one time has passed",
+                false
+            ),
+            a_fact("Suspended webhooks", "1, in Security", false),
+            a_fact("Suspended feeds", "1, in Security", false),
         ],
         ["dismiss"]
     ]);

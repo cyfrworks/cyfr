@@ -525,6 +525,36 @@ await proof(async (keep) => {
   await sized(1280, 860);
   step("a list of one thread has a row of its own height, a long name keeps to the strip, and every control of the thread's menu is reached with the panel over the canvas");
 
+  // ── a limit that a browser cannot read ─────────────────
+  const caps = () => home.heard.map((text) => JSON.parse(text)).filter(({ op }) => op === "settings.update").map(({ args }) => args.caps);
+  const LIMIT = "Gigabytes a person may keep";
+  /** Has the keyboard in the field of `label`, with all of what stands there chosen. */
+  const chooses = (label) => {
+    const field = [...document.querySelectorAll(".form label")].find((made) => made.querySelector("span")?.textContent === label).querySelector("input");
+    field.closest("details").open = true;
+    field.focus();
+    field.select();
+    return document.activeElement === field;
+  };
+  const sends = () => [...document.querySelectorAll(".form[open] .send")].at(-1).click();
+  await press("Settings", ".rail button");
+  await press("This CYFR", ".sections button");
+  await page.waitFor(APP, "the limits", (label) => [...document.querySelectorAll(".form label span")].some((made) => made.textContent === label), LIMIT);
+  await page.call(KERNEL, () => document.querySelector("iframe").focus());
+  for (const typed of [".", "-", "1e"]) {
+    assert.equal(await page.call(APP, chooses, LIMIT), true);
+    await page.type(typed);
+    await page.call(APP, sends);
+    await page.waitFor(APP, `why "${typed}" is not sent`, (label) => document.querySelector(".form[open] .trouble").textContent === `${label} cannot be read. Write it in digits.`, LIMIT);
+  }
+  assert.deepEqual(caps(), []);
+  assert.equal(await page.call(APP, chooses, LIMIT), true);
+  await page.type("1.500000001");
+  await page.call(APP, sends);
+  await until("the limit that was typed", () => caps().length === 1);
+  assert.deepEqual(caps(), [{ athanor_bytes: 1_500_000_001, seats_per_thread: 20 }]);
+  step("a limit that a browser cannot read as a number is not taken away, and one that is typed is sent to the byte");
+
   // ── how one person's Prism looks ───────────────────────
   const PATH = "data/prism-appearance.json";
   const written = () => home.heard.map((text) => JSON.parse(text)).filter(({ op, args }) => op === "file.write" && args.path === PATH).map(({ args }) => JSON.parse(args.content.text));

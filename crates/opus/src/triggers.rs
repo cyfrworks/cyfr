@@ -553,6 +553,90 @@ pub(crate) fn wake<'x>(
     pause(opus, tx, owner, id)
 }
 
+/// How much of what something is given, or writes, a confirmation shows, in bytes
+/// as its record holds them: what is left beside all else it says.
+const GIVEN_BYTES: usize = 5_000;
+
+/// A text that may be longer than a confirmation has room for, and what it is
+/// said by there: itself, and how much of it is not.
+struct Long {
+    names: [&'static str; 2],
+    labels: [&'static str; 2],
+    text: String,
+}
+
+impl Long {
+    fn writes(note: &str) -> Self {
+        Self {
+            names: ["writes", "writes_more"],
+            labels: ["What it writes there", "Not shown of what it writes"],
+            text: spelled(note),
+        }
+    }
+
+    /// Nothing for what is given nothing.
+    fn with(input: &json::Value) -> Option<Self> {
+        let is_any = input.as_object().is_none_or(|input| !input.is_empty());
+        is_any.then(|| Self {
+            names: ["with", "with_more"],
+            labels: ["With", "Not shown of what it is given"],
+            text: spelled(&json::write(input)),
+        })
+    }
+
+    fn holds_to(shape: &json::Value) -> Self {
+        Self {
+            names: ["holds_to", "holds_to_more"],
+            labels: ["Holds to", "Not shown of what it holds to"],
+            text: spelled(&json::write(shape)),
+        }
+    }
+
+    /// What `c` takes in a record, which is JSON.
+    fn bytes_of(c: char) -> usize {
+        c.len_utf8() + usize::from(matches!(c, '"' | '\\'))
+    }
+
+    fn bytes(&self) -> usize {
+        self.text.chars().map(Self::bytes_of).sum()
+    }
+
+    /// It in `room` bytes, and how much is left out where that is not all.
+    fn shown(&self, room: usize) -> Vec<Also> {
+        let mut left = room;
+        let ends = self.text.char_indices().find(|(_, c)| {
+            let bytes = Self::bytes_of(*c);
+            let is_over = bytes > left;
+            left = left.saturating_sub(bytes);
+            is_over
+        });
+        let ends = ends.map_or(self.text.len(), |(at, _)| at);
+        let (told, rest) = self.text.split_at(ends);
+        let mut shown = vec![card::text(self.names[0], self.labels[0], told)];
+        if !rest.is_empty() {
+            let more = format!("{} more characters", rest.chars().count());
+            shown.push(card::text(self.names[1], self.labels[1], &more));
+        }
+        shown
+    }
+}
+
+/// All of `texts` in the room there is, in their order: each has its even part
+/// of it at the least, and what the others leave.
+fn told(texts: &[Long]) -> Vec<Also> {
+    let mut room = GIVEN_BYTES;
+    let mut told = Vec::new();
+    for (at, text) in texts.iter().enumerate() {
+        let after = &texts[at + 1..];
+        let even = room / (after.len() + 1);
+        let wanted: usize = after.iter().map(Long::bytes).sum();
+        let its = even.max(room.saturating_sub(wanted));
+        room -= its.min(text.bytes());
+        told.extend(text.shown(its));
+    }
+    told
+}
+
 /// What `starts` does, as a confirmation shows it, and what it starts as that
 /// is now: a reagent by the version in use, whose content is said beside it.
 /// Refused where there is no such function to start.
@@ -563,42 +647,39 @@ fn doing(
 ) -> Result<(Vec<Also>, Option<Digest>), Refusal> {
     match starts {
         Starts::Thread(note) => {
-            let place = place(readers, rows, note.thread);
-            let shown = vec![
-                card::text("writes_in", "Writes in the thread", &place),
-                card::text("writes", "What it writes there", &spelled(&note.note)),
-            ];
+            let place = spelled(&place(readers, rows, note.thread));
+            let mut shown = vec![card::text("writes_in", "Writes in the thread", &place)];
+            shown.extend(told(&[Long::writes(&note.note)]));
             Ok((shown, None))
         }
         Starts::Reagent(it) => {
             let (version, _) = function(rows, &it.entry, &it.function)?;
             let what = format!("{} of {}", it.function, it.entry);
-            running(rows, &what, &version, it.input.value())
+            let with = Long::with(it.input.value());
+            running(rows, (&what, &version), &Vec::from_iter(with))
         }
     }
 }
 
-/// The same of a function that is said to be `what`, of `version`, given
-/// `with`.
+/// The same of a function that is said to be `what`, of `version`, by all that
+/// is `given` of it.
 fn running(
     rows: &impl ScopedRead,
-    what: &str,
-    version: &EntryRef,
-    with: &json::Value,
+    (what, version): (&str, &EntryRef),
+    given: &[Long],
 ) -> Result<(Vec<Also>, Option<Digest>), Refusal> {
     let mut shown = vec![
         card::text("starts", "Starts", &spelled(what)),
         card::text("version", "Version in use", &version.to_string()),
     ];
-    if with.as_object().is_none_or(|with| !with.is_empty()) {
-        shown.push(card::text("with", "With", &spelled(&json::write(with))));
-    }
+    shown.extend(told(given));
     Ok((shown, Some(compendium::content(rows, version)?)))
 }
 
 /// What a confirmation of `system.reenable` shows of a schedule, a webhook or a
-/// feed: when it starts something, and all of what. It holds for that, for the
-/// revision it was set at and for the very reagent there is now. Nobody is asked
+/// feed: when it starts something, and all of what, as far as there is room and
+/// how much more there is. It holds for all of it, for the revision it was set at
+/// and for the very reagent there is now. Nobody is asked
 /// for one that would be paused again as soon as it was signed for (`wake`), or
 /// that would start nothing. None of any other operation, and of whatever else
 /// is given back.
@@ -629,7 +710,9 @@ pub(crate) fn goes_on(
         let when = format!("At once, and then every {} minutes", it.binding.minutes);
         function(rows, &it.version, &it.binding.function)?;
         let what = it.binding.starts(&it.version.unversioned());
-        let does = running(rows, &what, &it.version, &it.binding.args)?;
+        let mut given = Vec::from_iter(Long::with(&it.binding.args));
+        given.push(Long::holds_to(&it.binding.shape.write()));
+        let does = running(rows, (&what, &it.version), &given)?;
         (when, does, Some(it.revision))
     } else {
         return Ok(None);

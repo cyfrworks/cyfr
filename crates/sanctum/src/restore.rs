@@ -23,7 +23,7 @@ use crate::deck::{self, MAX_FACTS, MAX_VALUE_CHARS, Shown, ShownFact};
 use crate::events::{self, StandingChange, StandingChanged};
 use crate::rows::{
     AthanorRow, AthanorState, CardKind, CardRow, CardState, DeviceRow, EntryState, Kept, PersonRow,
-    StandingRow, StandingState,
+    StandingState,
 };
 use crate::tables::RowsMut;
 use crate::{Foundation, RestoreError, Restored, entropy};
@@ -147,7 +147,8 @@ fn called(device: DeviceRow) -> String {
     }
 }
 
-/// What of `person`'s is suspended, by its kind and its name.
+/// What of `person`'s is suspended, by its kind and its name, or how many there
+/// are of a kind and which page has them.
 fn suspended(rows: &RowsMut<'_, '_>, person: &PersonRow, athanor: &AthanorRow) -> Kept<Vec<Group>> {
     let entries = rows.entries(athanor.id)?.into_iter();
     let entries = entries.filter(|entry| entry.state == EntryState::Suspended);
@@ -166,22 +167,8 @@ fn suspended(rows: &RowsMut<'_, '_>, person: &PersonRow, athanor: &AthanorRow) -
         ..Group::of("Suspended devices", devices)
     });
 
-    let of_a_kind = |kind| match kind {
-        StandingKind::Channel => Group {
-            untrusted: true,
-            ..Group::of("Suspended chats", Vec::new())
-        },
-        StandingKind::Schedule => Group::of("Suspended schedules", Vec::new()),
-        StandingKind::Webhook => Group::of("Suspended webhooks", Vec::new()),
-        StandingKind::Feed => Group::of("Suspended feeds", Vec::new()),
-    };
-    let kinds = [
-        StandingKind::Channel,
-        StandingKind::Schedule,
-        StandingKind::Webhook,
-        StandingKind::Feed,
-    ];
-    let mut standings = kinds.map(|kind| (kind, of_a_kind(kind)));
+    let mut chats = Vec::new();
+    let [mut schedules, mut webhooks, mut feeds] = [0_usize; 3];
     for standing in rows.standings_of(athanor.id)? {
         if !matches!(standing.state, StandingState::Suspended(_)) {
             continue;
@@ -192,28 +179,37 @@ fn suspended(rows: &RowsMut<'_, '_>, person: &PersonRow, athanor: &AthanorRow) -
             change: StandingChange::Suspended,
         };
         events::standing_changed(rows, athanor.id, changed, standing.rev)?;
-        let group = standings
-            .iter_mut()
-            .find(|(kind, _)| *kind == standing.kind);
-        if let (Some((_, group)), Some(name)) = (group, name(rows, &standing)?) {
-            group.names.push(name);
+        match standing.kind {
+            // One that never sent its code has no name: there is nothing of
+            // it to give back.
+            StandingKind::Channel => {
+                chats.extend(rows.channel(standing.id)?.and_then(|row| row.called()));
+            }
+            StandingKind::Schedule => schedules += 1,
+            StandingKind::Webhook => webhooks += 1,
+            StandingKind::Feed => feeds += 1,
         }
     }
-    groups.extend(standings.map(|(_, group)| group));
+    groups.push(Group {
+        untrusted: true,
+        ..Group::of("Suspended chats", chats)
+    });
+    // Their names are in rows of their owner's, who is not there yet. The page
+    // that gives them back has them.
+    for (label, count, page) in [
+        (
+            "Suspended schedules",
+            schedules,
+            "in Security, but for any whose one time has passed",
+        ),
+        ("Suspended webhooks", webhooks, "in Security"),
+        ("Suspended feeds", feeds, "in Security"),
+    ] {
+        let said = (count > 0).then(|| format!("{count}, {page}"));
+        groups.push(Group::of(label, said.into_iter().collect()));
+    }
     groups.retain(|group| !group.names.is_empty());
     Ok(groups)
-}
-
-/// What `standing` is called. A schedule, a webhook and a feed have their
-/// names in rows of their owner's, and only their ids here. A chat that never
-/// sent its code has none: there is nothing of it to give back.
-fn name(rows: &RowsMut<'_, '_>, standing: &StandingRow) -> Kept<Option<String>> {
-    Ok(match standing.kind {
-        StandingKind::Channel => rows.channel(standing.id)?.and_then(|row| row.called()),
-        StandingKind::Schedule | StandingKind::Webhook | StandingKind::Feed => {
-            Some(standing.id.to_string())
-        }
-    })
 }
 
 /// `names` in as few lines as hold them, and in `most` at most: the last
