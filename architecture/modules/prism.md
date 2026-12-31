@@ -6,7 +6,7 @@
 
 ## 1. Purpose and non-goals
 
-Prism is CYFR's client: one TypeScript application and canvas renderer, run by one of two trusted hosts. The native host is a Tauri 2 program for macOS, Windows, Linux, iOS, and Android *(no release ships it; platform key stores, lock watch, user presence, mobile targets, plugins, packaging, and updates are Not built yet)*. The browser host is a small document a home serves at its own origin, so a person joins a shared thread from a link with nothing installed. Both hosts run the same application bundle, the application serves one home at a time, and it reaches that home only through its host.
+Prism is CYFR's client: one TypeScript application and canvas renderer, run by one of two trusted hosts. The native host is a Tauri 2 program for macOS, Windows, Linux, iOS, and Android *(no release ships it; platform key stores, lock watch, user presence, mobile targets, plugins, every package but macOS's, and updates are Not built yet)*. The browser host is a small document a home serves at its own origin, so a person joins a shared thread from a link with nothing installed. Both hosts run the same application bundle, the application serves one home at a time, and it reaches that home only through its host.
 
 | Layer | What it is | Holds | Trusts |
 |---|---|---|---|
@@ -17,7 +17,7 @@ Everything a model, a reagent, or another person contributes to a thread reaches
 
 **Owns**
 
-- **The native host (`apps/prism/`):** `/sync` and `system.cards` for every enrolled home, the switcher between them, the `cyfr-device/v1` channel, the device key and its user-presence check, asset reads, the system surface, packaging, and update *(state machines, device challenge/proof helpers, and shell window/command boundaries are built; platform key stores, lock watch, user presence, the client `/device/websocket` and unlock-ticket flow, live transport wiring, mobile targets, packaging, and updater are Not built yet)*.
+- **The native host (`apps/prism/`):** `/sync` and `system.cards` for every enrolled home, the switcher between them, the `cyfr-device/v1` channel, the device key and its user-presence check, asset reads, the system surface, packaging, and update *(state machines, device challenge/proof helpers, and shell window/command boundaries are built; platform key stores, lock watch, user presence, the client `/device/websocket` and unlock-ticket flow, live transport wiring, mobile targets, every package but macOS's, and updater are Not built yet)*.
 - **The browser host (`web/prism/kernel/`):** the session cookie's origin, `/sync`, the system surface as a top-layer dialog, secret sealing, asset reads, and the passkey redirect.
 - **The application (`web/prism/app/`):** every page a person works in, and the client-side renderer of a thread's canvas: 2D board, structured surfaces, and 3D viewport.
 - **The `HostBridge` seam** between them (§3.1).
@@ -36,7 +36,7 @@ Everything a model, a reagent, or another person contributes to a thread reaches
 
 | Property | Value |
 |---|---|
-| Native binary | `prism` (shipped as the CYFR app), Tauri 2: desktop `.dmg`, `.msi`, `.deb`/`.rpm`; mobile `.ipa`, `.aab`/`.apk` *(packaging, mobile targets, and shipping: Not built yet; `bundle.active` is `false` and handheld builds are refused at compile time)* |
+| Native binary | `prism` (shipped as the CYFR app), Tauri 2: desktop `.dmg`, `.msi`, `.deb`/`.rpm`; mobile `.ipa`, `.aab`/`.apk` *(every package but the `.dmg`, mobile targets, and shipping: Not built yet; handheld builds are refused at compile time)* |
 | Native source | `apps/prism/`, its own Cargo workspace and lockfile, outside the home's |
 | Web source | `web/prism/kernel/`, `web/prism/app/` |
 | Browser delivery | `cyfrd` loads and verifies `/_k/<hash>.js` (kernel) and `/_app/<hash>/*` (application) at startup, then serves them as immutable assets |
@@ -768,9 +768,11 @@ The renderer holds on every engine in §2:
 
 ### 4.15 Packaging, update, storage, and local homes
 
-*(Native packaging, signing, the updater, the `cyfr` CLI sidecar, and Android storage handling below are Not built yet; `tauri.conf.json` sets `bundle.active` to `false` and no release ships the native client.)*
+*(The packages but macOS's, the updater, the `cyfr` CLI sidecar, and Android storage handling below are Not built yet, and no release ships the native client.)*
 
-| Platform *(Not built yet)* | Package and signing | Update |
+**How a package is made.** `desktop.yml`, started by hand, builds `web/prism` once, on Linux, and hands every system's app that one build by its digest *(embedding it: Not built yet)*. It makes a package in three jobs, each on a machine of its own. The first compiles the app, and so runs what every dependency's build script does; it has no signing key, and hands on the unsigned app and its digest. The second takes the app by that digest and, by Apple's own tools alone, signs, notarises, and staples it and the image it makes of it (`apps/prism/package/mac/package.sh`), under the hardened runtime and with no entitlement; it runs for `main` and for release tags alone. The third has no signing key either: it holds the image to all of that, has Gatekeeper judge it, and opens the app (`package/mac/check.sh`). `package/tauri.sh` runs Tauri's command for every system, pinned by the lockfile beside it, and gives the app the version of the tree's release. macOS 14 on Apple silicon is the oldest a Mac may have. The workflow makes no release: the image is kept with its run for a day, and whoever is signed in to GitHub can fetch it there.
+
+| Platform *(updates, and every package but macOS's: Not built yet)* | Package and signing | Update |
 |---|---|---|
 | macOS | Developer ID-signed, notarized `.dmg` | The host's updater, verifying the release signature against a key in the binary |
 | Windows | Authenticode-signed `.msi` | The host's updater, the same check |
@@ -819,7 +821,7 @@ On every host the build also refuses an application bundle that names a storage 
 | **Hostile or intercepted return link** | `prism-host` parses return links and enforces attempt/session matching, verified-log reconciliation, and confirmation rules (§4.2, §4.8); OS return-link delivery, `/account/device`, and live transport wiring are *(Not built yet)*. |
 | **A device enrolled by trickery** | `prism-host` enforces verified-log adoption and account confirmation before connecting; `/account/device` enrollment on `web/account/` and live key-holder/transport wiring are *(Not built yet)*. |
 | **Client and home on different catalogs** | Nothing is sent before the digests agree (§4.4). |
-| **Tampered update or bundle** | The authenticated image digest covers the browser assets, and signed `checksums.txt` lets an operator verify the served kernel. `cyfrd` checks the loaded assets' hashes at startup to detect damaged or mixed files. The native host's signature-verifying updater and signed package are *(Not built yet — `apps/prism/shell` links no updater and `bundle.active` is `false`)*. |
+| **Tampered update or bundle** | The authenticated image digest covers the browser assets, and signed `checksums.txt` lets an operator verify the served kernel. `cyfrd` checks the loaded assets' hashes at startup to detect damaged or mixed files. The app for macOS is signed and notarised (§4.15). The native host's signature-verifying updater is *(Not built yet — `apps/prism/shell` links no updater)*. |
 
 ### 5.2 Native command boundary
 
