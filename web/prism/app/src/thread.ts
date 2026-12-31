@@ -125,7 +125,7 @@ export class Thread {
     return this.state.turn?.state === "working" || this.state.turn?.state === "waiting";
   }
 
-  /** What the last of its turns became that was begun at `from` or since: one from before may go on after it, once its person answers its card. */
+  /** What the last of its turns became that was begun at `from` or since: one from before may go on after it, once its person has answered what it waited for. */
   since(from: number): TurnChange | undefined {
     return this.#changes.findLast(({ begun }) => begun >= from)?.turn;
   }
