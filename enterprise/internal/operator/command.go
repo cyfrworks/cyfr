@@ -96,6 +96,8 @@ type command struct {
 	// which is written down by whoever does it.
 	changes    bool
 	does, more string
+	// first is what an operator is told before it is done.
+	first string
 }
 
 const every = 1 << 30
@@ -534,16 +536,21 @@ No node takes a home over by itself: ` + "`standby takeover`" + ` is typed there
 	},
 	{
 		name: "standby clear", typed: "standby clear HOME", least: 1, most: 1, changes: true,
-		does: "have no node stand by for the home any more",
+		first: "the node that stands by for the home %s deletes its copy by this, the home's keys too, once the home's own node has said that it has them",
+		does:  "have no node stand by for the home any more",
 		more: `Has no node stand by for the home any more, and answers once the home's claim says
 so: from then on no other node can take it over. The other node deletes what was made
-of the home there once it hears of it. The home is closed for this once.
+of the home there, the home's keys too, once it hears of it: also where it is off now, or
+is trusted here no more by then. That may be the last copy, if this machine is lost
+before another node stands by. The home is closed for this once.
 
-Typed on the node that stands by it does the same from there: what was made of the
-home there is deleted, and the node that has the home clears its claim once it hears
-of it. The home itself is left as it is. It is refused there while a takeover that
-began may still come to something. Where not all of it can be deleted it goes on by
-itself, also once cyfr-hostd is started again.
+Typed on the node that stands by it does the same from there, once the home's own node
+has said that it has the home and what opens it, and that node clears the home's claim.
+Where it does not say so within 15 seconds, or this node was put back and does not hear
+it, nothing is deleted: the home is barred, and the answer says why, and what leads out
+of that. It is refused there while a takeover that began may still come to something.
+Where not all of it can be deleted it goes on by itself, also once cyfr-hostd is
+started again.
 
 What the home's programs keep on the node that stands by is the home's, which was
 placed there: it stays, and goes with the home.
@@ -984,6 +991,9 @@ func hostOf(address string) (string, error) {
 // ctx ends before, as a signal to the program does. Each is ErrNotMeant.
 func (c *Command) Confirmed(ctx context.Context, terminal bool, in io.Reader, says io.Writer) error {
 	about := commands[c.Do]
+	if about.first != "" {
+		fmt.Fprintf(says, "cyfr-hostd: "+about.first+"\n", c.Homes[0])
+	}
 	if !about.sure || c.Yes {
 		return nil
 	}

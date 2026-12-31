@@ -439,6 +439,10 @@ func TestALostHomeThatANodeStandsByForHoldsUpNoRestore(t *testing.T) {
 					t.Errorf("it answers %d where it is by now", status)
 				}
 			} else {
+				// It has what may be the last that opens the home, until this one says that the home was
+				// removed by its operator's word, which it does once it hears others again.
+				a.ends(a.terminate)
+				a = must(t, first, args...)
 				eventually(t, "the other node hears of it", func() bool { return standsBy(t, second).State == "cleared" })
 			}
 			a.ends(a.terminate)

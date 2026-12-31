@@ -253,12 +253,15 @@ func (n *Node) held(ctx context.Context, id string, in []store.State, do func(co
 }
 
 // Prepare makes all there is of a home that is to come here, and is the key that
-// what its teller keeps comes sealed to. anew is one that was never told of
-// before: what an earlier try has made is taken away first, which nobody counts
-// on. Else it is the same key as then.
-func (n *Node) Prepare(ctx context.Context, id, transfer string, anew bool) (to Recipient, err error) {
+// what its teller keeps comes sealed to. anew is of one that was never told of
+// before, and says who has the home: what an earlier try has made is taken away first, which
+// nobody counts on. Else it is the same key as then.
+func (n *Node) Prepare(ctx context.Context, id, transfer string, anew *Had) (to Recipient, err error) {
 	err = n.moving(ctx, id, func(ctx context.Context, home *Home) error {
-		if anew {
+		if anew != nil {
+			if err := n.mayGo(ctx, home, *anew); err != nil {
+				return err
+			}
 			if err := n.Machine.Unmake(ctx, home.here(), false); err != nil {
 				return err
 			}
@@ -312,22 +315,31 @@ const (
 	Barred
 )
 
-// Reclaim has a home that was to go to another node, or that another had, be this node's again,
+// Reclaim has a home that was to go to another node, or that another had, be this node's again, also
+// one that was being taken away and of which what opens it is here still,
 // once written has that on the disk. Nobody opens one that is barred by it before a restore of
 // it is declared.
 func (n *Node) Reclaim(ctx context.Context, id string, as Stays, written func(from, to store.State) error) error {
-	return n.held(ctx, id, []store.State{store.Moving, store.Standby}, func(_ context.Context, home *Home) error {
+	return n.held(ctx, id, []store.State{store.Moving, store.Standby, store.Removed}, func(_ context.Context, home *Home) error {
+		// Of one that was being taken away a folder may be gone, and its name leads nowhere.
+		if err := n.Machine.Mends(home.told()); err != nil {
+			return err
+		}
 		// It is by the file that is here that it goes on, if by any.
 		if err := n.Machine.Returns(home.told()); err != nil {
 			return err
 		}
 		home.mu.Lock()
 		from, event := home.state, Reclaimed
-		if home.held || as == Barred || as == PutBack && !home.declared || from == store.Standby {
+		if home.held || as == Barred || as == PutBack && !home.declared || from == store.Standby || from == store.Removed {
 			event = RestoreBegun
 		}
 		home.mu.Unlock()
-		return home.move(event, func(to store.State) error { return written(from, to) })
+		if err := home.move(event, func(to store.State) error { return written(from, to) }); err != nil {
+			return err
+		}
+		n.names(home)
+		return nil
 	})
 }
 
@@ -468,26 +480,68 @@ func (h *Home) arrives(in store.State, takeover string) (now *life, wait time.Du
 	return h.life, 0, nil
 }
 
-// Withdraw takes a home away that does not come to this node after all, or that it is
-// not to stand by for any more, with all that was made of it here. What the object
-// storage has of the home stays, and so does what its programs keep on this machine:
-// the home was placed here by the node that has it, and its people's disks are there for
-// that one. Nothing is left to do where there is no such home any more.
-func (n *Node) Withdraw(ctx context.Context, id string) error {
-	return n.goes(ctx, id, false, store.Moving, store.Standby)
+// Had is what is known here of who has a home, of which what is here is to go.
+type Had struct {
+	// Node is the one that had it last, as far as this one knows: it is asked where the home's claim
+	// names nobody. Opening is the least that it has to have had the home open by.
+	Node    string
+	Opening int64
+	// Said is whether that node has said already that it has the home and what opens it, as it had
+	// this one be done with it. It is no such word where hostd.db was put back since: that may be
+	// from before what is here.
+	Said bool
+	// Sent is whether something was sealed for the home to a key that its teller has here. Nothing
+	// else opens that.
+	Sent bool
 }
 
-// Depart takes a home away that is another node's by now, with all there is of it here, and
-// with disks what its programs kept on this machine: that stays where the home may have been
-// placed here since by the node that has it. What the object storage has of the home is that
-// one's, and stays. It is as Withdraw where there is no such home any more.
-func (n *Node) Depart(ctx context.Context, id string, disks bool) error {
-	return n.goes(ctx, id, disks, store.Moving)
+// Unanswered is of a home of which what opens it is here, and may be the last: no other node has
+// just said that it has the home. Nothing of it goes from here.
+type Unanswered struct {
+	// Node is the one that was asked, if any was, and Why why there is no such answer.
+	Node, Why string
+	// Final is where none is to come, however long it is waited for.
+	Final bool
+}
+
+func (u *Unanswered) Error() string {
+	return "what opens the home is here, and nothing of it is deleted: " + u.Why
+}
+
+// mayGo is the one rule for what opens a home on this node, whoever has it go and for whatever: it
+// goes only where another node has just said that it has the home and what opens it, or by its
+// operator's word that the home is to be removed, which Remove is. Of one that nothing here opens
+// there is nothing to ask.
+func (n *Node) mayGo(ctx context.Context, home *Home, had Had) error {
+	if _, err := n.Machine.Custody(ctx, home.here()); errors.Is(err, ErrKeyless) && !had.Sent {
+		return nil
+	}
+	if n.Has == nil {
+		return &Unanswered{Why: "no other node is heard here", Final: true}
+	}
+	return n.Has(ctx, home.here(), had)
+}
+
+// Withdraw takes a home away that does not come to this node after all, or that it is
+// not to stand by for any more, with all that was made of it here, if it may (mayGo). What the
+// object storage has of the home stays, and so does what its programs keep on this machine:
+// the home was placed here by the node that has it, and its people's disks are there for
+// that one. Nothing is left to do where there is no such home any more.
+func (n *Node) Withdraw(ctx context.Context, id string, had Had) error {
+	return n.goes(ctx, id, false, had, store.Moving, store.Standby)
+}
+
+// Depart takes a home away that is another node's by now, with all there is of it here, if it may
+// (mayGo), and with disks what its programs kept on this machine: that stays where the home may
+// have been placed here since by the node that has it. What the object storage has of the home is
+// that one's, and stays. It is as Withdraw where there is no such home any more.
+func (n *Node) Depart(ctx context.Context, id string, disks bool, had Had) error {
+	return n.goes(ctx, id, disks, had, store.Moving)
 }
 
 // goes takes away what is here of a home that is in one of the states, or that was as
 // this was begun before.
-func (n *Node) goes(ctx context.Context, id string, disks bool, from ...store.State) error {
+func (n *Node) goes(ctx context.Context, id string, disks bool, had Had, from ...store.State) error {
 	home, err := n.home(id)
 	if errors.Is(err, ErrNoID) {
 		return nil
@@ -496,6 +550,9 @@ func (n *Node) goes(ctx context.Context, id string, disks bool, from ...store.St
 		return err
 	}
 	return home.put(ctx, append(from, store.Removed), func(ctx context.Context) error {
+		if err := n.mayGo(ctx, home, had); err != nil {
+			return err
+		}
 		if home.listed().State != store.Removed {
 			if err := home.move(Arrived, home.written); err != nil {
 				return err

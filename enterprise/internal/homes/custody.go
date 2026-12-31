@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"regexp"
@@ -67,8 +68,16 @@ const (
 	importedLine  = "CYFR_IMPORTED="
 )
 
-// keyringExists is what a teller refuses an import by that is done.
-const keyringExists = "keyring_exists: "
+const (
+	// keyringExists is what a teller refuses an import by that is done, and neverServed what it
+	// says of a folder in which there is nothing yet.
+	keyringExists = "keyring_exists: "
+	neverServed   = "never_served: "
+)
+
+// ErrKeyless is of a home whose teller keeps nothing here, though the home was open elsewhere: a
+// teller that is started so makes keys of its own, which open nothing that the home has.
+var ErrKeyless = errors.New("nothing that opens the home is here: what its teller keeps has not come")
 
 // The groups that a home's teller is asked in, beside the one it serves in: one
 // for a question, of which there is one at a time, and one for whoever follows it.
@@ -197,13 +206,20 @@ func custodyOf(value []byte) (is store.Custody, err error) {
 }
 
 // Custody is which files the home's teller keeps, of a home whose teller serves
-// too.
+// too. It is ErrKeyless where that keeps nothing, or has no folder yet.
 func (h *Host) Custody(ctx context.Context, row store.Home) (store.Custody, error) {
-	return h.keeps(ctx, row, place(row.Folder).teller())
+	at := place(row.Folder).teller()
+	if _, err := os.Lstat(at); errors.Is(err, fs.ErrNotExist) {
+		return store.Custody{}, ErrKeyless
+	}
+	return h.keeps(ctx, row, at)
 }
 
 func (h *Host) keeps(ctx context.Context, row store.Home, folder string) (is store.Custody, err error) {
 	said, err := h.custody(ctx, row, folder, nil, "custody", nil, custodyLine)
+	if refused := new(ended); errors.As(err, &refused) && strings.Contains(refused.said, neverServed) {
+		return is, fmt.Errorf("%w (%w)", ErrKeyless, refused)
+	}
 	if err != nil {
 		return is, err
 	}

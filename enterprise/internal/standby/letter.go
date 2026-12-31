@@ -95,6 +95,8 @@ func (s said) Has(kind string) bool {
 	case refused:
 		only.Why, is = s.Why, is && s.Why != ""
 	case dismiss:
+		// By which opening the home's own node has it, where it has that and what opens it.
+		only.Generation, is = s.Generation, is && s.Generation >= 0
 	default:
 		return false
 	}

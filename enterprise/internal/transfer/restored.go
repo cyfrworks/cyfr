@@ -188,7 +188,15 @@ func (e *Transfers) comes(ctx context.Context, t *under, row store.Transfer, is 
 		if err := errors.Join(e.refuses(ctx, row), e.lacks(ctx, row.Home, row.From)); err != nil {
 			return "", err
 		}
-		return NotHere, e.withdraws(ctx, t, next)
+		if sent.KID != row.KID {
+			next.KID = "" // It opens nothing that was sent.
+		}
+		err := e.withdraws(ctx, t, next, nil)
+		if !errors.As(err, new(*homes.Unanswered)) {
+			return NotHere, err
+		}
+		next.State = store.TransferDone
+		return IsBarred, e.barred(ctx, t, next)
 	case mine:
 		// It has been open here since the backup, and its teller had what is not here any more.
 		e.since(row, "hostd.db was put back since, and the home is this node's by its claim. A backup from before it came has nothing that opens it")
@@ -200,11 +208,16 @@ func (e *Transfers) comes(ctx context.Context, t *under, row store.Transfer, is 
 		if err := e.lacks(ctx, row.Home, row.From); err != nil {
 			return "", err
 		}
-		return IsBarred, e.Homes.Reclaim(ctx, row.Home, homes.Barred, func(from, to store.State) error {
-			return e.is(t, next, func(next store.Transfer) error { return e.Rows.Shift(next, from, to) })
-		})
+		return IsBarred, e.barred(ctx, t, next)
 	}
 	return "", fmt.Errorf("hostd.db was put back, and %s: what is here does not open it, since the key to what the node %s sent was made after the backup, or that node is not heard here. `cyfr-hostd node trust` has it be heard, and `cyfr-hostd transfer abandon %s` gives the home back to it", is.Why, row.From, row.ID)
+}
+
+// barred has a home that was to come here be this node's, and barred, and the transfer be as next.
+func (e *Transfers) barred(ctx context.Context, t *under, next store.Transfer) error {
+	return e.Homes.Reclaim(ctx, next.Home, homes.Barred, func(from, to store.State) error {
+		return e.is(t, next, func(next store.Transfer) error { return e.Rows.Shift(next, from, to) })
+	})
 }
 
 // misses looks, since hostd.db was put back, for each home that is on the one of two nodes and
@@ -405,6 +418,16 @@ func (e *Transfers) confirms(id, from string, asked *said, there []string) error
 					yes = one.Claimed
 				}
 			}
+			// Or it was this one's, for which another stood by, and its operator had it removed.
+			stands, err := e.Rows.Standbys()
+			if err != nil {
+				return err
+			}
+			for _, one := range stands {
+				if one.Home == row.Home && one.Primary == e.self {
+					yes = max(yes, asked.Generation)
+				}
+			}
 		} else if claim.Owner != e.self {
 			return nil
 		}
@@ -457,7 +480,7 @@ func (e *Transfers) ends(ctx context.Context, t *under, row store.Transfer, here
 	if err := e.is(t, row, e.Rows.MoveTransfer); err != nil {
 		return "", err
 	}
-	if err := e.says(ctx, was, abandon, said{}); err != nil {
+	if err := e.says(ctx, was, abandon, e.has(ctx, was)); err != nil {
 		e.Log.Warn("the other node is told later that a home does not come", "transfer", row.ID, "why", err)
 	}
 	if as == homes.Barred {
@@ -505,7 +528,7 @@ func (e *Transfers) becomes(ctx context.Context, t *under, row, next store.Trans
 		return err
 	}
 	if over.State == store.TransferAbandoned {
-		if err := e.says(ctx, over, abandon, said{}); err != nil {
+		if err := e.says(ctx, over, abandon, e.has(ctx, over)); err != nil {
 			e.Log.Warn("the other node is told later that a home does not come", "transfer", over.ID, "why", err)
 		}
 	}
@@ -577,7 +600,7 @@ func (e *Transfers) lost(about, to string, asked *said) error {
 		if err := e.ended(row); err != nil {
 			return err
 		}
-		return e.says(e.ctx, row, abandon, said{})
+		return e.says(e.ctx, row, abandon, e.has(e.ctx, row))
 	}
 	resumes := func(from store.State) error { return e.Rows.Resume(row, from, store.Moving) }
 	if here == "" {

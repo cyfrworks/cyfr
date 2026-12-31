@@ -50,17 +50,23 @@ func (e *Standbys) settles(ctx context.Context, t *under, row store.Stand, word 
 		return err
 	}
 	next := row
-	next.Restored = 0
 	if row.Node == e.self {
+		// What was said before by the home's own node may be from before what is here (leaves).
+		next.Restored = store.Known
 		return e.stood(ctx, t, next, is, word)
 	}
+	next.Restored = 0
 	// over has it be over, and the other node be told so, which may have yet to hear of it.
 	over := func(state store.StandbyState, why string) error {
 		next.State = state
 		if err := e.ends(t, next, why); err != nil {
 			return err
 		}
-		if err := e.says(ctx, next, dismiss, said{}); err != nil {
+		opening, err := e.keyed(ctx, row)
+		if err == nil {
+			err = e.says(ctx, next, dismiss, said{Generation: opening})
+		}
+		if err != nil {
 			e.Log.Warn("the other node is told later that it does not stand by any more", "standby", row.ID, "why", err)
 		}
 		return nil
@@ -112,21 +118,25 @@ func (e *Standbys) stood(ctx context.Context, t *under, row store.Stand, is rest
 		row.State = store.StandbyStanding
 	}
 	if gone && !word {
-		return fmt.Errorf("hostd.db was put back, and by then this node had begun to take away what it had of the home, which it does not open any more: %s. `cyfr-hostd standby clear %s` takes away the rest", is.Why, row.Home)
+		return fmt.Errorf("hostd.db was put back, and by then this node had begun to take away what it had of the home, which it does not open any more: %s. `cyfr-hostd standby clear %s` takes away the rest, or has the home be barred here where what opens it is here still", is.Why, row.Home)
 	}
 	// ours has the home be this node's, and be barred: what is here of it is from before.
 	ours := func(why string) error {
 		if gone {
-			// The rest goes first. A home of which something is left is this node's own once the
-			// standby is over, and to remove it would be to delete what object storage has of it.
-			if err := e.Homes.Withdraw(ctx, row.Home); err != nil {
+			// The rest goes first, unless what opens the home is here still. A home of which something
+			// is left is this node's own once the standby is over, and to remove it would be to delete
+			// what object storage has of it.
+			err := e.Homes.Withdraw(ctx, row.Home, homes.Had{Node: row.Primary, Opening: max(row.Covers, 1)})
+			if err == nil {
+				row.State, row.Pinned = store.StandbyCleared, ""
+				return e.ends(t, row, why+". This node had begun to take away what it had of it, and has nothing of it any more")
+			}
+			if !errors.As(err, new(*homes.Unanswered)) {
 				return fmt.Errorf("not all that this node made for the home is gone: %w", err)
 			}
-			row.State, row.Pinned = store.StandbyCleared, ""
-			return e.ends(t, row, why+". This node had begun to take away what it had of it, and has nothing of it any more")
 		}
 		row.State, row.Pinned = store.StandbyTaken, ""
-		if here != store.Standby {
+		if !gone && here != store.Standby {
 			return e.ends(t, row, why)
 		}
 		return e.Homes.Reclaim(ctx, row.Home, homes.Barred, func(from, to store.State) error {

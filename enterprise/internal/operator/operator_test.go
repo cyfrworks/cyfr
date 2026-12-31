@@ -245,8 +245,8 @@ func (n *node) Appoint(_ context.Context, id, node string) error {
 	return n.do("appoint "+node, id)
 }
 
-func (n *node) Clear(_ context.Context, id string) error    { return n.do("clear", id) }
-func (n *node) TakeOver(_ context.Context, id string) error { return n.do("take over", id) }
+func (n *node) Clear(_ context.Context, id string) (string, error) { return "", n.do("clear", id) }
+func (n *node) TakeOver(_ context.Context, id string) error        { return n.do("take over", id) }
 
 func (n *node) Standbys() ([]standby.Listed, error) {
 	first, second := store.Custody{Generation: 7, Revision: "first"}, store.Custody{Generation: 8, Revision: "second"}

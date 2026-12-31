@@ -75,7 +75,8 @@ type Node interface {
 	// do any more. Standbys are all there are and were, and TakeOver has a home be
 	// this node's that it stands by for.
 	Appoint(ctx context.Context, id, node string) error
-	Clear(ctx context.Context, id string) error
+	// Clear is what becomes of what is here of the home, where that stays.
+	Clear(ctx context.Context, id string) (told string, err error)
 	Standbys() ([]standby.Listed, error)
 	TakeOver(ctx context.Context, id string) error
 }
@@ -376,7 +377,12 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 	case "standby set":
 		return said(fmt.Sprintf("set: %s stands by for %s %s\n", c.Node, found[0].ID, found[0].Host), node.Appoint(ctx, of[0], c.Node)), of
 	case "standby clear":
-		return said(about("cleared:"), node.Clear(ctx, of[0])), of
+		told, err := node.Clear(ctx, of[0])
+		answer := said(about("cleared:"), err)
+		if told != "" && err == nil {
+			answer.Err = fmt.Sprintf("cyfr-hostd: of the home %s (%s) %s\n", found[0].ID, found[0].Host, told)
+		}
+		return answer, of
 	case "standby takeover":
 		answer := said(about("took over"), node.TakeOver(ctx, of[0]))
 		if answer.Exit == Done {

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -35,8 +36,10 @@ type question struct {
 	// opening that it has to have had the home open by, or a later one.
 	id, to string
 	least  int64
-	// said is whether it is there for that node.
-	said bool
+	// said is whether it is there for that node, and heard when it was first known here to have said
+	// that it has the home.
+	said  bool
+	heard time.Time
 }
 
 // answer is what the node said to that.
@@ -69,35 +72,41 @@ func (e *Transfers) looksAt(ctx context.Context, t *under) (*replica.Claim, stri
 // another for another node: what was said before is no answer to it.
 func (e *Transfers) wonders(ctx context.Context, t *under, to string, least int64) (is answer, why string, err error) {
 	row := e.row(t)
+	return e.wonder(ctx, &t.asked, row.Home, row.Host, to, least)
+}
+
+// wonder is wonders by the question asked, which is of mu, of any home.
+func (e *Transfers) wonder(ctx context.Context, asked *question, home, host, to string, least int64) (is answer, why string, err error) {
 	if _, err := e.Rows.Trusted(to); errors.Is(err, store.ErrUntrusted) {
 		return silent, "", nil // Nothing that it says is heard.
 	} else if err != nil {
 		return silent, "", err
 	}
 	e.mu.Lock()
-	was := t.asked
+	was := *asked
 	e.mu.Unlock()
 	if was.to != to || was.least != least {
-		if err := e.unasks(ctx, t); err != nil {
+		if err := e.unask(ctx, asked); err != nil {
 			return silent, "", err
 		}
 		was = question{id: newID(), to: to, least: least}
 	}
-	if !was.said {
+	sets := func(now question) {
 		e.mu.Lock()
-		t.asked = was
-		e.mu.Unlock()
-		if err := e.box.Say(ctx, to, was.id, confirm, said{Home: row.Home, Host: row.Host, Generation: least}); err != nil {
+		defer e.mu.Unlock()
+		*asked = now
+	}
+	if !was.said {
+		sets(was)
+		if err := e.box.Say(ctx, to, was.id, confirm, said{Home: home, Host: host, Generation: least}); err != nil {
 			return silent, "", err
 		}
 		was.said = true
-		e.mu.Lock()
-		t.asked = was
-		e.mu.Unlock()
+		sets(was)
 	}
 	hears := func(kind string) (*said, error) {
 		from, body, err := e.reads(ctx, was.id, kind)
-		if err != nil || body == nil || from != to || body.Home != row.Home {
+		if err != nil || body == nil || from != to || body.Home != home {
 			return nil, err
 		}
 		return body, nil
@@ -110,7 +119,121 @@ func (e *Transfers) wonders(ctx context.Context, t *under, to string, least int6
 	if yes, err := hears(routed); err != nil || yes == nil || yes.Generation < least {
 		return silent, "", err
 	}
+	if was.heard.IsZero() {
+		was.heard = time.Now()
+		sets(was)
+	}
 	return has, "", nil
+}
+
+// justNow is how long a node's word that it has a home is one that it has just said.
+const justNow = time.Minute
+
+// Has is nil where another node has just said that it has the home and what opens it, by which what
+// is here of the home may go (homes.Config.Has). That is the node that its claim names, or where it
+// names nobody any more, as of a home that was removed, the one that had it last. It has said so
+// where it had this node be done with the home, if its claim names it still. Else it is asked.
+func (e *Transfers) Has(ctx context.Context, home store.Home, had homes.Had) error {
+	claim, _, err := e.Group.Claim(ctx, home.ID)
+	if err != nil {
+		return fmt.Errorf("whose the home is by now is not known: %w", err)
+	}
+	node := had.Node
+	if claim != nil && !claim.Retired {
+		if node = claim.Owner; had.Said && node == had.Node {
+			return nil
+		}
+	}
+	if node == e.self || node == "" {
+		return &homes.Unanswered{Node: node, Why: "the home is this node's by its claim, and no other says that it has it", Final: true}
+	}
+	if e.rests {
+		return &homes.Unanswered{Node: node, Why: "no other node is heard before the restore here is over", Final: true}
+	}
+	asked := e.question(home.ID, node, had.Opening)
+	e.mu.Lock()
+	old := !asked.heard.IsZero() && time.Since(asked.heard) > justNow
+	e.mu.Unlock()
+	if old {
+		if err := e.unask(ctx, asked); err != nil {
+			return err
+		}
+	}
+	is, why, err := e.wonder(ctx, asked, home.ID, home.Host, node, had.Opening)
+	switch {
+	case err != nil:
+		return err
+	case is == has:
+		return nil
+	case is == hasNot:
+		return &homes.Unanswered{Node: node, Why: fmt.Sprintf("the node %s says that it does not have the home: %s", node, why), Final: true}
+	}
+	if _, err := e.Rows.Trusted(node); errors.Is(err, store.ErrUntrusted) {
+		return &homes.Unanswered{Node: node, Why: fmt.Sprintf("the node %s, which may have it, is not trusted here, and whether it does is not heard", node), Final: true}
+	} else if err != nil {
+		return err
+	}
+	return &homes.Unanswered{Node: node, Why: fmt.Sprintf("the node %s has not said that it has the home", node)}
+}
+
+// question is what this process asks of the home: that of its transfer where that asks the very
+// same, and else one of its own.
+func (e *Transfers) question(home, node string, least int64) *question {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, t := range e.under {
+		if t.Home == home && t.asked.to == node && t.asked.least == least {
+			return &t.asked
+		}
+	}
+	if e.wondered[home] == nil {
+		e.wondered[home] = new(question)
+	}
+	return e.wondered[home]
+}
+
+// settled takes away what was asked of homes of which nothing is here any more.
+func (e *Transfers) settled() error {
+	e.mu.Lock()
+	all := maps.Clone(e.wondered)
+	e.mu.Unlock()
+	if len(all) == 0 {
+		return nil
+	}
+	rows, err := e.Rows.Homes()
+	if err != nil {
+		return err
+	}
+	var failed error
+	for home, asked := range all {
+		if slices.ContainsFunc(rows, func(row store.Home) bool {
+			return row.ID == home && row.State != store.Barred && row.State != store.Closed
+		}) {
+			continue
+		}
+		if err := e.unask(e.ctx, asked); err != nil {
+			failed = errors.Join(failed, err)
+			continue
+		}
+		e.mu.Lock()
+		delete(e.wondered, home)
+		e.mu.Unlock()
+	}
+	return failed
+}
+
+// has is what this node says with it as it has a home stay: by which opening it has the home, where
+// that is here and what opens it is. The node that hears it has nothing more to ask then.
+func (e *Transfers) has(ctx context.Context, row store.Transfer) said {
+	if row.From != e.self {
+		return said{}
+	}
+	rows, err := e.Rows.Homes()
+	i := slices.IndexFunc(rows, func(home store.Home) bool { return home.ID == row.Home })
+	if err != nil || i < 0 || rows[i].State == store.Removed || rows[i].Generation == 0 || e.Homes.Keys(ctx, row.Home) != nil {
+		return said{}
+	}
+	return said{Generation: rows[i].Generation}
 }
 
 // waits has it be known what a transfer waits for, which is no fault of any step.
@@ -256,7 +379,7 @@ func (e *Transfers) parts(ctx context.Context, t *under, row store.Transfer, sig
 	if err := e.Rows.Follows(row.Home, e.self, to, row.Predecessor, stays); err != nil {
 		return err
 	}
-	if err := e.Homes.Depart(ctx, row.Home, !stays); err != nil {
+	if err := e.Homes.Depart(ctx, row.Home, !stays, homes.Had{Node: row.To, Opening: row.Predecessor + 1}); err != nil {
 		return err
 	}
 	if err := e.forgets(ctx, t, row); err != nil {
@@ -368,14 +491,24 @@ func (e *Transfers) forgets(ctx context.Context, t *under, row store.Transfer) e
 }
 
 // unasks takes away what this process asked of the home, and what was said to that.
-func (e *Transfers) unasks(ctx context.Context, t *under) error {
+func (e *Transfers) unasks(ctx context.Context, t *under) error { return e.unask(ctx, &t.asked) }
+
+func (e *Transfers) unask(ctx context.Context, asked *question) error {
 	e.mu.Lock()
-	asked := t.asked.id
+	id := asked.id
 	e.mu.Unlock()
-	if asked == "" {
+	if id == "" {
 		return nil
 	}
-	return e.box.Delete(ctx, asked, kinds...)
+	if err := e.box.Delete(ctx, id, kinds...); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if asked.id == id {
+		*asked = question{}
+	}
+	return nil
 }
 
 // known is the next step of a home that this node gave away before hostd.db was put back
@@ -462,7 +595,7 @@ func (e *Transfers) opened(ctx context.Context, t *under, row store.Transfer) er
 	if err := e.is(t, next, e.Rows.MoveTransfer); err != nil {
 		return err
 	}
-	return errors.Join(e.unasks(ctx, t), e.says(ctx, row, abandon, said{}))
+	return errors.Join(e.unasks(ctx, t), e.says(ctx, row, abandon, e.has(ctx, row)))
 }
 
 // regains has a home stay that was handed over, or be this node's again, by its operator's word:
