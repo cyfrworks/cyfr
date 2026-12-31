@@ -415,7 +415,7 @@ impl Shell {
         let _ = self.app.run_on_main_thread(move || {
             let window = app.get_webview_window(label);
             let its = window.filter(|window| told_of(window) == Some(generation));
-            if its.is_some_and(|window| window.destroy().is_ok()) {
+            if its.is_some_and(|window| windows::goes(&window.as_ref().window()).is_ok()) {
                 // It is there until the platform says otherwise.
                 return;
             }

@@ -334,7 +334,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       case "installing":
         return form.stands(`Installing CYFR ${page.newer}…`, "CYFR starts again by itself.");
       case "fetched":
-        return void form.ask(`CYFR ${page.newer} is ready to install`, "Run this in a terminal, then open CYFR again.", [el("p", { class: "link" }, page.command)], begins, { sends: "Copy", closes: "Close", onward: true });
+        return void form.ask(`CYFR ${page.newer} is ready to install`, "Run this in a terminal. Then quit CYFR and open it again.", [el("p", { class: "link" }, page.command)], begins, { sends: "Copy", closes: "Close", onward: true });
     }
   }
 

@@ -32,6 +32,7 @@ zeroize.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk.workspace = true
 tauri-runtime-wry.workspace = true
+webkit2gtk.workspace = true
 
 [build-dependencies]
 prism-host.workspace = true
