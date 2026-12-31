@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! macOS: a key sealed under one of the Secure Enclave's, the session's lock,
-//! and a window that is held while another asks. What the system offers to
-//! Swift alone is called in `swift/`.
+//! macOS: a key sealed under one of the Secure Enclave's, the session's
+//! lock, Touch ID or the Mac's password, the browser's window for a page
+//! that a person signs in at, and a window that is held while another asks.
+//! What the system offers to Swift alone is called in `swift/`.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -15,15 +16,19 @@ use crate::sealed::Files;
 
 mod enclave;
 mod hold;
+mod presence;
+mod prompt;
 mod screen;
+mod session;
 
 pub use hold::hold;
 
-pub fn open(folder: &Path, _clock: Arc<dyn Clock>) -> Platform {
+pub fn open(folder: &Path, clock: Arc<dyn Clock>) -> Platform {
     let watch = Arc::new(screen::Screen);
     Platform {
         holder: Arc::new(Files::new(enclave::Enclave, folder, watch.clone())),
         watch,
-        ..crate::absent::open()
+        presence: Arc::new(presence::Owner(clock)),
+        sessions: Some(Arc::new(session::Browser)),
     }
 }

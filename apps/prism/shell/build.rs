@@ -36,6 +36,13 @@ fn main() {
     let release = declared(&tree).expect("the tree declares a release");
     println!("cargo:rustc-env=CYFR_RELEASE={release}");
 
+    // The oldest macOS it is linked for, which the framework says for a package
+    // alone. Linked for an older one, it would look for a part of Swift's
+    // library beside itself, and not start.
+    if let Ok(oldest) = std::env::var("DEP_PRISM_PLATFORM_SWIFT_OLDEST_MACOS") {
+        println!("cargo:rustc-env=MACOSX_DEPLOYMENT_TARGET={oldest}");
+    }
+
     let manifest = tauri_build::AppManifest::new().commands(DECLARED);
     let attributes = tauri_build::Attributes::new().app_manifest(manifest);
     tauri_build::try_build(attributes).expect("the program's capabilities resolve");
