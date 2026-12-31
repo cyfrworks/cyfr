@@ -347,6 +347,10 @@ impl Holder for FakeHolder {
         gone.map(|_| ()).ok_or(HolderError::Absent)
     }
 
+    fn disown_device(&self) {
+        held(&self.seeds).own = None;
+    }
+
     /// Its person opens it at once.
     fn asks_to_open(&self) {
         self.lock(false);

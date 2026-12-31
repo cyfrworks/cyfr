@@ -554,7 +554,8 @@ pub trait Holder: Send + Sync {
     fn create_pending(&self, attempt: &Attempt) -> Result<PublicKey, HolderError>;
     fn adopt(&self) -> Result<(), HolderError>;                      // a pending key the account's log lists
     fn destroy_pending(&self) -> Result<(), HolderError>;            // pending key only; never touches an enrolled key
-    fn destroy_device(&self) -> Result<(), HolderError>;             // enrolled device key alone
+    fn destroy_device(&self) -> Result<(), HolderError>;             // enrolled device key alone, by its person; one that stays is the device's still
+    fn disown_device(&self);                                         // the same key, once its account's log lists it no more, whether or not it can be destroyed
     fn asks_to_open(&self);                                          // the key store's own window, where that alone is locked
     fn sign_unattended(&self, what: Unattended<'_>) -> Result<Signature, HolderError>;
     fn sign_confirmation(&self, attended: Attended, record: &ConfirmRecord) -> Result<Signature, HolderError>;

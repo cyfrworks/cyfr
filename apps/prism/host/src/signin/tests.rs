@@ -655,6 +655,16 @@ fn a_device_its_account_removed_is_nobodys() {
     );
 }
 
+#[test]
+fn a_key_its_account_lists_no_more_is_nobodys_wherever_it_is_locked_away() {
+    let mut device = Device::signed_out();
+    device.holder.lock(true);
+    assert_eq!(device.sign_in.drops_keys(), Err(HolderError::Locked));
+    assert_eq!(device.holder.holds(), Holds::Own);
+    device.sign_in.removed();
+    assert_eq!(device.holder.holds(), Holds::Nothing);
+}
+
 /// The log is read again while its person is signed in, for whether it still
 /// lists the device. Only one that follows is believed.
 #[test]

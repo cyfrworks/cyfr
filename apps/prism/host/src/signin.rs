@@ -929,7 +929,7 @@ impl SignIn {
         self.account = None;
         // Neither is of use any more, and either may be there alone.
         let _ = self.holder.destroy_pending();
-        let _ = self.holder.destroy_device();
+        self.holder.disown_device();
         vec![Act::Forget, Act::Show(Step::Start)]
     }
 }

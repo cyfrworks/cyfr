@@ -129,11 +129,28 @@ pub fn proof(computer: &Computer) {
     app.is(DeviceState::Unlocked);
     assert_eq!(app.signs_by(&newest), Ok(true));
 
+    step("one that a locked keyring does not let go is the device's still");
+    computer.locks_the_keyring();
+    app.is(DeviceState::KeyLocked);
+    assert_eq!(holder.destroy_device(), Err(HolderError::Locked));
+    assert_eq!(holder.key(), Some(newest));
+    holder.asks_to_open();
+    computer.answers(Window::KEYRING, PASSWORD);
+    app.is(DeviceState::Unlocked);
+    assert_eq!(app.signs_by(&newest), Ok(true));
+
     step("once destroyed it is gone, and signs nothing");
     holder.destroy_device().unwrap();
     assert_eq!(holder.key(), None);
-    assert_eq!(computer.kept(), 0);
+    assert!(computer.kept() == 0 && !computer.has_a_record());
     assert_eq!(app.signs_by(&newest), Err(HolderError::Absent));
+
+    step("and so is one that its person took from the keyring themselves");
+    holder.create_pending(&attempt()).unwrap();
+    holder.adopt().unwrap();
+    sh("secret-tool clear application run.cyfr.app");
+    assert_eq!(holder.destroy_device(), Err(HolderError::Absent));
+    assert!(!computer.has_a_record());
 
     step("where there is no keyring yet, its window makes the first");
     // The next one is started as soon as this one is gone.
