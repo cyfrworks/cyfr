@@ -618,15 +618,18 @@
     const facts = isObject(preview) ? factsOf(preview) : null;
     const named2 = isObject(preview) && Object.hasOwn(preview, "resource") ? [preview.resource] : [];
     if (!facts || !named2.every(isText)) refuse("invalid_field", { field: "record" });
-    return { what: [request.title, ...named2].join(" "), facts };
+    const unsaid = named2.filter((on) => !facts.some(([, lines]) => lines.length === 1 && lines[0] === on));
+    return { what: request.title, facts: [...facts, ...unsaid.map((on) => ["On", [on]])] };
   }
+  var PRIVATE = /^http:\/\/h-[a-z2-7]{16}\.localhost(?::[0-9]+)?$/;
+  var cyfrAt = (audience) => PRIVATE.test(audience) ? "your CYFR on this computer" : audience;
   function factsOf({ athanor, home, details = {}, labels }) {
     if (!isObject(details) || !isText(athanor) || !isText(home)) return null;
     const names2 = Object.keys(details).sort();
     const pairs = labels === void 0 ? names2.map((name) => [name, name]) : labels;
     if (!Array.isArray(pairs) || !pairs.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every(isText))) return null;
     if (JSON.stringify(pairs.map(([name]) => name).sort()) !== JSON.stringify(names2)) return null;
-    const facts = [["In", `\u2068${athanor}\u2069 at ${home}`], ...pairs.map(([name, label]) => [label, details[name]])].map(([label, value]) => [label, [value].flat()]);
+    const facts = [["CYFR", cyfrAt(home)], ...pairs.map(([name, label]) => [label, details[name]])].map(([label, value]) => [label, [value].flat()]);
     return facts.every(([, lines]) => lines.every(isText)) ? facts : null;
   }
   var digest = (request) => sha256(utf8(jcs(request)));
@@ -1157,8 +1160,6 @@
     element2.textContent = text;
     element2.hidden = text === "";
   }
-  var PRIVATE = /^http:\/\/h-[a-z2-7]{16}\.localhost(?::[0-9]+)?$/;
-  var cyfrAt = (audience) => PRIVATE.test(audience) ? "your CYFR" : audience;
   function tell(doc, id, error) {
     say(doc, id, words(error));
     if (error.detail?.request) showWayBack(doc, error.detail.request);
@@ -1598,10 +1599,14 @@
       if (!removals.has(kid2)) removals.set(kid2, removing(env2, place, session, kid2));
       session = { ...session, ...await removals.get(kid2)() };
       draw();
+      say(doc, "removed-note", "Removed. Was your recovery code with it, on paper or in a file? Then whoever has it can still open your account. If you have it too, use it and press Replace everything.");
+      $(doc, "removed-way").hidden = false;
     }).then(note);
     const draw = () => {
       const rows = listing(session, session.passkey.kid).map((key) => keyRow(doc, key, (button) => remove(button, key.kid)));
       $(doc, "keys").replaceChildren(...rows);
+      say(doc, "removed-note", "");
+      $(doc, "removed-way").hidden = true;
       only(doc, "list");
     };
     const add = $(doc, "add-passkey");
@@ -2481,11 +2486,18 @@
     let afterSaved = null;
     let unfinished = null;
     const retry = $(doc, "retry");
+    const asksToReplace = (is) => {
+      $(doc, "replace").hidden = is;
+      $(doc, "replacing").hidden = !is;
+    };
     const draw = () => {
       const rows = listing(recovery2).map((key) => keyRow(doc, key, (button) => act(button, () => recovery2.removeKey(key.kid))));
       $(doc, "keys").replaceChildren(...rows);
       $(doc, "no-keys").hidden = rows.length > 0;
-      say(doc, "added-note", recovery2.landed?.kind === "add_key" ? "Your passkey is added. Your recovery code still works." : "");
+      const { kind } = recovery2.landed ?? {};
+      say(doc, "removed-note", kind === "remove_key" ? "Removed. Was your recovery code with it, on paper or in a file? Then whoever has it can still open your account: press Replace everything." : "");
+      say(doc, "added-note", kind === "add_key" ? "Your passkey is added. Your recovery code still works." : kind === "recover" ? "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey." : "");
+      asksToReplace(false);
       for (const id of ["listed", "adding", "codes"]) $(doc, id).hidden = recovery2.spoiled;
       say(doc, "spoiled", recovery2.spoiled ? "This account was changed by a device alone, so it cannot be used as it is. Replace everything, and it can be used again." : "");
       only(doc, "account");
@@ -2511,7 +2523,7 @@
           retry.hidden = !recovery2.pending && !unsent;
           if (unfinished) {
             if (retry.hidden) unfinished = null;
-            say(doc, "code-note", unfinished ? "Your new recovery code may not work until this is done." : "Your new recovery code does not work. Make another.");
+            say(doc, "code-note", unfinished ? "Keep both recovery codes until this is done. The new one may not work yet." : "Your new recovery code does not work. Make another.");
           }
           throw error;
         }
@@ -2556,18 +2568,32 @@
     });
     const addPasskey = $(doc, "add-passkey");
     addPasskey.addEventListener("click", () => act(addPasskey, () => recovery2.addPasskey()));
-    const showCode = async (change2) => {
+    const showCode = async (change2, old) => {
       const { code, key } = await recovery2.drawCode();
       drawCode(doc, $(doc, "code"), code);
+      $(doc, "old-code").textContent = `${old} Both begin alike, since that part names your account. Tell them apart by how they end.`;
       $(doc, "copy").textContent = "Copy";
       $(doc, "copy").onclick = () => copyCode($(doc, "copy"), code);
       afterSaved = () => change2(key);
       only(doc, "show-code");
     };
     const addCode = $(doc, "add-code");
-    addCode.addEventListener("click", () => retryFirst() || attempt(doc, addCode, "account-error", () => showCode((key) => recovery2.addCode(key))));
+    addCode.addEventListener("click", () => retryFirst() || attempt(doc, addCode, "account-error", () => showCode((key) => recovery2.addCode(key), "Your old code keeps working.")));
     const replace = $(doc, "replace");
-    replace.addEventListener("click", () => retryFirst() || attempt(doc, replace, "account-error", () => showCode((key) => recovery2.replace(key))));
+    replace.addEventListener("click", () => {
+      if (retryFirst()) return;
+      asksToReplace(true);
+      focusOn($(doc, "replacing-text"));
+    });
+    $(doc, "replace-no").addEventListener("click", () => {
+      asksToReplace(false);
+      replace.focus();
+    });
+    const yes = $(doc, "replace-yes");
+    yes.addEventListener(
+      "click",
+      () => attempt(doc, yes, "account-error", () => showCode((key) => recovery2.replace(key), "Keep your old code until this page says that everything is replaced."))
+    );
     $(doc, "print").addEventListener("click", () => env2.print());
     const saved = $(doc, "saved");
     saved.addEventListener("click", () => {

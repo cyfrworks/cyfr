@@ -241,9 +241,12 @@ async function slice() {
   await answers("Allow once");
   await sees("You said: Hello there");
   await picture("the-run-goes-on");
+  // The application has the keyboard back as the card's window goes: what comes is before its person, and the title says of nothing that it is new.
+  const front = await text(ada("--pipe", "--wait", "xdotool", "getactivewindow", "getwindowname"));
+  assert.equal(front, "CYFR", "what its person reads counts as read");
   const asked = (await home.asked()).filter(({ host }) => host === "api.openai.com");
   assert.equal(asked.length, 1);
-  said("allowed once, the run goes on: the model was asked once, and its answer is in the thread");
+  said("allowed once, the run goes on: the model was asked once, and its answer is in the thread, where it counts as read");
 
   // ── another home, and what is of each ───────────────────────
   await types("entry", "Message", HELD);

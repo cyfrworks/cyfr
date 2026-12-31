@@ -7,6 +7,7 @@
 
 import {Refusal} from "./encoding.js"
 import {Unreachable} from "./network.js"
+import {cyfrAt} from "./sign_in.js"
 
 const WORDS = {
   unreachable: "CYFR could not be reached. Check your connection and try again.",
@@ -99,13 +100,6 @@ export function say(doc, id, text) {
   element.textContent = text
   element.hidden = text === ""
 }
-
-// A CYFR's private address (Prima's link names it), which its own computer
-// alone reaches it at and no person ever typed.
-const PRIVATE = /^http:\/\/h-[a-z2-7]{16}\.localhost(?::[0-9]+)?$/
-
-/** What a person calls the CYFR at `audience`: its address, or "your CYFR" at a private one. */
-export const cyfrAt = (audience) => (PRIVATE.test(audience) ? "your CYFR" : audience)
 
 /**
  * Say what went wrong in the element `id`, with the way back to the CYFR of
