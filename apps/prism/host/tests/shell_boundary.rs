@@ -375,7 +375,12 @@ fn each_crate_is_built_of_what_was_reviewed() {
                 "zeroize +alloc",
             ],
         ),
-        ("shell", "dependencies", LINUX, &["gtk"]),
+        (
+            "shell",
+            "dependencies",
+            LINUX,
+            &["gtk", "tauri-runtime-wry"],
+        ),
         (
             "shell",
             "build-dependencies",

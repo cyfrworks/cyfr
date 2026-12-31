@@ -13,6 +13,8 @@
 compile_error!("on a handheld the system surface is a view of the platform's own, not a window");
 
 mod commands;
+#[cfg(target_os = "linux")]
+mod contexts;
 mod links;
 mod menu;
 mod rest;
@@ -42,6 +44,8 @@ pub fn run() {
             commands::system_closed,
         ])
         .setup(|app| {
+            #[cfg(target_os = "linux")]
+            app.wry_plugin(contexts::Contexts);
             let clock: Arc<dyn Clock> = Arc::new(SystemClock::start());
             let folder = app.path().app_local_data_dir()?;
             let platform = prism_platform::open(&folder, clock.clone());
