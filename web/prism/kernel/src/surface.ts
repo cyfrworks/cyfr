@@ -299,9 +299,9 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     const keyring = page.homes.some(({ state }) => state === "key_locked") ? [el("div", { class: "row" }, el("p", {}, KEYRING_LOCKED), goes(mine, form, "Unlock keyring", { page: "homes", act: { unlock: {} } }))] : [];
     /** Whoever has none yet is told what one is and the two ways to one. The page that says how to start one is the host's own to name. */
     const none = page.homes.length > 0 ? [] : [el("p", {}, INVITED), el("div", { class: "row" }, el("p", {}, OWN), goes(mine, form, "How to install cyfr", does({ guide: {} })))];
-    /** Who is signed in, and the way out: with no CYFR yet no window has the menu that signs out. */
+    /** Who is signed in, and the way out: with no CYFR yet no window has the menu that signs out. It stands over what adds one, so that nothing is between the address and the key that sends it. */
     const whose = page.account ? [el("div", { class: "row" }, el("p", {}, `Signed in as ${account(page.account.id, page.account.name)}`), goes(mine, form, "Sign out", does({ sign_out: {} })))] : [];
-    void form.ask("Your CYFRs", page.homes.length > 0 ? "" : NO_CYFR_YET, [...keyring, ...page.homes.map(row), ...none, el("h3", {}, "Add a CYFR"), field("A link to it, or its address", address), ...whose], () => sends(mine, does({ add: { address: address.value.trim() } })), { sends: "Add", closes: "Close" });
+    void form.ask("Your CYFRs", page.homes.length > 0 ? "" : NO_CYFR_YET, [...keyring, ...page.homes.map(row), ...none, ...whose, el("h3", {}, "Add a CYFR"), field("A link to it, or its address", address)], () => sends(mine, does({ add: { address: address.value.trim() } })), { sends: "Add", closes: "Close" });
   }
 
   /** Says that what was asked for is being done, or that the home cannot just now. Closed, it is asked again all the same, unless its person lets go of it. */

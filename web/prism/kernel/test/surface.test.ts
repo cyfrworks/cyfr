@@ -400,7 +400,8 @@ test("whoever has no CYFR yet is told what one is, that they need one, and the t
   assert.deepEqual(answered.at(-1), { t: "submit", submit: guide, token });
   assert.deepEqual(guide.act, { guide: {} });
   // With no CYFR yet no window has a menu: the list says who is signed in, and signs them out.
-  assert.match(said, /Signed in as @alice \(…593fabb5\)/);
+  // It stands over what adds a CYFR: after the address comes nothing but what closes the list and what sends the address.
+  assert.match(said, /Signed in as @alice \(…593fabb5\)Sign outAdd a CYFRA link to it, or its addressCloseAdd$/);
   // The host shows the list again once the guide is open, and takes the next press.
   const again = shows({ t: "page", page: none.page }, null);
   wait(GUARD_MS);

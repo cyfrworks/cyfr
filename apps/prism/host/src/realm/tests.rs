@@ -1956,6 +1956,25 @@ fn the_list_says_who_is_signed_in_and_signs_them_out() {
     assert_eq!(page["account"]["name"], "alice");
 }
 
+/// A list that is opened while nobody is signed in names nobody, though the
+/// app has an account still, and signs nobody out.
+#[test]
+fn a_list_names_nobody_who_is_signed_out() {
+    let mut app = App::live();
+    let now = app.now();
+    let acts = app.homes.sign_out(now);
+    app.done(acts);
+    assert_eq!(app.shown["page"]["page"], "sign_in");
+    assert!(app.homes.sign_in.account().is_some());
+    app.closes();
+    let acts = app.homes.open_switcher(now);
+    app.done(acts);
+    assert_eq!(app.shown["page"], json!({"page": "homes", "homes": []}));
+    app.did.clear();
+    app.submits(&json!({"page": "homes", "act": {"sign_out": {}}}));
+    assert_eq!(app.did(), ["say \"malformed\""]);
+}
+
 /// The device is open, and its keyring is not: a home says so by a word of its
 /// own, and its person can be asked once more.
 #[test]
