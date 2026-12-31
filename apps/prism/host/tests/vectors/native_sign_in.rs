@@ -70,6 +70,10 @@ impl Holder for Scripted {
         self.kind
     }
 
+    fn key(&self) -> Option<PublicKey> {
+        self.held.lock().unwrap().own
+    }
+
     fn create_pending(&self, _: &Attempt) -> Result<PublicKey, HolderError> {
         let made = self.offers.lock().unwrap().pop_front();
         self.held.lock().unwrap().pending = made;
@@ -223,12 +227,8 @@ fn the_account_pages_are_opened_with_one_request() {
             head: Digest::of(b"seen"),
             signed_in: false,
         });
-        let mut sign_in = SignIn::new(
-            holder,
-            Address::parse(text(&case["origin"])).unwrap(),
-            account,
-            known,
-        );
+        let directory = Address::parse(text(&case["origin"])).unwrap();
+        let mut sign_in = SignIn::new(holder, directory, account);
         let draw = Drawn::new([bytes(&request["attempt"])]);
         let acts = sign_in.start(text(&request["name"]), &draw, integer(&case["at"]));
         let [Act::Keep(kept), Act::Show(shown), Act::Open(address)] = &acts[..] else {
@@ -333,7 +333,7 @@ impl Device {
         let attempts = prima::testkit::cases(&device["attempts"]).iter().map(bytes);
         Self {
             draw: Drawn::new(attempts),
-            sign_in: SignIn::new(holder.clone(), testkit::directory(), account, own),
+            sign_in: SignIn::new(holder.clone(), testkit::directory(), account),
             holder,
             kept: None,
         }
@@ -342,15 +342,13 @@ impl Device {
     /// Another process of the app, started with `link`.
     fn restarted(&mut self, link: Option<&str>, at: u64) -> Vec<Act> {
         let account = self.sign_in.account().cloned();
-        let own = self.holder.held.lock().unwrap().own;
-        self.sign_in = SignIn::new(self.holder.clone(), testkit::directory(), account, own);
+        self.sign_in = SignIn::new(self.holder.clone(), testkit::directory(), account);
         self.sign_in.started(self.kept.clone(), link, at)
     }
 
     /// How the device is left.
     fn stands(&self) -> Json {
         let held = self.holder.held.lock().unwrap();
-        assert_eq!(held.own, self.sign_in.known());
         json!({"signed_in": self.sign_in.is_signed_in(),
             "key": held.own.map(|key| key.kid().to_string()),
             "pending": held.pending.is_some()})
