@@ -36,7 +36,7 @@ Prima sits at the base of the Rust workspace and allows no I/O or upward depende
 | Layer | Layer 0 |
 | Language | Rust |
 | Linked into | `cyfrd`, `cyfr-teller`, `cyfr-runner`, and Prism's native host through `prism-host` |
-| Allowed dependencies | `serde`, `serde_json`, `sha2`, `hmac`, `aes-gcm`, `hkdf`, `base64`, `zeroize`, `subtle`, `ipnet`, `uuid` (parsing and formatting only) |
+| Allowed dependencies | `serde`, `serde_json`, `sha2`, `sha1` (for a WebSocket's opening alone, as RFC 6455 has it), `hmac`, `aes-gcm`, `hkdf`, `base64`, `zeroize`, `subtle`, `ipnet`, `uuid` (parsing and formatting only) |
 | Forbidden dependencies | Any workspace crate, `tokio`, `std::fs`, `std::net` sockets, `std::env`, `std::time::{SystemTime, Instant}`, `getrandom`, `tracing` |
 | Unsafe code | `#![forbid(unsafe_code)]` |
 | Enforcement | `clippy.toml` disallowed types and methods; workspace manifest check |
