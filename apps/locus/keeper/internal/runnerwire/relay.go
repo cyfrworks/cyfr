@@ -1039,8 +1039,9 @@ type Code struct{ Code, Why string }
 
 // FetchEndCodes are every code a service ends a fetch with, in order,
 // each with what it means (Prima.RunnerRelay.fetch_end_codes/0): a fetch
-// naming another code ended for the transport's own failure after the
-// request was sent, which that code names. A fresh list each call.
+// naming another code ended for the transport's own failure, which that code
+// names: of a connection that was never made (econnrefused, ehostunreach,
+// enetunreach), or after the request was sent. A fresh list each call.
 func FetchEndCodes() []Code {
 	codes := []Code{
 		{"timeout", "the attempt's deadline or the node's timeout passed before the answer ended"},

@@ -520,6 +520,20 @@ pub enum End {
     Refused { reason: BoundaryRefusal },
 }
 
+const OUT_OF_TIME: &str = "Execution timeout after ";
+
+/// The sentence a runner closes a run in that it stopped at its budget of
+/// `budget_ms`. More may follow it.
+pub fn out_of_time(budget_ms: u64) -> String {
+    format!("{OUT_OF_TIME}{budget_ms}ms")
+}
+
+/// Whether `error` is that sentence. None of the others a runner has begins so,
+/// whatever its guest does.
+pub fn is_out_of_time(error: &str) -> bool {
+    error.starts_with(OUT_OF_TIME)
+}
+
 /// Which end it is, and how long what it says is.
 impl std::fmt::Debug for End {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1666,6 +1680,21 @@ mod tests {
             };
             assert!(read == expected, "{}", case["why"]);
         }
+    }
+
+    #[test]
+    fn a_run_out_of_time_is_known_by_its_sentence() {
+        assert_eq!(out_of_time(1_000), "Execution timeout after 1000ms");
+        assert!(is_out_of_time(&out_of_time(1_000)));
+        let vectors = vectors("host_api");
+        for case in vectors.cases("outcome_cases") {
+            let Some(error) = case["outcome"]["error"].as_str() else {
+                continue;
+            };
+            assert_eq!(is_out_of_time(error), case["end"] == "abandoned", "{case}");
+        }
+        let trap = "Reagent call failed for Execution timeout after 1000ms: no";
+        assert!(!is_out_of_time(trap));
     }
 
     #[test]

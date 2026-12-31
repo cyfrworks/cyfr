@@ -211,21 +211,29 @@ func TestAnswersTheElixirRelayReadsOtherwise(t *testing.T) {
 
 // A socket's error is named by its errno, any errno by its own name
 // lowercased, a close or a reset closed, and an error that is no errno as
-// before.
+// before. That a connection was refused or reached nobody is said only of one
+// that was never made: whoever is told so knows that nothing was sent.
 func TestASocketsErrorIsNamedByItsErrno(t *testing.T) {
 	op := func(err error) error {
 		return &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", err)}
 	}
 	for err, want := range map[error]string{
 		op(syscall.ECONNREFUSED): "econnrefused", op(syscall.EACCES): "eacces", op(syscall.ENETUNREACH): "enetunreach",
-		op(syscall.EHOSTDOWN): "ehostdown", op(syscall.ETIMEDOUT): "etimedout", op(syscall.ECONNRESET): "closed",
+		op(syscall.EHOSTUNREACH): "ehostunreach",
+		op(syscall.EHOSTDOWN):    "ehostdown", op(syscall.ETIMEDOUT): "etimedout", op(syscall.ECONNRESET): "closed",
 		op(syscall.EPIPE): "closed", io.ErrUnexpectedEOF: "closed", errors.New("malformed"): "http_error",
 		// net/http's words for a connection closed before the answer's
 		// first byte, as its client hands them on.
 		&url.Error{Op: "Get", URL: "http://api.test/", Err: errors.New("http: server closed idle connection")}: "closed",
 	} {
-		if got := transportCode(err, false); got != want {
+		if got := transportCode(err, true); got != want {
 			t.Errorf("%v is named %q; want %q", err, got, want)
+		}
+	}
+	for _, errno := range []syscall.Errno{syscall.ECONNREFUSED, syscall.EHOSTUNREACH, syscall.ENETUNREACH} {
+		err := &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", errno)}
+		if got := transportCode(err, false); got != "closed" {
+			t.Errorf("%v of a connection that was made is named %q", err, got)
 		}
 	}
 	// A pin to an address no route reaches, on this host and on the pull

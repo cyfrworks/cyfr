@@ -348,7 +348,8 @@ fn a_run_past_its_budget_is_stopped_and_its_runner_is_not_clean() {
     );
     let fail = fail.expect("a fail");
     assert_eq!(fail["error"], "Execution timeout after 1000ms");
-    assert_eq!(fail["abandoned"], true);
+    // It asked for nothing, so what it did is known.
+    assert_eq!(fail["abandoned"], false);
 }
 
 #[test]
@@ -363,12 +364,12 @@ fn a_second_memory_instantiation_would_make_is_refused_before_it_and_a_wide_tabl
         (
             "extra_memory",
             "The reagent r:local.test:0.1.0 holds 2 memories, and the 0 libraries CYFR \
-             verified in it allow at most 1.",
+             counted in it allow at most 1.",
         ),
         (
             "memory_twice",
             "The reagent r:local.test:0.1.0 holds 2 memories, and the 0 libraries CYFR \
-             verified in it allow at most 1.",
+             counted in it allow at most 1.",
         ),
         (
             "wide_table",
@@ -542,8 +543,8 @@ fn a_count_the_artifact_contradicts_is_refused_in_its_sentence() {
     // The reagent's bytes hold three memories: an assignment saying fewer
     // libraries than two is refused before anything of it is instantiated.
     for (libraries, words) in [
-        (1, "the 1 library CYFR verified in it allows at most 2"),
-        (0, "the 0 libraries CYFR verified in it allow at most 1"),
+        (1, "the 1 library CYFR counted in it allows at most 2"),
+        (0, "the 0 libraries CYFR counted in it allow at most 1"),
     ] {
         let job = embedder(libraries, "mean", json!({"series": [1.0]}));
         let (service, frame, fail) = failed(&job);
