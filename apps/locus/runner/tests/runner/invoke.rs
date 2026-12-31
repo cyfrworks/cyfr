@@ -1465,6 +1465,48 @@ fn a_child_out_of_time_is_told_to_its_parent_as_it_is_closed() {
 }
 
 #[test]
+fn what_a_child_leaves_in_doubt_is_in_doubt_of_its_parent() {
+    // The child's write is lost, or answered, and it returns either way: its
+    // own close names the write, and the parent then runs out of its time.
+    for lost in [true, false] {
+        let mut service = Service::start();
+        let writes = json!({"ops": [{"write": ["notes/a.txt", "aGVsbG8="]}]});
+        let ops = json!({"ops": [run("in-turn", &writes), {"sleep": 60_000}]});
+        let mut job = probe("in-turn", ops);
+        job.timeout_ms = 4_000;
+        let child = child(&job, "in-turn", writes);
+        let mut admitted = admitting(vec![child.clone()]);
+        let warm = job
+            .child(PROBE, &call(&function("echo"), json!({"text": ""})))
+            .bound(json!({}));
+        service.assign(
+            &warm,
+            Box::new(move |call, job| match call.op.as_str() {
+                "storage" if lost => Reply::Dropped,
+                "storage" => Reply::Ok(json!({"path": "notes/a.txt", "written": true, "size": 5})),
+                _ => admitted(call, job),
+            }),
+        );
+        assert_eq!(service.frame(SOON)["clean"], json!(true), "{lost}");
+        support::assign_next(&mut service, &warm, &job);
+        let last = Seen::default().last(&service);
+        assert_eq!(last["type"], "complete", "{lost}: {last}");
+        let closed = calls(&service, "complete", &child);
+        assert_eq!(closed.len(), 1, "{lost}: {:?}", service.ops());
+        let named = closed[0].args["outcome"]["uncertain"]
+            .as_array()
+            .map(Vec::len);
+        assert_eq!(named, Some(usize::from(lost)));
+        let fail = calls(&service, "fail", &job);
+        assert_eq!(fail.len(), 1, "{lost}: {:?}", service.ops());
+        let outcome = &fail[0].args["outcome"];
+        assert_eq!(outcome["error"], words::timeout(4_000), "{lost}");
+        assert_eq!(outcome["uncertain"], json!([]), "{lost}");
+        assert_eq!(outcome["abandoned"], json!(lost));
+    }
+}
+
+#[test]
 fn a_renewal_answered_lost_for_a_child_stops_it_and_its_children_and_its_parent_runs_on() {
     // The one case here that waits a whole lease tick (60 s): no setting
     // exists to shorten it. CYFR answers the middle child's renewal `lost`
@@ -1795,7 +1837,11 @@ fn a_cancelled_childs_close_cyfr_refuses_as_lost_ends_nothing() {
     let child = child(&job, "spin", json!({}));
     service.assign(&job, admitting(vec![child.clone()]));
     let mut seen = Seen::default();
-    seen.until(&service, |line| line["type"] == "child");
+    // It is at work: one that is cancelled before that has done nothing.
+    seen.until(&service, |line| {
+        line["name"] == "engine.authority_entered"
+            && line["metadata"]["execution_id"] == json!(child.execution_id)
+    });
     service.send_line(&job.cancel(&child));
     let last = seen.last(&service);
     // The cancel fenced it: its refused close is the service's to report.
@@ -2204,8 +2250,10 @@ async fn a_child_whose_stop_is_given_before_it_starts_runs_nothing_and_closes_ca
     assert!(relay.admit(&kid.attempt).await);
     let stop = cyfr_runner::subtree::Stop::new();
     stop.stop();
-    let (ended, _answer) = cyfr_runner::attempt::run(start, runner, stop).await;
+    let (ended, told) = cyfr_runner::attempt::run(start, runner, stop).await;
     assert!(ended.closed);
+    // Nothing of it ran, and its parent is told of nothing in doubt.
+    assert!(!told.in_doubt);
     // Every control line the attempt wrote, once its runner is dropped.
     let mut lines = String::new();
     read.read_to_string(&mut lines)
@@ -2225,7 +2273,7 @@ async fn a_child_whose_stop_is_given_before_it_starts_runs_nothing_and_closes_ca
     let ops: Vec<&str> = of_kid.iter().map(|call| call.op.as_str()).collect();
     assert_eq!(ops, ["fail"], "the child reached CYFR");
     assert_eq!(of_kid[0].args["outcome"]["error"], words::CANCELLED);
-    assert_eq!(of_kid[0].args["outcome"]["abandoned"], json!(true));
+    assert_eq!(of_kid[0].args["outcome"]["abandoned"], json!(false));
 }
 
 #[tokio::test]
@@ -2550,7 +2598,8 @@ async fn a_parent_stopped_while_its_childs_frame_is_written_runs_nothing_of_the_
         .filter(|call| call.attempt == parent.attempt && call.op == "fail")
         .collect();
     assert_eq!(fail.len(), 1, "{ops:?}");
-    assert_eq!(fail[0].args["outcome"]["abandoned"], true);
+    // Nothing ran that it asked for.
+    assert_eq!(fail[0].args["outcome"]["abandoned"], false);
     assert_eq!(fail[0].args["outcome"]["error"], words::timeout(8_000));
     assert!(!ops.contains(&"release_child"), "{ops:?}");
     let of_child: Vec<&str> = calls

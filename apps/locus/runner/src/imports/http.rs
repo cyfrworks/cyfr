@@ -1619,9 +1619,6 @@ impl Watcher {
         let Some(end) = end else {
             return false;
         };
-        if end.in_doubt() {
-            host.doubts();
-        }
         if !self.ending.done.load(Ordering::SeqCst) {
             return false;
         }

@@ -51,7 +51,7 @@ use zeroize::Zeroizing;
 
 use super::bindings::cyfr::host::invoke::{self, Child};
 use super::{Error, Guest, Run, Ticket, args, ended, failed, refused, run_of};
-use crate::attempt::{Answer, Start};
+use crate::attempt::{Answer, Start, Told};
 use crate::budget;
 use crate::control::{Event, Meta};
 use crate::host::{Keyed, Outcome, Reading, nonce};
@@ -325,10 +325,13 @@ async fn run_child(
         answer: Some(answered),
         host: run.host.clone(),
     };
-    let answer = awaited.answer.as_mut().expect("the answer").await.ok();
+    let told = awaited.answer.as_mut().expect("the answer").await.ok();
     awaited.answer = None;
     guard.disarm();
-    Ok(match answer {
+    if told.as_ref().is_none_or(|told| told.in_doubt) {
+        run.host.doubts();
+    }
+    Ok(match told.map(|told| told.answer) {
         // The child's output moves into the guest's string, never copied.
         Some(Answer::Output(mut output)) => {
             String::from_utf8(std::mem::take(&mut *output)).map_err(|_| call_failed())
@@ -338,7 +341,6 @@ async fn run_child(
         // log (`wit/host.wit`'s `uncertain`).
         Some(Answer::Uncertain(message)) => {
             let host = &run.host;
-            host.doubts();
             host.note("a child whose effect is not known", || {
                 format!(
                     "{}'s child was stopped, its effect not known: {}",
@@ -484,7 +486,7 @@ impl Drop for Carried<'_> {
 /// A started child's answer while its call waits for it: dropped first,
 /// the call hands it to its attempt, which waits for it before it closes.
 struct Awaited {
-    answer: Option<tokio::sync::oneshot::Receiver<Answer>>,
+    answer: Option<tokio::sync::oneshot::Receiver<Told>>,
     host: Arc<crate::attempt::Host>,
 }
 

@@ -99,6 +99,11 @@ pub const SECURED_PLACES: usize = 7;
 /// release from a place; those wait only for each other.
 pub const MAX_GUEST_CALLS: usize = 48;
 
+/// The most fetches of one attempt that ended in doubt and are named: as many
+/// as CYFR tells of a run (`crates/opus/src/handlers/run.rs`), so that no
+/// number of failing requests keeps a close from being carried.
+pub const MAX_NAMED: usize = 64;
+
 /// The codes a service ends a fetch with, each with what it means
 /// (`runner_relay.json`'s `codes`); a `fetch_end` naming any other
 /// code ends it for the transport's own failure, which that code names.
@@ -1214,8 +1219,8 @@ fn read_headers(frame: &Fields<'_>, name: &str) -> Result<Vec<Header>, Fault> {
 /// piece after is granted back at once, and its end is still recorded. An
 /// attached fetch whose answer ended lost or uncertain leaves the channel
 /// doubtful until the runner's next subtree, which it is not given: what
-/// CYFR did is unknown (`idle`). An attempt's fetches that were not
-/// answered are named by `unseen` when it closes. A frame the codec refuses is answered with
+/// CYFR did is unknown (`idle`). An attempt's fetches that may or may
+/// not have been done are named by `in_doubt` when it closes. A frame the codec refuses is answered with
 /// a `close` naming its code; that, the service's own `close`, the stream's
 /// end or a failed write closes the relay: every call still waiting is
 /// answered as lost, every fetch still open ends `Ended::Closed`, and
@@ -1327,7 +1332,7 @@ enum Command {
     Abandon {
         re: u64,
     },
-    Unseen {
+    InDoubt {
         attempt: String,
         reply: tokio::sync::oneshot::Sender<Vec<String>>,
     },
@@ -1382,12 +1387,19 @@ pub enum Ended {
 }
 
 impl Ended {
-    /// Whether what the request did is not known: its answer was lost.
-    pub fn in_doubt(&self) -> bool {
+    /// Whether what a request did is known that ended so with no head before:
+    /// nothing, or that it was answered. One that was never connected did
+    /// nothing, and CYFR's own `error` frame says that its request did not go
+    /// out or was answered. Any other was sent, and may have been done.
+    fn is_known(&self) -> bool {
         match self {
-            Ended::Lost => true,
-            Ended::Code(code) => matches!(code.as_str(), "lost" | "uncertain"),
-            _ => false,
+            Ended::Whole | Ended::Failed { .. } => true,
+            Ended::Code(code)
+                if matches!(code.as_str(), "connect_timeout" | "response_too_large") =>
+            {
+                true
+            }
+            ended => crate::imports::http::nothing_done(ended),
         }
     }
 }
@@ -1419,6 +1431,12 @@ impl Inbox {
     /// The answer's status, once its head arrived.
     pub fn status(&self) -> Option<u16> {
         self.head.as_ref().map(|(status, _)| *status)
+    }
+
+    /// Whether what the request did is not known: none of its answer came,
+    /// and it has no end or one that leaves that open.
+    fn in_doubt(&self) -> bool {
+        self.head.is_none() && !self.end.as_ref().is_some_and(Ended::is_known)
     }
 }
 
@@ -1711,13 +1729,15 @@ impl Relay {
         answer.await.unwrap_or(Err(Unfetched::Closed))
     }
 
-    /// The fetches of `attempt` that were not answered, each by its call id
-    /// or, for a pinned one, its pin's id, in the order they were sent: what
-    /// each did is not known. One whose answer's head has arrived was
-    /// answered, however much of its body did. None once the relay is closed.
-    pub async fn unseen(&self, attempt: &str) -> Vec<String> {
+    /// The fetches of `attempt` that may or may not have been done, each by its
+    /// call id or, for a pinned one, its pin's id, in the order they were
+    /// sent: those that were sent and have no answer, whether or not they have
+    /// ended. One whose answer's head has arrived was answered, however much
+    /// of its body did. Of those that ended the first `MAX_NAMED` are named.
+    /// Asked once, as the attempt closes; none once the relay is closed.
+    pub async fn in_doubt(&self, attempt: &str) -> Vec<String> {
         let (reply, answer) = tokio::sync::oneshot::channel();
-        let command = Command::Unseen {
+        let command = Command::InDoubt {
             attempt: attempt.to_owned(),
             reply,
         };
@@ -1856,6 +1876,9 @@ struct Serving {
     root: String,
     waiting: BTreeMap<u64, Waiting>,
     owned: BTreeMap<u64, Owned>,
+    /// The fetches of each attempt that ended in doubt, by when they were
+    /// sent: the first `MAX_NAMED`.
+    ended: BTreeMap<String, BTreeMap<u64, String>>,
     /// An attached fetch of the subtree ended lost or uncertain.
     doubtful: bool,
     commands: tokio::sync::mpsc::UnboundedSender<Command>,
@@ -2176,25 +2199,36 @@ impl Serving {
             if inbox.end.is_some() {
                 return false;
             }
-            let doubtful = inbox.attached && ended.in_doubt();
+            let doubtful = inbox.attached
+                && matches!(&ended, Ended::Lost)
+                    | matches!(&ended, Ended::Code(code) if code == "lost" || code == "uncertain");
             inbox.end = Some(ended);
             doubtful
         });
         self.doubtful |= doubtful;
+        let in_doubt = owned
+            .shared
+            .inbox
+            .lock()
+            .expect("a fetch's inbox")
+            .in_doubt();
+        if in_doubt {
+            let ended = self.ended.entry(owned.attempt.clone()).or_default();
+            if ended.len() < MAX_NAMED {
+                ended.insert(re, owned.name.clone());
+            }
+        }
     }
 
-    // The names of `attempt`'s fetches of whose answer neither a head nor an
-    // end has arrived. An attached answer's own count, though the service's
-    // `fetch_end` follows them.
-    fn unseen(&self, attempt: &str) -> Vec<String> {
-        self.owned
-            .values()
-            .filter(|owned| {
-                let inbox = owned.shared.inbox.lock().expect("a fetch's inbox");
-                owned.attempt == attempt && inbox.head.is_none() && inbox.end.is_none()
-            })
-            .map(|owned| owned.name.clone())
-            .collect()
+    // The names of `attempt`'s fetches in doubt, those that have ended and
+    // those that have not in one reading, in the order they were sent.
+    fn in_doubt(&mut self, attempt: &str) -> Vec<String> {
+        let mut named = self.ended.remove(attempt).unwrap_or_default();
+        named.extend(self.owned.iter().filter_map(|(re, owned)| {
+            let inbox = owned.shared.inbox.lock().expect("a fetch's inbox");
+            (owned.attempt == attempt && inbox.in_doubt()).then(|| (*re, owned.name.clone()))
+        }));
+        named.into_values().collect()
     }
 
     // The service's end of the fetch `re`: its code, or none for an answer
@@ -2357,6 +2391,7 @@ async fn serve<R>(
         root: String::new(),
         waiting: BTreeMap::new(),
         owned: BTreeMap::new(),
+        ended: BTreeMap::new(),
         doubtful: false,
         commands,
         outbox,
@@ -2396,6 +2431,7 @@ async fn serve<R>(
                         Ok(())
                     }
                     Command::Retire { attempt } => {
+                        serving.ended.remove(&attempt);
                         if let Some(open) = serving.channel.as_mut() {
                             open.retire(&attempt);
                         }
@@ -2419,8 +2455,8 @@ async fn serve<R>(
                     }
                     Command::Credit { re, bytes } => serving.grant(re, bytes),
                     Command::Abandon { re } => serving.abandon(re),
-                    Command::Unseen { attempt, reply } => {
-                        let _ = reply.send(serving.unseen(&attempt));
+                    Command::InDoubt { attempt, reply } => {
+                        let _ = reply.send(serving.in_doubt(&attempt));
                         Ok(())
                     }
                 };
@@ -2513,7 +2549,7 @@ async fn serve<R>(
             Command::Fetch { reply, .. } => {
                 let _ = reply.send(Err(Unfetched::Closed));
             }
-            Command::Unseen { reply, .. } => {
+            Command::InDoubt { reply, .. } => {
                 let _ = reply.send(Vec::new());
             }
             Command::Credit { .. } | Command::Abandon { .. } => {}

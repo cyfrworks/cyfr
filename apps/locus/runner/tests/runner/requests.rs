@@ -311,6 +311,11 @@ fn sealed(fetch: &Value, job: &Job, seq: u64, kind: &str, plain: &[u8]) -> Vec<u
     support::seal_frame(job, call_id(fetch), seq, kind, plain)
 }
 
+/// The job, of `first`'s family, that `fetch` is of.
+fn of_fetch(fetch: &Value, first: &Job) -> Job {
+    first.of(fetch["attempt"].as_str().expect("an attempt"))
+}
+
 /// CYFR's whole answer to the attached `fetch`: `status`, `headers` and
 /// `body`, sealed for its call id.
 fn attached_answer(
@@ -2421,8 +2426,10 @@ fn a_run_whose_budget_ends_while_a_call_never_asked_again_waits_names_that_call_
 
 #[test]
 fn a_run_stopped_at_its_budget_failed_unless_something_it_asked_for_is_in_doubt() {
-    // Each run makes one request and then sleeps past its budget. A request answered, its body unread,
-    // or refused is in no doubt; one CYFR lost is, though it has ended.
+    // Each run makes one request and then sleeps past its budget. One that
+    // was answered, its body unread, or that did not go out is in no doubt;
+    // one that was sent and has no answer is, though it has ended, and is
+    // named.
     let head = |fetch: &Value, job: &Job| match fetch["call_id"].as_str() {
         Some(_) => {
             let head = json!({"status": 200, "headers": []}).to_string();
@@ -2433,30 +2440,50 @@ fn a_run_stopped_at_its_budget_failed_unless_something_it_asked_for_is_in_doubt(
         }
         None => vec![Upstream::Head(200, Vec::new(), b"one".to_vec())],
     };
-    let ends = |code| move |_: &Value, _: &Job| vec![Upstream::End(Some(code))];
+    let unsent = |fetch: &Value, job: &Job| {
+        let error = json!({"type": "request_failed", "message": "No."}).to_string();
+        vec![Upstream::Frame(sealed(
+            fetch,
+            job,
+            0,
+            "error",
+            error.as_bytes(),
+        ))]
+    };
     type Answers = Box<dyn Fn(&Value, &Job) -> Vec<Upstream> + Send>;
-    let cases: [(&str, Value, Answers, bool); 5] = [
-        ("answered", get(&at("/a")), Box::new(head), false),
+    let ends = |code| -> Answers { Box::new(move |_, _| vec![Upstream::End(Some(code))]) };
+    let (pinned, attached) = (get(&at("/a")), attached(&at("/a")));
+    let mut cases: Vec<(String, Value, Answers, bool)> = vec![
+        ("answered".into(), pinned.clone(), Box::new(head), false),
         (
-            "attached, answered",
-            attached(&at("/a")),
+            "attached, answered".into(),
+            attached.clone(),
             Box::new(head),
             false,
         ),
         (
-            "refused",
-            attached(&at("/a")),
-            Box::new(ends("method_blocked")),
+            "attached, not sent".into(),
+            attached.clone(),
+            Box::new(unsent),
             false,
         ),
-        ("lost", attached(&at("/a")), Box::new(ends("lost")), true),
-        (
-            "uncertain",
-            attached(&at("/a")),
-            Box::new(ends("uncertain")),
-            true,
-        ),
     ];
+    for (code, abandoned) in [
+        ("method_blocked", false),
+        ("connect_timeout", false),
+        ("response_too_large", false),
+        ("timeout", true),
+        ("http_error", true),
+        ("fetch_failed", true),
+        ("econnreset", true),
+        ("lost", true),
+        ("uncertain", true),
+    ] {
+        for op in [&pinned, &attached] {
+            let of = format!("{code} {}", op["fetch"]["connection"]);
+            cases.push((of, op.clone(), ends(code), abandoned));
+        }
+    }
     for (of, op, answers, abandoned) in cases {
         let mut service = Service::start();
         let mut job = in_turn(vec![
@@ -2470,10 +2497,68 @@ fn a_run_stopped_at_its_budget_failed_unless_something_it_asked_for_is_in_doubt(
         service.assign_fetching(
             &first,
             pinning(),
-            Box::new(move |fetch, job| answers(fetch, job)),
+            Box::new(move |fetch, job| answers(fetch, &of_fetch(fetch, job))),
         );
         assert_eq!(service.frame(SOON)["clean"], true, "{of}");
-        job.timeout_ms = 3_000;
+        job.timeout_ms = 2_000;
+        assign_next(&mut service, &first, &job);
+        let mut statuses = Vec::new();
+        let ended = loop {
+            let line = service.line(SOON);
+            if line["type"] != "event" {
+                break line;
+            }
+            if line["name"] == "http.request" {
+                statuses.push(line["metadata"]["status"].clone());
+            }
+        };
+        let status = if of.ends_with("answered") {
+            json!(200)
+        } else {
+            json!("error")
+        };
+        assert_eq!(statuses, [status], "{of}");
+        assert_eq!(ended["type"], "complete", "{of}: {ended}");
+        let fail = service.calls_of("fail");
+        assert_eq!(fail.len(), 1, "{of}: {:?}", service.ops());
+        let outcome = &fail[0].args["outcome"];
+        assert_eq!(outcome["error"], words::timeout(job.timeout_ms), "{of}");
+        let sent = &service.frames_of("fetch")[0];
+        let name = sent["call_id"].as_str().unwrap_or("pin_1");
+        let named = if abandoned {
+            json!([{"key": name, "op": "fetch"}])
+        } else {
+            json!([])
+        };
+        assert_eq!(outcome["uncertain"], named, "{of}");
+        assert_eq!(outcome["abandoned"], abandoned, "{of}");
+    }
+}
+
+#[test]
+fn a_request_that_is_lost_as_its_run_is_closed_is_in_doubt_whenever_that_comes() {
+    // Its end comes a little before the run's budget, with it and after it:
+    // the close reads what has ended and what has not at once, so it falls
+    // between no two looks.
+    for after in [1_900, 1_990, 2_000, 2_010, 2_100] {
+        let mut service = Service::start();
+        let first = Job::new(
+            PROBE,
+            &call("test:probe/api@0.1.0#echo", json!({"text": ""})),
+        );
+        service.assign_fetching(
+            &first,
+            pinning(),
+            Box::new(move |_fetch, _job| {
+                vec![
+                    Upstream::Later(Duration::from_millis(after)),
+                    Upstream::End(Some("lost")),
+                ]
+            }),
+        );
+        assert_eq!(service.frame(SOON)["clean"], true, "{after}");
+        let mut job = in_turn(vec![attached(&at("/a")), json!({"sleep": 60_000})]);
+        job.timeout_ms = 2_000;
         assign_next(&mut service, &first, &job);
         let ended = loop {
             let line = service.line(SOON);
@@ -2481,13 +2566,71 @@ fn a_run_stopped_at_its_budget_failed_unless_something_it_asked_for_is_in_doubt(
                 break line;
             }
         };
-        assert_eq!(ended["type"], "complete", "{of}: {ended}");
+        assert_eq!(ended["type"], "complete", "{after}: {ended}");
+        let name = service.frames_of("fetch")[0]["call_id"].clone();
         let fail = service.calls_of("fail");
-        assert_eq!(fail.len(), 1, "{of}: {:?}", service.ops());
+        assert_eq!(fail.len(), 1, "{after}: {:?}", service.ops());
         let outcome = &fail[0].args["outcome"];
-        assert_eq!(outcome["error"], words::timeout(job.timeout_ms), "{of}");
-        assert_eq!(outcome["uncertain"], json!([]), "{of}");
-        assert_eq!(outcome["abandoned"], abandoned, "{of}");
+        assert_eq!(
+            outcome["uncertain"],
+            json!([{"key": name, "op": "fetch"}]),
+            "{after}"
+        );
+        assert_eq!(outcome["abandoned"], true, "{after}");
+    }
+}
+
+#[test]
+fn a_run_that_waits_for_its_person_at_its_budget_failed_for_its_time() {
+    // What waits at a card was not done, so nothing of it is in doubt: a
+    // question of the run's own, and a request that is asked about first.
+    for op in [
+        json!({"ask": {"action": "send_it", "summary": "Send it", "operation": "{}"}}),
+        get(&at("/a")),
+        attached(&at("/a")),
+        json!({"read": "notes/a.txt"}),
+    ] {
+        let mut service = Service::start();
+        let first = Job::new(
+            PROBE,
+            &call("test:probe/api@0.1.0#echo", json!({"text": ""})),
+        );
+        service.assign_fetching(
+            &first,
+            Box::new(|call, job| match call.op.as_str() {
+                "question_ask" => Reply::Ok(json!({"pending": true})),
+                "egress_pin" | "storage" => {
+                    Reply::Error("asked", json!({"ask_no": call.args["ask_no"]}))
+                }
+                "question_wait" => Reply::Silent,
+                _ => standard(call, job),
+            }),
+            Box::new(|fetch, job| {
+                let job = &of_fetch(fetch, job);
+                let asked = json!({"v": 5, "error": "asked", "ask_no": fetch["ask_no"],
+                                   "call_id": fetch["call_id"]});
+                let refusal = support::answered_refusal(job, &asked, &support::Signed::default());
+                vec![refusal, Upstream::End(Some("refused"))]
+            }),
+        );
+        assert_eq!(service.frame(SOON)["clean"], true, "{op}");
+        let mut job = in_turn(vec![op.clone()]);
+        job.timeout_ms = 2_000;
+        assign_next(&mut service, &first, &job);
+        let ended = loop {
+            let line = service.line(SOON);
+            if line["type"] != "event" {
+                break line;
+            }
+        };
+        assert_eq!(ended["type"], "complete", "{op}: {ended}");
+        assert_eq!(service.calls_of("question_wait").len(), 1, "{op}");
+        let fail = service.calls_of("fail");
+        assert_eq!(fail.len(), 1, "{op}: {:?}", service.ops());
+        let outcome = &fail[0].args["outcome"];
+        assert_eq!(outcome["error"], words::timeout(job.timeout_ms), "{op}");
+        assert_eq!(outcome["uncertain"], json!([]), "{op}");
+        assert_eq!(outcome["abandoned"], false, "{op}");
     }
 }
 
