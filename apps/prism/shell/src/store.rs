@@ -2,8 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What the device keeps between one start of the program and the next: the
-//! account, the homes and their certificates, and a sign-in that waits for
-//! its return. A key is none of it (`prism-platform`).
+//! account, the homes and what each calls the device, and a sign-in that waits
+//! for its return. A key is none of it (`prism-platform`).
 
 use prism_host::prima::identity::grammar::Address;
 use prism_host::signin::{Account, Pending};

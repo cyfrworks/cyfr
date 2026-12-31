@@ -86,7 +86,7 @@ impl Page {
         };
         let allowed = match scheme {
             "https" => true,
-            "http" => matches!(host, "localhost" | "127.0.0.1" | "[::1]"),
+            "http" => is_this_computer(host),
             _ => false,
         };
         (port_reads && allowed).then(|| Self {
@@ -119,6 +119,12 @@ impl Page {
             (_, _) => None,
         }
     }
+}
+
+/// Whether `host` is this computer, by a name that is never anybody else's
+/// (RFC 6761): only there does anything go without TLS.
+pub fn is_this_computer(host: &str) -> bool {
+    matches!(host, "localhost" | "127.0.0.1" | "[::1]") || host.ends_with(".localhost")
 }
 
 /// A host by its name or its IPv4 address.
