@@ -36,6 +36,9 @@ import { FakeKernel, refusal } from "./home.ts";
 import { later } from "./canvas.ts";
 import { Page, comesToFront, happens, page, settle } from "./page.ts";
 
+/** What a terminal that was opened at 1 is watched by. */
+const WATCH = `Watch the one opened ${when(1)}`;
+
 /** What a thread's page asks of the list above it, where nothing is asked. */
 const update = async () => {};
 
@@ -2400,7 +2403,7 @@ test("below a program's terminal stand the hosts it did not reach, when and why,
     await turns();
   };
   const { made, kernel, held, terminal, end } = await bounded([]);
-  made.button("Watch s1").click();
+  made.button(WATCH).click();
   await turns();
   assert.equal(refusedOf(terminal).hidden, true);
   held.refused = [CRATES, OLD_ONLY];
@@ -2453,7 +2456,7 @@ test("a terminal that was left, or whose page was, asks no more what its program
   at.mock.timers.enable({ apis: ["setTimeout"] });
   for (const leaves of [(terminal: Page) => terminal.button("Stop watching").click(), (_: Page, end: () => void) => end()]) {
     const { made, kernel, terminal, end } = await bounded([CRATES]);
-    made.button("Watch s1").click();
+    made.button(WATCH).click();
     await turns();
     const before = asksOf(kernel);
     assert.equal(before, 1);
@@ -2469,7 +2472,7 @@ test("a program that may reach every public host is asked for none it did not re
   at.mock.timers.enable({ apis: ["setTimeout"] });
   const { made, kernel, end } = await bounded([], { hosts: undefined });
   assert.throws(() => made.button("Hosts it did not reach"));
-  made.button("Watch s1").click();
+  made.button(WATCH).click();
   at.mock.timers.tick(20_000);
   await turns();
   assert.equal(asksOf(kernel), 0);
@@ -2480,7 +2483,7 @@ test("what a program of the same name was refused is none of a terminal's before
   at.mock.timers.enable({ apis: ["setTimeout"] });
   const another = { host: "other.example", reason: "not_named", at: 5 };
   const { made, kernel, held, terminal, end } = await bounded([CRATES]);
-  made.button("Watch s1").click();
+  made.button(WATCH).click();
   await turns();
   const old = refusedOf(terminal).button("Let it reach this");
   // Elsewhere it is made anew under its name, and was refused another host.
@@ -2590,7 +2593,7 @@ test("a home that answers slowly is asked once at a time, and what its program w
   };
   kernel.answers["program.refusals"] = () => new Promise((done) => asked.push(() => done({ refusals: { revision: 3, refusals: held.refused } })));
   const hosts = () => refusedOf(terminal).classed("row").map((row) => row.tagged("code")[0]?.textContent);
-  made.button("Watch s1").click();
+  made.button(WATCH).click();
   await turns();
   await waits(60_000);
   assert.deepEqual([asksOf(kernel), asked.length], [1, 1]);
@@ -2616,7 +2619,7 @@ test("a home that answers slowly is asked once at a time, and what its program w
   await waits(60_000);
   assert.equal(asksOf(kernel), last);
   // One that is left while it waits begins none after it.
-  made.button("Watch s1").click();
+  made.button(WATCH).click();
   await turns();
   terminal.button("Stop watching").click();
   const waited = at.mock.method(globalThis, "setTimeout");
@@ -3118,7 +3121,7 @@ test("a folder that is emptied late takes no terminal that is typed at meanwhile
     await twice(made, "Empty its folder");
   };
   await asks();
-  made.button("Watch s9").click();
+  made.button(WATCH).click();
   (below().tagged("input")[0] as Page).value = "make al";
   empties();
   await settle();
@@ -3241,16 +3244,16 @@ test("what runs of a program at no terminal is ended from its row, and what a to
   const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program] } }, "program.session": { done: { session: "s1" } }, "program.errors": { said: { program: "tools", at: 1, text: "boom: no such file" } } });
   const view = automation(on);
   const made = await shown(view);
-  await twice(made, "End s1");
+  await twice(made, `End the one opened ${when(1)} (1 of 2)`);
   assert.deepEqual(kernel.asked("program.session"), [{ program: "tools", act: { close: { session: "s1" } } }]);
-  assert.ok(made.button("Watch s2"));
-  assert.throws(() => made.button("Watch s1"));
+  assert.ok(made.button(`${WATCH} (2 of 2)`));
+  assert.throws(() => made.button(`${WATCH} (1 of 2)`));
   made.button("What it wrote as it ended").click();
   await settle();
   assert.equal(made.classed("terminal")[0]?.tagged("pre")[0]?.textContent, "boom: no such file");
   // What cannot be closed says so beside its button.
   kernel.answers["program.session"] = refusal("session_ended", "The session has ended.");
-  made.button("Watch s2").click();
+  made.button(`${WATCH} (2 of 2)`).click();
   made.button("Close this terminal").click();
   await settle();
   assert.equal(made.classed("terminal")[0]?.classed("trouble")[0]?.textContent, "The session has ended.");
@@ -3311,9 +3314,9 @@ test("what is answered late of one program leaves alone what is looked at since"
   const view = automation(on);
   const made = await shown(view);
   const says = () => made.classed("terminal")[0]?.classed("log")[0]?.getAttribute("aria-label");
-  made.button("Watch s1").click();
+  made.button(`${WATCH} (1 of 2)`).click();
   made.button("Close this terminal").click();
-  made.button("Watch s2").click();
+  made.button(`${WATCH} (2 of 2)`).click();
   answers({ done: { session: "s1" } });
   await settle();
   assert.equal(says(), "What tools writes");
@@ -3330,7 +3333,7 @@ test("what is answered late of one program leaves alone what is looked at since"
   assert.match(made.classed("terminal")[0]?.textContent ?? "", /could not be looked through .* They are shown to nobody\./);
   assert.equal(kernel.asked("program.list").length, reads + 1);
   made.button("What it wrote as it ended").click();
-  made.button("Watch s1").click();
+  made.button(`${WATCH} (1 of 2)`).click();
   answers({ withheld: { program: "tools", at: 1, bytes: 26 } });
   await settle();
   assert.equal(says(), "What tools writes");

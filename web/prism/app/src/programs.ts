@@ -13,7 +13,7 @@ import { reading } from "./reading.ts";
 import { type Column, type NamedWords, type Picks, type Row, has, named, rows } from "./rows.ts";
 import { Stored, UNREAD, fitting, goesTo, hostOf, listed, misfit } from "./settings/credentials.ts";
 import { written } from "./written.ts";
-import type { Choice } from "../../shared/src/names.ts";
+import { type Choice, apart } from "../../shared/src/names.ts";
 
 /** Where each provider is asked, unless its key is one of another address, and where in a request it reads a key (`Provider::placed`). */
 const PROVIDERS: Record<string, { url: string; placement: string }> = {
@@ -169,8 +169,8 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   // What was asked for and opens after that is shown nowhere.
   ends.push(() => (turn(), close()));
   const ways: [string, string][] = [["terminal", "At its terminal"], ["mcp", "A server of tools"], ["brain", "What your Aqua thinks with"]];
-  /** Ends a session of a program that is at no terminal. */
-  const ending = (program: string, session: string, again: () => unknown) => sure(`End ${session}`, async () => {
+  /** Ends a session of a program that is at no terminal, which was opened `at`. */
+  const ending = (program: string, session: string, at: string, again: () => unknown) => sure(`End the one opened ${at}`, async () => {
     if (await page.does(() => kernel.call("program.session", { program, act: { close: { session } } }))) again();
   });
   /** What a server of tools wrote of its errors, as its own words. */
@@ -313,13 +313,17 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       if (hosts) everywhere.delete(name);
       else everywhere.set(name, revision);
       const [thinks, kept] = [way === "brain", "kept" in folder];
+      const openedAt = new Map(apart(sessions.map(({ session, opened_at }) => [session, when(opened_at)]), [], (at) => at));
       return row(
         name,
         metadata(way ? ways.find(([of]) => of === way)?.[1] : "Can no longer be used. You can remove it.", el("code", {}, command), `${sessions.length} open`, ended[0] && `Last ended: ${ended[0].reason}`, thinks && !kept && "It keeps no folder, so nothing can be installed in it and no sign-in stays. Change it to keep one."),
         thinks && kept && installs(name, revision, again),
         thinks && kept && opens(name, "Sign in", { sign_in: revision }),
         way && way !== "mcp" && opens(name, "Open a terminal"),
-        ...sessions.map(({ session, way: used }) => (used === "terminal" ? button(`Watch ${session}`, () => watch(name, session, revision)) : ending(name, session, again))),
+        ...sessions.map(({ session, way: used }) => {
+          const at = openedAt.get(session) ?? "";
+          return used === "terminal" ? button(`Watch the one opened ${at}`, () => watch(name, session, revision)) : ending(name, session, at, again);
+        }),
         way === "mcp" && ended.length > 0 && button("What it wrote as it ended", () => wrote(name)),
         way && kept && button("Its folder", () => keeps(name)),
         way && hosts && button("Hosts it did not reach", () => missed(name)),
