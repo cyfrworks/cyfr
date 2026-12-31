@@ -254,6 +254,8 @@ export function workspace(transport: Transport): void {
     // Its number stands apart from its words, which a low strip leaves out.
     const [count, says] = [`${cardsWait}`, cardsWait === 1 ? "1 card waiting" : `${cardsWait} cards waiting`];
     waits.replaceChildren(symbol("waiting"), el("span", {}, count, el("span", {}, says.slice(count.length))));
+    // Its sentence is its name whatever of it is drawn, to whoever hears the page and to whoever points at it.
+    for (const name of ["aria-label", "title"]) waits.setAttribute(name, says);
   }
 
   /** Whether the page of the forms at `place` is the one that is shown. */

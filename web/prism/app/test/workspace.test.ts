@@ -128,6 +128,12 @@ test("where the host has no bar of its own the strip has the ways to Security, t
   app.tells({ t: "sys_state", open: false, waiting: 1 });
   assert.deepEqual(ways(app).map((made) => made.textContent), ["SecurityYour CYFRs", "1 card waiting"]);
   app.tells({ t: "sys_state", open: false, waiting: 2 });
+  // Its whole sentence is its name, whatever a low strip draws of it: a word that is not drawn names nothing.
+  const names = () => ["textContent", "aria-label", "title"].map((name) => (name === "textContent" ? app.body.classed("host-waits")[0]?.textContent : app.body.classed("host-waits")[0]?.getAttribute(name)));
+  assert.deepEqual(names(), ["2 cards waiting", "2 cards waiting", "2 cards waiting"]);
+  app.tells({ t: "sys_state", open: false, waiting: 1 });
+  assert.deepEqual(names(), ["1 card waiting", "1 card waiting", "1 card waiting"]);
+  app.tells({ t: "sys_state", open: false, waiting: 2 });
   await app.press("2 cards waiting");
   assert.deepEqual(asked(app).at(-1), { t: "host", act: "cards" });
   app.tells({ t: "sys_state", open: false, waiting: 0 });

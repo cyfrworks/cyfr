@@ -698,7 +698,9 @@ export class Threads {
     // What is unread in a thread that is not shown is said at the way to it: further down, or among the others.
     const hidden = [...this.#unread.values()].filter(({ thread }) => this.#isNews(thread) && thread !== today && !own.some(({ id }) => id === thread) && !sits.includes(thread));
     if (more) marks(more, hidden.some(({ archived }) => archived === this.#archived));
-    this.#put.replaceChildren(symbol("stored"), this.#archived ? "Show those in use" : "Show those put away");
+    const shows = this.#archived ? "Show those in use" : "Show those put away";
+    this.#put.replaceChildren(symbol("stored"), shows);
+    this.#put.setAttribute("title", shows);
     marks(this.#put, hidden.some(({ archived }) => archived !== this.#archived));
     const isAny = [...this.#unread.keys()].some((thread) => this.#isNews(thread));
     if (isAny !== this.#isAny) {
@@ -784,7 +786,7 @@ export class Threads {
     });
     begin.classList.add("primary");
     const folded = floating(el("details", { class: "form new-thread" },
-      el("summary", {}, symbol("plus"), "Begin a thread"),
+      el("summary", { title: "Begin a thread" }, symbol("plus"), "Begin a thread"),
       el("div", { class: "form-panel", tabindex: "-1" }, el("label", {}, el("span", {}, "Thread type"), kind), titleField, crewField, oneField, severalField, trouble, begin),
     ));
     offersPeople(this.#ground, others, folded);
