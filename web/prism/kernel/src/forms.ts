@@ -191,6 +191,8 @@ export interface Host {
   shown(): void;
   /** Writes text to the clipboard, within the press that asked for it. */
   copy(text: string): Promise<void>;
+  /** Something was done here for its person that nothing was signed for: the application may show what was there before. */
+  changed(): void;
 }
 
 export class Forms {
@@ -205,6 +207,8 @@ export class Forms {
   /** Which CYFR asks, and of which account: the kernel's own line, above whatever a form says. */
   readonly whose = el("div", { class: "whose", id: "form-whose", role: "status" });
   readonly guard: Guard;
+  /** Says that something was done here that nothing was signed for. */
+  readonly changed: () => void;
   /** The form that is open, and who waits to hear how it ends. What a form began is finished only while it is this one. */
   #open: { form: HTMLFormElement; resolve(filled: Filled): void; says: boolean; kept?: true } | undefined;
   /** What stands there of something that is at work, and stays until that has ended: whether it is a publication, and whether the home is out of reach. */
@@ -213,7 +217,7 @@ export class Forms {
   readonly #host: Host;
 
   constructor(confirmations: Confirmations, asked: () => boolean, guard: Guard, host: Host) {
-    [this.#confirmations, this.asked, this.guard, this.#host] = [confirmations, asked, guard, host];
+    [this.#confirmations, this.asked, this.guard, this.#host, this.changed] = [confirmations, asked, guard, host, () => host.changed()];
     // A browser says a form closed after the fact: by then another may be open, and this is not its end.
     // A second Escape closes a dialog whatever its page says: the word that something is at work comes straight back.
     this.dialog.addEventListener("close", () => void (this.dialog.open || (this.#works ? this.works(this.#works) : this.#keeps() ? this.dialog.showModal() : this.end())));
@@ -670,7 +674,9 @@ export class Forms {
     let invited: Outcome | undefined;
     const send = async () => (invited = await this.#confirmations.call("invitation.create", { label: label.value.trim() }));
     const { state } = await this.ask("Invite someone", `You get a link to send them. ${ONE}`, [field("Who it is for", label)], send);
-    if (state === "done" && invited) this.done({ op: "invitation.create", args: {}, idem: "" }, invited);
+    if (state !== "done" || !invited) return;
+    this.changed();
+    this.done({ op: "invitation.create", args: {}, idem: "" }, invited);
   }
 
   /** Shows a page of the kernel's own with `fields` in it, which `submit` sends where there is anything to send, and resolves to how it ended. `next` is what there is to do after it. Where whoever asked for it calls it off (`called`), it closes. */

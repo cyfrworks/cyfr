@@ -122,6 +122,8 @@ export class Guard {
   #writing: EventTarget | null | undefined;
   /** The window did not have the focus when the guard last looked. */
   #away = false;
+  /** Hears whenever something begins to be held back, or the line comes to say who is signed in. That the guard's time is over is told to nobody. */
+  shows: () => void = () => {};
   readonly #now: () => number;
 
   constructor(now: () => number) {
@@ -132,16 +134,23 @@ export class Guard {
   arm(): void {
     this.#until = this.#now() + GUARD_MS;
     this.#press = this.#up = undefined;
+    this.shows();
   }
 
   /** The line says who is signed in, or says it no more. All waits anew as it comes to say it: what was read before is not what is pressed for. */
   sure(is: boolean): void {
     if (is) this.arm();
     this.#sure = is;
+    this.shows();
   }
 
   get holds(): boolean {
     return this.#now() < this.#until;
+  }
+
+  /** What is held back now, by what it waits for: a press of it does nothing yet. */
+  get held(): Waits[] {
+    return this.holds ? ["guard", "all"] : this.#sure ? [] : ["all"];
   }
 
   /**
@@ -257,6 +266,7 @@ export class Guard {
       else event.preventDefault();
     };
     this.#pressed.set(within, { control, waits });
+    control.setAttribute("data-waits", waits);
     control.addEventListener("click", heard);
     if (control.tagName.toLowerCase() === "a") control.addEventListener("auxclick", heard);
     return control;

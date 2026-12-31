@@ -71,6 +71,9 @@ label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 
 label.check { display: flex; align-items: baseline; gap: 8px; }
 input, select, textarea, button { font: inherit; color: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--ground); }
 button { cursor: pointer; }
+/* What a press does nothing to yet looks so, and comes to be itself as its wait ends. */
+[data-waits] { transition: opacity 120ms; }
+[data-held~="guard"] [data-waits="guard"], [data-held~="all"] [data-waits="all"] { opacity: 0.45; cursor: default; transition: none; }
 aside a, main a, button.approve { background: var(--accent); color: light-dark(#ffffff, #10131a); }
 button.approve { border-color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

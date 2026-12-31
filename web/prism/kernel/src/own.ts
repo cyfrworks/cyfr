@@ -65,7 +65,10 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
         does.disabled = false;
         // What it says now moves the rows beneath it under the pointer.
         forms.guard.arm();
-        if (!("refusal" in outcome)) made.replaceChildren(el("p", {}, `${called}: done.`));
+        if (!("refusal" in outcome)) {
+          made.replaceChildren(el("p", {}, `${called}: done.`));
+          forms.changed();
+        }
         // A change to sign for is asked by the home's card, over this page.
         else if (outcome.refusal.class !== "confirmation_required") forms.status.textContent = outcome.refusal.message;
       }, takes);

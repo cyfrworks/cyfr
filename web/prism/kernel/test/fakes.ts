@@ -357,6 +357,10 @@ export class FakeElement {
     this.#document.activeElement = this;
   }
 
+  blur(): void {
+    if (this.#document.activeElement === this) this.#document.activeElement = undefined;
+  }
+
   /** Opens it as a browser does a long one: scrolled to its end, where what it gives the focus is. */
   showModal(): void {
     this.shows++;

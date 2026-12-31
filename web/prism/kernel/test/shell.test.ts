@@ -2367,3 +2367,287 @@ test("a refused call is handed over once the last of the kernel's dialogs has cl
     k.end();
   });
 });
+
+/** What the application is given of what was not sent, in the first word it hears. */
+async function givenBack(kernel: Awaited<ReturnType<typeof document_>>) {
+  const app = application(kernel);
+  await until(() => app.messages.length > 0);
+  return app.messages[0]?.draft;
+}
+
+test("what was written and not sent is there again after a visit to the account's pages, a reload and an update of the home, in the session it was written in", async () => {
+  const store = new FakeStore();
+  const words = JSON.stringify([[THREAD, "Half a thought", false]]);
+  const first = await document_({ store });
+  first.home.greet();
+  application(first).send({ t: "draft", draft: words });
+  await until(() => store.getItem("cyfr.draft") !== null);
+  assert.deepEqual(JSON.parse(store.getItem("cyfr.draft") ?? ""), { session_id: SESSION, draft: words });
+  // A lost connection takes nothing of it.
+  first.home.last.heard.close();
+  first.clock.advance(250);
+  first.home.greet();
+  assert.notEqual(store.getItem("cyfr.draft"), null);
+  // The home comes back as another release, and its page is opened anew.
+  first.home.last.heard.close();
+  first.clock.advance(500);
+  first.home.last.heard.open();
+  first.home.say(another);
+  assert.deepEqual(first.left, ["/"]);
+
+  const second = await document_({ store });
+  second.home.greet();
+  assert.equal(await givenBack(second), words);
+  // Back from the account's pages, with something signed.
+  store.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card: CARD, revision: 1 }));
+  const third = await document_({ store, page: "/login", fragment: "c2lnbmVk" });
+  third.home.greet();
+  assert.equal(await givenBack(third), words);
+  third.end();
+});
+
+test("what was written and not sent is kept no longer than that: not once it is sent, not after its session, and not for another", async () => {
+  const words = JSON.stringify([[THREAD, "Half a thought", false]]);
+  const written = async (store: FakeStore) => {
+    const kernel = await document_({ store });
+    kernel.home.greet();
+    const app = application(kernel);
+    app.send({ t: "draft", draft: words });
+    await until(() => store.getItem("cyfr.draft") !== null);
+    return { kernel, app };
+  };
+  const sent = new FakeStore();
+  const { kernel, app } = await written(sent);
+  app.send({ t: "draft", draft: "" });
+  await until(() => sent.getItem("cyfr.draft") === null);
+  kernel.end();
+  // The session ends in this tab.
+  const ended = new FakeStore();
+  (await written(ended)).kernel.home.say({ t: "revoke", reason: "ended" });
+  assert.equal(ended.getItem("cyfr.draft"), null);
+  // It ended while the tab was at another page: nobody is signed in there now, or somebody else is.
+  for (const greets of [(home: FakeHome) => nobody({ home } as Awaited<ReturnType<typeof document_>>), (home: FakeHome) => home.greet("app1", "act_1", OTHER)]) {
+    const store = new FakeStore();
+    await written(store);
+    const next = await document_({ store });
+    greets(next.home);
+    assert.equal(store.getItem("cyfr.draft"), null);
+    if (next.frames().length > 0) assert.equal(await givenBack(next), undefined);
+    next.end();
+  }
+  // Another session takes the place of the one there was, on the page as it stands.
+  const store = new FakeStore();
+  const { kernel: page } = await written(store);
+  page.home.last.heard.close();
+  page.clock.advance(250);
+  page.home.greet("app1", "act_1", OTHER);
+  assert.deepEqual([store.getItem("cyfr.draft"), await givenBack(page)], [null, undefined]);
+  page.end();
+});
+
+test("a tab with no room for what was written keeps nothing older in its place, and what is typed into a form of the kernel's is in no tab's storage", async () => {
+  const store = new FakeStore();
+  const kernel = await document_({ store });
+  kernel.home.greet();
+  const app = application(kernel);
+  app.send({ t: "draft", draft: "older" });
+  await until(() => store.getItem("cyfr.draft") !== null);
+  const { setItem } = store;
+  store.setItem = () => {
+    throw new DOMException("No room.", "QuotaExceededError");
+  };
+  app.send({ t: "draft", draft: "newer" });
+  await until(() => store.getItem("cyfr.draft") === null);
+  store.setItem = setItem;
+  app.send({ t: "host", id: 1, act: "secret_form" });
+  await until(() => kernel.form.open);
+  for (const field of kernel.form.querySelectorAll("input")) {
+    field.value = "not-a-real-key";
+    field.dispatch("input");
+  }
+  assert.equal(JSON.stringify([...store.held.values()]).includes("not-a-real-key"), false);
+  kernel.form.querySelectorAll("button")[0]?.click();
+  // The application that is loaded after the form has the newest words all the same.
+  await until(() => kernel.frames().length === 1);
+  assert.equal(await givenBack(kernel), "newer");
+  kernel.end();
+});
+
+test("cards whose stream ended are read again while the session goes on, later each time it ends, and soon again once one has stood", async () => {
+  const kernel = await document_();
+  kernel.home.greet();
+  const subs = () => kernel.home.sent.filter(({ t, stream }) => t === "sub" && stream === "system.cards").length;
+  const ends = () => kernel.home.say({ t: "end", id: kernel.reading("system.cards"), reason: "ended" });
+  /** Time passes with the home there, which says so. */
+  const passes = (ms: number) => {
+    for (let left = ms; left > 0; left -= 1_000) (kernel.clock.advance(Math.min(left, 1_000)), kernel.home.say({ t: "ping" }));
+  };
+  kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: line });
+  let read = 1;
+  for (const wait of [1_000, 5_000, 30_000, 30_000]) {
+    ends();
+    assert.deepEqual([subs(), kernel.system.open], [read, false]);
+    passes(wait - 1);
+    assert.equal(subs(), read, `not before ${wait} ms`);
+    passes(1);
+    assert.equal(subs(), ++read, `after ${wait} ms`);
+    // What waits is asked, though its stream had ended before.
+    kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: line });
+    assert.equal(kernel.system.open, true);
+  }
+  passes(60_000);
+  ends();
+  passes(1_000);
+  assert.equal(subs(), ++read);
+  // With the session over, nothing is read again.
+  ends();
+  const over = kernel.home.sent.length;
+  kernel.home.say({ t: "revoke", reason: "ended" });
+  kernel.clock.advance(60_000);
+  assert.deepEqual([kernel.home.sockets.length, kernel.home.sent.length], [1, over]);
+});
+
+test("what a press does nothing to yet is marked so, by what it waits for, and no longer once it is taken", async () => {
+  const kernel = await document_();
+  kernel.home.who = undefined;
+  kernel.home.greet();
+  const says = () => kernel.home.say({ t: "ret", id: kernel.home.sent.findLast(({ op }) => op === "athanor.get")?.id, ok: { athanor: SAM } });
+  const held = () => (globalThis.document as unknown as FakeDocument).body.getAttribute("data-held");
+  const settled = () => kernel.home.sent.filter(({ op }) => op === "system.settle").length;
+  kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: line });
+  const keys = () => kernel.system.querySelectorAll("button").filter((made) => made.getAttribute("data-waits") !== "nothing").map((made) => [made.textContent, made.getAttribute("data-waits")]);
+  assert.deepEqual([keys(), held()], [[["Deny", "guard"], ["Allow once", "all"], ["Later", "guard"]], "guard all"]);
+  // The card has stood: a no is taken. A yes waits until the line says who is signed in, and its guard after that.
+  kernel.clock.advance(GUARD_MS);
+  assert.equal(held(), "all");
+  says();
+  await settle();
+  assert.equal(held(), "guard all");
+  kernel.clock.advance(GUARD_MS - 1);
+  assert.equal(held(), "guard all");
+  kernel.system.querySelectorAll("button").find((made) => made.textContent === "Allow once")?.click();
+  assert.equal(settled(), 0);
+  // The mark goes with the kernel's next look, and never before a press is taken.
+  kernel.clock.advance(50);
+  assert.equal(held(), "");
+  // Whatever moves the page holds all back again, and says so in that step.
+  kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 2, data: { ...line, revision: 2 } });
+  assert.equal(held(), "guard all");
+  kernel.end();
+  // The styles dim what the mark holds back, and nothing else.
+  const css = readFileSync(new URL("../src/kernel.css", import.meta.url), "utf8");
+  assert.deepEqual([...css.matchAll(/\[data-held~="(\w+)"\] \[data-waits="(\w+)"\]/g)].map(([, holds, waits]) => [holds, waits]), [["guard", "guard"], ["all", "all"]]);
+});
+
+test("the question in the bar has the keys: Cancel has the focus as it comes, Escape is Cancel, and the application has the focus again however it ends", async () => {
+  const kernel = await document_();
+  kernel.home.greet();
+  const app = application(kernel);
+  const page = globalThis.document as unknown as FakeDocument;
+  const frame = kernel.stage.elements[0] as FakeElement;
+  const bar = kernel.header.querySelectorAll("aside")[0] as FakeElement;
+  let id = 0;
+  const asks = async () => {
+    page.activeElement = frame;
+    app.send({ t: "host", id: ++id, act: "copy", arg: "Example" });
+    await until(() => !bar.hidden);
+    assert.deepEqual([page.activeElement?.textContent, bar.contains(page.activeElement)], ["Cancel", true]);
+  };
+  const said = async () => {
+    await until(() => app.replies().length === id);
+    return [app.replies().at(-1)?.ok, bar.hidden, page.activeElement === frame];
+  };
+  await asks();
+  // Escape that is still down from before the question came is not meant for it.
+  bar.dispatch("keydown", { key: "Escape", repeat: true });
+  assert.equal(bar.hidden, false);
+  bar.dispatch("keydown", { key: "Escape", repeat: false });
+  assert.deepEqual(await said(), [{ cancelled: {} }, true, true]);
+  // The same from its other key, and by a press of either.
+  await asks();
+  page.activeElement = bar.querySelectorAll("button").at(-1);
+  bar.dispatch("keydown", { key: "Escape", repeat: false });
+  assert.deepEqual(await said(), [{ cancelled: {} }, true, true]);
+  await asks();
+  bar.querySelectorAll("button")[0]?.click();
+  assert.deepEqual(await said(), [{ cancelled: {} }, true, true]);
+  await asks();
+  kernel.clock.advance(GUARD_MS);
+  bar.querySelectorAll("button").at(-1)?.click();
+  assert.deepEqual([await said(), kernel.copied], [[{ copied: {} }, true, true], ["Example"]]);
+  // A card that came over the question keeps the focus as the question is taken back.
+  app.send({ t: "host", id: ++id, act: "copy", arg: "Example" });
+  await until(() => !bar.hidden);
+  kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: line });
+  app.send({ t: "cancel", id });
+  await until(() => bar.hidden);
+  assert.equal(kernel.system.contains(page.activeElement), true);
+  kernel.end();
+});
+
+test("the application is told once, as the last of the kernel's pages closes, that something was done there, and nothing where nothing was", async () => {
+  const kernel = await document_();
+  kernel.home.greet();
+  const app = application(kernel);
+  await until(() => app.messages.length > 0);
+  const READS: Record<string, Json> = {
+    "pairing.waiting": { waiting: { devices: [] } },
+    "session.list": { listed: { more: false, devices: [], sessions: [] } },
+    "vault.list": { entries: { entries: [], more: false } },
+    "channel.list": { channels: { channels: [{ channel: fixtureId("std", 1), platform: "discord", state: "active", allow_once: false, chat: "general" }], more: false } },
+    "schedule.list": { schedules: { schedules: [] } },
+    "feed.list": { feeds: { feeds: [] } },
+    "webhook.list": { webhooks: { webhooks: [] } },
+    "system.answers": { answers: { answers: [], more: false } },
+    "channel.update": { done: {} },
+    "invitation.create": { invited: { invitation: "i", code: "A".repeat(43), expires_at: 1 } },
+  };
+  let read = kernel.home.sent.length;
+  const answers = async () => {
+    await settle();
+    for (; read < kernel.home.sent.length; await settle()) for (const { t, id, op } of kernel.home.sent.slice(read, (read = kernel.home.sent.length))) if (t === "call" && READS[op]) kernel.home.say({ t: "ret", id, ok: READS[op] });
+  };
+  const press = async (label: string) => {
+    kernel.clock.advance(GUARD_MS);
+    kernel.form.querySelectorAll("button").find((made) => made.textContent === label)?.click();
+    await answers();
+  };
+  const opens = async () => {
+    kernel.header.querySelectorAll("button").find((made) => made.textContent === "Security")?.click();
+    await answers();
+    assert.equal(kernel.form.open, true);
+  };
+  /** How often it was told, once what it was told before that came. */
+  const told = async () => {
+    const was = app.messages.length;
+    app.send({ t: "op", id: ++asked_, op: "system.settle", args: {}, idem: "k" });
+    await until(() => app.messages.slice(was).some(({ msg }) => msg?.t === "ret"));
+    return app.messages.filter(({ signed }) => signed === true).length;
+  };
+  let asked_ = 0;
+  // Opened and closed, it changed nothing.
+  await opens();
+  await press("Close");
+  assert.deepEqual([kernel.form.open, await told()], [false, 0]);
+  // Something is done, and more: it is told as the page closes, once.
+  await opens();
+  await press("Pause");
+  await press("Let it allow once");
+  assert.equal(await told(), 0);
+  await press("Close");
+  assert.equal(await told(), 1);
+  // An invitation, whose link stands until its person closes it.
+  await opens();
+  await press("Invite someone");
+  (kernel.form.querySelectorAll("input")[0] as FakeElement).value = "Sam";
+  await press("Continue");
+  assert.deepEqual([kernel.form.querySelectorAll("h2")[0]?.textContent, await told()], ["Send them this link", 1]);
+  await press("Close");
+  assert.equal(await told(), 2);
+  // One that was let go of is none.
+  await opens();
+  await press("Invite someone");
+  await press("Cancel");
+  assert.equal(await told(), 2);
+  kernel.end();
+});
