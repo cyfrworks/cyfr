@@ -308,10 +308,14 @@ func TestConnectionsAreSharedOut(t *testing.T) {
 // At an endpoint that takes eight connections, a peer that has as many as one
 // may has its next closed and another is served. Once the two have all that
 // peers may, a request is answered that there is no more, and the control
-// channel opens all the same. What ends makes room again.
+// channel opens all the same. What ends makes room again, once the endpoint
+// counts it no more, however long that is after it ended here.
 func TestPeersLeaveRoomAtTheEndpoint(t *testing.T) {
 	t.Parallel()
-	r := startWith(t, realClock{}, func(r *rig) { r.ep.takes(8) })
+	r := startWith(t, realClock{}, func(r *rig) {
+		r.ep.takes(8)
+		r.ep.lingers = 100 * time.Millisecond
+	})
 	crowds, other := r.client(t, key.NodePrivate{}), r.client(t, key.NodePrivate{})
 	r.ep.list(crowds.PublicKey(), other.PublicKey())
 	r.admitted(t, crowds)
@@ -985,6 +989,8 @@ type endpoint struct {
 	secret string
 	// turnedAway is how many connections came past what the endpoint takes.
 	turnedAway atomic.Int64
+	// lingers is how long a connection that ended is counted still.
+	lingers time.Duration
 
 	mu      sync.Mutex
 	changed chan struct{}
@@ -1058,17 +1064,20 @@ func (l *takes) Accept() (net.Conn, error) {
 			l.ep.open--
 			l.ep.mu.Unlock()
 		})
-		return &taken{Conn: c, leave: leave}, nil
+		return &taken{Conn: c, lingers: l.ep.lingers, leave: leave}, nil
 	}
 }
 
 type taken struct {
 	net.Conn
-	leave func()
+	lingers time.Duration
+	leave   func()
 }
 
+// Close gives its place back before it ends, as the home's does.
 func (c *taken) Close() error {
-	defer c.leave()
+	time.Sleep(c.lingers)
+	c.leave()
 	return c.Conn.Close()
 }
 

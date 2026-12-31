@@ -10,6 +10,7 @@
 //! nobody. Prima walks it and says what each signature must cover. The
 //! curves are the caller's (`Verifier`).
 
+pub mod directory;
 pub mod grammar;
 pub mod sign_in;
 #[cfg(test)]

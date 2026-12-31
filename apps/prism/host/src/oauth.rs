@@ -193,7 +193,7 @@ mod tests {
         let page = grants
             .begin(&home(), 3, &answer(1, &format!("&state=n.{DRAWN}")), 0)
             .unwrap();
-        assert_eq!(page.host(), "provider.example");
+        assert_eq!(page.site(), "provider.example");
         grants
             .begin(&home(), 3, &answer(2, &format!("&state=n%2E{OTHER}")), 0)
             .unwrap();

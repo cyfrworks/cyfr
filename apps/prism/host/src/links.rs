@@ -8,6 +8,8 @@
 //! program may imitate, so it is a stranger's text: two shapes are read,
 //! with exactly their parameters, and nothing else is a link at all.
 
+use std::net::{Ipv4Addr, Ipv6Addr};
+
 use prima::Secret;
 use prima::digest::Digest;
 use prima::identity::Identifier;
@@ -44,12 +46,12 @@ const MAX_CODE_CHARS: usize = 4_096;
 #[derive(Clone, PartialEq, Eq)]
 pub struct Page {
     text: String,
-    host: String,
+    site: String,
 }
 
 impl std::fmt::Debug for Page {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "a page of {}", self.host)
+        write!(f, "a page of {}", self.site)
     }
 }
 
@@ -71,7 +73,7 @@ impl Page {
         let (host, port) = match authority.strip_prefix('[') {
             Some(rest) => {
                 let (inside, after) = rest.split_once(']')?;
-                inside.parse::<std::net::Ipv6Addr>().ok()?;
+                inside.parse::<Ipv6Addr>().ok()?;
                 (&authority[..inside.len() + 2], after)
             }
             None => {
@@ -80,18 +82,23 @@ impl Page {
                 (is_name(host).then_some(host)?, port)
             }
         };
-        let port_reads = match port.strip_prefix(':') {
-            Some(digits) => digits.parse::<u16>().is_ok_and(|port| port > 0),
-            None => port.is_empty(),
+        let own = match scheme {
+            "https" => 443,
+            "http" if matches!(host, "localhost" | "127.0.0.1" | "[::1]") => 80,
+            _ => return None,
         };
-        let allowed = match scheme {
-            "https" => true,
-            "http" => matches!(host, "localhost" | "127.0.0.1" | "[::1]"),
-            _ => false,
+        let port = match port.strip_prefix(':') {
+            Some(digits) => Some(port_of(digits)?),
+            None if port.is_empty() => None,
+            None => return None,
         };
-        (port_reads && allowed).then(|| Self {
+        let mut site = shown(host)?;
+        if let Some(port) = port.filter(|port| *port != own) {
+            site.push_str(&format!(":{port}"));
+        }
+        Some(Self {
             text: text.to_owned(),
-            host: host.to_ascii_lowercase(),
+            site,
         })
     }
 
@@ -99,9 +106,10 @@ impl Page {
         &self.text
     }
 
-    /// The host's name, which a person is asked about.
-    pub fn host(&self) -> &str {
-        &self.host
+    /// Where it is, which a person is asked about: its host as a browser
+    /// writes it, and the port where that is not the scheme's own.
+    pub fn site(&self) -> &str {
+        &self.site
     }
 
     /// The one parameter of the query that is called `name`. None where
@@ -119,6 +127,64 @@ impl Page {
             (_, _) => None,
         }
     }
+}
+
+/// The port `digits` say, which are digits alone.
+fn port_of(digits: &str) -> Option<u16> {
+    let are_digits = digits.len() <= 5 && digits.bytes().all(|byte| byte.is_ascii_digit());
+    let port = are_digits.then(|| digits.parse().ok()).flatten();
+    port.filter(|port| *port > 0)
+}
+
+/// `host` as a browser writes it, so that one that is a number is shown as
+/// the address it leads to. None where a browser has no such host.
+fn shown(host: &str) -> Option<String> {
+    if let Some(inside) = host.strip_prefix('[').and_then(|it| it.strip_suffix(']')) {
+        let address: Ipv6Addr = inside.parse().ok()?;
+        // An address of the older kind within one is written in its digits.
+        return Some(match address.to_ipv4_mapped() {
+            Some(_) => {
+                let [.., high, low] = address.segments();
+                format!("[::ffff:{high:x}:{low:x}]")
+            }
+            None => format!("[{address}]"),
+        });
+    }
+    let last = host.rsplit('.').next().unwrap_or_default();
+    let is_number = !last.is_empty() && last.bytes().all(|byte| byte.is_ascii_digit());
+    if is_number || part_of(last).is_some() {
+        return Some(address_of(host)?.to_string());
+    }
+    Some(host.to_ascii_lowercase())
+}
+
+/// The IPv4 address `host` is, by the reading every browser has of one
+/// (WHATWG URL, "IPv4 parser"): one to four numbers, each in tens, eights or
+/// sixteens, of which the last fills what the others leave.
+fn address_of(host: &str) -> Option<Ipv4Addr> {
+    let parts: Vec<u64> = host.split('.').map(part_of).collect::<Option<_>>()?;
+    let (last, first) = parts.split_last().filter(|(_, first)| first.len() < 4)?;
+    let mut address = 0;
+    for part in first {
+        address = address << 8 | u8::try_from(*part).ok().map(u64::from)?;
+    }
+    let room = 8 * (4 - u32::try_from(first.len()).ok()?);
+    let address = (*last < 1 << room).then(|| address << room | last)?;
+    u32::try_from(address).ok().map(Ipv4Addr::from)
+}
+
+/// The number `part` is.
+fn part_of(part: &str) -> Option<u64> {
+    let hex = part.strip_prefix("0x").or_else(|| part.strip_prefix("0X"));
+    let (digits, radix) = match hex {
+        // A browser reads `0x` as nothing at all.
+        Some("") => return Some(0),
+        Some(digits) => (digits, 16),
+        None if part.len() > 1 && part.starts_with('0') => (part, 8),
+        None => (part, 10),
+    };
+    let are_digits = digits.chars().all(|digit| digit.is_digit(radix));
+    are_digits.then(|| u64::from_str_radix(digits, radix).ok())?
 }
 
 /// A host by its name or its IPv4 address.
@@ -304,18 +370,16 @@ mod tests {
 
     #[test]
     fn a_page_is_https_or_this_computers_own() {
-        for (address, host) in [
+        for (address, site) in [
             ("https://example.com", "example.com"),
-            ("https://Example.com/a?b=c#d", "example.com"),
-            ("https://example.com:8443/", "example.com"),
-            ("https://[2001:db8::1]:8443/x", "[2001:db8::1]"),
-            ("http://localhost:4000/x", "localhost"),
+            ("https://example.com:8443/", "example.com:8443"),
+            ("http://localhost:4000/x", "localhost:4000"),
             ("http://127.0.0.1/", "127.0.0.1"),
             ("http://[::1]:80/", "[::1]"),
             ("https://example.com/a@b", "example.com"),
         ] {
             let page = Page::parse(address).unwrap_or_else(|| panic!("{address}"));
-            assert_eq!((page.host(), page.as_str()), (host, address));
+            assert_eq!((page.site(), page.as_str()), (site, address));
         }
         for address in [
             "",

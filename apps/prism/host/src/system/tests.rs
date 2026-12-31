@@ -3,7 +3,8 @@
 
 use serde_json::{Value as Json, json};
 
-use super::page::{HomeRow, SignInPage, UnlockWith};
+use super::page::{HomeRow, SignInPage};
+use super::port::AccountFace;
 use super::*;
 use crate::keys::{HolderError, Presence as _};
 use crate::lock::DeviceState;
@@ -25,7 +26,10 @@ fn place(name: &str) -> Place {
         face: HomeFace {
             name: name.to_owned(),
             origin: format!("https://{name}.example"),
-            account: "alice".to_owned(),
+            account: AccountFace {
+                id: "per_1".to_owned(),
+                name: "alice".to_owned(),
+            },
         },
     }
 }
@@ -560,17 +564,28 @@ fn a_card_is_signed_for_the_home_that_asks_alone() {
     assert_eq!(desk.verdict("sign"), ["say: unreadable_record"]);
     assert!(desk.prompts.is_empty());
     assert_eq!(desk.verdict("cancel"), ["settle Cancel"]);
-    // One with nothing to sign, and a kind that is not signed.
-    let signing = confirm_signing(&home("alice"), "Store", 1);
-    for change in [
-        json!({"kind": "fresh_confirmation", "verdicts": ["sign"]}),
-        json!({"kind": "fresh_confirmation", "verdicts": ["sign"], "signing": "eyJhIjoxfQ"}),
-        json!({"kind": "ask", "verdicts": ["sign"], "signing": signing}),
-    ] {
-        let mut desk = Desk::showing(card_of(1, change));
-        desk.arm();
-        assert_eq!(desk.verdict("sign"), ["say: unreadable_record"]);
-    }
+    // One that names something to sign that is no record. One that names
+    // nothing, and a kind that is not signed, are no cards (`card`).
+    let change =
+        json!({"kind": "fresh_confirmation", "verdicts": ["sign"], "signing": "eyJhIjoxfQ"});
+    let mut desk = Desk::showing(card_of(1, change));
+    desk.arm();
+    assert_eq!(desk.verdict("sign"), ["say: unreadable_record"]);
+}
+
+#[test]
+fn a_card_that_offers_no_answer_here_is_not_asked() {
+    let mut desk = Desk::new();
+    let unanswerable = |nth| card_of(nth, json!({"kind": "restore_checklist", "verdicts": []}));
+    assert!(desk.card("alice", unanswerable(1)).is_empty());
+    assert_eq!(desk.surface.waiting(&home("alice")), 0);
+    // Nor any longer, once it offers none.
+    let mut desk = Desk::showing(line(1));
+    let answerless = card_of(1, json!({"verdicts": [], "revision": 1}));
+    assert_eq!(
+        desk.card("alice", answerless),
+        ["closed withdrawn", "destroyed"]
+    );
 }
 
 #[test]
@@ -705,9 +720,7 @@ fn a_document_registers_once_and_without_a_token() {
 /// one's window away.
 #[test]
 fn a_surface_is_made_only_once_the_last_is_gone() {
-    let page = || Page::Unlock {
-        with: UnlockWith::Pin,
-    };
+    let page = || Page::SignIn(SignInPage::Start);
     let mut surface = Surface::new(Arc::new(FakeDraw::default()));
     let (number, acts) = surface.queue_page(None, page(), 0);
     let [Act::Create(first)] = acts[..] else {
@@ -807,9 +820,7 @@ fn a_dismissed_card_comes_back_and_a_dismissed_page_is_closed() {
     );
     assert_ne!(desk.token, token);
     let mut desk = Desk::new();
-    desk.page(Page::Unlock {
-        with: UnlockWith::Pin,
-    });
+    desk.page(Page::SignIn(SignInPage::Start));
     let token = desk.token.clone();
     let heard = desk.respond(json!({"t": "closed", "token": token}));
     assert_eq!(heard, ["unanswered", "closed answered", "destroyed"]);
@@ -891,7 +902,7 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
     desk.arm();
     assert_eq!(desk.submit(show("https://bob.example")), ["say home"]);
     assert_eq!(
-        desk.submit(json!({"page": "unlock", "secret": "123456"})),
+        desk.submit(json!({"page": "sign_in", "act": {"start": {}}})),
         ["say page"]
     );
     assert_eq!(
@@ -969,7 +980,7 @@ fn the_document_is_told_what_the_port_says() {
     let told: Json = serde_json::from_str(&told.write()).unwrap();
     let token = told["showing"]["token"].as_str().unwrap();
     assert_eq!(prima::b64::decode_url(token).unwrap().len(), 32);
-    let face = json!({"name": "alice", "origin": "https://alice.example", "account": "alice"});
+    let face = json!({"name": "alice", "origin": "https://alice.example", "account": {"id": "per_1", "name": "alice"}});
     let showing = json!({"token": token, "seq": told["showing"]["seq"], "home": face});
     assert_eq!(
         told,
@@ -993,9 +1004,7 @@ fn the_document_is_told_what_the_port_says() {
 #[test]
 fn a_request_that_is_given_up_takes_its_page_away() {
     let mut desk = Desk::new();
-    let number = desk.page(Page::Unlock {
-        with: UnlockWith::Pin,
-    });
+    let number = desk.page(Page::SignIn(SignInPage::Start));
     let now = desk.now();
     let (behind, acts) = desk
         .surface
@@ -1030,12 +1039,10 @@ fn a_surface_that_was_there_first_is_made_again() {
     desk.arm();
     assert_eq!(desk.verdict("deny"), ["settle Deny"]);
     let mut desk = Desk::new();
-    let number = desk.page(Page::Unlock {
-        with: UnlockWith::Pin,
-    });
+    let number = desk.page(Page::SignIn(SignInPage::Start));
     assert_eq!(owned(&mut desk), ["destroyed", "shown"]);
     desk.arm();
-    desk.submit(json!({"page": "unlock", "secret": "123456"}));
+    desk.submit(json!({"page": "sign_in", "act": {"start": {}}}));
     // What is being carried out is not interrupted: it goes after.
     assert!(owned(&mut desk).is_empty());
     desk.card("alice", line(1));

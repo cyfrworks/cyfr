@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use icu_normalizer::ComposingNormalizerBorrowed;
+use prima::identity::directory::Name;
 use prima::words::{time, titled};
 use prima::{PersonId, SharedThreadId};
 
@@ -99,6 +100,9 @@ fn within_marks(text: &str) -> Option<String> {
     Some(text.replace(['“', '”', '„', '‟', '"'], "'"))
 }
 
+/// What whoever reads is called themselves.
+const YOU: &str = "You";
+
 /// What a credential is called whose name nobody sees.
 const NO_NAME: &str = "No name";
 
@@ -143,11 +147,58 @@ pub(crate) fn has_title(words: &str) -> bool {
 /// of somebody the home lets in no more is told to nobody here.
 pub(crate) fn person(rows: &Rows<'_, '_>, person: PersonId, reader: PersonId) -> Kept<String> {
     let name = rows.named(person)?.and_then(|row| row.name);
-    let alike = rows.people_called(name.as_ref())?.into_iter();
-    let alike = alike.filter(|other| *other != person && *other != reader);
-    let alike: Vec<_> = alike.map(|other| other.to_string()).collect();
-    let name = name.map(|name| name.to_string());
-    Ok(whom(&person.to_string(), name.as_deref(), &alike))
+    let all = rows.people_called(name.as_ref())?;
+    Ok(one_of(&all, person, reader, name.as_ref()))
+}
+
+/// What `person`, who holds `name` as `all` do, is called to `reader`.
+fn one_of(all: &[PersonId], person: PersonId, reader: PersonId, name: Option<&Name>) -> String {
+    let alike = all.iter().filter(|it| **it != person && **it != reader);
+    let alike: Vec<_> = alike.map(PersonId::to_string).collect();
+    let name = name.map(Name::to_string);
+    whom(&person.to_string(), name.as_deref(), &alike)
+}
+
+/// Everybody the home lets in by the name they hold, read once for whoever are
+/// each told of many.
+pub(crate) struct Everybody {
+    named: BTreeMap<PersonId, Name>,
+    holding: BTreeMap<Option<Name>, Vec<PersonId>>,
+}
+
+impl Everybody {
+    pub(crate) fn of(rows: &Rows<'_, '_>) -> Kept<Self> {
+        let (mut named, mut holding) = (BTreeMap::new(), BTreeMap::<_, Vec<_>>::new());
+        let mut after = None;
+        loop {
+            let page = rows.named_after(after)?;
+            let Some(last) = page.last() else {
+                return Ok(Self { named, holding });
+            };
+            after = Some(last.person);
+            for row in page {
+                if let Some(name) = &row.name {
+                    named.insert(row.person, name.clone());
+                }
+                holding.entry(row.name).or_default().push(row.person);
+            }
+        }
+    }
+
+    /// Each of `people` as `person` calls them to `reader`, whose own name is
+    /// "You": they come first, and the others in the order of what they are
+    /// called.
+    pub(crate) fn called(&self, people: &[PersonId], reader: PersonId) -> Vec<String> {
+        let others = people.iter().filter(|it| **it != reader).map(|it| {
+            let name = self.named.get(it);
+            let all = self.holding.get(&name.cloned());
+            one_of(all.map_or(&[], Vec::as_slice), *it, reader, name)
+        });
+        let mut others: Vec<_> = others.collect();
+        others.sort();
+        let own = people.contains(&reader).then(|| YOU.to_owned());
+        own.into_iter().chain(others).collect()
+    }
 }
 
 /// Everybody who reads what is said in the thread `id`, by what each is called to
@@ -160,7 +211,7 @@ pub(crate) fn readers(
 ) -> Kept<Vec<String>> {
     let seats = rows.seats(id)?.into_iter().map(|seat| seat.person);
     let (own, others): (Vec<_>, Vec<_>) = seats.partition(|other| *other == reader);
-    let own = own.iter().map(|_| Ok("You".to_owned()));
+    let own = own.iter().map(|_| Ok(YOU.to_owned()));
     own.chain(others.into_iter().map(|other| person(rows, other, reader)))
         .collect()
 }

@@ -347,40 +347,6 @@ fn a_change_of_the_homes() {
 }
 
 #[test]
-fn what_opens_the_key() {
-    let good = |secret: &str| json!({"page": "unlock", "secret": secret});
-    let bad = |secret: &str| ("secret", "/secret", Json::from(secret));
-    let pin = Page::Unlock {
-        with: UnlockWith::Pin,
-    };
-    held(
-        &pin,
-        &good("012345"),
-        &[
-            bad("01234"),
-            bad("0123456"),
-            bad("01234a"),
-            bad("０１２３４５"),
-            bad(""),
-            ("secret", "/secret", 123_456.into()),
-        ],
-    );
-    let passphrase = Page::Unlock {
-        with: UnlockWith::Passphrase,
-    };
-    held(
-        &passphrase,
-        &good("one two three four five six"),
-        &[
-            bad("one two three four five"),
-            bad("one two three four five six seven"),
-            bad("012345"),
-            bad(&"a ".repeat(300)),
-        ],
-    );
-}
-
-#[test]
 fn a_step_of_a_sign_in_is_one_its_page_offers() {
     let start = SignInPage::Start;
     let failed = SignInPage::Failed {
@@ -391,19 +357,21 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
         code: "96aa".into(),
     };
     let confirm = SignInPage::ConfirmAccount {
-        account: "alice".into(),
+        account: AccountFace {
+            id: "per_1".into(),
+            name: "alice".into(),
+        },
     };
     let acts = [
         json!({"start": {}}),
-        json!({"recover": {"code": "CYFR-S6X8"}}),
         json!({"cancel": {}}),
         json!({"confirm": {}}),
     ];
     for (step, offers) in [
-        (start, [true, true, false, false]),
-        (failed, [true, true, false, false]),
-        (waiting, [false, false, true, false]),
-        (confirm, [false, false, true, true]),
+        (start, [true, false, false]),
+        (failed, [true, false, false]),
+        (waiting, [false, true, false]),
+        (confirm, [false, true, true]),
     ] {
         let page = Page::SignIn(step.clone());
         for (act, offered) in acts.iter().zip(offers) {

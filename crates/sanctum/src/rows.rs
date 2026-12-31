@@ -7,6 +7,7 @@ use arca::StoreError;
 use prima::chat::Platform;
 use prima::dest::Destination;
 use prima::digest::Digest;
+use prima::identity::directory::Name;
 use prima::link::PeerKey;
 use prima::op::CameTo;
 use prima::placement::Placement;
@@ -16,8 +17,6 @@ use prima::{
     StandingId,
 };
 use serde::{Deserialize, Serialize};
-
-use crate::names::Name;
 
 use crate::authority::StandingKind;
 use crate::called::quoted;

@@ -326,6 +326,67 @@ async fn a_connection_that_is_handed_on_takes_its_places_with_it() {
     }
 }
 
+/// A connection with nothing in it, which finds out as it closes whether its
+/// places are free by then: its peer's, and the listener's one.
+struct Closes {
+    peers: Arc<Places<Who>>,
+    room: Arc<Semaphore>,
+    found: std::sync::mpsc::Sender<(bool, usize)>,
+}
+
+impl Drop for Closes {
+    fn drop(&mut self) {
+        let is_free = self.peers.one(Who::User(1)).is_some();
+        self.found
+            .send((is_free, self.room.available_permits()))
+            .unwrap();
+    }
+}
+
+impl AsyncRead for Closes {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        _: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl AsyncWrite for Closes {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Poll::Ready(Ok(bytes.len()))
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+/// The link service has another connection in the place of one as soon as it
+/// sees that this one is closed (`emissary.md` §4.11).
+#[test]
+fn whoever_sees_a_connection_close_finds_its_places_free() {
+    let (peers, room) = (Places::new(1, 1), Arc::new(Semaphore::new(1)));
+    let (found, finds) = std::sync::mpsc::channel();
+    let one = peers.one(Who::User(1)).unwrap();
+    let permit = room.clone().try_acquire_owned().unwrap();
+    let connection = Closes { peers, room, found };
+    drop(Held {
+        _places: (one, permit),
+        connection: Box::new(connection),
+    });
+    assert_eq!(finds.recv().unwrap(), (true, 1));
+}
+
 #[tokio::test]
 async fn a_descriptor_that_nobody_listens_at_is_no_listener() {
     let refused = |number: i32| {

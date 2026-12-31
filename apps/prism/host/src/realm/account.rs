@@ -24,7 +24,9 @@ fn page_of(step: Step) -> SignInPage {
     match step {
         Step::Start => SignInPage::Start,
         Step::Waiting { name, code } => SignInPage::Waiting { name, code },
-        Step::ConfirmAccount { handle } => SignInPage::ConfirmAccount { account: handle },
+        Step::ConfirmAccount(account) => SignInPage::ConfirmAccount {
+            account: (&account).into(),
+        },
         Step::Failed(why) => SignInPage::Failed {
             why: match why {
                 Failure::NotAnswered => "not_answered",
@@ -114,16 +116,6 @@ impl Homes {
             SignInAct::Start => self.sign_in.start(&self.device, &*self.draw, now.wall),
             SignInAct::Cancel => self.sign_in.cancel(now.wall),
             SignInAct::Confirm => self.sign_in.confirm(now.wall),
-            SignInAct::Recover { code } => {
-                let submit = crate::system::page::Submit::SignIn(SignInAct::Recover { code });
-                let (number, home) = (self.sign_in_page.unwrap_or_default(), None);
-                acts.push(Act::Submitted {
-                    number,
-                    home,
-                    submit,
-                });
-                return;
-            }
         };
         let answers =
             |act: &signin::Act| matches!(act, signin::Act::Show(_) | signin::Act::SignedIn(_));

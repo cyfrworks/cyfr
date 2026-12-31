@@ -853,6 +853,15 @@ impl Home {
     /// Asks about `line`, for the attempt or the step that asks it: its
     /// owner holds that open from here on, as it does while one is at work.
     async fn checks(&self, line: Line) -> Checked {
+        self.decides(line, true).await
+    }
+
+    /// The same of a line whose run nobody watches.
+    async fn checks_unwatched(&self, line: Line) -> Checked {
+        self.decides(line, false).await
+    }
+
+    async fn decides(&self, line: Line, is_watched: bool) -> Checked {
         let fence = line.fence.get();
         match line.by {
             Actor::Run { id, .. } => drop(self.open.runs.lock().unwrap().insert((id, fence))),
@@ -860,10 +869,13 @@ impl Home {
             Actor::Person(_) | Actor::Standing { .. } | Actor::Home => {}
         }
         let cards = self.sanctum.cards();
-        let checked = self
-            .sanctum
-            .store()
-            .write(Lane::Normal, move |tx| cards.check(tx, line));
+        let checked = self.sanctum.store().write(Lane::Normal, move |tx| {
+            if is_watched {
+                cards.check(tx, line)
+            } else {
+                cards.check_unwatched(tx, line)
+            }
+        });
         checked.await.unwrap()
     }
 }

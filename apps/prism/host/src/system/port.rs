@@ -17,6 +17,7 @@ use zeroize::Zeroizing;
 use super::card::{Card, Verdict};
 use super::page::{Fact, Page};
 use crate::commands::Command;
+use crate::signin::Account;
 use crate::wire::{Fields, Unfit, Wiped, written};
 
 /// Which home asks, from the host's own record of it.
@@ -24,7 +25,23 @@ use crate::wire::{Fields, Unfit, Wiped, written};
 pub struct HomeFace {
     pub name: String,
     pub origin: String,
-    pub account: String,
+    pub account: AccountFace,
+}
+
+/// Whose account it is. How it is said is the document's own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AccountFace {
+    pub id: String,
+    pub name: String,
+}
+
+impl From<&Account> for AccountFace {
+    fn from(account: &Account) -> Self {
+        Self {
+            id: account.identifier.to_string(),
+            name: account.name.clone(),
+        }
+    }
 }
 
 /// One presentation.
@@ -210,14 +227,14 @@ mod tests {
     use super::*;
 
     const TOKEN: &str = "t0k3n-of-a-live-presentation";
-    const PIN: &str = "493817";
+    const TYPED: &str = "K7Q2MXW9D";
 
     /// Whatever prints any of it, in a log or in a panic, prints neither a
     /// live token nor what a person typed.
     #[test]
     fn nothing_prints_a_token_or_what_was_typed() {
         let submit = format!(
-            r#"{{"t":"submit","token":"{TOKEN}","submit":{{"page":"unlock","secret":"{PIN}"}}}}"#
+            r#"{{"t":"submit","token":"{TOKEN}","submit":{{"page":"homes","act":{{"add":{{"address":"https://bob.example/invite#{TYPED}"}}}}}}}}"#
         );
         let read = |text: String| FromSystem::read(Zeroizing::new(text)).unwrap();
         let said = [
@@ -234,9 +251,7 @@ mod tests {
             seq: 7,
             home: None,
         };
-        let page = Page::Unlock {
-            with: super::super::page::UnlockWith::Pin,
-        };
+        let page = Page::Homes { homes: Vec::new() };
         let told = [
             ToSystem::Page {
                 showing: showing(),
@@ -251,7 +266,7 @@ mod tests {
             ToSystem::Wait { token: token() },
             ToSystem::Say {
                 token: token(),
-                field: Some("secret"),
+                field: Some("address"),
                 refusal: crate::refusals::Fault::Malformed.rejection(),
             },
             ToSystem::Close {
@@ -261,7 +276,7 @@ mod tests {
         ];
         let printed = format!("{said:?} {said:#?} {told:?} {told:#?} {:?}", showing());
         assert!(!printed.contains(TOKEN), "{printed}");
-        assert!(!printed.contains(PIN), "{printed}");
+        assert!(!printed.contains(TYPED), "{printed}");
         // It is there all the same, for the document it is of.
         assert!(told.iter().all(|it| it.write().contains(TOKEN)));
         let FromSystem::Submit { submit, .. } = &said[0] else {

@@ -25,7 +25,7 @@ import (
 func fakeDockerMain(statePath string) int {
 	args := os.Args[1:]
 	if len(args) == 2 && args[0] == "sleep-forever" {
-		os.WriteFile(args[1], []byte(strconv.Itoa(os.Getpid())), 0o600)
+		writesWhole(args[1], strconv.Itoa(os.Getpid()))
 		blockForever()
 	}
 	release := lockState(statePath)
@@ -52,7 +52,7 @@ func fakeDockerMain(statePath string) int {
 		p.Done = true
 		saveState(statePath, f)
 		release()
-		os.WriteFile(p.Paused, []byte(strconv.Itoa(os.Getpid())), 0o600)
+		writesWhole(p.Paused, strconv.Itoa(os.Getpid()))
 		for {
 			if _, err := os.Stat(p.Release); err == nil {
 				break
@@ -74,6 +74,14 @@ func fakeDockerMain(statePath string) int {
 		blockForever()
 	}
 	return a.Code
+}
+
+// writesWhole has the file at path hold text. It is there with all of that or not
+// at all: a test that waits for it reads it as soon as it is there.
+func writesWhole(path, text string) {
+	beside := path + ".new"
+	os.WriteFile(beside, []byte(text), 0o600)
+	os.Rename(beside, path)
 }
 
 func loadState(path string, f *fakeDocker) error {
@@ -170,7 +178,7 @@ func holderMain(args []string) int {
 			return nil
 		}
 	}
-	os.WriteFile(ready, []byte(strconv.Itoa(os.Getpid())), 0o600)
+	writesWhole(ready, strconv.Itoa(os.Getpid()))
 	ctx := context.Background()
 	var result string
 	switch mode {
@@ -192,7 +200,7 @@ func holderMain(args []string) int {
 		rc, err := e.Switch(ctx, SwitchRequest{ID: args[4], Target: Target{Browser: args[3], Domain: os.Getenv("ACCESS_HOLDER_DOMAIN")}, OldDigest: p.OldDigest, NewDigest: p.NewDigest})
 		result = fmt.Sprintf("%s %s %v", rc.State, rc.Outcome, err)
 	}
-	os.WriteFile(ready+".done", []byte(result), 0o600)
+	writesWhole(ready+".done", result)
 	blockForever()
 	panic("unreachable")
 }

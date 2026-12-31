@@ -5,9 +5,9 @@
 
 use arca::Lane;
 use prima::Refusal;
+use prima::identity::directory::Name;
 use prima::task::BoxFuture;
 
-use crate::names::Name;
 use crate::ops::shared_thread::Named;
 use crate::ops::{
     SharedThreadAdd, SharedThreadAddAnswer, SharedThreadCreate, SharedThreadCreateAnswer,
