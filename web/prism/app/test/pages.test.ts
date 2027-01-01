@@ -4850,15 +4850,15 @@ test("an open group that is titled as a pair is called never looks like the pair
 
 test("an Aqua without a key says so to who reads it: whoever runs the CYFR adds one, and anybody else is told who can share one", async () => {
   for (const [runs, says] of [
-    [true, "Your Aqua could not answer. There is no key here for its model. Add one from the model’s provider, then ask again."],
-    [false, "Your Aqua could not answer. It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own. Then ask again."],
+    [true, "What you wrote is kept. Your Aqua has no key for its model yet, so nothing answers. Add one from the model’s provider, then ask again."],
+    [false, "What you wrote is kept. Your Aqua has no key for its model yet, so nothing answers. Whoever runs this CYFR can share one with you, under Shares in their Settings, or you can add your own. Then ask again."],
   ] as const) {
     const { ground: on, kernel } = await ground({ "athanor.get": athanor(runs) });
     const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
     kernel.says(THREAD, { turn: { id: "t", state: "failed", why: "key_missing" } }, 1);
     const turn = made.classed("turn")[0] as Page;
-    // Why is said once it is known what is shared with them: the words do not change under their eyes.
-    assert.equal(turn.textContent, "Your Aqua could not answer.");
+    // Why is said once it is known what is shared with them: the words do not change under their eyes, and nothing says meanwhile that something failed.
+    assert.equal(turn.textContent, "");
     await settle();
     // Its one key is the same for both: either may add a key of their own.
     assert.deepEqual([turn.textContent.replace("Add a credential", ""), turn.tagged("button").map(({ textContent }) => textContent)], [says, ["Add a credential"]]);
@@ -4872,7 +4872,7 @@ test("whoever was lent a key that is for another address is told which, and wher
     "entry.inspect": { entry: { entry: "r:local.openai", active: "2.1.0", versions: [], described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } } }, ...(changes ? { changes } : {}) } },
   });
   const ELSE = " Choose a model at that address under Your Aqua, or get a key for api.openai.com. Then ask again.";
-  const NONE = "Your Aqua could not answer. It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own. Then ask again.";
+  const NONE = "What you wrote is kept. Your Aqua has no key for its model yet, so nothing answers. Whoever runs this CYFR can share one with you, under Shares in their Settings, or you can add your own. Then ask again.";
   for (const [offered, changes, says, way] of [
     // One, by whom, and where it goes.
     [[lent("Studio’s model", "models.studio.test")], undefined, `Your Aqua could not answer. It has no key for api.openai.com, where its model is asked. “Studio’s model”, which @bob shares with you, is for models.studio.test.${ELSE}`, "Open Your Aqua"],
@@ -4942,7 +4942,7 @@ test("an Aqua that could not answer says why, and leads to where its person puts
   const ends = (why: string, seq: number) => kernel.says(THREAD, { turn: { id: "t", state: "failed", why } }, seq);
   ends("key_missing", 1);
   await settle();
-  assert.match(told(), /^Your Aqua could not answer\. There is no key here for its model\. Add one from the model’s provider, then ask again\./);
+  assert.match(told(), /^What you wrote is kept\. Your Aqua has no key for its model yet, so nothing answers\. Add one from the model’s provider, then ask again\./);
   made.button("Add a credential").click();
   await settle();
   assert.deepEqual(kernel.hosted.at(-1), ["secret_form"]);

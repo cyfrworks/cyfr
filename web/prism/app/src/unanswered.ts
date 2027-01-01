@@ -13,18 +13,21 @@ import { quoted } from "../../shared/src/names.ts";
 export type Way = [label: string, to: Place | "credential"];
 
 interface Told {
-  /** What happened, and what its person can do about it. */
-  says: string;
+  /** What happened, and what its person can do about it. Where nothing is at fault it says all there is to say, of `who` would have answered, and nothing says before it that they could not. */
+  says: string | ((who: string) => string);
   /** The same for whoever does not run this CYFR, where they can do another thing about it. A chat cannot tell who reads it, and has words of its own for such a reason. */
-  guest?: string;
+  guest?: string | ((who: string) => string);
   way?: Way;
 }
+
+/** That nothing was lost and nothing failed, where an Aqua has nothing to think with yet. */
+const KEPT = (who: string) => `What you wrote is kept. ${who} has no key for its model yet, so nothing answers.`;
 
 const THE_CREW: Way = ["Open Your Aqua", { page: "settings", section: "aqua" }];
 const PROGRAMS: Way = ["Open your programs", { page: "automation" }];
 
 const UNANSWERED: Record<Unanswered, Told> = {
-  key_missing: { says: "There is no key here for its model. Add one from the model’s provider, then ask again.", guest: "It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own. Then ask again.", way: ["Add a credential", "credential"] },
+  key_missing: { says: (who) => `${KEPT(who)} Add one from the model’s provider, then ask again.`, guest: (who) => `${KEPT(who)} Whoever runs this CYFR can share one with you, under Shares in their Settings, or you can add your own. Then ask again.`, way: ["Add a credential", "credential"] },
   key_elsewhere: { says: "No key fitted where this model was asked, at the address you set for it. If somebody shared a key with you, they may have ended that. Add one for that address, or undo the change on the reagent’s page under Entries.", way: ["Add a credential", "credential"] },
   key_refused: { says: "The model’s provider did not take the key. Replace it with one that works, then ask again.", way: ["Open Credentials", { page: "settings", section: "credentials" }] },
   model_unknown: { says: "The model chosen for it does not exist where it was asked for. Choose another.", way: THE_CREW },
@@ -66,8 +69,9 @@ export function lent(asked: string, shares: readonly Offered[], called: (person:
   return { says: `It has no key for ${asked}, where its model is asked. ${theirs} Choose a model at that address under Your Aqua, or get a key for ${asked}.`, way: THE_CREW };
 }
 
-/** Why it gave no answer, said to who reads it: `runs` where they run this CYFR. */
-export const unanswered = (why: Unanswered, runs: boolean): { says: string; way?: Way } => {
+/** Why `who` gave no answer, said to who reads it: `runs` where they run this CYFR. It is `whole` where nothing is at fault: nothing is said before it. */
+export const unanswered = (why: Unanswered, runs: boolean, who: string): { says: string; way?: Way; whole?: true } => {
   const { says, guest, way } = UNANSWERED[why];
-  return { says: runs ? says : (guest ?? says), ...(way && { way }) };
+  const said = runs ? says : (guest ?? says);
+  return typeof said === "string" ? { says: said, ...(way && { way }) } : { says: said(who), whole: true, ...(way && { way }) };
 };

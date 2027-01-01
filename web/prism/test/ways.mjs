@@ -228,8 +228,8 @@ await proof(async (keep) => {
     lent: ["Welcome, @me.", `This is ${host}. @bob invited you.`, `${LENT} Then write below.`, ["Add a key", "Open Your Aqua"]],
   });
   const UNANSWERED = {
-    runs: ["Your Aqua could not answer. There is no key here for its model. Add one from the model’s provider, then ask again.", "Add a credential"],
-    guest: ["Your Aqua could not answer. It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own. Then ask again.", "Add a credential"],
+    runs: ["What you wrote is kept. Your Aqua has no key for its model yet, so nothing answers. Add one from the model’s provider, then ask again.", "Add a credential"],
+    guest: ["What you wrote is kept. Your Aqua has no key for its model yet, so nothing answers. Whoever runs this CYFR can share one with you, under Shares in their Settings, or you can add your own. Then ask again.", "Add a credential"],
     lent: [`Your Aqua could not answer. ${LENT} Then ask again.`, "Open Your Aqua"],
   };
   /** A CYFR in which nothing was said yet and no key is there, as `who` meets it: what stands first, and what the first thing they say comes to. */
