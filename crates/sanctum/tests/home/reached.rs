@@ -367,6 +367,126 @@ async fn a_sign_in_that_had_run_out_ends_with_its_address_too() {
     }
 }
 
+/// The home of `folder` once it is open behind somebody's proxy, whose listener
+/// knows the names of these addresses and nothing of their ports.
+async fn proxied_at(folder: Folder, browser: &str, network: Option<&str>) -> Home {
+    let [browser, network] = [Some(browser), network].map(|it| it.and_then(Address::parse));
+    let of_each = [&browser, &network].into_iter().flatten();
+    let names = of_each.map(|it| it.host().to_owned());
+    let names = names.chain(["localhost".to_owned()]).collect();
+    let directory = Directory::holding(&[&alice(), &bob_and_device()]);
+    let home = home_of_parts(Some(folder), directory, |parts| Parts {
+        ways: Opened {
+            names,
+            browser,
+            network,
+            app: None,
+        },
+        ..parts
+    });
+    home.sanctum.settle().await.unwrap();
+    home
+}
+
+const PORTED: &str = "https://home.example:8443";
+
+/// Another port is another address, to and fro: a listener knows the name alone, and
+/// what the home is told of its address is the whole of it.
+#[tokio::test]
+async fn a_sign_in_ends_with_the_port_of_its_address() {
+    for (first, second) in [(PORTED, ORIGIN), (ORIGIN, PORTED)] {
+        let home = proxied_at(Folder::new(), first, None).await;
+        let signed = testing::signs_in(&home.sanctum, &alice(), first).await;
+        let token = signed.unwrap().token;
+        let here = testing::signs_in(&home.sanctum, &alice(), HERE).await;
+        let here = here.unwrap().token;
+        let mut home = proxied_at(restore::closed(home).await, first, None).await;
+        assert!(lets_in(&home, &token, first).await, "it stayed");
+        for at in [second, first] {
+            home = proxied_at(restore::closed(home).await, at, None).await;
+            assert!(!lets_in(&home, &token, first).await, "{first}, {at}");
+            let people = home.sanctum.people();
+            let me = people
+                .session(&here, HERE, Ingress::Loopback)
+                .await
+                .unwrap();
+            let listed = home.listed(&me.into()).await;
+            let places = listed["sessions"].as_array().unwrap();
+            assert_eq!(places.len(), 1);
+            assert_eq!(places[0]["address"], HERE);
+        }
+    }
+}
+
+/// An address stays the same whichever listener has it, in whichever order, and
+/// whether it is said to be for everybody or for a network.
+#[tokio::test]
+async fn a_sign_in_stays_where_its_address_is_told_another_way() {
+    const OTHER: &str = "https://shed.example:8443";
+    const OF_THIS_COMPUTER: &str = "http://my.localhost:4400";
+    let home = proxied_at(Folder::new(), ORIGIN, Some(OTHER)).await;
+    let mut signed = Vec::new();
+    for at in [ORIGIN, OTHER, OF_THIS_COMPUTER] {
+        let session = testing::signs_in(&home.sanctum, &alice(), at).await;
+        signed.push((session.unwrap().token, at));
+    }
+    let revision = home.counts().await[0];
+    let home = proxied_at(restore::closed(home).await, OTHER, Some(ORIGIN)).await;
+    assert_eq!(home.counts().await[0], revision);
+    for (token, at) in &signed {
+        assert!(lets_in(&home, token, at).await, "{at}");
+    }
+    // An address that is told for one name says nothing of another that a listener has.
+    let home = opened_at(
+        restore::closed(home).await,
+        &["home.example", "shed.example"],
+        false,
+    )
+    .await;
+    for (token, at) in &signed {
+        assert!(lets_in(&home, token, at).await, "{at}");
+    }
+}
+
+/// All of them end, and the home's record says so once, or none does: an opening that
+/// fails at it lets nobody in, and the next one begins with what was.
+#[tokio::test]
+async fn sign_ins_at_addresses_that_went_end_all_at_once() {
+    let home = opened_at(Folder::new(), &["home.example", "shed.example"], false).await;
+    for at in [ORIGIN, SHED, HERE] {
+        testing::signs_in(&home.sanctum, &alice(), at)
+            .await
+            .unwrap();
+    }
+    let going_on = |home: &Home| {
+        let (folder, _) = home.file.as_ref().unwrap();
+        arca::testkit::read_by_hand(
+            &folder.0,
+            "SELECT address FROM sanctum_sessions WHERE ended = 0",
+        )
+        .len()
+    };
+    let home = unsettled(restore::closed(home).await, &[], false);
+    let was = home.counts().await;
+    home.sessions_commit(false);
+    assert!(home.sanctum.settle().await.is_err());
+    assert_eq!((home.counts().await, going_on(&home)), (was, 3));
+    home.sessions_commit(true);
+
+    let home = unsettled(restore::closed(home).await, &[], false);
+    let [revision, told] = home.counts().await;
+    home.sanctum.settle().await.unwrap();
+    assert_eq!(home.counts().await, [revision + 1, told + 1]);
+    assert_eq!(going_on(&home), 1);
+    let home = opened_at(
+        restore::closed(home).await,
+        &["shed.example", "home.example"],
+        false,
+    )
+    .await;
+    assert_eq!((home.counts().await[0], going_on(&home)), (revision + 1, 1));
+}
+
 /// A device that says by which installation it would come has that one and no
 /// other, and another device's is not taken from it (`device.json`).
 #[tokio::test]
