@@ -51,9 +51,9 @@ export async function x11({ name, root, ada, text, hand, notices, unit, locker: 
     isLocked,
     unasked: [],
     pictures: ["import", "-window", "root", "png:-"],
-    /** They go to the app's window, as by a desktop's list of windows, once it is there to go to. */
+    /** They go to the app's window, as by a desktop's list of windows, once it is there to go to. It is known by its title: what the app says beside the mouse is a window to the screen too. */
     activates: () => until("the app's window", async () => {
-      const went = await run("docker", ["exec", name, "runuser", "-u", "ada", "--", "env", "DISPLAY=:7", "timeout", 1, "xdotool", "search", "--onlyvisible", "--class", "^prism$", "windowactivate", "--sync"], { check: false });
+      const went = await run("docker", ["exec", name, "runuser", "-u", "ada", "--", "env", "DISPLAY=:7", "timeout", 1, "xdotool", "search", "--onlyvisible", "--name", "(^|· )CYFR( ·|$)", "windowactivate", "--sync"], { check: false });
       return went.code === 0;
     }),
     /**
