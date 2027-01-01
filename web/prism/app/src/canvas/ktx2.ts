@@ -55,7 +55,7 @@ export function readKtx2(bytes: Uint8Array, edge: number): Ktx2 {
   const u32 = (at: number) => view.getUint32(at, true);
   const u64 = (at: number) => {
     const value = view.getBigUint64(at, true);
-    return value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : unfit("Its texture names a place past any file.");
+    return value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : unfit("Its texture points past the end of any file.");
   };
   /** A stretch of the file, which lies inside it. */
   const within = (offset: number, length: number) => (plus(offset, length) <= bytes.length ? offset : unfit("Its texture reaches past the end of its file."));
@@ -77,7 +77,7 @@ export function readKtx2(bytes: Uint8Array, edge: number): Ktx2 {
   let encoding: Ktx2Encoding;
   if (scheme === 1 && model === ETC1S) {
     const [sgdAt, sgdLength] = [u64(64), u64(72)];
-    if (sgdLength === 0) unfit("Its texture lacks what unpacks it.");
+    if (sgdLength === 0) unfit("Its texture lacks the data to unpack it.");
     within(sgdAt, sgdLength);
     encoding = "etc1s";
   } else if (scheme === 0 && model === UASTC) encoding = "uastc";
@@ -110,7 +110,7 @@ function held(data: Uint8Array, view: DataView, from: number): void {
     if (end < 0 || entry.length < length) unfit("Its texture's notes are cut short.");
     const key = text.decode(entry.subarray(0, end));
     const value = text.decode(entry.subarray(end + 1)).replace(/\0$/, "");
-    if (key === "KTXorientation" && value !== "rd") unfit("Its texture is the other way up.");
+    if (key === "KTXorientation" && value !== "rd") unfit("Its texture is upside down.");
     if (key === "KTXswizzle" && value !== "rgba") unfit("Its texture swaps its channels.");
     at += 4 + Math.ceil(length / 4) * 4;
   }

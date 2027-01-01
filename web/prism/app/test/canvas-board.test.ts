@@ -1429,7 +1429,7 @@ test("a picture that is not what its facts said, or cannot be decoded, is a labe
   assert.deepEqual(words(broken.node("pic"), "cv-placeholder"), ["“The yard in spring” is not drawn: its picture could not be read."]);
   const none = await canvas([photo], { assets: [picture(640, 480)], files: { [BLOB]: Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8]).buffer }, bitmap: async () => assert.fail("it is not decoded") });
   await settle(8);
-  assert.match(none.node("pic").textContent, /no kind that is drawn here/);
+  assert.match(none.node("pic").textContent, /a format that is not drawn here/);
 });
 
 test("a disconnected image is read and decoded again when the same canvas recovers", async () => {
