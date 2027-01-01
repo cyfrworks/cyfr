@@ -232,8 +232,15 @@ impl Routes {
         let at = before.as_ref();
         let at = at.and_then(|by| all.iter().position(|it| it.is_as(by)));
         let was_missed = std::mem::replace(&mut self.is_missed, true);
-        let next = if let (Some(before), false) = (&before, was_missed) {
-            at.map_or_else(|| before.clone(), |at| all[at].clone())
+        // What was there is tried once more, though it is told no more. A link that
+        // is off, or whose key is another's, is not.
+        let again = match (at, &before) {
+            (Some(at), _) => Some(all[at].clone()),
+            (None, Some(Route::Link(_)) | None) => None,
+            (None, Some(before)) => Some(before.clone()),
+        };
+        let next = if let (Some(again), false) = (again, was_missed) {
+            again
         } else {
             self.missed += usize::from(was_missed);
             let from = at.map_or(0, |at| at + 1);
