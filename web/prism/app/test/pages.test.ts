@@ -5622,6 +5622,7 @@ test("whoever goes to what has just grown, lower than the end was, stays there",
   const { said, scrolls, grows, at } = await laidOut();
   // A question is read and has its height, and its reader goes to it before the thread has heard of that.
   grows(400, false);
+  said.dispatch("wheel", { deltaY: 150 });
   scrolls(at() + 150);
   const there = at();
   (said.children.at(-1) as Page).dispatch("resized");
@@ -5659,27 +5660,97 @@ test("a thread that is read at its end stays there as something in it gets its h
   view.end?.();
 });
 
-test("whoever is at the end stays there as the browser pulls the thread up, and something grows before it says so", async () => {
-  const { said, scrolls, grows, line, isAtEnd, at } = await laidOut();
-  // The box that is written in gives back its room, or a line gets lower: there is less to scroll, and the thread is pulled up.
-  for (const gives of [() => (said.clientHeight += 70), () => grows(-60, false)]) {
-    const was = at();
-    gives();
-    said.scrollTop = was;
-    assert.ok(at() < was);
-    // A picture has its height right then.
-    grows(200, false);
-    scrolls();
-    line().dispatch("resized");
-    assert.equal(isAtEnd(), true);
-    assert.equal(said.getAttribute("data-follows"), "");
+/** The browser moves the thread by `by` as something in it grows by `grown`, which its person has no part in, and says so a frame later. */
+const pulls = async ({ said, scrolls, grows, line }: Awaited<ReturnType<typeof laidOut>>, by: number, grown = 200) => {
+  said.scrollTop += by;
+  grows(grown, false);
+  scrolls();
+  line().dispatch("resized");
+};
+
+test("whoever is at the end stays there as the browser moves the thread and something grows before it says so, whatever their hand did meanwhile", async () => {
+  const its = await laidOut();
+  const { said, isAtEnd, at } = its;
+  // The box that is written in gives back its room: there is less to scroll, and the thread is pulled up.
+  const was = at();
+  said.clientHeight += 70;
+  said.scrollTop = was;
+  assert.ok(at() < was);
+  await pulls(its, 0);
+  assert.equal(isAtEnd(), true);
+  const field = new Page("textarea");
+  (said.children[0] as Page).append(field);
+  for (const [what, does] of [
+    ["nothing", () => {}],
+    ["the wheel, down", () => said.dispatch("wheel", { deltaY: 40 })],
+    ["the wheel, to make the page larger", () => said.dispatch("wheel", { deltaY: -40, ctrlKey: true })],
+    ["a finger that draws the thread down", () => [200, 180].forEach((clientY) => said.dispatch("touchmove", { touches: [{ clientY }] }))],
+    ["a key down", () => happens("keydown", { key: "End", target: said })],
+    ["a key in a field", () => happens("keydown", { key: "ArrowUp", target: field })],
+    ["Tab to what is elsewhere", () => happens("keydown", { key: "Tab", target: said })],
+  ] as [string, () => void][]) {
+    does();
+    await pulls(its, -60);
+    assert.equal(isAtEnd(), true, what);
   }
-  // Nothing has another size as they go up by themselves: the browser holds the line they read from then on.
-  scrolls(at() - 70);
+  // The browser holds a line in its place, and the thread goes down by less than it grew.
+  const other = await laidOut();
+  other.grows(200, false);
+  await pulls(other, 46, 0);
+  assert.equal(other.isAtEnd(), true);
+});
+
+test("whoever goes up by their own hand is away at once, however little that is and whatever grows meanwhile", async () => {
+  for (const [what, does] of [
+    ["the wheel", ({ said }) => said.dispatch("wheel", { deltaY: -4 })],
+    ["a finger", ({ said }) => [200, 204].forEach((clientY) => said.dispatch("touchmove", { touches: [{ clientY }] }))],
+    ["a key, with the keyboard in the thread", ({ said }) => happens("keydown", { key: "PageUp", target: said })],
+    ["Space with Shift", ({ said }) => happens("keydown", { key: " ", target: said, shiftKey: true })],
+    ["Tab to something further up", ({ said }) => (happens("keydown", { key: "Tab", target: said }), said.dispatch("focusin"))],
+    ["the scroll bar", ({ said }) => said.dispatch("pointerdown")],
+  ] as [string, (its: Awaited<ReturnType<typeof laidOut>>) => void][]) {
+    const its = await laidOut();
+    does(its);
+    const to = its.at() - 4;
+    await pulls(its, -4);
+    assert.equal(its.at(), to, what);
+    its.grows(50);
+    assert.equal(its.at(), to, `${what}: and stays away`);
+  }
+  // So slowly that each look finds less than it can tell from nothing.
+  const its = await laidOut();
+  its.said.dispatch("wheel", { deltaY: -1 });
+  const from = its.at();
+  for (let step = 1; step < 4; step++) its.scrolls(from - step);
+  its.grows(50);
+  assert.equal(its.at(), from - 3);
+  // Back at the end by their own hand they follow it again.
+  its.said.dispatch("wheel", { deltaY: 90 });
+  its.scrolls(1e6);
+  its.grows(50);
+  assert.equal(its.isAtEnd(), true);
+});
+
+test("whoever goes up where no hand is seen, as by a search or a screen reader, is away, and a flick that ends near the end does not bring them back", async () => {
+  const { scrolls, grows, at, said } = await laidOut();
+  scrolls(at() - 200);
   const there = at();
-  assert.equal(said.getAttribute("data-follows"), null);
-  grows(200);
+  grows(50);
   assert.equal(at(), there);
+  scrolls(1e6);
+  said.dispatch("wheel", { deltaY: -4 });
+  scrolls(at() - 4);
+  // It goes on by itself, a while after the finger.
+  const now = performance.now;
+  performance.now = () => now.call(performance) + 5_000;
+  try {
+    scrolls(at() - 6);
+    const rests = at();
+    grows(50);
+    assert.equal(at(), rests);
+  } finally {
+    performance.now = now;
+  }
 });
 
 test("whoever reads further up stays where they are as something below gets its height, until they are at the end again", async () => {

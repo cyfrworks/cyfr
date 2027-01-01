@@ -134,6 +134,33 @@ await proof(async (keep) => {
   assert.equal(await page.call(APP, () => document.querySelector(".said-below").checkVisibility()), true);
   step("whoever goes further up stays at the line they read, as they go and as more is said");
 
+  // ── what gets its height later ──────────────────────────────
+  // A picture above what they read: the browser holds their line, where this page does nothing that ends that. WebKit may miss by a part of a line.
+  await sleep(300);
+  const quiet = await page.call(APP, reads);
+  await page.call(APP, (nth) => document.querySelector(".said").children[nth].append(Object.assign(document.createElement("div"), { style: "height: 220px" })), quiet.nth - 6);
+  await sleep(150);
+  const shift = (await page.call(APP, stands, quiet.nth)) - quiet.top;
+  assert.ok(Math.abs(shift) < 48, `a picture above what they read moves it by ${shift}`);
+  // And at the end, where they go up by a few pixels at a time as something there grows.
+  await page.call(APP, () => document.querySelector(".said-below").click());
+  await sleep(200);
+  const away = await page.call(APP, async () => {
+    const log = document.querySelector(".said");
+    const grows = log.lastElementChild.appendChild(document.createElement("div"));
+    for (let frame = 0; frame < 40; frame++) {
+      log.dispatchEvent(new WheelEvent("wheel", { deltaY: -4 }));
+      log.scrollTop -= 4;
+      if (frame % 8 === 4) grows.style.height = `${frame * 4}px`;
+      await new Promise(requestAnimationFrame);
+    }
+    const has = Math.round(log.scrollHeight - log.scrollTop - log.clientHeight);
+    grows.remove();
+    return has;
+  });
+  assert.ok(away >= 160, `they are ${away} from the end`);
+  step("whoever reads further up stays at their line as a picture above it comes, and whoever goes up slowly gets away, whatever grows");
+
   // ── found ───────────────────────────────────────────────────
   /** Searches as the browser does, and goes to what it found. */
   const finds = (word) => {

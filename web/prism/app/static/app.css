@@ -725,8 +725,6 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 }
 .message-empty { place-self: center; grid-area: 1 / 1; max-block-size: 100%; overflow-y: auto; text-align: center; padding: var(--space-4); color: var(--ink-secondary); }
 .said { grid-area: 1 / 1; }
-/* Whoever is at its end is kept there by the thread itself, and a line in its place by the browser only for whoever reads further up. */
-.said[data-follows] { overflow-anchor: none; }
 /* What came while its person reads further up is said at the foot of the messages, over them. */
 .said-below { grid-area: 1 / 1; z-index: 1; align-self: end; justify-self: center; min-height: 26px; margin-block-end: var(--space-2); padding: 0 var(--space-3); border-color: transparent; border-radius: var(--radius-pill); background: var(--accent); color: var(--surface-raised); font-size: 12px; font-weight: var(--weight-bold); box-shadow: var(--overlay-shadow); }
 .message-empty > .nothing-yet { width: min(34rem, 100cqi - 2 * var(--space-4)); }
