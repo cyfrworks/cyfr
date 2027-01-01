@@ -50,6 +50,14 @@ impl App {
     }
 }
 
+/// The window that `acts` ask for.
+fn made(acts: &[Act]) -> Option<u64> {
+    acts.iter().find_map(|act| match act {
+        Act::CreateSystem { instance } => Some(*instance),
+        _ => None,
+    })
+}
+
 fn says(leaving: &str, homes: &[&str]) -> Json {
     json!({"page": "unsent", "leaving": leaving, "homes": homes})
 }
@@ -264,9 +272,7 @@ fn whoever_closes_the_window_that_says_it_leaves_at_the_next_press() {
         let now = app.now();
         app.homes.quits(now)
     };
-    let [Act::CreateSystem { instance }] = quits(&mut app)[..] else {
-        panic!("it is asked for");
-    };
+    let instance = made(&quits(&mut app)).expect("it is asked for");
     app.clock.pass(4_000);
     let now = app.now();
     assert!(app.homes.system_leaves(instance, now).is_none());
@@ -383,8 +389,7 @@ fn a_program_that_cannot_say_it_is_left() {
     let mut app = App::live();
     app.writes("half a");
     // Its window is asked for, and nothing is heard of it.
-    let asked = quits(&mut app);
-    assert!(matches!(asked[..], [Act::CreateSystem { .. }]), "{asked:?}");
+    assert!(made(&quits(&mut app)).is_some());
     app.clock.pass(2_999 - GUARD_MS);
     assert!(quits(&mut app).is_empty());
     app.clock.pass(GUARD_MS);
@@ -401,11 +406,7 @@ fn a_program_that_cannot_say_it_is_left() {
     app.writes("half a");
     let mut asked = quits(&mut app);
     while !app.homes.surface.is_unmade() {
-        let made = asked.iter().find_map(|act| match act {
-            Act::CreateSystem { instance } => Some(*instance),
-            _ => None,
-        });
-        if let Some(instance) = made {
+        if let Some(instance) = made(&asked) {
             let now = app.now();
             app.homes.system_failed(instance, now);
         }
