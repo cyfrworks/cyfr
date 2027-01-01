@@ -34,7 +34,7 @@ function Box($r) { for ($i = 0; $i -lt 200; $i++) { $b = [Win]::Box($r.Id); if (
 "1 nothing is open"; Lay; Silent "/S"
 "2 the app and its cyfr-dial run"; Lay; App | Out-Null; $d = Dial; Silent "/S"; "  dial ended: $($d.HasExited)"
 foreach ($f in "prism.exe", "cyfr-dial.licences.txt", "uninstall.exe") { "3 $f is read for 4 s more, and the app runs"; Lay; App | Out-Null; $r = Reader $f 7; Silent "/S"; "  reader lives: $(-not $r.HasExited)"; $r.Kill() }
-"4 the app is read and never let go, while it runs"; Lay; App | Out-Null; $r = Reader "prism.exe" 600; Silent "/S"; "  reader lives: $(-not $r.HasExited)"
+"4 the app is read and never let go, while it runs"; Lay; App | Out-Null; $r = Reader "prism.exe" 600; Silent "/S"; "  reader lives: $(-not $r.HasExited)"; $r.Kill()
 "5 the same as the app's own update"; Lay; $r = Reader "prism.exe" 600; $w = [Diagnostics.Stopwatch]::StartNew(); $u = Start-Process $t "/P /UPDATE /D=$in" -PassThru; $b = Box $u; "  after {0:n1} s: {1}" -f $w.Elapsed.TotalSeconds, [Win]::Says($b); Picture "update"; [Win]::Press($b, 2); $u.WaitForExit(8000) | Out-Null; Start-Sleep 2; "  Cancel: gone: $($u.HasExited), ends with $($u.ExitCode); $(How); reader lives: $(-not $r.HasExited)"; $r.Kill()
 "6 by hand while the app runs: Cancel, then OK"; Lay; $a = App; $u = Start-Process $t "/D=$in" -PassThru; Start-Sleep 4; $b = [Win]::Ask($u.Id); "  $([Win]::Says($b))"; Picture "asks"; [Win]::Press($b, 2); $u.WaitForExit(8000) | Out-Null; "  Cancel: gone: $($u.HasExited), ends with $($u.ExitCode); $(How); the same app: $((Get-Process prism).Id -eq $a)"
 $u = Start-Process $t "/D=$in" -PassThru; Start-Sleep 4; [Win]::Press([Win]::Ask($u.Id), 1); Start-Sleep 5; "  OK: $(How)"; if (-not $u.HasExited) { $u.Kill() }
