@@ -9,7 +9,7 @@ use prism_host::system::menu::{Choice, Offer};
 use tauri::menu::{
     CheckMenuItem, ContextMenu as _, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu,
 };
-use tauri::{AppHandle, LogicalPosition, Manager as _, Wry};
+use tauri::{AppHandle, LogicalPosition, Manager as _, Position, WebviewWindow, Wry};
 
 use super::{UNDER_THE_NAME, Waiting, chose, pressed_for};
 use crate::presses;
@@ -65,9 +65,26 @@ fn shows(app: &AppHandle, offers: Vec<Offer>) -> tauri::Result<()> {
     }
     *held(&app.state::<Waiting>().choices) = choices;
     let lines: Vec<&dyn IsMenuItem<Wry>> = lines.iter().map(AsRef::as_ref).collect();
-    let (x, y) = UNDER_THE_NAME;
-    let place = LogicalPosition::new(f64::from(x), f64::from(y));
-    Menu::with_items(app, &lines)?.popup_at(main.as_ref().window(), place)
+    Menu::with_items(app, &lines)?.popup_at(main.as_ref().window(), place(&main)?)
+}
+
+/// Where the menu has its corner in the window, as large as its page is drawn.
+#[cfg(target_os = "macos")]
+fn place(_: &WebviewWindow) -> tauri::Result<Position> {
+    Ok(LogicalPosition::<f64>::from(UNDER_THE_NAME).into())
+}
+
+/// Where the menu has its corner in the window, as large as its page is drawn.
+#[cfg(windows)]
+fn place(main: &WebviewWindow) -> tauri::Result<Position> {
+    let (tells, told) = std::sync::mpsc::channel();
+    crate::windows::tell(main, move |webview| {
+        let _ = tells.send(prism_platform::drawn(&webview.controller())?);
+        Ok(())
+    })?;
+    let large = told.try_recv().map_err(std::io::Error::other)?;
+    let place = LogicalPosition::<f64>::from(UNDER_THE_NAME);
+    Ok(place.to_physical::<i32>(large).into())
 }
 
 /// What the line told by `id` leads to, where it is one of this menu's.

@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use prima::b64;
 use prima::locus::host_api::Callback;
 use serde_json::{Value, json};
 
@@ -169,6 +170,32 @@ fn pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
         .iter()
         .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
         .collect()
+}
+
+#[test]
+fn nothing_a_reagent_wrote_to_a_file_is_left_in_the_runners_memory() {
+    // The contents cross from the guest as bytes, and go to CYFR as base64:
+    // the runner's own copy of the bytes is cleared once that is made of them.
+    // They are long enough for what an allocator writes into freed memory to
+    // leave most of them standing, and each piece of them is looked for.
+    const KEY: &str = "sk-live-0123456789abcdef";
+    let contents: String = (0..400).map(|n| format!("{n:05} {KEY}\n")).collect();
+    let mut service = Service::start();
+    let write = json!({"write": ["notes/a.txt", b64::encode(contents.as_bytes())]});
+    let job = probe("in-turn", json!({"ops": [write]}));
+    let size = contents.len();
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "storage" => Reply::Ok(json!({"path": "notes/a.txt", "written": true, "size": size})),
+            _ => standard(call, job),
+        }),
+    );
+    let (output, _events) = closed(&service, &job);
+    assert_eq!(output["results"], json!([{"ok": {"size": size}}]));
+    let found = support::scan(service.pid(), &[support::RUNNER.as_bytes(), KEY.as_bytes()]);
+    assert!(found[0] > 0, "the scan read the runner's memory: {found:?}");
+    assert_eq!(found[1], 0, "pieces of the file that are left");
 }
 
 #[test]

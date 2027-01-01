@@ -39,8 +39,6 @@ pub use system::hold;
 /// both go over the bus that the window toolkit has.
 #[cfg(not(target_os = "linux"))]
 pub use system::notices;
-#[cfg(windows)]
-pub use system::page_ends;
 #[cfg(not(target_os = "linux"))]
 pub use system::presses;
 #[cfg(target_os = "macos")]
@@ -48,6 +46,8 @@ pub use system::quits;
 pub use system::refuse;
 #[cfg(target_os = "linux")]
 pub use system::{Shown, session_ends, shown};
+#[cfg(windows)]
+pub use system::{drawn, page_ends};
 
 /// What the program is given of the device it runs on.
 pub struct Platform {
