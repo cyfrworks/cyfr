@@ -9,7 +9,8 @@ name: Desktop app
 # updates (scripts/release/app.py). A package is kept with its run, where
 # whoever is signed in to GitHub can fetch it.
 #
-# What the app shows is built once, and handed to every system's compile. A
+# What the app shows is built once, and handed to every system's compile, and so
+# is the program by which it reaches a CYFR by its link. A
 # package is then made in three jobs, each on a machine of its own. The first
 # compiles, and so runs what every dependency's build script and macro does: it
 # has no secret, and hands on the unsigned app alone. The second has the signing
@@ -121,9 +122,44 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ env.KEPT_DAYS }}
 
+  # Once, for every system, since nothing of it is C. It has no secret.
+  dial:
+    name: What reaches a CYFR by its link, compiled once
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      sha256: ${{ steps.dial.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the Go release go.mod names
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache: false
+
+      - name: Compile it for every system, with its licences
+        id: dial
+        run: |
+          set -euo pipefail
+          python3 -I apps/prism/package/dial.py dial | tee -a "$GITHUB_STEP_SUMMARY"
+          tar -cf dial.tar dial
+          sha256=$(shasum -a 256 dial.tar)
+          echo "sha256=${sha256%% *}" >>"$GITHUB_OUTPUT"
+
+      - name: Set it aside with the run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dial
+          path: dial.tar
+          if-no-files-found: error
+          retention-days: ${{ env.KEPT_DAYS }}
+
   mac-compile:
     name: The app for macOS, compiled
-    needs: web
+    needs: [web, dial]
     if: needs.web.outputs.macos != '[]'
     # Apple silicon, the only Mac CYFR is for.
     runs-on: macos-26
@@ -154,7 +190,14 @@ jobs:
         with:
           sha256: ${{ needs.web.outputs.sha256 }}
 
+      - name: Set out what reaches a CYFR by its link
+        uses: ./.github/actions/cyfr-dial
+        with:
+          sha256: ${{ needs.dial.outputs.sha256 }}
+
       - name: Compile the app
+        env:
+          DIAL: dial
         run: apps/prism/package/tauri.sh build --bundles app --no-sign -- --locked
 
       # A zip, which is what an artifact is, would lose who may run what.
@@ -251,7 +294,7 @@ jobs:
 
   windows-compile:
     name: The app for Windows, compiled (${{ matrix.architecture }})
-    needs: web
+    needs: [web, dial]
     if: needs.web.outputs.windows != '[]'
     runs-on: &windows-machine ${{ matrix.architecture == 'arm64' && 'windows-11-arm' || 'windows-2025' }}
     timeout-minutes: 60
@@ -308,7 +351,14 @@ jobs:
           retention-days: ${{ env.KEPT_DAYS }}
 
       # For the check alone, of what an update goes over: it has no signature.
+      - name: Set out what reaches a CYFR by its link
+        uses: ./.github/actions/cyfr-dial
+        with:
+          sha256: ${{ needs.dial.outputs.sha256 }}
+
       - name: Compile an installer that says it is of an older version
+        env:
+          DIAL: dial
         run: apps/prism/package/tauri.sh bundle --bundles nsis --config '{"version":"0.0.1"}'
 
       - name: Set that installer aside with the run
@@ -321,7 +371,7 @@ jobs:
 
   windows-sign:
     name: Its installer, signed (${{ matrix.architecture }})
-    needs: [web, windows-compile]
+    needs: [web, dial, windows-compile]
     runs-on: *windows-machine
     timeout-minutes: 30
     strategy:
@@ -366,6 +416,11 @@ jobs:
           cd apps/prism/target/release
           sha256sum -c <<<"$SHA256  prism.exe"
 
+      - name: Set out what reaches a CYFR by its link
+        uses: ./.github/actions/cyfr-dial
+        with:
+          sha256: ${{ needs.dial.outputs.sha256 }}
+
       # Who signs is this step's to say: the signer's name, and how Tauri signs as
       # them. It is a certificate made here, which only the job below trusts, and
       # for a release nobody, since CYFR has no certificate of its own.
@@ -388,7 +443,7 @@ jobs:
         run: |
           set -euo pipefail
           name=$(python3 -I scripts/release/app.py names "windows-$ARCHITECTURE")
-          installer=$(apps/prism/package/windows/package.sh)
+          installer=$(apps/prism/package/windows/package.sh dial)
           mkdir package
           mv "$installer" "package/$name"
 
@@ -520,7 +575,7 @@ jobs:
 
   linux-package:
     name: Its packages (${{ matrix.arch }})
-    needs: [web, linux-compile]
+    needs: [web, dial, linux-compile]
     strategy:
       fail-fast: false
       matrix:
@@ -553,13 +608,18 @@ jobs:
           SHA256: ${{ needs.linux-compile.outputs[matrix.arch] }}
         run: sha256sum -c <<<"$SHA256  prism"
 
+      - name: Set out what reaches a CYFR by its link
+        uses: ./.github/actions/cyfr-dial
+        with:
+          sha256: ${{ needs.dial.outputs.sha256 }}
+
       - name: Set up its packages
         env:
           ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           { read -r deb; read -r rpm; } < <(python3 -I scripts/release/app.py names "linux-$ARCH")
-          apps/prism/package/linux/package.sh prism "packages/$deb" "packages/$rpm"
+          apps/prism/package/linux/package.sh prism dial "packages/$deb" "packages/$rpm"
 
       - name: Set the packages aside with the run
         id: handed

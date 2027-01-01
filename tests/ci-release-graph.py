@@ -838,15 +838,16 @@ DESKTOP_JOBS = {
 FOR_WINDOWS, FOR_LINUX = "${{ fromJSON(needs.web.outputs.windows) }}", "${{ fromJSON(needs.web.outputs.linux) }}"
 OTHERS = {
     "web": ([], None, None, ["python3 -I scripts/release/app.py systems | tee -a \"$GITHUB_OUTPUT\""]),
-    "mac-compile": (["web"], "needs.web.outputs.macos != '[]'", None, ["tauri.sh build"]),
-    "windows-compile": (["web"], "needs.web.outputs.windows != '[]'", FOR_WINDOWS, ["tauri.sh build"]),
-    "windows-sign": (["web", "windows-compile"], None, FOR_WINDOWS, [
+    "dial": ([], None, None, ["python3 -I apps/prism/package/dial.py dial"]),
+    "mac-compile": (["web", "dial"], "needs.web.outputs.macos != '[]'", None, ["tauri.sh build"]),
+    "windows-compile": (["web", "dial"], "needs.web.outputs.windows != '[]'", FOR_WINDOWS, ["tauri.sh build"]),
+    "windows-sign": (["web", "dial", "windows-compile"], None, FOR_WINDOWS, [
         "sha256sum -c", 'if ($env:FOR_RELEASE -eq "true") { "signer=nobody", "signing=nobody" >> $env:GITHUB_OUTPUT; exit 0 }',
         # Apart from the step that uses it, where nothing would see it fail.
         'name=$(python3 -I scripts/release/app.py names "windows-$ARCHITECTURE")\n']),
     "windows-check": (["web", "windows-sign"], None, FOR_WINDOWS, ['"$here/check.ps1" package/*.exe "$SIGNER"']),
     "linux-compile": (["web"], "needs.web.outputs.linux != '[]'", FOR_LINUX, ["tauri.sh build"]),
-    "linux-package": (["web", "linux-compile"], None, FOR_LINUX, ["sha256sum -c", "linux/package.sh"]),
+    "linux-package": (["web", "dial", "linux-compile"], None, FOR_LINUX, ["sha256sum -c", "linux/package.sh"]),
     "linux-check": (["web", "linux-package"], None, FOR_LINUX, ["linux/check.sh"]),
 }
 # What an expression reads of the secrets: any of them, by whatever spelling,
@@ -909,7 +910,8 @@ def check_desktop(desktop, workflows):
                 return f"{what} ignores a failure"
             if uses and not uses.startswith("./") and not re.fullmatch(r"[^@]+@[0-9a-f]{40}", uses):
                 return f"{what} uses {uses}, not an action at a commit"
-            if "cache" in uses or uses.startswith("actions/setup-node") and step["with"].get("package-manager-cache") is not False:
+            if "cache" in uses or uses.startswith("actions/setup-node") and step["with"].get("package-manager-cache") is not False \
+                    or uses.startswith("actions/setup-go") and step["with"].get("cache") is not False:
                 return f"{what} reads or writes a cache"
             if uses.startswith("actions/upload-artifact") and step["with"].get("retention-days") != KEPT:
                 return f"{what} keeps what it uploads for {step['with'].get('retention-days')!r}, not {KEPT}"
@@ -3191,6 +3193,7 @@ DESKTOP_MUTANTS = [
     ("the systems not asked for", desktop_step("web", "app.py systems", lambda s, steps: steps.remove(s))),
     # What it is made by.
     ("a cache", desktop_step("mac-compile", "tauri.sh", lambda _, steps: steps.insert(1, {"name": "x", "uses": "actions/cache@" + "0" * 40}))),
+    ("Go's cache", desktop_step("dial", "setup-go", lambda s, _: s["with"].pop("cache"))),
     ("npm's cache", desktop_step("mac-compile", "setup-node", lambda s, _: s["with"].pop("package-manager-cache"))),
     ("an action by its tag", desktop_step("linux-package", "download-artifact", lambda s, _: s.update(uses="actions/download-artifact@v8"))),
     # Other workflows.

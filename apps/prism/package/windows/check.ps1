@@ -5,13 +5,13 @@
 # administrator (as-person.ps1):
 #   check.ps1 INSTALLER SIGNER VERSION ARCHITECTURE OLDER TRUSTS
 #
-# INSTALLER, the app and its uninstaller are signed by the certificate SIGNER
+# INSTALLER, the app, cyfr-dial and the uninstaller are signed by the certificate SIGNER
 # names, which this Windows trusts, and timestamped, or none is signed where
 # SIGNER is nobody. The app trusts the key in the file TRUSTS for its updates
 # (scripts/release/app.py). CYFR installs, opens,
 # opens by a link of its own, and is removed; over OLDER, an installer of an
 # older version, it updates and keeps what the app wrote, and OLDER does not
-# go over it. Nothing of it is anybody else's, and what is left behind after
+# go over it. Each time a cyfr-dial runs meanwhile that no app ends. Nothing of it is anybody else's, and what is left behind after
 # each removal is listed: it is what was to be left and no more.
 #
 # Exit 0, or 1 when any of it is not so.
@@ -40,6 +40,7 @@ if ($me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { thro
 
 $folder = Join-Path $local "CYFR"
 $app = Join-Path $folder "prism.exe"
+$dial = Join-Path $folder "cyfr-dial.exe"
 $uninstaller = Join-Path $folder "uninstall.exe"
 $data = Join-Path $local "run.cyfr.app"
 # As the app has its key and its homes there.
@@ -82,7 +83,7 @@ function Shown {
 # The app is there, for this person alone, of the version it says.
 function Installed($version) {
   $there = @(Get-ChildItem -LiteralPath $folder -Force | ForEach-Object Name | Sort-Object)
-  if (($there -join " ") -ne "prism.exe uninstall.exe") { throw "installed was: $there" }
+  if (($there -join " ") -ne "cyfr-dial.exe cyfr-dial.licences.txt prism.exe uninstall.exe") { throw "installed was: $there" }
   $says = (Get-ItemProperty $entry).DisplayVersion
   if ($says -ne $version) { throw "installed is $says, not $version" }
   foreach ($one in $shortcuts) { if (-not (Test-Path -LiteralPath $one)) { throw "there is no $one" } }
@@ -90,6 +91,29 @@ function Installed($version) {
     $everybody = $one.Replace("HKCU:", "HKLM:")
     if (Test-Path $everybody) { throw "$everybody is everybody's" }
   }
+}
+
+# A cyfr-dial that waits for the line an app says, and the same told one that
+# leads nowhere.
+function Dials {
+  $start = [Diagnostics.ProcessStartInfo]::new($dial)
+  $start.UseShellExecute = $false
+  $start.CreateNoWindow = $true
+  $start.RedirectStandardInput = $start.RedirectStandardOutput = $true
+  $running = [Diagnostics.Process]::Start($start)
+  Start-Sleep -Seconds 1
+  if ($running.HasExited) { throw "cyfr-dial ended by itself, with $($running.ExitCode)" }
+  $running
+}
+function Refuses {
+  $running = Dials
+  $running.StandardInput.WriteLine("{}")
+  $says = $running.StandardOutput.ReadLine()
+  if (-not $running.WaitForExit(10000)) { $running.Kill(); throw "cyfr-dial did not end" }
+  if ("$($running.ExitCode) $says" -ne '2 {"refused":"link"}') { throw "cyfr-dial ends with $($running.ExitCode) and says: $says" }
+}
+function Ended($running) {
+  if (-not $running.WaitForExit(1000)) { $running.Kill(); throw "a cyfr-dial of before still runs" }
 }
 
 # It shows a page, stays for ten seconds, and ends when its window is closed.
@@ -147,7 +171,8 @@ if ($before) { "before anything:"; $before | ForEach-Object { "  $_" } }
 $code = Run $Installer "/S"
 if ($code) { throw "the installer ended with $code" }
 Installed $Version
-foreach ($file in $app, $uninstaller) { Signed $file }
+foreach ($file in $app, $dial, $uninstaller) { Signed $file }
+Refuses
 $bytes = [IO.File]::ReadAllBytes($app)
 $machine = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3c) + 4)
 if ($machine -ne @{ X64 = 0x8664; Arm64 = 0xaa64 }[$Architecture]) { throw ("the app is of machine {0:x}" -f $machine) }
@@ -172,7 +197,9 @@ if ($line -notlike "*$link*") { throw "the link did not reach the app: $line" }
 Set-Content $written "by this one"
 Start-Process $app
 Until "no page was shown" 60 { Shown }
+$running = Dials
 Removed "/S /DELETEAPPDATA" $false
+Ended $running
 
 "updates an older one, as the app has it done"
 $code = Run $Older "/S"
@@ -180,10 +207,12 @@ if ($code) { throw "the older installer ended with $code" }
 Installed "0.0.1"
 Opens $app | Out-Null
 Set-Content $written "by the older one"
+$running = Dials
 $code = Run $Installer "/P /UPDATE /R"
 if ($code) { throw "the update ended with $code" }
+Ended $running
 Installed $Version
-Signed $app
+foreach ($file in $app, $dial) { Signed $file }
 if (-not (Test-Path -LiteralPath $written)) { throw "the update took what the app wrote" }
 Until "the app was not opened again" 60 { Shown }
 
@@ -193,6 +222,8 @@ if (-not $code) { throw "the older installer went over it" }
 Installed $Version
 
 "is removed while it is open, and leaves what it wrote"
+$running = Dials
 Removed "/S" $true
+Ended $running
 "checked $(Split-Path -Leaf $Installer): $Version, $Architecture"
 exit 0

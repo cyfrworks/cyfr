@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+# What the desktop app reaches a CYFR by its link with, as the job `dial` of the
+# same run compiled it once for every system, in the folder `dial`. The caller
+# checks the repository out first.
+name: What reaches a CYFR by its link
+description: Take the run's one build of cyfr-dial, by its digest
+inputs:
+  sha256:
+    description: The digest that the job `dial` gave
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Set out what reaches a CYFR by its link
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: dial
+
+    - name: Check that it is the one that was compiled
+      shell: bash
+      env:
+        SHA256: ${{ inputs.sha256 }}
+      run: |
+        set -euo pipefail
+        # Every system's machine has this one.
+        read -r sha256 _ < <(openssl dgst -sha256 -r dial.tar)
+        [ "$sha256" = "$SHA256" ] || { echo "dial.tar is of $sha256, and not of $SHA256" >&2; exit 1; }
+        rm -rf dial
+        tar -xf dial.tar
+        rm dial.tar
