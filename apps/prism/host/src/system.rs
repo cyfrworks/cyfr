@@ -149,6 +149,8 @@ pub enum Act {
         number: u64,
         submit: Submit,
     },
+    /// Its person is at something else of the page than what they sent.
+    Begins,
     /// A form calls its home. `Surface::came` is told what came of this, and
     /// of the three below.
     Call {
@@ -506,7 +508,8 @@ impl Shown {
             | FromSystem::Answer { .. }
             | FromSystem::Closed { .. }
             | FromSystem::Removes { .. }
-            | FromSystem::Typed { .. } => return None,
+            | FromSystem::Typed { .. }
+            | FromSystem::Begins { .. } => return None,
         };
         Some(match taken {
             Ok(()) => act,
@@ -1896,6 +1899,7 @@ impl Surface {
                 shown.typed = is;
                 Vec::new()
             }
+            FromSystem::Begins { .. } => vec![Act::Begins],
             FromSystem::Verdict { verdict, .. } if armed => self.verdict(verdict),
             FromSystem::Submit { submit, .. } if armed => {
                 let Subject::Page { number, page } = &shown.item.subject else {

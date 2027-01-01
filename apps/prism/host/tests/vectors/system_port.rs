@@ -654,6 +654,7 @@ impl Desk {
                 }
                 Act::EndPrompt(_) => json!({"end_prompt": true}),
                 Act::Submitted { submit, .. } => json!({"submit": submit_json(&submit)}),
+                Act::Begins => json!({"begins": true}),
                 Act::Call { asked, op, args } => {
                     self.asked = Some(asked);
                     json!({"call": {"op": op, "args": read_json(args.as_str())}})

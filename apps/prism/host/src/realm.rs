@@ -2160,6 +2160,7 @@ impl Homes {
                 system::Act::Submitted { number, submit } => {
                     self.submitted(number, submit, now, acts);
                 }
+                system::Act::Begins => self.lets_go_of_press(now, acts),
                 system::Act::Call { asked, op, args } => {
                     self.called(asked, (&op, args), now, acts);
                 }
@@ -2489,6 +2490,9 @@ impl Homes {
         } else {
             // A prompt goes for that, and not for a home that is left for it.
             acts.extend(self.on_surface(now, |surface| surface.undecided(now.steady)));
+            // Nobody presses at a device that is locked or asleep, for which the
+            // clock stands still.
+            self.lets_go_of_press(now, &mut acts);
             self.rest(now, &mut acts);
             self.waits_for_none();
         }

@@ -811,6 +811,12 @@ impl SignIn {
         ]
     }
 
+    /// Whether the system is to ask for a passkey over `challenge`.
+    pub fn is_asking_for(&self, challenge: &Digest) -> bool {
+        matches!(&self.phase, Phase::Waiting(pending, By::Passkey(_, signs))
+            if signs.challenge(pending) == *challenge)
+    }
+
     /// What came of the system's asking for a passkey over `challenge`. What is
     /// asked for no more changes nothing.
     pub fn given(
@@ -822,7 +828,7 @@ impl SignIn {
         let Phase::Waiting(pending, By::Passkey(here, signs)) = &self.phase else {
             return Vec::new();
         };
-        if signs.challenge(pending) != *challenge || now >= pending.attempt.expires_at {
+        if !self.is_asking_for(challenge) || now >= pending.attempt.expires_at {
             return Vec::new();
         }
         let given = match came {

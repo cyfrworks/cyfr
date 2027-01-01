@@ -128,6 +128,7 @@ impl Desk {
         let mut heard = Vec::new();
         for act in acts {
             let word = match act {
+                Act::Begins => "begins".to_owned(),
                 Act::Create(instance) => {
                     self.instance = instance;
                     let now = self.now();

@@ -241,6 +241,13 @@ async function run(keep, pictures) {
         assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { stop: {} } }, token }]);
       }
     }
+    if (name === "homes-pressed") {
+      // Whoever goes on to something else there has what they pressed for come over none of it: the host hears so at once.
+      assert.notEqual((await asked()).at(-1)[1].t, "begins");
+      await call(() => document.querySelector("dialog[open] .manage summary").click());
+      await until("what they are at", async () => (await asked()).at(-1)[1].t === "begins");
+      assert.deepEqual((await asked()).at(-1), ["system_call", { t: "begins", token }]);
+    }
     if (name === "homes-waiting") {
       await press("Confirm with your passkey");
       assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { confirm: { home: "https://carol.example" } } }, token }]);

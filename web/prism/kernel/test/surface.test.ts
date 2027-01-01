@@ -796,6 +796,66 @@ test("over the system's own window the page says which CYFR lets in which comput
   assert.match(form().textContent, /55d8This computer gave this app no passkey\. Confirm in your browser, and it opens here by itself\.Open the page againCancel/);
 });
 
+test("the host hears once that its person is at something else of the list than what they sent: a menu, what asks them more, or a field", async () => {
+  const list = vectors.pages.find(({ why }: Json) => why === "the list, where a home is to say what its person signs").page as Extract<HostPage, { page: "homes" }>;
+  const anew = { ...list, homes: list.homes.map((row) => ({ ...row, waiting: 1 })) };
+  const at: [what: string, begin: (on: ReturnType<typeof surfaced>) => void][] = [
+    ["a menu", ({ form }) => (form().all.find((made) => made.getAttribute("class") === "manage") as FakeElement).setAttribute("open", "")],
+    ["a new name", ({ button }) => button("Rename").click()],
+    ["whether one goes", ({ button }) => button("Remove").click()],
+    ["the field of a link", ({ form }) => (form().querySelectorAll("input").at(-1) as FakeElement).focus()],
+  ];
+  for (const [what, begin] of at) {
+    const on = surfaced();
+    const looks = () => {
+      for (let nth = 0; nth < 3; nth++) on.looks();
+      return on.answered.splice(0).filter(({ t }) => t === "begins").map(({ token }) => token);
+    };
+    on.shows({ t: "page", page: list }, null);
+    on.wait(GUARD_MS);
+    assert.deepEqual(looks(), [], `${what}: they only look`);
+    begin(on);
+    await settle();
+    assert.equal(looks().length, 1, what);
+    // The list is told anew while that stands there: it is said of that one too.
+    const token = on.shows({ t: "page", page: anew }, null);
+    if (what !== "the field of a link") assert.deepEqual(looks(), [token], `${what}, told anew`);
+  }
+  // They may be at it already as the page comes that says of the press.
+  for (const [what, begin] of at.slice(0, 2)) {
+    const on = surfaced();
+    on.shows({ t: "page", page: { ...list, homes: list.homes.map(({ note: _, ...row }) => row) } }, null);
+    on.wait(GUARD_MS);
+    begin(on);
+    await settle();
+    on.looks();
+    assert.deepEqual(on.answered, [], what);
+    const token = on.shows({ t: "page", page: list }, null);
+    on.looks();
+    assert.deepEqual(on.answered, [{ t: "begins", token }], what);
+  }
+  // A link that they left in the field stands there without them: whoever pressed beside it is at nothing else.
+  const left = surfaced();
+  left.shows({ t: "page", page: { ...list, homes: list.homes.map(({ note: _, ...row }) => row) } }, null);
+  const field = left.form().querySelectorAll("input").at(-1) as FakeElement;
+  field.focus();
+  field.value = "https://mine.example";
+  field.dispatch("input");
+  field.blur();
+  left.shows({ t: "page", page: list }, null);
+  left.looks();
+  assert.equal((left.form().querySelectorAll("input").at(-1) as FakeElement).value, "https://mine.example");
+  assert.deepEqual(left.answered.map(({ t }) => t), ["typed"]);
+  // Where nobody pressed, nothing is over by that.
+  const on = surfaced();
+  on.shows({ t: "page", page: vectors.pages.find(({ page }: Json) => page.page === "homes").page }, null);
+  on.wait(GUARD_MS);
+  on.button("Rename").click();
+  await settle();
+  on.looks();
+  assert.deepEqual(on.answered, []);
+});
+
 test("the page that adds a CYFR says what came of the last try in one shape: a sentence, what turns while the app tries again, and the rest under Details", () => {
   const { shows, form, labels } = surfaced();
   const adding = { home: "https://p1.example.net", name: "p1.example.net" };

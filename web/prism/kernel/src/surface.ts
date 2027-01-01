@@ -79,6 +79,10 @@ interface Presented {
   given?: true;
   /** The host was told that something is typed in its form that goes with it unsaid. */
   typed?: boolean;
+  /** Its page says of a CYFR that it is to say what they sign, as they pressed for it. */
+  pressed?: boolean;
+  /** The host was told that they are at something else there since. */
+  begun?: boolean;
   /** What the page sent, until the host says that it did not take it. */
   sent?: Submission | undefined;
   /** Hears what became of that. */
@@ -148,7 +152,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
 
   /** Something is presented from here on. The host's guard is not over before the host says so. */
   function holds({ token, rests }: Showing, its: Presented): Presented {
-    [its.token, its.armed, its.typed] = [token, false, false];
+    [its.token, its.armed, its.typed, its.begun] = [token, false, false, false];
     guard.awaits(true);
     // The document that the system was asking under may have been another: what is typed on is meant for that all the same.
     if (rests) guard.lends();
@@ -231,6 +235,8 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     });
   }
 
+  /** Whether a CYFR of `page` is to say what its person signs, as they pressed for it. */
+  const isPressed = (page: HostPage) => page.page === "homes" && page.homes.some(({ note }) => note !== undefined && "waits" in note && note.waits.passkey !== undefined && "pressed" in note.waits.passkey);
   /** Whether the page that was told as `told` is the list of a person's CYFRs. */
   const listed = (told: string | undefined) => !!told && (JSON.parse(told) as HostPage).page === "homes";
 
@@ -390,6 +396,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       // What is done with one CYFR stands open over the list: nothing is drawn under it, so that no press meant for it falls on another row. The page is the new one all the same, and answers by its token.
       const [mine, form] = [holds(showing, now), now.form];
       mine.page = told;
+      mine.pressed = isPressed(page);
       held = () => homes(mine, form, page);
       return guard.arm();
     }
@@ -397,6 +404,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       // Its person is asked for more about one CYFR, and may be typing its name: that stands while any CYFR comes to stand otherwise. What they send goes by the page the host has now, and whoever goes back has the list as it was told last.
       const [mine, form] = [holds(showing, now), now.form];
       mine.under = told;
+      mine.pressed = isPressed(page);
       held = () => homes(mine, form, page);
       return guard.arm();
     }
@@ -407,7 +415,10 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     }
     const [mine, form] = begins(showing, plain, told);
     if (page.page === "sign_in") signIn(draws, mine, form, page);
-    else if (page.page === "homes") homes(mine, form, page);
+    else if (page.page === "homes") {
+      mine.pressed = isPressed(page);
+      homes(mine, form, page);
+    }
     else if (page.page === "works") works(mine, form, page.later === true);
     else if (page.page === "notice") says(form, page);
     else if (page.page === "update") update(mine, form, page);
@@ -421,6 +432,9 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       asked.passes();
       now?.passes?.();
       asking.looks();
+      // What they pressed for does not come over what they are at since: the host hears of that, and the press is over.
+      const begun = now?.pressed === true && now.form?.open !== undefined && (now.under !== undefined || menuOpen(now.form.dialog) || now.form.isAtField);
+      if (now && (now.begun === true) !== begun && (now.begun = begun)) say(now, { t: "begins" });
       // The window's own close is the host's to hear, which has to know by then whether something would go unsaid.
       const typed = now?.form?.untold === true;
       if (now && (now.typed === true) !== typed) say(now, { t: "typed", is: (now.typed = typed) });

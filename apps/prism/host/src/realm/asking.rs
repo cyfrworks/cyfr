@@ -12,6 +12,7 @@
 //! page (`Surface::tell_page`).
 
 use prima::digest::Digest;
+use prima::identity::sign_in::Request;
 
 use super::{Act, Homes};
 use crate::outside::Now;
@@ -26,6 +27,13 @@ impl Homes {
     }
 
     fn asks_what_is_said(&mut self, acts: &mut Vec<Act>) {
+        // It goes with what it was for, which may have ended meanwhile.
+        let is_asked = self.unasked.as_ref().is_some_and(|it| {
+            let is_its = |request: &Request| request.digest() == it.challenge;
+            self.sign_in.is_asking_for(&it.challenge)
+                || self.asked().is_some_and(|(_, it)| is_its(it))
+        });
+        self.unasked.take_if(|_| !is_asked);
         let is_read = self.stands.is_open() && self.surface.shows(Page::is_asked_over);
         if let Some(ask) = self.unasked.take_if(|_| is_read) {
             self.asks = Some(ask.challenge);

@@ -726,6 +726,73 @@ fn what_is_signed_and_not_answered_is_said_to_be_on_its_way() {
     }
 }
 
+/// What is signed is signed. A page that is open still may hand over something else
+/// for the same: neither the row nor what waits to be brought is changed by that,
+/// and nobody is alarmed. What nobody waits for any more is brought to nobody.
+#[test]
+fn what_is_signed_is_signed() {
+    let locked = |is: bool, app: &mut App| {
+        let state = if is {
+            DeviceState::Locked
+        } else {
+            DeviceState::Unlocked
+        };
+        app.watch.enter(state);
+        let acts = app.homes.device(state, app.clock.now());
+        app.done(acts);
+    };
+    let brought = |app: &App| {
+        let texts = app.doors[CAROL].texts.iter();
+        let brought = texts.filter(|it| it.contains("let_in_answer"));
+        brought.cloned().collect::<Vec<_>>()
+    };
+    let begun = || {
+        let mut app = App::is_asked_for_carol();
+        let request = app.carol().confirms.clone().unwrap();
+        locked(true, &mut app);
+        app.is_signed_by(&FakeLog::new(1));
+        (app, request)
+    };
+    let (mut app, request) = begun();
+    for account in [1, 2] {
+        let other = signed_as(FakeLog::new(account).account(), &request);
+        app.comes_back(&link_of(&other));
+        assert!(!app.says_unasked(), "{account}");
+        assert_eq!(app.passkey(), json!({"signed": {}}), "{account}");
+    }
+    locked(false, &mut app);
+    // It is the one that the system gave, and not the page's after it.
+    let pages = prima::json::write(&signed(&request).to_json());
+    let pages: Json = serde_json::from_str(&pages).unwrap();
+    let said: Json = serde_json::from_str(&brought(&app)[0]).unwrap();
+    assert_eq!(said["answer"]["challenge"], pages["challenge"]);
+    assert_ne!(said["answer"]["signature"], pages["signature"]);
+    assert!(app.keeps().contains(&("carol.example".to_owned(), true)));
+
+    let (mut app, _) = begun();
+    app.pass(LIFETIME_MS);
+    assert_eq!(app.passkey(), json!({"over": {}}));
+    locked(false, &mut app);
+    app.pass(10_000);
+    assert!(brought(&app).is_empty());
+    assert_eq!(app.passkey(), json!({"over": {}}));
+}
+
+/// A question that the system could not be asked yet goes with what it was for.
+#[test]
+fn a_question_that_waits_goes_with_what_it_is_for() {
+    let mut app = App::waits_with_passkeys();
+    app.carol().is_mute = true;
+    app.presses_confirm();
+    app.homes.stands = DeviceState::Locked;
+    app.has_them_sign("carol", 1);
+    assert!(app.homes.unasked.is_some() && !app.asks());
+    app.is_said_by_carol(&app.doors[CAROL].admits());
+    app.homes.stands = DeviceState::Unlocked;
+    app.lists();
+    assert!(app.homes.unasked.is_none() && !app.asks());
+}
+
 /// The browser is the other way, and takes the request on as it is: by itself
 /// where the system has none to give, and as its person asks for it.
 #[test]
@@ -995,8 +1062,28 @@ fn a_press_is_for_one_home_and_for_a_while() {
     fn act(app: &mut App, act: &Json) {
         app.submits(&json!({"page": "homes", "act": act}));
     }
-    let ends: [(&str, Ends); 11] = [
+    fn enters(app: &mut App, state: DeviceState) {
+        app.watch.enter(state);
+        let acts = app.homes.device(state, app.clock.now());
+        app.done(acts);
+    }
+    let ends: [(&str, Ends); 14] = [
         ("", |_| ()),
+        (
+            "they are at something else there, and sent nothing",
+            |app| {
+                app.says_by(Command::SystemCall, json!({"t": "begins"}));
+            },
+        ),
+        ("the computer is locked for a moment", |app| {
+            enters(app, DeviceState::Locked);
+            enters(app, DeviceState::Unlocked);
+        }),
+        // No time has passed for the app then, however long it was.
+        ("the computer slept", |app| {
+            enters(app, DeviceState::Suspended);
+            enters(app, DeviceState::Unlocked);
+        }),
         ("they let go of it", |app| act(app, &json!({"stop": {}}))),
         ("they closed the page, and opened it again", |app| {
             app.closes();
@@ -1038,6 +1125,8 @@ fn a_press_is_for_one_home_and_for_a_while() {
             ends(&mut app);
             let is_pressed = says(&app) == json!({"pressed": {}});
             assert_eq!(is_pressed, why.is_empty(), "{why}");
+            // It is there again, and says it by itself or as it is asked.
+            app.pass(1_000);
             app.has_them_sign("carol", 1);
             assert_eq!(app.is_asked_anywhere(), why.is_empty(), "{why}");
         }
@@ -1065,6 +1154,10 @@ fn a_press_is_for_one_home_and_for_a_while() {
         app.pass(due.saturating_sub(app.now().steady).max(1));
     }
     assert_eq!(app.passkey(), json!({"over": {}}));
+    // That press asks the home anew, which never said a word to the first.
+    app.carol().is_mute = false;
+    app.presses_confirm();
+    app.page_opened();
 }
 
 /// A home that waits already is asked nothing anew by another press, which would

@@ -12,9 +12,9 @@
 //!
 //! | It waits for | for | what ends it too |
 //! |---|---|---|
-//! | `Pressed`: what the home has them sign | half a minute | whatever else they do at that page, a link that comes, the page's own end |
-//! | `Asked`: the system's window | the request's time | that is closed, or the page that it stands over goes (`asking.rs`) |
-//! | `Opened`: the account's page | the request's time | no browser opened, or its window was closed |
+//! | `Pressed`: what the home has them sign | half a minute | whatever else they are at on that page, sent or not; a link to a home that comes; the page's own end; a lock, or sleep |
+//! | `Asked`: the system's window | the request's time | that is closed, or the page that it stands over goes (`asking.rs`); the browser, where they go on there or its page is open still and hands it over |
+//! | `Opened`: the account's page | the request's time | no browser opened, or its window was closed; the system's window, where they press for that |
 //! | `Signed`: what the home says to it | the request's time | |
 //!
 //! **Nothing is opened but by a press, and by the last one alone.** A home may
@@ -151,12 +151,14 @@ impl Homes {
         }
     }
 
-    /// Takes what `is_it` from the home that waits for it. What its person signs
-    /// for that all the same is known here, for a while.
+    /// Takes what `is_it` from the home that waits for it, with what its channel
+    /// has of that. What its person signs for it all the same is known here, for a
+    /// while.
     fn takes(&mut self, is_it: impl Fn(&Home, &Confirming) -> bool) -> Option<Home> {
         let mut homes = self.homes.iter_mut();
         let (home, taken) = homes.find_map(|it| {
             let taken = it.confirms.take_if(|confirms| is_it(&it.home, confirms))?;
+            it.channel.waits_for_nothing();
             Some((it.home.clone(), taken))
         })?;
         if let Some(request) = taken.waits.request() {
@@ -331,7 +333,7 @@ impl Homes {
     }
 
     /// The home that the system asks a passkey for, and what is asked.
-    fn asked(&self) -> Option<(&Enrolled, &Request)> {
+    pub(super) fn asked(&self) -> Option<(&Enrolled, &Request)> {
         self.homes.iter().find_map(|it| match &it.confirms {
             Some(Confirming {
                 waits: Waits::Asked(request),
@@ -413,19 +415,24 @@ impl Homes {
     }
 
     /// What a passkey signed to let this device in is here, by either way, and is
-    /// brought to the home whose request it is.
+    /// brought to the home whose request it is. What is signed is signed: whatever
+    /// else a page that is open still hands over for the same changes nothing.
     pub(super) fn confirmed(&mut self, answer: PasskeyAnswer, now: Now, acts: &mut Vec<Act>) {
         self.confirming_is_over(now, acts);
         let found = self.homes.iter().find_map(|it| {
             let confirms = it.confirms.as_ref()?;
-            let request = confirms.waits.request();
-            let request = request.filter(|it| answer.is_to(it))?.clone();
-            Some((it.home.clone(), request, confirms.until))
+            let request = confirms.waits.request().filter(|it| answer.is_to(it))?;
+            let is_signed = matches!(confirms.waits, Waits::Signed(_));
+            let asked = (it.home.clone(), request.clone(), confirms.until);
+            Some((!is_signed).then_some(asked))
         });
-        let Some((home, request, until)) = found else {
+        let Some(found) = found else {
             if !self.confirmed.iter().any(|it| answer.is_to(it)) {
                 self.says_unasked(now, acts);
             }
+            return;
+        };
+        let Some((home, request, until)) = found else {
             return;
         };
         let account = self.sign_in.account().map(|it| it.identifier);

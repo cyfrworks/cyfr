@@ -123,9 +123,11 @@ export type Response = { t: "verdict"; verdict: Verdict } | { t: "submit"; submi
 export type Request = { t: "call"; id: number; op: string; args: Record<string, unknown> } | { t: "copy"; id: number; text: string } | { t: "visit"; id: number } | { t: "sign_out"; id: number };
 /** Whether something is typed that goes with what is presented, of which its person was not told. It comes by `system_call` too, and nothing answers it. */
 export type Typed = { t: "typed"; is: boolean };
+/** That its person is at something else of a page than what they sent: what stands open there, or a field. It comes by `system_call` too, and nothing answers it. */
+export type Begins = { t: "begins" };
 /** That its person sets a card aside which tells of a device of theirs, to have that removed: they sign for it next. */
 export type Removes = { t: "removes" };
-export type FromSurface = Response | Request | Typed | Removes;
+export type FromSurface = Response | Request | Typed | Begins | Removes;
 
 /** The command `message` goes by. */
 export const commandOf = ({ t }: FromSurface): string => (t === "verdict" || t === "submit" || t === "answer" || t === "closed" ? `system_${t}` : "system_call");

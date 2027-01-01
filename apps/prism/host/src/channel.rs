@@ -859,6 +859,12 @@ impl Channel {
         out
     }
 
+    /// Nothing is waited for from the home any more, nor brought to it: the next
+    /// press asks anew.
+    pub fn waits_for_nothing(&mut self) {
+        (self.asks, self.confirmed) = (false, None);
+    }
+
     /// They signed it. The home hears it now or as soon as it has the device wait
     /// again, which may have lost it while they were at the browser.
     pub fn confirmed(

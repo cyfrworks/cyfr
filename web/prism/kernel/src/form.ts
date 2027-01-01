@@ -124,6 +124,12 @@ export class FormDialog {
     return open !== undefined && [...open.typed].some((field) => open.form.contains(field) && field.value !== "");
   }
 
+  /** Whether its person is at a field of the open form: what they left in one stands there without them. */
+  get isAtField(): boolean {
+    const fields = this.#open?.form.querySelectorAll<HTMLElement>("input, select, textarea") ?? [];
+    return [...fields].some((field) => field === document.activeElement);
+  }
+
   /** Whether it stands there that what they typed goes with the form at the next press. */
   #isTold(): boolean {
     return this.status.textContent?.endsWith(GOES) === true;
