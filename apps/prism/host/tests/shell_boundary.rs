@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use prism_host::commands::{
     Command, DOCUMENT_START, MAIN, SYSTEM, TRANSPORT, document_of, handlers_of,
 };
-use prism_host::links::SCHEME;
+use prism_host::links::{HOME_SCHEME, SCHEME};
 use serde_json::{Value, json};
 
 fn shell(path: &str) -> PathBuf {
@@ -157,12 +157,16 @@ fn the_program_grants_what_the_two_files_say_and_nothing_beside() {
 }
 
 /// A package has the system hand the app the links the host reads, and those
-/// of no other scheme.
+/// of no other scheme. On a Mac what comes back from the browser comes to the
+/// session that opened it, and by no scheme that is the system's to hand on.
 #[test]
-fn a_package_registers_the_hosts_scheme() {
+fn a_package_registers_the_hosts_schemes() {
+    let registered =
+        |schemes: &[&str]| json!({"plugins": {"deep-link": {"desktop": {"schemes": schemes}}}});
     let links = json_of("../package/links.json");
-    let registered = json!({"plugins": {"deep-link": {"desktop": {"schemes": [SCHEME]}}}});
-    assert_eq!(links, registered);
+    assert_eq!(links, registered(&[SCHEME, HOME_SCHEME]));
+    let on_a_mac = json_of("../package/mac/links.json");
+    assert_eq!(on_a_mac, registered(&[HOME_SCHEME]));
 }
 
 #[test]
@@ -185,7 +189,7 @@ fn a_document_reaches_the_host_alone() {
     let system = document_of(SYSTEM).unwrap();
     let system = text(&shell("../../../web/prism/kernel/static").join(system));
     assert!(system.contains(
-        "default-src 'none'; script-src 'self'; style-src 'self'; \
+        "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; \
          connect-src ipc: http://ipc.localhost; require-trusted-types-for 'script'"
     ));
 }
@@ -316,11 +320,11 @@ fn each_crate_is_built_of_what_was_reviewed() {
             "dependencies",
             "",
             &[
-                "hyper +client +http1",
+                "hyper +client +http1 +http2",
                 "prism-host +default",
                 "rustls +prefer-post-quantum +std +tls12",
                 "rustls-platform-verifier",
-                "tokio +io-util +macros +net +rt +sync +time",
+                "tokio +io-util +macros +net +process +rt +sync +time",
                 "tokio-rustls +aws_lc_rs +tls12",
                 "zeroize +alloc",
             ],
@@ -353,10 +357,13 @@ fn each_crate_is_built_of_what_was_reviewed() {
                 "webview2-com",
                 "windows +Security_Credentials_UI +Win32_Security_Cryptography \
                  +Win32_Storage_FileSystem \
-                 +Win32_System_DataExchange +Win32_System_Memory \
+                 +Win32_System_DataExchange +Win32_System_JobObjects \
+                 +Win32_System_Memory \
                  +Win32_System_Power +Win32_System_RemoteDesktop \
+                 +Win32_System_Threading \
                  +Win32_System_TpmBaseServices +Win32_System_WinRT \
-                 +Win32_UI_WindowsAndMessaging +std",
+                 +Win32_UI_Input +Win32_UI_Input_KeyboardAndMouse \
+                 +Win32_UI_Shell +Win32_UI_WindowsAndMessaging +std",
             ],
         ),
         (

@@ -85,6 +85,7 @@ This table mirrors `contracts/admission.json` (the machine-checked SSOT) and [AR
 | `POST /auth/sign-in` | `SignIn` | Account's signed answer to this home's challenge; sets the session cookie | browser |
 | `POST /auth/setup` | `Setup` | One-use setup token from `/setup#…` (the link printed by `apps/codex/cmd/lifecycle.go`) | browser |
 | `POST /auth/invite` | `Invite` | One-use invitation code from `/invite#…` (the link the kernel shows as it is made, `web/prism/kernel/src/forms.ts`) | browser |
+| `GET /auth/whose` | `HomeProof` | Which home this is (`home_proof.json`), which a device asks at the start of each connection (§4.9); kept by nobody on the way (`no-store`) | — |
 | `POST /auth/device/complete` | `DeviceUnlock` | Redeems the device channel's one-use ticket (`device_unlock.json`) for a session, which the native host posts itself and keeps in process memory | browser |
 | `GET /device/websocket` | `DeviceChannel` | `cyfr-device/v1`: a known device's proof, or a first device's hello (§4.9) | machine |
 | `GET`, `POST /auth/oauth/callback` | `OAuthCallback` | `GET`: the kernel document (no cookie read). `POST`: submits `{state, code}` for one pending grant, under the session that asked for it (§4.8) | `POST`: browser |
@@ -103,7 +104,7 @@ This table mirrors `contracts/admission.json` (the machine-checked SSOT) and [AR
 - **Machine requests.** Authenticated machine ingress requires no `Origin` header: external channel tokens (`channel.create`), signed webhooks, signed chat pushes, link control, and the device channel all omit it.
 - **Machine requests carrying an `Origin`.** If an `Origin` header is present on `/api/v2/call`, `/sync`, or the device channel, it must match this home's exact origin or the request is refused. Only one credential is evaluated per request: when a bearer channel token is presented, any session cookie is ignored so neither lends the other its rights ([SECURITY.md](../SECURITY.md) §8.1).
 
-Each door follows the credential presented: with a bearer token, the cookie is ignored. Sign-out is the `session.end` operation. It names the session it ends, which may be any of its caller's own, so that one asked for again ends no other; its response clears the cookie where that session was the cookie's.
+Each door follows the credential presented: with a bearer token, the cookie is ignored. Sign-out is the `session.end` operation. It ends the session it is asked in and no other, and names it, so that one asked for again with another's cookie ends nothing; its response clears the cookie. What signs out another place, `session.revoke` and `session.revoke_others`, leaves the cookie it is asked with.
 
 ### 3.3 Owned tables
 
@@ -144,6 +145,8 @@ The ingress tag comes strictly from the listener that accepted the connection, a
 | `Tunnel` | The peer's tunnel key, which `cyfr-link` names |
 | `Loopback` | The address at the other end of the connection, whatever a header says |
 
+**A proxy leads to none of the machine's own names.** The `Proxy` listener is also the one that a home in a container is published by on its own machine, at `localhost` and `127.0.0.1`, which are what says that somebody is there ([sanctum.md](sanctum.md), freshness). Whoever is comes with nothing between. So at one of a computer's own names `Site::reached` refuses a request on that listener as another host's where it carries `X-Forwarded-For` or `X-Forwarded-Proto`, whatever they say: a proxy passes on the `Host` that somebody elsewhere wrote.
+
 An IPv4 address counts by itself, also when it is written as an IPv6 one, and an IPv6 address by the network of 64 bits it is in.
 
  HTTP calls, `/sync` `call` frames, and chat commands all enter the same dispatch roster, and every refusal returns a typed `Refusal`, never an empty response.
@@ -173,9 +176,9 @@ Each of Prism's trusted hosts keeps a single WebSocket with a home, and an exter
 
 ### 4.3 Cards
 
-`system.cards` is a declared stream on lane 0 and the sole channel through which any surface learns of a card: a `Line`, `Ask`, `FreshConfirmation`, or `RestoreChecklist` ([sanctum.md](sanctum.md) §4.10). A `Signal` wakes the stream and Emissary reads Sanctum's rows, wording included, without altering them. Both of Prism's hosts and every chat channel render the exact same item.
+`system.cards` is a declared stream on lane 0 and the sole channel through which any surface learns of a card: a `Line`, `Ask`, `FreshConfirmation`, or `News` ([sanctum.md](sanctum.md) §4.10). A `Signal` wakes the stream and Emissary reads Sanctum's rows, wording included, without altering them. Both of Prism's hosts and every chat channel render the exact same item.
 
-Each card goes exclusively to its target person. A `RestoreChecklist` belongs solely to its subject—never sent to an administrator's session—and appears in Prism the next time that person signs in.
+Each card goes exclusively to its target person. A `News` belongs solely to its subject—never sent to an administrator's session—and appears in Prism the next time that person signs in; one that tells of a device is not sent to that device.
 
 Settlement is a declared Sanctum operation routed through the Gate—`system.settle {card, revision, verdict}`—where Sanctum enforces its table of which surfaces may issue which verdicts. `system.settle`, `system.cards`, `vault.intake`, `vault.put`, and `vault.authorize` are among the names the catalog marks `kernel_only`: only a trusted host's own code calls them, from a generated list embedded in each host, and a host refuses them from the application ([prism.md](prism.md) §3.1, §4.7).
 
@@ -234,8 +237,10 @@ A provider grant returns by one protocol for both of Prism's hosts, pinned by `o
 
 ### 4.9 Device channel and link control
 
-- `GET /device/websocket` carries one `cyfr-device/v1` message per text frame, pinned by `device.json`, `device_cert.json`, and `device_unlock.json`; Prism's native host dials it ([prism.md](prism.md) §4.1), and its pure codecs live in `prima` ([prima.md](prima.md)). A known device proves its key, to connect under the certificate it has or for a new one, which is what Prism's host asks for. A first connection has no certificate: its hello sends its key's ID, its account, its `holder_kind`, and any setup token or invitation code, Sanctum responds with this home's sign-in challenge, the device signs it, and Sanctum, which reads the key from the account's log, issues its first certificate, under which the same connection then proceeds. A device its person has yet to answer for hears `waits` first, with the words it shows them meanwhile, and nothing more until they answer. Over the channel the host calls `session.unlock` and redeems the one-use ticket at `POST /auth/device/complete` (§3.2). Sanctum judges every message, and closing the channel ends all sessions it holds.
-- `GET /link/control` is exposed on the `Tunnel` ingress alone. It negotiates `cyfr-link-control/v1` with `X-Cyfr-Link-Secret` and no `X-Cyfr-Link-Peer`, and is told how many connections the listener takes of the link service (§4.11); every other request on that ingress carries exactly one `X-Cyfr-Link-Peer`, which Sanctum admits or refuses. Pinned by `link.json`.
+- `GET /device/websocket` carries one `cyfr-device/v1` message per text frame, pinned by `device.json`, `device_cert.json`, and `device_unlock.json`; Prism's native host dials it ([prism.md](prism.md) §4.1), and its pure codecs live in `prima` ([prima.md](prima.md)). A known device proves its key, to connect under the certificate it has or for a new one, which is what Prism's host asks for. A first connection has no certificate: its hello sends its key's ID, its account, its `holder_kind`, and any setup token or invitation code, Sanctum responds with this home's sign-in challenge, the device signs it, and Sanctum, which reads the key from the account's log, issues its first certificate, under which the same connection then proceeds. A device its person has yet to let in hears `waits` first, with the words it shows them meanwhile. It may ask for what they sign (`let_in`, answered `let_in_request`) and say their passkey's answer (`let_in_answer`), and nothing else. An answer that lets nothing in is refused as a hello is, with why, and the device says hello again. Over the channel the host calls `session.unlock` and redeems the one-use ticket at `POST /auth/device/complete` (§3.2). Sanctum judges every message, and closing the channel ends all sessions it holds.
+- **Which home it is** a device asks before it says anything: `GET /auth/whose` with what it drew and how far it reads. Sanctum answers by the key of this opening, which Teller vouched for ([sanctum.md](sanctum.md) §4.7). What a device signs then names the address, the installation it came by, as `cyfr-link` named it and not as the device says, and how far the two read of each other. A device that reads less than the home goes on with is told so and closed with `4426` (`too_old`).
+- **How the home is reached** each device that is let in is told on its channel: as it comes, and again whenever that changes. So it comes by a domain that is new, and by a new link before the old one ends.
+- `GET /link/control` is exposed on the `Tunnel` ingress alone. It negotiates `cyfr-link-control/v1` with `X-Cyfr-Link-Secret` and no `X-Cyfr-Link-Peer`, and is told how many connections the listener takes of the link service (§4.11); every other request on that ingress carries exactly one `X-Cyfr-Link-Peer`, which Sanctum admits or refuses. A request of a peer's is for the home's private name, which its lasting key gives, and for no other; link control is asked for at `cyfr-link.localhost`. Pinned by `link.json`.
 
 ### 4.10 Chat gateway
 
@@ -292,7 +297,7 @@ Rendered buttons are purely a UI convenience; Sanctum rejects any verdict above 
 A card that ends says how long it may be answered, by its own deadline and the home's clock as it is sent, so one that an outage held up says what is left of its time. No bridge changes a message it has sent: a card that ran out keeps its buttons, and whoever presses one is told in Sanctum's words that it has expired.
 
 - **Where it listens.** **Default:** direct chats only. **Override:** a paired person may address their own Aqua inside a platform group, where only their own messages invoke it.
-- **Ending.** A revoked or suspended standing drops the channel's subscriptions immediately. A declared restore suspends every channel, and a suspended channel receives nothing—not even a notification. The person sees their `RestoreChecklist` in Prism after signing back in and pairs again from there.
+- **Ending.** A revoked or suspended standing drops the channel's subscriptions immediately. A declared restore suspends every channel, and a suspended channel receives nothing—not even a notification. The person sees their `News` in Prism after signing back in and pairs again from there.
 - **Third-party bridges.** Any third-party bridge connects as an ordinary API client presenting a channel token.
 
 ### 4.11 Bounds

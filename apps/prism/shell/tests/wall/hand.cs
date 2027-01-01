@@ -24,6 +24,8 @@ static class Hand {
   [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int most);
   [DllImport("user32")] static extern IntPtr WindowFromPoint(Point at);
   [DllImport("user32")] static extern IntPtr GetAncestor(IntPtr window, uint which);
+  [DllImport("user32")] static extern IntPtr GetWindow(IntPtr window, uint which);
+  [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder text, int most);
   [DllImport("user32")] static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
   [DllImport("user32")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32")] static extern void mouse_event(uint what, int x, int y, uint data, UIntPtr extra);
@@ -49,6 +51,17 @@ static class Hand {
     return title.ToString();
   }
 
+  /// What tells a window without a title from another: its class, its size, and
+  /// the window that it belongs to.
+  static string Whole(IntPtr window) {
+    Box box;
+    var kind = new StringBuilder(200);
+    GetClassName(window, kind, 200);
+    GetWindowRect(window, out box);
+    return string.Format("\"{0}\" {1} {2}x{3} of \"{4}\"", Title(window), kind,
+      box.right - box.left, box.bottom - box.top, Title(GetWindow(window, 4)));
+  }
+
   /// The processes that `parent` started, by what their command line has.
   static List<uint> Children(uint parent, string with) {
     var all = new List<uint>();
@@ -65,14 +78,17 @@ static class Hand {
         // The engine is a child of the program's.
         var its = Children(uint.Parse(said[1]), "");
         its.Add(uint.Parse(said[1]));
-        foreach (var window in Windows(its)) Console.WriteLine("{0} {1}", window.Key, window.Value);
+        foreach (var window in Windows(its)) Console.WriteLine("{0} {1}", window.Key, Whole(window.Key));
         return 0;
       case "press":
       case "menu":
         // It moves, and the left button or the right one goes down and up. Whose
         // window that is on is said: the one that has all the others there.
         var at = new Point { x = int.Parse(said[1]), y = int.Parse(said[2]) };
-        Console.WriteLine("\"{0}\"", Title(GetAncestor(WindowFromPoint(at), 2)));
+        var under = GetAncestor(WindowFromPoint(at), 2);
+        uint owner;
+        GetWindowThreadProcessId(under, out owner);
+        Console.WriteLine("\"{0}\" of {1}", Title(under), Process.GetProcessById((int)owner).ProcessName);
         SetCursorPos(at.x, at.y);
         foreach (var what in said[0] == "press" ? new uint[] { 1, 2, 4 } : new uint[] { 1, 8, 16 }) {
           mouse_event(what, 0, 0, 0, UIntPtr.Zero);
@@ -80,8 +96,8 @@ static class Hand {
         }
         return 0;
       case "key":
-        // The one that has the A.
-        foreach (var what in new uint[] { 0, 2 }) keybd_event(0x41, 0, what, UIntPtr.Zero);
+        var key = said[1] == "enter" ? (byte)0x0D : (byte)0x41;
+        foreach (var what in new uint[] { 0, 2 }) keybd_event(key, 0, what, UIntPtr.Zero);
         return 0;
       case "close":
         // What the button in its corner says to a window that has one.
@@ -94,7 +110,7 @@ static class Hand {
           foreach (var page in Children(engine, "--type=renderer")) Process.GetProcessById((int)page).Kill();
         return 0;
       default:
-        Console.Error.WriteLine("windows PID, press X Y, menu X Y, key, close PID or end PID");
+        Console.Error.WriteLine("windows PID, press X Y, menu X Y, key a or enter, close PID or end PID");
         return 2;
     }
   }

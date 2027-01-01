@@ -15,11 +15,11 @@ use prism_host::keys::{CardFace, Presence as _, PresenceError};
 use prism_host::lock::{DeviceState, Keys};
 use prism_host::outside::{Clock as _, Steady};
 use prism_host::sync::State;
-use prism_host::system::card::Card;
+use prism_host::system::card::{AnsweredOn, Card, On, Verdict};
 use prism_host::system::form::{self, Came, Done, Form, MAX_FORM_CALLS};
 use prism_host::system::page::{
-    Fact, HomeRow, HomesAct, MAX_ADDRESS_CHARS, MAX_LISTED, MAX_NAME_CHARS, Note, Notice, Page,
-    SignInAct, SignInPage, Submit, UpdatePage,
+    Fact, Going, HomeRow, HomesAct, Leaving, MAX_ADDRESS_CHARS, MAX_LISTED, MAX_NAME_CHARS, Note,
+    Notice, Over, Page, Passkey, SignInAct, SignInPage, Submit, UpdatePage,
 };
 use prism_host::system::port::{AccountFace, Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
 use prism_host::system::{Act, Asked, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES, Waits};
@@ -83,16 +83,42 @@ fn state(json: &Json) -> State {
 }
 
 /// What there is to say of a home, which is written as `json`.
+fn passkey(json: &Json) -> Passkey {
+    let (name, of) = json.as_object().unwrap().iter().next().unwrap();
+    match name.as_str() {
+        "opened" => Passkey::Opened {},
+        "no_browser" => Passkey::NoBrowser {},
+        "over" => Passkey::Over {},
+        "other_account" => Passkey::OtherAccount {},
+        "refused" => Passkey::Refused {
+            says: string(&of["says"]),
+        },
+        other => panic!("{other}"),
+    }
+}
+
 fn note(json: &Json) -> Note {
     let (name, of) = json.as_object().unwrap().iter().next().unwrap();
     let says = || string(&of["says"]);
+    let code = || string(&of["code"]);
     match name.as_str() {
-        "waits" => Note::Waits { says: says() },
+        "waits" => Note::Waits {
+            says: says(),
+            code: code(),
+            passkey: of.get("passkey").map(passkey),
+        },
         "later" => Note::Later { says: says() },
         "untrusted" => Note::Untrusted {},
+        "another" => Note::Another {},
         "elsewhere" => Note::Elsewhere { says: says() },
-        "refused" => Note::Refused { says: says() },
-        "ended" => Note::Ended {},
+        "refused" => Note::Refused {
+            says: says(),
+            code: code(),
+        },
+        "unreached" => Note::Unreached {},
+        "unrelayed" => Note::Unrelayed {},
+        "not_this_time" => Note::NotThisTime {},
+        "ended" => Note::Ended { code: code() },
         "no_home" => Note::NoHome {},
         "other_directory" => Note::OtherDirectory {},
         "app_older" => Note::AppOlder {},
@@ -111,12 +137,24 @@ fn page_of(json: &Json) -> Page {
                 home: string(&it["home"]),
                 name: string(&it["name"]),
                 origin: string(&it["origin"]),
-                state: state(&it["state"]),
+                by_link: it.get("by_link").is_some(),
+                state: it.get("state").map(state),
                 note: it.get("note").map(note),
                 waiting: spelled(&it["waiting"]),
                 shown: it["shown"].as_bool().unwrap(),
             }),
             account: json.get("account").map(account),
+            adds: json.get("adds").is_some(),
+            adding: json.get("adding").map(|it| {
+                Box::new(Going {
+                    home: it.get("home").map(string),
+                    name: it.get("name").map(string),
+                    by_link: it.get("by_link").is_some(),
+                    invited: it.get("invited").is_some(),
+                    note: it.get("note").map(note),
+                })
+            }),
+            offered: json.get("offered").map(string),
         },
         "update" => {
             let names = |name: &str| each(&json[name], string);
@@ -127,13 +165,16 @@ fn page_of(json: &Json) -> Page {
                     newer,
                     older: names("older"),
                     unknown: names("unknown"),
+                    unsent: names("unsent"),
                     why: json["why"].as_str().map(str::to_owned),
+                    notes: string(&json["notes"]),
                 },
                 "fetching" => UpdatePage::Fetching { newer },
                 "installing" => UpdatePage::Installing { newer },
                 "fetched" => UpdatePage::Fetched {
                     newer,
                     command: string(&json["command"]),
+                    copied: json.get("copied").is_some(),
                 },
                 other => panic!("{other}"),
             })
@@ -146,11 +187,10 @@ fn page_of(json: &Json) -> Page {
             },
             "waiting" => SignInPage::Waiting {
                 accounts: string(&json["accounts"]),
-                name: string(&json["name"]),
-                code: string(&json["code"]),
             },
-            "confirm_account" => SignInPage::ConfirmAccount {
-                account: account(&json["account"]),
+            "signing_in" => SignInPage::SigningIn {
+                accounts: string(&json["accounts"]),
+                waits: json.get("waits").map(string),
             },
             "failed" => SignInPage::Failed {
                 why: string(&json["why"]),
@@ -162,14 +202,38 @@ fn page_of(json: &Json) -> Page {
         "works" => Page::Works {
             later: json.get("later").is_some_and(|it| it == true),
         },
+        "unsent" => Page::Unsent {
+            leaving: [Leaving::Quit, Leaving::SignOut]
+                .into_iter()
+                .find(|it| serde_json::to_value(it).unwrap() == json["leaving"])
+                .expect("a person leaves so"),
+            homes: cases(&json["homes"]).iter().map(string).collect(),
+            deadline: json["deadline"].as_u64(),
+        },
         "notice" => Page::Notice(match text(&json["notice"]) {
-            "card" => Notice::Card {
+            "card" => Notice::Card(Box::new(Over {
                 title: string(&json["title"]),
                 why: WHYS
                     .into_iter()
                     .find(|why| serde_json::to_value(why).unwrap() == json["why"])
                     .expect("a card ends so"),
-            },
+                verdict: json
+                    .get("verdict")
+                    .map(|it| Verdict::parse(text(it)).unwrap()),
+                answered_on: json.get("answered_on").map(|it| {
+                    let on = AnsweredOn {
+                        kind: match text(&it["kind"]) {
+                            "device" => On::Device,
+                            "browser" => On::Browser,
+                            "chat" => On::Chat,
+                            other => panic!("{other}"),
+                        },
+                        name: string(&it["name"]),
+                    };
+                    Box::new(on)
+                }),
+                undone: json.get("undone").map(string),
+            })),
             "late" => Notice::Late {
                 title: string(&json["title"]),
                 says: string(&json["says"]),
@@ -184,6 +248,12 @@ fn page_of(json: &Json) -> Page {
             },
             "not_finished" => Notice::NotFinished,
             "not_kept" => Notice::NotKept,
+            "unasked" => Notice::Unasked {
+                accounts: string(&json["accounts"]),
+            },
+            "updated" => Notice::Updated {
+                version: string(&json["version"]),
+            },
             other => panic!("{other}"),
         }),
         "form" => Page::Form(Box::new(form::Shown {
@@ -232,19 +302,21 @@ fn submit_json(submit: &Submit) -> Json {
                 json!({"rename": {"home": home.as_str(), "name": name}})
             }
             HomesAct::Remove { home } => json!({"remove": {"home": home.as_str()}}),
+            HomesAct::Confirm { home } => json!({"confirm": {"home": home.as_str()}}),
             HomesAct::Browse { home } => json!({"browse": {"home": home.as_str()}}),
             HomesAct::Unlock => json!({"unlock": {}}),
+            HomesAct::Stop => json!({"stop": {}}),
             HomesAct::Guide => json!({"guide": {}}),
             HomesAct::SignOut => json!({"sign_out": {}}),
         }}),
         Submit::LetGo => json!({"page": "works", "act": {"let_go": {}}}),
+        Submit::Leave { .. } => json!({"page": "unsent"}),
         Submit::SignIn(act) => json!({"page": "sign_in", "act": match act {
             SignInAct::Start => json!({"start": {}}),
             SignInAct::Another => json!({"another": {}}),
             SignInAct::Forget => json!({"forget": {}}),
             SignInAct::ForgetOthers => json!({"forget_others": {}}),
             SignInAct::Cancel => json!({"cancel": {}}),
-            SignInAct::Confirm => json!({"confirm": {}}),
         }}),
     }
 }
@@ -294,7 +366,7 @@ fn a_page_takes_its_own_submission_and_no_other() {
             assert_eq!(field, case["field"].as_str(), "{why}: {case}");
         }
     }
-    assert_eq!(pages.len(), 6, "every page there is");
+    assert_eq!(pages.len(), 7, "every page there is");
 }
 
 #[test]
@@ -476,6 +548,7 @@ impl Desk {
         let face = self.homes.iter().find(|face| face.origin == text(origin));
         Place {
             home: Home::parse(text(origin)).unwrap(),
+            at: Home::parse(text(origin)).unwrap(),
             epoch: 1,
             face: face.unwrap().clone(),
         }
@@ -547,6 +620,7 @@ impl Desk {
                     self.asked = Some(asked);
                     json!({"sign_out": true})
                 }
+                Act::Remove { device, .. } => json!({"remove": device}),
                 Act::Answered { yes, .. } => json!({"answer": yes}),
                 Act::Closed { .. } => json!({"unanswered": true}),
                 Act::Anew { .. } => continue,
@@ -706,7 +780,9 @@ impl Desk {
             ("locks", _) => {
                 self.watch.enter(DeviceState::Locked);
                 assert!(!self.keys.is_unlocked());
-                self.surface.locked(true, now)
+                let mut acts = self.surface.locked(true, now);
+                acts.extend(self.surface.undecided(now));
+                acts
             }
             ("leaves", stays) => {
                 let told = self.surface.leaves(self.instance, now);

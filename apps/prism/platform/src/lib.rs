@@ -18,6 +18,9 @@ use prism_host::links::Sessions;
 use prism_host::lock::LockWatch;
 use prism_host::outside::Clock;
 
+#[cfg(not(target_os = "linux"))]
+mod later;
+pub mod own;
 #[cfg(any(target_os = "macos", windows, test))]
 mod sealed;
 #[cfg_attr(target_os = "linux", path = "linux/mod.rs")]
@@ -28,13 +31,19 @@ mod system;
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 compile_error!("the device key has no store on this system");
 
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "linux"))]
+pub use later::later;
+#[cfg(any(target_os = "macos", windows))]
 pub use system::hold;
-#[cfg(windows)]
-pub use system::page_ends;
+#[cfg(not(target_os = "linux"))]
+pub use system::presses;
+#[cfg(target_os = "macos")]
+pub use system::quits;
 pub use system::refuse;
 #[cfg(target_os = "linux")]
-pub use system::{Shown, shown};
+pub use system::{Shown, session_ends, shown};
+#[cfg(windows)]
+pub use system::{drawn, page_ends};
 
 /// What the program is given of the device it runs on.
 pub struct Platform {
@@ -46,10 +55,19 @@ pub struct Platform {
     pub sessions: Option<Arc<dyn Sessions>>,
 }
 
-/// This device's own. What it keeps of a key is in `folder`, and `clock` is
-/// the host's: how long a person's presence lasts is counted by it.
+/// This device's own. What it keeps of a key is in `folder`, which is its
+/// person's alone from here on, and `clock` is the host's: how long a person's
+/// presence lasts is counted by it.
 pub fn open(folder: &Path, clock: Arc<dyn Clock>) -> Platform {
+    own::all_in(folder);
     system::open(folder, clock)
+}
+
+/// Whether the person's session at the computer is ending. A Mac and Windows
+/// end a program for that, or tell it, by another way than its window's.
+#[cfg(not(target_os = "linux"))]
+pub fn session_ends() -> bool {
+    false
 }
 
 /// Gives the file at `from` the name `to` on the same disk, where nothing has
@@ -90,7 +108,15 @@ fn take(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-pub use system::front;
+pub use system::{ends_with_this, front};
+
+/// Has the process `number`, which this program started, end once this one is
+/// gone. Here it does by itself: its input is a pipe from this program, and
+/// ends with it.
+#[cfg(not(windows))]
+pub fn ends_with_this(_number: u32) -> io::Result<()> {
+    Ok(())
+}
 
 /// Puts plain text on the clipboard. On Linux that is the window toolkit's,
 /// which the program has.

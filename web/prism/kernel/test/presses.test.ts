@@ -46,6 +46,8 @@ test("whatever of the kernel's says yes, sends or changes something waits for wh
     ["card.ts", '"Later"', '"guard"'],
     // An answer of a card's own: a safe one says no, and waits as a no does.
     ["card.ts", "words[verdict]", 'safe(verdict) ? "guard" : "all"'],
+    // Has the device removed that a card tells of: it only takes something away, and is signed for next.
+    ["card.ts", '"Remove"', '"guard"'],
     // Closes a form: one with nothing to send is the word of how something ended, and that is read first.
     ["form.ts", "closes", 'submit ? "nothing" : "guard"'],
     // What there is to do after a form is over: it opens another form, copies or leaves for a provider's page, and sends nothing itself. It has the focus as its page comes.
@@ -62,19 +64,19 @@ test("whatever of the kernel's says yes, sends or changes something waits for wh
   ];
   assert.deepEqual(guarded.filter(([, , waits]) => waits !== '"all"'), less);
   // And there are controls that wait for everything: the bar's own key, a form's, what opens, asks, renames or removes a CYFR in the desktop app or has an account forgotten there, and no fewer.
-  assert.deepEqual(guarded.filter(([, , waits]) => waits === '"all"').map(([name, what]) => [name, what]), [["bar.ts", "act"], ["form.ts", "send"], ["surface.ts", "label"], ["surface.ts", '"Forget this account"'], ["surface.ts", '"Forget them"'], ["surface.ts", '"Rename"'], ["surface.ts", '"Remove"']]);
+  assert.deepEqual(guarded.filter(([, , waits]) => waits === '"all"').map(([name, what]) => [name, what]), [["bar.ts", "act"], ["form.ts", "send"], ["signin.ts", '"Forget this account"'], ["signin.ts", '"Forget them"'], ["surface.ts", "label"], ["yours.ts", '"Rename"'], ["yours.ts", '"Remove"']]);
 });
 
-test("the way on has the focus on a page that gives nothing away by it, each of which is named here", () => {
-  const onward = sources.flatMap(([name, text]) => [...text.matchAll(/sends: ("[^"]+"|\w+\([\w.]*\))[^}]*onward: true/g)].map((made) => [name, made[1]]));
+test("the way on has the focus on a page that gives nothing away by it, each of which is named here with when it does", () => {
+  const onward = sources.flatMap(([name, text]) => [...text.matchAll(/sends: ("[^"]+"|\w+\([\w.]*\))[^}]*onward: ([^,}]+?)(?:,| \})/g)].map((made) => [name, made[1], made[2]]));
   assert.deepEqual(onward, [
     // Opens the account's page in the browser, where a passkey is asked for.
-    ["surface.ts", "signsIn(page.account)"],
-    ["surface.ts", '"Try again"'],
-    // Fetches a newer app, which its own signature is held to before anything is put in its place.
-    ["surface.ts", '"Update"'],
+    ["signin.ts", "signsIn(page.account)", "true"],
+    ["signin.ts", '"Try again"', "true"],
+    // Fetches a newer app, which its own signature is held to before anything is put in its place. Where something is not sent it goes with that, and the key that stays has the focus.
+    ["surface.ts", '"Update"', "page.unsent.length === 0"],
     // Puts on the clipboard the command that the page shows.
-    ["surface.ts", '"Copy"'],
+    ["surface.ts", '"Copy"', "true"],
   ]);
   assert.equal(sources.flatMap(([, text]) => [...text.matchAll(/onward: /g)]).length, onward.length);
 });
@@ -101,13 +103,12 @@ test("on the Security page only what takes something away is done before the lin
     ["Use again", "system.reenable", false],
     ["Go on", "channel.update", false],
     ["Use again", "system.reenable", false],
-    ["Refuse", "pairing.settle", true],
-    ["Let in", "pairing.settle", false],
+    ["Refuse", "pairing.refuse", true],
     ["Remove", "pairing.remove", true],
-    ["Let back in", "pairing.readmit", false],
     ["Remove", "pairing.remove", true],
-    ["Let back in", "pairing.readmit", false],
     ["Sign out", "session.end", true],
+    ["Sign out", "session.revoke", true],
+    ["Sign out everywhere else", "session.revoke_others", true],
     ["Allow for any reagent", "system.broaden", false],
     ["Forget", "system.forget", true],
     ["Stop it allowing once", "channel.update", true],

@@ -80,7 +80,7 @@ function rings(store = new FakeStore()) {
       socket.onopen = heard.open;
       socket.onmessage = (event) => heard.message(event.data);
       socket.onclose = heard.close;
-      return { send: (text) => (carried.push(JSON.parse(text)), socket.send(text)), close: () => socket.close() };
+      return { send: (text) => (carried.push(JSON.parse(text)), socket.send(text), true), close: () => socket.close() };
     },
     {
       ready(ready) {
@@ -105,10 +105,13 @@ function rings(store = new FakeStore()) {
   const forms = new Forms(confirmations, () => layer.open, guard, { alone() {}, shown() {}, copy: async () => ({ ok: {} }), changed() {} });
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
+    removes: ({ device }) => confirmations.call("pairing.remove", { device }),
     sign: (card) => confirmations.sign(card),
     isAgain: ({ card }) => confirmations.isAgain(card),
     isFilled: ({ card }) => confirmations.isFilled(card),
     own: ({ card }) => confirmations.holds(card),
+    answered: ({ card }) => confirmations.answers(card),
+    over() {},
     shown() {},
     later() {},
     state: (open, waiting) => kernelEnd.postMessage({ t: "sys_state", open, waiting }),
@@ -372,7 +375,7 @@ test("an ask and a restore's checklist come by the same stream, and are answered
   const payload = '{"to":"sam@example.com","body":"<b>green</b>"}';
   const asked = home.raise({ kind: "ask", title: "Send an email", sentence: "Tell Sam the build is green", verdicts: ["deny", "allow_once", "allow_always"], payload });
   const restored = home.raise({
-    kind: "restore_checklist",
+    kind: "news",
     title: "Your CYFR was restored",
     sentence: "These were suspended.",
     facts: [{ label: "Credential", value: "OpenAI", untrusted: false }],

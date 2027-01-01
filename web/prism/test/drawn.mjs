@@ -80,7 +80,8 @@ await proof(async (keep) => {
   };
   const { home, page } = await opens([]);
   const { id } = JSON.parse(await until("the canvas being followed", async () => home.heard.findLast((text) => text.includes('"canvas.changes"'))));
-  await page.waitFor(APP, "the empty canvas", () => document.querySelector(".cv-stage")?.checkVisibility());
+  // Nothing lies on it yet: the thread has the whole width, and what their Aqua draws brings the canvas.
+  await page.waitFor(APP, "a thread without a canvas", () => document.querySelector(".canvas-way")?.checkVisibility() === true && document.querySelector(".cv-stage")?.checkVisibility() === false);
 
   let revision = 1;
   /** Their Aqua draws `nodes`, which come in one batch. */
@@ -130,6 +131,15 @@ await proof(async (keep) => {
   };
   const [MOUSE, FINGER] = [["mousePressed", "mouseMoved", "mouseReleased"], ["touchStart", "touchMove", "touchEnd"]];
   await page.devtools("Emulation.setTouchEmulationEnabled", { enabled: true });
+  // Each frame says that it came 16 ms after the last: a computer that is slow while they turn it is shown a still picture, with Try again in the place of Everything.
+  await page.call(APP, () => {
+    const asks = requestAnimationFrame;
+    let [last, now] = [0, performance.now()];
+    globalThis.requestAnimationFrame = (then) => asks((at) => {
+      if (at !== last) [last, now] = [at, now + 16];
+      then(now);
+    });
+  });
   for (const [by, turns, presses] of [
     ["the mouse", async () => strokes(mouse, MOUSE, await middle(page, scene), 60), async () => strokes(mouse, MOUSE, await middle(page, everything), 0)],
     ["a finger", async () => strokes(finger, FINGER, await middle(page, scene), 60), async () => strokes(finger, FINGER, await middle(page, everything), 0)],
@@ -143,28 +153,130 @@ await proof(async (keep) => {
   }
   step("a drawing that was turned is whole in sight again by its Everything, pressed with the mouse, a finger and the keys");
 
-  // Notes in a row, as one after the other is put beside the last. The line above each is wider than it is, and reaches over the next.
-  const NOTES = ["Order the glue", "Bring the plans", "Call the mill"];
-  const { page: board } = await opens(NOTES.map((text, nth) => ({ ...node(`note_${nth}`, { note: { text } }, { rect: { x: nth * 232, y: 0, w: 200, h: 200 }, by: { person: ME, through: "hand" } }), made: 1, changed: 1 })));
-  const noted = () => board.call(APP, () => [...document.querySelectorAll(".cv-note .cv-text")].map((note) => note.textContent).sort());
-  await board.waitFor(APP, "the notes", (many) => document.querySelectorAll(".cv-note").length === many, NOTES.length);
-  /** Presses the middle of `selector`, which they come to from below, as from the item under it. */
-  const presses = async (selector) => {
-    const to = await middle(board, selector);
-    for (const below of [48, 24, 12, 0]) await board.devtools("Input.dispatchMouseEvent", { type: "mouseMoved", x: to.x, y: to.y + below });
-    await board.press(to.x, to.y);
+  // Notes side by side, as one after the other is put beside the last. The line above each is wider than it is, and reaches over the next.
+  const note = (id, x, y, more) => ({ ...node(id, { note: { text: id } }, { rect: { x, y, w: 200, h: 200 }, by: { person: ME, through: "hand" }, ...more }), made: 1, changed: 1 });
+  const opened = await opens([
+    note("glue", 0, 0), note("plans", 232, 0),
+    { ...node("tray", { box: { title: "Tray" } }, { rect: { x: 0, y: 260, w: 224, h: 260 } }), made: 1, changed: 1 }, note("nails", 12, 50, { inside: "tray" }), note("wood", 240, 260),
+    ...[["a_box", { box: { title: "Shed" } }], ["a_text", { markdown: { text: "What we have." } }], ["a_table", { table: { columns: [{ key: "what", label: "What" }], rows: [{ key: "saw", cells: ["Saw"] }] } }]].flatMap(([id, is], nth) => [
+      { ...node(id, is, { rect: { x: 520 + nth * 340, y: 0, w: 300, h: 300 } }), made: 1, changed: 1 }, { ...note(`on_${id}`, 610 + nth * 340, 90), rect: { x: 610 + nth * 340, y: 90, w: 120, h: 80 } },
+    ]),
+    // The line of what their Aqua drew is longer: it breaks, and what it has at its end stands above its beginning.
+    note("early", 0, 600), note("fine", 232, 600, { by: { person: ME, through: "aqua" } }),
+    { ...node("shelf", { box: { title: "Shelf" } }, { rect: { x: 520, y: 600, w: 420, h: 260 } }), made: 1, changed: 1 }, { ...note("hook", 0, 0, { inside: "shelf" }), rect: { x: 20, y: 50, w: 180, h: 70 } },
+    { ...node("lamp", { toggle: { label: "Lamp", on: true } }, { rect: { x: 20, y: 180, w: 200, h: 50 }, inside: "shelf", face: `sha256:${"ab".repeat(32)}`, acted: { last: 1, people: 1 } }), made: 1, changed: 1 },
+    { ...note("free", 0, 0), rect: { x: 1100, y: 640, w: 120, h: 80 } },
+    // Newer and larger than the tray, and right beside it.
+    { ...node("zone", { markdown: { text: "What comes next." } }, { rect: { x: -240, y: 260, w: 224, h: 300 } }), made: 1, changed: 1 },
+  ]);
+  const { home: its, page: board } = opened;
+  const noted = () => board.call(APP, () => [...document.querySelectorAll(".cv-note")].map((note) => note.dataset.node).sort());
+  await until("the notes", async () => (await noted()).length === 11);
+  const frame = await board.call(KERNEL, () => (({ x, y }) => ({ x, y }))(document.querySelector("iframe").getBoundingClientRect()));
+  const centre = (selector) => board.call(APP, (selector) => (({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 }))(document.querySelector(selector).getBoundingClientRect()), selector);
+  /** The mouse goes to each of these places, and presses at the last. */
+  const presses = async (places) => {
+    for (const { x, y } of places) await board.devtools("Input.dispatchMouseEvent", { type: "mouseMoved", x: frame.x + x, y: frame.y + y });
+    const at = places.at(-1);
+    for (const type of ["mousePressed", "mouseReleased"]) await board.devtools("Input.dispatchMouseEvent", { type, x: frame.x + at.x, y: frame.y + at.y, button: "left", clickCount: 1 });
   };
-  await presses('[data-node="note_0"]');
-  await board.waitFor(APP, "the first note picked out", () => document.querySelector(".cv-picked")?.dataset.node === "note_0");
-  const beside = await board.call(APP, () => {
-    const [key, next] = [".cv-picked .cv-remove", '[data-node="note_1"]'].map((one) => document.querySelector(one).getBoundingClientRect());
-    return (key.left + key.right) / 2 > next.left;
-  });
-  assert.ok(beside, "its Remove is above the note beside it");
-  await presses(".cv-picked .cv-remove");
-  await until("one note less", async () => (await noted()).length === 2);
-  assert.deepEqual(await noted(), ["Bring the plans", "Call the mill"], "the one that was picked out is gone, and not the one beside it");
+  /** The mouse takes hold of what is at `from`, and lets go of it `by` further on. */
+  const drags = async (from, by) => {
+    const [x, y] = [frame.x + from.x, frame.y + from.y];
+    await board.devtools("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    await board.devtools("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+    for (const part of [0.3, 0.7, 1]) await board.devtools("Input.dispatchMouseEvent", { type: "mouseMoved", x: x + by.x * part, y: y + by.y * part, button: "left", buttons: 1 });
+    await board.devtools("Input.dispatchMouseEvent", { type: "mouseReleased", x: x + by.x, y: y + by.y, button: "left", clickCount: 1 });
+  };
+  const picked = () => board.call(APP, () => document.querySelector(".cv-picked")?.dataset.node);
+  const picks = async (id) => {
+    await presses([await centre(`[data-node="${id}"] > .cv-content`)]);
+    await until(`${id} picked out`, async () => (await picked()) === id);
+  };
+  /** Presses *Remove* in the line above `id`, which lies above `next`, by way of `over`, and holds that `id` goes and nothing else. */
+  const removes = async (id, next, over) => {
+    const was = await noted();
+    const key = await centre(`[data-node="${id}"] > .cv-strip > .cv-remove`);
+    assert.ok(key.x > (await board.call(APP, (next) => document.querySelector(`[data-node="${next}"]`).getBoundingClientRect().left, next)), `the Remove of ${id} is above ${next}`);
+    await presses([...over(key), key]);
+    await until(`${id} gone`, async () => (await noted()).length < was.length);
+    assert.deepEqual(await noted(), was.filter((one) => one !== id), `${id} is gone, and nothing beside it`);
+  };
+  const fromBelow = ({ x, y }) => [48, 24, 12].map((below) => ({ x, y: y + below }));
+  await picks("glue");
+  await removes("glue", "plans", fromBelow);
   step("Remove takes away the note that is picked out, though they come to it over the one beside it");
+  await picks("nails");
+  await removes("nails", "wood", fromBelow);
+  step("and so it does of a note in a box, over the one beside the box");
+  // A note lies on something large: to come to it the mouse goes over that first.
+  for (const [under, what] of [["a_box", "a box"], ["a_text", "a text"], ["a_table", "a table"]]) {
+    const on = `on_${under}`;
+    const { x, y } = await centre(`[data-node="${under}"]`);
+    const to = await centre(`[data-node="${on}"]`);
+    await presses([{ x, y: y + 80 }, { x: to.x, y: to.y + 60 }, { x: to.x, y: to.y + 40 }, to]);
+    await until(`the note on ${what} picked out`, async () => (await picked()) === on);
+  }
+  step("a note that lies on a box, on a text or on a table is picked out by the mouse, which comes to it over that");
+
+  // Nothing is picked out. The hand rests on a note, sees its Remove, and goes there straight, over the next note.
+  await board.devtools("Input.dispatchMouseEvent", { type: "mouseMoved", x: frame.x + 900, y: frame.y + 560 });
+  await presses([await board.call(APP, () => (({ right, bottom }) => ({ x: right - 20, y: bottom - 20 }))(document.querySelector(".cv-stage").getBoundingClientRect()))]);
+  await until("nothing picked out", async () => (await picked()) === undefined);
+  const rested = await centre('[data-node="early"] > .cv-content');
+  await board.devtools("Input.dispatchMouseEvent", { type: "mouseMoved", x: frame.x + rested.x, y: frame.y + rested.y });
+  await until("its line over the next one's", () => board.call(APP, () => getComputedStyle(document.querySelector('[data-node="early"] > .cv-strip')).zIndex === "2"));
+  await removes("early", "fine", (key) => [0.25, 0.5, 0.75, 0.9].map((part) => ({ x: rested.x + (key.x - rested.x) * part, y: rested.y + (key.y - rested.y) * part })));
+  step("with nothing picked out, Remove is that of the note the hand came from, straight over the next one");
+
+  // A line that is always there is met in its place, also while something else in the box is picked out.
+  await picks("hook");
+  const line = await board.call(APP, () => (({ x, top, width, height }) => ({ x: x + width * 0.3, y: top - height * 0.25 }))(document.querySelector('[data-node="lamp"]').getBoundingClientRect()));
+  await board.devtools("Input.dispatchMouseEvent", { type: "mouseMoved", x: frame.x + line.x, y: frame.y + line.y });
+  // Longer than an order stays after the mouse went on.
+  await new Promise((over) => setTimeout(over, 600));
+  assert.deepEqual([await board.call(APP, (x, y) => document.elementFromPoint(x, y)?.closest("[data-node]")?.dataset.node, line.x, line.y), await picked()], ["lamp", "hook"]);
+  step("the line of a control in a box is met while something else in the box is picked out");
+
+  // The note is older than the box it is brought onto, which would lie over it once something else is picked out.
+  const written = () => its.heard.map((text) => JSON.parse(text)).filter(({ op }) => op === "canvas.apply").map(({ args }) => args.ops);
+  const [held, onto] = [await centre('[data-node="free"]'), await centre('[data-node="tray"]')];
+  let had = written().length;
+  // What the home says is heard only after the next two presses: a home may be far away.
+  await board.call(KERNEL, () => {
+    const [socket, late] = [sockets.at(-1), []];
+    const hears = socket.onmessage;
+    socket.onmessage = (event) => void late.push(event);
+    globalThis.hearsAll = () => ((socket.onmessage = hears), late.splice(0).forEach((event) => hears.call(socket, event)));
+  });
+  await drags(held, { x: onto.x - held.x, y: onto.y - held.y });
+  await until("the drag at the home", () => written().length > had);
+  assert.deepEqual([written().length - had, written().at(-1).map((op) => Object.keys(op)[0]), written().at(-1)[1].place], [1, ["set", "place"], { node: "free", at: { after: "tray" } }], "where it stands and what it lies over are one change");
+  await picks("wood");
+  await picks("free");
+  const order = () => board.call(APP, () => [...document.querySelectorAll(".cv-plane > [data-node]")].map((made) => made.dataset.node).filter((id) => ["free", "tray"].includes(id)));
+  assert.deepEqual(await order(), ["tray", "free"], "before the home has said so");
+  await board.call(KERNEL, () => hearsAll());
+  // The box is taken by its edge and moved a little, into what is beside it: what lies on it still does.
+  had = written().length;
+  const edge = await board.call(APP, () => (({ x, bottom }) => ({ x: x + 12, y: bottom - 12 }))(document.querySelector('[data-node="tray"]').getBoundingClientRect()));
+  await drags(edge, { x: -14, y: 4 });
+  await until("the box's drag at the home", () => written().length > had);
+  const [tray, zone] = await board.call(APP, () => ["tray", "zone"].map((id) => (({ left, right }) => ({ left, right }))(document.querySelector(`[data-node="${id}"]`).getBoundingClientRect())));
+  assert.ok(tray.left < zone.right, "the box reaches into what is beside it");
+  assert.deepEqual(written().at(-1).map((op) => Object.keys(op)[0]), ["set"], "the box comes over nothing");
+  await picks("wood");
+  await picks("free");
+  // One Undo for each drag: the note is back where it was, and under the box in the board's order.
+  assert.deepEqual(await order(), ["tray", "free"]);
+  const back = async (what, is) => {
+    await board.call(APP, () => [...document.querySelectorAll("button")].find((made) => made.textContent.trim() === "Undo").click());
+    await until(what, is);
+  };
+  await back("the box back", async () => Math.abs((await centre('[data-node="tray"]')).x - onto.x) < 1);
+  await back("the note back", async () => Math.abs((await centre('[data-node="free"]')).x - held.x) < 1);
+  assert.deepEqual(await order(), ["free", "tray"]);
+  step("a note that is brought onto a newer box stays in reach, also as the box is moved, and one Undo takes that back");
 
   for (const { troubles } of [page, board]) assert.deepEqual(troubles.filter((trouble) => !/favicon\.ico|focus-without-user-activation/.test(trouble)), [], "no error of Prism's own");
   console.log(`\n${passed} steps passed`);

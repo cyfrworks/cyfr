@@ -10,8 +10,9 @@
 //! the command that installs that very file.
 
 use std::fs;
-use std::io::{Error as IoError, ErrorKind};
+use std::io::{Error as IoError, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -19,6 +20,7 @@ use prism_host::update::{
     Installs, Listing, MAX_MANIFEST_BYTES, MAX_PAGE_BYTES, MAX_UPDATE_BYTES, NotUpdated, Update,
     command, manifest,
 };
+use prism_platform::own;
 use reqwest::Client;
 use semver::Version;
 use tauri::async_runtime::JoinHandle;
@@ -59,12 +61,15 @@ pub(crate) fn watch(app: AppHandle, by: Installs) {
         if let Some(folder) = folder(&app) {
             let _ = fs::remove_dir_all(folder);
         }
+        // Only what the look at the start finds is asked about by itself.
+        let mut at_start = true;
         loop {
             // The next look may tell more than one that did not come through.
             if let Some(version) = offered(by).await {
                 app.state::<Shell>()
-                    .with(|homes, now| homes.newer(version, now));
+                    .with(|homes, now| homes.newer(version, at_start, now));
             }
+            at_start = false;
             tokio::time::sleep(EVERY).await;
         }
     });
@@ -122,7 +127,7 @@ impl Updates {
             let became = become_it(&app, &version).await;
             let shell = app.state::<Shell>();
             match became {
-                Ok(true) => shell.restart(),
+                Ok(true) => shell.give_way(),
                 Ok(false) => {}
                 Err(why) => shell.with(|homes, now| homes.not_updated(&why, now)),
             }
@@ -200,6 +205,25 @@ async fn become_it(app: &AppHandle, version: &Version) -> Result<bool, NotUpdate
     Ok(goes_on)
 }
 
+/// Begins the program that is in this one's place now, as this one ends. Only a
+/// Mac comes here: on Windows the installer does it, and on Linux its person.
+///
+/// It comes before them, who have just asked for it. The framework's own way to
+/// start again has it begin behind whatever else is open, and one that began so
+/// macOS hands no press in its windows, until its person looks for it in the Dock.
+pub(crate) fn begins() {
+    let own = std::env::current_exe().unwrap_or_default();
+    // It is the bundle that the system opens, and this lies in its
+    // `Contents/MacOS`.
+    let Some(bundle) = own.ancestors().nth(3) else {
+        return;
+    };
+    let opened = Command::new("/usr/bin/open").arg("-n").arg(bundle).status();
+    if !opened.as_ref().is_ok_and(ExitStatus::success) {
+        eprintln!("the newer program did not begin: {opened:?}");
+    }
+}
+
 /// Where a package lies that the system is to install. It is this person's
 /// folder, so that whoever could change what is in it is them already.
 fn folder(app: &AppHandle) -> Option<PathBuf> {
@@ -212,10 +236,10 @@ fn keep(app: &AppHandle, file: &str, bytes: &[u8]) -> std::io::Result<String> {
     let folder = folder(app).ok_or(ErrorKind::NotFound)?;
     match fs::remove_dir_all(&folder) {
         Err(why) if why.kind() != ErrorKind::NotFound => return Err(why),
-        _ => fs::create_dir_all(&folder)?,
+        _ => own::folder(&folder)?,
     }
     let at = folder.join(file);
-    fs::write(&at, bytes)?;
+    own::file(&at)?.write_all(bytes)?;
     Ok(at.to_str().ok_or(ErrorKind::InvalidFilename)?.to_owned())
 }
 

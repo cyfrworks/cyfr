@@ -142,6 +142,8 @@ interface Unsaved {
 }
 /** That of each entry, for as long as the application is open. */
 const unsaved = new WeakMap<Ground["kernel"], Map<string, Unsaved>>();
+/** Lets go of all of it: its person is let in no more where they typed it. */
+export const forgetsSource = (kernel: Ground["kernel"]): void => void unsaved.delete(kernel);
 
 /** The parts of the page of the entry `named` that are about its source. `again` reads the entry again and draws its page, as its person `isAsked` for or by itself, and `shows` draws what was read and waits. */
 export function source(ground: Ground, page: Page, named: string, again: (isAsked?: boolean) => Promise<void>, shows: () => unknown) {

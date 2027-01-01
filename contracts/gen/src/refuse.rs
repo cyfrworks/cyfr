@@ -105,7 +105,7 @@ const CARD_TYPE: &str = "prima::CardId";
 /// The operations whose arguments say whether a call only takes authority
 /// away: pausing a chat or having it go on, narrowing a credential or
 /// renaming it, refusing a device or letting it in.
-const BY_ARGUMENTS: [&str; 3] = ["channel.update", "pairing.settle", "vault.update"];
+const BY_ARGUMENTS: [&str; 2] = ["channel.update", "vault.update"];
 
 /// Names of types that the generated Rust or TypeScript has of its own.
 const TAKEN_TYPES: [&str; 14] = [

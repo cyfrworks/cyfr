@@ -10,9 +10,8 @@ mod storage;
 
 use std::marker::PhantomData;
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::PoisonError;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use prima::{
@@ -291,6 +290,40 @@ pub fn committed(store: &Store) -> u64 {
 pub fn is_there(store: &Store, committed: u64) -> bool {
     let replica = store.0.replica.as_ref().expect("the home is kept there");
     replica.standing.has(committed)
+}
+
+/// Which transaction of a store runs past its time: the one after so many
+/// others. Clones are one.
+#[derive(Clone, Default)]
+pub(crate) struct RunsOver(Arc<Mutex<Option<usize>>>);
+
+impl RunsOver {
+    fn left(&self) -> MutexGuard<'_, Option<usize>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What a transaction did that comes to its end, unless it is the one.
+    pub(crate) fn passes<T>(&self, done: T) -> Result<T, StoreError> {
+        let mut left = self.left();
+        match left.take() {
+            Some(0) => Err(StoreError::Timeout),
+            others => {
+                *left = others.map(|others| others - 1);
+                Ok(done)
+            }
+        }
+    }
+}
+
+/// Has one transaction that `store` is asked for from here on run past its time,
+/// the one after `others`. All it does is done, and is undone.
+pub fn runs_over(store: &Store, others: usize) {
+    *store.0.runs_over.left() = Some(others);
+}
+
+/// Whether that transaction is still to come. None is after this.
+pub fn none_ran_over(store: &Store) -> bool {
+    store.0.runs_over.left().take().is_some()
 }
 
 /// Answers once every file of the home is closed, which it is some time after

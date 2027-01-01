@@ -222,7 +222,7 @@ On the program's row under **Automation → Programs**, end a terminal session b
 
 ### Reagents
 
-A CYFR ships five: `r:local.http` reads the web, `r:local.files` finds, reads and changes your files, `r:local.github-actions` says how a build on GitHub stands, and `r:local.openai` and `r:local.openrouter` ask models. Aqua can build you others: ask for one in a thread. [The reagent guide](seed/entries/local/s/cyfr/1.2.4/skills/builder/references/reagent-guide.md) is the full guide.
+A CYFR ships five: `r:local.http` reads the web, `r:local.files` finds, reads and changes your files, `r:local.github-actions` says how a build on GitHub stands, and `r:local.openai` and `r:local.openrouter` ask models. Aqua can build you others: ask for one in a thread. [The reagent guide](seed/entries/local/s/cyfr/1.2.6/skills/builder/references/reagent-guide.md) is the full guide.
 
 ### Tool servers
 
@@ -276,7 +276,7 @@ server {
 }
 ```
 
-**The link.** CYFR has a tunnel for an app of its own, which no release ships yet, and it is off. `cyfr access link on` turns it on and prints its link, which begins with `cyfr://` and which no browser opens. While it is on, its service asks `tailcat.dev` for Tailscale's relays and keeps a connection to one of them. `cyfr access link off` turns it off.
+**The link.** The CYFR app also opens CYFR by a private link, from any network, with no address and no open port. It is off. `cyfr access link on` turns it on and prints the link, which begins with `cyfr://` and which no browser opens. While it is on, its service asks `tailcat.dev` for Tailscale's relays and keeps a connection to one of them, which sees who connects and never what is said. `cyfr access link expect <name>` has a computer of that person's ask to come in, for ten minutes, where they have no other that could let it in. `cyfr access link rotate` makes a new link and tells it to every computer that is connected. `cyfr access link off` turns it off.
 
 ## Letting people in
 
@@ -487,7 +487,7 @@ To restore one CYFR while the others go on, run `cyfr-hostd node bar <id or name
 
 | Document | For |
 |---|---|
-| [The reagent guide](seed/entries/local/s/cyfr/1.2.4/skills/builder/references/reagent-guide.md) | Building a reagent |
+| [The reagent guide](seed/entries/local/s/cyfr/1.2.6/skills/builder/references/reagent-guide.md) | Building a reagent |
 | [architecture/README.md](architecture/README.md) | The design: what each part owns, how the parts talk, and what is not built yet |
 | [architecture/SECURITY.md](architecture/SECURITY.md) | What CYFR protects, how, and what it does not |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Working on CYFR: building it, checking it, sending a change |

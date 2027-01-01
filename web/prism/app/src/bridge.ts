@@ -7,6 +7,7 @@
 // browser's host hands over one port; a native host offers one command and
 // one channel (`host/tauri.ts`). The messages are the same on both.
 
+import { isByLink } from "../../shared/src/address.ts";
 import type { Refusal, Saved } from "./kernel.ts";
 import { SECTIONS } from "./places.ts";
 
@@ -22,6 +23,9 @@ export interface Home {
   activation: string;
   state: "live" | "lost" | "locked" | "key_locked" | "mismatch" | "signed_out";
 }
+
+/** Whether a browser has a way to the home at `origin`: not to one under the name that only its private link leads to. */
+export const isBrowsed = (origin: string): boolean => origin !== "" && !isByLink(origin);
 
 export type ToHost =
   | { t: "op"; id: number; op: string; args: object; idem: string }
@@ -43,7 +47,7 @@ export type ToHost =
 export type ToApp = { t: "ret"; id: number; ok: unknown } | { t: "ret"; id: number; refusal: Refusal } | { t: "ev"; id: number; seq: string; data: unknown } | { t: "end"; id: number; reason: string };
 
 export type FromApp = { epoch: number; msg: ToHost };
-export type FromHost = { epoch: number; msg: ToApp } | { t: "home"; home: Home; bar?: true; draft?: string; page?: Page; entry?: string; signed?: true; refused?: { op: string; args: Record<string, unknown>; why?: string } } | { t: "sys_state"; open: boolean; waiting: number };
+export type FromHost = { epoch: number; msg: ToApp } | { t: "home"; home: Home; bar?: true; draft?: string; page?: Page; thread?: string; entry?: string; signed?: true; refused?: { op: string; args: Record<string, unknown>; why?: string } } | { t: "sys_state"; open: boolean; waiting: number };
 
 /** The pages a host is told of, each by its name: which one its person is on, and nothing of what it shows. */
 export const PAGES = ["thread", "entries", "automation", "files", ...SECTIONS.map((section) => `settings.${section}` as const)] as const;
@@ -78,8 +82,8 @@ export interface Handed {
 
 /** What the bridge tells of the home, and whom it hands the rest to. */
 export interface Bridged {
-  /** The home as it changes. The first message says whether its host has a bar of its own, and may carry a draft, and the page its person was on, with the entry they signed to publish from there. Any may carry a call that is handed back, once, or say that what its person signed for, or did on a page of the kernel's, is done (`signed`): what was read before may be of before that. A new session or activation sets `restarted`. */
-  home(home: Home, more: { bar?: boolean; draft?: string; page?: Page; entry?: string; signed?: true; refused?: Handed; restarted: boolean }): void;
+  /** The home as it changes. The first message says whether its host has a bar of its own, and may carry a draft, and the page its person was on, with the thread they had open, or the entry they signed to publish from there. Any may carry a call that is handed back, once, or say that what its person signed for, or did on a page of the kernel's, is done (`signed`): what was read before may be of before that. A new session or activation sets `restarted`. */
+  home(home: Home, more: { bar?: boolean; draft?: string; page?: Page; thread?: string; entry?: string; signed?: true; refused?: Handed; restarted: boolean }): void;
   /** One message of this epoch's, or of the host's own: a kernel hears it. */
   heard(message: ToApp | { t: "sys_state"; open: boolean; waiting: number }): void;
   closed(refusal: Refusal): void;
@@ -174,9 +178,9 @@ export class HostBridge {
     return true;
   }
 
-  /** Tells the host which page its person is on. The newest replaces the one before. */
-  page(page: Page): void {
-    this.post({ t: "page", page });
+  /** Tells the host which page its person is on, and in which `thread` where that is one's. The newest replaces the one before. */
+  page(page: Page, thread?: string): void {
+    this.post({ t: "page", page, ...(thread !== undefined && { thread }) });
   }
 
   /** Tells the host whether something is unread. It holds that for one session, and is told again in the next. */
@@ -205,7 +209,7 @@ export class HostBridge {
       const page = first ? PAGES.find((name) => name === message.page) : undefined;
       const { refused } = message;
       const handed = isHeld(refused) && typeof refused.op === "string" && isHeld(refused.args) ? { refused: { op: refused.op, args: refused.args as Record<string, unknown>, why: typeof refused.why === "string" ? refused.why : "" } } : {};
-      this.#to.home(home, { ...(first ? { bar: message.bar === true } : {}), ...(first && typeof message.draft === "string" ? { draft: message.draft } : {}), ...(page ? { page } : {}), ...(page === "entries" && typeof message.entry === "string" ? { entry: message.entry } : {}), ...(message.signed === true ? { signed: true } : {}), ...handed, restarted });
+      this.#to.home(home, { ...(first ? { bar: message.bar === true } : {}), ...(first && typeof message.draft === "string" ? { draft: message.draft } : {}), ...(page ? { page } : {}), ...(page === "thread" && typeof message.thread === "string" ? { thread: message.thread } : {}), ...(page === "entries" && typeof message.entry === "string" ? { entry: message.entry } : {}), ...(message.signed === true ? { signed: true } : {}), ...handed, restarted });
       return;
     }
     if (message.t === "sys_state") return this.#to.heard(message as { t: "sys_state"; open: boolean; waiting: number });

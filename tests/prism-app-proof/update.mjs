@@ -105,8 +105,7 @@ export async function update(desk, { packaged, older }, hosts, said) {
   const [first] = Object.values(REFUSED);
   await releases(newer, ...first);
   await comesBack(() => desk.opens());
-  await desk.sees(SAYS.update);
-  assert.ok((await desk.shows()).includes(SAYS.offer(newer, own)));
+  await desk.sees(`${SAYS.update}${newer}?`);
   await desk.picture("asks-to-update");
   for (const [what, [its, signature]] of Object.entries(REFUSED)) {
     await releases(newer, its, signature);
@@ -131,6 +130,7 @@ export async function update(desk, { packaged, older }, hosts, said) {
   await wait(2000);
   const says = await desk.shows();
   assert.ok(![SAYS.update, SAYS.signIn].some((its) => says.includes(its)), "what runs is still the older one, or has lost its account");
+  await app.isUpdated(newer);
   await app.looksAtHomes();
   for (const host of hosts) await desk.sees(host);
   await desk.picture("updated");

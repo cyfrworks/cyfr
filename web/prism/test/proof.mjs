@@ -123,7 +123,7 @@ async function slice() {
   await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
   await page.call(APP, click, "button", "Pair a chat");
   await page.waitFor(KERNEL, "the pairing form", says, FORM, "Pair a chat");
-  assert.equal(await page.call(KERNEL, () => [document.querySelector("dialog.form").firstElementChild.className, document.querySelector("dialog.form .whose").textContent].join(": ")), `whose: ${home.origin} @me (…92bb8701)`, "a form stands under the kernel's own line");
+  assert.equal(await page.call(KERNEL, () => [document.querySelector("dialog.form").firstElementChild.className, document.querySelector("dialog.form .whose").textContent].join(": ")), `whose: ${home.origin} @me (…a11ce001)`, "a form stands under the kernel's own line");
   await page.call(KERNEL, send, GUARD_MS);
   await page.waitFor(KERNEL, "what is missing", () => document.querySelector("dialog.form .status").textContent === "Telegram takes a Chat bot token for api.telegram.org. Store what is missing first: in Settings, under Credentials.");
   assert.equal(home.heard.some((text) => text.includes('"channel.pair"')), false, "the home was asked to pair nothing");
@@ -511,14 +511,14 @@ async function slice() {
   // ── the other kinds of card ────────────────────────────────
   const payload = '{"to":"sam@example.com","body":"<img src=x onerror=alert(1)>"}';
   const ask = home.raise({ kind: "ask", title: "Send an email", sentence: "Tell Sam the build is green", verdicts: ["deny", "allow_once", "allow_always"], payload });
-  const restored = home.raise({ kind: "restore_checklist", title: "Your CYFR was restored", sentence: "These were suspended.", facts: [{ label: "Credential", value: "OpenAI", untrusted: false }], verdicts: ["dismiss"] });
+  const restored = home.raise({ kind: "news", title: "Your CYFR was restored", sentence: "These were suspended.", facts: [{ label: "Credential", value: "OpenAI", untrusted: false }], verdicts: ["dismiss"] });
   const drawn = () => [document.querySelector("dialog.system").className, ...[...document.querySelectorAll("dialog.system > :is(p.from, code, pre), dialog.system button")].map((made) => made.textContent)];
   await page.waitFor(KERNEL, "the ask", says, CARD, "Send an email");
   assert.deepEqual(await page.call(KERNEL, drawn), ["system ask", payload, "Deny", "Allow once", "Always allow", "Later"]);
   assert.equal(await page.call(KERNEL, () => document.querySelector("dialog.system img")), null);
   await answer("Send an email", "Allow once");
   await page.waitFor(KERNEL, "the checklist", says, CARD, "Your CYFR was restored");
-  assert.deepEqual(await page.call(KERNEL, drawn), ["system restore_checklist", "Dismiss", "Later"]);
+  assert.deepEqual(await page.call(KERNEL, drawn), ["system news", "Dismiss", "Later"]);
   assert.equal(await page.call(KERNEL, () => document.activeElement?.textContent), "Dismiss");
   await sleep(GUARD_MS);
   await page.call(KERNEL, click, "dialog.system button", "Dismiss");

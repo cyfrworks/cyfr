@@ -11,18 +11,28 @@
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use prima::Secret;
-use prima::digest::Digest;
 use prima::identity::Identifier;
+use prima::identity::sign_in::{PasskeyAnswer, parse_fragment};
+use prima::net::is_this_computer;
 use prima::task::BoxFuture;
 
 use crate::outside::Draw;
+use crate::signin::Signed;
 
 /// The private-use scheme every package registers (RFC 8252 §7.1).
 pub const SCHEME: &str = "run.cyfr.app";
 
+/// The scheme of a home's private link (`prima::link`), which every package
+/// registers too: one that is pressed is shown to its person (`Homes::returned`).
+pub const HOME_SCHEME: &str = "cyfr";
+
 /// The page that says how a CYFR of one's own is installed and started. It is
 /// the one address a key of the host's own pages opens, and no page says it.
 pub const GUIDE: &str = "https://github.com/cyfrworks/cyfr#quick-start";
+
+/// Where it stands what each release of CYFR brings, as a person reads it on
+/// the page that asks about an update: no key opens it.
+pub const RELEASES: &str = "github.com/cyfrworks/cyfr/releases";
 
 /// The system's own window for a page that a person signs in at, where it has
 /// one. The link that ends it is handed to whoever opened it, and no other
@@ -191,12 +201,6 @@ fn part_of(part: &str) -> Option<u64> {
     are_digits.then(|| u64::from_str_radix(digits, radix).ok())?
 }
 
-/// Whether `host` is this computer, by a name that is never anybody else's
-/// (RFC 6761): only there does anything go without TLS.
-pub fn is_this_computer(host: &str) -> bool {
-    matches!(host, "localhost" | "127.0.0.1" | "[::1]") || host.ends_with(".localhost")
-}
-
 /// A host by its name or its IPv4 address.
 fn is_name(host: &str) -> bool {
     let label = |label: &str| {
@@ -257,6 +261,11 @@ impl AttemptId {
     pub fn encoded(&self) -> String {
         prima::b64::encode_url(&self.0)
     }
+
+    /// Whether it is these bytes, in constant time.
+    pub(crate) fn is(&self, bytes: &[u8; 32]) -> bool {
+        prima::secret::eq_ct(&self.0, bytes)
+    }
 }
 
 /// The state of a native grant: `n.` and 32 random bytes as 43 characters.
@@ -290,12 +299,15 @@ impl GrantState {
 
 /// What a link says it brings back.
 pub enum Return {
-    /// The account pages wrote, or found, a key.
+    /// What the account pages had a passkey sign, for one attempt.
     Done {
         attempt: AttemptId,
         account: Identifier,
-        kid: Digest,
+        signed: Signed,
     },
+    /// What they had a passkey sign to let this device in at a home, which is
+    /// found by its challenge.
+    LetIn(Box<PasskeyAnswer>),
     /// No passkey was used.
     None { attempt: AttemptId },
     /// A provider's code for one grant.
@@ -309,6 +321,7 @@ impl std::fmt::Debug for Return {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Done { .. } => "a finished sign-in",
+            Self::LetIn(_) => "what lets a device in",
             Self::None { .. } => "a sign-in without a passkey",
             Self::Grant { .. } => "a provider's code",
         })
@@ -326,12 +339,19 @@ impl Return {
         let (path, query) = rest.split_once('?')?;
         match path {
             "account/done" => {
-                let [attempt, account, kid] = parameters(query, ["attempt", "account", "kid"])?;
+                let [attempt, signed] = parameters(query, ["attempt", "signed"])?;
+                let attempt = AttemptId::parse(&attempt)?;
+                let (account, signed) = Signed::read(&signed)?;
                 Some(Self::Done {
-                    attempt: AttemptId::parse(&attempt)?,
-                    account: Identifier::parse(&account)?,
-                    kid: Digest::parse(&kid).ok()?,
+                    attempt,
+                    account,
+                    signed,
                 })
+            }
+            "account/let-in" => {
+                let [answer] = parameters(query, ["answer"])?;
+                let answer = PasskeyAnswer::read(&parse_fragment(&answer).ok()?).ok()?;
+                Some(Self::LetIn(Box::new(answer)))
             }
             "account/none" => {
                 let [attempt] = parameters(query, ["attempt"])?;
@@ -375,8 +395,6 @@ mod tests {
     use super::*;
 
     const ATTEMPT: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
-    const ACCOUNT: &str = "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5";
-    const KID: &str = "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4";
 
     /// The guide is a page a browser opens, and the part of the README it
     /// points at is there under that name.
@@ -408,6 +426,8 @@ mod tests {
             "example.com",
             "http://example.com",
             "http://localhost.example.com",
+            "http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000/x",
+            "http://H-HM66MHQSQ43XNG7G77B4UINXCP.localhost/",
             "ftp://example.com",
             "javascript:alert(1)",
             "file:///etc/passwd",
@@ -454,25 +474,30 @@ mod tests {
         }
     }
 
+    /// What the pages hand back for a new key, in the form a link carries it.
+    fn signed() -> (Identifier, String) {
+        let mut log = crate::testkit::FakeLog::new(1);
+        log.passkey();
+        let entry = log.signs(crate::keys::PublicKey([5; 32])).to_json();
+        let account = log.account();
+        let named = account.to_string().as_str().into();
+        let all = prima::json::object([("account", named), ("entry", entry)]);
+        (account, prima::identity::sign_in::fragment(&all))
+    }
+
     #[test]
     fn a_return_link_has_one_of_three_shapes() {
-        let done =
-            format!("run.cyfr.app:/account/done?attempt={ATTEMPT}&account={ACCOUNT}&kid={KID}");
-        for link in [done.clone(), done.replace("sha256:", "sha256%3A")] {
-            let Some(Return::Done {
-                attempt,
-                account,
-                kid,
-            }) = Return::parse(&link)
-            else {
-                panic!("{link}");
-            };
-            assert_eq!(attempt.encoded(), ATTEMPT);
-            assert_eq!(
-                (account.to_string(), kid.to_string()),
-                (ACCOUNT.into(), KID.into())
-            );
-        }
+        let (of, signed) = signed();
+        let done = format!("run.cyfr.app:/account/done?attempt={ATTEMPT}&signed={signed}");
+        let Some(Return::Done {
+            attempt,
+            account,
+            signed: Signed::Entry(_),
+        }) = Return::parse(&done)
+        else {
+            panic!("{done}");
+        };
+        assert_eq!((attempt.encoded(), account), (ATTEMPT.to_owned(), of));
         let none = format!("run.cyfr.app:/account/none?attempt={ATTEMPT}");
         assert!(matches!(Return::parse(&none), Some(Return::None { .. })));
         let oauth = format!("run.cyfr.app:/oauth?state=n.{ATTEMPT}&code=4%2F0Ab");
@@ -488,12 +513,12 @@ mod tests {
             done.replace(":/account", "://account"),
             done.replace("run.", "RUN."),
             format!("{done}&extra=1"),
-            format!("{done}&kid={KID}"),
-            done.replace("&kid=", "&key="),
+            format!("{done}&signed={signed}"),
+            done.replace("&signed=", "&entry="),
             done.replace("done", "gone"),
             done.replace(ATTEMPT, &ATTEMPT[1..]),
-            done.replace(KID, &KID[..KID.len() - 1]),
-            done.replace("per_4e", "usr_4e"),
+            done.replace(&signed, &signed[..signed.len() - 4]),
+            done.replace(&signed, ""),
             format!("{none}#x"),
             none.replace(ATTEMPT, ""),
             oauth.replace("n.", "b."),

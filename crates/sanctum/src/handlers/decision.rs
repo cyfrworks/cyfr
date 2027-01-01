@@ -7,6 +7,7 @@ use prima::op::CameTo;
 use prima::task::BoxFuture;
 use prima::{Actor, Catalog, Class, OpName, Refusal};
 
+use crate::letting::LET_IN;
 use crate::ops::decision::{Decision, DecisionActor, DecisionCameTo, DecisionListArgsOutcome};
 use crate::ops::{DecisionHandlers, DecisionList, DecisionListAnswer};
 use crate::rows::DecisionRow;
@@ -56,7 +57,11 @@ fn decision(catalog: &Catalog, row: DecisionRow) -> Decision {
     // By the word a refusal is written with.
     let word = class.and_then(|class| serde_json::to_value(class).ok());
     let name = OpName::parse(&row.named);
-    let title = name.and_then(|name| Some(catalog.operation(&name)?.title.to_owned()));
+    let (of_its_own, called) = LET_IN;
+    let title = name.and_then(|name| match catalog.operation(&name) {
+        Some(operation) => Some(operation.title.to_owned()),
+        None => (name.as_str() == of_its_own).then(|| called.to_owned()),
+    });
     Decision {
         actor,
         admitted: row.admitted,
@@ -91,7 +96,8 @@ impl DecisionHandlers for Sanctum {
             let of = (args.operation.as_deref(), admitted);
             let limit = args.limit.unwrap_or(PAGE);
             let rows = core.rows(tx);
-            let listed = rows.decisions_before(call.person(), before, of, limit)?;
+            let whose = (call.person(), call.found().through, tx.now().0);
+            let listed = rows.decisions_before(whose, before, of, limit)?;
             let decisions = listed.into_iter();
             let decisions = decisions.map(|row| decision(&core.catalog, row)).collect();
             Ok(DecisionListAnswer::Decisions { decisions })
@@ -128,6 +134,7 @@ mod tests {
             came_to,
             read_scopes: None,
             more: 0,
+            card: None,
         };
         use DecisionCameTo::{Asked, Begun, Done, Failed, Nothing, Refused, Unknown, Unsigned};
         for (admitted, answered, refused, expected) in [

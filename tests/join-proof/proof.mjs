@@ -82,7 +82,7 @@ async function main(browser) {
   secrets.push(invited.code);
   assert.deepEqual(await invitations(administers), ["a newcomer"]);
   const joined = await joinsAnew(newcomer, newcomerKeys, H, invited.code, "join-b");
-  assert.equal(joined.label, "Open your CYFR");
+  assert.equal(joined.label, `Open ${H.origin}`);
   const log = await readLog(DIR, joined.identifier);
   assert.deepEqual([log.status, log.kinds], [200, ["genesis", "add_key"]]);
   const session = await sessionOf(newcomer);

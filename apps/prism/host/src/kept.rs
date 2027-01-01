@@ -11,14 +11,31 @@
 //! device no more, or its person says so. What a home calls this device is kept with the key it was given to:
 //! by another key the device is a new one there.
 //!
+//! A home that has let the device in is kept with its own key, by which it is
+//! known from then on (`whose`). One without that is a new one still: what such
+//! a one called the device counts for nothing.
+//!
+//! It is kept under the address its person added it by, or under the name its
+//! private link gives it, with the other ways there (`routes`): where its person
+//! found it too, what it told of its ways last, and its link, with the key this
+//! device has in its tunnel and the public half of that. No other home has any of
+//! it.
+//!
 //! It is one record, read whole or not at all.
 
 use prima::device::Id;
+use prima::device::whose::HomeKey;
+use prima::device::wire::{FromHome, Ways};
 use prima::digest::Digest;
 use prima::identity::Identifier;
 use prima::identity::grammar::Home;
-use prima::json::{self, Members, Value};
+use prima::json::{self, Members, Value, object};
+use prima::link::{PeerKey, PlainLink, is_private_host};
+use semver::Version;
 
+use crate::by_link::{ByLink, TunnelKey, home_of};
+use crate::channel::Known;
+use crate::routes::{Asked, Places};
 use crate::signin::{Account, Pending};
 use crate::system::page::MAX_NAME_CHARS;
 use crate::wire::{Fields, Unfit, text};
@@ -37,12 +54,39 @@ pub struct Client {
     pub key: Digest,
 }
 
+/// An address that a browser has too.
+fn address(value: &Value) -> Option<Home> {
+    Home::parse(value.as_text()?).filter(|it| !is_private_host(it.host()))
+}
+
+/// The ways that a home alone told and that were gone to.
+fn asked(value: &Value) -> Option<Vec<Asked>> {
+    let one = |it: &Value| {
+        let way = it.get("way")?.as_text()?.to_owned();
+        let at = it.get("at")?.as_integer()?;
+        Some(Asked { way, at })
+    };
+    value.as_list()?.iter().map(one).collect()
+}
+
+/// What a home told of its ways, as it told it.
+fn told(value: &Value) -> Option<Ways> {
+    match FromHome::read(value).ok()? {
+        FromHome::Ways(ways) => Some(ways),
+        _ => None,
+    }
+}
+
 /// A home the device is enrolled at, or asks to be.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeptHome {
     /// Whose it is.
     pub account: Identifier,
     pub home: Home,
+    /// The ways there beside that address.
+    pub places: Places,
+    /// The key that it is known by, once that is known.
+    pub home_key: Option<HomeKey>,
     /// As its person named it.
     pub name: String,
     /// None before the home has let the device in.
@@ -55,10 +99,18 @@ impl KeptHome {
     }
 
     /// What the home calls the device by its key of now. None where it has not
-    /// let that one in.
-    pub fn client_by(&self, key: Option<Digest>) -> Option<&Id> {
-        let client = self.client.as_ref()?;
+    /// let that one in, or is not known itself.
+    fn client_by(&self, key: Option<Digest>) -> Option<&Id> {
+        let client = self.client.as_ref().filter(|_| self.home_key.is_some())?;
         (key == Some(client.key)).then_some(&client.id)
+    }
+
+    /// What is known of the home, for the device of `key`.
+    pub fn known_by(&self, key: Option<Digest>) -> Option<Known> {
+        Some(Known {
+            key: self.home_key?,
+            client: self.client_by(key).cloned(),
+        })
     }
 
     fn to_json(&self) -> Value {
@@ -75,12 +127,65 @@ impl KeptHome {
             members.insert("client".to_owned(), id.into());
             members.insert("key".to_owned(), client.key.to_string().as_str().into());
         }
+        if let Some(home_key) = &self.home_key {
+            let key = home_key.to_string();
+            members.insert("home_key".to_owned(), key.as_str().into());
+        }
+        let Places {
+            also,
+            link,
+            is_link_told,
+            told,
+            last,
+            asked,
+        } = &self.places;
+        if *is_link_told {
+            members.insert("link_told".to_owned(), Value::Bool(true));
+        }
+        if let Some(last) = last {
+            members.insert("last".to_owned(), last.as_str().into());
+        }
+        if !asked.is_empty() {
+            let asked = asked.iter().map(|Asked { way, at }| {
+                object([("way", way.as_str().into()), ("at", (*at).into())])
+            });
+            members.insert("asked".to_owned(), Value::List(asked.collect()));
+        }
+        if !also.is_empty() {
+            let also = also.iter().map(|it| it.as_str().into()).collect();
+            members.insert("also".to_owned(), Value::List(also));
+        }
+        if let Some(told) = told {
+            let told = FromHome::Ways(told.clone()).to_json();
+            members.insert("ways".to_owned(), told);
+        }
+        if let Some(ByLink { link, key, own }) = link {
+            members.insert("link".to_owned(), link.as_str().into());
+            members.insert("tunnel".to_owned(), key.hex().into());
+            members.insert("own".to_owned(), own.hex().as_str().into());
+        }
         Value::Object(members)
     }
 
     fn read(value: &Value) -> Result<Self, Unfit> {
         let fields = Fields::of(value, "home")?;
-        fields.only("home", &["account", "home", "name"], &["client", "key"])?;
+        fields.only(
+            "home",
+            &["account", "home", "name"],
+            &[
+                "client",
+                "key",
+                "home_key",
+                "link",
+                "link_told",
+                "tunnel",
+                "own",
+                "also",
+                "ways",
+                "last",
+                "asked",
+            ],
+        )?;
         let id = fields.may("client", |it| Id::parse(it.as_text()?))?;
         let key = fields.may("key", |it| Digest::parse(it.as_text()?).ok())?;
         let client = match (id, key) {
@@ -88,9 +193,52 @@ impl KeptHome {
             (None, None) => None,
             (_, _) => return Err(Unfit("client")),
         };
+        let home = fields.need("home", |it| Home::parse(it.as_text()?))?;
+        let home_key = fields.may("home_key", |it| HomeKey::parse(it.as_text()?))?;
+        let link = fields.may("link", |it| PlainLink::parse(it.as_text()?).ok())?;
+        let tunnel = fields.may("tunnel", |it| TunnelKey::parse(it.as_text()?))?;
+        let own = fields.may("own", |it| PeerKey::parse(it.as_text()?))?;
+        let by = match (link, tunnel, own) {
+            (Some(link), Some(key), Some(own)) => Some(ByLink { link, key, own }),
+            (None, None, None) => None,
+            (_, _, _) => return Err(Unfit("link")),
+        };
+        let is_by_link = is_private_host(home.host());
+        let is_its = |by: &ByLink| {
+            let is_called_so = home_of(&by.link).host() == home.host();
+            home_key == Some(*by.link.home_key()) && (is_called_so || !is_by_link)
+        };
+        if !by.as_ref().is_none_or(is_its) {
+            return Err(Unfit("link"));
+        }
+        let addresses = |value: &Value| {
+            let all: Option<Vec<Home>> = value.as_list()?.iter().map(address).collect();
+            all.filter(|all| !all.is_empty())
+        };
+        let also = fields.may("also", addresses)?.unwrap_or_default();
+        let told = fields.may("ways", told)?;
+        let link = told.as_ref().and_then(|it| it.link.as_ref());
+        if link.is_some_and(|it| home_key != Some(*it.home_key())) {
+            return Err(Unfit("ways"));
+        }
+        let is_link_told = fields.may("link_told", Value::as_bool)?.unwrap_or(false);
+        let places = Places {
+            also,
+            is_link_told: is_link_told && by.is_some(),
+            link: by,
+            told,
+            last: fields.may("last", |it| Home::parse(it.as_text()?))?,
+            asked: fields.may("asked", asked)?.unwrap_or_default(),
+        };
+        // Nobody is kept whom no way leads to.
+        if !places.lead_to(&home) {
+            return Err(Unfit("link"));
+        }
         Ok(Self {
             account: fields.need("account", |it| Identifier::parse(it.as_text()?))?,
-            home: fields.need("home", |it| Home::parse(it.as_text()?))?,
+            home,
+            places,
+            home_key,
             name: fields
                 .need("name", |it| text(it, MAX_NAME_CHARS))?
                 .to_owned(),
@@ -103,8 +251,14 @@ impl KeptHome {
 pub struct Kept {
     pub account: Option<Account>,
     pub pending: Option<Pending>,
+    /// What the app began of late, each attempt to sign in and the key made for
+    /// it: one that comes back once it is over is known for its own.
+    pub begun: Vec<Pending>,
     /// The home its person was at last.
     pub shown: Option<Home>,
+    /// The release the program ran as last: one that starts as a newer one
+    /// says so once.
+    pub release: Option<Version>,
     homes: Vec<KeptHome>,
 }
 
@@ -117,17 +271,33 @@ impl Kept {
 
     fn read_value(value: &Value) -> Result<Self, Unfit> {
         let fields = Fields::of(value, "kept")?;
-        fields.only("kept", &["v", "homes"], &["account", "pending", "shown"])?;
+        fields.only(
+            "kept",
+            &["v", "homes"],
+            &["account", "pending", "begun", "shown", "release"],
+        )?;
         fields.need("v", |it| (it.as_integer()? == VERSION).then_some(()))?;
         let mut kept = Self {
             account: fields.may("account", |it| Account::read(it).ok())?,
             pending: fields.may("pending", |it| Pending::read(it).ok())?,
+            begun: fields
+                .may("begun", |it| {
+                    let all = it.as_list()?.iter();
+                    all.map(|it| Pending::read(it).ok()).collect()
+                })?
+                .unwrap_or_default(),
             shown: fields.may("shown", |it| Home::parse(it.as_text()?))?,
+            release: fields.may("release", |it| Version::parse(it.as_text()?).ok())?,
             homes: Vec::new(),
         };
         for home in fields.need("homes", Value::as_list)? {
             let home = KeptHome::read(home)?;
-            if kept.has(&home.account, &home.home) {
+            let is_known = home.home_key.is_some();
+            // One home is one row, whichever ways lead to it.
+            let is_it =
+                |it: &KeptHome| it.home == home.home || is_known && it.home_key == home.home_key;
+            let is_twice = kept.homes_of(&home.account).any(is_it);
+            if is_twice {
                 return Err(Unfit("homes"));
             }
             kept.homes.push(home);
@@ -148,8 +318,15 @@ impl Kept {
         if let Some(pending) = &self.pending {
             members.insert("pending".to_owned(), pending.to_json());
         }
+        if !self.begun.is_empty() {
+            let begun = self.begun.iter().map(Pending::to_json).collect();
+            members.insert("begun".to_owned(), Value::List(begun));
+        }
         if let Some(shown) = &self.shown {
             members.insert("shown".to_owned(), shown.as_str().into());
+        }
+        if let Some(release) = &self.release {
+            members.insert("release".to_owned(), release.to_string().as_str().into());
         }
         json::write(&Value::Object(members))
     }
@@ -184,16 +361,21 @@ impl Kept {
         kept.is_some_and(|it| it.client_by(key).is_some())
     }
 
-    /// Keeps a home, with what it calls this device now.
-    pub fn put(&mut self, account: Identifier, home: &Home, name: &str, client: Option<Client>) {
-        match self.of(&account, home) {
-            Some(kept) => kept.client = client,
-            None => self.homes.push(KeptHome {
-                account,
-                home: home.clone(),
-                name: name.to_owned(),
-                client,
-            }),
+    /// The tunnel key that this account has at the home of `key`.
+    pub fn tunnel(&self, account: &Identifier, key: &HomeKey) -> Option<&TunnelKey> {
+        let kept = self.homes_of(account).find(|it| it.home_key == Some(*key));
+        Some(&kept?.places.link.as_ref()?.key)
+    }
+
+    /// Keeps a home, with what it calls this device now and the ways
+    /// there.
+    pub fn put(&mut self, kept: KeptHome) {
+        match self.of(&kept.account, &kept.home) {
+            Some(before) => {
+                (before.client, before.places) = (kept.client, kept.places);
+                before.home_key = kept.home_key;
+            }
+            None => self.homes.push(kept),
         }
     }
 
@@ -210,6 +392,7 @@ impl Kept {
     /// The app has this account no more: nothing of it is kept.
     pub fn leave_account(&mut self) {
         if let Some(account) = self.account.take() {
+            self.begun.clear();
             self.retain(|it| it.account != account.identifier);
         }
     }
@@ -227,6 +410,7 @@ impl Kept {
     /// Nothing is kept of any account but the app's own.
     pub fn leave_others(&mut self) {
         let own = self.account.as_ref().map(|it| it.identifier);
+        self.begun.clear();
         self.retain(|it| own == Some(it.account));
     }
 
@@ -255,10 +439,27 @@ mod tests {
             "pending": {
                 "attempt": "A".repeat(43), "kid": digest, "expires_at": 9, "account": ALICE,
             },
+            "begun": [
+                {"attempt": format!("{}Q", "A".repeat(42)), "kid": digest, "expires_at": 3},
+                {"attempt": "A".repeat(43), "kid": digest, "expires_at": 9},
+            ],
             "shown": "https://alice.example",
+            "release": "2.1.0",
             "homes": [
-                {"account": ALICE, "home": "https://alice.example", "name": "Alice", "client": "dev_1", "key": digest},
-                {"account": ALICE, "home": "http://localhost:4000", "name": "This one"},
+                {"account": ALICE, "home": "https://alice.example", "name": "Alice", "client": "dev_1", "key": digest, "home_key": "A".repeat(43)},
+                {
+                    "account": ALICE, "home": "http://localhost:4000", "name": "This one", "home_key": "1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ",
+                    "also": ["https://ours.example"], "last": "https://new.example", "asked": [{"way": "https://new.example", "at": 5}], "link_told": true,
+                    "link": "cyfr://link/1/4000/tcAbc/1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ", "tunnel": "1f".repeat(32), "own": "5e".repeat(32),
+                    "ways": {
+                        "protocol": "cyfr-device/v1", "type": "ways", "at": 7, "addresses": ["https://new.example"],
+                        "link": "cyfr://link/1/4000/tcAbc/1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ",
+                    },
+                },
+                {
+                    "account": ALICE, "home": "http://h-g4hdczs3qsndbmrid2bgpe6mfp.localhost:4000", "name": "Ours",
+                    "link": "cyfr://link/1/4000/tcAbc/4cYxIsPrNWbu9FMUcDIval1FNltOfla7XQgPuc01Uys", "tunnel": "1f".repeat(32), "own": "5e".repeat(32), "home_key": "4cYxIsPrNWbu9FMUcDIval1FNltOfla7XQgPuc01Uys",
+                },
                 // The same home, added by somebody else before.
                 {"account": BOB, "home": "http://localhost:4000", "name": "Bob’s"},
             ],
@@ -305,6 +506,14 @@ mod tests {
                 changed(&|it| it["pending"]["attempt"] = "".into()),
             ),
             (
+                "one begun of no attempt",
+                changed(&|it| it["begun"][1]["attempt"] = "".into()),
+            ),
+            (
+                "one begun for no key",
+                changed(&|it| drop(it["begun"][0].as_object_mut().unwrap().remove("kid"))),
+            ),
+            (
                 "a home of no address",
                 changed(&|it| it["homes"][1]["home"] = "here".into()),
             ),
@@ -318,6 +527,51 @@ mod tests {
                     let home = it["homes"][1].clone();
                     it["homes"].as_array_mut().unwrap().push(home);
                 }),
+            ),
+            (
+                "a link's home by no link",
+                changed(&|it| {
+                    let home = it["homes"][2].as_object_mut().unwrap();
+                    home.retain(|name, _| !["link", "tunnel", "own"].contains(&name.as_str()));
+                }),
+            ),
+            (
+                "one by a link without its key",
+                changed(&|it| drop(it["homes"][2].as_object_mut().unwrap().remove("tunnel"))),
+            ),
+            (
+                "one that is known by another key than its link names",
+                changed(&|it| it["homes"][2]["home_key"] = "A".repeat(43).into()),
+            ),
+            (
+                "one that no key of it is known of",
+                changed(&|it| drop(it["homes"][2].as_object_mut().unwrap().remove("home_key"))),
+            ),
+            (
+                "one by a link that lets somebody in",
+                changed(&|it| {
+                    let token = "0f".repeat(32);
+                    let link = it["homes"][2]["link"].as_str().unwrap();
+                    it["homes"][2]["link"] = format!("{link}/setup#{token}").into();
+                }),
+            ),
+            (
+                "one home in two rows",
+                changed(&|it| {
+                    let linked = it["homes"][2].clone();
+                    it["homes"][1]["ways"]["link"] = linked["link"].clone();
+                    for name in ["link", "tunnel", "own", "home_key"] {
+                        it["homes"][1][name] = linked[name].clone();
+                    }
+                }),
+            ),
+            (
+                "a way to another home",
+                changed(&|it| it["homes"][1]["ways"]["link"] = it["homes"][2]["link"].clone()),
+            ),
+            (
+                "an address that no browser has",
+                changed(&|it| it["homes"][1]["also"] = json!([it["homes"][2]["home"]])),
             ),
             (
                 "a home that calls this device by no id",

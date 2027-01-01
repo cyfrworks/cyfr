@@ -60,6 +60,9 @@ struct Owners {
     loses: AtomicBool,
     /// What the next calls that start no run are answered, in order.
     says: Mutex<VecDeque<Outcome>>,
+    /// What each was answered, by its key: one that is made again is answered so
+    /// again where nothing else is to be said, as the Gate does it.
+    said: Mutex<BTreeMap<String, Outcome>>,
     /// What happens before the next of those calls is answered.
     answering: Mutex<VecDeque<Meanwhile>>,
     /// Whether a file a turn writes is decided by the home's own rows.
@@ -136,8 +139,12 @@ impl Handlers for Owners {
                     looked
                 });
             }
-            let said = self.says.lock().unwrap().pop_front();
+            let (key, mut kept) = (call.raw.idem.clone(), self.said.lock().unwrap());
+            let before = key.as_ref().and_then(|key| kept.get(key).cloned());
+            let said = self.says.lock().unwrap().pop_front().or(before);
             let said = said.unwrap_or_else(|| panic!("nobody answers {}", call.name));
+            kept.extend(key.map(|key| (key, said.clone())));
+            drop(kept);
             return Box::pin(async {
                 if let Some(first) = first {
                     first().await;
@@ -274,6 +281,8 @@ pub(crate) struct Steps {
     /// The one that asks after so many others is told that the home cannot
     /// do this just now.
     refuses: Mutex<Vec<usize>>,
+    /// Each that asks is told so.
+    is_busy: AtomicBool,
 }
 
 /// Where a transaction is held up: it says that it is there, and goes on
@@ -291,6 +300,12 @@ impl Steps {
         self.refuses.lock().unwrap().push(others);
     }
 
+    /// Whether each transaction that asks from here on is refused so, however
+    /// often it is tried again.
+    pub(crate) fn is_busy(&self, is_busy: bool) {
+        self.is_busy.store(is_busy, Ordering::Relaxed);
+    }
+
     /// Holds up the transaction that asks after `others`.
     pub(crate) fn holds_up(&self, others: usize) -> (oneshot::Receiver<()>, mpsc::Sender<()>) {
         let ((is_there, there), (go_on, goes_on)) = (oneshot::channel(), mpsc::channel());
@@ -305,7 +320,8 @@ impl Steps {
 impl ExecutionFences for Steps {
     fn holds(&self, rows: &AthanorRead<'_, '_>, execution: Execution) -> Result<bool, Refusal> {
         let others = self.asked.fetch_add(1, Ordering::Relaxed);
-        if self.refuses.lock().unwrap().contains(&others) {
+        let is_busy = self.is_busy.load(Ordering::Relaxed);
+        if is_busy || self.refuses.lock().unwrap().contains(&others) {
             return Err(arca::StoreError::Unavailable.into());
         }
         let held_up = self.holds_up.lock().unwrap().remove(&others);
@@ -1861,6 +1877,8 @@ async fn a_brain_that_does_not_answer_fails_the_turn_and_says_nothing() {
         (failed(Class::Timeout, "run_timed_out"), Unanswered::TooLong),
         (failed(Class::Unavailable, "test"), Unanswered::NothingRuns),
         (failed(Class::Internal, "test"), Unanswered::Fault),
+        // Whatever took too long may well be there the next time.
+        (failed(Class::Timeout, "store_timeout"), Unanswered::Fault),
         (
             Err(refused(Class::NotFound, "entry_not_found")),
             Unanswered::ReagentMissing,
@@ -1877,6 +1895,55 @@ async fn a_brain_that_does_not_answer_fails_the_turn_and_says_nothing() {
         let read = lines([(1, "person: Hi"), (3, "Failed")]);
         assert_eq!(home.read(me(), thread).await, read, "{why:?}");
         assert_eq!(unanswered(&home, thread).await, Some(why));
+    }
+}
+
+/// Whoever looks after the home is told the home's own name for why a turn came
+/// to nothing, where its person is told no more than that nothing runs or that
+/// something went wrong: how often it was so, and no word of what was said.
+#[tokio::test]
+async fn why_a_turn_failed_is_named_where_its_person_is_told_no_more() {
+    let failed = |class, reason| {
+        let why = Refusal::new(class, Reason::new(reason), "sk-secret");
+        Ok(RunState::Ended(RunEnd::Failed(why)))
+    };
+    let script = Scripted::default()
+        .then(failed(Class::Unavailable, "locus_unavailable"))
+        .then(failed(Class::Timeout, "run_timed_out"))
+        .then(failed(Class::Internal, "No name: sk-secret"))
+        .then(failed(Class::Unavailable, "locus_unavailable"));
+    let home = home(script);
+    let told = home.aqua.unexplained();
+    for key in ["k1", "k2", "k3", "k4"] {
+        home.say(key, "Hi").await;
+        home.carry().await;
+    }
+    let all = [("locus_unavailable", 2), ("unnamed", 1)];
+    let all = all.map(|(why, times)| (why.to_owned(), times));
+    assert_eq!(*told.borrow(), BTreeMap::from(all));
+}
+
+/// A home that stood still for a moment throws no message back: whichever of a
+/// turn's transactions runs past its time, the Gate's own among them, it is done
+/// again, its model is asked once, and its person has their answer.
+#[tokio::test(start_paused = true)]
+async fn a_message_is_answered_whichever_transaction_of_its_turn_runs_over() {
+    for others in 0.. {
+        let home = home(Scripted::default().then(ended(&says("Hello."))));
+        let thread = home.say("k1", "Hi").await;
+        let store = home.sanctum.store();
+        arca::testkit::runs_over(store, others);
+        home.carry().await;
+        let is_last = arca::testkit::none_ran_over(store);
+        let why = unanswered(&home, thread).await;
+        assert_eq!(why, None, "the one after {others}");
+        let read = lines([(1, "person: Hi"), (3, "aqua: Hello."), (4, "Answered")]);
+        assert_eq!(home.read(me(), thread).await, read, "{others}");
+        assert_eq!(home.runs.started().len(), 1, "{others}");
+        if is_last {
+            assert!(others > 3, "{others}");
+            break;
+        }
     }
 }
 

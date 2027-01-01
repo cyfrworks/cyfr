@@ -35,12 +35,15 @@ witness() { pgrep -f '^/usr/bin/prism --witness$'; }
 window() { as_ada xdotool search --onlyvisible --name '^CYFR$' >/dev/null 2>&1; }
 
 # In a scope, as a desktop starts a program: what it leaves behind goes on.
+started=/usr/bin/prism
 opens() {
-  of_ada --unit=opened "$@" sh -c "systemd-run --user --quiet --scope /usr/bin/prism >$said 2>&1; sleep 60"
+  of_ada --unit=opened "$@" sh -c "systemd-run --user --quiet --scope $started >$said 2>&1; sleep 60"
 }
+# Its page ends a moment after the app: one that is left would be taken for that
+# of the next.
 closes() {
   pkill -x prism || true
-  until_so eval '! pgrep -x prism >/dev/null'
+  until_so eval '! pgrep -x prism >/dev/null && ! page >/dev/null'
   systemctl --user --machine=ada@.host stop opened 2>/dev/null || true
 }
 
@@ -78,7 +81,7 @@ echo "  each runs shut in, though the sandbox is switched off from outside"
 opens --setenv=WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
 until_so page >/dev/null
 until_so eval '! witness >/dev/null'
-page="$(page)" app="$(app)"
+page="$(page)"
 until_so window
 # The app is where every program of ada's is, and lets none of them look.
 for space in mnt net pid user; do
@@ -86,6 +89,32 @@ for space in mnt net pid user; do
   { [ -n "$its" ] && [ "$its" != "$own" ]; } || fails "the page has the $space namespace of any program of ada's"
 done
 grep -qx 'Seccomp:[[:space:]]*2' "/proc/$page/status" || fails "the page's system calls are not filtered"
+closes
+
+# Has the next app have `$1` below it from before its first page, under the name
+# of a page's process and with the rest as what it is given: a shell starts that,
+# and becomes the app.
+beside() {
+  ln -s "$1" /usr/local/bin/WebKitWebProcess
+  started=/usr/local/bin/beside
+  printf '#!/bin/sh\n/usr/local/bin/WebKitWebProcess %s &\nexec /usr/bin/prism\n' "${*:2}" >"$started"
+  chmod 0755 "$started"
+}
+alone() {
+  pkill -KILL -x WebKitWebProces || true
+  rm /usr/local/bin/WebKitWebProcess "$started"
+  started=/usr/bin/prism
+}
+echo "  also beside the process of one that has ended, and that nobody has taken note of yet"
+beside /bin/sh -c exit
+opens
+until_so page >/dev/null
+until_so eval '! witness >/dev/null'
+until_so window
+sleep 1
+grep -q '^State:[[:space:]]*Z' "/proc/$(page)/status" || fails "there is none that has ended"
+{ app >/dev/null && window; } || fails "the app went away"
+alone
 closes
 
 # What is not so on this desktop, and what the person is told.
@@ -123,4 +152,21 @@ echo "  nor where the engine leaves it out and says nothing"
 printf '[Application]\nname=run.cyfr.app\n' >/.flatpak-info
 refuses 'The web engine does not use one here.'
 rm /.flatpak-info
+
+echo "  nor beside one that only looks as if it had ended: its first thread has, and another goes on"
+cat >/tmp/goes-on.py <<'END'
+import ctypes, os, threading, time
+threading.Thread(target=time.sleep, args=(60,)).start()
+ctypes.CDLL(None).syscall(60 if os.uname().machine == "x86_64" else 93, 0)
+END
+beside /usr/bin/python3 /tmp/goes-on.py
+# It looks so before the app begins: the app would find it alive otherwise.
+sed -i '/^exec/i until grep -q "^State:.Z" /proc/$!/status; do sleep 0.1; done' "$started"
+opens
+until_so app >/dev/null
+grep -qx 'Threads:[[:space:]]*2' "/proc/$(page)/status" || fails "nothing of it goes on"
+until_so eval '! app >/dev/null'
+grep -qF 'The web engine does not use one here.' "$said" || fails "it does not say why"
+alone
+closes
 echo "proved"

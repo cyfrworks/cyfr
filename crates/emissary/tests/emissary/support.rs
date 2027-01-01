@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use arca::Lane;
@@ -39,7 +39,7 @@ use sanctum::cards::{Checked, Code, Fact, FactKind, Line, LineKind};
 use sanctum::ops::{
     AthanorGet, ChannelCreate, ChannelHandlers, ChannelList, ChannelPair, ChannelRevoke,
     ChannelUpdate, DecisionList, DoorList, InvitationCreate, InvitationHandlers, PairingHandlers,
-    PairingSettle, PairingWaiting, SessionEnd, SessionHandlers, SessionList, SessionLock,
+    PairingRefuse, PairingWaiting, SessionEnd, SessionHandlers, SessionList, SessionLock,
     SessionUnlock, SettingsGet, ShareList, SharedThreadCreate, SystemAnswers, SystemCards,
     SystemHandlers, SystemSettle, VaultHandlers, VaultIntake, VaultList, VaultPut, VaultRevoke,
 };
@@ -65,7 +65,10 @@ pub const TURN: &str = "turn_01a09fee-045b-770b-b745-a62792bb8798";
 pub const MESSAGE: &str = "msg_01a09fee-045b-770b-b745-a62792bb8798";
 /// The home's private name through the link, and the secret the link service
 /// opens its control channel with.
-pub const LINKED: &str = "h-xeypbemm44chehc5.localhost:4000";
+pub static LINKED: LazyLock<String> = LazyLock::new(|| {
+    let linked = sanctum::testing::linked();
+    linked.strip_prefix("http://").unwrap().to_owned()
+});
 pub const LINK_SECRET: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 /// The installation whose tunnel key is `byte` all over.
@@ -476,15 +479,15 @@ impl Handlers for Roster {
                 "invitation.create" => {
                     answers!(InvitationCreate, of.sanctum, InvitationHandlers::create)
                 }
-                "pairing.settle" => {
+                "pairing.refuse" => {
                     let (owner, again) = (of.sanctum.clone(), of.sanctum.clone());
-                    let first = move |call: Admitted<PairingSettle>| -> Answered<_> {
-                        Box::pin(async move { PairingHandlers::settle(&*owner, call).await })
+                    let first = move |call: Admitted<PairingRefuse>| -> Answered<_> {
+                        Box::pin(async move { PairingHandlers::refuse(&*owner, call).await })
                     };
-                    let again = move |call: Repeat<PairingSettle>| -> Answered<_> {
-                        Box::pin(async move { PairingHandlers::settle_repeat(&*again, call).await })
+                    let again = move |call: Repeat<PairingRefuse>| -> Answered<_> {
+                        Box::pin(async move { PairingHandlers::refuse_repeat(&*again, call).await })
                     };
-                    gate.answer::<PairingSettle>(&caller, raw, first, again)
+                    gate.answer::<PairingRefuse>(&caller, raw, first, again)
                         .await
                 }
                 "session.end" => answers!(SessionEnd, of.sanctum, SessionHandlers::end),
@@ -814,10 +817,6 @@ impl House {
                         .map(str::to_owned)
                         .into(),
                 ),
-                (
-                    Ingress::Tunnel,
-                    vec![LINKED.split(':').next().unwrap().to_owned()],
-                ),
             ],
             directory: ACCOUNTS.to_owned(),
             shell: Some(ShellBundle::read(prism.path()).unwrap()),
@@ -901,6 +900,13 @@ impl House {
         json!({ "session": self.caller(cookie).await.session().unwrap().id() })
     }
 
+    /// Signs out of the session `cookie` is of, from nowhere that is open here.
+    pub async fn is_signed_out(&self, cookie: &str) {
+        let token = prima::Secret::new(cookie.split_once('=').unwrap().1.to_owned());
+        let people = self.sanctum.people();
+        people.sign_out(&token, ORIGIN).await.unwrap();
+    }
+
     /// Whoever `cookie` is of, as the Gate finds them.
     pub async fn caller(&self, cookie: &str) -> Caller {
         let token = prima::Secret::new(cookie.split_once('=').unwrap().1.to_owned());
@@ -919,7 +925,7 @@ impl House {
     /// address through the link.
     pub async fn invites_as(&self, cookie: &str) -> String {
         let token = prima::Secret::new(cookie.split_once('=').unwrap().1.to_owned());
-        let at = format!("http://{LINKED}");
+        let at = format!("http://{}", *LINKED);
         let people = self.sanctum.people();
         let caller = people.session(&token, &at, Ingress::Tunnel).await;
         self.invites_by(&caller.unwrap().into()).await
@@ -1172,7 +1178,7 @@ impl Ask {
     /// The same as the link service passes it on for `peer`, to the home's
     /// private name.
     pub fn through(self, peer: PeerKey) -> Self {
-        self.host(LINKED)
+        self.host(&LINKED)
             .header("x-cyfr-link-peer", &peer.to_string())
     }
 

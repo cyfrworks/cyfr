@@ -18,13 +18,35 @@ use std::collections::BTreeSet;
 
 use prima::task::BoxFuture;
 use prima::{AcceptedIngress, Ingress, Peer, ScopeId};
-use sanctum::testing::{FakeWitness, NoQuota, athanor_of, people};
+use sanctum::testing::{FakeCustody, FakeWitness, NoQuota, athanor_of, people};
 use tokio::io::DuplexStream;
 use tokio::runtime::Handle;
 
 use super::*;
 use crate::conformance;
 use crate::description::tests::{described, least};
+
+/// Why Aquas do not answer is told at once, and however often it is so, few
+/// times after.
+#[test]
+fn why_an_aqua_could_not_answer_is_told_as_it_comes_to_twice_as_often() {
+    let mut said = Unexplained::new();
+    let mut told = |why: &str, times: u64| {
+        unexplained(&Unexplained::from([(why.to_owned(), times)]), &mut said).join("\n")
+    };
+    let line = |why: &str, times: &str| {
+        format!(
+            "an Aqua could not answer, for a reason that its person is not told: {why} ({times} \
+             since the home opened)"
+        )
+    };
+    assert_eq!(told("store_timeout", 1), line("store_timeout", "once"));
+    assert_eq!(told("store_timeout", 1), "");
+    assert_eq!(told("store_timeout", 2), line("store_timeout", "2 times"));
+    assert_eq!(told("store_timeout", 3), "");
+    assert_eq!(told("runner_exited", 3), line("runner_exited", "3 times"));
+    assert_eq!(told("store_timeout", 5), line("store_timeout", "5 times"));
+}
 
 /// A witness that answers at once, for a home that is opened without asking one.
 pub(crate) fn witness() -> Arc<dyn Witness> {
@@ -36,7 +58,7 @@ pub(crate) fn opened() -> (Home, Scope) {
     let clock = arca::testkit::clock();
     let opening = arca::testkit::opening_with_domains(&clock, crate::opening::DOMAINS);
     let mut description = described(&least()).ok().unwrap();
-    let custody = Custody::new(&description.teller);
+    let custody = FakeCustody::default().unkept();
     let prepared = Prepared::of(&mut description).ok().unwrap();
     let base = Foundation::new(opening.store, opening.cap);
     let root = Scope::root(Handle::current());
@@ -206,7 +228,7 @@ async fn a_home_rests_while_nothing_but_its_own_upkeep_goes_on() {
 async fn a_home_whose_rows_say_nothing_does_not_rest() {
     let opening = arca::testkit::opening(&arca::testkit::clock());
     let mut description = described(&least()).ok().unwrap();
-    let custody = Custody::new(&description.teller);
+    let custody = FakeCustody::default().unkept();
     let prepared = Prepared::of(&mut description).ok().unwrap();
     let root = Scope::root(Handle::current());
     let base = Foundation::new(opening.store.clone(), opening.cap);
@@ -252,7 +274,7 @@ async fn a_home_answers_every_name_of_the_catalog() {
     // The examples every surface is held to are the catalog, name for
     // name.
     let (operations, streams) = conformance::names();
-    assert_eq!((operations.len(), streams.len()), (142, 13));
+    assert_eq!((operations.len(), streams.len()), (147, 13));
     let catalog = home.sanctum.gate().catalog();
     let known = catalog.operations().map(|decl| decl.name.to_string());
     assert_eq!(BTreeSet::from_iter(known), operations);

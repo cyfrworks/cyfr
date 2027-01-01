@@ -5,8 +5,8 @@
 //! own Gate: a card of every kind there is, from each surface it is answered
 //! from, with every verdict there is, while its storage has room and while
 //! it has none, whether it is open or was left for its person. A verdict is
-//! taken exactly where the table lists it, and refused everywhere else with
-//! the refusal of its reason. A card that waits no more, and one that is
+//! taken exactly where the table lists it, from whoever the card is asked of,
+//! and refused everywhere else with the refusal of its reason. A card that waits no more, and one that is
 //! somebody else's, is answered from nowhere.
 
 use prima::teller::CredentialKind;
@@ -40,8 +40,14 @@ const RAISED: [(Asked, bool); 7] = [
     (Asked::Ask, false),
     (Asked::FreshConfirmation, false),
     (Asked::FreshConfirmation, true),
-    (Asked::RestoreChecklist, false),
+    (Asked::News, false),
 ];
+
+/// Whether a card that was begun in the kernel is asked from `surface` too. What
+/// only takes authority away is its beginner's alone.
+fn is_asked((_, reduces): (Asked, bool), surface: Surface) -> bool {
+    !reduces || surface == Surface::Kernel
+}
 
 /// Where it is answered: a surface, and whether its person enabled it to
 /// allow once. A home has one checklist for its person, so the surface that
@@ -156,13 +162,30 @@ impl Answering {
                 let name = format!("Key {number}");
                 return asked(home.put(me, raw(a_key(&name, "api_key", KEY, 2))).await);
             }
-            Asked::RestoreChecklist => {
+            Asked::News => {
                 let waiting = home.waiting(me).await;
-                let of = |it: &&Card| it.kind == CardKind::RestoreChecklist;
+                let of = |it: &&Card| it.kind == CardKind::News;
                 return waiting.iter().find(of).unwrap().card;
             }
         };
         asked_card(home.checks(Line { kind, ..line }).await)
+    }
+
+    /// To `caller` there is no such card as `card`, whatever they say to it and
+    /// also where it is `signed`, and it waits as it did.
+    async fn is_not_there(&self, caller: &Caller, card: CardId, signed: Option<&str>) {
+        let shown = self.home.waiting(caller).await;
+        assert!(shown.iter().all(|it| it.card != card));
+        for verdict in VERDICTS {
+            let args = json!({
+                "card": card, "revision": 0, "verdict": word(verdict),
+                "signed": signed.unwrap_or("bm90aGluZw"),
+            });
+            let refused = why(self.home.settle(caller, raw(args)).await);
+            let not_there = at(Class::NotFound, "card_not_found", Stage::Handler);
+            assert_eq!(refused, not_there, "{verdict:?}");
+        }
+        assert_eq!(testing::card_state(&self.home.sanctum, card).await, "open");
     }
 
     /// Leaves `card` for its person.
@@ -229,6 +252,10 @@ async fn answered(depleted: bool, left: bool) -> BTreeSet<Cell> {
         let shown = |card| shown.iter().find(|it| it.card == card).unwrap();
         for (of, _, given, card, signed) in cards.iter().filter(|it| it.1 == from) {
             let (of, card) = (*of, *card);
+            if !is_asked(of, surface) {
+                at_home.is_not_there(caller, card, signed.as_deref()).await;
+                continue;
+            }
             let of_a_run = matches!(
                 of.0,
                 Asked::Line | Asked::LineOnce | Asked::LineSecret | Asked::Ask
@@ -306,14 +333,15 @@ async fn answered(depleted: bool, left: bool) -> BTreeSet<Cell> {
     taken
 }
 
-/// The table's own rows, as far as each is taken in these circumstances.
+/// The table's own rows, as far as each is taken in these circumstances from
+/// whoever is asked.
 fn listed(depleted: bool) -> BTreeSet<Cell> {
     let mut listed = BTreeSet::new();
     for verdict in VERDICTS {
         for from in ANSWERED {
             for of in RAISED {
                 let now = so(of.1, from.1, depleted);
-                if tables().settles(of.0, from.0, verdict, now) {
+                if is_asked(of, from.0) && tables().settles(of.0, from.0, verdict, now) {
                     listed.insert(cell(of, from, verdict));
                 }
             }
@@ -329,10 +357,10 @@ async fn a_home_takes_each_answer_the_table_lists_and_no_other() {
     // In the kernel a line, a secret's and an ask are each denied, allowed
     // once and allowed always, a line that is asked each time is denied and
     // allowed once, a change of either kind is cancelled and signed, and the
-    // checklist is dismissed. From a chat each but that is denied or
-    // cancelled, and a line that an answer for good could cover is allowed
-    // once, by the chat that may.
-    assert_eq!(taken.len(), 3 * 3 + 2 + 2 * 2 + 1 + 2 * 6 + 1);
+    // checklist is dismissed. From a chat each but that, and but what only
+    // takes away, is denied or cancelled, and a line that an answer for good
+    // could cover is allowed once, by the chat that may.
+    assert_eq!(taken.len(), 3 * 3 + 2 + 2 * 2 + 1 + 2 * 5 + 1);
 }
 
 /// Whatever a run asked and left for its person is allowed once by nobody,
@@ -350,9 +378,9 @@ async fn a_depleted_home_takes_each_answer_the_table_lists_for_one_and_no_other(
     let taken = answered(true, false).await;
     assert_eq!(taken, listed(true));
     // What takes authority away, and nothing else: a denial or a
-    // cancellation from everywhere, and a signature for a change that only
-    // does that.
-    assert_eq!(taken.len(), 6 * 3 + 1);
+    // cancellation from everywhere it is asked, and a signature for a change
+    // that only does that.
+    assert_eq!(taken.len(), 6 + 2 * 5 + 1);
 }
 
 /// A card that was settled, used, withdrawn or that expired takes no verdict
@@ -430,7 +458,8 @@ async fn a_card_that_waits_for_nobody_or_for_another_is_answered_from_nowhere() 
 }
 
 /// A person's device answers from the kernel, as their session does: it is
-/// shown every verdict the table gives the kernel, and each is taken. What
+/// shown every verdict the table gives the kernel, and each is taken. A change
+/// that only takes away and was begun in the session is not there for it. What
 /// it signs is held to the table by itself
 /// (`a_device_is_asked_to_sign_as_a_session_is`).
 #[tokio::test]
@@ -444,6 +473,10 @@ async fn a_device_answers_as_its_persons_session_does() {
         for verdict in kernels.iter().filter(|it| **it != Verdict::Sign) {
             number += 1;
             let card = at_home.raises(of, number).await;
+            if of.1 {
+                at_home.is_not_there(&device, card, None).await;
+                continue;
+            }
             let shown = home.card(&device, card).await;
             assert_eq!(shown.verdicts, kernels, "{of:?}");
             answer(home.says(&device, card, &word(*verdict)).await);

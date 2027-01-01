@@ -9,8 +9,14 @@ CYFR's avatars are put together from parts: a character, its eyes, and what
 it wears. The parts that ship are beside this scroll, one SVG file each, in a
 folder for each slot. This scroll is for drawing another in their style.
 
-No screen here shows an avatar or lets one be chosen. Say so before you draw
-one, so that the person knows it is a picture to keep.
+Each of the person's crew has a face on their screen, put together from the
+parts that ship: by that one's name, until the person chooses another. They
+choose it under Settings, Your Aqua, with *Change face* beside that one: a
+part for each slot, the fur, the light, and a part's own two colours, all by
+their names in the set that ships. `crew.list` says what each wears where it was chosen
+(`avatar`), by the names of the parts beside this scroll. You cannot change a
+face: tell the person where they do. No screen takes a part of the person's
+own. Say so before you draw one, so that they know it is a picture to keep.
 
 ## Drawing a part
 
@@ -58,8 +64,8 @@ the colour it has until then:
   Write the light and dark tones of one with the same name, and name the
   middle tone on the `svg` as `data-main` or `data-accent`.
 - `var(--glow, #55d5ef)`: everything lit, whatever it is on: a wire, a lens, a
-  liquid, a flame, a crystal. It is one colour for the whole face, the Arcane
-  colour the person chose or else the set's purple, never the one written here,
+  liquid, a flame, a crystal. It is one colour for the whole face, the light
+  the person chose or else the set's purple, never the one written here,
   so never draw a lit thing in the part's own two or in a colour of its own.
   `var(--glow-core, #c4f0f9)` is its pale middle.
 - On a character: `var(--fur, #cca466)`, `var(--line, #775927)`,

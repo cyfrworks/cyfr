@@ -61,8 +61,9 @@ const WINDOWS = {
     await run("taskkill", ["/f", "/im", "WWAHost.exe"], { check: false });
     await rules("HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge", "HideFirstRunExperience");
     // GitHub's own agent asks after Windows' Linux every half a minute, which has
-    // a window come up on arm64: nothing is started in its place.
-    await run("reg", ["add", "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\wsl.exe", "/v", "Debugger", "/t", "REG_SZ", "/d", "rundll32.exe", "/f"]);
+    // a window come up on arm64. What is started in its place is a program of
+    // Windows' own that says nothing and ends.
+    await run("reg", ["add", "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\wsl.exe", "/v", "Debugger", "/t", "REG_SZ", "/d", "systray.exe", "/f"]);
     const session = await shell("(Get-Process -Id $PID).SessionId");
     const program = join(scratch, "hand", "hand.exe");
     const app = join(process.env.LOCALAPPDATA, "CYFR", "prism.exe");
@@ -104,6 +105,14 @@ const WINDOWS = {
         await desk.types("entry", "File name:", file);
         await desk.picture("a-file-is-picked");
         await desk.keys("Return");
+      },
+      /** They open the list of licences from the app's menu, in what their Windows opens a text with, and close that. */
+      async opensLicences() {
+        await desk.presses("menu item", "CYFR");
+        await desk.presses("menu item", "Licences");
+        await desk.sees("licences.txt", "notepad");
+        await desk.picture("licences");
+        await run("taskkill", ["/f", "/im", "notepad.exe"]);
       },
       /** Windows locks the session, as by the key for it. */
       async locks() {

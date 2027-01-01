@@ -63,6 +63,7 @@ use crate::source::{Items, Source};
 use crate::standings::{PAUSED, Turn};
 use crate::tables::Rows;
 use crate::tally::Unsaid;
+use crate::ways::Opened;
 use crate::witness::{Next, Reductions, Witness};
 
 use crate::{Admitted, Core, Custody, Foundation, Outcome, Sanctum, Subscription, VaultEntry};
@@ -102,7 +103,7 @@ pub use cards::{
 pub use conformance::{
     CODE, Decision, Made, card_stands, card_state, decisions, last_decision, lodger, stands,
 };
-pub use devices::{connected, has_device};
+pub use devices::{connected, has_device, home_key, is_shown, linked, vouched};
 
 pub use consumers::{entry_changed, sealed, shown_to, work_ended};
 pub use outside::Outside;
@@ -654,6 +655,7 @@ impl Allow {
             person,
             athanor: athanor_of(person),
             via: met.caller.standing(),
+            through: None,
             standing: REV,
         };
         if lock(&self.rights.0).denied.contains(&person) {
@@ -802,6 +804,7 @@ impl Judge for Allow {
             person,
             athanor: athanor_of(person),
             via,
+            through: None,
             standing: REV,
         })
     }
@@ -1548,6 +1551,9 @@ pub struct Parts {
     /// Every platform has a bridge, which needs nothing of a token until a
     /// test says what.
     pub chats: Chats,
+    /// How the home is reached: nobody is told a way to one of a test's, where
+    /// that says none.
+    pub ways: Opened,
     /// One that answers at once, until a test says otherwise.
     pub witness: Arc<dyn Witness>,
     pub tasks: Arc<dyn Tasks>,
@@ -1569,6 +1575,7 @@ impl Default for Parts {
             freshness: Freshness::default(),
             custody: FakeCustody::default().custody(),
             chats: Platform::ALL.map(|platform| (platform, Vec::new())).into(),
+            ways: Opened::default(),
             witness: Arc::new(FakeWitness::default()),
             tasks: Arc::new(Inline::default()),
         }
@@ -1603,6 +1610,7 @@ impl Parts {
             freshness: self.freshness,
             custody: self.custody,
             chats: self.chats,
+            ways: self.ways,
             witness: self.witness,
             tasks: self.tasks,
         }
@@ -1826,7 +1834,12 @@ pub struct FakeCustody {
     /// What each body that is next asked about is said to be, in order.
     /// One past them is signed.
     signed: Arc<Mutex<VecDeque<Result<bool, Refusal>>>>,
+    /// What it says of the key that answers for the home. Else that it does, for
+    /// a day from when every test's home begins.
+    vouches: Arc<Mutex<Option<Vouches>>>,
 }
+
+type Vouches = Box<dyn FnMut(&Job) -> Result<Answer, Refusal> + Send>;
 
 /// A job, and the body that came behind it.
 pub type Asked = (Job, Vec<u8>);
@@ -2148,6 +2161,15 @@ impl FakeCustody {
         self
     }
 
+    /// Answers by `vouches` from now on whenever it is asked which key answers for
+    /// the home.
+    pub fn vouches_by(
+        &self,
+        vouches: impl FnMut(&Job) -> Result<Answer, Refusal> + Send + 'static,
+    ) {
+        *lock(&self.vouches) = Some(Box::new(vouches));
+    }
+
     /// Forgets every answer it was told to give and no job has asked for.
     pub fn forgets(&self) {
         lock(&self.script).clear();
@@ -2222,8 +2244,17 @@ impl FakeCustody {
             .map_err(|_| NOT_ITS_ANSWER)?;
         let is_verify = matches!(asked.0, Job::Verify { .. });
         let job = asked.0.clone();
-        lock(&self.asked).push(asked);
-        let next = if is_verify {
+        // Every home asks for its teller's word, and no test is about that.
+        let vouched = devices::vouched(&job, arca::testkit::EPOCH.0).map(|usual| {
+            let mut vouches = lock(&self.vouches);
+            vouches.as_mut().map_or(Ok(usual), |vouches| vouches(&job))
+        });
+        if vouched.is_none() {
+            lock(&self.asked).push(asked);
+        }
+        let next = if let Some(vouched) = vouched {
+            Scripted::Answers(vouched, Vec::new())
+        } else if is_verify {
             let valid = lock(&self.signed).pop_front().unwrap_or(Ok(true));
             Scripted::Answers(valid.map(|valid| Answer::Verified { valid }), Vec::new())
         } else {

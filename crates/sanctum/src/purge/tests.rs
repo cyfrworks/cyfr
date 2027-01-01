@@ -13,6 +13,7 @@ use arca::{Delivery, Shape, Statements};
 use prima::{AthanorId, PersonId};
 
 use super::*;
+use crate::tables::APART;
 use crate::testing::{self, Parts, athanor_of, people};
 use crate::{Foundation, Sanctum, deck, door};
 
@@ -248,7 +249,11 @@ async fn a_card_that_is_raised_while_an_athanor_is_erased_has_a_place_of_its_own
         // The last changes to any card are to those that go.
         has(folder, stays, 3);
         has(folder, gone, 700);
-        by_hand(folder, "INSERT INTO sanctum_card_places VALUES (1, 703)");
+        let last = APART + 703;
+        by_hand(
+            folder,
+            &format!("INSERT INTO sanctum_card_places VALUES (1, {last})"),
+        );
         testing::purging(&sanctum, gone).await;
         for _ in 0..commits {
             let delivered = testing::erase(&sanctum).await.unwrap();
@@ -264,7 +269,7 @@ async fn a_card_that_is_raised_while_an_athanor_is_erased_has_a_place_of_its_own
             deck::raise(&rows, &mut card)?;
             Ok::<_, Refusal>(card.seq)
         });
-        assert_eq!(raised.await, Ok(704), "after {commits} commits");
+        assert_eq!(raised.await, Ok(2 * APART), "after {commits} commits");
     }
 }
 
@@ -389,7 +394,7 @@ async fn the_numbers_of_decisions_go_on_from_the_last_there_was() {
         folder,
         &parts,
         2,
-        &["sanctum_decision_places", "sanctum_names"],
+        &["sanctum_decision_places", "sanctum_names", "sanctum_ways"],
     )
     .await;
     by_hand(
@@ -415,7 +420,7 @@ async fn a_home_that_had_frames_keeps_all_that_was_not_of_one() {
     let folder = Folder::new();
     let folder = folder.0.as_path();
     let parts = Parts::default();
-    was(folder, &parts, 3, &["sanctum_names"]).await;
+    was(folder, &parts, 3, &["sanctum_names", "sanctum_ways"]).await;
     by_hand(
         folder,
         "INSERT INTO sanctum_people (person_id, account, administrator, state, security_rev,

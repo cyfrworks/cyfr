@@ -174,7 +174,7 @@ await proof(async (keep) => {
   home.say({ message: { id: "a1", at: Date.now(), author: { aqua: ME }, body: `## Plan\n\nI read **all** of [the docs](${home.accounts}/probe/docs):\n\n- one\n- two\n\n\`\`\`\nconst a = 1;\n\`\`\`` } });
   home.say({ tile: { tile_kind: "question", title: "Move the blog where?", asks: "one", choices: ["Netlify", "Fly"] } });
   await page.waitFor(APP, "the message and the tile", () => document.querySelectorAll(".said > li").length === 2);
-  assert.deepEqual(await page.call(APP, () => [...document.querySelector(".said > li").children].map(({ tagName }) => tagName)), ["H4", "P", "UL", "DIV", "BUTTON"]);
+  assert.deepEqual(await page.call(APP, () => [...document.querySelector(".said > li").children].map(({ tagName }) => tagName)), ["svg", "H4", "P", "UL", "DIV", "BUTTON"]);
   await page.waitFor(APP, "what the tile that was put asks", () => document.querySelector(".said li.tile h3")?.textContent === "Move the blog where?" && document.querySelectorAll(".said li.tile .tile-choice").length === 2);
   await page.call(APP, () => document.querySelectorAll(".said li.tile .tile-choice input")[1].click());
   await press("Answer", ".said li.tile button");
@@ -920,7 +920,7 @@ await proof(async (keep) => {
     const [box, line] = [dialog.getBoundingClientRect(), whose.getBoundingClientRect()];
     return [dialog.scrollHeight > dialog.clientHeight, line.top >= box.top && line.top >= 0 && line.bottom <= innerHeight, dialog.getAttribute("aria-describedby") === whose.id, whose.textContent];
   };
-  const whose = [true, true, true, `${home.origin} @me (…92bb8701)`];
+  const whose = [true, true, true, `${home.origin} @me (…a11ce001)`];
   assert.deepEqual(await page.call(KERNEL, inSight), whose, "as the page opens");
   await page.call(KERNEL, () => void (document.querySelector("dialog.form").scrollTop = 1e6));
   assert.deepEqual(await page.call(KERNEL, inSight), whose, "scrolled to its end");

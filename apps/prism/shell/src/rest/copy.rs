@@ -19,16 +19,13 @@ pub(crate) fn copy(shell: &Shell, asker: Asker, text: &Text) {
     // The clipboard is the thread's that has the windows.
     let _ = shell.app().run_on_main_thread(move || {
         let came = if is_in_use(&app, asker) {
-            put(&text).map(|()| Reply::Copied).map_err(|_| {
-                undone(
-                    "not_copied",
-                    "This computer did not let that be copied. Nothing was copied.",
-                )
-            })
+            put(&text)
+                .map(|()| Reply::Copied)
+                .map_err(|_| undone("not_copied", "Couldn’t copy that."))
         } else {
             Err(undone(
                 "not_copied",
-                "Only the window you are working in can copy. Nothing was copied.",
+                "Couldn’t copy: you were in another window.",
             ))
         };
         let shell = app.state::<Shell>();
@@ -70,12 +67,7 @@ pub(crate) fn command(shell: &Shell, page: u64, command: &str) {
     let (app, command) = (shell.app().clone(), command.to_owned());
     // The clipboard is the thread's that has the windows.
     let _ = shell.app().run_on_main_thread(move || {
-        let came = put(&command).map_err(|_| {
-            undone(
-                "not_copied",
-                "This computer did not let that be copied. Nothing was copied.",
-            )
-        });
+        let came = put(&command).map_err(|_| undone("not_copied", "Couldn’t copy that."));
         let shell = app.state::<Shell>();
         shell.with(|homes, now| homes.command_copied(page, came, now));
     });

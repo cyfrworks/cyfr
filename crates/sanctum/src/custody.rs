@@ -24,6 +24,7 @@ use std::sync::{Arc, OnceLock};
 use std::task::Poll;
 
 use prima::b64;
+use prima::device::whose::{HomeKey, Statement};
 use prima::digest::Digest;
 use prima::locus::instance;
 use prima::task::BoxFuture;
@@ -39,6 +40,7 @@ use tokio::time::{Duration, Instant, sleep, timeout};
 
 use crate::cards::{Allowed, Attachable};
 use crate::source::{Items, Source};
+use crate::whose::Vouched;
 
 pub use prima::locus::recipient::Disclosed;
 pub use prima::teller::{GrantCode, MacScheme, Recipient};
@@ -127,7 +129,8 @@ fn quiet_for(job: &Job) -> Duration {
         | Job::Rewrap { .. }
         | Job::Disclose { .. }
         | Job::Mask { .. }
-        | Job::Verify { .. } => QUIET_FOR,
+        | Job::Verify { .. }
+        | Job::Vouch { .. } => QUIET_FOR,
         Job::Send { limits, .. } => QUIET_FOR + Duration::from_millis(limits.timeout_ms),
         Job::Exchange { timeout_ms, .. } | Job::Socket { timeout_ms, .. } => {
             QUIET_FOR + Duration::from_millis(*timeout_ms)
@@ -154,7 +157,8 @@ fn reaches_out(job: &Job) -> bool {
         }
         | Job::Disclose { .. }
         | Job::Mask { .. }
-        | Job::Verify { .. } => false,
+        | Job::Verify { .. }
+        | Job::Vouch { .. } => false,
     }
 }
 
@@ -880,6 +884,33 @@ impl dyn Courier {
         }
     }
 
+    /// The teller's word that `key` answers for `home` in this opening.
+    pub(crate) async fn vouch(
+        &self,
+        home: HomeId,
+        generation: Generation,
+        key: [u8; 32],
+    ) -> Result<Vouched, Refusal> {
+        let job = Job::Vouch {
+            generation,
+            home,
+            key: b64::encode_url(&key),
+        };
+        let Answer::Vouched {
+            home_key,
+            until,
+            sig,
+        } = self.answered(job).await?
+        else {
+            return Err(NOT_ITS_ANSWER);
+        };
+        let sig = b64::decode_url(&sig).and_then(|sig| sig.try_into().ok());
+        Ok(Vouched {
+            home_key: HomeKey::parse(&home_key).ok_or(NOT_ITS_ANSWER)?,
+            statement: Statement::of(key, until, sig.ok_or(NOT_ITS_ANSWER)?),
+        })
+    }
+
     pub(crate) async fn socket(
         &self,
         generation: Generation,
@@ -1241,6 +1272,17 @@ impl Custody {
         self.courier.hello(home, opening).await
     }
 
+    /// The teller's word, by the key the home is known by, that `key` answers
+    /// for it for now. An opening has one such key (`Core::vouched`).
+    pub(crate) async fn vouch(
+        &self,
+        home: HomeId,
+        generation: Generation,
+        key: [u8; 32],
+    ) -> Result<Vouched, Refusal> {
+        self.courier.vouch(home, generation, key).await
+    }
+
     /// Sends one request with the credential `allowed` names. The leave is
     /// for one line, and is used for no request that was asked under
     /// another.
@@ -1535,6 +1577,11 @@ pub(crate) fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
             "teller_of_another_home",
             "The credentials kept here are another home's.",
         ),
+        Why::AnotherKey => (
+            Class::Internal,
+            "home_key_taken",
+            "Something else answers for this CYFR already. Start it again.",
+        ),
         Why::Internal => (
             Class::Internal,
             "teller_failed",
@@ -1665,7 +1712,8 @@ mod tests {
             Why::Malformed => Why::UnknownVersion,
             Why::UnknownVersion => Why::StaleGeneration,
             Why::StaleGeneration => Why::OtherHome,
-            Why::OtherHome => Why::BindingMismatch,
+            Why::OtherHome => Why::AnotherKey,
+            Why::AnotherKey => Why::BindingMismatch,
             Why::BindingMismatch => Why::BindingWidened,
             Why::BindingWidened => Why::KindRefused,
             Why::KindRefused => Why::NotDisclosable,
@@ -1710,7 +1758,7 @@ mod tests {
         ];
         let theirs = std::iter::successors(Some(TellerRefusal::Malformed), |why| after(*why));
         let theirs: Vec<_> = theirs.map(|why| refusal(why, false)).collect();
-        assert_eq!(theirs.len(), 24);
+        assert_eq!(theirs.len(), 25);
         let mut said = BTreeMap::new();
         for refusal in own.into_iter().chain(theirs) {
             let (reason, message) = (refusal.reason.as_str(), refusal.message.to_string());

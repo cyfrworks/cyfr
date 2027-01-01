@@ -255,6 +255,8 @@ export interface Shown {
   aqua(person: string): string;
   /** Hears what the tile is called as it is drawn now: by what it is, and its title. */
   called?(name: string): void;
+  /** Hears whether it asks its person something that they may answer where it is drawn. */
+  waits?(is: boolean): void;
   /** What the thread says of the tile where it was put, before the tile is read. */
   placed?: { title: string; tile_kind: string; by(): string };
   /**
@@ -286,10 +288,10 @@ let drawings = 0;
  * is drawn anew whenever it is read as another, and what a person has picked
  * or written stays while the question is the one they are answering.
  */
-export function tileView(tiles: Tiles, id: string, { aqua, called, placed, brief }: Shown): TileView {
+export function tileView(tiles: Tiles, id: string, { aqua, called, waits: asks, placed, brief }: Shown): TileView {
   const shared = isShared(tiles.thread);
   const head = el("div", { class: "tile-head" });
-  const by = el("span", { class: "by" });
+  const by = el("div", { class: "by" });
   const named = () => void (by.textContent = shown ? aqua(shown.by) : (placed?.by() ?? ""));
   const form = el("div", { class: "tile-form", hidden: "" });
   const said = el("p", { class: "tile-said quiet", role: "status" });
@@ -370,7 +372,7 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, placed, brief
       form,
       picks && el("div", { class: "tile-choices", role: tile.asks === "one" ? "radiogroup" : "group", "aria-label": tile.asks === "one" ? "Pick one" : "Pick any" }, ...choices.map(({ label }) => label)),
       words,
-      el("div", { class: "form-actions" }, send),
+      el("div", { class: "form-actions" }, dismiss, send),
     );
   }
 
@@ -382,18 +384,22 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, placed, brief
     const waits = tile?.waits === true && tile.question !== undefined;
     // Where it may be cut off, it is opened before anything is done with it.
     const asking = !brief && waits ? tile : undefined;
+    asks?.(asking !== undefined);
     if (asking?.question !== asked) {
       asked = asking?.question;
       form.hidden = asking === undefined;
       if (asking) question(asking);
-      else form.replaceChildren();
+      else {
+        form.replaceChildren();
+        if (!brief) acts.append(dismiss);
+      }
     }
     // The tile is another than the one a first press was of, and may ask another question than what is said under it is of.
     unpress();
     shown = tile;
     named();
     keep();
-    acts.hidden = brief === true || tile?.stands !== "open";
+    acts.hidden = brief === true || asking !== undefined || tile?.stands !== "open";
     const is = tile ?? placed;
     if (is) called?.(`${kindName(is.tile_kind)}: ${is.title}`);
     if (tile === undefined) {
@@ -403,7 +409,7 @@ export function tileView(tiles: Tiles, id: string, { aqua, called, placed, brief
       return shows(head, placed && by, kind, title, el("p", { class: "quiet", role: "status" }, held.state === "gone" ? "This is in the thread no more." : "Reading it…"));
     }
     const { answer } = tile;
-    const stands = tile.stands === "done" ? pill("Done", "good") : tile.stands === "dropped" ? pill(tile.mark === "dropped" ? "Dropped" : "Dismissed") : waits ? pill(shared ? "Waits for an answer" : "Waits for you", "warn") : undefined;
+    const stands = tile.stands === "done" ? pill("Done", "good") : tile.stands === "dropped" ? pill(tile.mark === "dropped" ? "Dropped" : "Dismissed") : waits ? pill(shared ? "Waits for an answer" : "Waits for you", "wait") : undefined;
     shows(
       head,
       by,

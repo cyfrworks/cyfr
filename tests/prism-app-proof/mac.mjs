@@ -93,16 +93,30 @@ const MAC = {
       },
       /** Whether the system asks them whether it is them. */
       isAsked: async () => (await hand("screen")).some((window) => ASKS.test(window)),
+      /** They open the list of licences from the app's menu, in what their Mac opens a text with, and close that. */
+      async opensLicences() {
+        await hand("goes", "prism");
+        await hand("chooses", "CYFR", "Licences");
+        await desk.sees("licences", "TextEdit");
+        await desk.picture("licences");
+        await run("pkill", ["-x", "TextEdit"]);
+      },
       /** The system locks the screen, as by the key for it. */
       async locks() {
         await hand("locks");
         await until("the system's lock", () => hand("locked"));
         await wait(1000);
       },
-      /** They open it by their password. */
+      /** They open it by their password, and type it once more where the lock did not take every key of it: what it refused is typed over there. */
       async unlocks() {
-        await hand("types", "a file's text", own);
-        await until("the end of the system's lock", async () => !(await hand("locked")));
+        for (let tries = 1; await hand("locked"); tries++) {
+          await hand("types", "a file's text", own);
+          try {
+            await until("the end of the system's lock", async () => !(await hand("locked")));
+          } catch (why) {
+            if (tries === 2) throw why;
+          }
+        }
       },
       /** The files its person has, by name. */
       files: () => text(run("find", [join(process.env.HOME, "Downloads"), join(process.env.HOME, "Desktop"), "-name", "taken*"], { check: false })),

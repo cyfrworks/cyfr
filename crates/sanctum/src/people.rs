@@ -30,6 +30,7 @@ use prima::identity::{Broken, Change, Entry, State, Unfollowed, Verifier};
 use prima::json::{self, Value};
 use prima::limits::CapacityCeiling;
 use prima::link::PeerKey;
+use prima::net::is_this_computer;
 use prima::secret::{Secret, eq_ct};
 use prima::task::{BoxFuture, Exit, Token};
 use prima::{
@@ -52,8 +53,8 @@ use crate::ports::{ACCOUNT_UNKNOWN, DirectoryTransport, Logged};
 use crate::rates::{Client, Kind, Tried};
 use crate::readings::Began;
 use crate::rows::{
-    AthanorRow, AthanorState, DeviceState, Door, DoorRow, Kept, Paused, PersonRow, SessionRow,
-    SetupRow, StandingRow, StandingState,
+    AthanorRow, AthanorState, DeviceState, Door, DoorRow, EndedBy, Kept, Paused, PersonRow,
+    SessionRow, SetupRow, StandingRow, StandingState,
 };
 use crate::settings::Settings;
 use crate::shared_threads::rises_for;
@@ -177,11 +178,6 @@ const SPOILED: Refusal = Refusal::new(
     Reason::new("account_spoiled"),
     "This account was changed by a device alone, so it cannot be used as it is. Use your recovery code and replace everything.",
 );
-const PASSKEY_ALONE: Refusal = Refusal::new(
-    Class::Forbidden,
-    Reason::new("passkey_needed"),
-    "This is confirmed with your passkey alone. A device's key does not do.",
-);
 const NOT_ADMITTED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("not_admitted"),
@@ -206,6 +202,8 @@ const REMOVED_AND_ERASED: Refusal = Refusal::new(
     Reason::new("removed"),
     "This CYFR's administrators took you out of it, and what you kept was erased.",
 );
+/// Said after that to one of them who brings an invitation.
+const NO_WAY_BACK: &str = "No invitation changes that, and yours was not used. Only they can, with “Let back in” at your name, under People.";
 /// Said to whoever signs in at a home that nobody set up yet.
 const NOT_SET_UP: Refusal = Refusal::new(
     Class::SetupRequired,
@@ -661,7 +659,7 @@ async fn read_again(
     let now = core.store.now().0;
     match read_now(core, person, began).await {
         Err(Unread::Refused(why)) if why.class == Class::Unavailable => {
-            let is_over = core.freshness.is_over(person, now) && !local(home);
+            let is_over = core.freshness.is_over(person, now) && !is_this_computer(home.host());
             if is_over || person.is_closed() {
                 return Err(DIRECTORY_UNREAD.into());
             }
@@ -676,18 +674,6 @@ async fn read_again(
         }
         answered => answered,
     }
-}
-
-/// Whether `home` is an address of the machine itself, which nobody else
-/// reaches.
-fn local(home: &Home) -> bool {
-    let host = home.host();
-    let address = host.trim_start_matches('[').trim_end_matches(']');
-    host == "localhost"
-        || host.ends_with(".localhost")
-        || address
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|address| address.is_loopback())
 }
 
 /// The account of `account` at `home`, whoever says they are of it. What
@@ -789,12 +775,19 @@ pub(crate) fn keep(
         rows.reduces()?;
     }
     end_sessions_where(core, tx, person, |session| is_gone(&session.signer))?;
-    devices::end_where(core, tx, person, |device| {
-        let signer = device.signer.as_ref();
-        devices::key_of(state, &device.kid).is_none()
-            || is_gone(&device.kid)
-            || signer.is_some_and(is_gone)
-    })?;
+    devices::end_where(
+        core,
+        tx,
+        person,
+        |device| {
+            let signer = device.signer.as_ref();
+            devices::key_of(state, &device.kid).is_none()
+                || is_gone(&device.kid)
+                || signer.is_some_and(is_gone)
+        },
+        Some(&EndedBy::Key),
+    )?;
+    devices::gone_for_good(&rows, person, state)?;
     Ok(state.clone())
 }
 
@@ -804,11 +797,11 @@ pub(crate) fn keep(
 /// invitations they gave that nobody has used. So does what others shared with
 /// them by name, for good. So does what they said yes to that was not done
 /// yet: each call they signed for or allowed once, and each account they are at
-/// a provider's page for.
+/// a provider's page for. Nor is a computer of theirs expected any more.
 pub(crate) fn end_all(core: &Arc<Core>, tx: &WriteTx<'_>, person: PersonId) -> Result<(), Refusal> {
     let rows = core.rows_mut(tx);
     end_sessions(core, tx, person)?;
-    devices::end_where(core, tx, person, |_| true)?;
+    devices::end_where(core, tx, person, |_| true, None)?;
     rows.drop_invitations_of(person)?;
     shares::revoke_with(core, tx, person)?;
     if let Some(athanor) = rows.athanor_of(person)? {
@@ -820,6 +813,9 @@ pub(crate) fn end_all(core: &Arc<Core>, tx: &WriteTx<'_>, person: PersonId) -> R
     // is whoever holds a socket that an installation of theirs opened, or one
     // to join by an invitation of theirs.
     core.rights.end_person(tx, person);
+    if let Some(row) = rows.person(person)? {
+        core.link.expects_no_more(tx, &row.account, None);
+    }
     core.link.changed(tx);
     Ok(())
 }
@@ -945,12 +941,12 @@ pub fn is_paused(why: &Refusal) -> bool {
 fn reached(rows: &Rows<'_, '_>, person: PersonId, now: u64) -> Result<Paused, Refusal> {
     for session in rows.sessions_of(person)? {
         let at = Home::parse(&session.address);
-        if now < session.expires_at && at.is_none_or(|home| !local(&home)) {
+        if now < session.expires_at && at.is_none_or(|home| !is_this_computer(home.host())) {
             return Ok(Paused::All);
         }
     }
     for device in rows.devices_of(person)? {
-        if devices::last_at(&device)?.is_some_and(|home| !local(&home)) {
+        if devices::last_at(&device)?.is_some_and(|home| !is_this_computer(home.host())) {
             return Ok(Paused::All);
         }
     }
@@ -1060,30 +1056,35 @@ pub(crate) async fn follows(core: Arc<Core>, token: Token) -> Exit {
     }
 }
 
-/// Which of their account's keys a person may sign for something with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SignedWith {
-    AnyKey,
-    /// No device's key does.
-    Passkey,
+/// What a key of an account signed a request with.
+pub(crate) enum Signed {
+    /// A passkey, on the account's pages.
+    Passkey(PasskeyAnswer),
+    Device(DeviceAnswer),
 }
 
-/// The key of `person`'s account that signed `request` at `home`: a
-/// passkey's answer from the account's pages, or a device's own where `by`
-/// lets one. A device that waits here, or that its person removed, signs
-/// nothing.
+impl Signed {
+    /// Reads the fragment that carries one.
+    pub(crate) fn read(text: &str) -> Result<Self, Refusal> {
+        let answer = parse_fragment(text).map_err(|_| REFUSED)?;
+        let read = if answer.get("kid").is_some() {
+            DeviceAnswer::read(&answer).map(Self::Device)
+        } else {
+            PasskeyAnswer::read(&answer).map(Self::Passkey)
+        };
+        read.map_err(|_| REFUSED)
+    }
+}
+
+/// The key of `person`'s account that signed `request` at `home`. A device that
+/// waits here, or that its person removed, signs nothing.
 pub(crate) async fn signed_by(
     core: &Arc<Core>,
     person: PersonId,
     home: &Home,
     request: &Request,
-    (signed, by): (&str, SignedWith),
+    signed: &Signed,
 ) -> Result<Digest, Refusal> {
-    let answer = parse_fragment(signed).map_err(|_| REFUSED)?;
-    let is_devices = answer.get("kid").is_some();
-    if is_devices && by == SignedWith::Passkey {
-        return Err(PASSKEY_ALONE);
-    }
     let held = core.clone();
     let row = core
         .store
@@ -1092,13 +1093,10 @@ pub(crate) async fn signed_by(
     let reading = reading(core, &row.account, home).await?;
     let state = &reading.state;
     let now = core.store.now().0;
-    let key = if is_devices {
-        let answer = DeviceAnswer::read(&answer).map_err(|_| REFUSED)?;
-        answer.verify(request, state, home, now, &Curves)
-    } else {
-        // An answer that names another account is none of this one's.
-        let answer = PasskeyAnswer::read(&answer).map_err(|_| REFUSED)?;
-        answer.verify(request, state, home, now, &Curves)
+    // An answer that names another account is none of this one's.
+    let key = match signed {
+        Signed::Passkey(answer) => answer.verify(request, state, home, now, &Curves),
+        Signed::Device(answer) => answer.verify(request, state, home, now, &Curves),
     };
     let signer = key.map(|key| key.kid()).map_err(|_| REFUSED)?;
     // Whoever signed is the account's own: the reading that showed it is
@@ -1169,7 +1167,7 @@ struct Admission {
 
 /// Makes `person` their athanor, and owes whoever puts something in every
 /// one of them the record of it.
-fn make_athanor(
+pub(crate) fn make_athanor(
     rows: &RowsMut<'_, '_>,
     person: PersonId,
     now: u64,
@@ -1193,14 +1191,36 @@ fn make_athanor(
     Ok(rows.emit(made.id, record)?)
 }
 
+/// Everyone the home knows, in the order of their accounts.
+pub(crate) fn everyone(rows: &Rows<'_, '_>) -> Kept<Vec<PersonRow>> {
+    let mut known: Vec<PersonRow> = Vec::new();
+    loop {
+        let after = known.last().map_or("", |person| person.account.as_str());
+        let page = rows.people_after(after)?;
+        if page.is_empty() {
+            return Ok(known);
+        }
+        known.extend(page);
+    }
+}
+
 /// What `person`, whom the home lets in no more, is told of that, whichever
-/// way they come: with what became of what they kept.
-fn removed(rows: &Rows<'_, '_>, person: &PersonRow) -> Kept<Refusal> {
+/// way they come: with what became of what they kept, and, where they `brought`
+/// an invitation, that it is no way back and what is.
+fn removed(rows: &Rows<'_, '_>, person: &PersonRow, brought: bool) -> Kept<Refusal> {
     let athanor = rows.athanor_of(person.id)?;
-    Ok(match athanor.map(|it| it.state) {
+    let why = match athanor.map(|it| it.state) {
         Some(AthanorState::Live | AthanorState::Archived) => REMOVED,
         Some(AthanorState::Purging) => REMOVED_AND_ERASING,
         None => REMOVED_AND_ERASED,
+    };
+    Ok(if brought {
+        Refusal {
+            message: format!("{} {NO_WAY_BACK}", why.message).into(),
+            ..why
+        }
+    } else {
+        why
     })
 }
 
@@ -1215,7 +1235,9 @@ impl Arrival {
     /// is used up here. A rule that denies it lets it in by none of these.
     /// Whoever begins here is made their athanor in the same commit. A device
     /// that waits for someone the home knows opens nothing meanwhile: the token
-    /// it brought is unspent, and good wherever they bring it next.
+    /// it brought is unspent, and good wherever they bring it next. Nor does
+    /// anybody begin again by one whose things here were erased: which devices
+    /// they had removed went with the rest.
     pub(crate) fn lets_in(
         mut self,
         core: &Arc<Core>,
@@ -1228,11 +1250,14 @@ impl Arrival {
         let (rows, now) = (core.rows_mut(tx), tx.now().0);
         let [person, athanor] = self.ids;
         let known = rows.person_of(&self.account)?;
-        if let Some(row) = &known
-            && rows.athanor_of(row.id)?.is_some()
-            && devices::key_of(&self.reading.state, &self.signer).is_some()
-            && !devices::stands(&rows, self.signer, row.id)?
-        {
+        let waits = match &known {
+            Some(row) => {
+                devices::key_of(&self.reading.state, &self.signer).is_some()
+                    && !devices::stands(&rows, self.signer, row.id)?
+            }
+            None => false,
+        };
+        if waits {
             self.setup = None;
         }
         if let Some(brought) = &self.setup {
@@ -1240,7 +1265,7 @@ impl Arrival {
         }
         let (id, begins) = match known {
             Some(row) if !row.admitted => {
-                return Err(removed(&rows, &row)?);
+                return Err(removed(&rows, &row, self.invitation.is_some())?);
             }
             Some(row) => {
                 // Whoever signed is believed by what the home has read of
@@ -1251,13 +1276,14 @@ impl Arrival {
                     return Err(REFUSED);
                 }
                 // What they kept here before was erased: they begin again.
-                let begins = rows.athanor_of(row.id)?.is_none();
+                let begins = !waits && rows.athanor_of(row.id)?.is_none();
                 if begins {
                     make_athanor(&rows, row.id, now, athanor)?;
                 }
                 (row.id, begins)
             }
             None => {
+                let mut invited_by = None;
                 let first = rows.people()? == 0;
                 if first && self.setup.is_none() {
                     return Err(NOT_SET_UP);
@@ -1269,7 +1295,7 @@ impl Arrival {
                         return Err(StoreError::Depleted.into());
                     }
                     if self.setup.is_none() {
-                        self.comes_in(&rows, now)?;
+                        invited_by = self.comes_in(&rows, now)?;
                     }
                 }
                 let row = PersonRow {
@@ -1284,6 +1310,9 @@ impl Arrival {
                     closed_after: None,
                 };
                 rows.add_person(&row)?;
+                if let Some(by) = invited_by {
+                    rows.invited(row.id, by)?;
+                }
                 make_athanor(&rows, row.id, now, athanor)?;
                 // The home is set up, or an invitation is used up: whoever
                 // reached it as a stranger may reach it no more.
@@ -1316,7 +1345,7 @@ impl Arrival {
             let known = rows.person_of(&self.account)?;
             let out = known.filter(|row| !row.admitted);
             return Err(match out {
-                Some(row) => removed(rows, &row)?,
+                Some(row) => removed(rows, &row, false)?,
                 None => NOT_ADMITTED,
             });
         }
@@ -1353,11 +1382,12 @@ impl Arrival {
     /// invitation is good once: whoever comes in by it uses it up. One that
     /// is unknown, used, past its time or of someone who administers the
     /// home no more is refused as an account nobody let in is, and nothing
-    /// says which.
-    fn comes_in(&self, rows: &RowsMut<'_, '_>, now: u64) -> Result<(), Refusal> {
+    /// says which. Answers who invited them, where they come by an
+    /// invitation.
+    fn comes_in(&self, rows: &RowsMut<'_, '_>, now: u64) -> Result<Option<PersonId>, Refusal> {
         match rows.door(&self.account)?.map(|row| row.door) {
             Some(Door::Deny) => return Err(NOT_ADMITTED),
-            Some(Door::Allow) => return Ok(()),
+            Some(Door::Allow) => return Ok(None),
             Some(Door::Invitation { .. }) | None => {}
         }
         let brought = self.invitation.ok_or(NOT_ADMITTED)?;
@@ -1370,7 +1400,8 @@ impl Arrival {
             Door::Invitation {
                 token, expires_at, ..
             } if eq_ct(token.as_bytes(), brought.as_bytes()) && now < *expires_at => {
-                Ok(rows.drop_door(&invited.id)?)
+                rows.drop_door(&invited.id)?;
+                Ok(Some(invited.by))
             }
             Door::Invitation { .. } | Door::Allow | Door::Deny => Err(NOT_ADMITTED),
         }
@@ -1416,7 +1447,7 @@ pub(crate) fn sign_in_at(core: &Core, origin: &str) -> Result<Request, Refusal> 
         audience: Home::parse(origin).ok_or(NOT_AN_ADDRESS)?,
         challenge: entropy::bytes()?,
         expires_at: core.store.now().0 + LIFETIME_MS,
-        return_to: return_to.ok_or(NOT_AN_ADDRESS)?,
+        return_to: Some(return_to.ok_or(NOT_AN_ADDRESS)?),
         purpose: Purpose::SignIn,
     })
 }

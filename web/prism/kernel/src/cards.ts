@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// The System Layer: the cards the home asks its person, one at a time and in
-// the order they came, and what its person chose goes back to the home. A
-// card that is not of what they are at can be set aside, and waits.
+// The System Layer: the cards the home asks its person, one at a time, what
+// they asked for here first and then in the order they came, and what they
+// chose goes back to the home. A card that is not of what they are at can be
+// set aside, and waits.
 
 import { type Card, CardDialog, type Verdict, readCard, runsOut } from "./card.ts";
 import type { Guard } from "./guard.ts";
@@ -12,6 +13,8 @@ import type { Outcome } from "./outcome.ts";
 export interface Answers {
   /** Sends the person's answer to the home. */
   settle(card: Card, verdict: Verdict): Promise<Outcome>;
+  /** Has the device removed that `card` tells of, which its person signs for. */
+  removes(card: Card): Promise<Outcome>;
   /** Takes the person to sign `card` with their account's key, or says why it cannot be signed here. */
   sign(card: Card): string | undefined;
   /** Whether `card` is asked in the place of one its person signed. */
@@ -25,6 +28,10 @@ export interface Answers {
   shown(): void;
   /** Whether a call of this tab's own waits for `card`: such a card is not set aside. */
   own(card: Card): boolean;
+  /** Whether `card` was answered here. */
+  answered(card: Card): boolean;
+  /** `card`, which its person was looking at, is over, and not by their answer here. */
+  over(card: Card): void;
   /** How many cards its person set aside, and the soonest any of them runs out, where one does. */
   later(count: number, until: number | undefined): void;
 }
@@ -49,6 +56,7 @@ export class SystemLayer {
         this.#aside.add(card);
         this.#draw();
       },
+      removes: (card) => void this.#removes(card),
     });
     ({ dialog: this.dialog, notice: this.notice, whose: this.whose } = this.#asked);
   }
@@ -58,10 +66,10 @@ export class SystemLayer {
     return this.#first() !== undefined;
   }
 
-  /** The card that is asked: the first that waits and was not set aside. */
+  /** The card that is asked, of those that wait and were not set aside: one that a call of this tab's own waits for, before those of whatever else is at work, however many it asks. Then the first. */
   #first(): Card | undefined {
-    for (const card of this.#waiting.values()) if (!this.#aside.has(card.card)) return card;
-    return undefined;
+    const asked = [...this.#waiting.values()].filter(({ card }) => !this.#aside.has(card));
+    return asked.find((card) => card.verdicts.includes("sign") && this.#answers.own(card)) ?? asked[0];
   }
 
   /** How many cards wait, those that were set aside among them. */
@@ -86,6 +94,7 @@ export class SystemLayer {
       this.#waiting.set(card.card, card);
     }
     else {
+      if (this.#asked.card?.card === card.card && !this.#answers.answered(card)) this.#answers.over(card);
       this.#waiting.delete(card.card);
       // A card that is over is set aside no more.
       this.#aside.delete(card.card);
@@ -132,6 +141,13 @@ export class SystemLayer {
     if (!anew && shown?.card === first.card && shown.revision === first.revision) return;
     // One whose call waits in this very tab is not set aside: its person has just asked for it here, and Cancel takes them back to what they asked it from.
     this.#asked.show(first, { again: this.#answers.isAgain(first), aside: !this.#answers.own(first), filled: this.#answers.isFilled(first) });
+  }
+
+  /** Asks for the device that `card` tells of to be removed. The card to sign comes before it, and it goes once the device is gone. */
+  async #removes(card: Card): Promise<void> {
+    const outcome = await this.#answers.removes(card);
+    if (this.#asked.card !== card) return;
+    this.#asked.says("refusal" in outcome && outcome.refusal.class !== "confirmation_required" ? outcome.refusal.message : "");
   }
 
   async #answer(card: Card, verdict: Verdict): Promise<void> {

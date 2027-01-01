@@ -29,6 +29,17 @@ pub enum DeviceState {
     Unknown,
 }
 
+impl DeviceState {
+    /// Whether its person can be before it, which they can where only what
+    /// keeps its key is locked.
+    pub(crate) const fn is_open(self) -> bool {
+        match self {
+            Self::Unlocked | Self::KeyLocked => true,
+            Self::Locked | Self::Suspended | Self::Unknown => false,
+        }
+    }
+}
+
 /// The system takes no watch: what it said.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WatchError(pub String);
@@ -171,6 +182,7 @@ mod tests {
         outside::{Draw, SystemDraw},
         testkit::{confirm_signing, directory},
     };
+    use prima::device::came::Came;
     use prima::device::proof::Challenge;
     use prima::identity::grammar::Home;
     #[cfg(target_os = "linux")]
@@ -188,7 +200,8 @@ mod tests {
         challenge["device_key"] = prima::b64::encode_url(&holder.key().0).into();
         let challenge = prima::json::read(challenge.to_string().as_bytes()).unwrap();
         let challenge = Challenge::read(&challenge).unwrap();
-        ProofRequest::of(challenge, &home(), &holder.key()).unwrap()
+        let came = Came::to(&home(), None, 1).unwrap();
+        ProofRequest::of(challenge, (&home(), &came), &holder.key()).unwrap()
     }
 
     fn keys(watch: &Arc<FakeLockWatch>) -> (Keys, Arc<FakeHolder>) {
@@ -371,7 +384,8 @@ mod tests {
         let request = requests.section("requests")["sign_in"]["request"].to_string();
         let request = prima::json::read(request.as_bytes()).unwrap();
         let request = Request::read(&request).unwrap();
-        let request = SignInRequest::of(request, &home()).unwrap();
+        let came = Came::to(&home(), None, 1).unwrap();
+        let request = SignInRequest::of(request, &home(), came).unwrap();
         let signs_in = || {
             keys.sign_unattended(Unattended::SignIn(&request)).unwrap();
         };
@@ -391,7 +405,7 @@ mod tests {
         assert_eq!(left_by(&store, confirms), 0, "to confirm a change");
 
         let mut begins = SignIn::new(store.clone(), directory(), None);
-        let offers = || assert!(!begins.start("A computer", &SystemDraw, 1).is_empty());
+        let offers = || assert!(!begins.start(&SystemDraw, 1).is_empty());
         assert_eq!(left_by(&store, offers), 0, "to offer a key");
 
         let alone = || {

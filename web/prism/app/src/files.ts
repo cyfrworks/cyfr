@@ -12,6 +12,7 @@ import type { FileAcceptAnswer, FileOffersAnswer } from "./gen/file.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import { type Asks, drawn } from "./markdown.ts";
 import { Choices, type Ground, type Listing, Page, Rows, bytes, part, picker, pickers, pill, row, when } from "./parts.ts";
+import { nothingYet } from "./nothing.ts";
 import type { Puts } from "./places.ts";
 import { SHOWN, there } from "./there.ts";
 import { why } from "./thread.ts";
@@ -58,7 +59,7 @@ async function under(kernel: Kernel, folder: string): Promise<{ paths: string[];
 function folder(ground: Ground, at: string, puts?: Puts): View {
   const { kernel, go } = ground;
   const page = new Page(ground, "Files", "Browse your files and offer copies in shared threads.", "Put files here for your Aqua and your reagents to work with. To give somebody a copy, choose a thread you share under Offered files.");
-  const list = page.list(
+  const list: Listing = page.list(
     async (after) => {
       const { files } = await kernel.call("file.list", { folder: at, ...(after ? { after } : {}) });
       return { items: files.files, next: files.next };
@@ -89,14 +90,14 @@ function folder(ground: Ground, at: string, puts?: Puts): View {
       const isLook = path === APPEARANCE_PATH;
       return row(
         called,
-        el("span", { class: "metadata numeric" }, el("span", {}, bytes(size)), el("span", {}, when(written_at)), isLook && el("span", { class: "metadata-detail" }, "Your theme and thread view, as you chose them in Settings")),
+        el("div", { class: "metadata numeric" }, el("div", {}, bytes(size)), el("div", {}, when(written_at)), isLook && el("div", { class: "metadata-detail" }, "Your theme and thread view, as you chose them in Settings")),
         button("Show", () => go({ page: "files", path })),
         button("Download", () => page.does(() => kernel.download({ kind: "file", path }))),
         // Without it a person's Prism would look another way everywhere: that is chosen where they chose it.
         isLook ? button("Change in Settings", () => go({ page: "settings", section: "appearance" })) : page.act("file.delete", { path, seen: revision }, again),
       );
     },
-    "This folder is empty.",
+    () => (at === ROOT ? nothingYet("No files yet", "Put some here for your Aqua and your reagents to work with. What they make for you is kept here too.", button("Put files here", () => put.click(), { class: "primary" })) : "This folder is empty."),
     (listed) => ("folder" in listed ? [`${listed.folder}/`, `${listed.folder}/`] : [listed.file.name, listed.file.name]),
   );
   /** What is at `path`. What is no text, or too long, is not shown: it says what it is, and is downloaded to be looked at. `anew` asks once more, about what is there by then. */
@@ -168,7 +169,7 @@ function folder(ground: Ground, at: string, puts?: Puts): View {
     if (left.signal.aborted) return;
     await Promise.all([list.again(), offered.again()]);
   };
-  const put = button("Put files here", async () => {
+  const put: HTMLButtonElement = button("Put files here", async () => {
     put.disabled = true;
     // A question about a page that was left is about nothing any more: it is taken back.
     const chosen = await page.does(() => kernel.pick({ accept: [], many: true }, left.signal), "Files could not be picked.");
@@ -406,7 +407,7 @@ function offers(ground: Ground, page: Page, at: string, here: Listing, named?: s
     const rows = new Rows<Offers[number]>(shown, ({ offer, from, to, state, expires_at }, what) => {
       const open = state === "offered";
       const mine = from === people.me?.person;
-      const context = el("span", { class: "metadata" }, pill(state), el("span", {}, people.shows(from), " to ", people.shows(to)), open && el("span", { class: "numeric" }, `Until ${when(expires_at)}`));
+      const context = el("div", { class: "metadata" }, pill(state), el("div", {}, people.shows(from), " to ", people.shows(to)), open && el("div", { class: "numeric" }, `Until ${when(expires_at)}`));
       return row(what, context, open && !mine && page.act("file.accept", { ...of, offer, folder: at }, taken), open && !mine && page.act("file.decline", { ...of, offer }, read), open && mine && page.act("file.withdraw", { ...of, offer }, read));
     }, ({ offer, files }) => [offer, files.map(({ name, size }) => `${name} (${bytes(size)})`).join(", ")]);
     rows.set(found);

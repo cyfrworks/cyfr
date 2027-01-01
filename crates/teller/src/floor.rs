@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Which home this teller serves, the highest generation of it that asked and
-//! the most commits it said took authority away: all kept on disk, so that a
-//! database from before an opening is refused by a teller that started since.
+//! Which home this teller serves, the highest generation of it that asked, the
+//! key that answers for the home in that one and the most commits it said took
+//! authority away: all kept on disk, so that a database from before an opening
+//! is refused by a teller that started since, and so is another key.
 //! Nobody else is told of either number where no hosting daemon is, so a home
 //! that is served by itself has its rollback witness here.
 
@@ -15,7 +16,7 @@ use crate::folder::Folder;
 
 pub(crate) const FILE: &str = "floor";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Served {
     home: HomeId,
@@ -23,6 +24,10 @@ struct Served {
     /// Left out while the home told of none.
     #[serde(default, skip_serializing_if = "is_none")]
     authority_rev: u64,
+    /// The key that was vouched for in this generation, as it was named. Left
+    /// out until one is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    vouched: Option<String>,
 }
 
 #[expect(
@@ -43,7 +48,7 @@ impl Served {
 }
 
 /// None until a first opening said which home this is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Floor(Option<Served>);
 
 /// The file is unreadable, or none this teller writes. It is never read as
@@ -65,13 +70,17 @@ impl Floor {
         Ok(Self(Some(served)))
     }
 
-    /// Its text without how often authority was taken away. None of one that
-    /// says nothing of that, whose own text is that.
+    /// Its text without how often authority was taken away and which key
+    /// answers in this opening. None of one that says neither, whose own text
+    /// is that.
     pub(crate) fn of_openings(&self) -> Option<Vec<u8>> {
-        let served = self.0.filter(|served| served.authority_rev > 0)?;
+        let said = |served: &&Served| served.authority_rev > 0 || served.vouched.is_some();
+        let served = self.0.as_ref().filter(said)?;
         let served = Served {
+            home: served.home,
+            generation: served.generation,
             authority_rev: 0,
-            ..served
+            vouched: None,
         };
         serde_json::to_vec(&served).ok()
     }
@@ -82,7 +91,7 @@ impl Floor {
 
     /// Whether a job of `home`'s opening `generation` may be done.
     pub(crate) fn admits(&self, home: HomeId, generation: Generation) -> Result<(), TellerRefusal> {
-        match self.0 {
+        match &self.0 {
             Some(served) if generation < served.generation => Err(TellerRefusal::StaleGeneration),
             Some(served) if home == served.home => Ok(()),
             _ => Err(TellerRefusal::OtherHome),
@@ -91,9 +100,9 @@ impl Floor {
 
     /// The floor, for a home that only asks.
     pub(crate) fn probe(&self, home: HomeId) -> Result<Option<Mark>, TellerRefusal> {
-        match self.0 {
+        match &self.0 {
             Some(served) if home != served.home => Err(TellerRefusal::OtherHome),
-            served => Ok(served.map(|served| served.mark())),
+            served => Ok(served.as_ref().map(Served::mark)),
         }
     }
 
@@ -117,14 +126,53 @@ impl Floor {
                 home,
                 generation: raised.generation,
                 authority_rev: raised.authority_rev,
+                vouched: self.vouched(raised.generation).map(str::to_owned),
             };
-            let text = serde_json::to_vec(&served).map_err(|_| TellerRefusal::Internal)?;
-            folder
-                .replace(FILE, &text, 0o600)
-                .map_err(|_| TellerRefusal::Internal)?;
-            self.0 = Some(served);
+            self.keep(folder, served)?;
         }
         Ok(before)
+    }
+
+    /// The key that was vouched for in `generation`, if one was.
+    fn vouched(&self, generation: Generation) -> Option<&str> {
+        let of = |served: &&Served| served.generation == generation;
+        self.0.as_ref().filter(of)?.vouched.as_deref()
+    }
+
+    /// Takes `key` for the one that answers for `home` in its opening
+    /// `generation`, on disk before anywhere else. It is the same each time, or
+    /// refused: a teller that starts again in the middle of an opening knows
+    /// which it was.
+    pub(crate) fn vouch(
+        &mut self,
+        folder: &Folder,
+        home: HomeId,
+        generation: Generation,
+        key: &str,
+    ) -> Result<(), TellerRefusal> {
+        self.admits(home, generation)?;
+        match (self.vouched(generation), &self.0) {
+            (Some(known), _) if known == key => Ok(()),
+            (Some(_), _) => Err(TellerRefusal::AnotherKey),
+            (None, Some(served)) => {
+                let served = Served {
+                    generation,
+                    vouched: Some(key.to_owned()),
+                    ..served.clone()
+                };
+                self.keep(folder, served)
+            }
+            (None, None) => Err(TellerRefusal::OtherHome),
+        }
+    }
+
+    fn keep(&mut self, folder: &Folder, served: Served) -> Result<(), TellerRefusal> {
+        let text = serde_json::to_vec(&served).map_err(|_| TellerRefusal::Internal)?;
+        folder
+            .replace(FILE, &text, 0o600)
+            .map_err(|_| TellerRefusal::Internal)?;
+        self.0 = Some(served);
+        Ok(())
     }
 }
 
@@ -190,6 +238,44 @@ mod tests {
         let refused = floor.raise(&folder, home(), at(3, 11));
         assert_eq!(refused, Err(TellerRefusal::StaleGeneration));
         assert_eq!(floor.probe(home()), Ok(Some(at(4, 10))));
+    }
+
+    #[test]
+    fn an_opening_has_one_key_which_outlives_the_process() {
+        let scratch = Scratch::new();
+        let folder = scratch.folder();
+        let mut floor = Floor::load(&folder).unwrap();
+        let vouch = |floor: &mut Floor, generation, key| {
+            floor.vouch(&folder, home(), opening(generation), key)
+        };
+        // Nobody is served yet, whoever asks.
+        assert_eq!(vouch(&mut floor, 1, "a"), Err(TellerRefusal::OtherHome));
+        floor.raise(&folder, home(), at(3, 4)).unwrap();
+        assert_eq!(vouch(&mut floor, 3, "a"), Ok(()));
+        assert_eq!(vouch(&mut floor, 3, "b"), Err(TellerRefusal::AnotherKey));
+
+        let mut again = Floor::load(&folder).unwrap();
+        assert_eq!(again, floor);
+        assert_eq!(vouch(&mut again, 3, "a"), Ok(()));
+        // What was taken away since leaves it, and a greeting of the same one.
+        again.raise(&folder, home(), at(3, 5)).unwrap();
+        assert_eq!(vouch(&mut again, 3, "b"), Err(TellerRefusal::AnotherKey));
+        assert_eq!(
+            vouch(&mut again, 2, "a"),
+            Err(TellerRefusal::StaleGeneration)
+        );
+
+        // The next opening has its own, and the one before it none any more.
+        again.raise(&folder, home(), at(4, 5)).unwrap();
+        assert_eq!(vouch(&mut again, 4, "b"), Ok(()));
+        assert_eq!(vouch(&mut again, 4, "a"), Err(TellerRefusal::AnotherKey));
+        assert_eq!(
+            vouch(&mut again, 3, "a"),
+            Err(TellerRefusal::StaleGeneration)
+        );
+        // So has one that did not greet, which is served from then on.
+        assert_eq!(vouch(&mut again, 6, "c"), Ok(()));
+        assert_eq!(again.probe(home()), Ok(Some(at(6, 5))));
     }
 
     /// A home that never told of a reduction has a floor that says nothing of

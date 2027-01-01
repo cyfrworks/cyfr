@@ -20,6 +20,8 @@ use hyper::header::{
 };
 use hyper::rt::{Read, ReadBufCursor, Write};
 use hyper::{Method, Request, StatusCode};
+use prism_host::prima::device::whose::HomeKey;
+use prism_host::whose::Met;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::runtime::Handle;
 use tokio::task::AbortHandle;
@@ -28,6 +30,7 @@ use tokio_rustls::TlsConnector;
 use zeroize::Zeroizing;
 
 use crate::dial::{Place, Stream, Trust, Unmet};
+use crate::whose::Whose;
 
 /// The most the head of an answer spans.
 pub(crate) const MAX_HEAD_BYTES: usize = 64 * 1024;
@@ -35,6 +38,11 @@ pub(crate) const MAX_HEAD_BYTES: usize = 64 * 1024;
 /// The most connections that are kept for the next request: as many as a host
 /// has pieces of an asset on their way.
 const MAX_IDLE: usize = 4;
+
+/// How much longer an answer is waited for where a link leads to who gives it.
+/// With the page of a home it is less than the host waits for that
+/// (`channel::STEP_MS`).
+const BY_LINK: Duration = Duration::from_secs(12);
 
 /// The most bytes of a session's cookie.
 const MAX_COOKIE_BYTES: usize = 4 * 1024;
@@ -153,11 +161,19 @@ pub(crate) enum As {
     Session,
 }
 
-/// A connection that requests go by, one after another. It ends with whoever
-/// asks by it, whatever is still on its way.
-struct Connection {
-    sender: http1::SendRequest<Whole>,
+/// What a home answers whose it is, which is a few hundred bytes.
+const WHOSE: Bounds = Bounds {
+    bytes: 4 * 1024,
+    within: Duration::from_secs(10),
+};
+
+/// A connection that requests go by, one after another, or that becomes a
+/// socket. It ends with whoever asks by it, whatever is still on its way.
+pub(crate) struct Connection {
+    pub(crate) sender: http1::SendRequest<Whole>,
     runs: AbortHandle,
+    /// How it was come by, where it is a home's.
+    pub(crate) met: Option<Met>,
 }
 
 impl Drop for Connection {
@@ -171,6 +187,8 @@ impl Drop for Connection {
 /// any other's, and all of it goes with it.
 pub(crate) struct Way {
     pub(crate) place: Place,
+    /// Whose it has to be, where it is a home's.
+    whose: Option<Whose>,
     trust: Arc<Trust>,
     tls: Mutex<Option<TlsConnector>>,
     /// The cookie as its home gave it, which alone gets it back.
@@ -180,9 +198,14 @@ pub(crate) struct Way {
 }
 
 impl Way {
-    pub(crate) fn to(place: Place, trust: Arc<Trust>, runtime: Handle) -> Self {
+    pub(crate) fn to(
+        (place, whose): (Place, Option<Whose>),
+        trust: Arc<Trust>,
+        runtime: Handle,
+    ) -> Self {
         Self {
             place,
+            whose,
             trust,
             tls: Mutex::default(),
             session: Mutex::default(),
@@ -191,8 +214,7 @@ impl Way {
         }
     }
 
-    /// A new connection to it.
-    pub(crate) async fn dials(&self) -> Result<Stream, Unmet> {
+    async fn dials(&self) -> Result<Stream, Unmet> {
         let tls = if self.place.is_secure() {
             let mut held = held(&self.tls);
             if held.is_none() {
@@ -238,7 +260,10 @@ impl Way {
         let plain = HeaderValue::from_static("identity");
         request.headers_mut().insert(ACCEPT_ENCODING, plain);
         let answers = self.answers(request, bounds.bytes);
-        let answered = timeout(bounds.within, answers).await;
+        // The first connection by a link takes longer, and no request is at
+        // fault for that.
+        let more = self.place.link().map_or(Duration::ZERO, |_| BY_LINK);
+        let answered = timeout(bounds.within + more, answers).await;
         answered.unwrap_or(Err(Unmet::Silent))
     }
 
@@ -300,14 +325,55 @@ impl Way {
         }
     }
 
-    async fn connects(&self) -> Result<Connection, Unmet> {
+    /// A new connection to it, which is the home's where it is to be one's.
+    pub(crate) async fn connects(&self) -> Result<Connection, Unmet> {
         let stream = Io(self.dials().await?);
         let mut speaks = http1::Builder::new();
         let speaks = speaks.max_buf_size(MAX_HEAD_BYTES).handshake(stream);
         let (sender, connection) = speaks.await.map_err(|_| Unmet::Silent)?;
-        let runs = self.runtime.spawn(async move { drop(connection.await) });
-        let runs = runs.abort_handle();
-        Ok(Connection { sender, runs })
+        let runs = connection.with_upgrades();
+        let runs = self.runtime.spawn(async move { drop(runs.await) });
+        let mut by = Connection {
+            sender,
+            runs: runs.abort_handle(),
+            met: None,
+        };
+        if let Some(whose) = &self.whose {
+            by.met = Some(self.asks_whose(whose, &mut by.sender).await?);
+        }
+        Ok(by)
+    }
+
+    /// Asks whose the other end of a new connection is, before anything else is
+    /// said there.
+    async fn asks_whose(
+        &self,
+        whose: &Whose,
+        by: &mut http1::SendRequest<Whole>,
+    ) -> Result<Met, Unmet> {
+        let question = whose.question().ok_or(Unmet::Silent)?;
+        let request = self.request(Method::GET, &question.target(), As::Nobody);
+        let request = request.ok_or(Unmet::Silent)?;
+        let asks = async {
+            let response = by.send_request(request).await.ok()?;
+            let (head, body) = response.into_parts();
+            Some((head.status, whole(body, WHOSE.bytes).await))
+        };
+        let answered = timeout(WHOSE.within, asks).await.ok().flatten();
+        match answered.ok_or(Unmet::Silent)? {
+            (StatusCode::OK, body) => whose.holds(question, &body.ok_or(Unmet::NoHome)?),
+            (status, _) if cannot_now(status) => Err(Unmet::Silent),
+            // Somebody is there who knows nothing of that.
+            (_, _) => Err(Unmet::NoHome),
+        }
+    }
+
+    /// The home is known by `key` from now on. What was open before nobody held
+    /// to it.
+    pub(crate) fn knows(&self, key: HomeKey) {
+        if self.whose.as_ref().is_some_and(|whose| whose.knows(key)) {
+            self.begins_anew();
+        }
     }
 
     /// Lets the connections go that are kept. What was lost on the way there
@@ -324,6 +390,11 @@ impl Way {
         *held(&self.session) = session;
         is_one
     }
+}
+
+/// Whether whoever answers so may answer otherwise before long.
+pub(crate) fn cannot_now(status: StatusCode) -> bool {
+    status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS
 }
 
 /// The one cookie that `headers` give. What it is called is the home's to

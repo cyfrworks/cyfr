@@ -255,12 +255,21 @@ fn sign_in_requests() {
     assert_eq!(vectors.section("challenge_bytes"), CHALLENGE_BYTES);
     assert_eq!(vectors.section("lifetime_ms"), LIFETIME_MS);
     assert_eq!(vectors.section("max_fragment_bytes"), MAX_FRAGMENT_BYTES);
-    assert_eq!(vectors.texts("purposes"), ["sign_in", "confirm"]);
+    assert_eq!(vectors.texts("purposes"), ["sign_in", "confirm", "let_in"]);
 
     let read = requests(&vectors);
     let mut names: Vec<_> = read.iter().map(|(name, ..)| *name).collect();
     names.sort_unstable();
-    assert_eq!(names, ["another_sign_in", "confirm", "sign_in"]);
+    let all = [
+        "another_sign_in",
+        "confirm",
+        "let_in",
+        "let_in_back",
+        "let_in_by_link",
+        "let_in_unlisted",
+        "sign_in",
+    ];
+    assert_eq!(names, all);
     for (name, request, case) in &read {
         assert_eq!(request.to_json(), value(&case["request"]), "{name}");
         assert_eq!(request.digest(), bare(text(&case["digest"])), "{name}");

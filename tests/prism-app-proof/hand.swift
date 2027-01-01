@@ -58,12 +58,14 @@ func frame(_ of: AXUIElement) -> CGRect? {
 let roles = [
   "AXButton": "button", "AXHeading": "heading", "AXLink": "link", "AXStaticText": "text",
   "AXImage": "image", "AXTextArea": "entry", "AXTextField": "entry", "AXWindow": "frame",
+  "AXMenuBarItem": "menu", "AXMenuItem": "menu item", "AXDisclosureTriangle": "summary",
 ]
 
 func role(_ of: AXUIElement) -> String {
   let its: String = value(of, "AXRole") ?? ""
   switch value(of, "AXSubrole") ?? "" {
   case "AXSecureTextField": return "password text"
+  case "AXSummary": return "summary"
   case "AXApplicationDialog", "AXApplicationAlertDialog": return "dialog"
   default: return roles[its] ?? its
   }
@@ -86,7 +88,7 @@ func said(_ of: AXUIElement, _ role: String) -> String {
     let name = label.flatMap { words($0) ?? said($0, "heading") } ?? called ?? ""
     let holds: String = value(of, "AXValue") ?? ""
     its = name.contains(holds) ? name : "\(name) \(holds)"
-  case "heading", "button", "link":
+  case "heading", "button", "link", "summary":
     its = words(of) ?? children.compactMap(words).joined(separator: " ")
   default:
     its = words(of) ?? ""
@@ -114,6 +116,17 @@ func programs(_ name: String) -> [pid_t] {
   return Set(owners).subtracting(app()).sorted()
 }
 
+/// The menu that `program` has open, which no window of its own holds: it is asked what is there where the system has one of its menus on the screen.
+func openMenu(_ program: pid_t) -> AXUIElement? {
+  let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], 0) as? [[String: Any]] ?? []
+  let menu = windows.first { $0["kCGWindowOwnerPID"] as? pid_t == program && $0["kCGWindowLayer"] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow)) }
+  guard let bounds = menu?["kCGWindowBounds"], let box = CGRect(dictionaryRepresentation: bounds as! CFDictionary) else { return nil }
+  var found: AXUIElement?
+  AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(program), Float(box.midX), Float(box.midY), &found)
+  while let at = found, value(at, "AXRole") != "AXMenu" { found = value(at, "AXParent") }
+  return found
+}
+
 /// Everything of `name` that is showing, each before what it holds, as it is in its window.
 func things(_ name: String) -> [Thing] {
   var found: [Thing] = []
@@ -132,6 +145,13 @@ func things(_ name: String) -> [Thing] {
     let windows: [AXUIElement] = value(its, "AXWindows") ?? []
     for window in windows.isEmpty ? value(its, "AXChildren") ?? [] : windows {
       if let box = frame(window) { looks(window, box, 0) }
+    }
+    if let menu = openMenu(program), let box = frame(menu) { looks(menu, box, 0) }
+    // Of its menu in the system's bar, what each part is called: what is in one is on the screen once that is open.
+    if let bar: AXUIElement = value(its, "AXMenuBar") {
+      for part in value(bar, "AXChildren") as [AXUIElement]? ?? [] {
+        if let box = frame(part) { found.append(Thing(role: role(part), text: said(part, role(part)), box: box)) }
+      }
     }
   }
   return found
@@ -217,11 +237,28 @@ func presses(_ keysNamed: [String]) throws {
 }
 
 func presses(_ name: String, _ role: String, _ called: String) throws {
+  // A field's name goes on with what stands in it, and so does one that is told with … at its end.
+  let goesOn = ["entry", "password text"].contains(role) || called.hasSuffix("…")
+  let begins = called.hasSuffix("…") ? String(called.dropLast()) : called
   let found = try until("the \(role) \"\(called)\" of \(name)") {
-    things(name).first {
-      // A field's name goes on with what stands in it.
-      $0.role == role && ($0.text == called || ["entry", "password text"].contains(role) && $0.text.hasPrefix(called))
-    }?.middle
+    things(name).first { $0.role == role && ($0.text == called || goesOn && $0.text.hasPrefix(begins)) }?.middle
+  }
+  press(found)
+}
+
+/// An entry of a menu of the app's, which is at the top of the screen and in no window.
+func chooses(_ menu: String, _ entry: String) throws {
+  func held(_ of: AXUIElement?, _ called: String) -> AXUIElement? {
+    let children: [AXUIElement] = of.flatMap { value($0, "AXChildren") } ?? []
+    return children.first { value($0, "AXTitle") == called }
+  }
+  func opened() -> AXUIElement? {
+    held(app().first.flatMap { value(AXUIElementCreateApplication($0), "AXMenuBar") }, menu)
+  }
+  press(try until("the menu \"\(menu)\"") { opened().flatMap(frame).map { CGPoint(x: $0.midX, y: $0.midY) } })
+  let found = try until("\"\(entry)\" in the menu \"\(menu)\"") {
+    let its: [AXUIElement] = opened().flatMap { value($0, "AXChildren") } ?? []
+    return held(its.first, entry).flatMap(frame).map { CGPoint(x: $0.midX, y: $0.midY) }
   }
   press(found)
 }
@@ -314,6 +351,7 @@ func does(_ what: String, _ rest: [String]) throws -> Any {
         .post(tap: .cghidEventTap)
       usleep(20_000)
     }
+  case "chooses": try chooses(rest[0], rest[1])
   case "writes": try writes(rest[0])
   case "keys": try presses(rest)
   case "goes": programs(rest[0]).first.flatMap(NSRunningApplication.init(processIdentifier:))?.activate()

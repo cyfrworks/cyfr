@@ -7,13 +7,11 @@
 
 import {Refusal, b64, directoryOrigin, jcs, refuse, sha256, unb64} from "../encoding.js"
 import {attach, challenge, next, passkeyAdded, userId} from "../identity.js"
-import {grouped, shortCode} from "../native_sign_in.js"
 import {compose, sent, signingBytes} from "../registry.js"
 import {directory, readConfig, registry} from "../network.js"
 import {verifyAssertion} from "../webauthn.js"
 import {shownTime} from "../local_time.js"
-import {deviceNames} from "../device_names.js"
-import {$, refusedPasskey} from "../view.js"
+import {$, only, refusedPasskey} from "../view.js"
 import MAKERS from "../passkey_makers.json" with {type: "json"}
 
 /**
@@ -45,38 +43,57 @@ export async function pickedPasskey(env, challenge) {
 }
 
 /**
- * An assertion over `challenge` by the passkey a page here has just made
- * (`made`, its account's `identifier` and `key`), that one alone and for that
+ * An assertion over `challenge` by the passkey that is known beforehand
+ * (`own`, its account's `identifier` and `key`), that one alone and for that
  * account, or, with none, by whichever the person picks.
  */
-export async function answeredBy(env, challenge, made = null) {
-  if (!made) return pickedPasskey(env, challenge)
-  const answer = await env.passkeys.assert({challenge, allow: [unb64(made.key.credential_id, 1, 1023)]})
-  return {...answer, identifier: made.identifier}
+export async function answeredBy(env, challenge, own = null) {
+  if (!own) return pickedPasskey(env, challenge)
+  const answer = await env.passkeys.assert({challenge, allow: [unb64(own.key.credential_id, 1, 1023)]})
+  return {...answer, identifier: own.identifier}
 }
 
 /**
- * The account a passkey proves: an assertion over a challenge drawn for it
- * alone (`answeredBy`), whose user handle names the account where the person
- * picked it, then its log, which must list that passkey, and the assertion
- * verified by the key listed. An assertion that does not verify is
- * `not_proven`.
+ * The account a passkey proves: an assertion over a challenge (`answeredBy`),
+ * drawn for it alone unless `asked` is what it signs, whose user handle names
+ * the account where the person picked it, then its log, which must list that
+ * passkey, and the assertion verified by the key listed. An assertion that does
+ * not verify is `not_proven`. `answer` is the assertion.
  */
-export async function namedByPasskey(env, dir, made = null) {
-  const asked = env.random(32)
-  const picked = await answeredBy(env, asked, made)
+export async function namedByPasskey(env, dir, own = null, asked = env.random(32)) {
+  const picked = await answeredBy(env, asked, own)
   if (!picked.identifier) refuse("no_account")
   const {state, entries} = await dir.read(picked.identifier)
   const passkey = state.keys.find((key) => key.kind === "passkey" && key.credential_id === b64(picked.credentialId))
   if (!passkey) refuse("unknown_passkey")
   const {origin, host} = directoryOrigin(dir.url)
   if ((await verifyAssertion(proofOf(picked), unb64(passkey.pub, 65), asked, origin, host)) !== "ok") refuse("not_proven")
-  return {identifier: picked.identifier, state, entries, passkey, credentialId: picked.credentialId}
+  return {identifier: picked.identifier, state, entries, passkey, answer: picked}
 }
+
+/**
+ * End the page at `section`, which is one of its own: what there was to sign for
+ * the app is signed, or its time is over. `link` leads back to the app, by a
+ * button, over which no browser shows where it leads. The page's address, `own`,
+ * holds the request no more: loaded again, or found in the browser's history, it
+ * asks nobody anything.
+ */
+export function endsAt(doc, env, own, section, link) {
+  env.readdress(own)
+  const back = $(doc, "return")
+  back.addEventListener("click", () => env.navigate(link))
+  back.hidden = false
+  $(doc, "opens").hidden = section !== "signed"
+  only(doc, section)
+  back.focus()
+}
+
+/** The raw credential id of the session's passkey. */
+const ownId = ({passkey}) => unb64(passkey.credential_id, 1, 1023)
 
 /** `entry` signed by the session's passkey: a second assertion, restricted to it, over the entry's challenge. */
 export async function signedByPasskey(env, session, entry) {
-  const made = await env.passkeys.assert({challenge: await challenge(entry), allow: [session.credentialId]})
+  const made = await env.passkeys.assert({challenge: await challenge(entry), allow: [ownId(session)]})
   return attach(entry, proofOf(made))
 }
 
@@ -91,7 +108,7 @@ export async function requestByPasskey(env, registry, session, operation, body) 
     now: env.now(),
     body
   })
-  const made = await env.passkeys.assert({challenge: await sha256(signingBytes(request)), allow: [session.credentialId]})
+  const made = await env.passkeys.assert({challenge: await sha256(signingBytes(request)), allow: [ownId(session)]})
   if (env.now() >= request.expires_at) refuse("timed_out")
   return sent({...request, sig: Object.fromEntries(Object.entries(proofOf(made)).map(([part, bytes]) => [part, b64(bytes)]))})
 }
@@ -110,13 +127,16 @@ export async function shownName(place, identifier) {
 /** The end of an account's identifier, by which people tell two accounts apart: as the CYFR app writes it (`account`, web/prism/shared/src/names.ts). */
 const tail = (identifier) => `…${identifier.slice(-8)}`
 
+/** Whose account it is: what it is `called` (`shownName`) and the end of its identifier. */
+export const accountSaid = ({identifier, called}) => (called === identifier ? `(${tail(identifier)})` : `${called} (${tail(identifier)})`)
+
 /**
- * Say who a person is by now, in the element `<id>-name`: what their account is
- * `called` (`shownName`) and the end of its identifier, which `<id>-tail` has
- * again, beside the words that say what it is.
+ * Say who a person is by now, in the element `<id>-name` (`accountSaid`), and
+ * the end of the identifier again in `<id>-tail`, beside the words that say
+ * what it is.
  */
 export function showAccount(doc, id, {identifier, called}) {
-  $(doc, `${id}-name`).textContent = called === identifier ? `(${tail(identifier)})` : `${called} (${tail(identifier)})`
+  $(doc, `${id}-name`).textContent = accountSaid({identifier, called})
   $(doc, `${id}-tail`).textContent = tail(identifier)
 }
 
@@ -174,10 +194,12 @@ export function removing(env, place, session, kid) {
     }
     const read = await appendOnce(place.directory, session.identifier, kept, retry, () => (kept = null))
     kept = null
-    deviceNames(env.storage).listed(read.state)
     return read
   }
 }
+
+/** A key's short code, by which people tell two keys apart: the first 16 hex digits of its kid, in groups of four. */
+export const shortCode = (kid) => kid.slice("sha256:".length, "sha256:".length + 16).match(/.{4}/g).join(" ")
 
 /** How each of `items` is called, in their order: its `text`, ended with its `code` where another's reads alike. */
 export const toldApart = (items, text, code) =>
@@ -195,27 +217,25 @@ function addedAt(entries) {
 
 /**
  * The keys an account's log lists, each with the `label` the pages list it
- * by (`keyLabel`) and, of a device that this browser put there, the
- * `name` it called itself by then (`names`); `current` is the kid of the passkey in use,
- * where one is. Keys whose labels read alike end them with their short codes.
+ * by (`keyLabel`); `current` is the kid of the passkey in use, where one is.
+ * Keys whose labels read alike end them with their short codes.
  */
-export function listing({state, entries}, names, current = null) {
+export function listing({state, entries}, current = null) {
   const added = addedAt(entries)
-  const called = names.listed(state)
   const keys = state.keys.map(({kid, kind}) => {
-    const key = {kid, kind, name: called.get(kid), ...added.get(kid), current: kid === current}
+    const key = {kid, kind, ...added.get(kid), current: kid === current}
     return {...key, label: keyLabel(key)}
   })
-  const labels = toldApart(keys, ({label}) => label, ({kid}) => grouped(shortCode(kid)))
+  const labels = toldApart(keys, ({label}) => label, ({kid}) => shortCode(kid))
   return keys.map((key, at) => ({...key, label: labels[at]}))
 }
 
 /**
- * How the pages list one key: a passkey by its maker, a device by the code
- * it shows, and when it was added, in the one form a person reads a time
+ * How the pages list one key: a passkey by its maker, a device by its short
+ * code, and when it was added, in the one form a person reads a time
  * (`shownTime/2`).
  */
 export function keyLabel({kid, kind, maker, at, current}, locale = undefined) {
-  const what = kind === "device" ? `Device ${grouped(shortCode(kid))}` : maker ? `${maker} passkey` : "Passkey"
+  const what = kind === "device" ? `Device ${shortCode(kid)}` : maker ? `${maker} passkey` : "Passkey"
   return `${what}${current ? " (the passkey in use)" : ""}, added ${shownTime(at, locale)}`
 }

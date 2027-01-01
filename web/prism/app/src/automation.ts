@@ -34,7 +34,7 @@ const BROUGHT_NOTHING: Record<Exclude<CameTo, "running" | "kept">, string> = {
 function brings({ state, last, kept_at }: Feed): [stands: HTMLElement, why?: string] {
   if (state !== "active" || !last || last.came_to === "running" || last.came_to === "kept") return [statePill(state)];
   const why = BROUGHT_NOTHING[last.came_to];
-  return [last.came_to === "lapsed" ? pill("Waits for you", "warn") : pill("Not working", "bad"), kept_at === undefined ? `Nothing from it yet: ${why}.` : `Nothing new since ${when(kept_at)}: ${why}.`];
+  return [last.came_to === "lapsed" ? pill("Waits for you", "wait") : pill("Not working", "bad"), kept_at === undefined ? `Nothing from it yet: ${why}.` : `Nothing new since ${when(kept_at)}: ${why}.`];
 }
 
 /** What says of `entry` that it is as it was looked at. Fails, and says what to change, where the home would make no webhook that starts `called` of it with `input`: nobody is asked to sign for one. */
@@ -161,7 +161,7 @@ export function automation(ground: Ground): View {
       };
       return row(
         called,
-        metadata(stands, label !== name && name, el("code", {}, `${entry} ${starts}`), `Every ${every_minutes} min`, last && `Last ${when(last.at)}`, why !== undefined && el("span", { class: "metadata-detail" }, why)),
+        metadata(stands, label !== name && name, el("code", {}, `${entry} ${starts}`), `Every ${every_minutes} min`, last && `Last ${when(last.at)}`, why !== undefined && el("div", { class: "metadata-detail" }, why)),
         last?.run !== undefined && button("Last run", () => go({ page: "automation", run: last.run as string })),
         button("Change", change),
         state === "active" ? page.act("feed.pause", { name, seen: revision }, again, "Pause") : page.act("feed.resume", { name, seen: revision }, again, "Resume"),

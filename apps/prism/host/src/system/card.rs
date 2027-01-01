@@ -10,6 +10,7 @@ pub use crate::generated::cards::Verdict;
 use crate::wire::{Fields, Raw, Unfit, text};
 use prima::CardId;
 use prima::json::Value;
+use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CardState {
@@ -31,17 +32,62 @@ pub struct Card {
     pub verdicts: Vec<Verdict>,
     /// What a settled card was answered.
     pub verdict: Option<Verdict>,
+    /// Where its person was as they answered it.
+    pub answered_on: Option<Box<AnsweredOn>>,
+    /// What is so still, of a change that nobody signed for.
+    pub undone: Option<String>,
     /// What the account's key signs, where the card may be signed here.
     pub signing: Option<String>,
     /// The record itself, for the system document.
     whole: Raw,
 }
 
+/// Where a card was answered: on a device or in a chat by its name, or in a
+/// browser by the address it was at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AnsweredOn {
+    pub kind: On,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum On {
+    Device,
+    Browser,
+    Chat,
+}
+
+impl AnsweredOn {
+    fn read(value: &Value) -> Option<Self> {
+        let fields = Fields::of(value, "answered_on").ok()?;
+        let fields = fields.only("answered_on", &["kind", "name"], &[]).ok()?;
+        let kind = match fields.get("kind")?.as_text()? {
+            "device" => On::Device,
+            "browser" => On::Browser,
+            "chat" => On::Chat,
+            _ => return None,
+        };
+        let name = text(fields.get("name")?, 280)?.to_owned();
+        Some(Self { kind, name })
+    }
+}
+
 const REQUIRED: [&str; 7] = [
     "card", "revision", "kind", "state", "title", "facts", "verdicts",
 ];
-const OPTIONAL: [&str; 8] = [
-    "sentence", "deadline", "asked_at", "verdict", "signing", "link", "line", "payload",
+const OPTIONAL: [&str; 11] = [
+    "sentence",
+    "deadline",
+    "asked_at",
+    "verdict",
+    "answered_on",
+    "undone",
+    "signing",
+    "link",
+    "line",
+    "payload",
+    "device",
 ];
 
 const LINES: [&str; 8] = [
@@ -112,16 +158,23 @@ impl Card {
                 verdicts.iter().map(offered).collect::<Option<_>>()
             })?,
             verdict: fields.may("verdict", verdict)?,
+            answered_on: fields.may("answered_on", AnsweredOn::read)?.map(Box::new),
+            undone: fields.may("undone", |it| text(it, 200))?.map(str::to_owned),
             signing: fields
                 .may("signing", |it| text(it, 16_384))?
                 .map(str::to_owned),
             whole: Raw::of(value),
         };
         // No schema says so, and a home writes no other: what is signed is
-        // there with `sign` among the verdicts and at no other time, and an
-        // ask that waits says exactly what would be done.
+        // there with `sign` among the verdicts and at no other time, a device is
+        // on news alone, where it may be put away, and an ask that waits says
+        // exactly what would be done.
         if card.signing.is_some() != card.verdicts.contains(&Verdict::Sign) {
             return Err(Unfit("signing"));
+        }
+        let device = fields.may("device", |it| text(it, 71))?;
+        if device.is_some() && !card.verdicts.contains(&Verdict::Dismiss) {
+            return Err(Unfit("device"));
         }
         if kind == Kind::Ask && !card.is_over() && fields.get("payload").is_none() {
             return Err(Unfit("payload"));
@@ -138,6 +191,13 @@ impl Card {
     /// answer is not asked.
     pub fn waits(&self) -> bool {
         !self.is_over() && !self.verdicts.is_empty()
+    }
+
+    /// The device that news is of, which its person may have removed from
+    /// there.
+    pub fn device(&self) -> Option<String> {
+        let device = self.whole.value();
+        device.get("device")?.as_text().map(str::to_owned)
     }
 
     /// Whether it is answered by a signature.
@@ -194,9 +254,17 @@ mod tests {
             ("sentence", "a".repeat(401).into()),
             ("link", "a".repeat(513).into()),
             ("payload", "a".repeat(6_145).into()),
+            ("device", "a".repeat(72).into()),
+            ("device", "a".into()),
             ("line", "door".into()),
             ("deadline", (-1).into()),
             ("verdict", "yes".into()),
+            ("undone", "a".repeat(201).into()),
+            ("answered_on", serde_json::json!({"kind": "device"})),
+            (
+                "answered_on",
+                serde_json::json!({"kind": "device", "name": ""}),
+            ),
             ("signing", Json::Null),
             ("facts", vec![shown["facts"][0].clone(); 33].into()),
         ] {
@@ -204,7 +272,7 @@ mod tests {
         }
         assert_eq!(changed("html", "<b>".into()), Some(Unfit("card")));
         // An answer of another kind of card is none of this one's.
-        for kind in ["line", "ask", "fresh_confirmation", "restore_checklist"] {
+        for kind in ["line", "ask", "fresh_confirmation", "news"] {
             let mut card = shown.clone();
             (card["kind"], card["payload"]) = (kind.into(), "{}".into());
             for verdict in [Verdict::Deny, Verdict::Cancel, Verdict::Dismiss] {

@@ -5,21 +5,23 @@
 // what it shows as its home changes.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { checkedCall } from "../../test/checked-calls.ts";
 import { type TestContext, test } from "node:test";
 import { fixtureId, idAt } from "../../test/fixture-names.ts";
 
-import { type Home, portTransport } from "../src/bridge.ts";
+import { type Home, isBrowsed, portTransport } from "../src/bridge.ts";
 import type { Ground } from "../src/parts.ts";
 import { People } from "../src/people.ts";
-import { threadView } from "../src/thread-view.ts";
+import { el } from "../src/dom.ts";
+import { forgetsCanvases, threadView } from "../src/thread-view.ts";
 import { Threads } from "../src/threads.ts";
 import { workspace } from "../src/workspace.ts";
 import { asRead, begun } from "../../shared/src/names.ts";
 import { ME, OTHER_PERSON, reads } from "../../kernel/test/stub-roster.ts";
 import { FakeKernel, given, refusal } from "./home.ts";
-import { later } from "./canvas.ts";
-import { type Page, comesToFront, happens, page, settle } from "./page.ts";
+import { batch, later, view } from "./canvas.ts";
+import { type Page, comesToFront, happens, page, settle, painted } from "./page.ts";
 
 type Json = Record<string, any>;
 const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
@@ -45,10 +47,14 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
     },
   };
   const tells = (data: Json) => port.onmessage?.({ data } as MessageEvent);
-  const says = (msg: Json) => tells({ epoch, msg });
+  /** The screen is drawn with what the home says. */
+  const says = (msg: Json) => {
+    tells({ epoch, msg });
+    painted();
+  };
   const home = (state: Home["state"], more: { epoch?: number; draft?: string; activation?: string; refused?: Json } & Json = {}) => {
     epoch = more.epoch ?? epoch;
-    tells({ t: "home", home: { origin: "https://home.example", name: "Home", epoch, activation: more.activation ?? "act_1", state }, bar: more.bar === undefined ? true : more.bar, draft: more.draft, page: more.page, entry: more.entry, signed: more.signed, ...(more.refused === undefined ? {} : { refused: more.refused }) });
+    tells({ t: "home", home: { origin: "https://home.example", name: more.name ?? "Home", epoch, activation: more.activation ?? "act_1", state }, bar: more.bar === undefined ? true : more.bar, draft: more.draft, page: more.page, thread: more.thread, entry: more.entry, signed: more.signed, ...(more.refused === undefined ? {} : { refused: more.refused }) });
   };
   const defaults: Record<string, unknown> = {
     "thread.list": { threads: { threads } },
@@ -110,23 +116,32 @@ test("whoever comes back from signing for a publication is on the page of the en
   assert.equal(await opens({ page: "entries" }), "Entries");
   // An entry is of the page of entries alone, and what is no text is none.
   assert.equal(await opens({ page: "files", entry: "r:alice.weather:1.0.0" }), "Files");
+  // Whoever was in a thread is in that one, and a thread is of its page alone.
+  const thread = THREAD.replace("8798", "8799");
+  assert.equal(await opens({ page: "thread", thread }), "Move the blog");
+  assert.equal(await opens({ page: "files", thread }), "Files");
+  assert.equal(await opens({ page: "thread" }), "Today");
   assert.equal(await opens({ page: "entries", entry: 7 }), "Entries");
 });
 
-test("where the host has no bar of its own the strip has the ways to Security, to the homes and to the cards that wait, and where it has one the strip has none of them", async () => {
-  const ways = ({ body }: { body: Page }) => ["host-ways", "host-waits"].flatMap((name) => body.classed(name)).filter((made) => !made.hidden);
+test("where the host has no bar of its own the name of the CYFR brings up its person's others and the strip has the cards that wait, and where it has one the strip has neither", async () => {
+  const ways = ({ body }: { body: Page }) => ["home-way", "host-waits"].flatMap((name) => body.classed(name)).filter((made) => made.tagName === "button" && !made.hidden);
+  const head = ({ body }: { body: Page }) => body.classed("brand")[0]?.children.map((part) => (part as Page).textContent);
   const asked = ({ posted }: { posted: Json[] }) => posted.filter(({ t }) => t === "host").map(({ id: _id, ...more }) => more);
   const browser = await opened();
   browser.tells({ t: "sys_state", open: false, waiting: 2 });
-  assert.deepEqual(ways(browser), []);
+  assert.deepEqual([ways(browser), head(browser)], [[], ["HHome", "Live"]]);
 
   const app = await opened(1200, {}, undefined, undefined, { bar: null });
-  assert.deepEqual(ways(app).map((made) => made.textContent), ["SecurityYour CYFRs"]);
-  await app.press("Security");
-  await app.press("Your CYFRs");
-  assert.deepEqual(asked(app), [{ t: "host", act: "security" }, { t: "host", act: "homes" }]);
+  assert.deepEqual(ways(app).map((made) => made.textContent), ["HHome"]);
+  // What tells an assistive program of another way is for its name alone.
+  const too = app.body.classed("brand")[0]?.children[2] as Page;
+  assert.deepEqual([head(app), ways(app)[0]?.getAttribute("aria-label")], [["HHome", "Live", "The app’s own menu leads to your CYFRs too."], "Home, your CYFRs"]);
+  assert.deepEqual([ways(app)[0]?.getAttribute("aria-describedby"), too.hidden], [too.id, true]);
+  await app.press("HHome");
+  assert.deepEqual(asked(app), [{ t: "host", act: "homes" }]);
   app.tells({ t: "sys_state", open: false, waiting: 1 });
-  assert.deepEqual(ways(app).map((made) => made.textContent), ["SecurityYour CYFRs", "1 card waiting"]);
+  assert.deepEqual(ways(app).map((made) => made.textContent), ["HHome", "1 card waiting"]);
   app.tells({ t: "sys_state", open: false, waiting: 2 });
   // Its whole sentence is its name, whatever a low strip draws of it: a word that is not drawn names nothing.
   const names = () => ["textContent", "aria-label", "title"].map((name) => (name === "textContent" ? app.body.classed("host-waits")[0]?.textContent : app.body.classed("host-waits")[0]?.getAttribute(name)));
@@ -137,7 +152,7 @@ test("where the host has no bar of its own the strip has the ways to Security, t
   await app.press("2 cards waiting");
   assert.deepEqual(asked(app).at(-1), { t: "host", act: "cards" });
   app.tells({ t: "sys_state", open: false, waiting: 0 });
-  assert.deepEqual(ways(app).map((made) => made.textContent), ["SecurityYour CYFRs"]);
+  assert.deepEqual(ways(app).map((made) => made.textContent), ["HHome"]);
   // The keyboard goes back to what was pressed, or to the page where that is gone.
   const waits = app.body.classed("host-waits")[0] as Page;
   for (const [left, at] of [[1, () => waits], [0, () => app.body.classed("page")[0]]] as const) {
@@ -153,17 +168,19 @@ test("where the host has no bar of its own the strip has the ways to Security, t
   assert.equal(ways(app).length, 1);
 });
 
-test("the way to the list of homes is pressed whatever became of the session, before the first one too, and what is asked for that waits for it", async () => {
+test("the way to the homes is pressed whatever became of the session, before the first one too, and what is asked for that waits for it", async () => {
   const at = await opened(1200, {}, undefined, undefined, { bar: null, epoch: 0 }, "signed_out");
-  const [security, homes] = (at.body.classed("host-ways")[0] as Page).children as [Page, Page];
-  assert.deepEqual([security.inert, homes.inert], [true, false]);
+  const [homes, rail] = ["home-way", "rail"].map((name) => at.body.classed(name)[0]) as [Page, Page];
+  const inert = () => [(at.body.classed("brand")[0] as Page).inert, homes.inert, rail.inert].map((is) => is === true);
+  assert.deepEqual(inert(), [false, false, true]);
   const sent = () => at.posted.map(({ t, act, op, stream }) => act ?? op ?? stream ?? t);
-  await at.press("Your CYFRs");
+  homes.click();
+  await at.turns();
   assert.deepEqual(sent(), ["homes"]);
   // Let in from there, the page opens as ever, though its first requests have the lower numbers.
   at.home("live", { epoch: 1 });
   await at.turns();
-  assert.deepEqual([at.heading(), security.inert, sent()[1]], ["Today", false, "athanor.get"]);
+  assert.deepEqual([at.heading(), inert(), sent()[1]], ["Today", [false, false, false], "athanor.get"]);
   // A session that ends while the list is open leaves that unanswered: nobody is told that it may or may not have been done.
   const opens = async (refusal: Json) => {
     homes.click();
@@ -285,14 +302,28 @@ test("a page that is read anew keeps its person where they had scrolled to, and 
   assert.equal(main.children[0], second);
 });
 
-test("the page a person is on is read anew once what they signed for was answered, and nothing they typed there meanwhile is lost for it", async () => {
+test("the first of a list is there as soon as it was signed for, though the button that it was begun by has the keyboard, which is on the page then", async () => {
   let entries: Json[] = [];
   const on = await opened(1200, { "vault.list": () => ({ entries: { entries, more: false } }) }, undefined, undefined, { page: "settings.credentials" });
-  assert.ok(on.body.textContent.includes("You stored none."));
+  const button = on.body.classed("nothing-yet")[0]?.button("Add a credential") as Page;
+  button.focus();
+  button.click();
+  await on.turns();
   entries = [{ entry: `ent_${THREAD.slice(4)}`, name: "cyfr.run key", kind: "registry", state: "live", hosts: ["registry.example"] }];
   on.home("live", { signed: true });
   await on.turns();
-  assert.deepEqual([on.heading(), on.body.textContent.includes("You stored none."), on.body.textContent.includes("cyfr.run key")], ["Credentials", false, true]);
+  assert.deepEqual([on.body.classed("nothing-yet").length, on.body.textContent.includes("cyfr.run key")], [0, true]);
+  assert.equal((document.activeElement as unknown as Page) === on.body.classed("page")[0], true, "the keyboard is on the page");
+});
+
+test("the page a person is on is read anew once what they signed for was answered, and nothing they typed there meanwhile is lost for it", async () => {
+  let entries: Json[] = [];
+  const on = await opened(1200, { "vault.list": () => ({ entries: { entries, more: false } }) }, undefined, undefined, { page: "settings.credentials" });
+  assert.ok(on.body.textContent.includes("No credentials yet"));
+  entries = [{ entry: `ent_${THREAD.slice(4)}`, name: "cyfr.run key", kind: "registry", state: "live", hosts: ["registry.example"] }];
+  on.home("live", { signed: true });
+  await on.turns();
+  assert.deepEqual([on.heading(), on.body.textContent.includes("No credentials yet"), on.body.textContent.includes("cyfr.run key")], ["Credentials", false, true]);
   // Where something is typed the page stays, and what it lists is read anew where it stands.
   const types = async (label: string, field: number) => {
     await on.press(label);
@@ -448,7 +479,7 @@ test("it opens on today's thread, which it finds in the list and reads from the 
   const { body, heading, reading, posted, asked } = await opened();
   assert.equal(heading(), "Today");
   // That the lists changed is heard of first. The thread is read, and its canvas with it: who is on it at once, and what changes on it once its first page is in.
-  assert.deepEqual(reading().map(({ stream, args }) => [stream, args]), [["thread.changes", {}], ["tiles.changes", { thread: THREAD }], ["canvas.presence", { thread: THREAD }], ["thread.events", { thread: THREAD }], ["canvas.changes", { thread: THREAD }]]);
+  assert.deepEqual(reading().map(({ stream, args }) => [stream, args]), [["thread.changes", {}], ["thread.events", { thread: THREAD }], ["tiles.changes", { thread: THREAD }], ["canvas.presence", { thread: THREAD }], ["canvas.changes", { thread: THREAD }]]);
   assert.deepEqual(asked("canvas.read"), [{ thread: THREAD }]);
   assert.equal(posted.find(({ stream }) => stream === "thread.events")?.cursor, undefined);
   const list = body.classed("threads")[0] as Page;
@@ -466,8 +497,7 @@ test("nothing is drawn as anybody's until the home says who its person is: that 
   assert.equal(heading(), undefined);
   assert.equal(main.classed("trouble")[0]?.textContent, "No athanor.get.");
   // Nothing in the strip is pressed for nobody: no thread is begun, and none read.
-  assert.deepEqual(inert(), [false, true, true, true, true, false]);
-  assert.deepEqual((body.classed("host-ways")[0] as Page).children.map((way) => (way as Page).inert), [true, false]);
+  assert.deepEqual(inert(), [false, true, true, true, true]);
   assert.deepEqual([asked("athanor.get").length, asked("thread.list"), asked("shared_thread.list")], [1, [], []]);
   home("lost");
   home("live");
@@ -498,6 +528,9 @@ test("each page is a press away, and what one read is read no more once another 
     await press(label);
     assert.equal(heading(), title);
   }
+  // The host hears which page it is, and in which thread: today's has no name of its own.
+  const pages = posted.filter(({ t }) => t === "page").map(({ page, thread }) => thread ?? page);
+  assert.deepEqual(pages, ["thread", "entries", "automation", "files", "settings.credentials", "thread", THREAD.replace("8798", "8799")]);
   const current = body.tagged("button").filter((made) => made.getAttribute("aria-current") === "page").map(({ textContent }) => textContent);
   // The strip has the threads over the pages.
   assert.deepEqual(current, ["Move the blog", "Threads"]);
@@ -508,7 +541,7 @@ test("each page is a press away, and what one read is read no more once another 
   assert.deepEqual([...open.values()].sort(), [["canvas.changes", shown], ["canvas.presence", shown], ["thread.changes", undefined], ["thread.events", shown], ["tiles.changes", shown]]);
 });
 
-test("whoever has said nothing here yet is told whose CYFR it is, what today's thread is, and the first thing to do, whatever else is there", async () => {
+test("whoever has said nothing here yet is welcomed, a guest to which CYFR and by who is there, and told what their Aqua lacks and the first thing to do, whatever else is there", async () => {
   const none = { threads: { threads: [] } };
   const me = (administrator: boolean) => ({ athanor: { ...reads("athanor.get", {})?.athanor, administrator } });
   const github = { entry: fixtureId("ent", 1), name: "GitHub", kind: "api_key", state: "live", hosts: ["api.github.com"], default: true, disclosable: false };
@@ -525,17 +558,19 @@ test("whoever has said nothing here yet is told whose CYFR it is, what today's t
       const lent = offered !== undefined && offered.length > 0;
       const blank = () => at.body.classed("message-empty")[0] as Page;
       const told = blank().classed("first")[0] as Page;
-      assert.deepEqual([blank().hidden, told.tagged("strong")[0]?.textContent, told.tagged("p").map(({ textContent }) => textContent)], [false, runs ? "This CYFR is yours to run" : "Welcome", [
-        "Today is your thread with your Aqua, a new one each day.",
+      const its = runs ? told : (told.classed("its-aqua")[0] as Page);
+      assert.deepEqual([blank().hidden, told.tagged("h2")[0]?.textContent, its.tagged("p").filter((made) => !made.classList.contains("trouble")).map(({ textContent }) => textContent)], [false, "Welcome, @me.", [
+        runs ? "A secure alchemy lab for your circle — human and agent" : "Today is your thread with your Aqua, a new one each day.",
         // Said by who reads it: whoever runs it adds a key, and anybody else is told who can share one.
         lent
           ? `${LENT} Then write below.`
           : runs
-            ? "It begins on an OpenAI model and needs a key for that. Add yours, or choose something else. Then write below."
-            : "It begins on an OpenAI model and needs a key for that. Whoever runs this CYFR can share one with you, or you can add your own.",
-        ...(runs ? ["You let people in, and set what each may take up."] : []),
+            ? "Add a model key so your Aqua can reply, or choose another model under Your Aqua."
+            : "Your Aqua needs a model key to reply. Whoever runs this CYFR can share one with you, or you can add your own.",
       ]]);
-      assert.deepEqual(told.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), ["Add a credential", "Open Your Aqua", ...(runs ? ["People", "Limits"] : [])]);
+      // Whoever came to it is told first who else is there.
+      assert.deepEqual(told.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), [...(runs ? [] : ["Message"]), "Add a key", "Open Your Aqua"]);
+      assert.deepEqual(told.classed("people-here").flatMap((list) => list.children.map((row) => (row as Page).textContent)), runs ? [] : ["@bobMessage"]);
       // Once something was said none of it is there: whether a key fits is said by what comes of that.
       composer(at).type("hello");
       await at.press("Send");
@@ -555,11 +590,73 @@ test("whoever has said nothing here yet is told whose CYFR it is, what today's t
   }
 });
 
+test("whoever has said nothing here yet writes to one who is there by a press, is told of more than are named, and of nobody where nobody is", async () => {
+  const person = (nth: number) => ({ person: fixtureId("usr", nth), name: `p${nth}` });
+  const everyone = (count: number) => ({ everyone: { people: Array.from({ length: count }, (_, nth) => person(nth + 1)), more: false } });
+  const thread = fixtureId("sth", 1);
+  const first = async (count: number, more: Record<string, unknown> = {}) => {
+    const at = await opened(1200, { "thread.list": { threads: { threads: [] } }, "athanor.get": { athanor: { ...reads("athanor.get", {})?.athanor, administrator: false } }, "shared_thread.everyone": everyone(count), ...more });
+    return { at, here: at.body.classed("here")[0] as Page };
+  };
+  const many = await first(7, { "shared_thread.pair": { paired: { thread } } });
+  assert.deepEqual([many.here.classed("people-here")[0]?.children.map((row) => (row as Page).textContent), many.here.classed("quiet")[0]?.textContent], [["@p1Message", "@p2Message", "@p3Message", "@p4Message", "@p5Message"], "And 2 more. “Begin a thread” has them all."]);
+  assert.equal(many.here.button("Message").getAttribute("aria-label"), "Message @p1");
+  many.here.button("Message").click();
+  await settle();
+  assert.deepEqual([many.at.asked("shared_thread.pair"), many.at.heading()], [[{ person: person(1).person }], "@p1"]);
+  // One that is not opened says so, and its person is where they were.
+  const not = await first(1, { "shared_thread.pair": undefined });
+  not.here.button("Message").click();
+  await settle();
+  assert.deepEqual([not.at.heading(), not.here.classed("trouble")[0]?.textContent], ["Today", "No shared_thread.pair."]);
+  assert.equal((await first(0)).here.hidden, true);
+});
+
+test("a guest is told who invited them, and asks them for a key with words they send themselves", async () => {
+  const [bob, eve] = [fixtureId("usr", 1), fixtureId("usr", 2)];
+  const thread = fixtureId("sth", 1);
+  const first = async (invited_by: string | undefined, names: [string, string], more: Record<string, unknown> = {}, name?: string) => {
+    const at = await opened(1200, {
+      "thread.list": { threads: { threads: [] } },
+      "athanor.get": { athanor: { ...reads("athanor.get", {})?.athanor, administrator: false, ...(invited_by !== undefined && { invited_by }) } },
+      "shared_thread.everyone": { everyone: { people: [bob, eve].map((person, nth) => ({ person, name: names[nth] })), more: false } },
+      "shared_thread.pair": { paired: { thread } },
+      "shared_thread.list": { threads: { threads: [{ thread, kind: "pair", others: [bob], seated: 2, archived: false, aqua_listens: false }], more: false } },
+      ...more,
+    }, undefined, undefined, { name });
+    const told = at.body.classed("first")[0] as Page;
+    return { at, told, welcome: () => told.tagged("header")[0]?.tagged("p").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), acts: () => told.classed("its-aqua")[0]?.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent) };
+  };
+  const by = await first(bob, ["bob", "eve"]);
+  assert.deepEqual([by.welcome(), by.acts()], [["This is Home. @bob invited you."], ["Ask @bob for one", "Add a key"]]);
+  assert.match(by.told.textContent, /needs a model key to reply\. Ask @bob for one, or add your own\./);
+  await by.at.press("Ask @bob for one");
+  await settle();
+  assert.deepEqual([by.at.asked("shared_thread.pair"), by.at.heading(), (by.at.body.tagged("textarea")[0] as Page).value, by.at.asked("message.send")], [[{ person: bob }], "@bob", "Could you share a key for my Aqua with me?", []]);
+  // Nobody is named where the home names nobody, and where they are here no more.
+  for (const named of [undefined, fixtureId("usr", 3)]) {
+    const not = await first(named, ["bob", "eve"]);
+    assert.deepEqual([not.welcome(), not.acts()], [["This is Home."], ["Add a key", "Open Your Aqua"]], `${named}`);
+    assert.match(not.told.textContent, /Whoever runs this CYFR can share one with you/);
+  }
+  // One that is reached by a private link is called by nothing but that it is a CYFR, which says nothing of where one is.
+  assert.deepEqual((await first(bob, ["bob", "eve"], {}, "CYFR")).welcome(), ["@bob invited you."]);
+  assert.deepEqual((await first(undefined, ["bob", "eve"], {}, "CYFR")).welcome(), []);
+  // One who has a key is told how that stands, and to ask nobody.
+  const lent = await first(bob, ["bob", "eve"], {
+    "vault.list": { entries: { entries: [{ entry: fixtureId("ent", 1), name: "Studio", kind: "api_key", state: "live", hosts: ["api.openai.com"], default: true, disclosable: false }], more: false } },
+    "share.list": { shares: { yours: [], offered: [], more: false } },
+    "crew.inspect": { crew: { crew: { name: "aqua", revision: 1, retired: false, offered: false, release: { brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } } } } } },
+    "entry.inspect": { entry: { entry: "r:local.openai", active: "2.1.0", versions: [], described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["api.openai.com"] } } } } } },
+  });
+  assert.deepEqual([lent.welcome(), lent.acts()], [["This is Home. @bob invited you."], ["Open Your Aqua"]]);
+});
+
 test("whoever has said nothing here yet, and has set up what their Aqua thinks with, is asked for no key", async () => {
   const model = (hosts: string[]) => ({ entry: fixtureId("ent", 1), name: "Studio", kind: "api_key", state: "live", hosts, default: true, disclosable: false });
   const manifest = { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } };
   const release = { brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } } };
-  const NEEDS = /needs a key for that/;
+  const NEEDS = /^Add a model key/;
   const READY = "It is set up, with a key for its model. Write below.";
   for (const [entries, offered, changes, brain, says] of [
     [[model(["api.openai.com"])], [], undefined, undefined, READY],
@@ -585,7 +682,7 @@ test("whoever has said nothing here yet, and has set up what their Aqua thinks w
     const told = at.body.classed("first")[0] as Page;
     const said = told.tagged("p")[1]?.textContent ?? "";
     assert.ok(typeof says === "string" ? said === says : says.test(said), said);
-    assert.equal(told.button("Add a credential").hidden, says !== NEEDS);
+    assert.equal(told.button("Add a key").hidden, says !== NEEDS);
   }
 });
 
@@ -667,7 +764,7 @@ test("a locked computer is said to be locked, nothing says that anybody is signe
   const states: [Home["state"], string][] = [
     ["locked", "This computer is locked. Unlock it to go on."],
     ["key_locked", "This computer’s keyring is locked. Unlock it to go on."],
-    ["signed_out", "This CYFR does not let this computer in. “Your CYFRs” says why."],
+    ["signed_out", "This CYFR does not let this computer in. Press its name at the top, then “Your CYFRs”, to see why."],
   ];
   for (const [nth, [state, says]] of states.entries()) {
     const before = subs().length;
@@ -1573,7 +1670,7 @@ test("a thread that was read is shown as it was by a page that opens it out of r
   // Let in no more, there is no page at all, and none is opened. Out of reach after that, what was read before is not shown either.
   at.home("signed_out");
   assert.deepEqual([at.body.classed("said"), (at.body.classed("page")[0] as Page).children], [[], []]);
-  at.home("live", { epoch: 3 });
+  at.home("live");
   await at.turns();
   await open("Move the blog");
   at.home("lost");
@@ -2073,8 +2170,21 @@ test("one of the crew to begin a thread with is chosen of those there are, witho
   assert.deepEqual(await opens(), ["Choose one", "scout"]);
   await press("New thread", folded);
   assert.deepEqual([asked("thread.create"), folded.classed("trouble")[0]?.textContent], [[], "Choose who it is with first."]);
+  const [facing] = folded.classed("facing") as [Page];
+  assert.equal(facing.hidden, true);
   whom.value = "scout";
   whom.dispatch("change");
+  assert.deepEqual([facing.hidden, facing.classed("face").length], [false, 1]);
+  // While the list is read anew nobody is chosen of it: their face is there again once they are.
+  const read = crew;
+  let whole = () => {};
+  crew = (args) => new Promise((answers) => (whole = () => answers(read(args))));
+  await opens();
+  assert.equal(facing.hidden, true);
+  crew = read;
+  whole();
+  await turns();
+  assert.deepEqual([facing.hidden, whom.value], [false, "scout"]);
   await press("New thread", folded);
   assert.deepEqual([asked("thread.create"), folded.classed("trouble")[0]?.textContent], [[], "Give it a title first."]);
   (folded.tagged("input")[0] as Page).value = "Finds";
@@ -2108,6 +2218,21 @@ test("Threads leads back to the thread that was open last, for as long as its pe
   await at.press("Show those in use", list);
   await at.press("Threads", rail);
   assert.equal(at.heading(), "Today");
+});
+
+test("whoever is brought back to a thread is in it, and at today's where they sit there no more or it is none of theirs", async () => {
+  const [garden, own] = [{ page: "thread", thread: SHARED }, { page: "thread", thread: THREAD.replace("8798", "8799") }];
+  const back = async (to: Json, answers: Json) => await opened(1200, answers, undefined, undefined, to);
+  const sits = await back(garden, inGarden());
+  assert.equal(sits.heading(), "Garden");
+  // Removed from it while they are there, they are told so where they are.
+  sits.says({ t: "end", id: sits.reading().findLast(({ stream, args }) => stream === "thread.events" && args.thread === SHARED)?.id, reason: "revoked" });
+  await sits.turns();
+  assert.equal(sits.heading(), "Garden");
+  assert.equal((await back(garden, {})).heading(), "Today");
+  assert.equal((await back(own, {})).heading(), "Move the blog");
+  const gone = await back({ page: "thread", thread: THREAD.replace("8798", "8796") }, {});
+  assert.deepEqual([gone.heading(), gone.body.classed("trouble").map(({ textContent }) => textContent).filter(Boolean)], ["Today", []]);
 });
 
 test("a shared thread that is begun here stands in the one list, beside a person's own", async () => {
@@ -3132,7 +3257,145 @@ test("the drawer and canvas pane are local and send no frame or layout messages"
   await press("Move the blog");
   assert.ok(body.classed("cv").length);
   assert.deepEqual(posted.filter(({ t, op, stream }) => /(?:^|_)frame(?:_|$)/.test(t) || /^(frame|layout)\./.test(op ?? stream ?? "")), []);
-  assert.equal(body.tagged("button").some(({ textContent }) => textContent === "Canvas" || textContent === "Open Weather Lookup"), false);
+  // No page of the strip is a canvas, and nothing opens a frame. A thread's own canvas has its way in the thread's head.
+  assert.equal(rail.tagged("button").some(({ textContent }) => textContent === "Canvas"), false);
+  assert.equal(body.tagged("button").some(({ textContent }) => textContent === "Open Weather Lookup"), false);
+});
+
+test("a thread has the whole width until something lies on its canvas, and the canvas comes where nothing its person reads or types moves", async () => {
+  /** What stands of a thread's canvas: whether it has its place, and whether its way in and the word that it waits are shown. */
+  const stands = (body: Page) => {
+    const thread = body.classed("thread")[0] as Page;
+    return { open: thread.classList.contains("drawn") && !(thread.classed("board")[0] as Page).hidden, way: !(thread.classed("canvas-way")[0] as Page).hidden, waits: !(thread.classed("canvas-comes")[0] as Page).hidden };
+  };
+  const composer = (body: Page) => body.classed("composer")[0]?.tagged("textarea")[0] as Page;
+  let revision = 0;
+  const puts = (at: Awaited<ReturnType<typeof opened>>, nodes = [view(`note${revision + 1}`, { scene: {} })], gone: { node: string; at: number }[] = []) => {
+    at.says({ t: "ev", id: at.reading().findLast(({ stream }) => stream === "canvas.changes")?.id, seq: String(++revision), data: batch(revision, nodes, gone) });
+    return at.turns();
+  };
+
+  // Nothing lies there: the messages have the thread, and its head has the way to an empty canvas, which opens and closes it.
+  const at = await opened(1200);
+  assert.deepEqual(stands(at.body), { open: false, way: true, waits: false });
+  const way = at.body.classed("canvas-way")[0] as Page;
+  await at.press("Canvas");
+  assert.deepEqual([stands(at.body), way.getAttribute("aria-pressed"), (document.activeElement as unknown as Page)?.textContent], [{ open: true, way: true, waits: false }, "true", "Add a note"]);
+  await at.press("Canvas");
+  assert.deepEqual([stands(at.body), way.getAttribute("aria-pressed"), document.activeElement === (way as unknown)], [{ open: false, way: true, waits: false }, "false", true]);
+
+  // Something is put there while its person has words typed: nothing moves, a line says so, and the canvas comes at their press.
+  composer(at.body).value = "half a line";
+  composer(at.body).dispatch("input");
+  await puts(at);
+  assert.deepEqual(stands(at.body), { open: false, way: true, waits: true });
+  await at.press("Show canvas");
+  assert.deepEqual([stands(at.body), composer(at.body).value], [{ open: true, way: false, waits: false }, "half a line"]);
+  // It does not go again as the last thing goes, and can be put away by hand while it is empty.
+  await puts(at, [], [{ node: "note1", at: revision + 1 }]);
+  assert.deepEqual(stands(at.body), { open: true, way: true, waits: false });
+
+  // With nothing typed it comes at once, and takes the keyboard from nowhere.
+  forgetsCanvases();
+  revision = 0;
+  const idle = await opened(1200);
+  const had = document.activeElement;
+  await puts(idle);
+  assert.deepEqual([stands(idle.body), document.activeElement === had], [{ open: true, way: false, waits: false }, true]);
+
+  // What waits for words that are typed comes as they are sent.
+  forgetsCanvases();
+  revision = 0;
+  const sends = await opened(1200);
+  composer(sends.body).value = "a whole line";
+  composer(sends.body).dispatch("input");
+  await puts(sends);
+  assert.deepEqual(stands(sends.body), { open: false, way: true, waits: true });
+  await sends.press("Send");
+  assert.deepEqual(stands(sends.body), { open: true, way: false, waits: false });
+
+  // A thread that is opened with something on its canvas has it as its home says so. Where words stand in the box by then, it waits as at any other time.
+  forgetsCanvases();
+  const lying = { "canvas.read": { canvas: { revision: 3, nodes: [view("note", { scene: {} })], assets: [] } } };
+  const drafted = await opened(1200, lying, held([THREAD, "of before"]));
+  assert.deepEqual([stands(drafted.body), composer(drafted.body).value], [{ open: false, way: true, waits: true }, "of before"]);
+  forgetsCanvases();
+  const full = await opened(1200, lying);
+  assert.deepEqual(stands(full.body), { open: true, way: false, waits: false });
+
+  // What its person opened before the home has answered stays theirs, though the home then says that nothing lies there.
+  forgetsCanvases();
+  const answer = later<unknown>();
+  const early = await opened(1200, { "canvas.read": () => answer.promise });
+  await early.press("Canvas");
+  answer.resolve({ canvas: { revision: 0, nodes: [], assets: [] } });
+  await early.turns();
+  assert.deepEqual([stands(early.body), early.body.classed("canvas-way")[0]?.getAttribute("aria-pressed")], [{ open: true, way: true, waits: false }, "true"]);
+
+  // An answer half written in a field of the messages counts as typed.
+  forgetsCanvases();
+  revision = 0;
+  const answering = await opened(1200);
+  const field = el("input", { type: "text" }) as unknown as Page;
+  (answering.body.classed("talk")[0] as Page).append(field as never);
+  field.value = "half an answer";
+  (document as unknown as { activeElement: unknown }).activeElement = field;
+  await puts(answering);
+  assert.deepEqual(stands(answering.body), { open: false, way: true, waits: true });
+
+  // Opened again on this page it stands as it last stood, before its home has said, and is put away where the home says that nothing lies there now.
+  const emptied = await opened(1200);
+  assert.deepEqual(stands(emptied.body), { open: false, way: true, waits: false });
+  const slow = later<unknown>();
+  const unread = await opened(1200, { "canvas.read": () => slow.promise });
+  assert.deepEqual(stands(unread.body), { open: false, way: true, waits: false });
+  slow.resolve({ canvas: { revision: 3, nodes: [view("note", { scene: {} })], assets: [] } });
+  await unread.turns();
+  const known = await opened(1200, { "canvas.read": () => later<unknown>().promise });
+  assert.deepEqual(stands(known.body), { open: true, way: true, waits: false });
+
+  // While a pointer is held down in the messages neither the canvas nor the word of it comes: both take room. It is let go where no release is heard, and the next move without a button says so.
+  forgetsCanvases();
+  revision = 0;
+  const holding = await opened(1200);
+  (holding.body.classed("said")[0] as Page).dispatch("pointerdown");
+  await puts(holding);
+  assert.deepEqual(stands(holding.body), { open: false, way: true, waits: false });
+  happens("pointermove", { buttons: 1 });
+  assert.deepEqual(stands(holding.body), { open: false, way: true, waits: false });
+  happens("pointermove", { buttons: 0 });
+  assert.deepEqual(stands(holding.body), { open: true, way: false, waits: false });
+  // With words typed by then, it is the word that comes as the pointer is let go.
+  forgetsCanvases();
+  revision = 0;
+  const both = await opened(1200);
+  composer(both.body).value = "half a line";
+  composer(both.body).dispatch("input");
+  (both.body.classed("said")[0] as Page).dispatch("pointerdown");
+  await puts(both);
+  assert.deepEqual(stands(both.body), { open: false, way: true, waits: false });
+  happens("pointerup");
+  assert.deepEqual(stands(both.body), { open: false, way: true, waits: true });
+
+  // In a hand the messages have the window and no row to choose from, until something lies there; the window stays on the messages.
+  forgetsCanvases();
+  revision = 0;
+  const hand = await opened(400);
+  const tabs = () => (hand.body.classed("tabs")[0] as Page).hidden;
+  assert.deepEqual([stands(hand.body), tabs()], [{ open: false, way: true, waits: false }, true]);
+  await puts(hand);
+  assert.deepEqual([stands(hand.body), tabs(), (hand.body.classed("panes")[0] as Page).getAttribute("data-shows")], [{ open: true, way: false, waits: false }, false, "talk"]);
+  // The way to it is marked as a thread with something new is, until they have looked there.
+  const onCanvas = hand.body.button("On the canvas");
+  assert.deepEqual([onCanvas.getAttribute("data-news"), onCanvas.getAttribute("aria-description")], ["new", "Something new is on the canvas"]);
+  await hand.press("On the canvas");
+  assert.deepEqual([onCanvas.getAttribute("data-news"), onCanvas.getAttribute("aria-description")], [null, null]);
+  await hand.press("Messages");
+
+  // A computer that is let in no more forgets how each thread stood.
+  hand.home("signed_out");
+  const after = await opened(1200, { "canvas.read": () => later<unknown>().promise });
+  assert.deepEqual(stands(after.body), { open: false, way: true, waits: false });
 });
 
 test("the shared threads of a list that was read again since say nothing over the later one, nor does its own refusal", async () => {
@@ -3191,4 +3454,12 @@ test("an unread thread makes no claim about history, and a newly created thread 
   await turns();
   assert.equal(empty()?.hidden, true);
   assert.match(body.classed("said")[0]?.textContent ?? "", /Hello/);
+});
+
+test("a browser is offered for every home but one that only its private link leads to", () => {
+  const { names } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/link.json", import.meta.url), "utf8")) as { names: { address: string }[] };
+  assert.ok(names.length > 0);
+  for (const { address } of names) assert.equal(isBrowsed(address), false, address);
+  for (const origin of ["https://alice.example", "http://localhost:4000", "http://127.0.0.1:4000", "https://h-hm66mhqsq43xng7g77b4uinxcp.example", "http://h-short.localhost:4000"]) assert.equal(isBrowsed(origin), true, origin);
+  assert.equal(isBrowsed(""), false, "before the host has said it");
 });

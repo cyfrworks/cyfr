@@ -12,6 +12,7 @@ set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 tests=(
   'bash stage-test.sh'
+  'bash cap-test.sh'
   'bash tryout-test.sh'
   'bash github-check-test.sh'
   'bash seed-test.sh'
@@ -20,6 +21,7 @@ tests=(
   'python3 -I measure/budget_track_test.py'
   'python3 -I release/release_test.py'
   'python3 -I ../tests/release-boot/release_kernel_test.py'
+  'python3 -I ../apps/prism/package/licences_test.py'
 )
 said=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-scripts-test.XXXXXX") || exit 1
 trap 'rm -rf "$said"' EXIT

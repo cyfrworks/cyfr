@@ -21,6 +21,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use ed25519_dalek::{Signer as _, SigningKey};
 use prima::CardId;
 use prima::confirm::Record;
+use prima::device::came::Came;
+use prima::device::hello;
 use prima::digest::Digest;
 use prima::identity::Key;
 use prima::identity::grammar::Home;
@@ -146,24 +148,25 @@ impl Unattended<'_> {
     pub fn message(&self) -> Vec<u8> {
         match self {
             Self::Proof(request) => request.message(),
-            Self::SignIn(request) => request.0.digest().as_bytes().to_vec(),
+            Self::SignIn(request) => hello::signing_bytes(&request.0, &request.1).into_bytes(),
             Self::Trial => b"cyfr-device-key-trial".to_vec(),
         }
     }
 }
 
-/// A home's request to sign in there, and no request for anything else.
+/// A home's request to sign in there, and no request for anything else, with how
+/// the device came that is asked.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SignInRequest(Request);
+pub struct SignInRequest(Request, Came);
 
 impl SignInRequest {
     /// `request`, where `home` asks it. One to confirm a change is none, so no
     /// path that signs with nobody there can sign one.
-    pub fn of(request: Request, home: &Home) -> Option<Self> {
+    pub fn of(request: Request, home: &Home, came: Came) -> Option<Self> {
         let is_its = request.audience == *home;
         match request.purpose {
-            Purpose::SignIn => is_its.then_some(Self(request)),
-            Purpose::Confirm { .. } => None,
+            Purpose::SignIn => is_its.then_some(Self(request, came)),
+            Purpose::Confirm { .. } | Purpose::LetIn { .. } => None,
         }
     }
 
@@ -406,6 +409,7 @@ mod tests {
     use crate::testkit::{
         FakeClock, FakeHolder, FakeLockWatch, confirm_signing, signed_in, wait_for,
     };
+    use prima::link::PeerKey;
     use prima::testkit::{text, vectors};
 
     fn home() -> Home {
@@ -445,24 +449,37 @@ mod tests {
             let request = requests[name]["request"].to_string();
             Request::read(&prima::json::read(request.as_bytes()).unwrap()).unwrap()
         };
-        let sign_in = SignInRequest::of(request("sign_in"), &home()).unwrap();
-        assert_eq!(SignInRequest::of(request("confirm"), &home()), None);
+        let came = Came::to(&home(), None, 1).unwrap();
+        let of = |name, home: &Home| SignInRequest::of(request(name), home, came);
+        assert!(of("sign_in", &home()).is_some());
+        for name in ["confirm", "let_in"] {
+            assert_eq!(of(name, &home()), None, "{name}");
+        }
         let elsewhere = Home::parse("https://bob.example").unwrap();
-        assert_eq!(SignInRequest::of(request("sign_in"), &elsewhere), None);
+        assert_eq!(of("sign_in", &elsewhere), None);
+    }
 
-        // Signed here, it is the answer the vectors pin.
-        let seed = text(&vectors.section("keys")["device_1"]["seed"]);
+    /// Signed here, each is the answer the vectors pin.
+    #[test]
+    fn a_hello_is_signed_with_how_the_device_came() {
+        let seed = vectors("sign_in");
+        let seed = text(&seed.section("keys")["device_1"]["seed"]);
         let seed = prima::b64::decode_url(seed).unwrap().try_into().unwrap();
         let holder = FakeHolder::of_seed(seed);
-        let signature = holder
-            .sign_unattended(Unattended::SignIn(&sign_in))
-            .unwrap();
-        let answer = sign_in.answer(&holder.key(), &signature);
-        let pinned = &vectors.section("answers")["device_sign_in"]["answer"];
-        assert_eq!(
-            answer.to_json(),
-            prima::json::read(pinned.to_string().as_bytes()).unwrap()
-        );
+        let hellos = vectors("device");
+        let value = |json: &serde_json::Value| prima::json::read(json.to_string().as_bytes());
+        for name in ["domain", "link"] {
+            let case = &hellos.section("hellos")[name];
+            let request = Request::read(&value(&case["request"]).unwrap()).unwrap();
+            let peer = case.get("peer").map(|it| PeerKey::parse(text(it)).unwrap());
+            let home = request.audience.clone();
+            let came = Came::to(&home, peer, case["reads"].as_u64().unwrap()).unwrap();
+            let sign_in = SignInRequest::of(request, &home, came).unwrap();
+            let what = Unattended::SignIn(&sign_in);
+            let signature = holder.sign_unattended(what).unwrap();
+            let answer = sign_in.answer(&holder.key(), &signature);
+            assert_eq!(answer.to_json(), value(&case["answer"]).unwrap(), "{name}");
+        }
     }
 
     #[test]

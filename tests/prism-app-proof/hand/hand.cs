@@ -171,8 +171,9 @@ static class Hand
 
     static void Presses(string name, string role, string called)
     {
-        // A field's name goes on with what stands in it.
-        var at = Until($"the {role} \"{called}\" of {name}", () => Things(name).Find(it => it.Role == role && (it.Text == called || role == "entry" && it.Text.StartsWith(called))));
+        // A field's name goes on with what stands in it, and so does one that is told with … at its end.
+        var goesOn = role == "entry" || called.EndsWith('…');
+        var at = Until($"the {role} \"{called}\" of {name}", () => Things(name).Find(it => it.Role == role && (it.Text == called || goesOn && it.Text.StartsWith(called.TrimEnd('…')))));
         Press(at.X, at.Y);
     }
 
@@ -181,6 +182,7 @@ static class Hand
     delegate bool Each(nint window, nint with);
     [DllImport("user32.dll")] static extern bool EnumWindows(Each each, nint with);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(nint window);
+    [DllImport("user32.dll")] static extern nint GetAncestor(nint window, uint which);
     [DllImport("user32.dll")] static extern bool GetWindowRect(nint window, out Rect rect);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint window, out int process);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(nint window, StringBuilder text, int most);
@@ -197,6 +199,9 @@ static class Hand
         EnumWindows((window, _) =>
         {
             if (!IsWindowVisible(window) || !GetWindowRect(window, out var rect) || rect.Right <= rect.Left || rect.Bottom <= rect.Top) return true;
+            // One that became part of another as they were looked through, such as
+            // the page of a card in the card's window, is none of its own.
+            if (GetAncestor(window, 2) != window) return true;
             if (DwmGetWindowAttribute(window, 14, out var cloaked, 4) == 0 && cloaked != 0) return true;
             GetWindowThreadProcessId(window, out var id);
             string whose;

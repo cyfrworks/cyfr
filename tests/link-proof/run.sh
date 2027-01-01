@@ -4,20 +4,24 @@
 #
 # The link proof: docker-compose.yml with the link on, from the image built
 # from this tree, as a compose project of its own, and what the link promises
-# held from outside its two containers, cyfrd's and the link's. tailcat.dev is
-# stood in for from outside the product (compose.yml beside this file): on
-# the link's own network the proof's server answers as tailcat.dev, serving
+# held from outside its two containers, cyfrd's and the link's. Everybody is
+# in a house of their own (compose.yml and street.yml beside this file): the
+# server with its link in one, a computer with the CYFR app in the same one
+# and another in another, each house behind a router that lets in nothing its
+# computers did not ask for and, until a last step, draws a port for each
+# connection out, so that between two houses no direct path opens and
+# everything goes by the relay. On the street between them is the relay alone:
+# the proof's server, which answers as tailcat.dev, serving
 # https://tailcat.dev/derpmap.json, a relay map of one region (and, at the
 # last steps, of a second beside it), and as that region's relay,
 # tailscale.com's DERP server and STUN (`link-proof relay`, main.go), under an
-# authority it makes at its start, which the link trusts alone (SSL_CERT_FILE
-# and SSL_CERT_DIR); the link is given no setting of its own, and its network
-# is internal, so nothing of the run reaches the real tailcat.dev or
-# Tailscale's relays. The installations of the CYFR application are tailcat
-# clients of the link's own address (`link-proof hold`), in a container of the
-# run's on the link network, and on the default one for the port person.mjs
-# reaches the listed one's tunnel by. The person's account is at a stand-in directory
-# of the run's (tests/registry-stand-in), and what they do is person.mjs's.
+# authority it makes at its start, which the link and the computers trust
+# alone (SSL_CERT_FILE and SSL_CERT_DIR); the link is given no setting of its
+# own, and the street is internal, so nothing of the run reaches the real
+# tailcat.dev or Tailscale's relays. On each computer runs the real cyfr-dial
+# of this tree, spoken to over its pipe as the app does (`link-proof hold`).
+# The people's accounts are at a stand-in directory of the run's
+# (tests/registry-stand-in), and what they do is person.mjs's.
 # The steps, each asserting on what it made:
 #
 #   region       the relay region the link chose, the stand-in's, is kept
@@ -25,6 +29,8 @@
 #   relay        the link fetched its map from the stand-in as a server
 #                (Tailcat-Mode: server), and the link it sent cyfrd names
 #                the stand-in's relay
+#   names        whoever is let in is told where the link is as the relay sees
+#                it, at its house's router, and no address of its own networks
 #   socket       the tunnel listener's socket opens to cyfrd's user, where a
 #                request naming no peer answers 400, and a process of another
 #                user, in a container that mounts the socket's volume, is
@@ -39,22 +45,48 @@
 #                token: the provisional installation's live socket ends, its
 #                next request is not served, and cyfrd answers that peer 403
 #                from then on
-#   unlisted     an installation on no list gets no connection, and cyfrd
-#                answers its key 403
-#   listed       a device that says hello through its installation's tunnel
-#                and that the person lets in (pairing.settle) is served
-#                whatever peer headers it sends; cyfrd answers two headers 400
-#                and another key 403, so each answer it served carried exactly
-#                one header, the installation's own
-#   removed      once the person removes it (pairing.remove), its open
-#                connection closes and never stalls, a new one carries nothing
-#                and, within seconds, is refused, a new client under its key
-#                gets no connection from then on, and cyfrd answers it 403
+#   unlisted     an installation on no list gets no connection: cyfr-dial
+#                answers it 504, and cyfrd answers its key 403
+#   added        on each computer, the one in another house and the one in the
+#                server's: once it is expected, the first by the server's command
+#                (cyfr access link expect) and the second by its person's page
+#                (pairing.expect), the home shows by the link which one it is, and
+#                a device that says hello by its installation, and that its
+#                person lets in there, is served whatever
+#                peer headers it sends; cyfrd answers two headers 400 and another
+#                key 403, so each answer it served carried exactly one header,
+#                the installation's own
+#   removed      on each computer: once the person removes it (pairing.remove),
+#                its live socket is ended, though nothing is asked on it, and the
+#                connection it holds and a new one are answered 403, as a
+#                stranger's are; its device, which says hello, is told that it
+#                was removed, where, and how it comes back; and the tunnel is cut
+#                within a minute or so, and opens again as far as that hello
+#   back         on each computer: its person lets it back in there, and the device
+#                stands as it says hello by the same installation, with no
+#                invitation open; the installation reaches the CYFR from then on
+#   restarted    cyfrd, the teller and the link started again: cyfrd holds the
+#                link it held before, and both computers reach it by themselves
+#   relay gone   the relay is taken from the street: the computer in the other
+#                house is told 503, that it is the relay it does not reach, and
+#                the one in the server's goes on, by the path that is direct
+#                inside one network; once the relay is back both reach the CYFR
+#                by themselves, and the connection that had gone by the relay
+#                goes on or is closed, and does not stall
+#   changed      cyfr access link rotate: the computer that is connected hears the
+#                new link before the old one ends, and the command says how many
+#                did and how many were off; the old link leads nowhere, and by the
+#                new one each computer is let in as it was, by the same name of the
+#                home and the same key of its own, and nobody has to answer for it
+#   direct       the routers changed for ones that keep a port, as most at home
+#                do: a direct path opens between the two houses, and a
+#                connection by it goes on while the relay is gone
 #   kept         once the stand-in's map offers a second region, which a
 #                start that chooses its region takes and whose node the
 #                link would then name, the link service started again, and
 #                then made again with its volume kept, serves on its kept
-#                region, and cyfrd holds the link it held before
+#                region, and cyfrd holds the link it held before; and while
+#                tailcat.dev gives no map, by the one it was last given
 #   restored     cyfr backup's snapshot holds the kept region; with cyfrd, the
 #                teller and the link stopped, the link's container gone and its
 #                volume removed, as on another machine, cyfr restore puts
@@ -74,8 +106,8 @@
 # Usage: tests/link-proof/run.sh
 # LINK_PROOF_IMAGE names the home's image (default cyfr:ci), which the run does
 # not build, and LINK_PROOF_LOCUS_IMAGE the idle helper's in Locus's place.
-# Needs docker, go, node and python3: the command line and the proof's program
-# are built here.
+# Needs docker, go, node and python3: the command line, cyfr-dial and the
+# proof's program are built here.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -89,7 +121,9 @@ done
 RUN="${PROOF_RUN_PREFIX:-}cyfr-link-proof-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 WORK="${TMPDIR:-/tmp}/$RUN"
 CYFR="$WORK/bin/cyfr"
-CLIENT="$RUN-client"
+# The computers, by where they are: in another house, and in the server's.
+FAR="$RUN-far"
+NEAR="$RUN-near"
 OTHER="$RUN-other"
 # The stand-in's relay region, the region its map adds at the last step,
 # and its relay's name, as compose.yml gives them to `link-proof relay`.
@@ -98,10 +132,13 @@ NEXT=975
 RELAY_HOST=relay.link-proof.test
 SOCKET=/run/cyfr-link/endpoint.sock
 READY=/api/health/ready
-# Learned as the run goes: the tunnel listener's host, the first person,
-# their session's token, the listed installation's device.
-HOSTPORT="" PERSON="" TOKEN="" INSTALL=""
-DIR_PID="" DIR_PORT="" GATEWAY="" SETUP_TOKEN=""
+# Learned as the run goes: the tunnel listener's host, and the sessions' tokens
+# of the first person, alice, whose computer is the far one, and of bob, whose
+# is the near one.
+HOSTPORT="" HOME_KEY="" TOKEN="" BOB=""
+DIR_PID="" DIR_PORT="" GATEWAY="" HOUSES="" STREET="" RELAY="" SETUP_TOKEN=""
+# How the routers give ports to what goes out (router.go).
+PORTS=anew
 
 redact_text() {
   python3 -I -c '
@@ -116,7 +153,7 @@ for secret in sys.argv[1:]:
         text = text.replace(secret, "<redacted>")
 lines = [line for line in text.splitlines(True) if not any(ch in line for ch in "█▀▄")]
 sys.stdout.write("".join(lines))
-' "${TOKEN:-}" "${SETUP_TOKEN:-}"
+' "${TOKEN:-}" "${BOB:-}" "${SETUP_TOKEN:-}"
 }
 
 step() { echo; echo "==> $*"; }
@@ -127,9 +164,15 @@ fail() {
 }
 
 compose() {
-  PROOF_APP_IMAGE="$IMAGE" PROOF_LOCUS_IMAGE="$LOCUS_IMAGE" PROOF_GATEWAY="$GATEWAY" \
+  PROOF_APP_IMAGE="$IMAGE" PROOF_LOCUS_IMAGE="$LOCUS_IMAGE" PROOF_GATEWAY="$GATEWAY" PROOF_HOUSES="$HOUSES" PROOF_RELAY="$RELAY" \
     docker compose --project-name "$RUN" --project-directory "$WORK" \
     -f "$WORK/docker-compose.yml" -f "$WORK/docker-compose.override.yml" --profile link "$@"
+}
+
+# The same of the street and its routers, a project beside it (street.yml).
+street() {
+  PROOF_APP_IMAGE="$IMAGE" PROOF_HOUSES="$HOUSES" PROOF_STREET="$STREET" PROOF_RELAY="$RELAY" PROOF_PORTS="$PORTS" PROOF_NEAR="${RUN}_link" \
+    docker compose --project-name "$RUN-street" --project-directory "$WORK" -f "$HERE/street.yml" "$@"
 }
 
 # Runs the command after `$1`, the step's description, until it succeeds,
@@ -161,19 +204,21 @@ cleanup() {
   local code=$? failed="" c
   set +e
   if [ "$code" -ne 0 ] && [ -f "$WORK/docker-compose.override.yml" ]; then
-    echo "----- the last lines of the project's and the client's logs -----" >&2
-    compose logs --no-color --tail 80 cyfrd teller link standin 2>/dev/null | redact_text >&2 || true
-    docker logs --tail 40 "$CLIENT" 2>/dev/null | redact_text >&2 || true
+    echo "----- the last lines of the project's and the computers' logs -----" >&2
+    compose logs --no-color --tail 80 cyfrd teller link 2>/dev/null | redact_text >&2 || true
+    street logs --no-color --tail 20 2>/dev/null | redact_text >&2 || true
+    for c in "$FAR" "$NEAR"; do docker logs --tail 40 "$c" 2>/dev/null | redact_text >&2 || true; done
   fi
   if [ -n "$DIR_PID" ]; then
     kill "$DIR_PID" 2>/dev/null || true
     wait "$DIR_PID" 2>/dev/null || true
   fi
-  for c in "$CLIENT" "$OTHER"; do
+  for c in "$FAR" "$NEAR" "$OTHER"; do
     cleanup_step "docker rm --force $c" container_gone "$c" || failed=1
   done
   # Nothing of the project exists before its files do.
   if [ -f "$WORK/docker-compose.override.yml" ]; then
+    cleanup_step "docker compose down of the street" street down --volumes --timeout 10 || failed=1
     cleanup_step "docker compose down --volumes" compose down --volumes --remove-orphans --timeout 30 || failed=1
     # What says whose folder the project is of is cyfr's own, outside the file.
     cleanup_step "docker volume rm ${RUN}_cyfr-folder" docker volume rm --force "${RUN}_cyfr-folder" || failed=1
@@ -232,7 +277,7 @@ cyfr_cli() {
   (
     umask 022
     exec env -i CYFR_FOLDER="$WORK" HOME="$WORK/home" PATH="$PATH" LANG=C.UTF-8 TERM=dumb \
-      PROOF_APP_IMAGE="$IMAGE" PROOF_LOCUS_IMAGE="$LOCUS_IMAGE" PROOF_GATEWAY="$GATEWAY" \
+      PROOF_APP_IMAGE="$IMAGE" PROOF_LOCUS_IMAGE="$LOCUS_IMAGE" PROOF_GATEWAY="$GATEWAY" PROOF_HOUSES="$HOUSES" PROOF_RELAY="$RELAY" \
       DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}" \
       ${OVER_SSH:+SSH_CONNECTION="$OVER_SSH"} \
       ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${DOCKER_CONTEXT:+DOCKER_CONTEXT="$DOCKER_CONTEXT"} \
@@ -245,6 +290,18 @@ held_link() {
   field CYFR_LINK_TEXT "$(compose exec -T cyfrd /usr/local/bin/cyfrd admin link-text --description /srv/cyfr/home/home.json </dev/null 2>/dev/null || true)"
 }
 
+# Learns from the link `$1` HOME_KEY, the key the home is known by, and HOSTPORT,
+# its name by the link, which that key gives (contracts/vectors/link.json).
+tunnel_host() {
+  local host
+  HOME_KEY="${1##*/}"
+  [[ $HOME_KEY =~ ^[A-Za-z0-9_-]{43}$ ]] || fail "the link names no key of the home's"
+  host="$(python3 -I -c 'import base64, hashlib, sys
+key = base64.urlsafe_b64decode(sys.argv[1] + "=")
+print("h-" + base64.b32encode(hashlib.sha256(key).digest()).decode().lower()[:26] + ".localhost")' "$HOME_KEY")"
+  HOSTPORT="$host:$PORT"
+}
+
 one_off_name() {
   printf '%s-%s-%s\n' "$RUN" "$1" "$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 }
@@ -255,9 +312,21 @@ region_exec() {
   docker run --rm --name "$(one_off_name region)" --network none -v "${RUN}_link-state:/var/lib/cyfr-link:ro" "$LOCUS_IMAGE" "$@"
 }
 
-# What the person does, said on standard input as person.mjs reads it.
+# What a person does (person.mjs): `$1`, the action, and the rest its words,
+# name=value, with what every action is told.
 person() {
-  node "$HERE/person.mjs"
+  python3 -I - "$1" "http://localhost:$PORT" "http://127.0.0.1:$PORT" "$WORK/accounts.json" "${@:2}" <<'PY' | node "$HERE/person.mjs"
+import json, sys
+action, origin, at, accounts, *words = sys.argv[1:]
+said = {"action": action, "origin": origin, "at": at, "accounts_file": accounts}
+for word in words:
+    name, value = word.split("=", 1)
+    at, within = name.split("."), said
+    for part in at[:-1]:
+        within = within.setdefault(part, {})
+    within[at[-1]] = value
+print(json.dumps(said))
+PY
 }
 
 # The value at the path `$2...` of the JSON document `$1`, or nothing.
@@ -279,21 +348,74 @@ through_socket() {
     ${peer_args[@]+"${peer_args[@]}"}
 }
 
-# One step of the client's hold, its lines printed; a failed step fails the
+# One step on the computer `$1`, its lines printed; a failed step fails the
 # run with its last line.
 ask() {
   local out status=0
-  out="$(docker exec "$CLIENT" /link-proof ask "$@" 2>&1)" || status=$?
+  out="$(docker exec "$1" /link-proof ask "${@:2}" 2>&1)" || status=$?
   printf '%s\n' "$out" | sed '/^FAIL: /d; s/^/ok: /'
   [ "$status" -eq 0 ] || fail "$(printf '%s\n' "$out" | tail -1)"
 }
 
-# A new installation of the client's, named `$1`: its tunnel key in hex.
+# A new installation on the computer `$1`, named `$2`: its tunnel key in hex.
 new_key() {
   local key
-  key="$(docker exec "$CLIENT" /link-proof ask key "name=$1")" || fail "the client made no installation $1: $key"
-  [[ $key =~ ^[0-9a-f]{64}$ ]] || fail "the client's installation $1 has no key: $key"
-  printf '%s\n' "$key"
+  key="$(docker exec "$1" /link-proof ask key "name=$2" "host=$HOSTPORT")" || fail "no installation $2 was made: $key"
+  [[ $key =~ ^[0-9a-f]{64}$ ]] || fail "the installation $2 has no key: $key"
+  printf '%s\n' "$key" | tee "$WORK/$2.key"
+}
+
+# A computer with the CYFR app, the container `$1` in the house `$2`, a network
+# whose router is its way out.
+computer() {
+  docker run --detach --name "$1" --user "$(id -u):$(id -g)" --cap-drop ALL --network "$2" --add-host "$RELAY_HOST:$RELAY" \
+    -v "$WORK/bin/link-proof:/link-proof:ro" -v "$WORK/bin/cyfr-dial:/cyfr-dial:ro" -v "$WORK/relay/ca.pem:/run/link-proof/ca.pem:ro" \
+    -v "$WORK/link.txt:/link.txt:ro" -e SSL_CERT_FILE=/run/link-proof/ca.pem -e SSL_CERT_DIR=/run/link-proof \
+    --entrypoint /link-proof "$IMAGE" hold --link /link.txt >/dev/null || fail "the computer on $2 did not start"
+}
+
+# What the person `$2` does by their installation on the computer `$1`, which has
+# their name: the action `$3`, whose lines are printed.
+does() {
+  local token="$TOKEN"
+  [ "$2" = alice ] || token="$BOB"
+  person "$3" "who=$2" "cookie=$token" "computer.container=$1" "computer.installation=$2" "computer.key=$(cat "$WORK/$2.key")" \
+    "computer.origin=http://$HOSTPORT" "computer.home_key=$HOME_KEY"
+}
+theirs() {
+  local out
+  out="$(does "$@")" || fail "$2's computer: $3 failed"
+  [ -n "$(json "$out" device)" ] || fail "$2's computer: $3 answered $out"
+}
+
+# Has a computer of the person `$2`, the computer `$1`, be expected: alice's by
+# whoever runs the server, bob's by himself.
+is_expected() {
+  if [ "$2" = alice ]; then
+    cyfr_cli access link expect "$PERSON" </dev/null >"$WORK/expect.log" 2>&1 || fail "cyfr access link expect failed: $(grep -v 'cyfr://' "$WORK/expect.log" | tail -n 20)"
+    grep -qxF -- "http://dir.test:$DIR_PORT/open#${link#cyfr://link/}" "$WORK/expect.log" || fail "cyfr access link expect does not hand out the link by the directory's page"
+    grep -q "^For ten minutes a computer of .* can ask to be let in" "$WORK/expect.log" || fail "cyfr access link expect does not say what it did"
+  else
+    theirs "$1" "$2" expect
+  fi
+}
+
+# Holds that the computer `$1` of the person `$2` is served under exactly one peer
+# header, its own installation's.
+its_own() {
+  local key peers status want what
+  key="$(cat "$WORK/$2.key")"
+  ask "$1" listed "name=$2" "forged=$U"
+  for peers in "$key $key" "$U"; do
+    # shellcheck disable=SC2086 # each word is one header's key
+    status="$(through_socket "$READY" $peers)" || fail "the tunnel listener's socket did not answer: $status"
+    case "$peers" in
+      "$U") want=403 what="the unlisted key's one header" ;;
+      *) want=400 what="two headers of $2's key" ;;
+    esac
+    [ "$status" = "$want" ] || fail "cyfrd answered $what $status on its socket, not $want"
+    ok "cyfrd answers $what $want on its socket, so the link sent each request above exactly $2's own"
+  done
 }
 
 served() { [[ $1 =~ ^[23][0-9][0-9]$ ]]; }
@@ -316,7 +438,7 @@ for module in github.com/tailscale/tailcat tailscale.com; do
   ok "$module $want"
 done
 
-step "the command line and the proof's program, built from this tree"
+step "the command line, cyfr-dial and the proof's program, built from this tree"
 mkdir -p "$WORK/bin" "$WORK/home" "$WORK/relay"
 chmod 755 "$WORK/relay"
 docker image inspect "$LOCUS_IMAGE" >/dev/null 2>&1 || "$ROOT/scripts/ci/retry.sh" docker pull --quiet "$LOCUS_IMAGE" >/dev/null
@@ -326,16 +448,19 @@ case "$(docker version --format '{{.Server.Arch}}')" in
   arm64 | aarch64) goarch=arm64 ;;
   *) fail "the proof's program is not built for this Docker host's architecture" ;;
 esac
-# With the build tags the image builds cyfr-link with (Dockerfile).
+# With the build tags the image builds cyfr-link with (Dockerfile), and a
+# package cyfr-dial.
 (cd "$HERE" && go mod download github.com/tailscale/tailcat) || fail "tailcat did not download"
 tags="$(cat "$(cd "$HERE" && go list -m -f '{{.Dir}}' github.com/tailscale/tailcat)/build-tags.txt")"
+(cd "$ROOT/apps/codex" && CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" go build -mod=readonly -trimpath -tags "$tags" -o "$WORK/bin/cyfr-dial" ./cmd/cyfr-dial) ||
+  fail "cyfr-dial did not build"
 (cd "$HERE" && CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" go build -mod=readonly -trimpath -tags "$tags" -o "$WORK/bin/link-proof" .) ||
   fail "the proof's program did not build"
-chmod 755 "$WORK/bin/link-proof"
-ok "built $CYFR and $WORK/bin/link-proof"
+chmod 755 "$WORK/bin/link-proof" "$WORK/bin/cyfr-dial"
+ok "built $CYFR, $WORK/bin/cyfr-dial and $WORK/bin/link-proof"
 
 step "the project's directory: the .env cyfr up's first run writes, the shipped file and the overlay, the link on"
-PROOF_NET="$(python3 -I - <<'PY'
+read -r PROOF_NET HOUSES STREET RELAY < <(python3 -I - <<'PY'
 import ipaddress, subprocess
 ids = subprocess.check_output(["docker", "network", "ls", "-q"], text=True).split()
 used_nets = []
@@ -349,14 +474,18 @@ if ids:
             used_nets.append(ipaddress.ip_network(token, strict=False))
         except ValueError:
             pass
+free = []
 for octet in range(241, 255):
     cand = ipaddress.ip_network(f"172.16.{octet}.0/24")
     if not any(net.version == 4 and net.overlaps(cand) for net in used_nets):
-        print(f"172.16.{octet}")
-        raise SystemExit(0)
-raise SystemExit("no free 172.16.241-254 subnet")
+        free.append(f"172.16.{octet}")
+streets = [cand for block in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24") for cand in ipaddress.ip_network(block).subnets(new_prefix=26)
+           if not any(net.version == 4 and net.overlaps(cand) for net in used_nets)]
+if len(free) < 2 or not streets:
+    raise SystemExit("no two free 172.16.241-254 subnets and a street")
+print(*free[:2], streets[0], streets[0][10])
 PY
-)"
+) || fail "there is no room for the run's networks"
 GATEWAY="${PROOF_NET}.129"
 DIR_PORT="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
 PORT="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
@@ -405,16 +534,25 @@ env_set CYFR_PRIVATE_EGRESS_TARGETS "dir.test"
 env_set PROOF_APP_IMAGE "$IMAGE"
 env_set PROOF_LOCUS_IMAGE "$LOCUS_IMAGE"
 env_set PROOF_GATEWAY "$GATEWAY"
+env_set PROOF_HOUSES "$HOUSES"
+env_set PROOF_RELAY "$RELAY"
 [ -n "$(env_value CYFR_LINK_KEY)" ] && [ -n "$(env_value CYFR_LINK_SECRET)" ] || fail "cyfr up's first run minted no tunnel key or control secret"
 ok "wrote $WORK/.env: CYFR_PORT=$PORT, CYFR_BROWSER=$(env_value CYFR_BROWSER), CYFR_LINK=on, the tunnel key and control secret minted"
 
-step "the stand-in for tailcat.dev, then cyfrd, teller and link, started by cyfr up"
-compose up -d standin >"$WORK/up.log" 2>&1 || fail "the stand-in did not start: $(tail -n 20 "$WORK/up.log")"
+step "the street with tailcat.dev's stand-in and two routers, then cyfrd, teller and link, started by cyfr up"
+street up -d standin >"$WORK/up.log" 2>&1 || fail "the stand-in did not start: $(tail -n 20 "$WORK/up.log")"
 # Reads a container's log whole before it matches, so that no early exit of the
 # match fails the pipe.
 logged() { local logs; logs="$("$@" 2>/dev/null)" && grep -q "$LOGGED" <<<"$logs"; }
-standin_serves() { LOGGED='^serving$' logged compose logs --no-log-prefix standin && [ -s "$WORK/relay/ca.pem" ]; }
+standin_serves() { LOGGED='^serving$' logged street logs --no-log-prefix standin && [ -s "$WORK/relay/ca.pem" ]; }
 await "the stand-in to serve" 60 standin_serves
+# The server's house has its cable before its router is there, and the link, which
+# trusts the stand-in's authority, starts with both.
+compose up --no-start link >"$WORK/up.log" 2>&1 || fail "the server's house was not made: $(tail -n 20 "$WORK/up.log")"
+street up -d >"$WORK/up.log" 2>&1 || fail "the routers did not start: $(tail -n 20 "$WORK/up.log")"
+routes() { LOGGED='^routing$' logged street logs --no-log-prefix "$1"; }
+await "the router of the server's house" 30 routes near-router
+await "the router of the other house" 30 routes far-router
 # cyfr up prints the setup link and the link, which carry the
 # setup token and the pre-shared key: a failure prints none of them.
 # It runs as over SSH, so the setup link has to come with what brings this
@@ -441,31 +579,22 @@ kept="$(region_exec cat /var/lib/cyfr-link/region)" || fail "the link service's 
 ok "the link serves on the stand-in's relay region $REGION and keeps it in /var/lib/cyfr-link/region, its own volume"
 
 step "relay: the link's map and relay are the stand-in's"
-maps="$(compose logs --no-log-prefix standin | grep '^map ' || true)"
+maps="$(street logs --no-log-prefix standin | grep '^map ' || true)"
 asked="$(printf '%s\n' "$maps" | grep -cx 'map GET tailcat.dev Tailcat-Mode="server"' || true)"
 [ "$asked" -ge 1 ] || fail "the stand-in served no map to a GET of https://tailcat.dev/derpmap.json with Tailcat-Mode: server: ${maps:-none}"
 [ "$(printf '%s\n' "$maps" | grep -c . || true)" = "$asked" ] || fail "the stand-in served a map asked otherwise: $maps"
 ok "the stand-in served https://tailcat.dev/derpmap.json $asked time(s), each a GET with Tailcat-Mode: server"
 link="$(held_link)"
 [[ $link == "cyfr://link/1/$PORT/tc"* ]] || fail "the link cyfrd holds is not a link to port $PORT"
-tunnel_host="$(docker run --rm --name "$(one_off_name home-json)" --network none -v "$WORK/data/home:/home:ro" "$LOCUS_IMAGE" sh -c 'cat /home/home.json' |
-  python3 -I -c 'import json, sys; print(json.load(sys.stdin)["listeners"]["tunnel"]["hosts"][0])')"
-[ -n "$tunnel_host" ] || fail "home.json names no tunnel listener host"
-HOSTPORT="$tunnel_host:$PORT"
-# The link carries the pre-shared key: it goes to the client's file alone.
+tunnel_host "$link"
+# The link carries the pre-shared key: it goes to the computers' file alone.
 (umask 077 && printf '%s\n' "$link" >"$WORK/link.txt")
-docker create --name "$CLIENT" --user 0:0 --tmpfs /tmp:mode=1777 --network "${RUN}_default" -p 127.0.0.1::7001 \
-  -v "$WORK/bin/link-proof:/link-proof:ro" -v "$WORK/relay/ca.pem:/run/link-proof/ca.pem:ro" \
-  -v "$WORK/link.txt:/link.txt:ro" -e SSL_CERT_FILE=/run/link-proof/ca.pem -e SSL_CERT_DIR=/run/link-proof \
-  --entrypoint /link-proof "$IMAGE" hold --link /link.txt --host "$HOSTPORT" >/dev/null &&
-  docker network connect "${RUN}_link" "$CLIENT" &&
-  docker start "$CLIENT" >/dev/null ||
-  fail "the client did not start"
-client_holds() { LOGGED='^holding$' logged docker logs "$CLIENT"; }
-await "the client to hold" 30 client_holds
-CLIENT_PROXY_PORT="$(docker port "$CLIENT" 7001/tcp | sed -n '1s/.*://p')"
-[ -n "$CLIENT_PROXY_PORT" ] || fail "the client published no proxy port"
-relay="$(docker exec "$CLIENT" /link-proof ask relay)" || fail "the client read no relay from the link: $relay"
+computer "$FAR" "$RUN-street_far"
+computer "$NEAR" "${RUN}_link"
+holds() { LOGGED='^holding$' logged docker logs "$1"; }
+await "the computer in the other house" 30 holds "$FAR"
+await "the computer in the server's house" 30 holds "$NEAR"
+relay="$(docker exec "$FAR" /link-proof ask relay)" || fail "the computer read no relay from the link: $relay"
 [ "$relay" = "host=$RELAY_HOST port=443" ] || fail "the link's address names the relay $relay, not the stand-in's"
 ok "the link names the stand-in's relay, $RELAY_HOST:443, as its address's one relay (tunnel host $HOSTPORT)"
 
@@ -483,75 +612,156 @@ out="$(docker run --rm --name "$OTHER" --network none --user "$other_uid:$other_
 ok "a container of user $other_uid, not 10001/10003, with the socket's volume mounted: $out"
 
 step "provisional: while no person is set up, a new installation is served the setup surface and /device/websocket alone"
-P="$(new_key provisional)"
-ask provisional name=provisional
+P="$(new_key "$FAR" provisional)"
+ask "$FAR" provisional name=provisional
 status="$(through_socket /setup "$P")" || fail "the tunnel listener's socket did not answer: $status"
 served "$status" || fail "cyfrd answered the provisional key's GET /setup $status"
 ok "cyfrd answers the provisional key's GET /setup $status on its socket"
 
+step "names: the link tells whoever is let in where the relay sees it, and no address of its own networks"
+# Any key is let in while no person is set up, this one and no other step's.
+near="$(docker inspect --format "{{(index .NetworkSettings.Networks \"${RUN}-street_street\").IPAddress}}" "$(street ps -q near-router)")"
+[ -n "$near" ] || fail "the router of the server's house has no address on the street"
+ask "$FAR" names "at=$near"
+
 step "setup: the first person set up under the setup token ends what was provisional"
-ask open name=provisional
-out="$(python3 -I -c 'import json, sys; print(json.dumps({
-  "action": "setup", "origin": sys.argv[1], "at": sys.argv[2], "directory": sys.argv[3],
-  "stand_in": sys.argv[4], "accounts_file": sys.argv[5], "setup_token": sys.argv[6],
-}))' "http://localhost:$PORT" "http://127.0.0.1:$PORT" "http://dir.test:$DIR_PORT" "http://127.0.0.1:$DIR_PORT" "$WORK/accounts.json" "$SETUP_TOKEN" | person)"
+ask "$FAR" open name=provisional
+out="$(person setup "directory=http://dir.test:$DIR_PORT" "stand_in=http://127.0.0.1:$DIR_PORT" "setup_token=$SETUP_TOKEN")"
 PERSON="$(json "$out" identifier)"
 TOKEN="$(json "$out" cookie)"
 [ -n "$PERSON" ] && [ -n "$TOKEN" ] || fail "setup made no person and session"
 ok "the first person $PERSON is set up under the setup token, with a session of theirs"
-ask ended name=provisional
+ask "$FAR" ended name=provisional
 status="$(through_socket /setup "$P")" || fail "the tunnel listener's socket did not answer: $status"
 [ "$status" = 403 ] || fail "cyfrd answered the once provisional key's GET /setup $status after setup, not 403"
 ok "cyfrd answers the once provisional key's GET /setup 403 on its socket"
 
 step "unlisted: an installation on no list gets no connection"
-U="$(new_key unlisted)"
-ask unlisted name=unlisted
+U="$(new_key "$FAR" unlisted)"
+ask "$FAR" unlisted name=unlisted
 status="$(through_socket "$READY" "$U")" || fail "the tunnel listener's socket did not answer: $status"
 [ "$status" = 403 ] || fail "cyfrd answered the unlisted key $status on its socket, not 403"
 ok "the unlisted key gets no connection and cyfrd answers it 403 on its socket"
 
-step "listed: a device admitted through the tunnel stands, and is served under exactly one peer header, its own"
-L="$(new_key listed)"
-# Open the tunnel proxy, then have the person open an invitation so peer L
-# reaches Joining, complete Alice's real /device/websocket handshake through
-# peer L's tunnel, settle via pairing.settle, and revoke the invitation.
-ask proxy name=listed
-out="$(python3 -I -c 'import json, sys; print(json.dumps({
-  "action": "admit", "origin": sys.argv[1], "at": sys.argv[2], "accounts_file": sys.argv[3],
-  "cookie": sys.argv[4], "tunnel_origin": sys.argv[5], "tunnel_at": sys.argv[6],
-}))' "http://localhost:$PORT" "http://127.0.0.1:$PORT" "$WORK/accounts.json" "$TOKEN" "http://$HOSTPORT" "http://127.0.0.1:$CLIENT_PROXY_PORT" | person)"
-INSTALL="$(json "$out" device)"
-[ -n "$INSTALL" ] || fail "the listed device was not admitted: $out"
-ask unproxy
-ok "the person admitted device $INSTALL through peer L's tunnel via pairing.settle"
-ask listed name=listed "forged=$U"
-for peers in "$L $L" "$U"; do
-  # shellcheck disable=SC2086 # each word is one header's key
-  status="$(through_socket "$READY" $peers)" || fail "the tunnel listener's socket did not answer: $status"
-  case "$peers" in
-    "$U") want=403 what="the unlisted key's one header" ;;
-    *) want=400 what="two headers of the listed key" ;;
-  esac
-  [ "$status" = "$want" ] || fail "cyfrd answered $what $status on its socket, not $want"
-  ok "cyfrd answers $what $want on its socket, so the link sent each request above exactly the listed key's"
-done
+out="$(person join who=bob "owner_cookie=$TOKEN")"
+BOB="$(json "$out" cookie)"
+[ -n "$BOB" ] || fail "bob did not join: $out"
 
-step "removed: removing the device cuts off its link installation"
-out="$(python3 -I -c 'import json, sys; print(json.dumps({
-  "action": "remove", "origin": sys.argv[1], "at": sys.argv[2], "accounts_file": sys.argv[3],
-  "cookie": sys.argv[4], "device": sys.argv[5],
-}))' "http://localhost:$PORT" "http://127.0.0.1:$PORT" "$WORK/accounts.json" "$TOKEN" "$INSTALL" | person)"
-[ "$(json "$out" removed)" = "$INSTALL" ] || fail "the device $INSTALL was not removed: $out"
-ok "the person removed device $INSTALL via pairing.remove"
-ask removed name=listed
-status="$(through_socket "$READY" "$L")" || fail "the tunnel listener's socket did not answer: $status"
-[ "$status" = 403 ] || fail "cyfrd answered the removed key $status, not 403"
-ok "cyfrd answers the removed key 403 on its socket"
+# The far computer is alice's, the near one bob's, and the installation on each
+# has its person's name.
+while read -r who at where; do
+  step "added: $who's computer $where is let in by its link, and is served under its own key alone"
+  L="$(new_key "$at" "$who")"
+  ask "$at" unlisted "name=$who"
+  is_expected "$at" "$who"
+  ok "a computer of $who's is expected"
+  theirs "$at" "$who" add
+  ok "the home showed $who's device which one it is, and it said hello by their cyfr-dial and stands once they let it in"
+  its_own "$at" "$who"
+
+  step "removed: $who's device, once removed, hears so by the link, waits there, and hears nothing else"
+  ask "$at" open "name=$who"
+  theirs "$at" "$who" remove
+  ok "$who removed the device via pairing.remove"
+  ask "$at" removed "name=$who"
+  theirs "$at" "$who" told
+  ok "$who's device says hello and is told that it was removed, and how it comes back"
+  status="$(through_socket "$READY" "$L")" || fail "the tunnel listener's socket did not answer: $status"
+  [ "$status" = 403 ] || fail "cyfrd answered the removed key $status, not 403"
+  ok "cyfrd answers the removed key 403 on its socket"
+  ask "$at" cut "name=$who" within=90
+  theirs "$at" "$who" told
+  ok "$who's device is told so as it comes again"
+
+  step "back: let in again, $who's computer reaches the CYFR by the same installation, with no invitation open"
+  theirs "$at" "$who" back
+  theirs "$at" "$who" use
+  ok "$who's device stands again, and nobody had to answer for it"
+  ask "$at" reaches "name=$who" within=30
+done <<EOF
+alice $FAR in another house
+bob $NEAR in the server's house
+EOF
+
+# Both computers do the step `$1` by their installation, with the words `$2...`.
+both() {
+  ask "$FAR" "$1" name=alice "${@:2}"
+  ask "$NEAR" "$1" name=bob "${@:2}"
+}
+both_used() {
+  theirs "$FAR" alice use
+  theirs "$NEAR" bob use
+  ok "both devices stand, and nobody had to answer for them"
+}
+
+step "restarted: the server started again, both computers reach it by themselves"
+both holds
+compose restart cyfrd teller link >"$WORK/again.log" 2>&1 || fail "the server did not start again: $(tail -n 20 "$WORK/again.log")"
+both reaches within=90
+both held
+both_used
+[ "$(held_link)" = "$link" ] || fail "after a restart cyfrd holds another link than the one it held before"
+ok "cyfrd holds the link it held before"
+
+step "relay gone: the far computer is told that it is the relay, the near one goes on without, and both do once it is back"
+# A computer whose key was cut off has its direct path back only once the link has
+# started again, as it has by now: until then what the CYFR sends it goes by the
+# relay.
+ask "$FAR" holds name=alice
+ask "$NEAR" holds name=bob for=10
+standin="$(street ps -q standin)"
+docker network disconnect "${RUN}-street_street" "$standin" || fail "the relay was not taken from the street"
+ask "$FAR" cutoff name=alice
+ask "$NEAR" held name=bob goes=on
+ask "$NEAR" reaches name=bob within=30
+docker network connect --ip "$RELAY" "${RUN}-street_street" "$standin" || fail "the relay was not put back"
+both reaches within=60
+ask "$FAR" held name=alice
+both_used
+
+step "changed: whoever is connected hears the new link first, each computer stays let in by it, and the old one leads nowhere"
+does "$NEAR" bob follow >"$WORK/follow.out" &
+follows=$!
+is_following() { grep -q follows "$WORK/follow.out" || ! kill -0 "$follows" 2>/dev/null; }
+await "bob's device to stand and hear how the home is reached" 60 is_following
+cyfr_cli access link rotate --yes </dev/null >"$WORK/rotate.log" 2>&1 || fail "cyfr access link rotate failed: $(grep -v -e 'cyfr://' -e '[█▀▄]' "$WORK/rotate.log" | tail -n 30)"
+another_link() { local now; now="$(held_link)" && [ -n "$now" ] && [ "$now" != "$link" ]; }
+await "cyfrd to hold another link" 90 another_link
+link="$(held_link)"
+wait "$follows" || fail "bob's device was told no new link"
+[ "$(json "$(tail -n 1 "$WORK/follow.out")" link)" = "$link" ] || fail "bob's device was told another link than the one the home has now"
+for says in "1 computer has the new link." "1 computer was off and has no other way to CYFR: open the new link in the CYFR app there."; do
+  grep -qxF -- "$says" "$WORK/rotate.log" || fail "cyfr access link rotate does not say: $says"
+done
+ok "bob's device, which was connected, heard the new link before the old one ended, and the command says so, and that alice's was off"
+both unlisted
+was="$HOSTPORT"
+tunnel_host "$link"
+[ "$HOSTPORT" = "$was" ] || fail "by its new link the CYFR has another name than it had"
+printf '%s\n' "$link" >"$WORK/link.txt"
+both again
+both reaches within=60
+both_used
+its_own "$FAR" alice
+its_own "$NEAR" bob
+
+step "direct: between routers that keep a port a direct path opens, and a connection outlives the relay"
+PORTS=kept
+street up -d --no-deps --force-recreate near-router far-router >"$WORK/routers.log" 2>&1 || fail "the routers were not changed: $(tail -n 20 "$WORK/routers.log")"
+await "the router of the server's house" 30 routes near-router
+await "the router of the other house" 30 routes far-router
+# A new router knows nothing of the link's connection to the relay, which the
+# link's library gives up once nothing came by it for two minutes at the most.
+ask "$FAR" reaches name=alice within=150
+ask "$FAR" holds name=alice for=20
+docker network disconnect "${RUN}-street_street" "$standin" || fail "the relay was not taken from the street"
+ask "$FAR" held name=alice goes=on
+docker network connect --ip "$RELAY" "${RUN}-street_street" "$standin" || fail "the relay was not put back"
+ask "$FAR" reaches name=alice within=60
 
 step "kept: with a second region on offer, the link service started again, then made again, keeps its region and its link"
 : >"$WORK/relay/next"
-maps="$(compose logs --no-log-prefix standin | grep -c ' next$' || true)"
+maps="$(street logs --no-log-prefix standin | grep -c ' next$' || true)"
 same_link() {
   await "cyfrd to hold a link again after $1" 90 link_held
   [ "$(held_link)" = "$link" ] || fail "after $1 cyfrd holds another link than the one it held before"
@@ -570,9 +780,18 @@ serves_anew() { [ "$(starts)" -ge 1 ]; }
 await "the new link container to serve" 90 serves_anew
 same_link "a new container of the link service"
 ok "made again with its volume kept, the link service serves on relay region $REGION, and cyfrd holds the link it held before"
-offered="$(compose logs --no-log-prefix standin | grep -c ' next$' || true)"
+offered="$(street logs --no-log-prefix standin | grep -c ' next$' || true)"
 [ "$offered" -ge $((maps + 2)) ] || fail "the stand-in served its second map to $((offered - maps)) start(s) of the link, not both"
 ok "both starts were served the map a start that chooses its region would have taken region $NEXT from"
+before="$(starts)"
+: >"$WORK/relay/away"
+compose restart link >"$WORK/away.log" 2>&1 || fail "the link service did not start again: $(tail -n 20 "$WORK/away.log")"
+await "the link service to serve while tailcat.dev gives no map" 90 started_again
+same_link "a start that was given no map"
+rm "$WORK/relay/away"
+street logs --no-log-prefix standin | grep -qx away || fail "the stand-in was asked for no map while it gave none"
+LOGGED='the service runs by the one kept in /var/lib/cyfr-link/relays.json$' logged compose logs --no-log-prefix link || fail "the link service does not say that it runs by the map it kept"
+ok "given no map, the link service serves by the one it kept, on relay region $REGION, and cyfrd holds the link it held before"
 
 step "restored: a snapshot carries the region, and a restore where the link's volume is gone keeps the link"
 cyfr_cli backup </dev/null >"$WORK/backup.log" 2>&1 || fail "cyfr backup failed: $(tail -n 30 "$WORK/backup.log")"

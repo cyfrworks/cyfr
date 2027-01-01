@@ -530,6 +530,23 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   assert.match(dialog.textContent, /That was done.*Backup script may stand in Settings → Chats already, with a token that nobody was shown\./);
   assert.doesNotMatch(dialog.textContent, /not done/);
   assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close", "Start again"]);
+  // What is shown once stands over no lock of the desktop app's: that it was made is said in its place, and where to end it.
+  const message = "It was taken away when this computer locked.";
+  const locked = { refusal: { class: "conflict", reason: "shown_no_more", message, stage: "surface" } } as const;
+  for (const [op, args, title, says, keys] of [
+    ["channel.create", { label: "Backup script" }, "A token for “Backup script” was made", `${message} It is shown no more. End it in Settings, under Chats, and make another.`, ["Close", "Make another"]],
+    ["channel.pair", {}, "The pairing code was taken away", `${message} Start again to get another.`, ["Close", "Start again"]],
+    ["invitation.create", { label: "Sam" }, "A link for “Sam” was made", `${message} Take it back in Settings, under People, then make another.`, ["Close"]],
+  ] as const) {
+    forms.done({ op, args, idem: "k" }, locked);
+    assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, title);
+    assert.ok(dialog.textContent.includes(says), dialog.textContent);
+    assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), keys);
+  }
+  // A code that is there says how long it works.
+  const until = new Date(2027, 0, 1, 14, 32).getTime();
+  forms.done({ op: "channel.pair", args: {}, idem: "k" }, { ok: { unpaired: { channel: "std_1", code: "PAIR-4729", expires_at: until } } });
+  assert.match(dialog.textContent, /Send this code to your bot.*PAIR-4729.*It works for ten minutes, until 14:32\./);
   // Nor is an account's sign-in.
   forms.done({ op: "vault.authorize", args: { revision: 1 }, idem: "k" }, lost);
   dialog.querySelectorAll("button")[1]?.click();
@@ -746,12 +763,12 @@ test("the token of a script is copied by a key, and a pairing's code has none", 
 });
 
 test("an invitation's link is shown once with what limits it, is copied by a key, and says so where nobody else can open it", async () => {
-  const { forms, dialog, clipboard, button } = forms_();
+  const { forms, dialog, clipboard, button, answer } = forms_();
   const code = "c".repeat(43);
   // It works until a day that is said as its reader's own calendar has it, wherever they are.
   const until = new Date(2027, 0, 6, 12).getTime();
   const invited = { ok: { invited: { invitation: "inv_1", code, expires_at: until } } };
-  const says = () => dialog.querySelectorAll("h2, p").map((made) => made.textContent).filter(Boolean);
+  const says = () => dialog.querySelectorAll("h2, p").filter((made) => !made.hidden).map((made) => made.textContent).filter(Boolean);
   const one = "It lets in one person: whoever signs in with it first. Anyone who has the link can use it, so send it to them privately.";
   forms.done({ op: "invitation.create", args: {}, idem: "" }, invited);
   const link = `https://home.example/invite#${code}`;
@@ -779,16 +796,23 @@ test("an invitation's link is shown once with what limits it, is copied by a key
   clipboard.holds = undefined;
   forms.end();
 
-  // Made at an address that only this computer answers at, the link opens for nobody else: the dialog says so.
-  const local = "This address opens on this computer alone, and so does the link. Whoever runs this CYFR chooses with “cyfr access” how others reach it. Make the invitation at the address it has then.";
-  for (const [origin, warned] of [["http://localhost:4000", true], ["http://home.localhost:4000", true], ["http://a.b.localhost", true], ["http://127.0.0.1:4000", true], ["http://127.8.9.1", true], ["http://[::1]:4000", true], ["https://localhost.example", false], ["https://notlocalhost", false], ["http://128.0.0.1", false]] as const) {
+  // Made at an address that leads whoever opens it to their own computer, as the one by a private link does too, the link opens for nobody else: the dialog says so.
+  const local = "The link opens for nobody you send it to. “cyfr access” gives this CYFR an address that others reach.";
+  for (const [origin, warned] of [["http://localhost:4000", true], ["http://home.localhost:4000", true], ["http://a.b.localhost", true], ["http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000", true], ["http://h-abc.localhost:4000", true], ["http://h-abcdefghijklmn23.a.localhost", true], ["http://127.0.0.1:4000", true], ["http://127.8.9.1", true], ["http://[::1]:4000", true], ["https://localhost.example", false], ["https://notlocalhost", false], ["http://128.0.0.1", false]] as const) {
     (globalThis as Json).location = { origin };
     forms.done({ op: "invitation.create", args: {}, idem: "" }, invited);
     assert.equal(says().at(-1) === local, warned, origin);
     forms.end();
-    // It is said before the link is made as well.
+    // It is said before the link is made as well, once the home has said that it has no other.
     void forms.invite();
+    assert.equal(says().includes(local), false, origin);
+    if (warned) await answer({ ok: { ways: { app: false } } });
     assert.equal(says().includes(local), warned, origin);
+    forms.end();
+    // Where it has one, the link opens for whoever gets it, wherever it is made.
+    void forms.invite();
+    if (warned) await answer({ ok: { ways: { app: true } } });
+    assert.equal(says().includes(local), false, origin);
     forms.end();
   }
   // An invitation whose answer has no code shows nothing.

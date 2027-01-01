@@ -16,8 +16,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,6 +30,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/tailscale/tailcat"
+	"go4.org/mem"
 	"tailscale.com/derp/derpserver"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/net/stun/stuntest"
@@ -35,6 +38,7 @@ import (
 	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
 	"tailscale.com/types/nettype"
+	"tailscale.com/wgengine"
 )
 
 const testPort = 4000
@@ -118,21 +122,38 @@ func TestServiceAdmitsListedKeysAlone(t *testing.T) {
 		t.Errorf("the control channel opened with %v", open)
 	}
 	if len(r.ep.got) == 0 || r.ep.got[0].Type != "link" {
-		t.Fatalf("the first message was not the link: %v", r.ep.got)
+		t.Fatalf("the first message was not where the tunnel is: %v", r.ep.got)
 	}
-	l, err := ParseLink(r.ep.got[0].Text)
-	if err != nil || l.Role != Reach || l.Port != testPort || l.Tailcat != r.svc.srv.TailcatAddr() {
-		t.Errorf("the link %q reads as %+v, %v", r.ep.got[0].Text, l, err)
+	address := r.ep.got[0].Address
+	if r.ep.got[0].Port != testPort || address != string(r.svc.srv.TailcatAddr()) {
+		t.Errorf("the tunnel is told to be at %q, port %d", address, r.ep.got[0].Port)
+	}
+	l, err := ParseLink(Link{Port: testPort, Tailcat: tailcat.Addr(address), Home: HomeKey{7}}.String())
+	if err != nil || l.Public() != Public(r.cfg.Key.Public().Raw32()) {
+		t.Errorf("the link of %q reads as %+v, %v", address, l, err)
 	}
 	for _, m := range r.ep.raw {
 		strict(t, m)
+	}
+	// Whoever has the link of a CYFR reckons its next one by the key it is about
+	// to have, and that is the one it then gives.
+	other, err := Mint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := l.Moved(other)
+	if err != nil || string(before) == address {
+		t.Fatalf("with another key the tunnel is at %q, %v", before, err)
+	}
+	if now, err := (Link{Tailcat: before}).Moved(r.keyText); err != nil || string(now) != address {
+		t.Errorf("with this key it is reckoned at %q, %v, and is at %q", now, err, address)
 	}
 	private, psk, _ := ParseKey(r.keyText)
 	logs := r.logs.String()
 	if logs == "" {
 		t.Error("the service logged nothing")
 	}
-	for _, secret := range []string{r.secret, fmt.Sprintf("%x", private), fmt.Sprintf("%x", psk), string(l.Tailcat)} {
+	for _, secret := range []string{r.secret, fmt.Sprintf("%x", private), fmt.Sprintf("%x", psk), address} {
 		if strings.Contains(logs, secret) {
 			t.Errorf("the log holds a secret:\n%s", logs)
 		}
@@ -243,12 +264,8 @@ func TestServiceDrop(t *testing.T) {
 	open := r.dial(t, c)
 	fmt.Fprintf(open, "GET /before HTTP/1.1\r\nHost: %s\r\n\r\n", r.host())
 	readBody(t, open)
-	r.ep.await(t, "peers naming the client", func() bool { return r.ep.lastPeersHas(hexKey(c.PublicKey())) })
 	asked := r.ep.askedCount(hexKey(c.PublicKey()))
-
-	r.ep.list()
-	r.ep.send(t, endpointMessage{Type: "drop", Key: hexKey(c.PublicKey())})
-	r.ep.await(t, "peers without the client", func() bool { return !r.ep.lastPeersHas(hexKey(c.PublicKey())) })
+	r.drops(t, c.PublicKey())
 
 	fmt.Fprintf(open, "GET /after HTTP/1.1\r\nHost: %s\r\n\r\n", r.host())
 	open.SetReadDeadline(time.Now().Add(3 * time.Second))
@@ -287,6 +304,126 @@ func TestServiceDrop(t *testing.T) {
 	if len(r.ep.requests) != 1 {
 		t.Errorf("the endpoint saw %v; want the one request before the drop", r.ep.requests)
 	}
+}
+
+// Whoever is let in is told where the service is as the relay sees it, and no
+// address that this computer has on its own networks.
+func TestTheServiceNamesNoAddressOfItsOwn(t *testing.T) {
+	t.Parallel()
+	r := start(t, realClock{})
+	c := r.client(t, key.NewNode())
+	r.ep.list(c.PublicKey())
+	r.admitted(t, c)
+	own := map[netip.Addr]bool{}
+	nets, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range nets {
+		if at := netip.MustParsePrefix(at.String()).Addr(); !at.IsLoopback() {
+			own[at.WithZone("")] = true
+		}
+	}
+	if len(own) == 0 {
+		t.Skip("this computer is on no network")
+	}
+	// The relay here is on this computer, and so is what it sees.
+	waitUntil(t, "the service to know where it is", func() bool { return len(r.svc.srv.Status().Self.Addrs) > 0 })
+	for _, at := range r.svc.srv.Status().Self.Addrs {
+		if is := netip.MustParseAddrPort(at).Addr().WithZone(""); own[is] || !is.IsLoopback() {
+			t.Errorf("the service names %s", at)
+		}
+	}
+}
+
+// Who was dropped and is let in again is spoken to directly as before: once a
+// direct path stands, the relay may go.
+func TestADroppedPeerLetInAgainNeedsNoRelay(t *testing.T) {
+	t.Parallel()
+	clk := newFakeClock()
+	r := start(t, clk)
+	k := key.NewNode()
+	direct := func(c *tailcat.Client) {
+		r.ep.list(c.PublicKey())
+		r.admitted(t, c)
+		waitUntil(t, "a direct path to the client", func() bool {
+			is := r.svc.srv.Status().Peer[c.PublicKey()]
+			return r.served(c) && is != nil && is.CurAddr != ""
+		})
+	}
+	before := r.client(t, k)
+	direct(before)
+	before.Close()
+	r.drops(t, k.Public())
+	clk.Advance(partingWithin)
+	clk.Advance(RefusalMemory)
+
+	again := r.client(t, k)
+	direct(again)
+	r.noRelay()
+	waitUntil(t, "an answer without the relay", func() bool { return r.served(again) })
+}
+
+// The device looks up who a computer is as that first shakes hands, and enters
+// it after that. Where the tunnel is cut between the two, what was entered goes
+// with the next look at who is there.
+func TestACutAsTheDeviceEntersAPeerLeavesNothingBehind(t *testing.T) {
+	t.Parallel()
+	clk := newFakeClock()
+	r := start(t, clk)
+	c := r.client(t, key.NewNode())
+	k := c.PublicKey()
+	engine := engineOf(r.svc.srv)
+	isIn := func() bool { _, is := engine.PeerByKey(k); return is }
+	looked, enters := make(chan struct{}), make(chan struct{})
+	wait := sync.OnceFunc(func() { close(looked); <-enters })
+	afterLookup(engine, func(of key.NodePublic) {
+		if of == k {
+			wait()
+		}
+	})
+	r.ep.list(k)
+	r.admitted(t, c)
+	go r.served(c)
+	select {
+	case <-looked:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the device looked nobody up")
+	}
+	r.drops(t, k)
+	clk.Advance(partingWithin)
+	if r.holds(c) || isIn() {
+		t.Fatal("the tunnel stands after the cut")
+	}
+	// It is entered at once, and the next look may have it out as soon.
+	close(enters)
+	time.Sleep(300 * time.Millisecond)
+	waitUntil(t, "the device to have it no more", func() bool {
+		clk.Advance(peersPoll)
+		time.Sleep(10 * time.Millisecond)
+		return !isIn()
+	})
+}
+
+// afterLookup has the WireGuard device of engine call then between its lookup of
+// a computer that it finds and its entry.
+func afterLookup(engine wgengine.Engine, then func(key.NodePublic)) {
+	field := func(of reflect.Value, name string) reflect.Value {
+		f := of.FieldByName(name)
+		return reflect.NewAt(f.Type(), f.Addr().UnsafePointer()).Elem()
+	}
+	device := field(reflect.ValueOf(engine).Elem(), "wgdev")
+	lookup := reflect.ValueOf(field(field(device.Elem(), "peers"), "lookupFunc").Interface())
+	waits := reflect.MakeFunc(lookup.Type(), func(args []reflect.Value) []reflect.Value {
+		found := lookup.Call(args)
+		if found[1].Bool() {
+			var of [32]byte
+			reflect.Copy(reflect.ValueOf(of[:]), args[0])
+			then(key.NodePublicFromRaw32(mem.B(of[:])))
+		}
+		return found
+	})
+	device.MethodByName("SetPeerLookupFunc").Call([]reflect.Value{waits})
 }
 
 // What the endpoint takes of the service is shared out by the number it says,
@@ -735,7 +872,7 @@ func TestServiceAskLimits(t *testing.T) {
 // Every refusal of the environment names the variable and never the
 // value given; a minted key and a full environment are read.
 func TestConfigFromEnv(t *testing.T) {
-	keyText, _, err := Mint()
+	keyText, err := Mint()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -796,6 +933,7 @@ type rig struct {
 	ep      *endpoint
 	secret  string
 	keyText string
+	noRelay func()
 	logs    *syncBuffer
 }
 
@@ -813,18 +951,18 @@ func start(t *testing.T, clk clock) *rig {
 // relay region 1 with no region file, and its endpoint made.
 func startWith(t *testing.T, clk clock, prepare func(*rig)) *rig {
 	t.Helper()
-	dm := relay(t)
+	dm, noRelay := relay(t)
 	dir, err := os.MkdirTemp("", "link")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	socket := filepath.Join(dir, "endpoint.sock")
-	keyText, _, err := Mint()
+	keyText, err := Mint()
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &rig{secret: strings.Repeat("5e", 32), keyText: keyText, logs: &syncBuffer{}}
+	r := &rig{secret: strings.Repeat("5e", 32), keyText: keyText, logs: &syncBuffer{}, noRelay: noRelay}
 	r.ep = newEndpoint(r.secret)
 
 	r.cfg, err = ConfigFromEnv(env(map[string]string{KeyVar: keyText, SecretVar: r.secret, SocketVar: socket, PortVar: fmt.Sprint(testPort)}, nil))
@@ -860,17 +998,13 @@ func startWith(t *testing.T, clk clock, prepare func(*rig)) *rig {
 
 // host is the Host a peer's browser sends: the server's private address.
 func (r *rig) host() string {
-	return strings.TrimPrefix(Public(r.cfg.Key.Public().Raw32()).Address(testPort), "http://")
+	return strings.TrimPrefix(HomeKey{7}.Address(testPort), "http://")
 }
 
-// client is a tailcat client of the rig's server, made from its link.
+// client is a tailcat client of the rig's server.
 func (r *rig) client(t *testing.T, k key.NodePrivate) *tailcat.Client {
 	t.Helper()
-	l, err := ParseLink(r.svc.Link())
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := &tailcat.Client{Server: l.Tailcat, Key: k, Logf: logger.Discard}
+	c := &tailcat.Client{Server: r.svc.Address(), Key: k, Logf: logger.Discard}
 	t.Cleanup(func() { c.Close() })
 	return c
 }
@@ -899,6 +1033,17 @@ func (r *rig) dial(t *testing.T, c *tailcat.Client) net.Conn {
 	}
 	t.Cleanup(func() { conn.Close() })
 	return conn
+}
+
+// drops has the endpoint list nobody any more and say that k is dropped, and
+// waits until the service has taken that: k's second runs by then. The peers are
+// without k before the service first named it, too, so that is waited for first.
+func (r *rig) drops(t *testing.T, k key.NodePublic) {
+	t.Helper()
+	r.ep.await(t, "peers naming the client", func() bool { return r.ep.lastPeersHas(hexKey(k)) })
+	r.ep.list()
+	r.ep.send(t, endpointMessage{Type: "drop", Key: hexKey(k)})
+	r.ep.await(t, "peers without the client", func() bool { return !r.ep.lastPeersHas(hexKey(k)) })
 }
 
 // holds is whether the tailcat server still carries c's packets.
@@ -967,7 +1112,7 @@ func isTimeout(err error) bool {
 // because this map is the only one the service and its clients are given:
 // the service fetches none, and this build compiles in neither captive
 // portal detection nor a port mapper.
-func relay(t *testing.T) *tailcfg.DERPMap {
+func relay(t *testing.T) (_ *tailcfg.DERPMap, ends func()) {
 	t.Helper()
 	d := derpserver.New(key.NewNode(), logger.Discard)
 	srv := httptest.NewUnstartedServer(derpserver.Handler(d))
@@ -975,19 +1120,20 @@ func relay(t *testing.T) *tailcfg.DERPMap {
 	srv.Config.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){}
 	srv.StartTLS()
 	stun, stunDone := stuntest.ServeWithPacketListener(t, nettype.Std{})
-	t.Cleanup(func() {
+	ends = sync.OnceFunc(func() {
 		srv.CloseClientConnections()
 		srv.Close()
 		d.Close()
 		stunDone()
 	})
+	t.Cleanup(ends)
 	return &tailcfg.DERPMap{Regions: map[tailcfg.DERPRegionID]*tailcfg.DERPRegion{
 		1: {RegionID: 1, RegionCode: "test", Nodes: []*tailcfg.DERPNode{{
 			Name: "t1", RegionID: 1, HostName: "127.0.0.1", IPv4: "127.0.0.1", IPv6: "none",
 			STUNPort: stun.Port, DERPPort: srv.Listener.Addr().(*net.TCPAddr).Port,
 			InsecureForTests: true, STUNTestIP: "127.0.0.1",
 		}}},
-	}}
+	}}, ends
 }
 
 // endpoint is a stub of the server's tunnel listener: it answers admits
@@ -1021,11 +1167,12 @@ type endpoint struct {
 }
 
 type endpointSeen struct {
-	Type  string   `json:"type"`
-	Text  string   `json:"text"`
-	Key   string   `json:"key"`
-	Keys  []string `json:"keys"`
-	Paths []string `json:"paths"`
+	Type    string   `json:"type"`
+	Port    int      `json:"port"`
+	Address string   `json:"address"`
+	Key     string   `json:"key"`
+	Keys    []string `json:"keys"`
+	Paths   []string `json:"paths"`
 }
 
 type forwarded struct{ host, path string }

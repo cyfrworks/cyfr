@@ -9,7 +9,10 @@ go 1.27.5
 
 require (
 	github.com/coder/websocket v1.8.17
+	github.com/google/nftables v0.3.0
+	github.com/jsimonetti/rtnetlink v1.4.2
 	github.com/tailscale/tailcat v0.8.0
+	golang.org/x/sys v0.51.0
 	tailscale.com v1.106.8
 )
 
@@ -39,7 +42,6 @@ require (
 	github.com/hdevalence/ed25519consensus v0.2.0 // indirect
 	github.com/huin/goupnp v1.3.1 // indirect
 	github.com/insomniacslk/dhcp v0.0.0-20261014062924-c6bb46ad3f3a // indirect
-	github.com/jsimonetti/rtnetlink v1.4.2 // indirect
 	github.com/kamstrup/intmap v0.5.2 // indirect
 	github.com/klauspost/compress v1.20.5 // indirect
 	github.com/kr/fs v0.1.0 // indirect
@@ -66,7 +68,6 @@ require (
 	golang.org/x/exp/typeparams v0.0.0-20261204235906-32bfc6760be1 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/term v0.49.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/time v0.16.0 // indirect

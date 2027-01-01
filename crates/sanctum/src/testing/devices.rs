@@ -5,7 +5,10 @@
 //! account's log comes to list it or to list it no more.
 
 use arca::Lane;
+use prima::device::came::{Came, READS};
+use prima::device::hello;
 use prima::device::proof::{Binding, Challenge, Proof};
+use prima::device::whose::{self, HomeKey, MOST_MS, NotIts, Question, Statement};
 use prima::device::wire::{Admission, Hello, Holder};
 use prima::device::{Id, Signer as _};
 use prima::digest::Digest;
@@ -13,14 +16,16 @@ use prima::identity::grammar::Home;
 use prima::identity::sign_in::{DeviceAnswer, Request};
 use prima::identity::{Change, Entry, Identifier, Key, Signature, Signer};
 use prima::json;
-use prima::{Ingress, PersonId, Refusal};
+use prima::link::{PeerKey, private_address};
+use prima::teller::{Answer, Job};
+use prima::{Ingress, PersonId, Refusal, b64};
 
 use super::account::{Account, hash_of, seed};
 use super::{HOME, SESSION_MS};
 use crate::Sanctum;
 use crate::devices::Connection;
 use crate::gate::{Caller, PersonCaller};
-use crate::people::{Signs, held_of};
+use crate::people::{Curves, Signs, held_of};
 use crate::rows::{DeviceRow, DeviceState};
 
 /// Puts the device of `account` in the rows as one of `person`'s that
@@ -61,6 +66,7 @@ pub async fn has_device(
             suspended: false,
             unread: false,
             at: now,
+            ended_by: None,
         })?;
         if let Some(connection) = connection.filter(|_| state == DeviceState::Admitted) {
             core.connections.begin(tx, connection);
@@ -83,6 +89,44 @@ pub fn connected(person: PersonId, account: &Account) -> PersonCaller {
         session: None,
         device: Some(Connection::of(key, home, until)),
     }
+}
+
+/// The key that every test's home is known by, which its teller alone has.
+fn lasting() -> ed25519_dalek::SigningKey {
+    let seed = Digest::of(b"the key that a test's home is known by");
+    ed25519_dalek::SigningKey::from_bytes(seed.as_bytes())
+}
+
+/// The public half of it.
+pub fn home_key() -> HomeKey {
+    HomeKey::of(lasting().verifying_key().to_bytes())
+}
+
+/// Whether `answer` is a test's home's to `question` at `now`, as a device that
+/// knows the home holds it.
+pub fn is_shown(answer: &whose::Answer, question: &Question, now: u64) -> Result<(), NotIts> {
+    answer.is_of(&home_key(), question, now, &Curves)
+}
+
+/// The address a test's home has by its link.
+pub fn linked() -> String {
+    private_address(&home_key(), std::num::NonZeroU16::new(4000).unwrap())
+}
+
+/// The teller's word at `now` for the key that `job` names, where it asks for
+/// one.
+pub fn vouched(job: &Job, now: u64) -> Option<Answer> {
+    let Job::Vouch { key, .. } = job else {
+        return None;
+    };
+    let key = b64::decode_url(key)?.try_into().ok()?;
+    let until = now + MOST_MS;
+    let statement = Statement::make(key, until, &Signs(&lasting()));
+    Some(Answer::Vouched {
+        home_key: home_key().to_string(),
+        until,
+        sig: b64::encode_url(statement.sig()),
+    })
 }
 
 impl Account {
@@ -108,15 +152,19 @@ impl Account {
             holder: Holder::Software,
             display_name: name.to_owned(),
             admission,
+            reads: READS,
         }
     }
 
-    /// What its device answers a sign-in with.
-    pub fn device_answers(&self, request: &Request) -> DeviceAnswer {
+    /// What its device answers that is asked to sign in as it says hello, and
+    /// came by the installation `peer` or by none.
+    pub fn device_answers(&self, request: &Request, peer: Option<PeerKey>) -> DeviceAnswer {
+        let came = Came::to(&request.audience, peer, READS).expect("it came so");
+        let signed = hello::signing_bytes(request, &came);
         DeviceAnswer {
             challenge: request.challenge,
             kid: self.device_kid(),
-            signature: Signs(&self.device).sign(request.digest().as_bytes()),
+            signature: Signs(&self.device).sign(signed.as_bytes()),
         }
     }
 

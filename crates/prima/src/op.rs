@@ -204,8 +204,6 @@ pub enum Fresh {
     CredentialSharing,
     /// Erasing an archived athanor, or what it keeps on disk.
     DiskRemoval,
-    /// Letting a device back in.
-    PairingReadmission,
     /// Removing a device.
     PairingRevocation,
     /// Making a person an administrator of the home.
@@ -220,6 +218,8 @@ pub enum Fresh {
     RegistryChoice,
     /// Giving back what a declared restore suspended.
     RestoreReenable,
+    /// Signing out another place of one's own.
+    SessionRevocation,
 }
 
 impl Fresh {
@@ -230,7 +230,6 @@ impl Fresh {
         Self::CredentialIssuance,
         Self::CredentialSharing,
         Self::DiskRemoval,
-        Self::PairingReadmission,
         Self::PairingRevocation,
         Self::PlatformAdminMarking,
         Self::ProgramDefinition,
@@ -238,6 +237,7 @@ impl Fresh {
         Self::QuestionAlwaysAny,
         Self::RegistryChoice,
         Self::RestoreReenable,
+        Self::SessionRevocation,
     ];
 
     /// The word a catalog file and a signed record name the row by.
@@ -248,7 +248,6 @@ impl Fresh {
             Self::CredentialIssuance => "credential_issuance",
             Self::CredentialSharing => "credential_sharing",
             Self::DiskRemoval => "disk_removal",
-            Self::PairingReadmission => "pairing_readmission",
             Self::PairingRevocation => "pairing_revocation",
             Self::PlatformAdminMarking => "platform_admin_marking",
             Self::ProgramDefinition => "program_definition",
@@ -256,6 +255,7 @@ impl Fresh {
             Self::QuestionAlwaysAny => "question_always_any",
             Self::RegistryChoice => "registry_choice",
             Self::RestoreReenable => "restore_reenable",
+            Self::SessionRevocation => "session_revocation",
         }
     }
 

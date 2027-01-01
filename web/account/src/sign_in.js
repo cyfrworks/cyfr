@@ -15,11 +15,13 @@ export const PROTOCOL = "cyfr-sign-in/v1"
 export const CHALLENGE_BYTES = 32
 export const MAX_FRAGMENT_BYTES = 32768
 
-const REQUIRED = ["protocol", "purpose", "audience", "challenge", "expires_at", "return"]
-const BY_PURPOSE = {sign_in: [], confirm: ["subject"]}
+const REQUIRED = ["protocol", "purpose", "audience", "challenge", "expires_at"]
+// That a device is let in has no return: the answer goes to the app on that computer.
+const BY_PURPOSE = {sign_in: ["return"], confirm: ["return", "subject"], let_in: ["kid"]}
 // What a confirm request may carry: the confirmation's record, whose
-// digest is its subject, and its title.
-const OPTIONAL = {sign_in: [], confirm: ["record", "title"]}
+// digest is its subject, and its title. And what one that lets a device in
+// says of one that was removed there, and of no other.
+const OPTIONAL = {sign_in: [], confirm: ["record", "title"], let_in: ["removed"]}
 const MAX_TITLE_BYTES = 255
 
 /**
@@ -35,6 +37,11 @@ export function readRequest(map) {
   check(map, "audience", isHome)
   binary(map, "challenge", CHALLENGE_BYTES)
   check(map, "expires_at", isMs)
+  if (map.purpose === "let_in") {
+    check(map, "kid", isDigest)
+    if (Object.hasOwn(map, "removed")) check(map, "removed", (value) => value === true)
+    return map
+  }
   check(map, "return", (value) => isDirectoryUrl(value) && directoryOrigin(value).origin === map.audience)
   if (Object.hasOwn(map, "subject")) check(map, "subject", isDigest)
   if (Object.hasOwn(map, "record")) check(map, "record", isObject)
@@ -55,13 +62,15 @@ export function isText(value) {
  * program"), with nothing behind it that somebody named; and `facts`, each
  * `[label, lines]`.
  * Every value is the record's, which the request beside it can neither
- * change, add to nor hide. Resolves to null for a request that carries no
- * record, as a CYFR older than its carriage sends it; throws
- * `invalid_field` (record) for a record whose digest is not the request's
- * subject or whose resource or facts do not read, which nothing may sign.
+ * change, add to nor hide. Resolves to null for a sign-in, which changes
+ * nothing. Throws for a change that nothing may sign: `missing_field` (record)
+ * where the request does not say which it is, and `invalid_field` (record)
+ * where the record's digest is not the request's subject or its resource or
+ * facts do not read.
  */
 export async function named(request) {
-  if (request.purpose !== "confirm" || !Object.hasOwn(request, "record")) return null
+  if (request.purpose !== "confirm") return null
+  if (!Object.hasOwn(request, "record")) refuse("missing_field", {field: "record"})
   if ((await digestOf(utf8(jcs(request.record)))) !== request.subject) refuse("invalid_field", {field: "record"})
   const {preview} = request.record
   const facts = isObject(preview) ? factsOf(preview) : null
@@ -71,13 +80,6 @@ export async function named(request) {
   const unsaid = named.filter((on) => !facts.some(([, lines]) => lines.length === 1 && lines[0] === on))
   return {what: request.title, facts: [...facts, ...unsaid.map((on) => ["On", [on]])]}
 }
-
-// A CYFR's private address (Prima's link names it), which its own computer
-// alone reaches it at and no person ever typed.
-const PRIVATE = /^http:\/\/h-[a-z2-7]{16}\.localhost(?::[0-9]+)?$/
-
-/** What a person calls the CYFR at `audience`: its address, or that it is on their own computer at a private one. */
-export const cyfrAt = (audience) => (PRIVATE.test(audience) ? "your CYFR on this computer" : audience)
 
 // A preview's facts (crates/prima/src/confirm.rs): the CYFR
 // where the change was asked, then each detail by the labels the preview carries and in their order, or
@@ -89,7 +91,7 @@ function factsOf({athanor, home, details = {}, labels}) {
   const pairs = labels === undefined ? names.map((name) => [name, name]) : labels
   if (!Array.isArray(pairs) || !pairs.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every(isText))) return null
   if (JSON.stringify(pairs.map(([name]) => name).sort()) !== JSON.stringify(names)) return null
-  const facts = [["CYFR", cyfrAt(home)], ...pairs.map(([name, label]) => [label, details[name]])].map(([label, value]) => [label, [value].flat()])
+  const facts = [["CYFR", home], ...pairs.map(([name, label]) => [label, details[name]])].map(([label, value]) => [label, [value].flat()])
   return facts.every(([, lines]) => lines.every(isText)) ? facts : null
 }
 

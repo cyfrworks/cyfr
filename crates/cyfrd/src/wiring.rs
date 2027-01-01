@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use aqua::Aqua;
 use aqua::seed::Shipped as OfAqua;
+use aqua::{Aqua, Unexplained};
 use aqua_memory::AquaMemory;
 use arca::{Head, Parked, SeenTo, Store, StoreError, WallTime};
 use bridge_discord::Discord;
@@ -27,7 +27,7 @@ use prima::identity::grammar::Home as Address;
 use prima::task::{Exit, Tasks, Token};
 use prima::{Reason, Refusal};
 use sanctum::{
-    Custody, Followed, Foundation, Freshness, Notice, Ports, Sanctum, Unfollowed, Witness,
+    Custody, Followed, Foundation, Freshness, Notice, Opened, Ports, Sanctum, Unfollowed, Witness,
 };
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep};
@@ -53,6 +53,7 @@ use crate::scope::{Policy, Scope, work};
 pub(crate) struct Prepared {
     directory: PinnedDirectory,
     freshness: Freshness,
+    ways: Opened,
     /// What the release ships, where one is given: entries, and of Aqua.
     seed: Option<(Vec<Shipped>, OfAqua)>,
     locus: Option<LocusEndpoint>,
@@ -103,6 +104,7 @@ impl Prepared {
         Ok(Self {
             directory: PinnedDirectory::new(d.directory.clone(), &d.directory_roots)?,
             freshness: d.freshness,
+            ways: std::mem::take(&mut d.ways),
             seed: seed.map_err(|why: Refusal| wrong("seed", &why))?,
             bridges: vec![
                 Box::new(Telegram::new(telegram)),
@@ -221,6 +223,7 @@ pub(crate) fn home(
         freshness: prepared.freshness,
         custody,
         chats,
+        ways: prepared.ways,
         witness,
         tasks: tasks.clone(),
     }));
@@ -381,6 +384,48 @@ async fn leaves(mut unsigned: watch::Receiver<Vec<Address>>, token: Token) -> Ex
         tokio::select! {
             () = token.cancelled() => return Exit::Done,
             changed = unsigned.changed() => if changed.is_err() {
+                return Exit::Done;
+            }
+        }
+    }
+}
+
+/// A line for each reason that `now` counts twice as many turns by as were told
+/// of before, which `said` keeps: the first at once, and however many there are,
+/// few lines.
+pub(crate) fn unexplained(now: &Unexplained, said: &mut Unexplained) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (why, &count) in now {
+        let before = said.entry(why.clone()).or_default();
+        if count > *before && count >= *before * 2 {
+            *before = count;
+            let times = if count == 1 { "once" } else { "times" };
+            let many = if count == 1 {
+                String::new()
+            } else {
+                format!("{count} ")
+            };
+            lines.push(format!(
+                "an Aqua could not answer, for a reason that its person is not told: {why} \
+                 ({many}{times} since the home opened)"
+            ));
+        }
+    }
+    lines
+}
+
+/// Says why an Aqua could not answer where whoever asked is told only that
+/// nothing runs here or that something went wrong.
+async fn explains(mut told: watch::Receiver<Unexplained>, token: Token) -> Exit {
+    let mut said = Unexplained::new();
+    loop {
+        let now = told.borrow_and_update().clone();
+        for line in unexplained(&now, &mut said) {
+            eprintln!("cyfrd: {line}");
+        }
+        tokio::select! {
+            () = token.cancelled() => return Exit::Done,
+            changed = told.changed() => if changed.is_err() {
                 return Exit::Done;
             }
         }
@@ -584,6 +629,10 @@ impl Home {
         self.scopes.files.run("blobs", work(store, collects));
         let notices = self.sanctum.notices();
         self.scopes.files.run("notices", work(notices, notes));
+        let unexplained = self.aqua.unexplained();
+        self.scopes
+            .files
+            .run("unexplained", work(unexplained, explains));
         let unsigned = self.emissary.unsigned();
         self.scopes.files.run("unsigned", work(unsigned, leaves));
         let given_up = (self.sanctum.store().clone(), self.given_up.clone(), dumps);

@@ -12,7 +12,9 @@ use prima::identity::grammar::Home;
 use prima::json::Value;
 use serde::Serialize;
 
+use super::card::{AnsweredOn, Verdict};
 use super::form;
+use crate::outside::Wall;
 use crate::sync::State;
 use crate::system::port::{AccountFace, Why};
 use crate::wire::{Fields, Unfit, case, is_nothing, text};
@@ -32,8 +34,28 @@ pub struct Fact {
     pub untrusted: bool,
 }
 
-fn state_name<S: serde::Serializer>(state: &State, serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.serialize_str(state.name())
+fn state_name<S: serde::Serializer>(state: &Option<State>, to: S) -> Result<S::Ok, S::Error> {
+    match state {
+        Some(state) => to.serialize_str(state.name()),
+        None => to.serialize_none(),
+    }
+}
+
+/// What came of it that a person was to let this device in by their passkey.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Passkey {
+    /// Their account's page is open for that.
+    Opened {},
+    /// The system opened no browser.
+    NoBrowser {},
+    /// They did not in time.
+    Over {},
+    /// They used a passkey of another account than this app's, which the home was
+    /// told nothing of.
+    OtherAccount {},
+    /// The home did not take what they signed, and says why.
+    Refused { says: String },
 }
 
 /// What there is to say of a home beside how it is connected. The page has the
@@ -41,17 +63,34 @@ fn state_name<S: serde::Serializer>(state: &State, serializer: S) -> Result<S::O
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Note {
-    /// It waits for its person to let this device in, and says where they do.
+    /// It waits for its person to let this device in, by a passkey of theirs
+    /// (`HomesAct::Confirm`), and says why it waits. There it is listed with
+    /// `code`, which is the one of this device's key, as it is where it is let in
+    /// no more.
     Waits {
         says: String,
+        code: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        passkey: Option<Passkey>,
     },
     /// It cannot let this device in for now, and is asked again.
     Later {
         says: String,
     },
+    /// Nobody answers there. It is tried again.
+    Unreached {},
+    /// The service that its link goes through does not answer. It is tried
+    /// again.
+    Unrelayed {},
+    /// Somebody answers there, and this time the device did not come in. It
+    /// is tried again.
+    NotThisTime {},
     /// Nobody the system trusts vouches for who answers there. It is tried
     /// again.
     Untrusted {},
+    /// Whoever answers there does not show that it is this home. It is tried
+    /// again.
+    Another {},
     /// It says that it is at another address than the one it was added by. It
     /// is tried again.
     Elsewhere {
@@ -60,9 +99,12 @@ pub enum Note {
     /// It did not let this device in.
     Refused {
         says: String,
+        code: String,
     },
     /// It lets this device in no more.
-    Ended {},
+    Ended {
+        code: String,
+    },
     /// What answers there is no home.
     NoHome {},
     /// Its people have their accounts at another directory.
@@ -80,9 +122,19 @@ pub enum Note {
 impl Note {
     /// Whether it goes with the try it is of.
     pub(crate) fn is_for_now(&self) -> bool {
+        self.is_no_answer()
+            || matches!(
+                self,
+                Self::Later { .. } | Self::Untrusted {} | Self::Another {} | Self::Elsewhere { .. }
+            )
+    }
+
+    /// Whether it says that the home did not answer: a home that is known is
+    /// given a while before that is said of it.
+    pub(crate) fn is_no_answer(&self) -> bool {
         matches!(
             self,
-            Self::Later { .. } | Self::Untrusted {} | Self::Elsewhere { .. }
+            Self::Unreached {} | Self::Unrelayed {} | Self::NotThisTime {}
         )
     }
 }
@@ -93,14 +145,40 @@ pub struct HomeRow {
     pub home: String,
     pub name: String,
     pub origin: String,
-    #[serde(serialize_with = "state_name")]
-    pub state: State,
+    /// Whether it has no address but the name that its private link gives it, to
+    /// which no browser has a way.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub by_link: bool,
+    /// How it stands. None before it is gone to: the list of an account that
+    /// this app was not of is seen before any of its homes is.
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "state_name")]
+    pub state: Option<State>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<Note>,
     /// How many of its cards wait.
     pub waiting: usize,
     /// Whether it is the one the application shows.
     pub shown: bool,
+}
+
+/// The home that is gone to for the page that adds one: what it is called,
+/// and what came of the last try. Nothing of that while it is tried and
+/// there is nothing to say yet, and no home before it is known where a link
+/// leads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Going {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// As in a home's row.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub by_link: bool,
+    /// Whether an invitation goes with what was given.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub invited: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<Note>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -116,14 +194,14 @@ pub enum SignInPage {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         others: bool,
     },
-    /// The page is open at `accounts`, and shows this name and code.
-    Waiting {
+    /// The page is open at `accounts`.
+    Waiting { accounts: String },
+    /// Its person is back from there, and what they signed is on its way.
+    /// `waits` says what of `accounts` is waited for, where it does not come.
+    SigningIn {
         accounts: String,
-        name: String,
-        code: String,
-    },
-    ConfirmAccount {
-        account: AccountFace,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        waits: Option<String>,
     },
     Failed {
         why: String,
@@ -134,13 +212,26 @@ pub enum SignInPage {
     },
 }
 
+/// A card that is over: what it was called, why, what it was answered and where,
+/// and what is so still.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Over {
+    pub title: String,
+    pub why: Why,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<Verdict>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answered_on: Option<Box<AnsweredOn>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub undone: Option<String>,
+}
+
 /// What the host says of something that is over. It is only read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "notice", rename_all = "snake_case")]
 pub enum Notice {
-    /// The card that was asked is over, by its home's word: what it was
-    /// called, and why.
-    Card { title: String, why: Why },
+    /// The card that was asked is over, by its home's word.
+    Card(Box<Over>),
     /// An answer came to a card that was over by then: what the card was
     /// called, and what its home said became of it, in the home's own words.
     Late { title: String, says: String },
@@ -159,6 +250,12 @@ pub enum Notice {
     NotFinished,
     /// What the next start is to find could not be written. It is tried again.
     NotKept,
+    /// A sign-in came back that this app did not ask for, and was dropped. The
+    /// account service is at `accounts`, whose page lists its person's devices.
+    Unasked { accounts: String },
+    /// The program is this release since this start, and was an older one
+    /// before.
+    Updated { version: String },
 }
 
 /// What the host says of a newer release of the app.
@@ -169,31 +266,63 @@ pub enum UpdatePage {
     Asks {
         this: String,
         newer: String,
-        /// The homes of an older release than the newer one, by their names.
+        /// The homes of an older release than the newer one, by their names as
+        /// they are told apart.
         older: Vec<String>,
         /// Those that have not said of which they are.
         unknown: Vec<String>,
+        /// Those something is written for that is not sent, which is gone as
+        /// the app starts anew.
+        unsent: Vec<String>,
         /// Why it came to nothing before.
         why: Option<String>,
+        /// Where it stands what the newer one brings.
+        notes: String,
     },
     /// Closing it leaves everything as it was.
     Fetching { newer: String },
     /// The program ends by itself, and starts as the newer one.
     Installing { newer: String },
     /// It is on this computer, and is what CYFR signed. The system installs
-    /// it, by this command of its person's.
-    Fetched { newer: String, command: String },
+    /// it, by this command of its person's, which is on the clipboard where
+    /// they had it `copied`.
+    Fetched {
+        newer: String,
+        command: String,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        copied: bool,
+    },
+}
+
+/// What ends what its person wrote in a thread that is not sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Leaving {
+    Quit,
+    SignOut,
 }
 
 /// A page, from the host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "page", rename_all = "snake_case")]
 pub enum Page {
-    /// The homes of `account`, which is signed in.
+    /// The homes of `account`, which is signed in, and the one that is gone
+    /// to from this page, where there is one: the page is that home's then,
+    /// until it lets the device in or its person lets go of it.
     Homes {
         homes: Vec<HomeRow>,
         #[serde(skip_serializing_if = "Option::is_none")]
         account: Option<AccountFace>,
+        /// Its person asked to add one: it is no list, until they let go of
+        /// that.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        adds: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        adding: Option<Box<Going>>,
+        /// A link to a home that was pressed elsewhere. The page that adds one has
+        /// it in its field, and sends nothing by itself.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        offered: Option<String>,
     },
     SignIn(SignInPage),
     Form(Box<form::Shown>),
@@ -206,6 +335,34 @@ pub enum Page {
     },
     Notice(Notice),
     Update(UpdatePage),
+    /// Something is written in threads of `homes`, by their names, and not
+    /// sent. It is gone once its person is `leaving`, who says so here, or is
+    /// gone at `deadline`, where there is one, without a word.
+    Unsent {
+        leaving: Leaving,
+        homes: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        deadline: Option<Wall>,
+    },
+}
+
+impl Page {
+    /// Whether it says how something ended that its person had asked for, and
+    /// so is theirs to close (`system`).
+    pub(crate) fn says_an_end(&self) -> bool {
+        match self {
+            // What could not be written is this computer's, whoever is signed in.
+            // A card whose home is out of reach is not over: it is asked again,
+            // and says itself that nobody answered.
+            Self::Notice(notice) => !matches!(notice, Notice::NotKept | Notice::Lost { .. }),
+            Self::Form(form) => form.says_an_end(),
+            Self::Homes { .. }
+            | Self::SignIn(_)
+            | Self::Works { .. }
+            | Self::Update(_)
+            | Self::Unsent { .. } => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -224,6 +381,11 @@ pub enum HomesAct {
     Remove {
         home: Home,
     },
+    /// Has its person let this device in by their passkey, where the home has it
+    /// wait for them.
+    Confirm {
+        home: Home,
+    },
     /// Opens it in the system's browser.
     Browse {
         home: Home,
@@ -231,9 +393,12 @@ pub enum HomesAct {
     /// Has what keeps this computer's key asked to open, where that alone is
     /// locked.
     Unlock,
+    /// Lets go of the home that is gone to from this page, or of the link that it
+    /// was offered.
+    Stop,
     /// Opens the page that says how a CYFR of one's own is started
-    /// (`links::GUIDE`), in the system's browser. A list with nothing in it
-    /// offers it.
+    /// (`links::GUIDE`), in the system's browser. The page offers it where it
+    /// adds one: with nothing listed, or with one that is gone to.
     Guide,
     /// Signs its person out of their account, as the menu does. A list that
     /// says who is signed in offers it.
@@ -251,7 +416,6 @@ pub enum SignInAct {
     /// Nor of any other account.
     ForgetOthers,
     Cancel,
-    Confirm,
 }
 
 /// What a person sends from a page of the host's own.
@@ -263,6 +427,10 @@ pub enum Submit {
     Update,
     /// What cannot be done just now is not asked again.
     LetGo,
+    /// They leave, and what they did not send goes.
+    Leave {
+        leaving: Leaving,
+    },
 }
 
 /// Which page it is of, and nothing that was typed.
@@ -273,6 +441,7 @@ impl std::fmt::Debug for Submit {
             Self::SignIn(_) => "a step of a sign-in",
             Self::Update => "an update",
             Self::LetGo => "that something is let go of",
+            Self::Leave { .. } => "that they leave",
         })
     }
 }
@@ -290,11 +459,19 @@ impl Submit {
             fields.need("page", |it| (it.as_text() == Some(name)).then_some(()))
         };
         match page {
-            Page::Homes { homes, account } => {
+            Page::Homes {
+                homes,
+                account,
+                adds,
+                adding,
+                offered,
+            } => {
                 of("homes")?;
                 fields.only("submit", &["page", "act"], &[])?;
                 let act = fields.need("act", case)?;
-                Ok(Self::Homes(homes_act(act, homes, account.is_some())?))
+                let adds = *adds || adding.is_some() || offered.is_some();
+                let is_signed_in = account.is_some();
+                Ok(Self::Homes(homes_act(act, homes, is_signed_in, adds)?))
             }
             Page::SignIn(step) => {
                 of("sign_in")?;
@@ -318,6 +495,11 @@ impl Submit {
                 fields.only("submit", &["page"], &[])?;
                 Ok(Self::Update)
             }
+            Page::Unsent { leaving, .. } => {
+                of("unsent")?;
+                fields.only("submit", &["page"], &[])?;
+                Ok(Self::Leave { leaving: *leaving })
+            }
             // While it goes on the page takes nothing: it is only closed.
             Page::Update(_) => Err(Unfit("page")),
         }
@@ -328,6 +510,7 @@ fn homes_act(
     (act, held): (&str, &Value),
     homes: &[HomeRow],
     is_signed_in: bool,
+    adds: bool,
 ) -> Result<HomesAct, Unfit> {
     let fields = Fields::of(held, "act")?;
     let listed = |it: &Value| {
@@ -367,15 +550,37 @@ fn homes_act(
         }
         "browse" => {
             own(&["home"])?;
+            // At the name that a private link leads to, a browser would find
+            // whoever listens on this computer.
+            let has_address = |named: &Home| {
+                let mut homes = homes.iter();
+                homes.any(|it| it.home == named.as_str() && !it.by_link)
+            };
+            let browsed = |it: &Value| listed(it).filter(has_address);
             HomesAct::Browse {
-                home: fields.need("home", listed)?,
+                home: fields.need("home", browsed)?,
+            }
+        }
+        "confirm" => {
+            own(&["home"])?;
+            let waits = |named: &Home| {
+                let mut homes = homes.iter();
+                let has = |it: &HomeRow| matches!(it.note, Some(Note::Waits { .. }));
+                homes.any(|it| it.home == named.as_str() && has(it))
+            };
+            HomesAct::Confirm {
+                home: fields.need("home", |it| listed(it).filter(waits))?,
             }
         }
         "unlock" => {
             own(&[])?;
             HomesAct::Unlock
         }
-        "guide" if homes.is_empty() => {
+        "stop" if adds => {
+            own(&[])?;
+            HomesAct::Stop
+        }
+        "guide" if adds || homes.is_empty() => {
             own(&[])?;
             HomesAct::Guide
         }
@@ -397,16 +602,14 @@ fn sign_in_act(value: &Value, step: &SignInPage) -> Option<SignInAct> {
         | SignInPage::Failed {
             account, others, ..
         } => (true, account.is_some(), *others),
-        SignInPage::Waiting { .. } | SignInPage::ConfirmAccount { .. } => (false, false, false),
+        SignInPage::Waiting { .. } | SignInPage::SigningIn { .. } => (false, false, false),
     };
-    let confirms = matches!(step, SignInPage::ConfirmAccount { .. });
     Some(match act {
         "start" if begins && is_nothing(held) => SignInAct::Start,
         "another" if has_one && is_nothing(held) => SignInAct::Another,
         "forget" if has_one && is_nothing(held) => SignInAct::Forget,
         "forget_others" if has_others && is_nothing(held) => SignInAct::ForgetOthers,
         "cancel" if !begins && is_nothing(held) => SignInAct::Cancel,
-        "confirm" if confirms && is_nothing(held) => SignInAct::Confirm,
         _ => return None,
     })
 }

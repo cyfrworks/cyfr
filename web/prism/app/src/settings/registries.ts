@@ -104,7 +104,7 @@ export function registries(ground: Ground, page: Page, viewer: Viewer): void {
       return el("div", {},
         row(
           address,
-          el("span", { class: "setting-meta" }, credential && uses(credential), at === 0 && registries.length > 1 && pill("First")),
+          el("div", { class: "setting-meta" }, credential && uses(credential), at === 0 && registries.length > 1 && pill("First")),
           at > 0 && page.act("registry.set", own({ registries: [registry, ...others] }), read, "Make first"),
           placed.length === 0 && page.act("registry.set", own({ registries: others }), read, "Remove"),
         ),
@@ -128,7 +128,7 @@ export function registries(ground: Ground, page: Page, viewer: Viewer): void {
     const places = namespaces.map((of) =>
       row(
         of.namespace,
-        el("span", { class: "setting-meta" }, of.signer !== undefined && pill("Signed"), !addresses.includes(of.registry) && pill("This registry was removed", "warn"), of.registry),
+        el("div", { class: "setting-meta" }, of.signer !== undefined && pill("Signed"), !addresses.includes(of.registry) && pill("This registry was removed", "warn"), of.registry),
         page.act("registry.set", own({ namespaces: namespaces.filter((one) => one !== of) }), read, "Remove"),
       ),
     );
@@ -166,7 +166,7 @@ export function registries(ground: Ground, page: Page, viewer: Viewer): void {
     const defaultPlaces = defaults.namespaces.map((of) =>
       row(
         of.namespace,
-        el("span", { class: "setting-meta" }, of.signer !== undefined && pill("Signed"), of.registry),
+        el("div", { class: "setting-meta" }, of.signer !== undefined && pill("Signed"), of.registry),
         runs && page.act("registry.defaults", everyones({ namespaces: defaults.namespaces.filter((one) => one !== of) }), read, "Remove"),
       ),
     );

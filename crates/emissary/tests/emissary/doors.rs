@@ -9,12 +9,13 @@
 use std::collections::BTreeSet;
 
 use ::emissary::routes::{Admission, Door, ROUTES, Route, Verb};
+use prima::link::CONTROL_HOST;
 use prima::testkit::{own_vectors, text};
 use prima::{AdmissionEntry, Ingress, OriginRule};
 use sanctum::testing::{Account, alice, carol};
 use serde_json::{Value, json};
 
-use crate::support::{Ask, House, Kernel, LINK_SECRET, LINKED, ORIGIN, Reply, THREAD};
+use crate::support::{Ask, House, Kernel, LINK_SECRET, ORIGIN, Reply, THREAD};
 
 const ELSEWHERE: &str = "http://evil.example";
 
@@ -135,12 +136,13 @@ async fn whoever_signs_out_keeps_the_sessions_cookie_no_more() {
     let house = House::new();
     let cookie = house.alice().await;
     let mut kernel = Kernel::ready(&house, &cookie).await;
-    // One of the same person's that is not this page's leaves it its cookie.
+    // It ends none but its own: of another it is told so, and keeps its cookie.
     let other = house.signs_in(&alice()).await;
     let ends_other = house.ends(&other).await;
-    let ended = house.calls(&cookie, "session.end", &ends_other).await;
-    assert_eq!((ended.status, ended.header("set-cookie")), (200, None));
-    assert!(house.is_in(&cookie).await && !house.is_in(&other).await);
+    let refused = house.calls(&cookie, "session.end", &ends_other).await;
+    assert_eq!((refused.status, refused.header("set-cookie")), (409, None));
+    assert_eq!(refused.why().1.as_str(), "not_this_session");
+    assert!(house.is_in(&cookie).await && house.is_in(&other).await);
     let ends = house.ends(&cookie).await;
     let ended = house.calls(&cookie, "session.end", &ends).await;
     assert_eq!((ended.status, ended.json()), (200, json!({ "ended": {} })));
@@ -215,7 +217,7 @@ fn asks(route: &Route) -> Ask {
     let ask = Kernel::asks_at(&path);
     if route.path == "/link/control" {
         return ask
-            .host(LINKED)
+            .host(CONTROL_HOST)
             .header("x-cyfr-link-secret", LINK_SECRET)
             .header("sec-websocket-protocol", "cyfr-link-control/v1");
     }
@@ -237,7 +239,7 @@ async fn each_route_is_held_to_where_its_request_says_it_was_made() {
     for route in &ROUTES {
         let by = route.listener().unwrap_or(Ingress::Loopback);
         let own = if by == Ingress::Tunnel {
-            format!("http://{LINKED}")
+            format!("http://{CONTROL_HOST}")
         } else {
             ORIGIN.to_owned()
         };

@@ -362,8 +362,8 @@ fn legal(card: Card, surface: Surface, allows_once: bool) -> &'static [Verdict] 
         (Card::Line | Card::LineOnce | Card::LineSecret | Card::Ask, Surface::Channel) => &[Deny],
         (Card::FreshConfirmation, Surface::Kernel) => &[Cancel, Sign],
         (Card::FreshConfirmation, Surface::Channel) => &[Cancel],
-        (Card::RestoreChecklist, Surface::Kernel) => &[Dismiss],
-        (Card::RestoreChecklist, Surface::Channel) => &[],
+        (Card::News, Surface::Kernel) => &[Dismiss],
+        (Card::News, Surface::Channel) => &[],
     }
 }
 
@@ -604,7 +604,7 @@ fn a_line_is_asked_on_its_card() {
             Card::Line | Card::LineOnce | Card::LineSecret => CardKind::Line,
             Card::Ask => CardKind::Ask,
             Card::FreshConfirmation => CardKind::FreshConfirmation,
-            Card::RestoreChecklist => CardKind::RestoreChecklist,
+            Card::News => CardKind::News,
         };
         assert_eq!(shown_as(card), shown, "{card:?}");
         // Who raises each: a line is asked by whoever makes the guarded
@@ -614,7 +614,7 @@ fn a_line_is_asked_on_its_card() {
             Card::Line => &["aqua", "canvas", "compendium", "opus"],
             Card::LineOnce => &["compendium", "opus"],
             Card::LineSecret | Card::Ask => &["opus"],
-            Card::FreshConfirmation | Card::RestoreChecklist => &["sanctum"],
+            Card::FreshConfirmation | Card::News => &["sanctum"],
         };
         let rows = rows("cards");
         let row = rows.iter().find(|row| row["card"] == word_of(card));
@@ -680,7 +680,6 @@ fn what_is_signed_for_is_signed_for_under_its_row() {
             &[("share.audience", true), ("share.create", true)],
         ),
         (Fresh::DiskRemoval, &[("athanor.erase", false)]),
-        (Fresh::PairingReadmission, &[("pairing.readmit", true)]),
         (Fresh::PairingRevocation, &[("pairing.remove", false)]),
         (Fresh::PlatformAdminMarking, &[("door.promote", false)]),
         (
@@ -699,6 +698,10 @@ fn what_is_signed_for_is_signed_for_under_its_row() {
             &[("registry.add", false), ("registry.offer", false)],
         ),
         (Fresh::RestoreReenable, &[("system.reenable", true)]),
+        (
+            Fresh::SessionRevocation,
+            &[("session.revoke", true), ("session.revoke_others", true)],
+        ),
     ];
     assert_eq!(table.map(|(row, _)| row), Fresh::ALL);
     let signed = signed();
@@ -737,6 +740,9 @@ fn what_is_signed_for_is_signed_for_under_its_row() {
     for name in [
         "session.end",
         "session.lock",
+        "session.revoke",
+        "session.revoke_others",
+        "session.whose",
         "system.answers",
         "system.broaden",
         "system.forget",
@@ -747,14 +753,12 @@ fn what_is_signed_for_is_signed_for_under_its_row() {
         "share.create",
         "share.audience",
         "invitation.create",
-        "pairing.settle",
+        "pairing.refuse",
         "session.unlock",
         "channel.pair",
         "channel.update",
         "channel.create",
         "pairing.pair",
-        "pairing.readmit",
-        "pairing.readmit_device",
     ] {
         assert!(is_kernels(name), "{name}");
     }
@@ -891,7 +895,7 @@ fn a_state_moves_only_as_its_machine_says() {
 /// is made here as well.
 #[test]
 fn every_operation_of_sanctums_declares_who_may_call_it() {
-    let roster: [(&str, &str); 50] = [
+    let roster: [(&str, &str); 55] = [
         (
             "athanor.erase",
             "person home destructive external fresh reduces",
@@ -915,21 +919,19 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
         ("door.allow", "person home write external"),
         ("door.demote", "person home write external reduces"),
         ("door.deny", "person home write external reduces"),
+        ("door.expect", "person home write external kernel"),
         ("door.list", "person home read external"),
         ("door.promote", "person home write external fresh"),
         ("invitation.create", "person home write external kernel"),
         ("invitation.revoke", "person home write external reduces"),
+        ("pairing.expect", "person athanor write external kernel"),
         (
-            "pairing.readmit",
-            "person athanor write external kernel fresh",
+            "pairing.refuse",
+            "person athanor write external kernel reduces",
         ),
         (
             "pairing.remove",
             "person athanor write external fresh reduces",
-        ),
-        (
-            "pairing.settle",
-            "person athanor write external kernel by_arguments",
         ),
         ("pairing.waiting", "person athanor read external"),
         (
@@ -941,9 +943,19 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
             "session.lock",
             "person athanor write external kernel reduces",
         ),
+        (
+            "session.revoke",
+            "person athanor write external kernel fresh reduces",
+        ),
+        (
+            "session.revoke_others",
+            "person athanor write external kernel fresh reduces",
+        ),
         ("session.unlock", "person athanor write external kernel"),
+        ("session.whose", "person athanor read external kernel"),
         ("settings.get", "person home read external"),
         ("settings.update", "person home write external"),
+        ("settings.ways", "person home read external"),
         (
             "share.audience",
             "person athanor write external kernel fresh",
@@ -1041,7 +1053,9 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
 /// the 262,144 bytes a frame holds, with room for what is around it there.
 #[test]
 fn a_card_of_nothing_but_control_characters_fits_a_frame() {
-    use sanctum::ops::system::{Card as Item, CardLine, CardState, Fact};
+    use sanctum::ops::system::{
+        AnsweredOn, AnsweredOnKind, Card as Item, CardLine, CardState, Fact,
+    };
     let text = |chars: usize| "\u{0}".repeat(chars);
     let fact = || Fact {
         label: text(80),
@@ -1049,9 +1063,14 @@ fn a_card_of_nothing_but_control_characters_fits_a_frame() {
         value: text(512),
     };
     let widest = Item {
+        answered_on: Some(AnsweredOn {
+            kind: AnsweredOnKind::Browser,
+            name: text(280),
+        }),
         asked_at: Some(9_007_199_254_740_991),
         card: prima::CardId::mint(u64::MAX >> 16, [0xff; 10]),
         deadline: Some(9_007_199_254_740_991),
+        device: Some(text(71)),
         facts: (0..32).map(|_| fact()).collect(),
         kind: CardKind::FreshConfirmation,
         line: Some(CardLine::Credential),
@@ -1062,6 +1081,7 @@ fn a_card_of_nothing_but_control_characters_fits_a_frame() {
         signing: Some(text(16_384)),
         state: CardState::Withdrawn,
         title: text(300),
+        undone: Some(text(200)),
         verdict: Some(Verdict::AllowAlways),
         verdicts: vec![Verdict::AllowAlways; 6],
     };

@@ -9,11 +9,13 @@
 //! and a row. `system_port.json` has the same table, and the kernel's tests
 //! run every form against it.
 
-use prima::EntryId;
 use prima::json::Value;
+use prima::op::Replay;
+use prima::{Class, EntryId, GateRejection};
 use serde::Serialize;
 
 use crate::catalog::{Catalog, Operation};
+use crate::refusals::refused;
 use crate::sync::frame::Answer;
 use crate::wire::Raw;
 
@@ -42,13 +44,19 @@ impl Form {
         match self {
             Self::Secret => &[
                 "registry.inspect",
+                "settings.ways",
                 AUTHORIZE,
                 "vault.intake",
                 "vault.list",
                 "vault.providers",
                 "vault.put",
             ],
-            Self::Pair => &["channel.create", "channel.pair", "vault.list"],
+            Self::Pair => &[
+                "channel.create",
+                "channel.pair",
+                "settings.ways",
+                "vault.list",
+            ],
             Self::Share => &[
                 "athanor.get",
                 "share.create",
@@ -62,13 +70,15 @@ impl Form {
                 "channel.update",
                 "feed.list",
                 "invitation.create",
-                "pairing.readmit",
+                "pairing.refuse",
                 "pairing.remove",
-                "pairing.settle",
                 "pairing.waiting",
                 "schedule.list",
                 "session.end",
                 "session.list",
+                "session.revoke",
+                "session.revoke_others",
+                "settings.ways",
                 "system.answers",
                 "system.broaden",
                 "system.forget",
@@ -108,12 +118,18 @@ pub(crate) fn is_carried(op: &str, args: &Value) -> bool {
     op != AUTHORIZE || args.get("returns").and_then(Value::as_text) == Some("native")
 }
 
+/// Whether there is nothing to say of it once it is done but how all stands
+/// now, which its form says.
+pub(crate) fn is_unsaid(operation: &Operation) -> bool {
+    !operation.signed && operation.replay != Replay::Never
+}
+
 /// What a call came to, as its document is told it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum Came {
     Ok { ok: Raw },
-    Refused { refusal: prima::GateRejection },
+    Refused { refusal: GateRejection },
 }
 
 impl From<Answer> for Came {
@@ -138,6 +154,38 @@ pub struct Done {
     pub came: Came,
 }
 
+/// What is said in the place of an answer that is shown once and was there as the
+/// device was locked.
+pub(crate) fn shown_no_more() -> GateRejection {
+    let why = "It was taken away when this computer locked.";
+    refused(Class::Conflict, "shown_no_more", why)
+}
+
+/// Which operations' answers stand over a lock though they are shown once: none.
+const STANDS_OVER_A_LOCK: &[&str] = &[];
+
+impl Done {
+    /// The device is locked. What is shown once goes, but for what stands: its
+    /// person is told that it was made, and where to end it.
+    fn locks(&mut self) {
+        let operation = Catalog::GENERATED.operation(&self.op);
+        let is_once = operation.is_some_and(|it| it.replay == Replay::Never);
+        let is_shown = matches!(self.came, Came::Ok { .. }) && self.says_an_end();
+        if is_once && is_shown && !STANDS_OVER_A_LOCK.contains(&&*self.op) {
+            let refusal = shown_no_more();
+            self.came = Came::Refused { refusal };
+        }
+    }
+
+    /// Whether it has words for how that ended. What is unsaid has none, and
+    /// from a provider's page it goes on, in the session that asked for it.
+    fn says_an_end(&self) -> bool {
+        let operation = Catalog::GENERATED.operation(&self.op);
+        let goes_on = self.op == AUTHORIZE || operation.is_some_and(is_unsaid);
+        !(goes_on && matches!(self.came, Came::Ok { .. }))
+    }
+}
+
 /// A form as it is presented.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Shown {
@@ -150,6 +198,18 @@ pub struct Shown {
     /// What it says first: what became of something it had asked for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub done: Option<Done>,
+}
+
+impl Shown {
+    pub(crate) fn locks(&mut self) {
+        if let Some(done) = &mut self.done {
+            done.locks();
+        }
+    }
+
+    pub(crate) fn says_an_end(&self) -> bool {
+        self.done.as_ref().is_some_and(Done::says_an_end)
+    }
 }
 
 #[cfg(test)]

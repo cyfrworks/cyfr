@@ -14,6 +14,7 @@ use std::sync::Arc;
 use hyper::header::{AUTHORIZATION, COOKIE, HOST, HeaderName, HeaderValue, ORIGIN};
 use hyper::{HeaderMap, Uri};
 use prima::link::{LinkSecret, PEER_HEADER, PeerKey, SECRET_HEADER};
+use prima::net::is_this_computer;
 use prima::secret::Secret;
 use prima::task::BoxFuture;
 use prima::{Class, Ingress, Peer, Reason, Refusal, Stage};
@@ -39,7 +40,8 @@ pub trait Dials: Send + Sync {
 /// how it reaches whoever its people have to do with.
 pub struct Site {
     /// The names it answers to on each listener. A request for any other is
-    /// somebody else's.
+    /// somebody else's. None is said of the tunnel's: the home knows itself what
+    /// it is called there.
     pub hosts: Vec<(Ingress, Vec<String>)>,
     /// The most connections each listener takes of one peer: behind a proxy,
     /// of everyone.
@@ -131,10 +133,12 @@ impl Site {
     }
 
     /// Where a request that came in by `ingress` was made to, or none when
-    /// that is not a name of this home on that listener.
+    /// that is not a name of this home on that listener: the `own` one that it
+    /// has there, or one that it was told.
     pub(crate) fn reached(
         &self,
         ingress: Ingress,
+        own: Option<&str>,
         target: &Uri,
         headers: &HeaderMap,
     ) -> Option<Reached> {
@@ -150,9 +154,19 @@ impl Site {
         if port.is_some_and(|port| port.parse::<u16>().is_err()) {
             return None;
         }
-        let mut own = self.hosts.iter().filter(|(by, _)| *by == ingress);
-        let known = own.any(|(_, names)| names.iter().any(|own| own == name));
-        known.then_some(())?;
+        let told = || {
+            let mut of_it = self.hosts.iter().filter(|(by, _)| *by == ingress);
+            of_it.any(|(_, names)| names.iter().any(|it| it == name))
+        };
+        own.map_or_else(told, |own| own == name).then_some(())?;
+        // Whoever is at the computer itself comes to its own names with nothing
+        // between. What a proxy passed on came from elsewhere, whatever name its
+        // sender wrote.
+        let is_passed_on =
+            headers.contains_key(FORWARDED_FOR) || headers.contains_key(FORWARDED_PROTO);
+        if ingress == Ingress::Proxy && is_this_computer(name) && is_passed_on {
+            return None;
+        }
         // The proxy in front of the home, and the hosting daemon, remove
         // whatever the outside said and say the scheme themselves, as they
         // say where a request is from. Nobody else is believed about it.
@@ -181,7 +195,10 @@ impl Reached {
     /// is where it came so, and never of this machine itself: what it was
     /// told there would hold for every port of it.
     pub(crate) fn keeps_to_tls(&self) -> bool {
-        self.scheme == Some("https") && !is_loopback(&self.host)
+        let end = self.host.rfind(']').map_or(0, |at| at + 1);
+        let port = self.host[end..].find(':').map(|at| end + at);
+        let name = &self.host[..port.unwrap_or(self.host.len())];
+        self.scheme == Some("https") && !is_this_computer(name)
     }
 
     /// The origin a request says it was made from: the home's own, none
@@ -201,16 +218,6 @@ impl Reached {
             Err(ANOTHER_ORIGIN)
         }
     }
-}
-
-/// Whether `host`, as a request names it in lower case, is this machine's own.
-fn is_loopback(host: &str) -> bool {
-    let name = match host.strip_prefix('[') {
-        Some(bracketed) => bracketed.split(']').next(),
-        None => host.split(':').next(),
-    };
-    let name = name.unwrap_or_default();
-    matches!(name, "localhost" | "127.0.0.1" | "::1") || name.ends_with(".localhost")
 }
 
 /// The session cookie at an address without TLS, and at one with it. The
@@ -391,7 +398,7 @@ mod tests {
     }
 
     fn reached(ingress: Ingress, pairs: &[(&str, &str)]) -> Option<Reached> {
-        site().reached(ingress, &Uri::from_static("/"), &headers(pairs))
+        site().reached(ingress, None, &Uri::from_static("/"), &headers(pairs))
     }
 
     #[test]
@@ -474,9 +481,19 @@ mod tests {
         ] {
             assert_eq!(reached(ingress, &pairs), None, "{pairs:?}");
         }
+        // By the tunnel it is the one name that it has there, and no other of its
+        // own, which stand for whoever is at the computer itself.
+        let by_link = |host: &str| {
+            let (at, host) = (Uri::from_static("/"), headers(&[("host", host)]));
+            site().reached(Tunnel, Some("h-one.localhost"), &at, &host)
+        };
+        assert!(by_link("h-one.localhost:4000").is_some());
+        for host in ["localhost:4000", "home.example", "h-two.localhost:4000"] {
+            assert_eq!(by_link(host), None, "{host}");
+        }
         let elsewhere = Uri::from_static("http://localhost/");
         let host = headers(&[("host", "localhost")]);
-        assert_eq!(site().reached(Loopback, &elsewhere, &host), None);
+        assert_eq!(site().reached(Loopback, None, &elsewhere, &host), None);
     }
 
     #[test]
@@ -548,12 +565,57 @@ mod tests {
         };
         for host in ["localhost:4000", "127.0.0.1:4000"] {
             let said = headers(&[("host", host), ("origin", &format!("http://{host}"))]);
-            let at = published.reached(Ingress::Proxy, &Uri::from_static("/"), &said);
+            let at = published.reached(Ingress::Proxy, None, &Uri::from_static("/"), &said);
             let at = at.unwrap();
             assert_eq!(at.address(), format!("http://{host}"));
             assert_eq!(at.origin(&said), Ok(Some(format!("http://{host}"))));
             assert_eq!(Some(at), reached(Ingress::Loopback, &[("host", host)]));
         }
+    }
+
+    /// The listener that is published on its machine is the one a person's own
+    /// proxy passes on to as well. Somebody elsewhere writes whatever name they
+    /// like there: this computer's own are none of the home's for them.
+    #[test]
+    fn nobody_comes_to_the_machines_own_names_through_a_proxy() {
+        let names = ["localhost", "127.0.0.1", "cyfr.example.com"];
+        let proxied = Site {
+            hosts: vec![(Ingress::Proxy, names.map(str::to_owned).to_vec())],
+            ..site()
+        };
+        let at = |host, said: &[(&str, &str)]| {
+            let said = [&[("host", host)], said].concat();
+            let at = proxied.reached(
+                Ingress::Proxy,
+                None,
+                &Uri::from_static("/"),
+                &headers(&said),
+            );
+            at.map(|at| at.address())
+        };
+        let (from, scheme) = (
+            ("x-forwarded-for", "203.0.113.9"),
+            ("x-forwarded-proto", "https"),
+        );
+        for host in ["localhost", "LOCALHOST:4001", "127.0.0.1", "127.0.0.1:4001"] {
+            let here = format!("http://{}", host.to_ascii_lowercase());
+            assert_eq!(at(host, &[]), Some(here), "{host}");
+            let plain = ("x-forwarded-proto", "http");
+            let empty = ("x-forwarded-for", "");
+            for said in [
+                vec![from],
+                vec![scheme],
+                vec![from, scheme],
+                vec![plain],
+                vec![empty],
+            ] {
+                assert_eq!(at(host, &said), None, "{host} {said:?}");
+            }
+        }
+        let public = "cyfr.example.com";
+        let passed = at(public, &[from, scheme]);
+        assert_eq!(passed, Some(format!("https://{public}")));
+        assert_eq!(at(public, &[]), Some(format!("http://{public}")));
     }
 
     /// What the home at `localhost:4000` finds presented, in the words of
