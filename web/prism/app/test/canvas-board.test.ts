@@ -1173,6 +1173,8 @@ test("what is let go of comes over what would cover it, and over nothing smaller
   // A box that is moved stays under what is smaller, and comes over one as large.
   assert.deepEqual(await drag("tray", [310, 290], [10, 10]), []);
   assert.deepEqual(await drag("tray", [310, 290], [0, 200]), [["tray", { after: "away" }]]);
+  // With something smaller on it, it comes over nothing that lies behind that.
+  assert.deepEqual(await drag("tray", [310, 290], [0, 110]), []);
   // Two at once, one after the other as before.
   assert.deepEqual(await drag("other", [50, 150], [300, 0], "older"), [["older", { after: "tray" }], ["other", { after: "older" }]]);
 });

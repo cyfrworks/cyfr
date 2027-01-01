@@ -115,6 +115,8 @@ await proof(async (keep) => {
     { ...node("shelf", { box: { title: "Shelf" } }, { rect: { x: 520, y: 600, w: 420, h: 260 } }), made: 1, changed: 1 }, { ...note("hook", 0, 0, { inside: "shelf" }), rect: { x: 20, y: 50, w: 180, h: 70 } },
     { ...node("lamp", { toggle: { label: "Lamp", on: true } }, { rect: { x: 20, y: 180, w: 200, h: 50 }, inside: "shelf", face: `sha256:${"ab".repeat(32)}`, acted: { last: 1, people: 1 } }), made: 1, changed: 1 },
     { ...note("free", 0, 0), rect: { x: 1100, y: 640, w: 120, h: 80 } },
+    // Newer and larger than the tray, and right beside it.
+    { ...node("zone", { markdown: { text: "What comes next." } }, { rect: { x: -240, y: 260, w: 224, h: 300 } }), made: 1, changed: 1 },
   ]);
   const { home: its, page: board } = opened;
   const noted = () => board.call(APP, () => [...document.querySelectorAll(".cv-note")].map((note) => note.dataset.node).sort());
@@ -178,7 +180,7 @@ await proof(async (keep) => {
 
   // A line that is always there is met in its place, also while something else in the box is picked out.
   await picks("hook");
-  const line = await board.call(APP, () => (({ x, top }) => ({ x: x + 60, y: top - 10 }))(document.querySelector('[data-node="lamp"]').getBoundingClientRect()));
+  const line = await board.call(APP, () => (({ x, top, width, height }) => ({ x: x + width * 0.3, y: top - height * 0.25 }))(document.querySelector('[data-node="lamp"]').getBoundingClientRect()));
   await board.devtools("Input.dispatchMouseEvent", { type: "mouseMoved", x: frame.x + line.x, y: frame.y + line.y });
   // Longer than an order stays after the mouse went on.
   await new Promise((over) => setTimeout(over, 600));
@@ -194,11 +196,13 @@ await proof(async (keep) => {
   assert.deepEqual([written().length - had, written().at(-1).map((op) => Object.keys(op)[0]), written().at(-1)[1].place], [1, ["set", "place"], { node: "free", at: { after: "tray" } }], "where it stands and what it lies over are one change");
   await picks("wood");
   await picks("free");
-  // The box is taken by its edge and moved a little: what lies on it still does.
+  // The box is taken by its edge and moved a little, into what is beside it: what lies on it still does.
   had = written().length;
   const edge = await board.call(APP, () => (({ x, bottom }) => ({ x: x + 12, y: bottom - 12 }))(document.querySelector('[data-node="tray"]').getBoundingClientRect()));
-  await drags(edge, { x: 14, y: 6 });
+  await drags(edge, { x: -14, y: 4 });
   await until("the box's drag at the home", () => written().length > had);
+  const [tray, zone] = await board.call(APP, () => ["tray", "zone"].map((id) => (({ left, right }) => ({ left, right }))(document.querySelector(`[data-node="${id}"]`).getBoundingClientRect())));
+  assert.ok(tray.left < zone.right, "the box reaches into what is beside it");
   assert.deepEqual(written().at(-1).map((op) => Object.keys(op)[0]), ["set"], "the box comes over nothing");
   await picks("wood");
   await picks("free");

@@ -1102,7 +1102,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
   let pressed: { node: NodeId | undefined; add: boolean; from: Map<NodeId, { rect: Placed; made: number }> } | undefined;
   /**
    * What a hand lets go of lies over whatever on the board it was brought onto that is as large or larger, which would cover it.
-   * What is smaller stays on it: a box that is moved goes under what lies on it. Several keep the order they had.
+   * What is smaller stays on it: it goes no higher than the first of that which lies on it, whatever larger thing it reaches into. Several keep the order they had.
    */
   function overThese(held: ReadonlyMap<NodeId, unknown>): Op[] {
     const board = store.inside();
@@ -1110,8 +1110,10 @@ export function canvasView(options: CanvasOptions): CanvasView {
     let last: { node: NodeId; at: number } | undefined;
     for (const [nth, { node, rect }] of board.entries()) {
       if (!held.has(node) || !rect) continue;
-      const covers = ({ node: other, rect: its, hidden }: NodeView, at: number) => at > nth && !held.has(other) && !hidden && its !== undefined && meets(its, rect) && its.w * its.h >= rect.w * rect.h;
-      const at = Math.max(board.findLastIndex(covers), last?.at ?? -1);
+      const isNear = ({ node: other, rect: its, hidden }: NodeView, at: number): boolean => at > nth && !held.has(other) && !hidden && its !== undefined && meets(its, rect);
+      const isSmaller = ({ rect: its }: NodeView): boolean => its !== undefined && its.w * its.h < rect.w * rect.h;
+      const on = board.findIndex((of, at) => isNear(of, at) && isSmaller(of));
+      const at = Math.max(board.slice(0, on < 0 ? undefined : on).findLastIndex((of, at) => isNear(of, at) && !isSmaller(of)), last?.at ?? -1);
       if (at <= nth) continue;
       const after = last?.at === at ? last.node : (board[at] as NodeView).node;
       ops.push({ place: { node, at: { after } } });
