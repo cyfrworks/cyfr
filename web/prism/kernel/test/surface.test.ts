@@ -40,9 +40,9 @@ test("the device that a card tells of is removed from there, which the host is t
   const { shows, button, answered, labels } = surfaced();
   const news = vectors.exchanges.flatMap(({ steps }: Json) => steps).find(({ card }: Json) => card?.device).card;
   const token = shows({ t: "card", card: news });
-  assert.deepEqual(labels(), ["Dismiss", "Remove", "Later"]);
-  button("Remove").click();
-  button("Remove").click();
+  assert.deepEqual(labels(), ["Dismiss", "Remove “tomas-pc”", "Later"]);
+  button("Remove “tomas-pc”").click();
+  button("Remove “tomas-pc”").click();
   assert.deepEqual(answered, [{ t: "removes", token }]);
 });
 
@@ -385,8 +385,8 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   assert.match(said, newcomer);
   assert.doesNotMatch((await step({ step: "start", accounts: "cyfr.run", account: alice.account }, `Sign in as @${alice.account.name}`))[0], newcomer);
   // A link has no place here yet: whoever was sent one hears that it has one right after, and whoever pressed it that it is kept.
-  const later = /Were you sent a link\? Sign in first\. You add it here right after\./;
-  const keeps = /The link you opened is kept here\. Sign in first, then you add that CYFR\./;
+  const later = /Were you sent a link\? Sign in first\. You paste it on the next page\./;
+  const keeps = /Your link is waiting\. Sign in first, then you can add that CYFR\./;
   const links = (page: Json) => {
     shows({ t: "page", page: { page: "sign_in", step: "start", accounts: "cyfr.run", ...page } }, null);
     return [later, keeps].map((says) => says.test(form().textContent));
@@ -627,7 +627,7 @@ test("of a CYFR that is reached by a private link no browser is offered, and no 
   }
   // An invitation that was used looks like a CYFR that is not there, and like one that waits for no new computer of somebody who is in: the page says each, and what to do.
   shows({ t: "page", page: vectors.pages.find(({ why }: Json) => why === "one that an invitation by its private link leads to, where nobody answers: it may have been used").page }, null);
-  assert.match(form().textContent, /Couldn’t connect\. The invitation may have been used\. If you are in that CYFR already, this new computer needs a link of its own\.Trying again…DetailsGet it on a computer that is in: open Security there, then “Add another computer of yours”\. Or an administrator of that CYFR gets it for you\. If you are new there: an invitation works once, so ask for a new one, or whether that CYFR is running\./);
+  assert.match(form().textContent, /Couldn’t connect\. The invitation may have been used\. If you are in that CYFR already, this new computer needs a link of its own\.Trying again…DetailsOn a computer that already opens that CYFR, open Security and press “Add another computer of yours”\. Or ask an administrator there for a link\. If you are new there, ask whoever invited you for a new link, or whether that CYFR is running\./);
 
   let token = shows({ t: "page", page }, null);
   assert.match(form().textContent, /^Waiting to be let inCCYFRPrivate linkThis computer’s code7f3a 09c4 e1b2 55d8Let this computer in with your passkey\. It opens here then\.DetailsIt says: “This computer is new here\. Confirm with your passkey, on this device, to let it in\.”Confirm with your passkeyCancelClose/);
@@ -794,8 +794,8 @@ test("whoever has no CYFR yet has the page that adds one: a title, one sentence,
   const none = vectors.pages.find(({ why }: Json) => why === "the list of whoever has no CYFR yet");
   const token = shows({ t: "page", page: none.page }, null);
   const said = form().textContent;
-  // The measure: a heading, at most one sentence, the field and its key. After the link comes nothing but what closes the page and what sends the link, whatever stands below.
-  assert.equal(said, "Signed in as @alice (…593fabb5)Add a CYFRPaste the link you were given.CloseAddDon’t have one? Set up your ownSign out");
+  // The measure: a heading, at most one sentence, the field and its key. After the link comes nothing but what closes the page and what sends the link, whatever stands below. There whoever is in a CYFR already hears where this computer gets its link.
+  assert.equal(said, "Signed in as @alice (…593fabb5)Add a CYFRPaste the link you were given.CloseAddAlready in a CYFR? On a computer that opens it, open Security and press “Add another computer of yours”. Or ask an administrator there for a link.Don’t have one? Set up your ownSign out");
   // Aqua stands over it, whole, and says nothing to a screen reader.
   assert.deepEqual(form().all.filter((made) => (made.getAttribute("class") ?? "").includes("aqua-face")).map((made) => [made.getAttribute("class"), made.parentNode?.parentNode?.getAttribute("aria-hidden")]), [["whole aqua-face", "true"]]);
   assert.equal(form().getAttribute("data-face"), "add");

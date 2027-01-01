@@ -310,7 +310,10 @@ impl Homes {
                 self.keeps(Kept::leave_others, acts);
                 Vec::new()
             }
-            SignInAct::Cancel => self.sign_in.cancel(now.wall),
+            SignInAct::Cancel => {
+                self.offered = None;
+                self.sign_in.cancel(now.wall)
+            }
         };
         let answers =
             |act: &signin::Act| matches!(act, signin::Act::Show(_) | signin::Act::SignedIn { .. });

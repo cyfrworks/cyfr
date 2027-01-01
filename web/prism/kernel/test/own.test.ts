@@ -23,7 +23,7 @@ const timed = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle
 /** What the page calls a sign-in of then. */
 const signedIn = (at: number) => `Signed in ${timed(at)}`;
 /** What it says of a device that is let in, from when it came on. */
-const paired = (at: number, hereAt: number) => `is paired, and opens this CYFR as you. Let in ${timed(at)}, last here ${timed(hereAt)}`;
+const paired = (at: number, hereAt?: number) => `is paired, and opens this CYFR as you. Let in ${timed(at)}. ${hereAt === undefined ? "Here now" : `Last here ${timed(hereAt)}`}`;
 /** What a home says that does not do what it is asked just now. */
 const refusal: Json = { refusal: { class: "busy", reason: "busy", message: "Not now.", stage: "handler" } };
 
@@ -91,7 +91,7 @@ test("the page says who acts for its person and how each stands, every page of i
     [
       ["Code k1, called “<b>Phone”, asks to sign in as you", ["Refuse"]],
       ["Code k4, called “Tablet”, which calls itself “Kitchen” now, put out by a restore", ["Remove"]],
-      [`“Laptop” ${paired(OPENED - 86_400_000, OPENED)}`, ["Remove"]],
+      [`Code k3, called “Laptop” ${paired(OPENED - 86_400_000, OPENED)}`, ["Remove"]],
       ["Code k2, called “Old laptop”, removed", []],
       [`${signedIn(OPENED)} at https://home.example, this browser`, ["Sign out"]],
       [`${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000`, ["Sign out"]],
@@ -324,10 +324,23 @@ test("of two devices of one name the page says which is this computer, and when 
   const devices = [{ at: now, here_at: now + 60_000, device: "k2", name: "mira-laptop", state: "admitted" }, { at: old, here_at: old + 60_000, device: "k1", name: "mira-laptop", state: "admitted" }];
   const session = (device?: string) => ({ session: "s1", address: "https://home.example", here: true, opened_at: now, ...(device ? { device } : {}) });
   const says = async (opened?: string) => (await shown({ "session.list": { ok: { listed: { more: false, sessions: [session(opened)], devices } } } })).rows().slice(1, 3).map((row) => row.querySelectorAll("p")[0]?.textContent);
-  const [second, first] = [`${paired(now, now + 60_000)}`, `${paired(old, old + 60_000)}`];
-  assert.deepEqual(await says("k2"), [`“mira-laptop” (2 of 2), this computer, ${second}`, `“mira-laptop” (1 of 2) ${first}`]);
+  // The one it is read on is here now. Each has the code by which their account lists it.
+  const first = `Code k1, called “mira-laptop” (1 of 2) ${paired(old, old + 60_000)}`;
+  assert.deepEqual(await says("k2"), [`Code k2, called “mira-laptop” (2 of 2), this computer, ${paired(now)}`, first]);
   // In a browser it is none of them.
-  assert.deepEqual(await says(), [`“mira-laptop” (2 of 2) ${second}`, `“mira-laptop” (1 of 2) ${first}`]);
+  assert.deepEqual(await says(), [`Code k2, called “mira-laptop” (2 of 2) ${paired(now, now + 60_000)}`, first]);
+});
+
+test("in a browser the account's devices open beside the page that says a device was removed", async () => {
+  const { forms, page, pass, button } = await shown();
+  const opens = mock.fn();
+  Object.assign(globalThis, { open: opens });
+  forms.done({ op: "pairing.remove", args: { device: "k3" }, idem: "k" }, { ok: { removed: { device: "k3" } } });
+  pass();
+  button("Open “Your devices”").click();
+  await settle();
+  assert.deepEqual(opens.mock.calls.map(({ arguments: [url, ...how] }) => [String(url), ...how]), [["https://accounts.example/account/devices", "_blank", "noopener"]]);
+  assert.match(page.textContent, /It opens this CYFR no more/);
 });
 
 test("a sign-in that a device opened is not offered to be signed out, and says what shuts that device out", async () => {
@@ -378,7 +391,7 @@ test("what a device calls itself ends no sentence of the page's", async () => {
   const { rows, press } = await shown({ "session.list": { ok: { listed: { more: false, sessions: [{ session: "s1", address: "https://home.example", opened_at: OPENED, device: "k2" }], devices } } } });
   const says = (at: number) => rows()[at]?.querySelectorAll("p")[0];
   const nth = (name: string) => rows().findIndex(isOf(name));
-  assert.equal(says(nth("Laptop”, "))?.textContent, `“Laptop”, which calls itself ${said} now, ${paired(1, 2)}`);
+  assert.equal(says(nth("Laptop”, "))?.textContent, `Code k1, called “Laptop”, which calls itself ${said} now, ${paired(1, 2)}`);
   assert.equal(says(nth("Signed in "))?.textContent, `${signedIn(OPENED)} at https://home.example, opened by ${said}. It signs in again by itself: to shut it out, remove it under Devices.`);
   // Its row goes on after it in the same sentence, before and after something was done with it.
   const removed = nth("Laptop'");

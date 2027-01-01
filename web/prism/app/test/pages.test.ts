@@ -522,8 +522,8 @@ test("of two paired devices of one name one is said to be this computer, and eac
   const session = { session: "s1", address: "https://home.example", here: true, opened_at: 1, expires_at: 2, device: "k2" };
   const { ground: on } = await ground({ "session.list": { listed: { more: false, sessions: [session], devices: [device(2), device(1)] } } });
   const rows = (await shown(settings(on, "devices"))).classed("row").slice(0, 2).map(({ textContent }) => textContent);
-  const says = (nth: number) => `Let in ${when(device(nth).at)} · Last here ${when(device(nth).here_at)}`;
-  assert.deepEqual(rows.map((row) => [row.includes("This computer"), row.includes(says(2)), row.includes(says(1))]), [[true, true, false], [false, false, true]]);
+  const says = (nth: number, here?: string) => `Code k${nth} · Let in ${when(device(nth).at)} · ${here ?? `Last here ${when(device(nth).here_at)}`}`;
+  assert.deepEqual(rows.map((row) => [row.includes("This computer"), row.includes(says(2, "Here now")), row.includes(says(1))]), [[true, true, false], [false, false, true]]);
 });
 
 test("a search of what is remembered that finds nothing says that, and not that nothing is remembered", async () => {

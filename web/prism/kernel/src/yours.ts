@@ -60,9 +60,14 @@ interface Said {
 }
 
 const NOT_RUNNING = "Nothing answered there. That CYFR may not be running, or this computer cannot reach it.";
+/** Where a new computer of somebody who is in a CYFR already gets the link it comes by. */
+const BY_SECURITY = "open Security and press “Add another computer of yours”. Or ask an administrator there for a link.";
+const OWN_LINK = `On a computer that already opens that CYFR, ${BY_SECURITY}`;
+/** The same before anything was tried, for whoever has no link. */
+const IN_ALREADY = `Already in a CYFR? On a computer that opens it, ${BY_SECURITY}`;
 /** What lets one in who is new is used up with the first of them, and nobody new is answered by the link then: nor is a new computer of somebody who is in. */
 const USED_UP = "Couldn’t connect. The invitation may have been used. If you are in that CYFR already, this new computer needs a link of its own.";
-const OWN_LINK = "Get it on a computer that is in: open Security there, then “Add another computer of yours”. Or an administrator of that CYFR gets it for you. If you are new there: an invitation works once, so ask for a new one, or whether that CYFR is running.";
+const USED_UP_MORE = `${OWN_LINK} If you are new there, ask whoever invited you for a new link, or whether that CYFR is running.`;
 const NOT_BY_LINK = "It may not be running, or may let no new computers in by its link right now.";
 const NO_RELAY = "This computer can’t reach the service that link goes through. Check that it is online.";
 const NOT_IN = "It answered, but this computer did not get in this time.";
@@ -145,7 +150,7 @@ function ofLinked(note: Note, invited?: true): Said | undefined {
   const [is, says, code] = noted(note);
   const adding: Record<string, Said> = {
     later: { says: "That CYFR can’t let you in right now.", tries: true, more: own(says) },
-    unreached: invited ? { says: USED_UP, tries: true, more: OWN_LINK } : { says: "Couldn’t connect to that CYFR.", tries: true, more: NOT_BY_LINK },
+    unreached: invited ? { says: USED_UP, tries: true, more: USED_UP_MORE } : { says: "Couldn’t connect to that CYFR.", tries: true, more: NOT_BY_LINK },
     unrelayed: { says: "Couldn’t connect to that CYFR.", tries: true, more: NO_RELAY },
     not_this_time: { says: "Couldn’t get in at that CYFR.", tries: true, more: NOT_IN },
     elsewhere: { says: "That CYFR says it is at another address.", tries: true, more: `It says that it is at ${says}, so this computer did not sign in there. Whoever runs it can put that right: its log says how.` },
@@ -285,7 +290,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
       return { ...kept, address: sent };
     }
     const link = address({ required: "", placeholder: "https://…", ...(said ? { "aria-invalid": "true" } : {}) }, "Link");
-    void form.ask("Add a CYFR", page.offered && !said ? "You opened a link to a CYFR. Add it if you know who sent it." : "Paste the link you were given.", [link], () => sends(mine, does({ add: { address: link.value.trim() } })), { face: "add", sends: "Add", closes: "Close", above: [aqua(), ...whom], below: [...(said ? [trouble(said)] : []), ...back, ways, ...out] });
+    void form.ask("Add a CYFR", page.offered && !said ? "You opened a link to a CYFR. Add it if you know who sent it." : "Paste the link you were given.", [link], () => sends(mine, does({ add: { address: link.value.trim() } })), { face: "add", sends: "Add", closes: "Close", above: [aqua(), ...whom], below: [...(said ? [trouble(said)] : page.offered ? [] : [el("p", { class: "whom" }, IN_ALREADY)]), ...back, ways, ...out] });
     return { ...kept, address: link };
   }
 

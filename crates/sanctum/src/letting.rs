@@ -38,7 +38,7 @@ pub(crate) const LET_IN: (&str, &str) = ("device.let_in", "Let this device in");
 
 /// Who raises what a person is told of a device of theirs.
 const TELLS: &str = "device";
-const TITLE: &str = "Another device was let in with your passkey";
+const TITLE: &str = "Another device, not this one, was let in with your passkey";
 /// How long that waits to be read, for whoever is signed in nowhere else.
 const TOLD_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 
@@ -207,9 +207,8 @@ fn decision(person: PersonId, request: &Request, now: u64) -> DecisionRow {
     }
 }
 
-/// Tells the person of `device`, which was just let in, of it: by every other
-/// device that is let in by now, and in every browser, but not there, since
-/// whoever has it could put that away.
+/// Tells the person of `device`, which was just let in, of it: wherever they are
+/// signed in but there, since whoever has it could put that away.
 fn tells(
     rows: &RowsMut<'_, '_>,
     athanor: &AthanorRow,

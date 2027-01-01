@@ -221,9 +221,15 @@ async fn a_persons_other_places_are_told_of_a_device_that_was_let_in() {
     let [told] = &home.news(&me).await[..] else {
         panic!("she is told of it")
     };
-    assert_eq!(told.title, "Another device was let in with your passkey");
+    assert_eq!(
+        told.title,
+        "Another device, not this one, was let in with your passkey"
+    );
     assert_eq!(told.verdicts, [Verdict::Dismiss]);
-    assert_eq!(told.device, Some(alice.device_kid().to_string()));
+    // It names the device as she knows it, which is what she may remove.
+    let named = |card: &Card| card.device.clone().map(|it| (it.key, it.name));
+    let its = Some((alice.device_kid().to_string(), PHONE.to_owned()));
+    assert_eq!(named(told), its);
     let facts: Vec<_> = told
         .facts
         .iter()
@@ -255,10 +261,10 @@ async fn a_persons_other_places_are_told_of_a_device_that_was_let_in() {
     };
     assert_ne!(anew.card, told.card);
 
-    // One that comes after it is told nothing of it, and neither is a session
-    // that one opened: whoever sits there would take it for that computer. The
-    // one before hears of the one after, and so does every browser.
-    home.clock.advance_ms(1);
+    // One that comes after it is told of it, in the same moment too, and it of
+    // that one: else whoever lost a device to somebody would hear nothing of it
+    // on the next. What she puts away is away for all of them, and the rest ends
+    // after a month.
     let account = home.adds_device(alice, "alice-recovery");
     let other = home.lets_in_as(&account, "another").await;
     let in_its = home.unlocks(&other, &account).await.caller;
@@ -266,24 +272,15 @@ async fn a_persons_other_places_are_told_of_a_device_that_was_let_in() {
         let told = home.news(caller).await.into_iter();
         told.map(|card| card.card).collect::<Vec<_>>()
     };
-    for its in [&other, &in_its] {
-        assert_eq!(of(its).await, []);
-        let dismisses = json!({ "card": anew.card, "revision": 0, "verdict": "dismiss" });
-        assert_eq!(
-            why(home.settle(its, raw(dismisses)).await).0,
-            Class::NotFound
-        );
-    }
     let [its] = of(&device).await[..] else {
         panic!("it is told of the other one")
     };
+    for its in [&other, &in_its] {
+        assert_eq!(of(its).await, [anew.card]);
+    }
     assert_eq!(of(&me).await, [anew.card, its]);
-    // What she puts away is away for all of them, and the rest ends after a month.
-    answer(home.says(&me, its, "dismiss").await);
-    assert_eq!(
-        (of(&me).await, of(&device).await),
-        (vec![anew.card], vec![])
-    );
+    answer(home.says(&me, anew.card, "dismiss").await);
+    assert_eq!((of(&me).await, of(&other).await), (vec![its], vec![]));
     home.clock.advance_ms(30 * 24 * 60 * 60 * 1_000);
     let me = home.alice().await;
     assert_eq!(home.news(&me).await, []);

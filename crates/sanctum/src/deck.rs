@@ -1131,9 +1131,13 @@ pub(crate) fn item(
     let of_line = row.line.as_deref().filter(|_| row.kind == CardKind::Line);
     // News of a device is kept from it, and is of no other.
     let device = match row.kept_from {
-        Some(Through::Device(kid)) if may.contains(&Verdict::Dismiss) => Some(kid.to_string()),
+        Some(Through::Device(kid)) if may.contains(&Verdict::Dismiss) => rows.device(&kid)?,
         Some(Through::Device(_) | Through::Session(_)) | None => None,
     };
+    let device = device.map(|it| system::NewsDevice {
+        key: it.kid.to_string(),
+        name: it.name,
+    });
     Ok(system::Card {
         answered_on: row
             .answered_on
@@ -1330,13 +1334,9 @@ impl Signing<'_> {
 /// is its beginner's alone to sign for or to call off, whatever else its person
 /// is signed in by: that may be the very thing that is to go, or something it
 /// let in. And no device is told what its person is told of it, or could put
-/// that away, nor is one that was let in since: whoever sits there would take
-/// it for that one. To anybody else there is no such card.
+/// that away. To anybody else there is no such card.
 pub(crate) fn is_asked_of(row: &CardRow, found: &Found) -> bool {
-    let is_kept = row.kept_from.is_some_and(|of| {
-        let came_since = |at| row.id.minted_at() < at;
-        Some(of) == found.through || found.let_in_at.is_some_and(came_since)
-    });
+    let is_kept = row.kept_from.is_some() && row.kept_from == found.through;
     !is_kept && (row.asked_of.is_none() || row.asked_of == found.through)
 }
 

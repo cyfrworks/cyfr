@@ -335,7 +335,7 @@ impl App {
                 Act::Save { name, .. } => format!("save {name}"),
                 Act::Write { bytes, .. } => format!("write {}", bytes.escape_ascii()),
                 Act::Pick { accept, many, .. } => format!("pick {accept:?} {many}"),
-                Act::Browse { page, .. } => format!("browse {}", page.site()),
+                Act::Browse { page, .. } => format!("browse {}", page.as_str()),
                 Act::Unread(unread) => format!("unread {unread}"),
                 Act::Calls(what) => {
                     self.called.push(what);
@@ -1536,8 +1536,8 @@ fn a_device_is_removed_from_the_card_that_tells_of_it() {
     let mut app = App::live();
     let device = json!({"device": "sha256:x"});
     let news = json!({"card": card_id(7).to_string(), "revision": 0, "kind": "news",
-        "state": "open", "title": "Another device was let in with your passkey", "facts": [],
-        "verdicts": ["dismiss"], "device": "sha256:x"});
+        "state": "open", "title": "Another device, not this one, was let in with your passkey", "facts": [],
+        "verdicts": ["dismiss"], "device": {"key": "sha256:x", "name": "edda-pc"}});
     app.card("alice", &news);
     app.responds(Command::SystemCall, json!({"t": "removes"}));
     let asked = app.answers("alice", "pairing.remove", &needs(1));
@@ -1556,6 +1556,15 @@ fn a_device_is_removed_from_the_card_that_tells_of_it() {
             "ok": {"removed": device}})
     );
     assert!(is_told_signed(&mut app));
+    // From there they go on to their account's devices, which lists it still: the
+    // page has no address, and names none.
+    app.did();
+    app.responds(Command::SystemCall, json!({"t": "visit", "id": 1}));
+    assert_eq!(
+        app.did(),
+        ["browse https://account.example/account/devices"]
+    );
+    assert_eq!(app.heard.pop().unwrap()["ok"], json!({}));
 }
 
 /// A call that asks for another card as it is made again has that one asked
@@ -2119,7 +2128,7 @@ fn a_link_is_opened_once_its_person_said_yes() {
     let mut app = App::live();
     open(&mut app);
     app.responds(Command::SystemAnswer, json!({"t": "answer", "yes": true}));
-    assert_eq!(app.did(), ["browse example.com"]);
+    assert_eq!(app.did(), ["browse https://example.com/a"]);
     let generation = app.homes.generation;
     let asker = Asker::App {
         generation,

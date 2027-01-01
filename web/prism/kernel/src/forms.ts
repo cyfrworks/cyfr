@@ -7,6 +7,7 @@
 // Submitting one is an ordinary call, which the home answers with a card
 // where its person has to sign.
 
+import { codeOf } from "../../shared/src/code.ts";
 import type { Guard } from "./guard.ts";
 import { type Home, readList, readWays } from "./home.ts";
 import { el } from "./dom.ts";
@@ -643,6 +644,7 @@ export class Forms extends FormDialog {
       return void this.ask(`Sign in at ${asked.args.provider}`, `Allow there what you asked for, at ${new URL(url).host}. You come back here after it.`, [], undefined, { next: ["Continue", () => this.home.visit(url)] });
     }
     if (asked?.op === "invitation.create" && typeof given.code === "string") return this.#invited(given.code, given.expires_at, isObject(given.links) ? given.links : {});
+    if (asked?.op === "pairing.remove") return this.#removed(String(asked.args.device));
     const said: Record<string, [title: string, what: unknown]> = {
       "vault.put": ["Stored", asked?.args.name],
       "share.create": ["Shared", "It can be used from now on. What you share is listed in Settings under Shares, and you can end it there."],
@@ -668,6 +670,16 @@ export class Forms extends FormDialog {
           ? [el("p", {}, `It works for ten minutes, until ${new Date(until as number).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}.`)]
           : [];
     if (title && what) void this.ask(title, String(what), posts, undefined, { next: token ? this.#copies(String(token)) : undefined });
+  }
+
+  /** Says that the device whose key has the id `kid` is shut out here, and where else one that is lost has to be, in the order in which that helps, with the way to the first. A CYFR knows of none of its own people's other CYFRs, and of no passkey that lies there. */
+  #removed(kid: string): void {
+    const { accounts } = this.home;
+    const steps = [
+      ...(accounts ? [`At ${accounts}, under “Your devices”, remove ${codeOf(kid)} too. It then opens none of your CYFRs, usually within five minutes.`] : []),
+      "Sign it out of your Google or Apple account or password manager. Your passkey may be in there, and would let it in again.",
+    ];
+    void this.ask("It opens this CYFR no more", "Is it lost, or in other hands? Then shut it out everywhere:", [el("ol", {}, ...steps.map((step) => el("li", {}, step)))], undefined, { next: accounts ? ["Open “Your devices”", () => this.home.devices()] : undefined });
   }
 
   /** The key that copies `text`, which its page shows this once, as what there is to do after that. What was copied is said of the page it was pressed on: another that is open by then is told nothing of it. */

@@ -9,6 +9,7 @@
 // the application asks, which learns no more of it than how it ended, and
 // that something was done there.
 
+import { codeOf } from "../../shared/src/code.ts";
 import { el } from "./dom.ts";
 import type { Filled } from "./form.ts";
 import { CHATS, type Forms } from "./forms.ts";
@@ -30,8 +31,6 @@ const SUSPENDED = new Map<unknown, string>([
   ["athanor_archived", "suspended while its athanor was archived"],
 ]);
 
-/** The code of a device by its key's id, as the device shows it itself and its person's account lists it. */
-const codeOf = (kid: string): string => kid.replace(/^sha256:/, "").slice(0, 16).match(/.{1,4}/g)?.join(" ") ?? "";
 /** What the row of a sign-in says that a paired device opened, in the place of a key that signs it out. */
 const COMES_BACK = ". It signs in again by itself: to shut it out, remove it under Devices.";
 /** What stands beneath the sign-ins where a device is paired, or may be: one that is off or locked has no row there. */
@@ -139,7 +138,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   const devices = [
     ...(waiting ?? []).map(({ device, name }) => row(device, quoted(String(name)), ", asks to sign in as you", [["Refuse", "pairing.refuse", { device }, "takes"]], { code: codeOf(String(device)) })),
     ...(known ?? []).filter(({ state }) => state === "suspended").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself) || ","} put out by a restore`, [["Remove", "pairing.remove", { device }, "takes"]], { code: codeOf(String(device)) })),
-    ...(known ?? []).filter(({ state }) => state === "admitted").map(({ device, name, calls_itself, at, here_at }) => row(device, quoted(String(name)), `${device === own ? `, this computer${since(calls_itself) || ","}` : since(calls_itself)} is paired, and opens this CYFR as you. Let in ${timed(at)}, last here ${timed(here_at)}`, [["Remove", "pairing.remove", { device }, "takes"]])),
+    ...(known ?? []).filter(({ state }) => state === "admitted").map(({ device, name, calls_itself, at, here_at }) => row(device, quoted(String(name)), `${device === own ? `, this computer${since(calls_itself) || ","}` : since(calls_itself)} is paired, and opens this CYFR as you. Let in ${timed(at)}. ${device === own ? "Here now" : `Last here ${timed(here_at)}`}`, [["Remove", "pairing.remove", { device }, "takes"]], { code: codeOf(String(device)) })),
     ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself) || ","} removed`, [], { code: codeOf(String(device)) })),
   ];
   /** The paired device that opened a session, by the name it has here. */

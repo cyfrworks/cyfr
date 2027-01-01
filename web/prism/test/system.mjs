@@ -611,6 +611,14 @@ async function run(keep, pictures) {
   await says({ t: "page", showing: { token: "done", seq: 31, home: alice }, page: { page: "form", form: "security", accounts: "accounts.example", done: { op: "invitation.create", args: { label: "Sam" }, title: "Invite Sam", ok: { invited: { code: "K7Q2M", expires_at: Date.UTC(2027, 0, 7) } } } } });
   await arms("done");
   await picture("invited");
+  const { page: removed } = pages.find(({ page }) => page.done?.op === "pairing.remove");
+  await says({ t: "page", showing: { token: "removed", seq: 32, home: alice }, page: removed });
+  await arms("removed");
+  await picture("removed");
+  const { card: news } = steps.find(({ card }) => card?.device);
+  await says({ t: "card", showing: { token: "news", seq: 33, home: alice }, card: news });
+  await arms("news");
+  await picture("news");
   step("each of the kernel's forms fits the app's window");
 
   const security = await opens("security", "Sign out of this app");

@@ -101,7 +101,7 @@ function layered(...malformedCalls: string[]) {
   guard.watch(window, () => window.away);
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
-    removes: ({ device }) => confirmations.call("pairing.remove", { device }),
+    removes: ({ device }) => confirmations.call("pairing.remove", { device: device?.key }),
     sign: (card) => confirmations.sign(card),
     isAgain: ({ card }) => confirmations.isAgain(card),
     isFilled: ({ card }) => confirmations.isFilled(card),
@@ -126,25 +126,33 @@ test("news says when it came by its reader's own clock, as it says until when it
   assert.doesNotMatch(dialog.textContent, /UTC/);
 });
 
+test("the key that removes a device says which, by a name that is one name there whatever it is, and no longer than a key", () => {
+  const { layer, dialog } = layered();
+  const name = `” and allow it. “${"m".repeat(40)}`;
+  layer.take({ ...checklist, device: { key: "sha256:96aad24ea69f89ca", name } });
+  assert.match(dialog.querySelectorAll("button")[1]?.textContent ?? "", /^Remove “' and allow it\. 'm+…”$/);
+  assert.equal(dialog.querySelectorAll("button")[1]?.textContent.length, "Remove “”".length + 32);
+});
+
 test("the device that news tells of is removed from there, by a signature that is asked next", async () => {
   const { layer, dialog, button, home, wait } = layered();
   const device = "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4";
-  const news: Card = { ...checklist, card: "card_01a09fee-045b-770b-b745-a62792bb8718", title: "Another device was let in with your passkey", device };
+  const news: Card = { ...checklist, card: "card_01a09fee-045b-770b-b745-a62792bb8718", title: "Another device, not this one, was let in with your passkey", device: { key: device, name: "edda-pc" } };
   layer.take(news);
-  assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Dismiss", "Remove", "Later"]);
+  assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Dismiss", "Remove “edda-pc”", "Later"]);
   const calls = () => home.sent.filter(({ t }) => t === "call");
-  button("Remove").click();
+  button("Remove “edda-pc”").click();
   assert.deepEqual(calls(), [], "the press that was on its way");
   wait(GUARD_MS);
-  button("Remove").click();
-  button("Remove").click();
+  button("Remove “edda-pc”").click();
+  button("Remove “edda-pc”").click();
   const [asked, ...more] = calls();
   assert.deepEqual([asked?.op, asked?.args, more], ["pairing.remove", { device }, []]);
   // One that cannot be says why, and may be pressed again.
   home.say({ t: "ret", id: asked?.id, refusal: { class: "not_found", reason: "device_not_found", message: "There is no such device.", stage: "fresh" } });
   await settle();
   assert.match(dialog.textContent, /There is no such device\./);
-  button("Remove").click();
+  button("Remove “edda-pc”").click();
   // What is to be signed for it stands before it, and it stands again where its person calls that off.
   home.say({ t: "ret", id: calls().at(-1)?.id, refusal: { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: fresh.card } });
   await settle();
@@ -152,7 +160,7 @@ test("the device that news tells of is removed from there, by a signature that i
   layer.take({ ...fresh, title: "Remove this device" });
   assert.match(dialog.textContent, /Remove this device/);
   layer.take({ ...fresh, state: "settled", verdict: "cancel", verdicts: [], signing: undefined, revision: fresh.revision + 1 });
-  assert.match(dialog.textContent, /Another device was let in with your passkey/);
+  assert.match(dialog.textContent, /Another device, not this one, was let in with your passkey/);
   // The home takes it back once the device is gone.
   layer.take({ ...news, state: "withdrawn", verdicts: [], device: undefined, revision: news.revision + 1 });
   assert.equal(dialog.open, false);

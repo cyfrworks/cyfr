@@ -52,9 +52,9 @@ const HELD: Record<Holdup, (accounts: string) => { says: string; more: string }>
 /** What the first window says to whoever has no account: it is got where one signs in. */
 const NEWCOMER = "New to CYFR? You get your account there first: an @name of your own, and a passkey.";
 /** What it says to them of the link that brought them: it has its place once they are signed in. */
-const LINK_LATER = "Were you sent a link? Sign in first. You add it here right after.";
+const LINK_LATER = "Were you sent a link? Sign in first. You paste it on the next page.";
 /** The same where they pressed it, and it waits here for them. */
-const LINK_KEPT = "The link you opened is kept here. Sign in first, then you add that CYFR.";
+const LINK_KEPT = "Your link is waiting. Sign in first, then you can add that CYFR.";
 /** What begins a sign-in is called: with whose account, where this app has one that holds a name. */
 const signsIn = (its?: AccountFace): string => (its?.name ? `Sign in as @${its.name}` : "Sign in");
 
