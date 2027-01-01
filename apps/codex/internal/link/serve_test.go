@@ -19,6 +19,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,6 +30,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/tailscale/tailcat"
+	"go4.org/mem"
 	"tailscale.com/derp/derpserver"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/net/stun/stuntest"
@@ -36,6 +38,7 @@ import (
 	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
 	"tailscale.com/types/nettype"
+	"tailscale.com/wgengine"
 )
 
 const testPort = 4000
@@ -318,6 +321,100 @@ func TestTheServiceNamesNoAddressOfItsOwn(t *testing.T) {
 			t.Errorf("the service names %s", at)
 		}
 	}
+}
+
+// Who was dropped and is let in again is spoken to directly as before: once a
+// direct path stands, the relay may go.
+func TestADroppedPeerLetInAgainNeedsNoRelay(t *testing.T) {
+	t.Parallel()
+	clk := newFakeClock()
+	r := start(t, clk)
+	k := key.NewNode()
+	direct := func(c *tailcat.Client) {
+		r.ep.list(c.PublicKey())
+		r.admitted(t, c)
+		waitUntil(t, "a direct path to the client", func() bool {
+			is := r.svc.srv.Status().Peer[c.PublicKey()]
+			return r.served(c) && is != nil && is.CurAddr != ""
+		})
+	}
+	before := r.client(t, k)
+	direct(before)
+	before.Close()
+	r.ep.list()
+	r.ep.send(t, endpointMessage{Type: "drop", Key: hexKey(k.Public())})
+	r.ep.await(t, "peers without the client", func() bool { return !r.ep.lastPeersHas(hexKey(k.Public())) })
+	clk.Advance(partingWithin)
+	clk.Advance(RefusalMemory)
+
+	again := r.client(t, k)
+	direct(again)
+	r.noRelay()
+	waitUntil(t, "an answer without the relay", func() bool { return r.served(again) })
+}
+
+// The device looks up who a computer is as that first shakes hands, and enters
+// it after that. Where the tunnel is cut between the two, what was entered goes
+// with the next look at who is there.
+func TestACutAsTheDeviceEntersAPeerLeavesNothingBehind(t *testing.T) {
+	t.Parallel()
+	clk := newFakeClock()
+	r := start(t, clk)
+	c := r.client(t, key.NewNode())
+	k := c.PublicKey()
+	engine := engineOf(r.svc.srv)
+	isIn := func() bool { _, is := engine.PeerByKey(k); return is }
+	looked, enters := make(chan struct{}), make(chan struct{})
+	wait := sync.OnceFunc(func() { close(looked); <-enters })
+	afterLookup(engine, func(of key.NodePublic) {
+		if of == k {
+			wait()
+		}
+	})
+	r.ep.list(k)
+	r.admitted(t, c)
+	go r.served(c)
+	select {
+	case <-looked:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the device looked nobody up")
+	}
+	r.ep.list()
+	r.ep.send(t, endpointMessage{Type: "drop", Key: hexKey(k)})
+	r.ep.await(t, "peers without the client", func() bool { return !r.ep.lastPeersHas(hexKey(k)) })
+	clk.Advance(partingWithin)
+	if r.holds(c) || isIn() {
+		t.Fatal("the tunnel stands after the cut")
+	}
+	// It is entered at once, and the next look may have it out as soon.
+	close(enters)
+	time.Sleep(300 * time.Millisecond)
+	waitUntil(t, "the device to have it no more", func() bool {
+		clk.Advance(peersPoll)
+		time.Sleep(10 * time.Millisecond)
+		return !isIn()
+	})
+}
+
+// afterLookup has the WireGuard device of engine call then between its lookup of
+// a computer that it finds and its entry.
+func afterLookup(engine wgengine.Engine, then func(key.NodePublic)) {
+	field := func(of reflect.Value, name string) reflect.Value {
+		f := of.FieldByName(name)
+		return reflect.NewAt(f.Type(), f.Addr().UnsafePointer()).Elem()
+	}
+	device := field(reflect.ValueOf(engine).Elem(), "wgdev")
+	lookup := reflect.ValueOf(field(field(device.Elem(), "peers"), "lookupFunc").Interface())
+	waits := reflect.MakeFunc(lookup.Type(), func(args []reflect.Value) []reflect.Value {
+		found := lookup.Call(args)
+		if found[1].Bool() {
+			var of [32]byte
+			reflect.Copy(reflect.ValueOf(of[:]), args[0])
+			then(key.NodePublicFromRaw32(mem.B(of[:])))
+		}
+		return found
+	})
+	device.MethodByName("SetPeerLookupFunc").Call([]reflect.Value{waits})
 }
 
 // What the endpoint takes of the service is shared out by the number it says,
@@ -827,6 +924,7 @@ type rig struct {
 	ep      *endpoint
 	secret  string
 	keyText string
+	noRelay func()
 	logs    *syncBuffer
 }
 
@@ -844,7 +942,7 @@ func start(t *testing.T, clk clock) *rig {
 // relay region 1 with no region file, and its endpoint made.
 func startWith(t *testing.T, clk clock, prepare func(*rig)) *rig {
 	t.Helper()
-	dm := relay(t)
+	dm, noRelay := relay(t)
 	dir, err := os.MkdirTemp("", "link")
 	if err != nil {
 		t.Fatal(err)
@@ -855,7 +953,7 @@ func startWith(t *testing.T, clk clock, prepare func(*rig)) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &rig{secret: strings.Repeat("5e", 32), keyText: keyText, logs: &syncBuffer{}}
+	r := &rig{secret: strings.Repeat("5e", 32), keyText: keyText, logs: &syncBuffer{}, noRelay: noRelay}
 	r.ep = newEndpoint(r.secret)
 
 	r.cfg, err = ConfigFromEnv(env(map[string]string{KeyVar: keyText, SecretVar: r.secret, SocketVar: socket, PortVar: fmt.Sprint(testPort)}, nil))
@@ -998,7 +1096,7 @@ func isTimeout(err error) bool {
 // because this map is the only one the service and its clients are given:
 // the service fetches none, and this build compiles in neither captive
 // portal detection nor a port mapper.
-func relay(t *testing.T) *tailcfg.DERPMap {
+func relay(t *testing.T) (_ *tailcfg.DERPMap, ends func()) {
 	t.Helper()
 	d := derpserver.New(key.NewNode(), logger.Discard)
 	srv := httptest.NewUnstartedServer(derpserver.Handler(d))
@@ -1006,19 +1104,20 @@ func relay(t *testing.T) *tailcfg.DERPMap {
 	srv.Config.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){}
 	srv.StartTLS()
 	stun, stunDone := stuntest.ServeWithPacketListener(t, nettype.Std{})
-	t.Cleanup(func() {
+	ends = sync.OnceFunc(func() {
 		srv.CloseClientConnections()
 		srv.Close()
 		d.Close()
 		stunDone()
 	})
+	t.Cleanup(ends)
 	return &tailcfg.DERPMap{Regions: map[tailcfg.DERPRegionID]*tailcfg.DERPRegion{
 		1: {RegionID: 1, RegionCode: "test", Nodes: []*tailcfg.DERPNode{{
 			Name: "t1", RegionID: 1, HostName: "127.0.0.1", IPv4: "127.0.0.1", IPv6: "none",
 			STUNPort: stun.Port, DERPPort: srv.Listener.Addr().(*net.TCPAddr).Port,
 			InsecureForTests: true, STUNTestIP: "127.0.0.1",
 		}}},
-	}}
+	}}, ends
 }
 
 // endpoint is a stub of the server's tunnel listener: it answers admits
