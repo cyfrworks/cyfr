@@ -33,6 +33,7 @@ thread_local! {
 
 /// The person pressed.
 fn is_one(press: Press) {
+    crate::windows::trace("a press is seen");
     SEEN.set(Some(Instant::now()));
     #[cfg(not(target_os = "linux"))]
     if CLOSED.get().is_some_and(|at| at.elapsed() < CLOSING) {

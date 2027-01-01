@@ -206,8 +206,20 @@ pub(crate) fn hears_the_dock(app: &AppHandle) {
     prism_platform::quits(ends);
 }
 
+pub(crate) fn trace(what: &str) {
+    use std::io::Write as _;
+    let at = std::env::temp_dir().join("cyfr-trace.txt");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |it| it.as_millis());
+    if let Ok(mut file) = std::fs::File::options().create(true).append(true).open(at) {
+        let _ = writeln!(file, "{now} {what}");
+    }
+}
+
 /// The window of `label` says that it has the keyboard, or has it no more.
 fn focused(app: &AppHandle, label: &'static str, has: bool) {
+    trace(&format!("{label} focused {has}"));
     let mut keyboard = held(&KEYBOARD);
     if has {
         let came = std::mem::replace(&mut *keyboard, Keyboard::In(label));
