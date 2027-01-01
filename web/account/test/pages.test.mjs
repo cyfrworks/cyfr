@@ -2392,6 +2392,7 @@ describe("the way back after a loss", () => {
         t.mock.timers.tick(DAY)
         assert.deepEqual([at("over-note").textContent, at("start-again").hidden, at("start-again").href.split("?")[0]], ["The sign-in in the CYFR app ran out of time. You can still add a passkey here, and then start it again there.", false, "run.cyfr.app:/account/none"])
         assert.deepEqual([at("make-for").hidden, at("have-way").hidden], [true, true], "nothing leads to the sign-in that is over")
+        assert.equal(at("start-again").className, "button", "the page's own button is the one that adds a passkey")
       }
       passkeys.create = (options) => (when === "while it is made" && over(), create.call(passkeys, options))
       await recoveryRun(doc, {...account.env, passkeys, location: {hash: `#device=${asks(identity.keys.device_1)}`}, navigate: (to) => went.push(to)})
@@ -2403,6 +2404,7 @@ describe("the way back after a loss", () => {
       await at("make-passkey").click()
       assert.deepEqual([shown(), went, at("over-note").hidden, at("start-again").hidden, at("start-again").textContent], [["added-late"], [], true, false, "Return to the CYFR app"], when)
       assert.equal(doc.activeElement, at("added-late").heading)
+      assert.equal(at("start-again").className, "button primary")
       assert.ok((await walk(net.logs.get(account.identifier))).state.keys.some(({kid}) => kid === identity.keys.passkey_2.kid))
       assert.ok(remembered(account.env.storage).account(), "and is asked for by itself the next time")
     }

@@ -180,6 +180,8 @@ export async function run(doc, env) {
       for (const id of ["make-for", "have-way"]) $(doc, id).hidden = true
       say(doc, "over-note", "The sign-in in the CYFR app ran out of time. You can still add a passkey here, and then start it again there.")
       showWayToApp(doc, app)
+      // Adding a passkey is the page's own way on until it is added.
+      $(doc, "start-again").className = "button"
     })
   let recovery = null
   // What "I saved it" submits once a new code is shown.
@@ -281,7 +283,7 @@ export async function run(doc, env) {
     if (app && !isAppOver()) return goToDevice(env, device)
     say(doc, "over-note", "")
     only(doc, app ? "added-late" : "added")
-    if (app) return
+    if (app) return void ($(doc, "start-again").className = "button primary")
     if (request.purpose === "sign_in") await goOn()
   })
 
