@@ -22,6 +22,7 @@
 use std::sync::Arc;
 
 use prima::device::wire::is_name;
+use prima::device::{code, shown_code};
 use prima::digest::Digest;
 use prima::identity::grammar::Address;
 use prima::identity::sign_in::fragment;
@@ -313,20 +314,6 @@ pub struct SignIn {
     is_shut: bool,
 }
 
-/// The first 16 digits of a key's name, by which people compare it.
-pub fn code_of(kid: &Digest) -> String {
-    kid.hex()[..16].to_owned()
-}
-
-/// A code as it is shown: in groups of four.
-fn grouped(code: &str) -> String {
-    let groups: Vec<&str> = (0..code.len())
-        .step_by(4)
-        .map(|at| &code[at..at + 4])
-        .collect();
-    groups.join(" ")
-}
-
 /// What a computer that its system says is called `written` calls itself: on
 /// one line, with nothing in it that nobody sees, and no longer than a
 /// device's name is.
@@ -506,7 +493,7 @@ impl SignIn {
             kid: key.kid(),
             account,
         };
-        let code = code_of(&pending.kid);
+        let (code, shown) = (code(&pending.kid), shown_code(&pending.kid));
         let mut request = Members::from([
             ("v".to_owned(), VERSION.into()),
             ("attempt".to_owned(), attempt.id.encoded().as_str().into()),
@@ -540,7 +527,7 @@ impl SignIn {
             Act::Keep(pending),
             Act::Show(Step::Waiting {
                 name: name.to_owned(),
-                code: grouped(&code),
+                code: shown,
             }),
             Act::Open(Text(url)),
         ]);

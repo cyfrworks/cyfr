@@ -93,9 +93,10 @@ pub enum Reach {
     /// nothing else.
     Provisional,
     /// The home is open to someone new, a device waits there for its person, or
-    /// the peer is one a declared restore suspended and whose person is let in
-    /// still: it may ask where accounts live and say a device's hello, and
-    /// nothing else.
+    /// the peer is kept for a device of somebody's who is let in still, which a
+    /// declared restore suspended or which was removed: it may ask where
+    /// accounts live and say a device's hello, and nothing else. One that was
+    /// removed hears so by that.
     Joining,
     Refused,
 }
@@ -263,25 +264,28 @@ pub(crate) const ANOTHERS: Refusal = Refusal::new(
     "This installation waits for somebody else to come back. Use another one: what you brought is still good.",
 );
 
-/// Whether the device an installation is listed by was removed: its installation
-/// is kept out with it, whatever else is open, until its person lets it back in.
-fn is_out(rows: &Rows<'_, '_>, row: &LinkPeerRow) -> Kept<bool> {
+/// The row of the installation `peer`, where it is kept for the one device it is
+/// of: a declared restore suspended that, or it was removed. Nobody else comes in
+/// by it meanwhile, and it stands again once its person lets the device in.
+pub(crate) fn kept_for(rows: &Rows<'_, '_>, peer: &PeerKey) -> Kept<Option<LinkPeerRow>> {
+    let Some(row) = rows.link_peer(peer)? else {
+        return Ok(None);
+    };
     let device = match &row.device {
         Some(kid) => rows.device(kid)?,
         None => None,
     };
-    Ok(device.is_some_and(|device| device.is_out()))
+    let is_kept = row.suspended || device.is_some_and(|device| device.is_out());
+    Ok(is_kept.then_some(row))
 }
 
 /// How far `peer` reaches at `now`, as `rows` have it, where a device `waits`
 /// there for its person or none does.
 fn reach_in(rows: &Rows<'_, '_>, peer: &PeerKey, waits: bool, now: u64) -> Kept<Reach> {
     if let Some(row) = rows.link_peer(peer)? {
-        if is_out(rows, &row)? {
-            return Ok(Reach::Refused);
-        }
-        let person = rows.person(row.person)?;
-        let admitted = person.is_some_and(|person| person.admitted);
+        let person = rows.person(row.person)?.filter(|person| person.admitted);
+        let admitted = person.is_some();
+        let is_open = person.is_some_and(|person| !person.is_closed());
         let let_in = |device: Digest| -> Kept<bool> {
             let device = rows.device(&device)?;
             Ok(device
@@ -291,8 +295,9 @@ fn reach_in(rows: &Rows<'_, '_>, peer: &PeerKey, waits: bool, now: u64) -> Kept<
         if admitted && !row.suspended && device_stands {
             return Ok(Reach::Standing(row.person));
         }
-        // Its person's device waits there for them, whatever else is open.
-        if admitted && row.suspended {
+        // Its person's device says hello there, whatever else is open: it waits
+        // for them, or hears that they removed it.
+        if is_open && kept_for(rows, peer)?.is_some() {
             return Ok(Reach::Joining);
         }
     }
@@ -318,10 +323,10 @@ fn reach_in(rows: &Rows<'_, '_>, peer: &PeerKey, waits: bool, now: u64) -> Kept<
 /// them or their `device` in through it. A peer that stands already stays
 /// whose it is, and one they came through by a browser alone is the first
 /// device's of theirs that is let in through it: it stands for as long as
-/// that is. A device has one installation, the last it came through. One that a
-/// restore suspended is kept for the one person and the one device it was of,
-/// and nobody else who comes through it is let in: whatever they brought is good
-/// at another.
+/// that is. A device has one installation, the last it came through. One that is
+/// kept (`kept_for`) is for the one person and the one device it was of, and
+/// nobody else who comes through it is let in: whatever they brought is good at
+/// another.
 pub(crate) fn came_through(
     core: &Core,
     tx: &WriteTx<'_>,
@@ -330,11 +335,7 @@ pub(crate) fn came_through(
     device: Option<Digest>,
 ) -> Result<(), Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
-    let listed = rows.link_peer(peer)?;
-    if listed.as_ref().map(|row| is_out(&rows, row)).transpose()? == Some(true) {
-        return Err(LINK_REFUSED);
-    }
-    if let Some(row) = listed.as_ref().filter(|row| row.suspended) {
+    if let Some(row) = kept_for(&rows, peer)? {
         if row.person != person || device.is_some() && device != row.device {
             return Err(ANOTHERS);
         }
@@ -344,7 +345,7 @@ pub(crate) fn came_through(
         }
     }
     let stands = match reach_in(&rows, peer, false, now)? {
-        Reach::Standing(_) => listed,
+        Reach::Standing(_) => rows.link_peer(peer)?,
         _ => None,
     };
     let row = match stands {
