@@ -89,6 +89,7 @@ test("the page says who acts for its person and how each stands, every page of i
       ["Code k4, called “Tablet”, which calls itself “Kitchen” now, put out by a restore", ["Remove"]],
       ["“Laptop” is paired, and opens this CYFR as you", ["Remove"]],
       ["Code k2, called “Old laptop”, removed", []],
+      ["A new computer signs in at https://home.example. Or by the private link, where this CYFR has one: get it here.", ["Add another computer of yours"]],
       [`${signedIn(OPENED)} at https://home.example, this browser`, ["Sign out"]],
       [`${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000`, ["Sign out"]],
       ["Everywhere else you are signed in", ["Sign out everywhere else"]],
@@ -377,10 +378,10 @@ test("the door that stands open for a computer of theirs is one line, by whom an
   const time = (of: number) => new Date(of).toLocaleTimeString(undefined, { timeStyle: "short" });
   const said = async (expected?: Json) => {
     const { page } = await shown({ "pairing.waiting": { ok: { waiting: { devices: [], ...(expected && { expected }) } } } });
-    return page.querySelectorAll("p").map((made) => made.textContent).filter((words) => words.includes("opened the door"));
+    return page.querySelectorAll("p").map((made) => made.textContent).filter((words) => words.includes("made a link"));
   };
   for (const [by, who] of [["administrator", "An administrator"], ["you", "You"], ["server", "Whoever runs this CYFR’s server"]]) {
-    assert.deepEqual(await said({ at, until, by }), [`${who} opened the door for a new computer of yours, until ${time(until)}.`]);
+    assert.deepEqual(await said({ at, until, by }), [`${who} made a link for a new computer of yours. It works until ${time(until)}.`]);
   }
   assert.deepEqual(await said(), []);
 });
