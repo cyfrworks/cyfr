@@ -142,16 +142,20 @@ export function automation(ground: Ground): View {
   /** What was filled in of a feed, as the home takes it: a control's choice is a text. */
   const fed = ({ every_minutes, reagent, ...filled }: Record<string, any>) => ({ ...filled, ...reagent, every_minutes: Number(every_minutes) }) as never;
   const refreshing = page.detail();
-  /** The feeds of each page of the list as it was read last, each by its name and its revision. */
-  const stood = new Map<string, string>();
+  /**
+   * Lays what is held of the feeds' results beside a piece of their list, from `after` on, as that comes to stand there:
+   * where one is of another time than the list says, or of a feed that is not there any more, all of them are read anew.
+   * Which of the two is the newer one need not be known for that.
+   */
+  const lays = ({ feeds, next }: { feeds: readonly Feed[]; next?: string | undefined }, after = ""): void => {
+    const kept = new Map(feeds.map(({ name, kept_at }) => [name, kept_at]));
+    const isOfThese = (name: string) => name > after && (next === undefined || name <= next);
+    if ([...held.values()].some(({ name, at }) => (kept.has(name) || isOfThese(name)) && kept.get(name) !== at)) results.again();
+  };
   feeds = page.list(
     async (after) => {
       const { feeds } = await kernel.call("feed.list", after ? { after } : {});
-      // One that was changed or is gone has nothing of before to show, whoever did that and wherever: what is kept is read anew.
-      const [from, stands] = [after ?? "", JSON.stringify(feeds.feeds.map(({ name, revision }) => [name, revision]))];
-      if (stood.has(from) && stood.get(from) !== stands) results.again();
-      stood.set(from, stands);
-      return { items: feeds.feeds, next: feeds.next };
+      return { items: feeds.feeds, next: feeds.next, shown: () => lays(feeds, after) };
     },
     (is, again, called) => {
       const { name, revision, label, state, entry, function: starts, every_minutes, last } = is;
@@ -161,7 +165,7 @@ export function automation(ground: Ground): View {
         const is = await page.does(() => whole(kernel.call("feed.inspect", { name }).then(({ feed }) => feed)), undefined, says);
         if (!is) return;
         const runs = is.state === "paused" ? "It is paused, and runs again once you resume it." : "It then runs at once.";
-        const form = page.form("feed.set", filledIn(kept({ entry: is.entry, function: is.function, input: is.input }), { ...is }), (filled) => fed({ ...filled, name, seen: is.revision, seen_paused: is.state === "paused" }), () => (shows(), again(), results.again()), `Change ${called}`, `Any change clears what it last returned. ${runs}`, { of: () => name });
+        const form = page.form("feed.set", filledIn(kept({ entry: is.entry, function: is.function, input: is.input }), { ...is }), (filled) => fed({ ...filled, name, seen: is.revision, seen_paused: is.state === "paused" }), () => (shows(), again()), `Change ${called}`, `Any change clears what it last returned. ${runs}`, { of: () => name });
         form.setAttribute("open", "");
         shows(form);
       };
@@ -171,7 +175,7 @@ export function automation(ground: Ground): View {
         last?.run !== undefined && button("Last run", () => go({ page: "automation", run: last.run as string })),
         button("Change", change),
         state === "active" ? page.act("feed.pause", { name, seen: revision }, again, "Pause") : page.act("feed.resume", { name, seen: revision }, again, "Resume"),
-        page.act("feed.delete", { name, seen: revision }, () => (refreshing.ended(name), again(), results.again())),
+        page.act("feed.delete", { name, seen: revision }, () => (refreshing.ended(name), again())),
       );
     },
     "There are no feeds.",
@@ -282,7 +286,7 @@ export function automation(ground: Ground): View {
   page.hands("webhook.create", ({ title }) => title, reopens);
 
   schedule.classList.add("primary");
-  page.actions(button("Refresh", () => Promise.all([ran, webhooks].map((list) => list.again()))), schedule);
+  page.actions(button("Refresh", () => Promise.all([ran, webhooks, results].map((list) => list.again()))), schedule);
   page.add(
     ran.element,
     el(
