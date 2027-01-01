@@ -520,6 +520,22 @@ async fn whoever_runs_the_home_has_a_computer_knock_by_a_persons_name() {
     assert_eq!(home.reach(&peer(2)).await, Reach::Refused);
     assert_eq!(link.expect(Some(his.clone())).await, Ok(expected(&his)));
     waits(home.greets_through(peer(2), &bob_and_device(), None).await);
+
+    // A name that both have as their accounts were last read is nobody's: each is
+    // told by their account, and by that one is meant.
+    let hers = alice().identifier;
+    home.directory.names(&his, "alice");
+    testing::reads_names(&home.sanctum).await;
+    for named in [None, Some("alice".to_owned())] {
+        let Ok(Knock::Whose(mut whose)) = link.expect(named).await else {
+            panic!("nobody is expected")
+        };
+        whose.sort();
+        let mut both = vec![hers.clone(), his.clone()];
+        both.sort();
+        assert_eq!(whose, both);
+    }
+    assert_eq!(link.expect(Some(hers.clone())).await, Ok(expected(&hers)));
 }
 
 /// Before the tunnel moves, whoever is connected is told where to, and the home

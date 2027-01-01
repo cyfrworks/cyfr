@@ -913,7 +913,7 @@ pub enum Knock {
         page: Option<String>,
         until: u64,
     },
-    /// Nobody was named, and these are here.
+    /// It is not plain who is meant: these are here, or have the name that was said.
     Whose(Vec<String>),
 }
 
@@ -947,15 +947,24 @@ impl Link {
                     here.push((called(&rows, &person)?, person.account));
                 }
             }
-            let of = match &named {
-                Some(named) => here.iter().find(|(whose, of)| [whose, of].contains(&named)),
-                None => here.first().filter(|_| here.len() == 1),
+            let is_meant = |(whose, of): &&(String, String)| {
+                named
+                    .as_ref()
+                    .is_none_or(|named| [whose, of].contains(&named))
             };
-            let Some((whose, account)) = of.cloned() else {
-                let whose = here.into_iter().map(|(whose, _)| whose).collect();
-                return Ok(Knock::Whose(whose));
+            let meant: Vec<_> = here.iter().filter(is_meant).collect();
+            // A name may have gone from one to another, whose accounts were read
+            // one after the other: who shares one goes by their account.
+            let whose = |(whose, of): &(String, String)| {
+                let is_shared = here.iter().filter(|it| it.0 == *whose).nth(1).is_some();
+                if is_shared { of } else { whose }.clone()
             };
-            let (_, expected) = door::expect(&core, tx, &account, (By::Server, true))?;
+            let (account, whose) = match meant[..] {
+                [one] => (&one.1, whose(one)),
+                [] => return Ok(Knock::Whose(here.iter().map(whose).collect())),
+                _ => return Ok(Knock::Whose(meant.into_iter().map(whose).collect())),
+            };
+            let (_, expected) = door::expect(&core, tx, account, (By::Server, true))?;
             Ok::<_, Refusal>(Knock::Expected {
                 whose,
                 link: core.told_in(tx)?.link,
