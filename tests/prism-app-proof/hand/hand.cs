@@ -74,6 +74,16 @@ static class Hand
     static HashSet<int> Programs(string name) =>
         name == "*" ? [.. Process.GetProcesses().Where(it => it.ProcessName != "prism").Select(it => it.Id)] : [.. Process.GetProcessesByName(name).Select(it => it.Id)];
 
+    /// Every window there is. Where one goes as they are looked through, they are looked through again.
+    static AutomationElementCollection Windows()
+    {
+        while (true)
+        {
+            try { return AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition); }
+            catch (Exception why) when (why is ElementNotAvailableException or COMException) { Thread.Sleep(20); }
+        }
+    }
+
     /// Everything of `name` that is showing, each before what it holds.
     static List<Thing> Things(string name)
     {
@@ -94,7 +104,7 @@ static class Hand
             foreach (AutomationElement child in at.CachedChildren) Looks(child, role);
         }
         var programs = Programs(name);
-        foreach (AutomationElement window in AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition))
+        foreach (AutomationElement window in Windows())
         {
             for (var again = true; again;)
             {
@@ -192,7 +202,7 @@ static class Hand
         Until(what, () => Things(name).Find(it => it.Role == role && it.Text == called));
         var its = new AndCondition(new PropertyCondition(AutomationElement.NameProperty, called), new PropertyCondition(AutomationElement.ControlTypeProperty, Roles.First(it => it.Value == role).Key));
         var programs = Programs(name);
-        foreach (AutomationElement window in AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition))
+        foreach (AutomationElement window in Windows())
         {
             if (!programs.Contains(window.Current.ProcessId) || window.FindFirst(TreeScope.Descendants, its) is not { } found) continue;
             ((InvokePattern)found.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
@@ -422,7 +432,7 @@ static class Hand
             object answer;
             try { answer = new { did = Does(asked[0], asked[1..]) }; }
             // What Windows refuses is said as well, and it goes on.
-            catch (Exception why) when (why is Never or ExternalException or InvalidOperationException) { answer = new { never = why.Message }; }
+            catch (Exception why) when (why is Never or ExternalException or InvalidOperationException or ElementNotAvailableException) { answer = new { never = why.Message }; }
             Console.WriteLine(JsonSerializer.Serialize(answer));
         }
     }
