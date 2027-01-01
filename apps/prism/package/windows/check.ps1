@@ -50,6 +50,8 @@ $uninstaller = Join-Path $folder "uninstall.exe"
 $data = Join-Path $local "run.cyfr.app"
 # As the app has its key and its homes there.
 $written = Join-Path $data "written"
+# And what the app itself writes as it starts: which release it is.
+$keeps = Join-Path $data "kept.json"
 $entry = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CYFR"
 $scheme = "HKCU:\Software\Classes\run.cyfr.app"
 $shortcuts = @("Programs", "DesktopDirectory" | ForEach-Object { Join-Path ([Environment]::GetFolderPath($_)) "CYFR.lnk" })
@@ -218,7 +220,7 @@ function Removed($arguments, $kept) {
   $left = Left
   "left behind after ${arguments}:"
   $left | ForEach-Object { "  $_" }
-  $more = @($left | Where-Object { $_ -notmatch $always -and -not ($kept -and $_ -in $data, $written) })
+  $more = @($left | Where-Object { $_ -notmatch $always -and -not ($kept -and $_ -in $data, $written, $keeps) })
   if ($more) { throw "more is left than was to be: $($more -join '; ')" }
   if ((Test-Path -LiteralPath $written) -ne $kept) { throw "$written is there: $(-not $kept)" }
 }
