@@ -29,7 +29,7 @@ mod still;
 mod tie;
 mod zone;
 
-pub use active::{changes_front, is_in_front};
+pub use active::{changes_front, is_in_front, page_hears};
 pub use clipboard::copy;
 pub use drawn::drawn;
 pub use ended::page_ends;
