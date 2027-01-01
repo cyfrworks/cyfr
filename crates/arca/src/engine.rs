@@ -296,8 +296,9 @@ pub(crate) struct Faults {
 }
 
 /// What the home's log says of a transaction that ran past its time: what it
-/// was, how long it took of the time it had, and the statement it came to
-/// last. Each is the code's own name or a duration, and none is of a row.
+/// was, how long it took of the time it had, and the last statement of its
+/// own that it came to. Each is the code's own name or a duration, and none is
+/// of a row.
 fn ran_late(what: &str, (domain, statement): At, took: Duration, budget: Duration) -> String {
     let (took, budget) = (took.as_millis(), budget.as_millis());
     let at = match statement {
@@ -460,15 +461,20 @@ impl Engine {
         let tx = WriteTx::begin(self, lane);
         let worked = || {
             let keep = work(&tx);
+            let own = Cell::new(self.faults.at.get());
             // The disk may have filled up since it began.
             let settled = || {
                 tx.ends()?;
+                own.set(self.faults.at.get());
                 self.settled(&tx.claimed())?;
                 self.takes(lane)
             };
             if keep && let Err(why) = settled() {
                 self.broken.replace(Some(why));
             }
+            // One that ran over is told by the last statement of its own, and
+            // not by what the writer did after it.
+            self.faults.at.set(own.get());
             // What it did between two statements took time as well, whatever
             // it says that came of it.
             if self.db.late() {
