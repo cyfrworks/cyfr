@@ -12,7 +12,7 @@ use prima::placement::Placement;
 use prima::task::BoxFuture;
 use prima::teller::{Answer, CredentialKind, Envelope, SessionOwner, TellerRefusal};
 use sanctum::cards::{
-    Allowed, Cards, Defined, Definition, EntryField, Program, ProgramKey, ToolServer,
+    Allowed, Cards, Defined, Definition, EntryField, Program, ProgramKey, ProviderAsk, ToolServer,
 };
 use sanctum::testing::{
     Shown, departs, disclosed, enters_anew, gives_to, lets, lets_in, makes, neighbour, renews,
@@ -188,13 +188,18 @@ fn coder() -> Program {
 
 /// Where the test's provider is, within what its credential is bound to.
 const PROVIDER: &str = "https://api.example.com/llm";
+/// What a program asks there, where a test says nothing else.
+const MESSAGES: &str = "https://api.example.com/llm/v1/messages";
 
 fn key(entry: &str, url: &str) -> ProgramKey {
     ProgramKey {
         entry: id(entry),
         url: url.to_owned(),
         placement: Placement::declared("authorization: Bearer {}"),
-        asks: &[(Method::Post, "/v1/messages")],
+        asks: &[ProviderAsk {
+            method: Method::Post,
+            path: "/v1/messages",
+        }],
     }
 }
 
@@ -261,6 +266,16 @@ impl Two {
         self.keeps_a(kind, entry, name, disclosable).await;
     }
 
+    /// Bob stores `args`, and is shown the card for it first.
+    async fn stores(&self, args: Value) -> Card {
+        let card = asked(self.home.put(&self.bob, raw(args.clone())).await);
+        let shown = self.home.card(&self.bob, card).await;
+        answer(self.home.signs(&self.bob, &bob(), card).await);
+        self.home.seals();
+        answer(self.home.put(&self.bob, with(card, args)).await);
+        shown
+    }
+
     async fn keeps_a(&self, kind: CredentialKind, entry: &str, name: &str, disclosable: bool) {
         let mut said = a_key(name, "api_key", entry, 1);
         let entry = VaultEntry {
@@ -293,13 +308,18 @@ impl Two {
         args: Value,
         definition: &Definition,
     ) -> Result<(), Refusal> {
-        let (cards, definition) = (self.home.sanctum.cards(), definition.clone());
+        let (cards, its) = (self.home.sanctum.cards(), definition.clone());
         let call = self.signed::<O>(&args).await;
         let defined = self.home.sanctum.store().write(Lane::Normal, move |tx| {
             let signed = call.consume_confirmation(tx)?;
-            cards.define(tx, &call, signed, &definition)
+            cards.define(tx, &call, signed, &its)
         });
-        defined.await
+        defined.await?;
+        if let Definition::Program(program) = definition {
+            let mut programs = self.home.open.programs.lock().unwrap();
+            programs.insert(program.server.clone(), program.clone());
+        }
+        Ok(())
     }
 
     /// The same, by the call that is signed for a thing of its kind.
@@ -714,7 +734,7 @@ async fn a_key_of_a_program_goes_to_the_address_it_was_signed_for_with() {
         two.asks(him, (&program, key), (method, url)).await
     };
     let (hidden, other) = (&program.keys[0], &program.keys[1]);
-    for past in ["", "/", "/v1", "/v1/messages?beta=true", "?a=b"] {
+    for past in ["/v1/messages", "/v1/messages?beta=true"] {
         let url = format!("{PROVIDER}{past}");
         let attached = asks(hidden, Method::Post, &url).await;
         assert_eq!(attached, Ok(Some(hidden.entry)), "{url}");
@@ -723,6 +743,14 @@ async fn a_key_of_a_program_goes_to_the_address_it_was_signed_for_with() {
         (hidden, Method::Get, format!("{PROVIDER}/v1/models")),
         (hidden, Method::Post, other_url.to_owned()),
         (other, Method::Post, format!("{PROVIDER}/v1")),
+        // Nor to anything there that a program does not ask.
+        (hidden, Method::Post, PROVIDER.to_owned()),
+        (hidden, Method::Post, format!("{PROVIDER}/v1/files")),
+        (
+            hidden,
+            Method::Post,
+            format!("{PROVIDER}/v1/messages/batches"),
+        ),
         (hidden, Method::Post, format!("{PROVIDER}more/v1")),
         (hidden, Method::Post, format!("{PROVIDER}/../other")),
         (hidden, Method::Post, format!("{PROVIDER}/%2e%2e/other")),
@@ -740,7 +768,7 @@ async fn a_key_of_a_program_goes_to_the_address_it_was_signed_for_with() {
     }
     // A key it was not given, and the same program defined otherwise.
     let anothers = key(KEY, PROVIDER);
-    let to = (Method::Post, PROVIDER);
+    let to = (Method::Post, MESSAGES);
     let refused = two.asks(him, (&program, &anothers), to).await;
     assert_eq!(refused, Err(not_confirmed()));
     let otherwise = Program {
@@ -765,6 +793,17 @@ async fn a_key_of_a_program_goes_to_the_address_it_was_signed_for_with() {
     assert_eq!(two.answers().await.len(), 1);
 }
 
+/// What a program asks a provider that is asked as OpenAI is.
+const RESPONSES: &[ProviderAsk] = &[
+    asks(Method::Post, "/responses"),
+    asks(Method::Post, "/chat/completions"),
+    asks(Method::Get, "/models"),
+];
+
+const fn asks(method: Method, path: &'static str) -> ProviderAsk {
+    ProviderAsk { method, path }
+}
+
 /// A program is given no key that may go to nothing it asks its provider, and is told
 /// why. Of one that may go to some of that, its person is told to what.
 #[tokio::test]
@@ -772,11 +811,7 @@ async fn a_key_is_of_use_to_something_that_its_program_asks() {
     const FILES: &str = "ent_01a09fee-045b-770b-b745-a62792bb8790";
     let program = Program {
         keys: vec![ProgramKey {
-            asks: &[
-                (Method::Post, "/responses"),
-                (Method::Post, "/chat/completions"),
-                (Method::Get, "/models"),
-            ],
+            asks: RESPONSES,
             ..key(FILES, PROVIDER)
         }],
         ..thinker()
@@ -856,7 +891,7 @@ async fn a_definition_is_given_no_credential_that_goes_elsewhere_in_a_request() 
 #[tokio::test]
 async fn a_definition_says_how_its_credential_is_to_be_entered_again() {
     const WORK: &str = "ent_01a09fee-045b-770b-b745-a62792bb8790";
-    let post = (Method::Post, PROVIDER);
+    let post = (Method::Post, MESSAGES);
     for kind in [CredentialKind::ApiKey, CredentialKind::Oauth] {
         let mends = match kind {
             CredentialKind::Oauth => "Connect it again",
@@ -1201,6 +1236,157 @@ async fn a_replacement_names_whatever_has_it_and_gives_it_the_new_one() {
     let facts = two.home.card(&two.bob, again).await.facts;
     assert!(facts.iter().any(|fact| fact.label == on));
     assert_eq!(two.stands(&given).await, Ok(()));
+}
+
+/// Two providers behind one address share one key: its card says to what of both it may
+/// go. One that leaves either nothing stops the program, which is opened with both.
+#[tokio::test]
+async fn a_key_of_two_providers_is_for_what_both_are_asked() {
+    const FILES: &str = "ent_01a09fee-045b-770b-b745-a62792bb8790";
+    let program = Program {
+        keys: vec![
+            key(FILES, PROVIDER),
+            ProgramKey {
+                asks: RESPONSES,
+                ..key(FILES, PROVIDER)
+            },
+        ],
+        ..thinker()
+    };
+    let two = Two::new().await;
+    let of = |paths: Value, revision| {
+        let mut key = a_key("Files", "api_key", FILES, revision);
+        key["destination"]["paths"] = paths;
+        key
+    };
+    two.stores(of(json!(["/llm/v1/messages", "/llm/chat"]), 1))
+        .await;
+    let defined = two.defines(&Definition::Program(program)).await;
+    assert_eq!(defined, Ok(()));
+    let about = two.answers().await[0]["about"].clone();
+    let says = "Use “Files” at api.example.com, only for requests to \
+                /llm/v1/messages and /llm/chat/completions";
+    assert_eq!(about, json!(says));
+
+    let card = two.stores(of(json!(["/llm/chat"]), 2)).await;
+    let mut facts = card.facts.iter();
+    let stops = facts.find(|fact| fact.label == "Stops until you set it up again");
+    let stops = stops.map(|fact| &*fact.value);
+    assert_eq!(stops, Some(&*format!("Program thinker: {says}")));
+    assert!(two.answers().await.is_empty());
+}
+
+/// Whoever replaces a program's key is told what the program can ask with the new one,
+/// and what of that is new. One that is left nothing to ask stops, and its yes is gone.
+/// What is kept of it says the same as the card, and no request goes beyond that.
+#[tokio::test]
+async fn a_replaced_key_is_for_what_its_program_can_ask_with_it() {
+    const FILES: &str = "ent_01a09fee-045b-770b-b745-a62792bb8790";
+    let on = "Goes on with the new one";
+    let at = "Goes on only where the new one may be sent";
+    let stops = "Stops until you set it up again";
+    let whole = "Use “Files” at api.example.com";
+    let chat = "Use “Files” at api.example.com, only for requests to /llm/chat/completions";
+    let of = |paths: &[&str], methods: &[&str], revision| {
+        let mut key = a_key("Files", "api_key", FILES, revision);
+        key["destination"]["paths"] = json!(paths);
+        key["destination"]["methods"] = json!(methods);
+        key
+    };
+    let (post, every) = (&["POST"][..], &["GET", "POST"][..]);
+    let (responses, models) = ((Method::Post, "/responses"), (Method::Get, "/models"));
+    let completions = (Method::Post, "/chat/completions");
+    for (was, now, label, about, new, asks) in [
+        // It can ask more.
+        (
+            of(&["/llm/chat"], post, 1),
+            of(&[], every, 2),
+            on,
+            Some(whole),
+            Some("/llm/responses and /llm/models"),
+            vec![responses, completions, models],
+        ),
+        // Less.
+        (
+            of(&[], every, 1),
+            of(&["/llm/chat", "/llm/models/one"], every, 2),
+            at,
+            Some(chat),
+            None,
+            vec![completions],
+        ),
+        // Something else.
+        (
+            of(&["/llm/responses"], post, 1),
+            of(&["/llm/chat"], post, 2),
+            at,
+            Some(chat),
+            Some("/llm/chat/completions"),
+            vec![completions],
+        ),
+        // The same, though it may go to more that no program asks.
+        (
+            of(&["/llm/chat"], post, 1),
+            of(&["/llm/chat", "/llm/files"], post, 2),
+            on,
+            Some(chat),
+            None,
+            vec![completions],
+        ),
+        // Nothing.
+        (
+            of(&["/llm/chat"], post, 1),
+            of(&["/llm/files"], post, 2),
+            stops,
+            None,
+            None,
+            vec![],
+        ),
+    ] {
+        let case = format!("{} {}", was["destination"], now["destination"]);
+        let two = Two::new().await;
+        two.stores(was).await;
+        let program = Program {
+            keys: vec![ProgramKey {
+                asks: RESPONSES,
+                ..key(FILES, PROVIDER)
+            }],
+            ..thinker()
+        };
+        assert_eq!(
+            two.defines(&Definition::Program(program.clone())).await,
+            Ok(())
+        );
+        let card = two.stores(now).await;
+        let fact = card.facts.iter().find(|fact| fact.label == label);
+        let fact = fact.unwrap_or_else(|| panic!("{case}: {:?}", card.facts));
+        let new = new.map(|new| format!("Program thinker: From now on also requests to {new}"));
+        let is = format!("Program thinker: {}", about.unwrap_or(chat));
+        // Each is a line of its own, in the order of their words.
+        let mut says: Vec<_> = [Some(is), new].into_iter().flatten().collect();
+        says.sort();
+        assert_eq!(fact.value, says.join(", "), "{case}");
+
+        let kept: Vec<_> = two.answers().await;
+        let kept: Vec<_> = kept.iter().map(|it| it["about"].as_str()).collect();
+        assert_eq!(kept, Vec::from_iter(about.map(Some)), "{case}");
+        for ask in RESPONSES {
+            let to = (ask.method, &*format!("{PROVIDER}{}", ask.path));
+            let asked = two.asks(two.him(), (&program, &program.keys[0]), to).await;
+            let may = asks.contains(&(ask.method, ask.path));
+            assert_eq!(asked.is_ok(), may, "{case}: {to:?}");
+        }
+        // One of what is read goes as all of that does.
+        let to = (Method::Get, &*format!("{PROVIDER}/models/one"));
+        let asked = two.asks(two.him(), (&program, &program.keys[0]), to).await;
+        assert_eq!(asked.is_ok(), asks.contains(&models), "{case}");
+        // And it is opened with a key that it can ask something with, or not at all.
+        let its = program.clone();
+        let opens = two.within(two.him(), move |tx, cards, me| {
+            cards.program_may(tx, me, &its)
+        });
+        assert_eq!(opens.await.is_ok(), about.is_some(), "{case}");
+    }
 }
 
 /// A program that uses a credential in two ways is told of each, and the

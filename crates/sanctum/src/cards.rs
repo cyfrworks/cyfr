@@ -785,8 +785,28 @@ pub struct ProgramKey {
     pub url: String,
     /// Where in a request the provider reads it.
     pub placement: Placement,
-    /// What the program asks there, each past that address.
-    pub asks: &'static [(Method, &'static str)],
+    /// What the program asks there.
+    pub asks: &'static [ProviderAsk],
+}
+
+/// One kind of request that a program makes of a provider: by this method, at this
+/// path past the provider's base address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProviderAsk {
+    pub method: Method,
+    pub path: &'static str,
+}
+
+impl ProviderAsk {
+    /// Whether a request by `method` to `path`, past that address, is one of this
+    /// kind. What is read is read by itself too, below its path. Read where it is
+    /// posted to, a path may list what was asked with the same account before.
+    pub fn is(&self, method: Method, path: &str) -> bool {
+        let past = path
+            .strip_prefix(self.path)
+            .filter(|_| method == self.method);
+        past.is_some_and(|past| past.is_empty() || method == Method::Get && past.starts_with('/'))
+    }
 }
 
 /// Which one, and never where it goes.
@@ -858,6 +878,13 @@ impl Defined<'_> {
             Self::ToolServer(name) => format!("{}:{name}", self.family()),
             Self::Program(server) => format!("{}:{server}", self.family()),
         }
+    }
+
+    /// What a program is known as that an answer names by `word`, or none for another
+    /// thing.
+    pub(crate) fn program_of(word: &str) -> Option<&str> {
+        let (family, server) = word.split_once(':')?;
+        (family == Defined::Program("").family()).then_some(server)
     }
 
     /// Who asks by such an answer: this at the definition `digest`, and no
@@ -1773,13 +1800,14 @@ pub(crate) trait Asking: Send + Sync {
     ) -> Result<(), Refusal>;
 
     /// Fails unless a tool server or a program may be given every credential
-    /// that it names (`Cards::define`).
+    /// that it names (`Cards::define`). Answers what each of a program's keys is for
+    /// that is not for all that it asks with it.
     fn fits(
         &self,
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
         definition: &Definition,
-    ) -> Result<(), Refusal>;
+    ) -> Result<Vec<String>, Refusal>;
 
     /// The credentials a tool server or a program was signed for with and is
     /// not given any more.
@@ -1956,8 +1984,9 @@ impl Asking for Live {
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
         definition: &Definition,
-    ) -> Result<(), Refusal> {
-        deck::given_to(rows, athanor, definition).map(drop)
+    ) -> Result<Vec<String>, Refusal> {
+        let given = deck::given_to(rows, athanor, definition)?.into_iter();
+        Ok(given.filter_map(deck::Given::in_part).collect())
     }
 
     fn lost(

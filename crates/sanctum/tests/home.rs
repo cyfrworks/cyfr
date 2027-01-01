@@ -35,7 +35,7 @@ use prima::{
     StandingId, Stream, ThreadRef, TurnId,
 };
 use sanctum::cards::{
-    Checked, Code, Defining, Definition, Fact, FactKind, Line, LineKind, To, ToolVersion,
+    Checked, Code, Defining, Definition, Fact, FactKind, Line, LineKind, Program, To, ToolVersion,
 };
 use sanctum::ops::system::{Card, CardKind, CardState, Verdict};
 use sanctum::ops::{
@@ -332,6 +332,8 @@ struct Open {
     places: Arc<Mutex<BTreeMap<TurnId, Place>>>,
     /// What began whatever asks from here on, where a test says.
     begun_by: Arc<Mutex<Option<BegunBy>>>,
+    /// Each program that a test has its person sign for, by what it is known as.
+    programs: Arc<Mutex<BTreeMap<String, Program>>>,
     /// What each schedule, webhook and feed that a test names is called.
     called: Arc<Mutex<BTreeMap<StandingId, String>>>,
 }
@@ -376,9 +378,17 @@ impl Definitions for Open {
         _operation: &OpName,
         _args: &str,
         _lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
-        _fits: &dyn Fn(&Definition) -> Result<(), Refusal>,
+        _fits: &dyn Fn(&Definition) -> Result<Vec<String>, Refusal>,
     ) -> Result<Defining, Refusal> {
         Ok(Defining::default())
+    }
+
+    fn program(
+        &self,
+        _rows: &AthanorRead<'_, '_>,
+        server: &str,
+    ) -> Result<Option<Program>, Refusal> {
+        Ok(self.programs.lock().unwrap().get(server).cloned())
     }
 
     fn called(

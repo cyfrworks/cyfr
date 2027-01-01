@@ -20,7 +20,7 @@ use crate::authority::StandingKind;
 use crate::called::quoted;
 use crate::cards::Also;
 use crate::channels;
-use crate::deck::{self, Goes, MAX_VALUE_CHARS, Stands, inert};
+use crate::deck::{self, Goes, Instead, MAX_VALUE_CHARS, Stands, inert};
 use crate::grants;
 use crate::handlers::{kind_named, paths_said};
 use crate::rows::{ChannelRow, EntryRow, EntryState, StandingState};
@@ -214,14 +214,19 @@ fn acting_by(
 /// What becomes of the tool servers and programs that have `held` once `now`
 /// stands there: each way one has it is said by itself, under what comes of
 /// that way, as the commit decides each by itself (`deck::gives_instead`).
-fn had_by(rows: &Rows<'_, '_>, held: &EntryRow, now: &EntryRow) -> Result<Vec<Was>, Refusal> {
-    let given = deck::given_of(rows, held, now)?;
-    let each: BTreeSet<_> = given.iter().map(|(it, _)| &it.definition).collect();
+fn had_by(
+    by: (&Core, &AthanorRead<'_, '_>),
+    rows: &Rows<'_, '_>,
+    held: &EntryRow,
+    now: &EntryRow,
+) -> Result<Vec<Was>, Refusal> {
+    let given = deck::given_of(by, rows, held, now)?;
+    let each: BTreeSet<_> = given.iter().map(|it| &it.answer.definition).collect();
     let mut had = Vec::new();
     for (goes, name, label) in WAYS {
-        let ways = given.iter().filter(|(_, it)| *it == goes);
+        let ways = given.iter().filter(|it| it.goes == goes);
         let ways: BTreeSet<_> = ways
-            .map(|(answer, _)| format!("{}: {}", answer.named, answer.about))
+            .flat_map(Instead::says)
             .map(|said| shortened(&said, MAX_VALUE_CHARS))
             .collect();
         if each.len() > MAX_ITEMS || ways.len() > MAX_ITEMS {
@@ -313,12 +318,13 @@ pub(crate) fn stored_instead(
     };
     let acting = acting_by(core, rows, own, held, now)?;
     let fate = if held.disclosable { WAS_READ } else { REPLACED };
-    instead(rows, held, now, (fate, acting))
+    instead((core, own), rows, held, now, (fate, acting))
 }
 
 /// The same of the account `held`, which is connected again as `now`. No
 /// account signs anything, and no chat goes by one.
 pub(crate) fn connected_instead(
+    by: (&Core, &AthanorRead<'_, '_>),
     rows: &Rows<'_, '_>,
     held: Option<&EntryRow>,
     now: &EntryRow,
@@ -326,12 +332,13 @@ pub(crate) fn connected_instead(
     let Some(held) = held.filter(|row| row.state != EntryState::Authorizing) else {
         return Ok(Stands::default());
     };
-    instead(rows, held, now, (STAYS, Vec::new()))
+    instead(by, rows, held, now, (STAYS, Vec::new()))
 }
 
 /// What `held` is called and what becomes of it (`fate`), each thing of it that
 /// will be otherwise, and what becomes of whatever has it.
 fn instead(
+    by: (&Core, &AthanorRead<'_, '_>),
     rows: &Rows<'_, '_>,
     held: &EntryRow,
     now: &EntryRow,
@@ -349,7 +356,7 @@ fn instead(
         let end = "They end once this is done.";
         was.push(Was::of("was_shared", "What you share of it", [end]));
     }
-    was.extend(had_by(rows, held, now)?);
+    was.extend(had_by(by, rows, held, now)?);
     let through = match cut_off(rows, held, now)? {
         0 => None,
         1 => Some("1. It has to be connected again.".to_owned()),

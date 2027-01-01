@@ -130,8 +130,8 @@ impl Asking for Allow {
         _rows: &Rows<'_, '_>,
         _athanor: AthanorId,
         _definition: &Definition,
-    ) -> Result<(), Refusal> {
-        Ok(())
+    ) -> Result<Vec<String>, Refusal> {
+        Ok(Vec::new())
     }
 
     /// Nobody takes anything back here.
@@ -333,7 +333,7 @@ impl Asking for Refuse {
         _rows: &Rows<'_, '_>,
         _athanor: AthanorId,
         _definition: &Definition,
-    ) -> Result<(), Refusal> {
+    ) -> Result<Vec<String>, Refusal> {
         Err(self.why.clone())
     }
 

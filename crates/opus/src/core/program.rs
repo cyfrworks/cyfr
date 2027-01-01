@@ -12,6 +12,7 @@ use prima::digest::Digest;
 use prima::placement::Placement;
 use prima::teller;
 use prima::{Class, EntryId, Reason, Refusal};
+use sanctum::cards::ProviderAsk;
 use serde::{Deserialize, Serialize};
 
 use crate::card::Was;
@@ -114,36 +115,39 @@ impl Provider {
     /// What a key of it is for, past the provider's base address: asking a model,
     /// and reading the models, each or all. It is for nothing else its account can
     /// do.
-    pub(crate) const fn asks(self) -> &'static [(Method, &'static str)] {
+    pub(crate) const fn asks(self) -> &'static [ProviderAsk] {
+        const fn by(method: Method, path: &'static str) -> ProviderAsk {
+            ProviderAsk { method, path }
+        }
         match self {
-            Self::Anthropic => &[
-                (Method::Post, "/v1/messages"),
-                (Method::Post, "/v1/messages/count_tokens"),
-                (Method::Get, "/v1/models"),
-            ],
-            Self::Openai | Self::Xai => &[
-                (Method::Post, "/responses"),
-                (Method::Post, "/responses/compact"),
-                (Method::Post, "/chat/completions"),
-                (Method::Get, "/models"),
-            ],
+            Self::Anthropic => {
+                const ASKS: &[ProviderAsk] = &[
+                    by(Method::Post, "/v1/messages"),
+                    by(Method::Post, "/v1/messages/count_tokens"),
+                    by(Method::Get, "/v1/models"),
+                ];
+                ASKS
+            }
+            Self::Openai | Self::Xai => {
+                const ASKS: &[ProviderAsk] = &[
+                    by(Method::Post, "/responses"),
+                    by(Method::Post, "/responses/compact"),
+                    by(Method::Post, "/chat/completions"),
+                    by(Method::Get, "/models"),
+                ];
+                ASKS
+            }
         }
     }
 
     /// Whether a request with this method and path, past the provider's base
-    /// address, is one of those. Read where it is posted to, a path may list what
-    /// was asked with the same account before.
+    /// address, is one of those.
     pub(crate) fn is_asked_at(self, method: relay::Verb, path: &str) -> bool {
-        self.asks().iter().any(|(by, at)| {
-            let past = path.strip_prefix(at);
-            match (method, by) {
-                (relay::Verb::Post, Method::Post) => past == Some(""),
-                (relay::Verb::Get, Method::Get) => {
-                    past.is_some_and(|past| past.is_empty() || past.starts_with('/'))
-                }
-                _ => false,
-            }
-        })
+        let method = match method {
+            relay::Verb::Get => Method::Get,
+            relay::Verb::Post => Method::Post,
+        };
+        self.asks().iter().any(|ask| ask.is(method, path))
     }
 }
 
@@ -532,7 +536,7 @@ mod tests {
         for provider in [Provider::Anthropic, Provider::Openai, Provider::Xai] {
             let asks = provider.asks().iter();
             let asks: Vec<_> = asks
-                .map(|(method, path)| format!(r#"["{}", "{path}"]"#, method.word()))
+                .map(|ask| format!(r#"["{}", "{}"]"#, ask.method.word(), ask.path))
                 .collect();
             let asks = format!("[{}]", asks.join(", "));
             assert!(page.contains(&asks), "{asks}");

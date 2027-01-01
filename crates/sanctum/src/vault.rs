@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use arca::{AthanorGrant, Head, Tx, WriteTx};
+use arca::{AthanorGrant, AthanorRead, Head, Tx, WriteTx};
 use prima::dest::Destination;
 use prima::digest::Digest;
 use prima::placement::Placement;
@@ -259,6 +259,7 @@ pub(crate) trait Keeping: Send + Sync {
     /// for another session is refused alike.
     fn waiting(
         &self,
+        by: (&Core, &AthanorRead<'_, '_>),
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
         session: SessionId,
@@ -333,12 +334,13 @@ impl Keeping for Live {
 
     fn waiting(
         &self,
+        by: (&Core, &AthanorRead<'_, '_>),
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
         session: SessionId,
         brought: &Digest,
         now: u64,
     ) -> Result<(EntryId, AskedGrant), Refusal> {
-        grants::waiting(rows, athanor, session, brought, now)
+        grants::waiting(by, rows, athanor, session, brought, now)
     }
 }

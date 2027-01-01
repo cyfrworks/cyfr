@@ -1466,8 +1466,7 @@ fn is_confirmed(
     let defining = defining(core, tx, &change.basis, decl, asked);
     let defining = defining.map_err(|why| why.at(Stage::Fresh))?;
     let replacing = crate::handlers::replacing(core, tx, &change.basis, decl, asked)?;
-    let whose = (found.athanor, change.basis.session.as_ref());
-    let through = crate::grants::confirming(core, &rows, whose, decl, asked)?;
+    let through = crate::grants::confirming(core, tx, &change.basis, decl, asked)?;
     let (lent, lending) = crate::handlers::lending(&rows, found, decl, asked)?;
     // No operation is of more than one of the four.
     let stood = defining.stood.or(replacing.stood);
@@ -1709,7 +1708,7 @@ pub(crate) fn lost(
             for key in &it.keys {
                 let asked = (&caller, &*attached_line(key.entry, &key.url));
                 let its = (key.entry, None);
-                let may = |entry: &EntryRow| reaches(entry, &key.url);
+                let may = |entry: &EntryRow| is_of_use(entry, key);
                 found(key.entry, given(core, rows, athanor, asked, its, may))?;
             }
         }
@@ -3706,6 +3705,15 @@ pub(crate) struct Given {
     line: String,
     entry: EntryRow,
     about: String,
+    /// Whether that is less than the thing asks with it.
+    is_part: bool,
+}
+
+impl Given {
+    /// What it is given it for, if that is less than it asks with it.
+    pub(crate) fn in_part(self) -> Option<String> {
+        self.is_part.then_some(self.about)
+    }
 }
 
 /// The credential `entry` of `athanor`'s own, if it `may` be given.
@@ -3745,6 +3753,7 @@ pub(crate) fn given_to(
                 line: attached_line(it.entry, &it.url),
                 about: format!("Use {} at {}", quoted(&entry.name), host(&it.url)),
                 entry,
+                is_part: false,
             });
         }
         Definition::Program(it) => {
@@ -3761,21 +3770,25 @@ pub(crate) fn given_to(
                     line: secret_line(entry.id, field, &[]),
                     about: format!("Show {field} of {}", quoted(&entry.name)),
                     entry,
+                    is_part: false,
                 });
             }
             for key in &it.keys {
                 let may = |entry: &EntryRow| reaches(entry, &key.url);
                 let entry = own_entry(rows, athanor, key.entry, may)?.ok_or(NO_CREDENTIAL)?;
                 placed(&entry, &key.placement)?;
-                let paths = asked_with(&entry, key)?;
+                if !asks_with(&entry, [key]).is_any() {
+                    return Err(ASKS_NOTHING);
+                }
                 let line = attached_line(key.entry, &key.url);
                 if given.iter().all(|it| it.line != line) {
-                    let mut about = format!("Use {} at {}", quoted(&entry.name), host(&key.url));
-                    if paths.len() < key.asks.len() {
-                        let paths: Vec<_> = paths.iter().map(String::as_str).collect();
-                        about.push_str(&format!(", only for requests to {}", joined(&paths)));
-                    }
-                    given.push(Given { line, entry, about });
+                    let asks = asks_with(&entry, keys_of(it, &line));
+                    given.push(Given {
+                        about: asks.about(&entry, &host(&key.url)),
+                        is_part: asks.is_part(),
+                        line,
+                        entry,
+                    });
                 }
             }
         }
@@ -3783,16 +3796,82 @@ pub(crate) fn given_to(
     Ok(given)
 }
 
-/// The path of each request that a program makes with `key` and that `entry` may be
-/// attached to. It may be to one at least.
-fn asked_with(entry: &EntryRow, key: &ProgramKey) -> Result<Vec<String>, Refusal> {
-    let each = key.asks.iter().filter_map(|(method, past)| {
-        let url = format!("{}{past}", key.url);
-        let path = grants::target(&url, *method)?.path.to_owned();
-        attaches(entry, &url, *method).then_some(path)
-    });
-    let paths: Vec<_> = each.collect();
-    (!paths.is_empty()).then_some(paths).ok_or(ASKS_NOTHING)
+/// The keys of `program` that the answer to `line` is for: two providers behind one
+/// address share one.
+fn keys_of<'p>(program: &'p Program, line: &str) -> impl Iterator<Item = &'p ProgramKey> {
+    let keys = program.keys.iter();
+    keys.filter(move |key| attached_line(key.entry, &key.url) == line)
+}
+
+/// What a program asks with a key, and how much of that its credential may go with.
+struct Asks {
+    /// Each kind of request, by its method and its whole path.
+    all: Vec<(Method, String)>,
+    may: Vec<(Method, String)>,
+}
+
+/// What a program can ask with `entry` as the credential of `keys`. What its card
+/// says and what is kept of it, whether it is given one at all, and what leaves with
+/// it (`program_key`) are all this.
+fn asks_with<'k>(entry: &EntryRow, keys: impl IntoIterator<Item = &'k ProgramKey>) -> Asks {
+    let (mut all, mut may) = (Vec::new(), Vec::new());
+    for key in keys {
+        for ask in key.asks {
+            let url = format!("{}{}", key.url, ask.path);
+            let Some(target) = grants::target(&url, ask.method) else {
+                continue;
+            };
+            let it = (ask.method, target.path.to_owned());
+            if goes_in(entry, &key.placement)
+                && attaches(entry, &url, ask.method)
+                && !may.contains(&it)
+            {
+                may.push(it.clone());
+            }
+            if !all.contains(&it) {
+                all.push(it);
+            }
+        }
+    }
+    Asks { all, may }
+}
+
+/// Whether a program can ask anything with `entry` as `key`. That it goes elsewhere in
+/// a request than it is read is another reason, which is said first (`placed`).
+fn is_of_use(entry: &EntryRow, key: &ProgramKey) -> bool {
+    reaches(entry, &key.url)
+        && (!goes_in(entry, &key.placement) || asks_with(entry, [key]).is_any())
+}
+
+impl Asks {
+    fn is_any(&self) -> bool {
+        !self.may.is_empty()
+    }
+
+    fn is_part(&self) -> bool {
+        self.may.len() < self.all.len()
+    }
+
+    /// What `entry` is given for, at `host`.
+    fn about(&self, entry: &EntryRow, host: &str) -> String {
+        let about = format!("Use {} at {host}", quoted(&entry.name));
+        if !self.is_part() {
+            return about;
+        }
+        format!("{about}, only for requests to {}", paths_of(&self.may))
+    }
+
+    /// What may be asked that could not be with what `was`.
+    fn beyond(&self, was: &Self) -> Vec<(Method, String)> {
+        let new = self.may.iter().filter(|it| !was.may.contains(it));
+        new.cloned().collect()
+    }
+}
+
+fn paths_of(asks: &[(Method, String)]) -> String {
+    let mut paths: Vec<_> = asks.iter().map(|(_, path)| path.as_str()).collect();
+    paths.dedup();
+    joined(&paths)
 }
 
 /// The line the credential `entry` of a definition is attached under: at the
@@ -4025,7 +4104,10 @@ pub(crate) fn define(
     }
     let (word, caller) = (defined.word(), defined.caller(digest));
     rows.drop_answers_of(athanor, &word)?;
-    for Given { line, entry, about } in given {
+    for Given {
+        line, entry, about, ..
+    } in given
+    {
         rows.put_answer(&AnswerRow {
             id: answer_id(now)?,
             athanor,
@@ -4087,44 +4169,135 @@ pub(crate) enum Goes {
     No,
 }
 
+/// An answer by which a tool server or a program was given a credential, and what
+/// becomes of it once another takes that one's place.
+pub(crate) struct Instead {
+    pub(crate) answer: AnswerRow,
+    pub(crate) goes: Goes,
+    /// What it is for from then on.
+    about: String,
+    /// What a program can ask from then on that it could not before.
+    new: Option<String>,
+    /// Whether it ends: a program is left nothing to ask. Of what stops because the
+    /// new one goes elsewhere in a request, that is said as it is used (`placed`).
+    is_over: bool,
+}
+
+impl Instead {
+    /// What the card of the change says of it.
+    pub(crate) fn says(&self) -> impl Iterator<Item = String> {
+        let named = &self.answer.named;
+        let is = format!("{named}: {}", self.about);
+        let new = self.new.as_ref().map(|new| format!("{named}: {new}"));
+        [Some(is), new].into_iter().flatten()
+    }
+}
+
 /// Each answer by which a tool server or a program was given `held`, as that
-/// stands, and what becomes of it once `now` takes its place.
+/// stands, and what becomes of it once `now` takes its place. What a program asks with
+/// a key is its owner's to say, as it is in `own`.
 pub(crate) fn given_of(
+    (core, own): (&Core, &AthanorRead<'_, '_>),
     rows: &Rows<'_, '_>,
     held: &EntryRow,
     now: &EntryRow,
-) -> Result<Vec<(AnswerRow, Goes)>, Refusal> {
+) -> Result<Vec<Instead>, Refusal> {
     let stood = Some(bound(held)?);
     let mut given = rows.answers_signed_with(held.id)?;
     given.retain(|answer| answer.bound == stood);
     let everywhere = held.destination.is_within(&now.destination);
     // Each reads what is attached for it where `held` goes in a request.
     let is_attached = is_sent(now) && now.placement == held.placement;
-    let becomes = |answer: AnswerRow| {
+    let mut instead = Vec::new();
+    for answer in given {
         let is_shown = answer.line.starts_with("secret:");
+        let server = answer.definition.as_deref().and_then(Defined::program_of);
+        if let (false, Some(server)) = (is_shown, server) {
+            let program = core.definitions.program(own, server)?;
+            instead.push(asks_instead(program.as_ref(), answer, held, now));
+            continue;
+        }
         let goes = match (is_shown, everywhere) {
             (true, _) if is_read(now) => Goes::On,
             (false, true) if is_attached => Goes::On,
             (false, false) if is_attached => Goes::Where,
             _ => Goes::No,
         };
-        (answer, goes)
-    };
-    Ok(given.into_iter().map(becomes).collect())
+        instead.push(Instead {
+            about: answer.about.clone(),
+            answer,
+            goes,
+            new: None,
+            is_over: false,
+        });
+    }
+    Ok(instead)
+}
+
+/// What becomes of the `answer` by which `program` asks a provider with `held`.
+fn asks_instead(
+    program: Option<&Program>,
+    answer: AnswerRow,
+    held: &EntryRow,
+    now: &EntryRow,
+) -> Instead {
+    let keys: Vec<_> = program
+        .into_iter()
+        .flat_map(|it| keys_of(it, &answer.line))
+        .collect();
+    let asks = |entry| asks_with(entry, keys.iter().copied());
+    let (was, will) = (asks(held), asks(now));
+    let url = keys.first().map_or("", |key| &key.url);
+    let host = grants::target(url, Method::Post).map_or("", |target| target.host);
+    // It is opened with a key for each provider that it can ask something with.
+    let is_useless = |key: &&ProgramKey| !asks_with(now, [*key]).is_any();
+    if keys.is_empty() || keys.iter().any(is_useless) {
+        return Instead {
+            about: answer.about.clone(),
+            answer,
+            goes: Goes::No,
+            new: None,
+            is_over: keys.iter().all(|key| goes_in(now, &key.placement)),
+        };
+    }
+    let new = will.beyond(&was);
+    Instead {
+        answer,
+        goes: if was.beyond(&will).is_empty() {
+            Goes::On
+        } else {
+            Goes::Where
+        },
+        about: will.about(now, host),
+        new: (!new.is_empty()).then(|| format!("From now on also requests to {}", paths_of(&new))),
+        is_over: false,
+    }
 }
 
 /// Gives `now` to each tool server and program that had `held`, the credential
 /// whose place it takes, and that it is of use to: its person signed for that
-/// with a card that named each.
+/// with a card that named each. One that it is of no use to is given nothing, and the
+/// yes of a program that is left nothing to ask ends.
 pub(crate) fn gives_instead(
+    by: (&Core, &AthanorRead<'_, '_>),
     rows: &RowsMut<'_, '_>,
     held: &EntryRow,
     now: &EntryRow,
 ) -> Result<(), Refusal> {
     let bound = Some(bound(now)?);
-    let given = given_of(rows, held, now)?.into_iter();
-    for (answer, _) in given.filter(|(_, goes)| *goes != Goes::No) {
-        rows.put_answer(&AnswerRow { bound, ..answer })?;
+    for it in given_of(by, rows, held, now)? {
+        if it.is_over {
+            rows.drop_answer(&it.answer)?;
+        }
+        if it.goes == Goes::No {
+            continue;
+        }
+        let about = shortened(&inert(&it.about), MAX_ABOUT_CHARS);
+        rows.put_answer(&AnswerRow {
+            bound,
+            about,
+            ..it.answer
+        })?;
     }
     Ok(())
 }
@@ -4177,7 +4350,13 @@ pub(crate) fn program_key(
     if !program.keys.contains(key) || !is_below(url, &key.url) {
         return Err(NOT_CONFIRMED);
     }
-    let may = |entry: &EntryRow| attaches(entry, url, method);
+    let past = url.strip_prefix(&key.url).unwrap_or_default();
+    let past = past.split_once('?').map_or(past, |(path, _)| path);
+    let mut asks = key.asks.iter();
+    let ask = asks.find(|ask| ask.is(method, past)).ok_or(NOT_CONFIRMED)?;
+    // One that is read by itself goes as the kind does that it is of.
+    let of = format!("{}{}", key.url, ask.path);
+    let may = |entry: &EntryRow| attaches(entry, url, method) && attaches(entry, &of, method);
     let entry = given_key(core, rows, athanor, program, key, may)?;
     attaching(core, rows, line, &entry)
 }
@@ -4206,7 +4385,7 @@ pub(crate) fn program_may(
     program: &Program,
 ) -> Result<Vec<VaultEntry>, Refusal> {
     for key in &program.keys {
-        let may = |entry: &EntryRow| reaches(entry, &key.url);
+        let may = |entry: &EntryRow| is_of_use(entry, key);
         given_key(core, rows, athanor, program, key, may)?;
     }
     let each = environment(core, rows, athanor, program)?.into_iter();
