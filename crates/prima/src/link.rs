@@ -299,8 +299,8 @@ pub fn private_name(public: &PeerKey) -> String {
 }
 
 /// Whether `host` is a name that some home has by its link
-/// (`private_address`). It is one of a computer's own names: that home may
-/// listen there on the computer it runs on, and on any other the link does.
+/// (`private_address`). It ends as a name of this computer does, and nothing
+/// of that home listens here: only the link leads to it.
 pub fn is_private_host(host: &str) -> bool {
     let host = host.to_ascii_lowercase();
     let name = host.strip_suffix(".localhost");

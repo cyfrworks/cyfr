@@ -1812,13 +1812,13 @@ async fn the_logs_are_asked_for_as_often_as_the_home_was_told() {
     }
 }
 
-/// The name a home has by its link, as its own machine has it too.
+/// The name a home has by its link, which `cyfr` gives to the tunnel alone.
 const LINKED: &str = "http://h-xeypbemm44chehc5.localhost:4000";
 
 /// Each way to a home, and whether whoever came by it is at the machine itself.
-/// A home in a container is reached there through a listener for a proxy, and at
-/// the name the home has by its link it is the way alone that tells: the tunnel
-/// brings them from anywhere.
+/// A home in a container is reached there through a listener for a proxy, and the
+/// tunnel brings people from anywhere. Whoever describes the home says which
+/// listener has which name: the rule holds for each at any.
 const WAYS: [(&str, Ingress, bool); 11] = [
     ("http://localhost:4000", Ingress::Loopback, true),
     ("http://localhost:4000", Ingress::Proxy, true),

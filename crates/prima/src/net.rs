@@ -29,8 +29,9 @@ pub fn is_this_computer(host: &str) -> bool {
 
 /// Whether whoever came to a home at `host` by `ingress` is at the computer that
 /// home runs on. Nobody comes to one of a computer's own names from elsewhere
-/// but by the tunnel, which brings them from anywhere. The home has its name by
-/// the link on its own computer too, so that name alone does not tell.
+/// but by the tunnel, which brings them from anywhere to the name the home has
+/// by its link. What a proxy passed on is no such name's: Emissary refuses it
+/// (`Site::reached`).
 pub fn is_at_the_machine(host: &str, ingress: Ingress) -> bool {
     ingress != Ingress::Tunnel && is_own_name(host)
 }

@@ -353,9 +353,8 @@ services:
 # Whoever comes by the port `cyfr` publishes comes through that gateway, to a
 # listener of the home's for a proxy, since the container's own loopback cannot
 # be reached from here. The home still takes http://localhost:CYFR_PORT for an
-# address of this machine alone. Two things are a proxy listener's own: what a
-# program on this machine says in X-Forwarded-For is where its tries are counted,
-# and /api/health/metrics, which only a loopback listener has, is not served.
+# address of this machine alone, and finds nobody there whom a proxy passed on.
+# /api/health/metrics, which only a loopback listener has, is not served.
 #
 # The home's two addresses are fixed: it dials its Locus from one, and this
 # machine alone reaches it at the other, from the gateway. Locus is kept from
