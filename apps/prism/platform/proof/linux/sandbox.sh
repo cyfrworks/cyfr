@@ -38,9 +38,11 @@ window() { as_ada xdotool search --onlyvisible --name '^CYFR$' >/dev/null 2>&1; 
 opens() {
   of_ada --unit=opened "$@" sh -c "systemd-run --user --quiet --scope /usr/bin/prism >$said 2>&1; sleep 60"
 }
+# Its page ends a moment after the app: one that is left would be taken for that
+# of the next.
 closes() {
   pkill -x prism || true
-  until_so eval '! pgrep -x prism >/dev/null'
+  until_so eval '! pgrep -x prism >/dev/null && ! page >/dev/null'
   systemctl --user --machine=ada@.host stop opened 2>/dev/null || true
 }
 
@@ -78,7 +80,7 @@ echo "  each runs shut in, though the sandbox is switched off from outside"
 opens --setenv=WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
 until_so page >/dev/null
 until_so eval '! witness >/dev/null'
-page="$(page)" app="$(app)"
+page="$(page)"
 until_so window
 # The app is where every program of ada's is, and lets none of them look.
 for space in mnt net pid user; do

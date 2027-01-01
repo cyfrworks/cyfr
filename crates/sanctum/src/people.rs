@@ -30,7 +30,7 @@ use prima::identity::{Broken, Change, Entry, State, Unfollowed, Verifier};
 use prima::json::{self, Value};
 use prima::limits::CapacityCeiling;
 use prima::link::PeerKey;
-use prima::net::is_at_the_machine;
+use prima::net::is_this_computer;
 use prima::secret::{Secret, eq_ct};
 use prima::task::{BoxFuture, Exit, Token};
 use prima::{
@@ -592,16 +592,16 @@ pub(crate) async fn arrives(
     Ok(kept(core, person, reading).await?.state.seq)
 }
 
-/// Reads the account of `person` for whoever came `at` an address by a
-/// listener, and keeps what that comes to, as whatever they sign there does.
+/// Reads the account of `person` for whoever is at `home`, and keeps what that
+/// comes to, as whatever they sign there does.
 #[cfg(feature = "testkit")]
 pub(crate) async fn reads(
     core: &Arc<Core>,
     person: PersonId,
     account: &str,
-    at: (&Home, Ingress),
+    home: &Home,
 ) -> Result<(), Refusal> {
-    let reading = reading(core, account, at).await?;
+    let reading = reading(core, account, home).await?;
     kept(core, person, reading).await.map(drop)
 }
 
@@ -646,25 +646,24 @@ async fn read_now(core: &Core, person: &PersonRow, began: &Arc<Began>) -> Result
     })
 }
 
-/// `person`'s account by its log, as the home goes by it for whoever came to
-/// `home` by `ingress`.
+/// `person`'s account by its log, as a home reached at `home` goes by it.
 ///
 /// While the directory cannot be read, what the home read within the
-/// freshness window stands. Past it, the home believes no key of the account
-/// for whoever came from elsewhere, and goes on with what it has for whoever
-/// is at its own machine (`is_at_the_machine`). No home believes a key of an
+/// freshness window stands. Past it, a home at an address others reach
+/// believes no key of the account, and one that is reached on its own
+/// machine alone goes on with what it has. No home believes a key of an
 /// account that was closed.
 async fn read_again(
     core: &Core,
     person: &PersonRow,
-    (home, ingress): (&Home, Ingress),
+    home: &Home,
     began: &Arc<Began>,
 ) -> Result<Reading, Unread> {
     let now = core.store.now().0;
     match read_now(core, person, began).await {
         Err(Unread::Refused(why)) if why.class == Class::Unavailable => {
-            let is_over = core.freshness.is_over(person, now);
-            if is_over && !is_at_the_machine(home.host(), ingress) || person.is_closed() {
+            let is_over = core.freshness.is_over(person, now) && !is_this_computer(home.host());
+            if is_over || person.is_closed() {
                 return Err(DIRECTORY_UNREAD.into());
             }
             Ok(Reading {
@@ -680,16 +679,15 @@ async fn read_again(
     }
 }
 
-/// The account of `account`, whoever says they are of it where they came: `at`
-/// an address of the home, by a listener. What its log says that the home had
-/// not read is kept at once, whether or not they are, since it may end what a
-/// key that is gone had opened, and so is that it was closed. Nothing is kept
-/// of an account the home has not met by then, which may be later than this
-/// began.
+/// The account of `account` at `home`, whoever says they are of it. What
+/// its log says that the home had not read is kept at once, whether or not
+/// they are, since it may end what a key that is gone had opened, and so is
+/// that it was closed. Nothing is kept of an account the home has not met by
+/// then, which may be later than this began.
 pub(crate) async fn reading(
     core: &Arc<Core>,
     account: &str,
-    at: (&Home, Ingress),
+    home: &Home,
 ) -> Result<Reading, Refusal> {
     // Before the home's own row is read: one from before a closing is of an
     // account that is open.
@@ -700,7 +698,7 @@ pub(crate) async fn reading(
         .read(move |tx| held.rows(tx).person_of(&of).map_err(Refusal::from));
     let known = known.await?;
     let read = match &known {
-        Some(person) => read_again(core, person, at, &began).await,
+        Some(person) => read_again(core, person, home, &began).await,
         None => read(&*core.directory, account, None)
             .await
             .map(|(state, taken)| Reading {
@@ -780,12 +778,18 @@ pub(crate) fn keep(
         rows.reduces()?;
     }
     end_sessions_where(core, tx, person, |session| is_gone(&session.signer))?;
-    devices::end_where(core, tx, person, |device| {
-        let signer = device.signer.as_ref();
-        devices::key_of(state, &device.kid).is_none()
-            || is_gone(&device.kid)
-            || signer.is_some_and(is_gone)
-    })?;
+    devices::end_where(
+        core,
+        tx,
+        person,
+        |device| {
+            let signer = device.signer.as_ref();
+            devices::key_of(state, &device.kid).is_none()
+                || is_gone(&device.kid)
+                || signer.is_some_and(is_gone)
+        },
+        devices::with_its_key,
+    )?;
     Ok(state.clone())
 }
 
@@ -799,7 +803,7 @@ pub(crate) fn keep(
 pub(crate) fn end_all(core: &Arc<Core>, tx: &WriteTx<'_>, person: PersonId) -> Result<(), Refusal> {
     let rows = core.rows_mut(tx);
     end_sessions(core, tx, person)?;
-    devices::end_where(core, tx, person, |_| true)?;
+    devices::end_where(core, tx, person, |_| true, |_, _| Ok(None))?;
     rows.drop_invitations_of(person)?;
     shares::revoke_with(core, tx, person)?;
     if let Some(athanor) = rows.athanor_of(person)? {
@@ -931,17 +935,17 @@ pub fn is_paused(why: &Refusal) -> bool {
 
 /// How much of `person`'s waits once their account cannot be believed: all
 /// of it where a session of theirs that goes on at `now`, or a device, is
-/// anywhere but at the home's own machine, and else what they are reached by,
-/// if anything: from outside, or by whoever they share with.
+/// at an address others reach, and else what they are reached by, if
+/// anything: from outside, or by whoever they share with.
 fn reached(rows: &Rows<'_, '_>, person: PersonId, now: u64) -> Result<Paused, Refusal> {
     for session in rows.sessions_of(person)? {
-        let is_here = |(home, by): (Home, Ingress)| is_at_the_machine(home.host(), by);
-        if now < session.expires_at && !session.at().is_some_and(is_here) {
+        let at = Home::parse(&session.address);
+        if now < session.expires_at && at.is_none_or(|home| !is_this_computer(home.host())) {
             return Ok(Paused::All);
         }
     }
     for device in rows.devices_of(person)? {
-        if devices::is_elsewhere(&device)? {
+        if devices::last_at(&device)?.is_some_and(|home| !is_this_computer(home.host())) {
             return Ok(Paused::All);
         }
     }
@@ -1059,14 +1063,14 @@ pub(crate) enum SignedWith {
     Passkey,
 }
 
-/// The key of `person`'s account that signed `request` at `home`, where they
-/// came by `ingress`: a passkey's answer from the account's pages, or a
-/// device's own where `by` lets one. A device that waits here, or that its
-/// person removed, signs nothing.
+/// The key of `person`'s account that signed `request` at `home`: a
+/// passkey's answer from the account's pages, or a device's own where `by`
+/// lets one. A device that waits here, or that its person removed, signs
+/// nothing.
 pub(crate) async fn signed_by(
     core: &Arc<Core>,
     person: PersonId,
-    (home, ingress): (&Home, Ingress),
+    home: &Home,
     request: &Request,
     (signed, by): (&str, SignedWith),
 ) -> Result<Digest, Refusal> {
@@ -1080,7 +1084,7 @@ pub(crate) async fn signed_by(
         .store
         .read(move |tx| held.rows(tx).person(person).map_err(Refusal::from));
     let row = row.await?.ok_or(REFUSED)?;
-    let reading = reading(core, &row.account, (home, ingress)).await?;
+    let reading = reading(core, &row.account, home).await?;
     let state = &reading.state;
     let now = core.store.now().0;
     let key = if is_devices {
@@ -1496,7 +1500,7 @@ impl People {
         let identifier = given.identifier.to_string();
         // What is read of an account the home has not met is kept by the
         // commit that opens its session, once its key has signed.
-        let reading = reading(core, &identifier, (&home, answer.ingress)).await?;
+        let reading = reading(core, &identifier, &home).await?;
         let signer = given
             .verify(&request, &reading.state, &home, now, &Curves)
             .map_err(|_| REFUSED)?

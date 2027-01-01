@@ -265,12 +265,12 @@ mod tests {
             calls_itself: None,
             certificate: None,
             signer: None,
-            ingress: None,
             state: DeviceState::Waiting,
             put_out: false,
             suspended: false,
             unread: false,
             at: 1,
+            ended_by: None,
         };
         held(
             &device,
@@ -453,6 +453,8 @@ mod tests {
             verdict: Some(verdict),
             deadline: Some(9),
             seq: 1,
+            asked_of: None,
+            answered_on: None,
         };
         for verdict in [Verdict::AllowOnce, Verdict::Sign] {
             held(

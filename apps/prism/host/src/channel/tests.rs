@@ -311,14 +311,14 @@ fn who_is_not_vouched_for_is_told_of_every_home() {
                 [channel.start(None, device, now), channel.tick(device, now)].concat(),
                 [Out::Look]
             );
-            channel.untrusted(now)
+            channel.unmet(Unmet::Untrusted, now)
         });
         assert_eq!(rig.did(), [told.as_str()]);
     }
     let mut rig = Rig::new(true);
     rig.told(|channel, device, now| {
         assert_eq!(channel.start(None, device, now), [Out::Dial]);
-        channel.untrusted(now)
+        channel.unmet(Unmet::Untrusted, now)
     });
     assert_eq!(rig.did(), [told.as_str()]);
     assert!(rig.home.heard.is_empty());
@@ -327,7 +327,7 @@ fn who_is_not_vouched_for_is_told_of_every_home() {
     assert!(waited <= 250);
     assert_eq!(did, ["dial", "unlocked"]);
     // A channel that is there is none that did not open.
-    rig.told(|channel, _, now| channel.untrusted(now));
+    rig.told(|channel, _, now| channel.unmet(Unmet::Untrusted, now));
     assert!(rig.did().is_empty());
 }
 

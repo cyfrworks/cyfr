@@ -7,6 +7,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, VecDeque};
 use std::io::ErrorKind;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -25,9 +26,9 @@ use prism_host::prima::identity::grammar::Address;
 use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
 use prism_host::signin::{Account, SignIn};
-use prism_host::transport::{Program, Telling};
+use prism_host::transport::{Program, Telling, Transport as _};
 use prism_host::update::PAGE as RELEASES;
-use prism_net::Network;
+use prism_net::{Dial, Network};
 use prism_platform::Platform;
 use semver::Version;
 use tauri::async_runtime::JoinHandle;
@@ -134,6 +135,14 @@ pub struct Shell {
     quit: AtomicBool,
 }
 
+/// The program `name` of this app's own, which lies beside this one and nowhere
+/// else: no other of that name is looked for. Where the system does not say
+/// where this one lies it is the name alone, which starts none (`Dial`).
+fn beside(name: &str) -> PathBuf {
+    let own = std::env::current_exe().unwrap_or_default();
+    own.with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+}
+
 impl Shell {
     pub(crate) fn new(
         app: AppHandle,
@@ -161,7 +170,11 @@ impl Shell {
         let directory = Address::parse(DIRECTORY).expect("an address");
         let sign_in = SignIn::new(holder, directory.clone(), account);
         let runtime = tauri::async_runtime::handle().inner().clone();
-        let network = Network::new(Arc::new(Told(app.clone())), directory, runtime);
+        let dial = Dial {
+            program: beside("cyfr-dial"),
+            ties: prism_platform::ends_with_this,
+        };
+        let network = Network::new(Arc::new(Told(app.clone())), directory, runtime, dial);
         let homes = Homes::new(
             Catalog::GENERATED,
             release,
@@ -321,6 +334,7 @@ impl Shell {
     fn carry(&self, act: Act) {
         match act {
             Act::Net { home, net } => net.carry(&home, &self.network),
+            Act::Lead { number, by } => self.network.leads(number, &by),
             Act::CreateMain { generation, .. } => self.make(MAIN, generation),
             Act::CreateSystem { instance } => self.make(SYSTEM, instance),
             Act::DestroyMain { generation, .. } => self.unmake(MAIN, generation),

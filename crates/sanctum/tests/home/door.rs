@@ -16,12 +16,11 @@ const KEPT_MS: u64 = 30 * 24 * 60 * MINUTE_MS;
 
 use std::time::Duration;
 
-use arca::testkit::{by_hand, read_by_hand};
+use arca::testkit::read_by_hand;
 use prima::SharedThreadId;
-use prima::device::wire::Admission;
 use prima::task::Exit;
+use sanctum::Reach;
 use sanctum::testing::{Inline, carol};
-use sanctum::{Greeted, LetIn, Reach, Waits};
 
 use super::restore::{Row, kept};
 use super::setup::peer;
@@ -1812,229 +1811,46 @@ async fn the_logs_are_asked_for_as_often_as_the_home_was_told() {
     }
 }
 
-/// The name a home has by its link, which `cyfr` gives to the tunnel alone.
-const LINKED: &str = "http://h-xeypbemm44chehc5.localhost:4000";
-
-/// Each way to a home, and whether whoever came by it is at the machine itself.
-/// A home in a container is reached there through a listener for a proxy, and the
-/// tunnel brings people from anywhere. Whoever describes the home says which
-/// listener has which name: the rule holds for each at any.
-const WAYS: [(&str, Ingress, bool); 11] = [
-    ("http://localhost:4000", Ingress::Loopback, true),
-    ("http://localhost:4000", Ingress::Proxy, true),
-    ("http://127.0.0.1:4000", Ingress::Loopback, true),
-    ("http://127.0.0.1:4000", Ingress::Proxy, true),
-    (LINKED, Ingress::Loopback, true),
-    (LINKED, Ingress::Proxy, true),
-    (LINKED, Ingress::Tunnel, false),
-    (ORIGIN, Ingress::Loopback, false),
-    (ORIGIN, Ingress::Proxy, false),
-    (ORIGIN, Ingress::Tunnel, false),
-    (ORIGIN, Ingress::HomeSocket, false),
-];
-
-/// How long the home believes an account it cannot read.
-const DAY_MS: u64 = 24 * 60 * MINUTE_MS;
-
-/// Holds `came` to be as ever for whoever is at the machine itself, and to wait
-/// until the account is read for anybody else.
-#[track_caller]
-fn goes_on<T>(came: Result<T, Refusal>, is_here: bool, said: &str) {
-    let why = came.err().map(|why| why.reason.as_str().to_owned());
-    let waits = (!is_here).then(|| "directory_unread".to_owned());
-    assert_eq!(why, waits, "{said}");
-}
-
-impl Home {
-    /// Alice's answer to being asked to sign in at `origin`, where she came by
-    /// `ingress`.
-    async fn alice_signs(&self, (origin, ingress): (&str, Ingress)) -> SignInAnswer {
-        let asked = self.sanctum.people().challenge(origin).await.unwrap();
-        SignInAnswer {
-            signed: alice().passkey_signs(&asked.request),
-            origin: origin.to_owned(),
-            ingress,
-        }
-    }
-
-    /// Alice, who sets the home up there, and her session's token.
-    async fn alice_sets_up(&self, at: (&str, Ingress)) -> (Caller, SessionToken) {
-        let people = self.sanctum.people();
-        let setup = self.sanctum.mint_setup_token().await.unwrap();
-        let opened = people.setup(self.alice_signs(at).await, &setup).await;
-        let token = opened.unwrap().token;
-        let her = people.session(&token, at.0, at.1).await.unwrap();
-        (her.into(), token)
-    }
-
-    /// What the hello of Alice's device comes to there, with what it brings.
-    async fn device_greets(
-        &self,
-        (origin, ingress): (&str, Ingress),
-        admission: Option<Admission>,
-    ) -> Greeted {
-        let devices = self.sanctum.devices();
-        let hello = alice().device_hello("Laptop", admission);
-        let asking = devices.hello(origin, ingress, hello).unwrap();
-        let answer = alice().device_answers(asking.request());
-        devices.answer(asking, &answer).await.unwrap()
-    }
-
-    /// Alice's device, which sets the home up there.
-    async fn device_sets_up(&self, at: (&str, Ingress)) -> LetIn {
-        let token = self.sanctum.mint_setup_token().await.unwrap();
-        match self.device_greets(at, Some(Admission::Setup(token))).await {
-            Greeted::LetIn(let_in) => *let_in,
-            Greeted::Waits(_) => panic!("it is let in with its person"),
-        }
-    }
-
-    /// The same of the home that `her` is in already: it came there, and waits
-    /// since she let it in.
-    async fn device_is_let_in(&self, her: &Caller, at: (&str, Ingress)) -> Waits {
-        let Greeted::Waits(waits) = self.device_greets(at, None).await else {
-            panic!("its person is asked")
-        };
-        answer(self.settles(her, &alice(), "admit").await);
-        waits
-    }
-
-    /// The device that was `let_in` connects there: under its certificate, or
-    /// for another where it has none.
-    async fn device_connects(
-        &self,
-        (origin, ingress): (&str, Ingress),
-        let_in: &LetIn,
-    ) -> Result<LetIn, Refusal> {
-        let (devices, client) = (self.sanctum.devices(), &let_in.standing.client_id);
-        let proving = match let_in.certificate.as_deref() {
-            Some(held) => devices.connect(origin, ingress, client, held.clone()).await,
-            None => devices.renew(origin, ingress, client).await,
-        };
-        let proving = proving?;
-        let proof = alice().device_proves(proving.challenge());
-        devices.proven(proving, &proof).await
-    }
-}
-
-/// A person at the machine itself goes on while their account cannot be read,
-/// signs for what they ask for and signs in there again. One who came from
-/// anywhere else waits, with all of it.
+/// A home in a container is reached on its own machine through a listener for a
+/// proxy. What is this machine's is told by the address a session is at, and
+/// by nothing of how it came: a person at `localhost` goes on while their
+/// account cannot be read, by either listener, and one at an address others
+/// reach waits, by either, the one the home has by its link among those.
 #[tokio::test]
 async fn whoever_is_at_the_machine_itself_goes_on_by_whichever_listener_they_came() {
-    for (origin, ingress, is_here) in WAYS {
-        let (home, at, said) = (home(), (origin, ingress), format!("{origin} {ingress:?}"));
-        let (her, _) = home.alice_sets_up(at).await;
-        assert_eq!(asks(&home, &her).await, Ok(()), "{said}");
+    for (origin, goes_on) in [
+        ("http://localhost:4000", true),
+        ("http://127.0.0.1:4000", true),
+        ("http://h-xeypbemm44chehc5.localhost:4000", false),
+        (ORIGIN, false),
+    ] {
+        for ingress in [Ingress::Loopback, Ingress::Proxy] {
+            let home = home();
+            let people = home.sanctum.people();
+            let asked = people.challenge(origin).await.unwrap();
+            let answer = SignInAnswer {
+                signed: alice().passkey_signs(&asked.request),
+                origin: origin.to_owned(),
+                ingress,
+            };
+            let setup = home.sanctum.mint_setup_token().await.unwrap();
+            let token = people.setup(answer, &setup).await.unwrap().token;
+            let here: Caller = people
+                .session(&token, origin, ingress)
+                .await
+                .unwrap()
+                .into();
+            assert_eq!(asks(&home, &here).await, Ok(()), "{origin} {ingress:?}");
 
-        home.directory.reachable(false);
-        home.clock.advance_ms(DAY_MS);
-        let key = raw(a_key("Telegram bot", "chat", BOT, 1));
-        let card = asked(home.put(&her, key).await);
-        let signed = home.signs(&her, &alice(), card).await;
-        let signed = signed.map_err(|why| why.refusal().clone());
-        goes_on(signed, is_here, &said);
-        let (people, signs) = (home.sanctum.people(), home.alice_signs(at).await);
-        goes_on(people.sign_in(signs).await, is_here, &said);
-        testing::follow_all(&home.sanctum).await;
-        goes_on(asks(&home, &her).await, is_here, &said);
-    }
-}
-
-/// The same of a person who is there by their device alone: it goes on, and is
-/// let in there again.
-#[tokio::test]
-async fn a_device_at_the_machine_itself_goes_on_by_whichever_listener_it_came() {
-    for (origin, ingress, is_here) in WAYS {
-        let (home, at, said) = (home(), (origin, ingress), format!("{origin} {ingress:?}"));
-        let mut device = home.device_sets_up(at).await;
-        home.directory.reachable(false);
-        // It renews its certificate, which is good for an hour, for as long as
-        // the home believes its account wherever it is.
-        home.clock.advance_ms(DAY_MS - 30 * MINUTE_MS);
-        device.certificate = None;
-        let device = home.device_connects(at, &device).await.unwrap();
-        let her = Caller::from(device.caller.clone());
-        assert_eq!(asks(&home, &her).await, Ok(()), "{said}");
-
-        home.clock.advance_ms(30 * MINUTE_MS);
-        testing::follow_all(&home.sanctum).await;
-        goes_on(asks(&home, &her).await, is_here, &said);
-        let again = home.device_connects(at, &device).await;
-        goes_on(again, is_here, &said);
-    }
-}
-
-/// A device's certificate is good for its home's address, whichever way it
-/// comes there: where it is goes by the way it came last.
-#[tokio::test]
-async fn a_device_is_where_it_came_from_last_under_the_certificate_it_had() {
-    let (here, away) = (Ingress::Loopback, Ingress::Tunnel);
-    for (first, then, is_here) in [(here, away, false), (away, here, true)] {
-        let (home, said) = (home(), format!("{first:?}, then {then:?}"));
-        let first = home.device_sets_up((LINKED, first)).await;
-        let device = home.device_connects((LINKED, then), &first).await;
-        let device = device.unwrap();
-        assert!(
-            device.certificate.is_none(),
-            "it stands under the one it had"
-        );
-
-        home.directory.reachable(false);
-        home.clock.advance_ms(DAY_MS);
-        testing::follow_all(&home.sanctum).await;
-        let again = home.device_connects((LINKED, then), &device).await;
-        let asked = match &again {
-            Ok(device) => asks(&home, &device.caller.clone().into()).await,
-            Err(why) => Err(why.clone()),
-        };
-        goes_on(asked, is_here, &said);
-    }
-}
-
-/// A device that waits is nowhere yet. Its person lets it in at the machine
-/// itself and goes on there, until it comes: by the tunnel, so it is where
-/// others reach it, and what is theirs waits.
-#[tokio::test]
-async fn a_person_at_the_machine_goes_on_until_a_device_they_let_in_comes_from_elsewhere() {
-    for (ingress, is_here) in [(Ingress::Loopback, true), (Ingress::Tunnel, false)] {
-        let home = home();
-        let (her, _) = home.alice_sets_up((LINKED, Ingress::Loopback)).await;
-        let waits = home.device_is_let_in(&her, (LINKED, ingress)).await;
-        home.directory.reachable(false);
-        home.clock.advance_ms(DAY_MS);
-        testing::follow_all(&home.sanctum).await;
-        assert_eq!(asks(&home, &her).await, Ok(()), "{ingress:?}");
-
-        let settled = home.sanctum.devices().settled(&waits).await;
-        assert!(settled.unwrap().is_some(), "{ingress:?}");
-        testing::follow_all(&home.sanctum).await;
-        goes_on(asks(&home, &her).await, is_here, &format!("{ingress:?}"));
-    }
-}
-
-/// Of a device whose way in nobody kept, the home does not say that it is at
-/// the machine itself.
-#[tokio::test]
-async fn a_device_that_came_by_nobody_knows_what_is_one_that_others_reach() {
-    for (forgets, is_here) in [(false, true), (true, false)] {
-        let home = home_in_a_file();
-        let at = (LINKED, Ingress::Loopback);
-        let (her, token) = home.alice_sets_up(at).await;
-        let waits = home.device_is_let_in(&her, at).await;
-        let settled = home.sanctum.devices().settled(&waits).await;
-        assert!(settled.unwrap().is_some());
-        let folder = super::restore::closed(home).await;
-        if forgets {
-            by_hand(&folder.0, "UPDATE sanctum_devices SET ingress = NULL");
+            home.directory.reachable(false);
+            home.clock.advance_ms(24 * 60 * MINUTE_MS);
+            testing::follow_all(&home.sanctum).await;
+            let answered = asks(&home, &here).await;
+            assert_eq!(answered.is_ok(), goes_on, "{origin} {ingress:?}");
+            if let Err(why) = answered {
+                assert_eq!(why.reason.as_str(), "directory_unread");
+            }
         }
-        let home = home_of(Some(folder));
-        let her = home.sanctum.people().session(&token, at.0, at.1).await;
-        let her = Caller::from(her.unwrap());
-        home.directory.reachable(false);
-        home.clock.advance_ms(DAY_MS);
-        testing::follow_all(&home.sanctum).await;
-        goes_on(asks(&home, &her).await, is_here, &format!("{forgets}"));
     }
 }
 

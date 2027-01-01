@@ -56,12 +56,12 @@ pub async fn has_device(
             calls_itself: None,
             certificate: None,
             signer: None,
-            ingress: None,
             state,
             put_out: false,
             suspended: false,
             unread: false,
             at: now,
+            ended_by: None,
         })?;
         if let Some(connection) = connection.filter(|_| state == DeviceState::Admitted) {
             core.connections.begin(tx, connection);
@@ -82,7 +82,7 @@ pub fn connected(person: PersonId, account: &Account) -> PersonCaller {
         person,
         ingress: Ingress::Loopback,
         session: None,
-        device: Some(Connection::of(key, (&home, Ingress::Loopback), until)),
+        device: Some(Connection::of(key, home, until)),
     }
 }
 

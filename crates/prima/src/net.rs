@@ -8,32 +8,18 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use ipnet::{IpNet, Ipv4Net, Ipv6Net};
 
-use crate::Ingress;
 use crate::link::is_private_host;
 
 /// Whether `host`, as an address has it in lower case and without its port, is
-/// one that every computer has for itself (RFC 6761): whoever asks for it finds
-/// what listens on their own.
-pub fn is_own_name(host: &str) -> bool {
+/// the computer itself, which nobody reaches from elsewhere (RFC 6761). The
+/// name a home has by its link is written as one of these and is none: whoever
+/// comes by it comes from anywhere, and whoever goes there finds another than
+/// that home.
+pub fn is_this_computer(host: &str) -> bool {
     let address = host.trim_start_matches('[').trim_end_matches(']');
     let is_loopback = address.parse().is_ok_and(|at: IpAddr| at.is_loopback());
-    is_loopback || host == "localhost" || host.ends_with(".localhost")
-}
-
-/// Whether a home at `host` is on the computer that asks for it there. The name
-/// a home has by its link is one of a computer's own, and says so of no home:
-/// what listens there is the link, on whichever computer has one.
-pub fn is_this_computer(host: &str) -> bool {
-    is_own_name(host) && !is_private_host(host)
-}
-
-/// Whether whoever came to a home at `host` by `ingress` is at the computer that
-/// home runs on. Nobody comes to one of a computer's own names from elsewhere
-/// but by the tunnel, which brings them from anywhere to the name the home has
-/// by its link. What a proxy passed on is no such name's: Emissary refuses it
-/// (`Site::reached`).
-pub fn is_at_the_machine(host: &str, ingress: Ingress) -> bool {
-    ingress != Ingress::Tunnel && is_own_name(host)
+    let is_named = host == "localhost" || host.ends_with(".localhost") && !is_private_host(host);
+    is_loopback || is_named
 }
 
 /// What is asked of `judge` besides the address.
@@ -435,39 +421,6 @@ mod tests {
         ];
         for other in linked.chain(others.map(str::to_owned)) {
             assert!(!is_this_computer(&other), "{other}");
-        }
-    }
-
-    #[test]
-    fn whoever_came_by_the_tunnel_is_at_no_name_at_the_machine() {
-        use Ingress::{HomeSocket, Loopback, Proxy, Tunnel};
-        let links = vectors("link");
-        let linked = text(&links.cases("names")[0]["name"]);
-        let linked = format!("{linked}.localhost");
-        for own in [
-            "localhost",
-            "alice.localhost",
-            "127.0.0.1",
-            "[::1]",
-            &linked,
-        ] {
-            for (ingress, is_here) in [
-                (Loopback, true),
-                (Proxy, true),
-                (HomeSocket, true),
-                (Tunnel, false),
-            ] {
-                assert_eq!(
-                    is_at_the_machine(own, ingress),
-                    is_here,
-                    "{own} {ingress:?}"
-                );
-            }
-        }
-        for other in ["alice.example", "localhost.example", "10.0.0.1", ""] {
-            for ingress in [Loopback, Proxy, HomeSocket, Tunnel] {
-                assert!(!is_at_the_machine(other, ingress), "{other} {ingress:?}");
-            }
         }
     }
 

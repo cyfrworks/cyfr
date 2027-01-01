@@ -220,11 +220,13 @@ pub enum Fresh {
     RegistryChoice,
     /// Giving back what a declared restore suspended.
     RestoreReenable,
+    /// Signing out another place of one's own.
+    SessionRevocation,
 }
 
 impl Fresh {
     /// Every row, in the order of their words.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::ChannelPairing,
         Self::CredentialEntry,
         Self::CredentialIssuance,
@@ -238,6 +240,7 @@ impl Fresh {
         Self::QuestionAlwaysAny,
         Self::RegistryChoice,
         Self::RestoreReenable,
+        Self::SessionRevocation,
     ];
 
     /// The word a catalog file and a signed record name the row by.
@@ -256,6 +259,7 @@ impl Fresh {
             Self::QuestionAlwaysAny => "question_always_any",
             Self::RegistryChoice => "registry_choice",
             Self::RestoreReenable => "restore_reenable",
+            Self::SessionRevocation => "session_revocation",
         }
     }
 

@@ -148,6 +148,8 @@ fn new_card(at: u8, athanor: AthanorId, state: CardState) -> CardRow {
         verdict: answered.then_some(Verdict::AllowOnce),
         deadline: None,
         seq: 0,
+        asked_of: None,
+        answered_on: None,
     }
 }
 
@@ -448,12 +450,12 @@ fn things(
             calls_itself: None,
             certificate: admitted.then(|| "a certificate".to_owned()),
             signer: admitted.then(|| digest("an account's key")),
-            ingress: admitted.then_some(Ingress::Loopback),
             state,
             put_out: at == 4,
             suspended: at == 4,
             unread: false,
             at: 2,
+            ended_by: None,
         })?;
     }
     // A token nobody has opened: what a restore must not leave open.
@@ -510,7 +512,7 @@ fn cards(rows: &RowsMut<'_, '_>, own: AthanorId, others: AthanorId) -> Kept<()> 
     (signed.line, signed.number) = (None, None);
     always.verdict = Some(Verdict::AllowAlways);
     for mut card in cards {
-        card.seq = rows.next_card_seq()?;
+        card.seq = rows.next_card_seq(card.asked_of)?;
         rows.add_card(&card)?;
         rows.add_card_event(&CardEvent::of(&card))?;
     }

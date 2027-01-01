@@ -72,7 +72,7 @@ impl PairingHandlers for Sanctum {
             // it was given in may be one the device unlocked.
             drop(call.consume_confirmation(tx)?);
             let device = call.args().device.clone();
-            removes(&core, tx, call.person(), &device)?;
+            removes(&core, tx, &call.found(), &device)?;
             Ok(PairingRemoveAnswer::Removed { device })
         }))
     }
@@ -103,7 +103,7 @@ impl PairingHandlers for Sanctum {
             let (device, verdict) = (call.args().device.clone(), call.args().verdict);
             match verdict {
                 Verdict::Admit => lets_in(&core, tx, &call, &device, DeviceState::Waiting)?,
-                Verdict::Refuse => refuses(&core, tx, call.person(), &device)?,
+                Verdict::Refuse => refuses(&core, tx, &call.found(), &device)?,
             }
             Ok(settled(verdict, device))
         }))

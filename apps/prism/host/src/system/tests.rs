@@ -524,6 +524,21 @@ fn a_prompt_that_fails_shows_the_card_anew_and_says_why() {
     }
 }
 
+/// Nobody is sent to a browser that has no way there.
+#[test]
+fn where_to_sign_instead_is_where_the_home_is_reached() {
+    let says = |home: &str| {
+        let home = Home::parse(home).unwrap();
+        unattended(PresenceError::Unavailable, &home)
+            .refusal()
+            .message
+            .clone()
+    };
+    assert!(says("https://alice.example").contains("in your browser"));
+    let linked = says("http://h-abcdefghijkl2345.localhost:4000");
+    assert!(linked.contains("another device") && !linked.contains("browser"));
+}
+
 #[test]
 fn a_key_that_does_not_open_shows_the_card_anew_and_says_so() {
     let mut desk = Desk::showing(confirmation(1));
@@ -710,6 +725,64 @@ fn a_card_that_offers_no_answer_here_is_not_asked() {
         ["closed withdrawn", "shown"]
     );
     assert_eq!(desk.shown["page"]["notice"], "card");
+}
+
+/// A card that goes as its person looks at it says where it was answered, with
+/// what, and what is so still. What they answered here they know.
+#[test]
+fn a_card_that_was_called_off_elsewhere_says_where_and_what_is_so_still() {
+    let undone = "\u{201c}tomas-pc\u{201d} is still not let in here.";
+    let on = json!({"kind": "device", "name": "home-pc"});
+    let over = json!({"revision": 1, "state": "settled", "verdicts": [], "verdict": "deny",
+        "answered_on": on, "undone": undone});
+    let mut desk = Desk::showing(line(1));
+    let ends = desk.card("alice", card_of(1, over.clone()));
+    assert_eq!(ends, ["closed settled_elsewhere", "shown"]);
+    let page = &desk.shown["page"];
+    assert_eq!(
+        (&page["notice"], &page["why"]),
+        (&json!("card"), &json!("settled_elsewhere"))
+    );
+    assert_eq!(
+        (&page["verdict"], &page["answered_on"], &page["undone"]),
+        (&json!("deny"), &on, &json!(undone))
+    );
+
+    let mut desk = Desk::showing(line(1));
+    desk.arm();
+    desk.verdict("deny");
+    assert_eq!(
+        desk.card("alice", card_of(1, over)),
+        ["closed answered", "destroyed"]
+    );
+}
+
+/// Whatever else is at work may ask as much as it likes: what a call made here
+/// waits for is asked next.
+#[test]
+fn ones_own_card_is_asked_before_what_anything_else_asks() {
+    let mut desk = Desk::showing(line(1));
+    for nth in 2..40 {
+        desk.card("alice", line(nth));
+    }
+    let now = desk.now();
+    let own = confirmation(40);
+    let acts = desk
+        .surface
+        .own(&home("alice"), own.id, Waits::default(), now);
+    assert!(desk.heard(acts).is_empty());
+    assert!(
+        desk.card("alice", own).is_empty(),
+        "nothing is taken from under a hand"
+    );
+    desk.arm();
+    desk.verdict("deny");
+    desk.settled(1, Ok(()));
+    assert_eq!(desk.shown["card"]["card"], card_id(40).to_string());
+    desk.arm();
+    desk.verdict("cancel");
+    desk.settled(40, Ok(()));
+    assert_eq!(desk.shown["card"]["card"], card_id(2).to_string());
 }
 
 #[test]
@@ -1492,6 +1565,7 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
         home: "https://alice.example".into(),
         name: "alice".into(),
         origin: "https://alice.example".into(),
+        by_link: false,
         state: State::Live,
         note: None,
         waiting: 0,

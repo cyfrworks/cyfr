@@ -14,7 +14,7 @@ use std::sync::Arc;
 use hyper::header::{AUTHORIZATION, COOKIE, HOST, HeaderName, HeaderValue, ORIGIN};
 use hyper::{HeaderMap, Uri};
 use prima::link::{LinkSecret, PEER_HEADER, PeerKey, SECRET_HEADER};
-use prima::net::is_own_name;
+use prima::net::is_this_computer;
 use prima::secret::Secret;
 use prima::task::BoxFuture;
 use prima::{Class, Ingress, Peer, Reason, Refusal, Stage};
@@ -159,7 +159,7 @@ impl Site {
         // sender wrote.
         let is_passed_on =
             headers.contains_key(FORWARDED_FOR) || headers.contains_key(FORWARDED_PROTO);
-        if ingress == Ingress::Proxy && is_own_name(name) && is_passed_on {
+        if ingress == Ingress::Proxy && is_this_computer(name) && is_passed_on {
             return None;
         }
         // The proxy in front of the home, and the hosting daemon, remove
@@ -187,13 +187,13 @@ impl Reached {
     }
 
     /// Whether a browser is told to come here by TLS alone from now on. It
-    /// is where it came so, and never at a name that every computer has for
-    /// itself: what it was told there would hold for every port of it.
+    /// is where it came so, and never of this machine itself: what it was
+    /// told there would hold for every port of it.
     pub(crate) fn keeps_to_tls(&self) -> bool {
         let end = self.host.rfind(']').map_or(0, |at| at + 1);
         let port = self.host[end..].find(':').map(|at| end + at);
         let name = &self.host[..port.unwrap_or(self.host.len())];
-        self.scheme == Some("https") && !is_own_name(name)
+        self.scheme == Some("https") && !is_this_computer(name)
     }
 
     /// The origin a request says it was made from: the home's own, none
