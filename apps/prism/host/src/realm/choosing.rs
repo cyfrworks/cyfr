@@ -51,7 +51,7 @@ impl Homes {
     /// that nobody named is called by its host, and one computer may have several.
     /// That of one by its private link says nothing to anybody but by its end,
     /// which tells it from the next.
-    fn told_apart(&self, it: &Enrolled) -> String {
+    pub(super) fn told_apart(&self, it: &Enrolled) -> String {
         let is_alone = self.listed().filter(|(_, of)| of.name == it.name).count() == 1;
         if is_alone {
             return it.name.clone();
