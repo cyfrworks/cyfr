@@ -549,7 +549,11 @@ fn a_home_that_asks_again_and_again_calls_a_person_once_in_a_while() {
         let called = std::mem::take(&mut app.called);
         called.into_iter().flatten().collect::<Vec<_>>()
     };
-    called(&mut app);
+    app.called.clear();
+    app.card("bob", &line(7));
+    app.takes_back("bob", 7);
+    let card = Some(Calls::Card);
+    assert_eq!(app.called, [card, None], "nothing waits for an answer now");
     for nth in 1..=5 {
         app.card("bob", &line(nth));
         app.waits(1_000);
@@ -579,6 +583,8 @@ fn what_is_asked_within_the_half_minute_is_told_after_it() {
         app.finds("bob", ACT, 2);
         assert_eq!(std::mem::take(&mut app.called), [card, None]);
         app.card("bob", &line(2));
+        let over = app.now().steady + 30_000;
+        assert_eq!(app.homes.calls_due(), Some(over), "it wakes for that");
         app.waits(20_000);
         assert_eq!(app.called, [], "it was said a moment ago");
         app

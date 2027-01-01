@@ -3096,9 +3096,6 @@ impl Homes {
             }
             self.tick_news(&home, now, &mut acts);
         }
-        if self.calls_due().is_some_and(|due| now.steady >= due) {
-            self.calls(now, &mut acts);
-        }
         // It is queued before the card closes that stood for it, so that the
         // window stays.
         self.says_at_work(now, &mut acts);
