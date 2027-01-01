@@ -574,6 +574,7 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
         // How the home is reached comes first of all, and each time it changes.
         let mut ways = self.home.sanctum.ways().changed();
         ways.mark_changed();
+        let mut last_told = None;
         let mut refresh = Instant::now() + REFRESH_EVERY;
         let mut last_heard = Instant::now();
         let mut proving: Option<(Proving, Instant)> = None;
@@ -681,7 +682,9 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                 }
                 Next::Unproven => proving = None,
                 Next::Ways => match self.home.sanctum.ways().told().await {
+                    Ok(told) if last_told.as_ref() == Some(&told) => {}
                     Ok(told) => {
+                        last_told = Some(told.clone());
                         if self.says(&FromHome::Ways(told)).await.is_err() {
                             return None;
                         }

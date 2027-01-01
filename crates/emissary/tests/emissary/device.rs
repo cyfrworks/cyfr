@@ -11,19 +11,21 @@ use prima::device::Id;
 use prima::device::came::READS;
 use prima::device::cert::Certificate;
 use prima::device::proof::Challenge;
+use prima::device::whose::{Answer, Question};
 use prima::device::wire::{Admission, Close, FromDevice, FromHome, Intent, Ways, retry_after_s};
 use prima::digest::Digest;
+use prima::identity::grammar::Home as Address;
 use prima::json::{self, Members};
 use prima::link::PeerKey;
 use prima::secret::Secret;
 use prima::testkit::{integer, text, vectors};
 use prima::{Ingress, OpName};
-use sanctum::testing::{Account, alice, bob, carol};
+use sanctum::testing::{Account, alice, bob, carol, is_shown};
 use serde_json::{Value, json};
 
 use crate::support::{
-    ACCOUNTS, Ask, Heard, House, Kernel, ORIGIN, THREAD, WITHIN, bob_and_device, of_asset, peer,
-    piece,
+    ACCOUNTS, Ask, Heard, House, Kernel, ORIGIN, Reply, THREAD, WITHIN, bob_and_device, of_asset,
+    peer, piece,
 };
 
 /// A device at the other end of its channel.
@@ -1240,4 +1242,88 @@ async fn a_device_that_reads_nothing_is_let_go_as_its_right_ends() {
         assert!(over.is_ok(), "{how}: it is still written to");
         ticks.abort();
     }
+}
+
+/// Every connection of a device's begins with the question which home this is,
+/// before it says a word of its own (`contracts/vectors/home_proof.json`). By the
+/// link it is among the little that a stranger reaches.
+#[tokio::test]
+async fn whoever_asks_is_shown_which_home_it_is_at_every_address_it_has() {
+    let house = House::new();
+    let proof = vectors("home_proof");
+    let now = house.clock.now().0;
+    let asks = async |by: Ingress, home: &str, through: Option<PeerKey>| {
+        let at = Address::parse(home).unwrap();
+        let question = Question::new(at, through, [7; 32], READS).unwrap();
+        let ask = Ask::get(&question.target());
+        let ask = match (by, through) {
+            (_, Some(peer)) => ask.through(peer),
+            (Ingress::Proxy, None) => ask
+                .host("proxied.example")
+                .header("x-forwarded-proto", "https"),
+            _ => ask,
+        };
+        (question, house.asks(by, ask).await)
+    };
+    let shown = |(question, reply): (Question, Reply)| {
+        assert_eq!(reply.status, 200, "{reply:?}");
+        assert_eq!(reply.header("cache-control"), Some("no-store"));
+        let answer = Answer::read(&document(&reply.json())).unwrap();
+        assert_eq!(is_shown(&answer, &question, now), Ok(()));
+    };
+    shown(asks(Ingress::Loopback, ORIGIN, None).await);
+    shown(asks(Ingress::Proxy, BEHIND, None).await);
+    // Through the link whoever may come at all may ask, and is answered as the
+    // installation it is; nobody else is.
+    let (_, closed) = asks(Ingress::Tunnel, &AT_LINK, Some(peer(1))).await;
+    assert_eq!(closed.why().1, "link_refused");
+    house.sanctum.mint_setup_token().await.unwrap();
+    shown(asks(Ingress::Tunnel, &AT_LINK, Some(peer(1))).await);
+    let (_, answer) = asks(Ingress::Tunnel, &AT_LINK, Some(peer(2))).await;
+    let anothers = Address::parse(&AT_LINK).unwrap();
+    let anothers = Question::new(anothers, Some(peer(1)), [7; 32], READS).unwrap();
+    let answer = Answer::read(&document(&answer.json())).unwrap();
+    assert!(is_shown(&answer, &anothers, now).is_err());
+
+    for case in proof.cases("no_queries") {
+        let path = format!("{}?{}", text(proof.section("path")), text(&case["query"]));
+        let none = house.asks(Ingress::Loopback, Ask::get(&path)).await;
+        let why = (none.status, none.why().1);
+        assert_eq!(
+            why,
+            (400, "question_unreadable".to_owned()),
+            "{}",
+            case["name"]
+        );
+    }
+}
+
+/// How the home is reached is the first thing a device hears that stands, and it
+/// hears it again when that changes. What it says of the link is answered.
+#[tokio::test]
+async fn a_device_that_stands_hears_how_the_home_is_reached_before_anything_else() {
+    let house = House::new();
+    let (mut device, client, _) = set_up(&house).await;
+    device.says(FromDevice::Tunnel(peer(3))).await;
+    assert!(matches!(device.hears().await, FromHome::Listed(true)));
+    assert_eq!(device.ways.len(), 1, "once, and before the answer");
+    let reach = house.sanctum.link().reach(&peer(3)).await;
+    assert!(matches!(reach, Ok(sanctum::Reach::Standing(_))));
+
+    // On another channel it is told anew, after how it stands.
+    let mut again = Device::opens(&house, alice()).await;
+    again
+        .says(FromDevice::Renew {
+            client_id: client,
+            certificate: None,
+            reads: READS,
+        })
+        .await;
+    again.proves().await;
+    assert!(matches!(again.hears().await, FromHome::Certificate(_)));
+    assert!(matches!(again.hears().await, FromHome::Standing(_)));
+    assert!(again.ways.is_empty());
+    let called = again.calls("int_1", "thread.stop", json!({ "thread": THREAD }));
+    called.await.unwrap();
+    assert_eq!(again.ways, device.ways);
 }

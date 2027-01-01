@@ -8,7 +8,7 @@ use arca::Lane;
 use prima::device::came::{Came, READS};
 use prima::device::hello;
 use prima::device::proof::{Binding, Challenge, Proof};
-use prima::device::whose::{HomeKey, MOST_MS, Statement};
+use prima::device::whose::{self, HomeKey, MOST_MS, NotIts, Question, Statement};
 use prima::device::wire::{Admission, Hello, Holder};
 use prima::device::{Id, Signer as _};
 use prima::digest::Digest;
@@ -25,7 +25,7 @@ use super::{HOME, SESSION_MS};
 use crate::Sanctum;
 use crate::devices::Connection;
 use crate::gate::{Caller, PersonCaller};
-use crate::people::{Signs, held_of};
+use crate::people::{Curves, Signs, held_of};
 use crate::rows::{DeviceRow, DeviceState};
 
 /// Puts the device of `account` in the rows as one of `person`'s that
@@ -100,6 +100,12 @@ fn lasting() -> ed25519_dalek::SigningKey {
 /// The public half of it.
 pub fn home_key() -> HomeKey {
     HomeKey::of(lasting().verifying_key().to_bytes())
+}
+
+/// Whether `answer` is a test's home's to `question` at `now`, as a device that
+/// knows the home holds it.
+pub fn is_shown(answer: &whose::Answer, question: &Question, now: u64) -> Result<(), NotIts> {
+    answer.is_of(&home_key(), question, now, &Curves)
 }
 
 /// The address a test's home has by its link.

@@ -37,13 +37,13 @@ async fn drops_nobody(channel: &mut LinkChannel) -> bool {
 }
 
 /// The link of a test's home whose tunnel is at `address`.
-fn led(address: &str) -> PlainLink {
+pub(super) fn led(address: &str) -> PlainLink {
     let port = NonZeroU16::new(4000).unwrap();
     PlainLink::of(port, address, testing::home_key()).unwrap()
 }
 
 /// A control channel whose service says that the tunnel is at `address`.
-async fn opens(link: &Link, address: &str) -> LinkChannel {
+pub(super) async fn opens(link: &Link, address: &str) -> LinkChannel {
     let port = NonZeroU16::new(4000).unwrap();
     let opened = link.channel_open(port, address).await;
     opened.unwrap().expect("a link leads there")
@@ -110,7 +110,7 @@ fn everyone() -> Directory {
 impl Home {
     /// What the hello of `account`'s device comes to, said through the
     /// installation `by` with what it brings.
-    async fn greets_through(
+    pub(super) async fn greets_through(
         &self,
         by: PeerKey,
         account: &Account,

@@ -103,7 +103,7 @@ pub use cards::{
 pub use conformance::{
     CODE, Decision, Made, card_stands, card_state, decisions, last_decision, lodger, stands,
 };
-pub use devices::{connected, has_device, home_key, linked, vouched};
+pub use devices::{connected, has_device, home_key, is_shown, linked, vouched};
 
 pub use consumers::{entry_changed, sealed, shown_to, work_ended};
 pub use outside::Outside;
@@ -1834,7 +1834,12 @@ pub struct FakeCustody {
     /// What each body that is next asked about is said to be, in order.
     /// One past them is signed.
     signed: Arc<Mutex<VecDeque<Result<bool, Refusal>>>>,
+    /// What it says of the key that answers for the home. Else that it does, for
+    /// a day from when every test's home begins.
+    vouches: Arc<Mutex<Option<Vouches>>>,
 }
+
+type Vouches = Box<dyn FnMut(&Job) -> Result<Answer, Refusal> + Send>;
 
 /// A job, and the body that came behind it.
 pub type Asked = (Job, Vec<u8>);
@@ -2156,6 +2161,15 @@ impl FakeCustody {
         self
     }
 
+    /// Answers by `vouches` from now on whenever it is asked which key answers for
+    /// the home.
+    pub fn vouches_by(
+        &self,
+        vouches: impl FnMut(&Job) -> Result<Answer, Refusal> + Send + 'static,
+    ) {
+        *lock(&self.vouches) = Some(Box::new(vouches));
+    }
+
     /// Forgets every answer it was told to give and no job has asked for.
     pub fn forgets(&self) {
         lock(&self.script).clear();
@@ -2231,12 +2245,15 @@ impl FakeCustody {
         let is_verify = matches!(asked.0, Job::Verify { .. });
         let job = asked.0.clone();
         // Every home asks for its teller's word, and no test is about that.
-        let vouched = devices::vouched(&job, arca::testkit::EPOCH.0);
+        let vouched = devices::vouched(&job, arca::testkit::EPOCH.0).map(|usual| {
+            let mut vouches = lock(&self.vouches);
+            vouches.as_mut().map_or(Ok(usual), |vouches| vouches(&job))
+        });
         if vouched.is_none() {
             lock(&self.asked).push(asked);
         }
         let next = if let Some(vouched) = vouched {
-            Scripted::Answers(Ok(vouched), Vec::new())
+            Scripted::Answers(vouched, Vec::new())
         } else if is_verify {
             let valid = lock(&self.signed).pop_front().unwrap_or(Ok(true));
             Scripted::Answers(valid.map(|valid| Answer::Verified { valid }), Vec::new())
