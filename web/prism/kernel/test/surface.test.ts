@@ -502,7 +502,7 @@ test("the list says what there is to know of a home in one sentence, keeps the r
   const BACK = "Removed this computer there\\? In a browser or on another device, open that CYFR’s Security and press Let back in\\.";
   /** Of each: what stands in sight, whether something turns for a try that goes on, what Details holds, and the keys. */
   const said: [sees: RegExp, tries: boolean, more: RegExp | undefined, ...does: string[]][] = [
-    [/Waiting for you to let this computer in\./, false, /^DetailsIt says: “This device waits for you\. Open this CYFR in a browser or on another device of yours, and let it in under Security\.”$/, "Open in browser"],
+    [/Waiting for you to let this computer in\.Code 7f3a 09c4 e1b2 55d8/, false, /^DetailsIt says: “This device waits for you\. Open this CYFR in a browser or on another device of yours, and let it in under Security\.”$/, "Open in browser"],
     [/Didn’t let this computer in\./, false, new RegExp(`^DetailsIt says: “This CYFR lets nobody in\\.” ${BACK}$`), "Ask again"],
     [/No longer lets this computer in\. To come back: in a browser, open its Security and press Let back in\./, false, undefined, "Open in browser", "Ask again"],
     [/No CYFR at this address\./, false, undefined, "Ask again"],
@@ -609,13 +609,8 @@ test("a CYFR that is gone to has the page to itself: only letting go of it is pr
 
   const waits = vectors.pages.find(({ why }: Json) => why === "one whose home has the device wait for its person: it is theirs by now");
   token = shows({ t: "page", page: waits.page }, null);
-  assert.match(form().textContent, /^Waiting to be let inCEcarol\.exampleIn a browser or on another device, open this CYFR’s Security and press Let in\. It opens here by itself\.DetailsIt says: “Let it in under Security\.”Open in browserCancelCloseSigned in as @alice \(…593fabb5\)Sign out$/);
-  // Where its CYFR says by which code it lists this computer, the page has it, to be compared there before anybody lets it in.
-  assert.doesNotMatch(form().textContent, /code/);
-  const listed = { ...waits.page, adding: { ...waits.page.adding, note: { waits: { says: "Let it in under Security.", code: "96aa d24e" } } } };
-  shows({ t: "page", page: listed }, null);
-  assert.match(form().textContent, /^Waiting to be let inCEcarol\.exampleThis computer’s code96aa d24eIn a browser/);
-  token = shows({ t: "page", page: waits.page }, null);
+  // The code this computer is listed by there stands before the way: it is compared before anybody lets it in.
+  assert.match(form().textContent, /^Waiting to be let inCEcarol\.exampleThis computer’s code7f3a 09c4 e1b2 55d8In a browser or on another device, open this CYFR’s Security and press Let in beside the same code\. It opens here by itself\.DetailsIt says: “Let it in under Security\.”Open in browserCancelCloseSigned in as @alice \(…593fabb5\)Sign out$/);
   // A CYFR that has no name yet is said once, by where it is.
   // It is a page of its own: nothing is typed on it, and no other CYFR is listed.
   assert.deepEqual([form().querySelectorAll("input").length, form().getAttribute("data-face")], [0, "waits"]);

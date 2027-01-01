@@ -318,6 +318,11 @@ pub fn code_of(kid: &Digest) -> String {
     kid.hex()[..16].to_owned()
 }
 
+/// The code of the key `kid`, as it is shown.
+pub(crate) fn shown_code(kid: &Digest) -> String {
+    grouped(&code_of(kid))
+}
+
 /// A code as it is shown: in groups of four.
 fn grouped(code: &str) -> String {
     let groups: Vec<&str> = (0..code.len())

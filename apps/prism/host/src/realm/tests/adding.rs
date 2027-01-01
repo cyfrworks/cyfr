@@ -10,7 +10,7 @@ use prima::identity::grammar::Address;
 use super::*;
 use crate::channel::Door;
 use crate::kept::{Client, KeptHome};
-use crate::signin::{Attempt, Called};
+use crate::signin::{Attempt, Called, shown_code};
 use crate::testkit::{Lets, note_of};
 
 const CAROL: &str = "https://carol.example";
@@ -236,7 +236,9 @@ fn a_home_whose_person_has_to_let_the_device_in_is_waited_for_and_opens_by_itsel
         let mut app = App::asks_to_add(Lets::Wait);
         app.adds(CAROL);
         assert!(app.homes.surface.is_open());
-        let waits = json!({"waits": {"says": "Let it in under Security."}});
+        // Its person finds this computer there by the code of its key.
+        let code = shown_code(&app.holder.key().kid());
+        let waits = json!({"waits": {"says": "Let it in under Security.", "code": code}});
         assert_eq!(app.row(CAROL)["note"], waits);
         let going = json!({"home": CAROL, "name": "carol.example", "note": waits});
         assert_eq!(app.shown["page"]["adding"], going);
@@ -541,7 +543,7 @@ fn a_homes_own_words_stay_on_one_line_beside_the_hosts() {
             app.done(acts);
             let name = if refuses { "refused" } else { "waits" };
             let note = &app.row(bob.as_str())["note"];
-            assert_eq!(*note, json!({name: {"says": shown}}));
+            assert_eq!(note[name]["says"], json!(shown));
         }
     }
 }

@@ -244,6 +244,8 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 .cyfr .stands > .dot { margin-top: 0.42em; }
 .cyfr .stands > .spin { margin-top: 0.12em; }
 .cyfr .stands > .badge { margin-top: -1px; }
+/* By its code its person finds this computer in that CYFR: on a line of its own, under what is said of it. */
+.cyfr .stands > .code { flex: 1 0 100%; padding-left: 16px; color: var(--ink-primary); font-size: 1em; }
 .cyfr .beside { flex-wrap: wrap; gap: 6px; padding: 0 15px 12px 67px; }
 .cyfr button.quiet { min-height: 36px; padding: 6px 15px; font-size: 0.9rem; }
 .cyfr details.more { padding: 0 15px 12px 67px; }

@@ -17,7 +17,7 @@ export type HomeFace = { name: string; origin: string; account: AccountFace };
 export type Showing = { token: string; seq: number; home: HomeFace | null; rests?: true };
 
 /** What there is to say of a home beside how it is connected: by its name, and with the home's own words where it has any. */
-export type Note = { waits: { says: string; code?: string } } | { later: { says: string } } | { refused: { says: string } } | { elsewhere: { says: string } } | { [name in "unreached" | "not_this_time" | "untrusted" | "ended" | "no_home" | "other_directory" | "app_older" | "home_older" | "unlike" | "stopped"]?: object };
+export type Note = { waits: { says: string; code: string } } | { later: { says: string } } | { refused: { says: string } } | { elsewhere: { says: string } } | { [name in "unreached" | "not_this_time" | "untrusted" | "ended" | "no_home" | "other_directory" | "app_older" | "home_older" | "unlike" | "stopped"]?: object };
 
 /** One home in the list of a person's own. It has no `state` before it is gone to: whoever signs in to an account that this app was not of sees the list first. */
 export type HomeRow = { home: string; name: string; origin: string; state?: "live" | "lost" | "locked" | "key_locked" | "mismatch" | "signed_out"; note?: Note; waiting: number; shown: boolean };

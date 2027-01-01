@@ -37,6 +37,7 @@ use crate::kept::{Client, Kept};
 use crate::lock::DeviceState;
 use crate::outside::{Millis, Now};
 use crate::refusals::refused;
+use crate::signin::shown_code;
 use crate::sync::{Older, State};
 use crate::system::page::{Going, HomeRow, Note, Notice, Page};
 use crate::way::{Astray, Way};
@@ -289,7 +290,9 @@ impl Homes {
             }
             // The page that went to it stands, and waits with it.
             Door::Waits(says) => {
-                let note = Note::Waits { says: said(&says) };
+                let code = self.key().as_ref().map(shown_code).unwrap_or_default();
+                let says = said(&says);
+                let note = Note::Waits { says, code };
                 (self.homes[at].note, self.homes[at].unanswered) = (Some(note.clone()), None);
                 if let Some(adding) = self.adding.as_mut().filter(|it| it.home == *home) {
                     adding.told = Some(note);
