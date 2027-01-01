@@ -101,7 +101,7 @@ func TestUpSurfacesTheBootRefusal(t *testing.T) {
 
 	s.answer("logs.out", "starting\n")
 	err = runUp(context.Background(), &bytes.Buffer{}, false)
-	if err == nil || strings.Contains(err.Error(), "refused to boot") || !strings.Contains(err.Error(), "cyfr did not become healthy") {
+	if err == nil || strings.Contains(err.Error(), "refused to start") || !strings.Contains(err.Error(), "cyfr did not become healthy") {
 		t.Errorf("cyfr up answered %v", err)
 	}
 }
@@ -492,7 +492,7 @@ func TestStartedOnThisMachineOnlyExitsThree(t *testing.T) {
 		r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 		stdout, stderr, status := runAsCyfr(t, "started-local", r.project, "restore", r.dir)
 		check(t, "restore", stdout, stderr, status)
-		if !strings.Contains(stdout, "Declared restore "+testRestored) {
+		if !strings.Contains(stdout, "Restored ("+testRestored) {
 			t.Errorf("cyfr restore does not say the restore is declared:\n%s", stdout)
 		}
 	})

@@ -222,7 +222,7 @@ var anotherCYFRs = [][2]string{{"default", "172.16.241.128/25"}, {"locus", "172.
 // into, and answers what the refusal names.
 func (r *restoreScenario) misfit() string {
 	r.setService("volumes", []map[string]any{{"type": "bind", "source": filepath.Join(r.project, "elsewhere"), "target": access.HomeFolder}})
-	return "another folder at " + access.HomeFolder
+	return "a folder other than data/home at " + access.HomeFolder
 }
 
 // afterRestore is what a restore ends on.

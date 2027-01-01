@@ -50,7 +50,7 @@ func TestRestoreReplacesLiveEnvWithUnknownSettings(t *testing.T) {
 	}))
 	askWith(t, true, strings.NewReader(filepath.Base(r.project)+"\n"))
 	out, err := r.restore(false)
-	if err != nil || !strings.Contains(out, "Declared restore") {
+	if err != nil || !strings.Contains(out, "Restored (") {
 		t.Fatalf("restore answered %v\n%s\n%v", err, out, r.log())
 	}
 	path := filepath.Join(r.project, ".env")
@@ -150,7 +150,7 @@ func TestRestoreRefusesALiveMemberOfAnyRelease(t *testing.T) {
 			r.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"instance":"c1","node":"cyfr@other-host","owner":"o2","release":`+release+`,"lease_until":"2026-10-16T12:00:12Z"}]}`+"\n")
 			before := read(t, filepath.Join(r.project, "docker-compose.yml"))
 			out, err := r.restore(true)
-			if err == nil || !strings.Contains(err.Error(), "cyfr@other-host") || !strings.Contains(err.Error(), "every server of the database stopped") || !strings.Contains(err.Error(), "left stopped") {
+			if err == nil || !strings.Contains(err.Error(), "cyfr@other-host") || !strings.Contains(err.Error(), "A server still uses this database") || !strings.Contains(err.Error(), "left stopped") {
 				t.Fatalf("restore answered %v\n%s", err, out)
 			}
 			r.stoppedUndeclared()
@@ -166,7 +166,7 @@ func TestRestoreRefusesALiveMemberOfAnyRelease(t *testing.T) {
 	r := newRestoreScenario(t, compose, nil, nil)
 	r.answer("eval.out", "cyfrd: no such command\n")
 	before := read(t, filepath.Join(r.project, "docker-compose.yml"))
-	if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "offline roster read") {
+	if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "who uses its database") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	r.stoppedUndeclared()
@@ -229,7 +229,7 @@ func TestARestorePutsTheSnapshotsProfilesInPlaceWithItsComposeFile(t *testing.T)
 			out, err := r.restore(false)
 			got := read(t, own)
 			if c.refused {
-				if err == nil || !strings.Contains(err.Error(), "cyfr@other-host") || !strings.Contains(err.Error(), "every file it had changed in CYFR's folder is as it was") {
+				if err == nil || !strings.Contains(err.Error(), "cyfr@other-host") || !strings.Contains(err.Error(), "Every file it had changed in CYFR's folder is as it was") {
 					t.Fatalf("restore answered %v\n%s", err, out)
 				}
 				if !c.projectHas && got != "<absent>" {
@@ -319,7 +319,7 @@ func scaffoldLinkRefused(t *testing.T, link string) {
 	}
 	compose := read(t, filepath.Join(r.project, "docker-compose.yml"))
 	out, err := r.restore(true)
-	want := r.dir + " cannot be restored: the directory of its scaffold file " + first + " is not in CYFR's folder ("
+	want := r.dir + " cannot be restored: the folder of its release file " + first + " is not inside CYFR's folder ("
 	if first == "" || err == nil || !strings.HasPrefix(err.Error(), want) || !strings.HasSuffix(err.Error(), "path escapes from parent); nothing was changed") || out != "" {
 		t.Fatalf("restore answered %v and printed %q, want %q…", err, out, want)
 	}
@@ -367,7 +367,7 @@ func TestRestoreNoStartDeclaresAndLeavesTheStackStopped(t *testing.T) {
 	if last := log[len(log)-2:]; !slices.Equal(last, []string{profiles + testOffline + testMark, "ENGINE forget-join"}) {
 		t.Errorf("the restore ended with %q, want the declaration, then the join's record forgotten", last)
 	}
-	if !strings.Contains(out, "Declared restore "+testRestored) || !strings.Contains(out, "left stopped (--no-start)") {
+	if !strings.Contains(out, "Restored ("+testRestored) || !strings.Contains(out, "left stopped (--no-start)") {
 		t.Errorf("the output is\n%s", out)
 	}
 }
@@ -378,7 +378,7 @@ func TestRestoreStopsAStackThatDoesNotStart(t *testing.T) {
 	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 	r.answer("up.exit", "1")
 	out, err := r.restore(true)
-	if err == nil || !strings.Contains(err.Error(), "left stopped") || !strings.Contains(err.Error(), testDeclared+" is declared") {
+	if err == nil || !strings.Contains(err.Error(), "left stopped") || !strings.Contains(err.Error(), "The restore itself is done ("+testDeclared+")") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	if log := r.log(); log[len(log)-1] != profiles+"stop" {
@@ -414,7 +414,7 @@ func TestRestoreClosesServeBeforeTheStopAfterAFailedStart(t *testing.T) {
 		return failedStartOpensServe{e, serve, docker}, nil
 	}
 	out, err := r.restore(true)
-	if err == nil || !strings.Contains(err.Error(), "; it is left stopped.\nThe restore "+testDeclared+" is declared") {
+	if err == nil || !strings.Contains(err.Error(), ". It is left stopped.\nThe restore itself is done ("+testDeclared+")") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	if log := r.log(); !slices.Equal(log[len(log)-2:], []string{"ENGINE close-serve", profiles + "stop"}) {
@@ -561,7 +561,7 @@ func TestRestoreRefusesAConfigurationTheBarCannotReach(t *testing.T) {
 	r.answer("config.nobar", "")
 	before := read(t, filepath.Join(r.project, "docker-compose.yml"))
 	out, err := r.restore(true)
-	if err == nil || !strings.Contains(err.Error(), "takes CYFR_RESTORE_INCOMPLETE neither from .cyfr/restore.env nor from .env") || !strings.Contains(err.Error(), "nothing of the backup was put back") {
+	if err == nil || !strings.Contains(err.Error(), "reads CYFR_RESTORE_INCOMPLETE neither from .cyfr/restore.env nor from .env") || !strings.Contains(err.Error(), "nothing was restored") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	r.stoppedUndeclared()
@@ -651,7 +651,7 @@ func TestRestoreRefusesAComposeFileSetItCannotStage(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := r.restore(true)
-	if err == nil || !strings.Contains(err.Error(), "the project's compose file is compose.yaml") || !strings.HasSuffix(err.Error(), "; nothing was changed") {
+	if err == nil || !strings.Contains(err.Error(), "CYFR's compose file is named compose.yaml") || !strings.HasSuffix(err.Error(), "; nothing was changed") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	r.nothingStopped()

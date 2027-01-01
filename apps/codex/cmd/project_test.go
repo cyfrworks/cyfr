@@ -265,7 +265,7 @@ func TestUpAsksWhetherTheCYFRWasMovedHere(t *testing.T) {
 				} else {
 					err = ownFolder(t.Context(), &out)
 				}
-				if asked := strings.Contains(out.String(), "Was that CYFR moved here?"); asked != c.terminal || asked && (!strings.Contains(out.String(), before) || !strings.Contains(out.String(), "on a disk that is not plugged in, answer no")) {
+				if asked := strings.Contains(out.String(), "Did you move that folder here?"); asked != c.terminal || asked && (!strings.Contains(out.String(), before) || !strings.Contains(out.String(), "on a disk that is not plugged in, answer no")) {
 					t.Errorf("it said\n%s", out.String())
 				}
 				if c.moved {
@@ -363,7 +363,7 @@ func TestTheAnswerIsForTheFolderThatWasAsked(t *testing.T) {
 				case "its project is another":
 					want = "has another project by now than cyfr-kept, which was asked about"
 				}
-				if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(out.String(), "Was that CYFR moved here?") {
+				if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(out.String(), "Did you move that folder here?") {
 					t.Errorf("it answered %v\n%s", err, out.String())
 				}
 				if len(docker.marks) != 1 || docker.marks["cyfr-kept"] != before || !maps.Equal(treeAt(t, at), mine) || !maps.Equal(treeAt(t, other), others) {

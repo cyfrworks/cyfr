@@ -366,7 +366,7 @@ func TestUpForceLaysTheReleasesFilesDown(t *testing.T) {
 func TestScaffoldDownloadFailure(t *testing.T) {
 	unverified := fmt.Errorf("checksums.txt for 1.2.3: %w: not signed by the release workflow", release.ErrUnverified)
 	err := scaffoldDownloadFailure("1.2.3", unverified, "cyfr up")
-	if !errors.Is(err, release.ErrUnverified) || !strings.Contains(err.Error(), "1.2.3") || !strings.Contains(err.Error(), "nothing was extracted") {
+	if !errors.Is(err, release.ErrUnverified) || !strings.Contains(err.Error(), "1.2.3") || !strings.Contains(err.Error(), "none was written") {
 		t.Errorf("the refusal is %v", err)
 	}
 

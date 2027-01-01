@@ -78,11 +78,11 @@ func TestTheSnapshotRefusesAStreamThatLeavesItsFolder(t *testing.T) {
 		entries []*tar.Header
 		says    string
 	}{
-		{"an absolute name", []*tar.Header{root, {Name: "/escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, `holds "/escaped", which lies outside what it was asked for`},
-		{"a name that climbs", []*tar.Header{root, {Name: "../escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, `holds "../escaped", which lies outside what it was asked for`},
-		{"a name outside the storage", []*tar.Header{root, {Name: storageAt + storageOut + "/escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, "holds /escaped, which is no part of a snapshot"},
-		{"an entry under a link", []*tar.Header{root, {Name: storageAt + "/out", Typeflag: tar.TypeSymlink, Linkname: "%s"}, {Name: storageAt + "/out/escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, "holds /" + storageAt + "/out/escaped in no directory it holds before it"},
-		{"an entry in no directory before it", []*tar.Header{root, {Name: storageAt + "/later/escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, "holds /" + storageAt + "/later/escaped in no directory it holds before it"},
+		{"an absolute name", []*tar.Header{root, {Name: "/escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, `holds "/escaped", which was not asked for`},
+		{"a name that climbs", []*tar.Header{root, {Name: "../escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, `holds "../escaped", which was not asked for`},
+		{"a name outside the storage", []*tar.Header{root, {Name: storageAt + storageOut + "/escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, "holds /escaped, which does not belong in a backup"},
+		{"an entry under a link", []*tar.Header{root, {Name: storageAt + "/out", Typeflag: tar.TypeSymlink, Linkname: "%s"}, {Name: storageAt + "/out/escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, "holds /" + storageAt + "/out/escaped before its folder"},
+		{"an entry in no directory before it", []*tar.Header{root, {Name: storageAt + "/later/escaped", Typeflag: tar.TypeReg, Mode: 0o644}}, "holds /" + storageAt + "/later/escaped before its folder"},
 		{"a hard link", []*tar.Header{root, {Name: storageAt + "/hard", Typeflag: tar.TypeLink, Linkname: storageAt + "/x"}}, "holds /" + storageAt + "/hard as a hard link"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -132,7 +132,7 @@ func TestAFailedStackReadNamesWhatToRun(t *testing.T) {
 	s.answer("tar.exit", "125")
 	s.answer("tar.err", "docker: Error response from daemon: No such image: "+snapshotImage+".\n")
 	out, err := s.backup()
-	if err == nil || !strings.Contains(err.Error(), "a stack that never ran may lack the image: run 'cyfr up' or `"+composeSaid("pull "+readerService)+"` first") || !strings.Contains(err.Error(), "CYFR was started again") {
+	if err == nil || !strings.Contains(err.Error(), "If CYFR never ran here, the image may be missing: run 'cyfr up' or `"+composeSaid("pull "+readerService)+"` first") || !strings.Contains(err.Error(), "CYFR was started again") {
 		t.Fatalf("cyfr backup answered %v:\n%s", err, out)
 	}
 	s.removedTheStorageRead(t)

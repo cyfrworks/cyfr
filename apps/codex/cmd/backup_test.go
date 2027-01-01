@@ -103,7 +103,7 @@ func TestBackupRefusesWhileAnotherServerHoldsASlot(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"instance":"c1","node":"cyfr@other","owner":"o2","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
 	out, err := s.backup()
-	if err == nil || !strings.Contains(err.Error(), "A slot is still live") || !strings.Contains(err.Error(), "CYFR c1 (used by cyfr@other, release 0.8.0)") || !strings.HasSuffix(err.Error(), "CYFR was started again") {
+	if err == nil || !strings.Contains(err.Error(), "The database is still in use") || !strings.Contains(err.Error(), "CYFR c1 (used by cyfr@other, release 0.8.0)") || !strings.HasSuffix(err.Error(), "CYFR was started again") {
 		t.Fatalf("cyfr backup with another server's slot answered %v\n%s", err, out)
 	}
 	if _, err := os.Lstat(filepath.Join(s.snapshotDir(), "snapshot.json")); !errors.Is(err, fs.ErrNotExist) {
@@ -352,7 +352,7 @@ func TestBackupWhoseStopAndStartFailSaysTheBuildsStayStopped(t *testing.T) {
 	s.engine.startErr = errors.New("cyfr did not become healthy")
 	out, err := s.backup()
 	said := "; 'cyfr up' starts it. These services were not started, because .env selects none of their profiles: builder, builder-guard. `" + composeSaid("--profile builds up -d builder builder-guard") + "` starts them."
-	if err == nil || !strings.Contains(err.Error(), "\nThe stack did not start again (") || !strings.HasSuffix(err.Error(), said) {
+	if err == nil || !strings.Contains(err.Error(), "\nCYFR did not start again (") || !strings.HasSuffix(err.Error(), said) {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
 }

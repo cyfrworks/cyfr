@@ -195,7 +195,7 @@ func TestAnInterruptAtTheFirstQuestionStartsNothing(t *testing.T) {
 		_, err := runCommand(t, ctx, "up", "--no-pull")
 		return err
 	})
-	if ExitStatus(err) != exitInterrupted || !strings.Contains(fmt.Sprint(err), "has not started: run 'cyfr up' to start it.") || s.engine.starts != 0 || len(s.engine.switches) != 0 {
+	if ExitStatus(err) != exitInterrupted || !strings.Contains(fmt.Sprint(err), "has not started. Run 'cyfr up' to start it.") || s.engine.starts != 0 || len(s.engine.switches) != 0 {
 		t.Errorf("the interrupted question answered %v, started %d times and switched %+v", err, s.engine.starts, s.engine.switches)
 	}
 }

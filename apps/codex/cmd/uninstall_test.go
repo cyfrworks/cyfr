@@ -919,7 +919,7 @@ func TestTheInstalledPartsAreNamedWhateverBecameOfTheUninstall(t *testing.T) {
 			t.Errorf("cyfr uninstall answered %v\n%s", err, out)
 		}
 	})
-	for _, step := range []string{"stopping the stack", "removing the cyfr command"} {
+	for _, step := range []string{"stopping CYFR", "removing the cyfr command"} {
 		t.Run(step+" fails", func(t *testing.T) {
 			s := newUninstallScenario(t)
 			data := parts(s)
@@ -1142,7 +1142,7 @@ func TestUninstallTakesTheProgramOffWithNoCYFR(t *testing.T) {
 					t.Errorf("cyfr uninstall does not say %q:\n%s", says, out)
 				}
 			}
-			for _, untrue := range []string{"the stack's", "CYFR's data among them", "cyfr up"} {
+			for _, untrue := range []string{"CYFR's Docker volumes", "with CYFR's data", "cyfr up"} {
 				if strings.Contains(out, untrue) {
 					t.Errorf("cyfr uninstall says %q of no CYFR:\n%s", untrue, out)
 				}
@@ -1197,7 +1197,7 @@ func TestUninstallWithNoCYFRLeavesAPackagesProgram(t *testing.T) {
 	standInDpkg(t, map[string]string{s.self: appPackage}, false)
 	askInput = noInput{t}
 	out, err := runCommand(t, t.Context(), "uninstall")
-	if err != nil || !strings.Contains(out, "cyfr uninstall finds nothing here to remove.\n") || !strings.Contains(out, "which goes with the package "+appPackage+":\n    sudo apt remove "+appPackage+"\n") {
+	if err != nil || !strings.Contains(out, "cyfr uninstall finds nothing here to remove.\n") || !strings.Contains(out, "Remove it with its package, "+appPackage+":\n    sudo apt remove "+appPackage+"\n") {
 		t.Errorf("cyfr uninstall answered %v\n%s", err, out)
 	}
 	if !exists(s.self) || !exists(s.link) || len(s.root) != 0 {

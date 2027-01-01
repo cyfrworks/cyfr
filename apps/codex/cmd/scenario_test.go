@@ -1056,7 +1056,7 @@ func (r *restoreScenario) barred() {
 	}
 	calls := len(r.log())
 	err := upCmd.RunE(upCmd, nil)
-	if err == nil || !strings.Contains(err.Error(), "has not been declared") || !strings.Contains(err.Error(), "cyfr restore "+r.dir) {
+	if err == nil || !strings.Contains(err.Error(), "was cut short") || !strings.Contains(err.Error(), "cyfr restore "+r.dir) {
 		r.t.Errorf("cyfr up answered %v, want the refusal of an undeclared restore", err)
 	}
 	// The bar is read under the stack's lock, and nothing is asked or started.

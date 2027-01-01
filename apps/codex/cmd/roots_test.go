@@ -142,7 +142,7 @@ func TestARefusedRestoreTakesTheMissingCertificatesAwayAgain(t *testing.T) {
 			refuse(r)
 			before := treeOf(t, r.project)
 			out, err := r.restore(true)
-			if err == nil || !strings.Contains(out, "Put own/certs/roots.pem back") {
+			if err == nil || !strings.Contains(out, "Restored own/certs/roots.pem") {
 				t.Fatalf("cyfr restore answered %v, or did not put the certificates back first\n%s", err, out)
 			}
 			if !strings.Contains(out, "Removed the certificates that CYFR_CERTIFICATE_ROOTS names again, because they were missing before.\n") {
@@ -171,7 +171,7 @@ func TestCertificatesOutsideTheFolderAreNotWritten(t *testing.T) {
 		}
 		compose, env := read(t, "docker-compose.yml"), read(t, ".env")
 		out, err := r.restore(true)
-		if err == nil || !strings.Contains(err.Error(), "Nothing was changed. Put the backup's copy there first:\n  "+shellQuote([]string{"cp", filepath.Join(r.dir, rootsPart), outside})) {
+		if err == nil || !strings.Contains(err.Error(), "Nothing was changed. Copy them there from the backup first:\n  "+shellQuote([]string{"cp", filepath.Join(r.dir, rootsPart), outside})) {
 			t.Fatalf("cyfr restore answered %v\n%s", err, out)
 		}
 		r.nothingStopped()
@@ -249,7 +249,7 @@ func TestCertificatesTakeNoPlaceOfCYFRsOwn(t *testing.T) {
 		r.tamper(name, theirRoots())
 		tampered := treeOf(t, r.project)
 		out, err := r.restore(true)
-		if err == nil || !strings.Contains(err.Error(), "that is a place that CYFR uses itself; nothing was changed") {
+		if err == nil || !strings.Contains(err.Error(), "at a place that CYFR uses itself; nothing was changed") {
 			t.Errorf("%s: cyfr restore answered %v\n%s", name, err, out)
 		}
 		if after := treeOf(t, r.project); len(after) != len(before) || !maps.Equal(after, tampered) {
@@ -395,7 +395,7 @@ func TestOnlyWholeCertificatesAreTakenOrPutBack(t *testing.T) {
 		"empty":                    {"", "it holds no certificate (PEM)"},
 		"text":                     {"a certificate", "it holds no certificate (PEM)"},
 		"a key alone":              {string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("x")})), "it holds no certificate (PEM)"},
-		"PEM of no certificate":    {string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("x")})), "a certificate in it does not read"},
+		"PEM of no certificate":    {string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("x")})), "a certificate in it could not be read"},
 		"one cut off":              {whole[:len(whole)/2], "a certificate in it is not complete"},
 		"a whole one and half one": {whole + whole[:len(whole)/2], "a certificate in it is not complete"},
 	} {
@@ -456,7 +456,7 @@ func TestNothingSaysAValueThatNamesNoFile(t *testing.T) {
 			return restore(r, filepath.Join(r.project, secret))
 		}, "what it names is not a folder."},
 		"a restore, an address": {func(r *restoreScenario) (string, error) { r.edit("https:", "x"); return restore(r, url) }, "what it names is not a folder."},
-		"a restore, outside":    {func(r *restoreScenario) (string, error) { return restore(r, "/nowhere/../nowhere/"+secret) }, "in a file outside CYFR's folder (CYFR_CERTIFICATE_ROOTS), and they do not read there (no such file or directory)."},
+		"a restore, outside":    {func(r *restoreScenario) (string, error) { return restore(r, "/nowhere/../nowhere/"+secret) }, "in a file outside CYFR's folder (CYFR_CERTIFICATE_ROOTS), which could not be read there (no such file or directory)."},
 		"a restore, a folder not to be written": {func(r *restoreScenario) (string, error) {
 			if os.Geteuid() == 0 {
 				r.t.Skip("root writes everywhere")
@@ -473,7 +473,7 @@ func TestNothingSaysAValueThatNamesNoFile(t *testing.T) {
 		"cyfr up under a bar": {func(r *restoreScenario) (string, error) {
 			r.edit(".env", string(r.live)+restoreBarrier+"="+secret+"\n")
 			return "", refuseUndeclaredRestore()
-		}, "cyfr restore of <redacted> has not been declared"},
+		}, "cyfr restore of <redacted> was cut short"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.writeRoots("roots.pem", theirRoots()) })

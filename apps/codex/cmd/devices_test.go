@@ -372,7 +372,7 @@ func TestUpdateSaysWhatItDoesToTheDevices(t *testing.T) {
 			}
 			first := "Your CYFR is on release 0.9.0 already. cyfr update starts it and waits until all of it runs.\n"
 			want := c.emptied + "Checking the signature of release 0.9.0...\n" + map[string]string{
-				on:      "This CYFR is on release 0.9.0 already, so there is nothing to switch; cyfr update writes this machine's devices to .env, starts it and waits for every service of its stack.\n" + devicesSignInAgain + "\n",
+				on:      "Your CYFR is on release 0.9.0 already. cyfr update writes this machine's devices to .env, starts CYFR and waits until all of it runs.\n" + devicesSignInAgain + "\n",
 				off:     first,
 				neither: first,
 			}[c.says] + "Starting release 0.9.0...\n"
@@ -498,7 +498,7 @@ func TestAnUpdateRefusedBeforeItsQuestionStillEmptiesADeviceThisMachineDoesNotHa
 			}
 			var out bytes.Buffer
 			err := runUpdate(context.Background(), &out, &out, updateOptions{yes: true})
-			if err == nil || !strings.Contains(err.Error(), "there is no upgrade path between them, so nothing was stopped, and nothing else was changed.\n") {
+			if err == nil || !strings.Contains(err.Error(), "A database cannot be moved from one to the other, so nothing was stopped, and nothing else was changed.\n") {
 				t.Errorf("the update answered %v, having said:\n%s", err, out.String())
 			}
 			return err
@@ -608,11 +608,11 @@ func TestTheUpdateWritesTheDevicesItShowed(t *testing.T) {
 // running workloads before or on a refused start.
 func TestUpWarnsWhenKeeperRunsProgramsInNamespaces(t *testing.T) {
 	const (
-		wantExploit  = "a namespace sandbox cannot defend against Linux kernel exploits"
-		wantReagents = "Reagents always run in the runner's own namespace."
-		wantNoRoom   = "not enough work-pool memory for a VM"
-		wantLacking  = "KVM, /dev/net/tun, guest files, or guard support is unavailable"
-		wantUnknown  = "Warning: cyfr could not ask the running Locus keeper whether each person's programs run in per-person VMs or in Linux namespaces on the shared kernel"
+		wantExploit  = "Sandboxes do not protect against flaws in the Linux kernel."
+		wantReagents = "Reagents always run in a sandbox."
+		wantNoRoom   = "because there is not enough memory for one"
+		wantLacking  = "KVM, /dev/net/tun or CYFR's own files for them"
+		wantUnknown  = "Warning: cyfr could not find out whether each person's programs run in a virtual machine of their own, or only in Linux sandboxes that share this machine's kernel"
 	)
 	locusRunning := []access.Container{{Service: readerService, Name: "p-locus-1", State: "running"}}
 
@@ -651,7 +651,7 @@ func TestUpWarnsWhenKeeperRunsProgramsInNamespaces(t *testing.T) {
 				t.Fatalf("%s failed: %v\n%s", pass, err, out.String())
 			}
 			got := out.String()
-			if !strings.Contains(got, "CYFR is running.\nWarning: Locus is running each person's programs in Linux namespaces") ||
+			if !strings.Contains(got, "CYFR is running.\nWarning: each person's programs run in Linux sandboxes") ||
 				!strings.Contains(got, wantNoRoom) || !strings.Contains(got, wantExploit) || !strings.Contains(got, wantReagents) {
 				t.Errorf("%s with WallNoRoom printed:\n%s", pass, got)
 			}
@@ -743,7 +743,7 @@ func TestUpWarnsWhenKeeperRunsProgramsInNamespaces(t *testing.T) {
 		if err != nil {
 			t.Fatalf("first run failed: %v\n%s", err, out)
 		}
-		if !strings.Contains(out, "CYFR is running.\nWarning: Locus is running each person's programs in Linux namespaces") ||
+		if !strings.Contains(out, "CYFR is running.\nWarning: each person's programs run in Linux sandboxes") ||
 			!strings.Contains(out, wantLacking) || !strings.Contains(out, wantExploit) || !strings.Contains(out, wantReagents) {
 			t.Errorf("first run without KVM printed:\n%s", out)
 		}

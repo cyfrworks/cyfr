@@ -90,7 +90,7 @@ func TestARestoreRunAgainStillNeverFirstGivesTheDevices(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.answer("write.kill", "3 x")
-	if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "Putting the backup back failed") {
+	if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "The restore failed") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	r.barred()

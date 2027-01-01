@@ -163,8 +163,8 @@ func TestABackupWithoutTheRoomStopsNothing(t *testing.T) {
 	keptFile(t, volume, signIn, "token-of-the-program")
 	s.answer("du.out", "4611686018427387904\t/app/data\n4611686018427387904\ttotal\n")
 	out, err := s.backup()
-	if err == nil || !strings.HasPrefix(err.Error(), "The snapshot needs about ") ||
-		!strings.Contains(err.Error(), "and the disk that holds backups/ has ") ||
+	if err == nil || !strings.HasPrefix(err.Error(), "The backup needs about ") ||
+		!strings.Contains(err.Error(), "and that disk has ") ||
 		!strings.Contains(err.Error(), "free; nothing was stopped or changed. Free at least ") ||
 		!strings.Contains(err.Error(), "there and run 'cyfr backup' again") {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
@@ -418,7 +418,7 @@ func TestARoomThatCannotBeMeasuredIsSaidAndTheBackupGoesOn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "cyfr backup could not measure the room the backup needs (") || !strings.Contains(out, "so it goes on without that check.") || strings.Contains(out, "a-person-s-folder") || strings.Contains(out, "never ran") {
+	if !strings.Contains(out, "cyfr backup could not measure how much room the backup needs (") || !strings.Contains(out, "so it continues without that check.") || strings.Contains(out, "a-person-s-folder") || strings.Contains(out, "never ran") {
 		t.Errorf("the backup said\n%s", out)
 	}
 	logs, _ := filepath.Glob(filepath.Join(s.project, "backups", "cyfr-backup-*.log"))
@@ -490,7 +490,7 @@ func TestARestoreChecksAndMakesAKeptBind(t *testing.T) {
 	r2.addLocusBind(r2.project)
 	before := read(t, filepath.Join(r2.project, databaseAt))
 	out, err := r2.restore(false)
-	if err == nil || !strings.Contains(err.Error(), "the programs' folders are on the host "+resolvedOr(r2.project)+", which holds the project or the backup, so they cannot be emptied and written back") {
+	if err == nil || !strings.Contains(err.Error(), "the programs' folders are in "+resolvedOr(r2.project)+", which also holds CYFR's folder or the backup, so they cannot be emptied and restored") {
 		t.Fatalf("restore over a bind holding the project answered %v\n%s", err, out)
 	}
 	if got := read(t, filepath.Join(r2.project, databaseAt)); got != before {
@@ -569,7 +569,7 @@ func TestARefusalSaysNoAthanorAnEditedRecordChose(t *testing.T) {
 			keptNameMax = len("./" + keptHome + ".disks/" + folder + ".json")
 			keptFile(t, volume, keptHome+folder+"/work/past-the-limit-name", "kept")
 			out, err := s.backup()
-			if err == nil || !strings.Contains(err.Error(), "a path too long for a restore to put back, in a folder that CYFR has no record of;") {
+			if err == nil || !strings.Contains(err.Error(), "a path that is too long to be restored, in a folder that CYFR has no record of.") {
 				t.Fatalf("cyfr backup answered %.400v\n%.400s", err, out)
 			}
 			for _, said := range []string{"curl", "RED", "555-0100", "aaaa", "athanor-of-the-person"} {

@@ -89,7 +89,7 @@ func TestUpSaysThatNothingRunsWhereLocusIsDown(t *testing.T) {
 		s.engine.locusWait = stop
 		var out bytes.Buffer
 		err := upSetUp(ctx, initOptions{noPull: true}, &out)
-		if err == nil || !strings.Contains(err.Error(), "cyfr up was interrupted; the start ran to its end") || strings.Contains(err.Error()+out.String(), "Locus") {
+		if err == nil || !strings.Contains(err.Error(), "cyfr up was interrupted after CYFR had begun to start") || strings.Contains(err.Error()+out.String(), "Locus") {
 			t.Errorf("it answered %v\n%s", err, out.String())
 		}
 	})

@@ -151,7 +151,7 @@ func TestARecordHoldsEachFieldOnceByItsExactName(t *testing.T) {
 			if err := os.WriteFile(path, []byte(edit(was)), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if out, err := r.restore(false); err == nil || !strings.Contains(err.Error(), "snapshot.json is not a snapshot's (") {
+			if out, err := r.restore(false); err == nil || !strings.Contains(err.Error(), "snapshot.json is not a backup's (") {
 				t.Errorf("restore answered %v\n%s", err, out)
 			}
 			if calls := r.dockerLog(); len(calls) != 0 {

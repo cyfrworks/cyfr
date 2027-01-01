@@ -191,7 +191,7 @@ func TestRestoreKilledAtItsConfigurationReadLeavesComposeBarred(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.answer("config.nobar", "")
-	if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "takes CYFR_RESTORE_INCOMPLETE neither from .cyfr/restore.env nor from .env") {
+	if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "reads CYFR_RESTORE_INCOMPLETE neither from .cyfr/restore.env nor from .env") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	if got := read(t, filepath.Join(r.project, "docker-compose.yml")); got != before {
@@ -350,7 +350,7 @@ func TestUpdateRefusesBeforeTheLockAndAnyRecovery(t *testing.T) {
 
 	var out bytes.Buffer
 	err := runHomeUpdate(context.Background(), &out, &out, updateOptions{yes: true})
-	if err == nil || !strings.HasPrefix(err.Error(), "This CYFR's database was built from schema a0a0a0a0a0a0…") {
+	if err == nil || !strings.HasPrefix(err.Error(), "Your CYFR's database has the layout a0a0a0a0a0a0…") {
 		t.Fatalf("the update answered %v\n%s", err, out.String())
 	}
 	if len(reads) != 2 || reads[0][0] != "ps" || strings.Join(reads[1], " ") != "exec c0ffee "+schemaAsk {
@@ -400,7 +400,7 @@ func TestARetryCutShortKeepsTheBarInRealCompose(t *testing.T) {
 				r.barred()
 			}
 			r.answer("mark.exit", "1")
-			if _, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "could not be declared") {
+			if _, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "could not be told that it was restored") {
 				t.Fatalf("cyfr restore answered %v", err)
 			}
 			barred("undeclared")

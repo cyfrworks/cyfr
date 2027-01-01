@@ -855,7 +855,7 @@ func TestAccessCommandsAreTheContractsSurface(t *testing.T) {
 // The help says what each exit status means, and what 3 means for each
 // command that starts the home.
 func TestHelpNamesTheExitStatuses(t *testing.T) {
-	for _, want := range []string{"Exit status: 0 on success; 1 on a failure; 3 when", "not ready to serve it (not the one .env names, not\njoined, or HTTPS off", "130 when interrupted at a prompt"} {
+	for _, want := range []string{"Exit status: 0 on success; 1 on a failure; 3 when", "Tailscale is not ready to serve it to a\nbrowser on your other devices", "130 when interrupted at\na question"} {
 		if !strings.Contains(rootCmd.Long, want) {
 			t.Errorf("cyfr's help lacks %q", want)
 		}

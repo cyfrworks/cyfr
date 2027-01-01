@@ -82,9 +82,9 @@ func upHere(t *testing.T) error {
 	return err
 }
 
-const otherSchemaBuilt = "Your CYFR's database has the layout a0a0a0a0a0a0…, and release 0.9.0 runs only on one with the layout 5e5e5e5e5e5e…. A database cannot be moved from one to the other, so nothing was stopped or changed.\nThis CYFR works as it did. To keep it, put its own cyfr command back: run 'cyfr update --version 0.8.0'"
+const otherSchemaBuilt = "Your CYFR's database has the layout a0a0a0a0a0a0…, and release 0.9.0 runs only on one with the layout 5e5e5e5e5e5e…. A database cannot be moved from one to the other, so nothing was stopped or changed.\nYour CYFR works as it did. To keep it, put its own cyfr command back: run 'cyfr update --version 0.8.0'"
 
-const filesFirst = "The files in it are on its Files page: download the ones you want before you start over.\n"
+const filesFirst = "Its files are on its Files page: download the ones you want before you start over.\n"
 
 // upForced is cyfr up --force in CYFR's folder.
 func upForced(t *testing.T) error {
@@ -180,7 +180,7 @@ func TestUpForceOfItsOwnSchemaGoesOn(t *testing.T) {
 			s.answer("schema.exit", "1")
 			fetchScaffold = func(string) (scaffoldRelease, error) { return releaseFiles{}.whole(), nil }
 		}},
-		{"Docker does not answer", "cyfr up --force could not read which schema this CYFR's database was built from (docker ps failed: exit status 1: Cannot connect to the Docker daemon", func(s *updateScenario) {
+		{"Docker does not answer", "cyfr up --force could not read which layout your CYFR's database has (docker ps failed: exit status 1: Cannot connect to the Docker daemon", func(s *updateScenario) {
 			s.answer("cyfrps.exit", "1")
 			s.answer("cyfrps.err", noDaemon)
 		}},

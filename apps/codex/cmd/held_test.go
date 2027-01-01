@@ -205,10 +205,10 @@ func TestABackupHoldsTheFilesOfTheStackItStopped(t *testing.T) {
 
 		s = newUpdateScenario(t, shippedCompose(t), nil)
 		s.backupScaffold()
-		out := &doneAt{at: "Taking a snapshot into "}
+		out := &doneAt{at: "Making a backup in "}
 		out.then = func() { s.edit(name, saved) }
 		err := runBackup(t.Context(), out, out)
-		if err == nil || !strings.Contains(err.Error(), name+" was saved while cyfr backup worked") || !strings.Contains(err.Error(), "CYFR was started again") {
+		if err == nil || !strings.Contains(err.Error(), name+" was saved during the backup") || !strings.Contains(err.Error(), "CYFR was started again") {
 			t.Errorf("a save of %s meanwhile: cyfr backup answered %v", name, err)
 		}
 		if fileExists(filepath.Join(s.snapshotDir(), "snapshot.json")) || read(t, name) != saved {
@@ -290,7 +290,7 @@ func TestAnUpdateOfACYFRThatNeverStartedSaysWhatSetsItUp(t *testing.T) {
 	s = newUpdateScenario(t, shippedCompose(t), nil)
 	s.fresh()
 	out, err = s.run(t.Context())
-	if err == nil || !strings.Contains(err.Error(), "nothing was changed. Run 'cyfr up --force', which puts that release's files in place, starts it and prints the link") || strings.Contains(out, "Updating it") {
+	if err == nil || !strings.Contains(err.Error(), "nothing was changed. Run 'cyfr up --force', which puts that release's files in place, starts it and prints the link") || strings.Contains(out, "The update keeps everything") {
 		t.Errorf("on another release: %v\n%s", err, out)
 	}
 	s.nothingStopped()
@@ -313,7 +313,7 @@ func TestWhatIsGivenToPasteNamesCYFRsFolder(t *testing.T) {
 	r.answer("up.exit", "1")
 	t.Chdir(t.TempDir())
 	_, err = runCommand(t, t.Context(), "restore", r.dir)
-	if err == nil || !strings.Contains(err.Error(), "read its log with `docker compose --project-directory "+r.project+" logs "+access.CyfrService+"`") {
+	if err == nil || !strings.Contains(err.Error(), "Read CYFR's log with `docker compose --project-directory "+r.project+" logs "+access.CyfrService+"`") {
 		t.Errorf("a restored CYFR that does not start: %v", err)
 	}
 }
@@ -350,7 +350,7 @@ func TestARestoreThatIsRunAgainStillSaysTheCYFRMoved(t *testing.T) {
 	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 	r.edit(".env", strings.Replace(string(r.live), testHomeLine, "CYFR_INSTANCE_ID=anotheranotheran\n", 1))
 	r.answer("mark.exit", "1")
-	if _, err := r.restore(false); err == nil || !strings.Contains(err.Error(), "could not be declared") {
+	if _, err := r.restore(false); err == nil || !strings.Contains(err.Error(), "could not be told that it was restored") {
 		t.Fatalf("the first go: %v", err)
 	}
 	r.answer("mark.exit", "0")
@@ -368,7 +368,7 @@ func TestAFileSavedDuringTheStopEndsTheUpdateBeforeTheBackup(t *testing.T) {
 	out := &doneAt{at: "stopped caddy"}
 	out.then = func() { s.edit(".env", saved) }
 	err := runHomeUpdate(t.Context(), out, out, updateOptions{yes: true})
-	if err == nil || !strings.HasPrefix(err.Error(), ".env was saved while cyfr update ran, so nothing was switched: run 'cyfr update' again") || !strings.Contains(err.Error(), "The old stack was started again") {
+	if err == nil || !strings.HasPrefix(err.Error(), ".env was saved while cyfr update ran, so nothing was switched: run 'cyfr update' again") || !strings.Contains(err.Error(), "CYFR was started again as it was") {
 		t.Errorf("the update answered %v", err)
 	}
 	if got := read(t, ".env"); got != saved {

@@ -96,7 +96,7 @@ func TestARestoreThatGoesBackLeavesWhatSomebodySavedMeanwhile(t *testing.T) {
 					}
 					says := name + " was changed a moment ago by someone else, and stays as it is"
 					if when == "after" {
-						says = "every file it had changed in CYFR's folder is as it was, except for " + name + ", which someone changed since and which stays so"
+						says = "Every file it had changed in CYFR's folder is as it was, except for " + name + ", which someone changed since and which stays so"
 					}
 					if !strings.Contains(err.Error(), says) {
 						t.Errorf("cyfr restore answered\n%v\nand does not say\n%s", err, says)
@@ -138,7 +138,7 @@ func TestCertificatesSomebodyChangedAreNotTakenAway(t *testing.T) {
 		r.engine.resuming = func() { change(); left = treeOf(t, r.project)[filepath.Join(r.project, "roots.pem")] }
 		r.engine.resumeErr = errors.New("the journal does not read")
 		out, err := r.restore(true)
-		if err == nil || !strings.Contains(out, "which were not there before, are left as they are: somebody changed them since.") {
+		if err == nil || !strings.Contains(out, "which were missing before, stay as they are, because someone changed them since.") {
 			t.Errorf("%s: cyfr restore answered %v\n%s", name, err, out)
 		}
 		if got := treeOf(t, r.project)[filepath.Join(r.project, "roots.pem")]; got != left || got == "" {

@@ -382,7 +382,7 @@ func TestAFirstRunWhoseFilesCannotBeHadStartsNothingAndLeavesNoFolder(t *testing
 		err  error
 		says string
 	}{
-		{"refused", fmt.Errorf("signature refused: %w", release.ErrUnverified), "failed verification, so nothing was extracted"},
+		{"refused", fmt.Errorf("signature refused: %w", release.ErrUnverified), "could not be verified, so none was written"},
 		{"not downloaded", errors.New("checksums.txt: download https://example.invalid/checksums.txt: HTTP 503"), "could not be downloaded (checksums.txt: download https://example.invalid/checksums.txt: HTTP 503), so nothing was started. This is usually the network: check that this computer can reach github.com, then run `cyfr up` again"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -735,7 +735,7 @@ func TestAnUnfinishedSetupIsNamedOnceAndCyfrUpGoesOnFromIt(t *testing.T) {
 				t.Errorf("cyfr down with cyfr running answered %v:\n%s", err, out)
 			}
 			s.engine.status = access.Status{}
-			if _, err := runCommand(t, t.Context(), "uninstall"); err == nil || !strings.HasPrefix(err.Error(), "Nothing was removed: there is no terminal to confirm the uninstall on.") {
+			if _, err := runCommand(t, t.Context(), "uninstall"); err == nil || !strings.HasPrefix(err.Error(), "Nothing was removed: there is no terminal to ask at.") {
 				t.Errorf("cyfr uninstall with no terminal answered %v, want its plan shown and nothing removed", err)
 			}
 			starts := s.engine.starts

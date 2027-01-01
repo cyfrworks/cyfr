@@ -428,11 +428,11 @@ func (u *updater) refuseUnasked(yes bool, edits string) error {
 	case personAtTerminal() || yes && edits == "":
 		return nil
 	case edits != "":
-		is, it := "is not the file", "it"
+		is, it := "is not the one", "it"
 		if len(u.edited) > 1 {
-			is, it = "are not the files", "them"
+			is, it = "are not the ones", "them"
 		}
-		return fmt.Errorf("%s: %s %s release %s shipped, and there is no terminal to ask whether to replace %s. --yes does not answer that question. Run 'cyfr update' at a terminal", upperFirst(u.unchanged(nothingChanged)), strings.Join(u.edited, " and "), is, u.leaving, it)
+		return fmt.Errorf("%s: %s %s that release %s came with, and there is no terminal to ask whether to replace %s. --yes does not answer that question. Run 'cyfr update' at a terminal", upperFirst(u.unchanged(nothingChanged)), strings.Join(u.edited, " and "), is, u.leaving, it)
 	}
 	return fmt.Errorf("%s: there is no terminal to ask at. Run it again at a terminal, or with --yes to update without asking", upperFirst(u.unchanged(nothingChanged)))
 }

@@ -192,7 +192,7 @@ func TestTheBarStandsInItsRecordWhereEnvIsSavedMeanwhile(t *testing.T) {
 	}
 	r := &restorer{snap: &snapshotFiles{dir: "/p/backups/x"}}
 	savedAsLooked(t, ".env", "A=2\n")
-	if said := r.barSaid(); !strings.Contains(said, "cyfr does not start it. The bar could not be put into .env as well (.env was changed a moment ago by someone else, and stays as it is)") {
+	if said := r.barSaid(); !strings.Contains(said, "cyfr does not start it. The block could not be written into .env too (.env was changed a moment ago by someone else, and stays as it is)") {
 		t.Errorf("it says %q", said)
 	}
 	if by, in := standingBar(".env"); by != "/p/backups/x" || in != access.RestoreRecord || read(t, ".env") != "A=2\n" {
@@ -234,7 +234,7 @@ func TestAnUpdateLeavesACaddyfileSavedMeanwhile(t *testing.T) {
 			var out strings.Builder
 			u.out = &out
 			savedAsLooked(t, caddyfile, "mine")
-			if err := u.putCaddyfileBack(); err != nil || read(t, caddyfile) != "mine" || !strings.Contains(out.String(), "Caddyfile is left as it is") {
+			if err := u.putCaddyfileBack(); err != nil || read(t, caddyfile) != "mine" || !strings.Contains(out.String(), "Caddyfile stays as it is") {
 				t.Errorf("going back answered %v, left %q and said %q", err, read(t, caddyfile), out.String())
 			}
 		})
@@ -292,7 +292,7 @@ func TestAnEnvSavedBeforeTheSwitchRefusesIt(t *testing.T) {
 			}
 			askWith(t, false, strings.NewReader(""))
 			out, err := s.run(context.Background())
-			if err == nil || !strings.HasPrefix(err.Error(), ".env was saved while cyfr update ran, so nothing was switched: run 'cyfr update' again; the scaffold files were put back") {
+			if err == nil || !strings.HasPrefix(err.Error(), ".env was saved while cyfr update ran, so nothing was switched: run 'cyfr update' again; the files of the release you had were put back") {
 				t.Fatalf("the update answered %v\n%s", err, out)
 			}
 			want := scenarioEnv + c.mine
@@ -396,7 +396,7 @@ func TestAnUpdateTakenBackLeavesWhatWasSavedInEnv(t *testing.T) {
 					t.Errorf(".env has no %q as it was saved", line)
 				}
 			}
-			if !strings.Contains(out, "are as they were before.\n") {
+			if !strings.Contains(out, "are back as they were.\n") {
 				t.Errorf("it says that a setting is somebody's:\n%s", out)
 			}
 		})

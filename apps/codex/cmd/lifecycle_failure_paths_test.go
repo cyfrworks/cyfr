@@ -192,7 +192,7 @@ func TestUpForceThatFailsLeavesEveryFileAsItWas(t *testing.T) {
 		says string
 	}{
 		"offline":                     {refused(errors.New("offline")), "could not be downloaded (offline), so nothing was started"},
-		"a signature that is refused": {refused(fmt.Errorf("signature refused: %w", release.ErrUnverified)), "failed verification"},
+		"a signature that is refused": {refused(fmt.Errorf("signature refused: %w", release.ErrUnverified)), "could not be verified"},
 		"a file that is a folder": {func(t *testing.T, s *updateScenario) {
 			s.lose("Caddyfile")
 			if err := os.MkdirAll(filepath.Join("Caddyfile", "kept"), 0o755); err != nil {
@@ -201,7 +201,7 @@ func TestUpForceThatFailsLeavesEveryFileAsItWas(t *testing.T) {
 		}, "Caddyfile is not a file"},
 		"one that somebody saves at that moment": {func(t *testing.T, s *updateScenario) {
 			savedAsLooked(t, scaffold.KeeperProfile, "mine\n")
-		}, scaffold.KeeperProfile + " is another than it was a moment ago"},
+		}, scaffold.KeeperProfile + " was changed a moment ago by someone else"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)

@@ -383,7 +383,7 @@ func TestARestoreRefusesAFileTheSnapshotHasNot(t *testing.T) {
 			r.lose("docker-compose.override.yml")
 			r.edit(name, "# since\n")
 			out, err := r.restore(true)
-			if err == nil || !strings.Contains(err.Error(), "CYFR's folder holds "+name+" and the backup has none") || !strings.Contains(err.Error(), "Nothing was changed.") {
+			if err == nil || !strings.Contains(err.Error(), "CYFR's folder has "+name+" and the backup has none") || !strings.Contains(err.Error(), "Nothing was changed.") {
 				t.Fatalf("cyfr restore answered %v\n%s", err, out)
 			}
 			r.nothingStopped()

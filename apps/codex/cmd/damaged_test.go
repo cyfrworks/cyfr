@@ -88,7 +88,7 @@ func TestARestoreOverADamagedDatabaseSetsItAside(t *testing.T) {
 				t.Errorf("the damaged home holds %q, want it as it was, %q", got, was)
 			}
 			for _, says := range []string{
-				"CYFR's database, data/home/home.db, is damaged (cyfrd: " + unreadSaid + ").\n",
+				"CYFR's database, data/home/home.db, is damaged (cyfrd: " + unreadSaid + ")",
 				"The damaged database and the files beside it are in data/" + filepath.Base(asides[0]) + ". Delete them once you no longer need them:\n",
 			} {
 				if !strings.Contains(out, says) {
@@ -129,11 +129,11 @@ func TestARestoreOverADamagedDatabaseWaitsForAWord(t *testing.T) {
 		typed    func(folder string) string
 		says     string
 	}{
-		"no terminal":     {false, func(string) string { return "" }, "Where none has, run it again with --force"},
-		"declined":        {true, func(folder string) string { return folder + "\nno\n" }, "the restore was not to go on without that"},
-		"nothing said":    {true, func(folder string) string { return folder + "\n\n" }, "the restore was not to go on without that"},
-		"the input ended": {true, func(folder string) string { return folder + "\n" }, "the restore was not to go on without that"},
-		"a yes cut off":   {true, func(folder string) string { return folder + "\nyes" }, "the restore was not to go on without that"},
+		"no terminal":     {false, func(string) string { return "" }, "If none does, run it again with --force"},
+		"declined":        {true, func(folder string) string { return folder + "\nno\n" }, "You did not confirm that no other server uses the damaged database"},
+		"nothing said":    {true, func(folder string) string { return folder + "\n\n" }, "You did not confirm that no other server uses the damaged database"},
+		"the input ended": {true, func(folder string) string { return folder + "\n" }, "You did not confirm that no other server uses the damaged database"},
+		"a yes cut off":   {true, func(folder string) string { return folder + "\nyes" }, "You did not confirm that no other server uses the damaged database"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRestoreScenario(t, shippedCompose(t), nil, nil)
@@ -171,7 +171,7 @@ func TestForceGivesWayToNothingElse(t *testing.T) {
 			r.damage()
 			r.answer("check.err", "cyfrd: another process has this home open\n")
 			r.answer("check.exit", "75")
-		}, "Another process still has CYFR's database"},
+		}, "Another process still uses CYFR's database"},
 		"another server has it": {func(r *restoreScenario) {
 			r.damage()
 			r.answer("eval.exit", "0")
@@ -181,7 +181,7 @@ func TestForceGivesWayToNothingElse(t *testing.T) {
 		"its folder does not read": {func(r *restoreScenario) {
 			r.answer("check.err", "cyfrd: open failed: disk I/O error\n")
 			r.answer("check.exit", "70")
-		}, "could not be checked (cyfrd ended with status 70: open failed: disk I/O error), and nothing is put back over it unchecked"},
+		}, "could not be checked (cyfrd ended with status 70: open failed: disk I/O error), so nothing was restored over it"},
 		"cyfrd refuses it for a reason of its own": {func(r *restoreScenario) {
 			r.answer("check.err", "cyfrd: the description: folder is another user's, or is not shut to every other\n")
 			r.answer("check.exit", "78")
@@ -287,11 +287,11 @@ func TestARestoresOwnBarGivesWayToNothingElse(t *testing.T) {
 		set  func(r *restoreScenario)
 		says string
 	}{
-		"another process has it":                      {checked("75", held, nil), "Another process still has CYFR's database"},
+		"another process has it":                      {checked("75", held, nil), "Another process still uses CYFR's database"},
 		"another process took it since":               {unanswered("75", held, ""), "another process holds this home"},
 		"it took a damaged one since":                 {checked("70", unread, unanswered("75", held, "")), "another process holds this home"},
-		"the read of who has it fails":                {checked("70", unread, unanswered("1", "", "")), "The offline roster read failed"},
-		"the read of who has it says what is unknown": {checked("70", unread, unanswered("0", "", "CYFR_LIVE_SLOTS={}\n")), "The offline roster read did not answer"},
+		"the read of who has it fails":                {checked("70", unread, unanswered("1", "", "")), "Reading who uses the database failed"},
+		"the read of who has it says what is unknown": {checked("70", unread, unanswered("0", "", "CYFR_LIVE_SLOTS={}\n")), "CYFR did not say who uses its database"},
 		"a damaged one, its holders fail otherwise":   {checked("70", unread, unanswered("70", "cyfrd: the transaction failed\n", "")), "the transaction failed"},
 		"a whole home, its holders damaged":           {unanswered("70", unread, ""), unreadSaid},
 		"a refusal that says nothing":                 {checked("78", "", nil), "cyfrd ended with status 78: it said nothing"},
@@ -301,8 +301,8 @@ func TestARestoresOwnBarGivesWayToNothingElse(t *testing.T) {
 		"a fault closed twice":                        {checked("70", "cyfrd: "+unreadSaid+")\n", nil), unreadSaid + ")"},
 		"its holders' refusal closed twice":           {checked("70", unread, unanswered("70", "cyfrd: "+unreadSaid+"))\n", "")), unreadSaid + "))"},
 		"its holders' fault with another status":      {checked("70", unread, unanswered("75", unread, "")), "status 75"},
-		"one that was live, and the read fails since": {checked("70", unread, func(r *restoreScenario) { liveThenDamaged(r, unread) }), "After the stop a server was still live on the database"},
-		"one that had it, and it does not read since": {checked("70", unread, func(r *restoreScenario) { r.answer("check.held", "1") }), "After the stop another process still had CYFR's database"},
+		"one that was live, and the read fails since": {checked("70", unread, func(r *restoreScenario) { liveThenDamaged(r, unread) }), "After the stop a server still used the database"},
+		"one that had it, and it does not read since": {checked("70", unread, func(r *restoreScenario) { r.answer("check.held", "1") }), "After the stop another process still used CYFR's database"},
 		"half a refusal's words":                      {checked("1", "cyfrd: "+noHome+"\n", nil), "cyfrd ended with status 1"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -359,7 +359,7 @@ func TestARestoreOverAnEmptyDatabaseKeepsTheHome(t *testing.T) {
 	r.answer("check.err", "cyfrd: another process holds this home\n")
 	r.answer("check.exit", "75")
 	askWith(t, false, strings.NewReader(""))
-	if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "Another process still has CYFR's database") || !maps.Equal(was, treeOf(t, filepath.Join(r.project, "data"))) {
+	if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "Another process still uses CYFR's database") || !maps.Equal(was, treeOf(t, filepath.Join(r.project, "data"))) {
 		t.Fatalf("cyfr restore over a held home answered %v\n%s", err, out)
 	}
 	// Who has it is written nowhere in it, so a person says that nobody has.
@@ -447,7 +447,7 @@ func TestADamagedDatabaseIsSaidWhereItIsAskedAbout(t *testing.T) {
 	if err := runRestore(t.Context(), r.dir, true, &out, &errOut); err == nil {
 		t.Fatal("the declined restore went on")
 	}
-	for _, said := range []string{"is damaged (cyfrd: " + unreadSaid + ")", "The damaged files are not deleted", "Go on, though"} {
+	for _, said := range []string{"is damaged (cyfrd: " + unreadSaid + ")", "The damaged files are not deleted", "Restore over it?"} {
 		if !strings.Contains(errOut.String(), said) || strings.Contains(out.String(), said) {
 			t.Errorf("%q is not said where the question is alone:\n%s\n---\n%s", said, out.String(), errOut.String())
 		}
@@ -462,7 +462,7 @@ func TestARestoreAdvisesABackupAsTheDatabaseReads(t *testing.T) {
 	const (
 		first  = "To keep what is in it now, stop here and run 'cyfr backup' first.\n"
 		unsure = "To keep what is in it now, stop here and run 'cyfr backup' first. That works only if the database can be read, which cyfr cannot tell from here.\n"
-		keeps  = "Its database is damaged, so cyfr backup cannot copy it."
+		keeps  = "Its database is damaged, so 'cyfr backup' cannot copy it."
 	)
 	for name, c := range map[string]struct{ state, log, exit, says string }{
 		"started over and over":          {"restarting", "cyfrd: " + unreadSaid + "\n", "0", keeps},
@@ -509,7 +509,7 @@ func TestABackupWhoseStartDoesNotEndWell(t *testing.T) {
 		if err == nil {
 			t.Fatalf("cyfr backup answered no failure\n%s", out)
 		}
-		for _, says := range []string{"The snapshot is whole", access.DatabaseUnread, "`cyfr restore <backup>`", "\n  " + filepath.Base(s.snapshotDir()) + "  release 0.8.0"} {
+		for _, says := range []string{"The backup is complete", access.DatabaseUnread, "`cyfr restore <backup>`", "\n  " + filepath.Base(s.snapshotDir()) + "  release 0.8.0"} {
 			if !strings.Contains(err.Error(), says) {
 				t.Errorf("cyfr backup answered %v, want it to say %q", err, says)
 			}

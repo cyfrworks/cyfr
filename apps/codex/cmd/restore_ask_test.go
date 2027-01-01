@@ -43,7 +43,7 @@ func (r *restoreScenario) held() map[string]string {
 }
 
 // asks is how often out holds the question.
-func asks(out string) int { return strings.Count(out, "to go on: ") }
+func asks(out string) int { return strings.Count(out, "to continue: ") }
 
 // At a terminal a restore says which snapshot it puts back, that what this
 // CYFR holds is replaced and how to keep it, and asks for the name of
@@ -61,7 +61,7 @@ func TestRestoreAtATerminalReplacesOnlyOnTheNameTyped(t *testing.T) {
 			t.Fatalf("%q typed: the restore answered %v, want %q\n%s", typed, err, want, out)
 		}
 		for _, want := range []string{
-			"This puts back the backup of release 0.8.0 taken at ", "(" + r.dir + ").\n",
+			"This restores the backup of release 0.8.0 from ", "(" + r.dir + ").\n",
 			"It replaces everything in this CYFR: what was made since that backup is gone.\n",
 			"To keep what is in it now, stop here and run 'cyfr backup' first.",
 			"  Type " + r.folderName() + ", the name of CYFR's folder, to continue: ",
@@ -85,7 +85,7 @@ func TestRestoreAtATerminalReplacesOnlyOnTheNameTyped(t *testing.T) {
 
 	askedOf(t, true, strings.NewReader(r.folderName()+"\n"))
 	out, err := r.restore(true)
-	if err != nil || asks(out) != 1 || !strings.Contains(out, "Declared restore "+testRestored) {
+	if err != nil || asks(out) != 1 || !strings.Contains(out, "Restored ("+testRestored) {
 		t.Fatalf("the name typed: %v, asked %d times:\n%s", err, asks(out), out)
 	}
 	if got := read(t, filepath.Join(r.project, databaseAt)); got != sqliteBytes {
@@ -100,8 +100,8 @@ func TestRestoreAtATerminalReplacesOnlyOnTheNameTyped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, opening := range []string{"This puts back", "Restoring", "\nRestored"} {
-		if want := opening + " the backup of release 0.8.0 taken at " + localTime(at); !strings.Contains(out, want) {
+	for _, opening := range []string{"This restores", "Restoring", "\nRestored"} {
+		if want := opening + " the backup of release 0.8.0 from " + localTime(at); !strings.Contains(out, want) {
 			t.Errorf("the restore does not say %q:\n%s", want, out)
 		}
 	}
@@ -201,7 +201,7 @@ func TestRestoreRefusesWhatItCanBeforeItAsks(t *testing.T) {
 		"a .env refused": {func(r *restoreScenario) {
 			r.engine.headErr = access.Refuse("access_setting_invalid", map[string]string{"key": "CYFR_TAILNET_NODE_ID"})
 		}, "CYFR_TAILNET_NODE_ID"},
-		"no docker":              {func(r *restoreScenario) { r.t.Setenv("PATH", r.t.TempDir()) }, "needs docker on PATH"},
+		"no docker":              {func(r *restoreScenario) { r.t.Setenv("PATH", r.t.TempDir()) }, "needs the docker command, which was not found"},
 		"a Docker not answering": {func(r *restoreScenario) { r.engine.status = access.Status{Unobserved: errors.New("no daemon")} }, "no daemon"},
 	} {
 		t.Run(name, func(t *testing.T) {
