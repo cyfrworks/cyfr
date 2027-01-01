@@ -539,10 +539,19 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     for (const said of [layer.notice, forms.notice]) [said.textContent, said.hidden] = [TAKEN, false];
     return true;
   }
-  /** Gives the application the focus where nothing has it and nothing of the kernel's is open: what it shows is before its person's eyes, and what they type is for it. What waited to be said until then comes first. */
+  /**
+   * Gives the application the focus where nothing has it and nothing of the
+   * kernel's is open: what it shows is before its person's eyes, and what
+   * they type is for it. What waited to be said until then comes first. One
+   * that has not spoken yet is given none, and has it as it first speaks: its
+   * frame may hold no document of its own yet, and a browser that draws a
+   * frame in a process of its own does not always pass on to the document
+   * that comes what the frame was given before. The page then says that the
+   * frame has the focus, and what is typed goes to nobody.
+   */
   function gives(): void {
     forms.frees();
-    if (!asking.dialog && (document.activeElement ?? document.body) === document.body) shown?.focus();
+    if (!asking.dialog && shown?.spoke() && (document.activeElement ?? document.body) === document.body) shown.focus();
   }
 
   /** Holds where its person is, in the tab too: it is where they come back to from the account's pages. */
@@ -580,8 +589,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     let spoke = false;
     const heard = (data: unknown) => {
       if (!spoke && status.textContent === BUSY) status.textContent = "";
-      if (!spoke) gives();
+      const first = !spoke;
       [spoke, silent] = [true, SILENT_MS];
+      if (first) gives();
       // It is there to have heard what it was handed.
       if (handed?.to === bridge) handed = undefined;
       bridge.heard(data);
