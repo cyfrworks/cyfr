@@ -1487,7 +1487,8 @@ fn a_home_by_a_link_that_lets_the_device_go_is_told_of_in_its_words() {
     assert_eq!(app.goes_on(), LINKED);
     app.is_put_out(&Home::parse(LINKED).unwrap());
     let row = app.row(LINKED);
-    let says = json!({"refused": {"says": "This CYFR lets nobody in."}});
+    let code = shown_code(&app.holder.key().kid());
+    let says = json!({"refused": {"says": "This CYFR lets nobody in.", "code": code}});
     assert_eq!((&row["state"], &row["note"]), (&json!("signed_out"), &says));
 }
 
