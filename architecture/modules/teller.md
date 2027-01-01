@@ -337,7 +337,7 @@ Teller transitions from cold socket bind to warm execution and automatic idle ex
 A home's devices know it by one Ed25519 key (`home_proof.json`), at every address and for life. Teller makes it the first time it is asked, keeps it in `keyring.json`, and uses it for one thing:
 
 - **It signs which key answers for the home for now** (`cyfr-home-key/v1`), and nothing else. `cyfrd` draws that one for each opening, has it vouched for by `vouch`, and answers devices by it. So the key that all of them rely on is never in the process that answers them.
-- **A statement lasts 6 hours.** The home asks again well before that is over. Whoever takes the key of an opening can answer for the home until the statement ends, and no longer.
+- **A statement lasts a day, and the home asks for the next within hours,** so a device whose clock is most of a day fast still takes the one it is shown. Whoever takes the key of an opening can answer for the home until the last statement ends, and no longer.
 - **Each generation has one key that answers.** It is in `floor` before the statement is signed, so a Teller that ended and started again in the middle of an opening knows which it was, and refuses another (`another_key`).
 - **It moves with the home** (§4.8), and a restored `teller/` has it. A keyring that is lost is not made anew, and neither is this key: the home does not open. There is no other for it, and no message that names a successor.
 
@@ -357,7 +357,7 @@ These boundaries constrain what each compromise exposes:
 
 | Attacker | Can obtain | Cannot obtain |
 |---|---|---|
-| Compromised `cyfrd` | To answer for the home as its devices ask, by the key of this opening, for at most 6 hours after; requests sent to sealed destinations, with the credential in its sealed place; a disclosable value given away by a run or program it starts for that; whether text it supplies holds a disclosable value or ends in the beginning of one, and by that the value (`mask`) | Any attach-only stored value; a disclosed value out of what it carries, or sealed to a key of its own; a wider destination, or another place in a request; service for an older generation; the home's lasting key, or its word for another key in this opening |
+| Compromised `cyfrd` | To answer for the home as its devices ask, by the key of this opening, for at most a day after; requests sent to sealed destinations, with the credential in its sealed place; a disclosable value given away by a run or program it starts for that; whether text it supplies holds a disclosable value or ends in the beginning of one, and by that the value (`mask`) | Any attach-only stored value; a disclosed value out of what it carries, or sealed to a key of its own; a wider destination, or another place in a request; service for an older generation; the home's lasting key, or its word for another key in this opening |
 | Hostile upstream | The credential bound to that destination | Any other credential |
 | Someone with the database only | Ciphertext envelopes and metadata | Any plaintext value |
 | Someone with both the database and `teller/` | Everything (equivalent to a full home snapshot) | — |

@@ -64,14 +64,14 @@ fn now() -> u64 {
 #[test]
 fn a_home_has_one_key_for_life_and_one_that_answers_in_each_opening() {
     run(async {
-        const HOUR: u64 = 60 * 60 * 1_000;
+        const DAY: u64 = 24 * 60 * 60 * 1_000;
         let rig = Rig::new(None, &Authority::new());
         rig.open(3).await;
         let (its, until) = vouched(&rig, 3, drawn(1)).await;
         let left = until - now();
         assert!(
-            (5 * HOUR..=6 * HOUR).contains(&left),
-            "{left} ms: some hours"
+            (DAY - 60_000..=DAY).contains(&left),
+            "{left} ms: for a device whose clock is hours fast too"
         );
         assert_eq!(vouched(&rig, 3, drawn(1)).await.0, its);
         assert_eq!(refused(&rig, 3, drawn(2)).await, TellerRefusal::AnotherKey);

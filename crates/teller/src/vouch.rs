@@ -15,11 +15,6 @@ use crate::keyring;
 use crate::log;
 use crate::teller::Teller;
 
-/// How long the key that was named answers for the home. The home asks again
-/// hours before that is over.
-const LASTS_MS: u64 = 6 * 60 * 60 * 1_000;
-const _: () = assert!(LASTS_MS <= MOST_MS);
-
 /// The home's lasting key, for as long as one statement takes.
 struct Lasting(Ed25519KeyPair);
 
@@ -65,7 +60,10 @@ impl Teller {
             })?;
             let lasting = Lasting::of(lasting).ok_or(TellerRefusal::Internal)?;
             let home_key = lasting.public().ok_or(TellerRefusal::Internal)?;
-            let until = keyring::now() * 1_000 + LASTS_MS;
+            // The home asks again within hours. It is made for the most there is
+            // all the same: a device whose clock is nearly a day fast still
+            // takes it.
+            let until = keyring::now() * 1_000 + MOST_MS;
             let statement = Statement::make(named, until, &lasting);
             // Whoever keeps a copy of the folder is told of a key it lacks.
             self.served.send_replace(Some(generation));
