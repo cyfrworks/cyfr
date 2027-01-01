@@ -199,7 +199,7 @@ func TestCheckEnvFile(t *testing.T) {
 		{"coherent", "", "", ""},
 		{"colon form", "COMPOSE_PROFILES: domain\n", "compose_env_refused", "`.env` sets `COMPOSE_PROFILES`, which Docker Compose would read to choose this stack's files or services behind cyfr's back. Nothing started. Remove it; cyfr chooses them from CYFR_BROWSER."},
 		{"export form", "export COMPOSE_FILE=x.yml\nCYFR_BROWSER=sideways\n", "compose_env_refused", ""},
-		{"later assignment", "CYFR_BROWSER=sideways\n", "access_unknown_browser", "CYFR_BROWSER is `sideways`; it must be `none`, `tailnet`, `domain` or `proxy`. Run `cyfr access browser <kind>` to set it with the address it implies."},
+		{"later assignment", "CYFR_BROWSER=sideways\n", "access_unknown_browser", "CYFR_BROWSER is `sideways`. It must be `none`, `tailnet`, `domain` or `proxy`. Run `cyfr access browser <kind>`, which sets it and the address with it."},
 		{"later assignment restores", "CYFR_BROWSER=sideways\nCYFR_BROWSER=none\n", "", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {

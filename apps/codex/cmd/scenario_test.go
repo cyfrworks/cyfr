@@ -802,7 +802,8 @@ func (r *restoreScenario) configAsBefore(compose, env string) {
 // the project's link-state volume as the scenario keeps it
 // (volumes/<project>_link-state, made as compose makes a volume that is
 // not there) in the place of the container path it names, unless
-// link-write.exit fails it first, and answers from link-write.*. A
+// link-write.exit fails it first, and answers from link-write.*. That volume is
+// listed where it is there. A
 // configuration read of docker-compose.yml answers from config-project.*
 // when config-project.out is there, as the project's compose can give what
 // the snapshot's does not.
@@ -945,7 +946,12 @@ case "$1" in
         case "$*" in *compose.project=*) answer "network-ours-$n" ;; *) answer "network-all-$n" ;; esac ;;
     esac ;;
   rm) answer rm ;;
-  volume) answer volume ;;
+  volume)
+    case "$*" in "volume ls "*compose.volume=*)
+      for v in "$d"/volumes/*; do [ ! -d "$v" ] || printf '%s\n' "${v##*/}"; done
+      exit 0 ;;
+    esac
+    answer volume ;;
   image) answer image ;;
   pull) answer pull ;;
   logs) answer container-logs ;;

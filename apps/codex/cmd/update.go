@@ -3301,7 +3301,7 @@ func (u *updater) restartOld(reason error) error {
 		return fmt.Errorf("%v.\nCYFR was started again as it was, and docker-compose.yml is unchanged, but %v", u.redactor().Text(reason.Error()), err)
 	}
 	if local := (startedLocally{}); errors.As(err, &local) {
-		return fmt.Errorf("%v.\nCYFR was started again as it was, on this computer only; docker-compose.yml is unchanged. %v", u.redactor().Text(reason.Error()), err)
+		return fmt.Errorf("%v.\nCYFR was started again as it was, but Tailscale does not serve it; docker-compose.yml is unchanged. %v", u.redactor().Text(reason.Error()), err)
 	}
 	if err != nil {
 		return fmt.Errorf("%v.\nCYFR did not start again (%v); docker-compose.yml is unchanged, so 'cyfr up' starts it.%s", u.redactor().Text(reason.Error()), err, u.besideLine())

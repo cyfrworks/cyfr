@@ -791,7 +791,8 @@ func TestARestoreKeepsTheLinkThatIsThere(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
-				s.edit(".env", set(set(read(t, ".env"), link.KeyVar, before), link.RelayVar, "before.example.com"))
+				s.edit(".env", set(set(read(t, ".env"), link.KeyVar, before), link.RelayVar, "before.example.com")+"CYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\n")
+				s.linkRegion("7\n")
 			})
 			r.edit(".env", c.here(string(r.live)))
 			askWith(t, true, strings.NewReader(filepath.Base(r.project)+"\n"))

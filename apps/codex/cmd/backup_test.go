@@ -182,7 +182,7 @@ func TestTheNextCommandSaysAnInterruptedBackupsStackWasStartedAgain(t *testing.T
 	if err != nil {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
-	want := "Recovered: CYFR was stopped by an interrupted cyfr backup and has been started again (request 0123abcd).\n"
+	want := "Recovered: cyfr backup was interrupted, and CYFR has been started again (request 0123abcd).\n"
 	if !strings.HasPrefix(out, want) {
 		t.Errorf("cyfr backup began\n%s\nwant %q", out, want)
 	}
@@ -190,24 +190,24 @@ func TestTheNextCommandSaysAnInterruptedBackupsStackWasStartedAgain(t *testing.T
 
 // A hold's receipt reads, for each way the start it owed went, as the
 // command that stopped CYFR and what became of it.
-func TestAHoldsReceiptNamesTheCommandThatStoppedCYFR(t *testing.T) {
+func TestAHoldsReceiptNamesTheCommandThatWasInterrupted(t *testing.T) {
 	for _, c := range []struct {
 		receipt access.Receipt
 		want    string
 	}{
 		{access.Receipt{RequestID: "r1", Op: "hold", Cause: "update", State: "completed", Outcome: "ok"},
-			"CYFR was stopped by an interrupted cyfr update and has been started again (request r1)."},
+			"cyfr update was interrupted, and CYFR has been started again (request r1)."},
 		{access.Receipt{RequestID: "r1", Op: "hold", Cause: "backup", State: "completed", Outcome: outcomeStartedLocal, Code: "tailnet_https_off", Payload: httpsOff()},
-			"CYFR was stopped by an interrupted cyfr backup and has been started again, on this machine alone (request r1). " + access.Refuse("tailnet_https_off", httpsOff()).Message()},
+			"cyfr backup was interrupted, and CYFR has been started again, but Tailscale does not serve it (request r1). " + access.Refuse("tailnet_https_off", httpsOff()).Message()},
 		{access.Receipt{RequestID: "r1", Op: "hold", Cause: "backup", State: "completed", Outcome: "failed", Payload: map[string]string{"reason": "cyfr's health check failed"}},
-			"CYFR was stopped by an interrupted cyfr backup and did not start again (request r1). cyfr's health check failed. 'cyfr up' starts it once that is fixed."},
+			"cyfr backup was interrupted, and CYFR did not start again (request r1). cyfr's health check failed. 'cyfr up' starts it once that is fixed."},
 		{access.Receipt{RequestID: "r1", Op: "hold", Cause: "backup", State: "accepted", Phase: "held"},
-			"cyfr backup stopped CYFR, and whether it runs again is not recorded (request r1); `cyfr access status` shows whether it runs."},
+			"cyfr backup was interrupted, and cyfr has no note of whether CYFR runs (request r1). `cyfr access status` shows it."},
 		// A recovery whose start worked and whose receipt could not be
 		// written, as TestAHoldWhoseRecoveryReceiptFailsStaysUnfinished
 		// answers it: no claim that CYFR was not started again.
 		{access.Receipt{RequestID: "r1", Op: "hold", Cause: "backup", State: "accepted", Phase: "held", Code: "access_outcome_unknown", Payload: map[string]string{"reason": "access: write receipts/r1.json: input/output error"}},
-			"cyfr backup stopped CYFR, and whether it runs again is not recorded (request r1); `cyfr access status` shows whether it runs. " + access.Refuse("access_outcome_unknown", map[string]string{"reason": "access: write receipts/r1.json: input/output error"}).Message()},
+			"cyfr backup was interrupted, and cyfr has no note of whether CYFR runs (request r1). `cyfr access status` shows it. " + access.Refuse("access_outcome_unknown", map[string]string{"reason": "access: write receipts/r1.json: input/output error"}).Message()},
 	} {
 		if got := describeReceipt(c.receipt); got != c.want {
 			t.Errorf("%+v reads\n%q, want\n%q", c.receipt, got, c.want)
@@ -304,7 +304,7 @@ func TestTheNextCommandSaysAnInterruptedUpdatesBuildsAreNotStarted(t *testing.T)
 	if err := runAccessResume(context.Background(), &out); err != nil {
 		t.Fatalf("cyfr access --resume answered %v\n%s", err, out.String())
 	}
-	want := "Recovered: CYFR was stopped by an interrupted cyfr update and has been started again (request 0123abcd).\nThese services were not started, because .env selects none of their profiles: builder, builder-guard. `" + composeSaid("--profile builds up -d builder builder-guard") + "` starts them.\n"
+	want := "Recovered: cyfr update was interrupted, and CYFR has been started again (request 0123abcd).\nThese services were not started, because .env selects none of their profiles: builder, builder-guard. `" + composeSaid("--profile builds up -d builder builder-guard") + "` starts them.\n"
 	if out.String() != want {
 		t.Errorf("cyfr access --resume said\n%s\nwant\n%s", out.String(), want)
 	}
@@ -318,7 +318,7 @@ func TestTheNextCommandSaysAFailedRecoverysBuildsStayStopped(t *testing.T) {
 	s.withProfiles(ownerProfiles)
 	s.engine.resume = []access.Receipt{{RequestID: "0123abcd", Op: "hold", Cause: "update", State: "completed", Outcome: "failed", Payload: map[string]string{"reason": "cyfr did not become healthy"}}}
 	var out bytes.Buffer
-	recovered := "CYFR was stopped by an interrupted cyfr update and did not start again (request 0123abcd). cyfr did not become healthy. 'cyfr up' starts it once that is fixed."
+	recovered := "cyfr update was interrupted, and CYFR did not start again (request 0123abcd). cyfr did not become healthy. 'cyfr up' starts it once that is fixed."
 	if err := runAccessResume(context.Background(), &out); err == nil || err.Error() != recovered {
 		t.Fatalf("cyfr access --resume answered %v\n%s", err, out.String())
 	}

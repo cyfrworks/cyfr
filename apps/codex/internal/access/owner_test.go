@@ -318,7 +318,7 @@ func TestAFolderBehindALinkHasOneName(t *testing.T) {
 		if err := e.CheckOwner(bg); err != nil {
 			t.Fatal(err)
 		}
-		if said, err := e.heldBy(bg, c.Networks); err != nil || !strings.HasPrefix(said, "Docker still holds a CYFR that was in this folder, as home") {
+		if said, err := e.heldBy(bg, c.Networks); err != nil || !strings.HasPrefix(said, "Docker still has a CYFR that was in this folder, as home") {
 			t.Errorf("at %s, with its folder gone, it says %q (%v)", dir, said, err)
 		}
 	}

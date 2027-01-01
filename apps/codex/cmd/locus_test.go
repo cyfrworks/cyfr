@@ -17,8 +17,8 @@ import (
 var refusing = &access.LocusDown{Refused: true, Said: "the profile is another. Load this one", Container: "p-locus-1"}
 
 const (
-	refusingSaid = "CYFR is running, but nothing can run in it yet. Its Locus refuses to start: the profile is another. Load this one. Once that is mended, run `cyfr up` again"
-	openAlone    = "CYFR is running, but nothing can run in it yet.\n"
+	refusingSaid = "CYFR is running, but no reagents, programs or builds can run in it yet. The part that runs them, locus, refuses to start: the profile is another. Load this one. Once that is fixed, run `cyfr up` again"
+	openAlone    = "CYFR is running, but no reagents, programs or builds can run in it yet.\n"
 )
 
 // endsWithoutLocus fails unless err says why Locus is down, with the status that
@@ -71,10 +71,10 @@ func TestUpSaysThatNothingRunsWhereLocusIsDown(t *testing.T) {
 	})
 	t.Run("a Locus that runs and does not answer for a part", func(t *testing.T) {
 		_, out, err := up(t, func(s *updateScenario) {
-			s.engine.locusDown = &access.LocusDown{Runs: true, Stands: "A part of its Locus does not answer", Said: "builds has no room"}
+			s.engine.locusDown = &access.LocusDown{Runs: true, Stands: "A part of locus, which runs them, does not answer", Said: "builds has no room"}
 		})
-		const says = "CYFR is running, but not everything can run in it yet"
-		if want := says + ". A part of its Locus does not answer, and last said: builds has no room. Once that is mended, run `cyfr up` again"; err == nil || err.Error() != want || ExitStatus(err) != exitWithoutLocus {
+		const says = "CYFR is running, but not all reagents, programs and builds can run in it yet"
+		if want := says + ". A part of locus, which runs them, does not answer, and last said: builds has no room. Once that is fixed, run `cyfr up` again"; err == nil || err.Error() != want || ExitStatus(err) != exitWithoutLocus {
 			t.Errorf("it answered %v (exit %d), want exit 4 and %q", err, ExitStatus(err), want)
 		}
 		if !strings.Contains(out, says+".\n") || strings.Contains(out, "nothing can run") {
@@ -114,7 +114,7 @@ func TestAccessStatusSaysThatLocusIsDown(t *testing.T) {
 	s.locusDown = refusing
 	head := access.Head{Browser: "none", Host: "localhost", Port: 4000, Profiles: []string{}}
 	s.status = access.Status{Head: head, Words: access.Describe(head, testPrivate), Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfr-1", State: "running"}, {Service: readerService, Name: "p-locus-1", State: "restarting"}}}
-	const says = "CYFR is running, but nothing can run in it yet. Its Locus refuses to start: the profile is another. Load this one.\n"
+	const says = "CYFR is running, but no reagents, programs or builds can run in it yet. The part that runs them, locus, refuses to start: the profile is another. Load this one.\n"
 	var out bytes.Buffer
 	if err := runAccessStatus(context.Background(), &out); err != nil || !strings.Contains(out.String(), says) || len(s.locusWaits) != 1 || s.locusWaits[0] != 0 {
 		t.Errorf("status answered %v after waits of %v:\n%s", err, s.locusWaits, out.String())

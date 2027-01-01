@@ -212,7 +212,7 @@ func TestARelativePathNamesWhatItNamedWhereItWasTyped(t *testing.T) {
 	// The restore entered CYFR's folder, as a process does once.
 	t.Chdir(started)
 	err = runCommandLine(t, "access", "browser", "tailnet", "--tailscale-auth-key-file", "key", "--yes")
-	want = filepath.Join(started, "key") + " holds no Tailscale auth key: it must hold one key on one line. Nothing was changed"
+	want = filepath.Join(started, "key") + " has no Tailscale auth key in it. It must have one key on one line. Nothing was changed"
 	if err == nil || err.Error() != want {
 		t.Errorf("access browser tailnet --tailscale-auth-key-file key answered %v, want %q", err, want)
 	}

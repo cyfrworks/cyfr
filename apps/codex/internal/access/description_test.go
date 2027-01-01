@@ -288,7 +288,7 @@ func TestSettingsNoHomeIsDescribedBy(t *testing.T) {
 		"a keyring":                      {map[string]string{"CYFR_CRYPTO_KEYRING": "{}"}, "CYFR_CRYPTO_KEYRING is set in .env, and a keyring is never kept there"},
 		"what nothing reads":             {map[string]string{"CYFR_DATA_PATH": "data", "CYFR_STORAGE": "s3"}, "nothing of CYFR reads CYFR_DATA_PATH, CYFR_STORAGE, which .env sets"},
 		"no id":                          {map[string]string{InstanceVar: ""}, "Put the line CYFR_INSTANCE_ID=<the id> back: the .env of each snapshot in backups/ has it, and data/home/home.json says it as home_id"},
-		"an id of no CYFR's":             {map[string]string{InstanceVar: "../../teller"}, ".env has a CYFR_INSTANCE_ID that is no CYFR's"},
+		"an id of no CYFR's":             {map[string]string{InstanceVar: "../../teller"}, ".env has a CYFR_INSTANCE_ID that is not a CYFR's"},
 		"no root":                        {map[string]string{runtimeVar: ""}, ".env sets no CYFR_LOCUS_RUNTIME_ROOT"},
 		"half a root":                    {map[string]string{runtimeVar: testRoot[:32]}, "CYFR_LOCUS_RUNTIME_ROOT in .env is not 64 hexadecimal digits"},
 		"a link and no secret":           {map[string]string{"CYFR_LINK": "on", "CYFR_LINK_SECRET": ""}, ".env sets no CYFR_LINK_SECRET"},
@@ -589,7 +589,7 @@ func TestWaitingForTheHomeToOpen(t *testing.T) {
 	}{
 		{"refused, and started again", "restarting", 78, "cyfrd refused to open this CYFR, and was stopped", true},
 		{"refused, and left", "exited", 78, "cyfrd refused to open this CYFR, and was stopped", true},
-		{"its teller silent", "restarting", 75, "cyfrd was not open within 3m0s (it ended with status 75 and is started again)", false},
+		{"its teller silent", "restarting", 75, "cyfrd was not open within 3m0s (it ended with status 75 and is starting again)", false},
 		{"left", "exited", 1, "cyfrd exited with status 1 before it was open", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -722,10 +722,10 @@ func TestAHomeThatEndsAlikeEachTimeIsNotWaitedFor(t *testing.T) {
 	}{
 		{"a database that does not read", func(int) string { return unread }, 1, DatabaseUnread + " (cyfrd: " + unread + "), so it was stopped", true},
 		{"looked at five times each", func(int) string { return unread }, 5, DatabaseUnread, true},
-		{"another fault", func(int) string { return "the disk is full" }, 1, `cyfrd ends each time it is started with the same words, "the disk is full", and Docker goes on starting it`, false},
-		{"a fault that is another each time", func(start int) string { return fmt.Sprintf("fault %d", start) }, 1, "within 3m0s (it ended with status 70 and is started again)", false},
+		{"another fault", func(int) string { return "the disk is full" }, 1, `cyfrd ends each time it is started, saying "the disk is full", and Docker keeps starting it`, false},
+		{"a fault that is another each time", func(start int) string { return fmt.Sprintf("fault %d", start) }, 1, "within 3m0s (it ended with status 70 and is starting again)", false},
 		{"a fault once more after another end", nil, 1, "within 3m0s (it ended with status", false},
-		{"a fault that says nothing", func(int) string { return "" }, 1, "within 3m0s (it ended with status 70 and is started again)", false},
+		{"a fault that says nothing", func(int) string { return "" }, 1, "within 3m0s (it ended with status 70 and is starting again)", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHome(t)
@@ -863,7 +863,7 @@ func TestNoAddressTrustsNoProxy(t *testing.T) {
 	if _, err := h.e.Switch(bg, h.request(id(1), proxy, "")); err != nil || !strings.Contains(h.env(), "\nCYFR_TRUSTED_PROXY_HOPS=1\n") {
 		t.Fatalf("the switch to a proxy answered %v, and .env is\n%s", err, h.env())
 	}
-	if p := h.preview(Target{Browser: BrowserNone}, ""); p.Trust != [2]string{"1 proxy", "none stated"} {
+	if p := h.preview(Target{Browser: BrowserNone}, ""); p.Trust != [2]string{"1 proxy", "not set"} {
 		t.Errorf("the preview of no address shows the trust %q", p.Trust)
 	}
 	if _, err := h.e.Switch(bg, h.request(id(2), Target{Browser: BrowserNone}, "")); err != nil || strings.Contains(h.env(), "\nCYFR_TRUSTED_PROXY_") {

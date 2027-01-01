@@ -324,7 +324,8 @@ func (r *restorer) placeRestoredDatabase() error {
 }
 
 // putParts puts the home's folder and its teller's back, then the folders
-// programs keep, then the link's relay region when the snapshot holds one.
+// programs keep, then the link's relay region when the snapshot holds one and
+// the link that stays has none of its own here.
 // Each part is replaced whole, so a restore run again after a failure puts
 // every part back from the start.
 func (r *restorer) putParts() error {
@@ -338,11 +339,35 @@ func (r *restorer) putParts() error {
 	if err := r.writeHomes(); err != nil {
 		return err
 	}
+	if r.link.stays {
+		has, err := r.hasLinkRegion()
+		if err != nil {
+			return err
+		}
+		if has {
+			r.link.leads = true
+			return nil
+		}
+	}
 	if r.snap.region == 0 {
 		return nil
 	}
 	fmt.Fprintln(r.out, "Restoring the private link's relay region...")
 	return r.writeLinkRegion()
+}
+
+// hasLinkRegion is whether this machine keeps a relay region that the link
+// service starts on.
+func (r *restorer) hasLinkRegion() (bool, error) {
+	dir, err := os.MkdirTemp("", "cyfr-link-region-")
+	if err != nil {
+		return false, err
+	}
+	defer os.RemoveAll(dir)
+	// What a backup says of one that does not read is of its snapshot.
+	quiet := r.updater
+	quiet.out = io.Discard
+	return quiet.readLinkRegion(dir)
 }
 
 // ownedWrites are what a write of a home's folder holds: it writes past

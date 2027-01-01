@@ -63,6 +63,8 @@ type fakeStack struct {
 	startErr             error
 	// stalls is a Docker that lists no container until it is waited for no more.
 	stalls bool
+	// started, when set, is called once a start has brought the stack up.
+	started func()
 	// startCtx is the context the last start was given.
 	startCtx    context.Context
 	stopReceipt access.Receipt
@@ -623,6 +625,7 @@ func (e *fakeEngine) derive(t access.Target, joinID string) (access.Derivation, 
 	}
 	cur.Trusted = env["CYFR_TRUSTED_PROXY_HOPS"] == "1"
 	cur.Link = env["CYFR_LINK"] == access.LinkOn
+	cur.Head, _ = e.Head()
 	var join *access.Join
 	if j, ok := e.s.joined[joinID]; ok && t.Browser == access.BrowserTailnet {
 		join = &j
@@ -785,6 +788,9 @@ func (e *fakeEngine) StartWithin(ctx context.Context, cause string, health time.
 		// A home that opens has its database from then on.
 		if err := e.opened(); err != nil {
 			return access.Receipt{}, err
+		}
+		if s.started != nil {
+			s.started()
 		}
 		// The receipt names the head the start brought up, as the
 		// engine's does.

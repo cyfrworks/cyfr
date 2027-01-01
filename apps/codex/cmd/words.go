@@ -43,7 +43,7 @@ WHAT RUNS
   caddy               a domain's certificate and address
   tailscale           a Tailscale address
 
-Exit status 3: CYFR started, but on this machine only, because the tailnet machine is not ready to serve it. The message says what to do.
+Exit status 3: CYFR started, but Tailscale does not serve it, because the tailnet machine is not ready. The message says what to do.
 Exit status 4: CYFR runs, but locus did not start completely, so programs, reagents or builds cannot run. The message says which, and why.`
 
 	backupLong = `Back up CYFR into backups/<UTC timestamp>/ in its folder: ~/cyfr, or the absolute path that CYFR_FOLDER names. 'cyfr restore' restores a backup. 'cyfr update' makes one before it changes anything.
@@ -73,7 +73,7 @@ A folder without a CYFR, or one that lost its .env, can be restored into as well
 A DAMAGED DATABASE
 It can be restored over. It cannot show whether another server still uses it, so cyfr restore asks whether to continue without knowing; --force answers yes. The damaged files are not deleted: they move to data/home.damaged-<UTC timestamp>. If the database could not be checked for another reason, the restore is refused.
 
-Exit status 3: CYFR is restored and started, but on this machine only, because the tailnet machine is not ready to serve it. The message says what to do.
+Exit status 3: CYFR is restored and started, but Tailscale does not serve it, because the tailnet machine is not ready. The message says what to do.
 Exit status 4: CYFR runs, but locus did not start completely, so programs, reagents or builds cannot run. The message says which, and why.`
 
 	updateLong = `Update the cyfr command to the newest release, then your CYFR to the same one. CYFR's folder is ~/cyfr, or the absolute path that CYFR_FOLDER names.
@@ -90,7 +90,7 @@ A release opens only a database of its own layout. If the new release has anothe
 
 If the update fails before the new release is in place, the old one is started again. If it fails later, CYFR stays stopped, and the command prints how to restore the backup.
 
-Exit status 3: CYFR is updated and started, but on this machine only, because the tailnet machine is not ready to serve it.`
+Exit status 3: CYFR is updated and started, but Tailscale does not serve it, because the tailnet machine is not ready.`
 )
 
 // Parts of what `cyfr uninstall` and `cyfr access` say of themselves: the
@@ -99,22 +99,22 @@ Exit status 3: CYFR is updated and started, but on this machine only, because th
 // with proxy.
 const (
 	folderKeeps      = "the compose file, the Caddyfile, .env, .gitignore, .cyfr/, data/, backups/"
-	domainPortsHelp  = "80 and 443, or the ones CYFR_HTTP_PORT and CYFR_HTTPS_PORT name in .env (a public certificate is issued only where the domain's own 80 and 443 reach them)"
+	domainPortsHelp  = "80 and 443, or the ones that CYFR_HTTP_PORT and CYFR_HTTPS_PORT in .env name (for a public certificate, the domain's own ports 80 and 443 must lead to them)"
 	privateForm      = "http://localhost:<CYFR_PORT>"
-	proxyTrustStated = "CYFR believes that proxy about who is calling, and none before it: state so with --proxy-hops 1, which the change writes to .env, or .env states it already; without it the change is refused."
+	proxyTrustStated = "CYFR trusts what that proxy says about who is calling, and no proxy in front of it. Confirm that with --proxy-hops 1, which is written to .env; without it, or that line in .env, the change is refused."
 )
 
 // proxyTrustFlags is the flag that states whose forwarded headers are
 // believed with proxy.
 func proxyTrustFlags(c *cobra.Command) {
-	c.Flags().String("proxy-hops", "", "With proxy, how many proxies stand in front of CYFR, whose forwarded headers it believes: 1, your proxy alone; written to .env as CYFR_TRUSTED_PROXY_HOPS")
+	c.Flags().String("proxy-hops", "", "With proxy, how many proxies in front of CYFR it trusts to say who is calling: 1, your own. It is written to .env as CYFR_TRUSTED_PROXY_HOPS")
 }
 
 // proxyTrustLimit is the limit of a proxy browser address, said when one is
 // taken: the publication is on this machine's loopback, where CYFR cannot
 // tell the person's proxy from any other program that connects to it.
 func proxyTrustLimit(publish string) string {
-	return "A stated limit: every program on this machine that can connect to " + publish + " counts as your proxy, and CYFR believes it about who is calling, which it counts tries by. Everyone still has to sign in."
+	return "Note: CYFR takes every program on this machine that can connect to " + publish + " for your proxy, and trusts what it says about who is calling, which limits how often someone can try to sign in. Everyone still has to sign in."
 }
 
 // setupLinkLong is what `cyfr setup-link` says of itself.
@@ -128,7 +128,7 @@ A running CYFR is stopped for a few seconds and started again. At a terminal it 
 
 // What cyfr up shows of itself beside its long text.
 const (
-	enterpriseUse = "Sets nothing up: says what a machine that hosts many CYFRs runs instead, cyfr-hostd, and how a CYFR is made there"
+	enterpriseUse = "Changes nothing: says how to host many CYFRs on one machine with cyfr-hostd"
 	upExample     = `  cyfr up
   cyfr up --no-interactive --no-pull
   cyfr up --force`
@@ -136,23 +136,23 @@ const (
 
 // What `cyfr access link` says of its show, its rotate and its relay.
 const (
-	linkShowHow = `  show    prints the link, with its QR code at a terminal; cyfr setup-link makes the link that sets up a first person
+	linkShowHow = `  show    prints the link, with its QR code at a terminal. 'cyfr setup-link' makes a setup link instead
 `
-	linkRotateHow = `  rotate  gives CYFR a new tunnel key (CYFR_LINK_KEY), and with it a new link: the old one leads nowhere any more. Every computer that is let in stays let in, and those that are connected are told the new link before the old one ends; it says how many have it, and how many need it by hand. It is what helps where a snapshot or .env of this CYFR is in somebody else's hands: the link they have from it leads here no more. The addresses a browser opens CYFR at stay, on this computer and elsewhere, and so do the sign-ins there; a running CYFR (cyfrd) starts again with it
+	linkRotateHow = `  rotate  gives CYFR a new link, and the old one stops working. Use it if someone else may have a backup or the .env of this CYFR. Every computer that is let in stays let in. The ones that are connected are told the new link. One that is off or locked is not: it says how many need the link by hand. CYFR's addresses for a browser stay, and so do the sign-ins there
 `
-	linkExpectHow = `  expect [name]  has a computer of somebody who is in this CYFR ask to be let in by the link, for ten minutes, and prints the link: for whoever has no computer yet that is let in, and so cannot open it themselves. Nobody is let in by this: only they can do that, on the new computer, with their passkey. Without a name it is of the one person there is
+	linkExpectHow = `  expect [name]  prints the link for a new computer of a member who has no other computer to let it in with. For ten minutes that computer can ask to be let in. Only the member can let it in, on that computer, with their passkey. Leave the name out if there is only one member
 `
-	linkRelayHow = `  relay <relay>  has the link go through a relay of your own, 'cyfr access link relay relay.example.com', and nobody else's: one that runs Tailscale's derper, with a certificate that computers trust (CYFR_LINK_RELAY). Of one whose name leads into your own network alone the link gives the address too, as derp.lan@10.0.0.5, and the CYFR app reaches it in that network alone. 'cyfr access link relay tailscale' takes Tailscale's again. The link names its relay, so it changes, and the computers that are let in are told as by rotate
+	linkRelayHow = `  relay <relay>  sends the link through your own relay, such as relay.example.com, which runs Tailscale's derper with a certificate that computers trust. If it is in your own network, the CYFR app reaches CYFR only from there, and the link also gives its address, as in derp.lan@10.0.0.5. 'cyfr access link relay tailscale' goes back to Tailscale's. This changes the link, and computers are told of it as with rotate
 `
 )
 
 // toldOfNew is how the computers that are let in come by a new link.
-const toldOfNew = "Every computer that is let in stays let in. Those that are connected are told the new link first; one that is off needs another address of CYFR's, or the new link by hand."
+const toldOfNew = "Every computer that is let in stays let in. The ones that are connected are told the new link first. One that is off or locked is not told: send it the new link, unless it has another address of CYFR's."
 
 // rotateShown is what a new tunnel key changes and leaves, private among it,
 // the address on this computer.
 func rotateShown(private string) string {
-	return "This gives CYFR a new tunnel key, and with it a new link: the old one leads nowhere any more. " + toldOfNew + " The addresses a browser opens CYFR at stay as they are, " + private + " on this computer among them."
+	return "This gives CYFR a new private link, and the old one stops working. " + toldOfNew + " CYFR's addresses for a browser stay as they are, " + private + " on this computer included."
 }
 
 // linkTold is how many of the computers that are let in have the new link, get
@@ -177,17 +177,17 @@ func (t linkTold) says(at string) string {
 		lines = append(lines, computers(t.Told, "has the new link.", "have the new link."))
 	}
 	if t.Later > 0 {
-		where := "; where it cannot, open the new link there."
+		where := ". If it cannot, open the new link there."
 		if t.Later > 1 {
-			where = "; where one cannot, open the new link there."
+			where = ". If one cannot, open the new link there."
 		}
-		lines = append(lines, computers(t.Later, "was off and gets it when it next comes by ", "were off and get it when they next come by ")+at+where)
+		lines = append(lines, computers(t.Later, "was off or locked and gets it when it next connects through ", "were off or locked and get it when they next connect through ")+at+where)
 	}
 	if t.ByHand > 0 {
-		lines = append(lines, computers(t.ByHand, "was off and has no other way to CYFR: open the new link in the CYFR app there.", "were off and have no other way to CYFR: open the new link in the CYFR app on each."))
+		lines = append(lines, computers(t.ByHand, "was off or locked and has no other way to CYFR. Open the new link in the CYFR app there.", "were off or locked and have no other way to CYFR. Open the new link in the CYFR app on each."))
 	}
 	if len(lines) == 0 {
-		return "No computer is let in yet that would need it."
+		return "No computer that is let in needs it."
 	}
 	return strings.Join(lines, "\n")
 }

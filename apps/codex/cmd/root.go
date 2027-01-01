@@ -30,8 +30,8 @@ stops and updates it, makes and restores backups, and says how it is reached.
 To use your CYFR, open it in the CYFR app or in a browser.
 
 Exit status: 0 on success; 1 on a failure; 3 when cyfr up, update,
-restore or access started CYFR but Tailscale is not ready to serve it to a
-browser on your other devices (the message says what to do); 4 when cyfr up or
+restore or access started CYFR and Tailscale does not serve it, because the
+tailnet machine is not ready (the message says what to do); 4 when cyfr up or
 restore started CYFR but the part of it that runs reagents and programs is not
 fully up (the message says what is missing, and why); 130 when interrupted at
 a question.`,
@@ -105,8 +105,8 @@ const (
 // ExitStatus is the exit status a command's failure ends the process with:
 // 130 for the person's own Ctrl-C at a prompt, the status the shell
 // reserves for it (128+SIGINT), which Execute prints nothing for; 3 for a
-// start that left the home running on this machine only (its tailnet
-// machine is not ready to serve it), which must read neither as a success
+// start that left the home running with no Tailscale to serve it (its tailnet
+// machine is not ready), which must read neither as a success
 // nor as a start that failed; 4 for one that left CYFR open with its Locus
 // not up as a whole (withoutLocus); the status of the updated cyfr a `cyfr
 // update` ran as a child to finish (handedOver), which printed its own

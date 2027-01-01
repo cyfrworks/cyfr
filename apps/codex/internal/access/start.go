@@ -124,7 +124,7 @@ func (e *Engine) removeUnselected(ctx context.Context, c config, h Head) string 
 		return ""
 	}
 	if s := e.stopAndVerify(ctx, unselected); !s.ok {
-		return "an access service the browser address does not select is still running (" + observedText(s.observed) + "): " + s.why
+		return "a service that the browser address no longer needs is still running (" + observedText(s.observed) + "): " + s.why
 	}
 	return ""
 }

@@ -455,7 +455,7 @@ func TestLockExcludesAHolderInAnotherPIDNamespace(t *testing.T) {
 	}
 	// The container wrote no holder record; the kernel's lock table names
 	// its flock.
-	want := "Another cyfr command holds CYFR's lock (`a process that wrote no holder record`, pid `" + strconv.Itoa(busy.PID) + "`). Nothing was changed. Wait until it has finished, then run this command again."
+	want := "Another cyfr command holds CYFR's lock (`a cyfr command that did not say which`, pid `" + strconv.Itoa(busy.PID) + "`). Nothing was changed. Wait until it has finished, then run this command again."
 	if busy.PID <= 0 || busy.Refusal().Message() != want {
 		t.Errorf("the refusal reads %q (pid %d)", busy.Refusal().Message(), busy.PID)
 	}

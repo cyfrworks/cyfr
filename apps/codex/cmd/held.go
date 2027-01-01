@@ -42,9 +42,8 @@ func openLocked(ctx context.Context, command string, out io.Writer) (stackEngine
 }
 
 // openLockedBy is openLocked with what by adds. A copy of a snapshot that a killed
-// restore left goes with it (dropLeftStages). After a hold's receipt, whose start
-// starts .env's head alone whether it ran or failed, the services of the stack's own
-// that start leaves stopped are named (unselectedLine).
+// restore left goes with it (dropLeftStages). Beside each receipt is what its
+// operation comes to (sayRecovered).
 func openLockedBy(ctx context.Context, command string, out io.Writer, by wayIn) (stackEngine, func(), []access.Receipt, error) {
 	dir, err := cyfrFolder()
 	if err == nil {
@@ -66,14 +65,8 @@ func openLockedBy(ctx context.Context, command string, out io.Writer, by wayIn) 
 	receipts, err := by.resume(ctx, e)
 	for _, r := range receipts {
 		fmt.Fprintln(out, "Recovered: "+describeReceipt(r))
-		if r.Op != "hold" || r.State != "completed" {
-			continue
-		}
-		if head, err := e.Head(); err == nil {
-			u := updater{ctx: ctx, out: out, errOut: io.Discard, engine: e, head: head}
-			if line := u.unselectedLine(); line != "" {
-				fmt.Fprintln(out, line)
-			}
+		if r.State == "completed" {
+			sayRecovered(ctx, e, r, out)
 		}
 	}
 	if err != nil {

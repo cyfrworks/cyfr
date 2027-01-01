@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,7 +32,7 @@ import (
 
 // errWayInterrupted is the question of how CYFR is reached interrupted,
 // before anything was changed.
-var errWayInterrupted = errors.New("Interrupted; how CYFR is reached was not changed.")
+var errWayInterrupted = errors.New("Interrupted. How CYFR is reached was not changed.")
 
 // The answers to the question of how CYFR is reached from other devices
 // (askWay), each the whole of it: what is on once it is made.
@@ -46,11 +47,11 @@ const (
 // waysAsked is that question, as the first start of a CYFR (askFirstWay) and
 // `cyfr access` (runAccessAsk) ask it.
 const waysAsked = `How do you want to reach this CYFR from other devices?
-  1. With the CYFR app, by a private link. There is nothing to set up. ` + throughTailscale + `
-  2. The same, and in a browser on your own devices, with Tailscale
-  3. The same, and in a browser for anyone who signs in, at your domain
-  4. The same, and in a browser through a proxy you already run
-  5. Not at all, only on this computer
+  1. With the CYFR app, by a private link. Nothing to set up, and no Tailscale account needed. ` + throughTailscale + `
+  2. The private link, and a browser on your own devices that are on Tailscale
+  3. The private link, and any browser, at your own domain
+  4. The private link, and a browser through a proxy that you already run
+  5. Only on this computer
 `
 
 // ways is waysAsked for the CYFR in the working directory: where it has a relay
@@ -65,7 +66,7 @@ func ways() string {
 }
 
 // throughTailscale is what waysAsked says of Tailscale's relays.
-const throughTailscale = "It goes through relays that Tailscale runs, which see who connects and from where, never what."
+const throughTailscale = "It goes through Tailscale's relays, which see who connects and from where, but never what."
 
 // askWay asks for one of the answers of waysAsked, asked already, until it is
 // given one: def for Enter, and 0 for none, as where the input ends or where
@@ -98,10 +99,10 @@ func makeWay(ctx context.Context, in *bufio.Reader, out io.Writer, chosen int, w
 		kind = access.BrowserTailnet
 	case byDomain:
 		http, https := domainPorts()
-		fmt.Fprintf(out, "CYFR serves the domain on ports %s and %s of this machine, and the domain's DNS has to name it.\n", http, https)
+		fmt.Fprintf(out, "CYFR serves the domain on ports %s and %s of this machine. The domain's DNS has to name this machine.\n", http, https)
 		kind, question = access.BrowserDomain, "Your domain, such as cyfr.example.com"
 	case byProxy:
-		kind, question, valid = access.BrowserProxy, "The address as a browser shows it, such as cyfr.example.com or cyfr.example.com:8443", access.ProxyHost
+		kind, question, valid = access.BrowserProxy, "The address as your browser shows it, such as cyfr.example.com or cyfr.example.com:8443", access.ProxyHost
 		o.proxyHops = "1"
 	case notAtAll:
 		o.link = access.LinkOff
@@ -152,17 +153,31 @@ func askFirstWay(ctx context.Context, out io.Writer, pull bool) error {
 		if chosen == 0 || chosen == notAtAll {
 			return nil
 		}
-		if err := makeWay(ctx, in, out, chosen, was, accessOptions{pull: pull, again: "cyfr up", first: true}); err != nil {
+		if err := makeWay(ctx, in, out, chosen, was, accessOptions{pull: pull, again: "cyfr up", first: &was}); err != nil {
 			if ctx.Err() != nil {
 				return firstRunInterrupted()
 			}
 			fmt.Fprintln(out, err)
 		}
-		if now, err := e.Head(); err == nil && now.Digest() != was.Digest() {
+		if stillUnchosen(e, was) != nil {
 			return nil
 		}
-		fmt.Fprintf(out, "CYFR is still reached from this computer alone. Choose again, or %d to go on with that.\n", notAtAll)
+		fmt.Fprintf(out, "CYFR is still reached from this computer only. Choose again, or %d to keep it that way.\n", notAtAll)
 	}
+}
+
+// stillUnchosen refuses the answer to the question of a first start
+// (askFirstWay), asked while CYFR was at the head was, where CYFR has started
+// since or is reached another way: another terminal chose, and that stays.
+func stillUnchosen(e stackEngine, was access.Head) error {
+	now, err := e.Head()
+	if err != nil {
+		return engineFailure(err)
+	}
+	if !neverBooted() || now.Digest() != was.Digest() {
+		return errors.New("How CYFR is reached was chosen elsewhere while this question was open, and it stays that way. `cyfr access` changes it.")
+	}
+	return nil
 }
 
 // askDomain asks for the domain of a browser address until valid takes
@@ -182,7 +197,7 @@ func askDomain(ctx context.Context, in *bufio.Reader, out io.Writer, question, h
 		if valid(domain) {
 			return domain, nil
 		}
-		fmt.Fprintf(out, "%s is not a public domain name CYFR can be reached at.\n", a)
+		fmt.Fprintf(out, "CYFR cannot be reached at %s: it is not a public domain name.\n", a)
 	}
 }
 
@@ -274,39 +289,92 @@ func nginxSite(h access.Head) string {
 	return strings.NewReplacer("@NAME@", name, "@PORT@", cmp.Or(port, "443"), "@PUBLISH@", h.Publish).Replace(nginxSiteTemplate)
 }
 
-// sayNginxSite prints nginx's site for the CYFR at the proxy head h and
-// writes it into CYFR's folder, the working directory, changing nothing of
-// nginx.
-func sayNginxSite(out io.Writer, h access.Head) {
+// The lines of nginx's site that say which CYFR it serves, a person's own
+// writing of them too.
+var (
+	siteListens = regexp.MustCompile(`(?m)^\s*listen\s+(?:\S*:)?(\d+)\b`)
+	siteNames   = regexp.MustCompile(`(?m)^\s*server_name\s+([^\s;]+)`)
+	sitePasses  = regexp.MustCompile(`(?m)^\s*proxy_pass\s+http://([^\s;/]+)`)
+)
+
+// readSite reads the file held, a site in CYFR's folder: serves is the site as
+// cyfr writes it for the CYFR that one is for, and isOwn whether it is that very
+// one, with nothing in it a person changed.
+func readSite(held string) (serves string, isOwn bool) {
+	said := func(line *regexp.Regexp) string {
+		if found := line.FindStringSubmatch(held); found != nil {
+			return found[1]
+		}
+		return ""
+	}
+	h := access.Head{Host: said(siteNames), Publish: said(sitePasses)}
+	if port := said(siteListens); port != "443" {
+		h.Host += ":" + port
+	}
+	serves = nginxSite(h)
+	return serves, held == nginxSiteNote+serves
+}
+
+// settleSite has nginx's site in CYFR's folder, the working directory, be for
+// the CYFR at head h, under the lock of what brought CYFR there: a change, one
+// that is finished later, or a restore. What cyfr wrote there, for whichever
+// address, it writes anew, or removes where no proxy serves CYFR. What the
+// person changed is theirs and stays. The site is printed, unless the one there
+// is for h and nobody asked. Of nginx nothing is changed.
+func settleSite(out io.Writer, h access.Head, asked bool) {
+	held, err := folderFile{name: nginxSiteFile}.read()
+	serves, isOwn := readSite(string(held.data))
+	isOwn = isOwn && err == nil
+	if h.Browser != access.BrowserProxy {
+		if !held.gone {
+			dropNginxSite(out, held, isOwn)
+		}
+		return
+	}
 	site := nginxSite(h)
-	fmt.Fprintln(out, "\nYour proxy passes on Host, X-Forwarded-For, X-Forwarded-Proto and the WebSocket upgrade. Without the Host a browser asked for, or X-Forwarded-Proto, CYFR answers nobody who comes through it. README.md has the lines for HAProxy, under \"Your own proxy\".")
-	fmt.Fprintf(out, "\nIf your proxy is nginx, this site serves CYFR. Name your certificate's own files on its two ssl_certificate lines:\n\n%s\n", site)
+	if err == nil && !held.gone && serves == site && !asked {
+		return
+	}
+	fmt.Fprintf(out, "\nYour proxy must serve %s and forward to %s.\n", h.PublicURL, h.Publish)
+	fmt.Fprintln(out, "It must pass on Host, X-Forwarded-For, X-Forwarded-Proto and the WebSocket upgrade. Without the Host that the browser asked for, or without X-Forwarded-Proto, CYFR refuses everyone who comes through it. README.md has the lines for HAProxy, under \"Your own proxy\".")
+	fmt.Fprintf(out, "\nIf your proxy is nginx, this site serves CYFR. Put the paths of your own certificate on the two ssl_certificate lines:\n\n%s\n", site)
 	path := nginxSiteFile
 	if dir, err := os.Getwd(); err == nil {
 		path = filepath.Join(dir, nginxSiteFile)
 	}
-	if err := writeFileAtomic(nginxSiteFile, []byte(nginxSiteNote+site), 0o644); err != nil {
-		fmt.Fprintf(out, "It could not be written to %s (%v), so copy it from above. cyfr changes nothing of nginx.\n", path, err)
+	next := held
+	next.data = []byte(nginxSiteNote + site)
+	switch {
+	case err != nil:
+	case held.gone:
+		next.gone, next.mode, next.list = false, 0o644, access.ListFor(0o644)
+	case !isOwn:
+		fmt.Fprintf(out, "You changed %s, so it stays as it is. Take from above what it lacks. cyfr does not change nginx: copy the site into nginx's own folder, then reload nginx.\n", path)
 		return
 	}
-	fmt.Fprintf(out, "It is in %s too. cyfr changes nothing of nginx: copy it into nginx's own folder, then reload nginx.\n", path)
+	if err == nil {
+		_, err = next.replace(held)
+	}
+	if err != nil {
+		fmt.Fprintf(out, "It could not be written to %s (%v), so copy it from above. cyfr does not change nginx.\n", path, err)
+		return
+	}
+	fmt.Fprintf(out, "It is in %s too. cyfr does not change nginx: copy it into nginx's own folder, then reload nginx.\n", path)
 }
 
-// dropNginxSite is what becomes of the site a proxy's change left in CYFR's
-// folder, once no proxy serves CYFR at the head old any more: removed where
-// it is as cyfr wrote it, and otherwise left and named, being the person's.
-// nginx's own copy is theirs either way.
-func dropNginxSite(out io.Writer, old access.Head) {
-	held, err := os.ReadFile(nginxSiteFile)
-	if err != nil {
-		return
+// dropNginxSite is what becomes of the site in CYFR's folder once no proxy
+// serves CYFR any more, held as it was read: removed where it is as cyfr wrote
+// it (isOwn), and otherwise left and named, being the person's. nginx's own copy
+// is theirs either way.
+func dropNginxSite(out io.Writer, held folderFile, isOwn bool) {
+	const own = "Remove the copy in nginx's own folder yourself."
+	if isOwn {
+		if change, _ := (folderFile{name: held.name, gone: true}).replace(held); change != nil {
+			fmt.Fprintln(out, "Removed "+nginxSiteFile+", nginx's site for the address CYFR had. "+own)
+			return
+		}
 	}
-	const own = "The copy nginx reads, in its own folder, is yours to remove."
-	if string(held) == nginxSiteNote+nginxSite(old) && os.Remove(nginxSiteFile) == nil {
-		fmt.Fprintln(out, "Removed "+nginxSiteFile+", nginx's site for the address CYFR had. "+own)
-		return
-	}
-	fmt.Fprintln(out, nginxSiteFile+", nginx's site for the address CYFR had, is still in CYFR's folder: remove it once you need nothing of it. "+own)
+	fmt.Fprintln(out, nginxSiteFile+", nginx's site for the address CYFR had, is still in CYFR's folder. Delete it once you no longer need it. "+own)
 }
 
 // askProxyCheck asks whether to check that the person's proxy brings
@@ -316,14 +384,14 @@ func askProxyCheck(ctx context.Context, in *bufio.Reader, out io.Writer, home st
 	for {
 		a, err := ask(ctx, in, out, "Once your proxy serves "+home+", check it from here? (yes/no)", "yes")
 		if err != nil {
-			return interruption{errors.New("Interrupted. CYFR is set to be reached at " + home + ", and whether your proxy serves it was not checked.")}
+			return interruption{errors.New("Interrupted. CYFR is set to be reached at " + home + ". It was not checked whether your proxy serves it.")}
 		}
 		if a = strings.ToLower(a); a != "yes" && a != "y" {
 			return nil
 		}
 		wrong := proxyFault(ctx, home)
 		if wrong == "" {
-			fmt.Fprintln(out, "A CYFR answers at "+home+": its sign-in page and its live connection both come through.")
+			fmt.Fprintln(out, "A CYFR answers at "+home+": its sign-in page and its live connection both work.")
 			return nil
 		}
 		fmt.Fprintln(out, wrong)
@@ -343,9 +411,9 @@ var proxyClient *http.Client
 // domain from inside its network.
 func proxyFault(ctx context.Context, home string) string {
 	if _, err := loginpage.Read(ctx, proxyClient, home); errors.Is(err, loginpage.ErrSchemeUnsaid) {
-		return fmt.Sprintf("Your proxy brings %s to CYFR and does not say by which scheme, so CYFR answers nobody there. It must pass X-Forwarded-Proto, as the site above does.", home)
+		return fmt.Sprintf("Your proxy brings %s to CYFR, but it does not pass on X-Forwarded-Proto, so CYFR refuses everyone there. Have it pass that on, as the site above does.", home)
 	} else if errors.Is(err, loginpage.ErrHostUnsaid) {
-		return fmt.Sprintf("Your proxy brings %s to CYFR and writes its own way there as the Host, so CYFR answers nobody it brings. It must pass the Host that a browser asked for, as the site above does: nginx needs `proxy_set_header Host $http_host`.", home)
+		return fmt.Sprintf("Your proxy brings %s to CYFR, but with its own address as the Host, so CYFR refuses everyone there. Have it pass on the Host that the browser asked for, as the site above does: nginx needs `proxy_set_header Host $http_host`.", home)
 	} else if err != nil {
 		why := err.Error()
 		var request *url.Error
@@ -356,18 +424,18 @@ func proxyFault(ctx context.Context, home string) string {
 				return fmt.Sprintf("%s could not be checked from here (%s). If your proxy serves it, open it in a browser on another device.", home, why)
 			}
 		}
-		return fmt.Sprintf("%s does not bring CYFR's sign-in page (%s). Check that your proxy has loaded the site and forwards to the address it names, and that CYFR runs.", home, why)
+		return fmt.Sprintf("CYFR's sign-in page did not come at %s (%s). Check that your proxy has loaded the site and forwards to the address in it, and that CYFR runs.", home, why)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	ws, answer, err := websocket.Dial(ctx, "wss"+strings.TrimPrefix(home, "https")+livePath,
 		&websocket.DialOptions{HTTPClient: proxyClient, HTTPHeader: http.Header{"Origin": {home}}})
 	if err != nil {
-		return fmt.Sprintf("%s brings CYFR's sign-in page, and the live connection its pages need does not come through (%v). Your proxy must pass the WebSocket upgrade, the Host and the scheme the browser came by, as the site above does.", home, err)
+		return fmt.Sprintf("CYFR's sign-in page comes at %s, but the live connection that its pages need does not (%v). Your proxy must pass on the WebSocket upgrade, Host and X-Forwarded-Proto, as the site above does.", home, err)
 	}
 	_ = ws.CloseNow()
 	if !publicly(answer.TLS) {
-		return fmt.Sprintf("%s brings CYFR, by a certificate this computer trusts and no public authority issued. A browser on another computer warns and stops, until that computer trusts it too. A public authority, such as Let's Encrypt, issues one that browsers know.", home)
+		return fmt.Sprintf("CYFR answers at %s, but with a certificate that only this computer trusts. A browser on another computer shows a warning and stops. Every browser accepts a certificate from a public authority, such as Let's Encrypt.", home)
 	}
 	return ""
 }

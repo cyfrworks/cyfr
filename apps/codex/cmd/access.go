@@ -126,7 +126,7 @@ func withSnapshots(err error) error {
 	if err == nil || !unreadIn(err) {
 		return err
 	}
-	return fmt.Errorf("%w. Put a snapshot back with `cyfr restore <backup>`. %s", err, snapshotsSaid(false))
+	return fmt.Errorf("%w. Restore a backup with `cyfr restore <backup>`. %s", err, snapshotsSaid(false))
 }
 
 // outcomeStartedLocal is the outcome of a start that started the home on
@@ -147,7 +147,7 @@ type startedLocally struct{ refusalError }
 type withoutLocus struct{ down *access.LocusDown }
 
 func (w withoutLocus) Error() string {
-	return w.down.Leaves() + ". " + w.down.Why() + ". Once that is mended, run `cyfr up` again"
+	return w.down.Leaves() + ". " + w.down.Why() + ". Once that is fixed, run `cyfr up` again"
 }
 
 // awaitLocus waits for the Locus of the stack a command started
@@ -156,7 +156,7 @@ func (w withoutLocus) Error() string {
 // say how Locus stands nothing is answered.
 func awaitLocus(ctx context.Context, e stackEngine, out io.Writer) (down *access.LocusDown, interrupted bool) {
 	down, err := e.AwaitLocus(ctx, access.LocusDeadline, func() {
-		fmt.Fprintln(out, "Waiting for Locus, the part of CYFR that runs things...")
+		fmt.Fprintln(out, "Waiting for the part of CYFR that runs reagents and programs...")
 	})
 	return down, err != nil && ctx.Err() != nil
 }
@@ -176,6 +176,32 @@ func receiptFailure(rec access.Receipt) error {
 		return refusalError{r}
 	}
 	return nil
+}
+
+// sayRecovered says what the finished operation of the receipt r comes to, as
+// the command it was begun by says where nothing interrupts it: of a change of
+// how CYFR is reached, nginx's site (settleSite); of a hold, whose start starts
+// .env's head alone whether it ran or failed, the services of the stack's own
+// that start leaves stopped (unselectedLine), and of one that a change of what
+// the link is took, which may have come as far as the new link or the telling of
+// it or to neither, what gives a computer the link again (linkAgain).
+func sayRecovered(ctx context.Context, e stackEngine, r access.Receipt, out io.Writer) {
+	head, err := e.Head()
+	if err != nil {
+		return
+	}
+	switch r.Op {
+	case "switch":
+		settleSite(out, head, false)
+	case "hold":
+		u := updater{ctx: ctx, out: out, errOut: io.Discard, engine: e, head: head}
+		if line := u.unselectedLine(); line != "" {
+			fmt.Fprintln(out, line)
+		}
+		if head.Link() && (r.Cause == rotateCause || r.Cause == relayCause) {
+			fmt.Fprintln(out, "cyfr cannot tell whether CYFR has its new private link, or which computers were told of it. "+linkAgain)
+		}
+	}
 }
 
 // refuseUnfinished refuses while recovery left an operation unfinished
@@ -205,9 +231,9 @@ var operationNames = map[string]string{
 // says it.
 var outcomeWords = map[string]string{
 	"ok":                "is done",
-	outcomeStartedLocal: "is started on this machine only",
-	"rolled_back":       "is rolled back",
-	"not_applied":       "is not applied",
+	outcomeStartedLocal: "is made, but Tailscale does not serve CYFR",
+	"rolled_back":       "was undone",
+	"not_applied":       "was not made",
 	"failed":            "failed",
 }
 
@@ -248,25 +274,25 @@ func describeReceipt(r access.Receipt) string {
 }
 
 // describeHold is a hold's receipt (access.Engine.Hold) as a person reads
-// it: the command that stopped CYFR, and whether the start it owed has
-// been paid.
+// it: the command that was interrupted, and whether the start it owed has been
+// paid. How far that command had come, the receipt does not say.
 func describeHold(r access.Receipt) string {
 	if r.State != "completed" {
 		// Unfinished, the receipt records no start: one may have run, as
 		// when recovery's start worked and its receipt was not written.
-		line := fmt.Sprintf("cyfr %s stopped CYFR, and whether it runs again is not recorded (request %s); `cyfr access status` shows whether it runs.", r.Cause, r.RequestID)
+		line := fmt.Sprintf("cyfr %s was interrupted, and cyfr has no note of whether CYFR runs (request %s). `cyfr access status` shows it.", r.Cause, r.RequestID)
 		if ref := r.Refusal(); ref != nil {
 			line += " " + ref.Message()
 		}
 		return line
 	}
-	line := fmt.Sprintf("CYFR was stopped by an interrupted cyfr %s and has been started again", r.Cause)
+	line := fmt.Sprintf("cyfr %s was interrupted, and CYFR has been started again", r.Cause)
 	switch r.Outcome {
 	case "ok":
 	case outcomeStartedLocal:
-		line += ", on this machine alone"
+		line += ", but Tailscale does not serve it"
 	default:
-		line = fmt.Sprintf("CYFR was stopped by an interrupted cyfr %s and did not start again", r.Cause)
+		line = fmt.Sprintf("cyfr %s was interrupted, and CYFR did not start again", r.Cause)
 	}
 	line += " (request " + r.RequestID + ")."
 	if ref := r.Refusal(); ref != nil {
@@ -277,7 +303,7 @@ func describeHold(r access.Receipt) string {
 	switch {
 	case r.Outcome != "failed":
 	case unreadIn(errors.New(line)):
-		line += " Put a snapshot back with `cyfr restore <backup>`. " + snapshotsSaid(false)
+		line += " Restore a backup with `cyfr restore <backup>`. " + snapshotsSaid(false)
 	default:
 		line += " 'cyfr up' starts it once that is fixed."
 	}
@@ -317,10 +343,11 @@ type accessOptions struct {
 	// "" keeps it as it is.
 	link            string
 	newNode, noOpen bool
-	// first is the answer to the question of a CYFR's first start
-	// (askFirstWay): choosing it was the yes, and the start that follows pulls
-	// the images and says where CYFR is.
-	first bool
+	// first is the head that CYFR was at when the question of its first start
+	// was asked (askFirstWay), of a change that answers it, nil for any other.
+	// Choosing was the yes, for a CYFR still as it was then (stillUnchosen), and
+	// the start that follows pulls the images and says where CYFR is.
+	first *access.Head
 	// pull is whether the change pulls the images its new head starts
 	// that this machine lacks: cyfr access browser's change, and the first
 	// run's unless --no-pull.
@@ -332,13 +359,13 @@ type accessOptions struct {
 
 // addAccessFlags adds the flags of the browser address a command applies.
 func addAccessFlags(c *cobra.Command) {
-	c.Flags().String("domain", "", "The domain CYFR is reached at with domain or proxy: its DNS names this machine, or the machine your proxy runs on")
-	c.Flags().String("acme-email", "", "With domain, the email CYFR's certificate authority writes to (optional)")
-	c.Flags().String("publish", "", "With proxy, the IPv4 loopback address and port your proxy forwards to (default "+access.DefaultPublish+", or the one .env has)")
+	c.Flags().String("domain", "", "The domain that CYFR is reached at, with domain or proxy. Its DNS names this machine, or the one your proxy runs on")
+	c.Flags().String("acme-email", "", "With domain, the email address that the certificate authority writes to (optional)")
+	c.Flags().String("publish", "", "With proxy, the IPv4 loopback address and port that your proxy forwards to (default "+access.DefaultPublish+", or the one .env has)")
 	proxyTrustFlags(c)
-	c.Flags().String("tailscale-auth-key-file", "", "A file holding a Tailscale auth key, which joins this machine to the tailnet without the approval link")
+	c.Flags().String("tailscale-auth-key-file", "", "A file with a Tailscale auth key, which joins this machine to the tailnet without the approval link")
 	_ = c.Flags().SetAnnotation("tailscale-auth-key-file", pathFlag, []string{"true"})
-	c.Flags().String("hostname", "", "This machine's name on the tailnet (cyfr when not given); certificate names are public")
+	c.Flags().String("hostname", "", "This machine's name on the tailnet (cyfr if you give none). Certificate names are public")
 	c.Flags().Bool("no-open", false, "Do not open a tailnet join's approval link in the default browser")
 }
 
@@ -382,7 +409,7 @@ func readAuthKey(path string) ([]byte, error) {
 	}
 	key := bytes.TrimSpace(data)
 	if len(key) == 0 || bytes.ContainsAny(key, "\r\n") {
-		return nil, fmt.Errorf("%s holds no Tailscale auth key: it must hold one key on one line. Nothing was changed", path)
+		return nil, fmt.Errorf("%s has no Tailscale auth key in it. It must have one key on one line. Nothing was changed", path)
 	}
 	return key, nil
 }
@@ -420,10 +447,10 @@ func joinTailnet(ctx context.Context, e stackEngine, id string, o accessOptions,
 	rec, err := e.Join(ctx, req)
 	if ctx.Err() != nil {
 		if err == nil && receiptFailure(rec) == nil {
-			return "", fmt.Errorf("the join was interrupted after the machine joined your tailnet as %s; how CYFR is reached was not changed, and `cyfr access browser tailnet` takes the machine as it is", rec.Payload["name"])
+			return "", fmt.Errorf("the join was interrupted after the machine joined your tailnet as %s. How CYFR is reached was not changed. `cyfr access browser tailnet` uses the machine as it is", rec.Payload["name"])
 		}
 		if cerr := e.CancelWaitingJoin(context.WithoutCancel(ctx)); cerr != nil {
-			return "", fmt.Errorf("the join was interrupted, and cancelling it failed (%v), so its container may wait until its own deadline before it ends; how CYFR is reached was not changed", engineFailure(cerr))
+			return "", fmt.Errorf("the join was interrupted, and it could not be cancelled (%v), so its container may keep waiting for the approval for a while. How CYFR is reached was not changed", engineFailure(cerr))
 		}
 		return "", refusalError{access.Refuse("tailnet_join_cancelled", nil)}
 	}
@@ -432,7 +459,7 @@ func joinTailnet(ctx context.Context, e stackEngine, id string, o accessOptions,
 	}
 	joinID := rec.Payload["join_id"]
 	if joinID == "" {
-		return "", fmt.Errorf("the join answered no join id (%s); how CYFR is reached was not changed", describeReceipt(rec))
+		return "", fmt.Errorf("the join gave no id (%s). How CYFR is reached was not changed", describeReceipt(rec))
 	}
 	if name := rec.Payload["name"]; name != "" {
 		fmt.Fprintf(out, "This machine is on your tailnet as %s.\n", name)
@@ -591,7 +618,7 @@ func askJoin(ctx context.Context, in *bufio.Reader, out io.Writer, o accessOptio
 // tailnetNamePublic is what a join makes public: the HTTPS certificate
 // Tailscale issues for the name is published in Certificate Transparency
 // logs.
-const tailnetNamePublic = "This computer's name on Tailscale becomes public: its HTTPS certificate is listed in logs anyone can search."
+const tailnetNamePublic = "This computer's name on Tailscale becomes public: its HTTPS certificate is listed in logs that anyone can search."
 
 // errDeclined is a question answered no: what stands is said already, and
 // the command ends there, as no failure (exit 0).
@@ -608,7 +635,7 @@ func printPreview(out io.Writer, p access.Preview, consequences bool) {
 	if p.Reopen {
 		// The head is .env's already: what changes is that the home is
 		// served on the tailnet again, once the machine is checked.
-		fmt.Fprintf(out, "CYFR answers on this computer only right now. Once the tailnet machine checks out, CYFR will be reached %s.\n", reachedBy(p.New, p.NewWords))
+		fmt.Fprintf(out, "Tailscale does not serve CYFR right now. Once the tailnet machine is ready, CYFR will be reached %s.\n", reachedBy(p.New, p.NewWords))
 		return
 	}
 	fmt.Fprintf(out, "CYFR will be reached %s.\n", reachedBy(p.New, p.NewWords))
@@ -631,7 +658,7 @@ func printAddressChanges(out io.Writer, changes []string, known bool) {
 	if known {
 		fmt.Fprintln(out, "The address changes, so:")
 	} else {
-		fmt.Fprintln(out, "cyfr could not read the address .env had, so it cannot say whether the address changes. If it does:")
+		fmt.Fprintln(out, "cyfr could not read the address that .env had, so it cannot tell whether the address changes. If it does:")
 	}
 	for i, change := range changes {
 		fmt.Fprintf(out, "  %d. %s\n", i+1, change)
@@ -714,10 +741,10 @@ func printWords(out io.Writer, w access.Words) {
 
 func init() {
 	addAccessFlags(accessBrowserCmd)
-	accessBrowserCmd.Flags().Bool("new-node", false, "Replace this machine's tailnet identity before joining, so CYFR can take another name")
-	accessBrowserCmd.Flags().Bool("yes", false, "Make the change without asking to confirm it")
-	accessLinkCmd.Flags().Bool("yes", false, "With on, off, rotate or relay, make the change without asking to confirm it")
-	accessCmd.Flags().Bool("resume", false, "Finish an interrupted change under the lock and report what happened")
+	accessBrowserCmd.Flags().Bool("new-node", false, "Replace this machine's tailnet identity before joining, so that CYFR can have another name")
+	accessBrowserCmd.Flags().Bool("yes", false, "Make the change without asking")
+	accessLinkCmd.Flags().Bool("yes", false, "With on, off, rotate or relay, make the change without asking")
+	accessCmd.Flags().Bool("resume", false, "Finish an interrupted change and say what happened")
 	accessCmd.AddCommand(accessBrowserCmd, accessLinkCmd, accessStatusCmd)
 	rootCmd.AddCommand(accessCmd)
 }
@@ -729,9 +756,12 @@ var accessCmd = &cobra.Command{
 	GroupID:     "server",
 	Long: `See and change how CYFR is reached.
 
-Typed alone at a terminal, it says how CYFR is reached and whom each way lets through, and asks what the first 'cyfr up' asks: with the CYFR app by a private link, the same and in a browser with Tailscale, at your domain or through your own proxy, or not at all. What you choose is the whole of it, shown before it is made, and Enter changes nothing.
+At a terminal, cyfr access shows how your CYFR is reached and asks what the first 'cyfr up' asks: by the CYFR app with a private link, also in a browser, or only on this computer. Your choice replaces the whole of it. It is shown before it is made, and Enter changes nothing.
 
-'cyfr access browser <none|tailnet|domain|proxy>' chooses its browser address. 'cyfr access link <on|off|show|rotate|relay|expect>' turns on or off its private link, by which the CYFR app reaches it, prints the link, gives it a new one, has it go through a relay of your own, or expects somebody's computer by it. 'cyfr access status' shows how CYFR is reached and what runs, changing nothing. 'cyfr access --resume' finishes a change an interrupted command left, under the lock, and reports what happened; it is what to run after an interruption.`,
+  cyfr access browser <none|tailnet|domain|proxy>         chooses the address for a browser
+  cyfr access link <on|off|show|rotate|relay|expect>      is for the private link
+  cyfr access status                                      shows how CYFR is reached and what runs
+  cyfr access --resume                                    finishes a change that was interrupted`,
 	Example: `  cyfr access
   cyfr access browser tailnet
   cyfr access link show
@@ -744,7 +774,7 @@ Typed alone at a terminal, it says how CYFR is reached and whom each way lets th
 			return err
 		}
 		if resume, _ := cmd.Flags().GetBool("resume"); !resume && !askTerminal() {
-			return errors.New("name what to do: cyfr access browser none, tailnet, domain or proxy chooses the browser address, cyfr access link on, off, show, rotate, relay or expect sets, prints or renews the link or expects somebody's computer by it, and cyfr access status shows how CYFR is reached")
+			return errors.New("say what to do: cyfr access browser none, tailnet, domain or proxy chooses the browser address; cyfr access link on, off, show, rotate, relay or expect is for the private link; and cyfr access status shows how CYFR is reached")
 		}
 		return nil
 	},
@@ -763,19 +793,21 @@ Typed alone at a terminal, it says how CYFR is reached and whom each way lets th
 var accessBrowserCmd = &cobra.Command{
 	Use:         "browser <none|tailnet|domain|proxy>",
 	Annotations: map[string]string{dockerAnnotation: "yes", startsAnnotation: "yes"},
-	Short:       "Choose CYFR's browser address: none, your tailnet, a domain, or a domain your own proxy serves",
-	Long: `Choose CYFR's browser address, and every setting that follows from it in .env (CYFR_BROWSER, CYFR_HOST, CYFR_PUBLIC_URL, CYFR_TAILNET_NODE_ID, CADDY_ACME_EMAIL, CYFR_PROXY_PUBLISH).
+	Short:       "Choose CYFR's browser address: none, your tailnet, a domain, or a domain that your own proxy serves",
+	Long: `Choose CYFR's address for a browser. It writes every setting that belongs to it into .env (CYFR_BROWSER, CYFR_HOST, CYFR_PUBLIC_URL, CYFR_TAILNET_NODE_ID, CADDY_ACME_EMAIL, CYFR_PROXY_PUBLISH).
 
-  none     no browser address: this computer only, at its private address, ` + privateForm + `, which every CYFR keeps whatever its browser address
-  tailnet  your devices on Tailscale, at https://<machine>.<tailnet>.ts.net; the machine joins your tailnet first (the link it prints approves it, and on a machine with a display it opens in the default browser unless --no-open is given; --tailscale-auth-key-file joins it without one)
+  none     only this computer, at ` + privateForm + `, which every CYFR keeps
+  tailnet  your devices on Tailscale, at https://<machine>.<tailnet>.ts.net. The machine joins your tailnet first: open the link it prints and approve it, or give --tailscale-auth-key-file
   domain   anyone on the internet, who still has to sign in, at https://<--domain>, through Caddy on ports ` + domainPortsHelp + `
-  proxy    a domain your own proxy serves (nginx, a tunnel, a NAS's proxy), at https://<--domain>, which names the port too when your proxy serves another than 443, as the browser's address shows it (--domain cyfr.example.com:8443): CYFR starts no Caddy and publishes its proxy listener on this machine's loopback at --publish (default ` + access.DefaultPublish + `), for your proxy to forward to. ` + proxyTrustStated + ` Once the change is made it prints nginx's site for CYFR, filled in, and writes it to ` + nginxSiteFile + ` in CYFR's folder, changing nothing of nginx, and a change to another address removes that file again; confirmed at a terminal, it then offers to check from this machine that the address brings a CYFR's sign-in page and its pages' live connection, saying what does not come through
+  proxy    a domain that your own proxy serves (nginx, a tunnel, a NAS's proxy), at https://<--domain>, with the port if it is not 443 (--domain cyfr.example.com:8443). Your proxy forwards to --publish (default ` + access.DefaultPublish + `). ` + proxyTrustStated + ` It prints a site for nginx, ready to use, and writes it to ` + nginxSiteFile + ` in CYFR's folder. It does not change nginx. At a terminal it then offers to check whether your proxy brings CYFR
 
-It shows the change first: who will reach CYFR and at what address, with the ports a domain opens, then each other setting that changes, as before → after (the certificate email, the ports opened on this machine, the port on this computer, the builds service), and with proxy the trust in its forwarded headers, the one .env states when none is given. When the address changes it also lists what changes with it for browsers, command lines, OAuth apps, webhook senders and saved addresses, unless no one is set up on CYFR yet; accounts and their passkeys do not change. Confirm it (or pass --yes), and the access containers are stopped, removed and checked stopped, keeping the networks, .env is rewritten, and what was running is started again with the new address; a start that fails puts CYFR back as it was. Once made, it prints CYFR's address on this computer and, with a browser address, that address and its QR code. A domain change then resolves the domain from this machine: it ends on Done only when the domain resolves, and otherwise says that no one reaches CYFR there, and no certificate is issued, until the domain's DNS names this machine. Where another program holds one of those ports, a domain change says so and, at a terminal without --yes, offers your own proxy instead. With no terminal to confirm on and no --yes, it shows the change and makes none, and a tailnet change that needs this machine joined first is refused before the join.
+It shows the change and asks; --yes does not ask, and without a terminal and without --yes nothing changes. The change is shown with who will reach CYFR and where, the ports it opens, and what a new address means for browsers, OAuth apps, webhooks and saved addresses. Accounts and passkeys stay.
 
-When CYFR has a tailnet address and its Tailscale Serve is closed, because the machine was not ready when it started (HTTPS certificates off, say), 'cyfr access browser tailnet' serves it on the tailnet again: it shows that, and once confirmed checks the machine again and opens Serve without stopping anything or rewriting .env.
+Then it stops CYFR, writes .env and starts CYFR at the new address. If it does not start, CYFR goes back to how it was. For a domain, CYFR gets its certificate once the domain's DNS names this machine. If another program uses the domain's ports, it says so, and at a terminal it offers your own proxy instead.
 
-Exit status 3: the change was made and CYFR started, but on this machine only, because the tailnet machine is not ready to serve it (not the one .env now names, not joined, or HTTPS off); Serve stays closed, and the message says what to do. A refused or failed change exits 1. Answering no to "Join it?" or "Make this change?" says what stands and exits 0.`,
+If Tailscale was not ready when CYFR started, run 'cyfr access browser tailnet' again once it is: it then serves CYFR without stopping it.
+
+Exit status 3: the change was made and CYFR started, but Tailscale does not serve it, because the tailnet machine is not ready (not the one .env names, not joined, or HTTPS off). The message says what to do. If you answer no, nothing changes and the exit status is 0.`,
 	Example: `  cyfr access browser tailnet
   cyfr access browser domain --domain cyfr.example.com --acme-email ops@example.com
   cyfr access browser proxy --domain cyfr.example.com --proxy-hops 1 --publish 127.0.0.1:4001
@@ -820,8 +852,8 @@ func oneWord(name string, words, args []string) error {
 
 var accessStatusCmd = &cobra.Command{
 	Use:   "status",
-	Short: "Show how CYFR is reached and what runs, changing nothing",
-	Long:  "Show how CYFR is reached, as .env says, CYFR's containers, why CYFR's private link is not connected, the health of the mode's proxy, a change left unfinished and the last change's outcome. It takes no lock and changes nothing, so it answers while another command runs.",
+	Short: "Show how CYFR is reached and what runs. It changes nothing",
+	Long:  "Show how CYFR is reached by its .env, which of its containers run, why the private link is not connected, how Tailscale or Caddy is doing, an unfinished change and how the last one ended. It changes nothing, and it works while another cyfr command runs.",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
@@ -838,8 +870,8 @@ var accessStatusCmd = &cobra.Command{
 // started, the switch writes .env and starts nothing. A domain whose
 // ports another program holds (takenPorts) says so and, at a terminal,
 // offers the person's own proxy instead. With proxy it prints nginx's site
-// (sayNginxSite) and, at a terminal, offers to check the address
-// (askProxyCheck) once the lock is released.
+// (settleSite), for one that CYFR has already too, and, at a terminal, offers to
+// check the address (askProxyCheck) once the lock is released.
 // The word and the tailnet options are its command line's (Args).
 func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, out io.Writer) error {
 	// This computer's own Docker, before anything is joined, recovered or
@@ -851,7 +883,7 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 	if browser == access.BrowserDomain {
 		if taken := takenPorts(ctx); taken != "" {
 			http, https := domainPorts()
-			fmt.Fprintln(out, taken+" taken by another program on this machine, and CYFR serves a domain itself on ports "+http+" and "+https+".")
+			fmt.Fprintln(out, taken+" used by another program on this machine, and to serve a domain itself CYFR needs ports "+http+" and "+https+".")
 			if !yes && askTerminal() && access.PublicDomain(o.domain) {
 				return offerProxy(ctx, in, out, o)
 			}
@@ -880,8 +912,19 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 	}
 	var made accessChange
 	err = confirmedChange(ctx, "access browser "+browser, o.again, id, out, func(e stackEngine) (accessChange, error) {
+		if o.first != nil {
+			if err := stillUnchosen(e, *o.first); err != nil {
+				return accessChange{}, err
+			}
+		}
 		p, join, err := previewTarget(ctx, e, target, id, o, key, out, choice)
 		if err != nil {
+			var r *access.Refusal
+			if browser == access.BrowserProxy && errors.As(err, &r) && r.Code == "access_unchanged" {
+				if h, err := e.Head(); err == nil {
+					settleSite(out, h, true)
+				}
+			}
 			return accessChange{}, err
 		}
 		c := accessChange{target: target, p: p, join: join, fresh: neverBooted()}
@@ -890,7 +933,7 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 		// pulled, each said, once the change is confirmed and before it
 		// starts them, as every start pulls them (warmPull).
 		pulled := func() (accessChange, error) {
-			if o.pull && !o.first {
+			if o.pull && o.first == nil {
 				images, err := e.StartImages(ctx, p.New)
 				if err != nil {
 					return accessChange{}, engineFailure(err)
@@ -901,7 +944,7 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 			}
 			return c, nil
 		}
-		if yes || o.first {
+		if yes || o.first != nil {
 			return pulled()
 		}
 		a, err := ask(ctx, in, out, "Make this change? (yes/no)", "no")
@@ -923,9 +966,10 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 		}
 		return pulled()
 	}, func(e stackEngine, c accessChange, done bool) {
-		if !o.first {
+		if o.first == nil {
 			browserClose(ctx, out)(e, c, done)
 		}
+		settleSite(out, c.p.New, true)
 		made = c
 	})
 	if errors.Is(err, errDeclined) {
@@ -934,7 +978,6 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 	if err != nil || browser != access.BrowserProxy {
 		return err
 	}
-	sayNginxSite(out, made.p.New)
 	// A CYFR that never started answers nothing to check yet.
 	if yes || made.fresh {
 		return nil
@@ -966,7 +1009,8 @@ func (c accessChange) consequences() bool { return !c.fresh }
 // switch to its target, request id id, which runs to its end once it begins:
 // an interrupt then is the journal's to recover, never a half-made change
 // walked away from; and finish, under the lock, the change's closing, told
-// whether the switch was done (rather than started on this machine only).
+// whether the switch was done (rather than started with no Tailscale to serve
+// it).
 func confirmedChange(ctx context.Context, command, again, id string, out io.Writer, confirm func(stackEngine) (accessChange, error), finish func(e stackEngine, c accessChange, done bool)) error {
 	// The switch starts the stack.
 	if err := ensureAppArmor(ctx, out, again); err != nil {
@@ -1015,15 +1059,13 @@ func browserClose(ctx context.Context, out io.Writer) func(stackEngine, accessCh
 			printAddress(out, p.NewWords)
 			if p.New.Browser == access.BrowserProxy {
 				fmt.Fprintln(out, proxyTrustLimit(p.New.Publish))
-			} else if p.Old.Browser == access.BrowserProxy {
-				dropNginxSite(out, p.Old)
 			}
 		}
 		if p.New.Link() != p.Old.Link() && !c.fresh {
 			linkTurned(ctx, e, p.New, out)
 		}
 		if c.fresh {
-			fmt.Fprintln(out, "Next: cyfr up, which prints the link that sets up its first person.")
+			fmt.Fprintln(out, "Next: run cyfr up, which prints the link that sets up its first administrator.")
 		}
 	}
 }
@@ -1065,9 +1107,9 @@ func switchedSentence(ctx context.Context, head access.Head, w access.Words) str
 		var dns *net.DNSError
 		switch {
 		case errors.As(err, &dns) && dns.IsNotFound:
-			return fmt.Sprintf("CYFR is set to be reached %s, but %s does not resolve from this machine (%v). No one reaches CYFR there, and no certificate is issued, until the domain's DNS names this machine's public address; CYFR takes its certificate once it does, and cyfr access status shows it.", reachedBy(head, w), head.Host, err)
+			return fmt.Sprintf("CYFR is set to be reached %s, but this machine cannot find %s (%v). Nobody can reach CYFR there, and it gets no certificate, until the domain's DNS names this machine's public address. cyfr access status shows when it has its certificate.", reachedBy(head, w), head.Host, err)
 		case err != nil:
-			return fmt.Sprintf("CYFR is set to be reached %s, but this machine could not check whether %s resolves (%v). CYFR takes its certificate once the domain's DNS names this machine's public address; cyfr access status shows whether it has one.", reachedBy(head, w), head.Host, err)
+			return fmt.Sprintf("CYFR is set to be reached %s, but this machine could not look up %s (%v). CYFR gets its certificate once the domain's DNS names this machine's public address. cyfr access status shows whether it has one.", reachedBy(head, w), head.Host, err)
 		}
 	}
 	return "Done. CYFR is reached " + reachedBy(head, w) + "."
@@ -1079,9 +1121,9 @@ func switchedSentence(ctx context.Context, head access.Head, w access.Words) str
 func joinStands(join joined, host string) string {
 	switch {
 	case join.removed != "":
-		return fmt.Sprintf("This machine is on your tailnet as %s now, and its old tailnet identity %s was removed: remove %s in the Tailscale admin console too. Nothing else changed; run cyfr access browser tailnet again when you want CYFR reached there.", host, join.removed, join.removed)
+		return fmt.Sprintf("This machine is on your tailnet as %s now, and its old tailnet identity %s was removed. Remove %s in the Tailscale admin console too. Nothing else changed. Run cyfr access browser tailnet again when you want CYFR to be reached there.", host, join.removed, join.removed)
 	case join.id != "":
-		return fmt.Sprintf("Nothing changed. This machine stays on your tailnet as %s; run cyfr access browser tailnet again when you want CYFR reached there.", host)
+		return fmt.Sprintf("Nothing changed. This machine stays on your tailnet as %s. Run cyfr access browser tailnet again when you want CYFR to be reached there.", host)
 	}
 	return ""
 }
@@ -1113,8 +1155,8 @@ func printTailscale(ctx context.Context, e stackEngine, out io.Writer) {
 // preview that needs the machine joined is refused before the join, which
 // would change the tailnet.
 func showUnconfirmed(ctx context.Context, target access.Target, o accessOptions, out io.Writer) error {
-	const again = "Run it again with --yes to make the change, or at a terminal"
-	joinFirst := errors.New("Nothing changed: this machine must join your tailnet before the change can be shown, and there is no terminal to confirm the join on. " + again)
+	const again = "Run it again at a terminal, or with --yes to make the change without asking"
+	joinFirst := errors.New("Nothing changed: this machine must join your tailnet before the change can be shown, and there is no terminal to ask at. " + again)
 	if target.Browser == access.BrowserTailnet && o.newNode {
 		return joinFirst
 	}
@@ -1133,7 +1175,7 @@ func showUnconfirmed(ctx context.Context, target access.Target, o accessOptions,
 		return alreadyJoined(p.New.Host, o)
 	}
 	printPreview(out, p, !neverBooted())
-	return errors.New("Nothing changed: there is no terminal to confirm the change on. " + again)
+	return errors.New("Nothing changed: there is no terminal to ask at. " + again)
 }
 
 // runAccessResume is `cyfr access --resume`: the lock and recovery, then the
@@ -1181,14 +1223,14 @@ func runAccessStatus(ctx context.Context, out io.Writer) error {
 	case st.Unobserved != nil:
 		fmt.Fprintln(out, "Docker did not answer: "+st.Unobserved.Error())
 	case len(st.Containers) == 0:
-		fmt.Fprintln(out, "Nothing of the stack runs.")
+		fmt.Fprintln(out, "CYFR is stopped.")
 	default:
 		fmt.Fprintln(out, "Containers:")
 		for _, c := range st.Containers {
 			fmt.Fprintf(out, "  %s (%s): %s\n", c.Service, c.Name, c.State)
 		}
 		if said := linkSays(ctx, e, st.Containers); said != "" {
-			fmt.Fprintln(out, "CYFR's private link is not connected; the link service last said: "+said+". It goes on trying by itself, and `cyfr access link off` turns it off.")
+			fmt.Fprintln(out, "CYFR's private link is not connected. Its service last said: "+said+". It keeps trying by itself. `cyfr access link off` turns it off.")
 		}
 	}
 	if slices.ContainsFunc(st.Containers, func(c access.Container) bool { return c.Service == access.CyfrService && c.Running() }) {
@@ -1212,7 +1254,7 @@ func runAccessStatus(ctx context.Context, out io.Writer) error {
 // says no coherent way, err.
 func printReached(out io.Writer, words access.Words, err error) {
 	if err != nil {
-		fmt.Fprintln(out, ".env says no coherent way CYFR is reached: "+engineFailure(err).Error())
+		fmt.Fprintln(out, ".env does not say clearly how CYFR is reached: "+engineFailure(err).Error())
 	} else {
 		fmt.Fprintln(out, "How this CYFR is reached, as .env says:")
 		printWords(out, words)

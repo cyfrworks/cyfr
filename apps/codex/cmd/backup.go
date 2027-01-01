@@ -155,7 +155,7 @@ func runBackup(ctx context.Context, out, errOut io.Writer) error {
 			return fmt.Errorf("The backup is complete and CYFR runs again, but %v", err)
 		}
 		if local := (startedLocally{}); errors.As(err, &local) {
-			fmt.Fprintf(out, "CYFR runs again, on this computer only: %v\n", err)
+			fmt.Fprintf(out, "CYFR runs again, but Tailscale does not serve it: %v\n", err)
 			return nil
 		}
 		if errors.Is(err, access.ErrWaitStopped) {
@@ -180,7 +180,7 @@ func (u *updater) startAgain(reason error) error {
 		return fmt.Errorf("%s.\nCYFR was started again, but %v", text, err)
 	}
 	if local := (startedLocally{}); errors.As(err, &local) {
-		return fmt.Errorf("%s.\nCYFR was started again, on this computer only. %v", text, err)
+		return fmt.Errorf("%s.\nCYFR was started again, but Tailscale does not serve it. %v", text, err)
 	}
 	if errors.Is(err, access.ErrWaitStopped) {
 		return u.backupLeft(text + ".")

@@ -605,7 +605,7 @@ func restoresBesideAnother(t *testing.T, cut bool) {
 	quietDocker(t, anotherNetworks()...)
 	before := treeAt(t, original)
 	out, err := runCommand(t, t.Context(), "restore", snap, "--no-start")
-	if err == nil || !strings.Contains(err.Error(), "this computer already has a CYFR, stopped, which Docker names cyfr-original") || !strings.Contains(err.Error(), "nothing was changed") {
+	if err == nil || !strings.Contains(err.Error(), "this computer already has a CYFR, stopped, which Docker calls cyfr-original") || !strings.Contains(err.Error(), "nothing was changed") {
 		t.Fatalf("cyfr restore answered %v\n%s", err, out)
 	}
 	if after := treeAt(t, dir); !maps.Equal(after, mine) || len(docker.calls) != 0 || len(docker.marks) != 1 || !maps.Equal(treeAt(t, original), before) {

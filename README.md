@@ -96,7 +96,9 @@ A running CYFR is stopped for a few seconds while the link is made, so it asks f
 ssh -L 4000:127.0.0.1:4000 you@your-server
 ```
 
-Run that on your own computer, leave it open, and open the link in your browser there. With the private link you need none of this. If you chose an address for a browser, `cyfr up` prints the setup link at it too.
+Run that on your own computer, leave it open, and open the link in your browser there. With the private link you need none of this.
+
+If you chose an address for a browser, `cyfr up` prints the setup link at it too, for once that address answers.
 
 ### 4. Give Aqua a model
 
@@ -397,7 +399,7 @@ Each asks before it makes the change; `--yes` does not ask. Without a terminal `
 
 **The private link.** A computer behind a router usually has no address that others can reach. So CYFR and the CYFR app both connect out to a *relay*, a server that passes their traffic between them until they reach each other directly, or for as long as they cannot. The traffic is encrypted end to end: the relay sees who connects, from where and how much, never what is sent. Tailscale runs the relays, and promises neither their speed nor that they stay. CYFR gets their list from `tailcat.dev`, Tailscale's too, and goes by the last one it got where that does not answer.
 
-`cyfr access link show` prints the link. It begins with `cyfr://`, and you paste it in the app under **Add a CYFR**. It stays the same when CYFR restarts, updates, or moves to another machine. `cyfr access link rotate` makes a new one, and the old one leads nowhere any more. Whoever is let in stays let in: the computers that are connected are told the new link, and it says how many need it by hand.
+`cyfr access link show` prints the link. It begins with `cyfr://`, and you paste it in the app under **Add a CYFR**. It stays the same when CYFR restarts, updates, or moves to another machine. `cyfr access link rotate` makes a new one, and the old one leads nowhere any more. Whoever is let in stays let in: the computers that are connected are told the new link, and it says how many need it by hand. A computer that is off or locked is not told: unless it has another address of CYFR's, somebody sends it the new link. So do it while they are in use.
 
 By the private link, a new computer of somebody who is already in your CYFR can ask to be let in only during a ten-minute window. Under **Settings → Security** they press **Add another computer of yours** and then **Get a link**. An administrator can do it for them there, under **People**: **Let someone add a new computer**, then **Get a link**. On the server, `cyfr access link expect <their name>` (for example `alice`) prints the same link. They open it on that computer, and confirm it there with their passkey.
 
@@ -411,7 +413,7 @@ Choose a browser address once. Another one signs every browser out. Accounts and
 
 **A domain.** Point the domain's DNS at the server and open ports 80 and 443. Caddy gets the certificate. `CYFR_HTTP_PORT` and `CYFR_HTTPS_PORT` in `.env` move the ports on this machine. A public certificate is still issued only where the domain's own 80 and 443 reach them.
 
-**Your own proxy.** It runs on the same machine and forwards to `127.0.0.1:4001`, or where `--publish` says. Do not forward to CYFR's own port, `4000`: whoever it brings there can count as somebody at CYFR's own computer. It passes on `Host`, `X-Forwarded-For`, `X-Forwarded-Proto` and the WebSocket upgrade. Without `X-Forwarded-Proto`, or with `127.0.0.1:4001` as the `Host`, as nginx has it by itself, CYFR answers nobody who comes through it, and says so there and in `docker compose logs cyfrd`. Where the scheme or the port in `Host` is another than the browser has, nobody can sign in: the CYFR app then names both addresses, and the log the one CYFR was told. `--proxy-hops 1` says that CYFR believes this one proxy about who is calling. For nginx, `cyfr` prints the site with your address filled in and writes it to `nginx-site.conf` in CYFR's folder. It changes nothing of nginx. This is the site for `cyfr access browser proxy --domain cyfr.example.com:8443 --proxy-hops 1`:
+**Your own proxy.** It runs on the same machine and forwards to `127.0.0.1:4001`, or where `--publish` says. Do not forward to CYFR's own port, `4000`: whoever it brings there can count as somebody at CYFR's own computer. It passes on `Host`, `X-Forwarded-For`, `X-Forwarded-Proto` and the WebSocket upgrade. Without `X-Forwarded-Proto`, or with `127.0.0.1:4001` as the `Host`, as nginx has it by itself, CYFR answers nobody who comes through it, and says so there and in `docker compose logs cyfrd`. Where the scheme or the port in `Host` is another than the browser has, nobody can sign in: the CYFR app then names both addresses, and the log the one CYFR was told. `--proxy-hops 1` says that CYFR believes this one proxy about who is calling. For nginx, `cyfr` prints the site with your address filled in and writes it to `nginx-site.conf` in CYFR's folder. It changes nothing of nginx, and leaves that file as it is where you changed it. This is the site for `cyfr access browser proxy --domain cyfr.example.com:8443 --proxy-hops 1`:
 
 ```nginx
 map $http_upgrade $connection_upgrade {
@@ -550,7 +552,7 @@ Settings are lines of `.env` in CYFR's folder. Each start reads them, so change 
 - a restore that was cut short. Run the same `cyfr restore` again;
 - a damaged database. [Restore a backup](#backup-and-restore).
 
-`cyfr` ends with status 0 when it is done and 1 when it failed. Status 3 is for a CYFR that started, but on this machine only, because Tailscale is not ready. Status 4 is for a CYFR that runs while its Locus did not start completely, so that reagents, programs or builds cannot run: `cyfr up` says which and why, and `cyfr access status` says it again. Status 130 means you interrupted a question.
+`cyfr` ends with status 0 when it is done and 1 when it failed. Status 3 is for a CYFR that started, but that Tailscale does not serve, because it is not ready. Status 4 is for a CYFR that runs while its Locus did not start completely, so that reagents, programs or builds cannot run: `cyfr up` says which and why, and `cyfr access status` says it again. Status 130 means you interrupted a question.
 
 ### Backup and restore
 

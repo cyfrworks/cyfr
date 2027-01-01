@@ -761,7 +761,7 @@ func TestAFirstRunBesideAnotherCYFRWritesNothing(t *testing.T) {
 			name, want string
 			docker     func(s *updateScenario)
 		}{
-			{"another CYFR", "CYFR was not set up in {absent}: this computer already has a CYFR, in /home/ada/walk3, and one computer holds one CYFR. A cyfr command acts on that CYFR with CYFR_FOLDER set to /home/ada/walk3", func(s *updateScenario) {
+			{"another CYFR", "CYFR was not set up in {absent}: this computer already has a CYFR, in /home/ada/walk3, and one computer holds one CYFR. To use that one, set CYFR_FOLDER to /home/ada/walk3", func(s *updateScenario) {
 				var ids, networks strings.Builder
 				for i, n := range anotherCYFRs {
 					fmt.Fprintf(&ids, "n%d\n", i)
@@ -771,7 +771,7 @@ func TestAFirstRunBesideAnotherCYFRWritesNothing(t *testing.T) {
 				s.answer("network-inspect.out", networks.String())
 				s.answer("working-dir.out", `["/home/ada/walk3"]`+"\n")
 			}},
-			{"Docker not answering", "Docker could not be asked whether this computer holds another CYFR (Cannot connect to the Docker daemon. Is the docker daemon running?), so CYFR was not set up in {absent}", func(s *updateScenario) {
+			{"Docker not answering", "Docker could not say whether this computer has another CYFR (Cannot connect to the Docker daemon. Is the docker daemon running?), so CYFR was not set up in {absent}", func(s *updateScenario) {
 				s.answer("network-ls-com.docker.compose.network.err", "Cannot connect to the Docker daemon. Is the docker daemon running?\n")
 				s.answer("network-ls-com.docker.compose.network.exit", "1")
 			}},

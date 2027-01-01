@@ -16,7 +16,8 @@ import (
 // Target is the browser address a person asks for, with proxy the trust
 // in its forwarded headers they state with it (Hops, as
 // CYFR_TRUSTED_PROXY_HOPS holds it), and the link: "on" or "off", or ""
-// to keep the one the current settings hold.
+// to keep the one the current settings hold. One of the link alone names no
+// browser (LinkTarget).
 type Target struct {
 	Browser, Domain, ACMEEmail, Publish string
 	Hops                                string
@@ -27,8 +28,10 @@ type Target struct {
 // loopback listener's port, where the proxy listener is published when
 // .env has proxy, whether .env states whose forwarded headers the proxy
 // listener trusts (proxyTrust; TrustErr is its refusal of any other trust
-// .env states), and whether the link is on.
+// .env states), and whether the link is on. Head is the one .env holds, which
+// a change of the link alone keeps.
 type Current struct {
+	Head     Head
 	Port     int
 	Publish  string
 	Trusted  bool
@@ -80,7 +83,7 @@ var emailLocal = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,64}$`)
 
 const (
 	domainRule      = "a domain is two or more labels of letters, digits and hyphens, and not localhost, an IP address or a ts.net name"
-	proxyDomainRule = domainRule + ", with :<port> after it when your proxy serves another port than 443, as the browser's address shows it"
+	proxyDomainRule = domainRule + ", with :<port> after it if your proxy serves another port than 443, as the browser shows it"
 	tailnetNameRule = "a tailnet machine name is <machine>.<tailnet>.ts.net"
 	emailRule       = "an email address is a name of letters, digits, dots, plus signs, hyphens and underscores, then @ and a domain"
 )
@@ -97,29 +100,26 @@ var optionKinds = []struct {
 	{"--proxy-hops", []string{BrowserProxy}, func(t Target) string { return strings.TrimSpace(t.Hops) }},
 }
 
-// Kept is the target that derives h's browser address again with the
-// link set to link ("on" or "off"): a change of the link alone. A tailnet
-// head's machine is the join's or the running machine's, as Derive takes
-// it.
-func Kept(h Head, link string) Target {
-	t := Target{Browser: h.Browser, ACMEEmail: h.ACMEEmail, Publish: h.Publish, Link: link}
-	if (h.Browser == BrowserDomain || h.Browser == BrowserProxy) && h.PublicURL != "" {
-		t.Domain = h.Host
-	}
-	return t
-}
+// LinkTarget is the target of a change of the link alone, to link ("on" or
+// "off"): the browser address stays as .env holds it, whatever Tailscale calls
+// this machine now and whether or not it is joined.
+func LinkTarget(link string) Target { return Target{Link: link} }
+
+// isLinkAlone is whether t asks for no browser address, but for the link.
+func (t Target) isLinkAlone() bool { return t.Browser == "" && t.Link != "" }
 
 // Derive is the head a target makes from the current settings and, for
 // tailnet, the join record, with the .env change that writes it. A domain
 // is read without case; every other input is taken as given. An input that
-// is not UTF-8 is refused first, by the name it would be written under.
+// is not UTF-8 is refused first, by the name it would be written under. A change
+// of the link alone is cur's own head with the link so, and states no trust.
 func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 	if key := unreadableInput(t, join); key != "" {
 		return Derivation{}, refuse("access_setting_invalid", map[string]string{"key": key})
 	}
 	domain := strings.ToLower(strings.TrimSpace(t.Domain))
 	email := strings.TrimSpace(t.ACMEEmail)
-	if !slices.Contains(Browsers, t.Browser) {
+	if !t.isLinkAlone() && !slices.Contains(Browsers, t.Browser) {
 		return Derivation{}, refuse("access_unknown_browser", map[string]string{"value": t.Browser})
 	}
 	if cur.Port < 1 || cur.Port > 65535 {
@@ -132,6 +132,11 @@ func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 		on = t.Link == LinkOn
 	default:
 		return Derivation{}, settingInvalid("CYFR_LINK", t.Link)
+	}
+	if t.isLinkAlone() {
+		h := cur.Head
+		h.Profiles = Profiles(h.Browser, on)
+		return derivationOf(h), nil
 	}
 	// A trust every start would refuse is refused before .env is written,
 	// whether or not the stack runs, unless the target states the one
@@ -196,14 +201,7 @@ func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 	}
 	h.Profiles = Profiles(h.Browser, on)
 
-	d := Derivation{Head: h, Assignments: map[string]string{}, Removals: []string{}}
-	for _, k := range envKeys {
-		if v := k.value(h); v != "" {
-			d.Assignments[k.name] = v
-		} else {
-			d.Removals = append(d.Removals, k.name)
-		}
-	}
+	d := derivationOf(h)
 	if stated {
 		if hops != "1" {
 			return Derivation{}, invalid(t.Hops, "proxy_hops", hopsRule)
@@ -215,7 +213,20 @@ func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 	return d, nil
 }
 
-const hopsRule = "1, your own proxy alone: CYFR believes the one proxy that calls it about who is calling, and no other"
+// derivationOf is h with the .env change that writes it.
+func derivationOf(h Head) Derivation {
+	d := Derivation{Head: h, Assignments: map[string]string{}, Removals: []string{}}
+	for _, k := range envKeys {
+		if v := k.value(h); v != "" {
+			d.Assignments[k.name] = v
+		} else {
+			d.Removals = append(d.Removals, k.name)
+		}
+	}
+	return d
+}
+
+const hopsRule = "1, your own proxy: CYFR trusts only that one to say who is calling"
 
 func invalid(input, kind, rule string) *Refusal {
 	return refuse("access_invalid", map[string]string{"input": input, "kind": kind, "rule": rule})

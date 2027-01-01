@@ -423,7 +423,7 @@ func TestTakerRetriesALockADeadHolderStillHolds(t *testing.T) {
 	started = time.Now()
 	_, err = other.Lock("next")
 	var refused *ErrBusy
-	if !errors.As(err, &refused) || refused.Holder != "a process that wrote no holder record" || time.Since(started) < recordWait {
+	if !errors.As(err, &refused) || refused.Holder != "a cyfr command that did not say which" || time.Since(started) < recordWait {
 		t.Fatalf("the next taker answered %v after %v with the lock still held", err, time.Since(started))
 	}
 }

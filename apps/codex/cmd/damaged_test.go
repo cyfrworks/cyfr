@@ -504,7 +504,7 @@ func TestABackupWhoseStartDoesNotEndWell(t *testing.T) {
 	t.Run("a damaged database", func(t *testing.T) {
 		s := newUpdateScenario(t, shippedCompose(t), nil)
 		s.edit(databaseAt, sqliteBytes)
-		s.engine.startErr = errors.New("cyfr backup: the stack did not start: " + access.DatabaseUnread + " (cyfrd: " + unreadSaid + "), so it was stopped")
+		s.engine.startErr = errors.New("cyfr backup: CYFR did not start: " + access.DatabaseUnread + " (cyfrd: " + unreadSaid + "), so it was stopped")
 		out, err := s.backup()
 		if err == nil {
 			t.Fatalf("cyfr backup answered no failure\n%s", out)

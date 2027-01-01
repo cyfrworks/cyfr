@@ -368,7 +368,7 @@ func (e *Engine) checkEffective(h Head, content []byte) error {
 	reach := h
 	reach.Profiles = slices.DeleteFunc(slices.Clone(h.Profiles), func(p string) bool { return !slices.Contains(HeadProfiles(), p) })
 	if held.Digest() != reach.Digest() {
-		return fmt.Errorf("access: the stack's configuration starts cyfr reached as %s, not as %s", wordsText(e.describe(held)), wordsText(e.describe(h)))
+		return fmt.Errorf("access: docker compose would start CYFR reached as %s, and not as %s", wordsText(e.describe(held)), wordsText(e.describe(h)))
 	}
 	return checkPublished(c, held)
 }
@@ -436,7 +436,7 @@ func (p *provenance) load(path string) (map[string]any, error) {
 	}
 	var doc map[string]any
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return nil, fmt.Errorf("%s does not read as YAML, so cyfr cannot check it before compose reads it. Nothing started. Correct it", p.rel(path))
+		return nil, fmt.Errorf("%s is not valid YAML, so cyfr cannot check it. Nothing was started. Correct it", p.rel(path))
 	}
 	return doc, nil
 }
@@ -498,7 +498,7 @@ func (p *provenance) file(path string) error {
 // or one that interpolates a variable.
 func (p *provenance) local(from, name, what string) (string, error) {
 	if strings.Contains(name, "$") || strings.Contains(name, "://") || strings.HasPrefix(name, "git@") || strings.HasPrefix(name, "oci:") {
-		return "", fmt.Errorf("%s names %s %q, which cyfr cannot check before compose reads it. Nothing started. Name a local file in its place", p.rel(from), what, name)
+		return "", fmt.Errorf("%s names %s %q, which cyfr cannot check. Nothing was started. Name a local file instead", p.rel(from), what, name)
 	}
 	if filepath.IsAbs(name) {
 		return filepath.Clean(name), nil
