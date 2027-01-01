@@ -279,7 +279,7 @@ func nginxSite(h access.Head) string {
 // nginx.
 func sayNginxSite(out io.Writer, h access.Head) {
 	site := nginxSite(h)
-	fmt.Fprintln(out, "\nYour proxy passes on Host, X-Forwarded-For, X-Forwarded-Proto and the WebSocket upgrade. Without X-Forwarded-Proto CYFR answers nobody who comes through it. README.md has the lines for HAProxy, under \"Your own proxy\".")
+	fmt.Fprintln(out, "\nYour proxy passes on Host, X-Forwarded-For, X-Forwarded-Proto and the WebSocket upgrade. Without the Host a browser asked for, or X-Forwarded-Proto, CYFR answers nobody who comes through it. README.md has the lines for HAProxy, under \"Your own proxy\".")
 	fmt.Fprintf(out, "\nIf your proxy is nginx, this site serves CYFR. Name your certificate's own files on its two ssl_certificate lines:\n\n%s\n", site)
 	path := nginxSiteFile
 	if dir, err := os.Getwd(); err == nil {
@@ -344,6 +344,8 @@ var proxyClient *http.Client
 func proxyFault(ctx context.Context, home string) string {
 	if _, err := loginpage.Read(ctx, proxyClient, home); errors.Is(err, loginpage.ErrSchemeUnsaid) {
 		return fmt.Sprintf("Your proxy brings %s to CYFR and does not say by which scheme, so CYFR answers nobody there. It must pass X-Forwarded-Proto, as the site above does.", home)
+	} else if errors.Is(err, loginpage.ErrHostUnsaid) {
+		return fmt.Sprintf("Your proxy brings %s to CYFR and writes its own way there as the Host, so CYFR answers nobody it brings. It must pass the Host that a browser asked for, as the site above does: nginx needs `proxy_set_header Host $http_host`.", home)
 	} else if err != nil {
 		why := err.Error()
 		var request *url.Error

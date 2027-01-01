@@ -24,7 +24,8 @@ type loginDirectory struct {
 	Attribute string `json:"attribute"`
 	Unsaid    struct {
 		Status int    `json:"status"`
-		Reason string `json:"reason"`
+		Scheme string `json:"scheme"`
+		Host   string `json:"host"`
 	} `json:"unsaid"`
 	Pages []struct {
 		Name      string `json:"name"`
@@ -140,19 +141,21 @@ func TestReadRefuses(t *testing.T) {
 	}
 }
 
-// A CYFR whose proxy does not say the scheme is told from any other page that
-// does not come, by the refusal the vectors give it.
-func TestReadTellsAProxyThatSaysNoScheme(t *testing.T) {
-	v := readLoginDirectory(t)
+// A CYFR whose proxy leaves out the scheme or the host is told from any other
+// page that does not come, by the refusals the vectors give them.
+func TestReadTellsWhatAProxyLeavesOut(t *testing.T) {
+	v := readLoginDirectory(t).Unsaid
+	refusal := func(reason string) string { return `{"class":"unavailable","reason":"` + reason + `"}` }
 	for name, c := range map[string]struct {
 		status int
 		body   string
-		unsaid bool
+		told   error
 	}{
-		"the refusal":        {v.Unsaid.Status, `{"class":"unavailable","reason":"` + v.Unsaid.Reason + `"}`, true},
-		"another refusal":    {v.Unsaid.Status, `{"class":"unavailable","reason":"busy"}`, false},
-		"another status":     {http.StatusForbidden, `{"reason":"` + v.Unsaid.Reason + `"}`, false},
-		"a proxy's own page": {v.Unsaid.Status, "<h1>" + v.Unsaid.Reason + "</h1>", false},
+		"the scheme":         {v.Status, refusal(v.Scheme), ErrSchemeUnsaid},
+		"the host":           {v.Status, refusal(v.Host), ErrHostUnsaid},
+		"another refusal":    {v.Status, refusal("busy"), nil},
+		"another status":     {http.StatusForbidden, refusal(v.Scheme), nil},
+		"a proxy's own page": {v.Status, "<h1>" + v.Scheme + "</h1>", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -160,8 +163,11 @@ func TestReadTellsAProxyThatSaysNoScheme(t *testing.T) {
 				_, _ = w.Write([]byte(c.body))
 			}))
 			defer srv.Close()
-			if _, err := Read(context.Background(), nil, srv.URL); err == nil || errors.Is(err, ErrSchemeUnsaid) != c.unsaid {
-				t.Fatalf("got %v; want it told apart: %v", err, c.unsaid)
+			_, err := Read(context.Background(), nil, srv.URL)
+			for _, left := range []error{ErrSchemeUnsaid, ErrHostUnsaid} {
+				if err == nil || errors.Is(err, left) != (left == c.told) {
+					t.Fatalf("got %v; want %v", err, c.told)
+				}
 			}
 		})
 	}

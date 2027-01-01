@@ -19,13 +19,13 @@ use bridge_telegram::Telegram;
 use bridge_whatsapp::WhatsApp;
 use canvas::Canvas;
 use compendium::{Compendium, Shipped};
-use emissary::{Emissary, Release, ShellBundle, Site};
+use emissary::{Emissary, Release, ShellBundle, Site, Unsaid};
 use opus::ports::{BuildClient, DefinitionTable, ToolTable};
 use opus::{EgressPolicy, Loci, LocusClient, LocusEndpoint, LocusPlaces, Opus};
 use prima::chat::{Base, ChatBridge};
 use prima::identity::grammar::Home as Address;
 use prima::task::{Exit, Tasks, Token};
-use prima::{Reason, Refusal};
+use prima::{Ingress, Reason, Refusal};
 use sanctum::{
     Custody, Followed, Foundation, Freshness, Notice, Opened, Ports, Sanctum, Unfollowed, Witness,
 };
@@ -34,7 +34,7 @@ use tokio::time::{Instant, sleep};
 
 use crate::admin::RELEASE;
 use crate::capture::CaptureBridge;
-use crate::description::{Blobs, Description};
+use crate::description::{At, Blobs, Description};
 use crate::directory::PinnedDirectory;
 use crate::fences::OwnersFences;
 use crate::files::PersonsFiles;
@@ -101,6 +101,10 @@ impl Prepared {
         let slack = at("slack", &None, bridge_slack::API)?;
         let outward = Arc::new(Outward::new(d.egress.clone())?);
         let hosts = d.listeners.iter().map(|it| (it.ingress, it.hosts.clone()));
+        let own_port = d.listeners.iter().find_map(|it| match &it.at {
+            At::Address(at) if it.ingress == Ingress::Proxy => Some(at.port()),
+            At::Address(_) | At::Socket(_) | At::Given(_) => None,
+        });
         Ok(Self {
             directory: PinnedDirectory::new(d.directory.clone(), &d.directory_roots)?,
             freshness: d.freshness,
@@ -114,6 +118,7 @@ impl Prepared {
             ],
             site: Site {
                 hosts: hosts.collect(),
+                own_port,
                 of_a_peer: d.limits.of_a_peer,
                 directory: d.directory.as_str().to_owned(),
                 shell: shell.map_err(|why| wrong("prism", &why))?,
@@ -390,21 +395,35 @@ async fn leaves(mut unsigned: watch::Receiver<Vec<Address>>, token: Token) -> Ex
     }
 }
 
-/// Says once that a proxy brought what it does not say the scheme of, which is
-/// answered nothing, and what its operator does about it.
-async fn unsaid(mut is_unsaid: watch::Receiver<bool>, token: Token) -> Exit {
-    let found = tokio::select! {
-        () = token.cancelled() => return Exit::Done,
-        found = is_unsaid.wait_for(|it| *it) => found.is_ok(),
-    };
-    if found {
-        eprintln!(
-            "cyfrd: a proxy brought a request that does not say once in X-Forwarded-Proto whether \
-             it came by http or https. Nothing that comes so is answered. CYFR's README has the \
-             lines for the proxy, under \"Your own proxy\""
-        );
+/// Says what the proxy in front leaves out, for which nobody it brings is
+/// answered, each once, and what its operator does about it.
+async fn unsaid(mut unsaid: watch::Receiver<BTreeSet<Unsaid>>, token: Token) -> Exit {
+    let mut said = BTreeSet::new();
+    loop {
+        let known = unsaid.borrow_and_update().clone();
+        for lacks in known.difference(&said) {
+            let what = match lacks {
+                Unsaid::Host => {
+                    "writes where it goes to as the Host, and not the one that a browser asked \
+                     for: nginx needs `proxy_set_header Host $http_host`"
+                }
+                Unsaid::Scheme => {
+                    "does not say once in X-Forwarded-Proto whether a browser came by http or https"
+                }
+            };
+            eprintln!(
+                "cyfrd: a proxy brought a request and {what}. Nothing that comes so is answered. \
+                 CYFR's README has the lines for the proxy, under \"Your own proxy\""
+            );
+        }
+        said = known;
+        tokio::select! {
+            () = token.cancelled() => return Exit::Done,
+            changed = unsaid.changed() => if changed.is_err() {
+                return Exit::Done;
+            }
+        }
     }
-    Exit::Done
 }
 
 /// A line for each reason that `now` counts twice as many turns by as were told
@@ -652,10 +671,8 @@ impl Home {
             .run("unexplained", work(unexplained, explains));
         let unsigned = self.emissary.unsigned();
         self.scopes.files.run("unsigned", work(unsigned, leaves));
-        let is_unsaid = self.emissary.is_scheme_unsaid();
-        self.scopes
-            .files
-            .run("scheme-unsaid", work(is_unsaid, unsaid));
+        let left_out = self.emissary.unsaid();
+        self.scopes.files.run("unsaid", work(left_out, unsaid));
         let given_up = (self.sanctum.store().clone(), self.given_up.clone(), dumps);
         self.scopes.files.run("given-up", work(given_up, tells));
         let emissary = self.emissary.clone();

@@ -32,6 +32,7 @@ mod telemetry;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 
+use std::collections::BTreeSet;
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -52,7 +53,7 @@ use tokio::sync::watch;
 
 pub use places::{Place, Places};
 pub use shell::{InvalidBundle, ShellBundle};
-use site::{ANOTHER_HOST, Reached, SCHEME_UNSAID};
+use site::{ANOTHER_HOST, HOST_UNSAID, Reached, SCHEME_UNSAID};
 pub use site::{Dials, Site};
 pub use socket::MAX_SYNC_FRAME_BYTES;
 
@@ -102,8 +103,18 @@ struct Home {
     /// without an answer, one for each name and scheme: the port of one is
     /// whoever asks to say.
     unsigned: watch::Sender<Vec<Address>>,
-    /// Whether anybody came through a proxy that does not say by which scheme.
-    is_scheme_unsaid: watch::Sender<bool>,
+    /// What the proxy in front left out of a request, so that it was answered
+    /// nothing.
+    unsaid: watch::Sender<BTreeSet<Unsaid>>,
+}
+
+/// What an operator's proxy has to pass on, and did not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Unsaid {
+    /// The host that a browser asked for.
+    Host,
+    /// Whether it came by `http` or by `https`.
+    Scheme,
 }
 
 /// One connection, socket or chat, for as long as this is kept.
@@ -169,9 +180,13 @@ impl Home {
             Ingress::Loopback | Ingress::Proxy | Ingress::HomeSocket => None,
         };
         let reached = self.site.reached(ingress, own.as_deref(), target, headers);
-        if reached == Err(SCHEME_UNSAID) {
-            let told = |known: &mut bool| !std::mem::replace(known, true);
-            self.is_scheme_unsaid.send_if_modified(told);
+        let unsaid = match &reached {
+            Err(why) if *why == HOST_UNSAID => Some(Unsaid::Host),
+            Err(why) if *why == SCHEME_UNSAID => Some(Unsaid::Scheme),
+            Ok(_) | Err(_) => None,
+        };
+        if let Some(unsaid) = unsaid {
+            self.unsaid.send_if_modified(|known| known.insert(unsaid));
         }
         reached
     }
@@ -213,7 +228,7 @@ impl Emissary {
             strangers: places::Strangers::of(of_a_peer),
             counts: telemetry::Counts::default(),
             unsigned: watch::Sender::default(),
-            is_scheme_unsaid: watch::Sender::default(),
+            unsaid: watch::Sender::default(),
         });
         let chat = Arc::new(chat::Gateway::new(home.clone(), bridges));
         Self { home, chat }
@@ -263,10 +278,10 @@ impl Emissary {
         self.home.unsigned.subscribe()
     }
 
-    /// Whether anybody came through a proxy that does not say by which scheme, and
-    /// was answered nothing for it, since this opening began.
-    pub fn is_scheme_unsaid(&self) -> watch::Receiver<bool> {
-        self.home.is_scheme_unsaid.subscribe()
+    /// What the proxy in front left out of whatever it brought since this opening
+    /// began, for which nobody was answered.
+    pub fn unsaid(&self) -> watch::Receiver<BTreeSet<Unsaid>> {
+        self.home.unsaid.subscribe()
     }
 
     /// Carries every paired chat, until the home takes nothing new. `cyfrd`

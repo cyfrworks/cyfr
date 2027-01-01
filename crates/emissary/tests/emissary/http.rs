@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use emissary::testkit::prism;
-use emissary::{Emissary, ShellBundle};
+use emissary::{Emissary, ShellBundle, Unsaid};
 use prima::testkit::contracts_json;
 use prima::{AcceptedIngress, Ingress, Peer};
 use serde::Deserialize;
@@ -743,7 +743,7 @@ async fn a_browser_that_came_by_tls_is_kept_to_it() {
         // A listener that believes nobody about how a request came.
         (Ingress::Loopback, "localhost", 200),
         // This machine's own names, to which nobody comes through a proxy.
-        (Ingress::Proxy, "home.localhost", 421),
+        (Ingress::Proxy, "home.localhost:4000", 421),
         (Ingress::Proxy, "127.0.0.1:4000", 421),
         // No name of the home's there.
         (Ingress::HomeSocket, "proxied.example", 421),
@@ -761,46 +761,71 @@ async fn a_browser_that_came_by_tls_is_kept_to_it() {
     }
 }
 
-/// A proxy that does not say by which scheme a browser came serves nobody at the
-/// name it is for, whatever is asked, and whoever runs it reads there and in the
-/// home's log what is missing. At the computer's own names nothing stands between.
+/// A proxy that leaves out by which scheme a browser came, or for which host,
+/// serves nobody, whatever is asked, and whoever runs it reads there and in the
+/// home's log what is missing. nginx writes where it goes to as the host until it
+/// is told otherwise. At the computer's own names and port nothing stands between.
 #[tokio::test]
-async fn a_proxy_that_says_no_scheme_serves_nobody_and_its_operator_is_told() {
+async fn a_proxy_that_leaves_out_what_it_was_asked_serves_nobody_and_its_operator_is_told() {
+    const FROM: [&str; 2] = ["x-forwarded-for", "203.0.113.9"];
+    const HTTPS: [&str; 2] = ["x-forwarded-proto", "https"];
+    const FTP: [&str; 2] = ["x-forwarded-proto", "ftp"];
     let house = House::new();
-    let said = prima::testkit::vectors("login_directory").section("unsaid");
-    let reason = said["reason"].as_str().unwrap();
-    let mut is_unsaid = house.emissary.is_scheme_unsaid();
-    for host in ["127.0.0.1:4000", "home.localhost"] {
+    let answers = prima::testkit::vectors("login_directory").section("unsaid");
+    let mut unsaid = house.emissary.unsaid();
+    for host in ["127.0.0.1:4000", "home.localhost:4000"] {
         let here = house.asks(Ingress::Proxy, Ask::get("/login").host(host));
         assert_eq!(here.await.status, 200, "{host}");
     }
     let elsewhere = Ask::get("/login").host("evil.example");
     assert_eq!(house.asks(Ingress::Proxy, elsewhere).await.status, 421);
-    assert!(!is_unsaid.has_changed().unwrap(), "no proxy of its own yet");
+    assert!(
+        !unsaid.has_changed().unwrap(),
+        "it brought nothing of that yet"
+    );
 
-    let from = ("x-forwarded-for", "203.0.113.9");
-    for ask in [
+    let asks = [
         Ask::get("/login"),
         Ask::get("/sync"),
         Ask::get("/nothing/is/here"),
         Ask::post("/auth/sign-in", &json!({})),
         Ask::post("/api/v2/call/athanor.get", &json!({})),
-        Ask::get("/login").header("x-forwarded-proto", "ftp"),
+    ];
+    for (left_out, lacks, names, host, said) in [
+        (
+            Unsaid::Scheme,
+            "scheme",
+            "X-Forwarded-Proto",
+            "proxied.example",
+            [vec![], vec![FROM], vec![FROM, FTP]],
+        ),
+        (
+            Unsaid::Host,
+            "host",
+            "proxy_set_header Host $http_host",
+            "127.0.0.1:4001",
+            [vec![], vec![HTTPS], vec![FROM, HTTPS]],
+        ),
     ] {
-        let ask = ask.host("proxied.example").header(from.0, from.1);
-        let reply = house.asks(Ingress::Proxy, ask).await;
-        assert_eq!(json!(reply.status), said["status"]);
-        assert_eq!(reply.why(), refused("unavailable", reason));
-        let message = reply.json()["message"].as_str().unwrap().to_owned();
-        assert!(message.contains("X-Forwarded-Proto"), "{message}");
-        assert!(message.contains("README"), "{message}");
+        for said in said {
+            for ask in asks.clone() {
+                let add = |ask: Ask, [name, value]: &[&str; 2]| ask.header(name, value);
+                let ask = said.iter().fold(ask.host(host), add);
+                let reply = house.asks(Ingress::Proxy, ask).await;
+                assert_eq!(json!(reply.status), answers["status"], "{host} {said:?}");
+                let reason = answers[lacks].as_str().unwrap();
+                assert_eq!(reply.why(), refused("unavailable", reason));
+                let message = reply.json()["message"].as_str().unwrap().to_owned();
+                assert!(message.contains(names) && message.contains("README"));
+            }
+        }
+        // It is told of once.
+        assert!(unsaid.has_changed().unwrap());
+        assert!(unsaid.borrow_and_update().contains(&left_out));
+        let again = Ask::get("/").host(host);
+        assert_eq!(house.asks(Ingress::Proxy, again).await.status, 503);
+        assert!(!unsaid.has_changed().unwrap());
     }
-    assert!(is_unsaid.has_changed().unwrap());
-    assert!(*is_unsaid.borrow_and_update());
-    // It is told of once.
-    let again = Ask::get("/").host("proxied.example");
-    assert_eq!(house.asks(Ingress::Proxy, again).await.status, 503);
-    assert!(!is_unsaid.has_changed().unwrap());
 }
 
 /// What ends TLS on a machine of a home's own says the same in the home's
