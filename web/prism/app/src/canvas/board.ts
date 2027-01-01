@@ -11,7 +11,7 @@
 
 import type { Appearance } from "../appearance.ts";
 import { type TileView, type Tiles, tileView } from "../tiles.ts";
-import { type View, button, el, floating, focuses } from "../dom.ts";
+import { type View, button, el, floating, focuses, sayings } from "../dom.ts";
 import type { Posture } from "../layout.ts";
 import { symbol } from "../icons.ts";
 import type { Asks } from "../markdown.ts";
@@ -202,6 +202,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const seldom = looks as HTMLElement[];
   const spare = el("div", { class: "form-panel" });
   const summary = el("summary", { title: shared ? "Zoom and follow" : "Zoom" }, el("span", {}, "More"), symbol("down"));
+  /** What is said of the menu besides its name. */
+  const besides = sayings();
   const more = floating(el("details", { class: "cv-more", hidden: "" }, summary, spare));
   /** Where the bar stood when it was last found too full for one line: it is tried anew once it stands elsewhere. */
   let fullAt: string | undefined;
@@ -457,7 +459,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
 
   /** Begins the reading again, where it ended and nothing reads it. */
   const again = button("Read it again", () => store.open(), { class: "cv-again", hidden: "" });
-  const element = el("section", { class: "cv", "aria-label": "Canvas" }, bar, el("div", { class: "cv-banner" }, trouble, again), notices, body, outline.element);
+  const element = el("section", { class: "cv", "aria-label": "Canvas" }, bar, el("div", { class: "cv-banner" }, trouble, again), notices, body, outline.element, besides.element);
 
   // ── what is picked out ───────────────────────────────────────
 
@@ -1333,8 +1335,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     presence.followed = follow.checked;
     // Nobody shows where they look without seeing that they do, also while the key for it is in the menu.
     summary.toggleAttribute("data-followed", follow.checked);
-    if (follow.checked) summary.setAttribute("aria-description", "Others follow where you look");
-    else summary.removeAttribute("aria-description");
+    besides.of(summary, follow.checked && "Others follow where you look");
     tell();
   });
 
