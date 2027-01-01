@@ -38,6 +38,7 @@ jobs:
         run: |
           sudo apt-get update -q; sudo apt-get install -y -q $(grep -v '^#' apps/prism/webview-packages.txt)
           sudo sysctl --quiet kernel.apparmor_restrict_unprivileged_userns=0
+          npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
       - run: |
           set +e; set +o pipefail
           M=apps/prism/Cargo.toml; A="what CYFR asks takes nothing from who goes elsewhere while it is made"; Q="what waits comes by a press on an application that was made behind"
