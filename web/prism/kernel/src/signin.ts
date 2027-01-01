@@ -60,6 +60,10 @@ const TOUCHES: Record<Touch, (accounts: string) => [title: string, says: string]
   only: (accounts) => ["Use your passkey", `This computer asks for your ${accounts} passkey.`],
   second: () => ["Once more: this lets this computer into your account", "Use the same passkey again."],
 };
+/** What it says to them of the link that brought them: it has its place once they are signed in. */
+const LINK_LATER = "Were you sent a link? Sign in first. You paste it on the next page.";
+/** The same where they pressed it, and it waits here for them. */
+const LINK_KEPT = "Your link is waiting. Sign in first, then you can add that CYFR.";
 /** What begins a sign-in is called: with whose account, where this app has one that holds a name. */
 const signsIn = (its?: AccountFace): string => (its?.name ? `Sign in as @${its.name}` : "Sign in");
 
@@ -91,7 +95,8 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
     case "start": {
       const says = page.passkey ? `This computer asks for your ${page.accounts} passkey. If it is new to your account, it asks twice.` : `Your browser opens at ${page.accounts}. Sign in there with your passkey, and you come back here.`;
       const newcomer = page.account ? [] : [el("p", {}, page.passkey ? NEWCOMER_HERE : NEWCOMER)];
-      return void form.ask("Sign in to CYFR", says, [...newcomer, ...(page.passkey ? [browser()] : []), ...held(page)], () => act({ start: {} }), { sends: signsIn(page.account), closes: "Close", onward: true });
+      const link = page.offered ? [el("p", {}, LINK_KEPT)] : page.account ? [] : [el("p", {}, LINK_LATER)];
+      return void form.ask("Sign in to CYFR", says, [...newcomer, ...link, ...(page.passkey ? [browser()] : []), ...held(page)], () => act({ start: {} }), { sends: signsIn(page.account), closes: "Close", onward: true });
     }
     case "failed":
       return void form.ask("You are not signed in", FAILED[page.why], [...(page.passkey ? [browser()] : []), ...held(page)], () => act({ start: {} }), { sends: "Try again", closes: "Close", onward: true });

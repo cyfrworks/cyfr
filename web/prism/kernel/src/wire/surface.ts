@@ -73,8 +73,8 @@ export type HostPage =
   | { page: "update"; step: "fetched"; newer: string; command: string; copied?: true }
   /** `offered` is a link that was pressed elsewhere, which stands in the field and is sent by nobody but its person. `adding` is the home that is gone to from this page, where there is one, with what came of the last try: nothing while there is nothing to say of it yet, and no home before it is known where a link leads. `origin` is where it has this computer wait, where that is another address of its than `home`. `invited` where an invitation goes with what was given. With `passkey` the system asks for the passkey itself, and the browser is the other way. `confirms` is what it asks for now: the page is of that alone. */
   | { page: "homes"; homes: HomeRow[]; account?: AccountFace; adds?: true; adding?: { home?: string; name?: string; origin?: string; by_link?: true; invited?: true; note?: Note }; offered?: string; passkey?: true; confirms?: LetsIn }
-  /** `account` is the one this app has, where it has one, and `others` that CYFRs of any other are kept. With `passkey` the system asks for the passkey itself, and the browser is the other way. */
-  | { page: "sign_in"; step: "start"; accounts: string; passkey?: true; account?: AccountFace; others?: true }
+  /** `account` is the one this app has, where it has one, and `others` that CYFRs of any other are kept. `offered` says that a link was pressed elsewhere, which is kept until they are signed in. With `passkey` the system asks for the passkey itself, and the browser is the other way. */
+  | { page: "sign_in"; step: "start"; accounts: string; passkey?: true; account?: AccountFace; others?: true; offered?: true }
   | { page: "sign_in"; step: "passkey"; accounts: string; touch: Touch }
   /** `instead` where the system had no passkey to give. */
   | { page: "sign_in"; step: "waiting"; accounts: string; instead?: true }

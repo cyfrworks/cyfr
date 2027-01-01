@@ -461,7 +461,9 @@ async fn a_device_waits_for_its_person_and_is_let_in_with_a_certificate() {
     assert_eq!(person_of(&device), person_of(&me));
     assert!(device.session().is_none() && home.acts(&device).await);
     assert_eq!(home.asking_devices(&me).await, json!([]));
-    let mine = json!([{ "at": now, "device": kid, "name": LAPTOP, "state": "admitted" }]);
+    let mine = json!([{
+        "at": now, "device": kid, "here_at": now, "name": LAPTOP, "state": "admitted",
+    }]);
     assert_eq!(home.listed(&me).await["devices"], mine);
 
     // It connects again under that certificate, and no longer than it lasts.
@@ -643,7 +645,9 @@ async fn a_device_that_is_refused_asks_nobody_again_and_is_let_in_where_it_waits
     assert_eq!(waits.message, told);
 
     let at = home.clock.now().0;
-    let mine = json!([{ "at": at, "device": kid, "name": LAPTOP, "state": "removed" }]);
+    let mine = json!([{
+        "at": at, "device": kid, "here_at": at, "name": LAPTOP, "state": "removed",
+    }]);
     let mut heard = home.sanctum.store().signal(DEVICES);
     heard.mark_unchanged();
     for name in ["another", LAPTOP] {
@@ -1366,6 +1370,42 @@ async fn the_last_channel_of_a_device_ends_what_it_unlocked_as_it_closes() {
     assert!(home.acts(&me).await);
 }
 
+/// By when each was last here a person tells two devices of one name apart. One
+/// that is connected is here now.
+#[tokio::test]
+async fn a_device_was_last_here_as_its_last_channel_closed() {
+    let alice = alice();
+    let opens = |folder| home_with(Some(folder), Directory::holding(&[&alice]), &[]);
+    let home = opens(Folder::new());
+    let me = home.alice().await;
+    let devices = home.sanctum.devices();
+    let came = home.clock.now().0;
+    let one = home.lets_device_in(&alice).await;
+    let certificate = certificate_of(&one);
+    let two = home.connects(&alice, ORIGIN, &certificate).await.unwrap();
+    let says = async || {
+        let listed = home.listed(&me).await;
+        let device = &listed["devices"][0];
+        [&device["at"], &device["here_at"]].map(|at| at.as_u64().unwrap())
+    };
+    home.clock.advance_ms(MINUTE_MS);
+    assert_eq!(says().await, [came, came + MINUTE_MS]);
+    devices.closed(&one.caller).await.unwrap();
+    home.clock.advance_ms(MINUTE_MS);
+    assert_eq!(says().await, [came, came + 2 * MINUTE_MS]);
+    devices.closed(&two.caller).await.unwrap();
+    home.clock.advance_ms(MINUTE_MS);
+    assert_eq!(says().await, [came, came + 2 * MINUTE_MS]);
+
+    // It connects, and the home goes without hearing that it left.
+    drop(home.connects(&alice, ORIGIN, &certificate).await.unwrap());
+    home.clock.advance_ms(MINUTE_MS);
+    let home = opens(super::restore::closed(home).await);
+    let me = home.alice().await;
+    let listed = home.listed(&me).await;
+    assert_eq!(listed["devices"][0]["here_at"], came + 3 * MINUTE_MS);
+}
+
 #[tokio::test]
 async fn a_person_sees_their_own_sessions_and_ends_the_one_they_are_in() {
     let home = home_of_both();
@@ -1389,7 +1429,9 @@ async fn a_person_sees_their_own_sessions_and_ends_the_one_they_are_in() {
     };
     let mut by_device = said(&unlocked.caller, now, false);
     by_device["device"] = json!(kid);
-    let device = json!({ "at": now, "device": kid, "name": LAPTOP, "state": "admitted" });
+    let device = json!({
+        "at": now, "device": kid, "here_at": now, "name": LAPTOP, "state": "admitted",
+    });
     let listed = json!({
         "devices": [device],
         "more": false,

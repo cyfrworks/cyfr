@@ -96,6 +96,7 @@ button.approve:disabled:not([aria-busy]) { border-color: var(--border-default); 
 :is(input, select, textarea):focus-visible { outline: 2px solid transparent; outline-offset: 0; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent); }
 input[aria-invalid="true"]:focus-visible { border-color: var(--status-bad); }
 .status { min-height: 1.45em; margin: 8px 0 0; }
+.answers button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .answers .status { flex-basis: 100%; margin: 0; }
 /* While it says nothing it has no room and leaves no gap among the answers, and is there for whoever hears it speak. */
 .answers .status:empty { position: absolute; min-height: 0; }
@@ -185,7 +186,8 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 .bust { display: grid; place-items: end center; width: 72px; height: 72px; overflow: hidden; border: 1px solid var(--border-default); border-radius: 20px; background: var(--surface-raised); }
 .bust svg { display: block; width: 74px; height: 74px; }
 /* As whom a page is, said before anything else on it. */
-.whom { margin: 0 0 6px; color: var(--ink-muted); font-size: 0.87rem; }
+.whom, .hint { margin: 0 0 6px; color: var(--ink-muted); font-size: 0.87rem; }
+.hint { margin: 14px 0 0; }
 /* What says that the app goes on by itself. */
 .goes-on { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--ink-secondary); }
 .medal { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 20px; }

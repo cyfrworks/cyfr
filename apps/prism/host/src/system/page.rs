@@ -232,7 +232,8 @@ pub enum SignInPage {
     /// `accounts` is the host of the account pages, `account` the one this app
     /// has, where it has one, and `others` whether homes are kept of any other.
     /// It begins in the browser, or by a `passkey` that the system asks for, and
-    /// then the browser is the other way.
+    /// then the browser is the other way. `offered` says that a link to a home was
+    /// pressed, which is kept until its person is signed in.
     Start {
         accounts: String,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -241,6 +242,8 @@ pub enum SignInPage {
         account: Option<AccountFace>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         others: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        offered: bool,
     },
     /// The system asks for the passkey of `accounts`, for this `touch`.
     Passkey {

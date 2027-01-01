@@ -28,9 +28,9 @@ use crate::way::leads_to_a_home;
 use crate::wire::Raw;
 
 /// What a step of `sign_in` is on the page, in an app that has homes of `others`
-/// than its account or not. A failure is said by its name: the page has the
-/// words.
-fn page_of(step: Step, sign_in: &SignIn, others: bool) -> SignInPage {
+/// than its account or not, and was `offered` a link that waits or not. A failure
+/// is said by its name: the page has the words.
+fn page_of(step: Step, sign_in: &SignIn, (others, offered): (bool, bool)) -> SignInPage {
     let (accounts, passkey) = (sign_in.accounts(), sign_in.has_passkeys());
     let account = sign_in.account().map(AccountFace::from);
     match step {
@@ -39,6 +39,7 @@ fn page_of(step: Step, sign_in: &SignIn, others: bool) -> SignInPage {
             passkey,
             account,
             others,
+            offered,
         },
         Step::Passkey(touch) => SignInPage::Passkey {
             accounts,
@@ -212,7 +213,8 @@ impl Homes {
             Some(_) => Step::Failed(Failure::LockUnwatched),
             None => self.step.clone(),
         };
-        Page::SignIn(page_of(step, &self.sign_in, self.kept.has_others()))
+        let kept = (self.kept.has_others(), self.offered.is_some());
+        Page::SignIn(page_of(step, &self.sign_in, kept))
     }
 
     /// What the sign-in says is to be done. The keys follow it whatever it
@@ -253,6 +255,15 @@ impl Homes {
                 signin::Act::Read(account) => acts.push(Act::Read(account)),
                 signin::Act::Append(account, entry) => acts.push(Act::Append(account, entry)),
             }
+        }
+    }
+
+    /// The page of the sign-in follows what there is to say on it, where it is
+    /// open: it is shown anew as it comes to say something else.
+    pub(super) fn follow_step(&mut self, now: Now, acts: &mut Vec<Act>) {
+        let step = self.sign_in_step();
+        if self.sign_in_page.is_some() && self.surface.page(|page| *page == step).is_none() {
+            self.present_step(now, acts);
         }
     }
 
@@ -309,7 +320,10 @@ impl Homes {
                 self.keeps(Kept::leave_others, acts);
                 Vec::new()
             }
-            SignInAct::Cancel => self.sign_in.cancel(now.wall),
+            SignInAct::Cancel => {
+                self.offered = None;
+                self.sign_in.cancel(now.wall)
+            }
         };
         let answers =
             |act: &signin::Act| matches!(act, signin::Act::Show(_) | signin::Act::SignedIn { .. });

@@ -203,6 +203,7 @@ fn page_of(json: &Json) -> Page {
                 passkey: json.get("passkey").is_some(),
                 account: json.get("account").map(account),
                 others: json.get("others").is_some(),
+                offered: json.get("offered").is_some(),
             },
             "passkey" => SignInPage::Passkey {
                 accounts: string(&json["accounts"]),

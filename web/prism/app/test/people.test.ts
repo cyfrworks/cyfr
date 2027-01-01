@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { AGAIN_MS, People, SOON_MS } from "../src/people.ts";
+import { greeting } from "../src/welcome.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { type Page, page, settle } from "./page.ts";
 
@@ -176,4 +177,16 @@ test("what a person left is let go of: a label whose page was left before any re
   here = everyone([mira, { person: BEN, name: "benedict" }]);
   await later();
   assert.equal(next.textContent, "@ben");
+});
+
+test("whoever is greeted before the home has read their name is greeted by it once it has, on the page that stands", async () => {
+  let known = false;
+  const { people: here, later } = await people({ "shared_thread.everyone": () => everyone([known ? mira : { person: ME }]) });
+  const greets = greeting(here);
+  assert.equal(greets.textContent, "Welcome.");
+  known = true;
+  // It is asked as soon as of anyone else who just came, and not only after the minutes that names are read again in.
+  assert.equal(await later(), SOON_MS[0]);
+  assert.equal(greets.textContent, "Welcome, @mira.");
+  assert.equal(await later(), AGAIN_MS);
 });
