@@ -41,6 +41,8 @@ fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let has = |arg: &str| args.iter().any(|it| it == arg);
     let (twitch, disabled, by_itself) = (has("twitch"), has("disabled"), !args.is_empty());
+    // How long after the click the menu is shown.
+    let after = args.iter().find_map(|it| it.parse().ok()).unwrap_or(15);
 
     let events = EventLoopBuilder::<()>::with_user_event().build();
     let proxy = events.create_proxy();
@@ -51,7 +53,13 @@ fn main() {
         .unwrap();
     let _webview = wry::WebViewBuilder::new()
         .with_html(PAGE)
-        .with_ipc_handler(move |_| proxy.send_event(()).unwrap())
+        .with_ipc_handler(move |_| {
+            let proxy = proxy.clone();
+            std::thread::spawn(move || {
+                sleep(Duration::from_millis(after));
+                let _ = proxy.send_event(());
+            });
+        })
         .build(&window)
         .unwrap();
     println!("WebView2 {}", wry::webview_version().unwrap());

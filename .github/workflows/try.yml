@@ -5,9 +5,9 @@ concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 defaults: { run: { shell: bash } }
 jobs:
   deaf:
-    strategy: { fail-fast: false, matrix: { on: [windows-11-arm, windows-2025] } }
+    strategy: { fail-fast: false, matrix: { on: [windows-11-arm], n: [1, 2] } }
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - if: matrix.on == 'windows-11-arm'
         shell: pwsh
@@ -23,7 +23,7 @@ jobs:
         run: |
           (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
           [Environment]::OSVersion.Version.ToString(); (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').UBR
-          foreach ($how in @(@('twitch'), @('rest'), @('twitch','disabled'), @('rest','disabled'), @('twitch'), @('twitch','disabled'))) {
+          foreach ($how in @(@('rest','0'), @('twitch','0'), @('twitch','5'), @('twitch','10'), @('twitch','15'), @('twitch','20'), @('twitch','30'), @('twitch','50'), @('twitch','100'), @('rest','15'), @('twitch','disabled','15'))) {
             $p = Start-Process deaf-target/release/deaf-menu.exe -ArgumentList $how -PassThru -RedirectStandardOutput out.txt -NoNewWindow
             if (-not $p.WaitForExit(120000)) { $p.Kill(); "== $how : was not through" }
             "== $how : " + (Get-Content out.txt | Select-Object -First 1) + " | " + (Get-Content out.txt | Select-Object -Last 1)
