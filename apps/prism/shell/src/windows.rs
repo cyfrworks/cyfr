@@ -379,14 +379,48 @@ fn focused(turn: &Turn<'_>, (label, nth): (&'static str, usize), has: bool) {
 /// done. The framework has only the engine's word there, which is of its page.
 #[cfg(windows)]
 fn asks_windows(turn: &Turn<'_>) {
-    let front = [SYSTEM, MAIN].into_iter().find(|label| {
-        let window = turn.app().get_webview_window(label);
-        let window = window.and_then(|it| it.hwnd().ok());
-        window.is_some_and(prism_platform::is_in_front)
-    });
-    for (label, has) in whose::now().missed(front) {
+    for (label, has) in whose::now().missed(in_front(turn.app())) {
         focused(turn, (label, last_of(label).load(Ordering::Acquire)), has);
     }
+}
+
+/// Has `window` come before its person, who was here as the turn began. It takes the
+/// engine a while to make a window, and a system may give the front to a program that
+/// has not heard yet that they went. So that is asked once more, and whoever went is
+/// called, as one is who was on their way and did not come.
+fn comes_before_them(turn: &Turn<'_>, window: &tauri::WebviewWindow) {
+    let gone = match whose::now() {
+        Keyboard::In(label) => (!is_any_in_front(turn.app())).then_some(label),
+        _ => None,
+    };
+    let Some(label) = gone else {
+        return to_the_front(window);
+    };
+    focused(turn, (label, last_of(label).load(Ordering::Acquire)), false);
+    whose::is_now(turn, |_| Keyboard::Coming(Instant::now()));
+    whose::settles(turn);
+}
+
+/// Whether one of the two is in front by the system's own word.
+fn is_any_in_front(app: &AppHandle) -> bool {
+    #[cfg(windows)]
+    let is = in_front(app).is_some();
+    #[cfg(not(windows))]
+    let is = {
+        let _ = app;
+        true
+    };
+    is
+}
+
+/// Which of the two is in front, by Windows' own word.
+#[cfg(windows)]
+fn in_front(app: &AppHandle) -> Option<&'static str> {
+    [SYSTEM, MAIN].into_iter().find(|label| {
+        let window = app.get_webview_window(label);
+        let window = window.and_then(|it| it.hwnd().ok());
+        window.is_some_and(prism_platform::is_in_front)
+    })
 }
 
 /// How long the page of a window in front may be without the keyboard. Where WebView2
@@ -938,7 +972,7 @@ pub fn make<R: Resource>(
         is_on_screen(&window, false);
     } else if stands == Stands::Shown {
         #[cfg(windows)]
-        to_the_front(&window);
+        comes_before_them(turn, &window);
     } else if stands == Stands::Unseen {
         if let Some(by) = sees.calls {
             calls_by(app, by);
@@ -1365,7 +1399,7 @@ pub fn arrange(turn: &Turn<'_>) {
     // has it where the application had it, and the application where what
     // asked had it as it went.
     match (system, whose::now()) {
-        (Some(system), Keyboard::In(MAIN)) if !waits(app) => to_the_front(&system),
+        (Some(system), Keyboard::In(MAIN)) if !waits(app) => comes_before_them(turn, &system),
         (None, Keyboard::Ours | Keyboard::Coming(_)) => to_the_front(&main),
         _ => {}
     }

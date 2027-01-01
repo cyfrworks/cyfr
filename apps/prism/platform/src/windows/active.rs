@@ -15,7 +15,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, IsIconic, WM_ACTIVATE, WM_NCDESTROY,
+    GetForegroundWindow, IsIconic, WM_ACTIVATE, WM_NCACTIVATE, WM_NCDESTROY,
 };
 
 /// What tells this from whatever else hears the window's messages.
@@ -48,8 +48,10 @@ pub fn page_hears(controller: &ICoreWebView2Controller) -> io::Result<()> {
 }
 
 /// Has `tells` called each time that the program's own `window` is made the active
-/// one or is so no more. It is called on the thread that has the window, and so is
-/// `tells`, while the system is at it yet: what `is_in_front` says counts after that.
+/// one or is so no more, or comes to the front as what it was behind another program:
+/// its frame alone is told so then. It is called on the thread that has the window, and
+/// so is `tells`, while the system is at it yet: what `is_in_front` says counts after
+/// that.
 #[expect(unsafe_code, reason = "Win32 is C")]
 pub fn changes_front(window: HWND, tells: impl Fn() + 'static) -> io::Result<()> {
     let key = window.0 as isize;
@@ -75,7 +77,7 @@ unsafe extern "system" fn hears(
 ) -> LRESULT {
     let key = window.0 as isize;
     match message {
-        WM_ACTIVATE => {
+        WM_ACTIVATE | WM_NCACTIVATE => {
             if let Some(tells) = TELLS.with_borrow(|all| all.get(&key).cloned()) {
                 tells();
             }
