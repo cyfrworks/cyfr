@@ -6,7 +6,7 @@ import { VAULT_PUT } from "../../test/fixture-calls.ts";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { type Card, howEnded, readCard } from "../src/card.ts";
+import { type Card, readCard } from "../src/card.ts";
 import { SystemLayer } from "../src/cards.ts";
 import { GUARD_MS, Guard } from "../src/guard.ts";
 import { Confirmations, elsewhere } from "../src/confirm.ts";
@@ -107,7 +107,7 @@ function layered(...malformedCalls: string[]) {
     isFilled: ({ card }) => confirmations.isFilled(card),
     own: ({ card }) => confirmations.holds(card),
     signed: ({ card }) => confirmations.settles(card),
-    over: (card) => void over.push(howEnded(card).join(" ")),
+    over: (line) => void over.push(line),
     shown() {},
     later: (count, until) => void asides.push([count, until]),
     state: (open, waiting) => void states.push([open, waiting]),
@@ -427,17 +427,17 @@ test("a card that ends elsewhere as it is asked is said to have, with where and 
   const on = { kind: "device", name: "home-pc" } as const;
   const undone = "“tomas-pc” is still let in here.";
   for (const [ends, says] of [
-    [{ state: "settled", verdict: "cancel", answered_on: on, undone }, `Called off on “home-pc” ${undone}`],
-    [{ state: "settled", verdict: "deny", answered_on: { kind: "chat", name: "Telegram “42”" } }, "Denied in Telegram “42” It was not done."],
-    [{ state: "settled", verdict: "sign", answered_on: { kind: "browser", name: "https://home.example" } }, "Signed in a browser at https://home.example Nothing more to do here."],
-    [{ state: "settled", verdict: "allow_once" }, "Answered somewhere else Nothing more to do here."],
-    [{ state: "expired", undone }, `Too late to answer ${undone}`],
-    [{ state: "expired" }, "Too late to answer Nothing was allowed."],
-    [{ state: "withdrawn" }, "No longer asked "],
+    [{ state: "settled", verdict: "cancel", answered_on: on, undone }, `Called off on “home-pc”. ${undone}`],
+    [{ state: "settled", verdict: "deny", answered_on: { kind: "chat", name: "Telegram “42”" } }, "Denied in Telegram “42”. It was not done."],
+    [{ state: "settled", verdict: "sign", answered_on: { kind: "browser", name: "https://home.example" } }, "Signed in a browser at https://home.example. Nothing more to do here."],
+    [{ state: "settled", verdict: "allow_once" }, "Answered “Allow once” somewhere else. Nothing more to do here."],
+    [{ state: "expired", undone }, `Too late to answer. ${undone}`],
+    [{ state: "expired" }, "Too late to answer. Nothing was allowed."],
+    [{ state: "withdrawn" }, "No longer asked."],
   ] as const) {
     layer.take(line);
     layer.take({ ...line, revision: 2, verdicts: [], ...ends });
-    assert.equal(over.pop(), says);
+    assert.equal(over.pop(), `${line.title}: ${says}`);
   }
   // Nothing is said of one that only waited, nor of one that was answered here.
   layer.take(line);
@@ -1725,7 +1725,7 @@ test("what a card came to is what the home recorded, said once it has answered t
 
 test("nothing is said of how a card ended that was ended by the answer here, in whatever order the home says so", async () => {
   const taken = { ok: { settled: { card: ask.card } } };
-  const lost = { refusal: { class: "unavailable", reason: "out_of_reach", message: "Your CYFR is out of reach.", stage: "surface" } };
+  const lost = { refusal: { class: "uncertain", reason: "uncertain", message: "Your CYFR's answer was lost: this may or may not have been done.", stage: "surface" } };
   for (const [order, answer] of [["first", taken], ["last", taken], ["last", lost]] as const) {
     const { layer, over, button, home, wait } = layered();
     layer.take(ask);
@@ -1739,4 +1739,201 @@ test("nothing is said of how a card ended that was ended by the answer here, in 
     if (order === "first") ends();
     assert.deepEqual(over, [], `${order}, ${Object.keys(answer)}`);
   }
+});
+
+const OVER = { class: "conflict", reason: "card_settled", message: "Already answered.", stage: "handler" };
+const BUSY = { class: "unavailable", reason: "busy", message: "Not now.", stage: "handler" };
+const KITCHEN = { kind: "device", name: "Kitchen" };
+const ends = (which: string) => ({
+  ...ask, revision: 2, verdicts: [],
+  ...(["withdrawn", "expired"].includes(which) ? { state: which } : { state: "settled", verdict: which, answered_on: KITCHEN }),
+});
+
+test("how a card ended elsewhere is said once, whichever of the reply and the stream is first, and after a press that was refused too", async () => {
+  let count = 0;
+  for (const which of ["deny", "allow_once", "allow_always", "expired", "withdrawn"]) {
+    for (const local of ["Deny", "Allow once", "Always allow"]) {
+      for (const first of [true, false]) for (const retry of [true, false]) {
+        const { layer, over, button, home, wait, dialog } = layered();
+        layer.take(ask);
+        wait(GUARD_MS);
+        if (retry) {
+          button("Deny").click();
+          home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: BUSY });
+          await settle();
+          wait(GUARD_MS);
+        }
+        button(local).click();
+        const call = home.sent.at(-1) as Json;
+        assert.equal(home.sent.filter(({ op }) => op === "system.settle").length, retry ? 2 : 1);
+        if (first) layer.take(ends(which));
+        home.say({ t: "ret", id: call.id, refusal: OVER });
+        await settle();
+        if (!first) layer.take(ends(which));
+        layer.take(ends(which));
+        assert.equal(dialog.open, false);
+        assert.equal(over.length, 1);
+        assert.match(over[0]!, which === "expired" ? /Too late/ : which === "withdrawn" ? /No longer/ : /Kitchen/);
+        count++;
+      }
+    }
+  }
+  assert.equal(count, 60);
+});
+
+test("whoever answered too late is told which answer was given, and where", async () => {
+  for (const [choice, wording] of [["allow_always", "Always allow"],["allow_once","Allow once"]] as const) {
+    const { layer, over, button, home, wait } = layered();
+    layer.take(ask);
+    wait(GUARD_MS);
+    button("Deny").click();
+    layer.take(ends(choice));
+    home.say({t:"ret",id:home.sent.at(-1)?.id,refusal:{...OVER,message:"This card was already answered: " + wording + "."}});
+    await settle();
+    assert.match(over.join(" "), /Kitchen/);
+    assert.ok(over.join(" ").includes(wording), over.join(" "));
+  }
+});
+
+test("the same answer given elsewhere is no answer of the one here that the home refused", async () => {
+  for (const first of [false, true]) {
+    const { layer, over, button, home, wait } = layered();
+    layer.take(ask);
+    wait(GUARD_MS);
+    button("Deny").click();
+    if (first) layer.take(ends("deny"));
+    home.say({t:"ret",id:home.sent.at(-1)?.id,refusal:BUSY});
+    await settle();
+    if (!first) layer.take(ends("deny"));
+    assert.match(over.join(" "), /Kitchen/, first ? "end before busy" : "busy before end");
+  }
+});
+
+test("a stream that begins again between how a card ended and the reply loses nothing of it", async () => {
+  const missed: string[] = [];
+  for (const which of ["allow_always","expired","withdrawn"]) {
+    const { layer, over, button, home, wait } = layered();
+    layer.take(ask);
+    wait(GUARD_MS);
+    button("Deny").click();
+    layer.take(ends(which));
+    layer.clear(); // system.cards ends with a gap, session remains live
+    home.say({t:"ret",id:home.sent.at(-1)?.id,refusal:OVER});
+    await settle();
+    if (over.length !== 1) missed.push(which);
+  }
+  assert.deepEqual(missed, []);
+});
+
+test("the reply to an answer is of that answer alone, and not of a later one", async () => {
+  const { layer, over, button, home, wait } = layered();
+  layer.take(ask);
+  wait(GUARD_MS);
+  button("Deny").click();
+  const a = home.sent.at(-1) as Json;
+  layer.take({...ask, revision:2, state:"left", asked_at:MINTED});
+  wait(GUARD_MS);
+  button("Always allow").click();
+  const b = home.sent.at(-1) as Json;
+  assert.deepEqual([a.args.revision,b.args.revision],[1,2]);
+  home.say({t:"ret",id:a.id,refusal:{class:"stale",reason:"card_changed",message:"Look again.",stage:"handler"}});
+  await settle();
+  layer.take({...ends("allow_always"), revision:3, answered_on:{kind:"browser",name:"home.example"}});
+  home.say({t:"ret",id:b.id,ok:{settled:{card:ask.card}}});
+  await settle();
+  assert.deepEqual(over, []);
+});
+
+test("a card that the home calls over takes no other answer", async () => {
+  const { layer, button, home, wait, dialog } = layered();
+  layer.take(ask);
+  wait(GUARD_MS);
+  button("Deny").click();
+  home.say({t:"ret",id:home.sent.at(-1)?.id,refusal:{...OVER,message:"This card has expired."}});
+  await settle();
+  wait(GUARD_MS);
+  if (dialog.open) button("Allow once")?.click();
+  assert.equal(home.sent.filter(({op})=>op==="system.settle").length, 1);
+});
+
+test("a card that is told with nothing to answer has not ended by that", async () => {
+  for (const pending of [false,true]) {
+    const {layer,over,button,home,wait} = layered();
+    layer.take(line);
+    wait(GUARD_MS);
+    if (pending) button("Deny").click();
+    // Left and then settled before the earlier change is read.
+    layer.take({...line,revision:2,state:"left",asked_at:MINTED,verdicts:[]});
+    layer.take({...line,revision:3,state:"settled",verdicts:[],verdict:"deny",answered_on:KITCHEN});
+    if (pending) home.say({t:"ret",id:home.sent.at(-1)?.id,refusal:OVER});
+    await settle();
+    assert.equal(over.length,1);
+    assert.match(over[0]!,/Denied.*Kitchen/);
+  }
+});
+
+test("whoever pressed hears that a card is over from the reply, where the stream tells no more of it", async () => {
+  const {layer,over,button,home,wait,dialog} = layered();
+  layer.take(ask);
+  wait(GUARD_MS);
+  button("Deny").click();
+  layer.clear();
+  // A fresh listing contains only waiting cards. This one expired in the meantime.
+  home.say({t:"ret",id:home.sent.at(-1)?.id,refusal:{...OVER,message:"This card has expired."}});
+  await settle();
+  assert.match(over.join(" ") + (dialog.open ? dialog.textContent : ""),/Too late|expired/);
+});
+
+test("in every order of what two devices answer, what the home says to that and what its stream tells, a card ends once: with one line, or none where it was the answer here, and nothing to press after its last word", async () => {
+  const LOST = { class: "uncertain", reason: "uncertain", message: "Lost.", stage: "surface" };
+  const LABELS: Json = { deny: "Denied", allow_once: "Answered “Allow once”", allow_always: "Answered “Always allow”", expired: "Too late to answer", withdrawn: "No longer asked" };
+  /** Every order of `steps` in which the first of any two that the stream tells stays the first. */
+  const orders = (steps: readonly string[], told: readonly string[]): string[][] =>
+    steps.length === 0 ? [[]] : steps.filter((one) => !told.includes(one) || one === told.find((other) => steps.includes(other))).flatMap((one) => orders(steps.filter((other) => other !== one), told).map((rest) => [one, ...rest]));
+  let count = 0;
+  for (const local of ["deny", "allow_once", "allow_always"]) {
+    for (const how of ["ours", "deny", "allow_once", "allow_always", "expired", "withdrawn"]) {
+      for (const reply of how === "ours" ? ["taken", "lost"] : ["over", "busy", "lost"]) {
+        // The stream tells of the end, or began again after it and tells of what waits alone. It may tell of a change before, with its answers or, where that was not the last, with none.
+        for (const isTold of [true, false]) for (const change of ["none", "left", "empty"]) for (const restarts of [false, true]) {
+          if (!isTold && !restarts) continue;
+          const told = [...(change === "none" ? [] : ["change"]), ...(isTold ? ["end"] : [])];
+          for (const order of orders([...told, "reply", ...(restarts ? ["restart"] : [])], isTold ? told : [...told, "restart"])) {
+            const { layer, over, button, home, wait, dialog } = layered();
+            layer.take(ask);
+            wait(GUARD_MS);
+            const label = { deny: "Deny", allow_once: "Allow once", allow_always: "Always allow" }[local] as string;
+            button(label).click();
+            const { id } = home.sent.at(-1) as Json;
+            const end = how === "ours" ? { ...ends(local), revision: 3, answered_on: { kind: "browser", name: "home.example" } } : { ...ends(how), revision: 3 };
+            let [isOver, last] = [false, ask as Card];
+            for (const step of order) {
+              if (step === "change") layer.take((last = { ...ask, revision: 2, state: "left", asked_at: MINTED, verdicts: change === "left" ? ask.verdicts : [] }));
+              if (step === "end") layer.take(end as Card);
+              if (step === "restart") {
+                layer.clear();
+                // What waits by then is told again: not where it ended meanwhile.
+                if (isTold && order.indexOf("end") > order.indexOf("restart") && !isOver) layer.take({ ...last, verdicts: ask.verdicts });
+              }
+              if (step === "reply") {
+                home.say({ t: "ret", id, ...(reply === "taken" ? { ok: { settled: { card: ask.card } } } : { refusal: reply === "over" ? { ...OVER, message: "This card is over." } : reply === "busy" ? BUSY : LOST }) });
+                await settle();
+              }
+              isOver ||= step === "end" || (step === "reply" && ["taken", "over"].includes(reply));
+              // It stands with the home's words until the stream tells how it ended, and no longer, and with nothing to press.
+              if (isOver) assert.deepEqual([layer.waiting, dialog.open && dialog.querySelectorAll("button").some((made) => !made.disabled)], [0, false], `${local}, ${how}, ${reply}, ${order}: ${step}`);
+              if (step === "end" && reply !== "lost" && order.indexOf("reply") < order.indexOf("end")) assert.equal(dialog.open, false, `${local}, ${how}, ${reply}, ${order}`);
+            }
+            const isQuiet = how === "ours" || (reply === "lost" && how === local) || (!isTold && reply !== "over");
+            // Where the stream began again after the home called it over, and tells how only then, that was said by the home's own words already.
+            const isHomes = !isTold || (reply === "over" && order.indexOf("reply") < order.indexOf("restart") && order.indexOf("restart") < order.indexOf("end"));
+            const line = isHomes ? `${ask.title}: This card is over.` : `${ask.title}: ${LABELS[how]}`;
+            assert.deepEqual([over.length, over.every((one) => one.startsWith(line) && (isHomes || ["expired", "withdrawn"].includes(how) || one.includes("on “Kitchen”")))], [isQuiet ? 0 : 1, true], `${local}, ${how}, ${reply}, ${order}: ${over}`);
+            count++;
+          }
+        }
+      }
+    }
+  }
+  assert.ok(count > 1_000, `${count} orders`);
 });

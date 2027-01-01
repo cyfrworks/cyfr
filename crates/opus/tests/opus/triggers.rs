@@ -1313,3 +1313,154 @@ async fn every_saved_trigger_has_a_place_a_finished_one_too() {
     ends_schedule(&home, id).await.unwrap();
     feeds(&home, counts("many")).await.unwrap();
 }
+
+#[tokio::test]
+async fn a_single_time_is_fired_once_whatever_two_screens_change_around_it() {
+    // The second screen may change the title while paused, just before
+    // the first screen tries to resume. Test all sides of the due instant.
+    for offset in [MINUTE - 1, MINUTE, MINUTE + 1] {
+        let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
+        let due = home.clock.now().0 + MINUTE;
+        let (id, _) = sets(&home, None, note(at(due))).await.unwrap();
+        let of = || json!({"schedule":id});
+        let read = async || inspected(&home, of()).await.unwrap();
+        let mut a = read().await;
+        pauses(&home, of(), None).await.unwrap();
+        a["title"] = json!("Old change");
+        assert_eq!(reason(sets(&home, None, a).await), "schedule_changed");
+        let mut b = read().await;
+        let old = b["seen"].clone();
+        b["title"] = json!("Revised");
+        assert_eq!(sets(&home, None, b).await.unwrap(), (id, None));
+        assert_eq!(
+            reason(resumes(&home, of(), Some(&old)).await),
+            "schedule_changed"
+        );
+        home.clock.advance_ms(offset);
+        let answer = resumes(&home, of(), None).await;
+        if offset < MINUTE {
+            assert_eq!(answer.unwrap(), Some(due));
+            home.clock.advance_ms(2);
+            let mut change = read().await;
+            change["title"] = json!("Revised while due");
+            assert_eq!(sets(&home, None, change).await.unwrap(), (id, Some(due)));
+            let mut fired = home.sanctum.store().signal(Head::of(SCHEDULE_FIRED));
+            fired.mark_unchanged();
+            let driver = drives(&home).await;
+            fires(&mut fired).await;
+            assert_eq!(answered(&home, of()).await.unwrap()["state"], "over");
+            assert_eq!(home.opus.schedules().next_due().await.unwrap(), None);
+            driver.abort();
+        } else {
+            assert_eq!(reason(answer), "schedule_over");
+            assert_eq!(answered(&home, of()).await.unwrap()["state"], "paused");
+            assert_eq!(home.opus.schedules().next_due().await.unwrap(), None);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_feed_that_two_screens_change_and_resume_at_a_moment_it_ran_at_runs_at_the_next() {
+    let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
+    let now = home.clock.now().0;
+    feeds(&home, counts("many")).await.unwrap();
+    let driver = drives(&home).await;
+    let of = || json!({"name":"many"});
+    let read = async || feeds_of(&home, json!({})).await.0.pop().unwrap();
+    let poll = async |expected: u64| {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while read().await.last.map(|it| it.at) != Some(expected) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap()
+    };
+    poll(now).await;
+    let mut a = inspected(&home, of()).await.unwrap();
+    pauses(&home, of(), None).await.unwrap();
+    a["label"] = json!("Older");
+    assert_eq!(reason(feeds(&home, a).await), "feed_changed");
+    let mut b = inspected(&home, of()).await.unwrap();
+    let old = b["seen"].clone();
+    b["label"] = json!("Newer");
+    feeds(&home, b).await.unwrap();
+    assert_eq!(
+        reason(resumes(&home, of(), Some(&old)).await),
+        "feed_changed"
+    );
+    assert!(read().await.next.is_none());
+    for _ in 0..2 {
+        resumes(&home, of(), None).await.unwrap();
+        assert_eq!(read().await.next, Some(now + 1));
+        assert!(read().await.last.is_none());
+    }
+    pauses(&home, of(), None).await.unwrap();
+    home.clock.advance_ms(1);
+    assert!(read().await.last.is_none());
+    resumes(&home, of(), None).await.unwrap();
+    poll(now + 1).await;
+    driver.abort();
+}
+
+#[tokio::test]
+async fn a_feed_that_is_resumed_before_its_pause_was_heard_of_runs_at_once() {
+    let mut worker = Worker::serve();
+    let home = home(&worker.runtime, FakeCustody::default()).await;
+    resident(&home.sanctum, home.me).await;
+    feeds(&home, counts("many")).await.unwrap();
+    let driver = drives(&home).await;
+    let read = async || feeds_of(&home, json!({})).await.0.pop().unwrap();
+    let wait = Duration::from_secs(15);
+    let started = tokio::time::timeout(wait, async {
+        loop {
+            home.tasks.settle().await;
+            tokio::select! {
+                biased;
+                started = worker.started.recv() => break started.unwrap(),
+                () = tokio::task::yield_now() => {}
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let mut runner = Runner::of(&home.opus, &started, "run_one");
+    assert_eq!(runner.attach(&started).await, Reply::Ok(value("{}")));
+    let old = read().await.last.unwrap().run.unwrap();
+    let of = || json!({"name":"many"});
+    let a = inspected(&home, of()).await.unwrap();
+    pauses(&home, of(), Some(&a["seen"])).await.unwrap();
+    let b = inspected(&home, of()).await.unwrap();
+    assert_eq!(b["seen_paused"], true);
+    home.clock.advance_ms(100);
+    let now = home.clock.now().0;
+    // Process the immediate start first. The pause record is delivered later.
+    resumes(&home, of(), Some(&b["seen"])).await.unwrap();
+    tokio::time::timeout(wait, async {
+        while read().await.next == Some(now) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let (_cancel, pending) = home.tasks.take("opus.standing").unwrap();
+    let pending = tokio::spawn(pending);
+    tokio::time::timeout(wait, async {
+        while home.run(old).await.unwrap().state != RunState::Ended(RunEnd::Stopped) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let feed = read().await;
+    let last = feed.last.unwrap();
+    driver.abort();
+    pending.abort();
+    assert!(
+        last.run != Some(old) || feed.next.is_some_and(|due| due <= now + 1),
+        "resumed at {now}, still showing {:?} at {}, next {:?}",
+        last.came_to,
+        last.at,
+        feed.next
+    );
+}

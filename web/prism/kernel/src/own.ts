@@ -13,7 +13,7 @@ import { codeOf } from "../../shared/src/code.ts";
 import { el } from "./dom.ts";
 import type { Filled } from "./form.ts";
 import { CHATS, type Forms, isOwn, timed } from "./forms.ts";
-import { type Ways, readList, readWays } from "./home.ts";
+import { type Ways, administers, readList, readWays } from "./home.ts";
 import type { Outcome } from "./outcome.ts";
 import { isObject } from "./wire/port.ts";
 import { isByLink } from "../../shared/src/address.ts";
@@ -145,17 +145,17 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     return { waiting: Array.isArray(asks?.devices) ? asks.devices.filter(isObject) : undefined, expected: asks?.expected, known };
   };
   const readAnswers = () => readList(home, "system.answers", "answers", "answer");
-  const [read, answers, entries, chats, schedules, feeds, webhooks, signedIn, me, ways] = await Promise.all([
+  const readTriggers = () => Promise.all([readList(home, "schedule.list", "schedules", "schedule"), readList(home, "feed.list", "feeds", "name"), readList(home, "webhook.list", "webhooks", "webhook")]);
+  const who = home.call("athanor.get", {});
+  const [read, answers, entries, chats, triggers, signedIn, me, ways] = await Promise.all([
     readDevices(),
     readAnswers(),
     readList(home, "vault.list", "entries", "entry"),
     readList(home, "channel.list", "channels", "channel"),
-    readList(home, "schedule.list", "schedules", "schedule"),
-    readList(home, "feed.list", "feeds", "name"),
-    readList(home, "webhook.list", "webhooks", "webhook"),
+    readTriggers(),
     home.call("session.list", {}),
-    home.call("athanor.get", {}),
-    readWays(home),
+    who,
+    readWays(home, who.then(administers)),
   ]);
   if (called?.aborted || !may()) return { state: "closed" };
   const isWhole = read.waiting !== undefined && read.known !== undefined;
@@ -242,15 +242,20 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     moves(() => old.replaceChildren(...(is ? [el("p", {}, "This list may be out of date."), gives("Try again", () => following.again())] : [])));
   };
   const following = home.follows("session.changes", {
-    /** They may be others than stand there, a device that waited may have come in by one, and what its person always allows may be more or less since this was last heard of: all of it is read again, and drawn again where it is another. */
+    /** They may be others than stand there, a device that waited may have come in by one, and what its person always allows, and what is paused, may be more or less since this was last heard of: all of it is read again, and drawn again where it is another. */
     async heard() {
       const mine = ++reads;
-      const [read, now, allowed] = await Promise.all([readDevices(), home.call("session.list", {}).then(listedIn), readAnswers()]);
+      const [read, now, allowed, paused] = await Promise.all([readDevices(), home.call("session.list", {}).then(listedIn), readAnswers(), readTriggers()]);
       if (mine !== reads) return;
-      isOld(!now || !read.waiting || !read.known || !allowed);
+      isOld(!now || !read.waiting || !read.known || !allowed || paused.some((list) => !list));
       if (allowed && JSON.stringify(allowed) !== allows) {
         allows = JSON.stringify(allowed);
         moves(() => standing.replaceChildren(...always(allowed)));
+      }
+      // One of the three that could not be read leaves what stood there, which the page says is old.
+      if (paused.every((list) => list) && sleeps(paused) !== sleep) {
+        sleep = sleeps(paused);
+        moves(() => resting.replaceChildren(...rests(paused)));
       }
       const before = says();
       ({ waiting, expected, known } = joined(read, { waiting, expected, known }));
@@ -272,15 +277,20 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     return row(answer, `${caller} always allowed: ${about}`, "", [forget, ...broaden], { most: String(caller).length });
   }), "Nothing: you are asked each time.", [!listed && "Your answers"], (words) => words);
   const standing = el("div", {}, ...always(answers));
+  /** What is paused of what the home `listed`, and can be used again. */
+  const rests = ([schedules, feeds, webhooks]: typeof triggers) => part("Schedules, feeds and webhooks that are paused", [...paused("schedule", schedules, row), ...paused("feed", feeds, row), ...paused("webhook", webhooks, row)], "None.", [!schedules && "Your schedules", !feeds && "Your feeds", !webhooks && "Your webhooks"]);
+  const resting = el("div", {}, ...rests(triggers));
+  /** What of them makes the rows: when each ran last or runs next does not. */
+  const sleeps = (lists: typeof triggers) => JSON.stringify(lists.map((list) => list?.filter((one) => one.state === "paused" && !isOver(one)).map(({ schedule, feed, webhook, title, label }) => [schedule ?? feed ?? webhook, title ?? label])));
   /** Those that stand there, each as it is shown. */
-  let allows = JSON.stringify(answers);
+  let [allows, sleep] = [JSON.stringify(answers), sleeps(triggers)];
   const reaching = (chats ?? []).filter(({ state }) => state !== "revoked").map(({ channel, platform, label, chat, state, reason, allow_once }) => {
     const once: Act = allow_once === true ? ["Stop it allowing once", "channel.update", { channel, allow_once: false }, "takes"] : ["Let it allow once", "channel.update", { channel, allow_once: true }];
     const stands = state === "active" ? "active" : (SUSPENDED.get(reason) ?? "suspended");
     return row(channel, typeof label === "string" ? quoted(label) : (CHATS[String(platform)]?.[0] ?? "Another chat app"), ` ${[chat, stands, allow_once === true && "may allow something once"].filter(Boolean).join(", ")}`, [once, ...turns(channel, state, reason, platform === "external" || Boolean(chat))]);
   });
   const suspended = (entries ?? []).filter(({ state }) => state === "suspended").map(({ entry, name }) => row(entry, quoted(String(name)), " suspended", [["Use again", "system.reenable", { item: entry }]]));
-  const isAdministrator = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) && me.ok.athanor.administrator === true;
+  const isAdministrator = administers(me);
   const filled = forms.ask("Security", "What may act for you here.", [
     computers,
     signIns,
@@ -291,12 +301,12 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     ...(signOut ? [el("h3", {}, "This app"), el("div", { class: "row" }, el("p", {}, "You are signed in on this computer. Signing out closes every CYFR in this app, and drops what you wrote in them and did not send."), gives("Sign out of this app", signsOut, "takes"))] : []),
     standing,
     ...part("Chats", reaching, "None reaches your Aqua.", [!chats && "Your chats"]),
-    ...part("Schedules, feeds and webhooks that are paused", [...paused("schedule", schedules, row), ...paused("feed", feeds, row), ...paused("webhook", webhooks, row)], "None.", [!schedules && "Your schedules", !feeds && "Your feeds", !webhooks && "Your webhooks"]),
+    resting,
     ...part("Credentials a restore suspended", suspended, "None.", [!entries && "Your credentials"]),
     ...(isAdministrator ? [el("h3", {}, "People"), gives("Invite someone", () => forms.invite()), ...(ways?.app ? [gives("Let someone add a new computer", () => forms.expects())] : [])] : []),
   ], undefined, { called });
   // What could not be read is said where it would stand, and what to do about it here.
-  if (!isWhole || !answers || !entries || !chats || !schedules || !feeds || !webhooks || !listed || "refusal" in me) forms.status.textContent = "Not all of this could be read. Open this page again.";
+  if (!isWhole || !answers || !entries || !chats || triggers.some((list) => !list) || !listed || "refusal" in me) forms.status.textContent = "Not all of this could be read. Open this page again.";
   return filled.finally(() => {
     reads++;
     following.end();

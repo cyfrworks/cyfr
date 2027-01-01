@@ -25,6 +25,8 @@ export function reading<Name extends keyof Streams>(kernel: Pick<Kernel, "follow
   /** Whether what was read before is still shown: it stays until something comes in its place. */
   let stale = false;
   let stop = () => {};
+  /** The page that it is read for is gone: nothing is read for it again, whatever still comes. */
+  let isOver = false;
   const read = () => {
     element.replaceChildren();
     on.live?.(true);
@@ -47,11 +49,15 @@ export function reading<Name extends keyof Streams>(kernel: Pick<Kernel, "follow
   return {
     element,
     again() {
+      if (isOver) return;
       stop();
       stale = false;
       on.reread();
       read();
     },
-    end: () => stop(),
+    end() {
+      isOver = true;
+      stop();
+    },
   };
 }

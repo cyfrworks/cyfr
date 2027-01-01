@@ -92,7 +92,9 @@ export function howEnded({ state, verdict, answered_on: on, undone }: Pick<Card,
   if (state === "withdrawn") return ["No longer asked", undone ?? ""];
   const where = on === undefined ? "somewhere else" : on.kind === "device" ? `on ${quoted(on.name)}` : on.kind === "browser" ? `in a browser at ${on.name}` : `in ${on.name}`;
   if (verdict === "cancel" || verdict === "deny") return [`${verdict === "deny" ? "Denied" : "Called off"} ${where}`, undone ?? "It was not done."];
-  return [`${verdict === "sign" ? "Signed" : "Answered"} ${where}`, "Nothing more to do here."];
+  if (verdict === "sign" || verdict === "dismiss") return [`${verdict === "sign" ? "Signed" : "Dismissed"} ${where}`, "Nothing more to do here."];
+  // What was allowed is called as on the card: once and always are not the same to whoever pressed something else.
+  return [`Answered ${verdict === undefined ? "" : `${quoted(words[verdict])} `}${where}`, "Nothing more to do here."];
 }
 /** What is said once before a card is cancelled that goes with what its person filled in to a form. */
 const GOES = "Press Cancel again to throw away what you filled in.";
@@ -261,6 +263,14 @@ export class CardDialog {
   says(what: string): void {
     this.#status.textContent = what;
     this.#busy = false;
+  }
+
+  /** Says in the home's words that the card is over: it takes no answer any more, and stands until it is known how it ended. */
+  ends(what: string): void {
+    this.says(what);
+    this.#busy = true;
+    for (const button of this.dialog.querySelectorAll("button")) button.disabled = true;
+    this.dialog.focus({ preventScroll: true });
   }
 
   /** Says what the last answer waits for, which stands meanwhile. */

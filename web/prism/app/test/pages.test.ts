@@ -1454,7 +1454,9 @@ test("what holds a number that a browser cannot keep is paused and ended from he
 
 test("a feed is changed, paused and ended as the one that is shown, and a value it keeps no more is not shown", async () => {
   const whole = { label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", input: { city: "Oslo" }, shape: { type: "object", fields: { n: { type: "integer" } } }, every_minutes: 15 };
-  const { change, made, kernel, presses } = await automated({ feed: { feed: STD, name: "weather", revision: 7, state: "paused", ...whole } });
+  // The list says when a result was kept, and nothing of one that is kept no more.
+  const feed: Json = { feed: STD, name: "weather", revision: 7, state: "paused", ...whole, kept_at: 1 };
+  const { change, made, kernel, presses } = await automated({ feed });
   const values = () => made.classed("feed-values")[0]?.textContent ?? "";
   const says = (n: number) => kernel.says("feed.values", { feed: STD, name: "weather", label: "Weather", revision: n, at: 1, result: { value: { n } } }, n);
   says(1);
@@ -1468,10 +1470,18 @@ test("a feed is changed, paused and ended as the one that is shown, and a value 
   kernel.answers["feed.set"] = refusal("feed_changed", "The feed was changed meanwhile. Look at it again.", "conflict");
   await fill(made, "Change Weather", { "How often": "20" });
   assert.match(values(), /\{"n":1\}/, "nothing was changed");
-  kernel.answers["feed.set"] = { set: { feed: STD, name: "weather", revision: 9 } };
+  kernel.answers["feed.set"] = () => {
+    delete feed["kept_at"];
+    return { set: { feed: STD, name: "weather", revision: 9 } };
+  };
   assert.deepEqual(await change("Change Weather", { "How often": "30" }, "feed.set"), { name: "weather", seen: 7, seen_paused: true, ...whole, every_minutes: 30 });
   assert.equal(values(), "");
   says(2);
+  feed["kept_at"] = 1;
+  kernel.answers["feed.delete"] = () => {
+    kernel.answers["feed.list"] = { feeds: { feeds: [] } };
+    return { deleted: { name: "weather" } };
+  };
   assert.match(values(), /\{"n":2\}/);
   await twice(made, "End this feed");
   assert.deepEqual(kernel.asked("feed.delete"), [{ name: "weather", seen: 7 }]);
@@ -1528,6 +1538,14 @@ test("one of the crew and a file of a source that are left as they were have no 
   }
 });
 
+test("This CYFR says to everybody in it whose computer it is on, and names nobody", async () => {
+  for (const administrator of [true, false]) {
+    const { ground: on } = await ground({ "athanor.get": { athanor: { administrator, bytes: 1, state: "live", person: ME, name_read: true, athanor: fixtureId("ath", 1) } } });
+    const made = await shown(settings(on, "home"));
+    assert.match(made.textContent, /Whoever runs the computer this CYFR is on could read what you keep here\./);
+  }
+});
+
 test("a feed that brings nothing new says so in its row, since when and why, and is not called active", async () => {
   const feed = { feed: STD, name: "weather", revision: 7, state: "active", label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", every_minutes: 15, kept_at: 1_000 };
   const says = async (more: Json) => {
@@ -1571,6 +1589,7 @@ test("what a feed returned before it was changed on another screen is not shown 
   assert.doesNotMatch(values(), /Oslo/);
   // Of one that stands as it did nothing is read anew.
   kernel.says("feed.values", { feed: STD, name: "weather", label: "London", revision: 2, at: 3_000, result: { value: "Fog" } }, 1);
+  feed["kept_at"] = 3_000;
   kernel.says("runs.changes", { item: { refresh: false } }, 2);
   at.mock.timers.tick(1_000);
   for (let turn = 0; turn < 5; turn++) await turns();
@@ -9314,4 +9333,59 @@ test("a message of files alone is said by their names, and none of those ends th
   assert.equal(spokenText({ body: "", attachments: files }), `Attached ${SAID}, “cat.png”.`);
   assert.equal(spokenText({ body: "Look.", attachments: files }), "Look.");
   assert.equal(spokenText({ body: "" }), "");
+});
+
+function feedAt(revision: number, label: string) {
+  return {feed:STD, name:"weather",revision,state:"active",label,entry:"r:local.http:2.0.4",function:"api#fetch",every_minutes:15,last:{at:2_000,run:RUN,came_to:"failed"}};
+}
+
+test("a list of feeds that comes once the page is left reads nothing more for it", async () => {
+  const {ground:on,kernel} = await ground({"feed.list":{feeds:{feeds:[feedAt(7,"Oslo")]}}});
+  const view = automation(on);
+  const made = await shown(view);
+  assert.ok(kernel.reading.has("feed.values"));
+  let answers: (list: Json) => void = () => {};
+  const late = new Promise<Json>((resolve) => void (answers = resolve));
+  const before = kernel.asked("feed.list").length;
+  kernel.answers["feed.list"] = () => late;
+  made.button("Refresh").click();
+  await settle();
+  assert.ok(kernel.asked("feed.list").length > before);
+  view.end!();
+  assert.ok(!kernel.reading.has("feed.values"));
+  answers({feeds:{feeds:[feedAt(8,"London")]}});
+  for(let turn=0;turn<5;turn++) await turns();
+  assert.equal(kernel.reading.has("feed.values"), false,"feed.values was opened again after end");
+});
+
+test("a result that came before the list of feeds is shown only where the list has it too", async () => {
+  let answers: (list: Json) => void = () => {};
+  const late = new Promise<Json>((resolve) => void (answers = resolve));
+  const {ground:on,kernel} = await ground({"feed.list":() => late});
+  const view = automation(on);
+  const made = await shown(view);
+  const values = () => made.classed("feed-values")[0]?.textContent ?? "";
+  kernel.says("feed.values",{feed:STD,name:"weather",label:"Weather",revision:1,at:1_000,result:{value:"Oslo"}},1);
+  assert.match(values(),/Oslo/);
+  answers({feeds:{feeds:[feedAt(8,"London")]}});
+  for(let turn=0;turn<5;turn++) await turns();
+  assert.match(rowOf(made,"London").textContent,/Nothing from it yet/);
+  assert.doesNotMatch(values(),/Oslo/);
+});
+
+test("a result of a feed beyond the first page of the list is read again with it", async () => {
+  const list = Array.from({length:50}, (_,i) => ({...feedAt(i+1,"Count "+i), name:"a"+String(i).padStart(2,"0"), feed:fixtureId("std",i+2)}));
+  const {ground:on,kernel} = await ground({"feed.list":({after}:Json) => after ? {feeds:{feeds:[feedAt(80,"London")]}} : {feeds:{feeds:list,next:"a49"}}});
+  const made = await shown(automation(on));
+  const values = () => made.classed("feed-values")[0]?.textContent ?? "";
+  kernel.says("feed.values",{feed:STD,name:"weather",label:"Weather",revision:1,at:1_000,result:{value:"Oslo"}},1);
+  assert.match(values(),/Oslo/);
+  made.button("Refresh").click();
+  for(let turn=0;turn<5;turn++) await turns();
+  const more = made.classed("more").find(b => b.textContent === "More" && !b.hidden);
+  assert.ok(more);
+  more.click();
+  for(let turn=0;turn<5;turn++) await turns();
+  assert.match(rowOf(made,"London").textContent,/Nothing from it yet/);
+  assert.doesNotMatch(values(),/Oslo/);
 });
