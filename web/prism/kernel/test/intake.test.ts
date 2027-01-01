@@ -844,7 +844,7 @@ test("each field of a credential says what it holds it to, and what it means to 
 test("each kind of credential is asked for what it is made of, and stored as that kind", async () => {
   const { key, intake } = await teller();
   const goes = ["Hosts it may be sent to", "Paths, one on each line", "Methods", "Sent as, with {} for the secret"];
-  const shown = ["Provider (optional)", "Entries may see it, once you allow that on a card"];
+  const shown = ["Provider (optional)", "Entries may read it, once you allow that on a card"];
   const nowhere = { destination: undefined, placement: undefined };
   type Form = ReturnType<typeof forms_>;
   const secret = ({ field }: Form) => void (field("Secret").value = SECRET);

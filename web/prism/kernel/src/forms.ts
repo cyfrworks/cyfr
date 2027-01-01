@@ -385,7 +385,7 @@ export class Forms extends FormDialog {
       this.status.textContent = "";
       says();
       const fields: Record<typeof of, () => HTMLElement[]> = {
-        api_key: () => [field("Secret", secret), ...goes(), whose(), el("label", { class: "check" }, seen, el("span", {}, "Entries may see it, once you allow that on a card"))],
+        api_key: () => [field("Secret", secret), ...goes(), whose(), el("label", { class: "check" }, seen, el("span", {}, "Entries may read it, once you allow that on a card"))],
         bundle: () => [more, whose()],
         chat: () => [field("Secret", secret), ...goes()],
         signing: () => [field("Secret", secret)],

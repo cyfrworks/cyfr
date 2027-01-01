@@ -1848,7 +1848,7 @@ for (const isProgram of [true, false]) {
     const made = await shown(view);
     await opensAgain(made);
     const anew = form(made, isProgram ? "Add this program" : "Connect this server");
-    assert.match(sentAbove(anew), isProgram ? /^A credential you gave it has changed\. The form is empty\..*KEY = a credential that is no longer there/ : /^The credential you gave it is not the same any more\. The form is empty\..*credentiala credential that cannot be read any more, in x-key as Key \{\}/);
+    assert.match(sentAbove(anew), isProgram ? /^A credential you gave it has changed\. The form is empty\..*KEY = a credential that is no longer there/ : /^The credential you gave it has changed\. The form is empty\..*credentiala credential that is no longer there, in x-key as Key \{\}/);
     assert.equal(anew.tagged("input", "textarea").some(({ value }) => value === name), false);
     view.end?.();
   });

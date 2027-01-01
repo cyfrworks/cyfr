@@ -2238,7 +2238,7 @@ test("one of the crew to begin a thread with is chosen of those there are, witho
   assert.deepEqual(asked("thread.create"), [{ title: "Finds", member: "scout" }]);
   assert.notEqual(heading(), "Today");
   // Where nobody is left, the way to where one is added stands there.
-  const adds = folded.button("Add one to your crew");
+  const adds = folded.button("Add to your crew");
   assert.equal(adds.hidden, true);
   crew = () => ({ crew: { members: [member("aqua"), member("ada", true)] } });
   assert.deepEqual([await opens(), adds.hidden], [["Nobody else is in your crew yet."], false]);

@@ -791,7 +791,7 @@ export class Threads {
     const others = new Choices("Nobody else is on this CYFR yet.", { ofPeople: true });
     const [one, several] = [picker("With whom", others), pickers("People to add", others)];
     const titleField = el("label", {}, el("span", {}, "Title"), title, el("small", {}, "You can change it later."));
-    const adds = button("Add one to your crew", () => go({ page: "settings", section: "aqua" }));
+    const adds = button("Add to your crew", () => go({ page: "settings", section: "aqua" }));
     members.watch(() => void (adds.hidden = members.state !== "whole" || members.now.length > 0));
     adds.hidden = true;
     const crewField = el("div", { class: "filling", hidden: "" }, el("label", {}, el("span", {}, "Which of your crew"), el("span", { class: "faced" }, facing, crew.element)), adds);

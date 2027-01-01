@@ -280,7 +280,7 @@ export function servers(ground: Ground, page: Page): () => void {
     // Whatever was opened or typed while that was read stays as it is.
     const open = unleft();
     if (open) return open;
-    const called = (entry: string) => all.find((one) => one.entry === entry)?.name ?? "a credential that cannot be read any more";
+    const called = (entry: string) => all.find((one) => one.entry === entry)?.name ?? "a credential that is no longer there";
     const isHeld = entry === undefined || all.some((one) => one.entry === entry);
     const is = inspected && "server" in inspected ? inspected.server : undefined;
     if (seen !== undefined && inspected && !is) return "It could not be read just now.";
@@ -290,13 +290,13 @@ export function servers(ground: Ground, page: Page): () => void {
       const form = page.form("toolserver.update", fieldsOf(has, isAsSent ? filled : is), (filled) => ({ server, seen: is.revision, at: atOf(filled), ...toolsOf(filled) }), () => (shows(), list.again()), `Change ${server}`, undefined, { of: () => server });
       shows(form);
       edits(form);
-      page.again(form, isAsSent ? undefined : { why: is.revision === seen ? `The credential you gave ${server} is not the same any more.` : `${server} was changed since you sent this, so the form shows it as it is now.`, was: sentOf(filled, called) });
+      page.again(form, isAsSent ? undefined : { why: is.revision === seen ? `The credential you gave ${server} has changed.` : `${server} was changed since you sent this, so the form shows it as it is now.`, was: sentOf(filled, called) });
       return undefined;
     }
     const isAsSent = seen === undefined && isHeld;
     connect = isAsSent ? connects({ ...filled, server }) : connects();
     connecting.replaceChildren(connect);
-    page.again(connect, isAsSent ? undefined : { why: seen === undefined ? "The credential you gave it is not the same any more." : `${server} is gone, so this is the form for a new server.`, was: sentOf(filled, called, server) });
+    page.again(connect, isAsSent ? undefined : { why: seen === undefined ? "The credential you gave it has changed." : `${server} is gone, so this is the form for a new server.`, was: sentOf(filled, called, server) });
     return undefined;
   }
   for (const op of ["toolserver.create", "toolserver.update"] as const) page.hands(op, ({ server }) => server, reopens);
