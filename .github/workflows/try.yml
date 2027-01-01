@@ -1,0 +1,21 @@
+name: What Windows offers of Hello, tried
+on: { push: { branches: ["try/na-proof-win*"] } }
+permissions: { contents: read }
+concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
+defaults: { run: { shell: bash } }
+jobs:
+  hello:
+    strategy: { fail-fast: false, matrix: { on: [windows-11-arm] } }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 25
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: 26 }
+      - run: npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
+      - run: cargo build --release --manifest-path tests/prism-app-proof/over/Cargo.toml --target-dir over-target && cp over-target/release/over.exe .
+      - run: node tests/prism-app-proof/hello-5.mjs
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: "pictures-${{ matrix.on }}", path: pictures }

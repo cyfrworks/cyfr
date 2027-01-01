@@ -55,6 +55,7 @@ fn asks() {
         if kind("on") { std::thread::sleep(Duration::from_millis(1500)); unsafe { let _ = EnableWindow(at(&M), true); } println!("MAIN is enabled"); }
         let came = prompt.join();
         println!("{:?} at that moment: {}", came, now());
+        if kind("letgo") { unsafe { let _ = PostMessageW(Some(at(&H)), WM_CLOSE, WPARAM(0), LPARAM(0)); } for _ in 0..4 { std::thread::sleep(Duration::from_millis(100)); println!("the helper was let go: {}", now()); } }
         if kind("front") { let did = unsafe { SetForegroundWindow(at(&S)) }; println!("SetForegroundWindow: {} then {}", did.as_bool(), now()); }
     });
 }
