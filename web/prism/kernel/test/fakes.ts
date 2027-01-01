@@ -48,7 +48,7 @@ export const BUILT = { catalog: CATALOG_DIGEST, release: "2.0.0" };
 
 /** The home's end of `/sync`: every socket a kernel opened, and what it sent on each. */
 export class FakeHome {
-  readonly sockets: { heard: Heard; sent: Json[]; texts: string[]; closed: boolean; refused: Set<number> }[] = [];
+  readonly sockets: { heard: Heard; sent: Json[]; texts: string[]; closing: boolean; closed: boolean; refused: Set<number> }[] = [];
   readonly #malformedCalls: readonly string[];
   /** Who this home says is signed in, to whoever asks who they are. A test that leaves it unset answers that itself. */
   who: Json | undefined;
@@ -70,10 +70,11 @@ export class FakeHome {
   }
 
   readonly dial: Dial = (heard) => {
-    const socket = { heard, sent: [] as Json[], texts: [] as string[], closed: false, refused: new Set<number>() };
+    const socket = { heard, sent: [] as Json[], texts: [] as string[], closing: false, closed: false, refused: new Set<number>() };
     this.sockets.push(socket);
     return {
       send: (text) => {
+        if (socket.closing) return false;
         const frame: Json = JSON.parse(text);
         socket.texts.push(text);
         socket.sent.push(frame);
@@ -85,6 +86,7 @@ export class FakeHome {
           const athanor = this.who;
           queueMicrotask(() => socket.closed || heard.message(JSON.stringify({ t: "ret", id: frame.id, ok: { athanor } })));
         }
+        return true;
       },
       close: () => void (socket.closed = true),
     };
