@@ -261,6 +261,15 @@ async function slice() {
 
   // ── another home, and what is of each ───────────────────────
   await types("entry", "Message", HELD);
+  // By the keys alone: once the menu is closed, its person is back at the name.
+  const key = (name) => ada("--pipe", "--wait", "xdotool", "key", name);
+  await menu("home.test");
+  await key("Escape");
+  await until("the menu's end", async () => !(await shows()).includes("Add a CYFR…"));
+  await key("Return");
+  await sees("Add a CYFR…");
+  await key("Escape");
+  await until("the menu's end", async () => !(await shows()).includes("Add a CYFR…"));
   await chooses("home.test", "Add a CYFR…");
   await types("entry", "Link", work.setup);
   await presses("button", "Add");
