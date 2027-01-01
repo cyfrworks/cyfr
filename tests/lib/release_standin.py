@@ -251,11 +251,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.say(403, {"errors": [{"code": "DENIED"}]})
             return self.say(200, {"token": "anybody"})
         if of := re.fullmatch(r"/v2/cyfrworks/([a-z-]+)/(manifests|blobs)/(.+)", path):
-            image, kind, name = of.groups()
-            held = its.images[image]
+            # What is answered is what is held here, and nothing of what was asked.
+            image = next((it for it in its.images if it == of[1]), None) or {}["none"]
+            kind, name, held = of[2], of[3], its.images[image]
             if does == "PUT":
-                digest = body.decode()
-                held["manifests"][digest]
+                digest = next((it for it in held["manifests"] if it == body.decode()), None) or {}["none"]
                 its.write(f"{image}:{name} is named", lambda: held["names"].update({name: digest}))
                 return self.say(201)
             if "Authorization" not in self.headers:
@@ -264,8 +264,8 @@ class Handler(BaseHTTPRequestHandler):
                 if name in its.withheld and does == "GET":
                     raise Later(503)
                 return self.say(200, held["parts"][name])
-            digest = name if name.startswith("sha256:") else held["names"][name]
-            return self.say(200, held["manifests"][digest], Docker_Content_Digest=digest)
+            manifest = held["manifests"][name if name.startswith("sha256:") else held["names"][name]]
+            return self.say(200, manifest, Docker_Content_Digest=f"sha256:{hashlib.sha256(manifest).hexdigest()}")
         raise KeyError
 
 
