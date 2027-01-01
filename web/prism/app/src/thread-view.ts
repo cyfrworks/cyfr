@@ -336,25 +336,32 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     said.scrollTop = said.scrollHeight;
     [follows, top] = [true, said.scrollTop];
   }
-  /** Where its person reads, as lines went that they had before them: the first that was in view, and how far below the edge it stood. They are had there again, and stay there until somebody moves the thread. */
-  let reads: { place: number; below: number } | undefined;
+  /** Where its person reads, as lines went that they had before them: the first that was in view, how far below the edge it stood, and the `last` of the thread. They are had there again, and stay there until somebody moves the thread or all of it is before them. */
+  let reads: { place: number; below: number; last: number } | undefined;
   /** Lines go, and the same may be drawn anew: all of them do where the thread is read from its start. */
   function keepsPlace(): void {
     for (const file of filed.values()) file.keepsPlace();
-    if (follows || said.clientHeight === 0) return;
+    // While the thread comes in again more lines go, as what an Aqua said is signed: where they read is known by then.
+    if (follows || reads || said.clientHeight === 0) return;
+    const last = [...shown.keys()].at(-1) ?? 0;
     const edge = said.getBoundingClientRect().top;
     for (const [place, { element }] of shown) {
       const { top: from, bottom } = element.getBoundingClientRect();
-      if (bottom > edge) return void (reads = { place, below: from - edge });
+      if (bottom > edge) return void (reads = { place, below: from - edge, last });
     }
   }
-  /** Has them at that line again, or at the next where it is gone, as soon as it is there. */
+  /** Has them at that line again as soon as it is there. Where it is gone, or ends before what they read of it, what stands in its place is at the edge. Once the thread is as long as it was and they are at its end, they follow it. */
   function takesPlace(): void {
     if (!reads || said.clientHeight === 0) return;
-    const { place, below: stood } = reads;
-    const line = [...shown].find(([one]) => one >= place)?.[1].element;
-    if (line) said.scrollTop += line.getBoundingClientRect().top - said.getBoundingClientRect().top - stood;
+    const { place, below: stood, last } = reads;
+    const [at, line] = [...shown].find(([one]) => one >= place) ?? [];
+    if (line) {
+      const { top: from, height } = line.element.getBoundingClientRect();
+      const isThere = at === place && height + stood > 0;
+      said.scrollTop += from - said.getBoundingClientRect().top - (isThere ? stood : Math.max(stood, 0));
+    }
     top = said.scrollTop;
+    if (([...shown.keys()].at(-1) ?? 0) >= last && isAtEnd()) [reads, follows] = [undefined, true];
   }
   /** Looks where they are. Away from the end they follow it only where the thread itself put them, and a line has grown since: from any other place somebody went there. Where the messages are not shown they are where they were. */
   function looksWhere(): void {
@@ -371,8 +378,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   }
   /** Hears of each line, and of the thread itself, that it has another size, before that is on the screen. */
   const sizes = new ResizeObserver(() => {
-    if (follows) toEnd();
-    else takesPlace();
+    if (follows) return toEnd();
+    takesPlace();
+    // A window that holds all of it now has nothing that moves, and nobody else would say so.
+    if (follows) scrolled();
   });
   sizes.observe(said);
 
