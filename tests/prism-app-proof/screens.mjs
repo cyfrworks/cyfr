@@ -132,7 +132,7 @@ export async function wayland({ root, ada, text }) {
         return [...came.map((id) => names.get(id)), ...Array.from({ length: over }, () => "prism: something open over its window")];
       },
       /** What the app itself said, without what its library says for `windows`, and whether it runs. */
-      log: () => text(root(`pgrep -a -x prism || echo 'the app is gone'; grep -v '^\\[' ${said} | tail -40; tail -4 ${said}`)),
+      log: () => text(root(`pgrep -a -x prism || echo 'the app is gone'; grep -v '^\\[' ${said} | tail -40; tail -4 ${said} || true`)),
     },
   };
 }
