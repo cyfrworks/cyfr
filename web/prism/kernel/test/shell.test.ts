@@ -490,7 +490,7 @@ test("a call answered with another card once its person signed waits for that on
     if (!isShownFirst) first.shows();
     // The card speaks, and no form says that nothing came of it.
     assert.deepEqual([first.page.form.open, first.page.system.open], [false, true]);
-    assert.match(first.page.system.textContent, /Nothing was done: something changed since you signed, or too long passed\. This shows how it stands now\./);
+    assert.match(first.page.system.textContent, /Nothing was done: this request changed since you signed, or timed out\. Here is how it stands now\./);
     // What the card says it is called is kept with the call, whichever of the two is heard first.
     assert.deepEqual(JSON.parse(store.getItem("cyfr.waiting") ?? ""), { [NEXT]: { ...kept, again: true, title: shown.title } });
 
@@ -634,7 +634,7 @@ test("the application is told once that what its person signed for is done, and 
 });
 
 test("while what was signed for is at work its word stands over the page and in the bar until it has ended: nothing closes it, nothing is begun meanwhile, and how it ended takes its place", async () => {
-  const WORKS = ["Your CYFR is doing what you asked for", "How it ended is said here."];
+  const WORKS = ["Your CYFR is working on it…", "How it ended is said here."];
   const begins = async () => {
     const back = await comesBack({ from: "app1" });
     const app = application(back);
@@ -738,7 +738,7 @@ test("a publication that is at work says that it can take minutes and where its 
   const back = await comesBack({ op: "entry.publish", args, title: "Publish this", from: "app1" });
   application(back);
   const says = () => back.form.querySelectorAll("h2, p").map((made) => made.textContent).filter(Boolean);
-  assert.deepEqual(says(), ["Your CYFR is doing what you asked for", "How it ended is said here.", LONG]);
+  assert.deepEqual(says(), ["Your CYFR is working on it…", "How it ended is said here.", LONG]);
   back.home.last.heard.close();
   await settle();
   // Another tab does not reach the home either.
@@ -746,7 +746,7 @@ test("a publication that is at work says that it can take minutes and where its 
   back.clock.advance(250);
   back.home.greet("app1", "act_1", SESSION);
   await settle();
-  assert.deepEqual(says(), ["Your CYFR is doing what you asked for", "How it ended is said here.", LONG]);
+  assert.deepEqual(says(), ["Your CYFR is working on it…", "How it ended is said here.", LONG]);
   back.end();
   const other = await comesBack({ from: "app1" });
   application(other);

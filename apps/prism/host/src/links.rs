@@ -13,6 +13,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use prima::Secret;
 use prima::digest::Digest;
 use prima::identity::Identifier;
+use prima::net::is_this_computer;
 use prima::task::BoxFuture;
 
 use crate::outside::Draw;
@@ -23,6 +24,10 @@ pub const SCHEME: &str = "run.cyfr.app";
 /// The page that says how a CYFR of one's own is installed and started. It is
 /// the one address a key of the host's own pages opens, and no page says it.
 pub const GUIDE: &str = "https://github.com/cyfrworks/cyfr#quick-start";
+
+/// Where it stands what each release of CYFR brings, as a person reads it on
+/// the page that asks about an update: no key opens it.
+pub const RELEASES: &str = "github.com/cyfrworks/cyfr/releases";
 
 /// The system's own window for a page that a person signs in at, where it has
 /// one. The link that ends it is handed to whoever opened it, and no other
@@ -189,12 +194,6 @@ fn part_of(part: &str) -> Option<u64> {
     };
     let are_digits = digits.chars().all(|digit| digit.is_digit(radix));
     are_digits.then(|| u64::from_str_radix(digits, radix).ok())?
-}
-
-/// Whether `host` is this computer, by a name that is never anybody else's
-/// (RFC 6761): only there does anything go without TLS.
-pub fn is_this_computer(host: &str) -> bool {
-    matches!(host, "localhost" | "127.0.0.1" | "[::1]") || host.ends_with(".localhost")
 }
 
 /// A host by its name or its IPv4 address.
@@ -408,6 +407,8 @@ mod tests {
             "example.com",
             "http://example.com",
             "http://localhost.example.com",
+            "http://h-xeypbemm44chehc5.localhost:4000/x",
+            "http://H-XEYPBEMM44CHEHC5.localhost/",
             "ftp://example.com",
             "javascript:alert(1)",
             "file:///etc/passwd",

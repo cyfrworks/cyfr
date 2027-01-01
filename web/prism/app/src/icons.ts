@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// The page's own drawings: its round-stroke symbols, Aqua's face, and the
-// bubbles of a reply that is on its way. Their colours follow the theme.
+// The page's own drawings: its round-stroke symbols and the bubbles of a
+// reply that is on its way. Their colours follow the theme.
 
-const SVG = "http://www.w3.org/2000/svg";
+import { drawing, shape } from "../../shared/src/aqua.ts";
 
 const PATHS = {
   threads: "M6.2 15.6C4.8 14.4 4 12.9 4 11.2C4 7.3 7.4 4.6 12 4.5C16.7 4.4 20.1 7.2 20 11.2C19.9 15.2 16.4 17.8 12.2 17.8C11.2 17.8 10.3 17.7 9.5 17.5L5.7 19.5M8.7 11.3H8.71M12 11.3H12.01M15.3 11.3H15.31",
@@ -27,19 +27,15 @@ const PATHS = {
   dots: "M6 12H6.01M12 12H12.01M18 12H18.01",
   close: "M6.5 6.7L17.5 17.5M17.4 6.6L6.6 17.4",
   pin: "M8.3 5H17C18.7 5 19.9 6.1 19.9 7.7V16.4C19.9 18 18.8 19 17.2 19H6.9C5.2 19 4.1 18 4.1 16.4V7.6C4.1 6.5 4.6 5.7 5.5 5.3M9.6 8.2V15.9",
+  appearance: "M13.5 13.8L19.5 5.3C19.9 4.6 19.1 3.9 18.5 4.4L10.6 11.2M13.5 13.8C12.9 12.6 11.9 11.6 10.6 11.2C8.4 11.6 7.9 13.4 7.7 15C7.5 16.7 6.6 17.8 4.6 18.2C6.5 20 9.7 20.2 11.7 18.6C13.2 17.4 13.9 15.6 13.5 13.8",
+  key: "M10 11.7C8.5 11 6.8 11.3 5.6 12.5C4 14.1 4 16.6 5.5 18.2C7.1 19.8 9.7 19.9 11.3 18.3C12.8 16.8 12.9 14.5 11.7 12.8L19.3 4.9M16.2 8L18.7 10.3",
+  link: "M10.2 13.6C11.6 15.3 13.9 15.4 15.5 13.9L18.5 10.9C20 9.4 20 7.1 18.6 5.7C17.2 4.3 14.9 4.3 13.4 5.8L12.1 7.1M13.9 10.5C12.5 8.7 10.2 8.6 8.6 10.1L5.6 13.1C4.1 14.6 4.1 16.9 5.5 18.3C6.9 19.7 9.2 19.7 10.7 18.2L11.9 17",
+  device: "M9.6 3.8H15.2C16.5 3.8 17.3 4.6 17.3 5.9V18.1C17.3 19.4 16.5 20.2 15.2 20.2H8.8C7.5 20.2 6.7 19.4 6.7 18.1V5.9C6.7 5.1 7 4.5 7.5 4.2M10.9 17.2H13.1",
+  plug: "M9.2 3.9V7.9M14.8 3.9V7.9M9.5 8.1H17.5V11.5C17.5 14.6 15.2 16.8 12 16.8C8.8 16.8 6.5 14.6 6.5 11.5V8.2M12 17V20.4",
+  right: "M9.5 5.7L15.8 12L9.4 18.3",
 } as const;
 
 export type SymbolName = keyof typeof PATHS;
-
-function shape<Tag extends keyof SVGElementTagNameMap>(tag: Tag, attributes: Record<string, string>): SVGElementTagNameMap[Tag] {
-  const element = document.createElementNS(SVG, tag);
-  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
-  return element;
-}
-
-function drawing(viewBox: string, className: string): SVGSVGElement {
-  return shape("svg", { viewBox, class: className, "aria-hidden": "true", focusable: "false" });
-}
 
 export function symbol(name: SymbolName): SVGSVGElement {
   const svg = drawing("0 0 24 24", "glyph");
@@ -49,53 +45,6 @@ export function symbol(name: SymbolName): SVGSVGElement {
   svg.setAttribute("stroke-linecap", "round");
   svg.setAttribute("stroke-linejoin", "round");
   svg.append(shape("path", { d: PATHS[name] }));
-  return svg;
-}
-
-/** Aqua's face, as a symbol among others, or by the class it is to have. */
-export function aquaFace(look = "glyph"): SVGSVGElement {
-  const svg = drawing("36 30 122 122", `${look} aqua-face`);
-  const hat = shape("g", { transform: "translate(-19 -5.5) scale(1.08)" });
-  hat.append(
-    shape("path", {
-      d: "M106.3 52.6C110.5 56.5 115.5 58.6 119.8 58.7C123.6 50.6 131 44.6 141.5 44C150.5 43.6 155 48.2 154.4 53.6C153.9 58 151.6 60 149.6 59.3C147.6 58.6 147.5 55.2 145.6 55C143.6 54.9 143 58 142.2 62C141.3 66 140 68.7 138 70.5C141.8 74 145 78 147 81.6C144.5 82.7 140.5 82 136.5 80.2C130.5 76.6 123.5 73.8 116 71.7C109.8 69.3 106.9 62 106.3 52.6Z",
-      fill: "var(--hat)",
-      stroke: "var(--hat-line)",
-      "stroke-width": "4",
-      "stroke-linejoin": "round",
-    }),
-    shape("path", {
-      d: "M119.8 58.7C127 61 133 65 138 70.5",
-      fill: "none",
-      stroke: "var(--hat-line)",
-      "stroke-width": "5.6",
-      "stroke-linecap": "round",
-    }),
-  );
-  svg.append(
-    shape("path", {
-      d: "M44 152C41 132 44 112 51 94C55 84.5 58 75 61.5 66.5C58.5 60.5 60.2 54.8 64.8 54.6C68.6 54.5 70.5 58 71.5 62C80 59.5 88 58.3 97 58.3C107 58.3 118 59.5 127 63C135 73 138.5 83 142.5 94C150 112 153 132 150 152Z",
-      fill: "var(--cap-fur)",
-      stroke: "var(--cap-line)",
-      "stroke-width": "6.5",
-      "stroke-linejoin": "round",
-    }),
-    shape("circle", { cx: "70", cy: "90", r: "5", fill: "var(--cap-line)" }),
-    shape("circle", { cx: "124.5", cy: "90", r: "5", fill: "var(--cap-line)" }),
-    shape("path", {
-      d: "M84 97C91 92.5 103.5 92.5 110.5 97C114.5 104 115.5 113 113.5 121C110 131 104 134.5 97.2 134.5C90.5 134.5 84.5 131 81 121C79 113 80 104 84 97Z",
-      fill: "var(--cap-snout)",
-    }),
-    shape("path", {
-      d: "M97.25 106V121M91.5 127L97.25 121.3L103 127",
-      fill: "none",
-      stroke: "var(--cap-line)",
-      "stroke-width": "5",
-      "stroke-linecap": "round",
-      "stroke-linejoin": "round",
-    }),
-    hat,
-  );
   return svg;
 }
 

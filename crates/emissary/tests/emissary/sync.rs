@@ -526,11 +526,7 @@ async fn a_socket_is_gone_a_second_after_what_it_is_had_by() {
                 });
                 kernel.says(&call).await;
             }
-            _ => {
-                let other = house.signs_in(&sanctum::testing::alice()).await;
-                let ended = house.calls(&other, "session.end", &ends).await;
-                assert_eq!(ended.status, 200, "{ended:?}");
-            }
+            _ => house.is_signed_out(&cookie).await,
         }
         let gone = open.wait_for(|open| *open == 0);
         let gone = tokio::time::timeout(Duration::from_secs(10), gone).await;
@@ -562,9 +558,7 @@ async fn nothing_that_waited_is_said_once_a_session_is_over() {
             kernel.says(&call).await;
             tokio::time::sleep(Duration::from_millis(100)).await;
         } else {
-            let other = house.signs_in(&sanctum::testing::alice()).await;
-            let ended = house.calls(&other, "session.end", &ends).await;
-            assert_eq!(ended.status, 200, "{ended:?}");
+            house.is_signed_out(&cookie).await;
         }
         let mut said = Vec::new();
         loop {

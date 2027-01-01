@@ -599,7 +599,9 @@ impl Host {
             let door = FakeHome::new(at.clone(), key);
             let client = Some(door.client());
             host.doors.insert(at.as_str().to_owned(), door);
-            let enrolled = host.homes.enroll(at.clone(), text(&home["name"]), client);
+            let enrolled = host
+                .homes
+                .enroll(at.clone(), None, text(&home["name"]), client);
             assert_eq!(enrolled, Ok(()));
             let acts = host.homes.connect(&at, None, host.now()).unwrap();
             host.done(acts);
@@ -657,7 +659,7 @@ impl Host {
                     }
                 }
                 Act::Prompt(face) => self.prompt = Some(face),
-                Act::Net { .. } | Act::Keep(_) | Act::Unread(_) => {}
+                Act::Net { .. } | Act::Keep(_) | Act::Unread(_) | Act::Calls(_) => {}
                 other => panic!("{other:?}"),
             }
         }

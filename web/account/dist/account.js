@@ -645,13 +645,15 @@
     return typeof value === "string" && value !== "" && ![...value].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127);
   }
   async function named(request) {
-    if (request.purpose !== "confirm" || !Object.hasOwn(request, "record")) return null;
+    if (request.purpose !== "confirm") return null;
+    if (!Object.hasOwn(request, "record")) refuse("missing_field", { field: "record" });
     if (await digestOf(utf8(jcs(request.record))) !== request.subject) refuse("invalid_field", { field: "record" });
     const { preview } = request.record;
     const facts = isObject(preview) ? factsOf(preview) : null;
     const named2 = isObject(preview) && Object.hasOwn(preview, "resource") ? [preview.resource] : [];
     if (!facts || !named2.every(isText)) refuse("invalid_field", { field: "record" });
-    return { what: [request.title, ...named2].join(" "), facts };
+    const unsaid = named2.filter((on) => !facts.some(([, lines]) => lines.length === 1 && lines[0] === on));
+    return { what: request.title, facts: [...facts, ...unsaid.map((on) => ["On", [on]])] };
   }
   function factsOf({ athanor, home, details = {}, labels }) {
     if (!isObject(details) || !isText(athanor) || !isText(home)) return null;
@@ -659,7 +661,7 @@
     const pairs = labels === void 0 ? names2.map((name) => [name, name]) : labels;
     if (!Array.isArray(pairs) || !pairs.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every(isText))) return null;
     if (JSON.stringify(pairs.map(([name]) => name).sort()) !== JSON.stringify(names2)) return null;
-    const facts = [["In", `\u2068${athanor}\u2069 at ${home}`], ...pairs.map(([name, label]) => [label, details[name]])].map(([label, value]) => [label, [value].flat()]);
+    const facts = [["CYFR", home], ...pairs.map(([name, label]) => [label, details[name]])].map(([label, value]) => [label, [value].flat()]);
     return facts.every(([, lines]) => lines.every(isText)) ? facts : null;
   }
   var digest = (request) => sha256(utf8(jcs(request)));
@@ -1125,7 +1127,7 @@
   // view.js
   var WORDS = {
     unreachable: "CYFR could not be reached. Check your connection and try again.",
-    expired: "This request has expired. Start again at your CYFR.",
+    expired: "This request has expired.",
     too_large: "This link does not work here.",
     invalid_fragment: "This link does not work here.",
     bad_link: "This link does not work here.",
@@ -1167,10 +1169,10 @@
     no_public_key: "This browser's passkeys do not work here. Use Safari, Chrome or Firefox.",
     rate_limited: "Too many tries. Wait a minute and try again."
   };
-  var UNSHOWN = "This page cannot show the whole change it is asked to sign, so nothing can be signed here. Ask for the change again at your CYFR.";
-  function words(error) {
+  var UNSHOWN = "This page cannot show the whole change it is asked to sign, so nothing can be signed here.";
+  function words(error, request) {
     if (error instanceof Unreachable) return WORDS.unreachable;
-    if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return UNSHOWN;
+    if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return request ? `${UNSHOWN} Ask for the change again at ${request.audience}.` : UNSHOWN;
     if (error instanceof Refusal && error.reason === "rate_limited" && error.detail.wait) return tooMany(error.detail.wait);
     if (error instanceof Refusal && error.detail.field === "purpose") return WORDS.bad_link;
     if (error instanceof Refusal && error.reason === "other_account") return `The CYFR app belongs to ${error.detail.name ?? "another account"}. Use a passkey of that account, or choose \u201CUse another account\u201D in the app.`;
@@ -1197,15 +1199,13 @@
     element2.textContent = text;
     element2.hidden = text === "";
   }
-  var PRIVATE = /^http:\/\/h-[a-z2-7]{16}\.localhost(?::[0-9]+)?$/;
-  var cyfrAt = (audience) => PRIVATE.test(audience) ? "your CYFR" : audience;
-  function tell(doc, id, error) {
-    say(doc, id, words(error));
+  function tell(doc, id, error, request) {
+    say(doc, id, words(error, request));
     if (error.detail?.request) showWayBack(doc, error.detail.request);
   }
   function showWayBack(doc, request) {
     const again = $(doc, "start-again");
-    again.textContent = `${request.purpose === "sign_in" ? "Start again at" : "Go back to"} ${cyfrAt(request.audience)}`;
+    again.textContent = `${request.purpose === "sign_in" ? "Start again at" : "Go back to"} ${request.audience}`;
     again.setAttribute("href", request.return);
     again.hidden = false;
   }
@@ -1695,10 +1695,14 @@
       if (!removals.has(kid2)) removals.set(kid2, removing(env2, place, session, kid2));
       session = { ...session, ...await removals.get(kid2)() };
       draw();
+      say(doc, "removed-note", "Removed. Was your recovery code with it, on paper or in a file? Then whoever has it can still open your account. If you have it too, use it and press Replace everything.");
+      $(doc, "removed-way").hidden = false;
     }).then(note);
     const draw = () => {
       const rows = listing(session, deviceNames(env2.storage), session.passkey.kid).map((key) => keyRow(doc, key, (button) => remove(button, key.kid)));
       $(doc, "keys").replaceChildren(...rows);
+      say(doc, "removed-note", "");
+      $(doc, "removed-way").hidden = true;
       only(doc, "list");
     };
     const add = $(doc, "add-passkey");
@@ -1834,7 +1838,6 @@
   // pages/sign.js
   var sign_exports = {};
   __export(sign_exports, {
-    describe: () => describe,
     goBack: () => goBack,
     isLate: () => isLate,
     readSigned: () => readSigned,
@@ -1842,11 +1845,10 @@
     showAsked: () => showAsked,
     sign: () => sign
   });
-  var describe = ({ purpose, audience }) => purpose === "sign_in" ? `Sign in to ${cyfrAt(audience)}` : "Confirm a change to your CYFR";
   function showAsked(doc, id, request, change) {
-    $(doc, id).textContent = change ? change.what : describe(request);
+    $(doc, id).textContent = change ? change.what : `Sign in to ${request.audience}`;
     $(doc, `${id}-facts`).replaceChildren(...(change ? change.facts : []).flatMap((fact) => factRow(doc, fact)));
-    $(doc, `${id}-by`).textContent = `Asked by ${cyfrAt(request.audience)}, where your answer goes. Close this page if you did not expect that.`;
+    $(doc, `${id}-by`).textContent = `Asked by ${request.audience}, where your answer goes. Close this page if you did not expect that.`;
   }
   var isLate = (request, now) => now >= request.expires_at;
   function current(request, now) {
@@ -1875,7 +1877,7 @@
       request = readSigned(env2.location.hash.slice(1), env2.now());
       showAsked(doc, "what", request, await named(request));
     } catch (error) {
-      tell(doc, "refused-text", error);
+      tell(doc, "refused-text", error, request);
       only(doc, "refused");
       return;
     }
@@ -2212,7 +2214,10 @@
     nameInput.addEventListener("input", ready);
     accept.addEventListener("change", ready);
     ready();
-    if (request) showAsked(doc, "return-what", request);
+    if (request) {
+      showAsked(doc, "return-what", request);
+      $(doc, "continue").textContent = `Open ${request.audience}`;
+    }
     const finish = () => {
       const account = { ...creation.made(), called: `@${creation.attempt.name}` };
       if (app && !isOver(app, env2.now())) return goToDevice(env2, device, app, account);
@@ -2568,7 +2573,7 @@
       }
       place = await here(env2);
     } catch (error) {
-      tell(doc, "refused-text", error);
+      tell(doc, "refused-text", error, request);
       only(doc, "refused");
       return;
     }
@@ -2577,11 +2582,18 @@
     let afterSaved = null;
     let unfinished = null;
     const retry = $(doc, "retry");
+    const asksToReplace = (is) => {
+      $(doc, "replace").hidden = is;
+      $(doc, "replacing").hidden = !is;
+    };
     const draw = () => {
       const rows = listing(recovery2, deviceNames(env2.storage)).map((key) => keyRow(doc, key, (button) => act(button, () => recovery2.removeKey(key.kid))));
       $(doc, "keys").replaceChildren(...rows);
       $(doc, "no-keys").hidden = rows.length > 0;
-      say(doc, "added-note", recovery2.landed?.kind === "add_key" ? "Your passkey is added. Your recovery code still works." : "");
+      const { kind } = recovery2.landed ?? {};
+      say(doc, "removed-note", kind === "remove_key" ? "Removed. Was your recovery code with it, on paper or in a file? Then whoever has it can still open your account: press Replace everything." : "");
+      say(doc, "added-note", kind === "add_key" ? "Your passkey is added. Your recovery code still works." : kind === "recover" ? "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey." : "");
+      asksToReplace(false);
       for (const id of ["listed", "adding", "codes"]) $(doc, id).hidden = recovery2.spoiled;
       say(doc, "spoiled", recovery2.spoiled ? "This account was changed by a device alone, so it cannot be used as it is. Replace everything, and it can be used again." : "");
       only(doc, "account");
@@ -2607,7 +2619,7 @@
           retry.hidden = !recovery2.pending && !unsent;
           if (unfinished) {
             if (retry.hidden) unfinished = null;
-            say(doc, "code-note", unfinished ? "Your new recovery code may not work until this is done." : "Your new recovery code does not work. Make another.");
+            say(doc, "code-note", unfinished ? "Keep both recovery codes until this is done. The new one may not work yet." : "Your new recovery code does not work. Make another.");
           }
           throw error;
         }
@@ -2651,18 +2663,32 @@
     });
     const addPasskey = $(doc, "add-passkey");
     addPasskey.addEventListener("click", () => act(addPasskey, () => recovery2.addPasskey()));
-    const showCode = async (change2) => {
+    const showCode = async (change2, old) => {
       const { code, key } = await recovery2.drawCode();
       drawCode(doc, $(doc, "code"), code);
+      $(doc, "old-code").textContent = `${old} Both begin alike, since that part names your account. Tell them apart by how they end.`;
       $(doc, "copy").textContent = "Copy";
       $(doc, "copy").onclick = () => copyCode($(doc, "copy"), code);
       afterSaved = () => change2(key);
       only(doc, "show-code");
     };
     const addCode = $(doc, "add-code");
-    addCode.addEventListener("click", () => retryFirst() || attempt(doc, addCode, "account-error", () => showCode((key) => recovery2.addCode(key))));
+    addCode.addEventListener("click", () => retryFirst() || attempt(doc, addCode, "account-error", () => showCode((key) => recovery2.addCode(key), "Your old code keeps working.")));
     const replace = $(doc, "replace");
-    replace.addEventListener("click", () => retryFirst() || attempt(doc, replace, "account-error", () => showCode((key) => recovery2.replace(key))));
+    replace.addEventListener("click", () => {
+      if (retryFirst()) return;
+      asksToReplace(true);
+      focusOn($(doc, "replacing-text"));
+    });
+    $(doc, "replace-no").addEventListener("click", () => {
+      asksToReplace(false);
+      replace.focus();
+    });
+    const yes = $(doc, "replace-yes");
+    yes.addEventListener(
+      "click",
+      () => attempt(doc, yes, "account-error", () => showCode((key) => recovery2.replace(key), "Keep your old code until this page says that everything is replaced."))
+    );
     $(doc, "print").addEventListener("click", () => env2.print());
     const saved = $(doc, "saved");
     saved.addEventListener("click", () => {

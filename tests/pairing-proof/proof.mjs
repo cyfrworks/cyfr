@@ -132,9 +132,10 @@ async function main(browser, proxyPort) {
   assert.equal(listedAgain.code, 4401, "a device that was removed is let in because the account lists it again");
   /** Has its person sign for letting it back in at X, which nothing does unsigned. */
   const readmits = async (session) => {
-    const { what, confirmed, answer, error } = await confirmHere(page, keys, X, session, "pairing.readmit", { device: device.kid });
+    const { what, facts, confirmed, answer, error } = await confirmHere(page, keys, X, session, "pairing.readmit", { device: device.kid });
     assert.equal(confirmed, true, `it was not signed for: ${error}`);
-    assert.equal(what, `Let this device back in ${device.kid}`, "it is let back in and nobody signed");
+    assert.equal(what, "Let this device back in", "it is let back in and nobody signed");
+    assert.ok(facts.some(([, ...lines]) => lines.includes(device.kid)), `the page does not say which device: ${JSON.stringify(facts)}`);
     assert.deepEqual(answer.readmitted, { device: device.kid });
   };
   await readmits(atX);

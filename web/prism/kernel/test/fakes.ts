@@ -51,7 +51,7 @@ const ACCOUNT = "per_5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a3
 
 /** The home's end of `/sync`: every socket a kernel opened, and what it sent on each. */
 export class FakeHome {
-  readonly sockets: { heard: Heard; sent: Json[]; texts: string[]; closed: boolean; refused: Set<number> }[] = [];
+  readonly sockets: { heard: Heard; sent: Json[]; texts: string[]; closing: boolean; broken: boolean; closed: boolean; refused: Set<number> }[] = [];
   readonly #malformedCalls: readonly string[];
   /** Who this home says is signed in, to whoever asks who they are. A test that leaves it unset answers that itself. */
   who: Json | undefined;
@@ -75,10 +75,12 @@ export class FakeHome {
   }
 
   readonly dial: Dial = (heard) => {
-    const socket = { heard, sent: [] as Json[], texts: [] as string[], closed: false, refused: new Set<number>() };
+    const socket = { heard, sent: [] as Json[], texts: [] as string[], closing: false, broken: false, closed: false, refused: new Set<number>() };
     this.sockets.push(socket);
     return {
       send: (text) => {
+        if (socket.broken) throw new Error("InvalidStateError");
+        if (socket.closing) return false;
         const frame: Json = JSON.parse(text);
         socket.texts.push(text);
         socket.sent.push(frame);
@@ -93,6 +95,7 @@ export class FakeHome {
           const athanor = this.who;
           queueMicrotask(() => socket.closed || heard.message(JSON.stringify({ t: "ret", id: frame.id, ok: { athanor } })));
         }
+        return true;
       },
       close: () => void (socket.closed = true),
     };
@@ -211,7 +214,8 @@ type Listener = (event: Json) => void;
 export class FakeElement {
   readonly tagName: string;
   readonly attributes = new Map<string, string>();
-  readonly style: Record<string, string> = {};
+  /** What was set on the element itself, as a page's policy lets a script set it: by name, and never as text. */
+  readonly style: Record<string, string> & { setProperty(name: string, value: string): void } = Object.defineProperty({} as Record<string, string> & { setProperty(name: string, value: string): void }, "setProperty", { value(this: Record<string, string>, name: string, value: string) { this[name] = value; } });
   /** What was posted to a frame's window. */
   readonly posted: { data: unknown; origin: string; ports: MessagePort[] }[] = [];
   readonly contentWindow = {
@@ -337,6 +341,17 @@ export class FakeElement {
     return false;
   }
 
+  /** The nearest of this element and those it is in that is a part of the page which is closed, the one selector anything here asks by. */
+  closest(selector: string): FakeElement | null {
+    if (selector !== "details:not([open])") throw new Error(`closest("${selector}") is not faked`);
+    for (let at: FakeElement | undefined = this; at; at = at.parent) if (at.tagName === "details" && !at.attributes.has("open")) return at;
+    return null;
+  }
+
+  get parentElement(): FakeElement | undefined {
+    return this.parent;
+  }
+
   /** Elements under this one by tag: `"input, select, button"`. */
   querySelectorAll(tags: string): FakeElement[] {
     const wanted = tags.split(",").map((tag) => tag.trim());
@@ -424,6 +439,8 @@ export class FakeDocument {
     this.made.push(element);
     return element;
   };
+  /** A drawing's element is one as any other here. */
+  createElementNS = (_of: string, tag: string) => this.createElement(tag);
 }
 
 /**

@@ -11,6 +11,10 @@
 //! device no more, or its person says so. What a home calls this device is kept with the key it was given to:
 //! by another key the device is a new one there.
 //!
+//! A home that is reached by its private link is kept with that link and with
+//! the key this device has in its tunnel, and under the address its name there
+//! gives it. No other home has either.
+//!
 //! It is one record, read whole or not at all.
 
 use prima::device::Id;
@@ -18,7 +22,10 @@ use prima::digest::Digest;
 use prima::identity::Identifier;
 use prima::identity::grammar::Home;
 use prima::json::{self, Members, Value};
+use prima::link::is_private_host;
+use semver::Version;
 
+use crate::by_link::{ByLink, Link, TunnelKey};
 use crate::signin::{Account, Pending};
 use crate::system::page::MAX_NAME_CHARS;
 use crate::wire::{Fields, Unfit, text};
@@ -43,6 +50,8 @@ pub struct KeptHome {
     /// Whose it is.
     pub account: Identifier,
     pub home: Home,
+    /// By what it is reached, where no address leads to it.
+    pub by: Option<ByLink>,
     /// As its person named it.
     pub name: String,
     /// None before the home has let the device in.
@@ -75,12 +84,20 @@ impl KeptHome {
             members.insert("client".to_owned(), id.into());
             members.insert("key".to_owned(), client.key.to_string().as_str().into());
         }
+        if let Some(ByLink { link, key }) = &self.by {
+            members.insert("link".to_owned(), link.as_str().into());
+            members.insert("tunnel".to_owned(), key.hex().into());
+        }
         Value::Object(members)
     }
 
     fn read(value: &Value) -> Result<Self, Unfit> {
         let fields = Fields::of(value, "home")?;
-        fields.only("home", &["account", "home", "name"], &["client", "key"])?;
+        fields.only(
+            "home",
+            &["account", "home", "name"],
+            &["client", "key", "link", "tunnel"],
+        )?;
         let id = fields.may("client", |it| Id::parse(it.as_text()?))?;
         let key = fields.may("key", |it| Digest::parse(it.as_text()?).ok())?;
         let client = match (id, key) {
@@ -88,9 +105,21 @@ impl KeptHome {
             (None, None) => None,
             (_, _) => return Err(Unfit("client")),
         };
+        let home = fields.need("home", |it| Home::parse(it.as_text()?))?;
+        let link = fields.may("link", |it| Link::plain(it.as_text()?))?;
+        let tunnel = fields.may("tunnel", |it| TunnelKey::parse(it.as_text()?))?;
+        let by = match (link, tunnel) {
+            (Some(link), Some(key)) => Some(ByLink { link, key }),
+            (None, None) => None,
+            (_, _) => return Err(Unfit("link")),
+        };
+        if by.is_some() != is_private_host(home.host()) {
+            return Err(Unfit("link"));
+        }
         Ok(Self {
             account: fields.need("account", |it| Identifier::parse(it.as_text()?))?,
-            home: fields.need("home", |it| Home::parse(it.as_text()?))?,
+            home,
+            by,
             name: fields
                 .need("name", |it| text(it, MAX_NAME_CHARS))?
                 .to_owned(),
@@ -105,6 +134,9 @@ pub struct Kept {
     pub pending: Option<Pending>,
     /// The home its person was at last.
     pub shown: Option<Home>,
+    /// The release the program ran as last: one that starts as a newer one
+    /// says so once.
+    pub release: Option<Version>,
     homes: Vec<KeptHome>,
 }
 
@@ -117,12 +149,17 @@ impl Kept {
 
     fn read_value(value: &Value) -> Result<Self, Unfit> {
         let fields = Fields::of(value, "kept")?;
-        fields.only("kept", &["v", "homes"], &["account", "pending", "shown"])?;
+        fields.only(
+            "kept",
+            &["v", "homes"],
+            &["account", "pending", "shown", "release"],
+        )?;
         fields.need("v", |it| (it.as_integer()? == VERSION).then_some(()))?;
         let mut kept = Self {
             account: fields.may("account", |it| Account::read(it).ok())?,
             pending: fields.may("pending", |it| Pending::read(it).ok())?,
             shown: fields.may("shown", |it| Home::parse(it.as_text()?))?,
+            release: fields.may("release", |it| Version::parse(it.as_text()?).ok())?,
             homes: Vec::new(),
         };
         for home in fields.need("homes", Value::as_list)? {
@@ -150,6 +187,9 @@ impl Kept {
         }
         if let Some(shown) = &self.shown {
             members.insert("shown".to_owned(), shown.as_str().into());
+        }
+        if let Some(release) = &self.release {
+            members.insert("release".to_owned(), release.to_string().as_str().into());
         }
         json::write(&Value::Object(members))
     }
@@ -184,16 +224,18 @@ impl Kept {
         kept.is_some_and(|it| it.client_by(key).is_some())
     }
 
-    /// Keeps a home, with what it calls this device now.
-    pub fn put(&mut self, account: Identifier, home: &Home, name: &str, client: Option<Client>) {
-        match self.of(&account, home) {
-            Some(kept) => kept.client = client,
-            None => self.homes.push(KeptHome {
-                account,
-                home: home.clone(),
-                name: name.to_owned(),
-                client,
-            }),
+    /// By what this account reaches the home, where that is its link.
+    pub fn by(&self, account: &Identifier, home: &Home) -> Option<&ByLink> {
+        let kept = self.homes.iter().find(|it| it.is_of(account, home));
+        kept?.by.as_ref()
+    }
+
+    /// Keeps a home, with what it calls this device now and by what it is
+    /// reached.
+    pub fn put(&mut self, kept: KeptHome) {
+        match self.of(&kept.account, &kept.home) {
+            Some(before) => (before.client, before.by) = (kept.client, kept.by),
+            None => self.homes.push(kept),
         }
     }
 
@@ -256,9 +298,14 @@ mod tests {
                 "attempt": "A".repeat(43), "kid": digest, "expires_at": 9, "account": ALICE,
             },
             "shown": "https://alice.example",
+            "release": "2.1.0",
             "homes": [
                 {"account": ALICE, "home": "https://alice.example", "name": "Alice", "client": "dev_1", "key": digest},
                 {"account": ALICE, "home": "http://localhost:4000", "name": "This one"},
+                {
+                    "account": ALICE, "home": "http://h-abcdefghijkl2345.localhost:4000", "name": "Ours",
+                    "link": "cyfr://link/1/4000/tcAbc", "tunnel": "1f".repeat(32),
+                },
                 // The same home, added by somebody else before.
                 {"account": BOB, "home": "http://localhost:4000", "name": "Bob’s"},
             ],
@@ -317,6 +364,33 @@ mod tests {
                 changed(&|it| {
                     let home = it["homes"][1].clone();
                     it["homes"].as_array_mut().unwrap().push(home);
+                }),
+            ),
+            (
+                "a link's home by no link",
+                changed(&|it| {
+                    let home = it["homes"][2].as_object_mut().unwrap();
+                    home.retain(|name, _| name != "link" && name != "tunnel");
+                }),
+            ),
+            (
+                "one by a link without its key",
+                changed(&|it| drop(it["homes"][2].as_object_mut().unwrap().remove("tunnel"))),
+            ),
+            (
+                "one by a link that lets somebody in",
+                changed(&|it| {
+                    let token = "0f".repeat(32);
+                    it["homes"][2]["link"] =
+                        format!("cyfr://link/1/4000/tcAbc/setup#{token}").into();
+                }),
+            ),
+            (
+                "another home by a link",
+                changed(&|it| {
+                    let linked = it["homes"][2].clone();
+                    it["homes"][1]["link"] = linked["link"].clone();
+                    it["homes"][1]["tunnel"] = linked["tunnel"].clone();
                 }),
             ),
             (

@@ -12,7 +12,7 @@ use prima::identity::Identifier;
 use prima::identity::grammar::Home;
 use prima::{Class, GateRejection};
 
-use super::{Act, Homes, Opened};
+use super::{Act, Calls, Homes, Opened};
 use crate::bridge::FormEnd;
 use crate::kept::{Kept, Unread};
 use crate::keys::HolderError;
@@ -23,6 +23,7 @@ use crate::refusals::refused;
 use crate::signin::{self, Account, Directory, Failure, Step};
 use crate::system::page::{Notice, Page, SignInAct, SignInPage};
 use crate::system::port::AccountFace;
+use crate::update::is_newer;
 use crate::wire::Raw;
 
 /// What a step is on the page, in an app that is `account`'s and has homes of
@@ -56,6 +57,7 @@ fn page_of(step: Step, accounts: String, account: Option<&Account>, others: bool
                 Failure::Unread => "unread",
                 Failure::KeyLocked => "key_locked",
                 Failure::LockUnwatched => "lock_unwatched",
+                Failure::NoBrowser => "no_browser",
             }
             .to_owned(),
             account,
@@ -96,9 +98,17 @@ impl Homes {
         if kept.is_err() {
             self.step = Step::Failed(Failure::Unread);
         }
+        let is_read = kept.is_ok();
         self.kept = kept.unwrap_or_default();
         let pending = self.kept.pending.clone();
-        let mut acts = Vec::new();
+        let mut acts = self.follow_lock(now);
+        // The program is another release than it last ran as. A newer one is
+        // said once, below. What could not be read is not written over for it.
+        let before = self.kept.release.clone();
+        if is_read && before.as_ref() != Some(&self.release) {
+            let release = self.release.clone();
+            self.keeps(|kept| kept.release = Some(release), &mut acts);
+        }
         let done = self.sign_in.started(pending, link, now.wall);
         self.signed(done, now, &mut acts);
         self.tries_key(now, &mut acts);
@@ -111,6 +121,10 @@ impl Homes {
         // its process.
         if matches!(link.and_then(Return::parse), Some(Return::Grant { .. })) {
             acts.extend(self.says(Notice::NotFinished, now));
+        }
+        if before.is_some_and(|before| is_newer(&self.release, &before)) {
+            let version = self.release.to_string();
+            acts.extend(self.says(Notice::Updated { version }, now));
         }
         acts
     }
@@ -297,7 +311,11 @@ impl Homes {
                     }
                     Some(Returned::Again) => {}
                     Some(Returned::Redeem(_) | Returned::NotFinished) | None => {
-                        acts.extend(self.says(Notice::NotFinished, now));
+                        // Its session's end may have said so.
+                        let says_it = |page: &Page| *page == Page::Notice(Notice::NotFinished);
+                        if self.surface.page(says_it).is_none() {
+                            acts.extend(self.says(Notice::NotFinished, now));
+                        }
                     }
                 }
             }
@@ -330,9 +348,17 @@ impl Homes {
         acts
     }
 
-    /// The account pages could not be opened, or their person closed the
-    /// window that the system had open for them: a sign-in that waits is
-    /// cancelled.
+    /// The system opened no browser for the account pages: a sign-in that
+    /// waits for one ends, and says so.
+    pub fn not_opened(&mut self, now: Now) -> Vec<Act> {
+        let done = self.sign_in.unopened(now.wall);
+        let mut acts = Vec::new();
+        self.signed(done, now, &mut acts);
+        acts
+    }
+
+    /// Their person closed the window that the system had open for the
+    /// account pages: a sign-in that waits is cancelled.
     pub fn not_returned(&mut self, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
         if self.sign_in.is_under_way() {
@@ -392,7 +418,10 @@ impl Homes {
             self.leave_home(&home, now, &mut acts);
         }
         self.homes.clear();
+        let gone = self.surface.left(now.steady);
+        self.surfaced(gone, now, &mut acts);
         self.adding = None;
+        let before_any_window = acts.len();
         self.leave(None, now, &mut acts);
         self.signed(done, now, &mut acts);
         if self.sign_in.account().is_none() {
@@ -403,6 +432,12 @@ impl Homes {
         if let Some(page) = self.switcher_page() {
             self.close_page(page, FormEnd::Closed, now, &mut acts);
         }
+        // They are called once for all of it, and for that.
+        let mut goes = acts.split_off(before_any_window);
+        goes.retain(|act| !matches!(act, Act::Calls(_)));
+        self.called = Some(Calls::SignedOut);
+        acts.push(Act::Calls(self.called));
+        acts.append(&mut goes);
         acts
     }
 }

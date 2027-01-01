@@ -332,9 +332,13 @@ impl App {
     /// Alice has asked `home` for a token of a script of hers, which is made
     /// once at the most.
     fn makes_once(home: &mut Signing) -> Self {
+        Self::makes_once_by(home, "channel.create", &json!({"label": "A script"}))
+    }
+
+    fn makes_once_by(home: &mut Signing, op: &str, args: &Json) -> Self {
         let mut app = Self::live();
         opens(&mut app, "pair_form");
-        app.calls(1, "channel.create", &json!({"label": "A script"}));
+        app.calls(1, op, args);
         home.serves(&mut app);
         app
     }
@@ -1092,14 +1096,7 @@ fn nothing_is_kept_for_whoever_signs_in_next() {
             app.signs_it();
         }
         // The home puts this device out, and has it back.
-        let socket = app.homes.homes[0].socket(Line::Device);
-        let why = Closed {
-            code: Close::StandingEnded.code(),
-            reason: String::new(),
-        };
-        let now = app.now();
-        let acts = app.homes.closed(&origin("alice"), socket, Some(&why), now);
-        app.done(acts);
+        app.is_put_out_by("alice");
         let alices = &app.homes.homes[0];
         assert_eq!(alices.home, origin("alice"));
         assert!(alices.owed.is_empty() && alices.errands.is_empty() && alices.due.is_none());
@@ -1179,13 +1176,13 @@ impl App {
         }
     }
 
-    /// Reads what the application and its person are told by now: the calls
-    /// that were answered, and what a notice is of.
-    fn hears(&mut self, heard: &mut Vec<Json>) {
+    /// Reads what the application is told by now, the calls that were answered,
+    /// and where its person `reads` what stands there, what a notice is of.
+    fn hears(&mut self, heard: &mut Vec<Json>, reads: bool) {
         let told = self.told().into_iter();
         let rets = told.filter(|it| it["msg"]["t"] == "ret");
         heard.extend(rets.map(|it| it["msg"]["id"].clone()));
-        if self.is_there() && self.shown["page"]["notice"].is_string() {
+        if reads && self.is_there() && self.shown["page"]["notice"].is_string() {
             heard.push(self.shown["page"]["title"].clone());
             self.pass(GUARD_MS);
             self.says_by(Command::SystemClosed, json!({"t": "closed"}));
@@ -1281,7 +1278,8 @@ fn in_every_order_what_was_signed_for_is_done_once_or_spoken_of() {
             if is_in {
                 app.stays_in(session);
             }
-            app.hears(&mut heard);
+            // Whoever is away for a while reads it later.
+            app.hears(&mut heard, dice.of(3) == 0);
         }
         if !is_in {
             session += 1;
@@ -1295,7 +1293,7 @@ fn in_every_order_what_was_signed_for_is_done_once_or_spoken_of() {
         for _ in 0..90 {
             app.stays_in(session);
             home.rests(&mut app, 2_000);
-            app.hears(&mut heard);
+            app.hears(&mut heard, true);
             here.extend(app.tries_to_sign(true));
             still = if app.homes.surface.is_open() || app.homes.homes[0].due.is_some() {
                 0
@@ -1580,4 +1578,388 @@ fn each_call_of_a_form_that_ends_is_accounted_for() {
     app.asking_falls();
     app.pass(250);
     assert_eq!(app.shown["page"], form);
+}
+
+/// An app, and the page in it that says how something ended.
+type Told = (App, Json);
+
+/// Everything there is that says how something ended, each as it stands there
+/// before its person.
+const ENDS: [fn() -> Told; 10] = [
+    // A call of the application's, whose page is gone.
+    || {
+        let mut home = Signing::new();
+        home.answer = for_nothing();
+        let mut app = App::creates(&mut home);
+        app.locks_for(1_000, 2);
+        home.serves(&mut app);
+        app.signs_it();
+        home.serves(&mut app);
+        assert_eq!(app.shown["page"]["notice"], "undone");
+        app.says_now()
+    },
+    // One of a form's that may have been done, and nobody waits for it.
+    || {
+        let mut home = Signing::new();
+        let mut app = App::stores(&mut home);
+        app.signs_for(&mut home);
+        home.trouble = Some(Class::Unavailable);
+        home.serves(&mut app);
+        app.pass(GUARD_MS);
+        app.submits(&json!({"page": "works", "act": {"let_go": {}}}));
+        assert_eq!(app.shown["page"]["refusal"]["class"], "uncertain");
+        app.says_now()
+    },
+    // What came of a form's, not done and done.
+    || App::stored(for_nothing()),
+    || App::stored(json!({"ok": {"stored": {}}})),
+    // What is said this once, by the form's own document.
+    || {
+        let (op, args, gives) = plain().into_iter().next().unwrap();
+        let mut app = App::live();
+        opens(&mut app, "security");
+        app.calls(1, op, &args);
+        app.answers("alice", op, &json!({"ok": gives}));
+        let mut page = app.shown["page"].clone();
+        page["done"] = json!({"op": op, "args": args, "ok": gives});
+        (app, page)
+    },
+    || App::given_once("channel.create", &json!({"token": "t0ken"})),
+    || App::given_once("channel.pair", &json!({"code": "c0de"})),
+    // An answer to a card that was over, and a card that went.
+    || {
+        let mut app = App::live();
+        app.card("alice", &line(1));
+        app.verdict("deny");
+        let over = Reason::new("card_settled");
+        let over = refusal(Refusal::new(Class::Conflict, over, "It has expired."));
+        app.answers("alice", SETTLE, &over);
+        assert_eq!(app.shown["page"]["notice"], "late");
+        app.says_now()
+    },
+    || {
+        let mut app = App::live();
+        app.card("alice", &line(1));
+        let mut over = line(1);
+        over["state"] = "expired".into();
+        app.card("alice", &over);
+        assert_eq!(app.shown["page"]["why"], "expired");
+        app.says_now()
+    },
+    // A provider's page that led back to nothing, which is of no home.
+    || {
+        let mut app = App::live();
+        app.comes_back_to_nothing();
+        assert_eq!(app.shown["page"]["notice"], "not_finished");
+        app.says_now()
+    },
+];
+
+/// What a provider's page leads back to that nobody asked for here.
+const TO_NOTHING: &str =
+    "run.cyfr.app:/oauth?state=n.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&code=c0de";
+
+impl App {
+    /// Alice's credential was sent and signed for, and that came to `answer`.
+    fn stored(answer: Json) -> Told {
+        let mut home = Signing::new();
+        home.answer = answer;
+        let mut app = Self::stores(&mut home);
+        app.signs_it();
+        home.serves(&mut app);
+        assert!(app.shown["page"]["done"].is_object(), "{}", app.shown);
+        app.says_now()
+    }
+
+    fn comes_back_to_nothing(&mut self) {
+        let acts = self.homes.returned(TO_NOTHING, self.now());
+        self.done(acts);
+    }
+
+    /// Alice signed for what the home gives once, as the token of a script.
+    fn given_once(op: &str, gives: &Json) -> Told {
+        let mut home = Signing::new();
+        home.answer = json!({"ok": {"made": gives}});
+        let mut app = Self::makes_once_by(&mut home, op, &json!({"label": "A script"}));
+        app.signs_it();
+        home.serves(&mut app);
+        assert_eq!(app.shown["page"]["done"]["ok"]["made"], *gives);
+        app.says_now()
+    }
+
+    fn says_now(self) -> Told {
+        let page = self.shown["page"].clone();
+        (self, page)
+    }
+
+    /// Whether anything stands or waits that says how something ended.
+    fn is_told_of_an_end(&self) -> bool {
+        self.homes.surface.page(Page::says_an_end).is_some()
+    }
+
+    /// Nothing is shown of what waits, by any window.
+    fn is_dark(&self) -> bool {
+        let surface = &self.homes.surface;
+        !surface.is_open() && surface.instance().is_none() && self.shown.is_null()
+    }
+}
+
+/// What `page` says after a lock: the same, but for what was shown once.
+fn after_a_lock(mut page: Json) -> Json {
+    let once = ["channel.create", "channel.pair", "invitation.create"];
+    if let Some(done) = page.get_mut("done").and_then(Json::as_object_mut)
+        && once.contains(&done["op"].as_str().unwrap())
+        && done.remove("ok").is_some()
+    {
+        let no_more = form::shown_no_more();
+        done.insert("refusal".to_owned(), serde_json::to_value(no_more).unwrap());
+    }
+    page
+}
+
+/// Whether the `nth` of `ENDS` is of alice's home. The last is of the app.
+const fn is_of_alices(nth: usize) -> bool {
+    nth + 1 != ENDS.len()
+}
+
+/// Whoever leaves before they read how something ended finds it as they come
+/// back, until they close it. Nothing of it is shown while the device is locked,
+/// nor before its home has them signed in again, and no session that ends or
+/// begins takes it from them.
+#[test]
+fn how_something_ended_is_said_until_its_person_closes_it() {
+    let locks = [
+        DeviceState::Locked,
+        DeviceState::Suspended,
+        DeviceState::Unknown,
+    ];
+    for (state, (nth, tells)) in locks
+        .into_iter()
+        .flat_map(|it| (0..).zip(ENDS).map(move |tells| (it, tells)))
+    {
+        let (mut app, page) = tells();
+        app.shown = Json::Null;
+        app.enters(state);
+        assert!(app.is_dark(), "{state:?}, {nth}: {}", app.shown);
+        app.pass(3_600_000);
+        app.enters(DeviceState::Suspended);
+        assert!(app.is_dark(), "{state:?}, {nth}: {}", app.shown);
+        app.enters(DeviceState::Unlocked);
+        assert_eq!(app.is_dark(), is_of_alices(nth), "{state:?}, {nth}");
+        app.connects("alice", ACT, 7);
+        let page = after_a_lock(page);
+        assert_eq!(app.shown["page"], page, "{state:?}, {nth}");
+        let revoke = json!({"t": "revoke", "reason": "expired"});
+        app.says("alice", &revoke);
+        app.sent.get_mut("alice").unwrap().clear();
+        app.connects("alice", ACT, 8);
+        assert!(app.homes.surface.is_open());
+        assert_eq!(app.shown["page"], page, "{state:?}, {nth}");
+        app.closes();
+        app.locks_for(1_000, 9);
+        assert!(!app.homes.surface.is_open(), "{state:?}, {nth}: twice");
+        assert!(!app.is_told_of_an_end(), "{state:?}, {nth}");
+    }
+}
+
+/// It goes with whoever is signed in, in the app or at that home, and with the
+/// home: whoever is there next is told nothing, whether it stood there or waited
+/// behind a lock. What is of another home stays.
+#[test]
+fn how_something_ended_is_said_to_nobody_else() {
+    let put_out = |app: &mut App, name: &str| {
+        let socket = app.homes.homes[app.homes.at(&origin(name)).unwrap()].socket(Line::Device);
+        let why = Closed {
+            code: Close::StandingEnded.code(),
+            reason: String::new(),
+        };
+        app.homes
+            .closed(&origin(name), socket, Some(&why), app.now())
+    };
+    for (nth, tells) in (0..).zip(ENDS) {
+        let is_of_alices = is_of_alices(nth);
+        for is_locked in [false, true] {
+            for (goes, stays_for_alice) in [("out", false), ("alice", !is_of_alices), ("bob", true)]
+            {
+                let (mut app, page) = tells();
+                if is_locked {
+                    app.enters(DeviceState::Locked);
+                }
+                let acts = match goes {
+                    "out" => app.homes.sign_out(app.now()),
+                    name => app.homes.remove(&origin(name), app.now()),
+                };
+                app.done(acts);
+                assert_eq!(app.is_told_of_an_end(), stays_for_alice, "{nth}, {goes}");
+                app.shown = Json::Null;
+                app.enters(DeviceState::Unlocked);
+                if is_locked && goes == "bob" {
+                    app.connects("alice", ACT, 7);
+                }
+                if is_locked && stays_for_alice {
+                    let page = after_a_lock(page);
+                    assert_eq!(app.shown["page"], page, "{nth}, {goes}");
+                }
+            }
+        }
+        for (name, stays) in [("alice", !is_of_alices), ("bob", true)] {
+            let (mut app, _) = tells();
+            let acts = put_out(&mut app, name);
+            app.done(acts);
+            assert_eq!(app.is_told_of_an_end(), stays, "{nth}, put out by {name}");
+        }
+    }
+}
+
+/// A keyring that is locked ends every session and is no locked device: its
+/// person is there, and how something ended stands before them. They are back
+/// also where nobody told that the device is open again.
+#[test]
+fn a_locked_keyring_hides_nothing_of_how_something_ended() {
+    for (nth, tells) in (0..).zip(ENDS) {
+        let (mut app, page) = tells();
+        let stood = app.shown.clone();
+        app.enters(DeviceState::KeyLocked);
+        assert!(app.homes.surface.is_open(), "{nth}");
+        assert_eq!(app.shown, stood, "{nth}: it stands as it stood");
+        app.shown = Json::Null;
+        app.enters(DeviceState::Locked);
+        assert!(app.is_dark(), "{nth}: {}", app.shown);
+        app.watch.set(DeviceState::KeyLocked);
+        app.pass(1);
+        // Nobody is signed in at a home before the keyring is open.
+        assert_eq!(app.is_dark(), is_of_alices(nth), "{nth}");
+        app.enters(DeviceState::Unlocked);
+        app.connects("alice", ACT, 7);
+        assert_eq!(app.shown["page"], after_a_lock(page), "{nth}");
+        app.closes();
+        assert!(!app.is_told_of_an_end(), "{nth}");
+    }
+}
+
+/// A device that its person takes off a home while it is locked, as one that was
+/// stolen, shows nothing of what stood there: not while it is kept offline, and
+/// not once the home says so.
+#[test]
+fn a_device_that_was_put_out_behind_a_lock_shows_nothing_of_that_home() {
+    for (nth, tells) in (0..).zip(ENDS).filter(|(nth, _)| is_of_alices(*nth)) {
+        let (mut app, _) = tells();
+        app.shown = Json::Null;
+        app.enters(DeviceState::Locked);
+        app.pass(3_600_000);
+        app.enters(DeviceState::Unlocked);
+        app.pass(60_000);
+        assert!(app.is_dark(), "{nth}: {}", app.shown);
+        let socket = app.homes.homes[0].socket(Line::Device);
+        let why = Closed {
+            code: Close::StandingEnded.code(),
+            reason: String::new(),
+        };
+        let acts = app
+            .homes
+            .closed(&origin("alice"), socket, Some(&why), app.now());
+        app.done(acts);
+        assert!(!app.is_told_of_an_end(), "{nth}");
+    }
+}
+
+/// What came to an end while the device was locked is said once its person is
+/// back, also where the app started behind the lock. What says that nothing can
+/// be written is this computer's: it stays whoever signs out.
+#[test]
+fn what_ends_behind_a_lock_is_said_after_it() {
+    let mut app = App::behind_a_lock();
+    let acts = app
+        .homes
+        .begin(Ok(Kept::default()), Some(TO_NOTHING), app.now());
+    app.done(acts);
+    assert!(app.is_dark(), "{}", app.shown);
+    app.enters(DeviceState::Unlocked);
+    assert_eq!(app.shown["page"]["notice"], "not_finished");
+
+    let mut app = App::live();
+    app.enters(DeviceState::Locked);
+    app.shown = Json::Null;
+    app.comes_back_to_nothing();
+    assert!(app.is_dark(), "{}", app.shown);
+    // It was unlocked, and is locked again by the time that is heard.
+    let acts = app.homes.device(DeviceState::Unlocked, app.now());
+    app.done(acts);
+    assert!(app.is_dark(), "{}", app.shown);
+    app.enters(DeviceState::Unlocked);
+    assert_eq!(app.shown["page"]["notice"], "not_finished");
+
+    let mut app = App::live();
+    let acts = app.homes.was_kept(false, app.now());
+    app.done(acts);
+    let page = json!({"page": "notice", "notice": "not_kept"});
+    assert_eq!(app.shown["page"], page);
+    let acts = app.homes.sign_out(app.now());
+    app.done(acts);
+    assert_eq!(app.shown["page"], page);
+}
+
+/// Whoever goes on from how something ended has read it: the form is one as any
+/// other then, and closes with its session. Whoever had opened one hears that it
+/// is over as the session ends, and what its page says stands on.
+#[test]
+fn a_form_that_goes_on_from_an_end_closes_with_its_session() {
+    let (mut app, _) = App::stored(for_nothing());
+    app.calls(1, "vault.list", &json!({}));
+    app.locks_for(1_000, 2);
+    assert!(!app.homes.surface.is_open(), "{}", app.shown);
+
+    // Nor does one stay that has no words for a good end.
+    let [_, (op, args, gives)] = plain();
+    let mut app = App::live();
+    opens(&mut app, "security");
+    app.calls(1, op, &args);
+    app.asking_falls();
+    app.pass(250);
+    app.answers("alice", op, &json!({"ok": gives}));
+    assert_eq!(app.shown["page"]["done"]["op"], op);
+    app.locks_for(1_000, 2);
+    assert!(!app.homes.surface.is_open(), "{}", app.shown);
+
+    // Whoever was away begins again from there in the session there is, and
+    // that one's end closes the form.
+    let (mut app, _) = App::stored(for_nothing());
+    app.locks_for(1_000, 2);
+    app.calls(1, "vault.list", &json!({}));
+    app.answers("alice", "vault.list", &json!({"ok": {}}));
+    assert_eq!(app.heard.pop().unwrap()["ok"], json!({}));
+    app.locks_for(1_000, 3);
+    assert!(!app.homes.surface.is_open(), "{}", app.shown);
+
+    let (mut app, page) = ENDS[4]();
+    app.told();
+    app.locks_for(1_000, 2);
+    assert_eq!(form_state(&mut app), Some("done".into()));
+    assert_eq!(app.shown["page"], after_a_lock(page));
+    app.closes();
+    assert_eq!(form_state(&mut app), None, "it was told already");
+}
+
+/// What is said this once stands on where the page ends that says it, also while
+/// another call of that page is under way: that is said on a page of its own.
+#[test]
+fn what_is_said_once_gives_way_to_nothing_that_is_at_work() {
+    let [(invites, args, gives), (ends, session, _)] = plain();
+    let mut app = App::live();
+    opens(&mut app, "security");
+    app.calls(1, ends, &session);
+    app.calls(2, invites, &args);
+    app.answers("alice", invites, &json!({"ok": gives}));
+    app.asking_falls();
+    app.pass(250);
+    assert_eq!(app.shown["page"]["done"]["ok"], gives);
+    let no = Refusal::new(Class::Forbidden, Reason::new("no"), "No.");
+    app.answers("alice", ends, &refusal(no));
+    let mut said = Vec::new();
+    while app.homes.surface.is_open() {
+        said.push(app.shown["page"]["done"]["op"].clone());
+        app.closes();
+    }
+    said.sort_by_key(ToString::to_string);
+    assert_eq!(said, [invites, ends]);
 }

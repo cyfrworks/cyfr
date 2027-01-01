@@ -25,7 +25,8 @@ use serde_json::{Value, json};
 use crate::release::is_one;
 
 const RELEASES: &str = "https://api.github.com/repos/cyfrworks/cyfr/releases";
-const DOWNLOADS: &str = "https://github.com/cyfrworks/cyfr/releases/download";
+/// Where a person finds each release of the app.
+pub const PAGE: &str = "https://github.com/cyfrworks/cyfr/releases";
 const MANIFEST: &str = "latest.json";
 
 /// What GitHub gives of its list at once.
@@ -107,7 +108,7 @@ impl System {
 }
 
 fn address(version: &Version, file: &str) -> String {
-    format!("{DOWNLOADS}/{version}/{file}")
+    format!("{PAGE}/download/{version}/{file}")
 }
 
 /// A release as GitHub lists it.
@@ -298,13 +299,13 @@ pub enum NotUpdated {
 impl NotUpdated {
     pub fn why(&self) -> String {
         match self {
-            Self::NotFetched => "It could not be fetched. Nothing was changed.".to_owned(),
-            Self::NotOurs => "What the release has is not signed as this version of CYFR. It was not taken, and nothing was changed.".to_owned(),
-            Self::NoRoom => "There is not enough room on this computer’s disk. Nothing was changed.".to_owned(),
-            Self::NotInstalled if cfg!(target_os = "macos") => "Your Mac did not let it be put in this app’s place. Open CYFR from Applications, and allow the change if you are asked. Nothing was changed.".to_owned(),
-            Self::NotInstalled if cfg!(target_os = "linux") => "It could not be kept on this computer. Nothing was changed.".to_owned(),
-            Self::NotInstalled => "Windows did not start the installer. Nothing was changed.".to_owned(),
-            Self::Moved(to) => format!("It could not be installed, and this app is no longer in its place. It is at {} now: move it back from there.", to.display()),
+            Self::NotFetched => "Couldn’t download it. Nothing was changed.".to_owned(),
+            Self::NotOurs => "The download wasn’t CYFR’s: it was not signed as this version. Nothing was changed.".to_owned(),
+            Self::NoRoom => "Not enough room on this disk. Nothing was changed.".to_owned(),
+            Self::NotInstalled if cfg!(target_os = "macos") => "Your Mac didn’t allow the update. Open CYFR from Applications and allow it if asked. Nothing was changed.".to_owned(),
+            Self::NotInstalled if cfg!(target_os = "linux") => "Couldn’t save the download. Nothing was changed.".to_owned(),
+            Self::NotInstalled => "Windows didn’t start the installer. Nothing was changed.".to_owned(),
+            Self::Moved(to) => format!("Couldn’t install it. CYFR is at {} now: move it back.", to.display()),
         }
     }
 }
@@ -346,7 +347,7 @@ mod tests {
             let of =
                 |named: &dyn Fn(&str) -> String| Update::of(&version, *by, &manifest_of(named));
             let ours = of(&|file| format!("file:{file}\tversion:1.2.3")).unwrap();
-            let own = format!("{DOWNLOADS}/1.2.3/CYFR-1.2.3-{}{ending}", HERE.name);
+            let own = format!("{PAGE}/download/1.2.3/CYFR-1.2.3-{}{ending}", HERE.name);
             assert_eq!((&ours.address, &ours.announced["url"]), (&own, &json!(own)));
             assert_eq!(ours.announced["version"], "1.2.3");
             assert!(ours.is_ours());
@@ -422,7 +423,7 @@ mod tests {
     fn the_files_of_a_release_are_named_as_the_release_names_them() {
         let vectors = prima::testkit::own_vectors("app_packages");
         let version = Version::parse(prima::testkit::text(vectors.section("version"))).unwrap();
-        assert_eq!(vectors.section("downloads"), DOWNLOADS);
+        assert_eq!(vectors.section("downloads"), &format!("{PAGE}/download"));
         let cases = vectors.cases("systems");
         assert_eq!(cases.len(), SYSTEMS.len());
         for (system, case) in SYSTEMS.iter().zip(cases) {

@@ -7,7 +7,8 @@
 
 import { button, el } from "../dom.ts";
 import type { Entry, EntryKind, Listed } from "../gen/vault.ts";
-import { Choices, type Ground, Missing, type Page, asks, fills, part, row } from "../parts.ts";
+import { Choices, type Ground, type Listing, Missing, type Page, asks, fills, part, row } from "../parts.ts";
+import { nothingYet } from "../nothing.ts";
 import { type Choice, lendable, quoted } from "../../../shared/src/names.ts";
 import { misdirected } from "../../../shared/src/destinations.ts";
 import { byLines, byWords } from "../../../shared/src/lists.ts";
@@ -198,7 +199,7 @@ export const credentialChoices = async (ground: Ground, ...kinds: EntryKind[]): 
 export function credentials(ground: Ground, page: Page): void {
   const { kernel } = ground;
   const details = page.detail();
-  const list = page.list(
+  const list: Listing = page.list(
     async (after) => {
       const answer = await kernel.call("vault.list", after ? { after } : {});
       if (!("entries" in answer)) return { items: [] };
@@ -213,7 +214,7 @@ export function credentials(ground: Ground, page: Page): void {
         state !== "revoked" && button(replaces(kind), () => fills(page, () => kernel.replace(entry), again)),
         state !== "revoked" && page.act("vault.revoke", { entry }, () => (details.ended(entry), again())),
       ),
-    "You stored none.",
+    () => nothingYet("No credentials yet", "A credential lets your Aqua use a service with your key. Nobody is shown the key itself, not even your Aqua.", asks(ground, page, "Add a credential", "secret_form", list)),
     ({ entry, name }) => [entry, name],
   );
   const change = async (entry: string, called: string, again: () => unknown) => {

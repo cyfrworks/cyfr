@@ -394,6 +394,7 @@ mod tests {
         let page = Page::Homes {
             homes: Vec::new(),
             account: None,
+            adding: None,
         };
         let told = [
             ToSystem::Page {

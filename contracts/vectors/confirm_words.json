@@ -1,8 +1,9 @@
 {
   "cases": [
     {
-      "facts": [],
-      "name": "a request from a CYFR older than the record's carriage",
+      "field": "record",
+      "name": "a change that the request does not say",
+      "refused": "missing_field",
       "request": {
         "audience": "https://alice.example",
         "challenge": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
@@ -11,15 +12,14 @@
         "purpose": "confirm",
         "return": "https://alice.example/login",
         "subject": "sha256:317523be1add59472660f37d98b1f4661545fe4a954949a65671056ef32c53cd"
-      },
-      "says": "Confirm a change to your CYFR"
+      }
     },
     {
       "facts": [
         [
-          "In",
+          "CYFR",
           [
-            "\u2068Household\u2069 at https://alice.example"
+            "https://alice.example"
           ]
         ],
         [
@@ -70,14 +70,14 @@
         "subject": "sha256:317523be1add59472660f37d98b1f4661545fe4a954949a65671056ef32c53cd",
         "title": "Add the program"
       },
-      "says": "Add the program antigravity"
+      "says": "Add the program"
     },
     {
       "facts": [
         [
-          "In",
+          "CYFR",
           [
-            "\u2068Household\u2069 at https://alice.example"
+            "https://alice.example"
           ]
         ],
         [
@@ -96,6 +96,12 @@
           "Reagents may read it",
           [
             "yes"
+          ]
+        ],
+        [
+          "On",
+          [
+            "prod-key"
           ]
         ]
       ],
@@ -152,14 +158,14 @@
         "subject": "sha256:6ae14e3c3bcfea27d7f83bd58c1868c70b5ba19bec117a7f7a7e48e18eac0304",
         "title": "Add the credential"
       },
-      "says": "Add the credential prod-key"
+      "says": "Add the credential"
     },
     {
       "facts": [
         [
-          "In",
+          "CYFR",
           [
-            "\u2068Household\u2069 at https://alice.example"
+            "https://alice.example"
           ]
         ],
         [
@@ -205,6 +211,12 @@
           "Reagents may read it",
           [
             "no"
+          ]
+        ],
+        [
+          "On",
+          [
+            "prod-key"
           ]
         ]
       ],
@@ -288,14 +300,14 @@
         "subject": "sha256:60cc79453cf9d933f4a65df5b9bcbeaca0e33368713085e97619b7d8164ec09a",
         "title": "Add the credential"
       },
-      "says": "Add the credential prod-key"
+      "says": "Add the credential"
     },
     {
       "facts": [
         [
-          "In",
+          "CYFR",
           [
-            "\u2068Household\u2069 at https://alice.example"
+            "https://alice.example"
           ]
         ],
         [
@@ -418,14 +430,20 @@
         "subject": "sha256:54e6b898f54a7e9af386210c889bba1b2e433eac28efb5d555ab7b13faa24542",
         "title": "Connect an account as the credential"
       },
-      "says": "Connect an account as the credential acme"
+      "says": "Connect an account as the credential"
     },
     {
       "facts": [
         [
-          "In",
+          "CYFR",
           [
-            "\u2068Household\u2069 at https://alice.example"
+            "https://alice.example"
+          ]
+        ],
+        [
+          "On",
+          [
+            "deploy"
           ]
         ]
       ],
@@ -459,14 +477,20 @@
         "subject": "sha256:04186c5d7a8b0a679ee5205d98d8898bd3a37551ab04a5868df33565be221b5b",
         "title": "Replace the secret of the API key"
       },
-      "says": "Replace the secret of the API key deploy"
+      "says": "Replace the secret of the API key"
     },
     {
       "facts": [
         [
-          "In",
+          "CYFR",
           [
-            "\u2068Household\u2069 at http://h-abcdefghijklmn23.localhost:4000"
+            "http://h-abcdefghijklmn23.localhost:4000"
+          ]
+        ],
+        [
+          "On",
+          [
+            "prod-key"
           ]
         ]
       ],
@@ -500,14 +524,14 @@
         "subject": "sha256:0a4a117fb5dd69de3f37a8e52c04f4c709417b226f5fe7258e8b79dbdb13c00f",
         "title": "Add the credential"
       },
-      "says": "Add the credential prod-key"
+      "says": "Add the credential"
     },
     {
       "facts": [
         [
-          "In",
+          "CYFR",
           [
-            "\u2068Household\u2069 at https://alice.example"
+            "https://alice.example"
           ]
         ],
         [
@@ -521,6 +545,12 @@
           [
             "one, two",
             "three"
+          ]
+        ],
+        [
+          "On",
+          [
+            "<i>odd</i>"
           ]
         ]
       ],
@@ -571,7 +601,7 @@
         "subject": "sha256:29805b839f53e44a1edc3b102988366894ec44adc11f6c4037bbfa2f05b6bb41",
         "title": "Add the program"
       },
-      "says": "Add the program <i>odd</i>"
+      "says": "Add the program"
     },
     {
       "field": "title",
@@ -1038,6 +1068,6 @@
       }
     }
   ],
-  "comment": "max_preview_bytes is the most a record's preview holds, in bytes of its JCS form, so a request carrying any record fits the link. cases: What the account pages' sign page says a confirm request asks (Prima.SignIn, cyfr-sign-in/v1): a request carrying no record, as a CYFR older than the record's carriage sends it, says what the pages said before and draws no fact; a request carrying the record whose digest is its subject says its title, then the preview's resource, and draws the preview's facts, each [label, lines]: where the change was asked (the athanor and its address, the preview's home, whatever address the page was opened from), then each detail by the labels the preview carries and in their order (Prima.Confirmation.Preview), or by its own name in a record stored without labels. A request whose record travels with no title is refused, missing_field title; a record that is not the one the subject names, and one whose labels are not exactly one for each detail or whose resource or a value is not text, is refused, invalid_field record. A refused request shows no part of the change, offers nothing to press and signs nothing. Every side reads each request: the CYFR that mints it (crates/sanctum), the account pages (web/account/src) and the account service's vendored copy, which checks each record's digest against its subject.",
+  "comment": "max_preview_bytes is the most a record's preview holds, in bytes of its JCS form, so a request carrying any record fits the link. cases: What the account pages' sign page says a confirm request asks (Prima.SignIn, cyfr-sign-in/v1): a request carrying no record says no change, and is refused (missing_field, record), and nothing is signed; a request carrying the record whose digest is its subject says its title and draws the preview's facts, each [label, lines]: the CYFR where the change was asked (the preview's home, whatever address the page was opened from) by its address, whatever that is, then each detail by the labels the preview carries and in their order (Prima.Confirmation.Preview), or by its own name in a record stored without labels, and last what the change is done to, the preview's resource, where no detail says it, as on that CYFR's own card. A request whose record travels with no title is refused, missing_field title; a record that is not the one the subject names, and one whose labels are not exactly one for each detail or whose resource or a value is not text, is refused, invalid_field record. A refused request shows no part of the change, offers nothing to press and signs nothing. Every side reads each request: the CYFR that mints it (crates/sanctum), the account pages (web/account/src) and the account service's vendored copy, which checks each record's digest against its subject.",
   "max_preview_bytes": 21504
 }
