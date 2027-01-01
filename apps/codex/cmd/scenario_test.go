@@ -23,6 +23,7 @@ import (
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/release"
+	"github.com/cyfr/codex/internal/scaffold"
 	"github.com/cyfr/codex/internal/version"
 )
 
@@ -252,6 +253,9 @@ func (f fakeScaffold) File(name string) ([]byte, bool) {
 		}
 		return []byte(theCaddyfile), true
 	}
+	if slices.Contains(scaffold.SeccompProfiles, name) {
+		return []byte("{}\n"), true
+	}
 	example, ok := f.s.examples[f.v]
 	if name != ".env.example" || !ok {
 		return nil, false
@@ -300,13 +304,20 @@ func (s *updateScenario) logLine(line string) {
 	}
 }
 
+// namedFolder has dir be CYFR's folder, named and the working directory, as every command
+// that acts on it has it.
+func namedFolder(t *testing.T, dir string) {
+	t.Helper()
+	t.Chdir(dir)
+	t.Setenv(folderVar, dir)
+}
+
 // newUpdateScenario makes a project directory holding compose, a SQLite
 // cell's data and its .env, and a fake docker answering a running stack of
 // every service with an empty offline roster.
 func newUpdateScenario(t *testing.T, compose []byte, env map[string]string) *updateScenario {
 	s := &updateScenario{t: t, project: t.TempDir(), fake: t.TempDir(), compose: compose}
-	t.Chdir(s.project)
-	t.Setenv(folderVar, s.project)
+	namedFolder(t, s.project)
 	write := func(path, data string, mode os.FileMode) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
@@ -1048,8 +1059,9 @@ func (r *restoreScenario) barred() {
 	if err == nil || !strings.Contains(err.Error(), "has not been declared") || !strings.Contains(err.Error(), "cyfr restore "+r.dir) {
 		r.t.Errorf("cyfr up answered %v, want the refusal of an undeclared restore", err)
 	}
-	if got := r.log(); len(got) != calls {
-		r.t.Errorf("cyfr up ran docker on a barred cell: %s", strings.Join(got[calls:], "\n"))
+	// The bar is read under the stack's lock, and nothing is asked or started.
+	if got := r.log()[calls:]; len(got) > 1 || len(got) == 1 && got[0] != "ENGINE lock up" {
+		r.t.Errorf("cyfr up ran docker on a barred cell: %s", strings.Join(got, "\n"))
 	}
 }
 

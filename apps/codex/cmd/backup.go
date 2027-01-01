@@ -61,10 +61,6 @@ var errBackupInterrupted = errors.New("cyfr backup was interrupted before anythi
 // step runs detached from it, so a stopped stack is always started again, but
 // the wait for the started stack to open, which it ends (backupLeft).
 func runBackup(ctx context.Context, out, errOut io.Writer) error {
-	original, err := os.ReadFile("docker-compose.yml")
-	if err != nil {
-		return errors.New("CYFR's folder holds no docker-compose.yml to back up, so nothing was done")
-	}
 	if _, err := exec.LookPath("docker"); err != nil {
 		return errors.New("cyfr backup needs docker on PATH to read the stack; nothing was done")
 	}
@@ -76,12 +72,20 @@ func runBackup(ctx context.Context, out, errOut io.Writer) error {
 	if err := refuseUnfinished(receipts); err != nil {
 		return err
 	}
+	compose, err := readCompose()
+	if err != nil {
+		return fmt.Errorf("cyfr backup could not read CYFR's docker-compose.yml (%v), so nothing was done", err)
+	}
+	env, _, err := readEnv()
+	if err != nil {
+		return fmt.Errorf("cyfr backup could not %w, so nothing was done", err)
+	}
 	head, err := e.Head()
 	if err != nil {
 		return engineFailure(err)
 	}
 	u := &updater{ctx: ctx, command: "backup", out: out, errOut: errOut, engine: e, head: head,
-		compose: &composePlan{path: "docker-compose.yml", original: original}}
+		compose: &composePlan{file: compose}, envSeen: env}
 	listRunning := func() error {
 		ctx, cancel := context.WithTimeout(ctx, composeRunTimeout)
 		defer cancel()
@@ -102,8 +106,8 @@ func runBackup(ctx context.Context, out, errOut io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := u.engine.Take(ctx); err != nil {
-		return engineFailure(err)
+	if err := u.take(); err != nil {
+		return err
 	}
 	if len(u.running) > 0 {
 		// A join waiting for approval would enrol the machine while the
@@ -139,7 +143,7 @@ func runBackup(ctx context.Context, out, errOut io.Writer) error {
 	if err != nil {
 		return u.startAgain(err)
 	}
-	fmt.Fprintf(out, "The snapshot of release %s is in %s; 'cyfr restore %s' puts it back.\n", release, u.snapshot, u.snapshot)
+	fmt.Fprintf(out, "The snapshot of release %s is in %s. This puts it back:\n  %s\n", release, u.snapshot, restoreCommand(u.snapshot))
 	fmt.Fprintln(out, snapshotSecret)
 	if len(u.running) == 0 {
 		fmt.Fprintln(out, "The stack was not running, so it stays stopped.")
@@ -471,13 +475,13 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 	}
 	parts = append(parts, "scaffold")
 
-	if err := copyFile(".env", filepath.Join(dir, ".env")); err != nil {
+	// Both as the command read them under the lock: the ones of the stack that it
+	// stopped.
+	if err := writeNewFile(filepath.Join(dir, ".env"), u.envSeen.data); err != nil {
 		return err
 	}
 	parts = append(parts, ".env")
-	// The compose file as the command read it, so a restore puts the
-	// release's image lines back with the rest.
-	if err := writeNewFile(filepath.Join(dir, composePart), u.compose.original); err != nil {
+	if err := writeNewFile(filepath.Join(dir, composePart), u.compose.file.data); err != nil {
 		return err
 	}
 	parts = append(parts, composePart)
@@ -502,6 +506,11 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 	if len(u.retired) > 0 {
 		var unknown *access.UnknownSettingsError
 		u.snapshotNeedsOldCyfr = errors.As(access.CheckEnvFile(filepath.Join(dir, ".env")), &unknown)
+	}
+	// A file saved since is of no stack that ran: an update's switch refuses it, with
+	// what is there left as it is, and a backup is of none.
+	if saved := savedSince(u.compose.file, u.envSeen); u.command == "backup" && len(saved) > 0 {
+		return fmt.Errorf("%s was saved while cyfr backup worked. Run it again", strings.Join(saved, " and "))
 	}
 	data, err := json.MarshalIndent(record, "", "  ")
 	if err != nil {

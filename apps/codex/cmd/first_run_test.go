@@ -113,6 +113,16 @@ func newFirstRunScenario(t *testing.T) *updateScenario {
 // working directory where no file is, as a release's Write(false) does.
 type releaseFiles map[string][]byte
 
+// whole is r with the deploy files every release ships, where r names no other.
+func (r releaseFiles) whole() releaseFiles {
+	for _, name := range deployFiles {
+		if r[name] == nil {
+			r[name] = []byte("{}\n")
+		}
+	}
+	return r
+}
+
 func (r releaseFiles) Managed() []string { return nil }
 func (r releaseFiles) Check() error      { return nil }
 func (r releaseFiles) File(name string) ([]byte, bool) {
@@ -540,6 +550,12 @@ func firstRunHere(ctx context.Context, o initOptions, out, errOut io.Writer) err
 	if err != nil {
 		return err
 	}
+	if before, named := os.LookupEnv(folderVar); named {
+		defer os.Setenv(folderVar, before)
+	} else {
+		defer os.Unsetenv(folderVar)
+	}
+	os.Setenv(folderVar, dir)
 	return firstRun(ctx, dir, o, out, errOut)
 }
 

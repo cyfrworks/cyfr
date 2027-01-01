@@ -285,7 +285,7 @@ func TestComposeKeysInEnvAreRefusedBeforeAnyDockerCall(t *testing.T) {
 		},
 		"access resume": func(*restoreScenario) error { return runAccessResume(context.Background(), &bytes.Buffer{}) },
 		"up where CYFR is set up": func(*restoreScenario) error {
-			return upSetUp(context.Background(), initOptions{}, &bytes.Buffer{}, &bytes.Buffer{})
+			return upSetUp(context.Background(), initOptions{}, &bytes.Buffer{})
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -334,7 +334,7 @@ func TestUpRefusesThroughTheRealEngine(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
-			t.Chdir(dir)
+			namedFolder(t, dir)
 			if err := os.WriteFile(".env", []byte(c.env), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -789,8 +789,8 @@ func newTailnetHome(t *testing.T) string {
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	text, _ := newEnvFromTemplate(t)
-	t.Chdir(dir)
+	text := newEnvFromTemplate(t)
+	namedFolder(t, dir)
 	d, err := access.Derive(access.Target{Browser: access.BrowserTailnet}, access.Current{Port: 4000}, &access.Join{Name: "cyfr.tail1234.ts.net", NodeID: "nAAAAAAAAACNTRL"})
 	if err != nil {
 		t.Fatal(err)
@@ -940,7 +940,7 @@ func TestAStartWhosePullFailsStartsNothing(t *testing.T) {
 // begins with prefix.
 func pulledImage(t *testing.T, prefix string) string {
 	t.Helper()
-	for _, image := range imagesFromCompose("docker-compose.yml", existingSelection(".env").profiles) {
+	for _, image := range imagesFromCompose("docker-compose.yml", selectedProfiles()) {
 		if strings.HasPrefix(image, prefix) {
 			return image
 		}
@@ -1001,7 +1001,7 @@ func TestUpPullsOnlyTheImagesThisMachineLacks(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
 			s.engine.startReceipt = okReceipt("start")
-			images := imagesFromCompose("docker-compose.yml", existingSelection(".env").profiles)
+			images := imagesFromCompose("docker-compose.yml", selectedProfiles())
 			if len(images) < 2 {
 				t.Fatalf("the scenario's start names %d images", len(images))
 			}
@@ -1009,7 +1009,7 @@ func TestUpPullsOnlyTheImagesThisMachineLacks(t *testing.T) {
 				s.answer("image.absent", images[1]+"\n")
 			}
 			var out bytes.Buffer
-			if err := upSetUp(context.Background(), initOptions{noPull: c.noPull}, &out, &out); err != nil {
+			if err := upSetUp(context.Background(), initOptions{noPull: c.noPull}, &out); err != nil {
 				t.Fatalf("cyfr up answered %v:\n%s", err, out.String())
 			}
 			log := s.log()

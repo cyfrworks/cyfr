@@ -439,7 +439,7 @@ func TestRestoreStopsNothingAfterAFailedStartWhileServeDoesNotClose(t *testing.T
 	}
 	out, err := r.restore(true)
 	log := r.log()
-	want := "The restored stack did not start (cyfr did not become healthy (docker compose up: exit status 1)), and Tailscale Serve could not be closed (no space left on device), so nothing was stopped and the stack may still be running with Serve open; stop it with 'cyfr down'.\nThe restore " + testDeclared + " is declared and the next start takes it; read its log with 'docker compose logs cyfrd', fix the cause and run 'cyfr up'"
+	want := "The restored stack did not start (cyfr did not become healthy (docker compose up: exit status 1)), and Tailscale Serve could not be closed (no space left on device), so nothing was stopped and the stack may still be running with Serve open; stop it with 'cyfr down'.\nThe restore " + testDeclared + " is declared and the next start takes it; read its log with `" + composeSaid("logs cyfrd") + "`, fix the cause and run 'cyfr up'"
 	if err == nil || err.Error() != want {
 		t.Fatalf("restore answered %v, want %q\n%s\n%s", err, want, out, strings.Join(log, "\n"))
 	}
@@ -695,7 +695,7 @@ func TestRestoreOfABuildsSnapshotSaysTheBuildsAreNotStarted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore: %v\n%s", err, out)
 	}
-	said := "\nThese services are not started, since .env selects none of their profiles: builder, builder-guard; 'docker compose --profile builds up -d builder builder-guard' starts them.\n"
+	said := "\nThese services are not started, since .env selects none of their profiles: builder, builder-guard; `" + composeSaid("--profile builds up -d builder builder-guard") + "` starts them.\n"
 	if !strings.HasSuffix(out, said) || strings.Count(out, said) != 1 {
 		t.Errorf("the restore did not end saying once %q:\n%s", said, out)
 	}
@@ -716,7 +716,7 @@ func TestARestoreLeftStoppedSaysTheBuildsAreNotStarted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore: %v\n%s", err, out)
 	}
-	said := "The stack is left stopped (--no-start); start it with 'cyfr up'.\nThese services are not started, since .env selects none of their profiles: builder, builder-guard; 'docker compose --profile builds up -d builder builder-guard' starts them.\n"
+	said := "The stack is left stopped (--no-start); start it with 'cyfr up'.\nThese services are not started, since .env selects none of their profiles: builder, builder-guard; `" + composeSaid("--profile builds up -d builder builder-guard") + "` starts them.\n"
 	if !strings.HasSuffix(out, said) || strings.Count(out, said) != 1 {
 		t.Errorf("the restore did not end saying once %q:\n%s", said, out)
 	}

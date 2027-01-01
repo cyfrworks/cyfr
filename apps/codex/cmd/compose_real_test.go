@@ -114,6 +114,11 @@ func TestRestoreProcessHelper(t *testing.T) {
 	if snapshot == "" {
 		t.Skip("run by the tests that kill a restore")
 	}
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Setenv(folderVar, dir)
 	useFakeEngine(t)
 	if err := runRestore(context.Background(), snapshot, true, os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -325,6 +330,7 @@ func TestRestoreStagedReadSelectsAsTheEngine(t *testing.T) {
 func TestUpdateRefusesBeforeTheLockAndAnyRecovery(t *testing.T) {
 	requireCompose(t)
 	d, dir, _ := interruptedSwitch(t)
+	bootedHere(t)
 	useRealEngine(t, d)
 	savedVersion, savedFetch, savedRead := version.Version, fetchManifest, schemaDocker
 	t.Cleanup(func() { version.Version, fetchManifest, schemaDocker = savedVersion, savedFetch, savedRead })

@@ -50,7 +50,7 @@ func TestBackupKeepsTheReleaseVersionWhole(t *testing.T) {
 			if err != nil || json.Unmarshal(data, &manifest) != nil || manifest.Version != version {
 				t.Errorf("snapshot.json holds version %q (%s, %v), want %q", manifest.Version, data, err, version)
 			}
-			if want := "The snapshot of release " + version + " is in " + s.snapshotDir() + ";"; !strings.Contains(out, want) {
+			if want := "The snapshot of release " + version + " is in " + s.snapshotDir() + ". This puts it back:\n  " + restoreCommand(s.snapshotDir()) + "\n"; !strings.Contains(out, want) {
 				t.Errorf("cyfr backup's output lacks %q:\n%s", want, out)
 			}
 			snap, err := readSnapshot(s.snapshotDir())
@@ -286,7 +286,7 @@ func TestBackupWhoseBuildsDoNotStartSaysWhatStartsThem(t *testing.T) {
 	s.answer("up-no-deps.exit", "1")
 	out, err := s.backup()
 	said := "The snapshot is whole and the stack runs again, but builder, builder-guard did not start ("
-	starts := "); 'docker compose --profile builds up -d builder builder-guard' starts them"
+	starts := "); `" + composeSaid("--profile builds up -d builder builder-guard") + "` starts them"
 	if err == nil || !strings.HasPrefix(err.Error(), said) || !strings.HasSuffix(err.Error(), starts) || strings.Contains(err.Error(), "'cyfr up'") {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
@@ -305,7 +305,7 @@ func TestTheNextCommandSaysAnInterruptedUpdatesBuildsAreNotStarted(t *testing.T)
 		t.Fatalf("cyfr access --resume answered %v\n%s", err, out.String())
 	}
 	want := "Recovered: CYFR was stopped by an interrupted cyfr update and has been started again (request 0123abcd).\n" +
-		"These services are not started, since .env selects none of their profiles: builder, builder-guard; 'docker compose --profile builds up -d builder builder-guard' starts them.\n"
+		"These services are not started, since .env selects none of their profiles: builder, builder-guard; `" + composeSaid("--profile builds up -d builder builder-guard") + "` starts them.\n"
 	if out.String() != want {
 		t.Errorf("cyfr access --resume said\n%s\nwant\n%s", out.String(), want)
 	}
@@ -324,7 +324,7 @@ func TestTheNextCommandSaysAFailedRecoverysBuildsStayStopped(t *testing.T) {
 		t.Fatalf("cyfr access --resume answered %v\n%s", err, out.String())
 	}
 	want := "Recovered: " + recovered + "\n" +
-		"These services are not started, since .env selects none of their profiles: builder, builder-guard; 'docker compose --profile builds up -d builder builder-guard' starts them.\n"
+		"These services are not started, since .env selects none of their profiles: builder, builder-guard; `" + composeSaid("--profile builds up -d builder builder-guard") + "` starts them.\n"
 	if out.String() != want {
 		t.Errorf("cyfr access --resume said\n%s\nwant\n%s", out.String(), want)
 	}
@@ -338,7 +338,7 @@ func TestBackupWhoseStartFailsSaysTheBuildsStayStopped(t *testing.T) {
 	s.withProfiles(ownerProfiles)
 	s.engine.startErr = errors.New("cyfr did not become healthy")
 	out, err := s.backup()
-	said := "; 'cyfr up' starts it. These services are not started, since .env selects none of their profiles: builder, builder-guard; 'docker compose --profile builds up -d builder builder-guard' starts them."
+	said := "; 'cyfr up' starts it. These services are not started, since .env selects none of their profiles: builder, builder-guard; `" + composeSaid("--profile builds up -d builder builder-guard") + "` starts them."
 	if err == nil || !strings.HasSuffix(err.Error(), said) {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
@@ -353,7 +353,7 @@ func TestBackupWhoseStopAndStartFailSaysTheBuildsStayStopped(t *testing.T) {
 	s.answer("stop-cyfrd.exit", "1")
 	s.engine.startErr = errors.New("cyfr did not become healthy")
 	out, err := s.backup()
-	said := "; 'cyfr up' starts it. These services are not started, since .env selects none of their profiles: builder, builder-guard; 'docker compose --profile builds up -d builder builder-guard' starts them."
+	said := "; 'cyfr up' starts it. These services are not started, since .env selects none of their profiles: builder, builder-guard; `" + composeSaid("--profile builds up -d builder builder-guard") + "` starts them."
 	if err == nil || !strings.Contains(err.Error(), "\nThe stack did not start again (") || !strings.HasSuffix(err.Error(), said) {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}

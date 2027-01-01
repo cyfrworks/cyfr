@@ -192,21 +192,19 @@ func (k *envKeys) newHome(values map[string]string) error {
 	return nil
 }
 
-// ensureEnvFileKeys adds the stack keys the dotenv file at path lacks
-// (stackKeys) through the engine's editor (access.EditEnvFile), which keeps
-// the file's mode and every other line, only when something was added. A
-// refusal leaves the file as it was.
-func ensureEnvFileKeys(path string) ([]envChange, error) {
-	values, err := access.ReadEnvValues(path)
+// ensureEnvKeys adds the stack keys that .env lacks (stackKeys), only when something
+// was added (folderFile.edit). A refusal leaves the file as it was.
+func ensureEnvKeys() ([]envChange, error) {
+	env, values, err := readEnv()
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, engineFailure(err))
+		return nil, err
 	}
 	add, changes, err := stackKeys(values, false)
 	if err != nil || len(changes) == 0 {
 		return nil, err
 	}
-	if err := access.EditEnvFile(path, add, nil); err != nil {
-		return nil, fmt.Errorf("write %s: %w", path, err)
+	if err := env.edit(add, nil); err != nil {
+		return nil, err
 	}
 	return changes, nil
 }
@@ -215,18 +213,18 @@ func ensureEnvFileKeys(path string) ([]envChange, error) {
 // path, through the engine's editor (access.EditEnv): the stack's keys
 // (stackKeys), project as the name of its stack, the device settings as devices gives them (deviceEdits) and
 // the local head's access settings, every other line of the template kept.
-func newEnv(path, project string, devices map[string]string) ([]byte, []envChange, access.Derivation, error) {
+func newEnv(path, project string, devices map[string]string) ([]byte, error) {
 	tmpl, err := os.ReadFile(path)
 	if err != nil {
-		return nil, nil, access.Derivation{}, fmt.Errorf("Failed to read %s: %w", path, err)
+		return nil, fmt.Errorf("Failed to read %s: %w", path, err)
 	}
 	values, err := access.ReadEnvValues(path)
 	if err != nil {
-		return nil, nil, access.Derivation{}, fmt.Errorf("Failed to read %s: %w", path, engineFailure(err))
+		return nil, fmt.Errorf("Failed to read %s: %w", path, engineFailure(err))
 	}
-	add, changes, err := stackKeys(values, true)
+	add, _, err := stackKeys(values, true)
 	if err != nil {
-		return nil, nil, access.Derivation{}, err
+		return nil, err
 	}
 	set := maps.Clone(add)
 	set[access.ProjectVar] = project
@@ -234,14 +232,14 @@ func newEnv(path, project string, devices map[string]string) ([]byte, []envChang
 	maps.Copy(values, add)
 	d, err := localHead(values)
 	if err != nil {
-		return nil, nil, access.Derivation{}, err
+		return nil, err
 	}
 	maps.Copy(set, d.Assignments)
 	text, err := access.EditEnv(tmpl, set, d.Removals)
 	if err != nil {
-		return nil, nil, access.Derivation{}, engineFailure(err)
+		return nil, engineFailure(err)
 	}
-	return text, changes, d, nil
+	return text, nil
 }
 
 // writeFileAtomic replaces the file at path (through a symlink, the file it
@@ -294,83 +292,73 @@ func describeChanges(changes []envChange) string {
 	return strings.Join(parts, ", ")
 }
 
-// forceRefetched names the deploy files `cyfr up --force` removes so the
-// scaffold tarball lays them down again: docker-compose.yml, the Caddyfile
-// and the seccomp profiles beside them, which `cyfr update` also
-// refreshes. On a dev build the tarball is a no-op, so nothing is removed
-// that could not be replaced.
-func forceRefetched(releaseBuild bool) []string {
-	if !releaseBuild {
+// deployFiles are the release's files that `cyfr up --force` lays down again: the ones
+// `cyfr update` puts in place at its switch (scaffold.Switched) and the seccomp
+// profiles.
+var deployFiles = append([]string{composeName, caddyfile}, scaffold.SeccompProfiles...)
+
+// forceDeployFiles is cyfr up --force on a CYFR that is set up: its deploy files
+// (deployFiles) are this cyfr's release's again, in the folder that is held. The
+// release's are fetched and verified, and each that is there is read, before the first
+// is changed, and where one cannot be put in place the ones before it are put back: so
+// whatever fails, the files a running CYFR was started from are there. A development
+// build has none to lay down.
+func forceDeployFiles() (err error) {
+	if version.Version == "dev" || version.Version == "" {
 		return nil
 	}
-	return append([]string{"docker-compose.yml", "Caddyfile"}, scaffold.SeccompProfiles...)
-}
-
-// refetchDeployFiles is cyfr up --force on a CYFR that exists: it removes
-// the deploy files (forceRefetched) so the download lays them down again
-// from this cyfr's release. A file that cannot be removed would be kept as
-// it is by the download, which skips an existing file, so the run refuses
-// after the download, naming what is on disk then.
-func refetchDeployFiles() error {
-	releaseBuild := version.Version != "dev" && version.Version != ""
-	var removed, unremoved []string
-	for _, name := range forceRefetched(releaseBuild) {
-		switch err := os.Remove(name); {
-		case err == nil:
-			removed = append(removed, name)
-		case !errors.Is(err, fs.ErrNotExist):
-			unremoved = append(unremoved, fmt.Sprintf("%s (%v)", name, err))
-		}
+	failed := func(err error) error {
+		return fmt.Errorf("cyfr up --force could not lay CYFR's files down again (%w), so nothing was started. Fix the cause and run 'cyfr up --force' again", err)
 	}
 	rel, err := fetchScaffold(version.Version)
-	if err == nil {
-		err = rel.Write(false)
-	}
 	if err != nil {
-		stop := scaffoldDownloadFailure(version.Version, err, "cyfr up --force")
-		// What --force removed is named here too: the refusal extracts
-		// nothing, so it is missing until it runs again.
-		if state := forceRemovalState(unremoved, removed); state != "" {
-			return fmt.Errorf("%w.\n%s Fix the cause and run 'cyfr up --force' again", stop, state)
-		}
-		return stop
+		return scaffoldDownloadFailure(version.Version, err, "cyfr up --force")
 	}
-	if len(unremoved) > 0 {
-		return forceRemovalRefusal(unremoved, removed)
+	if err := rel.Check(); err != nil {
+		return failed(err)
+	}
+	var held, laid []folderFile
+	for _, name := range deployFiles {
+		data, ships := rel.File(name)
+		if !ships {
+			return failed(fmt.Errorf("release %s ships no %s", version.Version, name))
+		}
+		now, err := folderFile{name: name, linked: slices.Contains(scaffold.Switched, name)}.read()
+		if err != nil {
+			return failed(err)
+		}
+		f := now
+		f.data = data
+		if now.gone {
+			f.gone, f.mode, f.list = false, 0o644, access.ListFor(0o644)
+		}
+		held, laid = append(held, now), append(laid, f)
+	}
+	var changes []*fileChange
+	defer func() {
+		if err == nil {
+			return
+		}
+		for _, change := range slices.Backward(changes) {
+			if _, undone := change.undo(); undone != nil {
+				err = errors.Join(err, undone)
+			}
+		}
+	}()
+	for i, f := range laid {
+		change, err := f.replace(held[i])
+		if change != nil {
+			changes = append(changes, change)
+		}
+		if err != nil {
+			return failed(err)
+		}
+	}
+	// Whatever else the release ships and the folder lacks.
+	if err := rel.Write(false); err != nil {
+		return failed(err)
 	}
 	return nil
-}
-
-// forceRemovalRefusal is up --force's refusal when files it re-fetches
-// could not be removed (forceRemovalState).
-func forceRemovalRefusal(unremoved, removed []string) error {
-	return errors.New(forceRemovalState(unremoved, removed) + " Fix the cause and run 'cyfr up --force' again")
-}
-
-// forceRemovalState says what up --force's removals left on disk: the
-// files it could not remove, kept as they were, and of the ones it
-// removed, which are on disk again and which are missing because the
-// download did not lay them down. Empty when it removed nothing and every
-// removal held.
-func forceRemovalState(unremoved, removed []string) string {
-	var back, missing, parts []string
-	for _, name := range removed {
-		if fileExists(name) {
-			back = append(back, name)
-		} else {
-			missing = append(missing, name)
-		}
-	}
-	if len(unremoved) > 0 {
-		parts = append(parts, fmt.Sprintf("cyfr up --force could not remove %s, so %s kept as %s and not fetched again.", joinNames(unremoved), plural(unremoved, "it is", "they are"), plural(unremoved, "it was", "they were")))
-	}
-	if len(back) > 0 {
-		parts = append(parts, fmt.Sprintf("%s %s laid down again.", joinNames(back), plural(back, "was", "were")))
-	}
-	if len(missing) > 0 {
-		parts = append(parts, fmt.Sprintf("%s %s removed and %s missing: the download did not lay %s down again.", joinNames(missing), plural(missing, "was", "were"), plural(missing, "is", "are"), plural(missing, "it", "them")))
-	}
-	return strings.Join(parts, " ")
 }
 
 // joinNames spells names as a list a person reads: "a", "a and b",
@@ -400,7 +388,7 @@ func refuseUndeclaredRestore() error {
 	case snapshot == "":
 		return errUnreadBar
 	}
-	return access.NewRedactor(".").Err(fmt.Errorf("A cyfr restore of %s has not been declared (%s is set in %s), so the stack must not start: the restored database would keep every credential the backup carried. Run 'cyfr restore %s' again, which puts every part back from the start and declares it", snapshot, restoreBarrier, in, snapshot))
+	return access.NewRedactor(".").Err(fmt.Errorf("A cyfr restore of %s has not been declared (%s is set in %s), so the stack must not start: the restored database would keep every credential the backup carried. Run `%s` again, which puts every part back from the start and declares it", snapshot, restoreBarrier, in, restoreCommand(snapshot)))
 }
 
 func init() {
@@ -419,10 +407,6 @@ type initOptions struct {
 	// enterprise is --enterprise, which sets nothing up (refuseEnterprise).
 	enterprise   bool
 	continuation continuation
-	// dir is CYFR's folder where it does not exist yet: initProject makes
-	// it and enters it just before its first write, and removes it again
-	// when it fails while the folder is still empty.
-	dir string
 }
 
 // firstRun is cyfr up where CYFR's folder, dir, holds no CYFR yet, asking
@@ -452,9 +436,6 @@ func firstRun(ctx context.Context, dir string, o initOptions, out, errOut io.Wri
 	}
 	if err := refuseSELinux(ctx, o.continuation.typed()); err != nil {
 		return err
-	}
-	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
-		o.dir = dir
 	}
 	if err := initProject(ctx, o, out, errOut); err != nil {
 		return err
@@ -502,141 +483,57 @@ func firstRunInterrupted() interruption {
 // .env does not say yet: a .env written by hand or edited since. The rest
 // of the head is this computer only's already (newEnv).
 func recordLocal() error {
-	values, err := access.ReadEnvValues(".env")
-	if err != nil {
-		return fmt.Errorf("read .env: %w", engineFailure(err))
+	env, values, err := readEnv()
+	if err != nil || strings.TrimSpace(values["CYFR_BROWSER"]) != "" {
+		return err
 	}
-	if strings.TrimSpace(values["CYFR_BROWSER"]) != "" {
-		return nil
-	}
-	if err := access.EditEnvFile(".env", map[string]string{"CYFR_BROWSER": access.BrowserNone}, nil); err != nil {
-		return fmt.Errorf("write .env: %w", engineFailure(err))
-	}
-	return nil
+	return env.edit(map[string]string{"CYFR_BROWSER": access.BrowserNone}, nil)
 }
 
-// initProject is a first run's files, keys and images in the working
-// directory, or in o.dir, which it makes and enters just before its first
-// write. A run that fails while the folder it made is still empty removes it
-// again.
-func initProject(ctx context.Context, o initOptions, out, errOut io.Writer) (err error) {
-	releaseBuild := version.Version != "dev" && version.Version != ""
-
-	// What the first run cannot complete is refused before anything is
-	// written: a .env every start refuses (envRefused).
-	envExisted := o.dir == "" && fileExists(".env")
-	if envExisted {
-		if err := envRefused(".env"); err != nil {
-			return err
-		}
-	}
+// initProject is a first run's files, keys and images in CYFR's folder, which it
+// makes where there is none.
+//
+// What changes nothing comes first: the release's files fetched and verified, wit/ and
+// the deploy files (docker-compose.yml, Caddyfile, .env.example and the seccomp
+// profiles), none for a dev build (version.Version "dev" or ""); and a computer that
+// holds another CYFR, or that has not loaded the profile, refused or asked. Then the
+// folder is made and held (openLocked), and what it holds is read: another first run
+// may have finished there meanwhile, and a .env that is there is kept and completed,
+// whoever wrote it.
+func initProject(ctx context.Context, o initOptions, out, errOut io.Writer) error {
 	if err := refuseEnterprise(o.enterprise); err != nil {
 		return err
 	}
-
-	// The release's files, wit/ and the deploy files (docker-compose.yml,
-	// Caddyfile, .env.example and the seccomp profiles), are fetched and
-	// verified before anything is written, none for a dev build
-	// (version.Version "dev" or ""). A fetch that fails
-	// stops the first run (scaffoldDownloadFailure) with nothing written.
+	dir, err := cyfrFolder()
+	if err != nil {
+		return err
+	}
 	rel, err := fetchScaffold(version.Version)
 	if err != nil {
 		return scaffoldDownloadFailure(version.Version, err, "cyfr up")
 	}
 	// A folder that lost files of its CYFR may be one that was moved here.
-	if o.dir == "" {
-		if err := ownFolder(ctx, out); err != nil && !errors.Is(err, exec.ErrNotFound) {
+	if fileExists(dir) {
+		if err := enter(dir); err != nil {
+			return err
+		}
+		if err := ownFolder(ctx, out); err != nil {
 			return err
 		}
 	}
 	// One computer holds one CYFR: where Docker holds another CYFR's
 	// stack, by the networks the release's compose file fixes, the first
 	// run is refused before anything is written (access HeldBy).
-	if compose, ok := rel.File("docker-compose.yml"); ok {
-		if err := oneCYFR(ctx, o.dir, compose); err != nil {
+	if compose, ok := rel.File(composeName); ok {
+		if err := oneCYFR(ctx, dir, compose); err != nil {
 			return err
 		}
 	}
-
-	// The profile the Locus services run under is offered before anything
-	// is written, so a person who stops it at sudo's prompt keeps the folder
-	// as it was.
 	if err := ensureAppArmor(ctx, out, o.continuation.typed()); err != nil {
 		return err
 	}
-
-	// An existing .env gains the keys it lacks before anything else
-	// happens, so a .env the first run refuses leaves the folder as it was.
-	var envChanges []envChange
-	if envExisted {
-		changes, err := ensureEnvFileKeys(".env")
-		if err != nil {
-			return err
-		}
-		envChanges = changes
-	}
-
-	// The folder is made where there is none, just before the first
-	// write, and removed again by a failure that leaves it empty.
-	if o.dir != "" {
-		if err := os.MkdirAll(o.dir, 0o755); err != nil {
-			return fmt.Errorf("cyfr cannot make CYFR's folder %s (%v), so nothing was changed", o.dir, err)
-		}
-		defer func() {
-			if err != nil {
-				_ = os.Remove(o.dir)
-			}
-		}()
-		if err := enter(o.dir); err != nil {
-			return err
-		}
-	}
-
-	// The release's files are written, each file that exists kept. One
-	// that cannot be written stops the first run, the folder it made
-	// removed while still empty.
-	if err := rel.Write(false); err != nil {
-		return scaffoldDownloadFailure(version.Version, err, "cyfr up")
-	}
-
-	// Generate .env from the .env.example template laid down by the
-	// scaffold, for this computer only, with the stack's keys minted into
-	// it. If .env.example isn't present — a dev build, where the scaffold
-	// download is a no-op — skip it; the dev-build notice below tells the
-	// user where to get it.
-	sel := existingSelection(".env")
-	if !envExisted && fileExists(".env.example") {
-		// The download takes no interrupt. One that came during it is
-		// heeded here, before any key is minted.
-		if ctx.Err() != nil {
-			return firstRunInterrupted()
-		}
-		// What Docker holds of the folder, asked before the project is taken,
-		// whose mark is of it from then on.
-		devices := newDevices(ctx)
-		project, err := newProject(ctx)
-		if err != nil {
-			return err
-		}
-		text, _, d, err := newEnv(".env.example", project, devices)
-		if err != nil {
-			return err
-		}
-		if err := writeFileAtomic(".env", text, 0600); err != nil {
-			return fmt.Errorf("Failed to write .env: %w", err)
-		}
-		sel = selection{profiles: d.Head.Profiles, port: d.Head.Port}
-	}
-
-	// A .env that does not say how CYFR is reached is this computer
-	// only, as a new one is.
-	if fileExists(".env") {
-		if err := recordLocal(); err != nil {
-			return err
-		}
-	}
-
-	if err := layGitignore(); err != nil {
+	changes, err := layProject(ctx, dir, rel, out)
+	if err != nil {
 		return err
 	}
 
@@ -645,12 +542,8 @@ func initProject(ctx context.Context, o initOptions, out, errOut io.Writer) (err
 	if err := askFirstWay(ctx, out, !o.noPull); err != nil {
 		return err
 	}
-	if fileExists(".env") {
-		sel = existingSelection(".env")
-	}
-
 	if !o.noPull {
-		images := imagesFromCompose("docker-compose.yml", sel.profiles)
+		images := imagesFromCompose(composeName, selectedProfiles())
 		if len(images) == 0 {
 			images = []string{release.RepoCyfr + ":latest"}
 		}
@@ -663,8 +556,8 @@ func initProject(ctx context.Context, o initOptions, out, errOut io.Writer) (err
 	// The files and keys are in the directory and .env; what the run says of
 	// them is what it added to an existing .env, the one change a re-run
 	// makes.
-	if len(envChanges) > 0 {
-		fmt.Fprintf(out, "Added to .env: %s.\n", describeChanges(envChanges))
+	if len(changes) > 0 {
+		fmt.Fprintf(out, "Added to .env: %s.\n", describeChanges(changes))
 	}
 	// Only cyfr update first gives the Locus services the devices, saying
 	// what that removes; the run says so where this machine could run them
@@ -672,24 +565,106 @@ func initProject(ctx context.Context, o initOptions, out, errOut io.Writer) (err
 	if values, err := access.ReadEnvValues(".env"); err == nil && passes(machineDevices()) && !passes(values) {
 		fmt.Fprintln(out, devicesUpdateGives)
 	}
-
-	if !releaseBuild {
+	if version.Version == "dev" || version.Version == "" {
 		fmt.Fprint(out, devBuildNotice)
 	}
 	return nil
 }
 
+// layProject makes CYFR's folder dir where there is none, holds it, and lays down the
+// release's files and .env, each file that exists kept. It answers what it added to a
+// .env that was there. A run that fails before its first write takes away again the
+// folder it made.
+func layProject(ctx context.Context, dir string, rel scaffoldRelease, out io.Writer) (changes []envChange, err error) {
+	made := !fileExists(dir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("cyfr cannot make CYFR's folder %s (%v), so nothing was changed", dir, err)
+	}
+	e, unlock, _, err := openLockedBy(ctx, "up", out, wayIn{first: notBarred})
+	if err != nil {
+		if made {
+			// Gone only while it is empty.
+			_ = os.Remove(dir)
+		}
+		return nil, err
+	}
+	defer unlock()
+	defer func() {
+		if err != nil && made {
+			unmake(dir)
+		}
+	}()
+
+	// What the first run cannot complete is refused before anything is
+	// written: a .env every start refuses (envRefused). One that lacks keys
+	// gains them before anything else happens.
+	had := fileExists(".env")
+	if had {
+		if err := envRefused(".env"); err != nil {
+			return nil, err
+		}
+		if changes, err = ensureEnvKeys(); err != nil {
+			return nil, err
+		}
+	}
+	if err := rel.Write(false); err != nil {
+		return nil, scaffoldDownloadFailure(version.Version, err, "cyfr up")
+	}
+
+	// .env comes from the .env.example the scaffold laid down, for this computer
+	// only, with the stack's keys minted into it. A dev build, whose scaffold is
+	// none, has no template, and its notice says where to get one.
+	if !had && fileExists(".env.example") {
+		// The download takes no interrupt. One that came during it is
+		// heeded here, before any key is minted.
+		if ctx.Err() != nil {
+			return nil, firstRunInterrupted()
+		}
+		// What Docker holds of the folder, asked before the project is taken,
+		// whose mark is of it from then on.
+		devices := newDevices(ctx, e)
+		project, err := newProject(ctx, e)
+		if err != nil {
+			return nil, err
+		}
+		text, err := newEnv(".env.example", project, devices)
+		if err != nil {
+			return nil, err
+		}
+		// It takes the place of none: one that is there by now is somebody's.
+		if _, err := (folderFile{name: ".env", data: text, mode: 0o600, linked: true}).replace(folderFile{name: ".env", gone: true}); err != nil {
+			return nil, fmt.Errorf("Failed to write .env: %w", err)
+		}
+	}
+	// A .env that does not say how CYFR is reached is this computer
+	// only, as a new one is.
+	if fileExists(".env") {
+		if err := recordLocal(); err != nil {
+			return nil, err
+		}
+	}
+	return changes, layGitignore()
+}
+
+// unmake takes away CYFR's folder dir, which this command made and holds, while there
+// is nothing in it but what holding it made (access.Engine.Lock).
+func unmake(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil || slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() != stateFolder }) {
+		return
+	}
+	_ = os.RemoveAll(filepath.Join(dir, stateFolder))
+	_ = os.Remove(dir)
+}
+
+// stateFolder is the engine's own in CYFR's folder.
+const stateFolder = ".cyfr"
+
 // oneCYFR refuses a first run, before it writes anything, where this
 // computer already holds another CYFR, naming where, or where Docker
 // cannot be asked whether it does (access HeldBy). dir is the folder it would
-// be set up in, the working directory where it is "".
+// be set up in.
 func oneCYFR(ctx context.Context, dir string, compose []byte) error {
-	if dir == "" {
-		var err error
-		if dir, err = os.Getwd(); err != nil {
-			return fmt.Errorf("cyfr cannot tell CYFR's folder (%v), so CYFR was not set up", err)
-		}
-	}
 	held, err := access.HeldBy(ctx, dir, compose)
 	if err != nil {
 		return fmt.Errorf("%v, so CYFR was not set up in %s", err, dir)
@@ -729,30 +704,14 @@ func localHead(values map[string]string) (access.Derivation, error) {
 	return d, engineFailure(err)
 }
 
-// selection is what the first run pulls and points the CLI at: the compose profiles
-// a server's browser address selects and its loopback listener's port.
-type selection struct {
-	profiles []string
-	port     int
-}
-
-// existingSelection is the selection of the .env at path as it stands, the
-// port 4000 where it names none that reads.
-func existingSelection(path string) selection {
-	sel := selection{port: 4000}
-	values, err := access.ReadEnvValues(path)
-	if err != nil {
-		return sel
+// selectedProfiles are the compose profiles that .env's way of reaching CYFR selects,
+// none where it does not say one.
+func selectedProfiles() []string {
+	values, err := access.ReadEnvValues(".env")
+	if err != nil || values["CYFR_BROWSER"] == "" {
+		return nil
 	}
-	if browser := values["CYFR_BROWSER"]; browser != "" {
-		sel.profiles = access.Profiles(browser, values["CYFR_LINK"] == access.LinkOn)
-	}
-	if text := values["CYFR_PORT"]; text != "" {
-		if port, err := strconv.Atoi(text); err == nil && port >= 1 && port <= 65535 {
-			sel.port = port
-		}
-	}
-	return sel
+	return access.Profiles(values["CYFR_BROWSER"], values["CYFR_LINK"] == access.LinkOn)
 }
 
 // projectGitignore is the .gitignore the first run writes into a folder that
@@ -1043,64 +1002,76 @@ var upCmd = &cobra.Command{
 		if state != folderSetUp {
 			return firstRun(ctx, dir, o, cmd.OutOrStdout(), cmd.ErrOrStderr())
 		}
-		return upSetUp(ctx, o, cmd.OutOrStdout(), cmd.ErrOrStderr())
+		return upSetUp(ctx, o, cmd.OutOrStdout())
 	},
 }
 
-// upSetUp is cyfr up where CYFR is set up, in its folder (folderHolds): a
-// .env every start refuses refused (envRefused), and one a restore has
-// not declared (refuseUndeclaredRestore), --enterprise refused
-// (refuseEnterprise), a folder that is a copy of another CYFR's refused before
-// anything is written into it (ownFolder), with --force a CYFR another schema built
-// refused as cyfr update refuses it (updater.readSchema), the keys .env lacks added
-// (ensureEnvFileKeys), with --force the deploy files laid down again
-// (refetchDeployFiles), the .gitignore laid down where a person removed it
-// (layGitignore), how it is reached asked where it never started
-// (askFirstWay), then the start, which pulls the images it needs and
-// this machine lacks unless --no-pull says not to.
-func upSetUp(ctx context.Context, o initOptions, out, errOut io.Writer) error {
-	// A .env every start refuses is refused before anything is written,
-	// and so is a restore not yet declared, whose .env is the snapshot's.
-	if err := envRefused(".env"); err != nil {
-		return err
-	}
-	if err := refuseUndeclaredRestore(); err != nil {
-		return err
-	}
+// upSetUp is cyfr up where CYFR is set up, in its folder (folderHolds): --enterprise
+// refused (refuseEnterprise), a folder that is a copy of another CYFR's refused
+// (ownFolder), how it is reached asked where it never started (askFirstWay), then the
+// start (startUp). That question's change holds the folder itself, so the folder is made
+// ready before it (makeReady), let go of, and held and made ready anew for the start.
+func upSetUp(ctx context.Context, o initOptions, out io.Writer) error {
 	if err := refuseEnterprise(o.enterprise); err != nil {
 		return err
 	}
 	if err := ownFolder(ctx, out); err != nil {
 		return err
 	}
-	if o.force && release.IsVersion(version.Version) {
-		u := &updater{ctx: ctx, command: "up --force", version: version.Version, out: io.Discard, errOut: io.Discard}
-		if err := u.readSchema(composeCyfrImage("docker-compose.yml")); err != nil {
-			if ctx.Err() != nil {
-				return interruption{errors.New("Interrupted; nothing was started or changed.")}
-			}
+	if askTerminal() && neverBooted() {
+		_, unlock, _, err := openLockedBy(ctx, "up", out, wayIn{first: notBarred})
+		if err != nil {
+			return err
+		}
+		err = makeReady(ctx, o, out)
+		unlock()
+		if err != nil {
+			return err
+		}
+		o.force = false
+		if err := askFirstWay(ctx, out, !o.noPull); err != nil {
 			return err
 		}
 	}
-	changes, err := ensureEnvFileKeys(".env")
+	return startUp(ctx, o, out)
+}
+
+// notBarred is refuseUndeclaredRestore as the first thing under the lock (wayIn),
+// before a start that an interrupted command owes: a restore raises its bar only while
+// it holds the lock, so the answer stands until this command lets go of it.
+func notBarred(stackEngine) error { return refuseUndeclaredRestore() }
+
+// makeReady brings the files of the CYFR in the folder that is held to what its start
+// needs: a .env every start refuses refused (envRefused), with --force a CYFR another
+// schema built refused as cyfr update refuses it (updater.readSchema) and the deploy
+// files laid down again (forceDeployFiles), the keys .env lacks added (ensureEnvKeys),
+// and the .gitignore laid down where a person removed it (layGitignore).
+func makeReady(ctx context.Context, o initOptions, out io.Writer) error {
+	if err := envRefused(".env"); err != nil {
+		return err
+	}
+	if o.force {
+		if release.IsVersion(version.Version) {
+			u := &updater{ctx: ctx, command: "up --force", version: version.Version, out: io.Discard, errOut: io.Discard}
+			if err := u.readSchema(composeCyfrImage(composeName)); err != nil {
+				if ctx.Err() != nil {
+					return interruption{errors.New("Interrupted; nothing was started or changed.")}
+				}
+				return err
+			}
+		}
+		if err := forceDeployFiles(); err != nil {
+			return err
+		}
+	}
+	changes, err := ensureEnvKeys()
 	if err != nil {
 		return err
 	}
 	if len(changes) > 0 {
 		fmt.Fprintf(out, "Added to .env: %s.\n", describeChanges(changes))
 	}
-	if o.force {
-		if err := refetchDeployFiles(); err != nil {
-			return err
-		}
-	}
-	if err := layGitignore(); err != nil {
-		return err
-	}
-	if err := askFirstWay(ctx, out, !o.noPull); err != nil {
-		return err
-	}
-	return runUp(ctx, out, !o.noPull)
+	return layGitignore()
 }
 
 // ownFolder refuses the working directory where its project is another folder's, or
@@ -1150,13 +1121,12 @@ func ownFolder(ctx context.Context, out io.Writer) error {
 // (awaitLocus) is said to run, and what can run in it, with its addresses and
 // its setup link, and ends as withoutLocus.
 func runUp(ctx context.Context, out io.Writer, pull bool) error {
-	opened, err := openEngine(".")
-	if err != nil {
-		return engineFailure(err)
-	}
-	if err := refuseUndeclaredRestore(); err != nil {
-		return err
-	}
+	return startUp(ctx, initOptions{noPull: !pull}, out)
+}
+
+// startUp is runUp with cyfr up's own options: the folder is made ready (makeReady) in
+// the same hold of it that starts the stack.
+func startUp(ctx context.Context, o initOptions, out io.Writer) error {
 	// Before the lock, whose recovery may start the stack.
 	if err := ensureAppArmor(ctx, out, "cyfr up"); err != nil {
 		return err
@@ -1165,7 +1135,7 @@ func runUp(ctx context.Context, out io.Writer, pull bool) error {
 	// hold while they stop the stack, so none of them runs inside a start,
 	// nor a start inside them. An interrupt is noted, not acted on: the
 	// start runs to its end under the lock, and the lock goes with it.
-	e, unlock, _, err := lockedEngine(ctx, opened, "up", out)
+	e, unlock, _, err := openLockedBy(ctx, "up", out, wayIn{first: notBarred})
 	if err != nil {
 		return err
 	}
@@ -1176,9 +1146,7 @@ func runUp(ctx context.Context, out io.Writer, pull bool) error {
 		unlock()
 	})
 	defer release()
-	// Asked again under the lock: a restore raises the bar only while
-	// it holds the lock, so the answer now stands until the start ends.
-	if err := refuseUndeclaredRestore(); err != nil {
+	if err := makeReady(ctx, o, out); err != nil {
 		return err
 	}
 	// .env's own coherence first, the boot's sentence for what it
@@ -1195,7 +1163,7 @@ func runUp(ctx context.Context, out io.Writer, pull bool) error {
 	if err := e.CheckStack(ctx); err != nil {
 		return engineFailure(err)
 	}
-	if pull {
+	if !o.noPull {
 		images, err := e.StartImages(ctx, head)
 		if err != nil {
 			return engineFailure(err)
@@ -1402,16 +1370,16 @@ var downCmd = &cobra.Command{
 // the lock before the stop (stopStack); where CYFR's setup is not finished
 // (folderHolds), it then names the setup not finished.
 func runDown(ctx context.Context, out io.Writer) error {
-	dir, _ := os.Getwd()
-	state, err := folderHolds(dir)
-	if err != nil {
-		return err
-	}
 	_, unlock, ran, err := stopStack(ctx, "down", out)
 	if err != nil {
 		return err
 	}
+	dir, _ := os.Getwd()
+	state, err := folderHolds(dir)
 	unlock()
+	if err != nil {
+		return err
+	}
 	said := "Nothing of CYFR runs."
 	if ran {
 		said = "CYFR server stopped."

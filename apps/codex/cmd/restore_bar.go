@@ -113,7 +113,15 @@ func (r *restorer) barOver(now folderFile) error {
 }
 
 // barFrom is where a person who declares the restore by hand takes the bar away.
-const barFrom = "remove " + access.RestoreRecord + " and take the " + restoreBarrier + " line out of .env"
+func barFrom() string {
+	in := func(name string) string {
+		if at, err := filepath.Abs(filepath.FromSlash(name)); err == nil {
+			return at
+		}
+		return name
+	}
+	return "remove " + in(access.RestoreRecord) + " and take the " + restoreBarrier + " line out of " + in(".env")
+}
 
 // lowerBarrier takes the bar away once the restore is declared, or has gone back
 // with nothing of CYFR's changed: out of .env, which is the snapshot's again, or

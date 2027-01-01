@@ -166,7 +166,7 @@ func TestARestoreRefusedOrCutShortLeavesTheMachinesRegion(t *testing.T) {
 		r.linkRegion("3\n")
 		r.answer("link-write.exit", "1")
 		out, err := r.restore(true)
-		if err == nil || !strings.Contains(err.Error(), "Putting the snapshot back failed: the link's relay region could not be written"+regionUnwritten+"") || !strings.Contains(err.Error(), "run 'cyfr restore "+r.dir+"' again") {
+		if err == nil || !strings.Contains(err.Error(), "Putting the snapshot back failed: the link's relay region could not be written"+regionUnwritten+"") || !strings.Contains(err.Error(), "run `"+restoreCommand(r.dir)+"` again") {
 			t.Fatalf("restore answered %v\n%s", err, out)
 		}
 		if got := read(t, r.machineRegion()); got != "3\n" {

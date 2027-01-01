@@ -146,9 +146,9 @@ func TestRestoreUnderAnUnfinishedOneAsksToo(t *testing.T) {
 // up only once it had asked.
 func TestAnotherSnapshotsBarRefusesTheRestore(t *testing.T) {
 	const other = "/elsewhere/backups/20200101T000000Z"
-	const want = "A cyfr restore of " + other + " was cut short (CYFR_RESTORE_INCOMPLETE is set in .cyfr/restore.env), and may have left CYFR half written, so no other snapshot is put back over it. Nothing was changed. Run 'cyfr restore " + other + "' again, which puts every part of that snapshot back"
 	for _, late := range []bool{false, true} {
 		r := newRestoreScenario(t, shippedCompose(t), nil, nil)
+		want := "A cyfr restore of " + other + " was cut short (CYFR_RESTORE_INCOMPLETE is set in .cyfr/restore.env), and may have left CYFR half written, so no other snapshot is put back over it. Nothing was changed. Run `" + restoreCommand(other) + "` again, which puts every part of that snapshot back"
 		r.edit(databaseAt, migratedDatabase)
 		if err := os.MkdirAll(filepath.Dir(access.RestoreRecord), 0o700); err != nil {
 			t.Fatal(err)

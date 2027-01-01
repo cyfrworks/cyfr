@@ -47,7 +47,7 @@ func TestUpSaysThatNothingRunsWhereLocusIsDown(t *testing.T) {
 		s.engine.startReceipt = okReceipt("start")
 		prepare(s)
 		var out bytes.Buffer
-		err := upSetUp(context.Background(), initOptions{noPull: true}, &out, &out)
+		err := upSetUp(context.Background(), initOptions{noPull: true}, &out)
 		return s, out.String(), err
 	}
 	t.Run("a later start", func(t *testing.T) {
@@ -88,7 +88,7 @@ func TestUpSaysThatNothingRunsWhereLocusIsDown(t *testing.T) {
 		ctx, stop := context.WithCancel(t.Context())
 		s.engine.locusWait = stop
 		var out bytes.Buffer
-		err := upSetUp(ctx, initOptions{noPull: true}, &out, &out)
+		err := upSetUp(ctx, initOptions{noPull: true}, &out)
 		if err == nil || !strings.Contains(err.Error(), "cyfr up was interrupted; the start ran to its end") || strings.Contains(err.Error()+out.String(), "Locus") {
 			t.Errorf("it answered %v\n%s", err, out.String())
 		}

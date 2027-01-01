@@ -421,7 +421,11 @@ func TestAComposeFileThatDidNotReachTheDiskIsPutBack(t *testing.T) {
 	if err := os.WriteFile(composeName, []byte("before\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	u := &updater{out: io.Discard, version: testVersion, snapshot: "s", compose: &composePlan{path: composeName, original: []byte("before\n"), release: []byte("the release's\n")}}
+	u := &updater{out: io.Discard, version: testVersion, snapshot: "s", compose: &composePlan{release: []byte("the release's\n")}}
+	var err error
+	if u.compose.file, err = readCompose(); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { syncDir = access.SyncDir })
 	failed := errors.New("no such disk")
 	syncDir = func(string) error { return failed }

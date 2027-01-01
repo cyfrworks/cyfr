@@ -132,7 +132,7 @@ func TestAFailedStackReadNamesWhatToRun(t *testing.T) {
 	s.answer("tar.exit", "125")
 	s.answer("tar.err", "docker: Error response from daemon: No such image: "+snapshotImage+".\n")
 	out, err := s.backup()
-	if err == nil || !strings.Contains(err.Error(), "a stack that never ran may lack the image: run 'cyfr up' or 'docker compose pull "+readerService+"' first") || !strings.Contains(err.Error(), "The stack was started again") {
+	if err == nil || !strings.Contains(err.Error(), "a stack that never ran may lack the image: run 'cyfr up' or `"+composeSaid("pull "+readerService)+"` first") || !strings.Contains(err.Error(), "The stack was started again") {
 		t.Fatalf("cyfr backup answered %v:\n%s", err, out)
 	}
 	s.removedTheStorageRead(t)

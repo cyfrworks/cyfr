@@ -80,7 +80,9 @@ const restoredSignIns = "Every program's sign-in in the folders programs keep is
 // pages list what there is to do, where there is any.
 func (r *restorer) sayNext() {
 	fmt.Fprintln(r.out, restoreNext)
-	if r.moved {
+	// A restore that was cut short had replaced what would say which CYFR the
+	// folder held before it.
+	if r.moved || r.barredBy != "" {
 		fmt.Fprintln(r.out, restoredElsewhere)
 	}
 }
@@ -375,7 +377,7 @@ func refuseOtherBar(snap *snapshotFiles) error {
 	case barredBy == "":
 		return errUnreadBar
 	}
-	return access.NewRedactor(".").Err(fmt.Errorf("A cyfr restore of %s was cut short (%s is set in %s), and may have left CYFR half written, so no other snapshot is put back over it. Nothing was changed. Run 'cyfr restore %s' again, which puts every part of that snapshot back", barredBy, restoreBarrier, in, barredBy))
+	return access.NewRedactor(".").Err(fmt.Errorf("A cyfr restore of %s was cut short (%s is set in %s), and may have left CYFR half written, so no other snapshot is put back over it. Nothing was changed. Run `%s` again, which puts every part of that snapshot back", barredBy, restoreBarrier, in, restoreCommand(barredBy)))
 }
 
 // refuseSecond refuses the restore of snap into a folder that holds no CYFR where
@@ -459,7 +461,8 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 		return (&updater{command: "restore", toolLog: log}).keepNamed(err)
 	}
 	defer snap.own.drop(errOut)
-	if err := confirmRestore(ctx, snap, errOut); err != nil {
+	shown, err := confirmRestore(ctx, snap, errOut)
+	if err != nil {
 		return err
 	}
 	// The lock an up, an update and an access change hold too, held from
@@ -474,7 +477,10 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 	// back too, without which nothing of the stack is asked: for as long as the
 	// restore goes on, and taken away again where it is refused.
 	early := &earlyRoots{out: out, errOut: errOut}
-	e, unlock, receipts, err := openLockedOwing(ctx, "restore", out, func(e stackEngine) error {
+	e, unlock, receipts, err := openLockedBy(ctx, "restore", out, wayIn{owing: true, back: early.takeBack, first: func(e stackEngine) error {
+		if saved := savedSince(shown...); len(saved) > 0 {
+			return fmt.Errorf("%s changed after cyfr restore showed what it replaces; nothing was changed. Run `%s` again", strings.Join(saved, " and "), restoreCommand(snap.dir))
+		}
 		if err := refused(); err != nil {
 			return err
 		}
@@ -482,7 +488,7 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 			return err
 		}
 		return early.put(snap)
-	}, early.takeBack)
+	}})
 	if err != nil {
 		return err
 	}
@@ -526,32 +532,44 @@ const replacesAll = "It replaces everything this CYFR holds now: work made since
 // no person is refused first, the lock taken only to see that it is free.
 // The answer is one line read by ask, whose reader takes no more, so that
 // sudo has the password it asks for before the start.
-func confirmRestore(ctx context.Context, snap *snapshotFiles, out io.Writer) error {
+//
+// It answers the files that say what CYFR was there as it asked, none where it asked
+// nothing: the lock is not held meanwhile, and the restore goes on only over the CYFR
+// the person was told of.
+func confirmRestore(ctx context.Context, snap *snapshotFiles, out io.Writer) ([]folderFile, error) {
 	if !personAtTerminal() {
-		return nil
+		return nil, nil
 	}
 	e, err := openEngine(".")
 	if err != nil {
-		return engineFailure(err)
+		return nil, engineFailure(err)
 	}
 	unlock, err := e.Lock("restore")
 	if err != nil {
-		return engineFailure(err)
+		return nil, engineFailure(err)
 	}
+	var shown []folderFile
+	for _, name := range []string{composeName, ".env"} {
+		f, readErr := folderFile{name: name, linked: true}.read()
+		shown, err = append(shown, f), errors.Join(err, readErr)
+	}
+	head, headErr := e.HeadForRestore()
 	unlock()
-	head, err := e.HeadForRestore()
+	if headErr != nil {
+		return nil, engineFailure(headErr)
+	}
 	if err != nil {
-		return engineFailure(err)
+		return nil, fmt.Errorf("cyfr restore could not read CYFR's folder (%v); nothing was changed", err)
 	}
 	if _, err := e.Runs(ctx); err != nil {
 		if ctx.Err() != nil {
-			return interruption{errRestoreInterrupted}
+			return nil, interruption{errRestoreInterrupted}
 		}
-		return fmt.Errorf("cyfr restore could not ask Docker what runs (%v); nothing was changed", engineFailure(err))
+		return nil, fmt.Errorf("cyfr restore could not ask Docker what runs (%v); nothing was changed", engineFailure(err))
 	}
 	folder, err := os.Getwd()
 	if err != nil {
-		return fmt.Errorf("cyfr restore cannot tell CYFR's folder (%v); nothing was changed", err)
+		return nil, fmt.Errorf("cyfr restore cannot tell CYFR's folder (%v); nothing was changed", err)
 	}
 	name := filepath.Base(folder)
 	barredBy, barred := restoreBarred(".env")
@@ -579,12 +597,12 @@ func confirmRestore(ctx context.Context, snap *snapshotFiles, out io.Writer) err
 	}
 	typed, err := ask(ctx, bufio.NewReader(askInput), out, "  Type "+name+", the name of CYFR's folder, to go on", "")
 	if err != nil {
-		return interruption{errRestoreInterrupted}
+		return nil, interruption{errRestoreInterrupted}
 	}
 	if typed != name {
-		return fmt.Errorf("Nothing was changed: %q is not %s.", typed, name)
+		return nil, fmt.Errorf("Nothing was changed: %q is not %s.", typed, name)
 	}
-	return nil
+	return shown, nil
 }
 
 // restorer carries one restore's state from step to step.
@@ -703,7 +721,7 @@ func (r *restorer) stopAndPutBack() error {
 		stop = r.stopHeadless
 	}
 	if err := stop(); err != nil {
-		return fmt.Errorf("%v.\nThe stack may be partly stopped and nothing was restored; stop it with 'cyfr down' and run 'cyfr restore %s' again", err, r.snap.dir)
+		return fmt.Errorf("%v.\nThe stack may be partly stopped and nothing was restored; stop it with 'cyfr down' and run `%s` again", err, restoreCommand(r.snap.dir))
 	}
 	if r.ctx.Err() != nil {
 		return errors.New("cyfr restore was interrupted during the stop; the stack is left stopped and nothing was restored. Start it again with 'cyfr up'")
@@ -728,14 +746,14 @@ func (r *restorer) stopAndPutBack() error {
 	// from here on.
 	r.early.stay()
 	if err := r.putParts(); err != nil {
-		return fmt.Errorf("Putting the snapshot back failed: %v.\nThe stack is left stopped and is not declared restored, and %s. The files of CYFR's folder are the snapshot's%s. Fix the cause and run 'cyfr restore %s' again, which puts every part back from the start", r.redactor().Text(err.Error()), r.barSaid(), r.butTheirs(), r.snap.dir)
+		return fmt.Errorf("Putting the snapshot back failed: %v.\nThe stack is left stopped and is not declared restored, and %s. The files of CYFR's folder are the snapshot's%s. Fix the cause and run `%s` again, which puts every part back from the start", r.redactor().Text(err.Error()), r.barSaid(), r.butTheirs(), restoreCommand(r.snap.dir))
 	}
 	if err := r.declare(); err != nil {
-		return fmt.Errorf("Every part of the snapshot is back, but the restore could not be declared: %v.\nThe stack is left stopped, and %s. Fix the cause and run 'cyfr restore %s' again, or declare it by hand with:\n  docker compose run --rm --no-deps -T -e %s= %s\nthen %s", r.redactor().Text(err.Error()), r.barSaid(), r.snap.dir, restoreBarrier, declareByHand, barFrom)
+		return fmt.Errorf("Every part of the snapshot is back, but the restore could not be declared: %v.\nThe stack is left stopped, and %s. Fix the cause and run `%s` again, or declare it by hand with:\n  %s\nthen %s", r.redactor().Text(err.Error()), r.barSaid(), restoreCommand(r.snap.dir), composeSaid("run --rm --no-deps -T -e "+restoreBarrier+"= "+declareByHand), barFrom())
 	}
 	theirs := r.theirs()
 	if err := r.lowerBarrier(); err != nil {
-		return fmt.Errorf("The restore %s is declared, but its bar on starting could not be taken away (%v): %s, and start the stack with 'cyfr up'", r.declaredWords(), err, barFrom)
+		return fmt.Errorf("The restore %s is declared, but its bar on starting could not be taken away (%v): %s, and start the stack with 'cyfr up'", r.declaredWords(), err, barFrom())
 	}
 	if len(theirs) > 0 {
 		fmt.Fprintf(r.out, "Somebody saved %s while the restore worked. That is left as it is, and is not the snapshot's.\n", strings.Join(theirs, " and "))
@@ -781,7 +799,7 @@ func (r *restorer) stopAndPutBack() error {
 		if stopErr := r.stopFailedStart(ctx); stopErr != nil {
 			message = fmt.Sprintf("The restored stack did not start (%v), and %v; stop it with 'cyfr down'", err, stopErr)
 		}
-		return fmt.Errorf("%s.\nThe restore %s is declared and the next start takes it; read its log with 'docker compose logs "+access.CyfrService+"', fix the cause and run 'cyfr up'", message, r.declaredWords())
+		return fmt.Errorf("%s.\nThe restore %s is declared and the next start takes it; read its log with `%s`, fix the cause and run 'cyfr up'", message, r.declaredWords(), composeSaid("logs "+access.CyfrService))
 	}
 	down, interrupted := awaitLocus(r.ctx, r.engine, r.out)
 	fmt.Fprintf(r.out, "\nRestored the snapshot of release %s taken at %s; restore %s.\n", m.Version, m.taken(), r.declaredWords())
@@ -848,15 +866,15 @@ func (r *restorer) refuseStopped(reason error) error {
 	r.snap.own.drop(r.errOut)
 	theirs, err := r.undoChanges()
 	if err != nil {
-		return fmt.Errorf("%s; the files of CYFR's folder could not all be put back as they were (%v), so some may be the snapshot's, and %s. Run 'cyfr restore %s' again", message, err, r.barSaid(), r.snap.dir)
+		return fmt.Errorf("%s; the files of CYFR's folder could not all be put back as they were (%v), so some may be the snapshot's, and %s. Run `%s` again", message, err, r.barSaid(), restoreCommand(r.snap.dir))
 	}
 	// Nothing of CYFR's is changed: the bar goes with the rest, unless an earlier
 	// restore's stood, which may have left CYFR half written.
 	again := r.startsAgain()
 	if r.barredBy != "" {
-		again = "CYFR is as the restore that was cut short left it, and " + r.barSaid() + ". Run 'cyfr restore " + r.barredBy + "' again"
+		again = "CYFR is as the restore that was cut short left it, and " + r.barSaid() + ". Run `" + restoreCommand(r.barredBy) + "` again"
 	} else if err := r.lowerBarrier(); err != nil {
-		again = fmt.Sprintf("Its bar on starting could not be taken away (%v): %s, and start the stack again with 'cyfr up'", r.redactor().Text(err.Error()), barFrom)
+		again = fmt.Sprintf("Its bar on starting could not be taken away (%v): %s, and start the stack again with 'cyfr up'", r.redactor().Text(err.Error()), barFrom())
 	}
 	for _, dir := range slices.Backward(r.made) {
 		// Each is empty, made by this restore since the stop: a directory
@@ -1165,7 +1183,7 @@ func (r *restorer) refuseLiveMembers() error {
 		return err
 	}
 	if len(live) > 0 {
-		return fmt.Errorf("A server is still live on this database %s after the stop: %s. A restore needs every server of the database stopped; stop it on its host with 'cyfr down', then run 'cyfr restore %s' again", liveSlotsWindow, slotNames(live), r.snap.dir)
+		return fmt.Errorf("A server is still live on this database %s after the stop: %s. A restore needs every server of the database stopped; stop it on its host with 'cyfr down', then run `%s` again", liveSlotsWindow, slotNames(live), restoreCommand(r.snap.dir))
 	}
 	return nil
 }

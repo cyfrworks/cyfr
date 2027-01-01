@@ -38,8 +38,9 @@ func TestUpdateEndsOnTheWayBackAndTheRunningRelease(t *testing.T) {
 		t.Fatalf("update: %v\n%s", err, out)
 	}
 	_, end, done := strings.Cut(out, "\nUpdated to release 0.9.0.\n")
-	want := "To go back to release 0.8.0, restore the copy this update took. That undoes everything done since, and everyone signs in and enters their Vault's credentials again:\n" +
+	want := "To go back to release 0.8.0, restore the backup this update made:\n" +
 		"  CYFR_FOLDER=" + s.project + " cyfr restore " + s.snapshotDir() + "\n" +
+		"That undoes everything done since: everyone signs in again, and " + restoreSuspends + ".\n" +
 		filepath.Dir(s.snapshotDir()) + " holds 1 copy (1 MiB). No update removes it, so remove it once you do not need it.\n" +
 		"CYFR is running on release 0.9.0.\n"
 	if !done || end != want {
@@ -704,7 +705,7 @@ func TestUpdateFailsWhenAServiceDoesNotComeUp(t *testing.T) {
 			for _, want := range []string{
 				"Release 0.9.0 did not start",
 				c.want,
-				"see why with 'docker compose logs " + strings.Join(services, " ") + "'",
+				"see why with `" + composeSaid("logs "+strings.Join(services, " ")) + "`",
 				"the stack is left stopped",
 				"The snapshot of release 0.8.0 is " + s.snapshotDir() + "; restore it with:\n  CYFR_FOLDER=" + s.project + " cyfr restore " + s.snapshotDir(),
 			} {
@@ -925,7 +926,7 @@ func TestUpdateBoundsItsWaitByOneDeadline(t *testing.T) {
 	}()
 	select {
 	case err := <-done:
-		if err == nil || !strings.Contains(err.Error(), "did not come up within 300ms") || !strings.Contains(err.Error(), "docker compose logs caddy cyfr") {
+		if err == nil || !strings.Contains(err.Error(), "did not come up within 300ms") || !strings.Contains(err.Error(), composeSaid("logs caddy cyfr")) {
 			t.Fatalf("update answered %v", err)
 		}
 	case <-time.After(20 * time.Second):
@@ -945,7 +946,7 @@ func TestUpdateWaitsAgainOnItsRelease(t *testing.T) {
 	stackHealthWindow, stackHealthPoll = 300*time.Millisecond, 20*time.Millisecond
 	s.stackAnswer(map[string]string{"locus": "restarting/"})
 	out, err := s.run(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "locus (restarting)") || !strings.Contains(err.Error(), "docker compose logs locus") {
+	if err == nil || !strings.Contains(err.Error(), "locus (restarting)") || !strings.Contains(err.Error(), composeSaid("logs locus")) {
 		t.Fatalf("an update on its release answered %v\n%s", err, out)
 	}
 	if !slices.Contains(s.log(), profiles+"ps --format json") {
@@ -1185,7 +1186,7 @@ func TestUpdateRemovesTheSettingsTheReleaseRetired(t *testing.T) {
 	failed := newUpdateScenario(t, shippedCompose(t), nil)
 	failed.examples = examples
 	failed.edit(".env", env)
-	failed.answer("stop-cyfrd.edit", "# edited while the update ran\n")
+	failed.composeSavedAtTheSwitch()
 	if _, err := failed.run(context.Background()); err == nil {
 		t.Fatal("a switch over an edited compose file did not fail")
 	}
@@ -1257,7 +1258,7 @@ func TestUpdateRemovesRetiredCYFRSettings(t *testing.T) {
 	failed := newUpdateScenario(t, shippedCompose(t), nil)
 	failed.examples = s.examples
 	failed.edit(".env", scenarioEnv+extra)
-	failed.answer("stop-cyfrd.edit", "# edited while the update ran\n")
+	failed.composeSavedAtTheSwitch()
 	out, err = failed.run(t.Context())
 	if err == nil || !strings.Contains(out, "Removed from .env the settings") {
 		t.Fatalf("the switch did not fail after editing .env: %v\n%s", err, out)
@@ -1453,20 +1454,32 @@ func TestUpdateRefusesCYFRSettingsWithoutARetirement(t *testing.T) {
 	}
 }
 
-func TestUpdateRefusesAnUnknownSettingAddedAfterTheOffer(t *testing.T) {
-	s := newUpdateScenario(t, shippedCompose(t), nil)
-	askWith(t, true, readerFunc(func(p []byte) (int, error) {
-		s.edit(".env", scenarioEnv+"CYFR_FOO=bar\n")
-		return copy(p, "yes\n"), io.EOF
-	}))
-	var out bytes.Buffer
-	err := runHomeUpdate(t.Context(), &out, &out, updateOptions{})
-	var unknown *access.UnknownSettingsError
-	if !errors.As(err, &unknown) || s.hasCall("ENGINE resume") {
-		t.Fatalf("the update answered %v and ran %v", err, s.log())
+// What was saved while the question stood is no part of what was shown: nothing is
+// changed, whatever was saved.
+func TestUpdateRefusesAFileSavedAfterTheOffer(t *testing.T) {
+	for name, text := range map[string]string{
+		".env":      scenarioEnv + "CYFR_FOO=bar\n",
+		composeName: string(shippedCompose(t)) + "# mine\n",
+		caddyfile:   ":80\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			askWith(t, true, readerFunc(func(p []byte) (int, error) {
+				s.edit(name, text)
+				return copy(p, "yes\n"), io.EOF
+			}))
+			var out bytes.Buffer
+			err := runHomeUpdate(t.Context(), &out, &out, updateOptions{})
+			if want := name + " changed after cyfr update showed what it changes; nothing was changed. Run 'cyfr update' again"; err == nil || err.Error() != want {
+				t.Fatalf("the update answered %v, want %q, and ran %v", err, want, s.log())
+			}
+			if got := read(t, name); got != text {
+				t.Errorf("%s is %q, want it as it was saved", name, got)
+			}
+			s.nothingStopped()
+			s.noBackups()
+		})
 	}
-	s.nothingStopped()
-	s.noBackups()
 }
 
 // A restore that has not been declared refuses the update before anything
@@ -2118,7 +2131,7 @@ func TestUpdateRecoveryWhoseBuildsDoNotStartSaysWhatStartsThem(t *testing.T) {
 	s.answer("up-no-deps.exit", "1")
 	out, err := s.run(context.Background())
 	said := ".\nThe old stack was started again and docker-compose.yml is unchanged, but builder, builder-guard did not start ("
-	starts := "); 'docker compose --profile builds up -d builder builder-guard' starts them"
+	starts := "); `" + composeSaid("--profile builds up -d builder builder-guard") + "` starts them"
 	if err == nil || strings.Count(err.Error(), said) != 1 || !strings.HasSuffix(err.Error(), starts) || strings.Contains(err.Error(), "'cyfr up'") {
 		t.Fatalf("update answered %v\n%s", err, out)
 	}
@@ -2133,7 +2146,7 @@ func TestUpdateRecoveryWhoseStartFailsSaysTheBuildsStayStopped(t *testing.T) {
 	s.answer("network-rm-netb.exit", "1")
 	s.engine.startErr = errors.New("cyfr did not become healthy")
 	out, err := s.run(context.Background())
-	said := "; docker-compose.yml is unchanged, so 'cyfr up' starts it. These services are not started, since .env selects none of their profiles: builder, builder-guard; 'docker compose --profile builds up -d builder builder-guard' starts them."
+	said := "; docker-compose.yml is unchanged, so 'cyfr up' starts it. These services are not started, since .env selects none of their profiles: builder, builder-guard; `" + composeSaid("--profile builds up -d builder builder-guard") + "` starts them."
 	if err == nil || !strings.HasSuffix(err.Error(), said) || strings.Count(err.Error(), said) != 1 {
 		t.Fatalf("update answered %v\n%s", err, out)
 	}
@@ -2255,7 +2268,7 @@ func TestUpdatePutsTheScaffoldBackWhenTheSwitchFails(t *testing.T) {
 		want    string
 	}{
 		"the scaffold write": {func(s *updateScenario) { s.scaffoldFail = "wit/cyfr/added.wit" }, true, "The old stack was started again"},
-		"the switch":         {func(s *updateScenario) { s.answer("stop-cyfrd.edit", "# edited while the update ran\n") }, false, "The old stack is left stopped"},
+		"the switch":         {(*updateScenario).composeSavedAtTheSwitch, false, "The old stack is left stopped"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
@@ -2303,6 +2316,12 @@ func TestUpdatePutsTheScaffoldBackWhenTheSwitchFails(t *testing.T) {
 	if s.hasCall("ENGINE start") || s.hasCall(profiles+"up") {
 		t.Errorf("a stack was started under scaffold files not put back:\n%s", strings.Join(s.log(), "\n"))
 	}
+}
+
+// composeSavedAtTheSwitch has somebody save docker-compose.yml once the switch has begun,
+// which fails it after .env and the scaffold files are changed.
+func (s *updateScenario) composeSavedAtTheSwitch() {
+	s.onScaffold = func() { s.edit(composeName, string(s.compose)+"# edited while the update ran\n") }
 }
 
 // unreadableSnapshot is a scaffold whose Write first turns the snapshot's

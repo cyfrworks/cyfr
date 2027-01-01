@@ -60,8 +60,9 @@ func TestAnUpdateRemovesNoCopyAndNoImage(t *testing.T) {
 	backups := filepath.Join(s.project, "backups")
 	closing := func(updated, from, copy, held string) string {
 		return "Updated to release " + updated + ".\n" +
-			"To go back to release " + from + ", restore the copy this update took. That undoes everything done since, and everyone signs in and enters their Vault's credentials again:\n" +
+			"To go back to release " + from + ", restore the backup this update made:\n" +
 			"  CYFR_FOLDER=" + s.project + " cyfr restore " + filepath.Join(backups, copy) + "\n" +
+			"That undoes everything done since: everyone signs in again, and " + restoreSuspends + ".\n" +
 			backups + held + "\n" +
 			"CYFR is running on release " + updated + ".\n"
 	}

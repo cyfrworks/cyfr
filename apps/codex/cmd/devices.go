@@ -5,10 +5,8 @@ package cmd
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
-	"os/exec"
 
 	"github.com/cyfr/codex/internal/access"
 )
@@ -77,37 +75,21 @@ func deviceEdits(values, want map[string]string) map[string]string {
 	return set
 }
 
-// newDevices are the device settings the first run gives the .env of a project it
-// makes: this machine's, unless Docker holds volumes of the project's
+// newDevices are the device settings the first run gives the .env of the folder that
+// e holds, whose project it makes: this machine's, unless Docker holds volumes of the project's
 // name, which an earlier CYFR in this folder left and a person's data
 // outlives (cyfr uninstall keeps them), or cannot say whether it does:
 // their kept folders are a person's, and only the update that first gives
 // the devices removes them, saying so first.
-func newDevices(ctx context.Context) map[string]string {
+func newDevices(ctx context.Context, e stackEngine) map[string]string {
 	want := machineDevices()
 	if !passes(want) {
 		return want
 	}
-	if held, err := projectVolumes(ctx); err != nil || held {
+	if volumes, err := e.Volumes(ctx); err != nil || len(volumes) > 0 {
 		return noDevices()
 	}
 	return want
-}
-
-// projectVolumes is whether Docker holds volumes of the working directory's
-// compose project, as compose labels them, asked through the engine's runner.
-// A Docker not installed, as the first run may not have installed it yet,
-// holds none.
-func projectVolumes(ctx context.Context) (bool, error) {
-	e, err := openEngine(".")
-	if err != nil {
-		return false, err
-	}
-	volumes, err := e.Volumes(ctx)
-	if errors.Is(err, exec.ErrNotFound) {
-		return false, nil
-	}
-	return len(volumes) > 0, err
 }
 
 // What cyfr says of the devices. devicesSignInAgain is said, before
@@ -176,7 +158,7 @@ func strayDevices(values, have map[string]string) []string {
 // have are this machine's devices as the update read them (machineDevices).
 // It answers whether it emptied any.
 // A failed write refuses ending on closing (unchanged).
-func emptyStrayDevices(out io.Writer, o updateOptions, have map[string]string, closing string) (bool, error) {
+func emptyStrayDevices(ctx context.Context, out io.Writer, o updateOptions, have map[string]string, closing string) (bool, error) {
 	if !(o.yes || personAtTerminal()) || !access.HasComposeFile(".") {
 		return false, nil
 	}
@@ -188,26 +170,23 @@ func emptyStrayDevices(out io.Writer, o updateOptions, have map[string]string, c
 	if len(strayDevices(values, have)) == 0 {
 		return false, nil
 	}
-	// The devices are written under the stack's lock, as the switch and an
-	// update on its release write them, and .env is read again under it: a
-	// command that holds the lock refuses the update here, nothing changed.
-	e, err := openEngine(".")
+	_, unlock, receipts, err := openLocked(ctx, "update", out)
 	if err != nil {
-		return false, engineFailure(err)
-	}
-	unlock, err := e.Lock("update")
-	if err != nil {
-		return false, engineFailure(err)
+		return false, err
 	}
 	defer unlock()
-	if values, err = access.ReadEnvValues(".env"); err != nil {
+	if err := refuseUnfinished(receipts); err != nil {
+		return false, err
+	}
+	env, values, err := readEnv()
+	if err != nil {
 		return false, nil
 	}
 	stray := strayDevices(values, have)
 	if len(stray) == 0 {
 		return false, nil
 	}
-	if err := access.EditEnvFile(".env", deviceEdits(values, noDevices()), nil); err != nil {
+	if err := env.edit(deviceEdits(values, noDevices()), nil); err != nil {
 		return false, fmt.Errorf("Emptying the devices .env names that this machine does not have failed (%v); %s", err, closing)
 	}
 	if passes(values) {
