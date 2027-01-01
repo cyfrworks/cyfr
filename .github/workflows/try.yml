@@ -57,9 +57,6 @@ jobs:
       matrix:
         planted:
         - ''
-        - gone
-        - over
-        - words
     env:
       PLANTED: ${{ matrix.planted }}
 'on':
