@@ -295,6 +295,7 @@ arca::statements! { SanctumTables;
     SET_WAYS = update sanctum_ways set "addresses = :addresses, link = :link, at = :at" where "id = 1";
     DROP_WAYS = delete sanctum_ways where "id = 1";
     LINK_PEER = query "SELECT tunnel_key, person_id, device_kid, state, at FROM sanctum_link_peers WHERE tunnel_key = :tunnel_key";
+    LINK_PEERS_BY = query "SELECT count(*) AS count FROM sanctum_link_peers WHERE device_kid = :device_kid";
     ADD_LINK_PEER = insert sanctum_link_peers (tunnel_key, person_id, device_kid, state, at);
     SET_LINK_PEER = update sanctum_link_peers set "person_id = :person_id, device_kid = :device_kid, state = :state, at = :at" where "tunnel_key = :tunnel_key";
     // The invitations that would let someone in now: each within its time,
@@ -1958,6 +1959,13 @@ impl Rows<'_, '_> {
     /// The installation that came through the link by `key`.
     pub(crate) fn link_peer(&self, key: &PeerKey) -> Kept<Option<LinkPeerRow>> {
         self.one(LINK_PEER, Binds(vec![("tunnel_key", text(key))]))
+    }
+
+    /// Whether an installation is listed by the device `kid`.
+    pub(crate) fn has_link_peer(&self, kid: &Digest) -> Kept<bool> {
+        let binds = Binds(vec![("device_kid", text(kid))]);
+        let by: Option<Counted<COUNT>> = self.one(LINK_PEERS_BY, binds)?;
+        Ok(by.is_some_and(|by| by.0 > 0))
     }
 
     /// How many invitations would let someone in at `now`.

@@ -17,7 +17,7 @@ use prima::{Class, OpDecl, Operation, PersonId, Reason, Refusal, ScopeId, Seq, S
 
 use crate::called::quoted;
 use crate::cards::{Also, Arguments, Called, Says};
-use crate::devices::{begins, locks, proves};
+use crate::devices::{begins, locks, may_ask, proves};
 use crate::gate::malformed;
 use crate::ops::session::{Device, DeviceState as State, Others, Session, SessionChangesSubject};
 use crate::ops::{
@@ -26,9 +26,9 @@ use crate::ops::{
     SessionRevokeOthersAnswer, SessionUnlock, SessionUnlockAnswer, SessionWhose,
     SessionWhoseAnswer,
 };
-use crate::people::{SESSIONS, end_session};
+use crate::people::{SESSIONS, end_session, held_of};
 use crate::projection::{Picture, Telling, projects};
-use crate::rows::{DeviceRow, DeviceState, EndedBy, Kept, SessionRow};
+use crate::rows::{DeviceState, Kept, SessionRow};
 use crate::tables::Rows;
 use crate::{Admitted, Event, Grant, Repeat, Sanctum, Source};
 
@@ -74,23 +74,31 @@ fn said(answer: &Value) -> Result<SessionUnlockAnswer, Refusal> {
     serde_json::from_str(&json::write(answer)).map_err(|_| UNSAID)
 }
 
-/// A device that is let in, is suspended, is out by its key or was removed. One
-/// that waits is asked about elsewhere.
-fn listed(row: DeviceRow) -> Option<Device> {
-    let state = match row.state {
-        DeviceState::Waiting => return None,
-        DeviceState::Admitted => State::Admitted,
-        DeviceState::Removed if row.suspended => State::Suspended,
-        DeviceState::Removed if row.ended_by == Some(EndedBy::Key) => State::KeyGone,
-        DeviceState::Removed => State::Removed,
+/// The devices of `person` that are let in, are suspended or are out. One that
+/// waits is asked about elsewhere.
+fn listed(rows: &Rows<'_, '_>, person: PersonId) -> Result<Vec<Device>, Refusal> {
+    let Some(of) = rows.person(person)? else {
+        return Ok(Vec::new());
     };
-    Some(Device {
-        at: row.at,
-        calls_itself: row.calls_itself,
-        device: row.kid.to_string(),
-        name: row.name,
-        state,
-    })
+    let account = held_of(&of)?;
+    let mut devices = Vec::new();
+    for row in rows.devices_of(person)? {
+        let state = match row.state {
+            DeviceState::Waiting => continue,
+            DeviceState::Admitted => State::Admitted,
+            DeviceState::Removed if row.suspended => State::Suspended,
+            DeviceState::Removed if may_ask(rows, &account, &row)? => State::KeyGone,
+            DeviceState::Removed => State::Removed,
+        };
+        devices.push(Device {
+            at: row.at,
+            calls_itself: row.calls_itself,
+            device: row.kid.to_string(),
+            name: row.name,
+            state,
+        });
+    }
+    Ok(devices)
 }
 
 /// The sessions of `person` that go on at `now`, the newest first.
@@ -316,8 +324,7 @@ impl SessionHandlers for Sanctum {
                 opened_at: row.opened_at,
                 session: row.id,
             });
-            let devices = rows.devices_of(call.person())?.into_iter();
-            let mut devices: Vec<_> = devices.filter_map(listed).collect();
+            let mut devices = listed(&rows, call.person())?;
             // What may act, or may again, is before what is only history.
             devices.sort_by(|one, other| {
                 let place = |it: &Device| (it.state == State::Removed, std::cmp::Reverse(it.at));

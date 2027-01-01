@@ -83,8 +83,9 @@
 #   direct       the routers changed for ones that keep a port, as most at home
 #                do: a direct path opens between the two houses, and a
 #                connection by it goes on while the relay is gone
-#   replaced     alice replaces everything of her account: the key that her
-#                computer had is refused, and by the one it has since it says
+#   replaced     alice replaces everything of her account: what her computer had
+#                open ends, the key that it had is refused, and by the one it
+#                has since it says
 #                hello at the same installation, with no door open, and comes in
 #                by her new passkey
 #   kept         once the stand-in's map offers a second region, which a
@@ -777,6 +778,7 @@ ask "$FAR" reaches name=alice within=60
 # `$1`'s person, at the computer `$2`, replaces everything of their account.
 replaces() {
   local out
+  its_own "$2" "$1"
   out="$(person replace "who=$1" "stand_in=http://127.0.0.1:$DIR_PORT" "computer.container=$2" "computer.installation=$1" \
     "computer.key=$(cat "$WORK/$1.key")" "computer.origin=http://$HOSTPORT" "computer.home_key=$HOME_KEY")" || fail "$1 did not replace everything"
   ok "$1 replaced everything of their account, and their computer's old key is refused"

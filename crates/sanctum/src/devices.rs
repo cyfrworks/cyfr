@@ -595,13 +595,26 @@ fn named(
     (device.state == state).then_some(device).ok_or(NO_DEVICE)
 }
 
+/// Whether `device` is out by a key alone and may ask to come back: its own key is
+/// listed still by its person's `account`, or its place at the link is kept, where
+/// that computer may have another key by now.
+pub(crate) fn may_ask(
+    rows: &Rows<'_, '_>,
+    account: &State,
+    device: &DeviceRow,
+) -> Result<bool, Refusal> {
+    let is_out_by_it = device.is_out() && device.ended_by == Some(EndedBy::Key);
+    Ok(is_out_by_it
+        && (key_of(account, &device.kid).is_some() || rows.has_link_peer(&device.kid)?))
+}
+
 /// `person`'s device that they name `named`, where removing it takes
-/// anything away: it is let in, is suspended, or is out by a key alone and may
-/// have its place at the link still.
+/// anything away: it is let in, is suspended, or may ask to come back.
 fn removable(rows: &Rows<'_, '_>, person: PersonId, named: &str) -> Result<DeviceRow, Refusal> {
     let device = theirs(rows, person, named)?;
+    let account = held_of(&rows.person(person)?.ok_or(NO_DEVICE)?)?;
     let is_in = device.state == DeviceState::Admitted;
-    (is_in || device.suspended || device.ended_by == Some(EndedBy::Key))
+    (is_in || device.suspended || may_ask(rows, &account, &device)?)
         .then_some(device)
         .ok_or(NO_DEVICE)
 }

@@ -105,6 +105,10 @@ fn is_out(came: Result<Greeted, Refusal>, why: &str) {
     assert_eq!(waits.message, format!("{why} {back}"));
 }
 
+fn kid_of(account: &Account) -> Value {
+    json!(account.device_kid())
+}
+
 fn not_let_in() -> (Class, String) {
     (Class::Unauthenticated, "device_not_let_in".to_owned())
 }
@@ -166,6 +170,20 @@ impl Home {
         assert!(matches!(self.settled(&mut waits).await, Ok(Settled::Waits)));
         assert_eq!(self.reach(&peer(1)).await, Reach::Kept);
         waits
+    }
+
+    /// How each device of `me`'s stands, as they are told.
+    async fn stands(&self, me: &Caller) -> Vec<(Value, String)> {
+        let listed = self.listed(me).await;
+        let devices = listed["devices"].as_array().unwrap().iter();
+        let stands = devices.map(|it| (it["device"].clone(), text(&it["state"]).to_owned()));
+        stands.collect()
+    }
+
+    async fn has_nothing_to_remove(&self, me: &Caller, account: &Account) {
+        let args = raw(json!({ "device": account.device_kid() }));
+        let gone = self.asks_removal(me, args).await.unwrap_err();
+        assert_eq!(gone.refusal().reason.as_str(), "device_not_found");
     }
 
     /// How the device that waits at her installation stands by now.
@@ -816,11 +834,18 @@ async fn somebody_who_replaced_everything_comes_back_by_the_place_of_their_compu
         assert!(matches!(settled, Ok(Settled::LetIn(_))));
         let standing = Reach::Standing(person_of(&me));
         assert_eq!(home.reach(&peer(1)).await, standing, "{restores}");
+        // The place is the new key's, so nothing may come back by the old one.
+        let stands = [(anew, "admitted"), (alice(), "removed")];
+        assert_eq!(
+            home.stands(&me).await,
+            stands.map(|(of, is)| (kid_of(&of), is.to_owned()))
+        );
     }
 }
 
 /// She is back, and has the lost one ring no more. One whose key her account lists
-/// still has its way back, as any that is removed.
+/// still has its way back, as any that is removed. One that could not come back by
+/// anything is said to be removed, and there is nothing to remove of it.
 #[tokio::test]
 async fn a_computer_that_is_out_by_its_key_is_removed_like_any_other() {
     for (log, reach) in [
@@ -831,17 +856,33 @@ async fn a_computer_that_is_out_by_its_key_is_removed_like_any_other() {
         home.directory.serve(&alice().identifier, log);
         let me = home.alice().await;
         assert_eq!(home.reach(&peer(1)).await, Reach::Kept);
-        let stands = async || home.listed(&me).await["devices"][0]["state"].clone();
-        assert_eq!(stands().await, "key_gone");
+        let is = |state: &str| vec![(kid_of(&alice()), state.to_owned())];
+        assert_eq!(home.stands(&me).await, is("key_gone"));
         home.removes_device(&me, &alice()).await;
-        assert_eq!(stands().await, "removed");
+        assert_eq!(home.stands(&me).await, is("removed"));
         assert_eq!(home.reach(&peer(1)).await, reach);
-        let args = json!({ "device": alice().device_kid() });
-        let gone = home.asks_removal(&me, raw(args)).await;
-        assert_eq!(
-            gone.unwrap_err().refusal().reason.as_str(),
-            "device_not_found"
-        );
+        home.has_nothing_to_remove(&me, &alice()).await;
+    }
+
+    // Its key was taken off by itself, or it had come by no link.
+    for by_the_link in [true, false] {
+        let home = if by_the_link {
+            home_with_a_device(true).await
+        } else {
+            let home = home_with(None, everyone(), &[]);
+            home.alice().await;
+            drop(home.lets_device_in(&alice()).await);
+            home
+        };
+        let log = match by_the_link {
+            true => alice().without_its_device("alice-recovery"),
+            false => alice().replaced(false),
+        };
+        home.directory.serve(&alice().identifier, log);
+        let me = home.alice().await;
+        let removed = vec![(kid_of(&alice()), "removed".to_owned())];
+        assert_eq!(home.stands(&me).await, removed, "{by_the_link}");
+        home.has_nothing_to_remove(&me, &alice()).await;
     }
 }
 
