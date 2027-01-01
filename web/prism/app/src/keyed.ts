@@ -6,6 +6,7 @@
 // that is asked, their own credentials, and what is shared with them.
 
 import type { Offered } from "./gen/share.ts";
+import { SERVICES, type Service } from "./known.ts";
 import type { Ground } from "./parts.ts";
 import { SOUL } from "./settings/aqua.ts";
 import { goesTo, hostOf, listed } from "./settings/credentials.ts";
@@ -23,7 +24,7 @@ export type Keyed =
     };
 
 /** A key that an Aqua may use, by the hosts it goes to. */
-type Key = { hosts: readonly string[] };
+type Key = { name: string; hosts: readonly string[] };
 /** Every key of the person's own that is in use, and each that is shared with them. */
 export async function keysOf({ kernel }: Pick<Ground, "kernel">): Promise<{ own: Key[]; offered: Offered[] }> {
   const [own, answer] = await Promise.all([listed({ kernel }), kernel.call("share.list", {})]);
@@ -32,6 +33,16 @@ export async function keysOf({ kernel }: Pick<Ground, "kernel">): Promise<{ own:
 }
 /** Whether one of `keys` goes to `host`. */
 export const goesThere = (keys: readonly Key[], host: string) => keys.some(({ hosts }) => goesTo(hosts, host));
+
+/**
+ * Those of `keys` that seem to be meant for `service` and go elsewhere: by a host of the same domain, or by what their
+ * person calls them. One that goes to another service is meant for that.
+ */
+export function astray({ title, host }: Service, keys: readonly Key[]): Key[] {
+  const domainOf = (host: string) => host.split(".").slice(-2).join(".");
+  const isMeant = ({ name, hosts }: Key) => hosts.some((of) => domainOf(of) === domainOf(host)) || name.toLowerCase().includes(title.toLowerCase());
+  return keys.filter((key) => isMeant(key) && !SERVICES.some(({ host }) => goesThere([key], host)));
+}
 
 /** The program that the person's own Aqua uses, by its name, where it uses one. */
 export async function aquasProgram({ kernel }: Pick<Ground, "kernel">): Promise<string | undefined> {

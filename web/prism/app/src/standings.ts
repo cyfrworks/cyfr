@@ -9,7 +9,7 @@
 
 import type { Program, ProgramInstallAnswer } from "./gen/program.ts";
 import { type Kernel, Refused } from "./kernel.ts";
-import { isAquas } from "./known.ts";
+import { isAquas, titleOf } from "./known.ts";
 import { type Course, type Models, type Standing, type Step, after, cameOf, isAtRest, isStale, listedAt, standingOf, standsBy, unansweredBy } from "./standing.ts";
 import { why } from "./thread.ts";
 
@@ -150,10 +150,11 @@ export class Standings {
     if (this.#courses.get(name)?.acts !== undefined) return;
     this.#begins(name);
     const nth = ++this.#nth;
+    const was = this.#courses.get(name)?.stands?.state;
     this.#step(name, { acts: nth });
     this.#tells();
     const came = await this.asItIs(program, ({ revision }) => this.#kernel.call("program.install", { program: name, seen: revision })).then(
-      (answer: ProgramInstallAnswer) => (this.#ran(nth, true), "done" in answer ? undefined : cameOf(answer.not_done)),
+      (answer: ProgramInstallAnswer) => (this.#ran(nth, true), cameOf(answer, titleOf(program, [...this.#programs.values()]), was)),
       (error) => {
         if (this.#ran(nth, !isRefusedFor(error, NOWHERE))) return undefined;
         // Where nobody knows what came of it, the program does, and the home where another goes on.
