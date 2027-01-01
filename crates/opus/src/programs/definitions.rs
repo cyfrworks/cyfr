@@ -277,7 +277,7 @@ impl Programs<'_> {
             for session in rows::sessions_of(&rows, &program.server)? {
                 rows::drop_session(&rows, session.id)?;
             }
-            rows::drop_program(&rows, &program.name)?;
+            rows::drop_program(&rows, &program)?;
             let given = Defined::Program(&program.server);
             let cards = opus.sanctum.cards();
             cards.removed(tx, &owner, given, &program.name)?;

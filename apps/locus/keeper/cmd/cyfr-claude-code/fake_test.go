@@ -394,6 +394,31 @@ func use(id, name string, input any) object {
 	return object{"type": "tool_use", "id": id, "name": name, "input": input}
 }
 
+// fromAnother is where a message of another session came from.
+var fromAnother = object{"kind": "peer", "from": "uds:/tmp/cc-socks/7.sock", "name": "reviewer"}
+
+// given says a message to the session as the bridge does.
+func (f *fake) given(origin object) {
+	f.message(object{"type": "user", "isReplay": true, "origin": origin})
+}
+
+// call calls a tool of CYFR's for the use `id`, and answers once it is answered.
+func (f *fake) call(id string) chan string {
+	answered := make(chan string, 1)
+	go func() {
+		var got toolsock.Result
+		_ = toolsock.Ask(f.socket, toolsock.Request{Op: "call", Name: "files", Use: id}, &got)
+		answered <- got.Text
+	}()
+	return answered
+}
+
+// calls says the use `id` of a tool of CYFR's and calls it, as Claude Code does.
+func (f *fake) calls(id string) string {
+	f.assistant(nil, "msg_call", use(id, "mcp__"+f.server+"__files", object{}))
+	return <-f.call(id)
+}
+
 func (f *fake) ran(parent any, id, content string) {
 	f.message(object{"type": "user", "parent_tool_use_id": parent, "message": object{"role": "user", "content": []any{
 		object{"type": "tool_result", "tool_use_id": id, "content": content}}}})
@@ -413,8 +438,9 @@ func (f *fake) turn(uuid, words string) {
 		f.assistant(nil, "msg_late", object{"type": "text", "text": "said after the server came"})
 		return
 	}
+	var first chan string
 	if words == "called first" {
-		_ = toolsock.Ask(f.socket, toolsock.Request{Op: "call", Name: "files"}, &toolsock.Result{})
+		first = f.call("toolu_first")
 	}
 	f.init(uuids)
 	failed := func(kind string, status any, stop string) {
@@ -430,7 +456,7 @@ func (f *fake) turn(uuid, words string) {
 		input := json.RawMessage(`{"action":"read","path":"notes.txt","count":12345678901234567890}`)
 		f.assistant(nil, "msg_tool", use("toolu_read", "mcp__"+f.server+"__files", input))
 		var got toolsock.Result
-		if err := toolsock.Ask(f.socket, toolsock.Request{Op: "call", Name: "files", Arguments: input}, &got); err != nil {
+		if err := toolsock.Ask(f.socket, toolsock.Request{Op: "call", Name: "files", Arguments: input, Use: "toolu_read"}, &got); err != nil {
 			panic(err)
 		}
 		f.ran(nil, "toolu_read", got.Text)
@@ -521,13 +547,41 @@ func (f *fake) turn(uuid, words string) {
 		case "stirs a turn":
 			f.reply(nil, "by itself")
 		case "stirs a message":
+			f.given(fromAnother)
+			f.calls("toolu_told")
 			f.say("I am")
-			f.result(nil, object{"origin": object{"kind": "peer", "name": "reviewer", "from": "s-2", "body": "are you there?"}})
+			f.result(nil, object{"origin": fromAnother})
 		case "stirs a call":
-			var given toolsock.Result
-			_ = toolsock.Ask(f.socket, toolsock.Request{Op: "call", Name: "files"}, &given)
-			f.reply(nil, "answered "+given.Text)
+			f.reply(nil, "answered "+f.calls("toolu_stirred"))
 		}
+	case "called first":
+		f.assistant(nil, "msg_call", use("toolu_first", "mcp__"+f.server+"__files", object{}))
+		<-first
+		f.reply(uuids, "ok")
+	case "is told midway":
+		f.given(nil)
+		f.assistant(nil, "msg_own", use("toolu_own", "Bash", object{"command": "sleep 1"}))
+		f.ran(nil, "toolu_own", "done")
+		f.given(fromAnother)
+		f.calls("toolu_after")
+		f.reply(uuids, "both")
+	case "is told by its own":
+		f.given(object{"kind": "task-notification"})
+		f.given(object{"kind": "peer", "senderTaskId": "a1"})
+		f.calls("toolu_after")
+		f.reply(uuids, "on its own")
+	case "is overtaken":
+		// What another session wrote is read after the call that follows from it.
+		called := f.call("toolu_early")
+		time.Sleep(50 * time.Millisecond) // sleep-ok: the call is there first
+		f.given(fromAnother)
+		f.assistant(nil, "msg_call", use("toolu_early", "mcp__"+f.server+"__files", object{}))
+		<-called
+		f.reply(uuids, "after it")
+	case "calls unread":
+		<-f.call("toolu_never")
+		<-f.call("")
+		f.reply(uuids, "called")
 	case "is noticed":
 		f.reply(uuids, "ok")
 		stirred()

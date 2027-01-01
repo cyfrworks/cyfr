@@ -335,7 +335,7 @@ Information-flow tracking prevents accidental leakage from private scopes into s
 
 - Manual copy-paste by the user.
 - What a program keeps in its own folder. It can write down what one turn told it and say it again later to another, and nothing here sees that.
-- What one session of a program tells another before its driver says so, or while no turn is there to hear it said.
+- What one session of a program tells another where the program does not say so, and did not begin something by itself by that ([opus.md](modules/opus.md) §4.10). Claude Code says so.
 - What a turn gave a tool server with its person's leave. The server can give it back to a later turn, and CYFR does not see where it came from.
 - What a turn published to a registry with its person's leave. Whoever pulls it later is given it by the registry, and CYFR does not see where it came from.
 - Exfiltration through an external HTTP endpoint the user already allowed (governed by `http` lines).
