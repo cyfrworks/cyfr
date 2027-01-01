@@ -5,6 +5,7 @@
 //! none of the desktop's is looked for.
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -22,7 +23,15 @@ const ANOTHERS: &str = "Open the vault of another program";
 /// Puts up windows as prompts are: each called as all of them are, with what it
 /// says inside. They are of a thread that hears what they are told. None takes
 /// the front, which other tests are to find with another program.
-struct Desktop(Sender<&'static str>, Receiver<isize>);
+struct Desktop {
+    asks: Sender<&'static str>,
+    told: Receiver<isize>,
+    _one: MutexGuard<'static, ()>,
+}
+
+/// One question is seen to at a time (`question::Line`), so one thread reads at a
+/// time. Where several ask for what reads a screen at once, Windows refuses some.
+static ONE: Mutex<()> = Mutex::new(());
 
 impl Desktop {
     #[expect(unsafe_code, reason = "windows have no safe way in")]
@@ -31,6 +40,7 @@ impl Desktop {
         reason = "the windows' own thread, which ends with the test"
     )]
     fn new() -> Self {
+        let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
         let (asks, asked) = channel();
         let (tells, told) = channel();
         thread::spawn(move || {
@@ -48,12 +58,16 @@ impl Desktop {
                 }
             }
         });
-        Self(asks, told)
+        Self {
+            asks,
+            told,
+            _one: one,
+        }
     }
 
     fn shows(&self, says: &'static str) -> HWND {
-        self.0.send(says).unwrap();
-        HWND(self.1.recv().unwrap() as *mut _)
+        self.asks.send(says).unwrap();
+        HWND(self.told.recv().unwrap() as *mut _)
     }
 }
 
