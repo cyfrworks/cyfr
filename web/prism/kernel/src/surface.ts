@@ -9,7 +9,7 @@
 
 import { account, quoted } from "../../shared/src/names.ts";
 import { Asking } from "./asking.ts";
-import { CardDialog } from "./card.ts";
+import { CardDialog, howEnded, secondsTo } from "./card.ts";
 import { el } from "./dom.ts";
 import { AT_WORK, FormDialog } from "./form.ts";
 import { Forms, SHARE } from "./forms.ts";
@@ -33,12 +33,6 @@ const AS_IT_WAS = () => refused("conflict", "shown_again", "");
 /** What a call comes to whose form is gone: nobody is there to be told. */
 const GONE = () => refused("cancelled", "form_closed", "");
 
-/** What is said of a card that went as its person was looking at it: what became of it, and what that leaves them to do. */
-const ENDED: Record<Extract<Notice, { notice: "card" }>["why"], [title: string, sentence: string]> = {
-  settled_elsewhere: ["Answered somewhere else", "Nothing more to do here."],
-  expired: ["Too late to answer", "Nothing was allowed."],
-  withdrawn: ["No longer asked", ""],
-};
 /** What is said where a card went because its CYFR did, while the system asked for it, and whether it is asked again. */
 const lost = (again: boolean): [title: string, sentence: string] => ["Your CYFR is out of reach", `It went out of reach while your computer asked whether it is you. Nothing was signed.${again ? " You are asked again once it is back, if there is still time." : ""}`];
 /** What stands over the home's own words for an answer that came to a card that was over. */
@@ -47,7 +41,20 @@ const LATE = "Your answer came too late";
 const NOT_FINISHED = ["Account not connected", "Connect it again under Settings, Credentials."] as const;
 /** What is said once where what changed could not be written on the computer. */
 const NOT_KEPT = { title: "Couldn’t save your last change", says: "This computer’s disk may be full.", more: "If it is not saved before you close CYFR, that change is gone the next time you open it." } as const;
+/** What is said of a sign-in that came back and that nobody here began: a link of somebody else's may have had this app's person sign it. The page that lists the devices is the account service's. */
+const unasked = (accounts: string) => ({ title: "This app did not ask for that sign-in", says: `Nothing was changed here. If somebody sent you to that page, look through your devices at ${accounts}/account/devices.`, more: "They may have wanted to get into your account. Remove any device there that is not yours." });
 
+
+/** Every one of `names`, as they are said one after another. */
+const all = (names: string[]): string => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? ""));
+
+/** That what its person wrote in threads of `homes` is not sent, and is gone `once` that is so. */
+function notSent(homes: string[], once: string): string {
+  return `You wrote something in ${all(homes.map((name) => quoted(name)))} that is not sent yet. It is gone once ${once}.`;
+}
+
+/** What is asked of whoever leaves with something not sent, when that is gone, and the yes. */
+const LEAVING = { quit: ["Quit CYFR?", "CYFR quits", "Quit"], sign_out: ["Sign out?", "you sign out", "Sign out"] } as const;
 
 /** What each question is called, and its yes. */
 const QUESTIONS = { open_link: ["Open this in your browser?", "Open"], download: ["Save this file?", "Save"] } as const;
@@ -74,6 +81,8 @@ interface Presented {
   taken?: ((outcome: Outcome) => void) | undefined;
   /** Who waits for a call, by its number. */
   calls: Map<number, (outcome: Outcome) => void>;
+  /** Says how long there is yet, as time passes. */
+  passes?: () => void;
   /** Hears of what the form follows. */
   hears?: { heard(): void; lost(): void } | undefined;
 }
@@ -225,24 +234,43 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     if (notice.notice === "not_finished") return void form.ask(...NOT_FINISHED, []);
     if (notice.notice === "updated") return void form.ask(`CYFR is now ${notice.version}`, "The update is done.", [], undefined, { face: "update", above: [medal("update")] });
     if (notice.notice === "not_kept") return void form.ask(NOT_KEPT.title, "", [trouble({ says: NOT_KEPT.says, tries: true, more: NOT_KEPT.more })]);
+    if (notice.notice === "unasked") {
+      const { title, says, more: rest } = unasked(notice.accounts);
+      return void form.ask(title, says, [more(rest)]);
+    }
     const card = el("dl", {}, el("dt", {}, "Card"), el("dd", {}, notice.title));
     // What became of the card is said with it, in the home's own words: whoever said no wants to know that somebody had said yes.
     if (notice.notice === "late") return void form.ask(LATE, notice.says ? `It says: ${quoted(notice.says, notice.says.length)}` : "", [card]);
-    const [title, sentence] = notice.notice === "lost" ? lost(notice.again) : notice.notice === "undone" ? undone(notice.refusal) : ENDED[notice.why];
+    const [title, sentence] = notice.notice === "lost" ? lost(notice.again) : notice.notice === "undone" ? undone(notice.refusal) : howEnded({ ...notice, state: notice.why === "settled_elsewhere" ? "settled" : notice.why });
     void form.ask(title, sentence, [card]);
+  }
+
+  /** What its person wrote that is not sent holds back once that they leave. */
+  function unsent(mine: Presented, form: FormDialog, { leaving, homes, deadline }: Extract<HostPage, { page: "unsent" }>): void {
+    const [title, once, yes] = LEAVING[leaving];
+    const left = el("p", {});
+    if (deadline !== undefined) {
+      mine.passes = () => {
+        const seconds = secondsTo(deadline);
+        const says = seconds > 0 ? `You are signed out in ${seconds} second${seconds === 1 ? "" : "s"}.` : "You are being signed out.";
+        if (left.textContent !== says) left.textContent = says;
+      };
+      mine.passes();
+    }
+    void form.ask(title, notSent(homes, once), deadline === undefined ? [] : [left], () => sends(mine, { page: "unsent" }), { sends: yes, closes: "Cancel" });
   }
 
   /** A newer release of the app: its person says whether the app becomes it, and sees it fetched and put in place. Which CYFRs would not open in it is said before they agree. */
   function update(mine: Presented, form: FormDialog, page: Extract<HostPage, { page: "update" }>): void {
     const begins = () => sends(mine, { page: "update" });
-    const all = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? ""));
     const above = [medal("update")];
     switch (page.step) {
       case "asks": {
         const [older, unknown] = [page.older, page.unknown];
         const wont = older.length > 0 ? `${all(older)} won’t open in it until ${older.length > 1 ? "they are" : "it is"} updated too.` : "";
+        const unsent = page.unsent.length > 0 ? [el("p", { class: "lead" }, notSent(page.unsent, "CYFR starts again"))] : [];
         const rest = [`You have ${page.this}.`, ...(unknown.length > 0 ? [`${all(unknown)} ${unknown.length > 1 ? "have not said their version" : "has not said its version"} yet.`] : []), `See what’s new at ${page.notes}.`];
-        return void form.ask(`Update to CYFR ${page.newer}?`, wont, [...(page.why ? [trouble({ says: page.why })] : []), more(rest.join(" "))], begins, { sends: "Update", closes: "Not now", onward: true, face: "update", above });
+        return void form.ask(`Update to CYFR ${page.newer}?`, wont, [...unsent, ...(page.why ? [trouble({ says: page.why })] : []), more(rest.join(" "))], begins, { sends: "Update", closes: "Not now", onward: page.unsent.length === 0, face: "update", above });
       }
       case "fetching":
         return void form.ask(`Downloading CYFR ${page.newer}…`, "", [moving()], undefined, { closes: "Cancel", face: "update", above });
@@ -339,6 +367,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     else if (page.page === "works") works(mine, form, page.later === true);
     else if (page.page === "notice") says(form, page);
     else if (page.page === "update") update(mine, form, page);
+    else if (page.page === "unsent") unsent(mine, form, page);
     // One there is nothing to show of stands in nobody's way: the host goes on with what waits.
     else say(mine, { t: "closed" });
   }
@@ -346,6 +375,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   return {
     looks() {
       asked.passes();
+      now?.passes?.();
       asking.looks();
       // The window's own close is the host's to hear, which has to know by then whether something would go unsaid.
       const typed = now?.form?.untold === true;

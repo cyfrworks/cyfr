@@ -36,6 +36,11 @@ pub(crate) const MAX_HEAD_BYTES: usize = 64 * 1024;
 /// has pieces of an asset on their way.
 const MAX_IDLE: usize = 4;
 
+/// How much longer an answer is waited for where a link leads to who gives it.
+/// With the page of a home it is less than the host waits for that
+/// (`channel::STEP_MS`).
+const BY_LINK: Duration = Duration::from_secs(12);
+
 /// The most bytes of a session's cookie.
 const MAX_COOKIE_BYTES: usize = 4 * 1024;
 
@@ -238,7 +243,10 @@ impl Way {
         let plain = HeaderValue::from_static("identity");
         request.headers_mut().insert(ACCEPT_ENCODING, plain);
         let answers = self.answers(request, bounds.bytes);
-        let answered = timeout(bounds.within, answers).await;
+        // The first connection by a link takes longer, and no request is at
+        // fault for that.
+        let more = self.place.link().map_or(Duration::ZERO, |_| BY_LINK);
+        let answered = timeout(bounds.within + more, answers).await;
         answered.unwrap_or(Err(Unmet::Silent))
     }
 

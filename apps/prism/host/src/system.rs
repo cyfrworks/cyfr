@@ -79,6 +79,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use prima::identity::grammar::Home;
+use prima::link::is_private_host;
 use prima::secret::eq_ct;
 use prima::{CardId, Class, GateRejection, b64};
 use zeroize::Zeroizing;
@@ -92,7 +93,7 @@ use crate::sync::frame::Answer;
 use crate::wire::{Raw, Text};
 use card::{Card, CardState, Verdict};
 use form::{Form, MAX_FORM_CALLS};
-use page::{Fact, Notice, Page, Submit};
+use page::{Fact, Notice, Over, Page, Submit};
 use port::{Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
 
 /// How long a presentation stands unchanged before a press on it counts.
@@ -360,6 +361,8 @@ struct Shown {
     item: Item,
     /// Its number among all presentations.
     seq: u64,
+    /// Since when it is presented.
+    since: Steady,
     token: String,
     stage: Stage,
     press: Press,
@@ -376,6 +379,16 @@ impl Shown {
     /// Whether its token can still be spent.
     fn is_live(&self) -> bool {
         matches!(self.stage, Stage::Guarded { .. } | Stage::Armed)
+    }
+
+    /// Whether it is the list of the homes or a sign-in, and nothing sent from
+    /// it is being carried out.
+    fn is_own(&self) -> bool {
+        let Subject::Page { page, .. } = &self.item.subject else {
+            return false;
+        };
+        let is = matches!(page, Page::Homes { .. } | Page::SignIn(_));
+        is && !matches!(self.stage, Stage::Working)
     }
 
     /// The form that is presented, by its page's number.
@@ -616,6 +629,12 @@ impl Surface {
         }
     }
 
+    /// Whether the page `number` has been before its person for `ms`.
+    pub fn stood(&self, number: u64, ms: Millis, now: Steady) -> bool {
+        let shown = self.shown.as_ref();
+        shown.is_some_and(|it| it.item.number() == Some(number) && now >= it.since + ms)
+    }
+
     /// Whether it was given up.
     pub(crate) fn is_unmade(&self) -> bool {
         matches!(self.document, Document::Unmade)
@@ -687,9 +706,18 @@ impl Surface {
         item.card().is_some() && held
     }
 
-    /// Where the first of what waits is that can be presented now.
+    /// Where what is presented next is: the first of what waits and can be, but
+    /// for a card that a call made in this app waits for. That goes before the
+    /// cards of whatever else is at work, however many it asks.
     fn next(&self) -> Option<usize> {
-        self.waiting.iter().position(|item| !self.is_held(item))
+        let first = |is_it: &dyn Fn(&Item) -> bool| {
+            let mut waiting = self.waiting.iter();
+            waiting.position(|item| !self.is_held(item) && is_it(item))
+        };
+        let next = first(&|_| true)?;
+        let own = || first(&|item| self.own.has(item));
+        let is_card = self.waiting[next].card().is_some();
+        is_card.then(own).flatten().or(Some(next))
     }
 
     /// What is presented, or is next to be. What is held is neither,
@@ -739,15 +767,25 @@ impl Surface {
     /// or a sign-in stands, which is there again after it: whoever leaves from
     /// there would never have read it. It waits for anything else.
     pub fn tell_page(&mut self, page: Page, now: Steady) -> (u64, Vec<Act>) {
-        let gives_way = |shown: &mut Shown| {
-            let page = match &shown.item.subject {
-                Subject::Page { page, .. } => Some(page),
-                _ => None,
-            };
-            let is_its = matches!(page, Some(Page::Homes { .. } | Page::SignIn(_)));
-            is_its && !matches!(shown.stage, Stage::Working)
-        };
-        let Some(shown) = self.shown.take_if(gives_way) else {
+        self.page_before(page, Shown::is_own, now)
+    }
+
+    /// Opens a page at once, before whatever stands there and is there again
+    /// after it. None where that cannot be: a form's document holds what is
+    /// typed in it, and what is being carried out is not interrupted.
+    pub fn page_first(&mut self, page: Page, now: Steady) -> Option<(u64, Vec<Act>)> {
+        let gives_way = |shown: &Shown| shown.is_live() && shown.form().is_none();
+        let stands = self.shown.as_ref().is_none_or(gives_way);
+        stands.then(|| self.page_before(page, gives_way, now))
+    }
+
+    fn page_before(
+        &mut self,
+        page: Page,
+        gives_way: impl Fn(&Shown) -> bool,
+        now: Steady,
+    ) -> (u64, Vec<Act>) {
+        let Some(shown) = self.shown.take_if(|shown| gives_way(shown)) else {
             return self.queue_page(None, page, now);
         };
         self.waiting.push_front(shown.item);
@@ -875,6 +913,7 @@ impl Surface {
             return match &self.shown {
                 Some(shown) if is_it(&shown.item) => {
                     let why = ended(&card, &shown.stage);
+                    self.tells_over(place, card, why);
                     self.end(why, now)
                 }
                 Some(_) | None => Vec::new(),
@@ -1319,6 +1358,7 @@ impl Surface {
         self.shown = Some(Shown {
             item,
             seq,
+            since: now,
             token,
             stage: Stage::Guarded {
                 until: now + GUARD_MS,
@@ -1416,6 +1456,11 @@ impl Surface {
         acts
     }
 
+    /// Has what is presented say something beside its answers.
+    pub fn says(&self, what: GateRejection) -> Option<Act> {
+        self.say(None, what)
+    }
+
     fn say(&self, field: Option<&'static str>, refusal: GateRejection) -> Option<Act> {
         let token = self.shown.as_ref()?.token.clone();
         Some(Act::Tell(ToSystem::Say {
@@ -1443,21 +1488,24 @@ impl Surface {
             self.unanswered.take(&place.home, card.id);
         }
         acts.extend(shown.item.number().map(|number| Act::Closed { number }));
-        self.over_card(&shown.item, why);
         acts.extend(self.closed(&shown.token, why, now));
         acts
     }
 
-    /// Has it said next that the card `item` is over, where it is one, and
-    /// `why`: its person was looking at it as it went.
-    fn over_card(&mut self, item: &Item, why: Why) {
-        // A session that is over ends all of its home's at once, and whoever
-        // ends it says so.
-        let told = matches!(why, Why::SettledElsewhere | Why::Withdrawn | Why::Expired);
-        if let (true, Some(card)) = (told, item.card()) {
-            let title = card.title.clone();
-            self.notice(item.place.clone(), Notice::Card { title, why });
+    /// Has it said next that `card`, as its home ended it, is over, and `why`: its
+    /// person was looking at it as it went. What they answered here they know.
+    fn tells_over(&mut self, place: Place, card: Card, why: Why) {
+        if why == Why::Answered {
+            return;
         }
+        let over = Over {
+            title: card.title,
+            why,
+            verdict: card.verdict,
+            answered_on: card.answered_on,
+            undone: card.undone,
+        };
+        self.notice(Some(place), Notice::Card(Box::new(over)));
     }
 
     /// Has the page of one line `notice` presented next.
@@ -1727,7 +1775,7 @@ impl Surface {
                 self.unanswered.put(&place.home, card.id);
                 (None, None)
             }
-            Err(error) => (None, Some(unattended(error))),
+            Err(error) => (None, Some(unattended(error, &place.home))),
         };
         drop(decision);
         if signed.is_some() {
@@ -1983,17 +2031,18 @@ fn guarded() -> GateRejection {
 
 /// That its person did not answer the system, whoever took its prompt away.
 fn unanswered() -> GateRejection {
-    unattended(PresenceError::Cancelled)
+    refused(
+        Class::Unavailable,
+        "not_answered",
+        "Your computer got no answer to whether it is you. Nothing was signed. \
+         Press Sign to be asked again.",
+    )
 }
 
-/// Why nobody was shown to be there.
-fn unattended(error: PresenceError) -> GateRejection {
+/// Why nobody was shown to be there, for a card of `home`.
+fn unattended(error: PresenceError, home: &Home) -> GateRejection {
     let (reason, message) = match error {
-        PresenceError::Cancelled => (
-            "not_answered",
-            "Your computer got no answer to whether it is you. Nothing was signed. \
-             Press Sign to be asked again.",
-        ),
+        PresenceError::Cancelled => return unanswered(),
         PresenceError::Failed => (
             "not_recognized",
             "Your computer could not tell that it is you. Nothing was signed. \
@@ -2003,10 +2052,16 @@ fn unattended(error: PresenceError) -> GateRejection {
             "locked_out",
             "Your computer takes no more tries for now. Nothing was signed.",
         ),
+        // No browser has the way of a private link.
+        PresenceError::Unavailable if is_private_host(home.host()) => (
+            "no_presence",
+            "This computer has no way to ask whether it is you, so nothing can be signed here. \
+             Sign on another device of yours that this CYFR lets in.",
+        ),
         PresenceError::Unavailable => (
             "no_presence",
             "This computer has no way to ask whether it is you. Nothing was signed: \
-             open this CYFR in your browser and sign there.",
+             open this CYFR in your browser and ask for it there.",
         ),
     };
     refused(Class::Unavailable, reason, message)

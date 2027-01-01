@@ -7,7 +7,8 @@
 # those of the folder `platform`.
 FROM fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
 
-# The archive's index stays as it is here: the proof has no way out to another.
+# The archive's index is fetched once more at the end and stays as it is: the
+# proof has no way out to another, and updates the app by dnf.
 # Fedora lets sway raise its own priority, which nobody in a container may.
 RUN dnf install --quiet -y --setopt=install_weak_deps=False \
     ImageMagick \
@@ -53,7 +54,9 @@ RUN dnf install --quiet -y --setopt=install_weak_deps=False \
     xorg-x11-server-Xvfb \
     xterm \
     xwininfo \
+  && dnf clean all \
   && echo metadata_expire=never >>/etc/dnf/dnf.conf \
+  && dnf makecache --quiet \
   && setcap -r /usr/bin/sway \
   && useradd --create-home ada \
   && echo 'ada:lovelace' | chpasswd \

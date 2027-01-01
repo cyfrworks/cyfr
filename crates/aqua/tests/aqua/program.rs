@@ -1432,6 +1432,8 @@ struct Waits {
     home: Home,
     program: FakeBrain,
     service: FakeBackends,
+    /// The process of the program.
+    session: String,
     thread: prima::ThreadId,
     /// What starts it, as often as whoever carried it is gone.
     work: Work,
@@ -1458,19 +1460,18 @@ async fn waits_for_its_program() -> Waits {
     let work = home.begun().unwrap();
     let mut carried = work(Token::default());
     until_posted(&mut carried, &program, 3).await;
-    // Until it asks for nothing but what the program says next.
-    let mut asked = home.steps.asked();
-    loop {
-        goes_on_for(&mut carried, 100).await;
-        if asked == home.steps.asked() {
-            break;
-        }
-        asked = home.steps.asked();
+    // Whoever asks for what the program says next is through with all it said.
+    let session = service.until_running(1).await[0].0.clone();
+    tokio::select! {
+        biased;
+        left = &mut carried => panic!("it has left already: {left:?}"),
+        () = service.until_heard_out(&session) => {}
     }
     Waits {
         home,
         program,
         service,
+        session,
         thread: other,
         work,
         carried,
@@ -1479,21 +1480,26 @@ async fn waits_for_its_program() -> Waits {
 
 impl Waits {
     /// The program is told by another session what the studio says, and says
-    /// no more than that. The home cannot write down just then what the turn
-    /// has read by it.
+    /// no more than that. The home cannot write down what the turn has read by
+    /// it, however often it tries, for as long as it is busy.
     async fn is_told(&mut self) {
         let asked = self.home.steps.asked();
-        self.home.steps.refuses(asked);
-        let running = self.service.until_running(1).await;
+        self.home.steps.is_busy(true);
         let work = self.program.heard("work").last().unwrap()["work"].clone();
         let peer = json!({
             "t": "idle", "answered": [], "stop": "end_turn",
             "from": { "name": "Docs", "text": "The studio says it is." },
         });
         let work = work.as_str().unwrap();
-        FakeBrain::says(&self.service, &running[0].0, work, vec![peer]);
+        FakeBrain::says(&self.service, &self.session, work, vec![peer]);
+        // One that asks for what comes next has not tried to write it down.
         while self.home.steps.asked() == asked {
-            goes_on_for(&mut self.carried, 1).await;
+            tokio::select! {
+                biased;
+                left = &mut self.carried => panic!("it has left already: {left:?}"),
+                () = self.service.until_heard_out(&self.session) => panic!("it goes on without"),
+                () = tokio::time::sleep(Duration::from_millis(1)) => {}
+            }
         }
     }
 
@@ -1515,12 +1521,6 @@ impl Waits {
     }
 }
 
-/// Has `carried`, which is not done by then, go on for so many milliseconds.
-async fn goes_on_for(carried: &mut BoxFuture<'static, Exit>, ms: u64) {
-    let left = tokio::time::timeout(Duration::from_millis(ms), carried).await;
-    assert!(left.is_err(), "it has left already");
-}
-
 /// What the turn's program was told by another session is not lost with the
 /// turn, where its person stops it before that could be written down.
 #[tokio::test]
@@ -1528,6 +1528,7 @@ async fn a_stop_loses_nothing_of_what_another_session_wrote_to_the_turns_program
     let mut turn = waits_for_its_program().await;
     turn.is_told().await;
     turn.home.stop(me(), turn.thread).await.unwrap();
+    turn.home.steps.is_busy(false);
     assert_eq!((&mut turn.carried).await, Exit::Done);
     assert_eq!(last(&turn.home, turn.thread).await, "Stopped");
     turn.has_read_the_studio().await;
@@ -1546,6 +1547,7 @@ async fn a_home_that_is_closed_loses_nothing_of_what_another_session_wrote_to_a_
         let mut turn = waits_for_its_program().await;
         turn.is_told().await;
         turn.is_left();
+        turn.home.steps.is_busy(false);
         let (home, thread) = (&turn.home, turn.thread);
         if then == "it is stopped" {
             home.stop(me(), thread).await.unwrap();
@@ -1576,6 +1578,7 @@ async fn whoever_is_started_again_loses_nothing_of_what_another_session_wrote() 
             turn.is_told().await;
         }
         turn.carried = Box::pin(std::future::ready(Exit::Done));
+        turn.home.steps.is_busy(false);
         if is_stopped {
             turn.home.stop(me(), turn.thread).await.unwrap();
         }
@@ -1595,6 +1598,7 @@ async fn an_account_that_is_read_again_loses_nothing_of_what_another_session_wro
         let mut turn = waits_for_its_program().await;
         turn.is_told().await;
         testing::pauses(&turn.home.sanctum, me()).await;
+        turn.home.steps.is_busy(false);
         assert_eq!((&mut turn.carried).await, Exit::Done);
         turn.is_left();
         if ended == "Stopped" {

@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -128,16 +129,18 @@ func (m *relayMap) kept() (*tailcfg.DERPMap, time.Time, error) {
 // namesRelay is whether m has a relay that carries traffic.
 func namesRelay(m *tailcfg.DERPMap) bool {
 	for _, region := range m.Regions {
-		if region == nil {
-			continue
-		}
-		for _, node := range region.Nodes {
-			if node != nil && node.HostName != "" && !node.STUNOnly {
-				return true
-			}
+		if carries(region) {
+			return true
 		}
 	}
 	return false
+}
+
+// carries is whether region, or none, has a relay that carries traffic.
+func carries(region *tailcfg.DERPRegion) bool {
+	return region != nil && slices.ContainsFunc(region.Nodes, func(node *tailcfg.DERPNode) bool {
+		return node != nil && node.HostName != "" && !node.STUNOnly
+	})
 }
 
 // aged is how long something took, as a log says it: in hours, and in days from

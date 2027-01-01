@@ -5,11 +5,12 @@ family: session
 owner: sanctum
 
 operations:
-  # Signing out. The answer comes with the cookie cleared.
+  # Signing out here. The answer comes with the cookie cleared.
   # It names the session, so that it ends no other: whoever asks again may have
-  # another one's cookie by then. It may be any of the person's own.
+  # another one's cookie by then. A session alone can end only itself: any other
+  # place of its person's is signed out by `session.revoke`.
   session.end:
-    summary: End a session of yours, as by signing out of this CYFR here.
+    summary: End the session you are in, as by signing out of this CYFR here.
     effect: write
     planes: [external]
     caller: person
@@ -30,6 +31,61 @@ operations:
     words:
       title: Sign out
       labels: { session: Session }
+
+  # What touches another place of a person's takes their signature. The card
+  # says which it is as they know it: the device that opened it, or a browser,
+  # with its address and since when.
+  session.revoke:
+    summary: Sign out another place where you are signed in.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    fresh: session_revocation
+    kernel_only: true
+    replay: keyed
+    reduces_authority: true
+    recorded: true
+    resource: { arg: session, kind: session }
+    args:
+      type: object
+      additionalProperties: false
+      required: [session]
+      properties:
+        session: { $ref: "#/$defs/SessionId" }
+    answers:
+      revoked:
+        type: object
+        additionalProperties: false
+        required: [session]
+        properties:
+          session: { $ref: "#/$defs/SessionId" }
+    comes_to: { revoked: done }
+    words:
+      title: Sign out there
+      sentence: This CYFR closes there. A paired device signs in again by itself until you remove it under Devices, and a browser can with a passkey.
+      labels: { session: Where }
+
+  # Every one but the session it is asked from, whichever they are by the time
+  # it is done.
+  session.revoke_others:
+    summary: Sign out everywhere but here.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    fresh: session_revocation
+    kernel_only: true
+    replay: keyed
+    reduces_authority: true
+    recorded: true
+    args: { type: object, additionalProperties: false, properties: {} }
+    answers:
+      revoked_others: { type: object, additionalProperties: false, properties: {} }
+    comes_to: { revoked_others: done }
+    words:
+      title: Sign out everywhere else
+      sentence: This CYFR closes everywhere but here. A paired device signs in again by itself until you remove it under Devices, and a browser can with a passkey.
 
   # The person's sessions that go on, the newest first, the last that one
   # frame holds, and a page of their devices here: first those that are let in

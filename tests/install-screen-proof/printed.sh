@@ -37,7 +37,7 @@ setup_token() {
   text=$(cat)
   links=$(printf '%s\n' "$text" | grep -oE '/setup#[0-9a-f]*') || return 1
   [[ "$links" =~ ^/setup#([0-9a-f]{64})$ ]] || return 1
-  printf '%s\n' "$text" | grep -qxF "Open $1$links to set up its first person." || return 1
+  grep -qxF "Open $1$links to set up its first person." <<<"$text" || return 1
   printf '%s\n' "${links#/setup#}"
 }
 

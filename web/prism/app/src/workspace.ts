@@ -6,7 +6,7 @@
 import { Appearance } from "./appearance.ts";
 import { automation } from "./automation.ts";
 import { type ThreadView, threadView } from "./thread-view.ts";
-import type { Handed, Home, Page as PageName, Transport } from "./bridge.ts";
+import { type Handed, type Home, isBrowsed, type Page as PageName, type Transport } from "./bridge.ts";
 import { type View, button, el, focused, focuses, uncovers } from "./dom.ts";
 import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
@@ -198,7 +198,7 @@ export function workspace(transport: Transport): void {
     get bar() {
       return hasBar;
     },
-    elsewhere: () => (hasBar || !origin ? undefined : () => ground.asks.open(origin)),
+    elsewhere: () => (hasBar || !isBrowsed(origin) ? undefined : () => ground.asks.open(origin)),
   };
   const threads = new Threads(ground, known);
   const listed = button("All threads", () => drawer(!threads.element.classList.contains("open"), true), {
