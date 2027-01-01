@@ -216,8 +216,7 @@ func TestAnotherConnectionIsLeftAlone(t *testing.T) {
 	conn := opens(t, d)
 	says(t, conn, "one")
 	c := d.current()
-	d.link.Port = port + 1
-	if conn, err := d.Dial(context.Background()); err == nil {
+	if conn, err := d.dial(context.Background(), port+1); err == nil {
 		conn.Close()
 		t.Fatal("a port nobody has was answered")
 	}
@@ -738,7 +737,7 @@ func TestANameLeadsToNoOwnAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, is := range []string{"127.0.0.1", "::1", "::ffff:127.0.0.1", "10.1.2.3", "192.168.1.1", "fd00::1", "169.254.169.254", "0.0.0.0"} {
+	for _, is := range []string{"127.0.0.1", "::1", "::ffff:127.0.0.1", "10.1.2.3", "192.168.1.1", "fd00::1", "169.254.169.254", "0.0.0.0", "0.0.0.1", "100.64.0.1", "255.255.255.255"} {
 		d, err := Open(l, key.NewNode())
 		if err != nil {
 			t.Fatal(err)
@@ -805,6 +804,8 @@ func TestWhichRelaysTheAppGoesTo(t *testing.T) {
 		"on the cable":                   {func(n *node) { n.IPv6 = "fe80::1" }, false},
 		"at everybody":                   {func(n *node) { n.IPv4 = "255.255.255.255" }, false},
 		"at nobody":                      {func(n *node) { n.IPv4 = "0.0.0.0" }, false},
+		"at one of nobody's":             {func(n *node) { n.IPv4 = "0.0.0.1" }, false},
+		"in a Tailscale network":         {func(n *node) { n.IPv4 = "100.64.0.1" }, true},
 		"at no address":                  {func(n *node) { n.IPv4 = "relay" }, false},
 	} {
 		l, err := link.ParseLink(linkBy(row.change))
@@ -818,6 +819,129 @@ func TestWhichRelaysTheAppGoesTo(t *testing.T) {
 		if (err == nil) != row.goes || err != nil && !errors.Is(err, ErrRelay) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// Several who ask at once after a CYFR that says nothing hear of it at once, and
+// one of them who gives up sends nobody back to the beginning.
+func TestSeveralHearTogetherThatNobodyAnswers(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	d, err := onLoopback(s.link, key.NewNode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	first, began := d.current(), time.Now()
+	soon, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if d.Dial(soon); d.current() == first {
+		t.Error("a client goes on that nobody waits for")
+	}
+	first, began = d.current(), time.Now()
+	soon, cancel = context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	var all sync.WaitGroup
+	for i := range 4 {
+		all.Go(func() {
+			time.Sleep(time.Duration(i) * 100 * time.Millisecond)
+			if i == 1 {
+				d.Dial(soon)
+				if d.current() != first {
+					t.Error("who gave up took the client from those who wait")
+				}
+				return
+			}
+			if _, err := d.Dial(context.Background()); !errors.Is(err, ErrUnanswered) {
+				t.Errorf("one heard %v", err)
+			}
+			if took := time.Since(began); took > heardWithin*3/2 {
+				t.Errorf("one heard of it after %v", took)
+			}
+		})
+	}
+	all.Wait()
+	if d.current() == first {
+		t.Error("the client goes on though the last who waited is gone")
+	}
+}
+
+// Two come first through one client, and one of them fails as the other has
+// just come through: that one keeps its connection.
+func TestWhoFailsFirstTakesNobodysConnection(t *testing.T) {
+	t.Parallel()
+	s := newServer(t)
+	for range 30 {
+		_, k := s.lets()
+		d, err := onLoopback(s.link, k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := d.current()
+		var fails sync.WaitGroup
+		fails.Go(func() {
+			if conn, err := d.dial(context.Background(), port+1); err == nil {
+				conn.Close()
+				t.Error("a port nobody has was answered")
+			}
+		})
+		conn, err := d.Dial(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		fails.Wait()
+		conn.SetDeadline(time.Now().Add(4 * time.Second))
+		io.WriteString(conn, "one\n")
+		if back, err := bufio.NewReader(conn).ReadString('\n'); back != "one\n" {
+			t.Errorf("who came through heard %q, %v", back, err)
+		}
+		if d.current() != c {
+			t.Error("the client was replaced though somebody came through it")
+		}
+		d.Close()
+	}
+}
+
+// How a client is left by whoever waited for it in vain.
+func TestHowAClientIsLeft(t *testing.T) {
+	t.Parallel()
+	d, err := open(link.Link{}, key.NewNode(), nil, logger.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	began, wasHeard := d.current().enters()
+	if wasHeard {
+		t.Error("something came through a client nobody used")
+	}
+	c := d.current()
+	c.enters()
+	if is := c.leaves(began, false); is != awaited || c.over.Err() != nil {
+		t.Errorf("one that another waits for is left as %d", is)
+	}
+	c.enters()
+	if !c.hears() {
+		t.Error("nothing comes through it")
+	}
+	if is := c.leaves(began, false); is != answered || c.over.Err() != nil {
+		t.Errorf("one that something came through is left as %d", is)
+	}
+	began, wasHeard = c.enters()
+	if !wasHeard {
+		t.Error("nothing came through it")
+	}
+	c.enters()
+	if is := c.leaves(began, true); is != answered || c.over.Err() != nil {
+		t.Errorf("one that somebody gave up is left as %d", is)
+	}
+	if is := c.leaves(began, false); is != silent || c.over.Err() == nil {
+		t.Errorf("one that nothing came through since is left as %d", is)
+	}
+	if c.hears() {
+		t.Error("something comes through a client that is over")
+	}
+	if is := c.leaves(began, false); is != over {
+		t.Errorf("one that is over is left as %d", is)
 	}
 }
 
