@@ -925,7 +925,6 @@ func TestWhatARemovedHomeHadIsForgotten(t *testing.T) {
 	ours := strings.Replace(text, `"owner":"node-a"`, `"owner":"`+node+`"`, 1)
 	own := "group/homes/" + home + "/"
 	fill := func(b *replicatest.Bucket, claim string) {
-		b.Lists(3)
 		b.Put(own+"claim", []byte(claim))
 		for i := range 10 {
 			for _, family := range []string{"log/", "base/", "blobs/"} {

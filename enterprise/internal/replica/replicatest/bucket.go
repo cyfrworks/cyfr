@@ -39,7 +39,6 @@ type Bucket struct {
 	URL string
 
 	mu      sync.Mutex
-	page    int
 	objects map[string]object
 	// had is every version there was of each key.
 	had     map[string]bool
@@ -49,9 +48,8 @@ type Bucket struct {
 	sees    func(key string, text []byte)
 }
 
-// pages is how many keys are listed at once, unless a test says another number: more than nodes say
-// about one thing, as is so of S3's thousand.
-const pages = 12
+// page is how many keys are listed at once.
+const page = 3
 
 type object struct {
 	text []byte
@@ -61,18 +59,11 @@ type object struct {
 
 // New is an empty one, gone after the test.
 func New(t testing.TB) *Bucket {
-	b := &Bucket{page: pages, objects: map[string]object{}, had: map[string]bool{}}
+	b := &Bucket{objects: map[string]object{}, had: map[string]bool{}}
 	server := httptest.NewServer(b)
 	t.Cleanup(server.Close)
 	b.URL = server.URL
 	return b
-}
-
-// Lists has as many keys be listed at once.
-func (b *Bucket) Lists(page int) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.page = page
 }
 
 // Breaks has each request from now on be answered with a status of breaks' own,
@@ -259,9 +250,6 @@ func (b *Bucket) list(w http.ResponseWriter, query url.Values) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	b.mu.Lock()
-	page := b.page
-	b.mu.Unlock()
 	for _, key := range b.Keys() {
 		if !strings.HasPrefix(key, query.Get("prefix")) || key <= query.Get("start-after") {
 			continue

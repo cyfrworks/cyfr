@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 )
 
@@ -377,10 +376,7 @@ func (l Letters) Read(ctx context.Context, about, kind string) ([]byte, error) {
 	return text, nil
 }
 
-// List is what is there: the kinds, by what they are about, each thing's of one moment. A page is of
-// one, and the next of a later. So where what is about a page's last thing may go on in the next, that
-// one begins with it anew: some of it may be gone by then, and what was gone last would look as if it
-// had never been said. Nodes say far less about a thing than a page has room for.
+// List is what is there: the kinds, by what they are about.
 func (l Letters) List(ctx context.Context) (map[string][]string, error) {
 	if err := l.group.Ready(ctx); err != nil {
 		return nil, err
@@ -395,12 +391,6 @@ func (l Letters) List(ctx context.Context) (map[string][]string, error) {
 		}
 		if more && (len(page) == 0 || page[len(page)-1].Key <= after) {
 			return nil, fmt.Errorf("%w: a list of what other nodes say does not go on", ErrSilent)
-		}
-		if more {
-			last, _, _ := strings.Cut(page[len(page)-1].Key, "/")
-			if i := slices.IndexFunc(page, func(one Listed) bool { return strings.HasPrefix(one.Key, last+"/") }); i > 0 {
-				page = page[:i]
-			}
 		}
 		for _, one := range page {
 			after = one.Key
