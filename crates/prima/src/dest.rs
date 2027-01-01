@@ -251,9 +251,12 @@ impl Destination {
         }
     }
 
-    /// What both cover, of one scheme and port: of two hosts or paths of which one
-    /// is within the other, that one.
+    /// What both cover: of two hosts or paths of which one is within the other, that
+    /// one. That is nothing where their schemes or ports differ.
     pub fn both(&self, other: &Self) -> Self {
+        if (self.scheme, self.port) != (other.scheme, other.port) {
+            return Self::nowhere();
+        }
         let narrower = |one: &HostPattern, other: &HostPattern| {
             let is_within = one.is_within(other);
             (is_within || other.is_within(one)).then(|| if is_within { one } else { other }.clone())
@@ -265,8 +268,8 @@ impl Destination {
         let methods = self.methods.iter().filter(|it| other.methods.contains(it));
         let paths = match (self.has_every_path(), other.has_every_path()) {
             (true, true) => Vec::new(),
-            (true, false) => other.paths.clone(),
-            (false, true) => self.paths.clone(),
+            (true, false) => each_with_each(&other.paths, &other.paths, below),
+            (false, true) => each_with_each(&self.paths, &self.paths, below),
             (false, false) => each_with_each(&self.paths, &other.paths, below),
         };
         Self {
@@ -473,6 +476,19 @@ mod tests {
         assert_eq!(one.both(&other), both);
         assert_eq!(other.both(&one), both);
         assert!(both.is_within(&one) && both.is_within(&other));
+        // Of another scheme or port they have nothing in common.
+        for elsewhere in [
+            Destination {
+                port: 8443,
+                ..one.clone()
+            },
+            Destination {
+                scheme: Scheme::Http,
+                ..one.clone()
+            },
+        ] {
+            assert_eq!(one.both(&elsewhere), Destination::nowhere());
+        }
         // No paths, or `/` among them, is every path.
         for every in [&[] as &[&str], &["/", "/v9"]] {
             let open = to(&names, &[Get, Post], every);

@@ -1740,6 +1740,40 @@ async fn a_token_that_could_not_be_renewed_serves_what_ends_before_it_does() {
     }
 }
 
+/// Nothing is kept of what a renewal came to. So a token goes out for as long as it
+/// lasts, where the provider cannot be asked just then, also after it refused to renew
+/// it or nobody knows what it said: what may be spent is what renews it.
+#[tokio::test]
+async fn a_token_goes_on_being_used_after_a_renewal_that_came_to_nothing() {
+    let refused = |why, sent| Ok(Answer::Refused { why, sent });
+    let lost = Err(Refusal::new(
+        Class::Uncertain,
+        prima::Reason::new("lost"),
+        "Lost.",
+    ));
+    let unmet = refused(TellerRefusal::ConnectFailed, false);
+    for answers in [
+        vec![refused(TellerRefusal::GrantRefused, true)],
+        vec![lost, unmet],
+    ] {
+        let case = format!("{answers:?}");
+        let home = home();
+        let me = home.connected(Some(home.now() + 30_000)).await;
+        let (vault, pins) = (home.sanctum.vault(), Pins::default());
+        for answer in answers {
+            let _ = home.teller.clone().answers(answer);
+        }
+        let within = Some(Duration::from_secs(1));
+        let first = home.attaches(&me, 1).await;
+        let first = vault.renewed_for(first, within, &pins).await;
+        assert!(first.is_err(), "{case}");
+        let next = home.attaches(&me, 2).await;
+        let next = vault.renewed_for(next, within, &Away).await.unwrap();
+        home.teller.forgets();
+        assert_eq!(home.sends(next).await.envelope.0, "tokens 1", "{case}");
+    }
+}
+
 /// An account that ended while leave to use it was held is renewed for
 /// nobody, and leave for anything else comes back as it was.
 #[tokio::test]

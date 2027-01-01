@@ -1034,7 +1034,8 @@ impl Vault {
 
     /// The same for what is over `within` a time. Where its account could not be
     /// renewed, and the provider was asked nothing yet, the token there is serves
-    /// whatever ends before that does, and is good for no longer (`Allowed::lasts`).
+    /// whatever ends before that does, and is good for no longer (`Allowed::lasts`). It
+    /// is shown to no code.
     pub async fn renewed_for(
         &self,
         allowed: Allowed,
@@ -1074,7 +1075,9 @@ impl Vault {
                     let now = core.store.now();
                     let within = within.and_then(|it| u64::try_from(it.as_millis()).ok());
                     let over = within.and_then(|within| now.0.checked_add(within));
-                    if !is_unasked || over.is_none_or(|over| over > expires_at) {
+                    // What code is shown goes with nobody knows what.
+                    let is_shown = allowed.disclosure.is_some();
+                    if is_shown || !is_unasked || over.is_none_or(|over| over > expires_at) {
                         return Err(why);
                     }
                     ends_by = Some(expires_at);

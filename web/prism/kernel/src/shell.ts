@@ -723,9 +723,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       stage.append(el("a", { href: `run.cyfr.app:/oauth?state=${state}&code=${encodeURIComponent(code)}` }, "Return to the CYFR app"));
       return layer;
     }
-    const answer = asked === "b." ? await post(page, { state, code }) : { ok: false, said: { reason: "asked_by_nobody" } };
+    const answer = asked === "b." ? await post(page, { state, code }) : { ok: false, said: { class: "not_found", reason: "asked_by_nobody" } };
     // It may be connected where the home's answer was lost, or is no word of the home's: only what it refused is known not to be.
-    const isKnown = isObject(answer?.said) && typeof answer.said.reason === "string" && answer.said.class !== "uncertain";
+    const isKnown = isObject(answer?.said) && typeof answer.said.reason === "string" && typeof answer.said.class === "string" && answer.said.class !== "uncertain";
     if (!answer?.ok) notice = isKnown ? "That account was not connected." : NOT_CONFIRMED.join(". ");
   } else if (page === "/login" && left) {
     // Back from the account's pages, which lead here and nowhere else: what they signed is in the fragment, and

@@ -1553,7 +1553,7 @@ test("what another service answers is handed to the home once, and is in no addr
   failed.end();
 
   // Where its answer is lost, is somebody else's, or says that it does not know, the account may be there.
-  for (const lost of [{ unreached: true }, { refuses: {} }, { refuses: { class: "uncertain", reason: "commit_uncertain" } }]) {
+  for (const lost of [{ unreached: true }, { refuses: {} }, { refuses: { reason: "bad_gateway" } }, { refuses: { class: "uncertain", reason: "commit_uncertain" } }]) {
     const unsure = await document_({ page, query, ...lost });
     unsure.home.greet();
     assert.deepEqual([unsure.posts.length, unsure.status.textContent], [1, "That account was not confirmed. Look under Settings, Credentials before you try again."], JSON.stringify(lost));

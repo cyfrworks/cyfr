@@ -1483,6 +1483,33 @@ impl Addresses for There {
     }
 }
 
+/// Nobody knows where it is while the network is away.
+struct Nowhere;
+
+impl Addresses for Nowhere {
+    fn pin<'a>(
+        &'a self,
+        _host: &'a str,
+        _port: u16,
+    ) -> BoxFuture<'a, Result<std::net::SocketAddr, Refusal>> {
+        let why = Reason::new("provider_unreached");
+        Box::pin(async move { Err(Refusal::new(Class::Unavailable, why, "Nowhere.")) })
+    }
+}
+
+/// What code is shown may go with anything, for as long as it likes: no token that
+/// could not be renewed is shown to it, whatever time its asker names.
+#[tokio::test]
+async fn a_token_that_could_not_be_renewed_is_shown_to_no_code() {
+    let mailer = Mailer::new().await;
+    let vault = mailer.two.home.sanctum.vault();
+    let within = Some(std::time::Duration::from_secs(1));
+    let leave = mailer.leaves().await.remove(0);
+    let shown = vault.renewed_for(leave, within, &Nowhere).await;
+    let why = shown.map(drop).unwrap_err();
+    assert_eq!(why.reason.as_str(), "provider_unreached");
+}
+
 /// A program that is shown two fields of Bob's account, whose token runs out
 /// in a minute, and a key of his.
 struct Mailer {

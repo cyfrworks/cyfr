@@ -96,8 +96,11 @@ export function misfit({ name: named, destination, placement }: Entry, { url, me
   if (paths.length === 0) return undefined;
   const base = to.path.replace(/\/$/, "");
   if (oneOf) {
-    const goes = ([method, past]: Request) => (destination.methods as string[]).includes(method) && paths.some((of) => `${base}${past}/`.startsWith(`${of.replace(/\/$/, "")}/`));
-    return oneOf.some(goes) ? undefined : `${name} goes to ${paths.join(", ")} alone, and a program asks ${to.host} at ${oneOf.map(([, past]) => `${base}${past}`).join(", ")}. ${instead}`;
+    const there = oneOf.filter(([, past]) => paths.some((of) => `${base}${past}/`.startsWith(`${of.replace(/\/$/, "")}/`)));
+    if (there.some(([method]) => (destination.methods as string[]).includes(method))) return undefined;
+    // What is asked along its paths is asked by other methods than it goes with.
+    if (there.length > 0) return `${name} goes with ${destination.methods.join(", ")}, and this is asked with ${[...new Set(there.map(([method]) => method))].join(" and ")}. ${instead}`;
+    return `${name} goes to ${paths.join(", ")} alone, and a program asks ${to.host} at ${oneOf.map(([, past]) => `${base}${past}`).join(", ")}. ${instead}`;
   }
   if (path === undefined) return undefined;
   const below = `${base}${path}`;

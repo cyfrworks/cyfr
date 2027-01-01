@@ -4382,7 +4382,8 @@ test("a credential goes to one at least of what is asked with it, or it is said 
   for (const paths of [[], ["/"], ["/v1"], ["/v1/"], ["/v1/chat"], ["/v1/files", "/v1/responses"]]) assert.equal(says(paths), undefined, paths.join());
   // By the method that it is asked with.
   assert.equal(says(["/v1/models"], ["GET", "POST"]), undefined);
-  for (const paths of [["/v1/files"], ["/v1/response"], ["/v1/responses/x"], ["/v1/models"]]) assert.equal(says(paths), `“Files” goes to ${paths} alone, and a program asks api.openai.com at /v1/responses, /v1/chat/completions, /v1/models. Choose another, or store one that does under Settings, Credentials.`);
+  assert.equal(says(["/v1/models"]), "“Files” goes with POST, and this is asked with GET. Choose another, or store one that does under Settings, Credentials.");
+  for (const paths of [["/v1/files"], ["/v1/response"], ["/v1/responses/x"]]) assert.equal(says(paths), `“Files” goes to ${paths} alone, and a program asks api.openai.com at /v1/responses, /v1/chat/completions, /v1/models. Choose another, or store one that does under Settings, Credentials.`);
 });
 
 test("a credential that is called like other words of the page is taken for none of them, and stands as it is in a row and a field of its own", async () => {
