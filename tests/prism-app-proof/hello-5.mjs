@@ -12,11 +12,12 @@ await hand("presses", S, "text", "PIN (Windows Hello)"); await hand("presses", S
 await hand("types", A, "password text", "New PIN", PIN); await hand("types", A, "password text", "Confirm PIN", PIN); await hand("presses", A, "button", "OK"); await hand("sees", S, "Change PIN"); await hand("presses", S, "button", "Close Settings");
 console.log(`== a PIN: ${await available()}`);
 await run("cmd", ["/c", "start", "", "msedge", "--no-first-run", "about:blank"], { stdio: "ignore" }); await wait(6000); await picture("edge");
-for (const [kind, by] of [["owned-helper-rooted-front-taken", "wait"], ["owned-helper-rooted-front-taken", "lock"], ["owned-helper-rooted-front-closed", "wait"], ["owned-helper-rooted-front-closed", "lock"], ["owned-helper-rooted-front-gone", "wait"], ["owned-helper-rooted-front", "lock"]]) {
+for (const [kind, by] of [0, 40, 90, 130, 170, 300].map((ms) => [`owned-helper-rooted-front-early${ms}`, "early"])) {
   const child = spawn(over, [kind], { stdio: ["ignore", "pipe", "inherit"] }); let said = ""; child.stdout.on("data", (it) => (said += it)); const ended = new Promise((r) => child.once("exit", r));
   await wait(1500);
   await tried(`${kind} by ${by}`, async () => {
-    await hand("presses", "over", "button", "Sign here"); let i = 0; for (; i < 50 && !(await hand("shows", A)); i++) await wait(200); if (i === 50) { await picture(`${kind}-never-asks`); return { never: await hand("before"), shows: await hand("shows", "over") }; } await wait(2500); await picture(`${kind}-asks`);
+    await hand("presses", "over", "button", "Sign here"); if (by === "early") { await wait(4500); await picture(kind); return hand("before"); } let i = 0; for (; i < 50 && !(await hand("shows", A)); i++) await wait(200); if (i === 50) { await picture(`${kind}-never-asks`); return { never: await hand("before"), shows: await hand("shows", "over") }; } await wait(2500); await picture(`${kind}-asks`);
+    if (by === "early") return hand("before");
     if (by === "wait" || by === "lock") {
       if (by === "lock") await hand("locks");
       for (let n = 0; n < 4; n++) { await wait(2000); console.log(`== ${kind} ${by}, ${n * 2 + 2} s on: locked ${await hand("locked")}, Hello shows ${JSON.stringify((await hand("shows", A).catch(String)).slice(0, 60))}`); }
