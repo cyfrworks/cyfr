@@ -11,7 +11,7 @@
 
 import { el } from "./dom.ts";
 import type { Filled } from "./form.ts";
-import { CHATS, type Forms } from "./forms.ts";
+import { CHATS, type Forms, isOwn } from "./forms.ts";
 import { type Ways, readList, readWays } from "./home.ts";
 import type { Outcome } from "./outcome.ts";
 import { isObject } from "./wire/port.ts";
@@ -63,24 +63,31 @@ const MOST_SIGN_INS = 64;
 /** Who opened the private link's door for a computer of its person's. */
 const OPENED_BY: Record<string, string> = { you: "You", administrator: "An administrator", server: "Whoever runs this CYFR’s server" };
 /** That the door stands open, as the home tells `expected` of it, while it does: one line, in the same place whoever opens it again. */
-function opened(expected: unknown): HTMLElement[] {
+function opened(expected: unknown, callsOff: HTMLElement): HTMLElement[] {
   if (!isObject(expected)) return [];
   const until = new Date(Number(expected.until)).toLocaleTimeString(undefined, { timeStyle: "short" });
-  return [el("p", {}, `${OPENED_BY[String(expected.by)] ?? "Somebody"} opened the door for a new computer of yours, until ${until}.`)];
+  return [el("div", { class: "row" }, el("p", {}, `${OPENED_BY[String(expected.by)] ?? "Somebody"} opened the door for a new computer of yours, until ${until}.`), callsOff)];
 }
 
 /**
- * The way to another computer of one's own. By the private link a new
- * computer knocks only while the door is open, so there is a key that opens
- * it. A home tells how it is reached to whoever administers it alone: where
- * it did not say, the key is there all the same, and what it opens says
- * whether there is a link. Where it said that there is none, a new computer
- * signs in at its address as any does, which is said instead.
+ * The ways to another computer of one's own. At an address it signs in as
+ * any does, with no door. By the private link it knocks only while the door
+ * is open, so there is a key that opens it. A home tells how it is reached
+ * to whoever administers it alone: where it did not say, the address is the
+ * one this page was opened at, unless that is the link's own name or this
+ * computer, and the key is there for a link the home may have. Where it said
+ * that there is no link, there is no key.
  */
-function another(ways: Ways | undefined, opens: () => unknown, gives: (label: string, run: () => unknown) => HTMLElement): HTMLElement[] {
-  if (!ways || ways.app) return [el("div", { class: "row" }, el("p", {}, "A new computer of yours comes in by a link that you open the door for."), gives("Add another computer of yours", opens))];
-  const at = ways.browser ?? ways.network;
-  return [el("p", {}, at === undefined ? "To add another computer, this CYFR needs a way that others reach: “cyfr access”, on the computer it runs on." : `To add another computer, sign in at ${at} there. It then asks here to be let in.`)];
+function another(ways: Ways | undefined, origin: string, opens: () => unknown, gives: (label: string, run: () => unknown) => HTMLElement): HTMLElement[] {
+  const here = isByLink(origin) || isOwn(new URL(origin).hostname) ? undefined : origin;
+  const at = ways?.browser ?? ways?.network ?? here;
+  const signs = at === undefined ? "" : `A new computer signs in at ${at}. `;
+  if (ways && !ways.app) return [el("p", {}, at === undefined ? "To add another computer, this CYFR needs a way that others reach: “cyfr access”, on the computer it runs on." : `${signs}It then asks here to be let in.`)];
+  // Whoever came by the link knows of it as the home does.
+  const has = ways?.app === true || isByLink(origin);
+  const link = has ? "the private link, once you open the door for it." : "the private link, where this CYFR has one: you open the door for it here.";
+  const says = at === undefined ? `A new computer of yours comes by ${link}` : `${signs}Or ${has ? "it comes " : ""}by ${link}`;
+  return [el("div", { class: "row" }, el("p", {}, says), gives("Add another computer of yours", opens))];
 }
 
 /** Which sign-ins these are, by their ids. */
@@ -228,8 +235,8 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   const filled = forms.ask("Security", "What may act for you here.", [
     // Whoever waits to be let in is first: it is what this page is mostly opened for.
     ...part("Devices", devices, "None is paired, and none waits.", [!waiting && "Who asks to sign in", !known && "Your devices"]),
-    ...opened(asks?.expected),
-    ...another(ways, () => forms.addComputer(), gives),
+    ...opened(asks?.expected, gives("Call it off", () => forms.callsOff(), "takes")),
+    ...another(ways, home.origin, () => forms.addComputer(), gives),
     ...(waiting?.length || known?.some(({ state }) => state !== "admitted") ? [el("p", {}, "To let one in, confirm with your passkey in the CYFR app there, which shows the same code.")] : []),
     signIns,
     old,

@@ -95,16 +95,16 @@ await proof(async (keep) => {
   await shown("Open this link on the new computer");
   const own = await page.call(KERNEL, stands);
   assert.deepEqual([own.says[1], own.keys, own.named, own.fits, asked("pairing.expect")], [PLAIN_LINK, ["Call it off", "Close", "Copy"], true, true, [{ open: true }]]);
-  assert.match(own.says[2], /^The door is open until \d.*, for your account alone\.$/);
+  assert.match(own.says[2], /^The door is open until \d.*, or until a computer of yours has come, for your account alone\.$/);
   // The keyboard is at what there is to do with the link, and the link is copied by it.
   assert.equal(own.focus, "Copy");
   await shoot("3-the-link-for-a-computer-of-yours");
   await key(enter);
   await page.waitFor(KERNEL, "that it was copied", () => /Copied|Select it and copy it/.test(document.querySelector("dialog.form[open] .status")?.textContent ?? ""));
   await press("Call it off");
-  await shown("The door is closed");
-  assert.deepEqual([(await page.call(KERNEL, stands)).says, asked("pairing.expect")], [["No new computer can ask to be let in as you now."], [{ open: true }, { open: false }]]);
-  await shoot("4-the-door-is-closed");
+  await shown("Called off");
+  assert.deepEqual([(await page.call(KERNEL, stands)).says, asked("pairing.expect")], [["The door that was opened for a new computer of yours is closed again. One that has come already still waits."], [{ open: true }, { open: false }]]);
+  await shoot("4-called-off");
   await press("Close");
   step("Security opens the door for another computer of one's own by the keys alone, shows the link and until when, copies it, and closes the door again");
 
@@ -129,8 +129,8 @@ await proof(async (keep) => {
   await press("Open the door");
   await shown("Send them this link");
   const theirs = await page.call(KERNEL, stands);
-  assert.deepEqual([theirs.says[1], theirs.says.at(-1), theirs.keys, theirs.named, theirs.fits], [PLAIN_LINK, "It lets nobody in: they confirm with their own passkey on the new computer. They are told that an administrator opened the door.", ["Call it off", "Close", "Copy"], true, true]);
-  assert.match(theirs.says[2], /^The door is open until \d.*, for @bob \(…\w+\) alone\.$/);
+  assert.deepEqual([theirs.says[1], theirs.says.at(-1), theirs.keys, theirs.named, theirs.fits], [PLAIN_LINK, "It lets nobody in: they confirm with their own passkey on the new computer. While it is open, their Security page says that an administrator opened it.", ["Call it off", "Close", "Copy"], true, true]);
+  assert.match(theirs.says[2], /^The door is open until \d.*, or until a computer of theirs has come, for @bob \(…\w+\) alone\.$/);
   assert.deepEqual(asked("door.expect"), [{ account: "bob", open: true }]);
   await shoot("6-the-link-for-somebody");
 
@@ -146,8 +146,8 @@ await proof(async (keep) => {
   await page.devtools("Emulation.clearDeviceMetricsOverride", {});
   await page.resize(1280, 860);
   await press("Call it off");
-  await shown("The door is closed");
-  assert.deepEqual([(await page.call(KERNEL, stands)).says, asked("door.expect").at(-1)], [["No new computer can ask to be let in as @bob (…bob) now."], { account: "bob", open: false }]);
+  await shown("Called off");
+  assert.deepEqual([(await page.call(KERNEL, stands)).says, asked("door.expect").at(-1)], [["What administrators opened for @bob (…bob) is closed again."], { account: "bob", open: false }]);
   await press("Close");
   step("an administrator opens the door for somebody else's new computer, is told what that does not do, and the link is whole in a narrow window and with large letters");
 
@@ -157,7 +157,7 @@ await proof(async (keep) => {
   await page.waitFor(APP, "how it is reached", () => [...document.querySelectorAll(".part h2")].some((made) => made.textContent === "How this CYFR is reached") && document.querySelector(".part .pill") !== null);
   const reached = await page.call(APP, () => {
     const part = [...document.querySelectorAll(".part")].find((made) => made.querySelector("h2").textContent === "How this CYFR is reached");
-    part.scrollIntoView({ block: "start" });
+    part.scrollIntoView({ block: "center" });
     return { rows: [...part.querySelectorAll(".row")].map((row) => row.innerText.replace(/\s+/g, " ").trim()), says: [...part.querySelectorAll(":scope > p")].map((made) => made.textContent), keys: part.querySelectorAll("button, input, select").length };
   });
   assert.deepEqual(reached, { rows: ["The CYFR app, by a private link On Only people who are let in get through.", "A browser, at home.example On Anyone can open the page. Only people who are let in can sign in."], says: ["This is changed on the computer CYFR runs on, with cyfr access."], keys: 0 });
