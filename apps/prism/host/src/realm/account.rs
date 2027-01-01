@@ -123,7 +123,7 @@ impl Homes {
         self.tries_key(now, &mut acts);
         self.check_account(now, &mut acts);
         if self.is_signed_in() {
-            self.come_back(now, &mut acts);
+            self.comes_in(false, now, &mut acts);
         }
         self.ask_to_sign_in(now, &mut acts);
         // A grant is of the session that asked for it, and that ended with
@@ -229,11 +229,8 @@ impl Homes {
                     if let Some(page) = self.sign_in_page.take() {
                         self.close_page(page, FormEnd::Done, now, acts);
                     }
-                    if is_new {
-                        self.arrives(now, acts);
-                    } else {
-                        self.come_back(now, acts);
-                    }
+                    self.comes_in(is_new, now, acts);
+                    self.calls_as_ready(acts);
                 }
                 signin::Act::Keep(pending) => {
                     let begun = self.sign_in.begun().to_vec();
@@ -483,7 +480,7 @@ impl Homes {
 
     fn signed_out(&mut self, done: Vec<signin::Act>, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
-        self.leaving = None;
+        let asked = self.leaving.take().and_then(|it| it.page());
         self.keys.follow(&self.sign_in);
         for home in self.origins() {
             self.leave_home(&home, now, &mut acts);
@@ -501,8 +498,9 @@ impl Homes {
             self.keeps(Kept::leave_account, &mut acts);
         }
         self.ask_to_sign_in(now, &mut acts);
-        // Nobody is signed in whose homes a list would be of.
-        if let Some(page) = self.switcher_page() {
+        // Nobody is signed in whose homes a list would be of, or who would lose
+        // what they wrote.
+        for page in self.switcher_page().into_iter().chain(asked) {
             self.close_page(page, FormEnd::Closed, now, &mut acts);
         }
         // They are called once for all of it, and for that.

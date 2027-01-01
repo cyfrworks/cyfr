@@ -31,7 +31,7 @@ mod screen;
 mod session;
 
 pub use clipboard::copy;
-pub use hold::hold;
+pub use hold::{hold, stands_alone};
 pub(crate) use later::calls_back;
 pub use presses::presses;
 pub use publish::{NO_LINKS, move_new};

@@ -102,7 +102,10 @@ fn a_device_that_waits_is_let_in_by_a_passkey_there() {
     assert_eq!(request.audience, origin("carol"));
     assert!(matches!(request.purpose, Purpose::LetIn { kid: of, .. } if of == kid));
     assert_eq!(app.passkey(), json!({"opened": {}}));
+    app.called.clear();
     app.comes_back(&link_of(&signed(&request)));
+    let called = std::mem::take(&mut app.called);
+    assert_eq!(called, [None, Some(Calls::Ready)], "they are there yet");
     assert!(app.keeps().contains(&("carol.example".to_owned(), true)));
     assert!(!app.homes.surface.is_open());
     // The link that is pressed once more changes nothing, and alarms nobody.
@@ -510,4 +513,50 @@ fn a_link_that_was_pressed_goes_with_whoever_signs_out() {
     let acts = app.homes.sign_out(now);
     app.done(acts);
     assert!(app.homes.offered.is_none());
+}
+
+/// A link that is pressed while something is presented is offered once that has
+/// ended, the last one alone. It goes with the page that it is offered on, and
+/// with no other.
+#[test]
+fn a_link_that_is_pressed_behind_something_else_is_offered_after_it() {
+    let mut app = App::live();
+    let version = "1.2.3".into();
+    let acts = app.homes.says(Notice::Updated { version }, app.now());
+    app.done(acts);
+    let last = format!("{LINK}/invite#{}", "A".repeat(43));
+    app.comes_back(LINK);
+    app.comes_back(&last);
+    assert_eq!(app.shown["page"]["notice"], "updated");
+    app.closes();
+    assert_eq!(app.shown["page"]["page"], "homes");
+    assert_eq!(app.shown["page"]["offered"], *last);
+    assert!(app.leads.is_none(), "nobody pressed Add");
+    app.closes();
+    assert!(!app.homes.surface.is_open());
+    assert!(app.homes.offered.is_none());
+}
+
+/// Whoever let a device in at one home, and pressed the link of another meanwhile,
+/// has that link before them still as the first lets the device in.
+#[test]
+fn a_home_that_lets_the_device_in_takes_no_other_ones_page_down() {
+    let mut app = App::homeless();
+    let mut carol = FakeHome::new(origin("carol"), app.holder.key());
+    carol.lets = Lets::Wait;
+    app.doors.insert(CAROL.to_owned(), carol);
+    app.adds(CAROL);
+    app.presses_confirm();
+    let first = link_of(&signed(&app.page_opened()));
+    app.comes_back(LINK);
+    assert_eq!(app.shown["page"]["offered"], LINK);
+    app.comes_back(&first);
+    assert!(app.keeps().contains(&("carol.example".to_owned(), true)));
+    assert_eq!(app.shown["page"]["page"], "homes");
+    assert_eq!(app.shown["page"]["offered"], LINK);
+    assert_eq!(app.homes.shown(), None);
+    // The same where they sent it, and are led there.
+    app.adds(LINK);
+    assert!(app.leads.is_some());
+    assert_eq!(app.shown["page"]["page"], "homes");
 }

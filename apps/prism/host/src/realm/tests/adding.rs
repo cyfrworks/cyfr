@@ -14,6 +14,7 @@ use crate::channel::Door;
 use crate::kept::{Client, KeptHome};
 use crate::keys::PublicKey;
 use crate::signin::{Attempt, Called};
+use crate::system::page::MAX_NAME_CHARS;
 use crate::testkit::{Lets, note_of, peer};
 
 pub(super) const CAROL: &str = "https://carol.example";
@@ -801,9 +802,54 @@ fn whoever_signs_out_sees_none_of_theirs_and_finds_them_again() {
     // They sign in again, on the same page as the first time.
     app.homes.sign_in = following(&app.holder, true);
     let (mut acts, now) = (Vec::new(), app.now());
-    app.homes.come_back(now, &mut acts);
+    app.homes.comes_in(false, now, &mut acts);
     app.done(acts);
     assert!(app.homes.at(&origin("carol")).is_some());
+}
+
+/// The home opens by itself then, and no window comes before whoever is at the
+/// browser yet.
+#[test]
+fn whoever_signs_in_again_is_told_that_their_home_is_open() {
+    let ready = Some(Calls::Ready);
+    for has_a_link in [false, true] {
+        let mut app = App::asks_to_add(Lets::In);
+        app.homes.kept.account = app.homes.sign_in.account().cloned();
+        app.adds(CAROL);
+        app.homes.attended(true);
+        let now = app.now();
+        let mut acts = app.homes.sign_out(now);
+        acts.extend(app.homes.main_gone(app.homes.generation, now));
+        app.done(acts);
+        app.homes.attended(false);
+        if has_a_link {
+            app.comes_back(LINK);
+        }
+        app.called.clear();
+        app.signs_in("start", &mut FakeLog::new(1), "alice");
+        assert_eq!(app.homes.shown(), Some(&origin("carol")));
+        if has_a_link {
+            // The page that it stands in asks of them, and calls them itself.
+            assert_eq!(app.called, [None, Some(Calls::Word)]);
+            continue;
+        }
+        assert_eq!(app.called, [None, ready]);
+        // They count as here where they press their way back, and did not come.
+        app.called.clear();
+        app.pass(60_000);
+        app.homes.attended(true);
+        let now = app.now();
+        let acts = app.homes.came_not(now);
+        app.done(acts);
+        assert_eq!(app.called, [ready]);
+        // They came, and are called for it no more.
+        app.called.clear();
+        app.homes.attended(true);
+        app.homes.attended(false);
+        let acts = app.homes.came_not(now);
+        app.done(acts);
+        assert!(!app.called.contains(&ready));
+    }
 }
 
 #[test]
@@ -1684,4 +1730,108 @@ fn a_home_is_kept_with_its_key() {
     // What one that has no key called the device counts for nothing.
     without.home_key = None;
     assert_eq!(without.known_by(Some(app.holder.key().kid())), None);
+}
+
+/// A host may be longer than what its person may call a home. What the host app
+/// keeps of it is read back all the same, with everything else in the record.
+#[test]
+fn a_home_with_a_long_address_is_kept_as_one_that_is_read_back() {
+    let mut app = App::asks_to_add(Lets::Wait);
+    app.homes.kept.account = app.homes.sign_in.account().cloned();
+    app.adds(CAROL);
+    app.stops();
+    let [first, second] = ["a", "b"].map(|it| it.repeat(39));
+    let address = format!("https://carol.{first}.{second}.example");
+    let home = Home::parse(&address).unwrap();
+    let door = FakeHome::new(home.clone(), app.holder.key());
+    app.doors.insert(address.clone(), door);
+    app.adds(&address);
+    assert!(app.homes.kept.has(&account(), &home));
+    assert!(Kept::read(written(&app).as_bytes()).is_ok());
+    let (name, _) = app.keeps().pop().unwrap();
+    assert_eq!(name.chars().count(), MAX_NAME_CHARS);
+    assert!(name.starts_with('…') && name.ends_with(&format!(".{second}.example")));
+}
+
+/// Whoever signed in to an account that the app was not of and has opened none of
+/// its homes is asked to by the list still, once the program was started again:
+/// none of them has heard of this device by then.
+#[test]
+fn no_home_of_another_account_is_gone_to_by_a_start_before_its_person_opens_one() {
+    let mut app = after_two();
+    app.carol().heard.clear();
+    app.carol().lets = Lets::Wait;
+    app.signs_in("another", &mut FakeLog::new(1), "alice");
+    for _ in 0..2 {
+        assert_eq!(app.shown["page"]["account"]["name"], "alice");
+        assert!(app.carol().heard.is_empty());
+        app.starts_again();
+    }
+    app.submits(&json!({"page": "homes", "act": {"show": {"home": CAROL}}}));
+    assert!(app.carol().heard.contains(&"hello".to_owned()));
+    // From then on a start goes there.
+    app.carol().heard.clear();
+    app.starts_again();
+    assert!(app.carol().heard.contains(&"hello".to_owned()));
+}
+
+/// The program said that it is a newer release before anybody signed in. Whoever
+/// closes that is before the list of their account, and the program stays.
+#[test]
+fn the_list_of_another_account_comes_after_what_was_said_before_it() {
+    let mut app = after_two();
+    app.starts_again();
+    assert_eq!(app.shown["page"]["page"], "sign_in");
+    let version = "1.2.3".into();
+    let acts = app.homes.says(Notice::Updated { version }, app.now());
+    app.done(acts);
+    app.signs_in("another", &mut FakeLog::new(1), "alice");
+    assert_eq!(app.shown["page"]["notice"], "updated");
+    app.did();
+    app.closes();
+    assert_eq!(app.shown["page"]["page"], "homes");
+    assert_eq!(app.shown["page"]["account"]["name"], "alice");
+    assert!(!app.did().contains(&"quit".to_owned()));
+}
+
+/// A link that is pressed while nobody is signed in is offered once somebody is,
+/// whatever else was said and closed before.
+#[test]
+fn a_link_is_offered_to_whoever_signs_in_after_another_page_was_closed() {
+    let mut app = after_two();
+    let acts = app.homes.returned(LINK, app.now());
+    app.done(acts);
+    let acts = app.homes.says_first(Notice::NotKept, app.now());
+    app.done(acts);
+    app.closes();
+    assert_eq!(app.shown["page"]["page"], "sign_in");
+    app.signs_in("another", &mut FakeLog::new(1), "alice");
+    assert_eq!(app.shown["page"]["page"], "homes");
+    assert_eq!(app.shown["page"]["offered"], LINK);
+}
+
+/// The window is on its way to a home as that is removed: it goes to another.
+#[test]
+fn a_home_that_is_removed_as_the_window_goes_there_is_not_shown() {
+    let mut app = App::live();
+    let acts = app.homes.show(&origin("bob"), app.now());
+    app.done(acts);
+    assert_eq!(app.homes.shown(), None, "the window before is going");
+    let acts = app.homes.remove(&origin("bob"), app.now());
+    app.done(acts);
+    assert_eq!(app.goes_on(), "https://alice.example");
+}
+
+/// One that waits is removed while the page goes to it: that page is of no home
+/// any more, and the same address is gone to as a new one.
+#[test]
+fn a_home_that_is_removed_as_it_waits_is_added_again() {
+    let mut app = App::asks_to_add(Lets::Wait);
+    app.adds(CAROL);
+    app.submits(&json!({"page": "homes", "act": {"remove": {"home": CAROL}}}));
+    assert!(app.row(CAROL).is_null());
+    assert!(app.shown["page"]["adding"].is_null());
+    app.carol().heard.clear();
+    app.adds(CAROL);
+    assert!(app.carol().heard.contains(&"hello".to_owned()));
 }
