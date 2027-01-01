@@ -11,8 +11,10 @@ names the app too (/.well-known/apple-app-site-association). An app that claims
 what no profile allows is ended by macOS as it starts.
 
     passkeys.py given PROFILE          what an app with it is signed to have
-    passkeys.py has GIVEN PROFILE TEAM that GIVEN is that and nothing more, and
-                                       the profile of the team TEAM
+    passkeys.py has GIVEN PROFILE TEAM CERT
+                                       that GIVEN is that and nothing more, and
+                                       the profile of the team TEAM, and for the
+                                       certificate CERT, in DER
     passkeys.py signer PROFILE CERTS [FINGERPRINT ...]
                                        which of the certificates in CERTS whose
                                        key is at hand signs the app, by its
@@ -20,7 +22,9 @@ what no profile allows is ended by macOS as it starts.
     passkeys.py lasts                  that the profile in the environment, and
                                        the certificate it holds, do not run out
     passkeys.py hides FILE ...         at GitHub, has the run's log say nothing of
-                                       whose each certificate or profile is
+                                       whose each certificate or profile is, in any
+                                       form in which a tool writes a name. One that
+                                       does not say whose it is, is refused
 
 PROFILE is Apple's file, GIVEN a property list of what a program has, and CERTS
 are certificates in PEM. In the environment the profile is
@@ -33,19 +37,25 @@ usage.
 
 import base64
 import datetime
+import html
 import json
 import os
 import pathlib
 import plistlib
+import re
 import ssl
+import struct
 import subprocess
 import sys
+import unicodedata
+import urllib.parse
 
 CONF = pathlib.Path(__file__).resolve().parents[2] / "shell" / "tauri.conf.json"
 SITE = "webcredentials:cyfr.run"
 APP = "com.apple.application-identifier"
 TEAM = "com.apple.developer.team-identifier"
 DOMAINS = "com.apple.developer.associated-domains"
+PEM = re.compile(rb"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", re.DOTALL)
 # The least that is left of what a release is signed by.
 DAYS = 30
 RENEWS = """
@@ -73,7 +83,10 @@ def openssl(*args, of=None):
 def listed(held):
     """The property list in `held`, in Apple's envelope or as it is."""
     if not held.startswith((b"<?xml", b"bplist")):
-        held = openssl("smime", "-verify", "-noverify", "-inform", "DER", of=held).stdout
+        opened = openssl("smime", "-verify", "-noverify", "-inform", "DER", of=held)
+        if opened.returncode:
+            raise ValueError("no envelope of Apple's")
+        held = opened.stdout
     return plistlib.loads(held)
 
 
@@ -85,37 +98,88 @@ def read(path):
 
 
 def stored():
-    """The profile in the environment."""
+    """The profile in the environment, whose name no log says from here on."""
     try:
-        return listed(base64.b64decode(os.environ.get("APPLE_PROVISIONING_PROFILE", "")))
+        held = base64.b64decode(os.environ.get("APPLE_PROVISIONING_PROFILE", ""))
+        profile = listed(held)
     except (plistlib.InvalidFileException, ValueError):
         refuse("APPLE_PROVISIONING_PROFILE is no profile in base64")
+    hides(held)
+    return profile
 
 
 def certificates(held):
-    """Each certificate in `held`, which is one in DER or any number in PEM."""
-    last = b"-----END CERTIFICATE-----"
-    if last not in held:
-        return [held] if held else []
-    return [ssl.PEM_cert_to_DER_cert((one.strip() + b"\n" + last).decode()) for one in held.split(last) if one.strip()]
+    """Each certificate in `held`, which has any number in PEM, whatever stands between them."""
+    return [ssl.PEM_cert_to_DER_cert(one.decode()) for one in PEM.findall(held)]
 
 
 def whose(held):
-    """Every name that a certificate or a profile says of who has it. The team's ID is none: it is public."""
-    if b"<plist" in held:
-        profile = listed(held)
-        yield profile.get("TeamName")
-        for one in profile.get("DeveloperCertificates", []):
-            yield from whose(one)
-        return
-    for one in certificates(held):
-        said = openssl("x509", "-inform", "DER", "-noout", "-subject", "-nameopt", "sep_multiline,utf8,sname", of=one).stdout.decode()
-        for line in said.splitlines():
+    """Every name that certificates or a profile say of who has them. The team's ID is none: it is public. Nor is what a profile is called, which whoever makes it chooses."""
+    names = set()
+    ones = certificates(held) or [held]
+    for one in ones:
+        said = openssl("x509", "-inform", "DER", "-noout", "-subject", "-nameopt", "sep_multiline,utf8,sname", of=one)
+        if said.returncode:
+            # Then it is a profile, or nothing that is known here.
+            profile = listed(one)
+            names |= {profile["TeamName"]}.union(*map(whose, profile.get("DeveloperCertificates", [])))
+            continue
+        for line in said.stdout.decode().splitlines():
             kind, _, name = line.strip().partition("=")
-            if kind in ("CN", "O"):
-                yield name
-                # As "Developer ID Application: NAME (TEAM)".
-                yield name.partition(": ")[2].rpartition(" (")[0]
+            if kind in ("CN", "O", "SN", "GN", "emailAddress"):
+                # A certificate is called "Developer ID Application: NAME (TEAM)".
+                names |= {name, re.sub(r"^[^:]*: | \([A-Z0-9]{10}\)$", "", name)}
+    if not any(names):
+        raise ValueError("it names nobody")
+    return names - {""}
+
+
+def sixteens(letter):
+    """A letter's units of sixteen bits."""
+    held = letter.encode("utf-16-be")
+    return struct.unpack(f">{len(held) // 2}H", held)
+
+
+def numbered(text):
+    """The text in each way of writing its letters beyond ASCII as numbers: by their bytes, by their units of sixteen bits, and by their own number."""
+    for how, units in (("\\{:02X}", str.encode), ("\\x{:02X}", str.encode), ("\\{:03o}", str.encode),
+                       ("\\u{:04x}", sixteens), ("\\u{:04X}", sixteens), ("\\U{:04x}", sixteens),
+                       ("&#{};", lambda c: [ord(c)]), ("&#x{:X};", lambda c: [ord(c)]), ("&#x{:x};", lambda c: [ord(c)])):
+        yield "".join(c if c.isascii() else "".join(map(how.format, units(c))) for c in text)
+    # As OpenSSL has a certificate's where nobody asks it for anything else.
+    yield "".join(c if c.isascii() else ("\\{:02X}" if c < "\u0100" else "\\U{:04X}" if c < "\U00010000" else "\\W{:08X}").format(ord(c)) for c in text)
+
+
+def forms(name):
+    """A name in every form in which a tool writes it. Here alone it is said which there are."""
+    for it in {name, unicodedata.normalize("NFC", name), unicodedata.normalize("NFD", name)}:
+        # In a certificate's own notation, in quotation marks, and in XML.
+        notated = re.sub(r'([,+"\\<>;=])', r"\\\1", it)
+        quoted = it.replace("\\", "\\\\").replace('"', '\\"')
+        marked = html.escape(it, quote=False)
+        marked = [marked, *(marked.replace('"', "&quot;").replace("'", one) for one in ("'", "&apos;", "&#39;", "&#x27;"))]
+        every = [it, notated, quoted, *marked]
+        every += [one for text in every for one in numbered(text)]
+        # In JSON a slash may have a mark before it, and in an address each of these is a number or is not.
+        every += [one.replace("/", "\\/") for one in every]
+        every += [urllib.parse.quote(it, safe=safe) for safe in ("", "/", "!'()*~", "!$&'()*+,;=:@/")] + [urllib.parse.quote_plus(it)]
+        every += [it.encode().hex(), it.encode().hex().upper()]
+        # In base64 it looks otherwise by where in three bytes it begins. What its neighbours change is left out.
+        for before in range(3):
+            held = base64.b64encode(bytes(before) + it.encode()).decode().rstrip("=")
+            every.append(held[(before * 4 + 2) // 3:len(held) - (len(held) % 4 > 0)])
+        yield from every
+
+
+def hides(held):
+    """Has the log of a run at GitHub say nothing of whose `held` is. Where that is not known, nothing else may speak: it ends here."""
+    try:
+        names = whose(held)
+    except (ValueError, KeyError, plistlib.InvalidFileException):
+        refuse("a certificate or a profile does not say whose it is, so nobody knows what this run must not say")
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        for form in sorted({form for name in names for form in forms(name)}):
+            print("::add-mask::" + form.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"), flush=True)
 
 
 def fingerprint(certificate):
@@ -181,8 +245,11 @@ def main(args):
     match args:
         case ["given", profile]:
             sys.stdout.buffer.write(plistlib.dumps(given(read(profile), now)))
-        case ["has", has, profile, team]:
-            has, want = read(has), given(read(profile), now)
+        case ["has", has, profile, team, by]:
+            has, profile = read(has), read(profile)
+            want = given(profile, now)
+            if pathlib.Path(by).read_bytes() not in profile.get("DeveloperCertificates", []):
+                refuse("the profile is for another certificate than the one that signed the app")
             if want[TEAM] != team:
                 refuse(f"the profile is of the team {want[TEAM]}, and not of {team}")
             if has != want:
@@ -195,10 +262,8 @@ def main(args):
             for one in profile.get("DeveloperCertificates", []):
                 lasts("the certificate that signs the app for macOS", ends(one), now)
         case ["hides", *files] if files:
-            if os.environ.get("GITHUB_ACTIONS") == "true":
-                names = {name for file in files for name in whose(pathlib.Path(file).read_bytes()) if name}
-                for name in sorted(names):
-                    print(f"::add-mask::{name.replace('%', '%25')}", flush=True)
+            for file in files:
+                hides(pathlib.Path(file).read_bytes())
         case _:
             print(__doc__, file=sys.stderr)
             sys.exit(64)

@@ -11,8 +11,9 @@
 # macOS that tauri.conf.json names; and none names a path of the machine it was
 # compiled on. They are the app's own and cyfr-dial beside it, which starts and
 # refuses what is no link. The list of everything of others in it is there. The
-# app holds Apple's profile, which is of TEAM too, and its own program alone is
-# given what goes with that (passkeys.py) and no more. The app has this tree's
+# app holds Apple's profile, which is of TEAM too and for the certificate that
+# signed it, and its own program alone is given what goes with that (passkeys.py)
+# and no more. The app has this tree's
 # version, trusts the key that scripts/release/app.py says for its updates, and
 # opens. IMAGE.app.tar.gz beside the image, which is what an update is, holds that
 # very app.
@@ -42,9 +43,8 @@ clean() {
 }
 mkdir "$work/image" "$work/installed"
 trap clean EXIT
-# Whose the signature is stands in no log.
-codesign -d --extract-certificates="$work/installed/of" "$image" 2>/dev/null || refuse "the image is signed by nobody"
-python3 -I "$here/passkeys.py" hides "$work/installed/of0"
+# Whose it is stands in no log.
+"$here/names.sh" "$image"
 
 # Where it is off, it accepts whatever it is asked about.
 [ "$(spctl --status)" = "assessments enabled" ] || refuse "Gatekeeper is off here, so nothing it says counts"
@@ -70,6 +70,7 @@ spctl --assess --type execute "$app" || refuse "Gatekeeper refuses the app"
 update=$work/installed/update
 mkdir "$update"
 tar -xzf "${image%.dmg}.app.tar.gz" -C "$update"
+"$here/names.sh" "$update/CYFR.app"
 [ "$(ls -A "$update")" = CYFR.app ] && diff -r "$app" "$update/CYFR.app" || refuse "an update is not the image's app"
 codesign --verify --deep --strict -R "$signer" "$update/CYFR.app" || refuse "an update is not signed by the team"
 
@@ -80,6 +81,7 @@ oldest=$(jq -r .bundle.macOS.minimumSystemVersion "$root/apps/prism/shell/tauri.
 own=Contents/MacOS/$(told CFBundleExecutable)
 profile=$app/Contents/embedded.provisionprofile
 [ -s "$profile" ] || refuse "the app holds no profile, so macOS gives it no passkey"
+codesign -d --extract-certificates="$work/installed/by" "$app" 2>/dev/null || refuse "the app is signed by nobody"
 
 programs=()
 while IFS= read -r -d '' file; do
@@ -97,7 +99,7 @@ while IFS= read -r -d '' file; do
   grep -q '^Timestamp=' <<<"$signature" || refuse "$name has no timestamp"
   codesign -d --entitlements - --xml "$file" 2>/dev/null >"$work/installed/given.plist"
   if [ "$name" = "$own" ]; then
-    python3 -I "$here/passkeys.py" has "$work/installed/given.plist" "$profile" "$team"
+    python3 -I "$here/passkeys.py" has "$work/installed/given.plist" "$profile" "$team" "$work/installed/by0"
   else
     [ ! -s "$work/installed/given.plist" ] || refuse "$name is given entitlements: $(cat "$work/installed/given.plist")"
   fi

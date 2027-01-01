@@ -49,22 +49,30 @@ esac
 for name in "${needs[@]}"; do
   [ -n "${!name:-}" ] || { echo "$name is not set" >&2; exit 64; }
 done
-packed=$1 image=${2:-}
+packed=$1 image=${2-}
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 retry=$(cd "$here/../../../.." && pwd)/scripts/ci/retry.sh
 
 umask 077
 work=$(mktemp -d)
 keychain=$work/signing.keychain-db profile=$work/CYFR.provisionprofile
+# All of it goes, whatever of it does not.
 clean() {
   # It is off the search list with that, too.
-  [ ! -e "$keychain" ] || security delete-keychain "$keychain"
+  [ ! -e "$keychain" ] || security delete-keychain "$keychain" || true
   rm -rf "$work"
 }
 trap clean EXIT
 
-base64 -d <<<"$APPLE_CERTIFICATE" >"$work/certificate.p12"
+# Whose they are is hidden before any other tool has seen them.
+hides() { python3 -I "$here/passkeys.py" hides "$1"; }
 base64 -d <<<"$APPLE_PROVISIONING_PROFILE" >"$profile"
+hides "$profile"
+base64 -d <<<"$APPLE_CERTIFICATE" >"$work/certificate.p12"
+# The system's own reads what a Mac exports.
+/usr/bin/openssl pkcs12 -in "$work/certificate.p12" -clcerts -nokeys -passin env:APPLE_CERTIFICATE_PASSWORD \
+  -out "$work/certificates.pem" 2>/dev/null || { echo "refused: APPLE_CERTIFICATE does not open with APPLE_CERTIFICATE_PASSWORD" >&2; exit 1; }
+hides "$work/certificates.pem"
 password=$(openssl rand -hex 24)
 security create-keychain -p "$password" "$keychain"
 security set-keychain-settings "$keychain"
@@ -75,16 +83,13 @@ searched=()
 while IFS= read -r line; do searched+=("$(sed 's/^ *"//; s/"$//' <<<"$line")"); done < <(security list-keychains -d user)
 security list-keychains -d user -s "$keychain" "${searched[@]}"
 
-security find-certificate -a -p -c "Developer ID Application: " "$keychain" >"$work/certificates.pem"
-python3 -I "$here/passkeys.py" hides "$work/certificates.pem" "$profile"
-
 # Those whose key is here too, and whose issuer this Mac trusts.
 at_hand=()
 while IFS= read -r line; do at_hand+=("$line"); done < <(security find-identity -v -p codesigning "$keychain" |
   sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) "Developer ID Application: .*/\1/p')
 signer=$(python3 -I "$here/passkeys.py" signer "$profile" "$work/certificates.pem" ${at_hand[@]+"${at_hand[@]}"})
 echo "the app is signed by the certificate $signer"
-[ -n "$image" ] || exit 0
+[ "$#" -eq 2 ] || exit 0
 
 base64 -d <<<"$APPLE_API_KEY" >"$work/notary.p8"
 sign() { codesign --sign "$signer" --keychain "$keychain" --force --timestamp "$@"; }

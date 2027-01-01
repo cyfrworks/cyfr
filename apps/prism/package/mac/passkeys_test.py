@@ -14,7 +14,10 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import unittest
+import urllib.parse
+import xml.sax.saxutils
 
 HERE = pathlib.Path(__file__).resolve().parent
 APP = json.loads((HERE.parents[1] / "shell" / "tauri.conf.json").read_text())["identifier"]
@@ -28,14 +31,16 @@ WANT = {
 
 
 NOW = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
-WHO = "Ada Lovelace & Søn 100%"
+# Invented, with all that a tool writes otherwise than it is.
+WHO = 'Zoë O\'Hara, "Søn" & 1/2%'
 
 
 def made(days, who=WHO):
     """A certificate that ends in so many days, with its key beside it, as PEM."""
     with tempfile.TemporaryDirectory() as folder:
         conf, key, one = (pathlib.Path(folder, name) for name in ("conf", "key", "one"))
-        conf.write_text(f"[req]\ndistinguished_name=of\nprompt=no\nutf8=yes\nstring_mask=utf8only\n[of]\nCN=Developer ID Application: {who} (ABCDE12345)\nOU=ABCDE12345\nO={who}\nC=US\n")
+        said = re.sub(r"([\\\\\"'#$])", r"\\\1", who)
+        conf.write_text(f"[req]\ndistinguished_name=of\nprompt=no\nutf8=yes\nstring_mask=utf8only\n[of]\nCN=Developer ID Application: {said} (ABCDE12345)\nOU=ABCDE12345\nO={said}\nC=US\n")
         ends = (NOW + datetime.timedelta(days=days)).strftime("%Y%m%d%H%M%SZ")
         subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-config", conf,
                         "-keyout", key, "-out", one, "-not_before", "20200101000000Z", "-not_after", ends], check=True, capture_output=True)
@@ -83,6 +88,9 @@ class Passkeys(unittest.TestCase):
     def asks(self, what, *files, of=(), **env):
         paths = []
         for nth, held in enumerate(files):
+            if isinstance(held, str):
+                paths.append(held)
+                continue
             path = self.at / str(nth)
             path.write_bytes(held if isinstance(held, bytes) else plistlib.dumps(held))
             paths.append(str(path))
@@ -158,33 +166,91 @@ class Passkeys(unittest.TestCase):
             status, _, told = self.asks("lasts", FOR_RELEASE="true", **stored)
             self.assertEqual((status, told), (1, "refused: APPLE_PROVISIONING_PROFILE is no profile in base64\n"))
 
+    def hidden(self, *files):
+        """A run's log as GitHub shows it, once these files were asked whose they are."""
+        status, said, why = self.asks("hides", *files, GITHUB_ACTIONS="true")
+        self.assertEqual((status, why), (0, ""))
+        lines = said.decode().splitlines()
+        self.assertTrue(lines and all(line.startswith("::add-mask::") for line in lines))
+        masks = [line.removeprefix("::add-mask::").replace("%0D", "\r").replace("%0A", "\n").replace("%25", "%") for line in lines]
+
+        def shown(text):
+            for mask in sorted(masks, key=len, reverse=True):
+                text = text.replace(mask, "***")
+            return text
+
+        return shown
+
     def test_a_runs_log_says_nothing_of_whose_they_are(self):
-        want = {WHO, f"Developer ID Application: {WHO} (ABCDE12345)"}
-        for files in ([NEW], [der(NEW)], [OLD + NEW], [sealed(profile())], [profile(DeveloperCertificates=[])]):
-            status, said, why = self.asks("hides", *files, GITHUB_ACTIONS="true")
-            hidden = {line.removeprefix("::add-mask::").replace("%25", "%") for line in said.decode().splitlines()}
-            self.assertEqual((status, hidden), (0, want if b"" not in files and files != [profile(DeveloperCertificates=[])] else {WHO}), why)
-        # Anywhere else this would be what says it.
+        by = ["openssl", "x509", "-noout", "-subject"]
+        # What the tools themselves make of it, and each way that Apple's have.
+        says = [subprocess.run([*by, *how], input=NEW, check=True, capture_output=True).stdout.decode() for how in (
+            [], ["-nameopt", "RFC2253"], ["-nameopt", "oneline"], ["-nameopt", "oneline,utf8,-esc_msb"], ["-nameopt", "multiline"], ["-nameopt", "compat"])]
+        says += [json.dumps({"name": WHO}), json.dumps({"name": WHO}, ensure_ascii=False), json.dumps({"at": WHO}).replace("/", "\\/")]
+        says += [plistlib.dumps(profile(DeveloperCertificates=[])).decode(), f"Authority=Developer ID Application: {WHO} (ABCDE12345)", f"{WHO}: no identity found"]
+        says += [urllib.parse.quote(f"/Users/it/{WHO}.app"), urllib.parse.quote_plus(WHO), urllib.parse.urlencode({"name": WHO}), WHO.encode().hex().upper()]
+        says += [unicodedata.normalize("NFD", WHO), xml.sax.saxutils.quoteattr(WHO), WHO.encode("ascii", "xmlcharrefreplace").decode()]
+        says += ["".join(c if c.isascii() else f"\\U{ord(c):04x}" for c in WHO.replace('"', '\\"'))]
+        says += ["".join(c if c.isascii() else "".join(f"\\{byte:03o}" for byte in c.encode()) for c in WHO)]
+        for files in ([NEW], [der(NEW)], [b"Bag Attributes\n    friendlyName: it\n" + OLD + b"between\n" + NEW], [sealed(profile())],
+                      [plistlib.dumps(profile(DeveloperCertificates=[]), fmt=plistlib.FMT_BINARY)], [NEW, sealed(profile())]):
+            shown = self.hidden(*files)
+            # A certificate that is printed has it in base64, wherever in three bytes it begins.
+            for before in range(3):
+                held = base64.b64encode(b"." * before + der(NEW)).decode()
+                # It stands there twice, as the certificate's name and as its maker's, and as its issuer's again.
+                self.assertEqual(shown(held).count("***"), 4)
+            for text in says:
+                self.assertNotRegex(shown(text), r"Zo|Hara|S(ø|\\|%|&#)|1.{1,3}2", text)
+        # Nobody else is hidden, nor the team or the app.
+        text = "CYFR of ABCDE12345: Ada Lovelace, O'Hara & Co, S/2"
+        self.assertEqual(shown(text), text)
+
+    def test_anywhere_else_it_is_not_said(self):
         self.assertEqual(self.asks("hides", NEW), (0, b"", ""))
 
+    def test_what_does_not_say_whose_it_is_ends_the_run(self):
+        nobody = subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", os.devnull, "-subj", "/C=US"],
+                                check=True, capture_output=True).stdout
+        for held in (b"", b"no certificate", der(NEW)[:-9], OLD.replace(b"M", b"!"), nobody, plistlib.dumps({}), plistlib.dumps({"TeamName": ""}), sealed(profile())[:900]):
+            for github in ("true", "false"):
+                status, said, why = self.asks("hides", held, GITHUB_ACTIONS=github)
+                self.assertEqual((status, said), (1, b""), held[:40])
+                self.assertIn("does not say whose it is", why)
+                self.assertNotIn("Hara", why)
+        # Nor does one that is good hide the other that is not.
+        self.assertEqual(self.asks("hides", NEW, b"", GITHUB_ACTIONS="true")[0], 1)
+
+    def test_a_release_hides_the_name_before_it_says_anything(self):
+        its = profile(DeveloperCertificates=[der(OLD)])
+        status, said, told = self.asks("lasts", FOR_RELEASE="true", GITHUB_ACTIONS="true", APPLE_PROVISIONING_PROFILE=base64.b64encode(sealed(its)).decode())
+        self.assertEqual(status, 1)
+        self.assertIn(f"::add-mask::{WHO.replace('%', '%25')}\n".encode(), said)
+        self.assertIn("runs out on", told)
+
     def test_no_refusal_says_whose_they_are(self):
-        name = WHO.split()[0]
+        name = "Hara"
         for asked in (self.asks("signer", profile(), OLD, of=[known(OLD)]), self.asks("signer", profile(), OLD + NEW),
-                      self.asks("has", {}, profile(), of=["ABCDE12345"]), self.asks("has", WANT, profile(), of=["OTHER12345"]),
+                      self.asks("has", {}, profile(), "ABCDE12345", der(NEW)), self.asks("has", WANT, profile(), "OTHER12345", der(NEW)),
                       self.asks("signer", profile(DeveloperCertificates=[der(OLD)]), OLD, of=[known(OLD)], FOR_RELEASE="true")):
             self.assertEqual(asked[0], 1)
             self.assertNotIn(name, asked[1].decode() + asked[2])
 
     def test_a_program_has_exactly_that(self):
         its = ["ABCDE12345"]
-        self.assertEqual(self.asks("has", WANT, profile(), of=its)[0], 0)
+        self.assertEqual(self.asks("has", WANT, profile(), its[0], der(NEW))[0], 0)
         for has in ({**WANT, "com.apple.security.get-task-allow": True}, {**WANT, DOMAINS: ["*"]}, {}):
-            self.assertIn("is given", self.asks("has", has, profile(), of=its)[2])
+            self.assertIn("is given", self.asks("has", has, profile(), its[0], der(NEW))[2])
 
     def test_it_is_of_the_team_whose_the_app_is(self):
-        status, _, why = self.asks("has", WANT, profile(), of=["OTHER12345"])
+        status, _, why = self.asks("has", WANT, profile(), "OTHER12345", der(NEW))
         self.assertEqual(status, 1)
         self.assertIn("is of the team ABCDE12345, and not of OTHER12345", why)
+
+    def test_it_is_for_the_certificate_that_signed_the_app(self):
+        for its, by in ((profile(), OLD), (profile(DeveloperCertificates=[]), NEW)):
+            status, _, why = self.asks("has", WANT, its, "ABCDE12345", der(by))
+            self.assertEqual((status, why), (1, "refused: the profile is for another certificate than the one that signed the app\n"))
 
     def test_the_site_is_the_one_whose_accounts_the_app_is_of(self):
         shell = (HERE.parents[1] / "shell/src/shell.rs").read_text()
