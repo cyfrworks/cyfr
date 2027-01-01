@@ -1157,6 +1157,87 @@ async fn a_computer_that_is_out_by_its_key_is_removed_like_any_other() {
     }
 }
 
+/// However a computer got its installation it keeps it as everything is replaced: it was
+/// let in at an address and told of it there, its person had come by it in a browser
+/// before, or it came by another since it was out.
+#[tokio::test]
+async fn a_computer_keeps_its_place_however_it_came_by_that() {
+    for how in ["told at an address", "a browser first", "another since"] {
+        let home = match how {
+            "another since" => home_with_a_device(true).await,
+            _ => home_with(None, everyone(), &[]),
+        };
+        let (mut account, mut by) = (alice(), peer(1));
+        match how {
+            "told at an address" => {
+                home.alice().await;
+                let let_in = home.lets_device_in(&alice()).await;
+                let listed = home.sanctum.devices().tunnel(&let_in.caller, by).await;
+                assert_eq!(listed, Ok(true));
+            }
+            "a browser first" => {
+                let token = home.sanctum.mint_setup_token().await.unwrap();
+                let people = home.sanctum.people().through(by);
+                let opened = people.setup(signed(&home, &alice()).await, &token).await;
+                opened.unwrap();
+                let come = home.greets_through(by, &alice(), None).await;
+                let Ok(Greeted::Waits(mut waits)) = come else {
+                    panic!("it waits for her")
+                };
+                home.confirms(&waits, &alice()).await.unwrap();
+                let settled = home.settled(&mut waits).await;
+                assert!(matches!(settled, Ok(Settled::LetIn(_))));
+            }
+            _ => {
+                account.log = account.replaced(true);
+                home.directory
+                    .serve(&account.identifier, account.log.clone());
+                let me = home.alice().await;
+                by = peer(2);
+                let (invitation, _) = invites(&home, &me).await;
+                is_out(home.greets_through(by, &account, None).await, KEY_GONE);
+                takes_back(&home, &me, &invitation).await;
+                assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
+            }
+        }
+        home.directory
+            .serve(&account.identifier, account.replaced(false));
+        home.alice().await;
+        assert_eq!(home.reach(&by).await, Reach::Kept, "{how}");
+    }
+}
+
+/// A new key that waits at the place of one that is let in takes nothing from that one.
+#[tokio::test]
+async fn a_key_that_waits_takes_no_place_from_one_that_is_let_in() {
+    let home = home_with_a_device(true).await;
+    let me = home.alice().await;
+    let newer = home.adds_device(alice(), "alice-recovery");
+    let come = home.greets_through(peer(1), &newer, None).await;
+    assert!(matches!(come, Ok(Greeted::Waits(_))));
+    let standing = Reach::Standing(person_of(&me));
+    assert_eq!(home.reach(&peer(1)).await, standing);
+}
+
+/// One that has no place at the link may ask to come back too, for as long as its own
+/// key is listed: only the passkey that had let it in was taken off.
+#[tokio::test]
+async fn a_computer_without_a_place_may_ask_to_come_back_by_its_key() {
+    let home = home_with(None, everyone(), &[]);
+    home.alice().await;
+    drop(home.lets_device_in(&alice()).await);
+    home.directory
+        .serve(&alice().identifier, alice().with_its_passkey_again());
+    let me = home.alice().await;
+    for state in ["key_gone", "removed"] {
+        let its = vec![(kid_of(&alice()), json!(state))];
+        assert_eq!(home.device_states(&me).await, its);
+        if state == "key_gone" {
+            home.removes_device(&me, &alice()).await;
+        }
+    }
+}
+
 /// Nobody of hers stands here any more, so the home hears that her account is closed
 /// as the next says hello there.
 #[tokio::test]
