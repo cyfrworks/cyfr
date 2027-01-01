@@ -106,6 +106,7 @@ test("on the Security page only what takes something away is done before the lin
     ["Refuse", "pairing.refuse", true],
     ["Remove", "pairing.remove", true],
     ["Remove", "pairing.remove", true],
+    ["Remove", "pairing.remove", true],
     ["Sign out", "session.end", true],
     ["Sign out", "session.revoke", true],
     ["Sign out everywhere else", "session.revoke_others", true],
