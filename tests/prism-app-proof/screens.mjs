@@ -131,6 +131,8 @@ export async function wayland({ root, ada, text }) {
         const over = Number(await text(root(`cat ${said} 2>/dev/null | grep -c 'xdg_surface[@#][0-9]*\\.get_popup(' || true`)));
         return [...came.map((id) => names.get(id)), ...Array.from({ length: over }, () => "prism: something open over its window")];
       },
+      /** What the app itself said, without what its library says for `windows`, and whether it runs. */
+      log: () => text(root(`pgrep -a -x prism || echo 'the app is gone'; grep -v '^\\[' ${said} | tail -40; tail -4 ${said}`)),
     },
   };
 }

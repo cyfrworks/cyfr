@@ -242,6 +242,26 @@ async function canvasOf(appearance: Appearance, load: CanvasOptions["load"], wor
 }
 const words = (element: Page, name: string) => element.classed(name).map((part) => part.textContent);
 
+test("whoever lets others follow is told so at the bar's menu, and a thread of one's own has no such key", async () => {
+  const theirs = await canvas([]);
+  const follows = theirs.root.classed("cv-follow")[0] as Page;
+  const [summary] = (theirs.root.classed("cv-more")[0] as Page).tagged("summary") as [Page];
+  assert.deepEqual([follows.hidden, summary.getAttribute("title"), summary.textContent, summary.hasAttribute("data-followed")], [false, "Zoom and follow", "More", false]);
+  const [key] = follows.tagged("input") as [Page];
+  key.checked = true;
+  key.dispatch("change");
+  assert.deepEqual([summary.hasAttribute("data-followed"), summary.getAttribute("aria-description")], [true, "Others follow where you look"]);
+  key.checked = false;
+  key.dispatch("change");
+  assert.deepEqual([summary.hasAttribute("data-followed"), summary.getAttribute("aria-description")], [false, null]);
+  // The menu is the last of the bar, after all that the bar holds.
+  const bar = theirs.root.classed("cv-bar")[0] as Page;
+  assert.equal(bar.children.at(-1), theirs.root.classed("cv-more")[0]);
+
+  const own = await canvas([], { shared: false });
+  assert.deepEqual([(own.root.classed("cv-follow")[0] as Page).hidden, (own.root.classed("cv-more")[0] as Page).tagged("summary")[0]?.getAttribute("title")], [true, "Zoom"]);
+});
+
 test("each structured node is real elements at the rectangle its home resolved, and a painted one is reached through the outline", async () => {
   const nodes = [
     view("plan", { box: { title: "Plan", text: "Three steps", tone: "good" } }, at(40, 40, 320, 200)),

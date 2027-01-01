@@ -158,7 +158,7 @@ export function servers(ground: Ground, page: Page): () => void {
         shows(form);
         edits(form);
       };
-      const meta = el("span", { class: "setting-meta" });
+      const meta = el("div", { class: "setting-meta" });
       const tells = (stands: Stands) => {
         const { state, count } = stands;
         const status = state === "connected" ? pill("Connected", "good") : isComing(stands) ? pill("Connecting") : pill("Failing", "bad");

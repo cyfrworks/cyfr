@@ -6,6 +6,7 @@
 // environment, which the tests replace with canned material. The service
 // worker keeps the pages for a visit with no network.
 
+import {isOfThisBuild, showChanged} from "./build_mark.js"
 import {passkeys} from "./ceremony.js"
 import * as device from "./pages/device.js"
 import * as devices from "./pages/devices.js"
@@ -62,6 +63,7 @@ document.addEventListener("click", (event) => {
   env.navigate(link.href)
 })
 
-PAGES[document.body.dataset.page]?.run(document, env)
+if (isOfThisBuild(document)) PAGES[document.body.dataset.page]?.run(document, env)
+else showChanged(document, () => window.location.reload())
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", {scope: "./"}).catch(() => {})

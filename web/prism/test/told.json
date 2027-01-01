@@ -1,0 +1,1023 @@
+{
+  "engine": "WebKitGTK 2.52.6, asked as a screen reader asks (AT-SPI)",
+  "cases": [
+    {
+      "name": "block-span",
+      "html": "<div><span>SAYS</span></div>",
+      "told": true
+    },
+    {
+      "name": "flex-span",
+      "html": "<div style=\"display:flex\"><span>SAYS</span></div>",
+      "told": false
+    },
+    {
+      "name": "flex-span-two",
+      "html": "<div style=\"display:flex\"><span>SAYSa</span><span>SAYSb</span></div>",
+      "told": false
+    },
+    {
+      "name": "grid-span",
+      "html": "<div style=\"display:grid\"><span>SAYS</span></div>",
+      "told": false
+    },
+    {
+      "name": "inlineflex-span",
+      "html": "<div style=\"display:inline-flex\"><span>SAYS</span></div>",
+      "told": true,
+      "held": true
+    },
+    {
+      "name": "flex-text",
+      "html": "<div style=\"display:flex\">SAYS</div>",
+      "told": true
+    },
+    {
+      "name": "flex-div",
+      "html": "<div style=\"display:flex\"><div>SAYS</div></div>",
+      "told": true
+    },
+    {
+      "name": "flex-span-class",
+      "html": "<div style=\"display:flex\"><span class=\"x\" id=\"y\">SAYS</span></div>",
+      "told": false
+    },
+    {
+      "name": "flex-span-title",
+      "html": "<div style=\"display:flex\"><span title=\"t\">SAYS</span></div>",
+      "told": true
+    },
+    {
+      "name": "flex-span-role",
+      "html": "<div style=\"display:flex\"><span role=\"text\">SAYS</span></div>",
+      "told": true
+    },
+    {
+      "name": "flex-span-rolenone",
+      "html": "<div style=\"display:flex\"><span role=\"none\">SAYS</span></div>",
+      "told": false
+    },
+    {
+      "name": "flex-span-span",
+      "html": "<div style=\"display:flex\"><span><span>SAYS</span></span></div>",
+      "told": false
+    },
+    {
+      "name": "flex-span-mixed",
+      "html": "<div style=\"display:flex\"><span>SAYSa <strong>SAYSb</strong></span></div>",
+      "told": false
+    },
+    {
+      "name": "flex-span-strong",
+      "html": "<div style=\"display:flex\"><span><strong>SAYS</strong></span></div>",
+      "told": false
+    },
+    {
+      "name": "span-is-flex",
+      "html": "<div><span style=\"display:flex\">SAYS</span></div>",
+      "told": true
+    },
+    {
+      "name": "span-is-grid",
+      "html": "<div><span style=\"display:grid\">SAYS</span></div>",
+      "told": true
+    },
+    {
+      "name": "span-is-block",
+      "html": "<div><span style=\"display:block\">SAYS</span></div>",
+      "told": false
+    },
+    {
+      "name": "span-is-inlineblock",
+      "html": "<div><span style=\"display:inline-block\">SAYS</span></div>",
+      "told": true
+    },
+    {
+      "name": "span-is-inlineflex",
+      "html": "<div><span style=\"display:inline-flex\">SAYS</span></div>",
+      "told": true
+    },
+    {
+      "name": "span-abs",
+      "html": "<div style=\"position:relative;height:20px\"><span style=\"position:absolute\">SAYS</span></div>",
+      "told": false
+    },
+    {
+      "name": "span-float",
+      "html": "<div><span style=\"float:left\">SAYS</span></div>",
+      "told": false
+    },
+    {
+      "name": "flex-span-contents",
+      "html": "<div style=\"display:flex\"><span style=\"display:contents\">SAYS</span></div>",
+      "told": true
+    },
+    {
+      "name": "button-flex-span",
+      "html": "<button style=\"display:flex\"><span>SAYS</span></button>",
+      "told": true
+    },
+    {
+      "name": "button-span",
+      "html": "<button><span>SAYS</span></button>",
+      "told": true
+    },
+    {
+      "name": "label-flex-span",
+      "html": "<label style=\"display:flex\"><span>SAYS</span><input></label>",
+      "told": true
+    },
+    {
+      "name": "p-flex-span",
+      "html": "<p style=\"display:flex\"><span>SAYS</span></p>",
+      "told": true
+    },
+    {
+      "name": "li-flex-span",
+      "html": "<ul><li style=\"display:flex\"><span>SAYS</span></li></ul>",
+      "told": true
+    },
+    {
+      "name": "a-flex-span",
+      "html": "<a href=\"#\" style=\"display:flex\"><span>SAYS</span></a>",
+      "told": true
+    },
+    {
+      "name": "status-flex-span",
+      "html": "<div role=\"status\" style=\"display:flex\"><span>SAYS</span></div>",
+      "told": false
+    },
+    {
+      "name": "summary-flex-span",
+      "html": "<details><summary style=\"display:flex\"><span>SAYS</span></summary>x</details>",
+      "told": true
+    },
+    {
+      "name": "h2-flex-span",
+      "html": "<h2 style=\"display:flex\"><span>SAYS</span></h2>",
+      "told": true
+    },
+    {
+      "name": "dd-flex-span",
+      "html": "<dl><dt>t</dt><dd style=\"display:flex\"><span>SAYS</span></dd></dl>",
+      "told": false
+    },
+    {
+      "name": "td-flex-span",
+      "html": "<table><tr><td style=\"display:flex\"><span>SAYS</span></td></tr></table>",
+      "told": false
+    },
+    {
+      "name": "flex-p",
+      "html": "<div style=\"display:flex\"><p>SAYS</p></div>",
+      "told": true
+    },
+    {
+      "name": "flex-small",
+      "html": "<div style=\"display:flex\"><small>SAYS</small></div>",
+      "told": true
+    },
+    {
+      "name": "flex-strong",
+      "html": "<div style=\"display:flex\"><strong>SAYS</strong></div>",
+      "told": true
+    },
+    {
+      "name": "flex-em",
+      "html": "<div style=\"display:flex\"><em>SAYS</em></div>",
+      "told": true
+    },
+    {
+      "name": "flex-b",
+      "html": "<div style=\"display:flex\"><b>SAYS</b></div>",
+      "told": true
+    },
+    {
+      "name": "flex-i",
+      "html": "<div style=\"display:flex\"><i>SAYS</i></div>",
+      "told": true
+    },
+    {
+      "name": "flex-time",
+      "html": "<div style=\"display:flex\"><time>SAYS</time></div>",
+      "told": true
+    },
+    {
+      "name": "flex-code",
+      "html": "<div style=\"display:flex\"><code>SAYS</code></div>",
+      "told": true
+    },
+    {
+      "name": "flex-a",
+      "html": "<div style=\"display:flex\"><a>SAYS</a></div>",
+      "told": true
+    },
+    {
+      "name": "flex-label",
+      "html": "<div style=\"display:flex\"><label>SAYS</label></div>",
+      "told": true
+    },
+    {
+      "name": "flex-abbr",
+      "html": "<div style=\"display:flex\"><abbr>SAYS</abbr></div>",
+      "told": true
+    },
+    {
+      "name": "flex-mark",
+      "html": "<div style=\"display:flex\"><mark>SAYS</mark></div>",
+      "told": true
+    },
+    {
+      "name": "flex-u",
+      "html": "<div style=\"display:flex\"><u>SAYS</u></div>",
+      "told": true
+    },
+    {
+      "name": "flex-s",
+      "html": "<div style=\"display:flex\"><s>SAYS</s></div>",
+      "told": true
+    },
+    {
+      "name": "flex-kbd",
+      "html": "<div style=\"display:flex\"><kbd>SAYS</kbd></div>",
+      "told": true
+    },
+    {
+      "name": "flex-bdi",
+      "html": "<div style=\"display:flex\"><bdi>SAYS</bdi></div>",
+      "told": true
+    },
+    {
+      "name": "flex-cite",
+      "html": "<div style=\"display:flex\"><cite>SAYS</cite></div>",
+      "told": true
+    },
+    {
+      "name": "flex-q",
+      "html": "<div style=\"display:flex\"><q>SAYS</q></div>",
+      "told": true
+    },
+    {
+      "name": "flex-output",
+      "html": "<div style=\"display:flex\"><output>SAYS</output></div>",
+      "told": true
+    },
+    {
+      "name": "flex-data",
+      "html": "<div style=\"display:flex\"><data>SAYS</data></div>",
+      "told": true
+    },
+    {
+      "name": "flex-var",
+      "html": "<div style=\"display:flex\"><var>SAYS</var></div>",
+      "told": true
+    },
+    {
+      "name": "flex-samp",
+      "html": "<div style=\"display:flex\"><samp>SAYS</samp></div>",
+      "told": true
+    },
+    {
+      "name": "flex-sub",
+      "html": "<div style=\"display:flex\"><sub>SAYS</sub></div>",
+      "told": true
+    },
+    {
+      "name": "flex-sup",
+      "html": "<div style=\"display:flex\"><sup>SAYS</sup></div>",
+      "told": true
+    },
+    {
+      "name": "flex-dfn",
+      "html": "<div style=\"display:flex\"><dfn>SAYS</dfn></div>",
+      "told": true
+    },
+    {
+      "name": "flex-del",
+      "html": "<div style=\"display:flex\"><del>SAYS</del></div>",
+      "told": true
+    },
+    {
+      "name": "flex-ins",
+      "html": "<div style=\"display:flex\"><ins>SAYS</ins></div>",
+      "told": true
+    },
+    {
+      "name": "flex-font",
+      "html": "<div style=\"display:flex\"><font>SAYS</font></div>",
+      "told": true
+    },
+    {
+      "name": "flex-bdo",
+      "html": "<div style=\"display:flex\"><bdo>SAYS</bdo></div>",
+      "told": true
+    },
+    {
+      "name": "flex-big",
+      "html": "<div style=\"display:flex\"><big>SAYS</big></div>",
+      "told": true
+    },
+    {
+      "name": "flex-tt",
+      "html": "<div style=\"display:flex\"><tt>SAYS</tt></div>",
+      "told": true
+    },
+    {
+      "name": "flex-strike",
+      "html": "<div style=\"display:flex\"><strike>SAYS</strike></div>",
+      "told": true
+    },
+    {
+      "name": "flex-nobr",
+      "html": "<div style=\"display:flex\"><nobr>SAYS</nobr></div>",
+      "told": true
+    },
+    {
+      "name": "flex-h3",
+      "html": "<div style=\"display:flex\"><h3>SAYS</h3></div>",
+      "told": true
+    },
+    {
+      "name": "flex-li",
+      "html": "<div style=\"display:flex\"><li>SAYS</li></div>",
+      "told": true
+    },
+    {
+      "name": "flex-dt",
+      "html": "<div style=\"display:flex\"><dt>SAYS</dt></div>",
+      "told": true
+    },
+    {
+      "name": "flex-dd",
+      "html": "<div style=\"display:flex\"><dd>SAYS</dd></div>",
+      "told": true
+    },
+    {
+      "name": "flex-pre",
+      "html": "<div style=\"display:flex\"><pre>SAYS</pre></div>",
+      "told": true
+    },
+    {
+      "name": "flex-address",
+      "html": "<div style=\"display:flex\"><address>SAYS</address></div>",
+      "told": true
+    },
+    {
+      "name": "flex-blockquote",
+      "html": "<div style=\"display:flex\"><blockquote>SAYS</blockquote></div>",
+      "told": true
+    },
+    {
+      "name": "button-span-flex-span",
+      "html": "<button><span style=\"display:flex\"><span>SAYS</span></span></button>",
+      "told": true
+    },
+    {
+      "name": "button-deep",
+      "html": "<button><span style=\"display:flex\"><span style=\"display:flex\"><span>SAYS</span></span></span></button>",
+      "told": true
+    },
+    {
+      "name": "a-deep",
+      "html": "<a href=\"#\"><div style=\"display:flex\"><span>SAYS</span></div></a>",
+      "told": true
+    },
+    {
+      "name": "h2-deep",
+      "html": "<h2><div style=\"display:flex\"><span>SAYS</span></div></h2>",
+      "told": true
+    },
+    {
+      "name": "li-deep",
+      "html": "<ul><li><div style=\"display:flex\"><span>SAYS</span></div></li></ul>",
+      "told": true
+    },
+    {
+      "name": "li-deeper",
+      "html": "<ul><li><div><div style=\"display:flex\"><span>SAYS</span></div></div></li></ul>",
+      "told": true
+    },
+    {
+      "name": "p-span-flex",
+      "html": "<p><span style=\"display:flex\"><span>SAYS</span></span></p>",
+      "told": true
+    },
+    {
+      "name": "label-deep",
+      "html": "<label><span style=\"display:flex\"><span>SAYS</span></span><input></label>",
+      "told": true
+    },
+    {
+      "name": "label-noinput",
+      "html": "<label style=\"display:flex\"><span>SAYS</span></label>",
+      "told": false
+    },
+    {
+      "name": "summary-deep",
+      "html": "<details open><summary><div style=\"display:flex\"><span>SAYS</span></div></summary>x</details>",
+      "told": true
+    },
+    {
+      "name": "rolebutton",
+      "html": "<div role=\"button\" tabindex=\"0\" style=\"display:flex\"><span>SAYS</span></div>",
+      "told": true
+    },
+    {
+      "name": "rolelink",
+      "html": "<div role=\"link\" tabindex=\"0\" style=\"display:flex\"><span>SAYS</span></div>",
+      "told": true
+    },
+    {
+      "name": "roleoption",
+      "html": "<div role=\"listbox\"><div role=\"option\" style=\"display:flex\"><span>SAYS</span></div></div>",
+      "told": true
+    },
+    {
+      "name": "roletab",
+      "html": "<div role=\"tablist\"><div role=\"tab\" style=\"display:flex\"><span>SAYS</span></div></div>",
+      "told": true
+    },
+    {
+      "name": "rolemenuitem",
+      "html": "<div role=\"menu\"><div role=\"menuitem\" style=\"display:flex\"><span>SAYS</span></div></div>",
+      "told": true
+    },
+    {
+      "name": "rolelistitem",
+      "html": "<div role=\"list\"><div role=\"listitem\" style=\"display:flex\"><span>SAYS</span></div></div>",
+      "told": true
+    },
+    {
+      "name": "rolerow",
+      "html": "<div role=\"table\"><div role=\"row\"><div role=\"cell\" style=\"display:flex\"><span>SAYS</span></div></div></div>",
+      "told": true
+    },
+    {
+      "name": "rolealert",
+      "html": "<div role=\"alert\" style=\"display:flex\"><span>SAYS</span></div>",
+      "told": false
+    },
+    {
+      "name": "rolegroup",
+      "html": "<div role=\"group\" style=\"display:flex\"><span>SAYS</span></div>",
+      "told": true,
+      "held": true
+    },
+    {
+      "name": "roleheading",
+      "html": "<div role=\"heading\" aria-level=\"2\" style=\"display:flex\"><span>SAYS</span></div>",
+      "told": true
+    },
+    {
+      "name": "roleimg-label",
+      "html": "<div style=\"display:flex\"><span role=\"img\" aria-label=\"SAYS\"></span></div>",
+      "told": true
+    },
+    {
+      "name": "span-arialabel",
+      "html": "<div style=\"display:flex\"><span aria-label=\"x\">SAYS</span></div>",
+      "told": true
+    },
+    {
+      "name": "span-tabindex",
+      "html": "<div style=\"display:flex\"><span tabindex=\"0\">SAYS</span></div>",
+      "told": true,
+      "held": true
+    },
+    {
+      "name": "span-onclick",
+      "html": "<div style=\"display:flex\"><span onclick=\"1\">SAYS</span></div>",
+      "told": false
+    },
+    {
+      "name": "span-arialive",
+      "html": "<div style=\"display:flex\"><span aria-live=\"polite\">SAYS</span></div>",
+      "told": true,
+      "held": true
+    },
+    {
+      "name": "span-rolestatus",
+      "html": "<div style=\"display:flex\"><span role=\"status\">SAYS</span></div>",
+      "told": true
+    },
+    {
+      "name": "span-lang",
+      "html": "<div style=\"display:flex\"><span lang=\"en\">SAYS</span></div>",
+      "told": false
+    },
+    {
+      "name": "span-dir",
+      "html": "<div style=\"display:flex\"><span dir=\"auto\">SAYS</span></div>",
+      "told": false
+    },
+    {
+      "name": "span-translate",
+      "html": "<div style=\"display:flex\"><span translate=\"no\">SAYS</span></div>",
+      "told": false
+    },
+    {
+      "name": "span-data",
+      "html": "<div style=\"display:flex\"><span data-x=\"1\">SAYS</span></div>",
+      "told": false
+    },
+    {
+      "name": "span-hidden-sibling",
+      "html": "<div style=\"display:flex\"><span aria-hidden=\"true\">x</span><span>SAYS</span></div>",
+      "told": false
+    },
+    {
+      "name": "span-flowroot",
+      "html": "<div><span style=\"display:flow-root\">SAYS</span></div>",
+      "told": false
+    },
+    {
+      "name": "span-listitem",
+      "html": "<div><span style=\"display:list-item\">SAYS</span></div>",
+      "told": false
+    },
+    {
+      "name": "span-table",
+      "html": "<div><span style=\"display:table\">SAYS</span></div>",
+      "told": true
+    },
+    {
+      "name": "span-tablecell",
+      "html": "<div><span style=\"display:table-cell\">SAYS</span></div>",
+      "told": true
+    },
+    {
+      "name": "span-inlinegrid",
+      "html": "<div><span style=\"display:inline-grid\">SAYS</span></div>",
+      "told": true
+    },
+    {
+      "name": "span-fixed",
+      "html": "<div><span style=\"position:fixed;top:0\">SAYS</span></div>",
+      "told": false
+    },
+    {
+      "name": "span-sticky",
+      "html": "<div><span style=\"position:sticky;top:0\">SAYS</span></div>",
+      "told": true
+    },
+    {
+      "name": "span-relative",
+      "html": "<div><span style=\"position:relative\">SAYS</span></div>",
+      "told": true
+    },
+    {
+      "name": "flexitem-span-flex",
+      "html": "<div style=\"display:flex\"><span style=\"display:flex\">SAYS</span></div>",
+      "told": true
+    },
+    {
+      "name": "flexitem-span-inlineblock",
+      "html": "<div style=\"display:flex\"><span style=\"display:inline-block\">SAYS</span></div>",
+      "told": false
+    },
+    {
+      "name": "flexitem-span-inlineflex",
+      "html": "<div style=\"display:flex\"><span style=\"display:inline-flex\">SAYS</span></div>",
+      "told": true
+    },
+    {
+      "name": "flexitem-span-grid",
+      "html": "<div style=\"display:flex\"><span style=\"display:grid\">SAYS</span></div>",
+      "told": true
+    },
+    {
+      "name": "griditem-span-flex-span",
+      "html": "<div style=\"display:grid\"><span style=\"display:flex\"><span>SAYS</span></span></div>",
+      "told": false
+    },
+    {
+      "name": "span-flex-children",
+      "html": "<div><span style=\"display:flex\"><strong>SAYSa</strong><span>SAYSb</span><small>SAYSc</small></span></div>",
+      "told": false
+    },
+    {
+      "name": "span-grid-children",
+      "html": "<div><span style=\"display:grid\"><strong>SAYSa</strong><span>SAYSb</span></span></div>",
+      "told": false
+    },
+    {
+      "name": "th-flex-span",
+      "html": "<table><tr><th style=\"display:flex\"><span>SAYS</span></th></tr></table>",
+      "told": false
+    },
+    {
+      "name": "td-div-flex-span",
+      "html": "<table><tr><td><div style=\"display:flex\"><span>SAYS</span></div></td></tr></table>",
+      "told": false
+    },
+    {
+      "name": "dt-flex-span",
+      "html": "<dl><dt style=\"display:flex\"><span>SAYS</span></dt><dd>d</dd></dl>",
+      "told": false
+    },
+    {
+      "name": "figcaption-flex-span",
+      "html": "<figure><figcaption style=\"display:flex\"><span>SAYS</span></figcaption></figure>",
+      "told": false
+    },
+    {
+      "name": "legend-flex-span",
+      "html": "<fieldset><legend style=\"display:flex\"><span>SAYS</span></legend></fieldset>",
+      "told": true
+    },
+    {
+      "name": "header-flex-span",
+      "html": "<header style=\"display:flex\"><span>SAYS</span></header>",
+      "told": false
+    },
+    {
+      "name": "section-flex-span",
+      "html": "<article style=\"display:flex\"><span>SAYS</span></article>",
+      "told": false
+    },
+    {
+      "name": "nav-flex-span",
+      "html": "<nav style=\"display:flex\"><span>SAYS</span></nav>",
+      "told": false
+    },
+    {
+      "name": "dialog-flex-span",
+      "html": "<dialog open style=\"display:flex\"><span>SAYS</span></dialog>",
+      "told": true,
+      "held": true
+    },
+    {
+      "name": "form-flex-span",
+      "html": "<form style=\"display:flex\"><span>SAYS</span></form>",
+      "told": false
+    },
+    {
+      "name": "output-flex-span",
+      "html": "<output style=\"display:flex\"><span>SAYS</span></output>",
+      "told": true,
+      "held": true
+    },
+    {
+      "name": "blockquote-flex-span",
+      "html": "<blockquote style=\"display:flex\"><span>SAYS</span></blockquote>",
+      "told": false
+    },
+    {
+      "name": "pre-flex-span",
+      "html": "<pre style=\"display:flex\"><span>SAYS</span></pre>",
+      "told": true
+    },
+    {
+      "name": "flex-div-span-inline",
+      "html": "<div style=\"display:flex\"><div><span>SAYS</span></div></div>",
+      "told": true
+    },
+    {
+      "name": "flex-custom",
+      "html": "<div style=\"display:flex\"><x-y>SAYS</x-y></div>",
+      "told": true
+    },
+    {
+      "name": "flex-span-br",
+      "html": "<div style=\"display:flex\"><span>SAYSa<br>SAYSb</span></div>",
+      "told": false
+    },
+    {
+      "name": "flex-span-img",
+      "html": "<div style=\"display:flex\"><span><img alt=\"SAYS\" src=\"data:,\"></span></div>",
+      "told": true
+    },
+    {
+      "name": "flex-span-button",
+      "html": "<div style=\"display:flex\"><span><button>SAYS</button></span></div>",
+      "told": true
+    },
+    {
+      "name": "flex-span-a",
+      "html": "<div style=\"display:flex\"><span><a href=\"#\">SAYS</a></span></div>",
+      "told": true
+    },
+    {
+      "name": "flex-span-input",
+      "html": "<div style=\"display:flex\"><span><input aria-label=\"SAYS\"></span></div>",
+      "told": true
+    },
+    {
+      "name": "in-span-div",
+      "html": "<div style=\"display:flex\"><span><div>SAYS</div></span></div>",
+      "told": true
+    },
+    {
+      "name": "in-span-p",
+      "html": "<div style=\"display:flex\"><span><p>SAYS</p></span></div>",
+      "told": true
+    },
+    {
+      "name": "in-span-inlineflex",
+      "html": "<div style=\"display:flex\"><span><span style=\"display:inline-flex\">SAYS</span></span></div>",
+      "told": true
+    },
+    {
+      "name": "in-span-flex",
+      "html": "<div style=\"display:flex\"><span><span style=\"display:flex\">SAYS</span></span></div>",
+      "told": true
+    },
+    {
+      "name": "in-span-inlineblock",
+      "html": "<div style=\"display:flex\"><span><span style=\"display:inline-block\">SAYS</span></span></div>",
+      "told": false
+    },
+    {
+      "name": "in-span-small",
+      "html": "<div style=\"display:flex\"><span><small>SAYS</small></span></div>",
+      "told": false
+    },
+    {
+      "name": "in-span-time",
+      "html": "<div style=\"display:flex\"><span><time>SAYS</time></span></div>",
+      "told": true
+    },
+    {
+      "name": "in-span-code",
+      "html": "<div style=\"display:flex\"><span><code>SAYS</code></span></div>",
+      "told": true
+    },
+    {
+      "name": "in-span-em",
+      "html": "<div style=\"display:flex\"><span><em>SAYS</em></span></div>",
+      "told": false
+    },
+    {
+      "name": "in-span-b",
+      "html": "<div style=\"display:flex\"><span><b>SAYS</b></span></div>",
+      "told": false
+    },
+    {
+      "name": "in-span-mixed-code",
+      "html": "<div style=\"display:flex\"><span>SAYSa <code>SAYSb</code></span></div>",
+      "told": false
+    },
+    {
+      "name": "in-span-inlineflex-span",
+      "html": "<div style=\"display:flex\"><span><span style=\"display:inline-flex\"><span>SAYS</span></span></span></div>",
+      "told": false
+    },
+    {
+      "name": "in-span-inlineflex-mixed",
+      "html": "<div style=\"display:flex\"><span><span style=\"display:inline-flex\"><span style=\"display:inline-flex\">SAYSa</span>SAYSb</span></span></div>",
+      "told": true
+    },
+    {
+      "name": "inlineflex-span-mixed",
+      "html": "<div><span style=\"display:inline-flex\"><span style=\"display:inline-flex\">SAYSa</span>SAYSb<span>SAYSc</span></span></div>",
+      "told": true,
+      "held": true
+    },
+    {
+      "name": "row-in-spans",
+      "html": "<div style=\"display:flex\"><div style=\"display:flex;flex-direction:column\"><strong>SAYSa</strong><span><span style=\"display:inline-flex\"><span style=\"display:inline-flex\">SAYSb</span><span>SAYSc</span><span>SAYSd</span></span></span></div><button>Show</button></div>",
+      "told": false
+    },
+    {
+      "name": "row-words-in-span",
+      "html": "<div style=\"display:flex\"><div style=\"display:flex;flex-direction:column\"><strong>SAYSa</strong><span>SAYSb</span></div></div>",
+      "told": false
+    },
+    {
+      "name": "row-setting-in-span",
+      "html": "<div style=\"display:flex\"><div style=\"display:flex;flex-direction:column\"><strong>SAYSa</strong><span><span style=\"display:inline-flex\"><span style=\"display:inline-flex\">SAYSb</span>SAYSc</span></span></div></div>",
+      "told": true
+    },
+    {
+      "name": "row-in-divs",
+      "html": "<div style=\"display:flex\"><div style=\"display:flex;flex-direction:column\"><strong>SAYSa</strong><div><div style=\"display:inline-flex\"><span style=\"display:inline-flex\">SAYSb</span><div>SAYSc</div><div>SAYSd</div></div></div></div><button>Show</button></div>",
+      "told": true
+    },
+    {
+      "name": "row-setting-in-div",
+      "html": "<div style=\"display:flex\"><div style=\"display:flex;flex-direction:column\"><strong>SAYSa</strong><div><div style=\"display:inline-flex\"><span style=\"display:inline-flex\">SAYSb</span>SAYSc</div></div></div></div>",
+      "told": true
+    },
+    {
+      "name": "row-words-in-div",
+      "html": "<div style=\"display:flex\"><div style=\"display:flex;flex-direction:column\"><strong>SAYSa</strong><div>SAYSb</div></div></div>",
+      "told": true
+    },
+    {
+      "name": "count-in-span",
+      "html": "<header style=\"display:flex\"><div style=\"display:inline-flex\"><svg width=\"10\" height=\"10\" aria-hidden=\"true\"></svg><span>SAYS</span></div></header>",
+      "told": false
+    },
+    {
+      "name": "count-in-div",
+      "html": "<header style=\"display:flex\"><div style=\"display:inline-flex\"><svg width=\"10\" height=\"10\" aria-hidden=\"true\"></svg><div>SAYS</div></div></header>",
+      "told": true
+    },
+    {
+      "name": "strip-in-spans",
+      "html": "<div><div style=\"position:absolute;display:flex\"><span>SAYSa</span><span>SAYSb</span></div></div>",
+      "told": false
+    },
+    {
+      "name": "strip-in-divs",
+      "html": "<div><div style=\"position:absolute;display:flex\"><div>SAYSa</div><div>SAYSb</div></div></div>",
+      "told": true
+    },
+    {
+      "name": "home-row-in-spans",
+      "html": "<div><span style=\"display:flex\"><span aria-hidden=\"true\">PX</span><span style=\"display:flex;flex-direction:column\"><strong>SAYSa</strong><span>SAYSb</span></span></span><span style=\"display:flex\"><span aria-hidden=\"true\">o</span><span>SAYSc</span><span>SAYSd</span></span></div>",
+      "told": false
+    },
+    {
+      "name": "home-row-in-divs",
+      "html": "<div><div style=\"display:flex\"><span aria-hidden=\"true\">PX</span><div style=\"display:flex;flex-direction:column\"><strong>SAYSa</strong><div>SAYSb</div></div></div><div style=\"display:flex\"><span aria-hidden=\"true\">o</span><div>SAYSc</div><div>SAYSd</div></div></div>",
+      "told": true
+    },
+    {
+      "name": "label-grid-span",
+      "html": "<label style=\"display:grid\"><span>SAYS</span><input></label>",
+      "told": true
+    },
+    {
+      "name": "label-grid-span-small",
+      "html": "<label style=\"display:grid\"><input type=\"checkbox\"><span>SAYSa</span><small>SAYSb</small></label>",
+      "told": true
+    },
+    {
+      "name": "label-span-select",
+      "html": "<label style=\"display:grid\"><span>SAYS</span><span style=\"display:grid\"><select><option>x</option></select></span></label>",
+      "told": true
+    },
+    {
+      "name": "fieldset-legend",
+      "html": "<fieldset><legend>SAYSa</legend><span style=\"display:grid\"><select><option>x</option></select><span style=\"display:flex\"><span role=\"status\">SAYSb</span><button>Try again</button></span></span></fieldset>",
+      "told": true
+    },
+    {
+      "name": "status-span-inline",
+      "html": "<div><span role=\"status\">SAYS</span></div>",
+      "told": true
+    },
+    {
+      "name": "flex-status-span",
+      "html": "<div style=\"display:flex\"><span role=\"status\">SAYS</span><button>x</button></div>",
+      "told": true
+    },
+    {
+      "name": "p-flex-strong-span",
+      "html": "<p style=\"display:flex\"><strong>SAYSa</strong> SAYSb<span>SAYSc</span></p>",
+      "told": true
+    },
+    {
+      "name": "div-flex-div-inline-span",
+      "html": "<div style=\"display:flex\"><div><span>SAYSa</span> <span>SAYSb</span></div></div>",
+      "told": true
+    },
+    {
+      "name": "span-block-in-p",
+      "html": "<p><span style=\"display:block\">SAYS</span></p>",
+      "told": true
+    },
+    {
+      "name": "span-block-in-li",
+      "html": "<ul><li><span style=\"display:block\">SAYS</span></li></ul>",
+      "told": true
+    },
+    {
+      "name": "span-block-in-button",
+      "html": "<button><span style=\"display:block\">SAYS</span></button>",
+      "told": true
+    },
+    {
+      "name": "summary-flex-spans",
+      "html": "<details><summary style=\"display:flex\"><svg width=\"10\" height=\"10\" aria-hidden=\"true\"></svg><span style=\"position:absolute\">SAYS</span></summary>x</details>",
+      "told": true
+    },
+    {
+      "name": "div-span-unseen",
+      "html": "<div><span style=\"position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)\">SAYS</span></div>",
+      "told": false
+    },
+    {
+      "name": "li-data-by",
+      "html": "<ol><li style=\"display:grid\"><span>SAYSa</span><div>SAYSb</div></li></ol>",
+      "told": true
+    },
+    {
+      "name": "p-status-flex-span",
+      "html": "<p role=\"status\" style=\"display:flex\"><span>SAYS</span></p>",
+      "told": false
+    },
+    {
+      "name": "p-alert-flex-span",
+      "html": "<p role=\"alert\" style=\"display:flex\"><span>SAYS</span></p>",
+      "told": false
+    },
+    {
+      "name": "p-status-flex-bdi-em",
+      "html": "<p role=\"status\" style=\"display:flex\"><bdi>SAYSa</bdi><em>SAYSb</em></p>",
+      "told": true
+    },
+    {
+      "name": "li-status-flex-span",
+      "html": "<ul><li role=\"status\" style=\"display:flex\"><span>SAYS</span></li></ul>",
+      "told": false
+    },
+    {
+      "name": "h2-none-flex-span",
+      "html": "<h2 role=\"none\" style=\"display:flex\"><span>SAYS</span></h2>",
+      "told": false
+    },
+    {
+      "name": "row-setting-bdi",
+      "html": "<div style=\"display:flex\"><div style=\"display:flex;flex-direction:column\"><strong>SAYSa</strong><div><span style=\"display:inline-flex\"><span style=\"display:inline-flex\">SAYSb</span><bdi>SAYSc</bdi>SAYSd</span></div></div></div>",
+      "told": true
+    },
+    {
+      "name": "div-bdi-inline",
+      "html": "<div><bdi>SAYSa</bdi> to <bdi>SAYSb</bdi></div>",
+      "told": true
+    },
+    {
+      "name": "pre-span-block",
+      "html": "<pre><span style=\"display:block\">SAYSa</span><span style=\"display:block\">SAYSb</span></pre>",
+      "told": true
+    },
+    {
+      "name": "div-span-block-two",
+      "html": "<div><span style=\"display:block\">SAYSa</span><span style=\"display:block\">SAYSb</span></div>",
+      "told": false
+    },
+    {
+      "name": "home-row-in-p",
+      "html": "<div><p style=\"display:flex;flex-direction:column\"><span style=\"display:flex\"><span aria-hidden=\"true\">PX</span><span style=\"display:flex;flex-direction:column\"><strong>SAYSa</strong><small>SAYSb</small></span></span><span style=\"display:flex\"><span aria-hidden=\"true\">o</span><span>SAYSc</span><span>SAYSd</span></span></p></div>",
+      "told": true
+    },
+    {
+      "name": "home-row-in-group",
+      "html": "<div><div role=\"group\" style=\"display:flex;flex-direction:column\"><span style=\"display:flex\"><span aria-hidden=\"true\">PX</span><span style=\"display:flex;flex-direction:column\"><strong>SAYSa</strong><small>SAYSb</small></span></span><span style=\"display:flex\"><span aria-hidden=\"true\">o</span><span>SAYSc</span><span>SAYSd</span></span></div></div>",
+      "told": true,
+      "held": true
+    },
+    {
+      "name": "status-p",
+      "html": "<div role=\"status\"><p>SAYS</p></div>",
+      "told": true
+    },
+    {
+      "name": "status-flex-p",
+      "html": "<div role=\"status\"><div style=\"display:flex\"><svg width=\"10\" height=\"10\" aria-hidden=\"true\"></svg><p>SAYS</p></div></div>",
+      "told": true
+    },
+    {
+      "name": "status-chip-small",
+      "html": "<div role=\"status\" style=\"display:flex\"><span aria-hidden=\"true\">PX</span><span style=\"display:flex;flex-direction:column\"><strong>SAYSa</strong><small>SAYSb</small></span></div>",
+      "told": true
+    },
+    {
+      "name": "dd-div",
+      "html": "<dl><dt>t</dt><dd style=\"display:flex\"><div>SAYS</div></dd></dl>",
+      "told": true
+    },
+    {
+      "name": "strong-span-inline",
+      "html": "<div style=\"display:flex;flex-direction:column\"><strong><span>SAYS</span></strong></div>",
+      "told": true
+    },
+    {
+      "name": "flex-strong-span-block",
+      "html": "<div style=\"display:flex;flex-direction:column\"><strong style=\"display:flex\"><span>SAYS</span></strong></div>",
+      "told": false
+    },
+    {
+      "name": "label-check-flex-span",
+      "html": "<label style=\"display:flex\"><input type=\"checkbox\"><span>SAYS</span></label>",
+      "told": true
+    },
+    {
+      "name": "label-for-flex-span",
+      "html": "<label for=\"x1\" style=\"display:flex\"><span>SAYS</span></label><input id=\"x1\">",
+      "told": true
+    },
+    {
+      "name": "button-span-unseen",
+      "html": "<button><svg width=\"10\" height=\"10\" aria-hidden=\"true\"></svg><span style=\"position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)\">SAYS</span></button>",
+      "told": true
+    },
+    {
+      "name": "a-nohref-flex-span",
+      "html": "<a style=\"display:flex\"><span>SAYS</span></a>",
+      "told": false
+    },
+    {
+      "name": "time-block-in-span",
+      "html": "<div style=\"display:flex\"><span>SAYSa <time>SAYSb</time></span></div>",
+      "told": false
+    },
+    {
+      "name": "flex-div-mixed",
+      "html": "<div style=\"display:flex\"><div>SAYSa <span>SAYSb</span> <b>SAYSc</b></div></div>",
+      "told": true
+    }
+  ]
+}

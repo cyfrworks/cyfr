@@ -551,9 +551,6 @@ test("the list says what there is to know of a home in one sentence, keeps the r
     const [card] = form().all.filter((made) => made.getAttribute("class") === "cyfr") as [FakeElement];
     const [stands] = card.all.filter((made) => made.getAttribute("class") === "stands") as [FakeElement];
     assert.match(stands.textContent, sees, row.name);
-    // As with what went wrong, no `span`: a row without a key is read by what stands in it.
-    const sentence = stands.all.find((made) => made.tagName === "small" && made.getAttribute("class") === null);
-    assert.ok(sentence && stands.textContent.startsWith(sentence.textContent) && sees.test(stands.textContent), row.name);
     // It is named by where it is, as a person looks for it, and never by a scheme.
     assert.match(card.textContent, new RegExp(`^H?${row.name}${new URL(row.origin).host}`), row.name);
     // What the app goes on trying turns, and says so in words beside it.
@@ -568,6 +565,9 @@ test("the list says what there is to know of a home in one sentence, keeps the r
     // The whole row is the key for the first thing there is to do about it, and what else there is stands under it: one that can only be waited for has no key.
     const [first, ...others] = does;
     const whole = card.all.filter((made) => made.getAttribute("class") === "opens");
+    // How it stands is laid out in a row. A key is named by all that is in it, and takes only a `span` there. A row that is no key has it in a `div`: a screen reader on Linux is told nothing of a `span` that is laid out as a block.
+    const words = [stands, ...stands.children.filter((made): made is FakeElement => typeof made !== "string" && made.getAttribute("aria-hidden") === null && made.getAttribute("role") === null)];
+    assert.deepEqual([...new Set(words.map((made) => made.tagName))], [first ? "span" : "div"], row.name);
     assert.deepEqual(whole.map((made) => [made.tagName, made.all.find((part) => part.getAttribute("class") === "does")?.textContent]), [[first ? "button" : "div", first]], row.name);
     assert.deepEqual(card.all.filter((made) => made.tagName === "button" && made.getAttribute("class") === "quiet").map((made) => made.textContent), others, row.name);
     const acts = (label: string) => (label === "Ask again" ? { add: { address: row.origin } } : label === "Open again" || label === "Open" ? { show: { home: row.home } } : { browse: { home: row.home } });

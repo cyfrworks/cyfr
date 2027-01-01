@@ -6,6 +6,8 @@ use std::io::{BufRead as _, BufReader, ErrorKind};
 use std::net::{TcpListener, UdpSocket};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::{Child, Command, Stdio, exit, id};
+#[cfg(target_os = "macos")]
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -37,6 +39,10 @@ const TRIES: &[Try] = &[
     (
         "CYFR's menu comes for a press and for no page's word",
         no_menu_but_for_a_press,
+    ),
+    (
+        "no menu comes for a press from before its person left",
+        no_menu_for_who_left,
     ),
     (
         "what CYFR asks waits for no menu that is open",
@@ -77,6 +83,8 @@ const TRIES: &[Try] = &[
         "no menu of the window's lies over what CYFR asks",
         no_menu_of_the_window,
     ),
+    #[cfg(target_os = "macos")]
+    ("whoever quits in the Dock is asked first", no_end_unasked),
     #[cfg(windows)]
     (
         "a window goes as its page ends by itself",
@@ -110,8 +118,16 @@ pub fn main() {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let ended = closed_at_once();
+        let ended = ends_at_once("close");
         failed += u32::from(!says_how("the program ends as its window is closed", ended));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let ended = ends_at_once("quit");
+        failed += u32::from(!says_how(
+            "the program ends as it is quit in the Dock",
+            ended,
+        ));
     }
     exit(i32::from(failed > 0));
 }
@@ -149,6 +165,8 @@ fn run(tries: fn(&AppHandle)) -> ! {
     });
     app.run(|app, event| match event {
         RunEvent::ExitRequested { api, .. } => api.prevent_exit(),
+        // It was not the try that ended it.
+        RunEvent::Exit => exit(1),
         RunEvent::WindowEvent {
             event: WindowEvent::Destroyed,
             ..
@@ -360,6 +378,25 @@ fn no_menu_but_for_a_press(app: &AppHandle) {
     }
     types_elsewhere(app, |_| ());
     none_comes("its person is at another program");
+}
+
+/// They press, go to another program, and are back by no press in the window,
+/// while that press would still count.
+fn no_menu_for_who_left(app: &AppHandle) {
+    open(app, MAIN);
+    press(app, MAIN);
+    types_elsewhere(app, |_| ());
+    there(app, |app| {
+        let main = app.get_webview_window(MAIN).expect("it is open");
+        main.set_focus().expect("it comes to the front");
+    });
+    let before = on_screen(id());
+    sleep(NEVER / 4);
+    asks_for_the_menu(app);
+    sleep(NEVER);
+    assert_eq!(since(&before), [""; 0]);
+    press(app, MAIN);
+    until("the menu", || !since(&before).is_empty());
 }
 
 /// The person goes to another program and types there, once this one `does`
@@ -781,16 +818,31 @@ fn no_window_without_a_page(app: &AppHandle) {
     });
 }
 
-/// The program itself, whose first window is closed before its page is there.
+#[cfg(target_os = "macos")]
+fn no_end_unasked(app: &AppHandle) {
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+    extern "C" fn goes_on() -> bool {
+        ASKED.fetch_add(1, Ordering::Relaxed);
+        false
+    }
+    open(app, MAIN);
+    there(app, |_| prism_platform::quits(goes_on));
+    hand(&["quit", &id().to_string()]);
+    until("it is asked", || ASKED.load(Ordering::Relaxed) == 1);
+    sleep(NEVER);
+}
+
+/// The program itself, whose first window is there and not yet its page, as
+/// `does` has it end.
 #[cfg(not(target_os = "linux"))]
-fn closed_at_once() -> bool {
+fn ends_at_once(does: &str) -> bool {
     let its = Command::new(env!("CARGO_BIN_EXE_prism")).spawn();
     let its = its.expect("the program starts");
     let id = its.id();
     until("its window", || {
         on_screen(id).iter().any(|window| window.contains("CYFR"))
     });
-    hand(&["close", &id.to_string()]);
+    hand(&[does, &id.to_string()]);
     let ended = ends(its, COMES);
     if ended != Some(0) {
         eprintln!("it ended with {ended:?}");

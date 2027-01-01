@@ -3,12 +3,14 @@
 
 // Builds the account pages into dist/, which is tracked: one script, its
 // service worker, six pages and a stylesheet, which an account service serves
-// at /account/*. A home serves none of them.
+// at /account/*. A home serves none of them. Every file has the build's mark in
+// it, by which a page tells the script of another (src/build_mark.js).
 //
 //   node build.mjs           writes dist/
 //   node build.mjs --check   writes nothing, and fails where dist/ is not what
 //                            src/ builds to
 
+import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,7 +23,9 @@ const DIST = at("dist");
 
 const BANNER = `// SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs.`;
+// Built from web/account/src by web/account/build.mjs: @build`;
+/** What stands in the source for the build's mark. */
+const MARK = "@build";
 
 /** Of a wire's vectors, which are far more than a page needs, the build takes the limits. */
 const LIMITS = {
@@ -54,7 +58,11 @@ const built = async () => {
     write: false,
     plugins: [LIMITS],
   });
-  return new Map(outputFiles.map(({ path, contents }) => [basename(path), Buffer.from(contents)]));
+  const files = outputFiles.map(({ path, text }) => [basename(path), text]).sort(([one], [other]) => (one < other ? -1 : 1));
+  const unmarked = files.filter(([, text]) => !text.includes(MARK));
+  if (unmarked.length > 0) throw new Error(`no mark of the build in ${unmarked.map(([name]) => name).join(", ")}`);
+  const digest = createHash("sha256").update(JSON.stringify(files)).digest("hex").slice(0, 16);
+  return new Map(files.map(([name, text]) => [name, Buffer.from(text.replaceAll(MARK, digest))]));
 };
 
 /** What of dist/ is not `files`: one that differs, is not there, or is no file of the build. */
