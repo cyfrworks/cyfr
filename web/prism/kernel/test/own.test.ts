@@ -80,7 +80,7 @@ async function shown(answers: Record<string, Json> = {}, may = () => true, says:
     home.greet();
     answered = 1;
   };
-  return { home, cuts, returns, forms, page, pass, rows, press, button, answer, showing, status: () => (forms.status as unknown as FakeElement).textContent };
+  return { home, calls, cuts, returns, forms, page, pass, rows, press, button, answer, showing, status: () => (forms.status as unknown as FakeElement).textContent };
 }
 
 test("the page says who acts for its person and how each stands, every page of it, with what may be done about each", async () => {
@@ -762,4 +762,34 @@ test("what is paused is read again with the rest once the page is back in reach"
   assert.doesNotMatch(page.textContent,/may be out of date/);
   const stale = ["Morning review","Weather report"].filter(word => page.textContent.includes(word));
   assert.deepEqual(stale,[]);
+});
+
+test("what its person always allows stands on the page as soon as a card of theirs ends with that, on whichever screen, and the keyboard stays where it is", async () => {
+  let current: Json[] = [];
+  const { page, home, calls, answer, button, pass } = await shown({}, () => true, ({ op }) => (op === "system.answers" ? { answers: { answers: current, more: false } } : undefined));
+  const nothing = () => page.textContent.includes("Nothing: you are asked each time.");
+  const asked = () => home.sent.filter(({ op }) => op === "system.answers").length;
+  const at = () => (globalThis.document as unknown as { activeElement: FakeElement | null }).activeElement;
+  const key = button("Sign out everywhere else") ?? page.querySelectorAll("button")[0]!;
+  key.focus();
+  const before = asked();
+  const card = { card: "card_01a09fee-045b-770b-b745-a62792bb8701", revision: 2, kind: "line", title: "Send a request?", facts: [], verdicts: [] };
+  // Any other end changes nothing of what is always allowed.
+  for (const end of [{ state: "settled", verdict: "allow_once" }, { state: "settled", verdict: "deny" }, { state: "expired" }]) calls.heard({ ...card, ...end } as never);
+  await answer();
+  assert.deepEqual([asked(), nothing()], [before, true]);
+  current = [...ANSWERS];
+  calls.heard({ ...card, state: "settled", verdict: "allow_always" } as never);
+  await answer();
+  assert.equal(nothing(), false);
+  assert.match(page.textContent, /always allowed: /);
+  assert.equal(at(), key);
+  // Once the page is closed nobody reads for it.
+  pass();
+  button("Close").click();
+  await settle();
+  const then = asked();
+  calls.heard({ ...card, state: "settled", verdict: "allow_always" } as never);
+  await answer();
+  assert.equal(asked(), then);
 });

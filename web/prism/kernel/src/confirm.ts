@@ -90,6 +90,8 @@ export class Confirmations implements Home {
   readonly #anew: (card: string) => void;
   /** Who waits here to hear whether a card is signed, by the card. */
   readonly #waits = new Map<string, (signed: boolean) => void>();
+  /** Whoever reads what stands for its person, as the Security page does: each reads it again at this. */
+  readonly #readers = new Set<() => void>();
   /** What each call on its way hears of the cards: one may be over before the call it was raised for is answered. */
   readonly #hears = new Set<Heard>();
   /** The cards that wait for an answer, each as the stream last told it. */
@@ -189,7 +191,8 @@ export class Confirmations implements Home {
    * Reads the projection `stream` of its person's own until `end` is called: `heard` is told that it said something, and
    * `lost` that it says nothing for now. Where it was the socket that went, it goes on with the next one. Where it ended it is
    * read again from its start: at once where the home began again or something was missed, and otherwise in a while, or as
-   * `again` is called.
+   * `again` is called. What its person always allows is none of any projection's: where a card of theirs ends with that, on
+   * whichever of their screens, `heard` is told as well.
    */
   follows(stream: string, { heard, lost }: { heard(): void; lost(): void }): { again(): void; end(): void } {
     const sync = this.#sync;
@@ -213,9 +216,12 @@ export class Confirmations implements Home {
       }, 16);
     };
     read();
+    const again = () => (held === undefined ? read() : heard());
+    this.#readers.add(again);
     return {
-      again: () => (held === undefined ? read() : heard()),
-      end() {
+      again,
+      end: () => {
+        this.#readers.delete(again);
         clearTimeout(later);
         if (held !== undefined) sync.unsub(held);
       },
@@ -400,6 +406,7 @@ export class Confirmations implements Home {
       return this.#note(item);
     }
     this.#open.delete(card);
+    if (state === "settled" && verdict === "allow_always") for (const again of [...this.#readers]) again();
     // The cards that wait are told first, each as waiting. The first that is told as over says that all of them were: a call that was kept as the reading began, for a card that is not among them, is kept for nothing. One kept since is for a card raised since, which may be told only after this.
     if (!this.#listed) {
       this.#listed = true;
