@@ -205,6 +205,62 @@ async fn a_home_tells_its_own_user_where_it_is_at_and_what_goes_on() {
     assert_eq!(asked(&at, b"roster\n").await, as_said("closing"));
 }
 
+/// The home's devices have a while to say that they have the new link, and whoever
+/// asked is answered after it.
+#[tokio::test]
+async fn whoever_moves_the_link_waits_for_a_device_that_says_nothing() {
+    const ORIGIN: &str = "https://home.example";
+    let place = Place::new("waits");
+    let at = place.0.join("admin.sock");
+    let opening = arca::testkit::opening(&arca::testkit::clock());
+    let root = Scope::root(Handle::current());
+    let view = Arc::new(View::new(opening.store.clone(), root.clone()));
+    let sanctum = AllowGate::default().sanctum(Parts {
+        directory: Arc::new(Directory::holding(&[&alice()])),
+        ways: sanctum::Opened {
+            app: prima::identity::grammar::Home::parse("https://cyfr.run"),
+            ..sanctum::Opened::default()
+        },
+        ..Parts::default()
+    });
+    let people = sanctum.people();
+    let token = sanctum.mint_setup_token().await.unwrap();
+    let asked_of_her = people.challenge(ORIGIN).await.unwrap();
+    let answer = SignInAnswer {
+        signed: alice().passkey_signs(&asked_of_her.request),
+        origin: ORIGIN.to_owned(),
+        ingress: Ingress::HomeSocket,
+    };
+    let session = people.setup(answer, &token).await.unwrap().token;
+    let caller = people.session(&session, ORIGIN, Ingress::HomeSocket).await;
+    let her = caller.unwrap().person();
+    let device = alice().at_device(1);
+    sanctum::testing::has_device(&sanctum, her, &device, "admitted").await;
+    let port = std::num::NonZeroU16::new(4000).unwrap();
+    let link = sanctum.link();
+    let _channel = link.channel_open(port, "tcold").await.unwrap();
+    let (_notes, notices) = watch::channel(None);
+    let (_gives_up, given_up) = watch::channel(GivenUp::default());
+    view.opens(sanctum.link(), notices, given_up);
+    let socket = Socket::bind(&at).ok().unwrap();
+    root.effect(
+        "admin",
+        Box::pin(async move { match socket.serve(view).await {} }),
+    );
+
+    let ways = sanctum.ways();
+    let mut changed = ways.changed();
+    changed.borrow_and_update();
+    let nothing_else = async {
+        changed.changed().await.unwrap();
+        // From here on the time passes as soon as nothing is left to be done.
+        tokio::time::pause();
+    };
+    let (told, ()) = tokio::join!(asked(&at, b"link-moves tcnew\n"), nothing_else);
+    let moved = json!({ "told": 0, "later": 0, "by_hand": 1 }).to_string();
+    assert_eq!(told, moved);
+}
+
 /// A line for each consumer, once: with how many, since when, why, what that
 /// leaves undone and how the records are read. One that was tried again and given
 /// up on again is news.

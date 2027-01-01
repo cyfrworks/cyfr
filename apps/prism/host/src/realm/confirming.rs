@@ -28,7 +28,7 @@ use prima::identity::grammar::Home;
 use prima::identity::sign_in::{LIFETIME_MS, PasskeyAnswer, Purpose, Request, fragment};
 use prima::link::is_private_host;
 
-use super::{Act, Homes};
+use super::{Act, Enrolled, Homes};
 use crate::links::{AttemptId, Return};
 use crate::outside::{Millis, Now, Steady};
 use crate::passkeys::{Ask, Given, Ungiven};
@@ -72,6 +72,20 @@ enum Stage {
     Opened,
     /// It is signed, and on its way to the home, which has not answered yet.
     Signed,
+}
+
+impl Enrolled {
+    /// Where its person is told that it is: as a browser has it, but while it
+    /// waits for their passkey as they sign for it, by the way that is in use. The
+    /// account's page says that one, and they compare the two.
+    pub(super) fn is_told_at(&self) -> Home {
+        if !matches!(self.note, Some(Note::Waits { .. })) {
+            return self.routes.shown().clone();
+        }
+        // A page that is open already goes by what it was opened with.
+        let asked = self.confirms.as_ref().map(|it| it.request.audience.clone());
+        asked.unwrap_or_else(|| self.routes.by().home())
+    }
 }
 
 impl Homes {

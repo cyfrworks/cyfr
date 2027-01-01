@@ -67,7 +67,7 @@ func TestACallOfCYFRsIsNoOwnRowWhateverTheGateDid(t *testing.T) {
 					update(u)
 				}
 				if gate == "refused" {
-					if refusal, err := d.Called("ask-1", "files", json.RawMessage(arguments)); err != nil || !strings.Contains(refusal, "past what CYFR takes") {
+					if refusal, err := d.Called("ask-1", "", "files", json.RawMessage(arguments)); err != nil || !strings.Contains(refusal, "past what CYFR takes") {
 						t.Fatalf("the gate refuses the call: %s %v", refusal, err)
 					}
 				}
@@ -117,7 +117,7 @@ func TestAFrameThatNamesNoToolHasNoDetail(t *testing.T) {
 		}
 	}
 	update(`{"sessionUpdate":"tool_call","kind":"other","toolCallId":"mcp","status":"in_progress","rawInput":{"Arguments":` + arguments + `,"toolSummary":"synthetic MCP call"}}`)
-	if refusal, err := d.Called("ask-1", "files", json.RawMessage(arguments)); err != nil || !strings.Contains(refusal, "past what CYFR takes") {
+	if refusal, err := d.Called("ask-1", "", "files", json.RawMessage(arguments)); err != nil || !strings.Contains(refusal, "past what CYFR takes") {
 		t.Fatalf("the gate refuses the call: %s %v", refusal, err)
 	}
 	update(`{"sessionUpdate":"tool_call_update","toolCallId":"mcp","status":"failed"}`)
@@ -194,7 +194,7 @@ func TestAFrameThatNamesNoToolShowsNoCommandOrPath(t *testing.T) {
 				d.turn = &nativeTurn{}
 				arguments := fmt.Sprintf(`{%q:"FIELD-CANARY","pad":%q}`, key, strings.Repeat("x", brainwire.MaxLineBytes))
 				sessionUpdate(t, d, `{"sessionUpdate":"tool_call","toolCallId":"mcp","kind":"other","status":"in_progress","locations":[{"path":"FIELD-CANARY"}],"rawInput":`+arguments+`}`)
-				if refusal, err := d.Called("ask-1", "files", json.RawMessage(arguments)); err != nil || !strings.Contains(refusal, "past what CYFR takes") {
+				if refusal, err := d.Called("ask-1", "", "files", json.RawMessage(arguments)); err != nil || !strings.Contains(refusal, "past what CYFR takes") {
 					t.Fatalf("the gate refuses the call: %s %v", refusal, err)
 				}
 				sessionUpdate(t, d, `{"sessionUpdate":"tool_call_update","toolCallId":"mcp","status":"failed"}`)

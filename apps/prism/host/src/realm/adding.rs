@@ -167,8 +167,25 @@ impl Homes {
         let before = self.kept.clone();
         change(&mut self.kept);
         if self.kept != before {
-            acts.push(Act::Keep(Box::new(self.kept.clone())));
+            self.writes(acts);
         }
+    }
+
+    fn writes(&mut self, acts: &mut Vec<Act>) {
+        self.writes.0 += 1;
+        acts.push(Act::Keep(Box::new(self.kept.clone())));
+    }
+
+    /// The write by which the next start finds what is kept now: one that is done,
+    /// one that is on its way, or the next where the last could not be done.
+    pub(super) fn is_written_by(&self) -> u64 {
+        let (handed, told) = self.writes;
+        handed + u64::from(handed == told && self.unkept.is_some())
+    }
+
+    /// Whether the next start finds what that `write` was to keep.
+    pub(super) fn is_written(&self, write: u64) -> bool {
+        self.unkept.is_none() && write <= self.writes.1
     }
 
     /// Whether what was last to be kept could be written. Where it could not
@@ -176,7 +193,11 @@ impl Homes {
     pub fn was_kept(&mut self, is_kept: bool, now: Now) -> Vec<Act> {
         let is_known = self.unkept.is_some();
         self.unkept = (!is_kept).then(|| now.steady + KEEP_AGAIN_MS);
-        if is_kept || is_known {
+        self.writes.1 = self.writes.0.min(self.writes.1 + 1);
+        if is_kept {
+            return self.says_what_it_has();
+        }
+        if is_known {
             return Vec::new();
         }
         self.says_first(Notice::NotKept, now)
@@ -186,7 +207,7 @@ impl Homes {
     pub(super) fn keeps_again(&mut self, now: Now, acts: &mut Vec<Act>) {
         if let Some(at) = self.unkept.as_mut().filter(|at| now.steady >= **at) {
             *at = now.steady + KEEP_AGAIN_MS;
-            acts.push(Act::Keep(Box::new(self.kept.clone())));
+            self.writes(acts);
         }
     }
 
@@ -815,8 +836,8 @@ impl Homes {
         let row = |(at, it): (usize, &super::Enrolled)| HomeRow {
             home: it.home.as_str().to_owned(),
             name: it.name.clone(),
-            origin: it.routes.shown().as_str().to_owned(),
-            by_link: is_private_host(it.routes.shown().host()),
+            origin: it.is_told_at().as_str().to_owned(),
+            by_link: is_private_host(it.is_told_at().host()),
             state: (!self.unopened).then(|| self.state_of(at)),
             note: it.note.clone().or_else(|| {
                 let is_given_up = self.is_given_up(&it.home);
@@ -829,12 +850,17 @@ impl Homes {
         let going = |it: &Adding| {
             let at = it.home().and_then(|home| self.at(home));
             let enrolled = at.map(|at| &self.homes[at]);
+            let waits = matches!(it.told, Some(Note::Waits { .. }));
+            let origin = enrolled.filter(|_| waits).map(|it| it.is_told_at());
+            let origin = origin.filter(|at| it.home() != Some(at));
             Box::new(Going {
                 home: it.home().map(|home| home.as_str().to_owned()),
                 name: enrolled
                     .map(|it| it.name.clone())
                     .or_else(|| it.home().map(called)),
-                by_link: it.home().is_none_or(|it| is_private_host(it.host())),
+                by_link: (origin.as_ref().or(it.home()))
+                    .is_none_or(|it| is_private_host(it.host())),
+                origin: origin.map(|it| it.as_str().to_owned()),
                 invited: it.invited,
                 note: it.told.clone(),
             })

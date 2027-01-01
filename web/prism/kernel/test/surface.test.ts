@@ -635,7 +635,7 @@ test("of a CYFR that is reached by a private link no browser is offered, and no 
     shows({ t: "page", page: { page: "homes", homes: [{ ...row, note }] } }, null);
     const [is] = Object.keys(note ?? {});
     const [card] = form().all.filter((made) => made.getAttribute("class") === "cyfr") as [FakeElement];
-    assert.match(card.textContent, /^CCYFRPrivate link/, is);
+    assert.match(card.textContent, /^CCYFRPrivate link …nxcp/, is);
     assert.ok(!keys().some((label) => /browser/i.test(label)), is);
     assert.doesNotMatch(card.textContent.replace(/“.*”/, ""), /browser|localhost/i, is);
     // It is found there by its code all the same, wherever it is not let in.
@@ -649,8 +649,15 @@ test("of a CYFR that is reached by a private link no browser is offered, and no 
   shows({ t: "page", page: vectors.pages.find(({ why }: Json) => why === "one that an invitation by its private link leads to, where nobody answers: it may have been used").page }, null);
   assert.match(form().textContent, /Couldn’t connect\. The invitation may have been used\.Trying again….*An invitation works once\. Ask for a new link, or whether that CYFR is running\./);
 
+  // One that is at an address too is named by the way that is signed for, as the account's page names it.
+  const both = vectors.pages.find(({ why }: Json) => String(why).startsWith("one of a home that is at an address, and has the device wait by its private link")).page;
+  shows({ t: "page", page: both }, null);
+  assert.match(form().textContent, /^Waiting to be let inHHarbourPrivate link …nxcpThis computer’s code/);
+  shows({ t: "page", page: { ...both, adding: undefined } }, null);
+  assert.match((form().all.find((made) => made.getAttribute("class") === "cyfr") as FakeElement).textContent, /^HHarbourPrivate link …nxcp/);
+
   let token = shows({ t: "page", page }, null);
-  assert.match(form().textContent, /^Waiting to be let inCCYFRPrivate linkThis computer’s code7f3a 09c4 e1b2 55d8Let this computer in with your passkey\. It opens here then\.DetailsIt says: “This computer is new here\. Confirm with your passkey, on this device, to let it in\.”Confirm with your passkeyCancelClose/);
+  assert.match(form().textContent, /^Waiting to be let inCCYFRPrivate link …nxcpThis computer’s code7f3a 09c4 e1b2 55d8Let this computer in with your passkey\. It opens here then\.DetailsIt says: “This computer is new here\. Confirm with your passkey, on this device, to let it in\.”Confirm with your passkeyCancelClose/);
   wait(GUARD_MS);
   button("Cancel").click();
   await settle();
@@ -680,7 +687,7 @@ test("over the system's own window the page says which CYFR lets in which comput
     ["one that says what the system asks a passkey for", `Let this computer in?CYFRcarol.exampleCode7f3a 09c4 e1b2 55d8${then}`],
     // Of an address that has no room the end is there: what is before it may say anything.
     ["the same of one in the list, at a long address, which its person had removed this device at", `Let this removed computer back in?CYFR…ody-else-whose-name-is-as-long-as-this.example:8443Code7f3a 09c4 e1b2 55d8${then}`],
-    ["the same of one that is reached by a private link", `Let this computer in?CYFR“CYFR”, by its private linkCode7f3a 09c4 e1b2 55d8${then}`],
+    ["the same of one that is reached by a private link", `Let this computer in?CYFRPrivate link …nxcpCode7f3a 09c4 e1b2 55d8${then}`],
   ] as const) {
     shows({ t: "page", page: of(why) }, null);
     assert.equal(form().textContent, sees, why);

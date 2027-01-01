@@ -444,6 +444,10 @@ impl FakeHome {
                 self.heard.push(own.hex());
                 vec![FromHome::Listed(self.lists)]
             }
+            FromDevice::HasWays(at) => {
+                self.heard.push(at.to_string());
+                Vec::new()
+            }
             FromDevice::Connect { .. } | FromDevice::Capabilities(_) => {
                 panic!("this host says none of it")
             }

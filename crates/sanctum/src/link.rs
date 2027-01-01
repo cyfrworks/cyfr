@@ -819,7 +819,7 @@ pub enum Knock {
 
 /// How many of the computers that are let in have the home's new link, get it
 /// when they next come by another address of the home's, and need it by hand.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Moved {
     pub told: usize,
     pub later: usize,
@@ -867,8 +867,8 @@ impl Link {
     }
 
     /// Tells the home's devices that its tunnel is about to be at `address`, before
-    /// the one there is ends, and says how many heard it. None where there is no
-    /// link yet, or none leads there.
+    /// the one there is ends, and says how many say that they have that
+    /// (`Devices::has_ways`). None where there is no link yet, or none leads there.
     pub async fn moves(&self, address: &str) -> Result<Option<Moved>, Refusal> {
         let core = self.core.clone();
         let address = address.to_owned();
@@ -879,27 +879,32 @@ impl Link {
             };
             core.link.state().moves_to = Some(link);
             let told = core.told_in(tx)?;
-            let (rows, mut moved) = (core.rows(tx), Moved::default());
+            let (rows, mut let_in) = (core.rows(tx), Vec::new());
             for person in everyone(&rows)?.iter().filter(|person| person.admitted) {
-                for device in rows.devices_of(person.id)? {
-                    let of = match device.state {
-                        DeviceState::Admitted if core.connections.has(&device.kid) => {
-                            &mut moved.told
-                        }
-                        DeviceState::Admitted if !told.addresses.is_empty() => &mut moved.later,
-                        DeviceState::Admitted => &mut moved.by_hand,
-                        DeviceState::Waiting | DeviceState::Removed => continue,
-                    };
-                    *of += 1;
-                }
+                let devices = rows.devices_of(person.id)?.into_iter();
+                let devices = devices.filter(|device| device.state == DeviceState::Admitted);
+                let_in.extend(devices.map(|device| device.kid));
             }
-            Ok::<_, Refusal>(Some(moved))
+            Ok::<_, Refusal>(Some((told, let_in)))
         });
         let moved = moved.await;
         if moved.is_err() {
             self.state().moves_to = None;
         }
-        moved
+        let Some((ways, let_in)) = moved? else {
+            return Ok(None);
+        };
+        let told = self.core.connections.have_ways(&let_in, ways.at).await;
+        let others = let_in.len() - told;
+        let (later, by_hand) = match ways.addresses.is_empty() {
+            true => (0, others),
+            false => (others, 0),
+        };
+        Ok(Some(Moved {
+            told,
+            later,
+            by_hand,
+        }))
     }
 }
 

@@ -177,6 +177,11 @@ pub struct Going {
     pub home: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Where it has the device wait, where that is another address of its than
+    /// `home`: its person signs for that one, and is told of it on the account's
+    /// page too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
     /// As in a home's row.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub by_link: bool,
