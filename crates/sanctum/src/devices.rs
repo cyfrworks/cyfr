@@ -272,18 +272,20 @@ impl Connections {
         });
     }
 
+    /// Whether the device `kid` is connected.
+    pub(crate) fn has(&self, kid: &Digest) -> bool {
+        let held = lock(&self.held);
+        held.iter()
+            .any(|it| it.kid == *kid && !it.going.revoked.is_cancelled())
+    }
+
     /// How many of the devices `kids` say that they have the home's ways of `at`,
     /// once each of them that is connected does, or `ANSWERS_WITHIN` is over.
     pub(crate) async fn have_ways(&self, kids: &[Digest], at: u64) -> usize {
-        let is_connected = |kid: &Digest| {
-            let held = lock(&self.held);
-            held.iter()
-                .any(|it| it.kid == *kid && !it.going.revoked.is_cancelled())
-        };
         let mut ways = self.ways.subscribe();
         let all = ways.wait_for(|ways| {
             kids.iter()
-                .all(|kid| ways.get(kid) == Some(&at) || !is_connected(kid))
+                .all(|kid| ways.get(kid) == Some(&at) || !self.has(kid))
         });
         let _ = timeout(ANSWERS_WITHIN, all).await;
         let ways = self.ways.borrow();
