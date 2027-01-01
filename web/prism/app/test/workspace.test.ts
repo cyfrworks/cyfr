@@ -3527,3 +3527,22 @@ test("a browser is offered for every home but one that only its private link lea
   for (const origin of ["https://alice.example", "http://localhost:4000", "http://127.0.0.1:4000", "https://h-hm66mhqsq43xng7g77b4uinxcp.example", "http://h-short.localhost:4000"]) assert.equal(isBrowsed(origin), true, origin);
   assert.equal(isBrowsed(""), false, "before the host has said it");
 });
+
+test("a thread that is begun with somebody from This CYFR is written in at once, before the list of threads has it", async (t) => {
+  const answers: Record<string, unknown> = {
+    "shared_thread.everyone": { everyone: { people: [{ person: ME, name: "me" }, { person: OTHER_PERSON, name: "bob" }], more: false } },
+    "shared_thread.pair": () => {
+      answers["shared_thread.list"] = { threads: { threads: [{ ...garden, kind: "pair", title: "Plans", others: [OTHER_PERSON] }], more: false } };
+      return { paired: { thread: SHARED } };
+    },
+  };
+  const on = await ticking(t, answers);
+  await on.press("Settings");
+  await on.press("This CYFR");
+  await on.press("Begin a thread", on.body.classed("page")[0]);
+  assert.deepEqual(on.asked("shared_thread.pair"), [{ person: OTHER_PERSON }]);
+  assert.equal(on.reading().findLast(({ stream }) => stream === "thread.events")?.args.thread, SHARED);
+  await on.moves();
+  assert.equal(on.heading(), "Plans");
+  assert.equal(composer(on).words().disabled, false);
+});

@@ -543,7 +543,7 @@ test("everybody sees who else is here, an administrator or not, by the names the
   const third = fixtureId("usr", 3);
   for (const administrator of [true, false]) {
     let people: Json[] = [{ person: ME, name: "me" }, { person: third, name: "zoe" }, { person: OTHER_PERSON, name: "bob" }];
-    const { ground: on, gone } = await ground({
+    const { ground: on } = await ground({
       "athanor.get": { athanor: { ...reads("athanor.get", {})?.athanor, administrator } },
       "shared_thread.everyone": () => ({ everyone: { more: false, people } }),
     });
@@ -553,10 +553,12 @@ test("everybody sees who else is here, an administrator or not, by the names the
     assert.deepEqual(names(), ["@bob", "@zoe"]);
     // Each row leads somewhere: to the thread of the two, which is begun where there is none.
     assert.deepEqual(here.classed("row").map((row) => row.tagged("button").map(({ textContent }) => textContent)), [["Begin a thread"], ["Begin a thread"]]);
-    kernelOf(on).answers["shared_thread.pair"] = { paired: { thread: SHARED } };
+    // The strip begins it, which knows from then on that they sit there.
+    const begun: string[] = [];
+    Object.assign(on, { writes: async (person: string) => void begun.push(person) });
     (here.classed("row")[0] as Page).button("Begin a thread").click();
     await settle();
-    assert.deepEqual([kernelOf(on).asked("shared_thread.pair"), gone], [[{ person: OTHER_PERSON }], [{ page: "thread", thread: SHARED }]]);
+    assert.deepEqual(begun, [OTHER_PERSON]);
     people = [{ person: ME, name: "me" }, { person: third, name: "zoe" }, { person: OTHER_PERSON, name: "robert" }];
     await on.people.refresh();
     await settle();
