@@ -6,12 +6,13 @@
 //!
 //! An address is read as people write them: without its scheme, in capitals, or
 //! with the path of some page there. What it leads to is one home in its one
-//! spelling. A private link names its home by that one's key. Beside either is
+//! spelling. A private link names its home by that one's key, and is read as the
+//! page of a directory has it too, where a home hands it out. Beside either is
 //! the word that lets its person in, where it brings one.
 
 use prima::device::wire::Admission;
 use prima::identity::grammar::Home;
-use prima::link::{Given, NoLink, PlainLink, is_private_host};
+use prima::link::{Given, NoLink, PAGE, PlainLink, is_private_host};
 use prima::net::is_this_computer;
 
 use crate::links::HOME_SCHEME;
@@ -69,12 +70,17 @@ pub(crate) fn leads_to_a_home(link: &str) -> bool {
 }
 
 impl Way {
+    /// The way by a private link, in either of its forms.
+    fn given(text: &str) -> Result<Self, Astray> {
+        let Given { link, admission } = Given::parse(text)?;
+        let to = To::Link(link);
+        Ok(Self { to, admission })
+    }
+
     pub fn parse(pasted: &str) -> Result<Self, Astray> {
         let pasted = pasted.trim();
         if is_link(pasted) {
-            let Given { link, admission } = Given::parse(pasted)?;
-            let to = To::Link(link);
-            return Ok(Self { to, admission });
+            return Self::given(pasted);
         }
         let (scheme, rest) = match pasted.split_once("://") {
             Some((scheme, rest)) => (Some(scheme.to_ascii_lowercase()), rest),
@@ -97,6 +103,10 @@ impl Way {
         let authority = authority.strip_suffix(port).unwrap_or(&authority);
         let home = Home::parse(&format!("{scheme}://{authority}")).ok_or(Astray::NoAddress)?;
         let (path, word) = page.split_once('#').unwrap_or((page, ""));
+        // Whose page it is says nothing of the link that it has.
+        if path == PAGE {
+            return Self::given(&format!("{}{PAGE}#{word}", home.as_str()));
+        }
         let admission = match path.trim_end_matches('/') {
             SETUP => Some(Admission::setup(word).ok_or(Astray::Broken)?),
             INVITE => Some(Admission::invitation(word).ok_or(Astray::Broken)?),
@@ -212,6 +222,38 @@ mod tests {
             ("cyfr://".to_owned(), Astray::Broken),
         ] {
             assert_eq!(led(&pasted), Err(why), "{pasted}");
+        }
+    }
+
+    /// A home hands its link out by a page, whose own address leads to no home.
+    #[test]
+    fn a_link_is_read_as_a_page_has_it() {
+        let vectors = prima::testkit::vectors("link");
+        let text = |it: &serde_json::Value| it.as_str().unwrap().to_owned();
+        for case in vectors.cases("pages") {
+            let page = text(&case["page"]);
+            let without_scheme = page.replacen("https://", "", 1);
+            let written = [page.clone(), format!(" {page}\n"), without_scheme];
+            for pasted in written {
+                let way = Way::parse(&pasted).unwrap();
+                let To::Link(link) = way.to else {
+                    panic!("{pasted}");
+                };
+                assert!(text(&case["text"]).starts_with(link.as_str()), "{pasted}");
+                let brings = text(&case["text"]).contains('#');
+                assert_eq!(way.admission.is_some(), brings, "{pasted}");
+            }
+        }
+        let rest = format!("4000/tcAbc/{}", "A".repeat(43));
+        let token = "0f".repeat(32);
+        for (after, why) in [
+            (format!("#2/{rest}"), Astray::Newer),
+            (format!("#1/{rest}/setup/{token}"), Astray::Broken),
+            (format!("#1/{rest}/invite"), Astray::Broken),
+            (String::new(), Astray::Broken),
+        ] {
+            let pasted = format!("https://cyfr.run/open{after}");
+            assert_eq!(Way::parse(&pasted).err(), Some(why), "{pasted}");
         }
     }
 }
