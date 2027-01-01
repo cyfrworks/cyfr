@@ -461,12 +461,19 @@ func (h *holder) cutStep(q url.Values, say sayer) error {
 	}
 	p.open = nil
 	say("%s's tunnel is cut after %s: %v", name, since(began), err)
-	if err := admitted(p.by, time.Minute); err != nil {
-		return fmt.Errorf("%s does not come as far as a hello again: %v", name, err)
+	// For a second after its connections are closed the link still takes one,
+	// and closes it unread: what comes again is heard by its answer.
+	var a answer
+	for asked := time.Now(); ; time.Sleep(250 * time.Millisecond) {
+		if a, err = h.get(p.by, readyPath, 20*time.Second); err == nil {
+			break
+		}
+		if time.Since(asked) > time.Minute {
+			return fmt.Errorf("%s does not come as far as a hello again: %v", name, err)
+		}
 	}
-	a, err := h.get(p.by, readyPath, 20*time.Second)
-	if err != nil || !h.refuses(a) {
-		return fmt.Errorf("%s, come again, is answered %v, %v, not the home's one refusal", name, a, err)
+	if !h.refuses(a) {
+		return fmt.Errorf("%s, come again, is answered %v, not the home's one refusal", name, a)
 	}
 	say("%s may come again, and is refused all but a hello", name)
 	return nil
