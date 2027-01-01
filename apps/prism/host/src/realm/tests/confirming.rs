@@ -102,7 +102,10 @@ fn a_device_that_waits_is_let_in_by_a_passkey_there() {
     assert_eq!(request.audience, origin("carol"));
     assert!(matches!(request.purpose, Purpose::LetIn { kid: of, .. } if of == kid));
     assert_eq!(app.passkey(), json!({"opened": {}}));
+    app.called.clear();
     app.comes_back(&link_of(&signed(&request)));
+    let called = std::mem::take(&mut app.called);
+    assert_eq!(called, [None, Some(Calls::Ready)], "they are there yet");
     assert!(app.keeps().contains(&("carol.example".to_owned(), true)));
     assert!(!app.homes.surface.is_open());
     // The link that is pressed once more changes nothing, and alarms nobody.

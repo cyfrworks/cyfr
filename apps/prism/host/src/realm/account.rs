@@ -230,6 +230,7 @@ impl Homes {
                         self.close_page(page, FormEnd::Done, now, acts);
                     }
                     self.comes_in(is_new, now, acts);
+                    self.calls_as_ready(acts);
                 }
                 signin::Act::Keep(pending) => {
                     let begun = self.sign_in.begun().to_vec();

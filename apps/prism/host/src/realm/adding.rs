@@ -628,12 +628,11 @@ impl Homes {
                 // and does nothing else with the list.
                 let is_first = self.goes_to_show().is_none();
                 let is_idle = is_first && self.offered.is_none() && self.adding.is_none();
-                if let Some(adding) = adding {
-                    self.close_page(adding.page, FormEnd::Done, now, acts);
-                    self.switch(home, now, acts);
-                } else if is_idle && let Some(page) = self.switcher_page() {
+                let idle = || self.switcher_page().filter(|_| is_idle);
+                if let Some(page) = adding.map(|it| it.page).or_else(idle) {
                     self.close_page(page, FormEnd::Done, now, acts);
                     self.switch(home, now, acts);
+                    self.calls_as_ready(acts);
                 } else {
                     self.show_rows(now, acts);
                 }
