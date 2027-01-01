@@ -600,7 +600,8 @@ await proof(async (keep) => {
     assert.equal(await page.call(APP, picks, name), "true");
     assert.equal(await page.call(APP, chosen), id);
     await page.waitFor(APP, "that it was saved", () => document.querySelector(".look-kept").textContent === "Saved to this CYFR");
-    assert.deepEqual(written().at(-1), { version: 1, theme: id, lens: "studio" });
+    // What else their file holds stays: that they were shown around.
+    assert.deepEqual(written().at(-1), { version: 1, theme: id, lens: "studio", around: "done" });
     assert.deepEqual([await page.call(APP, wide), await page.call(APP, unnamed)], [[], []], name);
     await today_();
     await page.waitFor(APP, `the board in ${name}`, paints, ruling);
@@ -687,7 +688,7 @@ await proof(async (keep) => {
   const [sunlit, torchlit] = [await seen("Voxel"), await seen("Citadel")];
   assert.deepEqual(await page.call(APP, () => [document.querySelectorAll("canvas.cv-gl").length, contexts.filter(({ canvas }) => !canvas.getContext("webgl2").isContextLost()).map(({ className }) => className)]), [0, ["cv-world-canvas"]], "one context at a time");
   assert.ok(sunlit.light > 1.5 * torchlit.light, `sunlit ${JSON.stringify(sunlit)}, torchlit ${JSON.stringify(torchlit)}`);
-  assert.deepEqual(written().at(-1), { version: 1, theme: "citadel", lens: "citadel" });
+  assert.deepEqual(written().at(-1), { version: 1, theme: "citadel", lens: "citadel", around: "done" });
   assert.deepEqual([await page.call(APP, wide), await page.call(APP, unnamed)], [[], []], "a world");
   step("the thread is walked as a sunlit village and as a torchlit hall, each drawn by WebGL in light of its own, and the view is saved");
 

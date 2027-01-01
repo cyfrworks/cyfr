@@ -710,7 +710,9 @@ export async function stubHome(options: Options): Promise<StubHome> {
       }
       case "file.write": {
         const held = written.get(args.path);
-        const at = { revision: held?.revision ?? 0, size: held?.bytes.length ?? 0 };
+        // One that the home began with stands at the revision it is read at, until it is written over.
+        const first = options.bare ? undefined : (reads("file.read", { path: args.path }) as Json | undefined)?.piece;
+        const at = { revision: held?.revision ?? first?.revision ?? 0, size: held?.bytes.length ?? first?.size ?? 0 };
         if (args.seen !== undefined && args.seen !== at.revision) return { ok: { changed: at } };
         const bytes = "text" in args.content ? Buffer.from(args.content.text) : Buffer.from(args.content.base64, "base64");
         written.set(args.path, { bytes, revision: at.revision + 1 });

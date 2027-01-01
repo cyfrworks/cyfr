@@ -323,6 +323,8 @@ await proof(async (keep) => {
       await shoot(`${nth + 1}`);
     }
     assert.deepEqual([is.words, is.keys, is.keyboard, is.help], ["Look here if it ever doesn’t answer. Write to it in Today.", ["Back", "Done"], "Done", false]);
+    // Begun anew over “done”, which their file said, and each step kept once from there.
+    assert.deepEqual(home.heard.map((text) => JSON.parse(text)).filter(({ t, op }) => t === "call" && op === "file.write").map(({ args }) => JSON.parse(args.content.text).around), [0, 1, 2, 3, 5, 6]);
     step("one whose Aqua is set up is told so, and has a step for the canvas of a thread that has one");
     await page.close();
     await home.close();
