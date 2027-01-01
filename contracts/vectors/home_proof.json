@@ -1,12 +1,46 @@
 {
-  "comment": "The vectors pinning Prima's device::whose, by which a home shows a device which one it is. A home has one Ed25519 key that lasts. Its teller makes it, keeps it and uses it (teller_wire.json, vouch), and it signs statements and nothing else, ever. A statement names a key that answers for the home until a time, statement_lasts_ms after it was made: sig is the lasting key's signature over the JCS bytes of protocol (cyfr-home-key/v1), key and until. The key it names is drawn for one opening of the home and kept nowhere. A device knows a home by the public half of the lasting key: by the link it was given (link.json), or by ways (device.json). Each connection that a device opens to a home begins with GET target, before the device says anything else on it: path with nonce, 32 bytes drawn for that connection in unpadded base64url, and reads, in that order. The home answers 200 with protocol, statement, reads and sig: the named key's signature over signed, the JCS bytes of protocol (cyfr-home-proof/v1), home, nonce, device_reads, home_reads and, at a link's address (http://h-<26 characters>.localhost) and nowhere else, peer, the tunnel public key the request came by, in 64 lowercase hexadecimal digits. home is the address as the request names it, whose host is one that the listener it came to answers by. Its port is the asker's word, since a home on a person's own computer does not know by which it is reached. The device holds the answer to the question as it knows it itself: the address it went to, its own tunnel key, the nonce it drew and how far it reads. It says nothing else on a connection that does not answer so. Where it knows no key for the home yet, it keeps the answer and holds it to the key that the home's first ways name, before it takes anything of them. reads numbers what either side reads of the other, from 1 on: this protocol, cyfr-device/v1 and what goes over that. A later release that says something more has the next number, and reads whatever an earlier one says. Both then speak the lower of the two, and a member that nobody knows is refused, everywhere. So the form of the question is for ever: the word and that number. What an answer proves: by a link, that the home itself is at the other end, since whoever passes the question on comes by a tunnel key of their own. At a domain, that the home answers to that name: whoever holds the name and a certificate for it while the home still answers to it can pass the question on, and what holds there is TLS. At this computer's own address, that the home runs there or is asked by a program that has the port. Every side reproduces target and signed of each question, makes each statement and answer anew by the keys they name, reads each answer and writes it back to the same map, and comes to the result of each case at now_ms, in the order another_key, over (at until and tolerance_ms after it), another_question. no_questions are addresses with a peer or without one, and numbers, that make no question; no_queries ask nothing; answer_refusals are no answers, and a refusal that names a field carries it as field.",
+  "comment": "The vectors pinning Prima's device::whose, by which a home shows a device which one it is, and device::came, how far the two read of each other. A home has one Ed25519 key that lasts. Its teller makes it, keeps it and uses it (teller_wire.json, vouch), and it signs statements and nothing else, ever. It is for life: no message names another, and whoever has it is the home. A statement names a key that answers for the home until a time, which is at most statement_most_ms after it was made: sig is the lasting key's signature over the JCS bytes of protocol (cyfr-home-key/v1), key and until. The key it names is drawn for one opening of the home and kept nowhere. A home has the next statement made well before the last is over, within hours, since whoever takes that key has it until then. It answers by none that is over by its own clock, and has another made first where that was put right. A device knows a home by the public half of the lasting key: by the link it was given (link.json), or as it was let in (device.json, admitted). Each connection that a device opens to a home begins with GET target, before the device says anything else on it: path with nonce, 32 bytes drawn for that connection in unpadded base64url, and reads, in that order. The home answers 200, whoever asks, with protocol, statement, reads and sig: the named key's signature over signed, the JCS bytes of protocol (cyfr-home-proof/v1), home, nonce, device_reads, home_reads and, at a link's address (http://h-<26 characters>.localhost) and nowhere else, peer, the tunnel public key the request came by, in 64 lowercase hexadecimal digits. home is the address as the request names it, whose host is one that the listener it came to answers by. Its port is the asker's word, since a home on a person's own computer does not know by which it is reached. The device holds the answer to the question as it knows it itself: the address it went to, its own tunnel key, the nonce it drew and how far it reads. It says nothing else on a connection that does not answer so. Where it knows no key for the home yet, it keeps the answer and holds it to the key that the home names as it lets the device in. What the device signs in its turn names peer and device_reads too (device.json, device_cert.json), so neither side's word is good on a connection that somebody else made. reads numbers what either side reads of the other, from 1 on: this protocol, cyfr-device/v1 and what goes over that. A later release that says something more has the next number, and reads whatever an earlier one says down to the lowest it still speaks. Both speak the lower of the two, as spoken has it for releases with these numbers, and a member that nobody knows is refused, everywhere. Where that is lower than one of them still speaks, it says too_old: a home as it closes the device's channel (device.json), a device to its person. So the form of the question is for ever: the word and that number. What an answer proves: by a link, that the home itself is at the other end, since whoever passes the question on comes by a tunnel key of their own. At a domain, that the home answers to that name: whoever holds the name and a certificate for it while the home still answers to it can pass the question on, and what holds there is TLS. At this computer's own address, that the home runs there or is asked by a program that has the port. Every side reproduces target and signed of each question, makes each statement and answer anew by the keys they name, reads each answer and writes it back to the same map, and comes to the result of each case at now_ms, in the order another_key, over (at until and tolerance_ms after it), too_far (where until is more than furthest_ms off: the most a statement is made for, and as much for a slow clock), another_question. no_questions are addresses with a peer or without one, and numbers, that make no question; no_queries ask nothing; answer_refusals are no answers, and a refusal that names a field carries it as field.",
   "protocol": "cyfr-home-proof/v1",
   "statement_protocol": "cyfr-home-key/v1",
   "path": "/auth/whose",
   "nonce_bytes": 32,
   "reads": 1,
-  "statement_lasts_ms": 86400000,
+  "least": 1,
+  "statement_most_ms": 86400000,
+  "furthest_ms": 172800000,
   "tolerance_ms": 300000,
+  "spoken": [
+    {
+      "reads": 1,
+      "least": 1,
+      "theirs": 1,
+      "speaks": 1
+    },
+    {
+      "reads": 1,
+      "least": 1,
+      "theirs": 4,
+      "speaks": 1
+    },
+    {
+      "reads": 4,
+      "least": 2,
+      "theirs": 3,
+      "speaks": 3
+    },
+    {
+      "reads": 4,
+      "least": 2,
+      "theirs": 2,
+      "speaks": 2
+    },
+    {
+      "reads": 4,
+      "least": 2,
+      "theirs": 1,
+      "error": "too_old"
+    }
+  ],
   "keys": {
     "home_1": {
       "seed": "udcn9fD70sEKo19-C0sFjC9-df6eu9mFERPQfOrszYA",
@@ -29,12 +63,11 @@
     {
       "by": "home_1",
       "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
-      "made_at": 1790000000000,
-      "signed": "{\"key\":\"vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4\",\"protocol\":\"cyfr-home-key/v1\",\"until\":1790086400000}",
+      "signed": "{\"key\":\"vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4\",\"protocol\":\"cyfr-home-key/v1\",\"until\":1790021600000}",
       "statement": {
         "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
-        "until": 1790086400000,
-        "sig": "rHa38nezvmzU5y5aYd9cag5drq06A_IgGs71ok3CxtIH1EonVju0A2_SEDyD3NyRfQO6qrnvUDqm-cZ96lh4Cg"
+        "until": 1790021600000,
+        "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
       }
     }
   ],
@@ -115,8 +148,8 @@
         "protocol": "cyfr-home-proof/v1",
         "statement": {
           "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
-          "until": 1790086400000,
-          "sig": "rHa38nezvmzU5y5aYd9cag5drq06A_IgGs71ok3CxtIH1EonVju0A2_SEDyD3NyRfQO6qrnvUDqm-cZ96lh4Cg"
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
         },
         "reads": 1,
         "sig": "u_FoATW8leYN727Hn4qI4DQwggjbmVHsthsmMrE3EFG53gr317iT2pSpyIpEPBYwmvei2I03iQ1joZErcWopBQ"
@@ -130,8 +163,8 @@
         "protocol": "cyfr-home-proof/v1",
         "statement": {
           "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
-          "until": 1790086400000,
-          "sig": "rHa38nezvmzU5y5aYd9cag5drq06A_IgGs71ok3CxtIH1EonVju0A2_SEDyD3NyRfQO6qrnvUDqm-cZ96lh4Cg"
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
         },
         "reads": 1,
         "sig": "udwxKSwadx3jJqGKqnD4gVOE6w4o4HjmQ23zUTo4Vg1EfjdmbVSGFTKFaRQ10T-UaHdfZ0H5FLLfNuSPnupPDA"
@@ -145,8 +178,8 @@
         "protocol": "cyfr-home-proof/v1",
         "statement": {
           "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
-          "until": 1790086400000,
-          "sig": "rHa38nezvmzU5y5aYd9cag5drq06A_IgGs71ok3CxtIH1EonVju0A2_SEDyD3NyRfQO6qrnvUDqm-cZ96lh4Cg"
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
         },
         "reads": 1,
         "sig": "XsV6GL_IQwzt7X22Jv1qeS94affDZM-aGhViOlAINNWTk5WEyJuO-a4RNqqiwVfTM3nuY6UfPp0iBUxq60jgAQ"
@@ -160,8 +193,8 @@
         "protocol": "cyfr-home-proof/v1",
         "statement": {
           "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
-          "until": 1790086400000,
-          "sig": "rHa38nezvmzU5y5aYd9cag5drq06A_IgGs71ok3CxtIH1EonVju0A2_SEDyD3NyRfQO6qrnvUDqm-cZ96lh4Cg"
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
         },
         "reads": 1,
         "sig": "97Qa89s9tdwTw7fE1UMygaxMLnW89f8o4N4I6sARB9c7Nu3qFk4z4VXJRaGQ6lu7MRytBLk37ARyU6rdfIQSDQ"
@@ -175,8 +208,8 @@
         "protocol": "cyfr-home-proof/v1",
         "statement": {
           "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
-          "until": 1790086400000,
-          "sig": "rHa38nezvmzU5y5aYd9cag5drq06A_IgGs71ok3CxtIH1EonVju0A2_SEDyD3NyRfQO6qrnvUDqm-cZ96lh4Cg"
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
         },
         "reads": 1,
         "sig": "k1rmS11AZpbixzXm9MfMgocODAR5c91JMFpYvZYns4xvqQariNlqbB8k4rb41VH5puuArSGJ7JfX-dJZaBkCDA"
@@ -190,8 +223,8 @@
         "protocol": "cyfr-home-proof/v1",
         "statement": {
           "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
-          "until": 1790086400000,
-          "sig": "rHa38nezvmzU5y5aYd9cag5drq06A_IgGs71ok3CxtIH1EonVju0A2_SEDyD3NyRfQO6qrnvUDqm-cZ96lh4Cg"
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
         },
         "reads": 1,
         "sig": "aqk8BuSqoVfs94kmWzQmoY6FR_6Ws0WQNLYhYIt44eh9v5pplQf2BJC0NxH5Zatieo0WoIngQNDJAQxw2XQaAQ"
@@ -205,8 +238,8 @@
         "protocol": "cyfr-home-proof/v1",
         "statement": {
           "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
-          "until": 1790086400000,
-          "sig": "rHa38nezvmzU5y5aYd9cag5drq06A_IgGs71ok3CxtIH1EonVju0A2_SEDyD3NyRfQO6qrnvUDqm-cZ96lh4Cg"
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
         },
         "reads": 1,
         "sig": "UkO9Wthv-CPD0YRO6EKKb-CJ5n2csF17rdn7Pb6ybCC3nYmoKo0X1TrT0Svdeo5k8T8wEH-ioLkAsY9JAut9BA"
@@ -220,8 +253,8 @@
         "protocol": "cyfr-home-proof/v1",
         "statement": {
           "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
-          "until": 1790086400000,
-          "sig": "rHa38nezvmzU5y5aYd9cag5drq06A_IgGs71ok3CxtIH1EonVju0A2_SEDyD3NyRfQO6qrnvUDqm-cZ96lh4Cg"
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
         },
         "reads": 2,
         "sig": "m9kq-OMZpSEt1HBj5SygNPeIHdePygGq87nKWOxutwhr-oGARXkggCAooTv6M-ywL8pfSIrg5U0QdKp8vqhRAg"
@@ -235,8 +268,8 @@
         "protocol": "cyfr-home-proof/v1",
         "statement": {
           "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
-          "until": 1790086400000,
-          "sig": "0I-KQg7E-CC-3uHabB11LxCV1KzajuszOC_AHBb4D0KO3X6u2v0siq0W9eAWB10jzBlyYoUUybd9YYuYBsLzDA"
+          "until": 1790021600000,
+          "sig": "B6KnQrc1LVAT6KwFOatA4c4vdt7g7_CJTV1vPePcuJMNUoQEXtlwGKB11Y5l2wdQn5IVGP8FMeP7iEuJhomaCw"
         },
         "reads": 1,
         "sig": "u_FoATW8leYN727Hn4qI4DQwggjbmVHsthsmMrE3EFG53gr317iT2pSpyIpEPBYwmvei2I03iQ1joZErcWopBQ"
@@ -250,8 +283,8 @@
         "protocol": "cyfr-home-proof/v1",
         "statement": {
           "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
-          "until": 1790086400000,
-          "sig": "rHa38nezvmzU5y5aYd9cag5drq06A_IgGs71ok3CxtIH1EonVju0A2_SEDyD3NyRfQO6qrnvUDqm-cZ96lh4Cg"
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
         },
         "reads": 1,
         "sig": "cCZqxVor9bnCgrTbv7GYByKLhrn3AZvbnJX1eh3mL0GjfHzDpvBXoiRcn6K1FFLAqf0Hd9l4bk9uuaFs1F39BA"
@@ -300,11 +333,27 @@
       "result": "ok"
     },
     {
+      "name": "a device that is ten minutes slow, just after the statement was made",
+      "key": "home_1",
+      "question": "domain",
+      "answer": "domain",
+      "now_ms": 1789999400000,
+      "result": "ok"
+    },
+    {
+      "name": "one that is an hour fast, just before the next one is made",
+      "key": "home_1",
+      "question": "domain",
+      "answer": "domain",
+      "now_ms": 1790014400000,
+      "result": "ok"
+    },
+    {
       "name": "the last moment of a statement, by a clock that is as far ahead as may be",
       "key": "home_1",
       "question": "domain",
       "answer": "domain",
-      "now_ms": 1790086699999,
+      "now_ms": 1790021899999,
       "result": "ok"
     },
     {
@@ -312,8 +361,24 @@
       "key": "home_1",
       "question": "domain",
       "answer": "domain",
-      "now_ms": 1790086700000,
+      "now_ms": 1790021900000,
       "error": "over"
+    },
+    {
+      "name": "a clock that is as far behind as may be",
+      "key": "home_1",
+      "question": "domain",
+      "answer": "domain",
+      "now_ms": 1789848800000,
+      "result": "ok"
+    },
+    {
+      "name": "a statement that ends further off than any may",
+      "key": "home_1",
+      "question": "domain",
+      "answer": "domain",
+      "now_ms": 1789848799999,
+      "error": "too_far"
     },
     {
       "name": "another home at the address",
@@ -446,8 +511,8 @@
       "answer": {
         "statement": {
           "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
-          "until": 1790086400000,
-          "sig": "rHa38nezvmzU5y5aYd9cag5drq06A_IgGs71ok3CxtIH1EonVju0A2_SEDyD3NyRfQO6qrnvUDqm-cZ96lh4Cg"
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
         },
         "reads": 1,
         "sig": "u_FoATW8leYN727Hn4qI4DQwggjbmVHsthsmMrE3EFG53gr317iT2pSpyIpEPBYwmvei2I03iQ1joZErcWopBQ"
@@ -460,8 +525,8 @@
         "protocol": "cyfr-home-proof/v2",
         "statement": {
           "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
-          "until": 1790086400000,
-          "sig": "rHa38nezvmzU5y5aYd9cag5drq06A_IgGs71ok3CxtIH1EonVju0A2_SEDyD3NyRfQO6qrnvUDqm-cZ96lh4Cg"
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
         },
         "reads": 1,
         "sig": "u_FoATW8leYN727Hn4qI4DQwggjbmVHsthsmMrE3EFG53gr317iT2pSpyIpEPBYwmvei2I03iQ1joZErcWopBQ"
@@ -485,7 +550,7 @@
         "protocol": "cyfr-home-proof/v1",
         "statement": {
           "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
-          "sig": "rHa38nezvmzU5y5aYd9cag5drq06A_IgGs71ok3CxtIH1EonVju0A2_SEDyD3NyRfQO6qrnvUDqm-cZ96lh4Cg"
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
         },
         "reads": 1,
         "sig": "u_FoATW8leYN727Hn4qI4DQwggjbmVHsthsmMrE3EFG53gr317iT2pSpyIpEPBYwmvei2I03iQ1joZErcWopBQ"
@@ -499,8 +564,8 @@
         "protocol": "cyfr-home-proof/v1",
         "statement": {
           "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
-          "until": 1790086400000,
-          "sig": "rHa38nezvmzU5y5aYd9cag5drq06A_IgGs71ok3CxtIH1EonVju0A2_SEDyD3NyRfQO6qrnvUDqm-cZ96lh4Cg",
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA",
           "home": "https://alice.example"
         },
         "reads": 1,
@@ -515,8 +580,8 @@
         "protocol": "cyfr-home-proof/v1",
         "statement": {
           "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
-          "until": 1790086400000,
-          "sig": "rHa38nezvmzU5y5aYd9cag5drq06A_IgGs71ok3CxtIH1EonVju0A2_SEDyD3NyRfQO6qrnvUDqm-cZ96lh4Cg"
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
         },
         "reads": 0,
         "sig": "u_FoATW8leYN727Hn4qI4DQwggjbmVHsthsmMrE3EFG53gr317iT2pSpyIpEPBYwmvei2I03iQ1joZErcWopBQ"
@@ -530,8 +595,8 @@
         "protocol": "cyfr-home-proof/v1",
         "statement": {
           "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
-          "until": 1790086400000,
-          "sig": "rHa38nezvmzU5y5aYd9cag5drq06A_IgGs71ok3CxtIH1EonVju0A2_SEDyD3NyRfQO6qrnvUDqm-cZ96lh4Cg"
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
         },
         "reads": 1,
         "sig": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB"
@@ -545,8 +610,8 @@
         "protocol": "cyfr-home-proof/v1",
         "statement": {
           "key": "vygfEpT2459edQImaKx7XLmvHG-HfsOoGH-LgJ0Y1F4",
-          "until": 1790086400000,
-          "sig": "rHa38nezvmzU5y5aYd9cag5drq06A_IgGs71ok3CxtIH1EonVju0A2_SEDyD3NyRfQO6qrnvUDqm-cZ96lh4Cg"
+          "until": 1790021600000,
+          "sig": "k1VhJK4feeanHlO1S__9KTyniuqmBRcKNS5xmGNiF01swoWTdogOOuWTrJaKZQx-AR5PnGgng-CoDhfQYPEwBA"
         },
         "reads": 1,
         "sig": "u_FoATW8leYN727Hn4qI4DQwggjbmVHsthsmMrE3EFG53gr317iT2pSpyIpEPBYwmvei2I03iQ1joZErcWopBQ",

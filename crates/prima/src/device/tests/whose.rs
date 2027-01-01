@@ -2,9 +2,10 @@
 // Copyright 2026 CYFR Works Inc.
 
 use super::{Curve, Json, bytes, home, key, refusal, result, said, value};
+use crate::device::came::READS;
 use crate::device::whose::{
-    Answer, HomeKey, LASTS_MS, NONCE_BYTES, PATH, PROTOCOL, Question, READS, STATEMENT, Statement,
-    TOLERANCE_MS,
+    Answer, FURTHEST_MS, HomeKey, MOST_MS, NONCE_BYTES, PATH, PROTOCOL, Question, STATEMENT,
+    Statement, TOLERANCE_MS,
 };
 use crate::identity::grammar::Home;
 use crate::link::PeerKey;
@@ -30,14 +31,14 @@ fn answer(case: &Json) -> Answer {
     Answer::read(&value(&case["answer"])).unwrap()
 }
 
-/// What the home `by` says of the key `of`, as it was made at `now`.
-fn statement(keys: &Json, by: &Json, of: &Json, now: u64) -> Statement {
+/// What the home `by` says of the key `of` until `until`.
+fn statement(keys: &Json, by: &Json, of: &Json, until: u64) -> Statement {
     let answers = key(&keys[text(of)]).verifying_key().to_bytes();
-    Statement::make(answers, now, &key(&keys[text(by)]))
+    Statement::make(answers, until, &key(&keys[text(by)]))
 }
 
-fn made_at(vectors: &Vectors) -> u64 {
-    integer(&vectors.cases("statements")[0]["made_at"])
+fn until(vectors: &Vectors) -> u64 {
+    integer(&vectors.cases("statements")[0]["statement"]["until"])
 }
 
 #[test]
@@ -50,7 +51,10 @@ fn the_file_is_read_whole() {
             "path",
             "nonce_bytes",
             "reads",
-            "statement_lasts_ms",
+            "least",
+            "spoken",
+            "statement_most_ms",
+            "furthest_ms",
             "tolerance_ms",
             "keys",
             "statements",
@@ -68,8 +72,8 @@ fn the_file_is_read_whole() {
     assert_eq!(vectors.section("path"), PATH);
     for (name, here) in [
         ("nonce_bytes", NONCE_BYTES as u64),
-        ("reads", READS),
-        ("statement_lasts_ms", LASTS_MS),
+        ("statement_most_ms", MOST_MS),
+        ("furthest_ms", FURTHEST_MS),
         ("tolerance_ms", TOLERANCE_MS),
     ] {
         assert_eq!(integer(vectors.section(name)), here, "{name}");
@@ -84,7 +88,7 @@ fn a_statement_is_what_the_lasting_key_signs() {
         let (said, by) = (&case["statement"], &keys[text(&case["by"])]);
         let (of, until) = (bytes(&case["key"]), integer(&said["until"]));
         assert_eq!(Statement::signing_bytes(&of, until), text(&case["signed"]));
-        let made = Statement::make(of, integer(&case["made_at"]), &key(by));
+        let made = Statement::make(of, until, &key(by));
         assert_eq!(made.until(), until);
         assert_eq!(*made.sig(), bytes(&said["sig"]));
         // Its parts come from the teller, one by one.
@@ -109,12 +113,12 @@ fn a_question_and_its_answer_are_written_one_way() {
     for (name, case) in vectors.section("answers").as_object().unwrap() {
         let asked = &questions[text(&case["question"])];
         let home_reads = integer(&asked["home_reads"]);
-        let stated = statement(keys, &case["statement_by"], &case["by"], made_at(&vectors));
+        let stated = statement(keys, &case["statement_by"], &case["by"], until(&vectors));
         let answers = key(&keys[text(&case["by"])]);
         // One of them is signed by a key that its statement does not name.
         let given = if name == "by_another_opening" {
             let named = key(&keys["opening_1"]).verifying_key().to_bytes();
-            Statement::make(named, made_at(&vectors), &key(&keys["home_1"]))
+            Statement::make(named, until(&vectors), &key(&keys["home_1"]))
         } else {
             stated
         };
@@ -146,10 +150,10 @@ fn the_key_that_answers_for_now_makes_no_statement() {
     let keys = vectors.section("keys");
     let (lasting, opening) = (key(&keys["home_1"]), key(&keys["opening_1"]));
     let asked = question(&vectors.section("questions")["domain"]);
-    let now = made_at(&vectors);
+    let now = until(&vectors) - 1;
     // Whoever took it vouches for a key of their own by it.
     let own = key(&keys["opening_2"]);
-    let stated = Statement::make(own.verifying_key().to_bytes(), now, &opening);
+    let stated = Statement::make(own.verifying_key().to_bytes(), now + 1, &opening);
     let came = asked.answer(stated, READS, &own);
     let known = HomeKey::of(lasting.verifying_key().to_bytes());
     let why = came.is_of(&known, &asked, now, &Curve).unwrap_err();

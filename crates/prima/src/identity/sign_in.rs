@@ -340,11 +340,24 @@ impl DeviceAnswer {
         now: u64,
         verifier: &dyn Verifier,
     ) -> Result<&'a Key, Unanswered> {
+        let signed = request.digest();
+        self.verify_over(signed.as_bytes(), request, (account, home), now, verifier)
+    }
+
+    /// The same of one that signed `signed` for it.
+    pub(crate) fn verify_over<'a>(
+        &self,
+        signed: &[u8],
+        request: &Request,
+        (account, home): (&'a State, &Home),
+        now: u64,
+        verifier: &dyn Verifier,
+    ) -> Result<&'a Key, Unanswered> {
         request.is_open(&self.challenge, home, now)?;
         let Some(key @ Key::Device { public }) = account.key(&self.kid) else {
             return Err(Unanswered::UnknownKey);
         };
-        if verifier.ed25519(public, request.digest().as_bytes(), &self.signature) {
+        if verifier.ed25519(public, signed, &self.signature) {
             Ok(key)
         } else {
             Err(Unanswered::BadSignature)

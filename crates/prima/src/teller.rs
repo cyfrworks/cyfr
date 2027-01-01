@@ -515,7 +515,8 @@ pub enum Job {
     },
     /// Says, by the home's lasting key, that `key` answers for it for now: the
     /// public half of one that the home drew for this opening, in unpadded
-    /// base64url (`device::whose`). Nothing else is ever signed by that key.
+    /// base64url (`device::whose`). Each opening has one, as often as it is asked
+    /// for. Nothing else is ever signed by the lasting key.
     Vouch {
         generation: Generation,
         home: HomeId,
@@ -681,6 +682,8 @@ pub enum TellerRefusal {
     StaleGeneration,
     /// The job is another home's.
     OtherHome,
+    /// The opening has another key that answers for the home already.
+    AnotherKey,
     /// The secret was sealed for other facts than these.
     BindingMismatch,
     /// The new binding allows what the old one does not, or is another
@@ -1595,13 +1598,14 @@ mod tests {
 
     /// Every rule there is. One that is added has no place in `at` until it
     /// has one here, and in the vectors.
-    const REFUSALS: [TellerRefusal; 24] = {
+    const REFUSALS: [TellerRefusal; 25] = {
         use TellerRefusal as Why;
         [
             Why::Malformed,
             Why::UnknownVersion,
             Why::StaleGeneration,
             Why::OtherHome,
+            Why::AnotherKey,
             Why::BindingMismatch,
             Why::BindingWidened,
             Why::KindRefused,

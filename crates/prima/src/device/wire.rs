@@ -9,10 +9,12 @@
 //! fields.
 //!
 //! A device the home does not know yet opens with `Hello`, is answered
-//! `SignInRequest`, answers that, and is `Admitted` with its first
-//! certificate, or `Refused`. One whose person has to answer for it `Waits`
-//! before either. One that has a certificate opens with `Connect` and proves
-//! its key.
+//! `SignInRequest`, answers that (`hello`), and is `Admitted` with its first
+//! certificate and the home's key, or `Refused`. One whose person has to answer
+//! for it `Waits` before either. One that has a certificate opens with `Connect`
+//! and proves its key. Whatever it opens with says how far it reads, and it signs
+//! that too: a home that speaks nothing any more that it reads closes the
+//! channel (`Close::TooOld`).
 //!
 //! Once it stands it is told the `Ways` to the home first of all, and again
 //! whenever they change. It says by which `Tunnel` it would come by the home's
@@ -28,6 +30,7 @@ use crate::net::{Leads, leads};
 use crate::secret::{Secret, from_wire};
 use crate::{Class, OpName, StreamName, b64};
 
+use super::came::{TooOld, reads};
 use super::cert::Certificate;
 use super::fields::{
     Fields, Id, digest, home, id, identifier, invalid, is_line, line, number, text, time,
@@ -51,13 +54,14 @@ pub const DEVICE_TYPES: [&str; 8] = [
 ];
 
 /// Every type a home sends.
-pub const HOME_TYPES: [&str; 12] = [
+pub const HOME_TYPES: [&str; 13] = [
     "admitted",
     "answer",
     "certificate",
     "challenge",
     "event",
     "grant",
+    "listed",
     "refused",
     "revoke",
     "sign_in_request",
@@ -97,16 +101,19 @@ pub enum Close {
     TryAgain,
     /// The home itself is closing.
     Closing,
+    /// The home speaks nothing any more that the device reads (`came::TooOld`).
+    TooOld,
 }
 
 impl Close {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Malformed,
         Self::Unproven,
         Self::StandingEnded,
         Self::Renew,
         Self::TryAgain,
         Self::Closing,
+        Self::TooOld,
     ];
 
     /// The WebSocket close code.
@@ -118,6 +125,7 @@ impl Close {
             Self::Renew => 4408,
             Self::TryAgain => 1013,
             Self::Closing => 1001,
+            Self::TooOld => 4426,
         }
     }
 
@@ -129,6 +137,7 @@ impl Close {
             Self::Renew => "renew",
             Self::TryAgain => "try_again",
             Self::Closing => "closing",
+            Self::TooOld => TooOld.name(),
         }
     }
 
@@ -279,6 +288,8 @@ pub struct Hello {
     pub holder: Holder,
     pub display_name: String,
     pub admission: Option<Admission>,
+    /// How far it reads (`came::READS`), here and as it connects and renews.
+    pub reads: u64,
 }
 
 /// One operation a device calls.
@@ -300,21 +311,23 @@ pub enum FromDevice {
     Connect {
         client_id: Id,
         certificate: Box<Certificate>,
+        reads: u64,
     },
     /// Asks for a new certificate. The old one only finds the device and is
     /// proof of nothing.
     Renew {
         client_id: Id,
         certificate: Option<Box<Certificate>>,
+        reads: u64,
     },
     Proof(Box<Proof>),
     /// What the device can do, by name.
     Capabilities(Vec<String>),
     Intent(Box<Intent>),
     /// The one tunnel key this device goes to the home's link by, in the place
-    /// of the one it said before. Without this a device that said hello another
-    /// way could not come by the link: nobody knocks there whose key the home
-    /// does not know.
+    /// of the one it said before and of no other device's. Without this a device
+    /// that said hello another way could not come by the link: nobody knocks
+    /// there whose key the home does not know. It is answered `Listed`.
     Tunnel(PeerKey),
 }
 
@@ -343,16 +356,14 @@ const AHEAD_MS: u64 = 24 * 60 * 60 * 1_000;
 
 /// How a home is reached from anywhere, as it tells the devices it lets in.
 ///
-/// It says where to look, and nothing of who is there: a way, and a key, is the
-/// home's once whoever is there has shown it (`whose`). A device goes to another
-/// way once it has lost the one it uses, and no sooner for being told of one.
+/// It says where to look, and nothing of who is there: a way is the home's once
+/// whoever is there has shown it (`whose`), by the one key the device knows the
+/// home by. A device goes to another way once it has lost the one it uses, and no
+/// sooner for being told of one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ways {
     /// When any of this last changed (`next_at`).
     pub at: u64,
-    /// The key the home is known by. Where it is another than the device knew,
-    /// the device holds the home to either until the new one was shown.
-    pub home_key: HomeKey,
     /// Where a browser opens it too, the one to take first at the front.
     pub addresses: Vec<Home>,
     /// Its link, where that is on.
@@ -361,17 +372,22 @@ pub struct Ways {
 
 impl Ways {
     /// The time a home gives a change it makes at `now`, `last` being the one it
-    /// gave before: later than that in every case, though its clock was put
-    /// back. That a home was restored is a change.
+    /// gave before: later than that, though its clock was put back. One from so
+    /// far ahead that no device took it counts for nothing. That a home was
+    /// restored is a change.
     pub fn next_at(last: Option<u64>, now: u64) -> u64 {
-        last.map_or(now, |last| now.max(last.saturating_add(1)))
+        let taken = last.filter(|last| *last <= now.saturating_add(AHEAD_MS));
+        taken.map_or(now, |last| now.max(last.saturating_add(1)))
     }
 
-    /// Whether a device takes these for the home's, `last` being the time of the
-    /// ones it has: later ones, or the same again. Older ones are of a home that
-    /// was put back, and ones from far ahead would silence every later word.
-    pub fn is_news(&self, last: Option<u64>, now: u64) -> bool {
-        last.is_none_or(|last| self.at >= last) && self.at <= now.saturating_add(AHEAD_MS)
+    /// Whether a device that knows the home by `key` takes these for its, `had`
+    /// being the ones it has: later ones, or the very same again. Older ones are
+    /// of a home that was put back, ones from far ahead would silence every later
+    /// word, and a link that names another key leads to another home.
+    pub fn is_news(&self, key: &HomeKey, had: Option<&Self>, now: u64) -> bool {
+        let is_its = self.link.as_ref().is_none_or(|link| link.home_key() == key);
+        let is_later = had.is_none_or(|had| self.at > had.at || self == had);
+        is_its && is_later && self.at <= now.saturating_add(AHEAD_MS)
     }
 
     /// The addresses a device goes to, `first` being where its person added the
@@ -390,7 +406,6 @@ impl Ways {
         };
         Ok(Self {
             at: fields.need("at", time)?,
-            home_key: fields.need("home_key", |value| HomeKey::parse(value.as_text()?))?,
             addresses: fields.need("addresses", |value| {
                 let given = value.as_list().filter(|all| all.len() <= MAX_ADDRESSES)?;
                 let all: Vec<Home> = given.iter().map(abroad).collect::<Option<_>>()?;
@@ -406,7 +421,6 @@ impl Ways {
         let addresses = self.addresses.iter().map(|it| it.as_str().into());
         let own = [
             ("at", number(self.at)),
-            ("home_key", text(self.home_key)),
             ("addresses", Value::List(addresses.collect())),
         ];
         let mut members = message("ways", own);
@@ -425,7 +439,14 @@ pub enum FromHome {
         client_id: Id,
         certificate: Box<Certificate>,
         standing: Standing,
+        /// The key that the home is known by, at every address and for life
+        /// (`whose`). Where the device knew one already, it is that.
+        home_key: HomeKey,
     },
+    /// Whether the tunnel key the device said last is listed as its own. One that
+    /// is another device's is not, and stays that one's: the device draws itself
+    /// another and says that.
+    Listed(bool),
     /// The device proved its key and waits for its person. The message is what
     /// it shows them meanwhile: where they answer for it.
     Waits(String),
@@ -551,14 +572,15 @@ impl FromDevice {
                 Self::Capabilities(fields.need("capabilities", |value| names(value, capability))?)
             }
             "connect" => {
-                holds(fields, &["client_id", "certificate"], &[])?;
+                holds(fields, &["client_id", "certificate", "reads"], &[])?;
                 Self::Connect {
                     client_id: fields.need("client_id", id)?,
                     certificate: fields.need("certificate", certificate)?,
+                    reads: fields.need("reads", reads)?,
                 }
             }
             "hello" => {
-                let own = ["kid", "identifier", "holder_kind", "display_name"];
+                let own = ["kid", "identifier", "holder_kind", "display_name", "reads"];
                 holds(fields, &own, &["admission"])?;
                 Self::Hello(Box::new(Hello {
                     kid: fields.need("kid", digest)?,
@@ -569,6 +591,7 @@ impl FromDevice {
                         Some(name.to_owned())
                     })?,
                     admission: fields.may("admission", Admission::read)?,
+                    reads: fields.need("reads", reads)?,
                 }))
             }
             "intent" => {
@@ -596,10 +619,11 @@ impl FromDevice {
                 Self::Proof(fields.need("proof", |value| Proof::read(value).ok().map(Box::new))?)
             }
             "renew" => {
-                holds(fields, &["client_id"], &["certificate"])?;
+                holds(fields, &["client_id", "reads"], &["certificate"])?;
                 Self::Renew {
                     client_id: fields.need("client_id", id)?,
                     certificate: fields.may("certificate", certificate)?,
+                    reads: fields.need("reads", reads)?,
                 }
             }
             "tunnel" => {
@@ -640,6 +664,7 @@ impl FromDevice {
                         ("identifier", text(hello.identifier)),
                         ("holder_kind", hello.holder.name().into()),
                         ("display_name", hello.display_name.as_str().into()),
+                        ("reads", number(hello.reads)),
                     ],
                 );
                 if let Some(admission) = &hello.admission {
@@ -652,18 +677,22 @@ impl FromDevice {
             Self::Connect {
                 client_id,
                 certificate,
+                reads,
             } => message(
                 kind,
                 [
                     ("client_id", text(client_id)),
                     ("certificate", certificate.to_json()),
+                    ("reads", number(*reads)),
                 ],
             ),
             Self::Renew {
                 client_id,
                 certificate,
+                reads,
             } => {
-                let mut members = message(kind, [("client_id", text(client_id))]);
+                let own = [("client_id", text(client_id)), ("reads", number(*reads))];
+                let mut members = message(kind, own);
                 if let Some(certificate) = certificate {
                     members.insert("certificate".to_owned(), certificate.to_json());
                 }
@@ -730,11 +759,13 @@ impl FromHome {
         let (kind, fields) = opened(value, &HOME_TYPES, &DEVICE_TYPES)?;
         Ok(match kind {
             "admitted" => {
-                holds(fields, &["client_id", "certificate", "standing"], &[])?;
+                let own = ["client_id", "certificate", "standing", "home_key"];
+                holds(fields, &own, &[])?;
                 Self::Admitted {
                     client_id: fields.need("client_id", id)?,
                     certificate: fields.need("certificate", certificate)?,
                     standing: fields.need("standing", Standing::read)?,
+                    home_key: fields.need("home_key", |value| HomeKey::parse(value.as_text()?))?,
                 }
             }
             "answer" => {
@@ -778,6 +809,10 @@ impl FromHome {
                     subject: fields.may("subject", subject)?,
                 }))
             }
+            "listed" => {
+                holds(fields, &["is"], &[])?;
+                Self::Listed(fields.need("is", Value::as_bool)?)
+            }
             "refused" => {
                 holds(fields, &["error"], &[])?;
                 let (class, message) = fields.need("error", refusal)?;
@@ -805,7 +840,7 @@ impl FromHome {
                 Self::Waits(said.to_owned())
             }
             "ways" => {
-                holds(fields, &["at", "home_key", "addresses"], &["link"])?;
+                holds(fields, &["at", "addresses"], &["link"])?;
                 Self::Ways(Ways::read(fields)?)
             }
             _ => {
@@ -830,6 +865,7 @@ impl FromHome {
             Self::Event { .. } => "event",
             Self::Revoke { .. } => "revoke",
             Self::Ways(_) => "ways",
+            Self::Listed(_) => "listed",
         }
     }
 
@@ -841,14 +877,17 @@ impl FromHome {
                 client_id,
                 certificate,
                 standing,
+                home_key,
             } => message(
                 kind,
                 [
                     ("client_id", text(client_id)),
                     ("certificate", certificate.to_json()),
                     ("standing", object(standing.members())),
+                    ("home_key", text(home_key)),
                 ],
             ),
+            Self::Listed(is) => message(kind, [("is", Value::Bool(*is))]),
             Self::Waits(said) => message(kind, [("message", said.as_str().into())]),
             Self::Refused {
                 class,

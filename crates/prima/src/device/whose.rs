@@ -7,16 +7,20 @@
 //! which signs nothing but `Statement`s. With one, the teller says at each
 //! opening of the home, and again before the last one is over, which key
 //! answers for the home for now. That one is drawn for the opening and kept
-//! nowhere.
+//! nowhere. The lasting one is for life: nothing that is said names another, and
+//! whoever has it is the home.
 //!
 //! Each connection that a device opens to a home begins with a `Question`,
 //! before the device says anything else there, its name among it. What comes
 //! back is the home's statement and, signed by the key that one names, the
 //! question itself: the word the device drew for this connection, the address
-//! it went to and, at a link's address, the tunnel key it came by. The device
-//! holds both to the key it knows the home by. Where it knows none yet, as at
-//! an address somebody typed, it keeps the answer and holds it to the key that
-//! the home then names (`wire::Ways`).
+//! it went to and how it came (`came`). The device holds both to the key it
+//! knows the home by. Where it knows none yet, as at an address somebody typed,
+//! it keeps the answer and holds it to the key that the home names as it lets
+//! the device in (`wire::FromHome::Admitted`).
+//!
+//! The question's own form is for ever, since it is asked before either side
+//! knows how far the other reads.
 //!
 //! What that proves depends on the way:
 //!
@@ -38,10 +42,11 @@ use crate::b64;
 use crate::identity::Verifier;
 use crate::identity::grammar::{Home, Invalid};
 use crate::json::{MAX_SAFE_INTEGER, Members, Value, object};
-use crate::link::{PeerKey, is_private_host};
+use crate::link::PeerKey;
 
 use super::Signer;
-use super::fields::{Fields, bytes, encoded, number, text, time, written};
+use super::came::{self, Came};
+use super::fields::{Fields, bytes, encoded, number, time, written};
 
 /// The protocol an answer names, and what is signed for it.
 pub const PROTOCOL: &str = "cyfr-home-proof/v1";
@@ -54,16 +59,15 @@ pub const PATH: &str = "/auth/whose";
 
 pub const NONCE_BYTES: usize = 32;
 
-/// The number of what this release reads of a home and a device to each other:
-/// this protocol, the device's channel and whatever goes over it. A later
-/// release that says something more has the next one, and reads whatever an
-/// earlier one says. Each side learns the other's by the question and its
-/// answer, and both speak the lower of the two: a member that nobody knows is
-/// refused, everywhere. So the question's own form is for ever.
-pub const READS: u64 = 1;
+/// The most a statement is made for. A home has the next one made within hours,
+/// since whoever takes the key it names has that until its end. It answers by
+/// none that is over by its own clock.
+pub const MOST_MS: u64 = 24 * 60 * 60 * 1_000;
 
-/// How long a statement is good after it was made.
-pub const LASTS_MS: u64 = 24 * 60 * 60 * 1_000;
+/// How far off a statement's end may be for a device: the most it is made for,
+/// and as much again for a clock that is slow. What ends later was made by a
+/// clock that was far ahead.
+pub const FURTHEST_MS: u64 = 2 * MOST_MS;
 
 /// How far a device's clock may be ahead of a statement's end.
 pub const TOLERANCE_MS: u64 = 5 * 60 * 1_000;
@@ -120,9 +124,8 @@ impl Statement {
         ]))
     }
 
-    /// The statement of the home whose lasting key is `home`, made at `now`.
-    pub fn make(key: [u8; 32], now: u64, home: &dyn Signer) -> Self {
-        let until = now.saturating_add(LASTS_MS).min(MAX_SAFE_INTEGER);
+    /// The statement of the home whose lasting key is `home`.
+    pub fn make(key: [u8; 32], until: u64, home: &dyn Signer) -> Self {
         let sig = home.sign(Self::signing_bytes(&key, until).as_bytes());
         Self { key, until, sig }
     }
@@ -164,9 +167,8 @@ impl Statement {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Question {
     home: Home,
-    peer: Option<PeerKey>,
+    came: Came,
     nonce: [u8; NONCE_BYTES],
-    reads: u64,
 }
 
 impl Question {
@@ -179,20 +181,24 @@ impl Question {
         nonce: [u8; NONCE_BYTES],
         reads: u64,
     ) -> Option<Self> {
-        let is_by_link = is_private_host(home.host());
-        let is_number = (1..=MAX_SAFE_INTEGER).contains(&reads);
-        (is_by_link == peer.is_some() && is_number).then_some(Self {
-            home,
-            peer,
-            nonce,
-            reads,
-        })
+        let came = Came::to(&home, peer, reads)?;
+        Some(Self { home, came, nonce })
+    }
+
+    /// The address that is asked.
+    pub const fn home(&self) -> &Home {
+        &self.home
+    }
+
+    /// How whoever asks came, which is what they sign on this connection too.
+    pub const fn came(&self) -> &Came {
+        &self.came
     }
 
     /// Where the question goes, as a request names it.
     pub fn target(&self) -> String {
         let nonce = b64::encode_url(&self.nonce);
-        format!("{PATH}?nonce={nonce}&reads={}", self.reads)
+        format!("{PATH}?nonce={nonce}&reads={}", self.came.reads())
     }
 
     /// The word that `query` asks by, which is all that follows the `?`, and how
@@ -212,12 +218,9 @@ impl Question {
             ("protocol".to_owned(), PROTOCOL.into()),
             ("home".to_owned(), self.home.as_str().into()),
             ("nonce".to_owned(), encoded(&self.nonce)),
-            ("device_reads".to_owned(), number(self.reads)),
             ("home_reads".to_owned(), number(reads)),
         ]);
-        if let Some(peer) = &self.peer {
-            members.insert("peer".to_owned(), text(peer));
-        }
+        self.came.write(&mut members);
         written(&Value::Object(members))
     }
 
@@ -238,6 +241,8 @@ pub enum NotIts {
     AnotherKey,
     /// The statement is over, or the device's clock is ahead.
     Over,
+    /// The statement ends further off than any may (`FURTHEST_MS`).
+    TooFar,
     /// What is signed is another question: another connection's, another
     /// address's, or one that somebody passed on.
     AnotherQuestion,
@@ -248,6 +253,7 @@ impl NotIts {
         match self {
             Self::AnotherKey => "another_key",
             Self::Over => "over",
+            Self::TooFar => "too_far",
             Self::AnotherQuestion => "another_question",
         }
     }
@@ -269,7 +275,7 @@ impl Answer {
         fields.only(&["protocol", "statement", "reads", "sig"], &[])?;
         Ok(Self {
             statement: fields.need("statement", Statement::read)?,
-            reads: fields.need("reads", |value| time(value).filter(|reads| *reads > 0))?,
+            reads: fields.need("reads", came::reads)?,
             sig: fields.need("sig", bytes)?,
         })
     }
@@ -283,7 +289,8 @@ impl Answer {
         ])
     }
 
-    /// How far the home reads, once it is known to be the home's.
+    /// How far the home reads, once it is known to be the home's
+    /// (`came::spoken`).
     pub const fn reads(&self) -> u64 {
         self.reads
     }
@@ -308,6 +315,9 @@ impl Answer {
         }
         if now >= until.saturating_add(TOLERANCE_MS) {
             return Err(NotIts::Over);
+        }
+        if *until > now.saturating_add(FURTHEST_MS) {
+            return Err(NotIts::TooFar);
         }
         let asked = question.signing_bytes(self.reads);
         if !verifier.ed25519(by, asked.as_bytes(), &self.sig) {

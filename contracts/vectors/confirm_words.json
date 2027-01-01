@@ -466,7 +466,7 @@
         [
           "In",
           [
-            "\u2068Household\u2069 at http://h-abcdefghijklmnopqrstuvwxyz.localhost:4000"
+            "\u2068Household\u2069 at http://h-abcdefghijklmn23.localhost:4000"
           ]
         ]
       ],
@@ -483,21 +483,21 @@
           "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
           "challenge": "9O5RvaQwkTvttp04xqxi9aTx4R2YmVyX72Wle8vis9Q",
           "expires_at": 1790000300000,
-          "home": "http://h-abcdefghijklmnopqrstuvwxyz.localhost:4000",
+          "home": "http://h-abcdefghijklmn23.localhost:4000",
           "id": "cnr_RwUmgDNh5ufeCSEze6Mgzs_TKyc4u-HLi4RFA8i9XZ4",
           "operation": "vault.create",
           "person": "usr_01a09fee-0000-7000-8000-000000000001",
           "preview": {
             "athanor": "Household",
-            "home": "http://h-abcdefghijklmnopqrstuvwxyz.localhost:4000",
+            "home": "http://h-abcdefghijklmn23.localhost:4000",
             "operation": "vault.create",
             "resource": "prod-key"
           },
           "protocol": "cyfr-confirmation/v1",
-          "rp_id": "h-abcdefghijklmnopqrstuvwxyz.localhost"
+          "rp_id": "h-abcdefghijklmn23.localhost"
         },
         "return": "https://alice.example/login",
-        "subject": "sha256:634fc53edfd2742938ff1ecb28ec68a158203a4940d150e29a576fec7c6cc9f8",
+        "subject": "sha256:0a4a117fb5dd69de3f37a8e52c04f4c709417b226f5fe7258e8b79dbdb13c00f",
         "title": "Add the credential"
       },
       "says": "Add the credential prod-key"

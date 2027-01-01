@@ -6,6 +6,7 @@
 //! is read here.
 
 mod cert;
+mod hello;
 mod login;
 mod proof;
 mod unlock;
