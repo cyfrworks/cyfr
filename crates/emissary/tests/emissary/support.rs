@@ -25,6 +25,7 @@ use opus::{EgressPolicy, Opus};
 use prima::chat::ChatBridge;
 use prima::dest::{Method, Scheme};
 use prima::digest::Digest;
+use prima::identity::grammar::Home;
 use prima::link::{LinkSecret, PeerKey};
 use prima::op::{
     Bounded, CallerClass, Door, Effect, OutOfBounds, Reduces, Replay, ScopeClass, StreamKind,
@@ -45,8 +46,8 @@ use sanctum::ops::{
 };
 use sanctum::testing::{Account, Directory, FakeCustody, LiveGate, Parts, alice, bob, carol};
 use sanctum::{
-    Addresses, Admitted, BegunBy, Caller, Dispatch, Event, Gate, Grant, Handlers, Items, Outcome,
-    RawCall, Repeat, Sanctum, Source, Subscribe, Subscription, unrepeatable,
+    Addresses, Admitted, BegunBy, Caller, Dispatch, Event, Gate, Grant, Handlers, Items, Opened,
+    Outcome, RawCall, Repeat, Sanctum, Source, Subscribe, Subscription, unrepeatable,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -782,6 +783,11 @@ impl House {
             custody: custody.unkept(),
             fences: Arc::new(at_work.clone()),
             tasks: Arc::new(Spawned::default()),
+            // Its link is told, where a test has one lead there.
+            ways: Opened {
+                app: Home::parse(ACCOUNTS),
+                ..Opened::default()
+            },
             ..Parts::default()
         };
         let parts = parts.with_domains(&opus::testkit::DOMAINS);

@@ -4,8 +4,8 @@
 //! How a home comes to have several ways here (`routes`), and what it is told of
 //! the one by its link.
 //!
-//! **A home tells its ways to a device that it has let in,** which keeps them.
-//! Nobody is gone to for that.
+//! **A home tells its ways to a device that it has let in,** which keeps them and
+//! says that it has them. Nobody is gone to for that.
 //!
 //! **Who came by an address says by which tunnel key they would come by the
 //! link.** Nobody knocks there whose key the home does not know. So the key is
@@ -22,6 +22,7 @@ use prima::link::{PeerKey, PlainLink};
 
 use super::{Act, Homes};
 use crate::by_link::{ByLink, TunnelKey, Unled};
+use crate::channel::Out;
 use crate::outside::Now;
 use crate::routes::Route;
 use crate::transport::{Line, Net};
@@ -44,10 +45,12 @@ impl Homes {
         let Some(key) = enrolled.channel.key().copied() else {
             return;
         };
-        let had = enrolled.routes.places.told.as_ref();
+        let (had, of) = (enrolled.routes.places.told.as_ref(), ways.at);
         if ways.is_news(&key, had, now.wall) {
             enrolled.routes.tells(ways);
             self.keeps_home(home, |_| (), acts);
+            let has = self.homes[at].channel.has_ways(of);
+            self.says_there(at, has, acts);
         }
         let places = &self.homes[at].routes.places;
         let told = places.told.as_ref().and_then(|it| it.link.clone());
@@ -117,10 +120,16 @@ impl Homes {
         let Some(by) = &enrolled.routes.places.link else {
             return;
         };
-        if let Route::Address { .. } = enrolled.routes.by()
-            && let Some(out) = enrolled.channel.would_come_by(by.own)
-            && let crate::channel::Out::Send(text) = out
-        {
+        if let Route::Address { .. } = enrolled.routes.by() {
+            let own = enrolled.channel.would_come_by(by.own);
+            self.says_there(at, own, acts);
+        }
+    }
+
+    /// Says a word of this device's own to a home that it stands at.
+    fn says_there(&self, at: usize, said: Option<Out>, acts: &mut Vec<Act>) {
+        let enrolled = &self.homes[at];
+        if let Some(Out::Send(text)) = said {
             let net = enrolled.sends(Line::Device, text);
             let home = enrolled.home.clone();
             acts.push(Act::Net { home, net });

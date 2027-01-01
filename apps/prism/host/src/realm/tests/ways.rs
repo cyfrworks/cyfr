@@ -186,6 +186,36 @@ fn a_home_that_goes_by_another_address_at_one_way_is_found_by_the_next() {
     assert_eq!(app.heard_by("alice").last().unwrap(), "session.unlock");
 }
 
+/// By its word a home counts who has its new link: the app says it has what it
+/// took, once that is kept, and nothing of what it passes over.
+#[test]
+fn a_home_hears_that_its_ways_were_taken_and_nothing_where_they_were_not() {
+    let mut app = App::with_two_ways();
+    let (_, link) = app.doors[ALICE].also_by_link("tcA");
+    let (_, of_bob) = app.doors["https://bob.example"].also_by_link("tcB");
+    let now = app.now().wall;
+    let has = |app: &mut App, at_ms, link| {
+        app.heard_by("alice");
+        app.is_told(at_ms, &[ALICE], Some(link));
+        let heard = app.heard_by("alice");
+        heard.iter().any(|it| it == "has_ways")
+    };
+    assert!(has(&mut app, now, &link));
+    assert_eq!(app.told_ways_of(ALICE).unwrap().at, now);
+    // It is told the same as it comes again.
+    assert!(has(&mut app, now, &link));
+    let day = 24 * 60 * 60 * 1_000;
+    for (why, at_ms, link) in [
+        ("older", now - 1, &link),
+        ("another of the same time", now, &of_bob),
+        ("another home's link", now + 1, &of_bob),
+        ("from far ahead", now + 2 * day, &link),
+    ] {
+        assert!(!has(&mut app, at_ms, link), "{why}");
+    }
+    assert_eq!(app.told_ways_of(ALICE).unwrap().at, now);
+}
+
 /// Who came by an address says by which key they would come by the link: once a
 /// link is told, and each time they come.
 #[test]
@@ -195,7 +225,8 @@ fn a_home_hears_by_which_key_its_link_would_be_gone_by() {
     app.doors.insert(linked.home().as_str().to_owned(), linked);
     app.heard_by("alice");
     app.is_told(5, &[ALICE], Some(&link));
-    assert_eq!(app.heard_by("alice"), [""; 0], "nobody knows the key yet");
+    let heard = app.heard_by("alice");
+    assert_eq!(heard, ["has_ways", "5"], "nobody knows the key yet");
     let by = app.is_led(Ok(()));
     assert_eq!(app.heard_by("alice"), ["tunnel", &peer().hex()]);
     assert_eq!(app.kept_by(ALICE), Some(by.clone()));
@@ -205,7 +236,8 @@ fn a_home_hears_by_which_key_its_link_would_be_gone_by() {
     app.is_told(6, &[ALICE], Some(&other));
     assert!(app.leads.is_none());
     assert_eq!(app.kept_by(ALICE), Some(by.clone()));
-    assert_eq!(app.heard_by("alice"), ["tunnel", &peer().hex()]);
+    let own = peer().hex();
+    assert_eq!(app.heard_by("alice"), ["has_ways", "6", "tunnel", &own]);
     assert!(app.went().is_empty());
     app.is_cut();
     for _ in 0..2 {

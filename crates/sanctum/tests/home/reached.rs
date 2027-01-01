@@ -5,6 +5,7 @@
 //! them, and who may knock at its link.
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use prima::device::came::READS;
 use prima::device::whose::{MOST_MS, NotIts, Question};
@@ -17,7 +18,7 @@ use sanctum::ops::{
     PairingHandlers, PairingWaiting, SettingsHandlers, SettingsWays,
 };
 use sanctum::testing::{carol, home_key, is_shown, linked, vouched};
-use sanctum::{Greeted, Knock, Moved, Opened, Reach};
+use sanctum::{ANSWERS_WITHIN, Greeted, Knock, Moved, Opened, Reach};
 
 use super::door::{invites, takes_back};
 use super::sessions::{bob_and_device, device_of};
@@ -517,8 +518,9 @@ async fn whoever_runs_the_home_has_a_computer_knock_by_a_persons_name() {
 }
 
 /// Before the tunnel moves, whoever is connected is told where to, and the home
-/// says how many that is and who has to hear it otherwise. An installation stays
-/// its device's.
+/// says how many say that they have it and who has to hear it otherwise: also
+/// whose connection looks open and has nobody at its other end. An installation
+/// stays its device's.
 #[tokio::test]
 async fn devices_are_told_a_new_link_before_the_old_one_ends() {
     for has_address in [true, false] {
@@ -538,8 +540,8 @@ async fn devices_are_told_a_new_link_before_the_old_one_ends() {
         assert_eq!(link.moves("tcnew").await, Ok(None));
         let old = opens(&link, "tcold").await;
         let hers = home.lets_device_in(&alice()).await;
+        // His computer was switched off a moment ago.
         let his = home.lets_device_in(&bob_and_device()).await;
-        home.sanctum.devices().closed(&his.caller).await.unwrap();
         let another = home.adds_device(alice(), "alice-recovery");
         drop(home.waits(&another).await);
         let Caller::Person(device) = device_of(&hers) else {
@@ -548,15 +550,32 @@ async fn devices_are_told_a_new_link_before_the_old_one_ends() {
         let devices = home.sanctum.devices();
         assert_eq!(devices.tunnel(&device, peer(1)).await, Ok(true));
 
-        let mut changed = home.sanctum.ways().changed();
+        let ways = home.sanctum.ways();
+        let mut changed = ways.changed();
         changed.borrow_and_update();
         let moved = Moved {
             told: 1,
             later: usize::from(has_address),
             by_hand: usize::from(!has_address),
         };
+        // That she had the last one says nothing of this one.
+        devices.has_ways(&device, ways.told().await.unwrap().at);
+        let says = async {
+            changed.changed().await.unwrap();
+            devices.has_ways(&device, ways.told().await.unwrap().at);
+            // Nothing is to come but the end of the wait for his.
+            tokio::time::pause();
+            tokio::time::Instant::now()
+        };
+        let (told, began) = tokio::join!(link.moves("tcnew"), says);
+        assert_eq!(told, Ok(Some(moved)));
+        assert!(began.elapsed() > ANSWERS_WITHIN / 2);
+        // Once his connection is over nobody waits for it, and she said it before.
+        devices.closed(&his.caller).await.unwrap();
+        let began = tokio::time::Instant::now();
         assert_eq!(link.moves("tcnew").await, Ok(Some(moved)));
-        assert!(changed.has_changed().unwrap());
+        assert_eq!(began.elapsed(), Duration::ZERO);
+        tokio::time::resume();
         let told = async || home.sanctum.ways().told().await.unwrap().link;
         assert_eq!(told().await, Some(led("tcnew")));
         // One that is none moves nothing.

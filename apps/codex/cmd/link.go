@@ -280,7 +280,7 @@ func runLinkExpect(ctx context.Context, named string, out io.Writer) error {
 const toldMarker = "CYFR_LINK_TOLD="
 
 // tellMoved has the running CYFR at head tell its devices that its tunnel is
-// about to be at to, and answers how many heard it. The address goes by
+// about to be at to, and answers how many say that they have that. The address goes by
 // standard input: it carries the pre-shared key, and a process list shows
 // arguments.
 func tellMoved(ctx context.Context, e stackEngine, head access.Head, to tailcat.Addr) (linkTold, error) {

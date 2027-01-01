@@ -18,8 +18,8 @@
 //! channel (`Close::TooOld`).
 //!
 //! Once it stands it is told the `Ways` to the home first of all, and again
-//! whenever they change. It says by which `Tunnel` it would come by the home's
-//! link, where it came another way.
+//! whenever they change, and says that it `HasWays` once it took them. It says by
+//! which `Tunnel` it would come by the home's link, where it came another way.
 
 use crate::digest::Digest;
 use crate::identity::Identifier;
@@ -43,9 +43,10 @@ use super::whose::HomeKey;
 pub const PROTOCOL: &str = "cyfr-device/v1";
 
 /// Every type a device sends.
-pub const DEVICE_TYPES: [&str; 10] = [
+pub const DEVICE_TYPES: [&str; 11] = [
     "capabilities",
     "connect",
+    "has_ways",
     "hello",
     "intent",
     "let_in",
@@ -344,6 +345,9 @@ pub enum FromDevice {
     /// that said hello another way could not come by the link: nobody knocks
     /// there whose key the home does not know. It is answered `Listed`.
     Tunnel(PeerKey),
+    /// The device has the home's `Ways` of this time, and goes by them. It says so
+    /// of none that it passes over.
+    HasWays(u64),
 }
 
 /// How a device stands with the home.
@@ -610,6 +614,10 @@ impl FromDevice {
                     reads: fields.need("reads", reads)?,
                 }
             }
+            "has_ways" => {
+                holds(fields, &["at"], &[])?;
+                Self::HasWays(fields.need("at", time)?)
+            }
             "hello" => {
                 let own = ["kid", "identifier", "holder_kind", "display_name", "reads"];
                 holds(fields, &own, &["admission"])?;
@@ -693,6 +701,7 @@ impl FromDevice {
             Self::Capabilities(_) => "capabilities",
             Self::Intent(_) => "intent",
             Self::Tunnel(_) => "tunnel",
+            Self::HasWays(_) => "has_ways",
         }
     }
 
@@ -719,6 +728,7 @@ impl FromDevice {
             Self::LetIn => message(kind, []),
             Self::LetInAnswer(answer) => message(kind, [("answer", answer.to_json())]),
             Self::Tunnel(key) => message(kind, [("key", text(key))]),
+            Self::HasWays(at) => message(kind, [("at", number(*at))]),
             Self::Connect {
                 client_id,
                 certificate,
