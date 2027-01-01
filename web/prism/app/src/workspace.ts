@@ -72,7 +72,7 @@ const HELD_UP: Partial<Record<Home["state"], string>> = {
 };
 
 /** The same of one that is out of reach: that what was here last is before them only where something is. */
-const away = (isShown: boolean) => `This CYFR is out of reach. ${isShown ? "You see what was here last. " : ""}If it stays that way, its computer may be off, or its address may have changed.`;
+const away = (isShown: boolean) => `Can’t reach this CYFR${isShown ? " — showing what was last loaded" : ""}. If this continues, CYFR may be stopped, offline, or at a new address.`;
 
 export function workspace(transport: Transport): void {
   keepsFocus();

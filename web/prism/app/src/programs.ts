@@ -352,7 +352,7 @@ export function programs(ground: Ground, page: Page): () => void {
     }
   };
   /** Everything else there is to do with a program, in its row. */
-  const settles = (program: Program, again: () => unknown, updates: HTMLElement | false): HTMLElement => {
+  const settles = (program: Program, again: () => unknown, updates: HTMLElement | false, signs: HTMLElement | false): HTMLElement => {
     const { program: name, command, way, sessions, ended, folder, revision, hosts } = program;
     const kept = "kept" in folder;
     const openedAt = new Map(apart(sessions.map(({ session, opened_at }) => [session, when(opened_at)]), [], (at) => at));
@@ -365,7 +365,7 @@ export function programs(ground: Ground, page: Page): () => void {
           return [used === "terminal" && button(`Watch the one opened ${at}`, () => watch(name, session, revision)), ending(name, session, at, again)];
         }),
         updates,
-        isAquas(program) && kept && button("Sign in again", () => window.sets({ program, beside: all }, "sign_in")),
+        signs,
         way === "mcp" && ended.length > 0 && button(LAST_ERRORS, () => wrote(name)),
         way && kept && button(FOLDER, () => keeps(name)),
         way && hosts && button(UNREACHED, () => missed(name)),
@@ -405,6 +405,7 @@ export function programs(ground: Ground, page: Page): () => void {
       const at = isAquas(program) ? stand(standings, program, () => used === name, (step) => does(program, step)) : undefined;
       const terminal = way && way !== "mcp" && opens(name, OPENS);
       const updates = isAquas(program) && "kept" in program.folder && button("Update", () => standings.install(program));
+      const signs = isAquas(program) && "kept" in program.folder && button("Sign in", () => window.sets({ program, beside: all }, "sign_in"));
       if (at) {
         const redraws = () => {
           at.draws();
@@ -413,15 +414,18 @@ export function programs(ground: Ground, page: Page): () => void {
           // Nothing of it is opened while its folder is written, and nothing is brought up to date that cannot be from here.
           if (terminal) terminal.disabled = opening.has(name) || isInstalling;
           if (updates) updates.disabled = isInstalling || is?.isInstallable === false;
+          // One that needs no sign-in answers whether or not anybody is signed in to it.
+          const isSignedIn = is?.state === "signed_in" || (is?.state === "answered" && !knownOf(command)?.isFree);
+          if (signs) signs.textContent = isSignedIn ? "Sign in again" : "Sign in";
         };
         draws.set(name, redraws);
         redraws();
       } else draws.delete(name);
-      const below = settles(program, again, updates);
+      const below = settles(program, again, updates, signs);
       const folds = button("Settings", () => {
         if (!unfolded.delete(name)) unfolded.add(name);
         shows();
-      }, { "aria-label": `Settings of ${title}` });
+      }, { "aria-label": `Settings for ${title}` });
       const shows = () => {
         below.hidden = !unfolded.has(name);
         folds.setAttribute("aria-expanded", String(!below.hidden));
@@ -429,7 +433,7 @@ export function programs(ground: Ground, page: Page): () => void {
       shows();
       const made = row(
         title,
-        metadata(at ? at.state : way ? WAYS.find(([of]) => of === way)?.[1] : "Can no longer be used. You can remove it.", at?.version, name === used && "Your Aqua uses it", sessions.length > 0 && `${sessions.length} open`),
+        metadata(at ? at.state : way ? WAYS.find(([of]) => of === way)?.[1] : "Can no longer be used. You can remove it.", at?.version, name === used && "Your Aqua uses it", sessions.length > 0 && `${sessions.length} ${sessions.length === 1 ? "session" : "sessions"} open`),
         at?.next,
         terminal,
         folds,
