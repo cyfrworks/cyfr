@@ -13,11 +13,9 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC, ICoreWebView2Controller,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GUI_INMENUMODE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE, GUITHREADINFO, GUITHREADINFO_FLAGS,
-    GetForegroundWindow, GetGUIThreadInfo, IsIconic, WM_ACTIVATE, WM_NCDESTROY,
+    GetForegroundWindow, IsIconic, WM_ACTIVATE, WM_NCDESTROY,
 };
 
 /// What tells this from whatever else hears the window's messages.
@@ -38,23 +36,6 @@ pub fn is_in_front(window: HWND) -> bool {
     let front = unsafe { GetForegroundWindow() };
     // SAFETY: as above.
     front == window && !unsafe { IsIconic(window) }.as_bool()
-}
-
-/// Whether a menu of this thread's windows has the keys: the one in the bar, one at a
-/// name, or the one that Windows has for each window. The window under it is in front
-/// all the while.
-#[expect(unsafe_code, reason = "which menu is open is the system's to say")]
-pub fn is_in_menu() -> bool {
-    let mut thread = GUITHREADINFO {
-        cbSize: size_of::<GUITHREADINFO>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: it takes nothing.
-    let this = unsafe { GetCurrentThreadId() };
-    // SAFETY: there is room for what is written, and `thread` says how much.
-    let asked = unsafe { GetGUIThreadInfo(this, &raw mut thread) };
-    let menus = GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE;
-    asked.is_ok() && thread.flags & menus != GUITHREADINFO_FLAGS(0)
 }
 
 /// Has the page in the WebView of `controller` hear the keys, whose window has the
