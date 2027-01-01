@@ -46,13 +46,13 @@ pub(crate) fn lines(batch: &Checked, done: &Done, brought: &[Asset]) -> Vec<Stri
             Op::Add(add) => {
                 said.insert((add.node.clone(), String::new()));
                 let (kind, own) = of_kind(&whole["add"]["is"]);
-                let gives = gives(own, &whole["add"]);
+                let gives = gives(kind, own, &whole["add"]);
                 format!("add {} ({}){gives}", add.node, in_words(kind))
             }
             Op::Set(set) => {
                 said.extend(written(&set.node, &whole["set"]));
                 let (kind, own) = of_kind(&whole["set"]["to"]);
-                let gives = gives(own, &whole["set"]);
+                let gives = gives(kind, own, &whole["set"]);
                 // One that the same batch takes away again is known by this alone.
                 let named = match stood(&set.node) {
                     None if !kind.is_empty() => format!("{} ({})", set.node, in_words(kind)),
@@ -61,7 +61,7 @@ pub(crate) fn lines(batch: &Checked, done: &Done, brought: &[Asset]) -> Vec<Stri
                 format!("change {named}{gives}")
             }
             Op::Place(place) => {
-                let gives = gives(None, &whole["place"]);
+                let gives = gives("", None, &whole["place"]);
                 format!("move {}{gives}", called(&place.node, stood(&place.node)))
             }
             Op::Remove(id) => format!("remove {}", called(id, stood(id))),
@@ -90,7 +90,7 @@ pub(crate) fn lines(batch: &Checked, done: &Done, brought: &[Asset]) -> Vec<Stri
                 let inside = now.inside.as_ref().map(|it| format!(" inside {it}"));
                 let inside = inside.unwrap_or_default();
                 let named = called(id.as_str(), Some(now));
-                let gives = gives(Some(now.props()), &Json::Null);
+                let gives = gives(kinds::word(now.kind), Some(now.props()), &Json::Null);
                 lines.push(format!("bring back {named}{inside}{gives}"));
             }
             (Some(was), Some(now)) => {
@@ -111,7 +111,7 @@ fn others(was: &Node, now: &Node, is_said: impl Fn(&str) -> bool) -> Vec<String>
     let mut lines = Vec::new();
     for (what, value) in kinds::each(now.props()) {
         if was.value(&what) != Some(value) && !is_said(&what) {
-            let value = worded(name_of(&what), value);
+            let value = worded(&place(kinds::word(now.kind), name_of(&what)), value);
             lines.push(format!(
                 "also change {}: {}: {value}",
                 now.id,
@@ -167,19 +167,34 @@ fn of_kind(is: &Json) -> (&str, Option<&Map<String, Json>>) {
 }
 
 /// Every property an item is given by the operation `whole`, each with its value:
-/// those of its kind, and then those that any item has.
-fn gives(own: Option<&Map<String, Json>>, whole: &Json) -> String {
+/// its `own`, which those of its `kind` have, and then those that any item has.
+fn gives(kind: &str, own: Option<&Map<String, Json>>, whole: &Json) -> String {
     let every = whole.as_object().into_iter().flatten();
     let every = every.filter(|(name, _)| !matches!(name.as_str(), "node" | "is" | "to"));
-    let all: Vec<_> = own.into_iter().flatten().chain(every).map(member).collect();
+    let own = own.into_iter().flatten();
+    let own = own.map(|(name, value)| member(name, &place(kind, name), value));
+    let all: Vec<_> = own
+        .chain(every.map(|(name, value)| member(name, name, value)))
+        .collect();
     if all.is_empty() {
         return String::new();
     }
     format!(": {}", all.join(", "))
 }
 
-fn member((name, value): (&String, &Json)) -> String {
-    format!("{}: {}", in_words(name), worded(name, value))
+/// The property `name`, which stands at `place`, with its value.
+fn member(name: &str, place: &str, value: &Json) -> String {
+    format!("{}: {}", in_words(name), worded(place, value))
+}
+
+/// Where the property `name` of an item of `kind` stands: by its kind, or by itself
+/// where any item has it.
+fn place(kind: &str, name: &str) -> String {
+    if kinds::COMMON.contains(&name) {
+        name.to_owned()
+    } else {
+        format!("{kind}.{name}")
+    }
 }
 
 /// The word of a property, a kind or one of a few values, as it is read.
@@ -200,53 +215,68 @@ fn property(what: &str) -> String {
     }
 }
 
-/// The properties that are one of a few values, with those, as the catalog has
-/// them: such a value is the canvas's own word.
+/// What is one of a few values, with those, as the catalog has them: such a value is
+/// the canvas's own word. Each by where it stands, its kind and every property down to
+/// it: what is one of a few in one place is anybody's text under the same name in
+/// another.
 static FEW: LazyLock<BTreeMap<String, BTreeSet<String>>> = LazyLock::new(|| {
-    fn finds(schema: &Json, few: &mut BTreeMap<String, BTreeSet<String>>) {
-        let properties = schema.get("properties").and_then(Json::as_object);
-        for (name, kind) in properties.into_iter().flatten() {
-            let values = kind.get("enum").and_then(Json::as_array);
-            let values = values.into_iter().flatten().filter_map(Json::as_str);
-            let values: Vec<_> = values.map(str::to_owned).collect();
-            if !values.is_empty() {
-                few.entry(name.clone()).or_default().extend(values);
-            }
+    fn finds(schema: &Json, at: &[&str], few: &mut BTreeMap<String, BTreeSet<String>>) {
+        let values = schema.get("enum").and_then(Json::as_array);
+        for value in values.into_iter().flatten().filter_map(Json::as_str) {
+            // Past the operations, which one it is, and what it says the kind by.
+            let place = match at {
+                [_, _, "is" | "to", place @ ..] | [_, _, place @ ..] => place.join("."),
+                _ => continue,
+            };
+            few.entry(place).or_default().insert(value.to_owned());
         }
         match schema {
-            Json::Object(held) => held.values().for_each(|it| finds(it, few)),
-            Json::Array(held) => held.iter().for_each(|it| finds(it, few)),
+            Json::Object(held) => {
+                for (name, held) in held {
+                    match held.as_object().filter(|_| name == "properties") {
+                        None => finds(held, at, few),
+                        Some(properties) => {
+                            for (name, held) in properties {
+                                finds(held, &[at, &[name]].concat(), few);
+                            }
+                        }
+                    }
+                }
+            }
+            Json::Array(held) => held.iter().for_each(|it| finds(it, at, few)),
             Json::Null | Json::Bool(_) | Json::Number(_) | Json::String(_) => {}
         }
     }
     let mut few = BTreeMap::new();
     let schema = CanvasApply::DECL.args_schema.unwrap_or_default();
-    finds(&serde_json::from_str(schema).unwrap_or_default(), &mut few);
+    let schema = serde_json::from_str(schema).unwrap_or_default();
+    finds(&schema, &[], &mut few);
     few
 });
 
-/// Whether `value` is one of a few that the property `name` takes.
-pub(crate) fn is_word(name: &str, value: &str) -> bool {
-    FEW.get(name).is_some_and(|few| few.contains(value))
+/// Whether `value` is one of a few that may stand at `place`.
+pub(crate) fn is_word(place: &str, value: &str) -> bool {
+    FEW.get(place).is_some_and(|few| few.contains(value))
 }
 
-/// What the property `name` is given. A text stands between quotes, so that
-/// nobody's words read as the card's. Whatever holds others is in brackets.
-fn worded(name: &str, value: &Json) -> String {
+/// What is given at `place`. A text stands between quotes, so that nobody's words
+/// read as the card's. Whatever holds others is in brackets.
+fn worded(place: &str, value: &Json) -> String {
     match value {
         Json::Null => "nothing".to_owned(),
         Json::Bool(yes) => if *yes { "yes" } else { "no" }.to_owned(),
-        Json::String(what) if name == "without" => property(what),
-        Json::String(word) if is_word(name, word) => in_words(word),
+        Json::String(what) if place == "without" => property(what),
+        Json::String(word) if is_word(place, word) => in_words(word),
         Json::Number(_) | Json::String(_) => value.to_string(),
         Json::Array(items) if items.is_empty() => "none".to_owned(),
         Json::Array(items) => {
-            let items: Vec<_> = items.iter().map(|it| worded(name, it)).collect();
+            let items: Vec<_> = items.iter().map(|it| worded(place, it)).collect();
             format!("({})", items.join(", "))
         }
         Json::Object(held) => {
-            let held: Vec<_> = held.iter().map(member).collect();
-            format!("({})", held.join(", "))
+            let held = held.iter();
+            let held = held.map(|(name, value)| member(name, &format!("{place}.{name}"), value));
+            format!("({})", held.collect::<Vec<_>>().join(", "))
         }
     }
 }

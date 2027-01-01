@@ -57,14 +57,18 @@ pub(super) fn read_back(line: &str) -> Json {
         }
         assert!(read.has(")"));
     }
-    let all = match read.has(": ") {
-        true => read.members(),
-        false => Map::new(),
-    };
     let common: &[&str] = match verb {
         "add" => &["align_to", "at", "name", "rect"],
         "change" => &["align_to", "hidden", "locked", "name", "rect", "without"],
         _ => &["at"],
+    };
+    let place = |name: &str| match common.contains(&name) {
+        true => name.to_owned(),
+        false => format!("{kind}.{name}"),
+    };
+    let all = match read.has(": ") {
+        true => read.members(&place),
+        false => Map::new(),
     };
     let (mut whole, own): (Map<_, _>, Map<_, _>) = all
         .into_iter()
@@ -94,13 +98,14 @@ impl<'a> Read<'a> {
         read
     }
 
-    /// Every `name: value` up to the end of what holds them.
-    fn members(&mut self) -> Map<String, Json> {
+    /// Every `name: value` up to the end of what holds them, each of which stands
+    /// where `place` says.
+    fn members(&mut self, place: &dyn Fn(&str) -> String) -> Map<String, Json> {
         let mut read = Map::new();
         loop {
             let name = self.until(&[':']).replace(' ', "_");
             assert!(self.has(": "), "{}", self.0);
-            let value = self.value(&name);
+            let value = self.value(&place(&name));
             assert!(read.insert(name, value).is_none());
             if !self.has(", ") {
                 return read;
@@ -108,7 +113,7 @@ impl<'a> Read<'a> {
         }
     }
 
-    fn value(&mut self, name: &str) -> Json {
+    fn value(&mut self, place: &str) -> Json {
         if self
             .0
             .starts_with(|it: char| it == '-' || it.is_ascii_digit())
@@ -129,8 +134,8 @@ impl<'a> Read<'a> {
             return match self.until(&[',', ')']) {
                 "yes" => true.into(),
                 "no" => false.into(),
-                "none" if !disclose::is_word(name, "none") => json!([]),
-                word if name == "without" => match word.split_once(" \"") {
+                "none" if !disclose::is_word(place, "none") => json!([]),
+                word if place == "without" => match word.split_once(" \"") {
                     None => word.replace(' ', "_").into(),
                     Some((list, entry)) => {
                         let entry = entry.trim_end_matches('"');
@@ -143,11 +148,11 @@ impl<'a> Read<'a> {
         let is_plain = |it: char| it.is_ascii_lowercase() || it == ' ';
         let after = self.0.trim_start_matches(is_plain);
         let held = if after.len() < self.0.len() && after.starts_with(": ") {
-            Json::Object(self.members())
+            Json::Object(self.members(&|name| format!("{place}.{name}")))
         } else {
             let mut items = Vec::new();
             loop {
-                items.push(self.value(name));
+                items.push(self.value(place));
                 if !self.has(", ") {
                     break Json::Array(items);
                 }
@@ -185,6 +190,30 @@ fn what_a_card_shows_read_back_is_the_batch() {
                  {hash}, 2 parts called (\"lid\"), movements called (\"walk\")"
             ),
         ]
+    );
+}
+
+/// What is one of a few values in one place is somebody's own text under the same
+/// name in another, and has its quotes there.
+#[test]
+fn a_persons_own_text_keeps_its_quotes_whatever_it_says() {
+    let board = Board::default();
+    let chart = |unit: &str| {
+        json!({ "add": { "node": "c", "is": { "chart": { "drawn_as": "bar", "unit": unit,
+            "along": ["x", "straight"], "series": [{ "key": "s", "values": [1, 2] }] } } } })
+    };
+    let slider = json!({ "add": { "node": "s", "is": { "slider": { "label": "Wide", "unit": "mm", "least": 0, "most": 9, "value": 1 } } } });
+    let of = |op: &Json| lines(&board, &json!([op])).remove(0);
+    for unit in ["mm", "none", "a day"] {
+        let said = of(&chart(unit));
+        assert!(said.contains(&format!("unit: \"{unit}\"")), "{said}");
+        assert!(said.contains("drawn as: bar"), "{said}");
+        assert!(said.contains(r#"along: ("x", "straight")"#), "{said}");
+    }
+    let said = of(&slider);
+    assert!(
+        said.contains("unit: mm") && said.contains(r#"label: "Wide""#),
+        "{said}"
     );
 }
 
