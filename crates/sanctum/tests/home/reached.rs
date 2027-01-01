@@ -769,6 +769,34 @@ async fn nobody_knocks_for_somebody_who_was_removed() {
     assert_eq!(by_server, Ok(Knock::Whose(here)));
 }
 
+/// A computer that the home had told before it was restored takes what it says
+/// afterwards, though it runs on a machine whose clock is behind.
+#[tokio::test]
+async fn ways_of_a_home_that_was_restored_by_a_slower_clock_are_news() {
+    let home = home_with_ways(Some(Folder::new()));
+    let set_back = home.clock.now().0;
+    home.clock.advance_ms(HOUR_MS);
+    home.alice().await;
+    drop(opens(&home.sanctum.link(), "tcfirst").await);
+    let had = home.sanctum.ways().told().await.unwrap();
+    let folder = restore::closed(home).await;
+    let id = restore::declared();
+    restore::declare(&folder.0, id);
+    restore::restores(&folder.0, id).await.unwrap();
+    let home = home_with_ways(Some(folder));
+    assert_eq!(home.clock.now().0, set_back);
+    let told = async || home.sanctum.ways().told().await.unwrap();
+    // The link that the snapshot has is none of this home's until its service
+    // says so.
+    let anew = told().await;
+    assert_eq!(anew.link, None);
+    assert!(anew.is_news(&home_key(), Some(&had), had.at));
+    drop(opens(&home.sanctum.link(), "tcsecond").await);
+    let linked = told().await;
+    assert_eq!(linked.link, Some(led("tcsecond")));
+    assert!(linked.is_news(&home_key(), Some(&anew), had.at));
+}
+
 /// What was told by a clock that was days ahead is taken by no device, and is told
 /// anew once that was put right.
 #[tokio::test]

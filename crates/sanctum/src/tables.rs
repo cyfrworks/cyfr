@@ -294,7 +294,6 @@ arca::statements! { SanctumTables;
     WAYS = query "SELECT addresses, link, at FROM sanctum_ways WHERE id = 1";
     ADD_WAYS = insert sanctum_ways (id, addresses, link, at);
     SET_WAYS = update sanctum_ways set "addresses = :addresses, link = :link, at = :at" where "id = 1";
-    DROP_WAYS = delete sanctum_ways where "id = 1";
     LINK_PEER = query "SELECT tunnel_key, person_id, device_kid, state, at FROM sanctum_link_peers WHERE tunnel_key = :tunnel_key";
     LINK_PEERS_BY = query "SELECT count(*) AS count FROM sanctum_link_peers WHERE device_kid = :device_kid";
     ADD_LINK_PEER = insert sanctum_link_peers (tunnel_key, person_id, device_kid, state, at);
@@ -2571,12 +2570,6 @@ impl RowsMut<'_, '_> {
         }
         binds.push(("id", number(1)));
         self.run(ADD_WAYS, Binds(binds))
-    }
-
-    /// Forgets what the home's devices were told: whatever they are told next is
-    /// news to them.
-    pub(crate) fn drop_ways(&self) -> Kept<()> {
-        self.takes(DROP_WAYS, Binds(Vec::new()))
     }
 
     /// Keeps `row` as how the home is set up.
