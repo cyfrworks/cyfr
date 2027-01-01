@@ -46,13 +46,13 @@ async function isOut({ session, greets, comesIn }) {
   channel.close();
 }
 
-// One its person refuses is told so where it waits, and stays out.
+// One its person refuses is told so where it waits, and waits on as one that is out.
 const waits = refuses.greets();
 const { waited, refused: answered } = await refuseDevice(refuses.session, refuses.device);
 assert.deepEqual([waited.name, answered], [refuses.device.name, { device: refuses.device.kid }]);
-const refused = await waits.outcome;
-assert.equal(refused.code, 4401);
-assert.ok(refused.refused.message);
+for (const until = Date.now() + 30_000; waits.channel.told.length < 2; await new Promise((resolve) => setTimeout(resolve, 50))) assert.ok(Date.now() < until, "a device that was refused is not told so");
+assert.match(waits.channel.told[1], /^This device was removed here, /);
+waits.channel.close();
 await isOut(refuses);
 
 const { session, home, device, comesIn } = admits;
