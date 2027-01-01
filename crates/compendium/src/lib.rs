@@ -107,7 +107,7 @@ const TAKEN_AT_ONCE: usize = 4;
 const NOT_COMPUTED: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("home_closing"),
-    "This CYFR is closing. Try again once it is back.",
+    "This CYFR is shutting down. Try again once it is back.",
 );
 
 /// What every part of Compendium works with.

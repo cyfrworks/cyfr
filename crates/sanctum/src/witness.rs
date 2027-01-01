@@ -57,7 +57,8 @@ pub enum Notice {
 const UNSAID: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("witness_unread"),
-    "The home's rollback witness does not answer.",
+    "CYFR can't check right now that its data wasn't rolled back, so it does nothing that \
+     depends on it. Try again in a moment.",
 );
 
 /// How long after a witness did not answer it is asked again.
@@ -187,7 +188,7 @@ impl Consumer for Reductions {
         subscribes: &[AUTHORITY_REDUCED],
         cursors: "sanctum_cursors",
         parked: "sanctum_parked",
-        undone: "The home's rollback witness was not told by this that something was taken away.",
+        undone: "CYFR's rollback witness was not told by this that something was taken away.",
     };
     /// It gives nobody anything, and goes on where the disk is full.
     const REDUCES_AUTHORITY: bool = true;

@@ -145,7 +145,7 @@ export class Sync {
     this.#over(reason);
     for (const [id, { done, left }] of [...this.#calls]) {
       this.#calls.delete(id);
-      done({ refusal: left ? fault("uncertain") : refused("unauthenticated", reason, "The session this was asked in is over.") });
+      done({ refusal: left ? fault("uncertain") : refused("unauthenticated", reason, "Your sign-in ended before this was sent. Try again.") });
     }
   }
 

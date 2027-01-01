@@ -109,6 +109,16 @@ pub(super) mod program {
             });
         table
             .operation::<
+                ::opus::ops::ProgramModels,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.models(call).await })
+                }
+            });
+        table
+            .operation::<
                 ::opus::ops::ProgramRefusals,
             >({
                 let owner = owner.clone();
@@ -136,6 +146,16 @@ pub(super) mod program {
                     }
                 },
             );
+        table
+            .operation::<
+                ::opus::ops::ProgramStatus,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.status(call).await })
+                }
+            });
         table
             .keyed::<
                 ::opus::ops::ProgramUpdate,
@@ -176,8 +196,10 @@ pub(super) mod program {
         held.operation::<::opus::ops::ProgramInspect>().await;
         held.operation::<::opus::ops::ProgramInstall>().await;
         held.operation::<::opus::ops::ProgramList>().await;
+        held.operation::<::opus::ops::ProgramModels>().await;
         held.operation::<::opus::ops::ProgramRefusals>().await;
         held.operation::<::opus::ops::ProgramSession>().await;
+        held.operation::<::opus::ops::ProgramStatus>().await;
         held.operation::<::opus::ops::ProgramUpdate>().await;
         held.stream::<::opus::ops::ProgramOutput>().await;
     }

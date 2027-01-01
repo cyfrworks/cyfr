@@ -31,32 +31,32 @@ const SESSION_CHARS: std::ops::RangeInclusive<usize> = 8..=1_024;
 const NOT_SPOKEN: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_not_spoken"),
-    "The server speaks no version of the protocol that CYFR does.",
+    "The server uses a version of the MCP protocol that CYFR doesn't support.",
 );
 const NOT_GREETED: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_not_greeted"),
-    "The server does not say what it offers.",
+    "The server doesn't say what it offers.",
 );
 const SESSION_UNKNOWN: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_session_unknown"),
-    "The server opened a session by a name CYFR cannot send back.",
+    "The server started a session with a name CYFR can't send back.",
 );
 const NO_LIST: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_not_listed"),
-    "The server does not list its tools.",
+    "The server doesn't list its tools.",
 );
 const LIST_TOO_LONG: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_list_too_long"),
-    "The server's list of tools is longer than CYFR reads.",
+    "The server's list of tools is too long for CYFR.",
 );
 const ASKED_BACK: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("tool_server_asked_back"),
-    "The server asked for more before it would answer, which CYFR lets none do.",
+    "The server asked for more input before it would answer. CYFR doesn't allow that.",
 );
 
 /// How a server is spoken to since it was greeted. It is good for as long as

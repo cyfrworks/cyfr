@@ -66,7 +66,7 @@ pub struct Site {
 pub(crate) const ANOTHER_HOST: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("another_host"),
-    "There is no such CYFR here.",
+    "There is no CYFR at this address.",
 )
 .at(Stage::Surface);
 /// Said to whoever comes through a proxy that does not say by which scheme. It
@@ -74,7 +74,9 @@ pub(crate) const ANOTHER_HOST: Refusal = Refusal::new(
 pub(crate) const SCHEME_UNSAID: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("scheme_unsaid"),
-    "The proxy in front of this CYFR has to say once, in X-Forwarded-Proto, whether a browser came by http or https. CYFR answers nobody it brings without that. Whoever runs the proxy finds the lines for it in CYFR's README, under “Your own proxy”.",
+    "The proxy in front of this CYFR has to say in X-Forwarded-Proto, exactly once, whether the \
+     browser came by http or https. CYFR rejects every request without it. The lines for your \
+     proxy are in CYFR's README, under “Your own proxy”.",
 )
 .at(Stage::Surface);
 /// Said to whoever comes through a proxy that writes where it goes to as the host
@@ -82,13 +84,16 @@ pub(crate) const SCHEME_UNSAID: Refusal = Refusal::new(
 pub(crate) const HOST_UNSAID: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("host_unsaid"),
-    "Nobody at CYFR's own computer comes by this port. If a proxy brought you, it does not pass on the Host that a browser asked for, and CYFR answers nobody it brings so: nginx needs “proxy_set_header Host $http_host”. CYFR's README has the lines under “Your own proxy”.",
+    "CYFR can't be opened at this port. If you came through a proxy, it doesn't pass on the \
+     Host the browser asked for, and CYFR rejects every such request: nginx needs \
+     “proxy_set_header Host $http_host”. The lines for your proxy are in CYFR's README, under \
+     “Your own proxy”.",
 )
 .at(Stage::Surface);
 pub(crate) const ANOTHER_ORIGIN: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("another_origin"),
-    "This was not asked from this CYFR's own page.",
+    "This request didn't come from this CYFR's own page.",
 )
 .at(Stage::Surface);
 

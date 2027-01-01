@@ -61,8 +61,8 @@ enum Does {
 }
 
 /// The same as whoever types one is told it.
-pub(crate) const NAMES: &str =
-    "small letters, digits and hyphens, such as page-title: 48 at most, and no hyphen first.";
+pub(crate) const NAMES: &str = "lowercase letters, digits and hyphens, such as page-title: at most 48, and not starting \
+     with a hyphen.";
 
 /// A lowercase letter or a digit, and then those and hyphens.
 fn is_name(name: &str) -> bool {

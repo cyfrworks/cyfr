@@ -42,6 +42,7 @@ const fn of_a_canvas(name: &'static str, effect: Effect, replay: Replay) -> OpDe
         recorded: true,
         resource: None,
         labels: &[],
+        worded: &[],
         as_written: &[],
         whether: &[],
         summary: "Draw on a thread's canvas.",
@@ -171,7 +172,7 @@ async fn a_drawing_beside_no_thread_or_in_one_a_brain_named_is_refused_before_th
             r#"{"base":0,"beside":true}"#,
             "not asked beside a shared thread",
         ),
-        (aside("Draw"), &named, "arguments do not read"),
+        (aside("Draw"), &named, "arguments couldn't be read"),
     ] {
         let script = Scripted::default()
             .then(draws(args))

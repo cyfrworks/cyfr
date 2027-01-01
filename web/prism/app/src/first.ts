@@ -19,17 +19,17 @@ export const TODAY = "Today is your thread with your Aqua, a new one each day.";
 async function ready(ground: Ground): Promise<{ says: string; lacks: boolean } | undefined> {
   const is = await keyed(ground);
   if (!is) return undefined;
-  if ("program" in is) return { says: `It thinks with your program ${is.program}. Write below.`, lacks: false };
+  if ("program" in is) return { says: `Your Aqua uses your program ${is.program}. Write below.`, lacks: false };
   // Whether one that goes there is taken is known once it is asked: the answer says so then.
-  if (is.fits) return { says: "It is set up, with a key for its model. Write below.", lacks: false };
+  if (is.fits) return { says: "Your Aqua is ready. Write below.", lacks: false };
   return is.lent.length > 0 ? { says: `${lent(is.asked, is.lent, (person) => ground.people.name(person)).says} Then write below.`, lacks: true } : undefined;
 }
 
-const NOT_OPENED = "That thread could not be opened.";
+const NOT_OPENED = "That thread couldn’t be opened.";
 /** How many of the others are named: the rest are counted, and found where a thread is begun. */
 const NAMED = 5;
 /** What a guest is given to send to whoever invited them. */
-const ASKS = "Could you share a key for my Aqua with me?";
+const ASKS = "Could you share an API key for my Aqua with me?";
 
 /** Who invited this page's person, where that one is here still: whom a guest asks. Who runs the CYFR they are not told. */
 async function inviter({ people }: Ground): Promise<string | undefined> {
@@ -56,7 +56,7 @@ function others({ people, writes }: Ground): HTMLElement {
   void people.others().then((found) => {
     const all = found();
     list.replaceChildren(...all.slice(0, NAMED).map(([person]) => row(person)));
-    more.textContent = all.length > NAMED ? `And ${all.length - NAMED} more. “Begin a thread” has them all.` : "";
+    more.textContent = all.length > NAMED ? `And ${all.length - NAMED} more, under “New thread”.` : "";
     more.hidden = all.length <= NAMED;
     here.hidden = all.length === 0;
   }, () => undefined);
@@ -68,9 +68,9 @@ export function first(ground: Ground): { element: HTMLElement; again(): void } {
   const { kernel, people, go } = ground;
   const runs = people.me?.administrator === true;
   // Said by who reads it: whoever runs this CYFR has the key to add, and anybody else may be given one.
-  let needed = runs ? KEYLESS : "Your Aqua needs a model key to reply. Whoever runs this CYFR can share one with you, or you can add your own.";
+  let needed = runs ? KEYLESS : "Your Aqua needs an API key to reply. An administrator can share one with you, or you can add your own.";
   const stands = el("p", {}, needed);
-  const add = button("Add a key", () => kernel.form("secret_form").catch(() => undefined), { class: "primary" });
+  const add = button("Add a credential", () => kernel.form("secret_form").catch(() => undefined), { class: "primary" });
   const opens = button("Open Your Aqua", () => go({ page: "settings", section: "aqua" }));
   const trouble = el("p", { class: "trouble", role: "alert" });
   let by: string | undefined;
@@ -104,7 +104,7 @@ export function first(ground: Ground): { element: HTMLElement; again(): void } {
       const name = people.name(found);
       [where.textContent, asks.textContent] = [`${place} ${name} invited you.`.trim(), `Ask ${name} for one`];
       where.hidden = false;
-      needed = `Your Aqua needs a model key to reply. Ask ${name} for one, or add your own.`;
+      needed = `Your Aqua needs an API key to reply. Ask ${name} for one, or add your own.`;
     });
     again();
   }, () => undefined);

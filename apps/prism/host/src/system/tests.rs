@@ -1721,7 +1721,7 @@ fn the_document_is_told_what_the_port_says() {
         refusal: Fault::Malformed.rejection(),
     };
     let refusal = json!({"class": "invalid_argument", "reason": "malformed",
-        "message": "That is not what this may be.", "stage": "surface"});
+        "message": "That request isn’t valid.", "stage": "surface"});
     let said: Json = serde_json::from_str(&say.write()).unwrap();
     assert_eq!(
         said,

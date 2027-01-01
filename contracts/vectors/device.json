@@ -276,7 +276,7 @@
       "message": {
         "error": {
           "class": "unauthenticated",
-          "message": "The device has not proven its key on this connection"
+          "message": "The device hasn't proven its key on this connection"
         },
         "id": "int_1",
         "protocol": "cyfr-device/v1",
@@ -478,7 +478,7 @@
       "message": {
         "error": {
           "class": "stale",
-          "message": "That took too long, or was asked again meanwhile. Confirm with your passkey once more."
+          "message": "That took too long, or was asked again in the meantime. Confirm with your passkey again."
         },
         "protocol": "cyfr-device/v1",
         "type": "refused"

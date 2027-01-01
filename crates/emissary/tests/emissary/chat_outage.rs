@@ -162,7 +162,7 @@ async fn an_outage_piles_up_no_replies() {
     chats.takes_all();
     chats.hears_nothing().await;
     assert_eq!(chats.writes("77", "/new").await, Ok(()));
-    assert_eq!(chats.hears().await.1, "Open CYFR for that.");
+    assert_eq!(chats.hears().await.1, "Open CYFR to do that.");
 }
 
 /// What a bridge does: it tells its platform `tells` things nobody waits for,

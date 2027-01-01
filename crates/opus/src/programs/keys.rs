@@ -445,7 +445,10 @@ impl Relay {
         let page = path.split_once('?').map_or(path, |(page, _)| page);
         let is_its = |it: &&Key| it.provider.wire() == request.provider;
         let key = self.live.asks.iter().find(is_its).ok_or(Unsent::Unfit)?;
-        if !key.provider.is_asked_at(request.method, page) {
+        // One question to the program asks no model anything: that is for its person's
+        // Aqua alone to spend.
+        let is_read = request.method == Verb::Get;
+        if !key.provider.is_asked_at(request.method, page) || self.live.once && !is_read {
             return Err(Unsent::Unfit);
         }
         let room = self

@@ -267,7 +267,7 @@ async fn the_address_of_a_chat_that_waits_takes_its_code_alone() {
     chats.paired_by_post().await;
     let (second, code) = chats.pairs().await;
     // The first is shown the card there was.
-    assert!(chats.hears().await.1.starts_with("Pair a chat\n"));
+    assert!(chats.hears().await.1.starts_with("Connect a chat\n"));
     assert!(is_later(&chats.posts(second, "77 m2 Hi").await));
     assert!(chats.sent().is_empty());
     let both = format!("78 m3 {code}\n77 m2 Hi");
@@ -363,8 +363,7 @@ async fn a_notice_that_comes_twice_or_late_says_nothing_twice() {
 }
 
 /// The one line a chat is told in the place of what it did not take.
-const NOT_TAKEN: &str =
-    "Your CYFR has something for you that this chat did not take. Open CYFR to read it.";
+const NOT_TAKEN: &str = "This CYFR couldn't deliver a message to this chat. Open CYFR to read it.";
 
 /// What may have arrived is not said again, whatever is found out of what was
 /// said before it: neither at once nor by the next opening.

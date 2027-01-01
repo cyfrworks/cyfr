@@ -26,24 +26,19 @@ const fn refuse(reason: &'static str, message: &'static str) -> Refusal {
 
 const NOT_SO: Refusal = refuse(
     "control_not_used_so",
-    "A button is pressed, a slider moved, a toggle switched and a form sent.",
+    "This control can't do that: a button is pressed, a slider moved, a toggle switched and a \
+     form sent.",
 );
-const OUT_OF_RANGE: Refusal = refuse(
-    "value_out_of_range",
-    "This is not a value the control goes to.",
-);
-const UNANSWERED: Refusal = refuse(
-    "answer_missing",
-    "The form needs an answer that is not there.",
-);
+const OUT_OF_RANGE: Refusal = refuse("value_out_of_range", "This control can't have that value.");
+const UNANSWERED: Refusal = refuse("answer_missing", "The form is missing an answer.");
 const MISANSWERED: Refusal = refuse(
     "answer_of_another_type",
-    "An answer is not of the kind its question asks for.",
+    "One answer doesn't fit its question.",
 );
-const UNASKED: Refusal = refuse("answer_unasked", "The form asks no such thing.");
+const UNASKED: Refusal = refuse("answer_unasked", "The form has no such question.");
 const ANSWERS_TOO_LONG: Refusal = refuse(
     "answers_too_long",
-    "The answers to a form are at most 4 KiB together.",
+    "The answers to a form can have at most 4 KiB together.",
 );
 
 /// What somebody did, in the words they had in front of them.

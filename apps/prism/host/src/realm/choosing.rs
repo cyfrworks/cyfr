@@ -30,7 +30,8 @@ impl Homes {
                 let mut label = self.told_apart(it);
                 match self.surface.waiting(&it.home) {
                     0 => {}
-                    waiting => label += &format!(" · {waiting} waiting"),
+                    1 => label += " · 1 card waiting",
+                    waiting => label += &format!(" · {waiting} cards waiting"),
                 }
                 if self.is_new_beside(it) {
                     label += " · New";

@@ -10,7 +10,7 @@ import { Asking } from "./asking.ts";
 import { Assets } from "./assets.ts";
 import { Bar } from "./bar.ts";
 import { fromBase64Url } from "./bytes.ts";
-import { LONGEST, howEnded, lasts } from "./card.ts";
+import { LONGEST, lasts } from "./card.ts";
 import { SystemLayer } from "./cards.ts";
 import type { Guard } from "./guard.ts";
 import { Confirmations, type Door, type Handoff, type Link, type Store } from "./confirm.ts";
@@ -18,7 +18,7 @@ import { el } from "./dom.ts";
 import { RECONNECTS } from "./form.ts";
 import { Forms } from "./forms.ts";
 import { CATALOG_DIGEST } from "./gen/catalog_digest.ts";
-import { AT_WORK, type Outcome, copied } from "./outcome.ts";
+import { AT_WORK, NOT_CONFIRMED, type Outcome, copied } from "./outcome.ts";
 import { showOwn } from "./own.ts";
 import { type Clock, type Dial, type Posted, type Ready, Sync } from "./sync.ts";
 import { account } from "../../shared/src/names.ts";
@@ -62,38 +62,38 @@ export interface Browser {
 const DOORS = { sign_in: "/auth/sign-in", setup: "/auth/setup", invite: "/auth/invite" };
 /** What is said of a link the home itself did not take, each by the reason the home gives for it. An invitation that is used, taken back or run out is refused as an account nobody let in is, and the home says no more than that. */
 const DEAD = {
-  setup: ["setup_closed", "This setup link opens nothing. Ask for a new one."],
-  invite: ["not_admitted", "This invitation let nobody in. It was used, taken back or ran out, or this account may not come in. Ask whoever sent it for a new one."],
+  setup: ["setup_closed", "This setup link no longer works. Ask for a new one."],
+  invite: ["not_admitted", "This invitation didn’t work. It was used, cancelled or expired, or this account is blocked here. Ask the person who sent it for a new one."],
 } as const;
 /** What the bar says while what was signed for is at work, in one word so that nothing under it moves on a narrow page. */
 const WORKS = "Working…";
 /** Why the home lets in nobody of an account whose recovery code mends it, which its pages are for. */
 const MENDED = "account_spoiled";
 /** What is said where a sign-in did not come to an end for a reason that passes: the link is as good as it was. */
-const AGAIN = "That did not sign you in. Try again.";
+const AGAIN = "That didn’t sign you in. Try again.";
 /** Whether `outcome` is the home's own no to a call that was signed for: from where it reads a call on, or before that for being too busy or closing. Not what the kernel says itself: that it could not keep the call, that its answer did not read, or that another window did it. Nor that it may have been done, or that another card is asked for it. */
 const isRefused = (outcome: Outcome): boolean =>
   "refusal" in outcome && (outcome.refusal.stage !== "surface" || [UNREAD, CLOSING].includes(outcome.refusal.reason)) && !["uncertain", "confirmation_required"].includes(outcome.refusal.class) && outcome.refusal.reason !== AT_WORK;
 /** That a link's page cannot say whether its link is still good: nobody who is not signed in is told what a word is worth. */
-const CHECKED = "Whether it is still good is checked once you are signed in.";
+const CHECKED = "Whether it still works is checked once you are signed in.";
 /** What the page says while nobody is signed in, under what its button is called: what a link does, or who lets people into this CYFR and what to do without a place in it. */
 const OPENS: Record<keyof typeof DOORS, readonly [title: string, ...says: string[]]> = {
-  setup: ["Set up this CYFR", `Whoever signs in with this link becomes an administrator of this CYFR. ${CHECKED}`],
-  invite: ["Join this CYFR", `This link lets one person into this CYFR: whoever signs in with it first. ${CHECKED}`, RUNS],
-  sign_in: ["Sign in to this CYFR", "Its administrators let people in. If you have no place here, ask one of them to let you in."],
+  setup: ["Set up this CYFR", `Anyone who signs in with this link becomes an administrator of this CYFR. ${CHECKED}`],
+  invite: ["Join this CYFR", `This link lets one person into this CYFR: the first to sign in with it. ${CHECKED}`, RUNS],
+  sign_in: ["Sign in to this CYFR", "Its administrators invite people. Not a member yet? Ask one of them to invite you."],
 };
 /** What the kernel's line says until the home has said who is signed in, and where it did not. */
 const READING = "Reading who is signed in…";
 /** How much room a field that has the focus keeps below the kernel's line, for the ring around it. */
 const FOCUS_PX = 6;
-const UNSAID = "Your CYFR did not say who is signed in.";
+const UNSAID = "This CYFR didn’t say who is signed in.";
 /** What is said beside an account whose name the home has not read at its registry yet. */
 const UNNAMED = ", name not known yet";
 /** How soon who is signed in is asked again while the home has not said it whole, and how often after the last of these. */
 const SOON_MS = [2_000, 10_000, 60_000];
 const AGAIN_MS = 5 * 60_000;
 /** What is said while the application is closed for having taken the keyboard from what the kernel asks. */
-const TAKEN = "What was open beneath took the keyboard, so it was closed. It opens again when you are done here.";
+const TAKEN = "The page behind this took the keyboard, so it was closed. It opens again when you’re done here.";
 /** Where the tab keeps which page of the application its person is on, over a visit to the account's pages too. */
 const PAGE = "cyfr.page";
 /** Where the tab keeps what its person has not sent, beside the session it was written in, over that visit and a reload too. */
@@ -109,15 +109,15 @@ const UNREAD = "too_many_at_once";
 /** What a home that is closing refuses everything new with. */
 const CLOSING = "home_closing";
 /** Said while the home takes no more from where this page is, which it is asked again. */
-const BUSY = "Your CYFR is busy. Trying again…";
-const STILL_BUSY = "Your CYFR is busy. Try again in a moment.";
+const BUSY = "This CYFR is busy. Trying again…";
+const STILL_BUSY = "This CYFR is busy. Try again in a moment.";
 /** How long this page waits before it asks a busy home again, each time, and how often. */
 const BUSY_WAIT_MS = 3_000;
 const BUSY_TRIES = 10;
 /** How long an application that has loaded may say nothing before it is taken for none, and the most that becomes. */
 const SILENT_MS = 3_000;
 const MOST_SILENT_MS = 60_000;
-const UNREACHED = "Your CYFR could not be reached.";
+const UNREACHED = "This CYFR couldn’t be reached.";
 const isLink = (left: Handoff | undefined): left is Link => left?.kind === "setup" || left?.kind === "invite";
 /** By which scheme the app is come back to: its own name, as its package has it (`apps/prism/shell/tauri.conf.json`), which a home's image is not built with. */
 const APP = "works.cyfr.prism";
@@ -138,8 +138,8 @@ const ordered = (version: unknown) =>
 /** Which is the older of this page and a home of another catalog, which has `release`, and what helps. Neither, where that cannot be told. */
 function older(release: unknown): string {
   const [home, page] = [ordered(release), ordered(CYFR_RELEASE)];
-  if (!home || !page || home === page) return "This page and your CYFR do not match. Reload it.";
-  return home < page ? "Your CYFR is older than this page. Update it." : "This page is older than your CYFR. Reload it.";
+  if (!home || !page || home === page) return "This page doesn’t match this CYFR. Reload it.";
+  return home < page ? "This CYFR is older than this page. Update it." : "This page is older than this CYFR. Reload it.";
 }
 /** Whether `text` spells 32 bytes, as an invitation's code does. */
 const isKey = (text: string) => text.length === 43 && fromBase64Url(text)?.length === 32;
@@ -282,16 +282,14 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     isAgain: ({ card }) => confirmations.isAgain(card),
     isFilled: ({ card }) => confirmations.isFilled(card),
     own: ({ card }) => confirmations.holds(card),
-    answered: ({ card }) => confirmations.answers(card),
-    over(card) {
-      const [title, sentence] = howEnded(card);
-      status.textContent = `${card.title}: ${title}.${sentence && ` ${sentence}`}`;
-    },
+    signed: ({ card }) => confirmations.settles(card),
+    over: (line) => void (status.textContent = line),
     shown: () => void (fits(), signedIn.hidden || who()),
     later(count, until) {
       // What was set aside is counted in the bar, with when the first of it runs out, where one does: setting a card aside stops no deadline.
-      const say = (left?: string) => `${count} waiting, ${count === 1 ? (left ?? "its time is over") : left ? `one ${left}` : "the time of one is over"}`;
-      const says = until === undefined ? `${count} waiting` : say(lasts(until));
+      const cards = `${count} ${count === 1 ? "card" : "cards"}`;
+      const say = (left?: string) => `${cards}, ${count === 1 ? (left ?? "out of time") : left ? `one ${left}` : "one out of time"}`;
+      const says = until === undefined ? `${cards} waiting` : say(lasts(until));
       aside.hidden = count === 0;
       // It is as wide as the widest it says of its time: what stands beside it and beneath it stays where it is.
       aside.setAttribute("data-room", until === undefined ? "" : [say(), ...LONGEST.map(say)].join("\n"));
@@ -323,7 +321,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
 
   /** Sign-in stands alone, where there is an account to sign in with, beside `said` or what there is to do. */
   function stand(said?: string): SystemLayer {
-    status.textContent = said ?? (browser.pages ? "Sign in to open your CYFR." : "This CYFR names no accounts to sign in with.");
+    status.textContent = said ?? (browser.pages ? "Sign in to open this CYFR." : "This CYFR has no account service to sign in with.");
     signIn.hidden = browser.pages === "";
     // A link's page says in the middle of it what the link does, and has the way on there too.
     const opens = signIn.hidden ? undefined : OPENS[door.kind];
@@ -640,7 +638,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   /** What is said where the home takes no more from here for `after` seconds. The button waits as long. */
   function later(after: number): string {
     if (after === 0) return STILL_BUSY;
-    const said = `That was too often. Try again in ${after} second${after === 1 ? "" : "s"}.`;
+    const said = `Too many tries. Try again in ${after} second${after === 1 ? "" : "s"}.`;
     // Both ways on wait together: the one in the bar, and the one in the middle of a link's page.
     signIn.disabled = on.disabled = true;
     browser.clock.after(after * 1_000, () => {
@@ -668,7 +666,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   // Asked at a door, and not over the socket: the answer takes the session's cookie away, and the socket is told the session is over.
   // It names the session this page is of, and is asked once for each press: the browser may have another's cookie by then.
   signOut.addEventListener("click", async () => {
-    if (!(await browser.post("/api/v2/call/session.end", JSON.stringify({ session: own })))?.ok) status.textContent = "You are still signed in: your CYFR could not be reached.";
+    if (!(await browser.post("/api/v2/call/session.end", JSON.stringify({ session: own })))?.ok) status.textContent = "You are still signed in. This CYFR couldn’t be reached.";
   });
 
   // What waited for a form to close is loaded once it has.
@@ -713,9 +711,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       holds("");
       return invited(page === "/setup" ? { kind: "setup", token: word } : { kind: "invite", code: word });
     }
-    if (word !== "") notice = "This link opens nothing.";
+    if (word !== "") notice = "This link doesn’t work.";
     else if (isLink(left) && `/${left.kind}` === page) wait(left);
-    else unsigned = "This link opens nothing.";
+    else unsigned = "This link doesn’t work.";
   } else if (page === "/auth/oauth/callback") {
     // Back from another service, which its person let this CYFR into. How `state` begins says who asked, and this page reads nothing else of it.
     const query = browser.query();
@@ -727,7 +725,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       stage.append(el("a", { href: `${APP}:/oauth?state=${state}&code=${encodeURIComponent(code)}` }, "Return to the CYFR app"));
       return layer;
     }
-    if (asked !== "b." || !(await post(page, { state, code }))?.ok) notice = "That account was not connected.";
+    const answer = asked === "b." ? await post(page, { state, code }) : { ok: false, said: { class: "not_found", reason: "asked_by_nobody" } };
+    // It may be connected where the home's answer was lost, or is no word of the home's: only what it refused is known not to be.
+    const isKnown = isObject(answer?.said) && typeof answer.said.reason === "string" && typeof answer.said.class === "string" && answer.said.class !== "uncertain";
+    if (!answer?.ok) notice = isKnown ? "That account wasn’t connected." : NOT_CONFIRMED.join(". ");
   } else if (page === "/login" && left) {
     // Back from the account's pages, which lead here and nowhere else: what they signed is in the fragment, and
     // only this page reads it, and only when it left for them.

@@ -32,6 +32,7 @@ use crate::ports::Names;
 use crate::runs::{Engine, NotAllowed, Origin, RunEnd, RunState, RunView};
 use crate::{EgressPolicy, Loci, LocusClient, LocusEndpoint, Opus, schedules};
 
+use host::lock;
 pub use host::{Papers, Tools, held_to, starts, starts_in, with_places};
 pub use locus::{FakeLocus, Guest};
 
@@ -69,6 +70,8 @@ pub const BEFORE_RIGHTS: &str = "
     ALTER TABLE opus_runs DROP COLUMN began_after;
     ALTER TABLE opus_schedules DROP COLUMN defined;
     ALTER TABLE opus_feeds DROP COLUMN defined;
+    ALTER TABLE opus_feeds DROP COLUMN result_run;
+    ALTER TABLE opus_sessions DROP COLUMN once;
     ALTER TABLE opus_schedules DROP COLUMN source_scopes;
     ALTER TABLE opus_feeds DROP COLUMN source_scopes;
     ALTER TABLE opus_tool_asks DROP COLUMN looks;
@@ -150,7 +153,7 @@ pub struct Scripted(Arc<Mutex<Script>>);
 const UNSCRIPTED: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("locus_unavailable"),
-    "Nothing can run just now.",
+    "Nothing can run right now. Try again in a moment.",
 );
 
 impl Scripted {
@@ -414,7 +417,7 @@ pub struct Hosts {
     at: BTreeMap<String, Vec<IpAddr>>,
     looked_up: Arc<Mutex<Vec<String>>>,
     /// The hosts whose lookup waits to be let go, each with what lets it.
-    held: BTreeMap<String, Arc<tokio::sync::Semaphore>>,
+    held: Arc<Mutex<BTreeMap<String, Arc<tokio::sync::Semaphore>>>>,
     outside: Outside,
     egress: EgressPolicy,
 }
@@ -437,15 +440,20 @@ impl Hosts {
 
     /// A lookup of `host` waits until `release` lets it go, as a resolver
     /// that is slow to answer makes it wait.
-    pub fn holding(mut self, host: &str) -> Self {
-        let held = Arc::new(tokio::sync::Semaphore::new(0));
-        self.held.insert(host.to_owned(), held);
+    pub fn holding(self, host: &str) -> Self {
+        self.holds(host);
         self
+    }
+
+    /// The same from now on.
+    pub fn holds(&self, host: &str) {
+        let held = Arc::new(tokio::sync::Semaphore::new(0));
+        lock(&self.held).insert(host.to_owned(), held);
     }
 
     /// Lets one lookup of `host` that waits, or the next one, go on.
     pub fn release(&self, host: &str) {
-        if let Some(held) = self.held.get(host) {
+        if let Some(held) = lock(&self.held).get(host) {
             held.add_permits(1);
         }
     }
@@ -504,7 +512,7 @@ impl Names for Hosts {
             .unwrap_or_else(PoisonError::into_inner)
             .push(host.to_owned());
         let found = self.at.get(host).cloned().unwrap_or_default();
-        let held = self.held.get(host).cloned();
+        let held = lock(&self.held).get(host).cloned();
         Box::pin(async move {
             if let Some(held) = held {
                 // Never closed: it is let go, or waits.
