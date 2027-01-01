@@ -1238,6 +1238,34 @@ async fn a_replacement_names_whatever_has_it_and_gives_it_the_new_one() {
     assert_eq!(two.stands(&given).await, Ok(()));
 }
 
+/// What a program asks is of the release that runs it. One whose yes is of before, and
+/// whose key is for nothing that is asked by now, is not opened.
+#[tokio::test]
+async fn a_program_is_not_opened_with_a_key_that_it_asks_nothing_with() {
+    const FILES: &str = "ent_01a09fee-045b-770b-b745-a62792bb8790";
+    const MODELS: &[ProviderAsk] = &[asks(Method::Get, "/models")];
+    let two = Two::new().await;
+    let mut chat = a_key("Files", "api_key", FILES, 1);
+    chat["destination"]["paths"] = json!(["/llm/chat"]);
+    two.stores(chat).await;
+    let asks = |asks| Program {
+        keys: vec![ProgramKey {
+            asks,
+            ..key(FILES, PROVIDER)
+        }],
+        ..thinker()
+    };
+    let defined = two.defines(&Definition::Program(asks(RESPONSES))).await;
+    assert_eq!(defined, Ok(()));
+    for (program, opens) in [(asks(RESPONSES), true), (asks(MODELS), false)] {
+        let may = two.within(two.him(), move |tx, cards, me| {
+            cards.program_may(tx, me, &program)
+        });
+        let expected = if opens { Ok(()) } else { Err(not_confirmed()) };
+        assert_eq!(may.await.map(drop), expected);
+    }
+}
+
 /// Two providers behind one address share one key: its card says to what of both it may
 /// go. One that leaves either nothing stops the program, which is opened with both.
 #[tokio::test]
