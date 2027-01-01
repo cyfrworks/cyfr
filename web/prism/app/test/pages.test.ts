@@ -214,7 +214,7 @@ test("each page says behind the mark at its title what to do there first, by nam
     ["shares", () => settings(on, "shares"), ["Share a credential"]],
     ["chats", () => settings(on, "chats"), ["Pair a chat"]],
     ["devices", () => settings(on, "devices"), []],
-    ["aqua", () => settings(on, "aqua"), ["Change", "Add one to your crew"]],
+    ["aqua", () => settings(on, "aqua"), ["Change"]],
     ["servers", () => settings(on, "servers"), ["Connect this server", "Its tools"]],
     ["registries", () => settings(on, "registries"), []],
     ["usage", () => settings(on, "usage"), []],
@@ -280,7 +280,7 @@ test("a page whose home answers nothing says so in a sentence, and is there all 
   kernel.answers = {};
   for (const section of SECTIONS) {
     const made = await shown(settings(on, section));
-    assert.ok(made.textContent.includes("There is no ") || made.textContent.includes("could not be read"), section);
+    assert.ok(made.textContent.includes("There is no ") || /could not be read|couldn’t be read/.test(made.textContent), section);
   }
 });
 
@@ -298,7 +298,7 @@ test("a credential is shown by its name and where it goes; a new one is the kern
     "vault.revoke": { revoked: { entry: fixtureId("ent", 1) } },
   });
   const made = await shown(settings(on, "credentials"));
-  assert.ok(made.classed("row")[0]?.textContent.includes("sent to api.openai.com · used first"));
+  assert.ok(made.classed("row")[0]?.textContent.includes("sent to api.openai.com · default"));
   assert.deepEqual(made.tagged("input"), [], "there is no field to type a secret in");
   kernel.comes = { state: "signing" };
   kernel.asking = true;
@@ -323,12 +323,12 @@ test("a credential is shown by its name and where it goes; a new one is the kern
 
   made.button("Change").click();
   await settle();
-  assert.ok(made.textContent.includes("Sent as authorization: Bearer {}, with POST. Replace changes both."));
-  assert.ok(form(made, "Change “OpenAI”").textContent.includes("What you always allowed with another may ask about this one next."));
+  assert.ok(made.textContent.includes("Sent as authorization: Bearer {}, with POST. To change either, press Replace."));
+  assert.ok(form(made, "Change “OpenAI”").textContent.includes("What you always allowed with another credential may ask again with this one."));
   // Only what was changed is asked for: a narrower destination alone takes authority away.
-  await fill(made, "Change “OpenAI”", { "Hosts it may be sent to, of those it may now": "https://api.openai.com" });
+  await fill(made, "Change “OpenAI”", { "Hosts it may be sent to": "https://api.openai.com" });
   assert.deepEqual([kernel.asked("vault.update"), form(made, "Change “OpenAI”").classed("trouble")[0]?.textContent], [[], "“Hosts it may be sent to”: write api.openai.com, without https://."]);
-  await fill(made, "Change “OpenAI”", { "Hosts it may be sent to, of those it may now": "api.openai.com" });
+  await fill(made, "Change “OpenAI”", { "Hosts it may be sent to": "api.openai.com" });
   assert.deepEqual(kernel.asked("vault.update"), [{ entry: fixtureId("ent", 1), destination: { ...destination, hosts: ["api.openai.com"] } }]);
   made.button("End this credential").click();
   assert.deepEqual(kernel.asked("vault.revoke"), []);
@@ -422,7 +422,7 @@ test("a credential that was ended elsewhere since the page read it is not change
   row("Old").button("Change").click();
   await turns();
   assert.deepEqual(made.tagged("summary").map(({ textContent }) => textContent).filter((title) => /^Change /.test(title)), ["Change “New”"]);
-  assert.ok(made.classed("trouble").some(({ textContent }) => textContent === "“Old” was ended, and is not changed any more."));
+  assert.ok(made.classed("trouble").some(({ textContent }) => textContent === "“Old” was ended and can no longer be changed."));
   assert.deepEqual(row("Old").tagged("button"), []);
   assert.deepEqual(kernel.asked("vault.update"), []);
 });
@@ -448,7 +448,7 @@ test("what a credential holds is replaced in the kernel's form, and code is kept
 
   made.button("Change").click();
   await settle();
-  await fill(made, "Change “OpenAI”", { "Code may see it": false });
+  await fill(made, "Change “OpenAI”", { "Entries may read it": false });
   assert.deepEqual(kernel.asked("vault.update"), [{ entry: fixtureId("ent", 1), disclosable: false }]);
 });
 
@@ -476,7 +476,7 @@ test("a credential is used first only where CYFR picks one, and the page promise
     },
   });
   const made = await shown(settings(on, "credentials"));
-  assert.deepEqual(made.classed("row").map((row) => row.textContent.includes("used first")), [false, true, false]);
+  assert.deepEqual(made.classed("row").map((row) => row.textContent.includes("default")), [false, true, false]);
   assert.ok(!made.textContent.includes("cannot be read back"));
   for (const [nth, ticks] of [[0, 0], [1, 1], [2, 0]] as const) {
     (made.classed("row")[nth] as Page).button("Change").click();
@@ -500,7 +500,7 @@ test("a credential that is only renamed is asked for nothing else, whatever its 
     return kernel.asked("vault.update").at(-1);
   };
   assert.deepEqual(await changes({ Name: "Work" }), { entry: fixtureId("ent", 1), name: "Work" });
-  assert.deepEqual(await changes({ "Paths, of those it may now, one on each line": "/a,\n/v1,b" }), { entry: fixtureId("ent", 1), destination: { ...destination, paths: ["/a,", "/v1,b"] } });
+  assert.deepEqual(await changes({ "Paths, one on each line": "/a,\n/v1,b" }), { entry: fixtureId("ent", 1), destination: { ...destination, paths: ["/a,", "/v1,b"] } });
 });
 
 test("what was not signed says so, and what is refused says why", async () => {
@@ -514,7 +514,7 @@ test("what a paired device calls itself now is said between marks, and one that 
   const device = (nth: number, calls_itself?: string) => ({ device: `k${nth}`, name: `Laptop ${nth}`, state: "admitted", at: 1, here_at: 1, ...(calls_itself === undefined ? {} : { calls_itself }) });
   const { ground: on } = await ground({ "session.list": { listed: { more: false, sessions: [], devices: [device(1, ENDS), device(2, "\u200b"), device(3)] } } });
   const rows = (await shown(settings(on, "devices"))).classed("row").map(({ textContent }) => textContent);
-  assert.deepEqual(rows.slice(0, 3).map((row) => /Calls itself .* now/.exec(row)?.[0]), [`Calls itself ${SAID} now`, undefined, undefined]);
+  assert.deepEqual(rows.slice(0, 3).map((row) => /Now named .*”/.exec(row)?.[0]), [`Now named ${SAID}`, undefined, undefined]);
 });
 
 test("of two paired devices of one name one is said to be this computer, and each when it came and was last here", async () => {
@@ -522,8 +522,8 @@ test("of two paired devices of one name one is said to be this computer, and eac
   const session = { session: "s1", address: "https://home.example", here: true, opened_at: 1, expires_at: 2, device: "k2" };
   const { ground: on } = await ground({ "session.list": { listed: { more: false, sessions: [session], devices: [device(2), device(1)] } } });
   const rows = (await shown(settings(on, "devices"))).classed("row").slice(0, 2).map(({ textContent }) => textContent);
-  const says = (nth: number, here?: string) => `Code k${nth} · Let in ${when(device(nth).at)} · ${here ?? `Last here ${when(device(nth).here_at)}`}`;
-  assert.deepEqual(rows.map((row) => [row.includes("This computer"), row.includes(says(2, "Here now")), row.includes(says(1))]), [[true, true, false], [false, false, true]]);
+  const says = (nth: number, here?: string) => `Code k${nth} · Let in ${when(device(nth).at)} · ${here ?? `Last used ${when(device(nth).here_at)}`}`;
+  assert.deepEqual(rows.map((row) => [row.includes("This computer"), row.includes(says(2, "In use now")), row.includes(says(1))]), [[true, true, false], [false, false, true]]);
 });
 
 test("a search of what is remembered that finds nothing says that, and not that nothing is remembered", async () => {
@@ -536,7 +536,7 @@ test("a search of what is remembered that finds nothing says that, and not that 
     await settle();
     return memory.classed("empty").map(({ textContent }) => textContent);
   };
-  assert.deepEqual([await says("the blog"), await says("")], [["Nothing remembered matches that."], ["Your Aqua hasn’t kept any memories here."]]);
+  assert.deepEqual([await says("the blog"), await says("")], [["No memories match that."], ["Your Aqua hasn’t kept any memories here."]]);
 });
 
 test("everybody sees who else is here, an administrator or not, by the names they go by now", async () => {
@@ -582,7 +582,7 @@ test("the sessions say how a browser is signed out, how its passkey is taken fro
   assert.match(readFileSync(new URL("../../../account/src/devices.html", import.meta.url), "utf8"), /<h1>Your devices<\/h1>/);
   const { ground: on } = await ground();
   const sessions = (await shown(settings(on, "devices"))).classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Active sessions") as Page;
-  assert.equal(sessions.classed("quiet")[0]?.textContent, "To sign a browser out, open Security in the CYFR bar. Its passkey can still sign in again. Removing the passkey at cyfr.run, under Your devices, stops that, usually within five minutes, and signs out every browser and device it let in. Left alone, a browser stays signed in for 14 days.");
+  assert.equal(sessions.classed("quiet")[0]?.textContent, "To sign a browser out, open Security in the CYFR bar. Its passkey can still sign in again: to stop that, remove the passkey at cyfr.run.");
 });
 
 test("whoever is sent to Security is told where it is: in the bar of a host that has one, and in Settings where it has none", async () => {
@@ -591,8 +591,8 @@ test("whoever is sent to Security is told where it is: in the bar of a host that
     const { ground: on } = await ground({ "webhook.list": paused.webhook }, undefined, bar);
     const words = [await shown(settings(on, "devices")), await shown(settings(on, "people")), await shown(settings(on, "credentials")), await shown(automation(on))].map((made) => made.textContent).join("\n");
     const where = bar ? "Security in the CYFR bar" : "Security in Settings";
-    for (const sentence of [`To refuse one, open ${where}.`, `To sign a browser out, open ${where}.`, `Open ${where} to invite someone.`, `Open ${where} to invite someone, who stands`, `Open ${where} and press Use again.`]) assert.ok(words.includes(sentence), sentence);
-    assert.deepEqual([words.includes("CYFR bar"), words.includes("You sign for it with your passkey.")], [bar, bar]);
+    for (const sentence of [`To refuse one, open ${where}.`, `To sign a browser out, open ${where}.`, `Open ${where} to invite someone.`, `Open ${where} to invite someone. They are listed`, `Open ${where} and press Use again.`]) assert.ok(words.includes(sentence), sentence);
+    assert.equal(words.includes("CYFR bar"), bar);
   }
 });
 
@@ -733,7 +733,7 @@ test("only an administrator is shown the people of a CYFR and what changes its l
   const people = await shown(settings(on, "people"));
   // Each is called what every other page calls them, and nobody by an id. A rule for somebody who is here is said by how they stand; what is left is of accounts nobody has come in by.
   const parts = people.classed("part").filter(({ hidden }) => !hidden).map((held) => [held.tagged("h2")[0]?.textContent, held.classed("row").map((row) => row.tagged("strong")[0]?.textContent)]);
-  assert.deepEqual(parts, [["Everyone", ["You", "@bob"]], ["Invitations", ["Sam"]], ["Not here yet", ["Someone (…c0de)"]]]);
+  assert.deepEqual(parts, [["Members", ["You", "@bob"]], ["Invitations", ["Sam"]], ["Not here yet", ["Someone (…c0de)"]]]);
   assert.doesNotMatch(people.textContent, /per_|usr_/);
   assert.equal(((await shown(settings(on, "home"))).button("People") as Page).hidden, false);
   const { ground: member } = await ground({ "athanor.get": athanor(false) });
@@ -754,7 +754,7 @@ test("nobody is told that there is nothing here on a page that has something, wh
     const made = await shown(settings(on, "home"));
     return [made.tagged("h2").map(({ textContent }) => textContent), made.button("People").hidden, made.classed("trouble").map(({ textContent }) => textContent).filter(Boolean), kernel.calls.some(([op]) => op === "settings.get")];
   };
-  const [administers, stands] = [[["Your standing", "How this CYFR is reached", "Limits", "Who else is here", "Decisions"], false, [], true], [["Your standing", "Who else is here", "Decisions"], true, [], false]];
+  const [administers, stands] = [[["Your account", "How this CYFR is reached", "Limits", "Who else is here", "Decisions"], false, [], true], [["Your account", "Who else is here", "Decisions"], true, [], false]];
   assert.deepEqual(await shows(), administers);
   // Another session of theirs, or another administrator, changed what they may do: the same Prism goes on.
   administrator = false;
@@ -777,7 +777,7 @@ test("what is an administrator's is shown on the home's own word alone, and goes
     for (let turn = 0; turn < 4; turn++) await settle();
     return parts(made);
   };
-  const [administers, stands] = [[["Your standing", "How this CYFR is reached", "Limits", "Who else is here", "Decisions"], false, []], [["Your standing", "Who else is here", "Decisions"], true, []]];
+  const [administers, stands] = [[["Your account", "How this CYFR is reached", "Limits", "Who else is here", "Decisions"], false, []], [["Your account", "Who else is here", "Decisions"], true, []]];
   // Its person administered this CYFR as Prism opened. The home does not say now.
   says = "nothing";
   const made = await shown(settings(on, "home"));
@@ -794,7 +794,7 @@ test("what is an administrator's is shown on the home's own word alone, and goes
   says = "refuses";
   kernel.calls.length = 0;
   const refused = await shown(settings(on, "home"));
-  assert.deepEqual(parts(refused), [["Who else is here", "Decisions"], true, ["Your CYFR did not say what you may see here."]]);
+  assert.deepEqual(parts(refused), [["Who else is here", "Decisions"], true, ["Your CYFR didn’t say what you may see here."]]);
   assert.deepEqual(kernel.calls.filter(([op]) => !["decision.list", "shared_thread.everyone"].includes(op)).map(([op]) => op), ["athanor.get", "settings.ways", "settings.get", "athanor.get", "settings.ways", "settings.get"]);
   says = "administers";
   assert.deepEqual(await again(refused), administers);
@@ -838,7 +838,7 @@ test("what a person may keep is read and typed in gigabytes, and goes back to th
   for (const [bytes, said] of [[50_000_000_000, "50"], [1_500_000_000, "1.5"], [1000, "0.000001"], [9_007_199_254_740_991, "9,007,199.254740991"], [0, "0"], [1, "0.000000001"], [10_000_000_000, "10"]] as const) {
     const { ground: on, kernel } = await ground({ "settings.get": () => ({ settings: { caps: { athanor_bytes: bytes, seats_per_thread: 5 }, revision: 1 } }), "settings.update": { updated: { revision: 2 } } });
     const made = await shown(settings(on, "home"));
-    const label = "Gigabytes a person may keep";
+    const label = "Storage for each person, in GB";
     assert.equal(made.classed("row").find((row) => row.textContent.startsWith(label))?.textContent, `${label}${said}`);
     const title = words("settings.update").title;
     await fill(made, title, { "People in one shared thread": "6" });
@@ -850,13 +850,13 @@ test("what a person may keep is read and typed in gigabytes, and goes back to th
     const { ground: on, kernel } = await ground({ "settings.get": () => ({ settings: { caps: { athanor_bytes: 50 }, revision: 1 } }), "settings.update": { updated: { revision: 2 } } });
     const made = await shown(settings(on, "home"));
     const title = words("settings.update").title;
-    await fill(made, title, { "Gigabytes a person may keep": text });
+    await fill(made, title, { "Storage for each person, in GB": text });
     return kernel.asked("settings.update")[0]?.caps.athanor_bytes ?? form(made, title).classed("trouble")[0]?.textContent;
   };
   for (const [text, bytes] of [["9007199.254740988", 9_007_199_254_740_988], ["0.1", 100_000_000], [".5", 500_000_000], ["5.", 5_000_000_000], ["1.2300000000000", 1_230_000_000], ["0", 0]] as const) assert.equal(await typed(text), bytes, text);
-  for (const text of ["0.0000000001", "1e3", "-1", "."]) assert.equal(await typed(text), "Say how many gigabytes in digits, with nine at the most behind the point.", text);
+  for (const text of ["0.0000000001", "1e3", "-1", "."]) assert.equal(await typed(text), "Enter gigabytes as a number, with at most nine digits after the point.", text);
   // A browser says nothing of what it cannot read as a number, but that it is there: a limit is not taken away for it, whichever it is.
-  for (const label of ["Gigabytes a person may keep", "People in one shared thread"]) {
+  for (const label of ["Storage for each person, in GB", "People in one shared thread"]) {
     const { ground: on, kernel } = await ground({ "settings.get": () => ({ settings: { caps: { athanor_bytes: 50, seats_per_thread: 20 }, revision: 1 } }), "settings.update": { updated: { revision: 2 } } });
     const made = await shown(settings(on, "home"));
     const change = form(made, words("settings.update").title);
@@ -871,13 +871,13 @@ test("what a person may keep is read and typed in gigabytes, and goes back to th
     await settle();
     assert.equal(kernel.asked("settings.update").length, 1, "one that was left empty is no limit");
   }
-  assert.equal(await typed("9007199.254740992"), "That is more gigabytes than can be said here. Leave it empty for no limit.");
+  assert.equal(await typed("9007199.254740992"), "That is too many gigabytes. Leave it empty for no limit.");
 });
 
 test("what others share is said of now: whoever had something shared with them before is not told that they never did", async () => {
   const { ground: on } = await ground({ "share.list": { shares: { yours: [], offered: [], more: false } }, "vault.list": { entries: { entries: [], more: false } } });
   const made = await shown(settings(on, "shares"));
-  assert.ok(made.classed("part").some((held) => held.textContent === "Shared with youNothing is shared with you now."));
+  assert.ok(made.classed("part").some((held) => held.textContent === "Shared with youNothing is shared with you."));
 });
 
 test("memory that was used is never said to be none", async () => {
@@ -927,11 +927,11 @@ test("whoever is let in may be made an administrator or removed, whoever is not 
   const [deny = "", erase = "", promote] = ["door.deny", "athanor.erase", "door.promote"].map((op) => words(op as Parameters<typeof words>[0]).title);
   assert.deepEqual(offered, [
     ["@live-true", [], [promote, deny]],
-    ["@archived-false", ["Removed"], ["Let back in", erase]],
+    ["@archived-false", ["Removed"], ["Allow again", erase]],
     // What cannot be erased yet says from when it can be, and has no button that is refused.
-    ["@just-out", ["Removed"], ["Let back in"]],
+    ["@just-out", ["Removed"], ["Allow again"]],
     ["@purging-false", ["Removed", "Being erased"], []],
-    ["@erased-false", ["Removed", "Erased"], ["Let back in"]],
+    ["@erased-false", ["Removed", "Erased"], ["Allow again"]],
     ["@erased-true", ["Not signed in yet"], [promote, deny]],
   ]);
   assert.deepEqual(made.classed("row").map(({ textContent }) => textContent.includes("Can be erased from")), [false, false, true, false, false, false]);
@@ -950,11 +950,11 @@ test("whoever is let in may be made an administrator or removed, whoever is not 
   const only = (nth: number, sentence: RegExp, found: string[]) => found.forEach((said, at) => (at === nth ? assert.match(said, sentence) : assert.equal(said, "")));
   assert.ok(says().every((said) => said === ""));
   only(0, /one-to-one threads with them close, for you too\. What they kept stays sealed/, await presses(0, deny));
-  only(1, /^They find what they kept, and what is shared with everyone here\. What others shared with them by name does not come back, nor does what they shared, and what they scheduled stays paused.* A one-to-one thread can be started anew by either of the two once both are here, with what was said in it if that is still kept\.$/, await presses(1, "Let back in"));
+  only(1, /^They get back their threads, files, memory and credentials, and what is shared with everyone here\. What others shared with them by name does not come back, nor does what they shared, and their schedules stay paused.* Either of the two can start a one-to-one thread again once both are here, with what was said in it if that is still kept\.$/, await presses(1, "Allow again"));
   only(1, /deleted for good/, await presses(1, erase));
-  only(4, /^What they kept was erased, .* A one-to-one thread can be started anew by either of the two once both are here, with what was said in it if that is still kept\.$/, await presses(4, "Let back in"));
+  only(4, /^What they had here was erased, .* Either of the two can start a one-to-one thread again once both are here, with what was said in it if that is still kept\.$/, await presses(4, "Allow again"));
   // Of somebody who left nothing here, nothing is said to stay.
-  only(5, /^They cannot sign in any more\. Nothing of theirs is kept here\.$/, await presses(5, deny));
+  only(5, /^They can no longer sign in\. Nothing of theirs is kept here\.$/, await presses(5, deny));
 });
 
 /** A home with this page's person and Bob, whom its door lets in or not, as the home answers it. */
@@ -985,21 +985,21 @@ test("whoever was removed is let back in where they stand, by the name they had,
   // Whoever would remove themselves is told of themselves.
   const mine = made.classed("row")[0] as Page;
   mine.button(remove).click();
-  assert.match(mine.classed("asks")[0]?.textContent ?? "", /: press againYou are signed out everywhere\..* until an administrator lets you back in\.$/);
+  assert.match(mine.classed("asks")[0]?.textContent ?? "", /: press againYou are signed out everywhere\..* until an administrator allows you again\.$/);
   await twice(row(), remove);
   for (let turn = 0; turn < 5; turn++) await settle();
   // The page says how he stands by now, and nobody chooses him any more.
-  assert.deepEqual(stands(), ["@bob", ["Removed"], ["Let back in"]]);
+  assert.deepEqual(stands(), ["@bob", ["Removed"], ["Allow again"]]);
   // It is said in his row, and not above the list: that would push somebody else's button under the pointer.
   const came = () => (made.classed("feedback")[0]?.textContent ? "above the list" : row().classed("row-says")[0]?.textContent);
-  assert.equal(came(), "@bob was removed. What they kept stays sealed until you let them back in.");
+  assert.equal(came(), "@bob was removed. What they had here stays locked until you allow them again.");
   assert.deepEqual((await on.people.others())(), []);
-  row().button("Let back in").click();
+  row().button("Allow again").click();
   await settle();
   assert.equal(asked("door.allow"), 0);
-  row().button("Let back in: press again").click();
+  row().button("Allow again: press again").click();
   for (let turn = 0; turn < 6; turn++) await settle();
-  assert.deepEqual([asked("door.allow"), stands(), came()], [1, isIn, "@bob was let back in. They find what they kept."]);
+  assert.deepEqual([asked("door.allow"), stands(), came()], [1, isIn, "@bob is allowed again. They get back what they had here."]);
   assert.deepEqual((await on.people.others())(), [[OTHER_PERSON, "@bob"]]);
   // There is no other way in on the page than an invitation.
   assert.equal(made.classed("body")[0]?.tagged("details").length, 0);
@@ -1096,7 +1096,7 @@ test("a home that refuses the people, or does not say who asks, leaves nobody's 
   const names = (made: Page) => made.classed("row").map((row) => row.tagged("strong")[0]?.textContent);
   const troubles = (made: Page) => made.classed("trouble").map(({ textContent }) => textContent).filter(Boolean);
   // An action is refused, as is a further piece of the list: each is by whoever administers it no more.
-  for (const does of [async (made: Page) => twice(made.classed("row")[1] as Page, "Let back in"), async (made: Page) => made.button("More").click()]) {
+  for (const does of [async (made: Page) => twice(made.classed("row")[1] as Page, "Allow again"), async (made: Page) => made.button("More").click()]) {
     says = "administers";
     gone.length = 0;
     const made = await shown(settings(on, "people"));
@@ -1110,7 +1110,7 @@ test("a home that refuses the people, or does not say who asks, leaves nobody's 
   says = "administers";
   const made = await shown(settings(on, "people"));
   says = "nothing";
-  await twice(made.classed("row")[1] as Page, "Let back in");
+  await twice(made.classed("row")[1] as Page, "Allow again");
   for (let turn = 0; turn < 4; turn++) await settle();
   assert.deepEqual([names(made), troubles(made)], [[], ["Try again in a moment."]]);
   assert.deepEqual(names(await shown(settings(on, "people"))), []);
@@ -1141,35 +1141,35 @@ test("what came of it is said as the home says it, in a row of a later piece of 
     for (let turn = 0; turn < 6; turn++) await settle();
     return [made.classed("row").length, row().classed("row-says")[0]?.textContent, made.classed("feedback")[0]?.textContent];
   };
-  assert.deepEqual(await does(words("door.deny").title), [4, "@rook was removed. What they kept stays sealed until you let them back in.", ""]);
-  row().button("Let back in").click();
-  assert.match(row().classed("asks")[0]?.textContent ?? "", /^Let back in: press againThey find what they kept/);
+  assert.deepEqual(await does(words("door.deny").title), [4, "@rook was removed. What they had here stays locked until you allow them again.", ""]);
+  row().button("Allow again").click();
+  assert.match(row().classed("asks")[0]?.textContent ?? "", /^Allow again: press againThey get back their threads/);
   [state, revision] = ["erased", 4];
-  row().button("Let back in: press again").click();
+  row().button("Allow again: press again").click();
   for (let turn = 0; turn < 6; turn++) await settle();
   // What was promised is not so any more: the home is told what that was, lets nobody in by it, and they are asked anew.
   assert.deepEqual([kernel.asked("door.allow"), isIn], [[{ account: rook().account, seen: 2 }], false]);
-  assert.equal(row().classed("row-says")[0]?.textContent, "They were not let in yet: what they kept was erased.");
-  assert.deepEqual(await does("Let back in"), [4, "@rook was let back in. What they kept was erased, and they begin anew.", ""]);
-  assert.deepEqual(await does(words("door.deny").title), [4, "@rook was removed. What they kept stays sealed until you let them back in.", ""]);
+  assert.equal(row().classed("row-says")[0]?.textContent, "They are not allowed again yet: what they had here was erased.");
+  assert.deepEqual(await does("Allow again"), [4, "@rook is allowed again. What they had here was erased, and they start again.", ""]);
+  assert.deepEqual(await does(words("door.deny").title), [4, "@rook was removed. What they had here stays locked until you allow them again.", ""]);
   assert.ok(kernel.calls.filter(([op, { after }]) => op === "door.list" && after).length > 0);
 });
 
 test("a second press that changes nothing says so by how the home says they stand by then", async () => {
   const rook = { account: "per_0000beef", revision: 2, administrator: false, admitted: false, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "archived" };
   const by: [string, Json[], string, string][] = [
-    ["let in by another", [{ ...rook, admitted: true, state: "live" }], "They were let back in already. They find what they kept.", ""],
-    ["erased and let in by another", [{ ...rook, admitted: true, state: "erased" }], "They were let back in already. What they kept was erased, and they begin anew.", ""],
-    ["being erased", [{ ...rook, state: "purging" }], "They were not let in: what they kept is being erased. They can be once that is done.", ""],
+    ["let in by another", [{ ...rook, admitted: true, state: "live" }], "They are allowed again already. They get back what they had here.", ""],
+    ["erased and let in by another", [{ ...rook, admitted: true, state: "erased" }], "They are allowed again already. What they had here was erased, and they start again.", ""],
+    ["being erased", [{ ...rook, state: "purging" }], "They are not allowed again yet: what they had here is being erased. Try once that is done.", ""],
     ["on a piece of the list that is not read", [], "", "Nothing was changed. Look for @rook in the list again."],
   ];
   for (const [how, now, inRow, beneath] of by) {
     let people: Json[] = [rook];
     const { ground: on, kernel } = await ground({ "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? people : [] } }), "door.allow": { changed: { revision: 5 } } });
     const made = await shown(settings(on, "people"));
-    made.button("Let back in").click();
+    made.button("Allow again").click();
     people = now;
-    made.button("Let back in: press again").click();
+    made.button("Allow again: press again").click();
     for (let turn = 0; turn < 6; turn++) await settle();
     const everyone = made.classed("part")[0] as Page;
     assert.deepEqual([everyone.classed("row-says").map(({ textContent }) => textContent).join(), everyone.classed("feedback")[0]?.textContent], [inRow, beneath], how);
@@ -1188,20 +1188,20 @@ test("an account nobody had come in by is let in as that, and whoever came and w
     });
     const made = await shown(settings(on, "people"));
     const outside = () => made.classed("part").find((part) => part.textContent.startsWith("Not here yet")) as Page;
-    outside().button("Let in").click();
+    outside().button("Allow").click();
     came = !isNew;
-    outside().button("Let in: press again").click();
+    outside().button("Allow: press again").click();
     for (let turn = 0; turn < 6; turn++) await settle();
     assert.deepEqual(kernel.asked("door.allow"), [{ account, seen: 0 }]);
     if (isNew) {
-      assert.ok(outside().textContent.includes("May come in"));
+      assert.ok(outside().textContent.includes("Allowed"));
       continue;
     }
     // She came, kept something and was removed: that is what they are asked about now.
     const row = made.classed("row")[0] as Page;
-    assert.deepEqual([rule, row.classed("row-says")[0]?.textContent], ["deny", "They were not let in yet."]);
-    row.button("Let back in").click();
-    assert.match(row.classed("asks")[0]?.textContent ?? "", /press againThey find what they kept/);
+    assert.deepEqual([rule, row.classed("row-says")[0]?.textContent], ["deny", "They are not allowed again yet."]);
+    row.button("Allow again").click();
+    assert.match(row.classed("asks")[0]?.textContent ?? "", /press againThey get back their threads/);
   }
 });
 
@@ -1215,7 +1215,7 @@ test("what came of a change goes with the people it names", async () => {
     "door.allow": () => ((isRefused = true), { allowed: { account: rook.account } }),
   });
   const made = await shown(settings(on, "people"));
-  await twice(made.classed("row")[0] as Page, "Let back in");
+  await twice(made.classed("row")[0] as Page, "Allow again");
   for (let turn = 0; turn < 8; turn++) await settle();
   assert.deepEqual([made.classed("row").length, made.textContent.includes("rook")], [0, false]);
   made.button("Try again");
@@ -1242,10 +1242,10 @@ test("rules for accounts nobody has come in by are found behind those of people 
   const { ground: on, kernel } = await ground({ "door.list": ({ show, after }: Json) => (show === "rules" ? { rules: pages[after ? 1 : 0] } : reads("door.list", { show })), "door.deny": { denied: { account: "per_0000beef" } } });
   const made = await shown(settings(on, "people"));
   const outside = made.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Not here yet") as Page;
-  assert.deepEqual([outside.hidden, outside.classed("row").map(({ textContent }) => textContent)], [false, ["Someone (…00beef)May come inKeep out", "Someone (…10beef)Kept outLet in"]]);
+  assert.deepEqual([outside.hidden, outside.classed("row").map(({ textContent }) => textContent)], [false, ["Someone (…00beef)AllowedBlock", "Someone (…10beef)BlockedAllow"]]);
   assert.deepEqual(kernel.calls.filter(([, { show }]) => show === "rules").map(([, { after }]) => after), [undefined, "a2"]);
   // Let in or kept out, it is asked once more first, and says what that is.
-  await twice(outside, "Keep out");
+  await twice(outside, "Block");
   assert.deepEqual(kernel.calls.filter(([op]) => op === "door.deny"), [["door.deny", { account: "per_0000beef" }]]);
 });
 
@@ -1257,9 +1257,9 @@ test("an administrator reads on the page of this CYFR which ways lead to it, and
     await settle();
     return [...part.classed("row").map((row) => row.textContent), ...part.tagged("p").map((said) => said.textContent)];
   };
-  const changed = "This is changed on the computer CYFR runs on, with cyfr access.";
-  assert.deepEqual(await reached({ app: true, browser: "https://cyfr.example" }), ["The CYFR app, by a private linkOnOnly people who are let in get through.", "A browser, at cyfr.exampleOnAnyone can open the page. Only people who are let in can sign in.", changed]);
-  assert.deepEqual(await reached({ app: true, network: "https://cyfr.tail.ts.net" }), ["The CYFR app, by a private linkOnOnly people who are let in get through.", "A browser, at cyfr.tail.ts.netOnOnly people in the Tailscale network this CYFR is in can open the page.", changed]);
+  const changed = "To change this, run cyfr access on the computer CYFR runs on.";
+  assert.deepEqual(await reached({ app: true, browser: "https://cyfr.example" }), ["The CYFR app, by a private linkOnOnly members get through.", "A browser, at cyfr.exampleOnAnyone can open the page. Only members can sign in.", changed]);
+  assert.deepEqual(await reached({ app: true, network: "https://cyfr.tail.ts.net" }), ["The CYFR app, by a private linkOnOnly members get through.", "A browser, at cyfr.tail.ts.netOnOnly people in this CYFR’s Tailscale network can open the page.", changed]);
   assert.deepEqual(await reached({ app: false }), ["The CYFR app, by a private linkOff", "A browserOff", changed]);
   assert.deepEqual(await reached(undefined), ["Try again in a moment.", changed]);
   // Nothing on it changes a way: it has no key.
@@ -1319,10 +1319,10 @@ test("a decision says what was asked, what came of it and why, in words a person
     `StartedA chat · ${when(at)}`,
     `Asked you firstYour Aqua · ${when(at)}`,
     `FailedYou · ${when(at)} · This confirmation was already used.`,
-    `Not knownA run · ${when(at)}`,
+    `UnknownA run · ${when(at)}`,
   ]);
   const text = made.says ?? "";
-  assert.ok(text.includes("Add this credential") && text.includes("Something this CYFR does not know"), text);
+  assert.ok(text.includes("Add this credential") && text.includes("Something else"), text);
   for (const unread of ["vault.put", "invalid_argument", "confirmation_required"]) assert.ok(!text.includes(unread), unread);
 });
 
@@ -1408,7 +1408,7 @@ test("a schedule is changed from how it is, and what was read of it goes back to
   // Another clock than this screen's stays, until its person says otherwise.
   const { change } = await automated({ schedule: { schedule: STD, revision: 7, ...cases[0], title: "Fetch" } });
   const mine = 0 - new Date().getTimezoneOffset();
-  assert.deepEqual((await change("Change Fetch", { "By the clock of": String(mine), "How often": "day", At: "09:00" }, "schedule.set") as Json).when, { cron: { expression: "0 9 * * *", zone: mine } });
+  assert.deepEqual((await change("Change Fetch", { "Time zone": String(mine), "How often": "day", At: "09:00" }, "schedule.set") as Json).when, { cron: { expression: "0 9 * * *", zone: mine } });
   // It starts one thing: neither of two is picked.
   assert.match(await change("Change Fetch", { Note: "Hello" }, "schedule.set") as string, /not both/);
 });
@@ -1596,8 +1596,8 @@ test("nobody is asked to sign for a webhook the home would not make, and the for
     await fill(made, "New webhook", values);
     return form(made, "New webhook").classed("trouble")[0]?.textContent ?? "";
   };
-  const called = "Function that takes the delivery";
-  assert.equal(await tries({ Called: "Pushes", "Signed with": fixtureId("ent", 1), Reagent: "r:local.hook" }), "Which function of the reagent it starts is missing.");
+  const called = "Function for the delivery";
+  assert.equal(await tries({ Called: "Pushes", "Signed with": fixtureId("ent", 1), Reagent: "r:local.hook" }), "Choose the function it starts.");
   assert.equal(await tries({ [called]: "api#push" }), "branch is missing, or cannot be read.");
   for (const [now, why] of [
     [{ is: "takes_none", others }, "api#push can’t receive a webhook. Choose one that can: api#push."],
@@ -1670,11 +1670,11 @@ test("what a schedule or a webhook starts is one whole thing, and what is missin
     "webhook.create": { created: { path: "/h", webhook: "std" } },
   });
   const made = await shown(automation(on));
-  for (const [title, op, called, first] of [["New schedule", "schedule.set", "Function", { Called: "Morning", "How often": "day", At: "08:00" }], ["New webhook", "webhook.create", "Function that takes the delivery", { Called: "Pushes", "Signed with": fixtureId("ent", 1) }]] as const) {
+  for (const [title, op, called, first] of [["New schedule", "schedule.set", "Function", { Called: "Morning", "How often": "day", At: "08:00" }], ["New webhook", "webhook.create", "Function for the delivery", { Called: "Pushes", "Signed with": fixtureId("ent", 1) }]] as const) {
     const none = { Reagent: "", [called]: "", [WHERE]: "", Note: "" };
     for (const [target, said] of [
       [{}, /^Choose what it starts/],
-      [{ Reagent: "r:local.http" }, /^Which function/],
+      [{ Reagent: "r:local.http" }, /^Choose the function/],
       [{ [WHERE]: THREAD }, /^Write the note/],
       [{ Note: "Look" }, /^Choose a thread for the note/],
       [{ Reagent: "r:local.http", [called]: "api#fetch", url: "x", [WHERE]: THREAD, Note: "Look" }, /not both/],
@@ -2044,7 +2044,7 @@ test("a webhook that was handed back is not opened while what it chooses from ca
   const seen = () => webhook.tagged("input", "textarea").some(({ value }) => value.includes("dev-branch"));
   await fill(made, "New webhook", {});
   assert.deepEqual([seen(), kernel.asked("webhook.create")], [false, []]);
-  assert.match(webhook.textContent, /What api#push is given could not be read, so it is not shown here and is not sent\. Try again in a moment\./);
+  assert.match(webhook.textContent, /What api#push takes couldn’t be read, so nothing is sent\. Try again in a moment\./);
   reads.unread = false;
   // The one beside the function: the list of reagents has its own.
   (webhook.classed("target")[0] as Page).tagged("button").filter(({ textContent }) => textContent === "Try again").at(-1)?.click();
@@ -2898,11 +2898,11 @@ test("a key is offered for the providers that the program's driver asks, and for
 
 test("a key that is not sent as its provider is asked is said to be, as it is chosen and before anything is sent", async () => {
   for (const [to, url, why] of [
-    [{ methods: ["GET"] }, "", /^“openai” goes with GET, and this is asked with POST\. Choose another/],
-    [{ port: 8443 }, "", /^“openai” goes to https at port 8443, and this address is https at port 443\./],
-    [{}, "https://api.openai.com:8443/v1", /^“openai” goes to https at port 443, and this address is https at port 8443\./],
-    [{ scheme: "http" }, "", /^“openai” goes to http at port 443/],
-    [{ placement: "x-api-key: {}" }, "", /^“openai” is sent as x-api-key: \{\}, and this is read as authorization: Bearer \{\}\./],
+    [{ methods: ["GET"] }, "", /^“openai” is sent with GET, and this uses POST\. Choose another/],
+    [{ port: 8443 }, "", /^“openai” is for https at port 8443, and this address is https at port 443\./],
+    [{}, "https://api.openai.com:8443/v1", /^“openai” is for https at port 443, and this address is https at port 8443\./],
+    [{ scheme: "http" }, "", /^“openai” is for http at port 443/],
+    [{ placement: "x-api-key: {}" }, "", /^“openai” is sent as x-api-key: \{\}, and this needs it as authorization: Bearer \{\}\./],
     // Which paths it goes to is asked of each request.
     [{ paths: ["/other"] }, "", undefined],
   ] as [Json, string, RegExp | undefined][]) {
@@ -2966,7 +2966,7 @@ test("where no credential fits, what is missing is said, and one that is stored 
 });
 
 test("a credential that was replaced under a form that stands is looked into as it is by now", async () => {
-  const [name, GETS, BY_GET] = ["“openai”, sent to api.openai.com", { openai: { methods: ["GET"] } }, /^“openai” goes with GET, and this is asked with POST\./];
+  const [name, GETS, BY_GET] = ["“openai”, sent to api.openai.com", { openai: { methods: ["GET"] } }, /^“openai” is sent with GET, and this uses POST\./];
   for (const isChosenAnew of [true, false]) {
     const { made, kernel, end } = await programming();
     kernel.answers["vault.list"] = vault(VAULT, GETS);
@@ -3008,7 +3008,7 @@ test("what is said under a key is of the credential as it is once the form is se
   assert.equal(wrongIn(row), "");
   kernel.answers["vault.list"] = vault(VAULT, { openai: { methods: ["GET"] } });
   const says = await sendsOf(made, "Add this program");
-  assert.match(says, /^“openai” goes with GET/);
+  assert.match(says, /^“openai” is sent with GET/);
   assert.deepEqual([wrongIn(row), kernel.asked("program.create")], [says, []]);
   end();
 });
@@ -3021,7 +3021,7 @@ test("one that could not be looked into is said to be, and is its home's to judg
   await sets(adding, "Called", "codex");
   const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ Credential: "“openai”, sent to api.openai.com" }])) as [Page];
   await turns();
-  assert.match(row.textContent, /could not be read, so your CYFR says it once this is sent\./);
+  assert.match(row.textContent, /couldn’t be read\. Your CYFR checks it when you send this\./);
   await sendsOf(made, "Add this program");
   assert.equal(kernel.asked("program.create").length, 1);
   end();
@@ -3106,8 +3106,8 @@ test("a credential that a program was given stays as its form is opened, also wh
   made.button("Change").click();
   await turns();
   const [variable, key, gone] = form(made, "Change shell").classed("filled-row") as [Page, Page, Page];
-  assert.ok(offeredIn(variable, "Credential").includes("“old openai”, which cannot be used here"));
-  assert.deepEqual(offeredIn(key, "Credential"), ["Choose one", "“openai”, sent to api.openai.com", "“old openai”, which cannot be used here"]);
+  assert.ok(offeredIn(variable, "Credential").includes("“old openai”, which can’t be used here"));
+  assert.deepEqual(offeredIn(key, "Credential"), ["Choose one", "“openai”, sent to api.openai.com", "“old openai”, which can’t be used here"]);
   assert.ok(offeredIn(gone, "Credential").includes("No longer in this list"));
   assert.deepEqual(kernel.asked("vault.list").filter(({ entry }) => entry), []);
   // Once it is to go elsewhere, another is asked for: a key is never left out unsaid.
@@ -4376,20 +4376,20 @@ test("what is shared is said by the names of the credential, the people and the 
     "share.list": { shares: { more: false, offered: [{ share: fixtureId("shr", 5), name: "Team\u202e  key", kind: "api_key", hosts: ["api.example.com", "*.example.org"], owner: OTHER_PERSON }], yours: [share(1, KEY, { person: OTHER_PERSON }), share(2, KEY, { thread: SHARED }), share(3, GONE, { thread: fixtureId("sth", 9) }), share(4, KEY, { everyone: {} })] } },
   });
   const [made, own] = [await shown(settings(on, "shares")), await shown(settings(on, "home"))];
-  assert.match(own.textContent, /This CYFR has no name for you yet\./);
+  assert.match(own.textContent, /You have no name here yet\./);
   everyone.people = [{ person: ME, name: "me" }, { person: OTHER_PERSON, name: "bob" }];
   await on.people.refresh();
   const rows = made.classed("row").map((one) => [one.tagged("strong")[0]?.textContent, one.classed("setting-meta")[0]?.textContent?.replace(/ · Shared .*? (\(\d of 4\)) · /, " $1 ")]);
   assert.deepEqual(rows, [
-    ["OpenAI", "Live@bob · No daily limit (1 of 4) 0 uses today"],
-    ["OpenAI", "LiveWith @bob alone · No daily limit (2 of 4) 0 uses today"],
-    ["A credential you do not have any more", "Livea thread you are not in · No daily limit (3 of 4) 0 uses today"],
-    ["OpenAI", "Liveeveryone here · No daily limit (4 of 4) 0 uses today"],
+    ["OpenAI", "Shared@bob · No daily limit (1 of 4) 0 uses today"],
+    ["OpenAI", "SharedWith @bob alone · No daily limit (2 of 4) 0 uses today"],
+    ["A credential you no longer have", "Shareda thread you are not in · No daily limit (3 of 4) 0 uses today"],
+    ["OpenAI", "Sharedeveryone here · No daily limit (4 of 4) 0 uses today"],
     // What somebody else shares is called as they call it, and said with its kind and where it goes.
-    ["Team key", "of @bob · API key · sent to api.example.com, *.example.org"],
+    ["Team key", "from @bob · API key · sent to api.example.com, *.example.org"],
   ]);
   assert.match(own.textContent, /Others here see you as @me\./);
-  assert.equal(made.button("Read again").parentElement?.hidden, true);
+  assert.equal(made.button("Try again").parentElement?.hidden, true);
   for (const page of [made, own]) assert.doesNotMatch(page.textContent, /usr_|sth_|ent_/);
 });
 
@@ -4398,8 +4398,8 @@ test("a credential that is called like other words of the page is taken for none
   const entry = { entry: fixtureId("ent", 1), name, kind: "registry", state: "live", hosts: ["b.example"], placement: "authorization: Bearer {}", revision: 1, disclosable: false };
   const destination = { hosts: ["b.example"], scheme: "https", port: 443, methods: ["GET"], paths: [] };
   assert.deepEqual(fitting([entry] as never, () => true).map(([, words]) => words), ["“Weather, sent to a.example. It”, sent to b.example"]);
-  assert.deepEqual(fitting([entry] as never, () => false, entry.entry).map(([, words]) => words), ["“Weather, sent to a.example. It”, which cannot be used here"]);
-  assert.match(misfit({ ...entry, destination } as never, { url: "https://c.example/", methods: ["GET"], as: "authorization: Bearer {}" }) ?? "", /^“Weather, sent to a\.example\. It” does not go to c\.example\./);
+  assert.deepEqual(fitting([entry] as never, () => false, entry.entry).map(([, words]) => words), ["“Weather, sent to a.example. It”, which can’t be used here"]);
+  assert.match(misfit({ ...entry, destination } as never, { url: "https://c.example/", methods: ["GET"], as: "authorization: Bearer {}" }) ?? "", /^“Weather, sent to a\.example\. It” may not be sent to c\.example\./);
   const { ground: on } = await ground({ "vault.list": ({ entry: one }: Json) => (one ? { entry: { entry: { ...entry, destination } } } : { entries: { entries: [entry], more: false } }) });
   const made = await shown(settings(on, "credentials"));
   assert.equal(made.classed("row")[0]?.tagged("strong")[0]?.textContent, name);
@@ -4416,7 +4416,7 @@ test("two credentials whose names read alike between quotes are two choices, and
   assert.deepEqual(fitting(entries as never, () => true), entries.map(({ entry }, nth) => [entry, words[nth]]));
   // One that is there still, and cannot be used: it is told from its like too.
   const without = fitting(entries as never, ({ entry }) => entry !== entries[0]?.entry, entries[0]?.entry);
-  assert.deepEqual(without.map(([, said]) => said), ["“Build 'west'” (2 of 2), which cannot be used here", ...words.slice(1)]);
+  assert.deepEqual(without.map(([, said]) => said), ["“Build 'west'” (2 of 2), which can’t be used here", ...words.slice(1)]);
   const registries = [{ address: "https://registry.example", credential: fixtureId("ent", 2) }, { address: "https://other.example", credential: fixtureId("ent", 1) }];
   const { ground: on } = await ground({
     "vault.list": { entries: { entries, more: false } },
@@ -4616,15 +4616,15 @@ test("what a share names and could not be read is said to be that, and never tha
   });
   const view = settings(on, "shares");
   const made = await shown(view);
-  const said = () => [made.classed("row")[0]?.tagged("strong")[0]?.textContent, made.classed("setting-meta")[0]?.textContent?.replace(/ · Shared .*? · /, " · "), made.button("Read again").parentElement?.hidden];
-  const unread = ["A credential that could not be read", "Livea thread that could not be read · No daily limit · 0 uses today", false];
+  const said = () => [made.classed("row")[0]?.tagged("strong")[0]?.textContent, made.classed("setting-meta")[0]?.textContent?.replace(/ · Shared .*? · /, " · "), made.button("Try again").parentElement?.hidden];
+  const unread = ["A credential that couldn’t be read", "Shareda thread that couldn’t be read · No daily limit · 0 uses today", false];
   assert.deepEqual(said(), unread);
   assert.ok(made.button("Stop sharing"));
   threads = { threads: { more: false, threads: [{ thread: SHARED, kind: "group", title: "Plans", others: [OTHER_PERSON], seated: 2, archived: false }] } };
   held = { entries: { more: false, entries: [{ entry: KEY, name: "OpenAI" }] } };
-  made.button("Read again").click();
+  made.button("Try again").click();
   await shown(view);
-  assert.deepEqual(said(), ["OpenAI", "LiveGroup with @bob: “Plans” · No daily limit · 0 uses today", true]);
+  assert.deepEqual(said(), ["OpenAI", "SharedGroup with @bob: “Plans” · No daily limit · 0 uses today", true]);
   // A later reading that fails says nothing of what an earlier one had.
   threads = held = refusal("unavailable", "No.");
   await twice(made, "Stop sharing");
@@ -5749,7 +5749,7 @@ async function crewOf(one: Json, held: string[] = ["2.1.0", "2.0.3"], active: st
   };
   return { there, made, kernel, press, holds };
 }
-const [USE, GO] = ["Use the version in use", "Go by the version in use"];
+const [USE, GO] = ["Follow the version in use", "Follow it"];
 
 test("whoever is asked by one version of a reagent goes by the one in use once their person saw what changes, and keeps all else as it was chosen", async () => {
   const aqua = { ...CAME, text: "You are Aqua." };
@@ -5761,10 +5761,10 @@ test("whoever is asked by one version of a reagent goes by the one in use once t
     [whole("aqua", 3, { text: "Mine.", tools: ["file.read"] }, aqua), { text: "Mine.", tools: ["file.read"] }],
   ] as [Json, Json][]) {
     const { made, kernel, press } = await crewOf({ ...one, brain: thinksBy(PINNED) });
-    assert.match(made.textContent, new RegExp(`${one.name} thinks by version 2\\.0\\.3 of r:local\\.openai, and by no other\\. Version 2\\.1\\.0 is here\\.`));
+    assert.match(made.textContent, new RegExp(`${one.name} is set to version 2\\.0\\.3 of r:local\\.openai\\. Version 2\\.1\\.0 is here\\.`));
     await press(USE);
-    assert.match(made.textContent, /Thinks with nowgpt-5\.2, by r:local\.openai:2\.0\.3Thengpt-5\.2, by r:local\.openai, at the version in use: 2\.1\.0 now, and whichever you choose later/);
-    assert.match(made.textContent, /All else of them stays as it is\./);
+    assert.match(made.textContent, /Thinks with nowgpt-5\.2, through r:local\.openai:2\.0\.3Thengpt-5\.2, through r:local\.openai, at the version in use: 2\.1\.0 now, and whichever you choose later/);
+    assert.match(made.textContent, /Everything else stays as it is\./);
     assert.deepEqual(kernel.asked("crew.set"), []);
     await press(GO);
     assert.deepEqual(kernel.asked("crew.set"), [{ name: one.name, seen: 3, ...rest, brain: thinksBy("r:local.openai"), in_use: digestOf("2.1.0") }]);
@@ -5782,21 +5782,21 @@ test("going by the version in use can be left, and is not done to what was chang
   there.one = { ...ada, revision: 4, text: "You count twice.", brain: { model: { reagent: PINNED, model: "gpt-5.2-mini" } } };
   await press(USE);
   assert.throws(() => made.button(GO));
-  assert.match(made.textContent, /ada or what they think by was changed since this was shown, and nothing was done\./);
+  assert.match(made.textContent, /ada was changed meanwhile, so nothing was done\./);
   // What else was changed is sent as it is now.
   there.one = { ...there.one, revision: 5, text: "You count thrice." };
   await press(USE);
-  assert.match(made.textContent, /Thinks with nowgpt-5\.2-mini, by/);
+  assert.match(made.textContent, /Thinks with nowgpt-5\.2-mini, through/);
   there.answer = { changed: { revision: 6 } };
   await press(GO);
   assert.deepEqual(kernel.asked("crew.set"), [{ name: "ada", seen: 5, text: "You count thrice.", brain: { model: { reagent: "r:local.openai", model: "gpt-5.2-mini" } }, in_use: digestOf("2.1.0") }]);
-  assert.match(made.textContent, /ada or the version in use was changed since this was shown, and nothing was done\./);
+  assert.match(made.textContent, /ada or the version in use changed meanwhile, so nothing was done\./);
   // Someone who names no version by now has nothing to go over to, and neither has one whose reagent was switched off.
   for (const now of [{ one: { ...ada, brain: thinksBy("r:local.openai") } }, { active: undefined }]) {
     const { made, kernel, press, there: held } = await crewOf(ada);
     Object.assign(held, now);
     await press(USE);
-    assert.match(made.textContent, /was changed since this was shown, and nothing was done\./);
+    assert.match(made.textContent, /changed meanwhile, so nothing was done\./);
     assert.throws(() => made.button(GO));
     assert.throws(() => made.button(USE));
     assert.deepEqual(kernel.asked("crew.set"), []);
@@ -5814,7 +5814,7 @@ test("the preview takes the focus only of whoever is still where they pressed, a
     assert.equal(document.activeElement, isElsewhere ? change : made.button("Leave it"));
     assert.ok(made.button(GO));
     const says = made.tagged("div").find((one) => one.getAttribute("role") === "group" && one.getAttribute("aria-label")?.startsWith("What changes for ada"));
-    assert.match(says?.getAttribute("aria-label") ?? "", /Thinks with now: gpt-5\.2, by r:local\.openai:2\.0\.3\. Then: gpt-5\.2, by r:local\.openai, at the version in use: 2\.1\.0 now/);
+    assert.match(says?.getAttribute("aria-label") ?? "", /Thinks with now: gpt-5\.2, through r:local\.openai:2\.0\.3\. Then: gpt-5\.2, through r:local\.openai, at the version in use: 2\.1\.0 now/);
   }
 });
 
@@ -5853,7 +5853,7 @@ test("nothing is sent of a preview once it was left, nor twice, and whoever chan
   await press(USE);
   there.one = { ...ada, revision: 4, brain: { model: { reagent: "r:local.openrouter:2.1.0", model: "m-1" } } };
   await press("Leave it");
-  assert.match(made.textContent, /m-1, by r:local\.openrouter:2\.1\.0/);
+  assert.match(made.textContent, /m-1, through r:local\.openrouter:2\.1\.0/);
   assert.doesNotMatch(made.textContent, /r:local\.openai:2\.0\.3/);
 
   const twice = await crewOf(ada);
@@ -5872,7 +5872,7 @@ test("a later version is told of only where one is, and is gone over to only whe
     Object.assign(there, { active });
     made.button(USE).click();
     for (let turn = 0; turn < 5; turn++) await settle();
-    assert.match(made.textContent, /Version 2\.1\.0 is here\. Choose it under Entries first to have them go by it\./);
+    assert.match(made.textContent, /Version 2\.1\.0 is here\. Choose it under Entries first\./);
     assert.throws(() => made.button(USE));
   }
   // An earlier one that is in use is none to go over to, as the page is read or by the time it is pressed.
@@ -5916,22 +5916,22 @@ test("what nobody chose of one of the crew is shown as CYFR comes with it, and i
   assert.deepEqual(await sends(opus, { [Program]: "codex", [Model]: "gpt-5.2" }), [{ ...own, ...mine, brain: { program: { name: "codex", model: "gpt-5.2" } } }]);
 
   const half = await changesCrew(aqua(), { [labels.brain]: "model", Reagent: "r:local.openrouter", Version: "2.0.4" });
-  assert.deepEqual([half.sent, half.trouble], [[], "Say which model it is, and which reagent asks it."]);
+  assert.deepEqual([half.sent, half.trouble], [[], "Enter the model and choose its reagent."]);
   // One is let go of for the other, and nothing that was filled in for the one that is not chosen is dropped unsaid.
   const gpt = { brain: { model: { reagent: "r:local.openai:2.0.3", model: "gpt-5" } } };
   assert.deepEqual(await sends(gpt, { [labels.brain]: "program", [Program]: "claude" }), [{ ...as, brain: { program: { name: "claude" } } }]);
   assert.deepEqual(await sends(mine, { [labels.brain]: "model", Reagent: "r:local.openai", Version: "2.0.3", [Model]: "gpt-5" }), [{ ...own, ...mine, ...gpt }]);
   const [kept, named] = [await changesCrew(aqua(mine), { Reagent: "r:local.openai", Version: "2.0.3", [Model]: "gpt-5" }), await changesCrew(aqua(gpt), { [Program]: "claude" })];
   assert.deepEqual([kept.sent, named.sent], [[], []]);
-  assert.match(kept.trouble ?? "", /named a reagent, and chose a program/);
-  assert.match(named.trouble ?? "", /named a program, and chose a model/);
+  assert.match(kept.trouble ?? "", /named a reagent but chose a program/);
+  assert.match(named.trouble ?? "", /named a program but chose a model/);
   const neither = await changesCrew(aqua(), { [Model]: "m-1" });
   assert.deepEqual(neither.sent, []);
-  assert.match(neither.trouble ?? "", /with a model or with a program/);
+  assert.match(neither.trouble ?? "", /^Choose a model or a program of yours/);
   // Their Aqua itself stays. One they added has no words but their own, and may be retired.
   assert.ok(!half.labels.includes(labels.retired));
   const ada = await changesCrew(whole("Ada", 3, { text: "Be brief." }), { [labels.retired]: true });
-  assert.equal(ada.labels.filter((label) => label === "Whose").length, 1);
+  assert.equal(ada.labels.filter((label) => label === "Use").length, 1);
   assert.deepEqual(ada.sent, [{ name: "Ada", seen: 3, text: "Be brief.", retired: true }]);
 });
 
@@ -5980,20 +5980,20 @@ test("one who is added to the crew is given what CYFR comes with, unless somethi
   const { ground: on, kernel } = await ground({ "crew.set": { set: { revision: 1 } }, ...reagentsOf({ "r:local.openai": [CHAT] }) });
   const made = await shown(settings(on, "aqua"));
   const named = { [labels.name]: "Bo", [labels.text]: "Help." };
-  await fill(made, "Add one to your crew", { ...named, [labels.tools]: " " });
-  await fill(made, "Add one to your crew", { ...named, [labels.tools]: "file.read note.add" });
+  await fill(made, "Add a crew member", { ...named, [labels.tools]: " " });
+  await fill(made, "Add a crew member", { ...named, [labels.tools]: "file.read note.add" });
   assert.deepEqual(kernel.asked("crew.set"), [{ name: "Bo", seen: 0, text: "Help." }, { name: "Bo", seen: 0, text: "Help.", tools: ["file.read", "note.add"] }]);
   // Half of what somebody thinks with is said, and nobody is made to think with another.
   const [Thinks, Model, Program] = [words("crew.set").labels.brain as string, "Which model", "For a program: its name"] as const;
   const none = { [Thinks]: "release", Reagent: "", [Model]: "", [Program]: "" };
-  for (const [half, why] of [[{ [Thinks]: "model", Reagent: "r:local.openai" }, /^Say which model it is/], [{ [Thinks]: "model", [Model]: "m-1" }, /^Say which model it is/], [{ Reagent: "r:local.openai", [Model]: "m-1" }, /^Say whether/], [{ [Thinks]: "program" }, /^Say which program/]] as const) {
-    await fill(made, "Add one to your crew", { ...named, ...none, ...half });
-    assert.match(form(made, "Add one to your crew").classed("trouble")[0]?.textContent ?? "", why);
+  for (const [half, why] of [[{ [Thinks]: "model", Reagent: "r:local.openai" }, /^Enter the model and choose its reagent/], [{ [Thinks]: "model", [Model]: "m-1" }, /^Enter the model and choose its reagent/], [{ Reagent: "r:local.openai", [Model]: "m-1" }, /^Choose a model or a program of yours/], [{ [Thinks]: "program" }, /^Choose the program/]] as const) {
+    await fill(made, "Add a crew member", { ...named, ...none, ...half });
+    assert.match(form(made, "Add a crew member").classed("trouble")[0]?.textContent ?? "", why);
   }
   assert.equal(kernel.asked("crew.set").length, 2);
   // Each is chosen of what there is.
   for (const [whole, brain] of [[{ [Thinks]: "model", Reagent: "r:local.openai", [Model]: "m-1" }, { model: { reagent: "r:local.openai", model: "m-1" } }], [{ [Thinks]: "program", [Program]: "claude" }, { program: { name: "claude" } }]] as const) {
-    await fill(made, "Add one to your crew", { ...named, ...none, ...whole });
+    await fill(made, "Add a crew member", { ...named, ...none, ...whole });
     assert.deepEqual(kernel.asked("crew.set").at(-1)?.brain, brain);
   }
 });
@@ -6032,7 +6032,7 @@ async function choosing(held: Record<string, { active?: string; versions: Record
   const isLooking = (title: string) => form(made, title).tagged("small").some((one) => one.textContent === "Looking for others…" && !one.hidden);
   return { made, kernel, load, rests, field, offered, isLooking };
 }
-const [ADDED, CHANGED] = ["Add one to your crew", "Change ada"] as const;
+const [ADDED, CHANGED] = ["Add a crew member", "Change ada"] as const;
 
 test("a model's reagent is chosen among those that ask one, and what is chosen already or cannot be looked at is among them", async () => {
   const [IN_USE, OFF, OLDER, BUSY] = ["r:local.openai", "r:local.archive", "r:local.older", "r:local.busy"];
@@ -6082,7 +6082,7 @@ test("what a reagent can be asked is that of the version in use as it is chosen,
     const labels = words("crew.set").labels as Record<"name" | "text" | "brain", string>;
     await fill(made, ADDED, { [labels.name]: "Bo", [labels.text]: "Help.", [labels.brain]: "model", "Which model": "gpt-5.2" });
     const isModel = now === "1.0.0";
-    assert.deepEqual([kernel.asked("crew.set").map(({ brain }) => brain), form(made, ADDED).classed("trouble")[0]?.textContent], isModel ? [[thinksBy(ENTRY)], ""] : [[], `The version of ${ENTRY} that is in use asks no model. Choose which of its versions is asked.`]);
+    assert.deepEqual([kernel.asked("crew.set").map(({ brain }) => brain), form(made, ADDED).classed("trouble")[0]?.textContent], isModel ? [[thinksBy(ENTRY)], ""] : [[], `The version of ${ENTRY} in use is not for models. Choose one of its versions.`]);
   }
 });
 
@@ -6097,15 +6097,15 @@ test("a reagent whose version in use asks no model is asked by one of those that
   assert.deepEqual([offered(ADDED, "Version"), field(ADDED, "Version").tagged("option")[0]?.textContent], [["", "1.1.0", "1.0.0"], "Choose one of its versions"]);
   const labels = words("crew.set").labels as Record<"name" | "text" | "brain", string>;
   await fill(made, ADDED, { [labels.name]: "Bo", [labels.text]: "Help.", [labels.brain]: "model", "Which model": "gpt-5.2" });
-  assert.deepEqual([form(made, ADDED).classed("trouble")[0]?.textContent, kernel.asked("crew.set")], [`The version of ${OLDER} that is in use asks no model. Choose which of its versions is asked.`, []]);
+  assert.deepEqual([form(made, ADDED).classed("trouble")[0]?.textContent, kernel.asked("crew.set")], [`The version of ${OLDER} in use is not for models. Choose one of its versions.`, []]);
   await fill(made, ADDED, { Version: "1.0.0" });
   assert.deepEqual(kernel.asked("crew.set").at(-1)?.brain, thinksBy(`${OLDER}:1.0.0`));
 });
 
 test("whoever thinks with a model is told where its address is changed", async () => {
   const { ground: on } = await ground();
-  const field = form(await shown(settings(on, "aqua")), "Add one to your crew").tagged("fieldset").find((one) => one.classed("target").length > 0) as Page;
-  assert.equal(field.tagged("small")[0]?.textContent, 'To ask another service that answers as OpenAI does, open r:local.openai under Entries, where a version of it is in use, press Change its defaults, and write {"base_url": "https://models.example.com"}, with https and no port. It adds /v1/responses and /v1/models to that. Then add a key for that host under Credentials. All that uses r:local.openai asks there from then on.');
+  const field = form(await shown(settings(on, "aqua")), "Add a crew member").tagged("fieldset").find((one) => one.classed("target").length > 0) as Page;
+  assert.equal(field.tagged("small")[0]?.textContent, 'To use another service that works like OpenAI, set its address in the defaults of r:local.openai under Entries, and add a key for it under Credentials.');
 });
 
 test("a model's reagent and its version are chosen of what there is, alike for one who is added and one who is changed", async () => {
@@ -6133,7 +6133,7 @@ test("a model's reagent and its version are chosen of what there is, alike for o
   };
   made.button("Change").click();
   await rests();
-  const [ADD, CHANGE] = ["Add one to your crew", "Change ada"];
+  const [ADD, CHANGE] = ["Add a crew member", "Change ada"];
   // Whoever is changed stands as they are, by a version that is here no more too.
   assert.deepEqual([field(CHANGE, "Reagent").value, field(CHANGE, "Version").value, offered(CHANGE, "Version")], ["r:local.openai", "1.9.0", ["", "1.9.0", "2.1.0", "2.0.3"]]);
   assert.deepEqual(offered(ADD, "Version"), [""]);
@@ -6148,7 +6148,7 @@ test("a model's reagent and its version are chosen of what there is, alike for o
   isRead = false;
   await chooses(ADD, "Reagent", "r:local.openrouter");
   isRead = true;
-  const unread = () => form(made, ADD).classed("unread").find((one) => one.textContent.startsWith("Its versions could not be read.")) as Page;
+  const unread = () => form(made, ADD).classed("unread").find((one) => one.textContent.startsWith("Its versions couldn’t be read.")) as Page;
   assert.deepEqual([unread().hidden, offered(ADD, "Version")], [false, [""]]);
   unread().button("Try again").click();
   await rests();
@@ -6189,7 +6189,7 @@ test("one of the crew may think by an exact version of a reagent that is switche
     field(title, label).dispatch("change");
     for (let turn = 0; turn < 5; turn++) await settle();
   };
-  const [ADD, CHANGE] = ["Add one to your crew", "Change ada"];
+  const [ADD, CHANGE] = ["Add a crew member", "Change ada"];
   const filled = { [ADD]: { [labels.name]: "Bo", [labels.text]: "Help.", [labels.brain]: "model", "Which model": "gpt-5.2" }, [CHANGE]: {} };
   for (const title of [ADD, CHANGE] as const) {
     await chooses(title, "Reagent", ON);
@@ -6199,7 +6199,7 @@ test("one of the crew may think by an exact version of a reagent that is switche
     // None of it is in use: nothing is sent before a version is chosen.
     const sent = kernel.asked("crew.set").length;
     await fill(made, title, filled[title] as Record<string, string>);
-    assert.deepEqual([form(made, title).classed("trouble")[0]?.textContent, kernel.asked("crew.set").length], [`${OFF} is switched off. Choose which of its versions is asked.`, sent], title);
+    assert.deepEqual([form(made, title).classed("trouble")[0]?.textContent, kernel.asked("crew.set").length], [`${OFF} is switched off. Choose one of its versions.`, sent], title);
     await chooses(title, "Version", "1.0.0");
     await fill(made, title, {});
     assert.deepEqual(kernel.asked("crew.set").at(-1)?.brain, thinksBy(`${OFF}:1.0.0`), title);
@@ -6236,13 +6236,13 @@ test("the words a release has for a changed Aqua or its rules stand beside them,
     return made.classed("ships")[0] as Page;
   };
   const rules = await opens("Change the rules");
-  assert.deepEqual([rules.tagged("h3")[0]?.textContent, rules.tagged("pre")[0]?.textContent], ["A release has brought new words", "Be careful."]);
+  assert.deepEqual([rules.tagged("h3")[0]?.textContent, rules.tagged("pre")[0]?.textContent], ["A new release has new words", "Be careful."]);
   assert.match(form(made, "Change rules").textContent, /follows each new release/);
   await twice(rules, "Take these words");
   const own = await opens("Change");
-  assert.equal(own.tagged("h3")[0]?.textContent, "The words CYFR comes with");
+  assert.equal(own.tagged("h3")[0]?.textContent, "CYFR’s default words");
   await twice(own, "Take these words");
-  await twice(await opens("Change"), "Put all of it back as CYFR comes with it");
+  await twice(await opens("Change"), "Reset all to CYFR’s default");
   assert.deepEqual(kernel.asked("crew.set"), [{ name: "rules", seen: 4, release: 1 }, { name: "aqua", seen: 2, release: 1, brain: model }, { name: "aqua", seen: 2, release: 1 }]);
 });
 
@@ -6259,7 +6259,7 @@ test("one's own words are given up at a second press alone, which says what is l
     made.button("Change").click();
     for (let turn = 0; turn < 3; turn++) await settle();
     const ships = made.classed("ships")[0] as Page;
-    for (const [label, comes] of [["Take these words", takes], ["Put all of it back as CYFR comes with it", puts]] as const) {
+    for (const [label, comes] of [["Take these words", takes], ["Reset all to CYFR’s default", puts]] as const) {
       const isThere = ships.tagged("button").some(({ textContent }) => textContent === label);
       assert.equal(isThere, comes !== undefined, label);
       if (!isThere) continue;
@@ -6269,7 +6269,7 @@ test("one's own words are given up at a second press alone, which says what is l
     }
     assert.deepEqual(kernel.asked("crew.set"), []);
   }
-  for (const [has, whose] of [[{}, "As CYFR comes with it"], [{ text: "Be brief." }, "Your own words"]] as const) {
+  for (const [has, whose] of [[{}, "CYFR’s default"], [{ text: "Be brief." }, "Your own words"]] as const) {
     const { ground: on } = await ground({ "crew.inspect": { crew: { crew: whole("rules", 4, has, { text: "Be kind." }) } } });
     const row = (await shown(settings(on, "aqua"))).classed("row").find((one) => one.textContent.startsWith("What they are all told"));
     assert.equal(row?.classed("setting-meta")[0]?.textContent, whose);
@@ -6294,7 +6294,7 @@ test("words a release has brought since are shown before they are taken", async 
   };
   await take();
   assert.equal(made.classed("ships")[0]?.tagged("pre")[0]?.textContent, "Be very careful.");
-  assert.match(made.classed("trouble").map((one) => one.textContent).join(), /changed since this was shown, and nothing was done/);
+  assert.match(made.classed("trouble").map((one) => one.textContent).join(), /changed meanwhile, so nothing was done/);
   await take();
   assert.deepEqual(kernel.asked("crew.set"), [{ name: "rules", seen: 4, release: 1 }, { name: "rules", seen: 4, release: 5 }]);
   assert.equal(made.classed("ships").length, 0);
@@ -6394,7 +6394,7 @@ test("no late answer opens a form over what is typed in another", async () => {
 test("an editor holds still while a button of its own is on its way, and closes with nothing that was typed in it", async () => {
   const mine = { text: "Mine.", brain: { program: { name: "claude", model: "opus" } } };
   const release = { ...CAME, text: "You are Aqua." };
-  for (const label of ["Take these words", "Put all of it back as CYFR comes with it"]) {
+  for (const label of ["Take these words", "Reset all to CYFR’s default"]) {
     for (const [draft, how] of [["haiku", "set"], ["haiku", "changed"], ["haiku", "refused"], [undefined, "set"]] as const) {
       const on_ = `${label}, ${draft}, ${how}`;
       let held = whole("aqua", 2, mine, release);
@@ -6428,7 +6428,7 @@ test("an editor holds still while a button of its own is on its way, and closes 
       }
       // The draft is there, can be typed on, and is saved over what is there by now.
       assert.equal(model()?.value, draft, on_);
-      if (how === "set") assert.match(made.classed("feedback").map((one) => one.textContent).join(), /What you filled in for aqua is still here, and is not saved/, on_);
+      if (how === "set") assert.match(made.classed("feedback").map((one) => one.textContent).join(), /What you filled in for aqua is still here and not saved/, on_);
       types("sonnet");
       assert.equal(model()?.value, "sonnet", on_);
       if (how !== "set") continue;
@@ -7146,7 +7146,7 @@ test("a chat that is active and silent says why, and what brings it back", async
   const chat = { channel: "std_1", platform: "telegram", state: "active", reason: "token_unfit", allow_once: false, made_at: 1 };
   const { ground: on } = await ground({ "channel.list": { channels: { channels: [chat], more: false } } });
   const made = await shown(settings(on, "chats"));
-  assert.match(made.classed("row")[0]?.textContent ?? "", /silent: its token cannot be used\. Replace it under Credentials, or pair the chat again with another/);
+  assert.match(made.classed("row")[0]?.textContent ?? "", /Token can’t be used.*Replace its token under Credentials, or pair the chat again/);
 });
 
 test("toolchains that are not known yet are not said to be none", async () => {
@@ -7196,8 +7196,8 @@ test("what a page calls a thing by is a person's word for it, or says what the w
   assert.match(form(credentials, "Change “OpenAI”").textContent, /api\.example\.com stays allowed for as long as that is here/);
   // The last path is not taken away: with none it could go anywhere, and here it is only ever let go to fewer places.
   for (const none of ["", " \n "]) {
-    await fill(credentials, "Change “OpenAI”", { "Paths, of those it may now, one on each line": none });
-    assert.deepEqual([kernel.asked("vault.update"), form(credentials, "Change “OpenAI”").classed("trouble")[0]?.textContent], [[], "One path has to stay: with none named it could go anywhere on those servers."]);
+    await fill(credentials, "Change “OpenAI”", { "Paths, one on each line": none });
+    assert.deepEqual([kernel.asked("vault.update"), form(credentials, "Change “OpenAI”").classed("trouble")[0]?.textContent], [[], "One path has to stay. With none, it could be sent anywhere on those hosts."]);
   }
 
   for (const made of [await shown(entries(on)), await shown(entry(on, "r:local.http"))]) {
@@ -8824,7 +8824,7 @@ test("a registry is used with a credential chosen by its name, and nobody types 
   assert.deepEqual(offeredIn(using, "Credential"), ["Choose one", NOBODYS, "“Work registry”, sent to registry.example, more.example"]);
   // One that cannot be used any more is there by its name, and stays until another is chosen.
   const [, old] = made.tagged("details").filter((one) => one.tagged("summary")[0]?.textContent === "Choose its credential") as [Page, Page];
-  assert.deepEqual([offeredIn(old, "Credential"), partIn(old, "Credential").value], [["Choose one", NOBODYS, "“Old”, which cannot be used here"], OLD_REGISTRY_CREDENTIAL]);
+  assert.deepEqual([offeredIn(old, "Credential"), partIn(old, "Credential").value], [["Choose one", NOBODYS, "“Old”, which can’t be used here"], OLD_REGISTRY_CREDENTIAL]);
 
   // Another address is added by itself, which its person signs for.
   await sets(using, "Address", "https://more.example");
@@ -8906,9 +8906,9 @@ test("a registry's credential is one that its address reads, and one that was ch
     return { made, kernel, using };
   };
   for (const [to, why] of [
-    [{ methods: ["GET", "POST"] }, /^“Work registry” goes with GET, POST, and this is asked with GET and HEAD\./],
-    [{ paths: ["/different"] }, /^“Work registry” goes to \/different alone, and this is asked under \/v2\/\./],
-    [{ port: 5000 }, /^“Work registry” goes to https at port 5000/],
+    [{ methods: ["GET", "POST"] }, /^“Work registry” is sent with GET, POST, and this uses GET and HEAD\./],
+    [{ paths: ["/different"] }, /^“Work registry” may only be sent to \/different, and this asks under \/v2\/\./],
+    [{ port: 5000 }, /^“Work registry” is for https at port 5000/],
     [{ paths: ["/v2"] }, undefined],
     [{ paths: ["/v2/alice"] }, undefined],
     [{ paths: ["/"] }, undefined],
@@ -9339,7 +9339,7 @@ test("the appearance is chosen from a picture of each theme, drawn in that theme
 
   on.appearance.reach(false);
   looks[5]?.click();
-  assert.match(kept.textContent, /^Your CYFR is out of reach\. Your choice shows here/);
+  assert.match(kept.textContent, /^Your CYFR can’t be reached\. Your choice is saved once it is back\./);
   assert.deepEqual(pressed(), ["Citadel Dusk", "Voxel World (3D)"]);
   // A page that is looked at no more hears of nothing.
   view.end?.();

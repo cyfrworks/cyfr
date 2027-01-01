@@ -545,7 +545,7 @@ await proof(async (keep) => {
 
   // ── a limit that a browser cannot read ─────────────────
   const caps = () => home.heard.map((text) => JSON.parse(text)).filter(({ op }) => op === "settings.update").map(({ args }) => args.caps);
-  const LIMIT = "Gigabytes a person may keep";
+  const LIMIT = "Storage for each person, in GB";
   /** Has the keyboard in the field of `label`, with all of what stands there chosen. */
   const chooses = (label) => {
     const field = [...document.querySelectorAll(".form label")].find((made) => made.querySelector("span")?.textContent === label).querySelector("input");

@@ -122,10 +122,10 @@ await proof(async (keep) => {
   const before = sets();
   await at(".wardrobe-choices button", "Rune halo");
   await key();
-  await at("input", "Find what is remembered");
+  await at("input", "Search memories");
   await page.type("the blue door");
   await settled("the hat a late home took", ({ chosen, says }) => chosen.join() === "Rune halo" && says === "Avatar, as you chose it");
-  assert.deepEqual([await page.call(APP, () => document.activeElement.value), await focused(), sets() - before], ["the blue door", "Find what is remembered", 1], "what was typed elsewhere is all there, and chose nothing");
+  assert.deepEqual([await page.call(APP, () => document.activeElement.value), await focused(), sets() - before], ["the blue door", "Search memories", 1], "what was typed elsewhere is all there, and chose nothing");
   await page.call(APP, () => void (document.activeElement.value = ""));
   await at(".wardrobe-choices button", "None");
   await key();
