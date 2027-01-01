@@ -1063,6 +1063,9 @@ fn an_account_is_forgotten_with_all_that_is_kept_of_it_and_no_other_is() {
     assert_eq!(*app.kept.as_ref().unwrap(), Kept::default());
     let start = json!({"page": "sign_in", "step": "start", "accounts": "account.example"});
     assert_eq!(app.shown["page"], start);
+    // Nor is it there again with the next sign-in: when they began theirs.
+    app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+    assert_eq!(app.kept.as_ref().unwrap().begun.len(), 1);
 
     let mut app = after_two();
     app.submits(&json!({"page": "sign_in", "act": {"forget_others": {}}}));

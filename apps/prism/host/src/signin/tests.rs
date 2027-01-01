@@ -566,9 +566,10 @@ fn a_directory_that_does_not_answer_decides_nothing() {
     let mut now = ATTEMPT_MS;
     let acts = device.sign_in.tick(now);
     assert_eq!(acts, [Act::Show(Step::Failed(Failure::HeldUp))]);
-    // Trying to begin again asks it at once.
+    // Nobody waits for it any more, and nobody hears of it. Trying to begin
+    // again asks it at once.
     device.sign_in.tick(now);
-    device.sign_in.read(&account, &nothing, now);
+    assert!(device.sign_in.read(&account, &nothing, now).is_empty());
     let acts = device.sign_in.start(&device.draw, now);
     assert_eq!(acts, [Act::Show(Step::Failed(Failure::Unreachable))]);
     assert_eq!(device.sign_in.due(), Some(now));
