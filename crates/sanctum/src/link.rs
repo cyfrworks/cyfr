@@ -71,7 +71,7 @@ const MINUTE_MS: u64 = 60_000;
 pub const LINK_REFUSED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("link_refused"),
-    "This CYFR does not let this installation in.",
+    "This CYFR app isn't let in here.",
 )
 .at(Stage::Surface);
 const JOINING_FULL: Refusal = Refusal::new(
@@ -83,13 +83,14 @@ const JOINING_FULL: Refusal = Refusal::new(
 const WAITING_FULL: Refusal = Refusal::new(
     Class::RateLimited,
     Reason::new("waiting_full"),
-    "Too many of your devices wait to be let in at once. Close the CYFR app on one of them, and try again.",
+    "Too many of your devices are waiting to be let in. Close the CYFR app on one of them and \
+     try again.",
 )
 .at(Stage::Surface);
 const ASKING_TOO_OFTEN: Refusal = Refusal::new(
     Class::RateLimited,
     Reason::new("asking_too_often"),
-    "This is asked for more often than it can be done. Try again in a moment.",
+    "Too many requests at once. Try again in a moment.",
 )
 .at(Stage::Surface);
 
@@ -97,13 +98,14 @@ const ASKING_TOO_OFTEN: Refusal = Refusal::new(
 const CAME_AGAIN: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("came_again"),
-    "This device has come again by another connection since.",
+    "This device has a newer connection to this CYFR.",
 );
 
 const OPENED_OFTEN: Refusal = Refusal::new(
     Class::RateLimited,
     Reason::new("opened_often"),
-    "A computer of theirs was expected six times in a day. Try again tomorrow, or run `cyfr access link expect` where CYFR runs.",
+    "You already let them add a computer six times today. Try again tomorrow, or run `cyfr \
+     access link expect` on the server.",
 );
 
 /// Who had a computer of somebody's be expected.
@@ -595,7 +597,8 @@ pub(crate) fn waits_at(
 pub(crate) const ANOTHERS: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("installation_anothers"),
-    "This installation waits for somebody else to come back. Use another one: what you brought is still good.",
+    "The CYFR app on this computer is waiting for someone else. Use another computer: your \
+     invitation is still good.",
 );
 
 /// The row of the installation `peer`, where it is kept for the one device it is

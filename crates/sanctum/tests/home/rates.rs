@@ -438,7 +438,7 @@ async fn so_many_answers_are_handed_over_from_one_place_in_a_minute() {
     let not_believed = not_so(
         Class::Unauthenticated,
         "signature_refused",
-        "That did not sign you in. Try again.",
+        "That didn't sign you in. Try again.",
     );
     let hands = async |client| people(client).sign_in(forged()).await.map(drop);
     // The first is what was asked for, and every other is no answer.
@@ -468,7 +468,7 @@ async fn an_account_signs_in_so_often_and_nobody_is_told_whether_it_is_known() {
     let not_admitted = not_so(
         Class::Forbidden,
         "not_admitted",
-        "This CYFR does not let this account in.",
+        "This account isn't allowed on this CYFR.",
     );
     let mut refused = Vec::new();
     for (account, before) in [(alice(), None), (bob(), Some(not_admitted))] {

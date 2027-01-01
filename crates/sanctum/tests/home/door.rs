@@ -148,15 +148,15 @@ fn not_admitted() -> (Class, String) {
 /// there, being erased or was.
 const REMOVED: (&str, &str) = (
     "removed",
-    "This CYFR's administrators took you out of it. What you kept is still here.",
+    "An administrator removed you from this CYFR. What you kept is still here.",
 );
 const ERASING: (&str, &str) = (
     "removed",
-    "This CYFR's administrators took you out of it, and what you kept is being erased.",
+    "An administrator removed you from this CYFR, and what you kept is being erased.",
 );
 const ERASED: (&str, &str) = (
     "removed",
-    "This CYFR's administrators took you out of it, and what you kept was erased.",
+    "An administrator removed you from this CYFR, and what you kept was erased.",
 );
 
 fn said((reason, words): (&str, &str)) -> (String, String) {
@@ -167,8 +167,7 @@ fn said((reason, words): (&str, &str)) -> (String, String) {
 /// The app shows no more of it than so much.
 fn said_to_an_invited((reason, words): (&str, &str)) -> (String, String) {
     let words = format!(
-        "{words} No invitation changes that, and yours was not used. \
-         Only they can, with “Let back in” at your name, under People."
+        "{words} An invitation can't change that, and yours wasn't used. An administrator can allow you again, at your name under Settings → People."
     );
     assert!(words.chars().count() <= MAX_SAID_CHARS, "{words}");
     (reason.to_owned(), words)

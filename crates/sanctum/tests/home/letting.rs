@@ -279,11 +279,11 @@ async fn a_persons_other_places_are_told_of_a_device_that_was_let_in() {
     // When it was is a time, which each place says by its own clock.
     assert_eq!(told.asked_at, Some(at));
     let code = shown_code(&alice.device_kid());
-    let says = "Remove it here, and take the passkey that was used off your account.";
+    let says = "Remove the device here, and remove the passkey that was used from your account.";
     let expected = [
         ("Code", &*code),
-        ("Calls itself", PHONE),
-        ("Was it not you?", says),
+        ("Now named", PHONE),
+        ("If it wasn't you", says),
     ];
     assert_eq!(facts, expected);
     for its in [&device, &in_session] {
@@ -357,7 +357,7 @@ async fn a_device_that_comes_back_is_told_of_by_what_it_calls_itself_now() {
             panic!("she is told of it once")
         };
         assert_eq!(told.device.as_ref().unwrap().name, "First name");
-        let says = told.facts.iter().find(|it| it.label == "Calls itself");
+        let says = told.facts.iter().find(|it| it.label == "Now named");
         assert_eq!(says.unwrap().value, name);
     }
 }
