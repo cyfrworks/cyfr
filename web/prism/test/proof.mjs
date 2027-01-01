@@ -85,7 +85,7 @@ async function slice() {
     const main = document.querySelector("main");
     return [[...outside.children].map((made) => made.textContent), top >= 0 && bottom <= innerHeight, wraps && main.scrollWidth <= main.clientWidth && document.documentElement.scrollWidth <= innerWidth];
   });
-  assert.deepEqual(said, [["Join this CYFR", "This link lets one person into this CYFR: whoever signs in with it first. Whether it is still good is checked once you are signed in.", `You sign in with your account at ${new URL(home.accounts).host} and come back here.`, "Join this CYFR"], true, true]);
+  assert.deepEqual(said, [["Join this CYFR", "This link lets one person into this CYFR: the first to sign in with it. Whether it still works is checked once you are signed in.", `You sign in with your account at ${new URL(home.accounts).host} and come back here.`, "Join this CYFR"], true, true]);
   await page.call(invited, click, "main .outside button", "Join this CYFR");
   await sign();
   assert.deepEqual(await back(), ["reload", ""]);
@@ -452,7 +452,7 @@ async function slice() {
   await page.waitFor(KERNEL, "the other card", says, CARD, "And this one?");
   await sleep(GUARD_MS + 50);
   await page.call(KERNEL, click, "dialog.system button", "Later");
-  await page.waitFor(KERNEL, "both counted", () => document.querySelector("header .aside").textContent.startsWith("2 waiting") && !document.querySelector("dialog.system").open);
+  await page.waitFor(KERNEL, "both counted", () => document.querySelector("header .aside").textContent.startsWith("2 cards") && !document.querySelector("dialog.system").open);
   const barred = async (seconds) => {
     await page.call(KERNEL, (seconds) => {
       const ahead = 600_000 - seconds * 1_000;
@@ -467,10 +467,10 @@ async function slice() {
   for (const width of [320, 390, 480, 520, 560, 600, 700]) {
     await page.resize(width, 740);
     const first = await barred(300);
-    assert.match(first.says, /^2 waiting, one until /);
+    assert.match(first.says, /^2 cards, one until /);
     assert.equal(first.fits, true, `${width}`);
     for (const seconds of [119, 98, 9, -5]) assert.deepEqual((await barred(seconds)).at, first.at, `the bar and the page stay where they are with ${seconds} seconds left, ${width} pixels wide`);
-    assert.equal((await barred(-5)).says, "2 waiting, the time of one is over");
+    assert.equal((await barred(-5)).says, "2 cards, one out of time");
   }
   await page.call(KERNEL, () => void (Date.now = since));
   await page.resize(1280, 900);
@@ -497,10 +497,10 @@ async function slice() {
     return [document.querySelector("dialog.system").open, count.hidden, count.textContent, document.elementFromPoint(x + width / 2, y + height / 2) === frame];
   };
   await page.waitFor(KERNEL, "the card set aside", () => !document.querySelector("dialog.system").open);
-  assert.deepEqual(await page.call(KERNEL, counted), [false, false, "1 waiting", true]);
+  assert.deepEqual(await page.call(KERNEL, counted), [false, false, "1 card waiting", true]);
   assert.equal(await Promise.race([aside, sleep(300).then(() => "waits")]), "waits");
   // Pressed, the count asks it again, and it is answered as ever.
-  await page.call(KERNEL, click, "header button.aside", "1 waiting");
+  await page.call(KERNEL, click, "header button.aside", "1 card waiting");
   await page.waitFor(KERNEL, "the card, asked again", says, CARD, "Send it later?");
   await sleep(GUARD_MS + 50);
   await page.call(KERNEL, click, "dialog.system button", "Deny");
@@ -574,7 +574,7 @@ async function slice() {
   await sleep(600);
   assert.deepEqual(await page.call(KERNEL, left), [0, 0, 0, "Sign in to open your CYFR."]);
   // The page says in its middle who this CYFR opens for, and what somebody does who has no place in it.
-  assert.deepEqual(await page.call(KERNEL, () => [...document.querySelectorAll("main .outside > :is(h2, p)")].map((made) => made.textContent).slice(0, 2)), ["Sign in to this CYFR", "Its administrators let people in. If you have no place here, ask one of them to let you in."]);
+  assert.deepEqual(await page.call(KERNEL, () => [...document.querySelectorAll("main .outside > :is(h2, p)")].map((made) => made.textContent).slice(0, 2)), ["Sign in to this CYFR", "Its administrators invite people. Not a member yet? Ask one of them to invite you."]);
   step("a revoke ends the session at once: no frame, no card, no form nor what was typed in it, and nothing is opened again");
 
   await page.call(KERNEL, click, "button", "Sign in");
@@ -583,7 +583,7 @@ async function slice() {
   assert.equal(await page.call(KERNEL, () => document.querySelectorAll("dialog.form[open]").length), 0);
   step("signing in again opens a fresh application realm with no open form");
 
-  const provoked = /TrustedHTML|Content Security Policy|favicon\.ico|focus-without-user-activation|Page entered Back-Forward Cache|^Refused: Answer what your CYFR asks you first\./;
+  const provoked = /TrustedHTML|Content Security Policy|favicon\.ico|focus-without-user-activation|Page entered Back-Forward Cache|^Refused: Answer the card first\./;
   const own = page.troubles.filter((trouble) => !provoked.test(trouble));
   assert.deepEqual(own, [], "no error of Prism's own");
   console.log(`\n${passed.length} steps passed`);

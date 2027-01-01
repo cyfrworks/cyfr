@@ -288,7 +288,7 @@ export class Bridge {
       const picked = await Promise.all(files.map(async (file) => ({ name: file.name, media: file.type, size: file.size, bytes: await file.arrayBuffer() })));
       return { ok: { picked }, bytes: picked.map(({ bytes }) => bytes) };
     } catch {
-      return { refusal: refused("unavailable", "not_read", "This browser could not read that file.") };
+      return { refusal: refused("unavailable", "not_read", "This browser couldn’t read that file.") };
     }
   }
 

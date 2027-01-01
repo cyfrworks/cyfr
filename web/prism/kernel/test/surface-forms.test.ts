@@ -190,7 +190,7 @@ test("a form that asks many things at once reads them all of a host that takes e
   form.shows({ t: "page", page: { page: "form", form: "security", accounts: ACCOUNTS } });
   await until(() => /Sign out of this app/.test(form.form().textContent));
   assert.deepEqual([taken.length > 9, taken], [true, [...taken].sort((one, other) => one - other)]);
-  assert.doesNotMatch(form.form().textContent, /could not be read/);
+  assert.doesNotMatch(form.form().textContent, /couldn’t be read/);
 });
 
 for (const { form, operations } of vectors.forms as { form: string; operations: string[] }[]) {
@@ -235,16 +235,16 @@ test("Security says each way a new computer comes by: the address where there is
     return [buttons.includes("Add another computer of yours"), buttons.includes("Let someone add a new computer"), page.form().querySelectorAll("p").map((made) => made.textContent).find((said) => /new computer|another computer/.test(said))];
   };
   // Both ways are on: the address is said first, since nothing has to be opened for it.
-  assert.deepEqual(await says({ app: true, browser: "https://cyfr.example" }), [true, true, "A new computer signs in at https://cyfr.example. Or it comes by the private link: get it here."]);
-  assert.deepEqual(await says({ app: true }, LINKED), [true, true, "A new computer of yours comes by the private link: get it here."]);
+  assert.deepEqual(await says({ app: true, browser: "https://cyfr.example" }), [true, true, "A new computer signs in at https://cyfr.example, or with a link from here."]);
+  assert.deepEqual(await says({ app: true }, LINKED), [true, true, "A new computer of yours needs a link from here."]);
   // The home says that it has no link: there is no door to open.
   assert.deepEqual(await says({ app: false, browser: "https://cyfr.example" }), [false, false, "A new computer signs in at https://cyfr.example."]);
   assert.deepEqual(await says({ app: false, network: "https://cyfr.tail.ts.net" }), [false, false, "A new computer signs in at https://cyfr.tail.ts.net."]);
-  assert.deepEqual(await says({ app: false }, { ...alice, origin: "http://localhost:4000" }), [false, false, "To add another computer, this CYFR needs a way that others reach: “cyfr access”, on the computer it runs on."]);
+  assert.deepEqual(await says({ app: false }, { ...alice, origin: "http://localhost:4000" }), [false, false, "To add another computer, this CYFR first needs an address others can reach. Run “cyfr access” on the computer it runs on."]);
   // Who does not administer the home is not told how it is reached. The address is the one their page is at, and they are led to no link as if there were one.
-  assert.deepEqual(await says(undefined), [true, false, `A new computer signs in at ${alice.origin}. Or by the private link, where this CYFR has one: get it here.`]);
+  assert.deepEqual(await says(undefined), [true, false, `A new computer signs in at ${alice.origin}, or with a link from here, if this CYFR has a private link.`]);
   // Whoever came by the link knows that there is one.
-  assert.deepEqual(await says(undefined, LINKED), [true, false, "A new computer of yours comes by the private link: get it here."]);
+  assert.deepEqual(await says(undefined, LINKED), [true, false, "A new computer of yours needs a link from here."]);
   // An answer that brings no link: what was opened for it is closed again, and then that is said.
   const guest = await opened("security", { answers: { ...DOORS, "settings.ways": () => refused("not_found"), "pairing.expect": ({ open }) => ({ ok: open ? { expected: { links: { browser: "https://cyfr.example" }, expires_at: UNTIL } } : { called_off: {} } }) } });
   await guest.press("Add another computer of yours");
@@ -392,7 +392,7 @@ test("an account is connected by a page that brings its person back to the app, 
   assert.deepEqual([signed.answered.length, /Go on in/.test(signed.form().textContent)], [2, false]);
   signed.says({ t: "ret", token: signed.token, id: visit().id, ok: {} });
   await settle();
-  assert.match(signed.form().textContent, /Go on in your browserAllow it at github\.com\. Your browser brings you back\./);
+  assert.match(signed.form().textContent, /Continue in your browserAllow it at github\.com\. Your browser brings you back\./);
   signed.wait(GUARD_MS);
   await signed.press("Close");
   assert.deepEqual(signed.answered.at(-1), { t: "closed", token: signed.token });

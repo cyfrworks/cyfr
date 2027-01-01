@@ -143,14 +143,14 @@ test("what a kind's secret cannot be is said before anyone signs, as its teller 
   for (const kind of ["api_key", "bundle"] as const) {
     assert.equal(unfit(kind, as(kind, "")), "Type the secret.");
     assert.equal(unfit(kind, as(kind, "x".repeat(8192))), undefined);
-    assert.equal(unfit(kind, as(kind, "x".repeat(8193))), "That is longer than a secret may be.");
+    assert.equal(unfit(kind, as(kind, "x".repeat(8193))), "That is too long for a secret.");
   }
-  assert.equal(unfit("bundle", { a: "x".repeat(8192), b: "x".repeat(8192) }), "That is longer than a secret may be.");
+  assert.equal(unfit("bundle", { a: "x".repeat(8192), b: "x".repeat(8192) }), "That is too long for a secret.");
 });
 
 test("whoever pasted a secret that was hidden already is told so, whichever kind it is for", () => {
   // The same file, `no_credential_is_the_mask_itself`.
-  const hidden = "This secret was hidden where you copied it: [REDACTED] stands in its place. Copy it from where it is shown whole.";
+  const hidden = "This secret was hidden where you copied it: it reads [REDACTED]. Copy it from where it is shown in full.";
   const as = (kind: Credential["kind"], value: string) => (kind === "bundle" ? { id: "AKIA", key: value } : documentOf(kind, value));
   for (const kind of ["api_key", "registry", "chat", "signing", "oauth_client", "bundle"] as const) {
     for (const value of ["[REDACTED]", "Bearer [REDACTED]"]) assert.equal(unfit(kind, as(kind, value)), hidden, `${kind} ${value}`);
@@ -1025,7 +1025,7 @@ test("what is refused before it is signed leaves what was typed, and what cannot
   field("Secret").value = `${SECRET} `;
   submit();
   await settle();
-  assert.equal(said(), "That has a character such a secret never has, a space perhaps. Copy it again.");
+  assert.equal(said(), "That has a character this kind of secret never has, maybe a space. Copy it again.");
   const typedIn = field("Secret");
   const asked = ops().length;
   choose("bundle");
@@ -1038,7 +1038,7 @@ test("what is refused before it is signed leaves what was typed, and what cannot
   assert.equal(said(), "Give each secret of the bundle a name of its own.");
   // A name its teller would not take is said here, and what was typed stays.
   field("Secret").value = "kept";
-  for (const [name, why] of [["  ", "Give each secret of the bundle a name."], ["a\tb", "The name of a secret has a character that cannot be seen. Type it again."]] as const) {
+  for (const [name, why] of [["  ", "Give each secret of the bundle a name."], ["a\tb", "A secret’s name has a character that can’t be seen. Type it again."]] as const) {
     field("Name of this secret").value = name;
     submit();
     await settle();

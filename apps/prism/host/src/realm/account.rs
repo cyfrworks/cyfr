@@ -90,7 +90,7 @@ fn not_forgotten(why: HolderError) -> GateRejection {
     let message = if why == HolderError::Locked {
         "This computer’s keyring is locked, so nothing was forgotten. Unlock it and try again."
     } else {
-        "This app’s key could not be deleted here, so nothing was forgotten. In your browser, \
+        "This app’s key couldn’t be deleted here, so nothing was forgotten. In your browser, \
          remove this computer from your account’s devices, then try again."
     };
     refused(Class::Unavailable, "key_not_deleted", message)

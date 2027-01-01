@@ -103,7 +103,7 @@ test("on the Security page only what takes something away is done before the lin
   assert.deepEqual(acts, [
     ["Pause", "channel.update", true],
     ["Use again", "system.reenable", false],
-    ["Go on", "channel.update", false],
+    ["Resume", "channel.update", false],
     ["Use again", "system.reenable", false],
     ["Refuse", "pairing.refuse", true],
     ["Remove", "pairing.remove", true],
@@ -112,9 +112,9 @@ test("on the Security page only what takes something away is done before the lin
     ["Sign out", "session.revoke", true],
     ["Sign out everywhere else", "session.revoke_others", true],
     ["Allow for any reagent", "system.broaden", false],
-    ["Forget", "system.forget", true],
-    ["Stop it allowing once", "channel.update", true],
-    ["Let it allow once", "channel.update", false],
+    ["Remove", "system.forget", true],
+    ["Stop it allowing cards", "channel.update", true],
+    ["Let it allow cards once", "channel.update", false],
     ["Use again", "system.reenable", false],
   ]);
 });

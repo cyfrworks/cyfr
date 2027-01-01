@@ -19,7 +19,7 @@ export const SAYS = {
   /** The same while another home has something new. */
   newElsewhere: "CYFR · New in another CYFR",
   signIn: "Sign in to CYFR",
-  browser: "Go on in your browser",
+  browser: "Continue in your browser",
   /** Whose account it is: by its name, and by the end of what it is known by. */
   signedIn: (name) => new RegExp(`Signed in as @${name} \\(…[0-9a-f]{8}\\)`),
   first: "Add a CYFR",

@@ -213,7 +213,7 @@ test("every card and form says above it which CYFR asks and who is signed in, an
   answers({ name: "sam" });
   await settle();
   const [unsaid] = kernel.system.elements as [FakeElement];
-  assert.deepEqual([unsaid.textContent, unsaid.querySelectorAll("button").map((made) => made.textContent)], ["https://home.example Your CYFR did not say who is signed in. Try again", ["Try again"]]);
+  assert.deepEqual([unsaid.textContent, unsaid.querySelectorAll("button").map((made) => made.textContent)], ["https://home.example Your CYFR didn’t say who is signed in. Try again", ["Try again"]]);
   kernel.clock.advance(GUARD_MS);
   press("Allow once");
   assert.deepEqual(settled(), []);
@@ -235,8 +235,8 @@ test("every card and form says above it which CYFR asks and who is signed in, an
 
 test("a link's page says in the middle of it what the link does and where its person signs in, with the way on there too", async () => {
   // Neither page says whether its link is still good: that is checked once its person is signed in, and the page says so.
-  const checked = "Whether it is still good is checked once you are signed in.";
-  const does = { "/setup": `Whoever signs in with this link becomes an administrator of this CYFR. ${checked}`, "/invite": `This link lets one person into this CYFR: whoever signs in with it first. ${checked}` };
+  const checked = "Whether it still works is checked once you are signed in.";
+  const does = { "/setup": `Anyone who signs in with this link becomes an administrator of this CYFR. ${checked}`, "/invite": `This link lets one person into this CYFR: the first to sign in with it. ${checked}` };
   for (const { page, door, word, says } of links) {
     const kernel = await document_({ page, fragment: word });
     const [outside] = kernel.stage.elements as [FakeElement];
@@ -254,7 +254,7 @@ test("a link's page says in the middle of it what the link does and where its pe
     const on = outside.elements.at(-1) as FakeElement;
     on.click();
     await settle();
-    assert.deepEqual([kernel.status.textContent, on.disabled, kernel.signIn.disabled, kernel.posts.length], ["That was too often. Try again in 37 seconds.", true, true, 1], page);
+    assert.deepEqual([kernel.status.textContent, on.disabled, kernel.signIn.disabled, kernel.posts.length], ["Too many tries. Try again in 37 seconds.", true, true, 1], page);
     on.click();
     kernel.signIn.click();
     await settle();
@@ -270,7 +270,7 @@ test("a link's page says in the middle of it what the link does and where its pe
   assert.deepEqual(outside.elements.map((made) => [made.tagName, made.textContent]), [
     ["h2", "Sign in to this CYFR"],
     // It is read by whoever was never let in and by whoever was taken out, whom an invitation does not bring back: what it says is true for both.
-    ["p", "Its administrators let people in. If you have no place here, ask one of them to let you in."],
+    ["p", "Its administrators invite people. Not a member yet? Ask one of them to invite you."],
     ["p", "You sign in with your account at accounts.example and come back here."],
     ["button", "Sign in"],
   ]);
@@ -330,7 +330,7 @@ test("a page that opening anew did not change says which is the older of it and 
   kernel.home.last.heard.open();
   kernel.home.say(another);
   kernel.end();
-  const [homes, pages, neither] = ["Your CYFR is older than this page. Update it.", "This page is older than your CYFR. Reload it.", "This page and your CYFR do not match. Reload it."];
+  const [homes, pages, neither] = ["Your CYFR is older than this page. Update it.", "This page is older than your CYFR. Reload it.", "This page doesn’t match your CYFR. Reload it."];
   const says = async (page: string, release: unknown, said: string | undefined) => {
     (globalThis as { CYFR_RELEASE?: string }).CYFR_RELEASE = page;
     // In the same tab, which was left for this page once already.
@@ -907,10 +907,10 @@ test("cards that are set aside are counted in the bar, with when the first runs 
   // What is set aside is counted with when the first of it runs out: setting a card aside stops no deadline.
   kernel.clock.advance(GUARD_MS);
   press("Later");
-  assert.deepEqual([count.hidden, count.textContent, kernel.system.querySelectorAll("h2")[0]?.textContent], [false, `1 waiting, until ${new Date(late).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`, "Send another?"]);
+  assert.deepEqual([count.hidden, count.textContent, kernel.system.querySelectorAll("h2")[0]?.textContent], [false, `1 card, until ${new Date(late).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`, "Send another?"]);
   kernel.clock.advance(GUARD_MS);
   press("Later");
-  assert.deepEqual([count.hidden, count.textContent, kernel.system.open], [false, `2 waiting, one until ${at}`, false]);
+  assert.deepEqual([count.hidden, count.textContent, kernel.system.open], [false, `2 cards, one until ${at}`, false]);
   // The application is told that nothing is asked now and that two wait, and the home is told nothing.
   await until(() => app.messages.some(({ t, open, waiting }) => t === "sys_state" && !open && waiting === 2));
   assert.deepEqual([app.messages.at(-1), calledBy(kernel.home)], [{ t: "sys_state", open: false, waiting: 2 }, []]);
@@ -920,7 +920,7 @@ test("cards that are set aside are counted in the bar, with when the first runs 
   kernel.home.greet("app2");
   const next = application(kernel);
   await until(() => next.messages.some(({ t }) => t === "sys_state"));
-  assert.deepEqual([next.messages.find(({ t }) => t === "sys_state"), count.textContent], [{ t: "sys_state", open: false, waiting: 2 }, `2 waiting, one until ${at}`]);
+  assert.deepEqual([next.messages.find(({ t }) => t === "sys_state"), count.textContent], [{ t: "sys_state", open: false, waiting: 2 }, `2 cards, one until ${at}`]);
   // Pressed, the count takes them up again, the first of them first.
   count.click();
   assert.deepEqual([count.hidden, kernel.system.open, kernel.system.querySelectorAll("h2")[0]?.textContent], [true, true, line.title]);
@@ -949,11 +949,11 @@ test("a card says how long it may still be answered, and so does the count once 
   // Half a second of it is left as well. The count holds nothing back: a press is taken as ever.
   assert.equal(time(), "This can be answered for 29 more seconds.");
   press("Later");
-  assert.deepEqual([kernel.system.open, count.hidden, count.textContent], [false, false, "1 waiting, for 29 more seconds"]);
+  assert.deepEqual([kernel.system.open, count.hidden, count.textContent], [false, false, "1 card, for 29 more seconds"]);
   // Its time is over once nothing of it is left, and not before: on both surfaces.
   passes(27_501);
   for (const left of [999, 1]) {
-    assert.equal(count.textContent, "1 waiting, for 1 more second", `${left} ms`);
+    assert.equal(count.textContent, "1 card, for 1 more second", `${left} ms`);
     count.click();
     assert.equal(time(), "This can be answered for 1 more second.", `${left} ms`);
     kernel.clock.advance(GUARD_MS);
@@ -961,7 +961,7 @@ test("a card says how long it may still be answered, and so does the count once 
     passes(left === 999 ? 998 : 1);
   }
   // Its time is over by this browser's clock, and the home has not said what came of it, as while it is out of reach: no moment is promised, however long that takes.
-  assert.equal(count.textContent, "1 waiting, its time is over");
+  assert.equal(count.textContent, "1 card, out of time");
   count.click();
   for (const later of [0, 600_000]) {
     passes(later);
@@ -972,7 +972,7 @@ test("a card says how long it may still be answered, and so does the count once 
   // A browser that translates the page writes over neither.
   assert.deepEqual([count, kernel.system.elements.find((made) => made.getAttribute("class") === "time")].map((made) => made?.getAttribute("translate")), ["no", "no"]);
   // The widest it ever says stands behind it, so that it is as wide from the first.
-  assert.deepEqual(count.getAttribute("data-room")?.split("\n"), ["1 waiting, its time is over", "1 waiting, for 120 more seconds", "1 waiting, until 30 Sept, 00:00"]);
+  assert.deepEqual(count.getAttribute("data-room")?.split("\n"), ["1 card, out of time", "1 card, for 120 more seconds", "1 card, until 30 Sept, 00:00"]);
   // Of two, the first that runs out is counted.
   asks(3, { card: OTHER_CARD, deadline: now + 40_000 });
   kernel.clock.advance(GUARD_MS);
@@ -981,9 +981,9 @@ test("a card says how long it may still be answered, and so does the count once 
   asks(5, { card: fixtureId("card", 3), deadline: now + 60_000 });
   kernel.clock.advance(GUARD_MS);
   press("Later");
-  assert.equal(count.textContent, "2 waiting, one for 40 more seconds");
+  assert.equal(count.textContent, "2 cards, one for 40 more seconds");
   passes(41_000);
-  assert.equal(count.textContent, "2 waiting, the time of one is over");
+  assert.equal(count.textContent, "2 cards, one out of time");
   kernel.end();
 });
 
@@ -1139,8 +1139,8 @@ function nobody(kernel: Awaited<ReturnType<typeof document_>>): void {
 
 /** What is said of a link the home did not take, by the page it was opened at. */
 const DEAD: Record<string, string> = {
-  "/setup": "This setup link opens nothing. Ask for a new one.",
-  "/invite": "This invitation let nobody in. It was used, taken back or ran out, or this account may not come in. Ask whoever sent it for a new one.",
+  "/setup": "This setup link no longer works. Ask for a new one.",
+  "/invite": "This invitation didn’t work. It was used, cancelled or expired, or this account is blocked here. Ask the person who sent it for a new one.",
 };
 /** What the home itself refuses each link with, once it is the end of that link. */
 const ENDED: Record<string, Json> = {
@@ -1264,7 +1264,7 @@ test("a door that is not reached was handed nothing: the word is there to try ag
     const store = new FakeStore();
     store.setItem("cyfr.handoff", handoff);
     const kernel = await document_({ store, page: "/login", fragment: "c2lnbmVk", unreached: true });
-    assert.deepEqual([kernel.signIn.textContent, kernel.status.textContent, [...store.held]], [says, "Your CYFR could not be reached.", [["cyfr.handoff", handoff]]]);
+    assert.deepEqual([kernel.signIn.textContent, kernel.status.textContent, [...store.held]], [says, "Your CYFR couldn’t be reached.", [["cyfr.handoff", handoff]]]);
   }
 });
 
@@ -1295,14 +1295,14 @@ test("a word is gone from the tab before its door hears it, and one that is refu
     const closed = await document_({ store, page, fragment: word, refuses: true });
     closed.signIn.click();
     await settle();
-    assert.deepEqual([closed.left, closed.status.textContent, closed.signIn.hidden, closed.signIn.textContent === "Sign in"], [[], "That did not sign you in. Try again.", false, false]);
+    assert.deepEqual([closed.left, closed.status.textContent, closed.signIn.hidden, closed.signIn.textContent === "Sign in"], [[], "That didn’t sign you in. Try again.", false, false]);
     closed.end();
 
     // A link is not called dead for a reason that passes: a home that is busy, a signature whose time ran out, an answer that cannot be read. It says so, the tab keeps the word, and its button can be pressed again.
     const passing: [Json | boolean, string][] = [
       [{ class: "unavailable", reason: "busy", message: "Your CYFR is busy. Try again in a moment.", stage: "handler" }, "Your CYFR is busy. Try again in a moment."],
-      [{ class: "forbidden", reason: "signature_refused", message: "That did not sign you in. Try again.", stage: "handler" }, "That did not sign you in. Try again."],
-      [true, "That did not sign you in. Try again."],
+      [{ class: "forbidden", reason: "signature_refused", message: "That didn’t sign you in. Try again.", stage: "handler" }, "That didn’t sign you in. Try again."],
+      [true, "That didn’t sign you in. Try again."],
     ];
     for (const [refuses, says] of passing) {
       const kept = new FakeStore();
@@ -1406,7 +1406,7 @@ test("a link that was read and refused for coming too often is not handed over a
     const kernel = await document_({ store, page: "/login", fragment: "c2lnbmVk", often: 37 });
     assert.deepEqual([kernel.posts.map(([path]) => path), kernel.home.sockets.length], [[door], 0]);
     assert.deepEqual([kernel.signIn.textContent, kernel.signIn.hidden, kernel.signIn.disabled], [says, false, true]);
-    assert.equal(kernel.status.textContent, "That was too often. Try again in 37 seconds.");
+    assert.equal(kernel.status.textContent, "Too many tries. Try again in 37 seconds.");
     kernel.clock.advance(36_000);
     await settle();
     assert.deepEqual([kernel.signIn.disabled, kernel.posts.length], [true, 1]);
@@ -1424,7 +1424,7 @@ test("signing out is asked once for a press, however busy the home is", async ()
   kernel.home.greet();
   kernel.own.querySelectorAll("button").find((made) => made.textContent === "Sign out")?.click();
   await waits(kernel.clock, 3);
-  assert.deepEqual([kernel.posts.length, kernel.status.textContent], [1, "You are still signed in: your CYFR could not be reached."]);
+  assert.deepEqual([kernel.posts.length, kernel.status.textContent], [1, "You are still signed in. Your CYFR couldn’t be reached."]);
 });
 
 test("a sign-in at a busy home is said to wait, and goes on once the home reads it", async () => {
@@ -1484,7 +1484,7 @@ test("a link whose word is none opens nothing, and the page is as it ever is", a
       // With no session it stands at sign-in, and says why the link did nothing.
       kernel.home.last.heard.open();
       kernel.home.say({ t: "revoke", reason: "no_session" });
-      assert.deepEqual([kernel.status.textContent, kernel.signIn.hidden, kernel.signIn.textContent], [link ? "This link opens nothing." : "Sign in to open your CYFR.", false, "Sign in"], page + fragment);
+      assert.deepEqual([kernel.status.textContent, kernel.signIn.hidden, kernel.signIn.textContent], [link ? "This link doesn’t work." : "Sign in to open your CYFR.", false, "Sign in"], page + fragment);
       kernel.signIn.click();
       await settle();
       assert.deepEqual(kernel.posts.map(([path]) => path), ["/auth/sign-in"]);
@@ -1493,7 +1493,7 @@ test("a link whose word is none opens nothing, and the page is as it ever is", a
       const open = await document_({ page, fragment });
       open.home.greet();
       // A link's page with no word in it is one whose link was used: somebody who is in is told nothing of it.
-      assert.deepEqual([open.status.textContent, open.signIn.hidden, open.frames().length], [link && fragment ? "This link opens nothing." : "", true, 1]);
+      assert.deepEqual([open.status.textContent, open.signIn.hidden, open.frames().length], [link && fragment ? "This link doesn’t work." : "", true, 1]);
       open.home.last.heard.close();
       open.clock.advance(250);
       open.home.greet();
@@ -1506,7 +1506,7 @@ test("a link whose word is none opens nothing, and the page is as it ever is", a
 test("a home that names no accounts has nothing to press, whatever link opens it", async () => {
   for (const { page, word } of links) {
     const kernel = await document_({ page, fragment: word, pages: "" });
-    assert.deepEqual([kernel.signIn.hidden, kernel.status.textContent, kernel.posts], [true, "This CYFR names no accounts to sign in with.", []]);
+    assert.deepEqual([kernel.signIn.hidden, kernel.status.textContent, kernel.posts], [true, "This CYFR has no account service to sign in with.", []]);
   }
 });
 
@@ -1541,7 +1541,7 @@ test("what another service answers is handed to the home once, and is in no addr
     }
     assert.deepEqual(back.posts, asked.posts ? [[page, JSON.stringify(asked.posts), {}]] : [], asked.why);
     back.home.greet();
-    assert.deepEqual([back.status.textContent, back.frames().length], [asked.posts ? "" : "That account was not connected.", 1], asked.why);
+    assert.deepEqual([back.status.textContent, back.frames().length], [asked.posts ? "" : "That account wasn’t connected.", 1], asked.why);
     back.end();
   }
 
@@ -1549,7 +1549,7 @@ test("what another service answers is handed to the home once, and is in no addr
   const failed = await document_({ page, query, refuses: true });
   assert.deepEqual([failed.posts.length, failed.address(), failed.home.sockets.length], [1, "/", 1]);
   failed.home.greet();
-  assert.deepEqual([failed.status.textContent, failed.frames().length], ["That account was not connected.", 1]);
+  assert.deepEqual([failed.status.textContent, failed.frames().length], ["That account wasn’t connected.", 1]);
   failed.end();
 });
 
@@ -1647,7 +1647,7 @@ test("what is typed while the kernel asks is typed to the kernel: an application
   const said = () => kernel.system.all.find((made) => made.getAttribute("class") === "notice") as FakeElement;
   assert.deepEqual(
     [kernel.frames(), said().textContent, said().hidden, page.activeElement === deny, kernel.system.open],
-    [[], "What was open beneath took the keyboard, so it was closed. It opens again when you are done here.", false, true, true],
+    [[], "The page behind this took the keyboard, so it was closed. It opens again when you’re done here.", false, true, true],
   );
 
   // The card is answered as ever, and the application is loaded anew.
@@ -1663,7 +1663,7 @@ test("what is typed while the kernel asks is typed to the kernel: an application
 });
 
 test("that the application took the keyboard is said for the dialog it took it under, and no longer: not in another session, nor after an application that never spoke was given up", async () => {
-  const TAKEN = "What was open beneath took the keyboard, so it was closed. It opens again when you are done here.";
+  const TAKEN = "The page behind this took the keyboard, so it was closed. It opens again when you’re done here.";
   /** A card comes over an application that has the focus and keeps it, which is taken down for it. Says what both dialogs say of that. */
   const taken = async (speaks: boolean) => {
     const kernel = await document_();
@@ -1808,7 +1808,7 @@ test("while a dialog of the kernel's is open something of it has the focus: wher
   kernel.clock.advance(GUARD_MS);
   key("Pause").click();
   const [again] = await reads();
-  focuses(key("Let it allow once"));
+  focuses(key("Let it allow cards once"));
   kernel.home.say({ t: "ret", id: again?.id, ok: { done: {} } });
   await settle();
   assert.deepEqual([key("Pause"), ...flickers()], [undefined, ...STAYS]);
@@ -2319,7 +2319,7 @@ test("signing out is asked at the home's own door, and only a session is offered
   refusing.home.greet();
   refusing.own.querySelectorAll("button").find((made) => made.textContent === "Sign out")?.click();
   await settle();
-  assert.equal(refusing.status.textContent, "You are still signed in: your CYFR could not be reached.");
+  assert.equal(refusing.status.textContent, "You are still signed in. Your CYFR couldn’t be reached.");
   refusing.end();
 });
 
@@ -2432,12 +2432,12 @@ test("a card that was set aside stays so when the cards are read anew after a ga
   kernel.clock.advance(GUARD_MS);
   kernel.system.querySelectorAll("button").find(b=>b.textContent==="Later")!.click();
   const counter = kernel.header.elements.at(-1) as FakeElement;
-  assert.deepEqual([kernel.system.open, counter.hidden, counter.textContent], [false,false,"1 waiting"]);
+  assert.deepEqual([kernel.system.open, counter.hidden, counter.textContent], [false,false,"1 card waiting"]);
   const old=kernel.reading("system.cards");
   kernel.home.say({t:"end", id:old, reason:"gap"});
   assert.notEqual(old,kernel.reading("system.cards"));
   receive();
-  assert.deepEqual([kernel.system.open, counter.hidden, counter.textContent],[false,false,"1 waiting"]);
+  assert.deepEqual([kernel.system.open, counter.hidden, counter.textContent],[false,false,"1 card waiting"]);
   kernel.end();
 });
 
@@ -2451,14 +2451,14 @@ test("a card that was set aside stays so over a new connection of the same sessi
     kernel.clock.advance(GUARD_MS);
     kernel.system.querySelectorAll("button").find(b=>b.textContent==="Later")!.click();
     const counter=kernel.header.elements.at(-1) as FakeElement;
-    assert.deepEqual([kernel.system.open,counter.hidden,counter.textContent],[false,false,"1 waiting"]);
+    assert.deepEqual([kernel.system.open,counter.hidden,counter.textContent],[false,false,"1 card waiting"]);
     kernel.home.last.heard.close();
     kernel.clock.advance(250);
     kernel.home.greet("app1",activation,SESSION);
     if(activation==="act_2")event();
     await until(()=> app.messages.some(m=>m.home?.activation===activation));
     assert.equal(kernel.fetched().length,1);
-    assert.deepEqual([kernel.system.open,counter.hidden,counter.textContent],[false,false,"1 waiting"]);
+    assert.deepEqual([kernel.system.open,counter.hidden,counter.textContent],[false,false,"1 card waiting"]);
     kernel.end();
   });
 });
@@ -2844,7 +2844,7 @@ test("the application is told once, as the last of the kernel's pages closes, th
   // Something is done, and more: it is told as the page closes, once.
   await opens();
   await press("Pause");
-  await press("Let it allow once");
+  await press("Let it allow cards once");
   assert.equal(await told(), 0);
   await press("Close");
   assert.equal(await told(), 1);

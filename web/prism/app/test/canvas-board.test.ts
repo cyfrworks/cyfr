@@ -1442,7 +1442,7 @@ test("a disconnected image is read and decoded again when the same canvas recove
     async asset() {
       if (++requests === 1) {
         await first.promise;
-        throw refusal("not_granted", "You cannot see this just now.", "forbidden");
+        throw refusal("not_granted", "You can’t see this right now.", "forbidden");
       }
       return { media: "png", size: bytes.byteLength, bytes };
     },

@@ -526,7 +526,7 @@ impl Homes {
             Err(Unled::Broken) => Some(broken_link()),
             Err(Unled::Relay) => Some(not_added(
                 "link_relay",
-                "This app can’t follow that link. Ask whoever runs that CYFR for another.",
+                "This app can’t follow that link. Ask an administrator of that CYFR for another.",
             )),
             Err(Unled::NotStarted) => Some(not_added(
                 "link_not_opened",
