@@ -7,7 +7,7 @@ use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::BOOL;
-const WAYS: [&str; 6] = ["plain", "late", "nudged", "apart", "focus", "plain2"];
+const WAYS: [&str; 7] = ["moved", "moved-late", "moved-apart", "moved-focus", "moved-shut", "quiet", "moved-shutfocus"];
 thread_local! { static ALL: RefCell<(isize, usize)> = const { RefCell::new((0, 0)) }; }
 fn nudge() { let one = |x| INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dx: x, dwFlags: MOUSEEVENTF_MOVE, ..Default::default() } } }; unsafe { SendInput(&[one(1), one(-1)], size_of::<INPUT>() as i32) }; }
 fn threads(of: HWND) -> Vec<u32> {
@@ -20,19 +20,20 @@ unsafe extern "system" fn goes(_: HWND, _: u32, timer: usize, _: u32) {
     let (way, w) = (WAYS[n % WAYS.len()], HWND(window as *mut _));
     let others = threads(w);
     let before = unsafe { format!("left {:x} async {:x} capture {:?} focus {:?} others {others:?}", GetKeyState(VK_LBUTTON.0.into()), GetAsyncKeyState(VK_LBUTTON.0.into()), GetCapture().0, GetFocus().0) };
-    match way {
-        "nudged" => { std::thread::spawn(|| { std::thread::sleep(std::time::Duration::from_millis(80)); nudge(); }); }
-        "apart" => for t in &others { unsafe { let _ = AttachThreadInput(*t, GetCurrentThreadId(), false); } },
-        "focus" => unsafe { let _ = SetFocus(Some(w)); },
-        _ => {}
-    }
+    if way.starts_with("moved") { std::thread::spawn(|| for _ in 0..45 { nudge(); std::thread::sleep(std::time::Duration::from_millis(7)); }); std::thread::sleep(std::time::Duration::from_millis(3)); }
+    let apart = way.ends_with("apart"); let shut = way.contains("shut");
+    if apart { for t in &others { unsafe { let _ = AttachThreadInput(*t, GetCurrentThreadId(), false); } } }
+    if way.ends_with("focus") { unsafe { let _ = SetFocus(Some(w)); } }
+    let page = unsafe { GetWindow(w, GW_CHILD) }.unwrap_or_default();
+    if shut { unsafe { let _ = EnableWindow(page, false); } }
     let one = CheckMenuItem::with_id("one", "home.test", true, true, None); let two = MenuItem::with_id("two", "work.test", true, None); let three = MenuItem::with_id("three", "Add a CYFR…", true, None);
     let menu = Menu::with_items(&[&one, &two, &PredefinedMenuItem::separator(), &three]).unwrap();
     while MenuEvent::receiver().try_recv().is_ok() {}
     let _ = unsafe { menu.show_context_menu_for_hwnd(window, Some(PhysicalPosition::new(8, 50).into())) };
-    if way == "apart" { for t in &others { unsafe { let _ = AttachThreadInput(*t, GetCurrentThreadId(), true); } } }
+    if shut { unsafe { let _ = EnableWindow(page, true); } }
+    if apart { for t in &others { unsafe { let _ = AttachThreadInput(*t, GetCurrentThreadId(), true); } } }
     let chosen = MenuEvent::receiver().try_recv().map(|it| it.id.0).unwrap_or("NOTHING".into());
-    println!("{n} {way} {chosen} | {before}");
+    println!("{n} {way} {chosen} | {before} | then focus {:?}", unsafe { GetFocus().0 });
 }
 fn main() {
     let events = EventLoopBuilder::<()>::with_user_event().build(); let proxy = events.create_proxy();
@@ -43,7 +44,7 @@ fn main() {
     events.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         match event {
-            Event::UserEvent(()) => { let n = ALL.with_borrow(|it| it.1); unsafe { SetTimer(None, 0, if WAYS[n % WAYS.len()] == "late" { 150 } else { 0 }, Some(goes)) }; }
+            Event::UserEvent(()) => { let n = ALL.with_borrow(|it| it.1); unsafe { SetTimer(None, 0, if WAYS[n % WAYS.len()].ends_with("late") { 150 } else { 0 }, Some(goes)) }; }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
             _ => {}
         }
