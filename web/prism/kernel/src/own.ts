@@ -13,7 +13,7 @@ import { codeOf } from "../../shared/src/code.ts";
 import { el } from "./dom.ts";
 import type { Filled } from "./form.ts";
 import { CHATS, type Forms, isOwn, timed } from "./forms.ts";
-import { type Ways, readList, readWays } from "./home.ts";
+import { type Ways, administers, readList, readWays } from "./home.ts";
 import type { Outcome } from "./outcome.ts";
 import { isObject } from "./wire/port.ts";
 import { isByLink } from "../../shared/src/address.ts";
@@ -146,6 +146,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   };
   const readAnswers = () => readList(home, "system.answers", "answers", "answer");
   const readTriggers = () => Promise.all([readList(home, "schedule.list", "schedules", "schedule"), readList(home, "feed.list", "feeds", "name"), readList(home, "webhook.list", "webhooks", "webhook")]);
+  const who = home.call("athanor.get", {});
   const [read, answers, entries, chats, triggers, signedIn, me, ways] = await Promise.all([
     readDevices(),
     readAnswers(),
@@ -153,8 +154,8 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     readList(home, "channel.list", "channels", "channel"),
     readTriggers(),
     home.call("session.list", {}),
-    home.call("athanor.get", {}),
-    readWays(home),
+    who,
+    readWays(home, who.then(administers)),
   ]);
   if (called?.aborted || !may()) return { state: "closed" };
   const isWhole = read.waiting !== undefined && read.known !== undefined;
@@ -289,7 +290,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     return row(channel, typeof label === "string" ? quoted(label) : (CHATS[String(platform)]?.[0] ?? "Another chat app"), ` ${[chat, stands, allow_once === true && "may allow something once"].filter(Boolean).join(", ")}`, [once, ...turns(channel, state, reason, platform === "external" || Boolean(chat))]);
   });
   const suspended = (entries ?? []).filter(({ state }) => state === "suspended").map(({ entry, name }) => row(entry, quoted(String(name)), " suspended", [["Use again", "system.reenable", { item: entry }]]));
-  const isAdministrator = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) && me.ok.athanor.administrator === true;
+  const isAdministrator = administers(me);
   const filled = forms.ask("Security", "What may act for you here.", [
     computers,
     signIns,
