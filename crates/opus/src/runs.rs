@@ -1722,21 +1722,20 @@ mod tests {
             prima::task::Token::default(),
             tasks.clone(),
         );
-        let keeps = tokio::spawn(keeps(closes));
-        let waits = tokio::time::timeout(Duration::from_millis(300), locus.runtime_to_begin());
-        assert!(waits.await.is_err(), "it waits while the home is open");
-
-        let began = tokio::time::Instant::now();
         let waits = async {
-            tokio::join!(locus.runtime_to_begin(), async {
+            let most = Duration::from_millis(300);
+            let waits = tokio::time::timeout(most, locus.runtime_to_begin());
+            assert!(waits.await.is_err(), "it waits while the home is open");
+            let began = tokio::time::Instant::now();
+            let closes = async {
                 tokio::task::yield_now().await;
                 ends.cancel();
-            })
+            };
+            let (told, ()) = tokio::join!(locus.runtime_to_begin(), closes);
+            assert!(told.is_err() && locus.runtime_to_begin().await.is_err());
+            assert!(began.elapsed() < Duration::from_secs(5), "{began:?}");
         };
-        assert!(waits.await.0.is_err());
-        assert!(locus.runtime_to_begin().await.is_err());
-        assert!(began.elapsed() < Duration::from_secs(5), "{began:?}");
-        keeps.await.unwrap();
+        tokio::join!(keeps(closes), waits);
     }
 
     /// One run the service never ends keeps no other waiting: the next is

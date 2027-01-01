@@ -115,6 +115,7 @@ async fn a_run_waits_for_a_locus_that_comes_a_little_later() {
 #[tokio::test]
 async fn a_stop_ends_the_wait_of_a_run_for_its_locus() {
     let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+    worker.runtime.has_welcomed(1).await;
     is_down(&worker).await;
     let mut begun = home.sanctum.store().signal(opus::RUN_STARTED);
     let mut starts = Box::pin(home.start_keyed(Some("k1"), HTTP, "api#fetch", json!({})));
