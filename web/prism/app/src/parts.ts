@@ -237,9 +237,14 @@ export interface More<Name extends Operation> {
   /** What sending is called, where that is not the form's title. */
   send?: string;
   over?: Over;
+  /** It makes something new under a name of the page's own making: where the home answers that the name was taken meanwhile, what is asked is made once more and sent again, and nobody is told. */
+  named?: true;
   /** How it ended, for whoever closed the form before it was answered: what an answer means is the caller's to say. */
   ended?(done: Done<Name>): string;
 }
+
+/** How often a form that names what it makes tries another name. */
+const NAMES = 8;
 
 /** What was sent from a home's pages, by what it does and to what. It is of the thing it is for: a form that is closed or made anew, and any other for the same, finds it here. */
 interface Sent {
@@ -484,7 +489,7 @@ export class Page implements View {
     then: (done: Done<Name>) => unknown = () => {},
     title = words(op).title,
     sentence = words(op).sentence,
-    { of = () => "", send: label = title, over, ended = () => "Done." }: More<Name> = {},
+    { of = () => "", send: label = title, over, named, ended = () => "Done." }: More<Name> = {},
   ): Form {
     const { labels } = words(op);
     const made = fields.map((field) => {
@@ -595,10 +600,13 @@ export class Page implements View {
         if (sent.waiting.has(key)) return undefined;
         sent.ended.delete(key);
         sent.waiting.set((sending = key), new Set([tell]));
-        const answer = await kernel.call(op, call).catch((error: unknown) => {
-          const says = error instanceof Refused ? over?.refused?.(error.refusal.reason) : undefined;
-          throw says === undefined ? error : new Missing(says);
-        });
+        const asks = (call: Args<Name>) =>
+          kernel.call(op, call).catch((error: unknown) => {
+            const says = error instanceof Refused ? over?.refused?.(error.refusal.reason) : undefined;
+            throw says === undefined ? error : new Missing(says);
+          });
+        let answer = await asks(call);
+        for (let tries = 0; named && tries < NAMES && changed(answer) !== undefined && !isOver(); tries++) answer = await asks(await args(filled, seen?.revision, seen?.is));
         const isChanged = changed(answer) !== undefined;
         if (isOver()) return answered(isChanged ? "It changed elsewhere first, so nothing was done." : ended(answer as Done<Name>));
         answered();

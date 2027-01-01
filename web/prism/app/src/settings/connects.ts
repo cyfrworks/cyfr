@@ -70,7 +70,7 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
     focuses(to);
   };
   /** In its row while the page leads, or at what there is to do by now: asking the Aqua once it may answer, or adding to the crew. */
-  const at = (title: string): HTMLElement | undefined => (isLeading ? inRow(rowsOf, title) : undefined) ?? (asks.hidden || asks.disabled ? (adds.querySelector<HTMLElement>("summary, input, select") ?? undefined) : asks);
+  const at = (title: string): HTMLElement | undefined => (isLeading ? inRow(rowsOf, title) : undefined) ?? (asks.hidden || asks.disabled ? (adds.querySelector<HTMLElement>("summary") ?? undefined) : asks);
   const window = setups(ground, page, { changed: () => (changed(), reads()), keys: toKeys, at });
   // What one press added, and its person signed for.
   page.added = async (name) => {
@@ -240,6 +240,12 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
     first.draws(isAny ? "done" : "now");
     second.draws(isAny ? "now" : "later");
     if (isLeading === undefined) places(isSet);
+    // The first of the crew was added: that is what its person did, and the page is of the crew at once, with the keyboard at what there is to do.
+    else if (isLeading && isSet) {
+      const had = isAt(leads) || isAt(adds);
+      places(true);
+      if (had) focuses(asks.disabled ? (adds.querySelector<HTMLElement>("summary") ?? undefined) : asks);
+    }
     // Nobody who is at something of it has it go from under them.
     else if (isLeading === isSet) onceFree(() => isAt(leads) || isAt(adds), () => {
       const isSet = isSetBy(stands().is);

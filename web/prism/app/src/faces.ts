@@ -137,6 +137,8 @@ export const drawings = (): Promise<Parts> => (parts ? Promise.resolve(parts) : 
 /** Nobody's crew is known any more: whoever signs in next in this tab sees nothing of the last one's. */
 export function forgetsFaces(): void {
   for (const name of [...chosen.keys()]) wears(name, undefined);
+  titles.clear();
+  [aqua, said] = [undefined, []];
   drawn.clear();
   standing.clear();
 }

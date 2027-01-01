@@ -1201,7 +1201,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     above.addEventListener("animationend", () => above.classList.remove("comes"));
     let asks = false;
     const looks = () => {
-      if (asks && faced(item, tile.author) === "aqua") element.prepend(above);
+      // The Aqua looks over what is asked as the Aqua, whoever of the crew that is: over nothing that one of them asks as themselves.
+      if (asks && "aqua" in tile.author && byOf(item)?.as_aqua !== false) element.prepend(above);
       else above.remove();
     };
     const waits = (is: boolean) => {
