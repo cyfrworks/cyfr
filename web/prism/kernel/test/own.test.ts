@@ -23,7 +23,7 @@ const timed = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle
 /** What the page calls a sign-in of then. */
 const signedIn = (at: number) => `Signed in ${timed(at)}`;
 /** What it says of a device that is let in, from when it came on. */
-const paired = (at: number, hereAt?: number) => `opens this CYFR as you. Let in ${timed(at)}. ${hereAt === undefined ? "Here now" : `Last here ${timed(hereAt)}`}`;
+const paired = (at: number, hereAt?: number) => `opens this CYFR as you. Let in ${timed(at)}. ${hereAt === undefined ? "In use now" : `Last used ${timed(hereAt)}`}`;
 /** What a home says that does not do what it is asked just now. */
 const refusal: Json = { refusal: { class: "busy", reason: "busy", message: "Not now.", stage: "handler" } };
 
