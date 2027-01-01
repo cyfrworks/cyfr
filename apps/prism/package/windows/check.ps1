@@ -3,18 +3,19 @@
 #
 # Checks the installer a person installs CYFR with, as that person, who is no
 # administrator (as-person.ps1):
-#   check.ps1 INSTALLER SIGNER VERSION ARCHITECTURE OLDER NAMED
+#   check.ps1 INSTALLER SIGNER VERSION ARCHITECTURE OLDER NAMED SMALL
 #
 # INSTALLER, the app, cyfr-dial and the uninstaller are signed by the certificate SIGNER
 # names, which this Windows trusts, and timestamped, or none is signed where
 # SIGNER is nobody. The file NAMED says in its first line by which one name the app
 # goes (tauri.conf.json), and in its second which key it trusts for its updates
-# (scripts/release/app.py). This Windows is one without WebView2, by what an
+# (scripts/release/app.py). SMALL is a small disk that this person may write to. This
+# Windows is one without WebView2, by what an
 # installer looks at: nothing is installed until it is there, and its person is
 # led to Microsoft's page for it. Then CYFR installs, opens,
 # opens by a link of its own, and is removed; over OLDER, an installer of an
-# older version, it updates and keeps what the app wrote, and OLDER does not
-# go over it. Each time a cyfr-dial runs meanwhile that no app ends. This
+# older version, whose app is of that version too, it updates and keeps what the
+# app wrote, and OLDER does not go over it. Each time a cyfr-dial runs meanwhile that no app ends. This
 # script reads files of the app meanwhile, and nothing may end it for that: it is
 # waited for, and while it does not let go, nothing is changed. Nothing of it is
 # anybody else's, and what is left behind after each removal is listed: it is what
@@ -27,7 +28,8 @@ param(
   [Parameter(Mandatory)][string]$Version,
   [Parameter(Mandatory)][ValidateSet("X64", "Arm64")][string]$Architecture,
   [Parameter(Mandatory)][string]$Older,
-  [Parameter(Mandatory)][string]$Named
+  [Parameter(Mandatory)][string]$Named,
+  [Parameter(Mandatory)][string]$Small
 )
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
@@ -142,6 +144,7 @@ Add-Type -Namespace Of -Name Windows -UsingNamespace System.Text, System.Collect
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int most);
   [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr window, int button);
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint what, IntPtr which, IntPtr button);
+  [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, uint what, IntPtr nothing, IntPtr neither);
   static string Text(IntPtr window) { var text = new StringBuilder(2048); GetWindowText(window, text, text.Capacity); return text.ToString(); }
   public static IntPtr That(uint process, string says) {
     var found = IntPtr.Zero;
@@ -152,6 +155,11 @@ Add-Type -Namespace Of -Name Windows -UsingNamespace System.Text, System.Collect
       return found == IntPtr.Zero;
     }, IntPtr.Zero);
     return found;
+  }
+  public static bool Chosen(IntPtr window, string choice) {
+    var chosen = false;
+    EnumChildWindows(window, (child, _) => { if (Text(child) == choice) chosen = SendMessage(child, 0xF0, IntPtr.Zero, IntPtr.Zero) == (IntPtr)1; return true; }, IntPtr.Zero);
+    return chosen;
   }
   public static void Press(IntPtr window, int button) { PostMessage(window, 0x111, (IntPtr)button, GetDlgItem(window, button)); }
 "@
@@ -170,11 +178,11 @@ function Presses($run, $says, $button) {
 # This very program reads a file, and lets nobody take it away.
 function Reads($file) { [IO.File]::Open($file, "Open", "Read", "Read") }
 
-# It shows a page, stays for ten seconds, and ends when its window is closed.
-function Opens($file, $arguments) {
+# It shows a page, stays for so many seconds, and ends when its window is closed.
+function Opens($file, $arguments, $stays = 10) {
   if ($arguments) { Start-Process $file -ArgumentList $arguments } else { Start-Process $file }
   Until "no page was shown" 60 { Shown }
-  Start-Sleep -Seconds 10
+  Start-Sleep -Seconds $stays
   $open = @(Get-Process prism -ErrorAction Ignore)
   if ($open.Count -ne 1) { throw "the app ended as it opened" }
   $line = (Get-CimInstance Win32_Process -Filter "Name = 'prism.exe'").CommandLine
@@ -230,6 +238,51 @@ function Removed($arguments, $kept) {
   if ($more) { throw "more is left than was to be: $($more -join '; ')" }
   if ((Test-Path -LiteralPath $written) -ne $kept) { throw "$written is there: $(-not $kept)" }
 }
+
+# What each of its files is, and the same of what an installer laid beside them, which
+# the last one says is whole.
+$files = "prism.exe", "cyfr-dial.exe", "licences.txt", "uninstall.exe"
+$beside = Join-Path $folder "cyfr-next-1"
+$laid = $files + "release"
+function Sum($file) { if (Test-Path -LiteralPath $file) { (Get-FileHash -LiteralPath $file).Hash } else { "none" } }
+function Sums($in = $folder) { ($files | ForEach-Object { Sum (Join-Path $in $_) }) -join " " }
+function Lies($in = $folder) { @(Get-ChildItem -LiteralPath $in -Filter "cyfr-next*" | ForEach-Object Name) -join " " }
+
+Add-Type -TypeDefinition @"
+  using System; using System.Diagnostics; using System.IO;
+  public static class Installs {
+    // Kills it so many microseconds after a file is there, or after it is there no more.
+    public static void Cut(string installer, string file, bool gone, long then) {
+      using (var run = Process.Start(installer, "/S /UPDATE")) {
+        while (!File.Exists(file) && !run.HasExited) { }
+        while (gone && File.Exists(file) && !run.HasExited) { }
+        for (var since = Stopwatch.StartNew(); since.ElapsedTicks * 1000000 / Stopwatch.Frequency < then && !run.HasExited; ) { }
+        try { run.Kill(); } catch { }
+        run.WaitForExit();
+      }
+    }
+    // Reads a file as soon as it is written, and for so many seconds, and lets nobody
+    // write or remove it meanwhile.
+    public static string Read(string installer, string file, int seconds) {
+      using (var run = Process.Start(installer, "/S /UPDATE")) {
+        FileStream reads = null;
+        while (reads == null && !run.HasExited) {
+          try { reads = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+        run.WaitForExit(seconds * 1000);
+        if (reads != null) reads.Dispose();
+        run.WaitForExit();
+        return (reads == null ? "not read" : "read") + ", and it ended with " + run.ExitCode;
+      }
+    }
+    // Looks for a file all the while.
+    public static bool Keeps(string installer, string arguments, string file) {
+      var keeps = true;
+      using (var run = Process.Start(installer, arguments)) while (!run.HasExited) keeps &= File.Exists(file);
+      return keeps;
+    }
+  }
+"@
 
 Signed $Installer
 $before = Left
@@ -377,15 +430,25 @@ foreach ($file in $app, $dial) {
 }
 Refuses
 
-"gives up where a file of it may not be written"
-icacls $dial /deny "$($me.Identity.Name):(WD,AD,WA,WEA,DE)" /Q | Out-Null
+"gives up where a file of it may not be replaced, before it has replaced any"
+$was = Sums
+icacls $folder /deny "$($me.Identity.Name):(DC)" /Q | Out-Null
+icacls $dial /deny "$($me.Identity.Name):(DE)" /Q | Out-Null
 $code = Run $Installer "/S"
 icacls $dial /reset /Q | Out-Null
+icacls $folder /reset /Q | Out-Null
 if (-not $code) { throw "the installer passed over $dial, and said that all is well" }
+if ((Sums) -ne $was) { throw "the installer gave up, and had changed something" }
 $code = Run $Installer "/S"
 if ($code) { throw "the installer ended with $code" }
 Installed $Version
 Refuses
+
+"waits for whoever reads it, and who lets others do with it what they like, as a virus scanner does"
+$reads = [IO.File]::Open($app, "Open", "Read", "ReadWrite, Delete")
+$code = Run $Installer "/S" { Start-Sleep -Seconds 4; $reads.Dispose() }
+if ($code) { throw "the installer ended with $code" }
+Installed $Version
 
 "is removed while it is open, with all it wrote"
 Set-Content $written "by this one"
@@ -396,11 +459,55 @@ $running = Dials
 Removed "/S /DELETEAPPDATA" $false
 Ended $running
 
+"says what stays of the data that was to be deleted, and where, and takes nothing of its person's"
+$theirs = "next", "cyfr-next-1" | ForEach-Object { New-Item -ItemType Directory -Force (Join-Path $folder $_) } | ForEach-Object { Join-Path $_ "theirs" }
+$theirs | ForEach-Object { Set-Content $_ "by its person" }
+$code = Run $Installer "/S"
+if ($code) { throw "the installer ended with $code" }
+$before = Join-Path $env:TEMP "CYFR-0.0.1-updater-of-before"
+New-Item -ItemType Directory $before | Out-Null
+Set-Content (Join-Path $before "installer.exe") "of an update before"
+Opens $app | Out-Null
+if (Test-Path -LiteralPath $before) { throw "the installer of an update before stays" }
+Set-Content $written "by this one"
+$reads = Reads $written
+# It goes on as a copy of itself, by this name. An OK that stands alone is a box's 2.
+Run $uninstaller "/P /DELETEAPPDATA" | Out-Null
+# Its page names each folder too, as it removes it.
+Presses (Get-Process Un) "then delete this folder:`r`n`r`n$data" 2
+Until "the uninstaller did not end" 60 { -not (Get-Process Un -ErrorAction Ignore) }
+if (Test-Path $entry) { throw "the app was not removed" }
+$reads.Dispose()
+if (-not (Test-Path -LiteralPath $written)) { throw "what was open is gone" }
+$left = @(Get-ChildItem -LiteralPath $folder -Recurse -File | ForEach-Object FullName)
+if (($left -join " ") -ne (($theirs | Sort-Object) -join " ")) { throw "there is in its folder: $left" }
+Remove-Item -LiteralPath $data, $folder -Recurse -Force
+
+"says that there is not enough space, and leaves the older one, which opens again"
+$there = Join-Path $Small "CYFR"
+$code = Run $Older "/S /D=$there"
+if ($code) { throw "the older installer ended with $code" }
+$was = Sums $there
+$fill = [IO.File]::Create((Join-Path $Small "fill"))
+$fill.SetLength([IO.DriveInfo]::new($Small).AvailableFreeSpace - 6MB)
+$fill.Dispose()
+$code = Run $Installer "/P /UPDATE /R" { param($run) Presses $run "There isn't enough space on this disk" 2 }
+if (-not $code) { throw "it was installed where there is no room" }
+Until "the app was not opened again" 60 { Shown }
+if ((Sums $there) -ne $was -or (Lies $there)) { throw "the installer gave up, and had changed something" }
+Stop-Process -Name prism
+Until "the app did not end" 30 { -not (Get-Process prism -ErrorAction Ignore) }
+Run (Join-Path $there "uninstall.exe") "/S" | Out-Null
+Until "the app was not removed" 60 { -not (Test-Path $entry) -and -not (Get-Process Un -ErrorAction Ignore) }
+Remove-Item -LiteralPath $data -Recurse -Force
+
 "updates an older one, as the app has it done"
 $code = Run $Older "/S"
 if ($code) { throw "the older installer ended with $code" }
 Installed "0.0.1"
 Opens $app | Out-Null
+$whole = Join-Path $env:TEMP "older"
+Copy-Item -LiteralPath $folder $whole -Recurse
 Set-Content $written "by the older one"
 $running = Dials
 $reads = $app, $dial | ForEach-Object { Reads $_ }
@@ -411,6 +518,142 @@ Installed $Version
 foreach ($file in $app, $dial) { Signed $file }
 if (-not (Test-Path -LiteralPath $written)) { throw "the update took what the app wrote" }
 Until "the app was not opened again" 60 { Shown }
+
+Stop-Process -Name prism
+Until "the app did not end" 30 { -not (Get-Process prism -ErrorAction Ignore) }
+$old, $new = (Sums $whole), (Sums)
+$newest = Join-Path $env:TEMP "newest"
+Copy-Item -LiteralPath $folder $newest -Recurse
+function IsOlder {
+  if (-not (Test-Path $entry)) { Run $Older "/S" | Out-Null }
+  if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+  Copy-Item -LiteralPath $whole $folder -Recurse
+  Set-ItemProperty $entry DisplayVersion "0.0.1"
+}
+
+"is updated by hand, and keeps the older one until the newer one takes its place"
+IsOlder
+$run = Start-Process $Installer -PassThru
+Presses $run $first 1
+$replaces = "CYFR 0.0.1 is installed. CYFR $Version replaces it"
+Until "the installer did not say: $replaces" 30 { $script:window = [Of.Windows]::That($run.Id, $replaces); $window -ne [IntPtr]::Zero }
+Start-Sleep -Seconds 1
+if ([Of.Windows]::Chosen($window, "Uninstall before installing") -or -not [Of.Windows]::Chosen($window, "Do not uninstall")) { throw "its page has the removal chosen" }
+Presses $run $replaces 1
+$where = "Destination Folder"
+Until "the installer did not say: $where" 30 { [Of.Windows]::That($run.Id, $where) -ne [IntPtr]::Zero }
+if ((Sums) -ne $old) { throw "it was removed or changed before its person said where the newer one goes" }
+Presses $run $where 1
+Presses $run "Installation Complete" 1
+Presses $run "Completing CYFR Setup" 1
+if (-not $run.WaitForExit(30000)) { $run.Kill(); throw "the installer did not end" }
+Until "the app was not opened" 60 { Shown }
+Installed $Version
+if ((Sums) -ne $new) { throw "it is not the newer one" }
+Stop-Process -Name prism
+Until "the app did not end" 30 { -not (Get-Process prism -ErrorAction Ignore) }
+
+"is installed over by the same one, without pages too, and is there all the while"
+if (-not [Installs]::Keeps($Installer, "/P", $app)) { throw "it was removed first" }
+Installed $Version
+
+"waits for whoever reads what it lays, and gives the older one nothing of it where they go on"
+foreach ($file in $laid) {
+  IsOlder
+  $says = [Installs]::Read($Installer, (Join-Path $beside $file), 3)
+  if ($says -ne "read, and it ended with 0" -or (Sums) -ne $new -or (Lies)) { throw "$file was $says, and there is $(Lies)" }
+}
+foreach ($file in "prism.exe", "cyfr-dial.exe", "release") {
+  IsOlder
+  $says = [Installs]::Read($Installer, (Join-Path $beside $file), 60)
+  if ($says -ne "read, and it ended with 2" -or (Sums) -ne $old) { throw "$file was $says, and it is not as it was" }
+  Opens $app -stays 1 | Out-Null
+  if ((Sums) -ne $old -or (Lies)) { throw "opened after $file was read, it took something, or left $(Lies)" }
+}
+
+"gives nothing that lies there whole to an app of another release"
+IsOlder
+Copy-Item -LiteralPath $newest $beside -Recurse
+Set-Content (Join-Path $beside "release") $Version
+Remove-Item -LiteralPath (Join-Path $beside "prism.exe")
+Opens $app -stays 1 | Out-Null
+if ((Sums) -ne $old -or (Lies)) { throw "the older one took something of the newer one, or left $(Lies)" }
+
+"is one of the two, and whole, where two are installed at once"
+$ended = @{}
+foreach ($pair in ($Installer, $Installer), ($Older, $Installer), ($Installer, $Older)) {
+  foreach ($nth in 0..9) {
+    IsOlder
+    $one = Start-Process $pair[0] "/S /UPDATE" -PassThru
+    Start-Sleep -Milliseconds (70 * $nth)
+    $two = Start-Process $pair[1] "/S /UPDATE" -PassThru
+    foreach ($run in $one, $two) { if (-not $run.WaitForExit(60000)) { $run.Kill(); throw "an installer did not end beside another" } }
+    $codes = "$($one.ExitCode) and $($two.ExitCode)"
+    if (0 -notin $one.ExitCode, $two.ExitCode) { throw "neither was installed: $codes" }
+    if ((Sums) -notin $old, $new -or (Lies)) { throw "two at once, $(70 * $nth) ms apart, ended with ${codes}: it is neither the one nor the other, and there is $(Lies)" }
+    $ended[$codes]++
+  }
+}
+"  ended with $(($ended.GetEnumerator() | ForEach-Object { "$($_.Key): $($_.Value)" }) -join ", ")"
+foreach ($nth in 0..5) {
+  IsOlder
+  Start-Process $uninstaller "/S"
+  Start-Sleep -Milliseconds (150 * $nth)
+  $code = Run $Installer "/S"
+  Until "the uninstaller did not end" 60 { -not (Get-Process Un, uninstall -ErrorAction Ignore) }
+  # Whichever came first, and both where one was done as the other began.
+  if (Test-Path $entry) { Installed $Version; if ((Sums) -ne $new) { throw "removed and installed at once, it is not whole" } }
+  elseif (Test-Path -LiteralPath $folder) { throw "removed and installed at once, there is $(Get-ChildItem -LiteralPath $folder | ForEach-Object Name)" }
+}
+$code = Run $Installer "/S"
+if ($code) { throw "the installer ended with $code" }
+
+"is the older one or the newer one, wherever its installer is stopped"
+$seen = @{}
+# It is stopped there. What is in the folder then is all of the older one, or the newer
+# program, with each of the others in its place or whole beside it.
+function Stopped($file, $gone, $then) {
+  IsOlder
+  [Installs]::Cut($Installer, (Join-Path $beside $file), $gone, $then)
+  $at = "stopped at ${file}, $gone, ${then}"
+  $there, $lies, $was, $is = (Sums).Split(" "), (Sums $beside).Split(" "), $old.Split(" "), $new.Split(" ")
+  $which = if ($there[0] -eq $was[0]) { "the older one" } elseif ($there[0] -eq $is[0]) { "the newer one" } else { throw "${at}: the program is neither" }
+  $of = Get-Content -LiteralPath (Join-Path $beside "release") -ErrorAction Ignore
+  foreach ($nth in 1..3) {
+    $right = if ($which -eq "the older one") { $there[$nth] -eq $was[$nth] } else { $there[$nth] -eq $is[$nth] -or ($of -eq $Version -and $lies[$nth] -eq $is[$nth]) }
+    if (-not $right) { throw "${at}: $which, and not its $($files[$nth])" }
+  }
+  $seen[$which]++
+  $which
+}
+foreach ($file in $laid) {
+  foreach ($then in 0, 2000, 20000) { Stopped $file $false $then | Out-Null }
+  foreach ($then in 0, 200, 1000, 5000, 50000) { Stopped $file $true $then | Out-Null }
+}
+"  stopped $(($seen.Values | Measure-Object -Sum).Sum) times: $(($seen.GetEnumerator() | ForEach-Object { "$($_.Key) $($_.Value)" }) -join ", ")"
+if ($seen.Count -ne 2) { throw "it was stopped on one side alone" }
+# Opened then, the newer one is whole, the older one is as it was, and nothing else is there.
+foreach ($file in "prism.exe", "cyfr-dial.exe") {
+  if ((Stopped $file $true 0) -ne "the newer one") { throw "stopped once $file was in its place, it is the older one" }
+  Opens $app -stays 1 | Out-Null
+  if ((Sums) -ne $new -or (Lies)) { throw "opened after that, it is not whole, and there is $(Lies)" }
+}
+# Right after the last file that is laid, either may be there.
+$is = if ((Stopped "release" $false 0) -eq "the older one") { $old } else { $new }
+Opens $app -stays 1 | Out-Null
+if ((Sums) -ne $is -or (Lies)) { throw "opened after all was laid, it is not what it was, or there is $(Lies)" }
+foreach ($file in "prism.exe", "cyfr-dial.exe", "uninstall.exe") {
+  if ((Stopped $file $false 0) -ne "the older one") { throw "stopped as $file was laid beside it, it is the newer one" }
+  Opens $app -stays 1 | Out-Null
+  if ((Sums) -ne $old -or (Lies)) { throw "opened after that, it is not the older one any more, or there is $(Lies)" }
+}
+$code = Run $Installer "/S /UPDATE"
+if ($code) { throw "the installer ended with $code over what was stopped" }
+if ((Sums) -ne $new) { throw "installed over that, it is not the newer one" }
+Installed $Version
+Remove-Item -LiteralPath $whole, $newest -Recurse -Force
+# Nor can an installer that was stopped take away what it unpacked for itself.
+Get-ChildItem -LiteralPath $env:TEMP -Filter "ns*.tmp" | Remove-Item -Recurse -Force -ErrorAction Ignore
 
 "is not replaced by an older one"
 $code = Run $Older "/S"

@@ -197,7 +197,7 @@ async function slice() {
 
   // ── a message, its turn, and its line card ─────────────────
   await page.call(APP, say, "What is the weather?");
-  await page.waitFor(APP, "the turn working", () => document.querySelector(".turn").textContent.includes("working"));
+  await page.waitFor(APP, "the turn at its card", () => document.querySelector(".turn").textContent === "Your Aqua is waiting for your answer.Answer");
   await answer("Send your OpenAI key?", "Allow once");
   await page.waitFor(APP, "the Aqua's answer", () => document.querySelectorAll(".said li").length === 2);
   assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".said li")].map((said) => [said.className, said.textContent])), [
@@ -524,7 +524,17 @@ async function slice() {
   await page.call(KERNEL, click, "dialog.system button", "Dismiss");
   assert.deepEqual(await within(Promise.all([ask, restored]), "the cards' answers at the home"), ["allow_once", "dismiss"]);
   await page.waitFor(KERNEL, "no card", () => !document.querySelector("dialog.system").open);
-  step("an ask and a restore's checklist are drawn as text with their own answers, and settled by the kernel");
+  // What a file is written with, as the desktop app's window draws it too.
+  const markup = "<img src=x onerror=alert(1)>";
+  const unseen = "7 more characters aren't shown here.";
+  const written = home.raise({ kind: "line", line: "storage", title: "Write a file", verdicts: ["deny", "allow_once"], writes: { parts: [{ is: "gone", text: "the former" }, { is: "new", text: markup }], beside: unseen } });
+  await page.waitFor(KERNEL, "the file's card", says, CARD, "Write a file");
+  const file = () => [[...document.querySelectorAll("dialog.system .file > div")].map((part) => [part.className, part.lastElementChild.textContent]), document.querySelector("dialog.system .answers").previousElementSibling.textContent, document.querySelector("dialog.system img")];
+  assert.deepEqual(await page.call(KERNEL, file), [[["gone", "the former"], ["new", markup]], unseen, null]);
+  await answer("Write a file", "Deny");
+  assert.equal(await within(written, "the answer of the file's card"), "deny");
+  await page.waitFor(KERNEL, "no card", () => !document.querySelector("dialog.system").open);
+  step("an ask, a restore's checklist and a file's card are drawn as text with their own answers, and settled by the kernel");
 
   // ── a card with long names for its facts ───────────────────
   const entry = "ent_01a09fee-07cc-791f-a598-e7f90608c9e2";

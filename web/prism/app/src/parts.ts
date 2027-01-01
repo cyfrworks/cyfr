@@ -38,6 +38,8 @@ export interface Ground {
   writes(person: string, words?: string): Promise<void>;
   /** Opens Security, which is the host's own. As that is done with, the keyboard is back at `way`. */
   secures(way: HTMLElement): void;
+  /** Has the host ask again what its person put off, as they pressed `way`. */
+  answers(way: HTMLElement): void;
   /** How the screen is held: a desk's, or one in a hand. */
   posture(): Posture;
   /** Whether the host has a bar of its own over this page, with the way to Security, as a browser's has. */

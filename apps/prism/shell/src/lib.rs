@@ -58,6 +58,8 @@ pub fn run() {
         }
     }
     let context = tauri::generate_context!();
+    #[cfg(windows)]
+    prism_platform::finishes(&context.package_info().version.to_string());
     let installs = update::installs(&context);
     let app = tauri::Builder::default().manage(links::Early::new());
     // A Mac starts a program once by itself.

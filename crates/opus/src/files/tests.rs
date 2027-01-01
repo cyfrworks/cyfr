@@ -80,6 +80,7 @@ impl Home {
                     code: Code::whole(Digest::of(b"its person's Aqua")),
                     read_scopes: read,
                     digest: Digest::of(b"divorce-papers.pdf"),
+                    asked: None,
                 };
                 let rows = tx.shared(&call.seat(tx, thread)?);
                 let cleared = sanctum.flow().clear(&rows, &said)?;

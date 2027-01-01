@@ -76,7 +76,7 @@ impl AnsweredOn {
 const REQUIRED: [&str; 7] = [
     "card", "revision", "kind", "state", "title", "facts", "verdicts",
 ];
-const OPTIONAL: [&str; 11] = [
+const OPTIONAL: [&str; 12] = [
     "sentence",
     "deadline",
     "asked_at",
@@ -87,6 +87,7 @@ const OPTIONAL: [&str; 11] = [
     "link",
     "line",
     "payload",
+    "writes",
     "device",
 ];
 
@@ -101,7 +102,15 @@ const LINES: [&str; 8] = [
     "aloud",
 ];
 
+/// What becomes of a part of a file that is written.
+const BECOMES: [&str; 4] = ["new", "gone", "same", "left_out"];
+
 const MAX_FACTS: usize = 32;
+/// The most of what a file is written with (`limits` of `system_cards.json`): bytes of
+/// all of it as it is sent, its parts, and characters of what is said beside them.
+const MAX_WRITTEN: usize = 65_536;
+const MAX_PARTS: usize = 600;
+const MAX_BESIDE: usize = 600;
 const MAX_VERDICTS: usize = 6;
 
 fn verdict(value: &Value) -> Option<Verdict> {
@@ -123,6 +132,25 @@ fn is_fact(value: &Value) -> Option<()> {
     fields.get("untrusted")?.as_bool().map(|_| ())
 }
 
+/// What a file is written with, as the home shows it: parts of the text, and what is
+/// said of it beside them, in all no longer than a card may be.
+fn is_writes(value: &Value) -> Option<()> {
+    let fields = Fields::of(value, "writes").ok()?;
+    let fields = fields.only("writes", &["parts"], &["beside"]).ok()?;
+    let parts = fields.get("parts")?.as_list()?;
+    for part in parts {
+        let part = Fields::of(part, "part").ok()?;
+        let part = part.only("part", &["is", "text"], &[]).ok()?;
+        BECOMES
+            .contains(&part.get("is")?.as_text()?)
+            .then_some(())?;
+        part.get("text")?.as_text()?;
+    }
+    fields.may("beside", |it| text(it, MAX_BESIDE)).ok()?;
+    let is_within = parts.len() <= MAX_PARTS && Raw::of(value).as_str().len() <= MAX_WRITTEN;
+    is_within.then_some(())
+}
+
 impl Card {
     pub fn read(value: &Value) -> Result<Self, Unfit> {
         let fields = Fields::of(value, "card")?.only("card", &REQUIRED, &OPTIONAL)?;
@@ -137,6 +165,7 @@ impl Card {
         fields.may("link", some(512))?;
         fields.may("line", |it| LINES.contains(&it.as_text()?).then_some(()))?;
         fields.may("payload", some(6_144))?;
+        fields.may("writes", is_writes)?;
         let kind = fields.need("kind", |it| Kind::parse(it.as_text()?))?;
         let card = Self {
             id: fields.need("card", |it| CardId::parse(it.as_text()?).ok())?,
@@ -232,7 +261,7 @@ mod tests {
     #[test]
     fn system_cards() {
         let vectors = own_vectors("system_cards");
-        vectors.assert_sections(&["shown", "refused", "unshown"], &[]);
+        vectors.assert_sections(&["shown", "refused", "unshown"], &["limits", "bounds"]);
         for case in vectors.cases("shown") {
             let card = read(&case["card"]).unwrap_or_else(|why| panic!("{}: {why:?}", case["why"]));
             // What the document is given is the record, unchanged.
@@ -245,6 +274,29 @@ mod tests {
         }
         for case in [vectors.cases("refused"), vectors.cases("unshown")].concat() {
             assert!(read(&case["card"]).is_err(), "{}", case["why"]);
+        }
+    }
+
+    /// What a file is written with is held to the limits that every receiver has.
+    #[test]
+    fn a_file_is_held_to_the_limits_of_its_card() {
+        let vectors = own_vectors("system_cards");
+        let limits = serde_json::json!({
+            "bytes": MAX_WRITTEN, "parts": MAX_PARTS, "beside": MAX_BESIDE,
+        });
+        assert_eq!(*vectors.section("limits"), limits);
+        for case in vectors.cases("bounds") {
+            let times = |it: &Json| usize::try_from(it.as_u64().unwrap()).unwrap();
+            let text = case["each"][0].as_str().unwrap();
+            let text = text.repeat(times(&case["each"][1]));
+            let part = serde_json::json!({"is": "new", "text": text});
+            let mut card = vectors.cases("shown")[0]["card"].clone();
+            card["writes"] = serde_json::json!({"parts": vec![part; times(&case["parts"])]});
+            if case.get("beside").is_some() {
+                card["writes"]["beside"] = "a".repeat(times(&case["beside"])).into();
+            }
+            let takes = read(&card).is_ok();
+            assert_eq!(Json::from(takes), case["fits"], "{}", case["why"]);
         }
     }
 
@@ -273,6 +325,7 @@ mod tests {
             ),
             ("device", serde_json::json!({"key": "a"})),
             ("device", serde_json::json!({"key": "a", "name": "a"})),
+            ("writes", "a".into()),
             ("line", "door".into()),
             ("deadline", (-1).into()),
             ("verdict", "yes".into()),

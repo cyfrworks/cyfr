@@ -108,12 +108,15 @@ fn from_registry(on: &str, exactly: &str, address: &str, entry: &str) -> About {
 }
 
 fn storing(path: &str, action: StorageAction, folder: &str) -> About {
+    use sanctum::writes::{There, Writes};
+    let writes = || Writes::all(b"", There::Nothing, "not text");
     About {
         digest: Digest::of(format!("{action:?} {path}").as_bytes()),
         what: Doing::Storage {
             path: path.to_owned(),
             action,
             folder: folder.to_owned(),
+            writes: (action == StorageAction::Write).then(writes),
         },
         facts: Vec::new(),
     }

@@ -3,16 +3,15 @@
 
 // The programs a person added, and the terminal of each.
 
-import { fromBase64, toBase64 } from "./blobs.ts";
-import { button, el, sure } from "./dom.ts";
+import { button, el, focuses, sure } from "./dom.ts";
 import type { Environment, Keys, Made, ProgramCreateArgs, ProgramInspectAnswer, RefusalReason } from "./gen/program.ts";
 import type { Entry, Listed } from "./gen/vault.ts";
 import { Refused } from "./kernel.ts";
 import { type Field, type Ground, type Listing, Missing, type Page, bytes, facts, metadata, part, row, turns, untilCancelled, when } from "./parts.ts";
-import { reading } from "./reading.ts";
 import { type Column, type NamedWords, type Picks, type Row, has, named, rows } from "./rows.ts";
 import { Stored, UNREAD, fitting, goesTo, hostOf, listed, misfit } from "./settings/credentials.ts";
-import { written } from "./written.ts";
+import type { Size } from "./screen.ts";
+import { sizeIn, terminal as shows } from "./terminal.ts";
 import { type Choice, apart, quoted } from "../../shared/src/names.ts";
 
 const AS_OPENAI = ["/responses", "/chat/completions"];
@@ -175,10 +174,24 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   // What was asked for and opens after that is shown nowhere.
   ends.push(() => (turn(), close()));
   const ways: [string, string][] = [["terminal", "A terminal you open"], ["mcp", "A tool server"], ["brain", "The program your Aqua uses"]];
-  /** Ends a session of a program that is at no terminal, which was opened `at`. */
-  const ending = (program: string, session: string, at: string, again: () => unknown) => sure(`End the one opened ${at}`, async () => {
-    if (await page.does(() => kernel.call("program.session", { program, act: { close: { session } } }))) again();
-  });
+  /** The row of each program, as it was drawn last. */
+  const drawn = new Map<string, HTMLElement>();
+  const keysOf = (program: string) => [...(drawn.get(program)?.querySelectorAll("button") ?? [])];
+  /** Ends a session of a program, which was opened `at`: one at a terminal too, without anybody watching it. Its key goes with it, and whoever pressed that is at the next one of its row. */
+  const ending = (program: string, session: string, at: string, again: () => unknown) => {
+    const made = sure(`End the one opened ${at}`, async () => {
+      if (!(await page.does(() => kernel.call("program.session", { program, act: { close: { session } } })))) return;
+      const keys = keysOf(program);
+      const after = keys.slice(keys.indexOf(made) + 1).map(({ textContent }) => textContent);
+      await again();
+      // They may have turned to something else since.
+      const at = document.activeElement;
+      if (at?.isConnected && at !== document.body) return;
+      const now = keysOf(program);
+      focuses(after.map((name) => now.find(({ textContent }) => textContent === name)).find(Boolean), { preventScroll: true });
+    });
+    return made;
+  };
   /** What a server of tools wrote of its errors, as its own words. */
   async function wrote(program: string): Promise<void> {
     const isMine = turn();
@@ -320,15 +333,15 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       else everywhere.set(name, revision);
       const [thinks, kept] = [way === "brain", "kept" in folder];
       const openedAt = new Map(apart(sessions.map(({ session, opened_at }) => [session, when(opened_at)]), [], (at) => at));
-      return row(
+      const made = row(
         name,
         metadata(way ? ways.find(([of]) => of === way)?.[1] : "Can no longer be used. You can remove it.", el("code", {}, command), `${sessions.length} open`, ended[0] && `Last ended: ${ended[0].reason}`, thinks && !kept && "It keeps no folder, so nothing can be installed and no sign-in is kept. Change it to keep one."),
         thinks && kept && installs(name, revision, again),
         thinks && kept && opens(name, "Sign in", { sign_in: revision }),
         way && way !== "mcp" && opens(name, "Open a terminal"),
-        ...sessions.map(({ session, way: used }) => {
+        ...sessions.flatMap(({ session, way: used }) => {
           const at = openedAt.get(session) ?? "";
-          return used === "terminal" ? button(`Watch the one opened ${at}`, () => watch(name, session, revision)) : ending(name, session, at, again);
+          return [used === "terminal" && button(`Watch the one opened ${at}`, () => watch(name, session, revision)), ending(name, session, at, again)];
         }),
         way === "mcp" && ended.length > 0 && button("Its last errors", () => wrote(name)),
         way && kept && button("Its folder", () => keeps(name)),
@@ -336,10 +349,11 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
         way && button("Change", () => change(name)),
         page.act("program.delete", { program: name }, again),
       );
+      drawn.set(name, made);
+      return made;
     },
     "No programs yet.",
   );
-  const size = { columns: 100, rows: 30 };
   const stored = new Stored(ground, page);
   ends.push(() => stored.end());
   /** The form of a program, filled in as it `is`, or with what was `filled` in before and handed back, and what is sent of it. */
@@ -501,38 +515,22 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
 
   async function open(program: string, as: { sign_in?: number } = {}): Promise<void> {
     const isMine = turn();
+    const size = sizeIn(terminal);
     const answer = await page.does(() => kernel.call("program.session", { program, act: { open: { ...size, ...as } } }));
     opening.delete(program);
     if (opening.size === 0) starts.textContent = "";
     // Opened late it is there to be watched, in its row.
-    if (answer && "opened" in answer && isMine()) watch(program, answer.opened.session, answer.opened.revision);
+    if (answer && "opened" in answer && isMine()) watch(program, answer.opened.session, answer.opened.revision, size);
     void list.again();
   }
   /** Shows the terminal `session` of `program`, which runs it as it is at the revision `of`, where that is known. */
-  function watch(program: string, session: string, of?: number): void {
+  function watch(program: string, session: string, of?: number, size?: Size): void {
     turn();
     close();
-    const shown = el("pre", { class: "log", "aria-label": `What ${program} writes`, tabindex: "0" });
-    const typed = el("input", { "aria-label": `Type to ${program}`, autocomplete: "off", autocorrect: "off", autocapitalize: "none", spellcheck: "false", placeholder: "Type a line, and press Enter" });
-    let reads = new TextDecoder();
     // Said here, beside what was pressed: the head of the page may be out of view.
     const trouble = el("p", { class: "trouble", role: "alert" });
-    const act = (act: object) => page.does(() => kernel.call("program.session", { program, act: act as never }), undefined, (sentence) => void (trouble.textContent = sentence));
-    typed.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" || event.isComposing) return;
-      void act({ write: { session, base64: toBase64(new TextEncoder().encode(`${typed.value}\r`)) } });
-      typed.value = "";
-    });
-    let begun = "";
-    const log = written(shown);
-    const write = (text: string) => {
-      const whole = begun + text;
-      // What moves the cursor, or ends a line, may come in two pieces: its beginning waits for the rest.
-      begun = /(?:\u001b(?:\[[0-?]*[ -/]*|\][^\u0007\u001b]{0,4096})?|\r)$/.exec(whole)?.[0] ?? "";
-      log.write(plain(whole.slice(0, whole.length - begun.length)));
-    };
+    const does = <T>(run: () => Promise<T>) => page.does(run, undefined, (sentence) => void (trouble.textContent = sentence));
     const refused = refusals(program, of === undefined ? {} : { of });
-    let over = false;
     // One whose revision nobody knows is of a program that is another by now.
     const isRefusedNone = of === undefined || everywhere.get(program) === of;
     let next: ReturnType<typeof setTimeout> | undefined;
@@ -546,9 +544,9 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       if (isReading) return;
       const owes = owed;
       isReading = true;
-      const isRead = isSeen(shown) && (await refused.read());
+      const isRead = isSeen(shown.log) && (await refused.read());
       isReading = false;
-      if (isLeft || (isRead && over && owes === owed)) return;
+      if (isLeft || (isRead && shown.isOver && owes === owed)) return;
       if (owes !== owed) return looks();
       next = setTimeout(looks, EVERY);
     };
@@ -559,35 +557,16 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       void looks();
     };
     told = { program, read: owes };
-    /** Whether the home says its output anew. What is shown goes as the first of that comes: of a session that is over it holds none, and says the end alone. */
-    let anew = false;
-    const output = reading(kernel, "this terminal", "program.output", { program, session }, {
-      item(said) {
-        if (anew && !("ended" in said)) {
-          log.clear();
-          begun = "";
-          reads = new TextDecoder();
-        }
-        anew = false;
-        if ("base64" in said) write(reads.decode(fromBase64(said.base64), { stream: true }));
-        else if ("missed" in said) write(`\n[${said.missed === 1 ? "1 byte was" : `${said.missed} bytes were`} written too fast to show]\n`);
-        else {
-          write(`\n[It ended${said.ended.reason ? `: ${said.ended.reason}` : ""}]\n`);
-          over = typed.disabled = true;
-          owes();
-          void list.again();
-        }
-      },
-      reread() {
-        anew = true;
-      },
-      over: () => over,
-      live(is) {
-        typed.disabled = !is;
+    const shown = shows(kernel, { program, session, opened: size }, {
+      gives: (input) => does(() => kernel.call("program.input", { program, session, input })),
+      opens: (address) => page.ground.asks.open(address),
+      over() {
+        owes();
+        void list.again();
       },
     });
     const leaves = () => {
-      output.end();
+      shown.end();
       isLeft = true;
       clearTimeout(next);
       terminal.replaceChildren();
@@ -597,18 +576,16 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     const ends = button("Close this terminal", async () => {
       ends.disabled = true;
       ends.textContent = "Closing…";
-      const done = await act({ close: { session } });
+      const done = await does(() => kernel.call("program.session", { program, act: { close: { session } } }));
       ends.disabled = false;
       ends.textContent = "Close this terminal";
       if (!done) return;
       if (close === leaves) leaves();
       void list.again();
     });
-    terminal.replaceChildren(el("h3", {}, program), log.element, output.element, typed, trouble, refused.element, el("div", { class: "acts" }, button("Stop watching", () => close()), ends));
+    terminal.replaceChildren(el("h3", {}, program), shown.element, trouble, refused.element, el("div", { class: "acts" }, button("Stop watching", () => close()), ends));
+    shown.comes();
     owes();
   }
   return part("Programs", list.element, starts, changing, terminal, add);
 }
-
-/** What a terminal is told, without what moves its cursor and colours its letters: this shows lines, and is no terminal. */
-export const plain = (text: string): string => text.replace(/\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)?|[@-Z\\-_])/g, "").replace(/\r(?!\n)/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "");

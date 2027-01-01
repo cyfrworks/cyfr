@@ -24,7 +24,7 @@ const DEPTH = 12;
 /** How many marks wait to be closed at once. One more is the letters it is. */
 const WAITING = 32;
 /** The longest address a link has. */
-const URL_LENGTH = 2048;
+export const URL_LENGTH = 2048;
 
 /** `text` as the address of a web page, with no one's name in it, or nothing. */
 export function address(text: string): string | undefined {
@@ -45,7 +45,7 @@ const ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])( {1,4}|$)([^]*)$/;
 const DIVIDER = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 const blank = (line: string) => line.trim() === "";
 /** `text` without the run of any of `letters` at its end. Written out: a pattern would try every run there is. */
-function untrailed(text: string, letters: string): string {
+export function untrailed(text: string, letters: string): string {
   let end = text.length;
   while (end > 0 && letters.includes(text[end - 1] as string)) end--;
   return text.slice(0, end);

@@ -8,10 +8,11 @@ use sanctum::{Admitted, Event, Grant, Repeat, Source};
 use crate::ops::{
     ProgramCreate, ProgramCreateAnswer, ProgramDelete, ProgramDeleteAnswer, ProgramEmpty,
     ProgramEmptyAnswer, ProgramErrors, ProgramErrorsAnswer, ProgramFolder, ProgramFolderAnswer,
-    ProgramHandlers, ProgramInspect, ProgramInspectAnswer, ProgramInstall, ProgramInstallAnswer,
-    ProgramList, ProgramListAnswer, ProgramModels, ProgramModelsAnswer, ProgramOutput,
-    ProgramRefusals, ProgramRefusalsAnswer, ProgramSession, ProgramSessionAnswer, ProgramStatus,
-    ProgramStatusAnswer, ProgramUpdate, ProgramUpdateAnswer, program,
+    ProgramHandlers, ProgramInput, ProgramInputAnswer, ProgramInspect, ProgramInspectAnswer,
+    ProgramInstall, ProgramInstallAnswer, ProgramList, ProgramListAnswer, ProgramModels,
+    ProgramModelsAnswer, ProgramOutput, ProgramRefusals, ProgramRefusalsAnswer, ProgramSession,
+    ProgramSessionAnswer, ProgramStatus, ProgramStatusAnswer, ProgramUpdate, ProgramUpdateAnswer,
+    program,
 };
 use crate::{Acted, Opus, Programs};
 
@@ -22,7 +23,7 @@ impl From<Acted> for ProgramSessionAnswer {
                 session: session.to_string(),
                 revision,
             },
-            Acted::Done(session) => Self::Done {
+            Acted::Closed(session) => Self::Closed {
                 session: session.to_string(),
             },
         }
@@ -82,6 +83,16 @@ impl ProgramHandlers for Opus {
         call: Admitted<ProgramFolder>,
     ) -> BoxFuture<'_, Result<ProgramFolderAnswer, Refusal>> {
         Box::pin(async move { self.programs().folder(call).await })
+    }
+
+    fn input(
+        &self,
+        call: Admitted<ProgramInput>,
+    ) -> BoxFuture<'_, Result<ProgramInputAnswer, Refusal>> {
+        Box::pin(async move {
+            self.programs().input(call).await?;
+            Ok(ProgramInputAnswer::Taken {})
+        })
     }
 
     fn inspect(
