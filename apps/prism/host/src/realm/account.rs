@@ -20,33 +20,39 @@ use crate::links::{GrantState, Page as Address, Return};
 use crate::oauth::{Authorizing, Returned};
 use crate::outside::{Now, Steady, Tries};
 use crate::refusals::refused;
-use crate::signin::{self, Account, Directory, Failure, Holdup, Step};
+use crate::signin::{self, Directory, Failure, Holdup, SignIn, Step, Touch};
 use crate::system::page::{Notice, Page, Passkey, SignInAct, SignInPage};
 use crate::system::port::AccountFace;
 use crate::update::is_newer;
 use crate::way::leads_to_a_home;
 use crate::wire::Raw;
 
-/// What a step is on the page, in an app that is `account`'s, has homes of
-/// `others` too or not, and was `offered` a link that waits or not. A failure is
-/// said by its name: the page has the words.
-fn page_of(
-    step: Step,
-    accounts: String,
-    account: Option<&Account>,
-    (others, offered): (bool, bool),
-) -> SignInPage {
+/// What a step of `sign_in` is on the page, in an app that has homes of `others`
+/// than its account or not, and was `offered` a link that waits or not. A failure
+/// is said by its name: the page has the words.
+fn page_of(step: Step, sign_in: &SignIn, (others, offered): (bool, bool)) -> SignInPage {
+    let (accounts, passkey) = (sign_in.accounts(), sign_in.has_passkeys());
+    let account = sign_in.account();
     let taken = account.and_then(|it| it.taken).map(Into::into);
     let account = account.map(AccountFace::from);
     match step {
         Step::Start => SignInPage::Start {
             accounts,
+            passkey,
             taken,
             account,
             others,
             offered,
         },
-        Step::Waiting => SignInPage::Waiting { accounts },
+        Step::Passkey(touch) => SignInPage::Passkey {
+            accounts,
+            touch: match touch {
+                Touch::First => "first",
+                Touch::Only => "only",
+                Touch::Second => "second",
+            },
+        },
+        Step::Waiting { instead } => SignInPage::Waiting { accounts, instead },
         Step::SigningIn(holdup) => SignInPage::SigningIn {
             accounts,
             waits: holdup.map(|it| match it {
@@ -60,6 +66,7 @@ fn page_of(
                 Failure::Expired => "expired",
                 Failure::HeldUp => "held_up",
                 Failure::NotListed => "not_listed",
+                Failure::UnknownPasskey => "unknown_passkey",
                 Failure::NotTrusted => "not_trusted",
                 Failure::Unreachable => "unreachable",
                 Failure::NoKey => "no_key",
@@ -71,6 +78,7 @@ fn page_of(
                 Failure::NoBrowser => "no_browser",
             }
             .to_owned(),
+            passkey,
             account,
             others,
         },
@@ -216,12 +224,8 @@ impl Homes {
             Some(_) => Step::Failed(Failure::LockUnwatched),
             None => self.step.clone(),
         };
-        Page::SignIn(page_of(
-            step,
-            self.sign_in.accounts(),
-            self.sign_in.account(),
-            (self.kept.has_others(), self.offered.is_some()),
-        ))
+        let kept = (self.kept.has_others(), self.offered.is_some());
+        Page::SignIn(page_of(step, &self.sign_in, kept))
     }
 
     /// What the sign-in says is to be done. The keys follow it whatever it
@@ -258,6 +262,8 @@ impl Homes {
                     );
                 }
                 signin::Act::Open(address) => acts.push(Act::Open(address)),
+                signin::Act::Ask(ask) => self.has_asked(ask, acts),
+                signin::Act::Unask => self.has_unasked(acts),
                 signin::Act::Read(account) => acts.push(Act::Read(account)),
                 signin::Act::Append(account, entry) => acts.push(Act::Append(account, entry)),
             }
@@ -285,7 +291,11 @@ impl Homes {
 
     /// What the person sent from the sign-in's page.
     pub(super) fn signs_in(&mut self, act: SignInAct, now: Now, acts: &mut Vec<Act>) {
-        let begins = matches!(act, SignInAct::Start | SignInAct::Another);
+        let begins = match act {
+            SignInAct::Start | SignInAct::Another => true,
+            SignInAct::Browse => !self.sign_in.is_under_way(),
+            SignInAct::Forget | SignInAct::ForgetOthers | SignInAct::Cancel => false,
+        };
         if begins && !self.trial.is_over {
             // What is begun names the key of this device where it opens, and
             // whoever was out for that alone need not begin.
@@ -300,8 +310,9 @@ impl Homes {
         }
         let done = match act {
             // An account would list a key that signs nothing.
-            SignInAct::Start | SignInAct::Another if self.keys.fault().is_some() => Vec::new(),
+            _ if begins && self.keys.fault().is_some() => Vec::new(),
             SignInAct::Start => self.sign_in.start(&*self.draw, now.wall),
+            SignInAct::Browse => self.sign_in.browse(&*self.draw, now.wall),
             SignInAct::Another => self.sign_in.start_another(&*self.draw, now.wall),
             SignInAct::Forget => {
                 if let Err(why) = self.sign_in.drops_key() {
@@ -341,7 +352,7 @@ impl Homes {
         Return::parse(link).is_some_and(|back| {
             self.grants.awaits(&back, now.wall)
                 || self.sign_in.awaits(&back, now.wall)
-                || self.awaits_confirmed(&back)
+                || self.awaits_confirmed(&back, now.steady)
         })
     }
 
@@ -426,26 +437,26 @@ impl Homes {
         acts
     }
 
-    /// The system opened no browser for the account pages: a sign-in that
-    /// waits for one ends, and says so, as a home does that has this device wait.
-    pub fn not_opened(&mut self, now: Now) -> Vec<Act> {
-        let done = self.sign_in.unopened(now.wall);
+    /// The system opened no browser at `address`, which is of the account pages:
+    /// the sign-in that waits for that one ends, and says so, or the home does
+    /// that has this device wait. Any other page is open still.
+    pub fn not_opened(&mut self, address: &str, now: Now) -> Vec<Act> {
+        let done = self.sign_in.unopened(address, now.wall);
         let mut acts = Vec::new();
         self.signed(done, now, &mut acts);
-        self.confirms_no_more(Some(Passkey::NoBrowser {}), now, &mut acts);
+        self.page_is_gone(address, Some(Passkey::NoBrowser {}), now, &mut acts);
         acts
     }
 
-    /// Their person closed the window that the system had open for the
-    /// account pages: a sign-in that waits is cancelled, and a device that waits
-    /// to be let in waits on.
-    pub fn not_returned(&mut self, now: Now) -> Vec<Act> {
+    /// The window that the system had open at `address`, for the account pages,
+    /// is gone: its person closed it, or another took its place. The sign-in that
+    /// waited for that is cancelled, and a device that waits to be let in waits
+    /// on.
+    pub fn not_returned(&mut self, address: &str, now: Now) -> Vec<Act> {
+        let done = self.sign_in.unreturned(address, now.wall);
         let mut acts = Vec::new();
-        if self.sign_in.is_under_way() {
-            let done = self.sign_in.cancel(now.wall);
-            self.signed(done, now, &mut acts);
-        }
-        self.confirms_no_more(None, now, &mut acts);
+        self.signed(done, now, &mut acts);
+        self.page_is_gone(address, None, now, &mut acts);
         acts
     }
 

@@ -262,6 +262,11 @@ impl AttemptId {
         prima::b64::encode_url(&self.0)
     }
 
+    /// What a proof names it by.
+    pub(crate) fn bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
     /// Whether it is these bytes, in constant time.
     pub(crate) fn is(&self, bytes: &[u8; 32]) -> bool {
         prima::secret::eq_ct(&self.0, bytes)

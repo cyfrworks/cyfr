@@ -128,6 +128,7 @@ impl Desk {
         let mut heard = Vec::new();
         for act in acts {
             let word = match act {
+                Act::Begins => "begins".to_owned(),
                 Act::Create(instance) => {
                     self.instance = instance;
                     let now = self.now();
@@ -935,6 +936,8 @@ fn a_document_registers_once_and_without_a_token() {
             adds: false,
             adding: None,
             offered: None,
+            passkey: false,
+            confirms: None,
         },
         0,
     );
@@ -961,6 +964,7 @@ fn a_surface_is_made_only_once_the_last_is_gone() {
         Page::SignIn(SignInPage::Start {
             taken: None,
             accounts: "account.example".into(),
+            passkey: false,
             account: None,
             others: false,
             offered: false,
@@ -1026,6 +1030,8 @@ fn a_surface_that_cannot_be_made_is_given_up() {
             adds: false,
             adding: None,
             offered: None,
+            passkey: false,
+            confirms: None,
         };
         let (form, _) = surface.queue_page(None, form, 0);
         let (mut now, mut made) = (0, 0);
@@ -1148,6 +1154,7 @@ fn a_window_its_person_closes_is_a_way_out() {
         Page::SignIn(SignInPage::Start {
             taken: None,
             accounts: "account.example".into(),
+            passkey: false,
             account: None,
             others: false,
             offered: false,
@@ -1184,6 +1191,7 @@ fn a_page_that_is_closed_is_over() {
     desk.page(Page::SignIn(SignInPage::Start {
         taken: None,
         accounts: "account.example".into(),
+        passkey: false,
         account: None,
         others: false,
         offered: false,
@@ -1532,6 +1540,8 @@ fn nothing_opens_over_what_is_presented() {
         adds: false,
         adding: None,
         offered: None,
+        passkey: false,
+        confirms: None,
     };
     let fact = || {
         vec![Fact {
@@ -1601,6 +1611,8 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
         adds: false,
         adding: None,
         offered: None,
+        passkey: false,
+        confirms: None,
     });
     let show = |home: &str| json!({"page": "homes", "act": {"show": {"home": home}}});
     assert!(
@@ -1636,6 +1648,7 @@ fn a_page_that_says_something_else_is_presented_anew() {
     let number = desk.page(Page::SignIn(SignInPage::Start {
         taken: None,
         accounts: "account.example".into(),
+        passkey: false,
         account: None,
         others: false,
         offered: false,
@@ -1645,6 +1658,7 @@ fn a_page_that_says_something_else_is_presented_anew() {
     let before = desk.token.clone();
     let waiting = Page::SignIn(SignInPage::Waiting {
         accounts: "account.example".into(),
+        instead: false,
     });
     let now = desk.now();
     let acts = desk.surface.replace_page(number, waiting, now);
@@ -1800,6 +1814,7 @@ fn a_request_that_is_given_up_takes_its_page_away() {
     let number = desk.page(Page::SignIn(SignInPage::Start {
         taken: None,
         accounts: "account.example".into(),
+        passkey: false,
         account: None,
         others: false,
         offered: false,
@@ -1813,6 +1828,8 @@ fn a_request_that_is_given_up_takes_its_page_away() {
             adds: false,
             adding: None,
             offered: None,
+            passkey: false,
+            confirms: None,
         },
         now,
     );
@@ -1849,6 +1866,7 @@ fn a_surface_that_was_there_first_is_made_again() {
     let number = desk.page(Page::SignIn(SignInPage::Start {
         taken: None,
         accounts: "account.example".into(),
+        passkey: false,
         account: None,
         others: false,
         offered: false,
