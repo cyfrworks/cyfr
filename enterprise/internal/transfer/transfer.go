@@ -1067,14 +1067,15 @@ func (e *Transfers) clears(row store.Transfer, there []string) error {
 			return e.answers(row, routed, said{Generation: row.Claimed}, routed, handedOff)
 		}
 		return nil // The node the home left takes it away once it has heard.
+	case sent && has(refused) && !has(bundle):
+		// The other node said no itself, and has nothing more to hear. One that was sent what opens the home
+		// has to hear who has that before its own key goes (had): all stays until then.
 	case has(abandon):
-		// The other node does once it has heard. One that said no itself and was sent nothing that opens the
-		// home has nothing more to hear. Else it learns by this who has that, before its own key goes (had).
-		if sent && (!has(refused) || has(bundle)) {
-			return nil
+		if sent {
+			return nil // The other node does once it has heard.
 		}
-	case sent && !has(refused) && (has(prepare) || has(importKey)):
-		return e.answers(row, abandon, e.has(e.ctx, row), abandon, prepare, importKey)
+	case sent && (has(prepare) || has(importKey) || has(bundle)):
+		return e.answers(row, abandon, e.has(e.ctx, row), abandon, prepare, importKey, bundle)
 	case !sent && has(refused):
 		return nil // That node does once it has heard why.
 	case !sent && (has(prepare) || has(bundle) || has(handedOff)):

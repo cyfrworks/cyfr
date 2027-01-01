@@ -460,11 +460,16 @@ func TestAQuestionThatWasTakenBackIsNotAnswered(t *testing.T) {
 // by what is there who has the home, before the key to that goes: then all stays until it is back.
 func TestWhatWasRefusedIsTakenAwayByTheNodeThatIsThere(t *testing.T) {
 	t.Parallel()
-	for name, test := range map[string]struct{ isKnown, isSent bool }{
-		"put back":                     {false, false},
-		"put back, and it was sent":    {false, true},
-		"at that moment":               {true, false},
-		"at that moment, and was sent": {true, true},
+	// Each also where that nothing comes of it cannot be written the first time.
+	for name, test := range map[string]struct{ isKnown, isSent, isCutOff bool }{
+		"put back":                                     {false, false, false},
+		"put back, and it was sent":                    {false, true, false},
+		"put back, and cut off":                        {false, false, true},
+		"put back, and cut off, and it was sent":       {false, true, true},
+		"at that moment":                               {true, false, false},
+		"at that moment, and it was sent":              {true, true, false},
+		"at that moment, and cut off":                  {true, false, true},
+		"at that moment, and cut off, and it was sent": {true, true, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -486,16 +491,27 @@ func TestWhatWasRefusedIsTakenAwayByTheNodeThatIsThere(t *testing.T) {
 				none := int64(0)
 				says(stays, bundle, said{KID: "a key", Bundle: []byte("sealed"), Generation: 1, AuthorityRev: &none})
 			}
-			if err := other.ended(row); err != nil {
+			err := other.ended(row)
+			if err != nil {
 				t.Fatal(err)
 			}
 			says(other, refused, said{Why: "there is no room"})
+			free := func() {}
+			if test.isCutOff {
+				free = holds(bucket, puts(abandon))
+			}
 			if test.isKnown {
 				if err := stays.ended(row); err != nil {
 					t.Fatal(err)
 				}
-				says(stays, abandon, said{})
+				err = stays.says(t.Context(), of, abandon, said{})
+			} else {
+				err = stays.looks()
 			}
+			if (err != nil) != test.isCutOff {
+				t.Fatalf("that nothing comes of it is said: %v", err)
+			}
+			free()
 			for range 3 {
 				if err := stays.looks(); err != nil {
 					t.Fatal(err)
