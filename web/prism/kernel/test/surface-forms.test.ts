@@ -327,14 +327,14 @@ test("an app that came by the private link names no address of its own to a prov
   const ways = (said: Json) => ({ "settings.ways": () => ({ ok: { ways: said } }) });
   const invited = (links: Json) => ({ done: { op: "invitation.create", args: { label: "Sam" }, title: "Invite Sam", ok: { invited: { code: "K7Q2M", expires_at: Date.UTC(2027, 0, 7), links } } } });
   const page = "https://cyfr.run/open#1/4000/tcAA/key/invite/K7Q2M";
-  for (const [links, said] of [
+  for (const [links, ...said] of [
     [{ browser: `${alice.origin}/invite#K7Q2M`, app: page }, `${alice.origin}/invite#K7Q2M`],
-    [{ app: page, network: "https://cyfr.tail.ts.net/invite#K7Q2M" }, `${page}.*It opens in the CYFR app\\. Whoever does not have that yet is told there where to get it\\.`],
-    [{ network: "https://cyfr.tail.ts.net/invite#K7Q2M" }, "https://cyfr.tail.ts.net/invite#K7Q2M.*It opens only for people in the Tailscale network this CYFR is in\\."],
+    [{ app: page, network: "https://cyfr.tail.ts.net/invite#K7Q2M" }, page, "It opens in the CYFR app. Whoever does not have that yet is told there where to get it."],
+    [{ network: "https://cyfr.tail.ts.net/invite#K7Q2M" }, "https://cyfr.tail.ts.net/invite#K7Q2M", "It opens only for people in the Tailscale network this CYFR is in."],
   ] as const) {
     const { form } = await opened("security", { home: LINKED, more: invited(links) });
     const words = form().querySelectorAll("p").map((made) => made.textContent).join(" ");
-    assert.match(words, new RegExp(said));
+    for (const it of said) assert.ok(words.includes(it), `${it} in ${words}`);
     assert.doesNotMatch(words, /\.localhost/);
   }
   const shown = (surface: Awaited<ReturnType<typeof opened>>) => surface.form().querySelectorAll("p, dd, small").filter((made) => !made.hidden).map((made) => made.textContent).join(" ");
