@@ -1536,6 +1536,14 @@ impl Homes {
         if let Some(page) = page {
             self.close_page(page, FormEnd::Done, now, acts);
         }
+        // Where else one that is lost has to be shut out is said whoever asked.
+        if answer.is_ok() && call.op == REMOVE {
+            if let By::App(id) = by {
+                self.told_app(home, id, &call, &answer, acts);
+            }
+            let to = (Form::Security, None);
+            return self.became(home, to, title, (call, answer), now, acts);
+        }
         match (by, answer, title) {
             (By::App(id), answer, _) => self.told_app(home, id, &call, &answer, acts),
             // Nobody signed for one that has no title.

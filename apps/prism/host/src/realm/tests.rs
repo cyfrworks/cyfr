@@ -1607,6 +1607,43 @@ fn a_device_is_removed_from_the_card_that_tells_of_it() {
     assert_eq!(app.heard.pop().unwrap()["ok"], json!({}));
 }
 
+/// Whoever removes one in the application's own list hears the same of it, and
+/// the application is told as of any call of its. So do they whose page was loaded
+/// anew meanwhile, which nobody answers any more.
+#[test]
+fn a_device_that_the_application_had_removed_is_told_of_like_any() {
+    let device = json!({"device": "sha256:x"});
+    let removed = json!({"ok": {"removed": device}});
+    for is_past in [false, true] {
+        let mut app = App::live();
+        let mut asks = op(1, "pairing.remove");
+        asks["args"] = device.clone();
+        app.app(&asks);
+        app.answers("alice", "pairing.remove", &needs(1));
+        app.signs(1);
+        if is_past {
+            app.listens();
+        }
+        app.told.clear();
+        app.answers("alice", "pairing.remove", &removed);
+        assert_eq!(app.shown["page"]["form"], "security", "{is_past}");
+        let done = &app.shown["page"]["done"];
+        assert_eq!(
+            (&done["op"], &done["args"]),
+            (&json!("pairing.remove"), &device)
+        );
+        let is_ret = |it: &Json| it["msg"]["t"] == "ret" && it["msg"]["id"] == 1;
+        assert_eq!(app.told().iter().any(is_ret), !is_past);
+    }
+    // What came to nothing is the application's to say, as ever.
+    let mut app = App::live();
+    let mut asks = op(1, "pairing.remove");
+    asks["args"] = device;
+    app.app(&asks);
+    app.answers("alice", "pairing.remove", &refuses("device_not_found"));
+    assert!(!app.homes.surface.is_open());
+}
+
 /// A call that asks for another card as it is made again has that one asked
 /// in the window of the card that was signed, which stands until it is there.
 #[test]

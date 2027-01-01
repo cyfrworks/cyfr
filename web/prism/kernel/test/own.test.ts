@@ -340,7 +340,7 @@ test("in a browser the account's devices open beside the page that says a device
   button("Open “Your devices”").click();
   await settle();
   assert.deepEqual(opens.mock.calls.map(({ arguments: [url, ...how] }) => [String(url), ...how]), [["https://accounts.example/account/devices", "_blank", "noopener"]]);
-  assert.match(page.textContent, /That device opens this CYFR no more/);
+  assert.match(page.textContent, /That device can’t open this CYFR anymore/);
 });
 
 test("a sign-in that a device opened is not offered to be signed out, and says what shuts that device out", async () => {
