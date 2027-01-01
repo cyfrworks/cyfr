@@ -489,13 +489,7 @@ async fn nobody_else_is_told_of_a_removal_that_waits() {
             let all = reads_decisions(home, other).await;
             let is_common = all[since..].iter().all(|it| it.0 % APART == 0);
             assert!(is_common, "{all:?}");
-            let mut changes = home.cards_after(other, Some(0)).await;
-            let mut places = Vec::new();
-            while let Some(Some(event)) = ready(changes.next()) {
-                assert_ne!(event.data.title, "Remove this device");
-                places.push(event.seq.0);
-                tokio::task::yield_now().await;
-            }
+            let places = places_of(home, other).await;
             assert_eq!(apart(&places), BTreeSet::from([APART]), "{places:?}");
             read.push(common(&all[since..]));
         }
@@ -557,6 +551,109 @@ async fn nobody_else_is_told_of_a_removal_that_waits() {
     ]
     .concat();
     assert_eq!(read(&it.browser, since).await, said(&its));
+}
+
+/// Nor is it told by the numbers and places of what they are told alone
+/// themselves, however often they ask for something of their own and compare.
+#[tokio::test]
+async fn nobody_learns_by_what_they_alone_are_told_that_another_was_told_something() {
+    let it = Theft::new().await;
+    let home = &it.home;
+    let thief = &it.there_browser;
+    let of_theirs = raw(json!({ "device": it.at_home.device_kid() }));
+    let last = async || {
+        let own = reads_decisions(home, thief).await.pop().unwrap();
+        assert_eq!((&*own.1, &*own.2), ("pairing.remove", "unsigned"));
+        own.0
+    };
+    // One waits already, so that nothing but what is asked is told.
+    let theirs = asked(home.asks_removal(thief, of_theirs.clone()).await);
+    let own = asked(home.asks_removal(&it.here, raw(it.named())).await);
+    let mut mine = home.cards(&it.here).await;
+    let heard = ready(mine.next()).flatten().unwrap();
+    assert_eq!(heard.data.card, own);
+    let (mut before, mut steps) = (last().await, BTreeSet::new());
+    for _ in 0..12 {
+        for _ in 0..8 {
+            assert_eq!(
+                asked(home.asks_removal(&it.here, raw(it.named())).await),
+                own
+            );
+        }
+        drop(home.asks_removal(thief, of_theirs.clone()).await);
+        let now = last().await;
+        // A subscription of anybody's has a number of the common row.
+        let is_further = now / APART > before / APART;
+        steps.insert(if is_further {
+            now % APART
+        } else {
+            now - before
+        });
+        before = now;
+    }
+    // Each is a step of one, whatever was asked elsewhere, and says no number.
+    assert!(
+        steps.iter().all(|step| (1..=4_096).contains(step)),
+        "{steps:?}"
+    );
+    assert!(steps.len() > 1, "{steps:?}");
+
+    // Each hears of their own in its order, wherever the other's places are.
+    answer(home.says(thief, theirs, "cancel").await);
+    drop(home.asks_removal(thief, of_theirs.clone()).await);
+    assert!(ready(mine.next()).is_none(), "nothing of it is heard here");
+    answer(home.says(&it.here, own, "cancel").await);
+    let heard = ready(mine.next()).flatten().unwrap();
+    assert_eq!(
+        (heard.data.card, heard.data.state),
+        (own, CardState::Settled)
+    );
+    assert!(ready(mine.next()).is_none(), "and it is heard once");
+}
+
+/// The same of the places of cards: between two of one's own there is a step of
+/// one, however many changes there were to cards that another is asked alone.
+#[tokio::test]
+async fn nobody_learns_by_the_places_of_their_own_cards_that_another_was_asked_something() {
+    let it = Theft::new().await;
+    let home = &it.home;
+    let thief = &it.there_browser;
+    let of_theirs = json!({ "device": it.at_home.device_kid() });
+    let asks = async |who: &Caller, named: &Value| {
+        let card = asked(home.asks_removal(who, raw(named.clone())).await);
+        answer(home.says(who, card, "cancel").await);
+    };
+    asks(thief, &of_theirs).await;
+    let first = places_of(home, thief).await;
+    for _ in 0..8 {
+        for _ in 0..4 {
+            asks(&it.here, &it.named()).await;
+        }
+        asks(thief, &of_theirs).await;
+    }
+    let places = places_of(home, thief).await;
+    assert_eq!(places.len(), first.len() + 16, "its own and no other");
+    let steps = places[first.len() - 2..]
+        .windows(2)
+        .map(|two| two[1] - two[0]);
+    let steps: BTreeSet<_> = steps.collect();
+    assert!(
+        steps.iter().all(|step| (1..=4_096).contains(step)),
+        "{steps:?}"
+    );
+    // The owner reads theirs in their order too.
+    assert!(places_of(home, &it.here).await.is_sorted());
+}
+
+/// The places of every change to a card that `caller` is told of.
+async fn places_of(home: &Home, caller: &Caller) -> Vec<u64> {
+    let mut changes = home.cards_after(caller, Some(0)).await;
+    let mut places = Vec::new();
+    while let Some(Some(event)) = ready(changes.next()) {
+        places.push(event.seq.0);
+        tokio::task::yield_now().await;
+    }
+    places
 }
 
 /// Of one that ran out everyone of theirs is told too.

@@ -26,6 +26,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::authority::StandingKind;
+use crate::entropy;
 use crate::events::authority_reduced;
 use crate::ops::system::Verdict;
 use crate::rows::{
@@ -212,8 +213,10 @@ arca::statements! { SanctumTables;
     CARDS_WAITING_FOR = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, answered_on FROM sanctum_cards WHERE entry = :entry AND state IN ('open', 'left') ORDER BY seq";
     CARD_ASKED = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, answered_on FROM sanctum_cards WHERE athanor_id = :athanor_id AND asker = :asker AND number = :number";
     CARDS_ALLOWED = query "SELECT card_id, athanor_id, kind, asker, number, digest, manifest, tool, line, entry, stood, shown, thread, audience_rev, revision, state, verdict, deadline, seq, asked_of, answered_on FROM sanctum_cards WHERE athanor_id = :athanor_id AND state = 'settled' AND verdict IN ('allow_once', 'sign') ORDER BY seq";
-    CARD_EVENTS_AFTER = query "SELECT seq, athanor_id, card_id, revision, state, verdict, deadline FROM sanctum_card_events WHERE athanor_id = :athanor_id AND seq > :seq ORDER BY seq LIMIT 500";
+    CARD_EVENTS_AFTER = query "SELECT e.seq, e.athanor_id, e.card_id, e.revision, e.state, e.verdict, e.deadline FROM sanctum_card_events e JOIN sanctum_cards c ON c.card_id = e.card_id WHERE e.athanor_id = :athanor_id AND e.seq > :seq AND (c.asked_of IS NULL OR c.asked_of = :through) ORDER BY e.seq LIMIT 500";
     LAST_CARD_SEQ = query "SELECT coalesce(max(last), 0) AS seq FROM sanctum_card_places";
+    LAST_CARD_TOLD = query "SELECT coalesce(max(e.seq), :last) AS seq FROM sanctum_card_events e JOIN sanctum_cards c ON c.card_id = e.card_id WHERE e.seq > :last AND c.asked_of = :through";
+    CARD_EVENTS_AT = query "SELECT count(*) AS count FROM sanctum_card_events WHERE seq = :seq";
     ADD_CARD_SEQ = insert sanctum_card_places (id, last);
     SET_CARD_SEQ = update sanctum_card_places set "last = :last" where "id = 1";
     ADD_CARD_EVENT = insert sanctum_card_events (seq, athanor_id, card_id, revision, state, verdict, deadline);
@@ -273,6 +276,8 @@ arca::statements! { SanctumTables;
     DECISIONS_OVER = query "SELECT decision_id FROM sanctum_decisions WHERE at <= :before ORDER BY at, decision_id LIMIT :most";
     // Under a person's id their own, and under none the home's.
     LAST_PLACE = query "SELECT last AS decision_id FROM sanctum_decision_places WHERE person_id = :person_id";
+    LAST_DECISION_TOLD = query "SELECT coalesce(max(d.place), :last) AS decision_id FROM sanctum_decisions d JOIN sanctum_cards c ON c.card_id = d.card_id WHERE d.person_id = :person_id AND d.place > :last AND c.asked_of = :through";
+    DECISIONS_AT = query "SELECT count(*) AS count FROM sanctum_decisions WHERE person_id = :person_id AND place = :place";
     ADD_PLACE = insert sanctum_decision_places (person_id, last);
     SET_PLACE = update sanctum_decision_places set "last = :last" where "person_id = :person_id";
     ADD_DECISION = insert sanctum_decisions (decision_id, person_id, place, actor, named, stream, scope, digest, bytes, idem, keyed, admitted, refusal, at, ended_at, answer_bytes, came_to, read_scopes, more, card_id);
@@ -1077,15 +1082,31 @@ impl Record for DecisionRow {
 }
 
 /// How far apart the places are of what a person is told wherever they are.
-pub(crate) const APART: u64 = 1 << 16;
+pub(crate) const APART: u64 = 1 << 20;
 
-/// The place after `last`. What is told to one device or session `alone` has one
-/// between two of those that everyone of its person's is told, so that nobody
-/// else finds a place left out.
-fn place_after(last: u64, alone: bool) -> u64 {
-    match alone {
-        true => last + 1,
-        false => (last / APART + 1) * APART,
+/// How far at most what one device or session alone is told is from the last
+/// that it was told before.
+const BESIDE: u64 = 1 << 12;
+
+/// The next place after `last` of what everyone of a person's is told.
+fn place_after(last: u64) -> u64 {
+    (last / APART + 1) * APART
+}
+
+/// The next place of what one device or session alone is told, after the last
+/// that it was `told`. It is none of those that everyone is told, so that nobody
+/// else finds one left out. And it goes on from there whatever another was told
+/// meanwhile, so that whoever compares two of their own learns of none between.
+/// A place is one change's alone, and the rows of two who are told something
+/// alone lie beside each other: so the step is drawn, and drawn again where
+/// somebody has that place.
+fn place_alone(told: u64, is_taken: impl Fn(u64) -> Kept<bool>) -> Kept<u64> {
+    loop {
+        let drawn = entropy::bytes().map_err(|_| StoreError::Internal)?;
+        let place = told + 1 + u64::from(u16::from_le_bytes(drawn)) % BESIDE;
+        if !place.is_multiple_of(APART) && !is_taken(place)? {
+            return Ok(place);
+        }
     }
 }
 
@@ -1926,8 +1947,16 @@ impl Rows<'_, '_> {
         self.one(CARD, Binds(vec![("card_id", text(id))]))
     }
 
-    pub(crate) fn card_events_after(&self, athanor: AthanorId, seq: u64) -> Kept<Vec<CardEvent>> {
-        let binds = Binds(vec![("athanor_id", text(athanor)), ("seq", number(seq))]);
+    pub(crate) fn card_events_after(
+        &self,
+        (athanor, through): (AthanorId, Option<Through>),
+        seq: u64,
+    ) -> Kept<Vec<CardEvent>> {
+        let binds = Binds(vec![
+            ("athanor_id", text(athanor)),
+            ("through", maybe(through, text)),
+            ("seq", number(seq)),
+        ]);
         self.many(CARD_EVENTS_AFTER, binds)
     }
 
@@ -1975,8 +2004,20 @@ impl Rows<'_, '_> {
 
     /// The last place a change to any card was given, by which whoever reads
     /// on from here has read them all.
-    pub(crate) fn last_card_seq(&self) -> Kept<u64> {
+    fn last_card_seq(&self) -> Kept<u64> {
         self.counted::<SEQ>(LAST_CARD_SEQ)
+    }
+
+    /// The last place of a change to a card that whoever calls by `through` was
+    /// told.
+    pub(crate) fn last_card_told(&self, through: Option<Through>) -> Kept<u64> {
+        let last = self.last_card_seq()?;
+        let binds = Binds(vec![
+            ("last", number(last)),
+            ("through", maybe(through, text)),
+        ]);
+        let told: Option<Counted<SEQ>> = self.one(LAST_CARD_TOLD, binds)?;
+        Ok(told.map_or(last, |told| told.0))
     }
 
     /// The standing answer to `line` asked by `caller`, or by any caller
@@ -2591,10 +2632,18 @@ impl RowsMut<'_, '_> {
     }
 
     /// The place of the next change to a card, which nothing else is given: of
-    /// one that is asked of one device or session `alone`, or of everyone's.
-    pub(crate) fn next_card_seq(&self, alone: bool) -> Kept<u64> {
+    /// one that is asked of `alone`, or of one that everyone of its person's is
+    /// asked.
+    pub(crate) fn next_card_seq(&self, alone: Option<Through>) -> Kept<u64> {
+        if alone.is_some() {
+            return place_alone(self.last_card_told(alone)?, |place| {
+                let at = Binds(vec![("seq", number(place))]);
+                let there: Option<Counted<COUNT>> = self.one(CARD_EVENTS_AT, at)?;
+                Ok(there.is_some_and(|there| there.0 > 0))
+            });
+        }
         let last = self.last_card_seq()?;
-        let next = place_after(last, alone);
+        let next = place_after(last);
         let mut place = vec![("last", number(next))];
         let change = if last == 0 {
             place.push(("id", number(1)));
@@ -2726,9 +2775,28 @@ impl RowsMut<'_, '_> {
     pub(crate) fn add_decision(&self, row: &mut DecisionRow) -> Kept<()> {
         row.id = self.next_decision(None, |last| last + 1)?;
         let card = row.card.map(|card| self.card(card)).transpose()?.flatten();
-        let alone = card.is_some_and(|card| card.goes_on(self.now()));
-        row.place = self.next_decision(Some(row.person), |last| place_after(last, alone))?;
+        let alone = card.filter(|card| card.goes_on(self.now()));
+        row.place = match alone.and_then(|card| card.asked_of) {
+            Some(through) => self.decision_alone(row.person, through)?,
+            None => self.next_decision(Some(row.person), place_after)?,
+        };
         self.run(ADD_DECISION, decision(row))
+    }
+
+    /// A number for a decision of `person`'s that `through` alone is told.
+    fn decision_alone(&self, person: PersonId, through: Through) -> Kept<u64> {
+        let last = self.last_decision(Some(person))?.unwrap_or_default();
+        let binds = Binds(vec![
+            ("person_id", text(person)),
+            ("last", number(last)),
+            ("through", text(through)),
+        ]);
+        let told: Option<Counted<DECISION_ID>> = self.one(LAST_DECISION_TOLD, binds)?;
+        place_alone(told.map_or(last, |told| told.0), |place| {
+            let at = Binds(vec![("person_id", text(person)), ("place", number(place))]);
+            let there: Option<Counted<COUNT>> = self.one(DECISIONS_AT, at)?;
+            Ok(there.is_some_and(|there| there.0 > 0))
+        })
     }
 
     /// The number `after` the last of the home's, or of `person`'s, which is

@@ -143,13 +143,16 @@ impl Deck {
                     data: deck::item(&core, &rows, now, &card, &change, surface)?,
                 }))));
             }
-            let last = rows.last_card_seq()?;
+            // Only what this reader is told counts for where they are: another's
+            // places lie anywhere between.
+            let through = grant.found().through;
+            let last = rows.last_card_told(through)?;
             let changes: Vec<_> = match after {
                 None => {
                     let waiting = rows.cards_waiting(athanor)?;
                     waiting.iter().map(CardEvent::of).collect()
                 }
-                Some(after) => rows.card_events_after(athanor, after)?,
+                Some(after) => rows.card_events_after((athanor, through), after)?,
             };
             // A full page is read on from its end, and anything less from
             // the last change there is.
