@@ -214,8 +214,7 @@ type Service struct {
 	// tailcat adds a client only after the hook returns,
 	// so a drop in between leaves it holding a key the service dropped.
 	// Its Status cannot stand in for the set, since the WireGuard engine
-	// keeps reporting a peer it has had a session with after the server
-	// forgot it.
+	// can enter a peer as the server forgets it.
 	admitted map[key.NodePublic]bool
 	// parting is the keys dropped within the last partingWithin, whose
 	// tunnels are still to be cut.
@@ -472,11 +471,12 @@ func (s *Service) cut(k key.NodePublic) {
 // forget has the tailcat server forget k whole, under s.mu, so that k is not
 // let in meanwhile. DisconnectClient alone leaves k in the WireGuard device,
 // with the way there that it had: everything sent to k would take the relay
-// from then on, however often k is let in again.
+// from then on, however often k is let in again. The device is asked whether or
+// not the server knew k: it enters k a moment after it looked up who that is,
+// and a cut can fall between the two. The next sweep finds it then.
 func (s *Service) forget(k key.NodePublic) {
-	if s.srv.DisconnectClient(k) {
-		engineOf(s.srv).SyncDevicePeer(k)
-	}
+	s.srv.DisconnectClient(k)
+	engineOf(s.srv).SyncDevicePeer(k)
 }
 
 // engineOf is the WireGuard engine of srv, which has started. Tailcat has no
