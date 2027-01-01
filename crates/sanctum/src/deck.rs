@@ -1122,7 +1122,7 @@ pub(crate) fn item(
                 facts.extend(always.versions.map(|it| fact("Always means", it)));
             }
             payload = shown.payload.filter(|_| waiting);
-            writes = shown.writes.filter(|_| waiting).map(Writes::into_wire);
+            writes = shown.writes.filter(|_| waiting).and_then(|it| it.wire());
             let kind = match row.kind {
                 CardKind::Ask => system::CardKind::Ask,
                 CardKind::News => system::CardKind::News,

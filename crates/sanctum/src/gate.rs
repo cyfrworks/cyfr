@@ -1355,6 +1355,7 @@ fn bounded(argument: &str, out: &OutOfBounds) -> String {
         Bound::Least(Number, n) => format!("{what} is too small: at least {n}."),
         Bound::Most(Number, n) => format!("{what} is too large: at most {n}."),
         Bound::NotObject => format!("{what} is no JSON object."),
+        Bound::NotBase64url => format!("{what} is not written in base64url."),
         Bound::MessageEmpty => "Write a message or attach a file.".to_owned(),
     }
 }

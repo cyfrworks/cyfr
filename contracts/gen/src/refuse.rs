@@ -967,6 +967,7 @@ fn of_type(kind: &Type) -> Vec<&'static str> {
             min,
             max,
             rust,
+            is_base64url,
             examples,
         } => {
             let within = |text: &String| (*min..=*max).contains(&(text.chars().count() as u64));
@@ -983,6 +984,10 @@ fn of_type(kind: &Type) -> Vec<&'static str> {
                 (
                     !examples.iter().all(is_one),
                     "an example is not written as its type is",
+                ),
+                (
+                    *is_base64url && !examples.iter().all(|it| written::is_base64url(it)),
+                    "an example is not written in base64url",
                 ),
             ])
         }

@@ -292,30 +292,7 @@
                   6
                 ]
               },
-              "writes": {
-                "beside": {
-                  "$repeat": [
-                    "a",
-                    600
-                  ]
-                },
-                "parts": {
-                  "$repeat": [
-                    [
-                      {
-                        "is": "left_out",
-                        "text": {
-                          "$repeat": [
-                            "a",
-                            32768
-                          ]
-                        }
-                      }
-                    ],
-                    600
-                  ]
-                }
-              }
+              "writes": {}
             }
           }
         }
@@ -958,30 +935,7 @@
               6
             ]
           },
-          "writes": {
-            "beside": {
-              "$repeat": [
-                "a",
-                600
-              ]
-            },
-            "parts": {
-              "$repeat": [
-                [
-                  {
-                    "is": "left_out",
-                    "text": {
-                      "$repeat": [
-                        "a",
-                        32768
-                      ]
-                    }
-                  }
-                ],
-                600
-              ]
-            }
-          }
+          "writes": {}
         }
       },
       "subjects": [

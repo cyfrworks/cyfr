@@ -107,8 +107,8 @@ const BECOMES: [&str; 4] = ["new", "gone", "same", "left_out"];
 
 const MAX_FACTS: usize = 32;
 const MAX_PARTS: usize = 600;
-/// The most characters of what a file is written with, in all its parts together.
-const MAX_WRITTEN: usize = 32_768;
+/// The most bytes of what a file is written with, in all its parts together.
+const MAX_WRITTEN: usize = 65_536;
 const MAX_VERDICTS: usize = 6;
 
 fn verdict(value: &Value) -> Option<Verdict> {
@@ -136,17 +136,17 @@ fn is_writes(value: &Value) -> Option<()> {
     let fields = Fields::of(value, "writes").ok()?;
     let fields = fields.only("writes", &["parts"], &["beside"]).ok()?;
     let parts = fields.get("parts")?.as_list()?;
-    let mut chars = 0;
+    let mut bytes = 0;
     for part in parts {
         let part = Fields::of(part, "part").ok()?;
         let part = part.only("part", &["is", "text"], &[]).ok()?;
         BECOMES
             .contains(&part.get("is")?.as_text()?)
             .then_some(())?;
-        chars += part.get("text")?.as_text()?.chars().count();
+        bytes += part.get("text")?.as_text()?.len();
     }
     fields.may("beside", |it| text(it, 600)).ok()?;
-    (parts.len() <= MAX_PARTS && chars <= MAX_WRITTEN).then_some(())
+    (parts.len() <= MAX_PARTS && bytes <= MAX_WRITTEN).then_some(())
 }
 
 impl Card {
@@ -287,7 +287,7 @@ mod tests {
         assert_eq!(changed("payload", "a".repeat(6_144).into()), None);
         let part = |text: String| serde_json::json!({"is": "new", "text": text});
         let of = |parts: Vec<Json>| serde_json::json!({"parts": parts, "beside": "a".repeat(600)});
-        let most = [part("é".repeat(32_000)), part("a".repeat(768))];
+        let most = [part("é".repeat(32_000)), part("a".repeat(1_536))];
         assert_eq!(changed("writes", of(most.to_vec())), None);
         assert_eq!(changed("writes", of(vec![part(String::new()); 600])), None);
         for (name, value) in [

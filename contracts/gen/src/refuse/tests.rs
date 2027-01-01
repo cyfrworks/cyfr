@@ -2086,6 +2086,10 @@ fn a_type_that_is_not_closed_and_bounded_is_refused() {
             text(json!({ "x-rust": "prima::EntryId" })),
             "\"examples\" is a required property",
         ),
+        (
+            text(json!({ "contentEncoding": "base64" })),
+            "\"base64url\" was expected",
+        ),
         (json!({ "type": "null" }), "\"null\" is not one of"),
         (
             json!({ "type": ["string", "null"], "maxLength": 9 }),
@@ -2272,6 +2276,14 @@ fn a_family_is_its_owners_and_its_names_are_its_own() {
                 json!(["msg_01a09fee-045b-770b-b745-a62792bb8798"]),
             )],
             "an example is not written as its type is",
+        ),
+        (
+            "an example that is not written in the encoding",
+            vec![title(json!({
+                "type": "string", "maxLength": 4, "contentEncoding": "base64url",
+                "examples": ["a+b"]
+            }))],
+            "an example is not written in base64url",
         ),
         (
             "a type of an operation's own name",

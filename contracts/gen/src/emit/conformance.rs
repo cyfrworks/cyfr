@@ -209,6 +209,7 @@ fn edges_of<'f>(family: &'f Family, kind: &'f Type, told: &mut Told<'f>) -> Vec<
             max,
             examples,
             rust,
+            is_base64url,
         } => {
             let mut edges = vec![
                 Edge::new("empty", json!(""), *min == 0 && rust.is_none()),
@@ -228,6 +229,13 @@ fn edges_of<'f>(family: &'f Family, kind: &'f Type, told: &mut Told<'f>) -> Vec<
                 }
             } else {
                 edges.push(Edge::new("at its most", repeat("a", *max), true));
+            }
+            if *is_base64url {
+                let other = format!("{}+", "a".repeat(to_usize(min.saturating_sub(1))));
+                edges.push(refused(
+                    "a character bytes are not written in",
+                    json!(other),
+                ));
             }
             edges.push(refused("a number", json!(1)));
             edges

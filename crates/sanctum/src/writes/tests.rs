@@ -9,7 +9,7 @@ const OTHER: &str = "not text";
 /// is said beside them.
 fn read(writes: &Writes) -> (Vec<String>, String) {
     let mut all = Vec::new();
-    for part in &writes.0.parts {
+    for part in &writes.parts {
         let sign = match part.is {
             Is::New => "+",
             Is::Gone => "-",
@@ -18,7 +18,7 @@ fn read(writes: &Writes) -> (Vec<String>, String) {
         };
         all.extend(part.text.split('\n').map(|line| format!("{sign}{line}")));
     }
-    (all, writes.0.beside.clone().unwrap_or_default())
+    (all, writes.beside.clone().unwrap_or_default())
 }
 
 fn over(old: &str, new: &str) -> (Vec<String>, String) {
@@ -33,13 +33,19 @@ fn alone(new: &str) -> (Vec<String>, String) {
     read(&writes)
 }
 
-/// Whatever it is of, it is in the bounds of the wire.
+/// The most bytes that the text of one part alone is written in.
+const ONE: usize = MAX_BYTES - BESIDE - AROUND_A_PART;
+
+/// Whatever it is of, it is in the bounds of the wire, and is read there as it was.
 fn holds(writes: &Writes) {
-    use prima::op::Bounded;
-    assert_eq!(writes.0.check().ok(), Some(()));
-    let chars = writes.0.parts.iter().map(|it| it.text.chars().count());
-    assert!(chars.sum::<usize>() <= MAX_CHARS);
-    assert!(!writes.0.parts.is_empty() || writes.0.beside.is_some());
+    let wire = writes.wire().expect("it is a document");
+    assert!(wire.bytes() <= MAX_BYTES, "{}", wire.bytes());
+    assert!(writes.parts.len() <= MAX_PARTS);
+    let beside = writes.beside.as_ref().map(|it| it.chars().count());
+    assert!(beside.is_none_or(|chars| (1..=600).contains(&chars)));
+    assert!(!writes.parts.is_empty() || beside.is_some());
+    let text = serde_json::to_string(&wire).unwrap();
+    assert!(serde_json::from_str::<Writes>(&text).unwrap() == *writes);
 }
 
 fn split(text: &str) -> impl Iterator<Item = &str> {
@@ -175,29 +181,36 @@ fn what_is_no_text_is_said_and_not_shown() {
 #[test]
 fn what_there_is_no_room_for_is_counted() {
     // In one line, and in many.
-    let long = "é".repeat(MAX_CHARS + 7);
+    let long = "é".repeat(ONE / 2 + 7);
     let (shown, beside) = alone(&long);
-    assert_eq!(shown[0].chars().count(), MAX_CHARS + 1);
+    assert_eq!(shown[0].chars().count(), ONE / 2 + 1);
     assert_eq!(beside, "7 more characters are not shown here.");
-    let (_, beside) = alone(&"a".repeat(MAX_CHARS + 1));
+    let (_, beside) = alone(&"a".repeat(ONE + 1));
     assert_eq!(beside, "1 more character is not shown here.");
 
-    let many: String = (0..20_000).map(|n| format!("{n}\n")).collect();
+    let many: String = (0..30_000).map(|n| format!("{n}\n")).collect();
     let (shown, beside) = alone(&many);
-    let left: usize = (shown.len()..20_000).map(|n| n.to_string().len()).sum();
+    let left: usize = (shown.len()..30_000).map(|n| n.to_string().len() + 1).sum();
     let cut = (shown.len() - 1).to_string().len() + 1 - shown.last().unwrap().len();
-    assert_eq!(
-        beside,
-        format!(
-            "{} more characters are not shown here.",
-            grouped(left + cut)
-        )
+    let says = format!(
+        "{} more characters are not shown here.",
+        grouped(left + cut)
     );
+    assert_eq!(beside, says);
+
+    // A line with nothing in it takes room as any does.
+    let (shown, beside) = alone(&"\n".repeat(100_000));
+    assert_eq!(shown.len(), ONE / 2 + 1);
+    let says = format!(
+        "{} more characters are not shown here.",
+        grouped(99_999 - ONE / 2)
+    );
+    assert_eq!(beside, says);
 
     // What is written goes before what it replaces, where there is no room for both.
     let only = "Only the new text is shown. There is no room here for the old one too.";
-    let old: String = (0..3_000).map(|n| format!("old {n}\n")).collect();
-    let new: String = (0..3_000).map(|n| format!("new {n}\n")).collect();
+    let old: String = (0..5_000).map(|n| format!("old {n}\n")).collect();
+    let new: String = (0..5_000).map(|n| format!("new {n}\n")).collect();
     let (shown, beside) = over(&old, &new);
     assert!(shown.iter().all(|line| line.starts_with('+')));
     assert_eq!(left_by(&shown), split(&new).collect::<Vec<_>>());
@@ -269,12 +282,14 @@ fn whatever_changes_the_lines_that_stay_and_come_are_the_text() {
 /// What is spelled out takes more than it has, and none of that is cut in two.
 #[test]
 fn a_line_is_cut_between_what_is_spelled_out() {
-    // Each of them takes eight.
-    let codes = MAX_CHARS / 8;
+    // Each of them takes nine bytes, and a character before them one.
+    let codes = ONE / 9;
+    let fills = "a".repeat(ONE % 9);
+    let over = "a".repeat(ONE % 9 + 1);
     for (ahead, whole, many) in [
-        ("", codes, codes + 5),
-        ("abc", codes - 1, codes + 5),
-        ("", codes, MAX_CHARS + 5),
+        (&*fills, codes, codes + 5),
+        (&*over, codes - 1, codes + 5),
+        ("", codes, MAX_BYTES),
     ] {
         let text = format!("{ahead}{}", "\u{200b}".repeat(many));
         let (shown, beside) = alone(&text);
@@ -304,7 +319,7 @@ fn a_line_that_changes_in_its_spaces_alone_is_said_to() {
 /// So is that there was no room for all that stays beside what changes.
 #[test]
 fn what_stays_is_not_cut_in_silence() {
-    let long = "a".repeat(MAX_CHARS);
+    let long = "a".repeat(MAX_BYTES);
     let (shown, beside) = over(&format!("old\n{long}\n"), &format!("new\n{long}\n"));
     assert_eq!(shown[..2], ["-old", "+new"]);
     assert_eq!(beside, "Not all of the unchanged text around it is shown.");

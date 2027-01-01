@@ -15,14 +15,19 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use icu_normalizer::ComposingNormalizerBorrowed;
+use prima::json::Document;
 use serde::{Deserialize, Serialize};
 
 use crate::cards::{has_a_sign, spelled_out};
-use crate::ops::system::{self, Written, WrittenIs as Is};
 
-/// The most characters of all its parts together, and the most parts.
-pub const MAX_CHARS: usize = 32_768;
+/// The most bytes of all of it as JSON writes them, and the most parts. A card has
+/// room for no more in the frame that brings it (`system.yaml`, `writes`).
+pub const MAX_BYTES: usize = 65_536;
 pub const MAX_PARTS: usize = 600;
+/// What is kept of them for what is said beside the parts, and what stands around
+/// each part's text.
+const BESIDE: usize = 640;
+const AROUND_A_PART: usize = r#"{"is":"left_out","text":""},"#.len();
 /// The most bytes of a file that is compared with what takes its place.
 pub const MAX_COMPARED: usize = 256 * 1024;
 /// How many lines that stay are shown around what changes.
@@ -47,15 +52,37 @@ pub enum There<'t> {
 }
 
 /// What a card shows of a write.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-pub struct Writes(system::Writes);
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Writes {
+    /// What is not shown of it, and what nobody would see.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    beside: Option<String>,
+    parts: Vec<Part>,
+}
 
-impl Eq for Writes {}
+/// Lines that stand together, and what becomes of them.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Part {
+    is: Is,
+    text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Is {
+    New,
+    Gone,
+    Same,
+    /// So many lines that stay are not shown, which the home says itself.
+    LeftOut,
+}
 
 /// How much it shows, and never what.
 impl fmt::Debug for Writes {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} parts of a text", self.0.parts.len())
+        write!(f, "{} parts of a text", self.parts.len())
     }
 }
 
@@ -121,14 +148,15 @@ impl Writes {
 
     /// What is no text is said by what it is.
     fn unshown(other: &str) -> Self {
-        Self(system::Writes {
+        Self {
             parts: Vec::new(),
             beside: Some(format!("What is written is {other}. It is not shown here.")),
-        })
+        }
     }
 
-    pub(crate) fn into_wire(self) -> system::Writes {
-        self.0
+    /// As a card brings it.
+    pub(crate) fn wire(&self) -> Option<Document> {
+        Document::parse(&serde_json::to_string(self).ok()?).ok()
     }
 }
 
@@ -251,10 +279,10 @@ fn between(old: &[&str], new: &[&str]) -> Vec<Step> {
 /// What stands on the card so far.
 #[derive(Default)]
 struct OnCard {
-    parts: Vec<Written>,
-    /// How many characters they have.
-    chars: usize,
-    /// How many of them nobody would see.
+    parts: Vec<Part>,
+    /// How many bytes JSON writes them in.
+    bytes: usize,
+    /// How many of their characters nobody would see.
     unseen: usize,
     /// Whether some letter of them is written otherwise than it reads.
     is_otherwise: bool,
@@ -277,32 +305,42 @@ impl OnCard {
     /// spelled out. Nothing is looked at of what does not come on the card.
     fn line(&mut self, is: Is, line: &str) {
         self.is_changed |= matches!(is, Is::New | Is::Gone);
-        // What joins it to the line before it is one more.
         let goes_on = self.parts.last().is_some_and(|last| last.is == is);
-        let room = (MAX_CHARS - self.chars).saturating_sub(usize::from(goes_on));
+        let joins = if goes_on {
+            bytes_of("\n")
+        } else {
+            AROUND_A_PART
+        };
         let is_out = self.is_full || !goes_on && self.parts.len() == MAX_PARTS;
-        let fits = if is_out { "" } else { cut(line, room) };
-        if is_out || fits.len() < line.len() {
+        let room = (MAX_BYTES - BESIDE).checked_sub(self.bytes + joins);
+        let fits = room.filter(|_| !is_out).map(|room| cut(line, room));
+        let fits = fits.filter(|fits| line.is_empty() || !fits.is_empty());
+        // Of one that is not there at all its end is missing too.
+        let missing = match fits {
+            Some(fits) => line[fits.len()..].chars().count(),
+            None => line.chars().count() + 1,
+        };
+        if missing > 0 {
             self.is_full = true;
             match is {
-                Is::New | Is::Gone => self.missing += line[fits.len()..].chars().count(),
+                Is::New | Is::Gone => self.missing += missing,
                 Is::Same | Is::LeftOut => self.is_cut = true,
             }
-            if fits.is_empty() {
-                return;
-            }
         }
+        let Some(fits) = fits else {
+            return;
+        };
         let is_unseen = |c: &char| !KEPT.contains(c) && !has_a_sign(*c);
         self.unseen += fits.chars().filter(is_unseen).count();
         self.is_otherwise |= !ComposingNormalizerBorrowed::new_nfc().is_normalized(fits);
         let shown = spelled_out(fits, &KEPT);
-        self.chars += shown.chars().count() + usize::from(goes_on);
+        self.bytes += joins + bytes_of(&shown);
         match self.parts.last_mut() {
             Some(last) if goes_on => {
                 last.text.push('\n');
                 last.text.push_str(&shown);
             }
-            _ => self.parts.push(Written { is, text: shown }),
+            _ => self.parts.push(Part { is, text: shown }),
         }
     }
 
@@ -441,21 +479,28 @@ impl OnCard {
             _ => {}
         }
         let beside = (!self.beside.is_empty()).then(|| self.beside.join(" "));
-        Writes(system::Writes {
+        Writes {
             parts: self.parts,
             beside,
-        })
+        }
     }
 }
 
-/// As much of the beginning of `line` as takes no more than `room` characters as it
-/// is shown: it ends within nothing that is spelled out.
+/// How many bytes JSON writes `shown` in, between its quotes. What takes it more
+/// than two is spelled out by now.
+fn bytes_of(shown: &str) -> usize {
+    let is_escaped = |byte: &u8| matches!(byte, b'"' | b'\\' | b'\n' | b'\t');
+    shown.len() + shown.bytes().filter(|byte| is_escaped(byte)).count()
+}
+
+/// As much of the beginning of `line` as takes no more than `room` bytes as it is
+/// shown: it ends within nothing that is spelled out.
 fn cut(line: &str, room: usize) -> &str {
     let first = |chars: usize| {
         let ends = line.char_indices().nth(chars);
         &line[..ends.map_or(line.len(), |(at, _)| at)]
     };
-    let has_room = |it: &str| spelled_out(it, &KEPT).chars().count() <= room;
+    let has_room = |it: &str| bytes_of(&spelled_out(it, &KEPT)) <= room;
     let most = first(room);
     if has_room(most) {
         return most;

@@ -254,8 +254,8 @@ async fn a_long_file_is_asked_about_with_what_is_not_shown_of_it() {
     let card = home.is_asked(&turn, "file.write", writes(at, &long)).await;
     let shown = home.shows(card).await;
     let chars = shown["parts"][0]["text"].as_str().unwrap().chars().count();
-    assert_eq!(chars, 32_768);
-    let says = "67,232 more characters are not shown here.";
+    assert_eq!(chars, 32_434);
+    let says = "67,566 more characters are not shown here.";
     assert_eq!(shown["beside"], says);
 }
 

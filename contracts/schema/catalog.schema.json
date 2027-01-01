@@ -351,10 +351,12 @@
         "type": { "const": "string" },
         "minLength": { "$ref": "#/$defs/Least" },
         "maxLength": { "$ref": "#/$defs/Most" },
+        "contentEncoding": { "description": "Its characters are those that bytes are written in so, and no others: a letter, a digit, `-` or `_`, with nothing behind them.", "const": "base64url" },
         "x-rust": { "$ref": "#/$defs/RustText" },
         "examples": { "type": "array", "minItems": 1, "items": { "type": "string" } }
       },
-      "dependentRequired": { "x-rust": ["examples"] }
+      "dependentRequired": { "x-rust": ["examples"] },
+      "not": { "required": ["contentEncoding", "x-rust"] }
     },
     "RustText": {
       "description": "The type of Prima that reads this text, and holds it to more than its bounds. Each is here by the one path a contract names it by: contracts-gen decides by it what an argument reaches, so another path to the same type is refused, and a new type is added on purpose.",

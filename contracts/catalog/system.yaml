@@ -264,7 +264,7 @@ $defs:
       # answered in time: what is so still.
       undone: { type: string, minLength: 1, maxLength: 200 }
       # With `sign` among the verdicts: the record the account's key signs.
-      signing: { type: string, minLength: 1, maxLength: 16384 }
+      signing: { type: string, minLength: 1, maxLength: 16384, contentEncoding: base64url }
       # Where its person answers it, for a surface that may not.
       link: { type: string, minLength: 1, maxLength: 512 }
       # Which of the lines a line is: one of `secret` asks to disclose one.
@@ -274,34 +274,16 @@ $defs:
       # what nobody would see in it spelled out.
       payload: { type: string, minLength: 1, maxLength: 6144 }
       # What a file would come to hold, of a line that writes one, while whoever
-      # asked can still write it. No chat is told it, and no change of a card
-      # that is over brings it.
-      writes: { $ref: "#/$defs/Writes" }
+      # asked can still write it: {parts: {is, text}[], beside?}. Each part is
+      # lines that stand together, an outsider's text, and `is` says whether they
+      # are `new`, `gone` or the `same`, or in the home's own words that so many
+      # of these are `left_out`. There are 600 at most. `beside` says, in up to
+      # 600 characters, what is not shown of it and what cannot be seen. No chat
+      # is told any of it, and no change of a card that is over brings it.
+      writes: { x-document: { maxBytes: 65536 } }
       # The device that news is of, where its person is who may answer it: they
       # may have it removed from there, by `pairing.remove`.
       device: { $ref: "#/$defs/NewsDevice" }
-  # A text as its person reads it: each line of it, or beside a file that is
-  # there what changes in that. All its parts together have 32,768 characters at
-  # most. What is not shown of it, and what cannot be seen, is said beside it.
-  Writes:
-    type: object
-    additionalProperties: false
-    required: [parts]
-    properties:
-      parts:
-        type: array
-        maxItems: 600
-        items: { $ref: "#/$defs/Written" }
-      beside: { type: string, minLength: 1, maxLength: 600 }
-  # Lines that stand together: new ones, ones that go, ones that stay, all an
-  # outsider's text, or in the home's own words how many that stay are left out.
-  Written:
-    type: object
-    additionalProperties: false
-    required: [is, text]
-    properties:
-      is: { type: string, enum: [new, gone, same, left_out] }
-      text: { type: string, maxLength: 32768 }
   # A device by its key, and by the name its person knows it by.
   NewsDevice:
     type: object

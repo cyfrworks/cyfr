@@ -971,9 +971,9 @@ async fn what_would_be_done_is_in_no_row_once_its_card_is_over() {
     let mut changes = async || {
         let next = tokio::time::timeout(std::time::Duration::from_secs(30), cards.next());
         let shown = next.await.expect("a card changes").unwrap().data;
-        let parts = shown.writes.into_iter().flat_map(|it| it.parts);
-        let text: String = parts.map(|it| it.text).collect();
-        let says = shown.payload.or((!text.is_empty()).then_some(text));
+        let writes = json!(shown.writes);
+        let text = writes["parts"][0]["text"].as_str().map(str::to_owned);
+        let says = shown.payload.or(text);
         (shown.card, shown.state, says)
     };
     let waits = |card| (card, CardState::Open, Some(WHAT.to_owned()));

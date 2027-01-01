@@ -45,7 +45,9 @@ impl Paper {
     }
 }
 
-type Shelf = BTreeMap<(AthanorId, String), Paper>;
+/// Whose file it is, and its path.
+type At = (AthanorId, String);
+type Shelf = BTreeMap<At, Paper>;
 
 /// The athanor whose rows these are.
 fn own(rows: &AthanorTx<'_, '_>) -> AthanorId {
@@ -70,7 +72,7 @@ pub struct Papers {
     /// How many acts were asked for.
     asked: Arc<Mutex<Vec<String>>>,
     /// What is saved right after somebody was shown what is there.
-    saved: Arc<Mutex<Option<((AthanorId, String), Paper)>>>,
+    saved: Arc<Mutex<Option<(At, Paper)>>>,
 }
 
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
