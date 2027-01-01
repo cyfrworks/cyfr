@@ -5,8 +5,8 @@
 
 use prima::device::login::Unnamed;
 use prima::device::shown_code;
-use prima::identity::Identifier;
 use prima::identity::grammar::Address;
+use prima::identity::{Entry, Identifier};
 
 use super::*;
 use crate::by_link::Unled;
@@ -19,7 +19,7 @@ use crate::testkit::{Lets, note_of, peer};
 pub(super) const CAROL: &str = "https://carol.example";
 
 /// The link by which the account's pages hand back `entry`.
-fn link_of(attempt: AttemptId, account: &Identifier, entry: &prima::identity::Entry) -> String {
+fn link_of(attempt: AttemptId, account: &Identifier, entry: &Entry) -> String {
     let signed = prima::json::object([
         ("account", account.to_string().as_str().into()),
         ("entry", entry.to_json()),
@@ -119,6 +119,16 @@ impl App {
     /// The person begins on the page by `act`, and signs in to the account of
     /// `log` in their browser, whose passkey signs for the key that is offered.
     pub(super) fn signs_in(&mut self, act: &str, log: &mut FakeLog, handle: &str) {
+        let entry = self.sends_its_key(act, log);
+        assert!(!self.homes.is_signed_in());
+        log.takes(entry);
+        self.reads(log, handle);
+        assert!(self.homes.is_signed_in());
+    }
+
+    /// The same until the entry for that key is sent to the account, which does
+    /// not list it yet.
+    pub(super) fn sends_its_key(&mut self, act: &str, log: &mut FakeLog) -> Entry {
         log.passkey();
         self.submits(&json!({"page": "sign_in", "act": {act: {}}}));
         let id = self.homes.sign_in.attempt().unwrap();
@@ -132,21 +142,28 @@ impl App {
         let (account, now) = (log.account(), self.now());
         let link = link_of(id, &account, &entry);
         assert!(self.homes.awaits(&link, now));
-        let mut acts = self.homes.returned(&link, now);
-        let read = |log: &FakeLog| Directory::Answered {
+        let acts = self.homes.returned(&link, now);
+        self.done(acts);
+        // The app is what writes it, and nothing did before.
+        assert_eq!(self.reads(log, "alice"), [(account, entry.clone())]);
+        entry
+    }
+
+    /// The directory answers with `log`. Says what the app sends for that, and to
+    /// whose account.
+    fn reads(&mut self, log: &FakeLog, handle: &str) -> Vec<(Identifier, Entry)> {
+        let directory = Directory::Answered {
             log: log.values(),
             handle: Called::Held(handle.to_owned()),
         };
-        acts.extend(self.homes.account_read(&account, &read(log), now));
-        // The app is what writes it, and nothing did before.
-        let is_sent =
-            |act: &Act| matches!(act, Act::Append(to, it) if *to == account && **it == entry);
-        assert!(acts.iter().any(is_sent), "the app sends it");
-        assert!(!self.homes.is_signed_in());
-        log.takes(entry);
-        acts.extend(self.homes.account_read(&account, &read(log), now));
+        let acts = (self.homes).account_read(&log.account(), &directory, self.now());
+        let sent = acts.iter().filter_map(|act| match act {
+            Act::Append(to, entry) => Some((*to, (**entry).clone())),
+            _ => None,
+        });
+        let sent = sent.collect();
         self.done(acts);
-        assert!(self.homes.is_signed_in());
+        sent
     }
 
     /// Carol's home is found again by a new key of the device's: it says

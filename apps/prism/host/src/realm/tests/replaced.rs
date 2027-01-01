@@ -194,26 +194,36 @@ fn a_dead_key_that_is_locked_away_goes_as_that_is_opened() {
     }
 }
 
-/// So it is with a key that was offered and is on no account: it is locked away as its
-/// person gives the sign-in up, and keeps nobody's account from being forgotten.
+/// So it is with a key that was offered, and that its person gave the sign-in up for:
+/// also one that was sent to their account, which is asked after. Locked away it keeps
+/// no account here from being forgotten.
 #[test]
 fn a_key_that_was_offered_and_stays_keeps_no_account_here() {
-    let mut app = App::is_in_by_a_link();
-    let log = replaced(&app);
-    app.asks_after();
-    app.is_told_of(&log);
-    app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
-    app.holder.lock(true);
-    app.submits(&json!({"page": "sign_in", "act": {"cancel": {}}}));
-    app.did();
-    app.submits(&json!({"page": "sign_in", "act": {"forget": {}}}));
-    assert_eq!((app.kept_by(LINKED), app.keeps()), (None, Vec::new()));
-    assert_eq!(app.kept.as_ref().unwrap().account, None);
-    assert!(!app.did().iter().any(|it| it.contains("key_not_deleted")));
-    assert_eq!((app.holder.holds(), app.holder.left()), (Holds::Nothing, 1));
-    app.holder.lock(false);
-    app.starts_again();
-    assert_eq!(app.holder.left(), 0);
+    for was_sent in [false, true] {
+        let mut app = App::is_in_by_a_link();
+        let mut log = replaced(&app);
+        app.asks_after();
+        app.is_told_of(&log);
+        if was_sent {
+            app.sends_its_key("start", &mut log);
+            app.submits(&json!({"page": "sign_in", "act": {"cancel": {}}}));
+            assert_eq!(app.holder.holds(), Holds::Pending, "it is asked after");
+            app.holder.lock(true);
+        } else {
+            app.submits(&json!({"page": "sign_in", "act": {"start": {}}}));
+            app.holder.lock(true);
+            app.submits(&json!({"page": "sign_in", "act": {"cancel": {}}}));
+        }
+        app.did();
+        app.submits(&json!({"page": "sign_in", "act": {"forget": {}}}));
+        assert_eq!((app.kept_by(LINKED), app.keeps()), (None, Vec::new()));
+        assert_eq!(app.kept.as_ref().unwrap().account, None);
+        assert!(!app.did().iter().any(|it| it.contains("key_not_deleted")));
+        assert_eq!((app.holder.holds(), app.holder.left()), (Holds::Nothing, 1));
+        app.holder.lock(false);
+        app.starts_again();
+        assert_eq!(app.holder.left(), 0);
+    }
 }
 
 /// What was begun here is of the sign-in that is over, as its person's key is.
