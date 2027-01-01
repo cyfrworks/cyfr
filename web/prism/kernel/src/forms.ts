@@ -449,7 +449,7 @@ export class Forms extends FormDialog {
     const filled = this.ask(
       !held ? "Add a credential" : held.kind === "oauth" ? `Connect ${quoted(held.name)} again` : `Replace ${quoted(held.name)}`,
       held
-        ? `${held.kind === "oauth" ? "It stays as it is until you have signed in." : "What it holds now is gone once this is done."} Tool servers and programs that have it go on with the new one where it may be used as they use it. The card names each. What you allowed on a card asks you again.`
+        ? `${held.kind === "oauth" ? "It stays as it is until you have signed in." : `Once this is done, CYFR no longer uses the old one.${held.disclosable ? " Code that read it may still have it: end it where you got it, too." : ""}`} Tool servers and programs that have it go on with the new one where it may be used as they use it. The card names each. What you allowed on a card asks you again.`
         : "It is sealed here, before it leaves this page.",
       [field("Name", name), ...(held ? [] : [field("Kind", kind)]), rest],
       async (live) => {

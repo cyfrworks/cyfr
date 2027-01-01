@@ -7130,7 +7130,7 @@ test("whatever is asked for twice says at the first press what it comes to", asy
     pressed.remove();
   }
   assert.deepEqual([...says].filter(([, comes]) => comes === ""), []);
-  assert.equal(says.get("vault.revoke"), "What it holds is deleted here for good, and its shares end. What used it goes on only with another that fits. Where it is from it stays good, until you end it there.");
+  assert.equal(says.get("vault.revoke"), "CYFR no longer uses it, and its shares end. What used it goes on only with another that fits. It stays good where you got it, until you end it there.");
   assert.match(says.get("door.demote") ?? "", /^They let nobody in and remove nobody any more/);
 });
 

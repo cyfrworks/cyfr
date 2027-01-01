@@ -28,7 +28,9 @@ use crate::shares;
 use crate::tables::Rows;
 
 /// What the secret that is stored in a credential's place does to it.
-const GONE: &str = "What it holds is gone for good once this is done.";
+const REPLACED: &str = "CYFR no longer uses the old one once this is done.";
+/// The same of one that code may read: what it read is not CYFR's to take back.
+const WAS_READ: &str = "CYFR no longer uses the old one once this is done. Code that read it may still have it: end it where you got it, too.";
 /// What an account that is connected again does to it.
 const STAYS: &str = "It stays as it is until you have signed in.";
 
@@ -310,7 +312,8 @@ pub(crate) fn stored_instead(
         return Ok(Stands::default());
     };
     let acting = acting_by(core, rows, own, held, now)?;
-    instead(rows, held, now, (GONE, acting))
+    let fate = if held.disclosable { WAS_READ } else { REPLACED };
+    instead(rows, held, now, (fate, acting))
 }
 
 /// The same of the account `held`, which is connected again as `now`. No
