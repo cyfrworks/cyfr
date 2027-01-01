@@ -135,7 +135,7 @@ func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, e
 		return false, err
 	}
 	if err := replaceExecutable(self, binary); err != nil {
-		return false, fmt.Errorf("Release %s is genuine but could not be installed at %s (%v). The cyfr command there is unchanged, and your CYFR was not touched. If you do not have permission to write to that folder, run 'sudo cyfr update'", target, self, err)
+		return false, fmt.Errorf("Release %s is genuine but could not be installed at %s (%v). The cyfr command there is unchanged, and your CYFR was not touched. %s", target, self, err, elsewhere(target))
 	}
 	fmt.Fprintf(out, "The cyfr command %s is installed at %s.\n", target, self)
 	unlock()
@@ -163,6 +163,14 @@ func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, e
 		return false, handedOver{status}
 	}
 	return true, nil
+}
+
+// elsewhere is what to do where the program's own folder takes no newer one.
+func elsewhere(target string) string {
+	if runtime.GOOS == "windows" {
+		return fmt.Sprintf("Download it from %s/tag/%s, and put cyfr.exe where you want it", releasesPage, target)
+	}
+	return "If you do not have permission to write to that folder, run 'sudo cyfr update'"
 }
 
 // noTarget is why cyfr update has no release to go to: this program is a
@@ -295,18 +303,25 @@ func fetchSelf(ctx context.Context, out io.Writer, self, target string, exact bo
 	return binary, nil
 }
 
-// replaceExecutable writes binary beside self, synced and with self's
-// mode, and renames it over self, so self is the old binary or the new one
-// whole; renaming over a running binary is allowed where writing into it is
-// not. Windows cannot rename over a running executable, so there the old
-// one is renamed aside first and back again if the new one does not land;
-// the one set aside is removed by the next install.
+// replaceExecutable writes binary beside self, synced and with self's mode, and
+// renames it over self in one step: whatever cuts it off, self is the old
+// program or the new one, whole. Renaming over a running program is allowed
+// where writing into it is not. Windows allows it only where the running one has
+// another name too, so it is given one first, which the next install removes, as it
+// does what one that was cut off had written. A disk that gives no file two names
+// keeps the old one. One update runs at a time (lockUpdate).
 func replaceExecutable(self string, binary []byte) error {
+	begun := filepath.Join(filepath.Dir(self), "."+filepath.Base(self)+".update-")
+	if left, err := filepath.Glob(begun + "*"); err == nil {
+		for _, one := range left {
+			os.Remove(one)
+		}
+	}
 	mode := os.FileMode(0755)
 	if info, err := os.Stat(self); err == nil {
 		mode = info.Mode().Perm() | 0100
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(self), "."+filepath.Base(self)+".update-*")
+	tmp, err := os.CreateTemp(filepath.Dir(self), filepath.Base(begun)+"*")
 	if err != nil {
 		return err
 	}
@@ -315,16 +330,12 @@ func replaceExecutable(self string, binary []byte) error {
 	if err = errors.Join(err, tmp.Chmod(mode), tmp.Sync(), tmp.Close()); err != nil {
 		return err
 	}
-	if runtime.GOOS != "windows" {
-		return os.Rename(tmp.Name(), self)
+	if runtime.GOOS == "windows" {
+		aside := self + ".old"
+		os.Remove(aside)
+		if err := os.Link(self, aside); err != nil {
+			return fmt.Errorf("this disk cannot replace a program that runs: %w", err)
+		}
 	}
-	aside := self + ".old"
-	os.Remove(aside)
-	if err := os.Rename(self, aside); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp.Name(), self); err != nil {
-		return errors.Join(err, os.Rename(aside, self))
-	}
-	return nil
+	return os.Rename(tmp.Name(), self)
 }
