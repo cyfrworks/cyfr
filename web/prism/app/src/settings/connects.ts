@@ -20,6 +20,7 @@ import { away, stand } from "../standing-view.ts";
 import { standingsOf } from "../standings.ts";
 import { quoted } from "../../../shared/src/names.ts";
 import { KNOWN, knownOf } from "../../../shared/src/setups.ts";
+import { uses } from "./aqua.ts";
 import type { Offer, Offering } from "./chooser.ts";
 
 /** How a key is used that is shared for an address of its own. */
@@ -43,6 +44,8 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
   let apart: Offered[] = [];
   /** Whether a key of the person's own, or one that is shared with them, goes where each service is asked. */
   let has: { own: Set<Service>; lent: Set<Service> } = { own: new Set(), lent: new Set() };
+  /** Who shares the key that goes to each service, where one is shared. */
+  let sharers = new Map<Service, string>();
   /** Of each service that a key of the person's own seems to be meant for, and that none goes to: what there is instead. */
   let instead = new Map<Service, string>();
 
@@ -110,6 +113,15 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
       made.append(at.why);
       return made;
     };
+    // A key that is shared with them and goes to a service is used in one press: that adds the first of their crew.
+    const [lent] = SERVICES.filter((service) => has.lent.has(service) && !has.own.has(service));
+    const by = lent && sharers.get(lent);
+    shared.replaceChildren(...(lent ? [row(`${lent.title} key`, metadata(pill("Shared with you", "good"), by === undefined ? false : `${people.name(by) ?? "Somebody"} shares it with you`), button("Use the key shared with you", async () => {
+      const isDone = await page.does(() => uses(ground, { model: { reagent: lent.reagent, model: lent.model } }, lent.title));
+      if (!isDone) return;
+      changed();
+      await reads();
+    }, { class: "primary" }))] : []));
     there.replaceChildren(
       ...KNOWN.flatMap((known) => (missing.has(known) ? [row(known.title, need(known), button("Set up", () => window.sets({ known, beside: programs }), { "aria-label": `Set up ${known.title}` }))] : aquas.filter(({ command }) => knownOf(command) === known).map(rowOf))),
       ...aquas.filter(({ command }) => !knownOf(command)).map(rowOf),
@@ -188,7 +200,9 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
       mark.textContent = is === "done" ? "✓" : String(nth);
     } };
   };
-  const rowsOf = el("div", { class: "connects" }, there, services);
+  /** What somebody who was given a key does with it in one press, while nobody is in their crew. */
+  const shared = el("div", { class: "rows" });
+  const rowsOf = el("div", { class: "connects" }, shared, there, services);
   const first = step(1, "Connect a program or a key", "One is enough.", rowsOf);
   const second = step(2, "Add your first crew member", "It becomes your Aqua. You can add others later.");
   const steps = el("ol", { class: "steps", hidden: "" }, first.element, second.element);
@@ -249,6 +263,7 @@ export function connects(ground: Ground, page: Page, { crew, adds, offers, chang
       const goes = (held: Parameters<typeof goesThere>[0]) => new Set(SERVICES.filter(({ host }) => goesThere(held, host)));
       has = { own: goes(keys.is.own), lent: goes(keys.is.offered) };
       apart = keys.is.offered.filter((key) => !SERVICES.some(({ host }) => goesThere([key], host)));
+      sharers = new Map(SERVICES.flatMap((service) => keys.is.offered.filter((key) => goesThere([key], service.host)).slice(0, 1).map(({ owner }) => [service, owner] as const)));
       const { own } = keys.is;
       instead = new Map(SERVICES.flatMap((service) => {
         const all = astray(service, own).map(({ name, hosts }) => `Your key ${quoted(name)} is for ${hosts.join(" and ")}, not ${service.host}.`);

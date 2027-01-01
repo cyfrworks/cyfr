@@ -33,6 +33,15 @@ export async function keysOf({ kernel }: Pick<Ground, "kernel">): Promise<{ own:
   const offered = "shares" in answer ? answer.shares.offered : [];
   return { own: own.filter(({ state, kind }) => state === "live" && (kind === "api_key" || kind === "oauth")), offered: offered.filter(({ kind }) => kind === "api_key") };
 }
+/** The first service that a key which is shared with the person goes to, and who shares that key: what somebody with no crew yet can use in one press. */
+export async function sharedFor(ground: Pick<Ground, "kernel">): Promise<{ service: Service; by: string } | undefined> {
+  const { offered } = await keysOf(ground);
+  for (const service of SERVICES) {
+    const key = offered.find((key) => goesThere([key], service.host));
+    if (key) return { service, by: key.owner };
+  }
+  return undefined;
+}
 /** Whether one of `keys` goes to `host`. */
 export const goesThere = (keys: readonly Key[], host: string) => keys.some(({ hosts }) => goesTo(hosts, host));
 

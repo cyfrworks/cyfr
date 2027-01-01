@@ -8,10 +8,12 @@ import { button, el } from "./dom.ts";
 import { aquaFace } from "../../shared/src/aqua.ts";
 import type { Program } from "./gen/program.ts";
 import { Refused } from "./kernel.ts";
-import { type Keyed, keyed } from "./keyed.ts";
+import { type Keyed, keyed, sharedFor } from "./keyed.ts";
+import type { Service } from "./known.ts";
 import { calledOf } from "./known.ts";
 import { type Ground, turns } from "./parts.ts";
 import { aquaStands, says } from "./standing.ts";
+import { uses } from "./settings/aqua.ts";
 import { AWAY } from "./standing-view.ts";
 import { type Standings, standingsOf } from "./standings.ts";
 import { why } from "./thread.ts";
@@ -25,15 +27,20 @@ export const TODAY = "Today is your thread with your Aqua, a new one each day.";
 interface Read {
   is: Keyed | undefined;
   all: readonly Program[];
+  /** The service that a key which is shared with them goes to, while nobody is their Aqua: they use it in one press. */
+  shared?: { service: Service; by: string } | undefined;
 }
 async function read({ kernel }: Ground): Promise<Read> {
   const is = await keyed({ kernel });
-  return { is, all: is && "program" in is ? (await kernel.call("program.list", {})).programs.programs : [] };
+  const shared = is && "nobody" in is ? await sharedFor({ kernel }).catch(() => undefined) : undefined;
+  return { is, all: is && "program" in is ? (await kernel.call("program.list", {})).programs.programs : [], shared };
 }
 const programOf = ({ is, all }: Read) => (is && "program" in is ? all.find(({ program }) => program === is.program) : undefined);
 /** What is said of their Aqua by that, and whether anything is to be set up first. Of one that has nothing at all nothing is: what is needed then is said by who reads it. */
 function saysOf(found: Read, standings: Standings, called: (person: string) => string | undefined): { says: string; lacks: boolean } | undefined {
-  const { is, all } = found;
+  const { is, all, shared } = found;
+  // Whoever was given a key that goes to a service has one press to do, and nobody to ask.
+  if (shared) return { says: `${called(shared.by) ?? "Somebody"} shares a key for ${shared.service.title} with you. Use it, and your Aqua can reply.`, lacks: true };
   const program = programOf(found);
   const stands = program && standings.of(program);
   const aqua = aquaStands(found, program, stands);
@@ -113,6 +120,15 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
   const stands = el("p", {});
   const sets = button("Set up your Aqua", () => go({ page: "settings", section: "aqua" }), { class: "primary", hidden: "" });
   const trouble = el("p", { class: "trouble", role: "alert" });
+  /** Has their Aqua use the key that is shared with them, which adds the first of their crew. */
+  const takes = button("Use the key shared with you", async () => {
+    const shared = found && found !== "failed" ? found.shared : undefined;
+    if (!shared) return;
+    trouble.textContent = "";
+    const { reagent, model, title } = shared.service;
+    await uses(ground, { model: { reagent, model } }, title).catch((error) => void (trouble.textContent = why(error, "That couldn’t be done.")));
+    again();
+  }, { class: "primary", hidden: "" });
   let by: string | undefined;
   const asks = button("", () => {
     trouble.textContent = "";
@@ -129,7 +145,8 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
     [sets.textContent, sets.hidden] = [lacks ? "Set up your Aqua" : "Open Your Aqua", false];
     // Whoever has one that goes elsewhere is told that, and whoever has none has somebody to ask, and that is the one thing to do first.
     asks.hidden = by === undefined || is !== undefined;
-    sets.classList.toggle("primary", lacks && asks.hidden);
+    takes.hidden = found === "failed" || found.shared === undefined;
+    sets.classList.toggle("primary", lacks && asks.hidden && takes.hidden);
   };
   const turn = turns();
   /** How often their Aqua was not there yet, and what looks for it once more. */
@@ -157,7 +174,7 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
     unwatched = is ? standings.watch(draws, () => again()) : undefined;
     again();
   };
-  if (runs) return { again: () => again(), shown, element: welcome(people, stands, sets) };
+  if (runs) return { again: () => again(), shown, element: welcome(people, stands, takes, sets) };
   // One that is reached by a private link has no address to go by, and is a CYFR until its person names it.
   const place = ground.called === "CYFR" ? "" : `This is ${ground.called}.`;
   const where = el("p", {}, place);
@@ -179,7 +196,7 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
     element: el("div", { class: "first" },
       el("header", {}, aquaFace(), greeting(people), where),
       others(ground),
-      el("section", { class: "its-aqua" }, el("p", {}, TODAY), stands, el("div", { class: "acts" }, asks, sets), trouble),
+      el("section", { class: "its-aqua" }, el("p", {}, TODAY), stands, el("div", { class: "acts" }, asks, takes, sets), trouble),
     ),
   };
 }
