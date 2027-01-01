@@ -462,7 +462,7 @@ def found(where, text):
                 print(f"::error::{where} says {name}: {line.strip()}")
                 bad = True
     return bad
-files = ["README.md", "seed/entries/local/s/cyfr/1.2.6/skills/builder/references/reagent-guide.md"]
+files = ["README.md", "seed/entries/local/s/cyfr/1.2.7/skills/builder/references/reagent-guide.md"]
 bad = False
 for path in files:
     data = open(path, "rb").read()
@@ -491,7 +491,7 @@ others = re.compile(r"graphics cards?(?:'s)?|card'?s? of the (?:home|kernel)'s|(
 none = ["web/prism/app/src/tiles.ts", "web/prism/app/src/thread.ts", "web/prism/app/src/thread-view.ts", "web/prism/app/src/canvas",
         "contracts/catalog/tile.yaml", "contracts/catalog/tiles.yaml", "crates/aqua-core/src/tiles.rs", "crates/aqua-core/src/parse.rs",
         "crates/aqua/src/tiles.rs", "crates/aqua/src/canvas.rs", "crates/canvas/src/scene/kinds.rs",
-        "seed/entries/local/s/cyfr/1.2.6/skills/planner", "seed/entries/local/s/cyfr/1.2.6/skills/canvas"]
+        "seed/entries/local/s/cyfr/1.2.7/skills/planner", "seed/entries/local/s/cyfr/1.2.7/skills/canvas"]
 said = {
     ("web/prism/app/src/entries.ts", r'''`Version ${version} goes to ${registry} as ${digest}${to_sign ? ", with the signature you pasted, which is checked before anything is sent" : ", unsigned"}. That is the release’s digest. ${words("entry.publish").sentence} Your CYFR asks you to sign for it on a card that says the same. ${PUBLIC[named.charAt(0)]}${to_sign ? "" : " To publish it signed, give your namespace a signing key first, in Settings → Registries."}`'''),
     ("web/prism/app/src/bridge.ts", r'''"cards"'''),
