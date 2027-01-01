@@ -13,7 +13,7 @@ for (const [kind, by] of [["alone", "pin"], ["owned", "pin"], ["owned", "cancel"
   const child = spawn(over, [kind], { stdio: ["ignore", "pipe", "inherit"] }); let said = ""; child.stdout.on("data", (it) => (said += it)); const ended = new Promise((r) => child.once("exit", r));
   await wait(1500);
   await tried(`${kind} by ${by}`, async () => {
-    await hand("presses", "over", "button", "Sign here"); for (let i = 0; i < 30 && !(await hand("shows", A)); i++) await wait(200); await wait(2500); await picture(`${kind}-asks`);
+    await hand("presses", "over", "button", "Sign here"); let i = 0; for (; i < 50 && !(await hand("shows", A)); i++) await wait(200); if (i === 50) { await picture(`${kind}-never-asks`); return { never: await hand("before"), shows: await hand("shows", "over") }; } await wait(2500); await picture(`${kind}-asks`);
     if (by === "pin") await hand("writes", PIN); else await hand("presses", A, "button", "Cancel");
     await wait(3000); await picture(`${kind}-after-${by}`); return hand("before");
   });
