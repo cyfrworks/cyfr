@@ -38,6 +38,7 @@ struct Thing: Equatable {
   let role: String
   let text: String
   let box: CGRect
+  let it: AXUIElement
   var middle: CGPoint { CGPoint(x: box.midX, y: box.midY) }
 }
 
@@ -137,7 +138,7 @@ func things(_ name: String) -> [Thing] {
     guard depth < 60, its != "AXMenuBar" else { return }
     if let box = frame(at), box.width > 0, box.height > 0 {
       if window.contains(CGPoint(x: box.midX, y: box.midY)) || its != "button" && window.intersects(box) {
-        found.append(Thing(role: its, text: said(at, its), box: box))
+        found.append(Thing(role: its, text: said(at, its), box: box, it: at))
       }
     }
     for child in value(at, "AXChildren") as [AXUIElement]? ?? [] { looks(child, window, depth + 1) }
@@ -152,7 +153,7 @@ func things(_ name: String) -> [Thing] {
     // Of its menu in the system's bar, what each part is called: what is in one is on the screen once that is open.
     if let bar: AXUIElement = value(its, "AXMenuBar") {
       for part in value(bar, "AXChildren") as [AXUIElement]? ?? [] {
-        if let box = frame(part) { found.append(Thing(role: role(part), text: said(part, role(part)), box: box)) }
+        if let box = frame(part) { found.append(Thing(role: role(part), text: said(part, role(part)), box: box, it: part)) }
       }
     }
   }
@@ -246,6 +247,12 @@ func presses(_ name: String, _ role: String, _ called: String) throws {
     things(name).first { $0.role == role && ($0.text == called || goesOn && $0.text.hasPrefix(begins)) }?.middle
   }
   press(found)
+}
+
+/// Has it pressed by no hand, as VoiceOver has it.
+func acts(_ name: String, _ role: String, _ called: String) throws {
+  let found = try until("the \(role) \"\(called)\" of \(name)") { things(name).first { $0.role == role && $0.text == called } }
+  guard AXUIElementPerformAction(found.it, kAXPressAction as CFString) == .success else { throw Never(what: "a press of \"\(called)\" by no hand") }
 }
 
 /// An entry of a menu of the app's, which is at the top of the screen and in no window.
@@ -355,6 +362,7 @@ func does(_ what: String, _ rest: [String]) throws -> Any {
   case "sees":
     _ = try until("\"\(rest[1])\" in \(rest[0])") { things(rest[0]).contains { $0.text.contains(rest[1]) } ? true : nil }
   case "presses": try presses(rest[0], rest[1], rest[2])
+  case "acts": try acts(rest[0], rest[1], rest[2])
   case "types" where rest[0] == "a file's text":
     try writes(String(contentsOfFile: rest[1], encoding: .utf8))
     usleep(300_000)

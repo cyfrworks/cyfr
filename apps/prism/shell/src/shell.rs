@@ -21,6 +21,7 @@ use prism_host::keys::Presence;
 use prism_host::links::Sessions;
 use prism_host::lock::Keys;
 use prism_host::outside::{Alarm, Clock, Millis, Now, SystemDraw};
+use prism_host::passkeys::{Ask, Passkeys};
 use prism_host::prima::GateRejection;
 use prism_host::prima::identity::grammar::Address;
 use prism_host::realm::sight::Closes;
@@ -102,6 +103,14 @@ impl Program for Told {
     }
 }
 
+/// What the system has open for its person, in a window of its own.
+struct Session {
+    /// It is closed as this is ended.
+    opened: JoinHandle<()>,
+    /// The page that it shows, where it is one.
+    address: Option<String>,
+}
+
 pub struct Shell {
     app: AppHandle,
     presence: Arc<dyn Presence>,
@@ -109,8 +118,8 @@ pub struct Shell {
     /// its prompt away.
     prompts: Mutex<BTreeMap<u64, JoinHandle<()>>>,
     sessions: Option<Arc<dyn Sessions>>,
-    /// The page that is open in the system's own window for it.
-    session: Mutex<Option<JoinHandle<()>>>,
+    passkeys: Option<Arc<dyn Passkeys>>,
+    session: Mutex<Option<Session>>,
     network: Network,
     store: Store,
     updates: Updates,
@@ -172,7 +181,9 @@ impl Shell {
         }
         let release = Version::parse(env!("CYFR_RELEASE")).expect("a release has a version");
         let directory = Address::parse(DIRECTORY).expect("an address");
+        let passkeys = prism_platform::passkeys(directory.home().host());
         let sign_in = SignIn::new(holder, directory.clone(), account);
+        let sign_in = sign_in.with_passkeys(passkeys.is_some());
         let runtime = tauri::async_runtime::handle().inner().clone();
         let dial = Dial {
             program: beside("cyfr-dial"),
@@ -193,6 +204,7 @@ impl Shell {
             presence,
             prompts: Mutex::default(),
             sessions,
+            passkeys,
             session: Mutex::default(),
             network,
             store,
@@ -223,18 +235,54 @@ impl Shell {
         let Some(sessions) = self.sessions.clone() else {
             return false;
         };
-        let (app, address) = (self.app.clone(), address.to_owned());
+        let (app, at) = (self.app.clone(), address.to_owned());
         let opened = tauri::async_runtime::spawn(async move {
             let shell = app.state::<Self>();
-            match sessions.open(&address).await {
+            match sessions.open(&at).await {
                 Some(link) => shell.returned(&link, true),
-                None => shell.with(Homes::not_returned),
+                None => shell.with(|homes, now| homes.not_returned(&at, now)),
             }
         });
-        if let Some(before) = held(&self.session).replace(opened) {
-            before.abort();
-        }
+        self.holds(Some(Session {
+            opened,
+            address: Some(address.to_owned()),
+        }));
         true
+    }
+
+    /// What the system has open for its person is this from now on. What it had
+    /// before is taken away, and whoever waited for that page is told, unless this
+    /// is the same one.
+    fn holds(&self, session: Option<Session>) {
+        let at = session.as_ref().and_then(|it| it.address.clone());
+        let Some(before) = std::mem::replace(&mut *held(&self.session), session) else {
+            return;
+        };
+        before.opened.abort();
+        if let Some(gone) = before.address.filter(|it| Some(it) != at.as_ref()) {
+            let app = self.app.clone();
+            tauri::async_runtime::spawn(async move {
+                let shell = app.state::<Self>();
+                shell.with(|homes, now| homes.not_returned(&gone, now));
+            });
+        }
+    }
+
+    /// Has the system ask for a passkey, and says what came.
+    fn asks(&self, ask: Ask) {
+        let Some(passkeys) = self.passkeys.clone() else {
+            return;
+        };
+        let app = self.app.clone();
+        let opened = tauri::async_runtime::spawn(async move {
+            let came = passkeys.ask(&ask).await;
+            app.state::<Self>()
+                .with(|homes, now| homes.given(&ask.challenge, came, now));
+        });
+        self.holds(Some(Session {
+            opened,
+            address: None,
+        }));
     }
 
     /// Whether the app sent its person to where `link` is from, and waits for it.
@@ -445,6 +493,8 @@ impl Shell {
                 self.with(|homes, now| homes.was_kept(is_kept, now));
             }
             Act::Open(address) => open::address(self, &address.0),
+            Act::Ask(ask) => self.asks(ask),
+            Act::Unask => self.holds(None),
             Act::Visit(home) => open::home(self, &home),
             Act::Guide => open::guide(self),
             Act::Licences => open::licences(self),

@@ -18,7 +18,7 @@ mod system;
 mod vault;
 
 pub(crate) use door::called as whom;
-pub(crate) use session::{elsewhere, ended, place};
+pub(crate) use session::{At, elsewhere, ended, place};
 #[cfg(feature = "testkit")]
 pub(crate) use share::audience_of;
 pub(crate) use share::{lending, says_whom};

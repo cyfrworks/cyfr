@@ -11,6 +11,7 @@
 
 import assert from "node:assert/strict";
 
+import { ANSWERED, hears, one } from "./notices.mjs";
 import { pages, SAYS } from "./pages.mjs";
 import { until } from "./waits.mjs";
 
@@ -80,10 +81,9 @@ export async function closed(desk, home, held, said) {
 
   if (panel && notices && desk.isThere) {
     // ── what comes while it is closed ───────────────────────────
-    const before = (await notices.told()).gives.length;
-    const given = (what, is) => until(`a notice ${what}`, async () => (await notices.told()).gives.slice(before).find(is));
+    await notices.news();
     await home.release();
-    const told = await given("of the answer", ({ title, text }) => title === "home.test" && text === SAYS.answered);
+    const told = await one(desk, ANSWERED("home.test"));
     await until("the dot of its picture", async () => (await panel.now()).points !== plain.points);
     assert.ok(!(await isInSight()));
     await notices.presses(told);
@@ -91,12 +91,13 @@ export async function closed(desk, home, held, said) {
     await until("no dot any more", async () => (await panel.now()).points === plain.points);
     await closes();
     await desk.hands(NOBODYS);
-    await given("that something is to be read", ({ title, text }) => title === "CYFR" && text === SAYS.word);
+    await hears(desk, SAYS.word);
     assert.ok(!(await isInSight()), "a link that nobody here waits for opens nothing");
     await panel.presses();
     await desk.sees(SAYS.notFinished);
     await app.closes();
     assert.ok((await desk.shows()).includes(WORDS));
+    assert.deepEqual(await notices.news(), [ANSWERED("home.test"), ["CYFR", SAYS.word]]);
     said("while it is closed a message is told by a notice and by the dot of its picture, and a link that it never asked for by a notice alone; a press on the notice opens it, and so does one on the picture");
 
     // ── where the picture goes ──────────────────────────────────
@@ -143,6 +144,7 @@ export async function closed(desk, home, held, said) {
   await until("the app's end", async () => !(await desk.isRunning()));
   await panel?.ends();
   await opens();
+  if (notices) assert.deepEqual(await notices.news(), [], "nothing more was told of");
   await app.goesToToday();
   said("whoever turns that off closes the app for good, and is asked first about what is not sent");
 }
