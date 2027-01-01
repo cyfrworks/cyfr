@@ -336,9 +336,9 @@ operations:
       title: Install or update this program
       labels: { program: Program }
 
-  # Each asks the program itself, in a process of its own that is there for
-  # some seconds. No model is asked anything by it, and the program may write in
-  # its own folder as ever. Whoever asks the same meanwhile has the same answer.
+  # Each runs the program itself for some seconds, in a process of its own with
+  # the program's own folders, in which it may write as ever. It asks no model,
+  # and is listed nowhere. Whoever asks the same meanwhile has the same answer.
   # What it says is the program's word. Nothing of it names the account.
   program.status:
     summary: Ask a program your Aqua thinks with whether it is installed and signed in.

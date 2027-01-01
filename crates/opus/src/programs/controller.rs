@@ -435,7 +435,7 @@ impl Opus {
         let store = self.sanctum.store();
         let opening = store.generation().get();
         // Their ends were written down before this looks for what is owed.
-        let installed = self.held.installed();
+        let leaving = self.held.leaving();
         let owed = store.read(|tx| rows::closes_owed(&tx.home::<OpusTables>()));
         let mut by_locus: BTreeMap<Option<String>, Ends> = BTreeMap::new();
         let mut of_locus = |at: At, owes: &dyn Fn(&mut Ends)| {
@@ -443,7 +443,7 @@ impl Opus {
             owes(ends.or_insert_with(|| Ends::at(at)));
         };
         let owed = owed.await;
-        for id in installed {
+        for id in leaving {
             // None was ever asked for, or its rows are gone with its athanor.
             if owed
                 .as_ref()

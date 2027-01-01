@@ -445,7 +445,21 @@ impl Opus {
             {
                 return Err(held_back(program.faults, wait));
             }
-            let program = opus.lets_have(tx, &owner, program)?;
+            let mut program = opus.lets_have(tx, &owner, program)?;
+            let apart = matches!(wants.does, Does::Install(_));
+            if apart {
+                // What a question still does there, its sign-in among it, would be in
+                // the way of what is installed. None begins after this, which
+                // `Held::installs` says from this commit on.
+                let its = |live: &Arc<Live>| live.once && live.server == program.server;
+                for asks in opus.held.all().into_iter().filter(its) {
+                    asks.finds(Over::CLOSED);
+                    if let Some(ended) = asks.over() {
+                        settle(&opus.held, tx, &rows, asks.id, ended)?;
+                    }
+                }
+                program = rows::program_of(&rows, &program.server)?.ok_or(NO_PROGRAM)?;
+            }
             // A brain that runs under a key goes on with what was there.
             let goes_on = wants.way == Way::Brain && wants.key.is_some();
             let key = wants.key.unwrap_or_else(|| id.to_string());
@@ -466,7 +480,6 @@ impl Opus {
             if !once {
                 rows.signal(PROGRAMS_CHANGED);
             }
-            let apart = matches!(wants.does, Does::Install(_));
             let live = Arc::new(Live::new(New {
                 id,
                 athanor: owner.athanor(),
@@ -497,6 +510,10 @@ impl Opus {
             Ok::<_, Refusal>(live)
         });
         let live = Holds::new(live.await?, wanted);
+        if live.apart {
+            // Nothing of it runs before they are gone.
+            self.held.until_unasked(&live.server).await;
+        }
         match self.process(&live).await {
             Ok(_) => Ok(live),
             Err(why) if live.over().is_some() => {
@@ -823,7 +840,9 @@ fn has_room(rows: &AthanorTx<'_, '_>, program: &Program, wants: &Wants) -> Resul
     }
     let sessions = rows::sessions_of(rows, &program.server)?;
     let (over, open): (Vec<_>, Vec<_>) = sessions.iter().partition(|it| it.state == State::Ended);
-    if open.len() >= MAX_OPEN {
+    // What installs it ends each question to it.
+    let installs = matches!(wants.does, Does::Install(_));
+    if open.iter().filter(|it| !(installs && it.once)).count() >= MAX_OPEN {
         return Err(TOO_MANY);
     }
     if wants.does == Does::Ask {

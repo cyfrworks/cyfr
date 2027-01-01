@@ -5,8 +5,8 @@
 //! stands, to update itself, and to forget a session of its own. Each is a
 //! process of its own beside whatever else runs of it.
 //!
-//! The first two change nothing by the home's word, so their person may ask them at any
-//! time. What holds them back is that one process answers all who ask a program the
+//! The first two run the program for some seconds as any session of it does, and ask no
+//! model, so their person may ask them at any time. What holds them back is that one process answers all who ask a program the
 //! same at once (`Shared`), and that it is one of the few sessions a program may have
 //! open.
 
@@ -87,7 +87,7 @@ fn unanswered(program: String, refused: BrainRefused) -> Unanswered {
     }
 }
 
-/// What a program is asked that changes nothing of it, by what it answers.
+/// A question to a program, by what it answers.
 trait Answers: Clone + Send + Sync + Sized {
     fn question(query: Query) -> Command;
     fn of(event: Event) -> Option<Self>;
@@ -436,7 +436,8 @@ impl Programs<'_> {
 
     /// Runs the program's own updater, or its vendor's installer where it is
     /// missing, for the program as it was at the revision `seen`: in the folder
-    /// it keeps, and with nothing else of its person's. Those of it that rest are
+    /// it keeps, and with nothing else of its person's. Whoever asks it something is
+    /// done with first, and nothing runs before their processes are gone. Those of it that rest are
     /// ended, so that the next turn has what is there now. It is over once its process
     /// is gone. One of class `uncertain` may have been done.
     pub async fn updates(
@@ -596,7 +597,9 @@ impl Programs<'_> {
     /// there cannot say so, and what it did was heard all the same.
     async fn is_done(&self, live: &Holds, over: Over) {
         self.opus.ends(live, over).await;
-        drop(timeout(GONE_WITHIN, self.opus.held.until_gone(live.id)).await);
+        if live.apart {
+            drop(timeout(GONE_WITHIN, self.opus.held.until_gone(live.id)).await);
+        }
     }
 
     async fn tells(&self, live: &Holds, line: String, enter: &Enter) -> Result<(), Refusal> {
