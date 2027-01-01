@@ -24,8 +24,10 @@ run leaves.
 A home lets no device in by the account alone. One whose key the account lists
 says hello and waits, and its person signs there that it is let in: the device
 opens `/account/sign` with what the home asks it for, and brings the home the
-passkey's answer. One that was removed is let in again by that and by nothing
-else, whatever the account lists by then.
+passkey's answer. One that is out is let in again by that and by nothing else,
+whatever the account lists by then. A home lists one whose own key was taken off
+the account as removed (`removed`), and as one that may ask to come back
+(`key_gone`) from when it reads that the key is listed again.
 
 ## Steps
 
@@ -39,9 +41,9 @@ not.
 | `device_confirm` | a chat app's token, asked for in the browser at X, waits for a signature. The device reads the card by its reference and signs it, and the token is made once. Another key's signature is refused, and Y shows the same device nothing of X's card (`not_found`) |
 | `renewal` | the device's certificate is renewed on its open channel: for the same client, and longer. The channel goes on |
 | `remove_key` | the key is removed at the devices page. Both homes close the device's channel (`4403`) and list it as removed, and X refuses its hello |
-| `back` | the key is added again. The device waits at X, which asks its person nothing where they are signed in, until they sign for it on the page it opens, which says that it was removed. Y goes on listing it as removed |
-| `readd` | the key is removed and added again between two of X's readings, while the channel is open. X closes the channel all the same (`4403`), and the device waits until its person signs for it again. Let back in, it goes on through X's next reading |
-| `restore` | X is closed, its restore is declared (`cyfrd admin restore-declare`) and it is opened again. The device's certificate and the browser's session are refused. The account's log is as it was. Its person signs in again, and X lists the device as suspended, where Y lists it as removed. It says hello and waits, and is let in once they sign for it |
+| `back` | the key is added again. The device waits at X, which lists it as `key_gone` and asks its person nothing where they are signed in, until they sign for it on the page it opens, which says that it was removed. Y, where nobody says hello, lists it as `key_gone` once it has read the account, and lets it in no more than before |
+| `readd` | the key is removed and added again between two of X's readings, while the channel is open. X closes the channel all the same (`4403`) and lists the device as `key_gone`, which waits until its person signs for it again. Let back in, it goes on through X's next reading |
+| `restore` | X is closed, its restore is declared (`cyfrd admin restore-declare`) and it is opened again. The device's certificate and the browser's session are refused. The account's log is as it was. Its person signs in again, and X lists the device as suspended, where Y lists it as `key_gone` still. It says hello and waits, and is let in once they sign for it |
 
 A home has 20 seconds to close a channel: one poll, and 5 seconds for a reading
 on a machine that has other work.

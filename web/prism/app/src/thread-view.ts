@@ -13,7 +13,7 @@ import { LIGHTS, type Spoken } from "./canvas/landmarks.ts";
 import { canvasPort } from "./canvas/port.ts";
 import { type TileView, Tiles, tileView } from "./tiles.ts";
 import { words } from "./catalog.ts";
-import { type Child, type View, button, copyButton, el, floating, focuses, icon, isCovered, sayings, shut, sure, uncovered } from "./dom.ts";
+import { type Child, type View, button, copyButton, el, floating, focuses, icon, isCovered, onceScrolled, sayings, shut, sure, uncovered } from "./dom.ts";
 import { aquaFace, peek } from "../../shared/src/aqua.ts";
 import { bubbles, symbol } from "./icons.ts";
 import { apart, givenAt, quoted } from "../../shared/src/names.ts";
@@ -1324,7 +1324,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   addEventListener("resize", resized);
   addEventListener("focus", sees);
   document.addEventListener("visibilitychange", sees);
-  said.addEventListener("scroll", scrolled);
+  said.addEventListener("scroll", onceScrolled(scrolled));
   said.addEventListener("wheel", wheeled, { passive: true });
   for (const touched of ["touchstart", "touchmove"] as const) said.addEventListener(touched, fingered, { passive: true });
   addEventListener("keydown", steers, true);

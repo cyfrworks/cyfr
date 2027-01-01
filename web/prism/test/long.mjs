@@ -135,7 +135,7 @@ await proof(async (keep) => {
   step("whoever goes further up stays at the line they read, as they go and as more is said");
 
   // ── what gets its height later ──────────────────────────────
-  // Each goes by the wheel: of a thread that only a script moved, WebKit may hold no line.
+  // Each goes by the wheel, as a person does.
   const rect = (selector) => {
     const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect();
     return [x, y, width, height];
@@ -156,8 +156,11 @@ await proof(async (keep) => {
     made.style.height = `${high}px`;
     if (isSteady) globalThis.growing = setInterval(() => (made.style.height = `${(high += 8)}px`), 100);
   };
-  // A picture above what they read: the browser holds their line, where the page never told it to hold none. From then on WebKit holds none for good, and on some pages it holds none by itself: there the page is held to what it says alone.
+  // A picture above what they read: the browser holds their line, where the page never told it to hold none. WebKit ends that for good where the
+  // thread is measured while a scroll is told of and something in it waits to be laid out. So something does with each: an empty piece of the last line.
   const holds = () => getComputedStyle(document.querySelector(".said")).overflowAnchor;
+  const waits = () => document.addEventListener("scroll", ({ target }) => target.lastElementChild?.append(document.createElement("i")), true);
+  await page.call(APP, waits);
   for (let turn = 0; turn < 4; turn++) await turns(-110);
   await sleep(500);
   await draws();
@@ -171,7 +174,7 @@ await proof(async (keep) => {
   await page.call(APP, grows, first - 2);
   await draws();
   const shift = (await page.call(APP, stands, quiet.nth)) - quiet.top;
-  assert.ok(ENGINE === "webkit" || Math.abs(shift) <= 1, `a picture above what they read moves it by ${shift}`);
+  assert.ok(Math.abs(shift) <= 1, `a picture above what they read moves it by ${shift}`);
   // And at the end, where they go up by a few pixels at a time as something there grows.
   await page.call(APP, () => document.querySelector(".said-below").click());
   await sleep(200);
