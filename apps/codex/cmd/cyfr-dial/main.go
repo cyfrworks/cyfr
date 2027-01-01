@@ -30,7 +30,6 @@ func run(args []string, getenv func(string) string, in io.ReadCloser, out io.Wri
 		fmt.Fprintf(stderr, "cyfr-dial: %v\n", err)
 		return 2
 	}
-	dial.TellNoLocalAddress()
 	switch err := dial.Carry(in, out); {
 	case err == nil:
 		return 0

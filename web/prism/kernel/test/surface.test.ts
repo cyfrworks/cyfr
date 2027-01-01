@@ -960,7 +960,7 @@ test("an update is asked with the CYFRs it would not open, and shown while it is
   // Where the system installs it, its command is shown whole, and copied by the host. That it was checked, and that the command asks for a password, is said to whoever asks.
   const fetches = { step: "fetched", newer: "2.2.0", command: "sudo apt install /home/alice/it.deb" };
   const [fetched, copies, copied] = await step(fetches, "Copy");
-  assert.equal(fetched, "Install CYFR 2.2.0Run this in a terminal, then open CYFR again.sudo apt install /home/alice/it.debDetailsThe download was checked: it is what CYFR signed. The command asks for your password, since it installs CYFR for this whole computer.CloseCopy");
+  assert.equal(fetched, "Install CYFR 2.2.0Run this in a terminal. Then quit CYFR and open it again.sudo apt install /home/alice/it.debDetailsThe download was checked: it is what CYFR signed. The command asks for your password, since it installs CYFR for this whole computer.CloseCopy");
   assert.deepEqual([copies, copied], [["Close", "Copy"], update]);
   // Once it is on the clipboard the page stands, since it says what to do with it, and says so.
   const [stands] = await step({ ...fetches, copied: true }, "Copy");

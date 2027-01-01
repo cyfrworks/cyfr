@@ -659,7 +659,7 @@ impl Host {
                     }
                 }
                 Act::Prompt(face) => self.prompt = Some(face),
-                Act::Net { .. } | Act::Keep(_) | Act::Unread(_) => {}
+                Act::Net { .. } | Act::Keep(_) | Act::Unread(_) | Act::Calls(_) => {}
                 other => panic!("{other:?}"),
             }
         }

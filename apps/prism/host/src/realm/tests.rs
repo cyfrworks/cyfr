@@ -110,6 +110,8 @@ struct App {
     said: String,
     /// Who asked last for text on the clipboard.
     copies: Option<Asker>,
+    /// What the person was called for.
+    called: Vec<Option<Calls>>,
 }
 
 impl App {
@@ -159,6 +161,7 @@ impl App {
             did: Vec::new(),
             said: String::new(),
             copies: None,
+            called: Vec::new(),
         }
     }
 
@@ -292,6 +295,10 @@ impl App {
                 Act::Pick { accept, many, .. } => format!("pick {accept:?} {many}"),
                 Act::Browse { page, .. } => format!("browse {}", page.site()),
                 Act::Unread(unread) => format!("unread {unread}"),
+                Act::Calls(what) => {
+                    self.called.push(what);
+                    continue;
+                }
             };
             self.did.push(word);
         }
@@ -628,6 +635,108 @@ fn a_card_of_any_home_is_presented_under_its_own_line() {
     let asking = |open: bool| json!({"t": "sys_state", "open": open, "waiting": 0});
     assert_eq!(told, [asking(true), asking(false)]);
     assert!(!app.sent["alice"].iter().any(|frame| frame["t"] == "call"));
+}
+
+#[test]
+fn a_person_is_called_for_each_card_that_comes_to_ask_and_for_none_twice() {
+    let mut app = App::live();
+    let called = |app: &mut App| std::mem::take(&mut app.called);
+    let another = Some(Calls::Card);
+    app.card("alice", &line(1));
+    assert_eq!(called(&mut app), [another]);
+    // Behind the first, and of another home.
+    app.card("bob", &line(2));
+    assert_eq!(called(&mut app), [another]);
+    // It is the same card, told again.
+    let mut told = line(2);
+    told["revision"] = 1.into();
+    app.card("bob", &told);
+    // One that was begun elsewhere comes up by nobody's press but theirs.
+    app.card("alice", &confirmation("alice", 3));
+    // The first is over, and the second asks still.
+    let over = |nth: u8| {
+        let mut over = line(nth);
+        over["revision"] = 2.into();
+        over["state"] = "expired".into();
+        over
+    };
+    app.card("alice", &over(1));
+    assert_eq!(called(&mut app), []);
+    // That the one they had before them is over is said on a page of its
+    // own, which waits for no answer.
+    app.card("bob", &over(2));
+    assert_eq!(called(&mut app), [Some(Calls::Word)]);
+    // The next card is another again, and they answer it.
+    app.card("bob", &line(4));
+    assert_eq!(called(&mut app), [another]);
+    app.closes();
+    assert_eq!(called(&mut app), []);
+    app.verdict("allow_once");
+    app.answers("bob", "system.settle", &json!({"ok": {}}));
+    assert_eq!(called(&mut app), [None]);
+}
+
+#[test]
+fn a_person_is_called_for_a_page_that_comes_by_itself_while_no_card_asks() {
+    let mut app = App::live();
+    let called = |app: &mut App| std::mem::take(&mut app.called);
+    let word = Some(Calls::Word);
+    // Their device was removed from the home, and the list says so.
+    let (home, now) = (origin("alice"), app.now());
+    let socket = app.homes.homes[app.homes.at(&home).unwrap()].socket(Line::Device);
+    let why = Closed {
+        code: Close::StandingEnded.code(),
+        reason: String::new(),
+    };
+    let acts = app.homes.closed(&home, socket, Some(&why), now);
+    app.done(acts);
+    assert_eq!(app.shown["page"]["page"], "homes");
+    assert_eq!(called(&mut app), [word]);
+    let says = |app: &mut App| {
+        let acts = app.homes.says(Notice::NotFinished, now);
+        app.done(acts);
+    };
+    says(&mut app);
+    assert_eq!(called(&mut app), [word], "another behind it");
+    // While a card asks for an answer, that is what they are called for.
+    app.card("bob", &line(1));
+    says(&mut app);
+    assert_eq!(called(&mut app), [Some(Calls::Card)]);
+    for _ in 0..3 {
+        app.closes();
+    }
+    assert_eq!(app.shown["card"]["card"], card_id(1).to_string());
+    says(&mut app);
+    assert_eq!(called(&mut app), []);
+    app.verdict("allow_once");
+    app.answers("bob", "system.settle", &json!({"ok": {}}));
+    assert_eq!(
+        called(&mut app),
+        [word],
+        "what came behind the card is there"
+    );
+    app.closes();
+    assert_eq!(called(&mut app), [None]);
+}
+
+#[test]
+fn a_person_is_called_as_they_are_signed_out_before_a_window_goes_for_it() {
+    let mut app = App::live();
+    app.card("alice", &line(1));
+    app.called.clear();
+    let now = app.now();
+    let acts = app.homes.sign_out(now);
+    let of_note = |act: &Act| match act {
+        Act::Calls(what) => Some(format!("{what:?}")),
+        Act::DestroyMain { .. } => Some("the application goes".to_owned()),
+        _ => None,
+    };
+    let order: Vec<String> = acts.iter().filter_map(of_note).collect();
+    assert_eq!(order, ["None", "Some(SignedOut)", "the application goes"]);
+    app.done(acts);
+    // The page that asks them to sign in is there, and was not called for apart.
+    assert_eq!(app.shown["page"]["page"], "sign_in");
+    assert_eq!(app.called, [None, Some(Calls::SignedOut)]);
 }
 
 #[test]
@@ -2772,7 +2881,11 @@ fn a_main_window_that_cannot_be_made_is_given_up() {
         assert!(
             matches!(
                 last[..],
-                [Act::Unmade { webview: MAIN }, Act::CreateSystem { .. }]
+                [
+                    Act::Unmade { webview: MAIN },
+                    Act::Calls(Some(Calls::Word)),
+                    Act::CreateSystem { .. }
+                ]
             ),
             "{last:?}"
         );

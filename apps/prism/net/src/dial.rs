@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use hyper::Uri;
 use prism_host::by_link::ByLink;
-use prism_host::links::is_this_computer;
 use prism_host::prima::identity::grammar::Home;
+use prism_host::prima::net::is_this_computer;
 use prism_host::prima::task::BoxFuture;
 use prism_host::transport;
 use rustls::ClientConfig;

@@ -12,9 +12,9 @@
 use prima::device::wire::Admission;
 use prima::identity::grammar::Home;
 use prima::link::is_private_host;
+use prima::net::is_this_computer;
 
 use crate::by_link::{Link, NoLink};
-use crate::links::is_this_computer;
 
 /// The page a setup link opens, and the page an invitation does.
 const SETUP: &str = "/setup";

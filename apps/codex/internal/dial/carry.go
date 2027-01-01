@@ -33,9 +33,10 @@ import (
 //
 //	{"key":"…","link":"cyfr://link/1/…"}
 //
-// and is told in one line where that leads, or why nowhere:
+// and is told in one line where that leads and by which key the server's end
+// knows this installation, or why it leads nowhere:
 //
-//	{"home":"http://h-….localhost:4000","server":"<its public key>"}
+//	{"home":"http://h-….localhost:4000","own":"<public key>","server":"<public key>"}
 //	{"refused":"newer"}, or "link", "relay" or "key"
 //
 // From then on both speak HTTP/2, the app as the client. A CONNECT to the
@@ -61,6 +62,7 @@ type asked struct {
 
 type leads struct {
 	Home   string `json:"home"`
+	Own    string `json:"own"`
 	Server string `json:"server"`
 }
 
@@ -97,8 +99,8 @@ func carry(in io.ReadCloser, out io.WriteCloser, open func(link.Link, key.NodePr
 		return fmt.Errorf("%w: %s", ErrRefused, why)
 	}
 	defer d.Close()
-	public := l.Public()
-	if err := say(out, leads{Home: public.Address(l.Port), Server: public.String()}); err != nil {
+	public, own := l.Public(), link.Public(k.Public().Raw32())
+	if err := say(out, leads{Home: public.Address(l.Port), Own: own.String(), Server: public.String()}); err != nil {
 		return err
 	}
 	over := &pipe{Reader: from, Writer: out, in: in, out: out, over: make(chan struct{})}

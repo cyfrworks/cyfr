@@ -36,6 +36,7 @@ use prima::digest::Digest;
 use prima::identity::Identifier;
 use prima::identity::grammar::Home;
 use prima::link::is_private_host;
+use prima::net::is_this_computer;
 use prima::words::titled;
 
 use super::{Act, Enrolled, Homes, Unenrolled};
@@ -43,7 +44,6 @@ use crate::bridge::FormEnd;
 use crate::by_link::{ByLink, NoLink, TunnelKey, Unled};
 use crate::channel::Door;
 use crate::kept::{Client, Kept, KeptHome};
-use crate::links::is_this_computer;
 use crate::lock::DeviceState;
 use crate::outside::{Millis, Now};
 use crate::refusals::refused;
