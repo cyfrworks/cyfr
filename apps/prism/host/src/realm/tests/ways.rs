@@ -147,6 +147,22 @@ fn a_home_that_is_found_nowhere_is_told_of_once() {
     assert_eq!(app.went(), [ALICE, NEW]);
 }
 
+/// What stands before a home at one address tells it another: nothing is signed
+/// there, and the home is gone to another way.
+#[test]
+fn a_home_that_goes_by_another_address_at_one_way_is_found_by_the_next() {
+    let mut app = App::with_two_ways();
+    app.is_told(5, &[NEW], None);
+    app.doors.get_mut(ALICE).unwrap().goes_by = at("http://alice.example");
+    app.is_cut();
+    app.pass(STEP_MS);
+    assert_eq!(app.went(), [ALICE]);
+    assert!(!app.homes.surface.is_open());
+    app.pass(STEP_MS);
+    assert_eq!(app.went(), [NEW]);
+    assert_eq!(app.heard_by("alice").last().unwrap(), "session.unlock");
+}
+
 /// Who came by an address says by which key they would come by the link: once a
 /// link is told, and each time they come.
 #[test]

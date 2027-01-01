@@ -1740,6 +1740,31 @@ fn a_place_in_the_clear_is_this_computer_or_none() {
     }
 }
 
+/// Nobody is there for a way that the home alone told, where its person's own
+/// leads to this computer as well as to any other.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_way_that_a_home_told_is_not_gone_to_on_this_computer() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let home = Home::parse(&format!("https://127.0.0.1:{port}")).unwrap();
+    let app = App::opens();
+    let network = app.network.get().unwrap();
+    for (is_told, comes) in [(true, false), (false, true)] {
+        let route = Route::Address {
+            home: home.clone(),
+            is_told,
+        };
+        network.through(&home, &route);
+        let way = held(&network.0.homes)[home.as_str()].way.clone();
+        let dials = timeout(Duration::from_millis(500), way.place.dials(None));
+        let (came, _) = tokio::join!(
+            timeout(Duration::from_millis(500), listener.accept()),
+            dials
+        );
+        assert_eq!(came.is_ok(), comes, "told: {is_told}");
+    }
+}
+
 /// A home has nobody sent to this computer, to what its cable alone leads to, or
 /// to a cloud's own machine, by whichever name it tells. A name may lead into
 /// somebody's own house.

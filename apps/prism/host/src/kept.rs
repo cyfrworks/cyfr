@@ -515,6 +515,7 @@ mod tests {
                 "one home in two rows",
                 changed(&|it| {
                     let linked = it["homes"][2].clone();
+                    it["homes"][1]["ways"]["link"] = linked["link"].clone();
                     for name in ["link", "tunnel", "own", "home_key"] {
                         it["homes"][1][name] = linked[name].clone();
                     }
