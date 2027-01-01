@@ -232,6 +232,8 @@ impl LockWatch for FakeLockWatch {
 struct Seeds {
     own: Option<[u8; 32]>,
     pending: Option<[u8; 32]>,
+    /// The ones that were let go while it was locked.
+    left: Vec<[u8; 32]>,
     /// Whether the device's own is sealed by something that is not here.
     is_shut: bool,
 }
@@ -327,6 +329,20 @@ impl FakeHolder {
         Ok(held(&self.seeds))
     }
 
+    /// A key is nobody's, and is left where that is locked.
+    fn lets_go(&self, seed: [u8; 32]) -> Result<(), HolderError> {
+        let gone = self.open().map(drop);
+        if gone.is_err() {
+            held(&self.seeds).left.push(seed);
+        }
+        gone
+    }
+
+    /// How many keys are left that are nobody's, and could not be destroyed.
+    pub fn left(&self) -> usize {
+        held(&self.seeds).left.len()
+    }
+
     /// The public half of the device's own key.
     pub fn key(&self) -> PublicKey {
         public(&held(&self.seeds).own.expect("this holder has a key"))
@@ -365,7 +381,9 @@ impl Holder for FakeHolder {
 
     fn create_pending(&self, attempt: &Attempt) -> Result<PublicKey, HolderError> {
         let seed = *Digest::of(attempt.id.encoded().as_bytes()).as_bytes();
-        self.open()?.pending = Some(seed);
+        let mut seeds = self.open()?;
+        seeds.pending = Some(seed);
+        seeds.left.clear();
         Ok(public(&seed))
     }
 
@@ -377,17 +395,26 @@ impl Holder for FakeHolder {
     }
 
     fn destroy_pending(&self) -> Result<(), HolderError> {
-        let gone = self.open()?.pending.take();
-        gone.map(|_| ()).ok_or(HolderError::Absent)
+        let pending = held(&self.seeds).pending.take();
+        self.lets_go(pending.ok_or(HolderError::Absent)?)
     }
 
+    /// Whether there is one is known wherever it is locked away.
     fn destroy_device(&self) -> Result<(), HolderError> {
-        let gone = self.open()?.own.take();
-        gone.map(|_| ()).ok_or(HolderError::Absent)
+        held(&self.seeds).own.ok_or(HolderError::Absent)?;
+        self.open()?.own = None;
+        Ok(())
     }
 
     fn disown_device(&self) {
-        held(&self.seeds).own = None;
+        let own = held(&self.seeds).own.take();
+        let _ = own.map(|own| self.lets_go(own));
+    }
+
+    fn clears(&self) {
+        if let Ok(mut seeds) = self.open() {
+            seeds.left.clear();
+        }
     }
 
     /// Its person opens it at once.
@@ -420,6 +447,7 @@ pub fn following(holder: &Arc<FakeHolder>, signed_in: bool) -> SignIn {
         seq,
         head,
         signed_in,
+        taken: None,
     };
     SignIn::new(holder.clone(), directory(), Some(account))
 }
@@ -564,11 +592,22 @@ impl FakeLog {
     }
 
     fn append(&mut self, change: Change) {
+        self.append_at(1, change);
+    }
+
+    /// Every key of the account goes, by its recovery code, `at` that time.
+    pub fn replace(&mut self, at: u64) {
+        let recovery = vec![self.recovery.verifying_key().to_bytes()];
+        let keys = Vec::new();
+        self.append_at(at, Change::Recover { keys, recovery });
+    }
+
+    fn append_at(&mut self, at: u64, change: Change) {
         let kid = Digest::of(&self.recovery.verifying_key().to_bytes());
         let mut entry = Entry {
             prev: self.entries.last().map(Entry::hash),
             seq: self.entries.len() as u64,
-            at: 1,
+            at,
             signer: Signer::Recovery(kid),
             change,
             signature: None,

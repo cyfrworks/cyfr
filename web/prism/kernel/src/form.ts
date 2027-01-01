@@ -129,6 +129,11 @@ export class FormDialog {
     return this.status.textContent?.endsWith(GOES) === true;
   }
 
+  /** What stands in `field` its person typed in the page that this one takes the place of. */
+  typed(field: HTMLInputElement): void {
+    this.#open?.typed.add(field);
+  }
+
   /** Whether what its person typed would go with the form now, and they are not told so. */
   get untold(): boolean {
     return this.#isTyped() && !this.#isTold();

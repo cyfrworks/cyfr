@@ -43,6 +43,10 @@ pub struct Site {
     /// somebody else's. None is said of the tunnel's: the home knows itself what
     /// it is called there.
     pub hosts: Vec<(Ingress, Vec<String>)>,
+    /// The port that the proxy's listener is at. Whoever is at the computer itself
+    /// comes by the same one there, and an operator's proxy is given another to
+    /// go to (`apps/codex/internal/access/home.go`, `published`).
+    pub own_port: Option<u16>,
     /// The most connections each listener takes of one peer: behind a proxy,
     /// of everyone.
     pub of_a_peer: usize,
@@ -65,6 +69,22 @@ pub(crate) const ANOTHER_HOST: Refusal = Refusal::new(
     "There is no such CYFR here.",
 )
 .at(Stage::Surface);
+/// Said to whoever comes through a proxy that does not say by which scheme. It
+/// is for whoever runs that.
+pub(crate) const SCHEME_UNSAID: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("scheme_unsaid"),
+    "The proxy in front of this CYFR has to say once, in X-Forwarded-Proto, whether a browser came by http or https. CYFR answers nobody it brings without that. Whoever runs the proxy finds the lines for it in CYFR's README, under “Your own proxy”.",
+)
+.at(Stage::Surface);
+/// Said to whoever comes through a proxy that writes where it goes to as the host
+/// they asked for, as nginx does until it is told otherwise.
+pub(crate) const HOST_UNSAID: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("host_unsaid"),
+    "Nobody at CYFR's own computer comes by this port. If a proxy brought you, it does not pass on the Host that a browser asked for, and CYFR answers nobody it brings so: nginx needs “proxy_set_header Host $http_host”. CYFR's README has the lines under “Your own proxy”.",
+)
+.at(Stage::Surface);
 pub(crate) const ANOTHER_ORIGIN: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("another_origin"),
@@ -74,6 +94,16 @@ pub(crate) const ANOTHER_ORIGIN: Refusal = Refusal::new(
 
 const FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
 const FORWARDED_PROTO: HeaderName = HeaderName::from_static("x-forwarded-proto");
+
+/// The scheme that a proxy `said` a browser came by. Some call it by a
+/// WebSocket's own name where it came for one.
+fn scheme_of(said: &str) -> Option<&'static str> {
+    match said {
+        "https" | "wss" => Some("https"),
+        "http" | "ws" => Some("http"),
+        _ => None,
+    }
+}
 
 /// The one value of `name`, none where there is none, and an error where
 /// there are more or it is no text.
@@ -124,6 +154,13 @@ pub(crate) struct Reached {
 }
 
 impl Site {
+    /// Whether the proxy's listener has a name that an operator's proxy serves,
+    /// beside the computer's own.
+    fn is_behind_a_proxy(&self) -> bool {
+        let mut of_it = self.hosts.iter().filter(|(by, _)| *by == Ingress::Proxy);
+        of_it.any(|(_, names)| names.iter().any(|name| !is_this_computer(name)))
+    }
+
     /// Whether a request is the link service's own, for its control
     /// channel: it carries the link's secret once, and names no peer.
     pub(crate) fn is_link_service(&self, headers: &HeaderMap) -> bool {
@@ -132,54 +169,71 @@ impl Site {
         !headers.contains_key(LINK_PEER) && self.link_secret.as_ref().is_some_and(is_secret)
     }
 
-    /// Where a request that came in by `ingress` was made to, or none when
-    /// that is not a name of this home on that listener: the `own` one that it
-    /// has there, or one that it was told.
+    /// Where a request that came in by `ingress` was made to. It is another
+    /// host's where that is not a name of this home on that listener: the `own`
+    /// one that it has there, or one that it was told. At a name that a proxy
+    /// serves, the proxy has to say by which scheme: one that does not would
+    /// bring whoever writes the computer's own name there as if they sat at it.
     pub(crate) fn reached(
         &self,
         ingress: Ingress,
         own: Option<&str>,
         target: &Uri,
         headers: &HeaderMap,
-    ) -> Option<Reached> {
+    ) -> Result<Reached, Refusal> {
         // A target that names a host of its own would be a second one.
         if target.authority().is_some() {
-            return None;
+            return Err(ANOTHER_HOST);
         }
-        let host = only(headers, &HOST).ok()??.to_ascii_lowercase();
+        let host = only(headers, &HOST).ok().flatten().ok_or(ANOTHER_HOST)?;
+        let host = host.to_ascii_lowercase();
         let (name, port) = match host.split_once(':') {
             None => (host.as_str(), None),
             Some((name, port)) => (name, Some(port)),
         };
-        if port.is_some_and(|port| port.parse::<u16>().is_err()) {
-            return None;
-        }
+        let port = port.map(str::parse::<u16>).transpose();
+        let port = port.map_err(|_| ANOTHER_HOST)?;
         let told = || {
             let mut of_it = self.hosts.iter().filter(|(by, _)| *by == ingress);
             of_it.any(|(_, names)| names.iter().any(|it| it == name))
         };
-        own.map_or_else(told, |own| own == name).then_some(())?;
+        if !own.map_or_else(told, |own| own == name) {
+            return Err(ANOTHER_HOST);
+        }
         // Whoever is at the computer itself comes to its own names with nothing
-        // between. What a proxy passed on came from elsewhere, whatever name its
-        // sender wrote.
+        // between, and by the port that is its own there. What a proxy passed on
+        // came from elsewhere, whatever name its sender wrote, or the proxy itself.
         let is_passed_on =
             headers.contains_key(FORWARDED_FOR) || headers.contains_key(FORWARDED_PROTO);
-        if ingress == Ingress::Proxy && is_this_computer(name) && is_passed_on {
-            return None;
+        let is_proxied = ingress == Ingress::Proxy && !is_this_computer(name);
+        if ingress == Ingress::Proxy && !is_proxied {
+            let is_own = self.own_port == Some(port.unwrap_or(80));
+            if !is_own && self.is_behind_a_proxy() {
+                return Err(HOST_UNSAID);
+            }
+            if is_passed_on {
+                return Err(ANOTHER_HOST);
+            }
         }
         // The proxy in front of the home, and the hosting daemon, remove
         // whatever the outside said and say the scheme themselves, as they
         // say where a request is from. Nobody else is believed about it.
         let scheme = match ingress {
-            Ingress::Proxy | Ingress::HomeSocket => match only(headers, &FORWARDED_PROTO).ok()? {
-                None => None,
-                Some("https") => Some("https"),
-                Some("http") => Some("http"),
-                Some(_) => return None,
+            Ingress::Proxy | Ingress::HomeSocket => match only(headers, &FORWARDED_PROTO) {
+                Ok(None) if !is_proxied => None,
+                said => {
+                    let unsaid = if is_proxied {
+                        SCHEME_UNSAID
+                    } else {
+                        ANOTHER_HOST
+                    };
+                    let said = said.ok().flatten().and_then(scheme_of);
+                    Some(said.ok_or(unsaid)?)
+                }
             },
             Ingress::Loopback | Ingress::Tunnel => None,
         };
-        Some(Reached { host, scheme })
+        Ok(Reached { host, scheme })
     }
 }
 
@@ -356,6 +410,7 @@ mod tests {
         let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
         Site {
             of_a_peer: 512,
+            own_port: Some(4000),
             hosts: vec![
                 (Ingress::Loopback, names(&["localhost", "127.0.0.1"])),
                 (Ingress::HomeSocket, names(&["home.example"])),
@@ -397,7 +452,7 @@ mod tests {
         headers
     }
 
-    fn reached(ingress: Ingress, pairs: &[(&str, &str)]) -> Option<Reached> {
+    fn reached(ingress: Ingress, pairs: &[(&str, &str)]) -> Result<Reached, Refusal> {
         site().reached(ingress, None, &Uri::from_static("/"), &headers(pairs))
     }
 
@@ -449,7 +504,7 @@ mod tests {
             (HomeSocket, "home.example"),
             (HomeSocket, "home.example:8443"),
         ] {
-            assert!(reached(ingress, &[("host", host)]).is_some(), "{host}");
+            assert!(reached(ingress, &[("host", host)]).is_ok(), "{host}");
         }
         for (ingress, pairs) in [
             // A name some page had resolve to this machine.
@@ -479,7 +534,7 @@ mod tests {
                 ],
             ),
         ] {
-            assert_eq!(reached(ingress, &pairs), None, "{pairs:?}");
+            assert_eq!(reached(ingress, &pairs), Err(ANOTHER_HOST), "{pairs:?}");
         }
         // By the tunnel it is the one name that it has there, and no other of its
         // own, which stand for whoever is at the computer itself.
@@ -487,13 +542,14 @@ mod tests {
             let (at, host) = (Uri::from_static("/"), headers(&[("host", host)]));
             site().reached(Tunnel, Some("h-one.localhost"), &at, &host)
         };
-        assert!(by_link("h-one.localhost:4000").is_some());
+        assert!(by_link("h-one.localhost:4000").is_ok());
         for host in ["localhost:4000", "home.example", "h-two.localhost:4000"] {
-            assert_eq!(by_link(host), None, "{host}");
+            assert_eq!(by_link(host), Err(ANOTHER_HOST), "{host}");
         }
         let elsewhere = Uri::from_static("http://localhost/");
         let host = headers(&[("host", "localhost")]);
-        assert_eq!(site().reached(Loopback, None, &elsewhere, &host), None);
+        let at = site().reached(Loopback, None, &elsewhere, &host);
+        assert_eq!(at, Err(ANOTHER_HOST));
     }
 
     #[test]
@@ -540,11 +596,15 @@ mod tests {
             let says = |origin: &str| served.origin(&headers(&[("origin", origin)]));
             assert!(says(&format!("https://{host}")).is_ok());
             assert_eq!(says(&format!("http://{host}")), Err(ANOTHER_ORIGIN));
-            let plain = reached(ingress, &[("host", host)]).unwrap();
-            assert_eq!(plain.address(), format!("http://{host}"));
-            let none = [("host", host), ("x-forwarded-proto", "ftp")];
-            assert_eq!(reached(ingress, &none), None);
+            for (said, scheme) in [("http", "http"), ("wss", "https"), ("ws", "http")] {
+                let at = forwarded(ingress, host, said);
+                assert_eq!(at.address(), format!("{scheme}://{host}"));
+            }
         }
+        // By the home's socket come CYFR's own alone, which all say it, and no name
+        // of this computer's is served there.
+        let silent = reached(Ingress::HomeSocket, &[("host", "home.example")]);
+        assert_eq!(silent.unwrap().address(), "http://home.example");
         // Anyone on this machine can say so.
         let here = forwarded(Ingress::Loopback, "localhost", "https");
         assert_eq!(here.address(), "http://localhost");
@@ -553,7 +613,8 @@ mod tests {
     /// A home in a container is published on its machine's loopback and
     /// listens for a proxy, since nobody reaches the container's own. Whoever
     /// comes to it there by `localhost`, with nothing before it to say another
-    /// scheme, is at the same address as by a loopback listener.
+    /// scheme, is at the same address as by a loopback listener. With no proxy of an
+    /// operator's there that is so by any port, as one that they forward themselves.
     #[test]
     fn a_home_published_on_its_machine_is_at_its_machines_own_address() {
         let published = Site {
@@ -563,13 +624,13 @@ mod tests {
             )],
             ..site()
         };
-        for host in ["localhost:4000", "127.0.0.1:4000"] {
+        for host in ["localhost:4000", "127.0.0.1:4000", "localhost:5000"] {
             let said = headers(&[("host", host), ("origin", &format!("http://{host}"))]);
             let at = published.reached(Ingress::Proxy, None, &Uri::from_static("/"), &said);
             let at = at.unwrap();
             assert_eq!(at.address(), format!("http://{host}"));
             assert_eq!(at.origin(&said), Ok(Some(format!("http://{host}"))));
-            assert_eq!(Some(at), reached(Ingress::Loopback, &[("host", host)]));
+            assert_eq!(Ok(at), reached(Ingress::Loopback, &[("host", host)]));
         }
     }
 
@@ -597,25 +658,46 @@ mod tests {
             ("x-forwarded-for", "203.0.113.9"),
             ("x-forwarded-proto", "https"),
         );
-        for host in ["localhost", "LOCALHOST:4001", "127.0.0.1", "127.0.0.1:4001"] {
+        let (plain, empty) = (("x-forwarded-proto", "http"), ("x-forwarded-for", ""));
+        let passed_on = [
+            vec![from],
+            vec![scheme],
+            vec![from, scheme],
+            vec![plain],
+            vec![empty],
+        ];
+        for host in ["localhost:4000", "LOCALHOST:4000", "127.0.0.1:4000"] {
             let here = format!("http://{}", host.to_ascii_lowercase());
-            assert_eq!(at(host, &[]), Some(here), "{host}");
-            let plain = ("x-forwarded-proto", "http");
-            let empty = ("x-forwarded-for", "");
-            for said in [
-                vec![from],
-                vec![scheme],
-                vec![from, scheme],
-                vec![plain],
-                vec![empty],
-            ] {
-                assert_eq!(at(host, &said), None, "{host} {said:?}");
+            assert_eq!(at(host, &[]), Ok(here), "{host}");
+            for said in &passed_on {
+                assert_eq!(at(host, said), Err(ANOTHER_HOST), "{host} {said:?}");
+            }
+        }
+        // By another port it is the proxy that came, which writes where it goes to
+        // as the host, whatever else it says. Without one it is port 80.
+        for host in ["127.0.0.1:4001", "localhost:4001", "127.0.0.1", "localhost"] {
+            assert_eq!(at(host, &[]), Err(HOST_UNSAID), "{host}");
+            for said in &passed_on {
+                assert_eq!(at(host, said), Err(HOST_UNSAID), "{host} {said:?}");
             }
         }
         let public = "cyfr.example.com";
         let passed = at(public, &[from, scheme]);
-        assert_eq!(passed, Some(format!("https://{public}")));
-        assert_eq!(at(public, &[]), Some(format!("http://{public}")));
+        assert_eq!(passed, Ok(format!("https://{public}")));
+        // One that says nothing would bring them there all the same. So it serves
+        // nobody at the name it is for, until it says by which scheme they come.
+        let (other, empty) = (("x-forwarded-proto", "ftp"), ("x-forwarded-proto", ""));
+        for said in [
+            vec![],
+            vec![from],
+            vec![other],
+            vec![empty],
+            vec![scheme, scheme],
+            vec![("x-forwarded-proto", "https, https")],
+        ] {
+            assert_eq!(at(public, &said), Err(SCHEME_UNSAID), "{said:?}");
+        }
+        assert_eq!(at("evil.example", &[]), Err(ANOTHER_HOST));
     }
 
     /// What the home at `localhost:4000` finds presented, in the words of

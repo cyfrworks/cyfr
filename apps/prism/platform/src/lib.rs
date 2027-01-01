@@ -34,8 +34,6 @@ compile_error!("the device key has no store on this system");
 
 #[cfg(not(target_os = "linux"))]
 pub use later::later;
-#[cfg(any(target_os = "macos", windows))]
-pub use system::hold;
 /// The system's own notices, and on a Mac the number at the icon. On Linux
 /// both go over the bus that the window toolkit has.
 #[cfg(not(target_os = "linux"))]
@@ -49,6 +47,8 @@ pub use system::refuse;
 pub use system::{Shown, sees_keys, session_ends, shown, went_down};
 #[cfg(windows)]
 pub use system::{drawn, page_ends};
+#[cfg(any(target_os = "macos", windows))]
+pub use system::{hold, stands_alone};
 
 /// What the program is given of the device it runs on.
 pub struct Platform {

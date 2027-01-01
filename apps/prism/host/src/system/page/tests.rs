@@ -96,6 +96,7 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
         name: Some("alice".into()),
     };
     let start = |account| SignInPage::Start {
+        taken: None,
         accounts: "account.example".into(),
         passkey: false,
         account,
@@ -108,8 +109,10 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
         account: None,
         others: false,
         offered: false,
+        taken: None,
     };
     let beside = SignInPage::Start {
+        taken: None,
         accounts: "account.example".into(),
         passkey: false,
         account: None,

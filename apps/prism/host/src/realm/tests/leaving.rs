@@ -429,3 +429,35 @@ fn a_program_that_cannot_say_it_is_left() {
     }
     assert!(is_quit(&quits(&mut app)));
 }
+
+/// Whoever was asked before they quit is signed out meanwhile, since their
+/// account lists this device no more: what they wrote is gone, and nobody is asked
+/// about it. The same where that page waits behind another.
+#[test]
+fn nobody_is_asked_about_what_went_with_their_account() {
+    for is_behind in [false, true] {
+        let mut app = App::live();
+        app.homes.kept.account = app.homes.sign_in.account().cloned();
+        app.writes("unfinished");
+        app.quits();
+        assert_eq!(app.unsent(), says("quit", &["alice"]));
+        if is_behind {
+            let acts = app.homes.says_first(Notice::NotKept, app.now());
+            app.done(acts);
+        }
+        let log = FakeLog::new(1);
+        let read = Directory::Answered {
+            log: log.values(),
+            handle: Called::Held("alice".to_owned()),
+        };
+        let (now, mut acts) = (app.now(), Vec::new());
+        app.homes.check_account(now, &mut acts);
+        acts.extend(app.homes.account_read(&log.account(), &read, now));
+        app.done(acts);
+        assert!(!app.homes.is_signed_in());
+        if app.shown["page"]["page"] == "notice" {
+            app.closes();
+        }
+        assert_eq!(app.shown["page"]["page"], "sign_in", "{is_behind}");
+    }
+}

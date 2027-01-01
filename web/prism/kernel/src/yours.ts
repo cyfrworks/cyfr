@@ -20,19 +20,31 @@ import type { FromSurface, HomeRow, HostPage, LetsIn, Note, Submission } from ".
 type Homes = Extract<HostPage, { page: "homes" }>;
 type Act = Extract<Submission, { page: "homes" }>["act"];
 
-/** What was typed where a CYFR's link goes, beside so many CYFRs that were listed then: it stands there again as the host tells the page anew, but for a CYFR that came of it. */
+/** What is typed where a CYFR's link goes. It is one for all the pages that have a field for it, and each writes to it: so it stands there again as the host tells the page anew, until a CYFR comes of it or its person lets go of it. */
 export interface Pasted {
-  address?: HTMLInputElement;
+  /** The field that is there now. */
+  address?: HTMLInputElement | undefined;
+  /** How many CYFRs were listed beside it. */
   homes: number;
+  /** What stands in the field, as its person left it: the field itself is emptied as its page goes. */
   typed: string;
+  /** Its person typed in it, in this page or one before. */
+  isTheirs: boolean;
+  /** That CYFR is gone to. */
+  isGoing: boolean;
+  /** Where in it the keyboard was as the page was told anew, which goes on there. */
+  at?: [from: number, to: number] | undefined;
   /** The link that was pressed elsewhere and put there, which is put there once. */
-  offered?: string;
+  offered?: string | undefined;
   /** The list, and how far down it its person was: it is there again as the host tells the page anew, so that no other row comes under a press. */
-  list?: HTMLElement;
-  scrolled?: number;
+  list?: HTMLElement | undefined;
+  scrolled: number;
   /** The CYFR whose three dots got the keyboard back as Escape put its menu away: where the list is drawn anew at that, they have it there. */
-  dots?: string;
+  dots?: string | undefined;
 }
+
+/** Nothing typed yet, and nothing any more. */
+export const nothingPasted = (): Pasted => ({ homes: Infinity, typed: "", isTheirs: false, isGoing: false, scrolled: 0 });
 
 /** Whether what is done with one CYFR beside opening it stands open in `within`: nothing is drawn under it meanwhile. */
 export const menuOpen = (within: HTMLElement): boolean => [...within.querySelectorAll("details")].some((made) => made.getAttribute("class") === "manage" && made.getAttribute("open") !== null);
@@ -72,6 +84,9 @@ const USED_UP = "Couldn’t connect. The invitation may have been used. If you a
 const USED_UP_MORE = `${OWN_LINK} If you are new there, ask whoever invited you for a new link, or whether that CYFR is running.`;
 const NOT_BY_LINK = "It may not be running, or may let no new computers in by its link right now.";
 const NO_RELAY = "This computer can’t reach the service that link goes through. Check that it is online.";
+/** Of one that only its link leads to, and that has not let this computer in by its key: what it may be, and who can help. */
+const NO_PLACE = `Nothing answered by the private link. That CYFR may not be running, or it doesn’t know this computer. ${OWN_LINK}`;
+const NEW_KEY = "This computer has a new key. Confirm with your passkey, on this device, to let it in.";
 const NOT_IN = "It answered, but this computer did not get in this time.";
 /** What stands there shows by no key that it is the CYFR that is meant. A computer whose date is days off takes the right one for it too. */
 const NOT_ITS_KEY = "It didn’t show this CYFR’s key. If this computer’s date is wrong, put that right. If the CYFR was set up anew, remove it here and add it again.";
@@ -91,7 +106,7 @@ function noted(note: Note): [is: string, says: string | undefined, code: string 
 
 /** What came of it that the person of a CYFR that waits was to let this computer in by their passkey: one sentence, which is `waiting` before they pressed, and what stands under Details. The CYFR's own words are why it waits, or why it did not take what was signed. */
 function passkeyOf(note: Note, waiting: string): Pick<Said, "says" | "more"> {
-  const { says: why, passkey } = "waits" in note ? note.waits : { says: undefined, passkey: undefined };
+  const { says: why, new_key: newKey, passkey } = "waits" in note ? note.waits : { says: undefined, new_key: undefined, passkey: undefined };
   if (passkey && "opened" in passkey) return { says: passkey.opened.instead ? "This computer gave this app no passkey. Confirm in your browser, and it opens here by itself." : "Confirm in your browser. It opens here by itself." };
   if (passkey && "pressed" in passkey) return { says: "Waiting for its answer." };
   if (passkey && "signed" in passkey) return { says: "Confirmed with your passkey. Waiting for its answer." };
@@ -100,7 +115,7 @@ function passkeyOf(note: Note, waiting: string): Pick<Said, "says" | "more"> {
   if (passkey && "over" in passkey) return { says: "That took too long. Try again." };
   if (passkey && "other_account" in passkey) return { says: "That passkey is for another account. Use one of the account you’re signed in to here." };
   if (passkey && "refused" in passkey) return { says: "It wasn’t confirmed. Try again.", more: own(passkey.refused.says) };
-  return { says: waiting, more: own(why) };
+  return { says: newKey ? NEW_KEY : waiting, more: own(why) };
 }
 
 /** What came of their passkey at a CYFR that waits, by its name, where anything did. */
@@ -117,6 +132,7 @@ function ofRow(note: Note, byLink?: true): Said | undefined {
     waits: { ...passkeyOf(note, "Waiting for you to let this computer in."), does: { pressed: ["stop" as const], signed: [] }[cameOf(note) ?? ""] ?? ["confirm"] },
     later: { says: "Can’t let you in right now.", tries: true, more: own(says) },
     unreached: { says: "Couldn’t connect.", tries: true, more: NOT_RUNNING, away: true },
+    unplaced: { says: "Couldn’t connect. It may not know this computer.", tries: true, more: NO_PLACE },
     unrelayed: { says: "Couldn’t connect.", tries: true, more: NO_RELAY, away: true },
     not_this_time: { says: "Couldn’t get in.", tries: true, more: NOT_IN, away: true },
     untrusted: { says: "Certificate not trusted. Nothing is sent there.", tries: true },
@@ -160,6 +176,7 @@ function ofLinked(note: Note, invited?: true): Said | undefined {
   const adding: Record<string, Said> = {
     later: { says: "That CYFR can’t let you in right now.", tries: true, more: own(says) },
     unreached: invited ? { says: USED_UP, tries: true, more: USED_UP_MORE } : { says: "Couldn’t connect to that CYFR.", tries: true, more: NOT_BY_LINK },
+    unplaced: { says: "Couldn’t connect. That CYFR may not know this computer.", tries: true, more: NO_PLACE },
     unrelayed: { says: "Couldn’t connect to that CYFR.", tries: true, more: NO_RELAY },
     not_this_time: { says: "Couldn’t get in at that CYFR.", tries: true, more: NOT_IN },
     elsewhere: { says: "That CYFR says it is at another address.", tries: true, more: `It says that it is at ${says}, so this computer did not sign in there. Whoever runs it can put that right: its log says how.` },
@@ -235,15 +252,10 @@ function asked({ origin }: LetsIn): string {
 /** What is called `name` and is at `origin`, as every page names a CYFR. The address of one that is reached `byLink` says nothing to anybody but by its end, which tells it from the next, here and on the page where its person lets this computer in. Where it is stands in no `span`, as with `trouble`. */
 const named = (name: string, origin: string, byLink?: true) => [tiled(name, origin), el("span", { class: "meta" }, el("strong", {}, name), ...(hostOf(origin) === name ? [] : [el("small", { class: "host" }, byLink ? placeOf(origin) : hostOf(origin))]))];
 
-/**
- * Draws the page of a person's CYFRs in `form`, for the presentation `mine`, and answers what is typed where a link
- * goes, to stand there again in the page the host tells next.
- */
-export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: Mine, form: FormDialog, page: Homes, before: Pasted | undefined, shut: () => boolean = () => false): Pasted {
+/** Draws the page of a person's CYFRs in `form`, for the presentation `mine`, with what was `pasted` where a link goes: what they type there is written to that. */
+export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: Mine, form: FormDialog, page: Homes, pasted: Pasted, shut: () => boolean, again: () => void): void {
   const { guard, sends, goes, aside } = by;
   const does = (act: Act): Submission => ({ page: "homes", act });
-  // Whoever comes back from a page of one CYFR has the list as the host told it last.
-  const again = () => void (shut() || yours(by, mine, form, page, undefined, shut));
   const key = (label: string, act: Act, look = "") => {
     const made = goes(mine, form, label, does(act));
     if (look) made.setAttribute("class", look);
@@ -254,10 +266,13 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
   const signedIn = page.account && `Signed in as ${account(page.account.id, page.account.name)}`;
   /** Whoever signed in to an account that this app was not of sees the list before any of its CYFRs is gone to: none says how it stands yet. */
   const first = page.homes.some(({ state }) => state === undefined);
-  /** What was typed stays while the page becomes another one, but for a CYFR that came of it. */
-  const isNew = page.offered !== undefined && page.offered !== before?.offered;
-  const typed = isNew ? (page.offered ?? "") : before && (going || page.homes.length <= before.homes) && waits !== "waits" ? before.address?.value || before.typed : "";
-  const kept: Pasted = { homes: page.homes.length, typed, ...(page.offered === undefined ? {} : { offered: page.offered }) };
+  /** What was typed stays while the page becomes another one, but for a CYFR that came of it, or where another link is put there. */
+  const isNew = page.offered !== undefined && page.offered !== pasted.offered;
+  if (isNew || waits === "waits" || (!going && page.homes.length > pasted.homes)) Object.assign(pasted, { typed: page.offered !== undefined && isNew ? page.offered : "", isTheirs: false, at: undefined });
+  /** Where its person was in the page before this one: in its list, if it had one, and with the keyboard in its field. */
+  const { at, scrolled, dots: left } = pasted;
+  const wasList = pasted.list !== undefined;
+  Object.assign(pasted, { homes: page.homes.length, offered: page.offered, isGoing: going !== undefined, address: undefined, list: undefined, at: undefined, scrolled: 0, dots: undefined });
   /** Who is signed in, and the way out: with no CYFR yet no window has the menu that signs out. It is the last of the page, so that nothing stands between a link and the key that sends it. That line is there where nobody is signed in too: what closes the page stands at its end. */
   const last = (...parts: HTMLElement[]) => [el("p", { class: "foot" }, ...parts)];
   const foot = signedIn ? last(el("span", {}, signedIn), key("Sign out", { sign_out: {} }, "plain")) : last();
@@ -268,8 +283,16 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
   const ways = el("p", { class: "ways" }, "Don’t have one? ", key("Set up your own", { guide: {} }, "plain"));
   const address = (attributes: Record<string, string>, label: string) => {
     const field = line({ autocapitalize: "none", spellcheck: "false", "aria-label": label, ...attributes });
-    field.value = typed;
-    return field;
+    field.value = pasted.typed;
+    field.addEventListener("input", () => void Object.assign(pasted, { typed: field.value, isTheirs: true }));
+    return (pasted.address = field);
+  };
+  /** Its person goes on in the field that stands there now: with what they typed in it, which goes unsaid with the page, and with the keyboard where it was, but for what is typed for the system's own window. */
+  const resumes = (field: HTMLInputElement, isAt: boolean) => {
+    if (pasted.isTheirs) form.typed(field);
+    if (!at || !isAt || guard.lent) return;
+    field.focus({ preventScroll: true });
+    field.setSelectionRange(...at);
   };
 
   // The system asks for a passkey in a window over this one, which says nothing of what is signed: that is said here, in the words of the account's page, and above that window.
@@ -278,13 +301,13 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     mine.no = { t: "submit", submit: does({ stop: {} }) };
     const facts = el("dl", { class: "asked" }, el("dt", {}, "CYFR"), el("dd", linked ? {} : { class: "address" }, asked(page.confirms)), el("dt", {}, "Code"), el("dd", { class: "code" }, code));
     void form.ask(removed ? "Let this removed computer back in?" : "Let this computer in?", "", [facts, el("p", {}, "It can then read and do everything as you there, until you remove it."), key("Use your browser instead", { confirm: { home, in_browser: true } })], undefined, { closes: "Cancel", under: true });
-    return kept;
+    return;
   }
 
   // The keyring is locked, and nothing opens before it is not: the system's own window for it may have been put away, and a press asks for it again.
   if (!going && page.homes.some(({ state }) => state === "key_locked")) {
     void form.ask("Unlock your keyring", "Your keyring is locked. Your CYFRs open once it is unlocked.", [key("Unlock keyring", { unlock: {} }, "approve wide")], undefined, { face: "keyring", above: [medal("lock")], below: foot });
-    return kept;
+    return;
   }
 
   // It has this computer wait for its person: the page waits with it, and the host opens that CYFR once it is let in.
@@ -299,7 +322,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     const said = passkeyOf(going.note as Note, "Let this computer in with your passkey. It opens here then.");
     const chip = el("div", { class: "chip", role: "status" }, ...named(name, origin, byLink), spin("Waiting"));
     void form.ask("Waiting to be let in", "", [chip, ...(code ? [el("dl", { class: "listed" }, el("dt", {}, "This computer’s code"), el("dd", { class: "code" }, code))] : []), el("p", { class: "lead" }, said.says), ...(said.more ? [more(said.more)] : []), ...confirm, key("Cancel", { stop: {} }, "quiet wide")], undefined, { face: "waits", callsOff: true, below: foot });
-    return kept;
+    return;
   }
 
   // A CYFR is added: with none yet, as its person asks for that, by a link that was pressed elsewhere, or from the list, whose page is that CYFR's until it answers for good or its person lets go of it.
@@ -314,11 +337,11 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
       const busy = el("button", { type: "button", class: "approve", "aria-busy": "true", "aria-label": "Adding" }, spin());
       sent.disabled = busy.disabled = true;
       void form.ask("Add a CYFR", "Paste the link you were given.", [el("div", { class: "pasted" }, sent, busy), moving(), key("Cancel", { stop: {} }, "quiet")], undefined, { face: "add", callsOff: true, above: [aqua(), ...whom], below: [ways, ...out] });
-      return { ...kept, address: sent };
+      return;
     }
     const link = address({ required: "", placeholder: "https://…", ...(said ? { "aria-invalid": "true" } : {}) }, "Link");
     void form.ask("Add a CYFR", page.offered && !said ? "You opened a link to a CYFR. Add it if you know who sent it." : "Paste the link you were given.", [link], () => sends(mine, does({ add: { address: link.value.trim() } })), { face: "add", sends: "Add", closes: "Close", above: [aqua(), ...whom], below: [...(said ? [trouble(said)] : page.offered ? [] : [el("p", { class: "hint" }, IN_ALREADY)]), ...back, ways, ...out] });
-    return { ...kept, address: link };
+    return resumes(link, true);
   }
 
   const row = ({ home, name, origin, by_link: byLink, state, note, waiting, shown }: HomeRow) => {
@@ -331,7 +354,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     const others = press ? opens.slice(1) : opens;
     const called = line({ required: "", maxlength: "80", value: name, "aria-label": "Name" });
     const dots = el("summary", { "aria-label": `More for ${name}` }, stroke(DOTS, "2.8"));
-    if (before?.dots === home) back = dots;
+    if (left === home) back = dots;
     const menu = el("div", {},
       guard.button("Rename", () => aside(mine, form, again, `Rename ${quoted(name)}`, "", [called], () => does({ rename: { home, name: called.value.trim() } }), "Save", "Cancel")),
       guard.button("Remove", () => aside(mine, form, again, `Remove ${quoted(name)} from this app?`, "Nothing in it changes.", [more("It still lists this computer under Security. Remove it there too if you want it gone.")], () => does({ remove: { home } }), "Remove", "Keep")));
@@ -342,7 +365,8 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
       // Put away, the list is drawn as the host told it meanwhile: that one knows by now whose three dots had the keyboard.
       if (manage.getAttribute("open") === null) {
         shut();
-        return void delete kept.dots;
+        pasted.dots = undefined;
+        return;
       }
       // Where there is no room under its row, as at the last that is seen, it opens upward.
       const within = manage.parentElement?.parentElement?.getBoundingClientRect();
@@ -371,8 +395,10 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
   let back: HTMLElement | undefined;
   const list = el("div", { class: "cyfrs" }, ...page.homes.map(row));
   void form.ask("Your CYFRs", "", [list, link], () => sends(mine, does({ add: { address: link.value.trim() } })), { face: "list", sends: "Add", closes: "Close", reads: true, above: first ? whom : [], below: first ? out : foot });
-  // Its person is as far down the list as they were.
-  if (before?.scrolled) list.scrollTop = before.scrolled;
+  pasted.list = list;
+  // Its person is as far down the list as they were. Whoever comes to it from another page has not been at its field yet.
+  if (scrolled) list.scrollTop = scrolled;
+  resumes(link, wasList);
   back?.focus();
   /** Puts away whatever menu stands open, and answers which did. */
   const putAway = () => {
@@ -396,8 +422,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     event.preventDefault();
     event.stopPropagation();
     const home = menus.get(menu);
-    if (home !== undefined) kept.dots = home;
+    if (home !== undefined) pasted.dots = home;
     menu.querySelector<HTMLElement>("summary")?.focus();
   }, true);
-  return Object.assign(kept, { address: link, list });
 }

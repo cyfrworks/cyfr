@@ -7,9 +7,11 @@
 //!
 //! Each home is kept with the account it was added under. Whoever signs out
 //! sees none of theirs and finds them again, and another account begins with
-//! none. An account goes with all that is kept of it once its log lists the
-//! device no more, or its person says so. What a home calls this device is kept with the key it was given to:
-//! by another key the device is a new one there.
+//! none. An account goes with all that is kept of it where its person says so, and
+//! with nothing else: one whose log lists the device no more is signed out, and
+//! its homes are there once they sign in to it again. What a home calls this
+//! device is kept with the key it was given to: by another key the device is a new
+//! one there.
 //!
 //! A home that has let the device in is kept with its own key, by which it is
 //! known from then on (`whose`). One without that is a new one still: what such
@@ -103,6 +105,12 @@ impl KeptHome {
     fn client_by(&self, key: Option<Digest>) -> Option<&Id> {
         let client = self.client.as_ref().filter(|_| self.home_key.is_some())?;
         (key == Some(client.key)).then_some(&client.id)
+    }
+
+    /// The home lets the device of `key` in no more. What it called one by another
+    /// key stands until it has let this one in.
+    pub fn lets_out(&mut self, key: Option<Digest>) {
+        self.client.take_if(|it| Some(it.key) == key);
     }
 
     /// What is known of the home, for the device of `key`.
@@ -261,6 +269,9 @@ pub struct Kept {
     pub release: Option<Version>,
     /// Whether its person wants no notice of what is new, and no number of it.
     pub hushed: bool,
+    /// Whether the app came to be of this account and its person has opened none
+    /// of the homes yet that were kept for it. None is gone to before.
+    pub unopened: bool,
     homes: Vec<KeptHome>,
 }
 
@@ -276,7 +287,9 @@ impl Kept {
         fields.only(
             "kept",
             &["v", "homes"],
-            &["account", "pending", "begun", "shown", "release", "hushed"],
+            &[
+                "account", "pending", "begun", "shown", "release", "hushed", "unopened",
+            ],
         )?;
         fields.need("v", |it| (it.as_integer()? == VERSION).then_some(()))?;
         let mut kept = Self {
@@ -291,6 +304,7 @@ impl Kept {
             shown: fields.may("shown", |it| Home::parse(it.as_text()?))?,
             release: fields.may("release", |it| Version::parse(it.as_text()?).ok())?,
             hushed: fields.may("hushed", Value::as_bool)?.unwrap_or_default(),
+            unopened: fields.may("unopened", Value::as_bool)?.unwrap_or_default(),
             homes: Vec::new(),
         };
         for home in fields.need("homes", Value::as_list)? {
@@ -334,6 +348,9 @@ impl Kept {
         if self.hushed {
             members.insert("hushed".to_owned(), Value::Bool(true));
         }
+        if self.unopened {
+            members.insert("unopened".to_owned(), Value::Bool(true));
+        }
         json::write(&Value::Object(members))
     }
 
@@ -365,6 +382,13 @@ impl Kept {
         let mut homes = self.homes.iter();
         let kept = homes.find(|it| it.is_of(account, home));
         kept.is_some_and(|it| it.client_by(key).is_some())
+    }
+
+    /// Whether the home knew this device by another key than `key` last.
+    pub fn had_another_key(&self, account: &Identifier, home: &Home, key: Option<Digest>) -> bool {
+        let kept = self.homes.iter().find(|it| it.is_of(account, home));
+        let client = kept.and_then(|it| it.client.as_ref());
+        client.is_some_and(|it| Some(it.key) != key)
     }
 
     /// The tunnel key that this account has at the home of `key`.
@@ -399,6 +423,7 @@ impl Kept {
     pub fn leave_account(&mut self) {
         if let Some(account) = self.account.take() {
             self.begun.clear();
+            self.unopened = false;
             self.retain(|it| it.account != account.identifier);
         }
     }

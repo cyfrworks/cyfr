@@ -154,6 +154,17 @@ private let pressed: NSEvent.EventTypeMask = [
   }
 }()
 
+/// Has the window at the address `asking` belong to no other: AppKit takes one
+/// off the screen with the window it belongs to, and tells nobody. It is called on
+/// the main thread.
+@_cdecl("prism_window_stands_alone")
+func windowStandsAlone(_ asking: UInt) {
+  MainActor.assumeIsolated {
+    let window = NSApplication.shared.windows.first { address($0) == asking }
+    window.flatMap { $0.parent?.removeChildWindow($0) }
+  }
+}
+
 /// Has every window of the program's but the one at the address `asking` take no
 /// pointer and no key and have none of its own, or none of them where that is 0.
 /// It is called on the main thread.

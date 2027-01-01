@@ -32,7 +32,7 @@ mod screen;
 mod session;
 
 pub use clipboard::copy;
-pub use hold::hold;
+pub use hold::{hold, stands_alone};
 pub(crate) use later::calls_back;
 pub use passkey::passkeys;
 pub use presses::presses;

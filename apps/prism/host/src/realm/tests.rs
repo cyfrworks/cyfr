@@ -2055,6 +2055,7 @@ fn a_home_that_needs_its_person_first_leads_to_the_list() {
     app.homes.homes[at].note = Some(Note::Waits {
         says: "Let it in.".to_owned(),
         code: "1234".to_owned(),
+        new_key: false,
         passkey: None,
     });
     app.app(&host(1, "homes"));
@@ -3239,7 +3240,7 @@ fn a_home_that_ends_the_device_is_left_and_the_account_asked() {
     app.done(acts);
     assert_eq!(app.did(), ["read"]);
     reads(&mut app, &log);
-    assert_eq!(app.did(), ["destroy 1"]);
+    assert_eq!(app.did(), ["destroy 1", "remember false"]);
     assert_eq!(
         (app.left.as_slice(), app.holder.holds()),
         (&["bob".to_owned()][..], Holds::Nothing)
@@ -3705,7 +3706,7 @@ fn signing_out_ends_everything_and_asks_to_sign_in() {
     };
     acts.extend(app.homes.account_read(&log.account(), &directory, now));
     app.done(acts);
-    assert_eq!(app.did(), ["read", "destroy 1"]);
+    assert_eq!(app.did(), ["read", "destroy 1", "remember false"]);
     assert_eq!(app.holder.holds(), Holds::Nothing);
 }
 
@@ -4319,6 +4320,7 @@ mod carried;
 mod confirming;
 mod leaving;
 mod news;
+mod replaced;
 mod ways;
 fn version(text: &str) -> Version {
     Version::parse(text).unwrap()
@@ -4374,6 +4376,21 @@ fn an_update_is_asked_about_and_names_the_homes_as_they_say_their_release() {
     assert_eq!(app.update()["unknown"], json!([]));
     assert_eq!(app.update()["older"], json!(["alice", "bob"]));
     assert_eq!(app.did(), [""; 0], "nothing is done before the answer");
+}
+
+/// It stands before the page that asks them to sign in again.
+#[test]
+fn the_page_of_an_update_names_no_home_of_whoever_is_signed_out() {
+    let mut app = App::live();
+    app.hears_of("2.2.0");
+    assert_eq!(app.update()["older"], json!(["alice", "bob"]));
+    let now = app.now();
+    let acts = app.homes.sign_out(now);
+    app.done(acts);
+    let page = app.update();
+    for names in ["older", "unknown", "unsent"] {
+        assert_eq!(page[names], json!([]), "{names}");
+    }
 }
 
 #[test]

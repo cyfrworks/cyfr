@@ -187,6 +187,7 @@ async function run(keep, pictures) {
     "homes-asks-by-link": of("the same of one that is reached by a private link"),
     "homes-offered": of("a link that was pressed elsewhere, which stands in the field and is sent by nobody but its person"),
     "homes-notes": of("what there is to say of a home"),
+    "homes-new-key": of("the homes of somebody whose computer has a new key: one that knew it by another, and one where nobody answers by its link, which may not know it"),
   };
   for (const [name, page] of Object.entries(lists)) {
     await says({ t: "page", showing: { token: name, seq: 3, home: null }, page });
@@ -655,7 +656,7 @@ async function run(keep, pictures) {
   await says({ t: "page", showing: { token: "works", seq: 30, home: alice }, page: { page: "works" } });
   await arms("works");
   await picture("works");
-  await says({ t: "page", showing: { token: "done", seq: 31, home: alice }, page: { page: "form", form: "security", accounts: "accounts.example", done: { op: "invitation.create", args: { label: "Sam" }, title: "Invite Sam", ok: { invited: { code: "K7Q2M", expires_at: Date.UTC(2027, 0, 7) } } } } });
+  await says({ t: "page", showing: { token: "done", seq: 31, home: alice }, page: { page: "form", form: "security", accounts: "accounts.example", done: { op: "invitation.create", args: { label: "Sam" }, title: "Invite Sam", ok: { invited: { code: "K7Q2M", expires_at: Date.now() + 7 * 86_400_000 } } } } });
   await arms("done");
   await picture("invited");
   const { page: removed } = pages.find(({ page }) => page.done?.op === "pairing.remove");

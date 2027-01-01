@@ -238,6 +238,9 @@ export class FakeElement {
   offsetHeight = 0;
   getBoundingClientRect = () => ({ x: this.offsetLeft, y: this.offsetTop });
   scrollTop = 0;
+  /** Where the keyboard is in a field. */
+  selectionStart = 0;
+  selectionEnd = 0;
   #value: string | undefined;
   readonly #listeners = new Map<string, { run: Listener; once: boolean }[]>();
   readonly #document: FakeDocument;
@@ -245,6 +248,10 @@ export class FakeElement {
   constructor(document: FakeDocument, tagName: string) {
     this.#document = document;
     this.tagName = tagName;
+  }
+
+  setSelectionRange(from: number, to: number): void {
+    [this.selectionStart, this.selectionEnd] = [from, to];
   }
 
   removeAttribute(name: string): void {
