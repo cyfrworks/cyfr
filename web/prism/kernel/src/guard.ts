@@ -9,6 +9,9 @@ import { el } from "./dom.ts";
 /** Nothing that gives anything to anybody is pressed this soon after it is shown. */
 export const GUARD_MS = 400;
 
+/** How long the keys rest, once a window of the system's gave the keyboard back, before one is meant for what stands here. */
+export const REST_MS = 1_000;
+
 /** What a guard watches: the kernel's window, or what stands for one. */
 export interface Watched {
   addEventListener(type: string, heard: (event: Event) => void, capture?: boolean): void;
@@ -59,6 +62,11 @@ export type Waits = "all" | "guard" | "nothing";
  * click nothing, since the guard presses for them as they come up. A click
  * that says no pointer made it is what reads the page to its person, and
  * waits for the guard alone.
+ *
+ * Where the system asks its person something in a window of its own, as for
+ * their password, whatever they type is meant for that (`lends`). Its window
+ * may go while they type. So no key counts from then on, for nothing at all,
+ * until something else is shown here and the keys have rested (`back`).
  */
 export class Guard {
   #until = 0;
@@ -78,6 +86,10 @@ export class Guard {
   #writing: EventTarget | null | undefined;
   /** The window did not have the focus when the guard last looked. */
   #away = false;
+  /** Until when what is typed is meant for a window of the system's: for as long as that is there, and then until the keys have rested. */
+  #lent = 0;
+  /** The key that went down last is held, and repeats. */
+  #repeats = false;
   /** Hears whenever something begins to be held back, or the line comes to say who is signed in. That the guard's time is over is told to nobody. */
   shows: () => void = () => {};
   readonly #now: () => number;
@@ -106,8 +118,30 @@ export class Guard {
     this.shows();
   }
 
+  /** The system asks its person something in a window of its own: whatever is typed from here on is meant for that. */
+  lends(): void {
+    this.#lent = Infinity;
+    this.shows();
+  }
+
+  /** Something else is shown here since: what is typed is meant for it once the keys have rested. */
+  back(): void {
+    if (this.#lent === Infinity) this.#lent = this.#now() + REST_MS;
+    this.shows();
+  }
+
+  /** Whether what is typed now is meant for a window of the system's. Nothing here that a key would press or fill in has the focus as it is shown then. */
+  get lent(): boolean {
+    return this.#now() < this.#lent;
+  }
+
+  /** Whether the key that is down is held, and repeats: a browser closes a dialog at each repeat of Escape, and only the first is its person's. */
+  get repeats(): boolean {
+    return this.#repeats;
+  }
+
   get holds(): boolean {
-    return this.#awaits || this.#now() < this.#until;
+    return this.#awaits || this.#now() < this.#until || this.lent;
   }
 
   /** What is held back now, by what it waits for: a press of it does nothing yet. */
@@ -142,6 +176,15 @@ export class Guard {
     };
     page.addEventListener("keydown", (event) => {
       const { key, code, repeat, target, isComposing, keyCode, metaKey } = event as KeyboardEvent;
+      this.#repeats = repeat;
+      if (this.lent) {
+        // It is typed for the system's window: nothing here hears of it, and the keys have not rested.
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        this.#lent = Math.max(this.#lent, this.#now() + REST_MS);
+        this.#press = this.#up = this.#writing = undefined;
+        return this.shows();
+      }
       // A key that belongs to a way of writing, as Enter that takes a word of it, is that way's own, and no press. Some browsers send the form it is in all the same: that is held back until the key is up.
       if (isComposing || keyCode === 229) return void ((code || key).endsWith("Enter") && (this.#writing = target));
       // Enter on a list to choose from is that list's, to open it or to choose in it. A browser that sends the form with it presses nothing.
@@ -162,6 +205,7 @@ export class Guard {
     }, true);
     page.addEventListener("keyup", (event) => {
       const { key, code, target } = event as KeyboardEvent;
+      this.#repeats = false;
       const press = this.#press;
       // Enter that opened a list comes up in that list, and not here: whatever key comes up next says that the list is done with.
       if ((code || key).endsWith("Enter") || listed()) this.#writing = undefined;

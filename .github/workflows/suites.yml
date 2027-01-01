@@ -380,7 +380,9 @@ jobs:
       matrix:
         include:
           # Apple silicon, the only Mac CYFR is for.
+          # The newest macOS, and the one before, which many still have.
           - { system: macOS, runner: macos-latest }
+          - { system: macOS 15, runner: macos-15 }
           - { system: Windows on amd64, runner: windows-latest }
           - { system: Windows on arm64, runner: windows-11-arm }
     runs-on: ${{ matrix.runner }}
@@ -1543,20 +1545,33 @@ jobs:
           node-version: 26
           package-manager-cache: false
 
-      - name: Set up Prism's packages
-        run: npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
+      - name: Set up the Go release that cyfr-dial is compiled by
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache: false
 
-      - name: Compile the app
-        run: cargo build --manifest-path apps/prism/Cargo.toml --locked -p prism
+      - name: Set up Prism's packages, and what packs the app
+        run: |
+          set -euo pipefail
+          npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
+          npm ci --prefix apps/prism/package --ignore-scripts --no-audit --no-fund
+          scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends appstream desktop-file-utils dpkg-dev rpm
+
+      - name: Compile the app's package, and the two that the proof has beside it
+        run: tests/prism-app-proof/packages.sh --debug packages ours taken older
 
       - *home-image-here
       - *home-candidate
       - *locus-bins-here
 
-      - name: Test the app at a desktop
-        run: tests/prism-app-proof/slice.sh "$RUNNER_TEMP/pictures"
+      # Ubuntu keeps user namespaces from a program in a container, by which the
+      # engine shuts its pages in.
+      - name: Test the package at a desktop
+        run: |
+          sudo sysctl --quiet kernel.apparmor_restrict_unprivileged_userns=0
+          node tests/prism-app-proof/proof.mjs packages/ours.deb packages "$RUNNER_TEMP/pictures" --x11
         env:
-          PRISM_APP: apps/prism/target/debug/prism
           RELEASE_BOOT_IMAGE: cyfr:ci
 
       - name: Set the pictures aside

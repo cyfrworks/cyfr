@@ -1,5 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=CYFR
-Exec=/usr/local/bin/prism %u
-MimeType=x-scheme-handler/run.cyfr.app;

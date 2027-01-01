@@ -27,6 +27,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -675,7 +676,11 @@ func (e *Transfers) takesIn(ctx context.Context, t *under, row store.Transfer) e
 		}
 		var anew *homes.Had
 		if row.KID == "" {
-			anew = &homes.Had{Node: row.From, Opening: 1}
+			had, err := e.had(ctx, row)
+			if err != nil {
+				return err
+			}
+			anew = &had
 		}
 		key, err := e.Homes.Prepare(ctx, row.Home, row.ID, anew)
 		if err != nil {
@@ -845,15 +850,8 @@ func (e *Transfers) imports(ctx context.Context, t *under, row store.Transfer, h
 	if !is {
 		return fmt.Errorf("the other node says that the home does not come, and the home's claim, by opening %d, that it does. What was sent is of opening %d, and is not what the claim offers: it is of an earlier transfer", claim.Generation, sealed.Generation)
 	}
-	generation, err := e.Homes.Import(ctx, row.Home, row.ID, sealed.Bundle)
-	if err != nil {
+	if err := e.takesKeys(ctx, row, sealed); err != nil {
 		return err
-	}
-	if generation < handed.Generation {
-		return fmt.Errorf("the teller's files are of opening %d, and the last one of the other node was %d", generation, handed.Generation)
-	}
-	if _, err := e.Witness.Keep(row.Home, handed.mark()); err != nil {
-		return fmt.Errorf("how far the home had come is not written down here: %w", err)
 	}
 	// What the home keeps at other nodes is this one's to have deleted from here on.
 	if err := e.Book.Takes(ctx, row.Home, row.From, handed.Generation, said); err != nil {
@@ -862,6 +860,22 @@ func (e *Transfers) imports(ctx context.Context, t *under, row store.Transfer, h
 	next := row
 	next.State, next.Predecessor = store.TransferHandedOff, handed.Generation
 	return e.is(t, next, e.Rows.MoveTransfer)
+}
+
+// takesKeys has the teller here have what came sealed, and this node's witness before that how far the home
+// had come by then: hostd.db knows it wherever the teller has the one, also in a backup of that moment.
+func (e *Transfers) takesKeys(ctx context.Context, row store.Transfer, sealed *said) error {
+	if _, err := e.Witness.Keep(row.Home, sealed.mark()); err != nil {
+		return fmt.Errorf("how far the home had come is not written down here: %w", err)
+	}
+	generation, err := e.Homes.Import(ctx, row.Home, row.ID, sealed.Bundle)
+	if err != nil {
+		return err
+	}
+	if generation < sealed.Generation {
+		return fmt.Errorf("the teller's files are of opening %d, and the last one of the other node was %d", generation, sealed.Generation)
+	}
+	return nil
 }
 
 // leaves takes away what was made here of a home that does not come after all, as the other
@@ -892,18 +906,15 @@ func (e *Transfers) leaves(ctx context.Context, t *under, row store.Transfer, ov
 
 // withdraws takes away what was made here of a home that does not come. over is what the other node
 // said as it had the home stay, if that is known: it has the home by that, if it says by which
-// opening, and else it is asked (Has). What was sent to the key that was made here is there for as
-// long as nobody has the home stay, and opens by that key alone. Sealed to another key, it is no
-// reason to keep this one.
+// opening, and else it is asked (Has).
 func (e *Transfers) withdraws(ctx context.Context, t *under, row store.Transfer, over *said) error {
-	had := homes.Had{Node: row.From, Opening: max(row.Predecessor, 1)}
-	if row.KID != "" {
-		var err error
-		if had.Sent, err = e.wasSent(ctx, row); err != nil {
-			return err
-		}
+	had, err := e.had(ctx, row)
+	if err != nil {
+		return err
 	}
-	had.Said = over != nil && over.Generation >= had.Opening && row.Restored == 0
+	if over != nil && row.Restored == 0 {
+		had.Said = over.Generation
+	}
 	if err := e.Homes.Withdraw(ctx, row.Home, had); err != nil {
 		return err
 	}
@@ -915,15 +926,31 @@ func (e *Transfers) withdraws(ctx context.Context, t *under, row store.Transfer,
 	return e.is(t, next, e.Rows.MoveTransfer)
 }
 
-// wasSent is whether something is there that the key opens which was made here. What another key is
-// named for is not. Whoever is not heard here may have sealed it to this one.
-func (e *Transfers) wasSent(ctx context.Context, row store.Transfer) (bool, error) {
+// had is who has a home that was to come here, by which opening at the least, and whether anything was sent
+// that the key opens which was made here: that is there for as long as nobody has the home stay, and opens by
+// that key alone. It is of the opening that the other node signed as it sent it. What another key is named for
+// is no reason to keep this one. Whoever is not heard here may have sealed it to this one, and a row that
+// does not know which key was made here is no word that it was another.
+func (e *Transfers) had(ctx context.Context, row store.Transfer) (homes.Had, error) {
+	had := homes.Had{Node: row.From, Opening: max(row.Predecessor, 1)}
 	sent, err := e.box.Kept.Read(ctx, row.ID, bundle)
-	if err != nil || sent == nil {
-		return false, err
+	if err != nil {
+		return had, err
+	}
+	if sent == nil {
+		had.Unsent = true
+		return had, nil
 	}
 	sealed, err := e.hears(ctx, row, bundle)
-	return sealed == nil || sealed.KID == row.KID, err
+	if err != nil || sealed == nil {
+		return had, err
+	}
+	if row.KID != "" && sealed.KID != row.KID {
+		had.Unsent = true
+		return had, nil
+	}
+	had.Opening = max(had.Opening, sealed.Generation)
+	return had, nil
 }
 
 // stops has a home not come to this node, whatever the other one does. That one may be handing
@@ -1285,6 +1312,24 @@ const (
 	Taken    = "is open here again, in the place of the node that has it by its claim, which was not heard. That machine must not come back with this home: where it does, the home stays shut there"
 )
 
+// owned is what an operator is told of a home that is this node's and barred. none is why its teller has
+// nothing here to serve by, or nil.
+func owned(none error) string {
+	cut := new(homes.CutOff)
+	switch {
+	case none == nil:
+		return IsBarred
+	case errors.As(none, &cut):
+		return "is this node's, and is barred. " + upper(cut.Error())
+	case errors.Is(none, homes.ErrKeyless):
+		return Keyless
+	}
+	return Unread
+}
+
+// upper is the text with a first letter that begins a sentence.
+func upper(text string) string { return strings.ToUpper(text[:1]) + text[1:] }
+
 // Abandon has nothing come of a transfer, by either node's operator, and is what becomes of the
 // home. On the node that it was to leave the home is that one's as it was, closed. Once it was
 // handed over it is had back only from a node that is gone, or that has nothing of it (regains).
@@ -1521,17 +1566,26 @@ type Listed struct {
 	Why string
 }
 
-// List is every transfer there is and was, the oldest first.
+// List is every transfer there is and was, the oldest first. One that is done says why where it left the
+// home barred here, for as long as that is so.
 func (e *Transfers) List() ([]Listed, error) {
 	all, err := List(e.Rows)
 	if err != nil {
 		return nil, err
 	}
+	rows, err := e.Rows.Homes()
+	if err != nil {
+		return nil, err
+	}
+	barred := map[string]bool{}
+	for _, row := range rows {
+		barred[row.ID] = row.State == store.Barred
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for i, one := range all {
 		// By the state that was read, which may be another by now.
-		if one.State == store.TransferAbandoned {
+		if one.State == store.TransferAbandoned || one.State == store.TransferDone && barred[one.Home] {
 			all[i].Why = e.lately[one.ID]
 		} else if one.State == store.TransferDone {
 			continue

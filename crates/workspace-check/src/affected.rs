@@ -392,6 +392,7 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
         false,
         &[
             "apps/prism/host/",
+            "apps/prism/package/linux/",
             "apps/prism/platform/proof/linux/",
             "apps/prism/shell/",
             "tests/prism-app-proof/",

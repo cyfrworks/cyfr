@@ -16,6 +16,8 @@ export interface Answers {
   sign(card: Card): string | undefined;
   /** Whether `card` is asked in the place of one its person signed. */
   isAgain(card: Card): boolean;
+  /** Whether what its person filled in to a form goes with `card`. */
+  isFilled(card: Card): boolean;
   /** Whether a card is open, and how many wait, that one among them. Never what one says. */
   state(open: boolean, waiting: number): void;
   guard: Guard;
@@ -129,7 +131,7 @@ export class SystemLayer {
     const { card: shown } = this.#asked;
     if (!anew && shown?.card === first.card && shown.revision === first.revision) return;
     // One whose call waits in this very tab is not set aside: its person has just asked for it here, and Cancel takes them back to what they asked it from.
-    this.#asked.show(first, { again: this.#answers.isAgain(first), aside: !this.#answers.own(first) });
+    this.#asked.show(first, { again: this.#answers.isAgain(first), aside: !this.#answers.own(first), filled: this.#answers.isFilled(first) });
   }
 
   async #answer(card: Card, verdict: Verdict): Promise<void> {

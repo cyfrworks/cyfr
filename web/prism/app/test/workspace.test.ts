@@ -29,7 +29,7 @@ const day = Math.floor(Date.now() / 86_400_000);
 /** The workspace in a window `width` wide, over a kernel that answers as the stub's roster does. */
 async function opened(width = 1200, answers: Record<string, unknown> = {}, draft?: string, refused?: Json, first: Json = {}, stands: Home["state"] = "live") {
   const body = page();
-  Object.assign(globalThis, { innerWidth: width, ResizeObserver: class { observe() {} disconnect() {} } });
+  Object.assign(globalThis, { innerWidth: width, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
   const posted: Json[] = [];
   const threads = [{ id: THREAD, kind: "daily", day, title: "", archived: false, at: 1 }, { id: THREAD.replace("8798", "8799"), kind: "workspace", title: "Move the blog", archived: false, at: 1 }, { id: THREAD.replace("8798", "8797"), kind: "crew", member: "Ada", title: "Words", archived: false, at: 1 }];
   let epoch = 1;
@@ -249,6 +249,21 @@ test("a token that was made and whose answer was lost with the connection is on 
   on.home("live");
   await on.turns();
   assert.ok(on.body.textContent.includes("my script"));
+});
+
+test("what is put in Files from a thread is put there once, however often that page is read anew", async () => {
+  const large = { name: "large.jpg", media: "image/jpeg", size: 344_065, bytes: new ArrayBuffer(344_065) };
+  const on = await opened(1200, { "file.list": { files: { files: [] } }, "file.write": { written: { revision: 1 } }, pick: { picked: [large] } });
+  await on.press("Attach files");
+  await on.press("Put it in Files");
+  await on.turns();
+  const written = () => on.posted.filter(({ op }) => op === "file.write").length;
+  assert.deepEqual([on.heading(), written()], ["Files", 2], "in two pieces");
+  on.home("lost");
+  await on.turns();
+  on.home("live");
+  await on.turns();
+  assert.deepEqual([on.heading(), written()], ["Files", 2]);
 });
 
 test("a page that is read anew keeps its person where they had scrolled to, and where the keyboard is it is not made anew", async () => {
@@ -748,6 +763,32 @@ test("the composer restores the host draft, writes edits and clears a sent draft
   assert.equal(composer.value, "a longer draft");
   await press("Send");
   assert.deepEqual([composer.value, drafts().at(-1), asked("message.send")], ["", "", [{ thread: THREAD, body: "a longer draft" }]]);
+});
+
+test("on a computer that is let in no more nothing its person wrote or read is shown or kept, and let in again they are where they were", async () => {
+  const at = await opened(1200, { "message.send": refusal("slow_down", "Not now.") }, held([THREAD, "kept by the host"]));
+  const [main, strip, list] = [at.body.classed("page")[0] as Page, at.body.classed("strip")[0] as Page, at.body.classed("threads")[0] as Page];
+  const composer = () => at.body.classed("composer")[0]?.tagged("textarea")[0] as Page;
+  const drafts = () => at.posted.filter(({ t }) => t === "draft").map(({ draft }) => draft);
+  // One that did not go is in the box again, and is written on.
+  await at.press("Send");
+  await at.turns();
+  assert.equal(composer().value, "kept by the host");
+  composer().value = "kept by the host, and half a line";
+  composer().dispatch("input");
+  assert.equal(drafts().at(-1), held([THREAD, "kept by the host, and half a line"]));
+  at.home("signed_out");
+  await at.turns();
+  assert.deepEqual([main.children, drafts().at(-1), list.inert, (globalThis.document.body as unknown as Page).hasAttribute("data-out")], [[], "", true, true]);
+  assert.doesNotMatch(at.body.textContent.replace(strip.textContent, ""), /kept by the host|half a line|Today/);
+  // What a host hands over of before is not taken up there, and is let go of at the host too.
+  at.home("signed_out", { draft: held([THREAD, "of before"]) });
+  assert.deepEqual([main.children, drafts().at(-1)], [[], ""]);
+  // Let in again, they are on the page they were on, which is as new.
+  at.home("live", { epoch: 2 });
+  await at.turns();
+  assert.deepEqual([at.heading(), composer().value, list.inert, (globalThis.document.body as unknown as Page).hasAttribute("data-out")], ["Today", "", false, false]);
+  assert.doesNotMatch(at.body.textContent, /kept by the host|half a line|of before/);
 });
 
 test("an acknowledgement clears the sent draft after the composer was closed", async () => {
@@ -1525,12 +1566,19 @@ test("a thread that was read is shown as it was by a page that opens it out of r
   at.home("live");
   await at.turns();
   message(THREAD, "for whoever is let in");
-  for (const [state, shown] of [["locked", 1], ["signed_out", 0], ["lost", 0]] as const) {
-    await open("Move the blog");
-    at.home(state);
-    await open("Today");
-    assert.deepEqual(shows("for whoever is let in"), [shown], state);
-  }
+  await open("Move the blog");
+  at.home("locked");
+  await open("Today");
+  assert.deepEqual(shows("for whoever is let in"), [1]);
+  // Let in no more, there is no page at all, and none is opened. Out of reach after that, what was read before is not shown either.
+  at.home("signed_out");
+  assert.deepEqual([at.body.classed("said"), (at.body.classed("page")[0] as Page).children], [[], []]);
+  at.home("live", { epoch: 3 });
+  await at.turns();
+  await open("Move the blog");
+  at.home("lost");
+  await open("Today");
+  assert.deepEqual(shows("for whoever is let in"), [0]);
 });
 
 test("a shared thread says how it goes with what was asked there of one's Aqua alone, and is the way to where that is answered, until its person goes there or sends another thing", async (t) => {

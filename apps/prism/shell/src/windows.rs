@@ -17,6 +17,8 @@ use tauri::{
     WindowEvent,
 };
 
+#[cfg(target_os = "linux")]
+use crate::popups;
 use crate::shell::held;
 use crate::{Shell, refuse};
 
@@ -250,8 +252,7 @@ pub fn make<R: Resource>(
         _ => Ok(()),
     });
     if is_told.is_err() {
-        // WebView2 alone can refuse. None stays open whose engine does as a
-        // page says.
+        // None stays open whose engine does as a page says.
         let _ = window.destroy();
     } else if is_away {
         let _ = window.minimize();
@@ -268,6 +269,11 @@ pub(crate) fn happened(app: &AppHandle, label: &str, event: &WindowEvent) {
     match event {
         // By now the window's label is free for the next.
         WindowEvent::Destroyed => shell.destroyed(label),
+        // What its person typed goes with the host's window, and they were not
+        // told so: it stays, and says that first.
+        WindowEvent::CloseRequested { api, .. } if label == SYSTEM && shell.leaves(label) => {
+            api.prevent_close();
+        }
         // Closing the application's window quits. So does closing the host's
         // where there is no other; over the application it only puts off what
         // is asked.
@@ -364,6 +370,7 @@ fn covering(app: &AppHandle, window: &tauri::WebviewWindow) -> tauri::Result<()>
             Some(false.to_value())
         });
     }
+    popups::keeps_closed(&window);
     Ok(())
 }
 
@@ -416,7 +423,8 @@ pub(crate) fn front(app: &AppHandle, press: Option<String>) {
 /// window is modal to the program: GTK ends the program where a window is
 /// disabled while its page has one open to choose a day in. On macOS the
 /// framework disables a window by a sheet, which lies over the system window
-/// too and takes its presses, so every window but the system's is held.
+/// too and takes its presses, so every window but the system's is held. What
+/// the application has open beside its window, a list or a menu, goes on each.
 pub fn arrange(app: &AppHandle) {
     let system = app.get_webview_window(SYSTEM);
     let main = app.get_webview_window(MAIN);
@@ -425,6 +433,7 @@ pub fn arrange(app: &AppHandle) {
     #[cfg(target_os = "linux")]
     if let Some(asking) = system.as_ref().and_then(|it| it.gtk_window().ok()) {
         use gtk::prelude::GtkWindowExt as _;
+        popups::close(&asking);
         asking.set_modal(true);
     }
     let Some(main) = main else {
