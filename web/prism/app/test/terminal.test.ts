@@ -14,7 +14,7 @@ import { following } from "../src/following.ts";
 import { type Drawing, type Pressed, type Row, Screen } from "../src/screen.ts";
 import { heard, terminal } from "../src/terminal.ts";
 import { ILL, grok, login, opencode } from "./menus.ts";
-import { Page, page } from "./page.ts";
+import { Page, page, scrolled } from "./page.ts";
 
 const moment = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 const SIZE = { columns: 80, rows: 24 };
@@ -220,7 +220,7 @@ test("whoever scrolls up in a log is left where they read, and follows its end a
     high += 20 * lines;
     follow.grows();
   };
-  const scrolls = (to: number) => ((log.scrollTop = to), log.dispatch("scroll"));
+  const scrolls = (to: number) => ((log.scrollTop = to), scrolled(log));
   /** Whether it follows: what is written next is in sight then. */
   const follows = () => {
     writes();

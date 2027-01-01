@@ -20,7 +20,7 @@ import { asRead, begun } from "../../shared/src/names.ts";
 import { ME, OTHER_PERSON, reads } from "../../kernel/test/stub-roster.ts";
 import { FakeKernel, given, refusal } from "./home.ts";
 import { batch, later, view } from "./canvas.ts";
-import { type Page, comesToFront, happens, page, settle, painted } from "./page.ts";
+import { type Page, comesToFront, happens, page, scrolled, settle, painted } from "./page.ts";
 
 type Json = Record<string, any>;
 const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
@@ -2484,6 +2484,29 @@ test("a shared thread that is begun here stands in the one list, beside a person
   assert.ok(list.button("Move the blog"));
 });
 
+test("Enter in the title begins the thread, as New thread does, and what is typed next is its first message", async () => {
+  const turns = async () => {
+    for (let turn = 0; turn < 8; turn++) await settle();
+  };
+  for (const key of ["Enter", "New thread"]) {
+    const { body, press, heading, asked } = await opened();
+    const list = body.classed("threads")[0] as Page;
+    const [[kind], [title]] = [list.tagged("select"), list.tagged("input")] as [[Page], [Page]];
+    kind.value = "shared";
+    title.value = "Plans";
+    if (key === "Enter") {
+      // Enter that takes a word of a way of writing is that way's own, and one that is held was pressed before.
+      for (const other of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }]) title.dispatch("keydown", { key, ...other });
+      await turns();
+      assert.deepEqual(asked("shared_thread.create"), []);
+      title.dispatch("keydown", { key });
+      await turns();
+    } else await press(key, list);
+    assert.deepEqual([asked("shared_thread.create"), heading()], [[{ title: "Plans" }], "Plans"]);
+    assert.equal((document.activeElement as unknown as Page).getAttribute("aria-label"), "Message", key);
+  }
+});
+
 test("a thread is begun with whoever is chosen by name: several who are seated as it is made, or one alone", async () => {
   const [bob, eve] = ["usr_01a09fee-045b-770b-b745-a62792bb8790", "usr_01a09fee-045b-770b-b745-a62792bb8791"];
   const paired = SHARED.replace(/.$/, "9");
@@ -3273,7 +3296,7 @@ test("what is behind the canvas, under the list of threads, or below what their 
   await at.press("Show messages");
   assert.deepEqual(at.told(), []);
   Object.assign(said, { scrollTop: 600 });
-  said.dispatch("scroll");
+  scrolled(said);
   await at.turns();
   assert.deepEqual(at.told(), [{ thread: SHARED, seq: 1 }]);
 });
@@ -3290,7 +3313,7 @@ test("a thread with something unread that is out of sight in the list has a sign
   let shown: unknown;
   Object.defineProperty(garden, "offsetHeight", { value: 40 });
   Object.assign(garden, { offsetTop: 400, scrollIntoView: (how: unknown) => void (shown = how) });
-  const scrolls = (to: number) => (Object.assign(groups, { scrollHeight: 600, clientHeight: 200, scrollTop: to }), groups.dispatch("scroll"));
+  const scrolls = (to: number) => (Object.assign(groups, { scrollHeight: 600, clientHeight: 200, scrollTop: to }), scrolled(groups));
   // At the top the list goes on below, where the unread one is.
   scrolls(0);
   assert.deepEqual(says(), [[false, true], [true, false]]);
@@ -3308,7 +3331,7 @@ test("a thread with something unread that is out of sight in the list has a sign
   assert.deepEqual(says(), [[true, false], [false, true]]);
   // A list that fits says nothing at either edge.
   Object.assign(groups, { scrollHeight: 200, clientHeight: 200, scrollTop: 0 });
-  groups.dispatch("scroll");
+  scrolled(groups);
   assert.deepEqual(says(), [[false, true], [false, true]]);
 });
 

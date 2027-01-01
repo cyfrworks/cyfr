@@ -36,7 +36,7 @@ import { fixtureDigest, fixtureId, idAt } from "../../test/fixture-names.ts";
 import { type Choice, titled } from "../../shared/src/names.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { later } from "./canvas.ts";
-import { Page, comesToFront, happens, page, painted, settle } from "./page.ts";
+import { Page, comesToFront, happens, page, painted, scrolled, settle } from "./page.ts";
 
 /** What came for a terminal stands on its screen by now, which is fetched with the first. */
 const onScreen = () => new Promise((resolve) => setTimeout(resolve, 150));
@@ -3724,6 +3724,7 @@ test("whatever turns a question away does so from the first press on, and what i
     ["the button scrolled elsewhere", (made) => {
       made.rect = { ...made.rect, y: made.rect.y - 40 };
       happens("scroll");
+      painted();
     }],
     ["something else", (made) => made.dispatch("blur")],
     ["Escape", (made) => made.dispatch("keydown", { key: "Escape" })],
@@ -3741,6 +3742,7 @@ test("whatever turns a question away does so from the first press on, and what i
     await press();
     // A scroll that was over before the press is told of after it, and moves the button no more.
     happens("scroll");
+    painted();
     assert.deepEqual(note(), ["Counting…"], how);
     turns(made);
     found();
@@ -5412,7 +5414,7 @@ test("whoever reads further up is shown their own message as it is sent, and wha
   Object.assign(said, { scrollHeight: 900, clientHeight: 300 });
   for (const scrollTop of [600, 0]) {
     said.scrollTop = scrollTop;
-    said.dispatch("scroll");
+    scrolled(said);
   }
   assert.equal(below.hidden, true, "nothing came since the end was in view");
   says("m2", 2, OTHER_PERSON);
@@ -5428,10 +5430,10 @@ test("whoever reads further up is shown their own message as it is sent, and wha
   assert.deepEqual([kernel.asked("message.send").length, said.scrollTop], [1, 900]);
   // At the end nothing is below. What another says after one's own came leaves the view alone once more.
   Object.assign(said, { scrollTop: 600 });
-  said.dispatch("scroll");
+  scrolled(said);
   assert.equal(below.hidden, true);
   Object.assign(said, { scrollTop: 0 });
-  said.dispatch("scroll");
+  scrolled(said);
   says("m4", 4, OTHER_PERSON);
   await shown(view);
   assert.deepEqual([said.scrollTop, below.hidden], [0, false]);
@@ -5458,7 +5460,7 @@ async function laidOut() {
   for (const seq of [1, 2, 3]) await says(seq, 200);
   const line = () => said.children.at(-1) as Page;
   /** Its reader scrolls, or the browser says that the thread was. */
-  const scrolls = (to = top) => ((said.scrollTop = to), said.dispatch("scroll"));
+  const scrolls = (to = top) => ((said.scrollTop = to), scrolled(said));
   /** Something in a line gets its height, which the browser tells before it draws it. */
   const grows = (by: number, tells = true) => ((tall += by), tells && line().dispatch("resized"));
   return { view, made, said, says, scrolls, grows, line, isAtEnd: () => top === tall - said.clientHeight, below: made.classed("said-below")[0] as Page, at: () => top };
