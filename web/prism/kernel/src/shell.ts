@@ -281,7 +281,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     isAgain: ({ card }) => confirmations.isAgain(card),
     isFilled: ({ card }) => confirmations.isFilled(card),
     own: ({ card }) => confirmations.holds(card),
-    answered: ({ card }) => confirmations.answers(card),
+    signed: ({ card }) => confirmations.settles(card),
     over(card) {
       const [title, sentence] = howEnded(card);
       status.textContent = `${card.title}: ${title}.${sentence && ` ${sentence}`}`;

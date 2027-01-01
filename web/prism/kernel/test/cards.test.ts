@@ -106,7 +106,7 @@ function layered(...malformedCalls: string[]) {
     isAgain: ({ card }) => confirmations.isAgain(card),
     isFilled: ({ card }) => confirmations.isFilled(card),
     own: ({ card }) => confirmations.holds(card),
-    answered: ({ card }) => confirmations.answers(card),
+    signed: ({ card }) => confirmations.settles(card),
     over: (card) => void over.push(howEnded(card).join(" ")),
     shown() {},
     later: (count, until) => void asides.push([count, until]),
@@ -1091,6 +1091,97 @@ test("nothing is kept of what was ended: no order of keys, buttons and windows m
   assert.deepEqual(asked(), ["allow_once"]);
 });
 
+/** A card that stands, a list to choose from and some words beside it, and the ways its person presses its answer. */
+function besideList() {
+  const its = layered();
+  const { layer, button, home, hand, page, document } = its;
+  const [list, words] = ["select", "p"].map((tag) => document.createElement(tag)) as [FakeElement, FakeElement];
+  layer.take(line);
+  const answer = button("Allow once");
+  /** The mouse goes down on the answer and comes up, where the browser says so of its pointer too, or of the mouse alone. */
+  const answers = (isTold = true) => {
+    if (isTold) hand.down(answer);
+    else hand.moves(answer, 1);
+    hand.mouse(answer);
+    hand.up(answer);
+  };
+  const opens = () => (hand.moves(list), hand.down(list), hand.mouse(list));
+  return { ...its, page, list, words, answer, answers, opens, asked: () => home.sent.filter(({ t }) => t === "call").length };
+}
+
+test("the press after a list that the system showed is a press, whatever the browser says of how that one ended", () => {
+  const ways: [string, (its: ReturnType<typeof besideList>) => void][] = [
+    ["nobody hears that the pointer came up, and it goes down again", ({ opens, answers }) => (opens(), answers())],
+    ["WebKit: it moves with nothing held, and then the mouse alone goes down", ({ opens, answers, hand, words }) => (opens(), hand.moves(words), answers(false))],
+    ["the same, where it did not move in between", ({ opens, answers }) => (opens(), answers(false))],
+    ["the same, after a list in the application's frame, of which nothing was heard here", ({ answers, hand, words }) => (hand.moves(words), answers(false))],
+    ["it comes up in the page", ({ opens, answers, hand, list }) => (opens(), hand.off(list), answers())],
+    ["a menu that the second button opened, over anything", ({ answers, hand, words }) => (hand.down(words, 1, 2), hand.mouse(words, 2), answers())],
+    ["a key, once the list has closed", ({ opens, hand, words, answer }) => (opens(), hand.moves(words), hand.enter(answer), hand.release(answer, "Enter"))],
+    ["a finger, once the list has closed", ({ opens, hand, words, answer }) => (opens(), hand.moves(words), hand.down(answer, 10), hand.up(answer, 10))],
+  ];
+  for (const [how, does] of ways) {
+    const its = besideList();
+    its.wait(GUARD_MS);
+    does(its);
+    assert.equal(its.asked(), 1, how);
+  }
+});
+
+test("a mouse that its browser tells of without a pointer is held back as any press is", () => {
+  const { hand, guard, document, page, wait, list, words, answer, answers, asked } = besideList();
+  hand.moves(words);
+  hand.moves(answer, 1);
+  hand.mouse(answer);
+  wait(GUARD_MS);
+  hand.up(answer);
+  assert.equal(asked(), 0, "it began before the card could be answered");
+  for (const [what, holds, lets] of [
+    ["a finger on the list", () => hand.down(list, 10), () => hand.off(list, 10)],
+    ["a finger on the answer", () => hand.down(answer, 10), () => hand.off(answer, 10)],
+    ["Enter on the answer", () => hand.enter(answer), () => hand.release(answer, "Enter")],
+  ] as [string, () => void, () => void][])
+    for (const isTold of [true, false]) {
+      holds();
+      answers(isTold);
+      lets();
+      answer.dispatch("click", { pointerId: 10, detail: 1 });
+      assert.equal(asked(), 0, `${what} is held: two things at once are no press`);
+    }
+  // The browser says of the mouse what a finger did, once that is up: it is the finger's press, and the only one.
+  hand.down(list, 10);
+  hand.off(list, 10);
+  hand.mouse(answer);
+  hand.up(answer);
+  assert.equal(asked(), 0);
+  // A second button beside the first.
+  hand.down(answer);
+  hand.mouse(answer);
+  page.dispatch("mousedown", { target: answer, button: 2, buttons: 3 });
+  hand.up(answer);
+  assert.equal(asked(), 0);
+  // The mouse goes down while a finger is held, and the finger comes up first.
+  hand.down(answer, 10);
+  hand.moves(answer, 1);
+  hand.mouse(answer);
+  hand.up(answer, 10);
+  hand.up(answer);
+  assert.equal(asked(), 0);
+  // The middle button follows a link, and not where it goes down beside the left one.
+  let followed = 0;
+  const link = guard.on(document.createElement("a") as unknown as HTMLElement, () => void followed++, "nothing") as unknown as FakeElement;
+  const middle = (isBeside: boolean) => {
+    if (isBeside) (hand.down(link), hand.mouse(link));
+    else hand.down(link, 1, 1);
+    hand.mouse(link, 1, isBeside ? 5 : 4);
+    hand.up(link, 1, 1);
+    return followed;
+  };
+  assert.deepEqual([middle(true), middle(false)], [0, 1]);
+  answers(false);
+  assert.equal(asked(), 1, "and alone it is one");
+});
+
 test("a pointer's click is the press of the pointer that came up, by the button that went down, and of no other that is there", () => {
   const { layer, button, home, wait, hand, page, window } = layered();
   const asked = () => home.sent.filter(({ t }) => t === "call").map(({ args }) => args.verdict);
@@ -1599,5 +1690,53 @@ test("a deadline that is no time there is says none, in a card and of one that w
     button("Later").click();
     assert.deepEqual(asides.at(-1), [1, undefined]);
     layer.clear(true);
+  }
+});
+
+test("a card whose answer here the home refused is said to be too late once its time is over", async () => {
+  const { layer, over, button, home, wait, dialog } = layered();
+  layer.take(ask);
+  wait(GUARD_MS);
+  button("Deny").click();
+  const call = home.sent.at(-1) as Json;
+  assert.equal(call.op, "system.settle");
+  home.say({ t: "ret", id: call.id, refusal: { class: "unavailable", reason: "busy", message: "Not now.", stage: "handler" } });
+  await settle();
+  assert.equal(dialog.open, true);
+  assert.match(dialog.textContent, /Not now/);
+  layer.take({ ...ask, revision: 2, state: "expired", verdicts: [] });
+  assert.equal(dialog.open, false);
+  assert.match(over.join(" "), /Too late to answer/);
+});
+
+test("what a card came to is what the home recorded, said once it has answered the press that was made here", async () => {
+  const { layer, over, button, home, wait, dialog } = layered();
+  layer.take(ask);
+  wait(GUARD_MS);
+  button("Deny").click();
+  const call = home.sent.at(-1) as Json;
+  assert.equal(call.args.verdict, "deny");
+  layer.take({ ...ask, revision: 2, state: "settled", verdict: "allow_once", verdicts: [], answered_on: { kind: "device", name: "Kitchen" } });
+  home.say({ t: "ret", id: call.id, refusal: { class: "conflict", reason: "card_settled", message: "This card was already answered: Allow once.", stage: "handler" } });
+  await settle();
+  assert.equal(dialog.open, false);
+  assert.match(over.join(" "), /Kitchen/);
+});
+
+test("nothing is said of how a card ended that was ended by the answer here, in whatever order the home says so", async () => {
+  const taken = { ok: { settled: { card: ask.card } } };
+  const lost = { refusal: { class: "unavailable", reason: "out_of_reach", message: "Your CYFR is out of reach.", stage: "surface" } };
+  for (const [order, answer] of [["first", taken], ["last", taken], ["last", lost]] as const) {
+    const { layer, over, button, home, wait } = layered();
+    layer.take(ask);
+    wait(GUARD_MS);
+    button("Deny").click();
+    const { id } = home.sent.at(-1) as Json;
+    const ends = () => void layer.take({ ...ask, revision: 2, state: "settled", verdict: "deny", verdicts: [], answered_on: { kind: "browser", name: "home.example" } });
+    if (order === "last") ends();
+    home.say({ t: "ret", id, ...answer });
+    await settle();
+    if (order === "first") ends();
+    assert.deepEqual(over, [], `${order}, ${Object.keys(answer)}`);
   }
 });

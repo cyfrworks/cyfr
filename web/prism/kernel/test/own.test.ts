@@ -724,3 +724,21 @@ test("the keyboard stays at its key as the page is read again, also where that i
   await reads();
   isAt(made.page);
 });
+
+test("what its person always allowed on another computer stands on the page once it is back in reach", async () => {
+  let current: Json[] = [];
+  const { page, home, answer, cuts, returns } = await shown({}, () => true, ({ op }) =>
+    op === "system.answers" ? { answers: { answers: current, more: false } } : undefined);
+  const nothing = () => page.textContent.includes("Nothing: you are asked each time.");
+  assert.equal(nothing(), true);
+  cuts();
+  // The person chose Always allow on their other computer during the gap.
+  current = [...ANSWERS];
+  returns();
+  const { id } = home.sent.find(({ t, stream }) => t === "sub" && stream === "session.changes") as Json;
+  home.say({ t: "ev", id, seq: 1, data: { resync: {} } });
+  home.say({ t: "ev", id, seq: 2, data: { item: { refresh: true, data: {} } } });
+  await answer();
+  assert.equal(nothing(), false);
+  assert.match(page.textContent, /always allowed: /);
+});
