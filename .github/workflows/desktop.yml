@@ -16,7 +16,9 @@ name: Desktop app
 # every dependency's build script and macro does: it has no secret, and hands on
 # the unsigned app, and beside it two that only the fourth has a use for. The
 # second has the signing secrets: it takes that app by its digest, runs nothing
-# of it, and gives them to Apple's own tools. The third has neither, and holds
+# of it, and gives them to Apple's own tools. Before the first one compiles for a
+# Mac, `mac-key` has said by the same tools who signs, since an app that nobody
+# can sign is not worth its compile. The third has neither, and holds
 # the package to what a person's machine asks of it. Nor has the fourth, which
 # holds that same package to its wall, its lock and an update
 # (tests/prism-app-proof), at homes that `homes` makes once for every system. For
@@ -43,7 +45,7 @@ on:
         required: true
       APPLE_CERTIFICATE_PASSWORD:
         required: true
-      APPLE_SIGNING_IDENTITY:
+      APPLE_PROVISIONING_PROFILE:
         required: true
       APPLE_TEAM_ID:
         required: true
@@ -222,10 +224,32 @@ jobs:
           compression-level: 0
           retention-days: ${{ env.KEPT_DAYS }}
 
+  # Before the app is compiled, so that none is that nobody can sign. It has the
+  # certificate, and runs nothing but what signs by it later.
+  mac-key:
+    name: Who signs the app for macOS
+    needs: web
+    if: needs.web.outputs.macos != '[]' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+    environment: signing
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the certificate and the profile that the app gets
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_PROVISIONING_PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
+        run: apps/prism/package/mac/package.sh key
+
   mac-compile:
     name: The app for macOS, compiled
-    needs: [web, dial]
-    if: needs.web.outputs.macos != '[]'
+    needs: [web, dial, mac-key]
+    # What a branch holds is never signed, and nobody is asked there who would.
+    if: ${{ !failure() && !cancelled() && needs.web.outputs.macos != '[]' }}
     # Apple silicon, the only Mac CYFR is for.
     runs-on: macos-26
     timeout-minutes: 45
@@ -336,7 +360,7 @@ jobs:
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_PROVISIONING_PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}

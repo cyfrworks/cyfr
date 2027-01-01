@@ -3,11 +3,15 @@
 # Copyright 2026 CYFR Works Inc.
 """What passkeys.py takes for Apple's word, on any machine."""
 
+import base64
 import datetime
+import hashlib
 import json
+import os
 import pathlib
 import plistlib
 import re
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -24,14 +28,50 @@ WANT = {
 }
 
 
+NOW = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+WHO = "Ada Lovelace & Søn 100%"
+
+
+def made(days, who=WHO):
+    """A certificate that ends in so many days, with its key beside it, as PEM."""
+    with tempfile.TemporaryDirectory() as folder:
+        conf, key, one = (pathlib.Path(folder, name) for name in ("conf", "key", "one"))
+        conf.write_text(f"[req]\ndistinguished_name=of\nprompt=no\nutf8=yes\nstring_mask=utf8only\n[of]\nCN=Developer ID Application: {who} (ABCDE12345)\nOU=ABCDE12345\nO={who}\nC=US\n")
+        ends = (NOW + datetime.timedelta(days=days)).strftime("%Y%m%d%H%M%SZ")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-config", conf,
+                        "-keyout", key, "-out", one, "-not_before", "20200101000000Z", "-not_after", ends], check=True, capture_output=True)
+        return one.read_bytes(), key.read_bytes()
+
+
+def der(one):
+    return ssl.PEM_cert_to_DER_cert(one.decode())
+
+
+def known(one):
+    return hashlib.sha1(der(one)).hexdigest().upper()
+
+
+(OLD, KEY), (NEW, _) = made(20), made(400)
+
+
 def profile(given=(), **more):
     return {
+        "TeamName": WHO,
         "ProvisionsAllDevices": True,
         "ExpirationDate": datetime.datetime(2040, 1, 1),
-        "DeveloperCertificates": [b"one", b"other"],
+        "DeveloperCertificates": [der(NEW)],
         "Entitlements": {**WANT, DOMAINS: ["*"], **dict(given)},
         **more,
     }
+
+
+def sealed(held):
+    """It as Apple hands it out, in an envelope that somebody signed."""
+    with tempfile.TemporaryDirectory() as folder:
+        one, key = pathlib.Path(folder, "one"), pathlib.Path(folder, "key")
+        one.write_bytes(OLD), key.write_bytes(KEY)
+        return subprocess.run(["openssl", "smime", "-sign", "-nodetach", "-binary", "-outform", "DER", "-signer", one, "-inkey", key],
+                              input=plistlib.dumps(held), check=True, capture_output=True).stdout
 
 
 class Passkeys(unittest.TestCase):
@@ -40,13 +80,14 @@ class Passkeys(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.at = pathlib.Path(scratch.name)
 
-    def asks(self, what, *files, of=()):
+    def asks(self, what, *files, of=(), **env):
         paths = []
         for nth, held in enumerate(files):
             path = self.at / str(nth)
             path.write_bytes(held if isinstance(held, bytes) else plistlib.dumps(held))
             paths.append(str(path))
-        ran = subprocess.run([sys.executable, "-I", HERE / "passkeys.py", what, *paths, *of], capture_output=True)
+        ran = subprocess.run([sys.executable, "-I", HERE / "passkeys.py", what, *paths, *of], capture_output=True,
+                             env={"PATH": os.environ["PATH"], **env})
         return ran.returncode, ran.stdout, ran.stderr.decode()
 
     def test_an_app_is_given_the_one_site_and_its_own_name(self):
@@ -69,9 +110,70 @@ class Passkeys(unittest.TestCase):
         nothing = {name: held for name, held in profile().items() if name != "Entitlements"}
         self.assertEqual(self.asks("given", nothing)[0], 1)
 
-    def test_it_is_for_what_its_own_certificates_signed(self):
-        self.assertEqual(self.asks("signer", profile(), b"other")[0], 0)
-        self.assertIn("does not name", self.asks("signer", profile(), b"third")[2])
+    def test_it_reads_as_apple_hands_it_out(self):
+        status, said, why = self.asks("given", sealed(profile()))
+        self.assertEqual((status, plistlib.loads(said)), (0, WANT), why)
+
+    def test_the_app_is_signed_by_the_certificate_its_profile_is_for(self):
+        for held, at_hand in ((NEW, [NEW]), (OLD + NEW, [OLD, NEW]), (NEW + OLD, [NEW, OLD])):
+            status, said, why = self.asks("signer", profile(), held, of=map(known, at_hand))
+            self.assertEqual((status, said.decode().strip()), (0, known(NEW)), why)
+
+    def test_what_nobody_could_sign_is_refused(self):
+        both = [der(OLD), der(NEW)]
+        for why, (its, held, at_hand) in {
+            f"is for the certificate {known(NEW)}, and the one that is stored is {known(OLD)}": (profile(), OLD, [OLD]),
+            "that is stored is none": (profile(), b"", []),
+            "for 2 certificates that are stored": (profile(DeveloperCertificates=both), OLD + NEW, [OLD, NEW]),
+            "its key is not there": (profile(), NEW, []),
+            "for the app ABCDE12345.com.cyfrworks.cyfr": (profile({"com.apple.application-identifier": "ABCDE12345.com.cyfrworks.cyfr"}), NEW, [NEW]),
+        }.items():
+            status, said, told = self.asks("signer", its, held, of=map(known, at_hand))
+            self.assertEqual((status, said), (1, b""), why)
+            self.assertIn(why, told)
+
+    def test_what_ran_out_signs_nothing(self):
+        over, _ = made(-1)
+        status, _, told = self.asks("signer", profile(DeveloperCertificates=[der(over)]), over)
+        self.assertEqual(status, 1)
+        self.assertIn(f"the certificate that signs the app for macOS ran out on {NOW - datetime.timedelta(days=1):%Y-%m-%d}", told)
+
+    def test_a_release_is_signed_by_nothing_that_soon_runs_out(self):
+        soon = {"the certificate that signs the app for macOS": profile(DeveloperCertificates=[der(OLD)]),
+                "the profile": profile(ExpirationDate=(NOW + datetime.timedelta(days=20)).replace(microsecond=0))}
+        for what, its in soon.items():
+            held = OLD if what != "the profile" else NEW
+            for release in ("true", "false"):
+                for asked in (lambda **env: self.asks("signer", its, held, of=[known(held)], **env),
+                              lambda **env: self.asks("lasts", APPLE_PROVISIONING_PROFILE=base64.b64encode(sealed(its)).decode(), **env)):
+                    status, _, told = asked(FOR_RELEASE=release)
+                    self.assertEqual(status, int(release == "true"), told)
+                    if release == "true":
+                        self.assertIn(f"{what} runs out on {NOW + datetime.timedelta(days=20):%Y-%m-%d}, and a release is signed by nothing that has less than 30 days", told)
+                        self.assertIn("At developer.apple.com", told)
+        self.assertEqual(self.asks("lasts", FOR_RELEASE="true", APPLE_PROVISIONING_PROFILE=base64.b64encode(sealed(profile())).decode())[0], 0)
+
+    def test_a_release_without_a_profile_is_refused(self):
+        for stored in ({}, {"APPLE_PROVISIONING_PROFILE": ""}, {"APPLE_PROVISIONING_PROFILE": "%%%"}, {"APPLE_PROVISIONING_PROFILE": "bm90aGluZw=="}):
+            status, _, told = self.asks("lasts", FOR_RELEASE="true", **stored)
+            self.assertEqual((status, told), (1, "refused: APPLE_PROVISIONING_PROFILE is no profile in base64\n"))
+
+    def test_a_runs_log_says_nothing_of_whose_they_are(self):
+        want = {WHO, f"Developer ID Application: {WHO} (ABCDE12345)"}
+        for files in ([NEW], [der(NEW)], [OLD + NEW], [sealed(profile())], [profile(DeveloperCertificates=[])]):
+            status, said, why = self.asks("hides", *files, GITHUB_ACTIONS="true")
+            hidden = {line.removeprefix("::add-mask::").replace("%25", "%") for line in said.decode().splitlines()}
+            self.assertEqual((status, hidden), (0, want if b"" not in files and files != [profile(DeveloperCertificates=[])] else {WHO}), why)
+        # Anywhere else this would be what says it.
+        self.assertEqual(self.asks("hides", NEW), (0, b"", ""))
+
+    def test_no_refusal_says_whose_they_are(self):
+        name = WHO.split()[0]
+        for asked in (self.asks("signer", profile(), OLD, of=[known(OLD)]), self.asks("signer", profile(), OLD + NEW),
+                      self.asks("has", {}, profile(), of=["ABCDE12345"]), self.asks("has", WANT, profile(), of=["OTHER12345"]),
+                      self.asks("signer", profile(DeveloperCertificates=[der(OLD)]), OLD, of=[known(OLD)], FOR_RELEASE="true")):
+            self.assertEqual(asked[0], 1)
+            self.assertNotIn(name, asked[1].decode() + asked[2])
 
     def test_a_program_has_exactly_that(self):
         its = ["ABCDE12345"]

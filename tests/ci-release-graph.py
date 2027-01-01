@@ -35,12 +35,13 @@
 # name the merged digests.
 #
 # The desktop app (desktop.yml): Apple's keys are read in one step of one job
-# (mac-sign), which is held line by line, as the one after it that checks what
-# it signed and the last one, which takes every system's packages, are. No
-# other line of that workflow, and no other workflow, reads a signing key, has
-# the environment `signing`, or is given every secret at once; but release.yml's
-# job that signs what the app updates by, once every check of the release has
-# passed. A package is asked for by the number of the artifact that was made of
+# (mac-sign), and the certificate in one of another before it (mac-key), which
+# says who signs and signs nothing. Both are held line by line, as the one that
+# checks what was signed and the last one, which takes every system's packages,
+# are. No other line of that workflow, and no other workflow, reads a signing key,
+# has the environment `signing`, or is given every secret at once; but two jobs of
+# release.yml's: the one that signs what the app updates by, once every check of
+# the release has passed, and the first, which asks the profile how long it lasts. A package is asked for by the number of the artifact that was made of
 # it, and goes on only once its check passed.
 #
 # Beside it: that each job of suites.yml that runs an image of this tree's
@@ -276,14 +277,18 @@ scripts/ci/release-note.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/releas
 # that what was signed of it is what a release has. Each says for itself that it
 # is of a release, whose key no test key is taken for.
 OF_A_RELEASE = {"FOR_RELEASE": "true"}
-THERE_IS_AN_APP = {"env": OF_A_RELEASE, "run": "python3 -I scripts/release/app.py systems"}
+THERE_IS_AN_APP = {"id": "app", "env": OF_A_RELEASE, "run": 'set -euo pipefail\npython3 -I scripts/release/app.py systems | tee -a "$GITHUB_OUTPUT"\n'}
 APP_HELD = {"env": OF_A_RELEASE, "run": 'python3 -I scripts/release/app.py held "$RUNNER_TEMP/release/app"'}
 # What signs the desktop app for macOS, which its workflow alone is handed, by
 # name, and the team's ID, which is public: it stands in every signature.
-APPLE = ["APPLE_CERTIFICATE", "APPLE_CERTIFICATE_PASSWORD", "APPLE_SIGNING_IDENTITY",
-         "APPLE_API_KEY", "APPLE_API_KEY_ID", "APPLE_API_ISSUER"]
+PROFILE = "APPLE_PROVISIONING_PROFILE"
+APPLE = ["APPLE_CERTIFICATE", "APPLE_CERTIFICATE_PASSWORD", PROFILE, "APPLE_API_KEY", "APPLE_API_KEY_ID", "APPLE_API_ISSUER"]
 TEAM = "APPLE_TEAM_ID"
 HANDED = {name: "${{ secrets." + name + " }}" for name in (*APPLE, TEAM)}
+# What signs it for macOS has to last beyond the release. Its profile says that of
+# both, so the first job of a release is handed that one, for the one step.
+IT_LASTS = {"if": "steps.app.outputs.macos != '[]'", "env": {**OF_A_RELEASE, PROFILE: HANDED[PROFILE]},
+            "run": "python3 -I apps/prism/package/mac/passkeys.py lasts"}
 # What signs an update of it, for the one job of a release that does.
 UPDATES_KEY = {"UPDATES_KEY": "${{ secrets.UPDATES_KEY }}"}
 # The schema's archive, of the image that the release publishes and the
@@ -427,8 +432,8 @@ JOBS = {
     **{name: {"if": HERE, "uses": f"./.github/workflows/{name}.yml"} for name in CHECKS if name != "suites"},
     TAG_JOB: on_a_runner([], {**READS, "actions": "read"}, [
         {**CHECKOUT, "with": {"fetch-depth": 0}}, MAY_RELEASE,
-        {"id": "version", "run": TAG_RUN}, {"if": "github.event_name == 'push'", "run": NOTE_CHECK_RUN}, THERE_IS_AN_APP,
-    ], outputs={"version": "${{ steps.version.outputs.version }}"}),
+        {"id": "version", "run": TAG_RUN}, {"if": "github.event_name == 'push'", "run": NOTE_CHECK_RUN}, THERE_IS_AN_APP, IT_LASTS,
+    ], environment="signing", outputs={"version": "${{ steps.version.outputs.version }}"}),
     "app": {"if": HERE, "needs": [TAG_JOB], "uses": "./.github/workflows/desktop.yml", "with": {"release": True}, "secrets": HANDED},
     "images": on_a_runner([TAG_JOB], {"contents": "read", "packages": "write"}, [
         CHECKOUT, {"run": "scripts/ci/apparmor-profile.sh"}, BUILDKIT, BUILDX, LOGIN,
@@ -749,8 +754,9 @@ def check_failures_pass_nothing(wf):
 
 
 # The one secret a job here reads is the token GitHub makes for the run, by its
-# name, but for two: the desktop app's workflow is handed what signs it, each by
-# its name, and the job that signs its updates has their key in one step. An
+# name, but for three: the desktop app's workflow is handed what signs it, each by
+# its name, the job that signs its updates has their key in one step, and the
+# first job has Apple's profile in one, which signs nothing. An
 # index into the secrets context is the same read under a spelling SECRET_REF
 # does not see, and `inherit` passes every one on.
 SECRET_REF = re.compile(r"secrets\.([A-Za-z_][A-Za-z0-9_]*)")
@@ -772,7 +778,7 @@ def check_tokens(wf):
     for j, job in wf["jobs"].items():
         if "secrets" in job and (j != "app" or job["secrets"] != HANDED):
             return f"{j} passes secrets on"
-    signed = 0
+    signed = asked = 0
     for path, text in strings_in(wf):
         where = "/".join(str(p) for p in path)
         if SECRET_INDEX.search(text):
@@ -780,10 +786,14 @@ def check_tokens(wf):
         for name in SECRET_REF.findall(text):
             if path[:3] == ("jobs", "updates", "steps") and path[4:] == ("env", "UPDATES_KEY") and text == UPDATES_KEY["UPDATES_KEY"]:
                 signed += 1
+            elif path[:3] == ("jobs", TAG_JOB, "steps") and path[4:] == ("env", PROFILE) and text == HANDED[PROFILE]:
+                asked += 1
             elif name != "GITHUB_TOKEN" and path[:3] != ("jobs", "app", "secrets"):
                 return f"release.yml reads the secret {name} at {where}"
     if signed > 1:
         return "release.yml gives the key of the app's updates to more than one step"
+    if asked > 1:
+        return f"release.yml gives {PROFILE} to more than one step"
     return None
 
 
@@ -818,9 +828,14 @@ def handed_on(step, name, path):
 # a check that is cut off by its bound is cancelled, and has not failed.
 CHECKED = [f"(needs.web.outputs.{kind} == '[]' || needs.{its}-check.result == 'success' && needs.{its}-proof.result == 'success')" for kind, its in (
     ("macos", "mac"), ("windows", "windows"), ("linux", "linux"))]
-# The job that signs for macOS, the one that checks what it signed, and the one
-# that takes every system's packages: exactly these and what is in each.
+# The job that says who signs for macOS, the one that signs, the one that checks
+# what it signed, and the one that takes every system's packages: exactly these
+# and what is in each.
 DESKTOP_JOBS = {
+    "mac-key": {
+        "needs": "web", "if": f"needs.web.outputs.macos != '[]' && ({REVIEWED})", "environment": "signing", "runs-on": "macos-26", "steps": [
+            BARE_CHECKOUT,
+            {"env": {name: HANDED[name] for name in APPLE[:3]}, "run": "apps/prism/package/mac/package.sh key"}]},
     "mac-sign": {
         "needs": "mac-compile", "if": REVIEWED, "environment": "signing", "runs-on": "macos-26",
         "outputs": {"package": "${{ steps.package.outputs.artifact-id }}"}, "steps": [
@@ -855,7 +870,7 @@ OTHERS = {
     "web": ([], None, None, ["python3 -I scripts/release/app.py systems | tee -a \"$GITHUB_OUTPUT\""]),
     "homes": (["web"], None, ["amd64", "arm64"], ["machine/build.sh"]),
     "dial": ([], None, None, ['python3 -I apps/prism/package/dial.py dial "$KIND"']),
-    "mac-compile": (["web", "dial"], "needs.web.outputs.macos != '[]'", None, ["tauri.sh build", LISTED]),
+    "mac-compile": (["web", "dial", "mac-key"], "${{ !failure() && !cancelled() && needs.web.outputs.macos != '[]' }}", None, ["tauri.sh build", LISTED]),
     "windows-compile": (["web", "dial"], "needs.web.outputs.windows != '[]'", FOR_WINDOWS, ["tauri.sh build", LISTED]),
     "windows-sign": (["web", "dial", "windows-compile"], None, FOR_WINDOWS, [
         "sha256sum -c", 'if ($env:FOR_RELEASE -eq "true") { "signer=nobody", "signing=nobody" >> $env:GITHUB_OUTPUT; exit 0 }',
@@ -940,8 +955,10 @@ def reads_in(document):
             yield path, text, read
 
 
-# The one job beside them that has a key of the app's, held by JOBS.
+# The one job beside them that has a key of the app's, and the one that asks how
+# long what signs it lasts, both held by JOBS.
 SIGNS_UPDATES = ("release.yml", "updates")
+ASKS_HOW_LONG = ("release.yml", TAG_JOB)
 
 
 def check_desktop(desktop, workflows):
@@ -1008,15 +1025,15 @@ def check_desktop(desktop, workflows):
                 return f"{what} does not say in its name when it is a test's"
             if {"FOR_RELEASE", "KEPT_DAYS", "A_TEST"} & set(step.get("env") or {}):
                 return f"{what} says for itself whether it is a release's"
-    # The two jobs that are held above read what they are to. Nothing else does.
+    # The three jobs that are held above read what they are to. Nothing else does.
     for path, text, _ in reads_in(desktop):
-        if path[:2] not in (("jobs", "mac-sign"), ("jobs", "mac-check")):
+        if path[:2] not in (("jobs", "mac-key"), ("jobs", "mac-sign"), ("jobs", "mac-check")):
             return f"desktop.yml reads a secret at {'/'.join(map(str, path))}"
     for name, workflow in sorted(workflows.items()):
         if name == "desktop.yml":
             continue
         for job_name, job in (workflow.get("jobs") or {}).items():
-            its = None if (name, job_name) == SIGNS_UPDATES else job.get("environment")
+            its = None if (name, job_name) in (SIGNS_UPDATES, ASKS_HOW_LONG) else job.get("environment")
             if (its.get("name") if isinstance(its, dict) else its) is not None and "signing" in str(its):
                 return f"{name}'s {job_name} has the environment that holds the signing keys"
             if "desktop.yml" in str(job.get("uses")) and job.get("secrets") != HANDED:
@@ -1027,7 +1044,7 @@ def check_desktop(desktop, workflows):
             if len(THE_CONTEXT.findall(read)) != len(BY_ITS_NAME.findall(read)):
                 return f"{name} reads the secrets otherwise than by name at {'/'.join(map(str, path))}"
             signs = {it.upper() for it in BY_ITS_NAME.findall(read)} & {*HANDED, "UPDATES_KEY"}
-            if signs and (name, path[1]) != SIGNS_UPDATES and not (path[2:3] == ("secrets",) and "desktop.yml" in str(workflow["jobs"][path[1]].get("uses"))):
+            if signs and (name, path[1]) != SIGNS_UPDATES and not (signs == {PROFILE} and (name, path[1]) == ASKS_HOW_LONG) and not (path[2:3] == ("secrets",) and "desktop.yml" in str(workflow["jobs"][path[1]].get("uses"))):
                 return f"{name} reads {sorted(signs)} at {'/'.join(map(str, path))}"
     rehearsed = workflows["release-rehearsal.yml"]["jobs"].get("app") or {}
     if {key: value for key, value in rehearsed.items() if key != "name"} != {
@@ -3042,6 +3059,8 @@ MUTANTS = [
     ("a secret in an image's build", give("images", BUILD, secrets="npm=${{ secrets.NPM_TOKEN }}")),
     ("a signing key handed to the suites", on_job("suites", lambda j: j.update(secrets=UPDATES_KEY))),
     ("a signing key read in the release job", put_on("release", "sign-blob", env=UPDATES_KEY)),
+    ("the certificate read by the first job", put_on("version", "passkeys.py lasts", env={**OF_A_RELEASE, "APPLE_CERTIFICATE": HANDED["APPLE_CERTIFICATE"]})),
+    ("a release that does not ask how long its signer lasts", remove_step("version", "passkeys.py lasts")),
     # The desktop app.
     ("no desktop app", lambda wf: wf["jobs"].pop("app")),
     ("the desktop app handed every secret", on_job("app", lambda j: j.update(secrets="inherit"))),
@@ -3287,6 +3306,10 @@ DESKTOP_MUTANTS = [
     ("keys outside the environment", in_desktop(lambda d: d["jobs"]["mac-sign"].pop("environment"))),
     # The job that has them.
     ("a branch signed", in_desktop(lambda d: d["jobs"]["mac-sign"].pop("if"))),
+    ("a branch that is asked who signs", in_desktop(lambda d: d["jobs"]["mac-key"].update({"if": "needs.web.outputs.macos != '[]'"}))),
+    ("an app compiled before it is known who signs", in_desktop(lambda d: d["jobs"]["mac-compile"]["needs"].remove("mac-key"))),
+    ("an app compiled that nobody can sign", in_desktop(lambda d: d["jobs"]["mac-compile"].update({"if": "${{ !cancelled() && needs.web.outputs.macos != '[]' }}"}))),
+    ("the notary's key where nothing is signed", desktop_step("mac-key", "package.sh key", lambda s, _: s["env"].update(APPLE_API_KEY=HANDED["APPLE_API_KEY"]))),
     ("an app signed that is not the one compiled", desktop_step("mac-sign", "shasum", lambda s, steps: steps.remove(s))),
     ("keys beside a compiler", desktop_step("mac-sign", "mac/package.sh", lambda _, steps: steps.insert(1, {"name": "x", "uses": "./.github/actions/rust"}))),
     ("keys beside what npm brought", desktop_step("mac-sign", "mac/package.sh", lambda _, steps: steps.insert(1, {"name": "x", "run": "npm ci"}))),
