@@ -2323,6 +2323,20 @@ pub async fn here(
     cyfr_runner::relay::Relay,
     tokio::io::DuplexStream,
 ) {
+    here_fetching(parent, script, support::silent_fetches(), calls).await
+}
+
+/// The same, its requests answered by `fetches`.
+pub async fn here_fetching(
+    parent: &Job,
+    script: support::Script,
+    fetches: support::Fetches,
+    calls: Arc<Mutex<Vec<support::Call>>>,
+) -> (
+    cyfr_runner::attempt::Runner,
+    cyfr_runner::relay::Relay,
+    tokio::io::DuplexStream,
+) {
     let engine = cyfr_runner::engine::Engine::new().expect("an engine");
     engine
         .compile(Digest::of(&parent.reagent), parent.reagent.clone())
@@ -2337,7 +2351,9 @@ pub async fn here(
     let served = parent.clone();
     std::thread::Builder::new()
         .stack_size(64 * 1024 * 1024)
-        .spawn(move || support::relay(up, served, script, calls))
+        .spawn(move || {
+            support::relay_fetching(up, served, script, fetches, calls, Arc::default());
+        })
         .expect("the service end");
     relay
         .bind(&parent.attempt)

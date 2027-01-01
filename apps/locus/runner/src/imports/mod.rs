@@ -38,8 +38,13 @@
 //! **What is wiped.** The runner's own copies of what a run handles are
 //! cleared as they are dropped (`crate::wire::Json`, which a host call's args
 //! are, the call document and the arguments built from it, `crate::engine`).
-//! The JSON parser frees its scratch as it is (`crate::wire`), and two copies
-//! are Wasmtime's own, freed unwiped, which no wiping of the runner's reaches:
+//! What a call names is plain text and freed as it is: a tool and its action,
+//! a child, its function, need and connection, a request's host and
+//! connection, and where the call is refused a file's path and the digest it
+//! was to have, a field and a provider. So is the JSON parser's scratch
+//! (`crate::wire`), and what was built already of a call's arguments where a
+//! later one does not fit its type (`crate::boundary`). And two copies are
+//! Wasmtime's own, which no wiping of the runner's reaches:
 //! - what an import answers, a disclosed field or an access token among it,
 //!   crosses to the guest as the plain values the generated binding takes,
 //!   which Wasmtime lowers into the guest's memory and then frees, beside the

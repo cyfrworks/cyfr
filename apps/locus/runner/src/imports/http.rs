@@ -634,11 +634,16 @@ impl Url {
             }
             Some(path) => {
                 let base = self.path.as_deref().map_or("", String::as_str);
-                let merged = Zeroizing::new(match base.rfind('/') {
-                    Some(slash) => format!("{}{path}", &base[..=slash]),
-                    None if self.host.is_some() => format!("/{path}"),
-                    None => path.to_owned(),
-                });
+                let kept = match base.rfind('/') {
+                    Some(slash) => &base[..=slash],
+                    None if self.host.is_some() => "/",
+                    None => "",
+                };
+                // At its whole length at once: one that grows leaves what it
+                // held where it was.
+                let mut merged = Zeroizing::new(String::with_capacity(kept.len() + path.len()));
+                merged.push_str(kept);
+                merged.push_str(path);
                 (
                     Some(Zeroizing::new(remove_dot_segments(&merged))),
                     reference.query.clone(),

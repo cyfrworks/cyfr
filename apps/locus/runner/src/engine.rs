@@ -336,6 +336,7 @@ impl Engine {
         let arguments = crate::boundary::arguments(&export, &input, budget::HOST_BUDGET_BYTES)
             .map_err(call_refused)?;
         drop(input);
+        let args = Cleared(arguments.values);
         // The call borrows its arguments while it lasts: what the boundary
         // counted them to hold built is a room of the run's, and its posts
         // reserve what is left.
@@ -360,18 +361,15 @@ impl Engine {
         let func = instance
             .get_func(&mut store, export.index)
             .ok_or_else(|| Failure::Refused(words::no_function(&function)))?;
-        let mut args = arguments.values;
-        let mut results = vec![Val::Bool(false); export.ty.results().len()];
+        let mut results = Cleared(vec![Val::Bool(false); export.ty.results().len()]);
         let called = store
             .run_concurrent(async |accessor| {
-                func.call_concurrent(accessor, &args, &mut results).await
+                func.call_concurrent(accessor, &args.0, &mut results.0)
+                    .await
             })
             .await
             .and_then(|called| called);
-        // The runner's own built values are wiped once the call is over;
-        // Wasmtime's copy of them is its own (`crate::imports`, what is
-        // wiped).
-        wipe(&mut args);
+        drop(args);
         if let Err(error) = called {
             let guest = store.data();
             let refused = guest
@@ -380,9 +378,20 @@ impl Engine {
             return Err(failed(&function, &error, refused));
         }
         drop(store);
-        let output = crate::boundary::result(&export, &results, OUTPUT_ROOM).map(Zeroizing::new);
-        wipe(&mut results);
+        let output = crate::boundary::result(&export, &results.0, OUTPUT_ROOM);
+        drop(results);
         output.map_err(|fault| Failure::Refused(fault.sentence))
+    }
+}
+
+/// A call's values, the runner's own, wiped as they are dropped: once the call
+/// is over, and where its run is stopped. Wasmtime's copy of them is its own
+/// (`crate::imports`, what is wiped).
+struct Cleared(Vec<Val>);
+
+impl Drop for Cleared {
+    fn drop(&mut self) {
+        wipe(&mut self.0);
     }
 }
 

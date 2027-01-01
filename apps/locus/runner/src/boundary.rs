@@ -1649,18 +1649,18 @@ impl<'de> Visitor<'de> for FlagName<'_, '_, '_> {
     refuse_scalars!(FLAG);
 }
 
-/// The result's JSON text, at most `room` bytes: its form, or `null` when
-/// the function returns nothing. Refused `TooLarge` once the text would
-/// pass `room`, and `Invalid` for values that are not of the function's
-/// result type, which Wasmtime's lift never makes. The text grows to at
-/// most `room`.
-pub fn result(export: &Export, results: &[Val], room: usize) -> Result<String, Fault> {
+/// The result's JSON text, at most `room` bytes and cleared when it is
+/// dropped: its form, or `null` when the function returns nothing. Refused
+/// `TooLarge` once the text would pass `room`, and `Invalid` for values that
+/// are not of the function's result type, which Wasmtime's lift never makes.
+/// The text grows to at most `room`.
+pub fn result(export: &Export, results: &[Val], room: usize) -> Result<Zeroizing<String>, Fault> {
     let types: Vec<Type> = export.ty.results().collect();
     // Reserved at its room once, so the text never moves: a result may
     // carry what the reagent fetched with, and a move would leave its old
     // place unwiped.
     let mut out = Out {
-        text: String::with_capacity(room.min(MAX_BODY_BYTES)),
+        text: Zeroizing::new(String::with_capacity(room.min(MAX_BODY_BYTES))),
         room,
         scratch: String::new(),
         refusal: None,
@@ -1681,7 +1681,7 @@ pub fn result(export: &Export, results: &[Val], room: usize) -> Result<String, F
 struct Stop;
 
 struct Out {
-    text: String,
+    text: Zeroizing<String>,
     room: usize,
     scratch: String,
     refusal: Option<(FaultKind, String)>,
@@ -1727,7 +1727,8 @@ impl Out {
             let grown = need
                 .max(self.text.capacity().saturating_mul(2))
                 .min(self.room);
-            self.text.reserve_exact(grown - self.text.len());
+            let more = grown - self.text.len();
+            self.text.reserve_exact(more);
         }
         Ok(())
     }
