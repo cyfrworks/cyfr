@@ -135,9 +135,13 @@ static class Hand
 
     static void Press(int x, int y)
     {
-        SetCursorPos(x, y);
+        GetCursorPos(out var was);
+        var did = SetCursorPos(x, y);
+        GetCursorPos(out var now);
         mouse_event(1, 0, 0, 0, 0);
         Thread.Sleep(100);
+        GetCursorPos(out var then);
+        Console.Error.WriteLine($"TRIAL press at {x},{y}: was {was.X},{was.Y}, set {did} {now.X},{now.Y}, then {then.X},{then.Y}");
         mouse_event(2, 0, 0, 0, 0);
         Thread.Sleep(60);
         mouse_event(4, 0, 0, 0, 0);
@@ -177,6 +181,8 @@ static class Hand
 
     static void Presses(string name, string role, string called)
     {
+        // What opens and closes a part of a page is a button to Windows.
+        if (role is "summary") role = "button";
         // A field's name goes on with what stands in it, and so does one that is told with … at its end.
         var goesOn = role == "entry" || called.EndsWith('…');
         var at = Until($"the {role} \"{called}\" of {name}", () => Things(name).Find(it => it.Role == role && (it.Text == called || goesOn && it.Text.StartsWith(called.TrimEnd('…')))));
