@@ -78,3 +78,14 @@ func windowInDock(_ window: UInt) -> UInt8 {
 func programComesForward() {
   MainActor.assumeIsolated { NSApplication.shared.activate(ignoringOtherApps: true) }
 }
+
+/// Whether the window in front is another program's, as the window server has it. AppKit
+/// says so only once the main thread has heard of it.
+@_cdecl("prism_another_in_front")
+func anotherInFront() -> Bool {
+  let asked: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+  let all = CGWindowListCopyWindowInfo(asked, kCGNullWindowID) as? [[CFString: Any]] ?? []
+  // From the front to the back. Bars, menus and the Dock lie on layers of their own.
+  let front = all.first { $0[kCGWindowLayer] as? Int == 0 }
+  return front.map { $0[kCGWindowOwnerPID] as? pid_t != getpid() } ?? false
+}

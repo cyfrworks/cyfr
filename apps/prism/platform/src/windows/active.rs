@@ -15,7 +15,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, IsIconic, WM_ACTIVATE, WM_NCDESTROY,
+    GA_ROOT, GetAncestor, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, WM_ACTIVATE,
+    WM_NCACTIVATE, WM_NCDESTROY,
 };
 
 /// What tells this from whatever else hears the window's messages.
@@ -26,6 +27,26 @@ thread_local! {
     static TELLS: RefCell<BTreeMap<isize, Rc<dyn Fn()>>> = const { RefCell::new(BTreeMap::new()) };
 }
 
+/// The window in front, where it is this program's own. As Narrator presses, Windows
+/// names for a moment the engine's window within it, which is of another process.
+#[expect(unsafe_code, reason = "the window in front has no safe way in")]
+pub(super) fn in_front() -> Option<HWND> {
+    // SAFETY: it takes nothing.
+    let named = unsafe { GetForegroundWindow() };
+    // SAFETY: it only looks, and of a window that is none it answers none.
+    let window = unsafe { GetAncestor(named, GA_ROOT) };
+    let mut process = 0;
+    // SAFETY: `process` is written to. Of a window that is none it stays 0.
+    unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
+    (process == std::process::id()).then_some(window)
+}
+
+/// Whether another program's window is in front, or none. This program may not have
+/// heard of it yet.
+pub fn is_another_in_front() -> bool {
+    in_front().is_none()
+}
+
 /// Whether `window` has the keyboard: it is in front, and not put away.
 #[expect(
     unsafe_code,
@@ -33,9 +54,7 @@ thread_local! {
 )]
 pub fn is_in_front(window: HWND) -> bool {
     // SAFETY: it only looks.
-    let front = unsafe { GetForegroundWindow() };
-    // SAFETY: as above.
-    front == window && !unsafe { IsIconic(window) }.as_bool()
+    in_front() == Some(window) && !unsafe { IsIconic(window) }.as_bool()
 }
 
 /// Has the page in the WebView of `controller` hear the keys, whose window has the
@@ -48,8 +67,10 @@ pub fn page_hears(controller: &ICoreWebView2Controller) -> io::Result<()> {
 }
 
 /// Has `tells` called each time that the program's own `window` is made the active
-/// one or is so no more. It is called on the thread that has the window, and so is
-/// `tells`, while the system is at it yet: what `is_in_front` says counts after that.
+/// one or is so no more, or comes to the front as what it was behind another program:
+/// its frame alone is told so then. It is called on the thread that has the window, and
+/// so is `tells`, while the system is at it yet: what `is_in_front` says counts after
+/// that.
 #[expect(unsafe_code, reason = "Win32 is C")]
 pub fn changes_front(window: HWND, tells: impl Fn() + 'static) -> io::Result<()> {
     let key = window.0 as isize;
@@ -75,7 +96,7 @@ unsafe extern "system" fn hears(
 ) -> LRESULT {
     let key = window.0 as isize;
     match message {
-        WM_ACTIVATE => {
+        WM_ACTIVATE | WM_NCACTIVATE => {
             if let Some(tells) = TELLS.with_borrow(|all| all.get(&key).cloned()) {
                 tells();
             }
