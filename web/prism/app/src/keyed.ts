@@ -33,6 +33,13 @@ export async function keysOf({ kernel }: Pick<Ground, "kernel">): Promise<{ own:
 /** Whether one of `keys` goes to `host`. */
 export const goesThere = (keys: readonly Key[], host: string) => keys.some(({ hosts }) => goesTo(hosts, host));
 
+/** The program that the person's own Aqua uses, by its name, where it uses one. */
+export async function aquasProgram({ kernel }: Pick<Ground, "kernel">): Promise<string | undefined> {
+  const { crew } = (await kernel.call("crew.inspect", { name: SOUL })).crew;
+  const brain = crew.brain ?? crew.release.brain;
+  return brain && "program" in brain ? brain.program.name : undefined;
+}
+
 /** How `name` of the crew, the person's own Aqua where none is named, stands with a key. Nothing where that cannot be read. */
 export async function keyed({ kernel }: Pick<Ground, "kernel">, name: string = SOUL): Promise<Keyed | undefined> {
   const { crew } = (await kernel.call("crew.inspect", { name })).crew;

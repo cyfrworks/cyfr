@@ -651,7 +651,10 @@ test("a program that was added for a person's Aqua is told to the application th
   const notice = ["Add this program", "It was added."];
   for (const [from, args, outcome, told, says] of [
     ["app1", { way: "brain" }, ok, "claude-code", []],
-    // One of another use is done with that, and another application knows nothing of a window.
+    // One that its person filled in is theirs, if only by what they left empty. One of another use is done with that, and another application knows nothing of a window.
+    ["app1", { way: "brain", environment: [], keys: [] }, ok, undefined, notice],
+    ["app1", { way: "brain", environment: [], keys: [], hosts: ["api.anthropic.com"] }, ok, undefined, notice],
+    ["app1", { way: "brain", folder: { scratch: {} } }, ok, undefined, notice],
     ["app1", { way: "terminal" }, ok, undefined, notice],
     ["app2", { way: "brain" }, ok, undefined, notice],
     ["app1", { way: "brain" }, { refusal: { class: "conflict", reason: "program_exists", message: "You have one of that name.", stage: "handler" } }, undefined, ["That wasn’t done", "You have one of that name."]],

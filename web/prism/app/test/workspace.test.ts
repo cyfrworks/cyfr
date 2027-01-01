@@ -685,6 +685,10 @@ test("a guest is told who invited them, and asks them for a key with words they 
       "shared_thread.everyone": { everyone: { people: [bob, eve].map((person, nth) => ({ person, name: names[nth] })), more: false } },
       "shared_thread.pair": { paired: { thread } },
       "shared_thread.list": { threads: { threads: [{ thread, kind: "pair", others: [bob], seated: 2, archived: false, aqua_listens: false }], more: false } },
+      "vault.list": { entries: { entries: [], more: false } },
+      "share.list": { shares: { yours: [], offered: [], more: false } },
+      "crew.inspect": { crew: { crew: { name: "aqua", revision: 1, retired: false, offered: false, release: { brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } } } } } },
+      "entry.inspect": { entry: { entry: "r:local.openai", active: "2.1.0", versions: [], described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["api.openai.com"] } } } } } },
       ...more,
     }, undefined, undefined, { name });
     const told = at.body.classed("first")[0] as Page;
@@ -708,11 +712,11 @@ test("a guest is told who invited them, and asks them for a key with words they 
   // One who has a key is told how that stands, and to ask nobody.
   const lent = await first(bob, ["bob", "eve"], {
     "vault.list": { entries: { entries: [{ entry: fixtureId("ent", 1), name: "Studio", kind: "api_key", state: "live", hosts: ["api.openai.com"], default: true, disclosable: false }], more: false } },
-    "share.list": { shares: { yours: [], offered: [], more: false } },
-    "crew.inspect": { crew: { crew: { name: "aqua", revision: 1, retired: false, offered: false, release: { brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } } } } } },
-    "entry.inspect": { entry: { entry: "r:local.openai", active: "2.1.0", versions: [], described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["api.openai.com"] } } } } } },
   });
   assert.deepEqual([lent.welcome(), lent.acts()], [["This is Home. @bob invited you."], ["Open Your Aqua"]]);
+  // Where it cannot be read, that is said, and nobody is sent to ask for a key they may have.
+  const not = await first(bob, ["bob", "eve"], { "vault.list": undefined });
+  assert.deepEqual([not.acts(), /How your Aqua is set up couldn’t be read\./.test(not.told.textContent)], [["Open Your Aqua"], true]);
 });
 
 test("whoever has said nothing here yet, and has set up what their Aqua thinks with, is asked for no key", async () => {
@@ -750,6 +754,47 @@ test("whoever has said nothing here yet, and has set up what their Aqua thinks w
     assert.ok(typeof says === "string" ? said === says : says.test(said), said);
     assert.ok(told.button(says === NEEDS ? "Set up your Aqua" : "Open Your Aqua"));
   }
+});
+
+test("Today says by how its program stands whether an Aqua can answer, and knows nothing of that any more once the home began again or its person was signed out", async () => {
+  let is: Json = { is: "available", account: { is: "signed_in" } };
+  const program = { program: "claude-code", command: "cyfr-claude-code claude", way: "brain", revision: 1, folder: { kept: { megabytes: 64 } }, environment: [], keys: [], sessions: [], ended: [] };
+  const answers: Record<string, unknown> = {
+    "thread.list": { threads: { threads: [] } },
+    "crew.inspect": { crew: { crew: { name: "aqua", revision: 1, retired: false, offered: false, release: { revision: 1 }, brain: { program: { name: "claude-code" } } } } },
+    "program.list": { programs: { programs: [program] } },
+    "program.status": () => ({ status: { program: "claude-code", revision: 1, installs: false, updates: true, ...is } }),
+  };
+  const at = await opened(1200, answers);
+  const turns = async () => { for (let turn = 0; turn < 12; turn++) await settle(); };
+  const told = () => at.body.classed("first")[0] as Page;
+  const says = () => [told().tagged("p")[1]?.textContent, told().tagged("button").filter(({ hidden }) => !hidden).at(-1)?.textContent];
+  await turns();
+  assert.deepEqual([says(), at.asked("program.status").length], [["Your Aqua uses Claude Code. Write below.", "Open Your Aqua"], 1]);
+  // It is not asked once more for a page that is opened again, and is once the home began again.
+  await at.press("Files");
+  await at.press("Today");
+  await turns();
+  assert.equal(at.asked("program.status").length, 1);
+  is = { is: "available", account: { is: "signed_out" } };
+  // Elsewhere as that happens, they come back to Today.
+  const again = async (state: "live" | "signed_out", home: Json) => {
+    at.home(state, home);
+    await turns();
+  };
+  await at.press("Files");
+  await again("live", { activation: "act_2", epoch: 2 });
+  await at.press("Today");
+  await turns();
+  assert.deepEqual([says(), at.asked("program.status").length], [["Your Aqua can’t reply yet. Claude Code: Needs sign-in.", "Set up your Aqua"], 2]);
+  // Whoever is let in after another was signed out is told how it stands for them.
+  is = { is: "missing" };
+  await again("signed_out", { activation: "act_2", epoch: 2 });
+  await again("live", { activation: "act_2", epoch: 3 });
+  await at.press("Files");
+  await at.press("Today");
+  await turns();
+  assert.deepEqual([says()[0], at.asked("program.status").length], ["Your Aqua can’t reply yet. Claude Code: Not installed.", 3]);
 });
 
 test("the thread of a day that is over is called by that day, and what its help says of it holds of what is sent there", async () => {

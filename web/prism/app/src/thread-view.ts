@@ -35,7 +35,7 @@ import { help } from "./help.ts";
 import { type Change, type Stands, dateOf, day, dayIn } from "./threads.ts";
 import { SOUL } from "./settings/aqua.ts";
 import { UNSEATED } from "./stopped.ts";
-import { calledOf } from "./standing.ts";
+import { calledAt } from "./known.ts";
 import { type Way, lent, unanswered } from "./unanswered.ts";
 
 /** What a window hears as its person comes back to it. */
@@ -183,7 +183,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (last.why === "program_installing" && last.program !== undefined) {
       if (installing?.turn !== last.id) {
         const mine: NonNullable<typeof installing> = (installing = { turn: last.id });
-        void calledOf(ground, last.program).then((called) => {
+        void calledAt(ground, last.program).then((called) => {
           mine.called = called;
           if (installing === mine) draw(thread.state);
         });
@@ -670,6 +670,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const hasItems = state.items.length > 0;
     if (hasItems || state.turn !== undefined) empty = false;
     blank.hidden = !live || !empty;
+    begins?.shown(!blank.hidden);
     if (!isShared(named) && !begins) sends.textContent = ["Send a message to start working", answering()].filter(Boolean).join(" with ") + ".";
     history.hidden = hasItems || !blank.hidden || state.trouble !== undefined;
     history.textContent = history.hidden ? "" : live
@@ -1392,6 +1393,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       over = true;
       clearTimeout(looksAgain);
       desk.closes();
+      begins?.shown(false);
       removeEventListener("resize", resized);
       removeEventListener("focus", sees);
       removeEventListener("pointerup", released);

@@ -12,6 +12,7 @@ import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
 import { dressed, forgetsFaces } from "./faces.ts";
 import { forgetsSource } from "./source.ts";
+import { standingsOf } from "./standings.ts";
 import { files } from "./files.ts";
 import { type SymbolName, symbol } from "./icons.ts";
 import { Kernel, Refused } from "./kernel.ts";
@@ -136,7 +137,10 @@ export function workspace(transport: Transport): void {
       heldUp.textContent = HELD_UP[home.state] ?? "";
       // What was read is shown no more once the home began again, or lets this computer in no more: then nothing that was written is either.
       if (home.state === "signed_out") putOut();
-      if (restarted || home.state === "signed_out") forgets(kernel);
+      if (restarted || home.state === "signed_out") {
+        forgets(kernel);
+        standingsOf(kernel).forgets();
+      }
       appearance.reach(live, restarted);
       // What its person sent and is not said yet goes now, or waits and says so.
       drafts.reach(live, restarted);

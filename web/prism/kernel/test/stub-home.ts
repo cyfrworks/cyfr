@@ -803,7 +803,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
 
   /** What is read where it matters which key fits: where the person's Aqua's model is asked, and the key that is shared with them, where one is. */
   function lent(op: string, args: Json): Json | undefined {
-    if (!options.lent && !programs) return undefined;
+    if (!options.lent && !options.unused && !programs) return undefined;
     if (options.lent && op === "share.list" && !args.share) return { shares: { more: false, yours: [], offered: [{ share: "shr_01a09fee-045b-770b-b745-a62792bb8771", name: "Studio’s model", kind: "api_key", hosts: ["models.studio.test"], owner: OTHER_PERSON }] } };
     if (op !== "entry.inspect" || args.entry !== "r:local.openai" || args.file || args.webhook || args.functions) return undefined;
     return { entry: { ...(reads(op, args) as Json).entry, described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } } } } };

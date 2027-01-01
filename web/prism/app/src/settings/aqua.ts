@@ -9,7 +9,7 @@ import { face, wears } from "../faces.ts";
 import type { Brain, Member, Whole } from "../gen/crew.ts";
 import { Choices, type Control, type Field, type Ground, Missing, type Page, type There, facts, part, pill, row, untilCancelled, when } from "../parts.ts";
 import { programChoices } from "../programs.ts";
-import { titleOf } from "../standing.ts";
+import { titleOf } from "../known.ts";
 import { reagentAt } from "../starting.ts";
 import { byWords } from "../../../shared/src/lists.ts";
 import { connects } from "./connects.ts";
@@ -352,9 +352,11 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false
         shows = () => void says.replaceChildren(...(isSet === undefined ? [] : isSet ? [thinksWith(brain, titles)] : [pill("Not set up")]));
         shows();
       }
-      const made = row(who(name), el("div", { class: "setting-meta" }, retired && pill("Retired"), offered && pill("New words", "good"), says), name !== SOUL && button("Change avatar", () => dress(name, again, made), { "aria-label": `Change the avatar of ${name}` }), button("Change", () => change(name, again)));
+      // What the Aqua uses is shown elsewhere on the page too.
+      const anew = name === SOUL ? () => (void connected.again(), again()) : again;
+      const made = row(who(name), el("div", { class: "setting-meta" }, retired && pill("Retired"), offered && pill("New words", "good"), says), name !== SOUL && button("Change avatar", () => dress(name, again, made), { "aria-label": `Change the avatar of ${name}` }), button("Change", () => change(name, anew)));
       made.prepend(face(name, { large: true, retired }));
-      made.append(later(member, again));
+      made.append(later(member, anew));
       return made;
     },
     "There is no crew.",
@@ -392,6 +394,7 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false
   about.addEventListener("change", () => void memory.again());
   const members = part("Crew", crew.element, rules.element, changing, add);
   const connected = connects(ground, page, { crew: members, changed: () => crew.again(), stands: (now) => void (now !== isSet && ((isSet = now), shows())), keys });
+  page.also(() => connected.again());
   page.add(connected.leads, members, connected.folded, part("Memory", el("div", { class: "acts" }, about), memory.element), part("Notes", notes.element, page.form("note.add", [{ name: "body", kind: "long" }], ({ body }) => ({ body }), () => notes.again())));
   return connected.end;
 }
