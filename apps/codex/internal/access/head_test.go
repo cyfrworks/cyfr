@@ -73,6 +73,7 @@ type headsVector struct {
 type wordsVector struct {
 	Head      Head     `json:"head"`
 	Private   string   `json:"private"`
+	Who       string   `json:"who"`
 	Sentences []string `json:"sentences"`
 }
 
