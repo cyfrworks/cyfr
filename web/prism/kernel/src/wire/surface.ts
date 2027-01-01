@@ -22,8 +22,11 @@ export type Note = { [name in "waits" | "refused"]?: { says: string; code: strin
 /** One home in the list of a person's own. It has no `state` before it is gone to: whoever signs in to an account that this app was not of sees the list first. `by_link` where it is reached by a private link, which no browser has the way of. */
 export type HomeRow = { home: string; name: string; origin: string; by_link?: true; state?: "live" | "lost" | "locked" | "key_locked" | "mismatch" | "signed_out"; note?: Note; waiting: number; shown: boolean };
 
+/** What holds up the sign-in of whoever has done their part: the account's log cannot be read, or does not list this computer yet though its entry was sent. */
+export type Holdup = "unread" | "untaken";
+
 /** Why a sign-in ended without one. */
-export type Failure = "not_answered" | "expired" | "not_listed" | "not_trusted" | "unreachable" | "no_key" | "key_locked" | "lock_unwatched" | "other_account" | "key_unopened" | "unread" | "no_browser";
+export type Failure = "not_answered" | "expired" | "not_listed" | "held_up" | "not_trusted" | "unreachable" | "no_key" | "key_locked" | "lock_unwatched" | "other_account" | "key_unopened" | "unread" | "no_browser";
 
 /** The kernel's own forms, by the names the host has for them. */
 export type FormName = "secret" | "pair" | "share" | "security";
@@ -31,7 +34,7 @@ export type FormName = "secret" | "pair" | "share" | "security";
 /** Why a presentation closed. */
 export type Why = "answered" | "settled_elsewhere" | "withdrawn" | "expired" | "revoked" | "replaced";
 
-/** What the host says of something that is over, which is only read: that a card its person was looking at is, by what it was called, why its home ended it, what it was answered and where, and what is so still, that an answer came too late for one, that one went with its home, that what was signed for was not done, or that what came back from a provider's page is of no connection that is open here. */
+/** What the host says of something that is over, which is only read: that a card its person was looking at is, by what it was called, why its home ended it, what it was answered and where, and what is so still, that an answer came too late for one, that one went with its home, that what was signed for was not done, that what came back from a provider's page is of no connection that is open here, or that a sign-in came back which this app did not ask for. */
 export type Notice =
   | ({ notice: "card"; title: string; why: Exclude<Why, "answered" | "revoked" | "replaced"> } & Pick<Card, "verdict" | "answered_on" | "undone">)
   /** An answer came to a card that was over by then: `says` is what its home said became of it, in the home's own words. */
@@ -42,6 +45,8 @@ export type Notice =
   | { notice: "undone"; title: string; refusal: Rejection }
   | { notice: "not_finished" }
   | { notice: "not_kept" }
+  /** `accounts` is the host of the account service. */
+  | { notice: "unasked"; accounts: string }
   /** The app is this release since this start, and was an older one before. */
   | { notice: "updated"; version: string };
 
@@ -63,8 +68,8 @@ export type HostPage =
   | { page: "homes"; homes: HomeRow[]; account?: AccountFace; adds?: true; adding?: { home?: string; name?: string; by_link?: true; note?: Note } }
   /** `account` is the one this app has, where it has one, and `others` that CYFRs of any other are kept. */
   | { page: "sign_in"; step: "start"; accounts: string; account?: AccountFace; others?: true }
-  | { page: "sign_in"; step: "waiting"; accounts: string; name: string; code: string }
-  | { page: "sign_in"; step: "confirm_account"; account: AccountFace }
+  | { page: "sign_in"; step: "waiting"; accounts: string }
+  | { page: "sign_in"; step: "signing_in"; accounts: string; waits?: Holdup }
   | { page: "sign_in"; step: "failed"; why: Failure; account?: AccountFace; others?: true };
 
 /** What the host asks before it does what the application asked for. */
@@ -93,7 +98,7 @@ export type ToSurface =
 /** What a page of the app's own sends. */
 export type Submission =
   | { page: "homes"; act: { show: { home: string } } | { add: { address: string } } | { rename: { home: string; name: string } } | { remove: { home: string } } | { browse: { home: string } } | { unlock: object } | { stop: object } | { guide: object } | { sign_out: object } }
-  | { page: "sign_in"; act: { start: object } | { another: object } | { forget: object } | { forget_others: object } | { cancel: object } | { confirm: object } }
+  | { page: "sign_in"; act: { start: object } | { another: object } | { forget: object } | { forget_others: object } | { cancel: object } }
   /** To begin the update or, once it is fetched for the system to install, to have its command on the clipboard. */
   | { page: "update" }
   | { page: "works"; act: { let_go: object } }

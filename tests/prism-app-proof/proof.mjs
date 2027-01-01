@@ -198,23 +198,21 @@ async function slice() {
   await sees("Go on in your browser");
   const DEVICE = at("/account/device");
   const { page: signs } = await tab(DEVICE, held);
-  await signs.waitFor(DEVICE, "the question", () => document.getElementById("match")?.checkVisibility());
-  const [called, code] = await signs.call(DEVICE, () => ["device-name", "device-code"].map((id) => document.getElementById(id).textContent.trim()));
-  const waiting = await shows();
-  assert.ok(waiting.includes(called), `the app shows the name ${called}`);
-  assert.ok(waiting.includes(code), `the app shows the code ${code}`);
+  await signs.waitFor(DEVICE, "who it is for", (name) => document.getElementById("who-name")?.checkVisibility() && document.getElementById("who-name").textContent.startsWith(`@${name} `), NAME);
   await picture("browser-asks");
-  said("the system's browser opens on the account's page, and both show one name and one code");
-  await pressed(signs, DEVICE, "match");
+  said("the system's browser opens on the account's page, which knows whose account was made here");
+  await pressed(signs, DEVICE, "use-passkey");
+  await signs.waitFor(DEVICE, "that it is signed", () => document.getElementById("signed")?.checkVisibility());
+  const written = await signs.call(DEVICE, () => document.documentElement.outerHTML + location.href + JSON.stringify({ ...localStorage }));
+  assert.doesNotMatch(written, /signature|client_data|run\.cyfr\.app/, "what was signed stands nowhere in the browser's page");
   await hand("Google Chrome", "presses", "button", "Open CYFR");
-  await sees("Is this you?");
+  await sees("Your CYFRs");
   // Chrome hands on no press where the desktop is X11's, so the app is not in
   // front: its person goes there, as by a desktop's list of windows.
   await ada("--pipe", "--wait", "xdotool", "search", "--onlyvisible", "--name", "^CYFR$", "windowactivate", "--sync");
-  assert.match(await shows(), new RegExp(`@${NAME} \\(…[0-9a-f]{8}\\)`));
-  await picture("is-this-you");
-  said("the browser hands its link to the app, which shows whose account it is and asks");
-  await presses("button", "This is me");
+  assert.match(await shows(), new RegExp(`Signed in as @${NAME} \\(…[0-9a-f]{8}\\)`));
+  await picture("your-cyfrs");
+  said("one touch later the browser hands what was signed to the app, which writes it and shows whose account it is over the list of its homes");
 
   // ── a home ──────────────────────────────────────────────────
   await sees("Paste the link you were given.");
