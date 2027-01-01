@@ -74,9 +74,10 @@ impl Homes {
             return Vec::new();
         };
         let enrolled = &mut self.homes[at];
+        let at_home = enrolled.routes.by().home();
         let device = Device {
             keys: &self.keys,
-            home: &enrolled.home,
+            home: &at_home,
             account: account.identifier,
             directory: self.sign_in.directory(),
             name: &self.device,
@@ -91,18 +92,13 @@ impl Homes {
 
     fn passed(&mut self, home: &Home, out: Vec<channel::Out>, now: Now, acts: &mut Vec<Act>) {
         for out in out {
+            if let channel::Out::Look | channel::Out::Dial = &out {
+                self.goes_there(home, now, acts);
+            }
             let Some(at) = self.at(home) else {
                 return;
             };
             let enrolled = &mut self.homes[at];
-            if let channel::Out::Look | channel::Out::Dial = &out {
-                let through = enrolled.by.clone().map(Net::Through);
-                let knows = enrolled.channel.key().copied().map(Net::Knows);
-                acts.extend(through.into_iter().chain(knows).map(|net| {
-                    let home = home.clone();
-                    Act::Net { home, net }
-                }));
-            }
             let net = match out {
                 channel::Out::Look => Net::Look,
                 channel::Out::Dial => enrolled.dials(Line::Device, &mut self.last),
@@ -121,7 +117,22 @@ impl Homes {
                     self.synced(home, out, now, acts);
                     continue;
                 }
+                channel::Out::Ways(ways) => {
+                    self.told_ways(home, *ways, now, acts);
+                    continue;
+                }
+                channel::Out::Listed(is_its) => {
+                    self.listed_as(home, is_its, acts);
+                    continue;
+                }
                 channel::Out::Door(door) => {
+                    if let Door::Elsewhere(_) = door {
+                        enrolled.routes.misses();
+                    }
+                    // Nothing is said of one way while another may lead there.
+                    if door.is_of_one_way() && enrolled.routes.has_more() {
+                        continue;
+                    }
                     if matches!(
                         door,
                         Door::NoHome | Door::OtherDirectory | Door::Refused { .. }
@@ -154,7 +165,7 @@ impl Homes {
 
     /// The home's session is over, its connection with it, and it stands as
     /// `state`.
-    fn ends(&mut self, home: &Home, state: State, now: Now, acts: &mut Vec<Act>) {
+    pub(super) fn ends(&mut self, home: &Home, state: State, now: Now, acts: &mut Vec<Act>) {
         self.session_over(home, state != State::SignedOut, now, acts);
         acts.extend(self.with(home, now, |sync| sync.stop(state)));
         // Whoever is signed in there next may be another: nothing that was
@@ -194,6 +205,7 @@ impl Homes {
         }
         self.ends(home, State::Lost, now, acts);
         let out = self.homes[at].channel.rest();
+        self.homes[at].routes.begins_anew();
         self.passed(home, out, now, acts);
     }
 
@@ -204,15 +216,25 @@ impl Homes {
         last == Some(socket)
     }
 
+    /// Somebody is met at a home, by the way it was gone to.
+    fn is_met(&mut self, home: &Home) {
+        if let Some(at) = self.at(home) {
+            self.homes[at].routes.met();
+        }
+    }
+
     /// A socket is open, and was come by so.
     pub fn opened(&mut self, home: &Home, socket: Socket, met: Met, now: Now) -> Vec<Act> {
         if !self.is_last(home, socket) {
             return Vec::new();
         }
         match socket.line {
-            Line::Device => self.at_the_door(home, now, |channel, device| {
-                channel.opened(met, device, now.steady)
-            }),
+            Line::Device => {
+                self.is_met(home);
+                self.at_the_door(home, now, |channel, device| {
+                    channel.opened(met, device, now.steady)
+                })
+            }
             Line::Sync => self.with(home, now, |sync| sync.opened(now.steady)),
         }
     }
@@ -262,6 +284,9 @@ impl Homes {
         page: Option<Result<Address, Unnamed>>,
         now: Now,
     ) -> Vec<Act> {
+        if page.is_some() {
+            self.is_met(home);
+        }
         self.at_the_door(home, now, |channel, device| {
             channel.looked(page, device, now.steady)
         })

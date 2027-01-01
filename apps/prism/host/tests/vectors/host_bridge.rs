@@ -26,6 +26,7 @@ use prism_host::links::{MAX_ADDRESS_CHARS, Page};
 use prism_host::outside::{Clock as _, Now};
 use prism_host::realm::{Act, Asker, Homes};
 use prism_host::refusals::Fault;
+use prism_host::routes::Places;
 use prism_host::saving::{name_of, weighs};
 use prism_host::sync::State;
 use prism_host::system::GUARD_MS;
@@ -600,9 +601,9 @@ impl Host {
             let known = Some(door.known());
             let met = door.met(host.now().wall);
             host.doors.insert(at.as_str().to_owned(), door);
-            let enrolled = host
-                .homes
-                .enroll(at.clone(), None, text(&home["name"]), known);
+            let enrolled =
+                host.homes
+                    .enroll(at.clone(), Places::default(), text(&home["name"]), known);
             assert_eq!(enrolled, Ok(()));
             let acts = host.homes.connect(&at, None, host.now()).unwrap();
             host.done(acts);

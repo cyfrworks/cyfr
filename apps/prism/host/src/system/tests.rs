@@ -22,6 +22,7 @@ fn home(name: &str) -> Home {
 fn place(name: &str) -> Place {
     Place {
         home: home(name),
+        at: home(name),
         epoch: 1,
         face: HomeFace {
             name: name.to_owned(),
@@ -528,8 +529,7 @@ fn a_prompt_that_fails_shows_the_card_anew_and_says_why() {
 #[test]
 fn where_to_sign_instead_is_where_the_home_is_reached() {
     let says = |home: &str| {
-        let home = Home::parse(home).unwrap();
-        unattended(PresenceError::Unavailable, &home)
+        unattended(PresenceError::Unavailable, home)
             .refusal()
             .message
             .clone()

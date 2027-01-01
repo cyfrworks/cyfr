@@ -88,6 +88,8 @@ impl Rig {
                 Out::Leave => self.did.push("leave".to_owned()),
                 Out::Knows(key) => assert_eq!(key, self.home.home_key()),
                 Out::Door(door) => self.did.push(format!("{door:?}")),
+                Out::Ways(ways) => self.did.push(format!("ways {}", ways.at)),
+                Out::Listed(is_its) => self.did.push(format!("listed {is_its}")),
                 Out::Revoked => self.did.push("revoked".to_owned()),
             }
         }

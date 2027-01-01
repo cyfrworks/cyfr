@@ -11,10 +11,12 @@ use prima::{Reason, Refusal};
 use serde_json::{Value as Json, json};
 
 use super::*;
+use crate::by_link::ByLink;
 use crate::kept::{Kept, Unread};
 use crate::keys::{Holder as _, HolderError, Presence as _};
 use crate::links::AttemptId;
 use crate::outside::{Clock as _, Millis};
+use crate::routes::Route;
 use crate::signin::{self, ATTEMPT_MS, Attempt, Called, Directory};
 use crate::system::GUARD_MS;
 use crate::testkit::{
@@ -90,7 +92,9 @@ struct App {
     doors: BTreeMap<String, FakeHome>,
     /// The homes that were left since.
     left: Vec<String>,
-    /// By what link the network was told that a home is reached.
+    /// Where the network was told that each home is, in order, and by which link
+    /// where it is by one.
+    gone: Vec<(String, String)>,
     through: Vec<(String, ByLink)>,
     /// The last link that was asked where it leads, and its number.
     leads: Option<(u64, PlainLink, TunnelKey)>,
@@ -140,7 +144,9 @@ impl App {
             let door = FakeHome::new(origin(name), holder.key());
             let known = Some(door.known());
             doors.insert(origin(name).as_str().to_owned(), door);
-            homes.enroll(origin(name), None, name, known).unwrap();
+            homes
+                .enroll(origin(name), Places::default(), name, known)
+                .unwrap();
         }
         Self {
             homes,
@@ -151,6 +157,7 @@ impl App {
             holder,
             doors,
             left: Vec::new(),
+            gone: Vec::new(),
             through: Vec::new(),
             leads: None,
             knows: Vec::new(),
@@ -320,11 +327,21 @@ impl App {
                     self.did.push("abort".to_owned());
                 }
                 Net::Leave => self.left.push(name),
-                Net::Through(by) => self.through.push((name, by)),
+                Net::Through(route) => self.goes_by(&home, route),
                 Net::Knows(key) => self.knows.push((name, key)),
                 Net::Dial(_) | Net::Close(_) => {}
                 Net::Look | Net::Redeem { .. } => panic!("a home answers it"),
             }
+        }
+    }
+
+    /// The network is told by which way a home is reached.
+    fn goes_by(&mut self, home: &Home, route: Route) {
+        let name = home.host().split('.').next().unwrap().to_owned();
+        let address = route.home().as_str().to_owned();
+        self.gone.push((name.clone(), address));
+        if let Route::Link(by) = route {
+            self.through.push((name, by));
         }
     }
 
@@ -351,6 +368,15 @@ impl App {
             )
         };
         assert!(acts.iter().any(dials), "{acts:?}");
+        for act in acts {
+            if let Act::Net {
+                home,
+                net: Net::Through(route),
+            } = act
+            {
+                self.goes_by(&home, route);
+            }
+        }
         let acts = self.homes.unmet(home, None, why, now);
         self.done(acts);
     }
@@ -1641,19 +1667,20 @@ fn a_home_that_is_removed_takes_everything_with_it() {
     assert_eq!(app.did(), [format!("create {} bob.example", old + 1)]);
     // Enrolled again, it has none of what it had.
     app.homes
-        .enroll(origin("alice"), None, "alice", None)
+        .enroll(origin("alice"), Places::default(), "alice", None)
         .unwrap();
     app.listens();
     app.shows("alice");
     assert!(app.told().iter().all(|it| it.get("draft").is_none()));
     assert_eq!(
-        app.homes.enroll(origin("bob"), None, "bob", None),
+        app.homes
+            .enroll(origin("bob"), Places::default(), "bob", None),
         Err(Unenrolled::Already)
     );
     // In the clear nobody is gone to but this very computer.
     let mut enroll = |home: &str| {
         let home = Home::parse(home).unwrap();
-        app.homes.enroll(home, None, "one", None)
+        app.homes.enroll(home, Places::default(), "one", None)
     };
     assert_eq!(enroll("http://carol.example"), Err(Unenrolled::InTheClear));
     assert_eq!(enroll("http://10.0.0.1:4000"), Err(Unenrolled::InTheClear));
@@ -2587,7 +2614,9 @@ fn a_device_calls_itself_the_same_everywhere() {
         let keys = Keys::new(holder.clone(), watch.clone(), Box::new(|_| ()));
         let mut homes = homes_on(written, keys, following(&holder, true));
         let (home, now) = (origin("alice"), FakeClock::at(1_000).now());
-        homes.enroll(home.clone(), None, "alice", None).unwrap();
+        homes
+            .enroll(home.clone(), Places::default(), "alice", None)
+            .unwrap();
         let door = FakeHome::new(home.clone(), holder.key());
         let mut doors = BTreeMap::from([(home.as_str().to_owned(), door)]);
         let acts = homes.connect(&home, None, now).unwrap();
@@ -2776,7 +2805,7 @@ fn what_one_sign_in_asked_is_never_answered_in_the_next() {
     app.homes.keys.follow(&app.homes.sign_in);
     let known = Some(app.doors[home.as_str()].known());
     app.homes
-        .enroll(home.clone(), None, "alice", known)
+        .enroll(home.clone(), Places::default(), "alice", known)
         .unwrap();
     app.sent.get_mut("alice").unwrap().clear();
     app.connects("alice", ACT, 9);
@@ -2970,7 +2999,7 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     app.homes = homes_of(keys, following(&holder, false));
     let known = app.doors[origin("alice").as_str()].known();
     app.homes
-        .enroll(origin("alice"), None, "alice", Some(known))
+        .enroll(origin("alice"), Places::default(), "alice", Some(known))
         .unwrap();
     let now = app.now();
     assert_eq!(
@@ -3030,7 +3059,7 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     });
     let nets: Vec<&Net> = nets.collect();
     assert!(
-        matches!(nets[..], [Net::Knows(_), Net::Dial(_)]),
+        matches!(nets[..], [Net::Through(_), Net::Knows(_), Net::Dial(_)]),
         "{nets:?}"
     );
 }
@@ -3726,6 +3755,7 @@ fn a_window_says_nothing_of_a_home_that_signed_its_person_out() {
 mod adding;
 mod carried;
 mod leaving;
+mod ways;
 fn version(text: &str) -> Version {
     Version::parse(text).unwrap()
 }
@@ -3765,7 +3795,7 @@ fn an_update_is_asked_about_and_names_the_homes_as_they_say_their_release() {
     let known = Some(door.known());
     app.doors.insert(origin("carol").as_str().to_owned(), door);
     app.homes
-        .enroll(origin("carol"), None, "carol", known)
+        .enroll(origin("carol"), Places::default(), "carol", known)
         .unwrap();
     app.sent.insert("carol", VecDeque::new());
     app.did.clear();

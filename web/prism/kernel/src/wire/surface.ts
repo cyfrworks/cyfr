@@ -19,7 +19,7 @@ export type Showing = { token: string; seq: number; home: HomeFace | null; rests
 /** What there is to say of a home beside how it is connected: by its name, with the home's own words where it has any, and with the code of this device's key where its person finds the device by it there. */
 export type Note = { [name in "waits" | "refused"]?: { says: string; code: string } } | { ended: { code: string } } | { [name in "later" | "elsewhere"]?: { says: string } } | { [name in "unreached" | "unrelayed" | "not_this_time" | "untrusted" | "another" | "no_home" | "other_directory" | "app_older" | "home_older" | "unlike" | "stopped"]?: object };
 
-/** One home in the list of a person's own. It has no `state` before it is gone to: whoever signs in to an account that this app was not of sees the list first. `by_link` where it is reached by a private link, which no browser has the way of. */
+/** One home in the list of a person's own. It has no `state` before it is gone to: whoever signs in to an account that this app was not of sees the list first. `home` names it in this app, and `origin` is where it is shown to be. `by_link` where it has no address but the name that its private link gives it, which no browser has the way of. */
 export type HomeRow = { home: string; name: string; origin: string; by_link?: true; state?: "live" | "lost" | "locked" | "key_locked" | "mismatch" | "signed_out"; note?: Note; waiting: number; shown: boolean };
 
 /** Why a sign-in ended without one. */

@@ -2,7 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What carries one home's traffic: its two sockets, its HTTP door and the
-//! session they go under, at the home's exact `Origin`. Whoever implements it
+//! session they go under, at the exact `Origin` the home has by the way it is
+//! reached by. It is named by the address it is here by, whichever way that is. Whoever implements it
 //! tells the `Program` what comes back.
 
 use prima::CardId;
@@ -11,9 +12,10 @@ use prima::identity::grammar::Home;
 use prima::link::PlainLink;
 use prima::op::IdempotencyKey;
 
-use crate::by_link::{ByLink, TunnelKey};
+use crate::by_link::TunnelKey;
 use crate::outside::Now;
 use crate::realm::{Act, Homes};
+use crate::routes::Route;
 use crate::wire::{Raw, Text};
 
 /// Each socket there is with a home.
@@ -98,10 +100,10 @@ pub trait Transport: Send + Sync {
     /// Has `cyfr-dial` say by which tunnel key this installation comes by a
     /// link, and goes nowhere. `Homes::led` is told, by `number`.
     fn leads(&self, number: u64, link: &PlainLink, key: &TunnelKey);
-    /// Says by what a home is reached that no address leads to, before anything
-    /// is asked there. It holds until all of the home is dropped, and `cyfr-dial`
-    /// runs for that home no longer.
-    fn through(&self, home: &Home, by: &ByLink);
+    /// Says by which way a home is reached, before anything is asked there. It
+    /// holds until all of the home is dropped, or another way is said. By another
+    /// way nothing goes on that was open by this one, its session neither.
+    fn through(&self, home: &Home, by: &Route);
     /// Says by which key a home is known. Every connection that opens there from
     /// then on is held to it, for as long as `through` holds.
     fn knows(&self, home: &Home, key: &HomeKey);
@@ -138,7 +140,7 @@ pub trait Program: Send + Sync {
 /// What is to be done over the network, for one home.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Net {
-    Through(ByLink),
+    Through(Route),
     Knows(HomeKey),
     Look,
     Dial(Socket),
@@ -153,7 +155,7 @@ pub enum Net {
 impl Net {
     pub fn carry(&self, home: &Home, by: &dyn Transport) {
         match self {
-            Self::Through(link) => by.through(home, link),
+            Self::Through(route) => by.through(home, route),
             Self::Knows(key) => by.knows(home, key),
             Self::Look => by.look(home),
             Self::Dial(socket) => by.dial(home, *socket),

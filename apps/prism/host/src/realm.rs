@@ -32,11 +32,12 @@ use zeroize::Zeroizing;
 
 use self::account::Trial;
 use self::adding::Adding;
+use self::ways::Drawn;
 use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
     Beside, Bridge, FormEnd, FromApp, HomeSays, HostAct, PageName, Payload, Refused, Reply, Saved,
 };
-use crate::by_link::{ByLink, TunnelKey};
+use crate::by_link::TunnelKey;
 use crate::catalog::{Catalog, Operation};
 use crate::channel::{Channel, Known};
 use crate::commands::{Command, MAIN, SYSTEM};
@@ -47,6 +48,7 @@ use crate::lock::{DeviceState, Keys};
 use crate::oauth::{self, Grants, Redeem};
 use crate::outside::{Draw, Millis, Now, Retry, Steady, Tries};
 use crate::refusals::{Fault, refused};
+use crate::routes::{Places, Routes};
 use crate::saving::Saving;
 use crate::signin::{SignIn, Step, device_name};
 use crate::sync::frame::Answer;
@@ -369,9 +371,14 @@ enum Turn {
 }
 
 struct Enrolled {
+    /// The address it is here by, which is its name in this process. Where it is
+    /// gone to, `routes` says.
     home: Home,
-    /// By what it is reached, where no address leads to it.
-    by: Option<ByLink>,
+    routes: Routes,
+    /// The key that is drawn for its link, and the channel by which one was drawn
+    /// because another device has the one before.
+    drawn: Option<Drawn>,
+    redrawn: u64,
     /// As the person named it.
     name: String,
     /// What there is to say of it beside how it is connected.
@@ -742,14 +749,19 @@ impl Homes {
     fn place(&self, at: usize) -> Option<Place> {
         let account = self.sign_in.account()?.into();
         let Enrolled {
-            home, name, epoch, ..
+            home,
+            routes,
+            name,
+            epoch,
+            ..
         } = &self.homes[at];
         Some(Place {
             home: home.clone(),
+            at: routes.by().home(),
             epoch: *epoch,
             face: HomeFace {
                 name: name.clone(),
-                origin: home.as_str().to_owned(),
+                origin: routes.shown().as_str().to_owned(),
                 account,
             },
         })
@@ -770,20 +782,20 @@ impl Homes {
 
     // ----- The homes.
 
-    /// Adds a home, which is reached `by` its link where no address leads to
-    /// it, with what is `known` of it from before. Nothing is dialed before
+    /// Adds a home by its address, with the other ways there, and with what is
+    /// `known` of it from before. Nothing is dialed before
     /// `connect`.
     pub fn enroll(
         &mut self,
         home: Home,
-        by: Option<ByLink>,
+        places: Places,
         name: &str,
         known: Option<Known>,
     ) -> Result<(), Unenrolled> {
         if self.at(&home).is_some() {
             return Err(Unenrolled::Already);
         }
-        let is_sealed = home.as_str().starts_with("https://") || by.is_some();
+        let is_sealed = home.as_str().starts_with("https://") || places.link.is_some();
         if !is_sealed && !is_this_computer(home.host()) {
             return Err(Unenrolled::InTheClear);
         }
@@ -796,8 +808,10 @@ impl Homes {
         // first to be opened then.
         sync.sub(CARDS_OWNER, Lane::System, cards());
         self.homes.push(Enrolled {
+            routes: Routes::to(home.clone(), places),
             home,
-            by,
+            drawn: None,
+            redrawn: 0,
             name: name.to_owned(),
             note: None,
             channel: Channel::new(known, self.draw.clone()),
@@ -1985,7 +1999,8 @@ impl Homes {
             Submit::Homes(HomesAct::Remove { home }) => acts.extend(self.remove(&home, now)),
             Submit::Homes(HomesAct::Add { address }) => self.add(number, &address, now, acts),
             Submit::Homes(HomesAct::Browse { home }) => {
-                acts.push(Act::Visit(home));
+                let browsed = self.at(&home).map(|at| self.homes[at].routes.shown());
+                acts.extend(browsed.cloned().map(Act::Visit));
                 self.show_rows(now, acts);
             }
             // The system's own window for it comes, or it is open by now:
@@ -2943,7 +2958,7 @@ impl Homes {
 
 fn says(enrolled: &Enrolled, state: State) -> HomeSays<'_> {
     HomeSays {
-        origin: enrolled.home.as_str(),
+        origin: enrolled.routes.shown().as_str(),
         name: &enrolled.name,
         activation: enrolled.sync.activation(),
         state,
@@ -3056,3 +3071,4 @@ mod leaving;
 #[cfg(test)]
 mod tests;
 mod update;
+mod ways;

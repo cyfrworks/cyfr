@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use hyper::header::HeaderName;
 use hyper::{Method, StatusCode};
-use prism_host::by_link::{ByLink, TunnelKey};
+use prism_host::by_link::TunnelKey;
 use prism_host::oauth::{CALLBACK_PATH, Redeem};
 use prism_host::outside::Now;
 use prism_host::prima::device::login::{self, Unnamed};
@@ -36,6 +36,7 @@ use prism_host::prima::json::{self, object};
 use prism_host::prima::link::PlainLink;
 use prism_host::prima::websocket::Closed;
 use prism_host::realm::{Act, Homes};
+use prism_host::routes::Route;
 use prism_host::signin::Directory;
 use prism_host::sync::frame::{Answer, posted};
 use prism_host::transport::{Errand, Line, Post, Program, Socket, Transport};
@@ -119,7 +120,7 @@ struct Shared {
     dial: Arc<dyn Starts>,
     /// The account service, where it may be gone to at all.
     account: Option<Arc<Service>>,
-    /// By where each is.
+    /// By the name that the host has each by.
     homes: Mutex<BTreeMap<String, Reached>>,
     /// Of each home that was gone to by its link, by the same. It outlasts what
     /// there is of the home, whose program may be there a moment longer.
@@ -139,9 +140,9 @@ impl Shared {
         let _ = tells.await;
     }
 
-    /// What there is of a home that begins here.
-    fn reached(&self, home: &Home, place: Place) -> Reached {
-        let whose = Whose::of(home, place.link());
+    /// What there is of a home at a place, which begins here.
+    fn reached(&self, place: Place) -> Reached {
+        let whose = Whose::of(&place.home, place.link());
         let to = (place, Some(whose));
         let way = Way::to(to, self.trust.clone(), self.runtime.clone());
         Reached {
@@ -153,19 +154,8 @@ impl Shared {
         }
     }
 
-    /// Does something with what there is of a home, which begins here. None
-    /// for one that nobody goes to: it is in the clear, and elsewhere, or is
-    /// gone to by a link that nobody has said.
-    fn at<T>(&self, home: &Home, then: impl FnOnce(&mut Reached) -> T) -> Option<T> {
-        let mut homes = held(&self.homes);
-        if !homes.contains_key(home.as_str()) {
-            let reached = self.reached(home, Place::of(home)?);
-            homes.insert(home.as_str().to_owned(), reached);
-        }
-        homes.get_mut(home.as_str()).map(then)
-    }
-
-    /// The same, where there is anything of it.
+    /// Does something with what there is of a home. None for one that nobody
+    /// goes to, or that no way is said to.
     fn there<T>(&self, home: &Home, then: impl FnOnce(&mut Reached) -> T) -> Option<T> {
         held(&self.homes).get_mut(home.as_str()).map(then)
     }
@@ -288,7 +278,7 @@ impl Network {
         dial: Arc<dyn Starts>,
     ) -> Self {
         let trust = Arc::new(trust);
-        let account = Place::of(&directory.home()).map(|place| {
+        let account = Place::of(&directory.home(), false).map(|place| {
             let way = Way::to((place, None), trust.clone(), runtime.clone());
             Arc::new(Service { way, directory })
         });
@@ -350,28 +340,39 @@ impl Transport for Network {
         });
     }
 
-    fn through(&self, home: &Home, by: &ByLink) {
+    fn through(&self, home: &Home, by: &Route) {
         let mut homes = held(&self.0.homes);
-        let is_by = |it: &Reached| it.way.place.link() == Some(by);
-        if homes.get(home.as_str()).is_some_and(is_by) {
+        if homes
+            .get(home.as_str())
+            .is_some_and(|it| it.way.place.is_by(by))
+        {
             return;
         }
-        let (starts, runtime) = (self.0.dial.clone(), self.0.runtime.clone());
-        let mut turns = held(&self.0.turns);
-        let turn = turns.entry(home.as_str().to_owned()).or_default().clone();
-        let dialer = Dialer::to(home, by.clone(), starts, turn, runtime);
-        if let Some(place) = dialer.and_then(|it| Place::through(home, it)) {
-            homes.insert(home.as_str().to_owned(), self.0.reached(home, place));
+        let place = match by {
+            Route::Address { home, is_told } => Place::of(home, *is_told),
+            Route::Link(link) => {
+                let (starts, runtime) = (self.0.dial.clone(), self.0.runtime.clone());
+                let mut turns = held(&self.0.turns);
+                let turn = turns.entry(home.as_str().to_owned()).or_default().clone();
+                let at = by.home();
+                let dialer = Dialer::to(&at, link.clone(), starts, turn, runtime);
+                dialer.and_then(|it| Place::through(&at, it))
+            }
+        };
+        // What there was goes, whatever comes in its place.
+        homes.remove(home.as_str());
+        if let Some(place) = place {
+            homes.insert(home.as_str().to_owned(), self.0.reached(place));
         }
     }
 
     fn knows(&self, home: &Home, key: &HomeKey) {
-        self.0.at(home, |reached| reached.way.knows(*key));
+        self.0.there(home, |reached| reached.way.knows(*key));
     }
 
     fn look(&self, home: &Home) {
         let (shared, at) = (self.0.clone(), home.clone());
-        let begun = self.0.at(home, |reached| {
+        let begun = self.0.there(home, |reached| {
             let way = reached.way.clone();
             let looks = self.0.runtime.spawn(async move {
                 let page = directory_of(&way).await;
@@ -398,7 +399,7 @@ impl Transport for Network {
     }
 
     fn dial(&self, home: &Home, socket: Socket) {
-        self.0.at(home, |reached| {
+        self.0.there(home, |reached| {
             let (orders, taken) = mpsc::unbounded_channel();
             reached.sockets.insert(socket.line, (socket, orders));
             let way = reached.way.clone();
@@ -430,7 +431,7 @@ impl Transport for Network {
 
     fn redeem(&self, home: &Home, number: u64, ticket: &str) {
         let (shared, at, ticket) = (self.0.clone(), home.clone(), ticket.to_owned());
-        self.0.at(home, |reached| {
+        self.0.there(home, |reached| {
             let way = reached.way.clone();
             let redeems = self.0.runtime.spawn(async move {
                 let came = redeems(&way, &ticket).await;
@@ -446,7 +447,7 @@ impl Transport for Network {
     fn post(&self, home: &Home, post: &Post) {
         let (shared, at, errand) = (self.0.clone(), home.clone(), post.errand);
         let post = post.clone();
-        self.0.at(home, |reached| {
+        self.0.there(home, |reached| {
             let way = reached.way.clone();
             let calls = self.0.runtime.spawn(async move {
                 let came = calls(&way, post).await;

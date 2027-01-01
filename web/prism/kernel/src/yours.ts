@@ -285,7 +285,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
 
   const row = ({ home, name, origin, by_link: byLink, state, note, waiting, shown }: HomeRow) => {
     const said = note && ofRow(note, byLink);
-    const acts: Record<"again" | "browser" | "open", [label: string, act: Act]> = { again: ["Ask again", { add: { address: origin } }], browser: ["Open in browser", { browse: { home } }], open: ["Open again", { show: { home } }] };
+    const acts: Record<"again" | "browser" | "open", [label: string, act: Act]> = { again: ["Ask again", { add: { address: home } }], browser: ["Open in browser", { browse: { home } }], open: ["Open again", { show: { home } }] };
     const open: [label: string, act: Act] = [shown ? "Open now" : "Open", { show: { home } }];
     const opens = said?.does ? said.does.map((it) => acts[it]) : !said || (said.away && state === "lost") ? [open] : [];
     const [press, ...others] = opens;

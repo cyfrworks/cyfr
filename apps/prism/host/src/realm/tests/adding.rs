@@ -18,7 +18,7 @@ use crate::testkit::{Lets, note_of, peer};
 
 const CAROL: &str = "https://carol.example";
 
-fn account() -> Identifier {
+pub(super) fn account() -> Identifier {
     FakeLog::new(1).account()
 }
 
@@ -27,7 +27,7 @@ fn row(account: Identifier, home: &str, name: &str, client: Client) -> KeptHome 
     KeptHome {
         account,
         home: origin(home),
-        by: None,
+        places: Places::default(),
         home_key: Some(FakeHome::new(origin(home), PublicKey([0; 32])).home_key()),
         name: name.to_owned(),
         client: Some(client),
@@ -46,7 +46,7 @@ impl App {
         app
     }
 
-    fn adds(&mut self, pasted: &str) {
+    pub(super) fn adds(&mut self, pasted: &str) {
         self.submits(&json!({"page": "homes", "act": {"add": {"address": pasted}}}));
     }
 
@@ -55,14 +55,14 @@ impl App {
     }
 
     /// The row of the home at `origin`, as the list shows it.
-    fn row(&self, origin: &str) -> Json {
+    pub(super) fn row(&self, origin: &str) -> Json {
         let rows = self.shown["page"]["homes"].as_array().unwrap();
         let row = rows.iter().find(|it| it["origin"] == origin);
         row.cloned().unwrap_or_default()
     }
 
     /// The homes the next start finds, each with what it calls the device.
-    fn keeps(&self) -> Vec<(String, bool)> {
+    pub(super) fn keeps(&self) -> Vec<(String, bool)> {
         let Some(kept) = &self.kept else {
             return Vec::new();
         };
@@ -1182,7 +1182,7 @@ impl App {
     }
 
     /// `cyfr-dial` says by which key the last link is gone by.
-    fn is_led(&mut self, came: Result<(), Unled>) -> ByLink {
+    pub(super) fn is_led(&mut self, came: Result<(), Unled>) -> ByLink {
         let (number, link, key) = self.leads.take().expect("a link is asked for");
         let (own, now) = (peer(), self.now());
         let acts = self.homes.led(number, came.map(|()| own), now);
@@ -1199,16 +1199,18 @@ impl App {
     }
 
     /// The person opens the list by the program's menu.
-    fn lists(&mut self) {
+    pub(super) fn lists(&mut self) {
         let now = self.now();
         let acts = self.homes.pressed(Entry::Homes, now);
         self.done(acts);
         self.did();
     }
 
-    fn kept_by(&self, home: &str) -> Option<ByLink> {
+    pub(super) fn kept_by(&self, home: &str) -> Option<ByLink> {
         let (kept, home) = (self.kept.as_ref()?, Home::parse(home).unwrap());
-        kept.by(&account(), &home).cloned()
+        let account = account();
+        let mut homes = kept.homes_of(&account);
+        homes.find(|it| it.home == home)?.places.link.clone()
     }
 }
 

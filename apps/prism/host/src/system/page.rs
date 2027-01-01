@@ -10,7 +10,6 @@
 use prima::GateRejection;
 use prima::identity::grammar::Home;
 use prima::json::Value;
-use prima::link::is_private_host;
 use serde::Serialize;
 
 use super::card::{AnsweredOn, Verdict};
@@ -123,8 +122,8 @@ pub struct HomeRow {
     pub home: String,
     pub name: String,
     pub origin: String,
-    /// Whether it is reached by a private link, which no browser has the way
-    /// of.
+    /// Whether it has no address but the name that its private link gives it, to
+    /// which no browser has a way.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub by_link: bool,
     #[serde(serialize_with = "state_name")]
@@ -505,7 +504,11 @@ fn homes_act(
             own(&["home"])?;
             // At the name that a private link leads to, a browser would find
             // whoever listens on this computer.
-            let browsed = |it: &Value| listed(it).filter(|home| !is_private_host(home.host()));
+            let has_address = |named: &Home| {
+                let mut homes = homes.iter();
+                homes.any(|it| it.home == named.as_str() && !it.by_link)
+            };
+            let browsed = |it: &Value| listed(it).filter(has_address);
             HomesAct::Browse {
                 home: fields.need("home", browsed)?,
             }

@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! What a person meets whose home is reached by several ways.
+
+use prima::device::wire::{FromHome, Ways};
+use prima::link::PlainLink;
+
+use super::adding::account;
+use super::*;
+use crate::channel::STEP_MS;
+use crate::kept::Client;
+use crate::testkit::{door_of, peer};
+
+const ALICE: &str = "https://alice.example";
+const NEW: &str = "https://new.example";
+
+fn at(address: &str) -> Home {
+    Home::parse(address).unwrap()
+}
+
+impl App {
+    /// Both homes are live and kept, and alice's is at `NEW` too.
+    fn with_two_ways() -> Self {
+        let mut app = Self::live();
+        app.homes.kept.account = app.homes.sign_in.account().cloned();
+        for name in ["alice", "bob"] {
+            let (id, key) = (app.doors[origin(name).as_str()].client(), app.holder.key());
+            let client = Client { id, key: key.kid() };
+            let mut acts = Vec::new();
+            let home = origin(name);
+            app.homes
+                .keeps_home(&home, |it| it.client = Some(client), &mut acts);
+            app.done(acts);
+        }
+        let too = app.doors[ALICE].also_at(at(NEW));
+        app.doors.insert(NEW.to_owned(), too);
+        app.gone.clear();
+        app.did();
+        app
+    }
+
+    /// Alice's home says how it is reached, `at` a time of its.
+    fn is_told(&mut self, at_ms: u64, addresses: &[&str], link: Option<&PlainLink>) {
+        let ways = Ways {
+            at: at_ms,
+            addresses: addresses.iter().map(|it| at(it)).collect(),
+            link: link.cloned(),
+        };
+        let said = prima::json::write(&FromHome::Ways(ways).to_json());
+        let (alice, now) = (origin("alice"), self.now());
+        let socket = self.homes.homes[self.homes.at(&alice).unwrap()].socket(Line::Device);
+        let acts = self.homes.text(&alice, socket, &said, now);
+        self.done(acts);
+    }
+
+    /// The channel to alice's home is cut.
+    fn is_cut(&mut self) {
+        let (alice, now) = (origin("alice"), self.now());
+        let socket = self.homes.homes[self.homes.at(&alice).unwrap()].socket(Line::Device);
+        let acts = self.homes.closed(&alice, socket, None, now);
+        self.done(acts);
+    }
+
+    /// Where alice's home was gone to since.
+    fn went(&mut self) -> Vec<String> {
+        let gone = std::mem::take(&mut self.gone).into_iter();
+        let hers = gone.filter(|(name, _)| name == "alice");
+        hers.map(|(_, address)| address).collect()
+    }
+
+    fn told_ways_of(&self, home: &str) -> Option<Ways> {
+        let account = account();
+        let mut homes = self.kept.as_ref()?.homes_of(&account);
+        homes.find(|it| it.home == at(home))?.places.told.clone()
+    }
+
+    fn heard_by(&mut self, name: &str) -> Vec<String> {
+        let door = door_of(&mut self.doors, &origin(name)).unwrap();
+        std::mem::take(&mut door.heard)
+    }
+}
+
+/// Another way is gone to once the one in use is lost and does not come back,
+/// and no sooner for being told of it. The person sees the same page all the
+/// while.
+#[test]
+fn a_home_that_is_lost_at_one_address_is_found_at_another() {
+    let mut app = App::with_two_ways();
+    app.is_told(5, &[NEW], None);
+    app.is_told(6, &[NEW, ALICE], None);
+    assert!(app.went().is_empty(), "it was told, and nobody is gone to");
+    assert_eq!(app.told_ways_of(ALICE).unwrap().at, 6);
+    // What is older than that is of a home that was put back.
+    app.is_told(4, &[], None);
+    assert_eq!(app.told_ways_of(ALICE).unwrap().at, 6);
+
+    app.is_cut();
+    app.comes_to_nothing(&origin("alice"), Unmet::Another);
+    assert_eq!(app.went(), [ALICE], "the one in use is tried first");
+    assert!(
+        !app.homes.surface.is_open(),
+        "nothing is said of one way while there is another"
+    );
+    app.pass(STEP_MS);
+    assert_eq!(app.went(), [NEW]);
+    let heard = app.heard_by("alice");
+    assert!(heard.contains(&"renew".to_owned()), "{heard:?}");
+    assert_eq!(heard.last().unwrap(), "session.unlock");
+
+    // It is the same one here, and its person is where they were.
+    app.connects("alice", ACT, 2);
+    assert!(app.did().iter().all(|it| !it.contains("destroy")));
+    assert_eq!(app.homes.shown(), Some(&origin("alice")));
+    app.lists();
+    let row = app.row(NEW);
+    assert_eq!(
+        (&row["home"], &row["state"]),
+        (&json!(ALICE), &json!("live"))
+    );
+    assert_eq!(app.keeps().len(), 2);
+
+    // A computer that was locked begins with the first again.
+    for (state, went) in [
+        (DeviceState::Locked, &[][..]),
+        (DeviceState::Unlocked, &[NEW][..]),
+    ] {
+        app.watch.set(state);
+        let now = app.now();
+        let acts = app.homes.device(state, now);
+        app.done(acts);
+        assert_eq!(app.went(), went);
+    }
+}
+
+/// What keeps a person from a home is said once every way came to nothing.
+#[test]
+fn a_home_that_is_found_nowhere_is_told_of_once() {
+    let mut app = App::with_two_ways();
+    app.is_told(5, &[NEW], None);
+    app.is_cut();
+    app.comes_to_nothing(&origin("alice"), Unmet::Another);
+    assert!(!app.homes.surface.is_open());
+    app.comes_to_nothing(&origin("alice"), Unmet::Another);
+    assert!(app.homes.surface.is_open());
+    assert!(app.row(ALICE)["note"].get("another").is_some());
+    assert_eq!(app.went(), [ALICE, NEW]);
+}
+
+/// Who came by an address says by which key they would come by the link: once a
+/// link is told, and each time they come.
+#[test]
+fn a_home_hears_by_which_key_its_link_would_be_gone_by() {
+    let mut app = App::with_two_ways();
+    let (linked, link) = app.doors[ALICE].also_by_link("tcA");
+    app.doors.insert(linked.home().as_str().to_owned(), linked);
+    app.heard_by("alice");
+    app.is_told(5, &[ALICE], Some(&link));
+    assert_eq!(app.heard_by("alice"), [""; 0], "nobody knows the key yet");
+    let by = app.is_led(Ok(()));
+    assert_eq!(app.heard_by("alice"), ["tunnel", &peer().hex()]);
+    assert_eq!(app.kept_by(ALICE), Some(by.clone()));
+    // Another link of its is gone by with the same key.
+    let (_, other) = app.doors[ALICE].also_by_link("tcB");
+    app.is_told(6, &[ALICE], Some(&other));
+    assert!(app.leads.is_none());
+    let kept = app.kept_by(ALICE).unwrap();
+    assert_eq!((kept.link, kept.key), (other, by.key));
+    assert_eq!(app.heard_by("alice"), ["tunnel", &peer().hex()]);
+    assert!(app.went().is_empty());
+}
+
+/// A key that is another device's is drawn anew, and a home that refuses each is
+/// not asked for ever.
+#[test]
+fn a_tunnel_key_that_another_device_has_is_drawn_anew_once() {
+    let mut app = App::with_two_ways();
+    let (_, link) = app.doors[ALICE].also_by_link("tcA");
+    app.doors.get_mut(ALICE).unwrap().lists = false;
+    app.is_told(5, &[ALICE], Some(&link));
+    let first = app.is_led(Ok(()));
+    assert_eq!(app.kept_by(ALICE), None, "nobody goes there by it");
+    let second = app.is_led(Ok(()));
+    assert_ne!(first.key, second.key);
+    assert!(app.leads.is_none());
+    assert_eq!(app.kept_by(ALICE), None);
+}
+
+/// Who adds an address of a home that they have sees that one, which has another
+/// way from then on.
+#[test]
+fn an_address_of_a_home_that_is_here_is_another_way_to_it() {
+    let mut app = App::with_two_ways();
+    app.lists();
+    app.adds(NEW);
+    assert_eq!(app.homes.shown(), Some(&origin("alice")));
+    assert_eq!(app.keeps().len(), 2, "{:?}", app.keeps());
+    assert!(!app.homes.surface.is_open());
+    assert_eq!(app.left, ["new"], "the one that was there is not left");
+    let kept = app.homes.kept.clone();
+    let alice = kept.homes_of(&account()).next().unwrap();
+    assert_eq!(alice.places.also, [at(NEW)]);
+    assert_eq!(Kept::read(kept.write().as_bytes()), Ok(kept.clone()));
+}
+
+/// So does who adds its link, which nobody goes to for that.
+#[test]
+fn the_link_of_a_home_that_is_here_is_another_way_to_it() {
+    let mut app = App::with_two_ways();
+    let (_, link) = app.doors[ALICE].also_by_link("tcA");
+    app.heard_by("alice");
+    app.lists();
+    app.adds(link.as_str());
+    let by = app.is_led(Ok(()));
+    assert_eq!(app.homes.shown(), Some(&origin("alice")));
+    assert_eq!(app.kept_by(ALICE), Some(by));
+    assert_eq!((app.keeps().len(), app.went().len()), (2, 0));
+    assert_eq!(app.heard_by("alice"), ["tunnel", &peer().hex()]);
+    app.lists();
+    assert!(
+        app.row(ALICE).get("by_link").is_none(),
+        "a browser opens it"
+    );
+}
+
+/// A home that was added by its link is opened in a browser once it was met at
+/// an address that it told.
+#[test]
+fn a_home_by_its_link_has_an_address_once_it_was_met_there() {
+    let mut app = App::with_two_ways();
+    let (mut linked, link) = app.doors["https://bob.example"].also_by_link("tcA");
+    let home = linked.home().clone();
+    app.homes.remove(&origin("bob"), app.now());
+    let told = "https://bob.example";
+    linked.tells = Some(Ways {
+        at: 5,
+        addresses: vec![at(told)],
+        link: Some(link.clone()),
+    });
+    app.doors.insert(home.as_str().to_owned(), linked);
+    app.lists();
+    app.adds(link.as_str());
+    app.is_led(Ok(()));
+    app.lists();
+    assert_eq!(app.row(home.as_str())["by_link"], true);
+    // It is gone to by the address after the next lock.
+    for state in [DeviceState::Locked, DeviceState::Unlocked] {
+        app.watch.set(state);
+        let now = app.now();
+        let acts = app.homes.device(state, now);
+        app.done(acts);
+    }
+    app.lists();
+    let row = app.row(told);
+    assert_eq!(row["home"], home.as_str());
+    assert!(row.get("by_link").is_none());
+    app.submits(&json!({"page": "homes", "act": {"browse": {"home": home.as_str()}}}));
+    assert!(app.did().contains(&"visit bob.example".to_owned()));
+}

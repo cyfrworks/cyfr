@@ -39,11 +39,14 @@ use prima::device::login::Unnamed;
 use prima::device::proof::{Challenge, Proof};
 use prima::device::unlock::{LOCK, UNLOCK};
 use prima::device::whose::HomeKey;
-use prima::device::wire::{Admission, Close, FromDevice, FromHome, Hello, Intent, retry_after_s};
+use prima::device::wire::{
+    Admission, Close, FromDevice, FromHome, Hello, Intent, Ways, retry_after_s,
+};
 use prima::identity::grammar::{Address, Home};
 use prima::identity::sign_in::Request;
 use prima::identity::{Identifier, sign_in};
 use prima::json::{self, Members, Value};
+use prima::link::PeerKey;
 use prima::op::OpName;
 use prima::websocket::Closed;
 
@@ -115,6 +118,21 @@ pub enum Door {
     Admitted(Id),
 }
 
+impl Door {
+    /// Whether it says only that the way that was gone by leads to nobody, or not
+    /// to the home.
+    pub const fn is_of_one_way(&self) -> bool {
+        matches!(
+            self,
+            Self::Unreached
+                | Self::Untrusted
+                | Self::Unrelayed
+                | Self::Elsewhere(_)
+                | Self::Another
+        )
+    }
+}
+
 /// What is to be done, in the order given.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Out {
@@ -135,6 +153,11 @@ pub enum Out {
     /// The home is known by this key from now on.
     Knows(HomeKey),
     Door(Door),
+    /// The home says how it is reached.
+    Ways(Box<Ways>),
+    /// Whether the home lists the tunnel key that the device said last as its
+    /// own.
+    Listed(bool),
     /// The home ended the device.
     Revoked,
 }
@@ -402,7 +425,7 @@ impl Channel {
 
     fn leave(&mut self) -> Vec<Out> {
         let mut out = Vec::new();
-        let is_in = matches!(self.link, Link::In { .. });
+        let is_in = self.is_in();
         let session = std::mem::replace(&mut self.session, Session::None { again: 0 });
         if let Session::Proved { lock, .. }
         | Session::Redeeming { lock }
@@ -676,6 +699,8 @@ impl Channel {
                 Vec::new()
             }
             FromHome::Answer { id, outcome } => self.answered(&id, outcome, device, now),
+            FromHome::Ways(ways) if self.is_in() => vec![Out::Ways(Box::new(ways))],
+            FromHome::Listed(is_its) if self.is_in() => vec![Out::Listed(is_its)],
             // The home closes on it.
             FromHome::Revoke { .. }
             | FromHome::SignInRequest(_)
@@ -715,6 +740,23 @@ impl Channel {
         (self.certifies, self.renews) = (None, Some(now + (lasts / 2).max(STEP_MS)));
     }
 
+    /// Whether the device is let in, over the channel there is.
+    fn is_in(&self) -> bool {
+        matches!(self.link, Link::In { .. })
+    }
+
+    /// Says by which tunnel key the device would come by the home's link. It is
+    /// said to a home that the device stands at.
+    pub fn would_come_by(&self, own: PeerKey) -> Option<Out> {
+        self.is_in().then(|| says(&FromDevice::Tunnel(own)))
+    }
+
+    /// The home is gone to by another way from now on. The session was of the one
+    /// before, where its home has it end.
+    pub fn moves(&mut self) {
+        self.session = Session::None { again: 0 };
+    }
+
     /// The device is let in.
     fn enter(&mut self, now: Steady) -> Vec<Out> {
         self.link = Link::In { since: now };
@@ -738,7 +780,7 @@ impl Channel {
 
     /// Asks for a session, where there is none and it is time.
     fn unlock(&mut self, now: Steady) -> Vec<Out> {
-        let is_in = matches!(self.link, Link::In { .. });
+        let is_in = self.is_in();
         let is_due = matches!(self.session, Session::None { again } if now >= again);
         if !is_in || !is_due {
             return Vec::new();

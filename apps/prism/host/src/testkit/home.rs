@@ -16,7 +16,7 @@ use prima::device::login::Unnamed;
 use prima::device::proof::{Binding, Challenge, Purpose};
 use prima::device::unlock::{LOCK, Ticket, UNLOCK, Unlock, challenged, read_lock};
 use prima::device::whose::{Answer, HomeKey, Question, Statement};
-use prima::device::wire::{FromDevice, FromHome, Intent, Standing};
+use prima::device::wire::{FromDevice, FromHome, Intent, Standing, Ways};
 use prima::device::{Id, Signer};
 use prima::digest::{Digest, decode_hex};
 use prima::identity::grammar::{Address, Home};
@@ -55,6 +55,9 @@ pub enum Lets {
 
 pub struct FakeHome {
     home: Home,
+    /// The home that its device knows it as, where that is another address of
+    /// its.
+    called: Option<Home>,
     /// The address it takes itself to be at, by what stands before it.
     pub goes_by: Home,
     /// The device's key, by which it says hello.
@@ -71,6 +74,10 @@ pub struct FakeHome {
     /// How far it reads.
     pub reads: u64,
     pub lets: Lets,
+    /// What it tells of its ways to a device that stands.
+    pub tells: Option<Ways>,
+    /// Whether it lists a tunnel key as the device's that is said to it.
+    pub lists: bool,
     /// Whether whoever has it answer says what became of a ticket.
     pub is_slow: bool,
     /// What the device called itself last.
@@ -149,6 +156,7 @@ impl FakeHome {
         Self {
             goes_by: home.clone(),
             home,
+            called: None,
             lasting,
             answering: SigningKey::from_bytes(&[8; 32]),
             peer,
@@ -157,6 +165,8 @@ impl FakeHome {
             before: Vec::new(),
             installation: SigningKey::from_bytes(&[9; 32]),
             lets: Lets::In,
+            tells: None,
+            lists: true,
             is_slow: false,
             device_name: String::new(),
             account: None,
@@ -172,6 +182,20 @@ impl FakeHome {
             names: Some(Ok(super::directory())),
             texts: Vec::new(),
         }
+    }
+
+    /// The same home at another address of its.
+    pub fn also_at(&self, home: Home) -> Self {
+        let lasting = self.lasting.clone();
+        Self::of(home, lasting, None, self.key)
+    }
+
+    /// The same home by its link, and that link.
+    pub fn also_by_link(&self, address: &str) -> (Self, PlainLink) {
+        let port = NonZeroU16::new(4_000).expect("a port");
+        let link = PlainLink::of(port, address, self.home_key()).expect("a link");
+        let home = Self::of(home_of(&link), self.lasting.clone(), Some(peer()), self.key);
+        (home, link)
     }
 
     /// Where it is.
@@ -329,7 +353,10 @@ impl FakeHome {
                     Lets::In | Lets::Unheard => {
                         self.is_spent |= self.is_brought;
                         let is_heard = self.lets == Lets::In;
-                        return is_heard.then(|| self.admits()).into_iter().collect();
+                        let told = self.tells.clone().map(FromHome::Ways);
+                        let told = told.iter().map(written);
+                        let said = [self.admits()].into_iter().chain(told);
+                        return said.filter(|_| is_heard).collect();
                     }
                     Lets::Wait => vec![FromHome::Waits("Let it in under Security.".to_owned())],
                     Lets::Nobody => refuses(Class::Forbidden, "This CYFR lets nobody in."),
@@ -356,21 +383,26 @@ impl FakeHome {
             FromDevice::Proof(proof) => {
                 let held = self.renewing.take();
                 assert_eq!(proof.verify(held.as_ref(), NOW, &Curves), Ok(()));
-                vec![
+                let stands = [
                     FromHome::Certificate(self.certificate()),
                     FromHome::Standing(self.standing()),
-                ]
+                ];
+                let told = self.tells.clone().map(FromHome::Ways);
+                stands.into_iter().chain(told).collect()
             }
             FromDevice::Intent(intent) => {
                 let id = intent.id.clone();
                 let outcome = Ok(self.called(&intent));
                 vec![FromHome::Answer { id, outcome }]
             }
+            FromDevice::Tunnel(own) => {
+                self.heard.push(own.hex());
+                vec![FromHome::Listed(self.lists)]
+            }
             FromDevice::Connect { .. }
             | FromDevice::Capabilities(_)
             | FromDevice::LetIn
-            | FromDevice::LetInAnswer(_)
-            | FromDevice::Tunnel(_) => {
+            | FromDevice::LetInAnswer(_) => {
                 panic!("this host says none of it")
             }
         };
@@ -438,6 +470,18 @@ fn written(message: &FromHome) -> String {
     json::write(&message.to_json())
 }
 
+/// The home that the device knows as `name`, where it went to last.
+pub fn door_of<'a>(
+    doors: &'a mut BTreeMap<String, FakeHome>,
+    name: &Home,
+) -> Option<&'a mut FakeHome> {
+    let called = doors
+        .iter()
+        .find(|(_, it)| it.called.as_ref() == Some(name));
+    let at = called.map_or_else(|| name.as_str().to_owned(), |(at, _)| at.clone());
+    doors.get_mut(&at)
+}
+
 /// Has the homes answer what `homes` says over the channel of its device, and
 /// answers what else there is to do, in order. Each home is by its origin.
 pub fn at_the_doors(
@@ -452,7 +496,14 @@ pub fn at_the_doors(
             left.push(act);
             continue;
         };
-        let door = doors.get_mut(home.as_str()).expect("a home there is");
+        if let Net::Through(route) = &net {
+            for door in doors.values_mut() {
+                door.called.take_if(|it| *it == home);
+            }
+            let at = doors.get_mut(route.home().as_str());
+            at.expect("a home there is").called = Some(home.clone());
+        }
+        let door = door_of(doors, &home).expect("a home there is");
         next.extend(match net {
             Net::Look => homes.looked(&home, door.names.clone(), now),
             Net::Dial(socket) if socket.line == Line::Device => {

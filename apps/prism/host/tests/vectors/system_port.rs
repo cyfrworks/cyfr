@@ -528,6 +528,7 @@ impl Desk {
         let face = self.homes.iter().find(|face| face.origin == text(origin));
         Place {
             home: Home::parse(text(origin)).unwrap(),
+            at: Home::parse(text(origin)).unwrap(),
             epoch: 1,
             face: face.unwrap().clone(),
         }

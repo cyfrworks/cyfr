@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use hyper::header::{HeaderMap, SET_COOKIE};
 use prism_host::Raw;
 use prism_host::assets::DESK_CACHE_BYTES;
-use prism_host::by_link::Unled;
+use prism_host::by_link::{ByLink, Unled};
 use prism_host::catalog::Catalog;
 use prism_host::channel::{Known, STEP_MS};
 use prism_host::kept::Kept;
@@ -27,6 +27,7 @@ use prism_host::prima::link::PlainLink;
 use prism_host::prima::op::IdempotencyKey;
 use prism_host::prima::websocket::accept_of;
 use prism_host::prima::{CardId, EntryId, GateRejection, Secret};
+use prism_host::routes::{Places, Route};
 use prism_host::signin::Called;
 use prism_host::sync::SILENCE_MS;
 use prism_host::system::page::Note;
@@ -48,7 +49,7 @@ use tokio::time::{Instant, sleep, timeout};
 use tokio_rustls::TlsAcceptor;
 
 use super::*;
-use crate::dial::{Stream, first, in_turn};
+use crate::dial::{Stream, first, in_turn, is_gone_to};
 use crate::link::{Running, leads};
 
 const WITHIN: Duration = Duration::from_secs(20);
@@ -364,13 +365,13 @@ impl House {
 }
 
 fn way_to(home: &Home, trust: Trust) -> Way {
-    let to = (Place::of(home).unwrap(), Some(Whose::of(home, None)));
+    let to = (Place::of(home, false).unwrap(), Some(Whose::of(home, None)));
     Way::to(to, Arc::new(trust), Handle::current())
 }
 
 /// One to a place that is no home.
 fn way_to_a_service(home: &Home, trust: Trust) -> Way {
-    let to = (Place::of(home).unwrap(), None);
+    let to = (Place::of(home, false).unwrap(), None);
     Way::to(to, Arc::new(trust), Handle::current())
 }
 
@@ -498,7 +499,9 @@ impl App {
     /// Goes to a home, with what is `known` of it.
     fn goes_to(&self, home: &Home, known: Option<Known>) {
         self.tell(Box::new(|homes, now| {
-            homes.enroll(home.clone(), None, "one", known).unwrap();
+            homes
+                .enroll(home.clone(), Places::default(), "one", known)
+                .unwrap();
             homes.connect(home, None, now).unwrap()
         }));
     }
@@ -834,6 +837,11 @@ async fn a_ticket_on_its_way_goes_on_beside_a_page() {
     let (network, says) = (app.network.get().unwrap(), Arc::new(Notify::new()));
     house.says_next(Says::Once(says.clone()));
     let ticket = held(&house.device).ticketed();
+    let route = Route::Address {
+        home: house.home.clone(),
+        is_told: false,
+    };
+    network.through(&house.home, &route);
     network.redeem(&house.home, 1, &ticket);
     house
         .until("the ticket is there", |it| it.lines().len() == 1)
@@ -1264,7 +1272,7 @@ fn by_link(link: &PlainLink) -> ByLink {
     let kept = Kept::read(kept.to_string().as_bytes()).unwrap();
     let account = FakeLog::new(1).account();
     let home = kept.homes_of(&account).next().unwrap();
-    home.by.clone().unwrap()
+    home.places.link.clone().unwrap()
 }
 
 impl House {
@@ -1427,7 +1435,11 @@ impl App {
                 key: *by.link.home_key(),
                 client: None,
             };
-            let enrolled = homes.enroll(home.clone(), Some(by), "one", Some(known));
+            let places = Places {
+                link: Some(by),
+                ..Places::default()
+            };
+            let enrolled = homes.enroll(home.clone(), places, "one", Some(known));
             enrolled.unwrap();
             homes.connect(home, None, now).unwrap()
         }));
@@ -1704,7 +1716,7 @@ async fn a_process_has_its_time_to_end_and_no_more() {
 
 #[test]
 fn a_place_in_the_clear_is_this_computer_or_none() {
-    let place = |home: &str| Place::of(&Home::parse(home).unwrap());
+    let place = |home: &str| Place::of(&Home::parse(home).unwrap(), false);
     for home in [
         "https://alice.example",
         "https://alice.example:8443",
@@ -1725,6 +1737,30 @@ fn a_place_in_the_clear_is_this_computer_or_none() {
         "http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000",
     ] {
         assert!(place(home).is_none(), "{home}");
+    }
+}
+
+/// A home has nobody sent to this computer, to what its cable alone leads to, or
+/// to a cloud's own machine, by whichever name it tells. A name may lead into
+/// somebody's own house.
+#[test]
+fn a_name_that_a_home_told_leads_to_no_place_of_this_computers() {
+    for (address, goes_there) in [
+        ("93.184.215.14", true),
+        ("192.168.1.10", true),
+        ("2606:2800:21f::1", true),
+        ("127.0.0.1", false),
+        ("::1", false),
+        ("0.0.0.0", false),
+        ("169.254.169.254", false),
+        ("fe80::1", false),
+        ("::ffff:127.0.0.1", false),
+    ] {
+        assert_eq!(
+            is_gone_to(address.parse().unwrap()),
+            goes_there,
+            "{address}"
+        );
     }
 }
 

@@ -109,7 +109,9 @@ pub const TOKEN_BYTES: usize = 32;
 /// Which home a presentation is of, in which of its sessions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
+    /// The one it is here by, and the address that its session is at.
     pub home: Home,
+    pub at: Home,
     pub epoch: u64,
     pub face: HomeFace,
 }
@@ -1721,7 +1723,7 @@ impl Surface {
         }
         // Only a kind that is signed offers it.
         let signing = card.signing.as_ref();
-        let Some(record) = signing.and_then(|it| ConfirmRecord::read(it, &place.home)) else {
+        let Some(record) = signing.and_then(|it| ConfirmRecord::read(it, &place.at)) else {
             return self.say(None, unsignable()).into_iter().collect();
         };
         let standing = Standing::new();
@@ -1775,7 +1777,7 @@ impl Surface {
                 self.unanswered.put(&place.home, card.id);
                 (None, None)
             }
-            Err(error) => (None, Some(unattended(error, &place.home))),
+            Err(error) => (None, Some(unattended(error, &place.face.origin))),
         };
         drop(decision);
         if signed.is_some() {
@@ -2039,8 +2041,9 @@ fn unanswered() -> GateRejection {
     )
 }
 
-/// Why nobody was shown to be there, for a card of `home`.
-fn unattended(error: PresenceError, home: &Home) -> GateRejection {
+/// Why nobody was shown to be there, for a card of the home at `origin`.
+fn unattended(error: PresenceError, origin: &str) -> GateRejection {
+    let is_browsed = Home::parse(origin).is_some_and(|it| !is_private_host(it.host()));
     let (reason, message) = match error {
         PresenceError::Cancelled => return unanswered(),
         PresenceError::Failed => (
@@ -2053,7 +2056,7 @@ fn unattended(error: PresenceError, home: &Home) -> GateRejection {
             "Your computer takes no more tries for now. Nothing was signed.",
         ),
         // No browser has the way of a private link.
-        PresenceError::Unavailable if is_private_host(home.host()) => (
+        PresenceError::Unavailable if !is_browsed => (
             "no_presence",
             "This computer has no way to ask whether it is you, so nothing can be signed here. \
              Sign on another device of yours that this CYFR lets in.",

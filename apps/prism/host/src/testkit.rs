@@ -22,7 +22,7 @@ use prima::op::OpName;
 use prima::task::BoxFuture;
 use prima::{AthanorId, CardId, PersonId};
 
-use crate::by_link::{ByLink, TunnelKey};
+use crate::by_link::TunnelKey;
 use crate::keys::{
     Attended, CardFace, ConfirmRecord, Holder, HolderError, HolderKind, Presence, PresenceError,
     PresenceKind, PublicKey, Seed, Signature, Standing, Unattended,
@@ -30,6 +30,7 @@ use crate::keys::{
 use crate::lock::{DeviceState, Keys, LockWatch, WatchError};
 use crate::outside::{Clock, Draw, Millis, Now, Wall};
 use crate::realm::Homes;
+use crate::routes::Route;
 use crate::signin::{Account, Attempt, SignIn};
 use crate::system::page::{Note, Page};
 use crate::transport::{Errand, Net, Post, Socket, Transport};
@@ -39,7 +40,7 @@ mod home;
 
 #[cfg(test)]
 pub(crate) use home::drawn;
-pub use home::{CERTIFICATE_MS, FakeHome, Lets, at_the_doors, peer};
+pub use home::{CERTIFICATE_MS, FakeHome, Lets, at_the_doors, door_of, peer};
 
 /// Clocks that stand still until they are moved.
 pub struct FakeClock {
@@ -127,7 +128,7 @@ impl Transport for FakeTransport {
         unreachable!("a test says by which key a link is gone by");
     }
 
-    fn through(&self, home: &Home, by: &ByLink) {
+    fn through(&self, home: &Home, by: &Route) {
         self.put(home, Net::Through(by.clone()));
     }
 

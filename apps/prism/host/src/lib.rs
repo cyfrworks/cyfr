@@ -34,6 +34,7 @@ pub mod proof;
 pub mod realm;
 pub mod refusals;
 pub mod release;
+pub mod routes;
 pub mod saving;
 pub mod signin;
 pub mod sync;
