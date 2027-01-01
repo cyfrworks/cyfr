@@ -55,7 +55,12 @@ extern "system" fn hears(w: HWND, m: u32, a: WPARAM, l: LPARAM) -> LRESULT {
             WM_COMMAND => { println!("pressed");
                 if kind("helper") && at(&H).is_invalid() {
                     let more = if kind("tool") { WS_EX_TOOLWINDOW } else { WINDOW_EX_STYLE(0) };
-                    let it = CreateWindowExW(more, w!("STATIC"), w!(""), WS_POPUP | WS_VISIBLE, 0, 0, 0, 0, Some(at(&S)), None, None, None).unwrap();
+                    let root = if kind("rooted") { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!(""), WS_POPUP, 0, 0, 0, 0, None, None, None, None).unwrap() } else { HWND::default() };
+                    let owner = if kind("rooted") { Some(root) } else if kind("free") { None } else { Some(at(&S)) };
+                    let it = CreateWindowExW(more | WS_EX_NOPARENTNOTIFY, w!("STATIC"), w!(""), WS_POPUP, 0, 0, 0, 0, owner, None, None, None).unwrap();
+                    // Right under CYFR's windows, and shown without being in front.
+                    let under = if at(&M).is_invalid() { at(&S) } else { at(&M) };
+                    SetWindowPos(it, Some(under), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW).unwrap();
                     H.store(it.0 as isize, SeqCst); let _ = SetForegroundWindow(w); println!("one stands by: {}", now());
                 }
                 asks(); LRESULT(0) }
