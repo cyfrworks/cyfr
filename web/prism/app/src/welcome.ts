@@ -5,6 +5,7 @@
 // do first. What else there is to run here is in the settings.
 
 import { aquaFace } from "../../shared/src/aqua.ts";
+import { TAGLINE } from "../../shared/src/tagline.ts";
 import { el } from "./dom.ts";
 import type { People } from "./people.ts";
 
@@ -15,5 +16,5 @@ export const KEYLESS = "Add a model key so your Aqua can reply, or choose anothe
 export function welcome(people: People, stands: HTMLElement, ...ways: HTMLElement[]): HTMLElement {
   const greets = el("h2", {});
   people.says(greets, () => void (greets.textContent = people.mine === undefined ? "Welcome." : `Welcome, ${people.mine}.`));
-  return el("div", { class: "first welcome" }, aquaFace(), greets, el("p", {}, "This is your own CYFR."), stands, el("div", { class: "acts" }, ...ways));
+  return el("div", { class: "first welcome" }, aquaFace(), greets, el("p", {}, TAGLINE), stands, el("div", { class: "acts" }, ...ways));
 }
