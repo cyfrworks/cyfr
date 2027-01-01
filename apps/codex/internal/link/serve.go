@@ -140,13 +140,22 @@ func ValidSecret(text string) bool { return secretText.MatchString(text) }
 // quoted by the library, before any address or key exists.
 const debugAddrVar = "TS_DEBUG_ADDR"
 
+// Unprinted refuses an environment in which tailcat prints the link's address
+// (debugAddrVar).
+func Unprinted(getenv func(string) string) error {
+	if getenv(debugAddrVar) != "" {
+		return errors.New(debugAddrVar + " is set: with it tailcat prints the link's address, pre-shared key and all, so nothing starts")
+	}
+	return nil
+}
+
 // ConfigFromEnv reads the service's configuration from getenv. Every
 // value is required; a refusal names the variable and what it must be,
 // never its value.
 func ConfigFromEnv(getenv func(string) string) (Config, error) {
 	var c Config
-	if getenv(debugAddrVar) != "" {
-		return c, errors.New(debugAddrVar + " is set: with it tailcat prints the link's address, pre-shared key and all, so cyfr-link does not start")
+	if err := Unprinted(getenv); err != nil {
+		return c, err
 	}
 	private, psk, err := ParseKey(getenv(KeyVar))
 	if err != nil {
