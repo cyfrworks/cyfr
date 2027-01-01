@@ -421,8 +421,8 @@ impl Homes {
     }
 
     /// An account's log came, or it did not. One that lists this device no
-    /// more signs its person out. What was held back of a home until it was read
-    /// is said then.
+    /// more signs its person out, and its homes stay for them. What was held back of
+    /// a home until it was read is said then.
     pub fn account_read(
         &mut self,
         account: &Identifier,

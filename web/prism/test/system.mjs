@@ -152,6 +152,7 @@ async function run(keep, pictures) {
     "homes-not-confirmed": of("one that did not take what they signed"),
     "homes-offered": of("a link that was pressed elsewhere, which stands in the field and is sent by nobody but its person"),
     "homes-notes": of("what there is to say of a home"),
+    "homes-new-key": of("the homes of somebody whose computer has a new key: one that knew it by another, and one where nobody answers by its link, which may not know it"),
   };
   for (const [name, page] of Object.entries(lists)) {
     await says({ t: "page", showing: { token: name, seq: 3, home: null }, page });

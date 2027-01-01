@@ -503,7 +503,7 @@ test("whoever is asked to sign in again is told what became of their account and
     const token = shows({ t: "page", page: pages[nth] }, null);
     assert.ok(form().textContent.startsWith(`Sign in again${says} ${at}. Sign in again on this computer.${warns}@alice`), form().textContent);
     // What it had is there still, and goes by its person's word alone.
-    assert.deepEqual(labels(), ["Close", "Forget this account", "Sign in as @alice", "Use another account"]);
+    assert.deepEqual(labels(), ["Use another account", "Forget this account", "Close", "Sign in as @alice"]);
     button("Sign in as @alice").click();
     await settle();
     assert.deepEqual(answered.splice(0), [{ t: "submit", submit: { page: "sign_in", act: { start: {} } }, token }]);

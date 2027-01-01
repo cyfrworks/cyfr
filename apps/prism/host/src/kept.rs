@@ -113,12 +113,6 @@ impl KeptHome {
         self.client.take_if(|it| Some(it.key) == key);
     }
 
-    /// Whether the home knew this device by another key than `key` last.
-    pub fn had_another_key(&self, key: Option<Digest>) -> bool {
-        let client = self.client.as_ref();
-        client.is_some_and(|it| Some(it.key) != key)
-    }
-
     /// What is known of the home, for the device of `key`.
     pub fn known_by(&self, key: Option<Digest>) -> Option<Known> {
         Some(Known {
@@ -379,6 +373,13 @@ impl Kept {
         let mut homes = self.homes.iter();
         let kept = homes.find(|it| it.is_of(account, home));
         kept.is_some_and(|it| it.client_by(key).is_some())
+    }
+
+    /// Whether the home knew this device by another key than `key` last.
+    pub fn had_another_key(&self, account: &Identifier, home: &Home, key: Option<Digest>) -> bool {
+        let kept = self.homes.iter().find(|it| it.is_of(account, home));
+        let client = kept.and_then(|it| it.client.as_ref());
+        client.is_some_and(|it| Some(it.key) != key)
     }
 
     /// The tunnel key that this account has at the home of `key`.

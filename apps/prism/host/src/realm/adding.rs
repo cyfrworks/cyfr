@@ -598,8 +598,7 @@ impl Homes {
                     _ => None,
                 };
                 let key = self.key();
-                let mut kept = self.kept.homes_of(&account);
-                let new_key = kept.any(|it| it.home == *home && it.had_another_key(key));
+                let new_key = self.kept.had_another_key(&account, home, key);
                 let note = Note::Waits {
                     says,
                     code,
