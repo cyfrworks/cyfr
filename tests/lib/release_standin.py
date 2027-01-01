@@ -33,8 +33,9 @@ class Standin:
     def __init__(self, looks=lambda it, what: None):
         """`looks` is told after each write what was done, as the one outside."""
         self.releases, self.private = {}, set()
-        # Of each image its names, its manifests and the size of each part.
-        self.images = {}
+        # Of each image its names, its manifests and its parts. What is withheld
+        # is told of to whoever asks for it by HEAD, and not handed out.
+        self.images, self.withheld = {}, set()
         self.troubled, self.busy, self.before_shown = None, None, None
         self.writes, self.at, self.half, self.gone = [], None, False, False
         self.looks, self.lock, self.last = looks, threading.RLock(), 0
@@ -69,9 +70,10 @@ class Standin:
             return {"digest": digest, "size": len(data)}
 
         def part(what):
-            digest = f"sha256:{hashlib.sha256(f'{image} {of} {what}'.encode()).hexdigest()}"
-            held["parts"][digest] = len(what)
-            return {"digest": digest, "size": len(what)}
+            data = f"{image} {of} {what}".encode()
+            digest = f"sha256:{hashlib.sha256(data).hexdigest()}"
+            held["parts"][digest] = data
+            return {"digest": digest, "size": len(data)}
         return put({"manifests": [{**put({"config": part(f"{system} config"), "layers": [part("shared"), part(f"{system} layer")]}),
                                    "platform": dict(zip(("os", "architecture"), system.split("/")))} for system in systems]})["digest"]
 
@@ -259,7 +261,9 @@ class Handler(BaseHTTPRequestHandler):
             if "Authorization" not in self.headers:
                 return self.say(401, WWW_Authenticate=f'Bearer realm="{its.url}/token",service="it",scope="repository:cyfrworks/{image}:pull"')
             if kind == "blobs":
-                return self.say(200, b"x" * held["parts"][name])
+                if name in its.withheld and does == "GET":
+                    raise Later(503)
+                return self.say(200, held["parts"][name])
             digest = name if name.startswith("sha256:") else held["names"][name]
             return self.say(200, held["manifests"][digest], Docker_Content_Digest=digest)
         raise KeyError

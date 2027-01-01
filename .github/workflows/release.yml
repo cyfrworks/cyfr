@@ -488,7 +488,8 @@ jobs:
   merge:
     needs: [images, hosting, updates, suites, codex-ci, keeper-ci, license-lint, security]
     if: github.repository == 'cyfrworks/cyfr' && github.event_name == 'push'
-    timeout-minutes: 5
+    # It downloads each image whole, as `publish` does.
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: write
@@ -861,8 +862,8 @@ jobs:
   publish:
     needs: [release, complete, suites, codex-ci, keeper-ci, license-lint, security]
     if: github.repository == 'cyfrworks/cyfr' && github.event_name == 'push'
-    # It compiles SLSA's verifier, and asks the registry for every layer.
-    timeout-minutes: 15
+    # It compiles SLSA's verifier, and downloads every image whole.
+    timeout-minutes: 20
     permissions:
       actions: read
       contents: write

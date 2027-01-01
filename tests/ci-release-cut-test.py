@@ -30,13 +30,14 @@ first and at the last, and it is begun from the start only where a write was don
 with --every it is cut off at each, and begun in each way. Needs PyYAML, git and jq. Exit
 0, 1 when a case fails, 64 on usage.
 """
-import base64, copy, functools, hashlib, json, os, re, shutil, subprocess, sys, tempfile
+import base64, copy, functools, hashlib, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, urllib.error
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "tests/lib"))
 from release_standin import TOKEN, Standin  # noqa: E402
 
@@ -107,8 +108,8 @@ if "/slsa-verifier@v" in sys.argv[2]:
     held = hashlib.sha256(open(sys.argv[4], "rb").read()).hexdigest() in of
     sys.exit(not held or [it["sig"] for it in envelope["signatures"]] != [f"{given['--source-uri']}@{given['--source-tag']} {hashlib.sha256(envelope['payload'].encode()).hexdigest()}"])
 assert sys.argv[1:4] == ["run", "./internal/release/fetch", "--signed"], sys.argv
-version, file = sys.argv[4], pathlib.Path(sys.argv[5])
-said = f"{version} {hashlib.sha256(file.read_bytes()).hexdigest()}"
+version, commit, file = *sys.argv[4:6], pathlib.Path(sys.argv[6])
+said = f"{version} {commit} {hashlib.sha256(file.read_bytes()).hexdigest()}"
 sys.exit(pathlib.Path(f"{file}.sigstore.json").read_text() != said)
 """}
 
@@ -231,7 +232,7 @@ class Release:
                                            "images": {image.replace("-", "_"): digest for image, digest in self.digests.items()}}).encode()
         made["checksums.txt"] = "".join(f"{sha(made[name])}  {name}\n" for name in of_all).encode()
         for name in ("checksums.txt", "release.json"):
-            made[f"{name}.sigstore.json"] = f"{VERSION} {sha(made[name])}".encode()
+            made[f"{name}.sigstore.json"] = f"{VERSION} {self.commit} {sha(made[name])}".encode()
         dist = self.tree / "apps/codex/dist"
         shutil.rmtree(dist, ignore_errors=True)
         dist.mkdir()
@@ -484,7 +485,9 @@ def named_again():
         for number, version in ((501, "0.10.0"), (502, "0.11.0-rc.1")):
             digests = {image: release.site.push(image, version) for image in IMAGES}
             manifest = json.dumps({"images": {image.replace("-", "_"): digest for image, digest in digests.items()}}).encode()
-            files = {"release.json": manifest, "release.json.sigstore.json": f"{version} {sha(manifest)}".encode()}
+            files = {"release.json": manifest, "release.json.sigstore.json": f"{version} {release.commit} {sha(manifest)}".encode()}
+            git(release.tree, "tag", "-am", "it", version)
+            git(release.tree, "push", "-q", "origin", version)
             release.site.releases[number] = {"id": number, "tag_name": version, "name": "", "body": "", "draft": False, "prerelease": "-" in version,
                                              "published_at": "2027", "assets": {number * 10 + nth: {"id": number * 10 + nth, "name": name, "state": "uploaded",
                                              "size": len(data), "digest": f"sha256:{sha(data)}", "data": data} for nth, (name, data) in enumerate(files.items())}}
@@ -495,12 +498,14 @@ def named_again():
         if why := gives(VERSION, "the names of one that a later one came after"):
             return why
         writes = len(release.site.writes)
-        for of, says in (("0.8.0", "0.8.0 is not out"), (None, "0.11.0-rc.1 is not out"), ("0.10.0", "release.json is not signed for 0.10.0")):
-            if of is None:
-                of = "0.11.0-rc.1"
-                release.site.releases[502]["draft"] = True
-            elif of == "0.10.0":
-                release.site.releases[501]["assets"][5011]["data"] = b"another's"
+        its = release.site.releases[501]["assets"]
+        right_one = its[5011]["data"]
+        for of, says, change in (
+                ("0.8.0", "0.8.0 is not out", lambda: None),
+                ("0.11.0-rc.1", "0.11.0-rc.1 is not out", lambda: release.site.releases[502].update(draft=True)),
+                ("0.10.0", "release.json is not signed for 0.10.0 at ", lambda: its[5011].update(data=right_one.replace(release.commit.encode(), b"0" * 40))),
+                ("0.10.0", "release.json is not signed for 0.10.0 at ", lambda: its[5011].update(data=b"another's"))):
+            change()
             code, _ = release.sh(f"python3 -I scripts/release/publish.py names {of}", {"GH_TOKEN": TOKEN})
             if code != 1 or says not in release.said[-1] or len(release.site.writes) != writes:
                 return f"the names of {of}: exit {code}, not “{says}”:\n{release.said[-1]}"
@@ -526,6 +531,43 @@ def changed_as_shown():
         return "it ends well when it is run again" if release.runs() else None
     finally:
         release.close()
+
+
+def waits():
+    """How long publish.py waits for what GitHub says, and when it asks no more."""
+    spec = importlib.util.spec_from_file_location("publish", ROOT / "scripts/release/publish.py")
+    its = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(its)
+    slept, its.time = [], type("Time", (), {"sleep": staticmethod(lambda for_: slept.append(round(for_))), "time": staticmethod(lambda: 1000)})
+
+    def no(code, said=b"", **headers):
+        why = urllib.error.HTTPError("https://api", code, "no", {name.replace("_", "-"): value for name, value in headers.items()}, None)
+        why.said = said
+        return why
+    often = b'{"message": "You have exceeded a secondary rate limit. Please wait."}'
+    for what, answers, want, ends, looks in (
+            ("a secondary limit that names no time", [no(403, often)], [60], "done", 1),
+            ("one that stays", [no(403, often)] * 9, [60, 120], "no sooner than in 240 s", 2),
+            ("too many requests, and no time", [no(429)], [60], "done", 1),
+            ("one that names its time", [no(403, often, Retry_After="90")], [90], "done", 1),
+            ("one that names more than a job has", [no(429, Retry_After="3600")] * 9, [], "no sooner than in 3600 s", 0),
+            ("a limit that is spent", [no(403, X_RateLimit_Remaining="0", X_RateLimit_Reset="1030")], [30], "done", 1),
+            ("what may not be done", [no(403, b'{"message": "Resource not accessible by integration"}')] * 9, [], "HTTP Error 403", 0),
+            ("a service that is away", [no(502), OSError("gone")], [5, 10], "done", 2)):
+        slept.clear()
+        left, looked = list(answers), []
+
+        def does():
+            if left:
+                raise left.pop(0)
+            return "done"
+        try:
+            ended = its.patiently(does, lambda: bool(looked.append(1)))
+        except (its.Refused, OSError) as why:
+            ended = str(why)
+        if slept != want or ends not in ended or len(looked) != looks:
+            return f"{what}: it waits {slept}, not {want}, looks {len(looked)} times, and ends: {ended}"
+    return None
 
 
 def private():
@@ -587,14 +629,29 @@ def image(release, name="cyfr-locus"):
     return held, json.loads(held["manifests"][release.digests[name]])
 
 
-def without_a_layer(release, _):
+def layer(release):
     held, index = image(release)
-    del held["parts"][json.loads(held["manifests"][index["manifests"][1]["digest"]])["layers"][1]["digest"]]
+    return held, json.loads(held["manifests"][index["manifests"][1]["digest"]])["layers"][1]["digest"]
+
+
+def with_a_layer_withheld(release, _):
+    """It is told of, by its size too, and nobody is given it."""
+    release.site.withheld.add(layer(release)[1])
+
+
+def with_another_layer(release, _):
+    held, digest = layer(release)
+    held["parts"][digest] = b"x" * len(held["parts"][digest])
 
 
 def without_a_system(release, _):
     held, index = image(release)
     del held["manifests"][index["manifests"][1]["digest"]]
+
+
+def without_a_layer(release, _):
+    held, digest = layer(release)
+    del held["parts"][digest]
 
 
 def of_one_system(release, draft):
@@ -603,7 +660,12 @@ def of_one_system(release, draft):
     manifest["images"]["cyfr_locus"] = digest
     data = json.dumps(manifest).encode()
     other_bytes("release.json", data)(release, draft)
-    other_bytes("release.json.sigstore.json", f"{VERSION} {sha(data)}".encode())(release, draft)
+    other_bytes("release.json.sigstore.json", f"{VERSION} {release.commit} {sha(data)}".encode())(release, draft)
+
+
+def of_the_run_before(name):
+    """Signed for this very tag, when it named another commit."""
+    return lambda release, draft: other_bytes(f"{name}.sigstore.json", f"{VERSION} {'0' * 40} {sha(asset(draft, name)['data'])}".encode())(release, draft)
 
 
 def proof(name, makes):
@@ -637,6 +699,7 @@ REFUSED = [
     ("one whose digest GitHub does not say", lambda _, draft: asset(draft, "install.sh").update(data=b"other", digest=None), "install.sh is not the file that"),
     ("checksums that are signed for another release", other_bytes("checksums.txt.sigstore.json"), "checksums.txt is not signed for 0.9.0"),
     ("a manifest that is signed for another release", other_bytes("release.json.sigstore.json"), "release.json is not signed for 0.9.0"),
+    *[(f"{name} that a run signed which had the tag before", of_the_run_before(name), f"{name} is not signed for 0.9.0 at ") for name in ("checksums.txt", "release.json")],
     *[(f"an attestation {what}", proof("checksums.txt.attestation.json", makes), f"checksums.txt.attestation.json {says}") for what, makes, says in [
         ("that nobody signed", lambda of, commit: attestation(of, commit, signed=False), "has no signature"),
         ("of another repository's", lambda of, commit: attestation(of, commit, by="another/cyfr/.github/workflows/release.yml"), "is not a proof of"),
@@ -654,6 +717,8 @@ REFUSED = [
     ("an image that nobody can pull", lambda release, _: release.site.private.add("cyfr-locus"), "cannot be pulled by somebody who is not signed in"),
     ("an image whose index alone is there", without_a_system, "has no manifests/sha256:"),
     ("an image without a layer of one system's", without_a_layer, "has no blobs/sha256:"),
+    ("an image with a layer that is told of and not handed out", with_a_layer_withheld, "answers 503"),
+    ("an image with another layer than its digest says", with_another_layer, "gives something else for sha256:"),
     ("an image for one system alone", of_one_system, "is not for linux/arm64"),
     ("a tag that was moved since", lambda release, _: (git(release.tree, "commit", "--allow-empty", "-qm", "two"), git(
         release.tree, "tag", "-fam", "x", VERSION), git(release.tree, "push", "-qf", "origin", VERSION), git(release.tree, "reset", "-q", "--hard", "HEAD~")),
@@ -680,7 +745,7 @@ def main(argv):
         state = complete()
         # What publish.py and the names write: GoReleaser's are its own to try again.
         cases += [(troubled, (kind, uploads[-1] + 1)) for kind in ("lost", "502", "429")]
-        cases += [(does, ()) for does in (busy, old_provenance, named_again, changed_as_shown, private)]
+        cases += [(does, ()) for does in (busy, old_provenance, named_again, changed_as_shown, private, waits)]
         cases += [(refused, (state, *case)) for case in REFUSED]
         # One that is public and not whole is no good end.
         cases += [(refused, (state, f"{name}, and it is public", change, says, True)) for name, change, says in REFUSED[:5]]

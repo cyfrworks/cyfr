@@ -27,13 +27,13 @@ all that is the release, and makes nothing of what it looks for:
     files     exactly the ones a release has, each of them whole. checksums.txt
               names the most of them, release.json every image, and both are
               signed for this very tag, as `cyfr` itself asks (apps/codex/
-              internal/release)
+              internal/release), by a run at COMMIT
     proofs    the attestation of that checksums.txt and the provenance of each
               file it names, both by their own verifiers (gh, slsa-verifier): made
               by release.yml, of COMMIT, at this tag
     images    each, by its digest in release.json: its index, and for each system
-              its manifest, its configuration and its layers, for whoever is
-              signed in nowhere
+              its manifest, its configuration and its layers, downloaded as
+              somebody who is signed in nowhere
     now       the commit may be released still, and the last release is the one
               its suites were proved against, which PROVED says
               (scripts/ci/release-commit.sh, scripts/ci/proved-against.sh)
@@ -48,12 +48,13 @@ What writes to a release asks first whether the tag names COMMIT still, and ends
 if not: then the version is another commit's, and this run is one of before.
 
 The names go by the release that is public and its signed release.json alone, and
-by no run: so they come to the same whoever gives them, and however often. :latest
+by no run, signed at the commit that its tag names: so they come to the same whoever gives them, and however often. :latest
 is the highest version's that is out and no pre-release. Nobody waits for one:
 `cyfr` pulls by the digests in release.json.
 
 Where a service says "later", or does not answer, it is asked again a few times,
-after a short wait. Before a write is done again it is looked whether it was done.
+after a short wait, or a minute where GitHub names no time and says it was asked
+too often. Where it asks for more than two minutes it is left alone. Before a write is done again it is looked whether it was done.
 
 GH_TOKEN may write to the repository, or for `names` read it. GITHUB_API_URL and
 REGISTRY are where a release is made, and RETRY_PAUSE is the first wait in
@@ -63,6 +64,7 @@ Exit 0, 1 when something is not as it has to be, 64 on usage.
 """
 import base64, functools, hashlib, http.client, json, os, re, subprocess, sys, tempfile, time
 import urllib.error, urllib.parse, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -93,16 +95,18 @@ class Refused(Exception):
     pass
 
 
-def later(why):
+def later(why, nth=0):
     """After how many seconds to ask again, or None where the answer is no."""
     if not isinstance(why, urllib.error.HTTPError):
         return 0
     after, spent = why.headers.get("Retry-After") or "", why.headers.get("X-RateLimit-Remaining") == "0"
-    if not (why.code >= 500 or why.code == 429 or why.code == 403 and (after or spent)):
-        return None
-    if after.isdigit():
+    # One that was asked too often in a short while says so in words alone.
+    limited = why.code == 429 or why.code == 403 and (after or spent or b"rate limit" in why.said.lower())
+    if after.isdigit() and (limited or why.code >= 500):
         return int(after)
-    return max(0, int(why.headers.get("X-RateLimit-Reset") or 0) - time.time()) if spent else 0
+    if limited:
+        return max(0, int(why.headers.get("X-RateLimit-Reset") or 0) - time.time()) if spent else 12 * PAUSE * 2 ** nth
+    return 0 if why.code >= 500 else None
 
 
 def patiently(does, done=lambda: False):
@@ -112,10 +116,12 @@ def patiently(does, done=lambda: False):
         try:
             return does()
         except NO_ANSWER as why:
-            wait = later(why)
+            wait = later(why, nth)
             if wait is None and not nth:
                 raise
-            ends = wait is None or wait > LONGEST or nth == TRIES - 1
+            if wait is not None and wait > LONGEST:
+                raise Refused(f"{why.url} is to be asked no sooner than in {wait:.0f} s ({why}): run this run's failed jobs again then") from why
+            ends = wait is None or nth == TRIES - 1
             if not ends:
                 print(f"no answer that holds ({why}), so it is asked again", file=sys.stderr)
                 time.sleep(max(wait, PAUSE * 2 ** nth))
@@ -125,15 +131,20 @@ def patiently(does, done=lambda: False):
                 raise
 
 
-def ask(url, method="GET", body=None, **headers):
-    """What is answered to one request, and its headers. No header of it is sent
+def ask(url, method="GET", body=None, reads=lambda answer: answer.read(), **headers):
+    """What is answered to one request, by `reads`, and its headers. No header of it is sent
     on to where an answer leads: a file's bytes are at another host, which is to
     be handed no token."""
     request = urllib.request.Request(url, method=method, data=body)
     for name, value in headers.items():
         request.add_unredirected_header(name.replace("_", "-"), value)
-    with urllib.request.urlopen(request, timeout=300) as answer:
-        return b"" if method == "HEAD" else answer.read(), answer.headers
+    try:
+        with urllib.request.urlopen(request, timeout=300) as answer:
+            return reads(answer), answer.headers
+    except urllib.error.HTTPError as why:
+        # It can be read once.
+        why.said = why.read()
+        raise
 
 
 def github(url, method="GET", body=None, accept="application/vnd.github+json", kind="application/json", done=lambda: False):
@@ -168,8 +179,8 @@ def files_in(release):
     return {it["name"]: {key: it.get(key) for key in ("id", "state", "size", "digest")} for it in every(f"{RELEASES}/{release['id']}/assets")}
 
 
-def still_named(version, commit):
-    """Refuses where the tag names another commit by now."""
+def named_by(version):
+    """The commit that the tag names now, or None."""
     def asks():
         said = subprocess.run(["git", "ls-remote", "origin", f"refs/tags/{version}", f"refs/tags/{version}^{{}}"], cwd=ROOT, capture_output=True, text=True)
         if said.returncode:
@@ -177,8 +188,13 @@ def still_named(version, commit):
         return said.stdout.splitlines()
     # One that is annotated is told twice, and what it names comes last.
     tag = patiently(asks)
-    if (names := tag[-1].split()[0] if tag else "nothing") != commit:
-        raise Refused(f"the tag {version} names {names} now, not {commit}: this run is of before, and changes nothing")
+    return tag[-1].split()[0] if tag else None
+
+
+def still_named(version, commit):
+    """Refuses where the tag names another commit by now."""
+    if (now := named_by(version)) != commit:
+        raise Refused(f"the tag {version} names {now or 'nothing'} now, not {commit}: this run is of before, and changes nothing")
 
 
 @functools.cache
@@ -227,64 +243,79 @@ def add(version, commit, paths):
         print(f"{path.name} is in the draft of {version}")
 
 
+def weighed(answer):
+    """The digest and the size of what is answered, of which nothing is kept."""
+    of, size = hashlib.sha256(), 0
+    while part := answer.read(1 << 20):
+        of.update(part)
+        size += len(part)
+    return f"sha256:{of.hexdigest()}", size
+
+
 def pulls(image, digest, systems=SYSTEMS):
-    """Refuses an image that somebody who is signed in nowhere cannot pull whole."""
+    """Refuses an image that somebody who is signed in nowhere cannot pull whole:
+    each part of it is downloaded, as `docker pull` does."""
     host, _, path = f"{REGISTRY}/{image}".partition("/")
     at, token = f"{'http' if host.startswith('127.0.0.1:') else 'https'}://{host}/v2/{path}", {}
+    shut = Refused(f"{REGISTRY}/{image} cannot be pulled by somebody who is not signed in. Make the package {image} public in its settings "
+                   "at GitHub, then run this run's failed jobs again")
 
-    def get(what, method="GET"):
-        def asks():
+    def asks(what, reads):
+        for signs_in in (True, False):
             try:
-                return ask(f"{at}/{what}", method, Accept=MANIFESTS, **token)
+                return ask(f"{at}/{what}", reads=reads, Accept=MANIFESTS, **token)[0]
             except urllib.error.HTTPError as why:
+                if why.code == 401 and signs_in:
+                    # Whoever is signed in nowhere is given a token too, for a few minutes.
+                    given = dict(re.findall(r'(\w+)="([^"]*)"', why.headers.get("WWW-Authenticate", "")))
+                    try:
+                        said, _ = ask(given["realm"] + "?" + urllib.parse.urlencode({"service": given["service"], "scope": given["scope"]}))
+                    except urllib.error.HTTPError as no:
+                        raise (shut if later(no) is None else no) from no
+                    token["Authorization"] = f"Bearer {json.loads(said)['token']}"
+                    continue
                 # GitHub's registry says so now and then of what it has.
                 if why.code == 404:
                     raise OSError(f"{REGISTRY}/{image} has no {what} for whoever is signed in nowhere") from why
-                raise
-        return patiently(asks)
+                raise (shut if why.code in (401, 403) and later(why) is None else why) from None
 
     def manifest(digest):
-        said, _ = get(f"manifests/{digest}")
+        said = patiently(lambda: asks(f"manifests/{digest}", lambda answer: answer.read()))
         if f"sha256:{hashlib.sha256(said).hexdigest()}" != digest:
             raise Refused(f"{REGISTRY}/{image}@{digest} is not what its digest says")
         return json.loads(said)
-    try:
-        try:
-            index = manifest(digest)
-        except urllib.error.HTTPError as why:
-            # A registry has whoever is signed in nowhere ask for a token first.
-            if why.code != 401:
-                raise
-            asks = dict(re.findall(r'(\w+)="([^"]*)"', why.headers.get("WWW-Authenticate", "")))
-            said, _ = patiently(lambda: ask(asks["realm"] + "?" + urllib.parse.urlencode({"service": asks["service"], "scope": asks["scope"]})))
-            token["Authorization"] = f"Bearer {json.loads(said)['token']}"
-            index = manifest(digest)
-    except urllib.error.HTTPError as why:
-        if why.code not in (401, 403):
-            raise
-        raise Refused(f"{REGISTRY}/{image} cannot be pulled by somebody who is not signed in. Make the package {image} public in its settings "
-                      "at GitHub, then run this run's failed jobs again") from why
-    has = {f"{it['platform']['os']}/{it['platform']['architecture']}": it["digest"] for it in index.get("manifests", [])}
+
+    def part(of):
+        digest, size = of
+
+        def whole():
+            is_, has = asks(f"blobs/{digest}", weighed)
+            if has < size:
+                raise OSError(f"{REGISTRY}/{image} gives {has} of {size} bytes of {digest}")
+            if (is_, has) != (digest, size):
+                raise Refused(f"{REGISTRY}/{image} gives something else for {digest}")
+        patiently(whole)
+    has = {f"{it['platform']['os']}/{it['platform']['architecture']}": it["digest"] for it in manifest(digest).get("manifests", [])}
     if lacks := [system for system in systems if system not in has]:
         raise Refused(f"{REGISTRY}/{image}@{digest} is not for {', '.join(lacks)}")
     parts = {}
     for system in systems:
         of = manifest(has[system])
         parts |= {it["digest"]: it["size"] for it in (of["config"], *of["layers"])}
-    for part, size in parts.items():
-        _, said = get(f"blobs/{part}", "HEAD")
-        if int(said["Content-Length"]) != size:
-            raise Refused(f"{REGISTRY}/{image} has {said['Content-Length']} bytes of {part}, not {size}")
-    print(f"anybody can pull {REGISTRY}/{image}@{digest}: {', '.join(systems)}, {len(parts)} parts")
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(part, parts.items()))
+    print(f"anybody can pull {REGISTRY}/{image}@{digest}: {', '.join(systems)}, {len(parts)} parts, {sum(parts.values()) >> 20} MiB")
 
 
-def signed(folder, read, name, version):
-    """A file of the release that is signed for its tag, as `cyfr` asks."""
+def signed(folder, read, name, version, commit):
+    """A file of the release that is signed for its tag, as `cyfr` asks, and by a
+    run at that commit, which `cyfr` cannot know: a run that had the tag before
+    may have signed one as well."""
     file = Path(folder, name)
     file.write_bytes(read(name))
     Path(folder, name + SIGNATURE).write_bytes(read(name + SIGNATURE))
-    if subprocess.run(["go", "run", "./internal/release/fetch", "--signed", version, str(file)], cwd=ROOT / "apps/codex").returncode:
-        raise Refused(f"{name} is not signed for {version}")
+    if subprocess.run(["go", "run", "./internal/release/fetch", "--signed", version, commit, str(file)], cwd=ROOT / "apps/codex").returncode:
+        raise Refused(f"{name} is not signed for {version} at {commit}")
     return file
 
 
@@ -354,7 +385,7 @@ def whole(release, version, commit):
             file = Path(folder, name)
             file.write_bytes(read(name))
             return file
-        sums, manifest = (signed(folder, read, name, version) for name in (SUMS, MANIFEST))
+        sums, manifest = (signed(folder, read, name, version, commit) for name in (SUMS, MANIFEST))
         named = {name: of for of, name in (line.split("  ", 1) for line in sums.read_text().splitlines())}
         manifest = json.loads(manifest.read_text())
         if named.keys() != summed(version):
@@ -406,8 +437,10 @@ def names(version):
         assets = files_in(release)
         if MANIFEST not in assets or MANIFEST + SIGNATURE not in assets:
             raise Refused(f"{release['tag_name']} has no signed {MANIFEST}")
+        if not (commit := named_by(release["tag_name"])):
+            raise Refused(f"there is no tag {release['tag_name']}")
         with tempfile.TemporaryDirectory() as folder:
-            digests = json.loads(signed(folder, read, MANIFEST, release["tag_name"]).read_text())["images"]
+            digests = json.loads(signed(folder, read, MANIFEST, release["tag_name"], commit).read_text())["images"]
         for its, image in IMAGES.items():
             def puts():
                 if subprocess.run(["scripts/ci/tag-image.sh", f"{REGISTRY}/{image}", name, digests[its]], cwd=ROOT).returncode:
@@ -450,6 +483,6 @@ if __name__ == "__main__":
     except Refused as why:
         sys.exit(f"::error::refused: {why}" if os.environ.get("GITHUB_ACTIONS") else f"refused: {why}")
     except urllib.error.HTTPError as why:
-        sys.exit(f"refused: {why.url} answers {why.code}: {why.read(2000).decode(errors='replace')}")
+        sys.exit(f"refused: {why.url} answers {why.code}: {why.said[:2000].decode(errors='replace')}")
     except NO_ANSWER as why:
         sys.exit(f"refused: {why}")

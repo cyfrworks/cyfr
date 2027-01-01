@@ -262,14 +262,22 @@ func TestWriteAssetWritesWhatIsSignedForTheTag(t *testing.T) {
 }
 
 // A file that is here is the release's by the signature beside it, and by no
-// other tag's.
-func TestVerifyFileHoldsAFileToTheTag(t *testing.T) {
+// other tag's, nor by that of a run that had the tag before.
+func TestVerifyFileHoldsAFileToTheTagAndItsCommit(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		edit func(r *binaryRelease)
 		want bool
 	}{
 		{"the release's own", func(*binaryRelease) {}, true},
+		{"signed for this tag by a run at another commit", func(r *binaryRelease) {
+			r.sig.commit = strings.Repeat("b", 40)
+			r.signChecksums(t, Identity("0.9.0"), Issuer)
+		}, false},
+		{"signed by a run that names no commit", func(r *binaryRelease) {
+			r.sig.commit = ""
+			r.signChecksums(t, Identity("0.9.0"), Issuer)
+		}, false},
 		{"signed for another tag", func(r *binaryRelease) { r.signChecksums(t, Identity("0.8.0"), Issuer) }, false},
 		{"changed after signing", func(r *binaryRelease) {
 			r.assets["checksums.txt"] = append(r.assets["checksums.txt"], '\n')
@@ -285,7 +293,7 @@ func TestVerifyFileHoldsAFileToTheTag(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			err := VerifyFile(context.Background(), "0.9.0", file)
+			err := VerifyFile(context.Background(), "0.9.0", testCommit, file)
 			if c.want && err != nil || !c.want && !errors.Is(err, ErrUnverified) {
 				t.Errorf("VerifyFile = %v", err)
 			}

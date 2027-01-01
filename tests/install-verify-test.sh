@@ -432,7 +432,7 @@ run_case "a package's cyfr is refused" fail \
     "which a package of this system's installed, and this script does not change it; nothing was installed. Remove that package first, or set CYFR_INSTALL_DIR to another folder."
 for dest in mine absent; do
     run_case "a destination of the person's own ($dest) can be replaced" ok \
-        "PATH='$dests/records:'\"\$PATH\"
+        "PATH='$dests/records:'\"\$PATH\" CYFR_INSTALL_DIR='$dests/bin'
          [ \"\$(resolve_install_target '$dests/bin/$dest')\" = '$dests/bin/$dest' ]"
 done
 mkdir "$fixture/bin"
@@ -440,6 +440,7 @@ run_case "a relative installation directory is resolved from the working directo
     "cd '$dests'
      CDPATH='$fixture'
      export CDPATH
+     CYFR_INSTALL_DIR=bin
      [ \"\$(resolve_install_target 'bin/mine')\" = '$dests/bin/mine' ]"
 ln -s loop "$dests/bin/loop"
 run_case "an installation destination with a symlink loop is refused" fail \
@@ -578,7 +579,8 @@ run_case "a successful installation replaces the binary by rename" ok \
      [ \"\$(cat '$dests/bin/old-cyfr')\" = 'old binary' ]"
 
 run_case "installation through an existing symlink replaces its binary" ok \
-    "target=\$(resolve_install_target '$dests/bin/to-mine')
+    "CYFR_INSTALL_DIR='$dests/bin'
+     target=\$(resolve_install_target '$dests/bin/to-mine')
      install_binary '$fake_cyfr' \"\$target\"
      [ -L '$dests/bin/to-mine' ]
      cmp '$fake_cyfr' '$dests/bin/mine'"
@@ -845,6 +847,27 @@ for kind in program link; do
         failures=$((failures + 1))
     fi
 done
+# Where no folder was named, a link that leads out of the person's home is not
+# followed: what is there may be everybody's. One within it is their own.
+for leads in cyfr folder; do
+    rm -rf "$everybody"
+    mkdir "$everybody"
+    printf 'everybody' >"$everybody/cyfr"
+    if [ "$leads" = cyfr ]; then link="mkdir -p '$bin'; ln -s '$everybody/cyfr' '$bin/cyfr'"; else link="mkdir -p '$fixture/home/.local'; ln -s '$everybody' '$bin'"; fi
+    install_case "a default place that leads out of the home ($leads) is refused before anything is downloaded" fail "$link" \
+        "Error: $bin/cyfr leads to $everybody/cyfr, which is not in your home folder; nothing was installed. Remove that link, or set CYFR_INSTALL_DIR to the folder you want."
+    if [ "$(cat "$everybody/cyfr")" != everybody ] || [ -n "$(runs sudo)" ] || [ -n "$(runs verification)" ]; then
+        printf 'FAIL: what a link out of the home leads to is touched: %s\n' "$(ls -l "$everybody")"
+        failures=$((failures + 1))
+    fi
+done
+install_case "a link within the home is followed" ok "mkdir -p '$bin' '$fixture/home/tools'; ln -s ../../tools/cyfr '$bin/cyfr'" \
+    "cyfr v1.2.3 installed successfully to $bin/cyfr"
+if ! [ -L "$bin/cyfr" ] || ! [ -x "$fixture/home/tools/cyfr" ]; then
+    printf 'FAIL: a link within the home is not followed\n%s\n' "$output"
+    failures=$((failures + 1))
+fi
+rm -rf "$everybody"
 # One that is found by its name needs nothing: by its folder, or by a link of the
 # person's own.
 rm -rf "$everybody"
@@ -960,6 +983,20 @@ shell_case "zsh's own folder is where its file is" zsh .zshrc "
 " "ZDOTDIR=\"\$HOME/z\"; mkdir -p \"\$ZDOTDIR\""
 holds_exactly z/.zshrc "$here $mark
 "
+# What is printed goes into that very file as it is pasted, whatever it is called.
+runner=notty
+shell_case "a shell file whose name has more than letters is printed so that it can be pasted" zsh .zshrc "" \
+    "ZDOTDIR=\"\$HOME/it's a shell config\"; mkdir -p \"\$ZDOTDIR\"" "To add cyfr to your PATH:"
+runner=tty
+pasted="$(printf '%s\n' "$output" | sed -n "s/^  \\(echo .* >> .*\\)/\\1/p")"
+for shell in sh bash zsh fish; do
+    command -v "$shell" >/dev/null 2>&1 || continue
+    rm -f "$fixture/home/it's a shell config/.zshrc"
+    (cd "$fixture/tmp" && HOME="$fixture/home" "$shell" -c "$pasted") || true
+    desc="the printed line, pasted into $shell"
+    holds_exactly "it's a shell config/.zshrc" "$here $mark
+"
+done
 # A file that is a link stays one, and one that cannot be written is told of.
 shell_case "a shell file that is a link stays one" bash .bashrc "
 " "mkdir \"\$HOME/dots\"; echo mine >\"\$HOME/dots/bashrc\"; ln -s dots/bashrc \"\$HOME/.bashrc\""

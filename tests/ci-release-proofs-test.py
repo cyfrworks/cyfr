@@ -67,10 +67,12 @@ def main():
             def but(what, says, asks=asks, kind=kind, mine=mine, **given):
                 cases.append((f"{kind}: {what}", asks, tuple(given.get(key, it) for key, it in zip(("source", "workflow", "file", "of", "version", "commit"), mine)), says))
             but("what was signed, as it is", None)
-            but("no signature", "has no signature", file=changed(file, folder, f"{kind}-none", lambda it: it.update(signatures=[])))
-            but("an empty signature", "has no signature", file=changed(file, folder, f"{kind}-empty", lambda it: it["signatures"][0].update(sig="")))
-            but("another's signature", "is not a proof of", file=changed(file, folder, f"{kind}-others", lambda it: it["signatures"][0].update(sig=base64.b64encode(b"another").decode())))
-            but("something else signed", "is not a proof of", file=changed(file, folder, f"{kind}-changed", other_subject if kind == "attestation" else
+            # So that what is changed below is not refused for how it is written.
+            but("what was signed, written again", None, file=changed(file, folder, f"{kind}-again.json", lambda it: None))
+            but("no signature", "has no signature", file=changed(file, folder, f"{kind}-none.json", lambda it: it.update(signatures=[])))
+            but("an empty signature", "has no signature", file=changed(file, folder, f"{kind}-empty.json", lambda it: it["signatures"][0].update(sig="")))
+            but("another's signature", "is not a proof of", file=changed(file, folder, f"{kind}-others.json", lambda it: it["signatures"][0].update(sig=base64.b64encode(b"another").decode())))
+            but("something else signed", "is not a proof of", file=changed(file, folder, f"{kind}-changed.json", other_subject if kind == "attestation" else
                                                                           lambda it: it.update(payload=base64.b64encode(base64.b64decode(it["payload"]).replace(b"v14.2", b"v14.3")).decode())))
             but("of a repository that is not it", "is not a proof of", source="cyfrworks/cyfr")
             but("of a workflow that is not it", "is not a proof of" if kind == "attestation" else "not of .github/workflows/other.yml", workflow=".github/workflows/other.yml")
@@ -86,8 +88,10 @@ def main():
             except its.Refused as why:
                 return None if says and says in str(why) else f"{what}: refused: {why}"
             return f"{what}: taken, of {len(subjects)} files" if says else None if subjects else f"{what}: it is of nothing"
-        with ThreadPoolExecutor(4) as pool:
-            failed = [why for why in pool.map(told, cases) if why]
+        # One of a kind at a time: a verifier keeps Sigstore's keys in a folder of
+        # its own, and two that write there get in each other's way.
+        with ThreadPoolExecutor(2) as pool:
+            failed = [why for its in pool.map(lambda kind: [told(case) for case in cases if case[0].startswith(kind)], ("attestation", "provenance")) for why in its if why]
     print("\n".join(f"FAIL {why}" for why in failed))
     print(f"{len(cases)} looks at a real proof: {len(failed)} failed")
     return bool(failed)

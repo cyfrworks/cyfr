@@ -555,8 +555,9 @@ resolve_path() {
     return 1
 }
 
-# The binary goes where the destination leads. Refuse a path owned by a system
-# package before any downloads.
+# The binary goes where the destination leads. Before any downloads, refuse a
+# path owned by a system package, and one that leads out of the person's home
+# where they named no folder: what is there may be everybody's.
 resolve_install_target() {
     dest="$1"
     real="$(resolve_path "$dest")" || exit 1
@@ -564,6 +565,15 @@ resolve_install_target() {
         printf "Error: %s is %s, which a package of this system's installed, and this script does not change it; nothing was installed. Remove that package first, or set CYFR_INSTALL_DIR to another folder.\n" "$dest" "$real" >&2
         exit 1
     fi
+    own="$(CDPATH= cd -P -- "$HOME" && pwd)"
+    case "$real" in
+        "${own%/}"/*) ;;
+        *)
+            if [ -z "${CYFR_INSTALL_DIR:-}" ]; then
+                printf "Error: %s leads to %s, which is not in your home folder; nothing was installed. Remove that link, or set CYFR_INSTALL_DIR to the folder you want.\n" "$dest" "$real" >&2
+                exit 1
+            fi ;;
+    esac
     printf '%s\n' "$real"
 }
 
@@ -638,8 +648,7 @@ add_to_path() {
     esac
     line="$here $PATH_MARK"
     grep -qsxF -- "$line" "$file" && return 0
-    shown="$file"
-    case "$file" in "$HOME"/*) shown="~${file#"$HOME"}" ;; esac
+    shown="$(pasted "$file")"
     if ! at_a_terminal; then
         printf "\nTo add cyfr to your PATH:\n  echo '%s' >> %s\n" "$line" "$shown"
         return 0
@@ -655,6 +664,17 @@ add_to_path() {
     else
         printf "%s couldn't be changed. To add it yourself:\n  echo '%s' >> %s\n" "$shown" "$line" "$shown"
     fi
+}
+
+# File $1 as it is pasted into any of these shells: short where they all take it
+# so, and in quotes where it has anything else in it.
+pasted() {
+    path="$1"
+    case "$path" in "$HOME"/*) path="~${path#"$HOME"}" ;; esac
+    case "${path#"~"}" in
+        *[!A-Za-z0-9_./@+,=-]*) printf "'%s'\n" "$(printf '%s\n' "$1" | sed "s/'/'\\\\''/g")" ;;
+        *) printf '%s\n' "$path" ;;
+    esac
 }
 
 # The file that bash reads in a new terminal: on a Mac each is a login, which

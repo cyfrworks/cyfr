@@ -161,9 +161,12 @@ func WriteAsset(ctx context.Context, version, asset, file string) error {
 }
 
 // VerifyFile refuses a file that is not signed by the release workflow for the
-// tag version, by the bundle that lies beside it under its name and
-// BundleSuffix, as a release has both.
-func VerifyFile(ctx context.Context, version, file string) error {
+// tag version as it ran at commit, by the bundle that lies beside it under its
+// name and BundleSuffix, as a release has both.
+func VerifyFile(ctx context.Context, version, commit, file string) error {
+	if commit == "" {
+		return errors.New("no commit to hold the signature to")
+	}
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return err
@@ -176,7 +179,7 @@ func VerifyFile(ctx context.Context, version, file string) error {
 	if err != nil {
 		return err
 	}
-	return VerifyBlob(data, bundle, version, trusted)
+	return verifyBlobOf(data, bundle, version, commit, trusted)
 }
 
 // extractBinary answers the regular file named BinaryName(goos) at the top
