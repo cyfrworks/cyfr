@@ -11,7 +11,6 @@ use opus::ops::{ProgramModels, ProgramStatus};
 use opus::testkit::locus::backends::Operation;
 use opus::testkit::programs::brain::FakeBrain;
 use sanctum::testing::lets_in;
-use tokio::task::JoinSet;
 
 use super::brain::{COMMAND, hears, saying, starting, thinker};
 use super::*;
@@ -209,19 +208,18 @@ async fn one_process_answers_all_who_ask_a_program_the_same_at_once() {
     let _speaks = home.speaks();
     let home = Arc::new(home);
     let lets_go = home.backends.holds_until(Operation::Open);
-    let mut asks = JoinSet::new();
-    for _ in 0..50 {
+    let asks = [(); 50].map(|()| {
         let home = home.clone();
-        asks.spawn(async move { home.asks_how("thinker").await });
-    }
+        tokio::spawn(async move { home.asks_how("thinker").await })
+    });
     home.backends.until_heard(Operation::Open).await;
     // Its person comes to its terminal while that is asked.
     home.opens("thinker").await.unwrap();
     let later = home.asks_how("thinker").await.unwrap();
     assert_eq!(program.heard("status").len(), 1);
     lets_go();
-    for answer in asks.join_all().await {
-        assert_eq!(answer.unwrap(), later);
+    for answer in asks {
+        assert_eq!(answer.await.unwrap().unwrap(), later);
     }
     assert_eq!(program.heard("status").len(), 2);
     let (how, which) = tokio::join!(home.asks_how("thinker"), home.asks_which("thinker"));
