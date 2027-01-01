@@ -139,8 +139,9 @@ mod tests {
         let said: std::collections::BTreeSet<_> = Act::ALL.iter().map(|act| act.said()).collect();
         assert_eq!(said.len(), Act::ALL.len());
         for act in Act::ALL {
-            let words = act.said().split(' ');
-            assert!(words.clone().count() > 1 && !words.clone().any(|it| it == act.name()));
+            // "The manifest doesn't allow reading files.", and not "read files".
+            let (does, _) = act.said().split_once(' ').unwrap();
+            assert!(does.ends_with("ing"), "{}", act.name());
         }
     }
 
