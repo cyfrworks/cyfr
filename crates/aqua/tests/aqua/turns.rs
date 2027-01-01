@@ -1868,6 +1868,8 @@ async fn a_brain_that_does_not_answer_fails_the_turn_and_says_nothing() {
         (failed(Class::Timeout, "run_timed_out"), Unanswered::TooLong),
         (failed(Class::Unavailable, "test"), Unanswered::NothingRuns),
         (failed(Class::Internal, "test"), Unanswered::Fault),
+        // Whatever took too long may well be there the next time.
+        (failed(Class::Timeout, "store_timeout"), Unanswered::Fault),
         (
             Err(refused(Class::NotFound, "entry_not_found")),
             Unanswered::ReagentMissing,

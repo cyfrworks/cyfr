@@ -84,7 +84,7 @@ fn of(why: &Refusal) -> Unanswered {
         "session_ended" => Unanswered::ProgramFailed,
         of if of.starts_with("program_") || of.starts_with("brain_") => Unanswered::ProgramFailed,
         _ => match why.class {
-            Class::Unavailable | Class::Timeout => Unanswered::NothingRuns,
+            Class::Unavailable => Unanswered::NothingRuns,
             Class::RateLimited => Unanswered::ToldToWait,
             _ => Unanswered::Fault,
         },
