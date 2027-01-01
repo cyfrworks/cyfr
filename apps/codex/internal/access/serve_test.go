@@ -245,12 +245,12 @@ func TestStartChecksTheMachineIsReady(t *testing.T) {
 	h.toTailnet(1, testKey, false)
 	h.e.Stop(bg, "down", false)
 	h.fake.st.Volumes[stateVolume].HTTPS = false
-	if rc, err := h.e.Start(bg, "up"); refusalCode(err) != "tailnet_https_off" || rc.Outcome != "started_local" {
+	if rc, err := h.e.Start(bg, "up"); refusalCode(err) != "tailnet_https_off" || rc.Outcome != "started_local" || !saysUnserved(rc) {
 		t.Errorf("an HTTPS-off start answered %+v, %v", rc, err)
 	}
 	h.e.Stop(bg, "down", false)
 	*h.fake.st.Volumes[stateVolume] = fakeNode{}
-	if rc, err := h.e.Start(bg, "up"); refusalCode(err) != "tailnet_not_joined" || rc.Outcome != "started_local" {
+	if rc, err := h.e.Start(bg, "up"); refusalCode(err) != "tailnet_not_joined" || rc.Outcome != "started_local" || !saysUnserved(rc) {
 		t.Errorf("a start with no login answered %+v, %v", rc, err)
 	}
 	if got, _ := os.ReadFile(h.e.servePath()); string(got) != serveClosed {
@@ -263,6 +263,13 @@ func TestStartChecksTheMachineIsReady(t *testing.T) {
 	if _, err := h.e.Preview(bg, Target{Browser: BrowserTailnet}, ""); refusalCode(err) != "tailnet_not_joined" {
 		t.Errorf("the preview answered %v", err)
 	}
+}
+
+// saysUnserved is whether the refusal of a start that left CYFR running says that
+// Tailscale does not serve it, and nothing of a change that was not made.
+func saysUnserved(rc Receipt) bool {
+	said := rc.Refusal().Message()
+	return strings.Contains(said, "so Tailscale does not serve CYFR") && !strings.Contains(said, "changed")
 }
 
 // Previewing tailnet with no join id takes the machine the home has: the
