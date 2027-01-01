@@ -7,7 +7,7 @@ import { Appearance } from "./appearance.ts";
 import { automation } from "./automation.ts";
 import { type ThreadView, forgetsCanvases, threadView } from "./thread-view.ts";
 import { type Handed, type Home, isBrowsed, type Page as PageName, type Transport } from "./bridge.ts";
-import { type View, button, el, focused, focuses, uncovers } from "./dom.ts";
+import { type View, button, el, focused, focuses, keepsFocus, uncovers } from "./dom.ts";
 import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
 import { dressed, forgetsFaces } from "./faces.ts";
@@ -73,6 +73,7 @@ const HELD_UP: Partial<Record<Home["state"], string>> = {
 };
 
 export function workspace(transport: Transport): void {
+  keepsFocus();
   /** Empty, and there to be heard, for as long as nothing holds it up. */
   const heldUp = el("p", { class: "held-up", role: "status" });
   const asking = el("div", { class: "asking", role: "status", hidden: "" });
@@ -197,7 +198,7 @@ export function workspace(transport: Transport): void {
       asking.replaceChildren(notice, ...(waiting > 1 ? [el("div", { class: "waiting-count" }, ` ${waiting} cards waiting.`)] : []));
     },
   });
-  /** A browser forgets what had the keyboard on this page while the host asks. Whoever pressed a way to what is the host's own is back at that, or on the page where it is gone. */
+  /** Whoever pressed a way to what is the host's own is back at that, or on the page where it is gone. */
   function returns(): void {
     if (!pressed) return;
     if ([null, pressed, document.body].includes(focused() as HTMLElement | null)) focuses(pressed.hidden || !pressed.isConnected ? main : pressed, { preventScroll: true });
