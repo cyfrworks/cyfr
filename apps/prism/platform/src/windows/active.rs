@@ -13,9 +13,11 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC, ICoreWebView2Controller,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, IsIconic, WM_ACTIVATE, WM_NCDESTROY,
+    GUI_INMENUMODE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE, GUITHREADINFO, GUITHREADINFO_FLAGS,
+    GetForegroundWindow, GetGUIThreadInfo, IsIconic, WM_ACTIVATE, WM_NCDESTROY,
 };
 
 /// What tells this from whatever else hears the window's messages.
@@ -38,6 +40,23 @@ pub fn is_in_front(window: HWND) -> bool {
     front == window && !unsafe { IsIconic(window) }.as_bool()
 }
 
+/// Whether a menu of this thread's windows has the keys: the one in the bar, one at a
+/// name, or the one that Windows has for each window. The window under it is in front
+/// all the while.
+#[expect(unsafe_code, reason = "which menu is open is the system's to say")]
+pub fn is_in_menu() -> bool {
+    let mut thread = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: it takes nothing.
+    let this = unsafe { GetCurrentThreadId() };
+    // SAFETY: there is room for what is written, and `thread` says how much.
+    let asked = unsafe { GetGUIThreadInfo(this, &raw mut thread) };
+    let menus = GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE;
+    asked.is_ok() && thread.flags & menus != GUITHREADINFO_FLAGS(0)
+}
+
 /// Has the page in the WebView of `controller` hear the keys, whose window has the
 /// keyboard already. It is called on the thread that made the WebView.
 #[expect(unsafe_code, reason = "WebView2 is COM")]
@@ -56,10 +75,12 @@ pub fn changes_front(window: HWND, tells: impl Fn() + 'static) -> io::Result<()>
     TELLS.with_borrow_mut(|all| all.insert(key, Rc::new(tells)));
     // SAFETY: the window is this thread's, and `hears` is there for as long as
     // the program is.
-    match unsafe { SetWindowSubclass(window, Some(hears), THIS, 0) }.as_bool() {
-        true => Ok(()),
-        false => Err(io::Error::last_os_error()),
+    if unsafe { SetWindowSubclass(window, Some(hears), THIS, 0) }.as_bool() {
+        return Ok(());
     }
+    let why = io::Error::last_os_error();
+    TELLS.with_borrow_mut(|all| all.remove(&key));
+    Err(why)
 }
 
 #[expect(unsafe_code, reason = "Win32 is C, and calls it by its own rules")]

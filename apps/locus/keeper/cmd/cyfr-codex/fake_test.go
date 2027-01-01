@@ -633,6 +633,7 @@ func fakeCodex() int {
 				Params map[string]any  `json:"params"`
 			}
 			if json.Unmarshal(line, &m) != nil {
+				fmt.Fprintf(os.Stderr, "fake-codex: a line of %d bytes does not read\n", len(line))
 				continue
 			}
 			ok := func(result any) { write(map[string]any{"id": m.ID, "result": result}) }
@@ -665,6 +666,8 @@ func fakeCodex() int {
 				answersMu.Unlock()
 				if ch != nil {
 					ch <- json.RawMessage(line)
+				} else {
+					fmt.Fprintf(os.Stderr, "fake-codex: an answer to %s, which it does not wait on\n", m.ID)
 				}
 			case m.Method == "initialize":
 				caps, _ := m.Params["capabilities"].(map[string]any)

@@ -165,6 +165,16 @@ const TRIES: &[Try] = &[
         here_without_the_page,
     ),
     #[cfg(windows)]
+    (
+        "a menu keeps the keys for as long as it is open, and the page has them after it",
+        keys_for_the_menu,
+    ),
+    #[cfg(windows)]
+    (
+        "what a page has open stays as its person goes along it by the keys",
+        keys_for_what_a_page_opened,
+    ),
+    #[cfg(windows)]
     ("both come by a press in the taskbar", both_by_the_taskbar),
     #[cfg(windows)]
     (
@@ -1442,6 +1452,98 @@ fn here_without_the_page(app: &AppHandle) {
     let ended = ends(drops.expect("it was made"), COMES);
     assert_eq!(ended, Some(0), "the page let go of it all the while");
     asks_in_front(app);
+}
+
+/// How long a person looks at a menu before they press the next key.
+#[cfg(windows)]
+const READS: Duration = Duration::from_millis(400);
+
+/// By the bar, at the name, and by the menu that Windows has for the window.
+#[cfg(windows)]
+fn keys_for_the_menu(app: &AppHandle) {
+    let keys = |keys: &[&str]| {
+        for key in keys {
+            hand(&["key", key]);
+            sleep(READS);
+        }
+    };
+    open(app, MAIN);
+    let asks = "addEventListener('click', () => __TAURI_INTERNALS__.invoke('bridge_post').catch(() => {}))";
+    says(app, MAIN, asks);
+    let before = on_screen(id());
+    let is_over = |nth: usize| {
+        until("a line is chosen", || CHOSEN.load(Ordering::Relaxed) == nth);
+        until("the menu is gone", || since(&before).is_empty());
+        let had = heard(app, MAIN).matches("keydown").count();
+        until("the page hears the next key", || {
+            hand(&["key", "a"]);
+            heard(app, MAIN).matches("keydown").count() > had
+        });
+    };
+    for (nth, opens) in [(1, "alt"), (2, "f10")] {
+        // The last line of it is there whatever else is.
+        keys(&[opens, "next"]);
+        until("the menu of the bar", || !since(&before).is_empty());
+        keys(&["previous", "enter"]);
+        is_over(nth);
+    }
+    press(app, MAIN);
+    until("the menu at the name", || !since(&before).is_empty());
+    sleep(READS);
+    keys(&["next", "enter"]);
+    is_over(3);
+    hand(&["down", "alt"]);
+    hand(&["key", "space"]);
+    hand(&["up", "alt"]);
+    until("the window's own menu", || !since(&before).is_empty());
+    sleep(READS);
+    assert!(!since(&before).is_empty(), "it went by itself");
+    keys(&["next", "escape"]);
+    until("the window's own menu is gone", || {
+        since(&before).is_empty()
+    });
+}
+
+/// A list to choose from, and the menu on words that are selected.
+#[cfg(windows)]
+fn keys_for_what_a_page_opened(app: &AppHandle) {
+    open(app, MAIN);
+    shows(
+        app,
+        MAIN,
+        "select",
+        "it.append(new Option('one'), new Option('two'));",
+    );
+    let before = on_screen(id());
+    let stays = || {
+        until("it", || !since(&before).is_empty());
+        sleep(READS);
+        assert!(!since(&before).is_empty(), "it went by itself");
+    };
+    press(app, MAIN);
+    stays();
+    hand(&["key", "next"]);
+    hand(&["key", "enter"]);
+    until("the second is chosen", || {
+        asks(app, MAIN, "it.value").as_deref() == Some("\"two\"")
+    });
+    until("the list is gone", || since(&before).is_empty());
+    says(
+        app,
+        MAIN,
+        "it.remove();
+         const words = document.createElement('div');
+         words.textContent = 'words '.repeat(400);
+         Object.assign(words.style, { position: 'fixed', inset: 0, zIndex: 9999, font: '40px/40px monospace', background: 'white' });
+         document.body.append(words);
+         getSelection().selectAllChildren(words);
+         addEventListener('copy', () => heard.push('copy'))",
+    );
+    press_with(app, MAIN, "menu");
+    stays();
+    hand(&["key", "next"]);
+    hand(&["key", "enter"]);
+    until("the words are copied", || heard(app, MAIN).contains("copy"));
 }
 
 /// Whether what CYFR asks was there before or came meanwhile.

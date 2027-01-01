@@ -348,8 +348,9 @@ fn focused(turn: &Turn<'_>, (label, nth): (&'static str, usize), has: bool) {
         crate::notice::asks_no_more();
         // It came to the application while CYFR asks, by a press on that
         // window or as another program's went: it is CYFR's already, and
-        // goes on to the window that asks.
+        // goes on to the window that asks, where that is not about to go.
         if label == MAIN
+            && !ASKS_NO_MORE.load(Ordering::Acquire)
             && let Some(asking) = app.get_webview_window(SYSTEM)
         {
             shows(turn, &asking);
@@ -393,22 +394,37 @@ fn asks_windows(turn: &Turn<'_>) {
 #[cfg(windows)]
 const TAKES_BACK: Duration = Duration::from_millis(100);
 
+/// How often the engine of each of the two said something of its page.
+#[cfg(windows)]
+static SAID: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+
 /// The engine says whether its page in the window of `label` `has` the keyboard. As a
 /// screen reader presses, the page lets go of it for a moment, and now and then it is
-/// left in a window of the engine's own, from where no key comes to the page. So the
-/// page is given it back, where Windows says that its window is in front.
+/// left in a window of the engine's own, from where no key comes to the page.
 #[cfg(windows)]
 fn page_focused(turn: &Turn<'_>, label: &'static str, has: bool) {
-    static SAID: AtomicUsize = AtomicUsize::new(0);
-    let nth = SAID.fetch_add(1, Ordering::AcqRel) + 1;
-    if has {
-        return;
+    let nth = SAID[usize::from(label == SYSTEM)].fetch_add(1, Ordering::AcqRel) + 1;
+    if !has {
+        gives_back(turn.app(), label, nth);
     }
-    turns::later(turn.app(), Instant::now() + TAKES_BACK, move |turn| {
-        if SAID.load(Ordering::Acquire) == nth
-            && is_at(turn.app(), label)
-            && let Some(window) = turn.app().get_webview_window(label)
-        {
+}
+
+/// Has the page of `label` be given the keyboard after a while, where the engine has
+/// said no more of it than what was the `nth`, and where Windows says that its window
+/// is in front. A menu of that window has the keys for as long as it is open, and it is
+/// looked at again after that.
+#[cfg(windows)]
+fn gives_back(app: &AppHandle, label: &'static str, nth: usize) {
+    turns::later(app, Instant::now() + TAKES_BACK, move |turn| {
+        let app = turn.app();
+        let said = SAID[usize::from(label == SYSTEM)].load(Ordering::Acquire);
+        if said != nth || !is_at(app, label) {
+            return;
+        }
+        if prism_platform::is_in_menu() {
+            return gives_back(app, label, nth);
+        }
+        if let Some(window) = app.get_webview_window(label) {
             let _ = tell(&window, |webview| {
                 prism_platform::page_hears(&webview.controller())
             });

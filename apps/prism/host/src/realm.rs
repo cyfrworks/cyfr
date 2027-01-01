@@ -2435,12 +2435,14 @@ impl Homes {
         let done = then(&mut self.surface);
         let mut acts = Vec::new();
         self.surfaced(done, now, &mut acts);
+        self.is_told(now, &mut acts);
         self.tell(&mut acts);
         acts
     }
 
     /// The system document of `instance` hands over its channel.
     pub fn system_listen(&mut self, instance: u64, now: Now) -> Vec<Act> {
+        self.is_about_to_tell(now);
         self.on_surface(now, |surface| surface.listen(instance, now.steady))
     }
 

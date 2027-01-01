@@ -270,7 +270,6 @@ impl Homes {
             self.callers.clear();
         } else {
             self.is_at_surface = false;
-            self.went_untold();
             self.came = None;
             self.called
                 .take_if(|it| matches!(it, Calls::SignedIn | Calls::LetIn));
@@ -281,10 +280,9 @@ impl Homes {
     pub fn is_come(&mut self, is_at_surface: bool, now: Now) -> Vec<Act> {
         self.attended(true);
         self.is_at_surface = is_at_surface;
-        if is_at_surface {
-            self.is_told(now);
-        }
-        Vec::new()
+        let mut acts = Vec::new();
+        self.is_told(now, &mut acts);
+        acts
     }
 
     /// Whether `it` is another home than the one that is shown and has something
@@ -726,7 +724,7 @@ impl Homes {
     pub fn came_not(&mut self, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
         self.is_attended = false;
-        self.went_untold();
+        self.is_at_surface = false;
         self.calls_later = self.called.is_some();
         self.calls(now, &mut acts);
         acts
