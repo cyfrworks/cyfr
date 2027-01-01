@@ -38,6 +38,9 @@ const ENTRY: Json = {
 const RUNNING = { run: RUN, entry: "r:local.http:2.0.4", function: "api#fetch", origin: "schedule", started_at: AT, ended_at: AT + 900, state: "completed", input: `{"url":"${HOSTILE.replaceAll('"', "'")}"}` };
 
 /** What `op` answers of `args`, or nothing where the stub reads no such thing. */
+/** The private link of the home these answer for, as its directory's page hands it out. */
+export const PLAIN_LINK = "https://cyfr.run/open#1/4000/tcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/hm66mhqsq43xng7g77b4uinxcpq2xkz5v4l5d7w3j2f6a";
+
 export function reads(op: string, args: Json): Json | undefined {
   switch (op) {
     case "athanor.get":
@@ -95,6 +98,10 @@ export function reads(op: string, args: Json): Json | undefined {
       return { listed: { more: false, devices: [{ device: "k1", name: "Laptop", state: "admitted", at: AT }], sessions: [{ session: "s", address: "https://home.example", here: true, opened_at: AT, expires_at: AT }] } };
     case "pairing.waiting":
       return { waiting: { devices: [] } };
+    case "pairing.expect":
+      return args.open ? { expected: { links: { app: PLAIN_LINK }, expires_at: Date.now() + 600_000 } } : { called_off: {} };
+    case "door.expect":
+      return args.open ? { expected: { account: args.account, links: { app: PLAIN_LINK }, expires_at: Date.now() + 600_000 } } : { called_off: { account: args.account } };
     case "system.answers":
       return { answers: { answers: [], more: false } };
     case "session.whose":
@@ -126,6 +133,8 @@ export function reads(op: string, args: Json): Json | undefined {
       return { server: { server: args.server, revision: 1, at: { url: { url: "https://mcp.example/mcp" } } } };
     case "usage.read":
       return { usage: { others: [], yours: [{ day: 20_800, kind: "run", amount: 7_200_000 }] } };
+    case "settings.ways":
+      return { ways: { app: true, browser: "https://home.example" } };
     case "settings.get":
       return { settings: { caps: { seats_per_thread: 20 }, revision: 1 } };
     case "decision.list":

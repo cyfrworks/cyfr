@@ -4,6 +4,7 @@
 //! What a person meets whose home is reached by several ways.
 
 use prima::device::wire::{FromHome, Ways};
+use prima::identity::sign_in::{Request, parse_fragment};
 use prima::link::PlainLink;
 
 use super::adding::{CAROL, account};
@@ -404,6 +405,43 @@ fn a_home_by_its_link_has_an_address_once_it_was_met_there() {
     assert!(row.get("by_link").is_none());
     app.submits(&json!({"page": "homes", "act": {"browse": {"home": home.as_str()}}}));
     assert!(app.did().contains(&"visit bob.example".to_owned()));
+}
+
+/// A home that is at an address and has this computer wait by its link is named
+/// by that link, in the list and on the page that waits: its person signs for it,
+/// and the account's page names it so too. Let in, it is where a browser finds it.
+#[test]
+fn a_home_that_waits_is_named_by_the_way_that_is_signed_for() {
+    let mut app = App::with_two_ways();
+    let (mut linked, link) = app.doors[ALICE].also_by_link("tcA");
+    linked.lets = Lets::Wait;
+    let by_link = linked.home().clone();
+    app.doors.insert(by_link.as_str().to_owned(), linked);
+    app.is_put_out_by("alice");
+    app.lists();
+    assert_eq!(app.row(ALICE)["home"], ALICE);
+    app.adds(link.as_str());
+    app.is_led(Ok(()));
+    let row = app.row(by_link.as_str());
+    assert_eq!(row["home"], ALICE, "{}", app.shown["page"]);
+    assert_eq!(row["by_link"], true);
+    assert!(row["note"].get("waits").is_some());
+    let going = app.shown["page"]["adding"].clone();
+    assert_eq!(
+        (&going["home"], &going["origin"], &going["by_link"]),
+        (&json!(ALICE), &json!(by_link.as_str()), &json!(true))
+    );
+    app.submits(&json!({"page": "homes", "act": {"confirm": {"home": ALICE}}}));
+    let address = app.pages.pop().expect("a page is opened");
+    let (_, carried) = address.split_once('#').unwrap();
+    let request = Request::read(&parse_fragment(carried).unwrap()).unwrap();
+    assert_eq!(request.audience, by_link);
+    app.doors.get_mut(by_link.as_str()).unwrap().lets = Lets::In;
+    app.hangs_up("alice", Close::TryAgain);
+    app.pass(10_000);
+    app.lists();
+    assert!(app.row(ALICE).get("by_link").is_none());
+    assert_eq!(app.row(ALICE)["home"], ALICE, "{}", app.shown["page"]);
 }
 
 /// A link that is pasted for a home that is here is tried once the way in use is

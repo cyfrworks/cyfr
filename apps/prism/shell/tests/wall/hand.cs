@@ -96,8 +96,13 @@ static class Hand {
         }
         return 0;
       case "key":
+      case "down":
+      case "again":
+      case "up":
+        // One that is held down says so again and again, as it did at first.
         var key = said[1] == "enter" ? (byte)0x0D : (byte)0x41;
-        foreach (var what in new uint[] { 0, 2 }) keybd_event(key, 0, what, UIntPtr.Zero);
+        if (said[0] != "up") keybd_event(key, 0, 0, UIntPtr.Zero);
+        if (said[0] == "key" || said[0] == "up") keybd_event(key, 0, 2, UIntPtr.Zero);
         return 0;
       case "close":
         // What the button in its corner says to a window that has one.
@@ -110,7 +115,7 @@ static class Hand {
           foreach (var page in Children(engine, "--type=renderer")) Process.GetProcessById((int)page).Kill();
         return 0;
       default:
-        Console.Error.WriteLine("windows PID, press X Y, menu X Y, key a or enter, close PID or end PID");
+        Console.Error.WriteLine("windows PID, press X Y, menu X Y, key, down, again or up, and a or enter, close PID or end PID");
         return 2;
     }
   }

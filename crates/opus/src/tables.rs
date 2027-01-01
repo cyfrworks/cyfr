@@ -41,6 +41,7 @@ arca::domain! {
         opus_definitions: Athanor,
         opus_programs: Athanor,
         opus_sessions: Athanor,
+        opus_unheard: Athanor,
         opus_attached: Home,
         opus_folders: Home,
         opus_disks: Home,
@@ -99,6 +100,7 @@ arca::domain! {
         opus_definitions: "A number.",
         opus_programs: "A person alone sets one.",
         opus_sessions: "How far a session of a program is.",
+        opus_unheard: "Which process of a program nobody heard out.",
         opus_tool_servers: "A person alone sets one.",
         opus_file_trees: "Numbers.",
         opus_tools: "What a tool server says of itself.",
@@ -785,6 +787,15 @@ arca::statements! { OpusTables;
         ended_no = 1 + (SELECT coalesce(max(o.ended_no), 0) FROM own_opus_sessions o)"
         where "session_id = :session_id AND state <> 'ended'";
     DROP_SESSION = delete opus_sessions where "session_id = :session_id AND state = 'ended'";
+    // The process that goes on with what runs under a key, until it was heard
+    // out.
+    UNHEARD = query "SELECT u.session_id FROM own_opus_unheard u
+        WHERE u.server_id = :server_id AND u.process_key = :process_key";
+    ADD_UNHEARD = insert opus_unheard (server_id, process_key, session_id);
+    DROP_UNHEARD = delete opus_unheard where "server_id = :server_id AND process_key = :process_key";
+    HEARD_OUT = delete opus_unheard
+        where "server_id = :server_id AND process_key = :process_key AND session_id = :session_id";
+    DROP_UNHEARD_OF = delete opus_unheard where "server_id = :server_id";
     // Whether a session of this athanor is open and held at this generation.
     HOLDS_SESSION = query "SELECT count(*) AS n
         FROM own_opus_sessions s JOIN opus_attached a ON a.session_id = s.session_id

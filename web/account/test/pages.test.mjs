@@ -15,6 +15,7 @@ import {asked} from "../src/native_sign_in.js"
 import {deviceAdded, here, listing, namedByPasskey, removing, signedByPasskey} from "../src/pages/common.js"
 import {readDevice, run as deviceRun} from "../src/pages/device.js"
 import {run as devicesRun} from "../src/pages/devices.js"
+import {calledHome} from "../src/pages/let_in.js"
 import {remembered} from "../src/remembered.js"
 import {Creation, run as createdRun} from "../src/pages/new.js"
 import {run as publishingRun} from "../src/pages/publishing.js"
@@ -24,6 +25,7 @@ import {digest, fragment, named, parseFragment} from "../src/sign_in.js"
 import {ROUTES} from "../src/registry.js"
 import {attempt, words} from "../src/view.js"
 import {verifyAssertion} from "../src/webauthn.js"
+import {placeOf} from "../../prism/shared/src/address.ts"
 import {account as called} from "../../prism/shared/src/names.ts"
 
 const read = (name) => JSON.parse(readFileSync(new URL(`../../../contracts/vectors/${name}`, import.meta.url), "utf8"))
@@ -360,11 +362,18 @@ describe("/account/sign", () => {
     return {doc, env, went, addresses, facts, shown, press: async (id) => doc.getElementById(id).handlers.click()}
   }
 
+  test("a CYFR is called on the page as the app calls it where it waits", () => {
+    const audiences = Object.values(signIn.requests).map(({request}) => request.audience)
+    for (const audience of [...audiences, "http://h-hm66mhqsq43xng7g77b4uinxcp.localhost", "http://localhost:4000"]) {
+      assert.equal(calledHome(audience).replace(/^https?:\/\//, ""), placeOf(audience), audience)
+    }
+  })
+
   test("lets a computer in by words of its own, and hands the answer to the app alone", async () => {
     for (const [name, title, home] of [
       ["let_in", "Let this computer in?", "https://alice.example"],
       ["let_in_back", "Let this removed computer back in?", "https://alice.example"],
-      ["let_in_by_link", "Let this computer in?", "A CYFR that you reach by its private link"]
+      ["let_in_by_link", "Let this computer in?", "Private link …nxcp"]
     ]) {
       const {request, digest: signed} = signIn.requests[name]
       const canned = {answer: {...signIn.answers.passkey_let_in.answer, challenge: request.challenge}}
@@ -790,8 +799,11 @@ describe("/account/device and /account/devices", () => {
   test("who alone is to go on is said over what they press, whoever is there", async () => {
     const html = readFileSync(new URL("../src/device.html", import.meta.url), "utf8")
     const [, section] = html.match(/<section id="ask" hidden>([\s\S]*?)<\/section>/)
-    const care = "Go on only if you pressed <strong>Sign in</strong> there just now. If a link, a message or a phone call brought you here, close this page."
+    const care = "This lets the CYFR app into your account. Go on only if you are signing in to it <strong>on this computer</strong> and it brought you here. If anything or anyone else did, close this page."
     assert.ok(section.includes(care) && section.indexOf(care) < section.search(/<(button|a)\b/))
+    const letsIn = readFileSync(new URL("../src/sign.html", import.meta.url), "utf8").match(/<section id="ask" hidden>([\s\S]*?)<\/section>/)[1]
+    const same = "Go on only if you are confirming this in the CYFR app <strong>on this computer</strong> and it brought you here. If anything or anyone else did, close this page."
+    assert.ok(letsIn.includes(same) && letsIn.indexOf(same) < letsIn.search(/<(button|a)\b/))
     for (const id of ["name", "code"]) assert.ok(!section.includes(`id="${id}"`), "whoever wrote the link would have written it")
   })
 

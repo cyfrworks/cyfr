@@ -81,14 +81,6 @@ pub(crate) const NOT_LET_IN: Refusal = Refusal::new(
     Reason::new("device_not_let_in"),
     "This CYFR does not let this device in.",
 );
-/// Said after a restore to any device of a person's until the home has read their
-/// account since: its key, or the passkey they would let it in by, may have been
-/// taken away meanwhile.
-pub(crate) const UNREAD_SINCE: Refusal = Refusal::new(
-    Class::Unavailable,
-    Reason::new("account_unread_since"),
-    "This CYFR was restored and has not read your account since. This device waits until it has.",
-);
 /// What a device that waits shows its person: why it is not in, and what lets it
 /// in. Its app shows the first `MAX_SAID_CHARS` of that, and what lets it in is
 /// always whole there.
@@ -1100,12 +1092,11 @@ impl Devices {
     /// unless it is let in already: then it has another certificate.
     ///
     /// A device a declared restore suspended waits for its person, whichever way
-    /// it comes and whatever it brings. Until the account was read since the
-    /// restore no device of that person's even waits. The installation a suspended
-    /// one said hello through before is kept for it, and is theirs as it was once
-    /// they let it back in. Nobody else, and no other device of theirs, is let in
-    /// through that key by anything: what somebody new brought, as an invitation,
-    /// is good at another.
+    /// it comes and whatever it brings. The installation it said hello through
+    /// before is kept for it, and is theirs as it was once they let it back in.
+    /// Nobody else, and no other device of theirs, is let in through that key by
+    /// anything: what somebody new brought, as an invitation, is good at
+    /// another.
     pub async fn answer(&self, asking: Asking, answer: &DeviceAnswer) -> Result<Greeted, Refusal> {
         let core = &self.core;
         let brought = match (&asking.invitation, &asking.setup) {
@@ -1187,9 +1178,6 @@ impl Devices {
                 && !link::hears(&held, &rows, peer, (&person.account, id), now.0)?
             {
                 return Err(NOT_LET_IN);
-            }
-            if person.unread {
-                return Err(UNREAD_SINCE);
             }
             // Its person knows it by the name they let it in by, and whatever it
             // calls itself later is told beside that.

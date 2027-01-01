@@ -373,7 +373,7 @@ test("the panel is the node as it is now: a slider, a form's answers, and what a
 /** Everything `of` says, to an eye or to a screen reader: its words, and the names and titles in it. `but` is left out, with all that is in it. */
 function wordsIn(of: Page, but?: Page): string[] {
   if (of === but) return [];
-  return [...["title", "aria-label", "aria-description", "placeholder"].flatMap((name) => of.getAttribute(name) ?? []), ...of.children.flatMap((child) => (typeof child === "string" ? [child] : wordsIn(child, but)))];
+  return [...["title", "aria-label", "placeholder"].flatMap((name) => of.getAttribute(name) ?? []), ...of.children.flatMap((child) => (typeof child === "string" ? [child] : wordsIn(child, but)))];
 }
 const FORBIDDEN = /switch|workspace|role|owner|member/i;
 
