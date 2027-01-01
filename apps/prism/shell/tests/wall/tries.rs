@@ -150,6 +150,11 @@ const TRIES: &[Try] = &[
         nothing_put_away_once_closed,
     ),
     #[cfg(windows)]
+    (
+        "whoever is at the application is there, though its page lets go of the keyboard",
+        here_without_the_page,
+    ),
+    #[cfg(windows)]
     ("both come by a press in the taskbar", both_by_the_taskbar),
     #[cfg(windows)]
     (
@@ -1383,6 +1388,18 @@ fn nothing_put_away_once_closed(app: &AppHandle) {
     sleep(NEVER);
     let asking = app.get_webview_window(SYSTEM).expect("it is there");
     assert!(!asking.is_minimized().expect("it says how it is"));
+}
+
+/// What is asked then is before them, as it is for whoever types in the page.
+#[cfg(windows)]
+fn here_without_the_page(app: &AppHandle) {
+    open(app, MAIN);
+    press(app, MAIN);
+    until("the press", || heard(app, MAIN) == r#"["pointerdown"]"#);
+    hand(&["drops"]);
+    sleep(NEVER / 2);
+    open(app, SYSTEM);
+    asks_in_front(app);
 }
 
 /// Whether what CYFR asks was there before or came meanwhile.
