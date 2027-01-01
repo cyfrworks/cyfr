@@ -14,8 +14,9 @@
 //             and takes the invitation back.
 //   use       has the device say hello and ask the home something: it stands
 //             without anybody's answer.
-//   remove    has `who` remove their device (pairing.remove), which drops the
-//             computer's key at the link.
+//   remove    has `who` remove their device (pairing.remove).
+//   told      has the device say hello, which is refused: it is told that it was
+//             removed, where, and how it comes back.
 //   readmit   has `who` let it back in (pairing.readmit).
 //   knock     opens an invitation, without which the link lets no key through
 //             that is on no list, has the device say hello, which stands
@@ -63,16 +64,36 @@ async function on({ container, installation, origin }) {
   };
 }
 
-const stands = (what, outcome) => Promise.race([
-  outcome.then((it) => (assert.ok(it.channel, `${what}: ${it.code} ${JSON.stringify(it.refused)} ${JSON.stringify(it.log)}`), it.channel)),
+const inTime = (what, outcome) => Promise.race([
+  outcome,
   new Promise((_, reject) => setTimeout(() => reject(new Error(`${what}: nothing within ${WITHIN_MS} ms`)), WITHIN_MS).unref()),
 ]);
+
+async function stands(what, outcome) {
+  const it = await inTime(what, outcome);
+  assert.ok(it.channel, `${what}: ${it.code} ${JSON.stringify(it.refused)} ${JSON.stringify(it.log)}`);
+  return it.channel;
+}
 
 /** Asks the home something over the device's channel, and ends it. */
 async function asks(what, channel) {
   const said = await channel.intent("athanor.get");
   channel.close();
   assert.ok(said.ok, `${what}: the home does not answer it: ${JSON.stringify(said.error)}`);
+}
+
+/** Has the device, which was removed, say hello from its computer, and hear so. */
+async function isTold(one) {
+  const computer = await on(cfg.computer);
+  try {
+    const { outcome } = greetDevice(one.device, { ...computer.options, identifier: one.account.identifier });
+    const { channel, refused } = await inTime("the removed device", outcome);
+    assert.ok(!channel, "the removed device is let in");
+    assert.match(refused?.message ?? "nothing", /This device was removed here, .*press “Let back in”/);
+  } finally {
+    computer.leaves();
+  }
+  return { device: one.device.kid };
 }
 
 /** Has the device say hello from its computer, `meanwhile` be done, and the home answer it. */
@@ -119,6 +140,7 @@ const acts = {
     assert.equal(removed?.device, device.kid);
     return { device: device.kid };
   },
+  told: (one) => isTold(one),
   async readmit({ session, device }) {
     await readmitDevice(session, device);
     return { device: device.kid };

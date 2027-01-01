@@ -71,6 +71,12 @@ func (a answer) String() string { return fmt.Sprintf("%d %q", a.status, a.body) 
 
 func (a answer) served() bool { return a.status >= 200 && a.status < 400 }
 
+// refuses is whether a is the home's one refusal, where this computer has read
+// that, or another's that reads the same.
+func (h *holder) refuses(a answer) bool {
+	return a.status == http.StatusForbidden && (h.refusal == answer{} || a == h.refusal)
+}
+
 // hold serves its steps on control and prints "holding" once it does.
 func hold(args []string) error {
 	fs := flag.NewFlagSet("hold", flag.ContinueOnError)
@@ -84,6 +90,7 @@ func hold(args []string) error {
 	h := &holder{file: *file, apps: map[string]*app{}}
 	mux := http.NewServeMux()
 	h.step(mux, "/relay", h.relayStep)
+	h.step(mux, "/names", h.namesStep)
 	h.step(mux, "/key", h.keyStep)
 	h.step(mux, "/again", h.againStep)
 	h.step(mux, "/provisional", h.provisionalStep)
@@ -92,6 +99,7 @@ func hold(args []string) error {
 	h.step(mux, "/unlisted", h.unlistedStep)
 	h.step(mux, "/listed", h.listedStep)
 	h.step(mux, "/removed", h.removedStep)
+	h.step(mux, "/cut", h.cutStep)
 	h.step(mux, "/reaches", h.reachesStep)
 	h.step(mux, "/cutoff", h.cutoffStep)
 	h.step(mux, "/holds", h.holdsStep)
@@ -172,18 +180,11 @@ func (h *holder) named(q url.Values) (string, *app, error) {
 // decoded address reads as its place in the list, so no region's number
 // is said.
 func (h *holder) relayStep(_ url.Values, say sayer) error {
-	text, err := h.link()
+	address, err := h.address()
 	if err != nil {
 		return err
 	}
-	// The address is what follows the port (apps/codex/internal/link's
-	// grammar, contracts/vectors/link.json).
-	rest, ok := strings.CutPrefix(text, "cyfr://link/1/")
-	_, address, isWhole := strings.Cut(rest, "/")
-	if !ok || !isWhole {
-		return errors.New("the link is not a port and an address after cyfr://link/1/")
-	}
-	ci, err := tailcat.ParseAddr(tailcat.Addr(address))
+	ci, err := tailcat.ParseAddr(address)
 	if err != nil {
 		return fmt.Errorf("the link's address does not read: %v", err)
 	}
@@ -363,7 +364,7 @@ func (h *holder) unlistedStep(q url.Values, say sayer) error {
 // Connection header names), and a socket's upgrade carrying them is
 // served. cyfrd answers 400 to no peer header or two and 403 to a
 // key that does not stand, so each 200 is exactly one header, a standing
-// key's. The connection is kept open for the removal.
+// key's. The connection and the live socket are kept open for the removal.
 func (h *holder) listedStep(q url.Values, say sayer) error {
 	name, p, err := h.named(q)
 	if err != nil {
@@ -399,56 +400,76 @@ func (h *holder) listedStep(q url.Values, say sayer) error {
 	if err := h.liveSocket(p, http.Header{peerHeader: {"forged", other}}); err != nil {
 		return fmt.Errorf("%s's live socket with two peer headers of its own: %v", name, err)
 	}
-	p.ws.CloseNow()
-	p.ws = nil
 	say("%s: a live socket's upgrade with two peer headers of its own is served", name)
 	return nil
 }
 
-// removedStep, once NAME is removed: the connection it held open is ended,
-// though nothing is asked on it, or an app that is open and idle would go on
-// showing a dead page; a new connection carries nothing and, once the link has cut the
-// tunnel, a second after the drop, is answered 504; and so is the first of the
-// app opened again under its key.
+// removedStep, once NAME is removed: its live socket is ended, though nothing is
+// asked on it, or an app that is open and idle would go on showing a dead page.
+// The connection it holds, and a new one, carry it nothing but the home's one
+// refusal, 403: all it may do is say hello, by which its device hears that it was
+// removed (person.mjs, told).
 func (h *holder) removedStep(q url.Values, say sayer) error {
 	name, p, err := h.named(q)
 	if err != nil {
 		return err
 	}
-	if p.open == nil {
-		return fmt.Errorf("%s holds no open connection", name)
+	if p.open == nil || p.ws == nil {
+		return fmt.Errorf("%s holds no open connection or no live socket", name)
 	}
-	p.open.SetReadDeadline(time.Now().Add(15 * time.Second))
-	_, err = p.openR.Peek(1)
-	if err == nil || stalled(err) {
-		return fmt.Errorf("%s's open connection is not ended within 15 s of the removal, and its app, which asks nothing, is not told: %v", name, err)
+	select {
+	case <-p.ended:
+		p.ws = nil
+		say("%s's live socket is ended, though nothing was asked on it", name)
+	case <-time.After(15 * time.Second):
+		return fmt.Errorf("%s's live socket is not ended within 15 s of the removal, and its app, which asks nothing, is not told", name)
 	}
-	say("%s's open connection is ended, though nothing was asked on it: %v", name, err)
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(250 * time.Millisecond) {
-		asked := time.Now()
-		ctx, cancel := context.WithTimeout(context.Background(), opensWithin)
-		conn, err := p.by.opens(ctx)
-		cancel()
-		if errors.Is(err, notOpened(http.StatusGatewayTimeout)) {
-			say("%s's new connection is refused: %v", name, err)
-			break
-		}
-		if err != nil {
-			return fmt.Errorf("%s's new connection: %v", name, err)
-		}
-		a, err := roundTrip(conn, bufio.NewReader(conn), p.by.home, readyPath, "", 5*time.Second)
-		conn.Close()
-		if err == nil {
-			return fmt.Errorf("the link carried a new connection of %s's after the removal: cyfrd answered %v", name, a)
-		}
-		if asked.After(deadline) {
-			return fmt.Errorf("the link still opens a new connection of %s's 5 s after its open one closed", name)
+	held, err := roundTrip(p.open, p.openR, p.by.home, readyPath, "", 20*time.Second)
+	if err != nil {
+		return fmt.Errorf("the connection %s holds does not answer: %v", name, err)
+	}
+	fresh, err := h.get(p.by, readyPath, 20*time.Second)
+	if err != nil {
+		return fmt.Errorf("a new connection of %s's does not answer: %v", name, err)
+	}
+	for _, a := range []answer{held, fresh} {
+		if !h.refuses(a) {
+			return fmt.Errorf("after the removal %s's GET %s answered %v, not the home's one refusal", name, readyPath, a)
 		}
 	}
-	if err := h.againStep(q, say); err != nil {
+	say("%s: GET %s answers the same 403 as to a stranger, on the connection it holds and on a new one", name, readyPath)
+	return nil
+}
+
+// cutStep, once NAME is removed: within so many seconds its tunnel is cut, by
+// which the connection it holds is ended though nothing is asked on it. Its app
+// may come again after that, and is refused all but a hello as before.
+func (h *holder) cutStep(q url.Values, say sayer) error {
+	name, p, err := h.named(q)
+	if err != nil {
 		return err
 	}
-	return h.unlistedStep(q, say)
+	within, err := strconv.Atoi(q.Get("within"))
+	if err != nil {
+		return err
+	}
+	began := time.Now()
+	p.open.SetReadDeadline(began.Add(time.Duration(within) * time.Second))
+	_, err = p.openR.Peek(1)
+	if err == nil || stalled(err) {
+		return fmt.Errorf("%s's tunnel is not cut within %d s: %v", name, within, err)
+	}
+	p.open = nil
+	say("%s's tunnel is cut after %s: %v", name, since(began), err)
+	if err := admitted(p.by, time.Minute); err != nil {
+		return fmt.Errorf("%s does not come as far as a hello again: %v", name, err)
+	}
+	a, err := h.get(p.by, readyPath, 20*time.Second)
+	if err != nil || !h.refuses(a) {
+		return fmt.Errorf("%s, come again, is answered %v, %v, not the home's one refusal", name, a, err)
+	}
+	say("%s may come again, and is refused all but a hello", name)
+	return nil
 }
 
 // reachesStep: within so many seconds the CYFR answers NAME's request for the

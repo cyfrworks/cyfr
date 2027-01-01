@@ -29,6 +29,8 @@
 #   relay        the link fetched its map from the stand-in as a server
 #                (Tailcat-Mode: server), and the link it sent cyfrd names
 #                the stand-in's relay
+#   names        whoever is let in is told where the link is as the relay sees
+#                it, at its house's router, and no address of its own networks
 #   socket       the tunnel listener's socket opens to cyfrd's user, where a
 #                request naming no peer answers 400, and a process of another
 #                user, in a container that mounts the socket's volume, is
@@ -52,14 +54,14 @@
 #                key 403, so each answer it served carried exactly one header,
 #                the installation's own
 #   removed      on each computer: once the person removes it (pairing.remove),
-#                its open connection is ended, though nothing is asked on it, a
-#                new one carries nothing and, within seconds, is answered 504,
-#                as is the app opened again under its key, and cyfrd answers it
-#                403
+#                its live socket is ended, though nothing is asked on it, and the
+#                connection it holds and a new one are answered 403, as a
+#                stranger's are; its device, which says hello, is told that it
+#                was removed, where, and how it comes back; and the tunnel is cut
+#                within a minute or so, and opens again as far as that hello
 #   back         on each computer: let in again (pairing.readmit), the device
-#                stands as it says hello by the same installation, whose key is
-#                on no list since the removal, so that an invitation has to be
-#                open for it; the installation reaches the CYFR from then on
+#                stands as it says hello by the same installation, with no
+#                invitation open; the installation reaches the CYFR from then on
 #   restarted    cyfrd, the teller and the link started again: cyfrd holds the
 #                link it held before, and both computers reach it by themselves
 #   relay gone   the relay is taken from the street: the computer in the other
@@ -591,6 +593,12 @@ status="$(through_socket /setup "$P")" || fail "the tunnel listener's socket did
 served "$status" || fail "cyfrd answered the provisional key's GET /setup $status"
 ok "cyfrd answers the provisional key's GET /setup $status on its socket"
 
+step "names: the link tells whoever is let in where the relay sees it, and no address of its own networks"
+# Any key is let in while no person is set up, this one and no other step's.
+near="$(docker inspect --format "{{(index .NetworkSettings.Networks \"${RUN}-street_street\").IPAddress}}" "$(street ps -q near-router)")"
+[ -n "$near" ] || fail "the router of the server's house has no address on the street"
+ask "$FAR" names "at=$near"
+
 step "setup: the first person set up under the setup token ends what was provisional"
 ask "$FAR" open name=provisional
 out="$(person setup "directory=http://dir.test:$DIR_PORT" "stand_in=http://127.0.0.1:$DIR_PORT" "setup_token=$SETUP_TOKEN")"
@@ -623,17 +631,23 @@ while read -r who at where; do
   ok "$who's device said hello by their cyfr-dial, and stands once they let it in"
   its_own "$at" "$who" "$who" "$L"
 
-  step "removed: removing $who's device cuts off its installation"
+  step "removed: $who's device, once removed, hears so by the link and nothing else"
+  ask "$at" open "name=$who"
   theirs "$at" "$who" "$who" remove
   ok "$who removed the device via pairing.remove"
   ask "$at" removed "name=$who"
+  theirs "$at" "$who" "$who" told
+  ok "$who's device says hello and is told that it was removed, and how it comes back"
   status="$(through_socket "$READY" "$L")" || fail "the tunnel listener's socket did not answer: $status"
   [ "$status" = 403 ] || fail "cyfrd answered the removed key $status, not 403"
   ok "cyfrd answers the removed key 403 on its socket"
+  ask "$at" cut "name=$who" within=90
+  theirs "$at" "$who" "$who" told
+  ok "$who's device is told so as it comes again"
 
-  step "back: let in again, $who's computer reaches the CYFR by the same installation"
+  step "back: let in again, $who's computer reaches the CYFR by the same installation, with no invitation open"
   theirs "$at" "$who" "$who" readmit
-  theirs "$at" "$who" "$who" knock
+  theirs "$at" "$who" "$who" use
   ok "$who's device stands again, and nobody had to answer for it"
   ask "$at" reaches "name=$who" within=30
 done <<EOF
