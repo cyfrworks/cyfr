@@ -4,15 +4,24 @@
 // What ran for a person, and one run as it goes.
 
 import { type View, button, el } from "./dom.ts";
-import type { CallRefusal, Run } from "./gen/run.ts";
+import type { CallRefusal, Run, Uncertain } from "./gen/run.ts";
 import { reading } from "./reading.ts";
-import { type Ground, type Listing, Page, facts, isAt, metadata, onceFree, part, pill, row, statePill, when } from "./parts.ts";
+import { type Ground, type Listing, Page, facts, isAt, metadata, onceFree, part, pill, row, stands, statePill, when } from "./parts.ts";
 
 /** Whether what a run returned is its reagent's own word that it did not do what it was asked. */
 const erred = ({ answered }: Pick<Run, "answered">) => answered === "err";
-const ERRED = "returned an error";
+const ERRED = "Returned an error";
+/** Who or what a run may come of, in words. */
+const ORIGINS: Record<Run["origin"], string> = { interactive: "You", programmatic: "A connected chat", schedule: "A schedule", webhook: "A webhook", feed: "A feed" };
 /** What a run came of, as its person reads it. */
-const cameOf = ({ origin, thread }: Pick<Run, "origin" | "thread">) => (thread === undefined ? origin : "your Aqua");
+const cameOf = ({ origin, thread }: Pick<Run, "origin" | "thread">) => (thread === undefined ? ORIGINS[origin] : "Your Aqua");
+/** What a run asked for whose effect nobody knows, by how many of each kind: a request to another service, or something of this CYFR. */
+function unknown(uncertain: readonly Uncertain[]): string {
+  const requests = uncertain.filter(({ op }) => op === "fetch").length;
+  const counted = (count: number, one: string, many: string) => (count === 0 ? [] : [count === 1 ? one : `${count} ${many}`]);
+  const what = [...counted(requests, "a request to another service", "requests to other services"), ...counted(uncertain.length - requests, "a change on this CYFR", "changes on this CYFR")];
+  return `CYFR doesn’t know whether ${what.join(" and ")} went through. Check before you run it again.`;
+}
 
 const CALL_REFUSAL_WORDS: Record<CallRefusal, string> = {
   call_unknown_function: "The reagent has no function by that name. Choose one it exports.",
@@ -107,7 +116,7 @@ export function runs(ground: Ground, page: Page, afresh: () => unknown, ends: ((
   };
 }
 
-const OVER = ["completed", "failed", "stopped", "lapsed", "uncertain"];
+const OVER: readonly Run["state"][] = ["completed", "failed", "stopped", "lapsed", "uncertain"];
 
 /** One run: how it stands, what it said as it went, and what it returned. */
 export function run(ground: Ground, named: string): View {
@@ -143,7 +152,7 @@ export function run(ground: Ground, named: string): View {
         const { entry, function: called, state, thread, started_at, ended_at, parent } = run;
         returned.hidden = run.call_refusal !== undefined;
         const draw = () => about.replaceChildren(
-          facts({ reagent: entry, function: called, state: erred(run) ? ERRED : state, why: runReason(run), started_by: cameOf(run), started: when(started_at), ended: ended_at && when(ended_at) }),
+          facts({ reagent: entry, function: called, state: erred(run) ? ERRED : stands(state), why: runReason(run), started_by: cameOf(run), started: when(started_at), ended: ended_at && when(ended_at) }),
           el(
             "div",
             { class: "acts" },
@@ -152,7 +161,7 @@ export function run(ground: Ground, named: string): View {
             thread !== undefined && button("Open the thread", () => go({ page: "thread", thread })),
           ),
           ...(changes ? [part("Changed defaults", facts(changes))] : []),
-          ...(uncertain.length > 0 ? [part("May or may not have been done", ...uncertain.map(({ op, key }) => row(op, key)))] : []),
+          ...(uncertain.length > 0 ? [part("Result unknown", el("p", {}, unknown(uncertain)))] : []),
         );
         // Whoever is at Stop keeps it until they leave it.
         onceFree(() => shown && current === asked && isAt(about, at), () => void (current === asked && draw()));
@@ -171,7 +180,7 @@ export function run(ground: Ground, named: string): View {
     item(event) {
       emptyEvents.hidden = true;
       if ("said" in event) return said.append(el("li", {}, JSON.stringify(event.said)));
-      said.append(el("li", {}, erred(event.state) ? ERRED : event.state.state));
+      said.append(el("li", {}, erred(event.state) ? ERRED : stands(event.state.state)));
       over = OVER.includes(event.state.state);
       clearTimeout(waits);
       // How it stands above is how it stands below. What it went through before is said in one go as the page opens, and is read once.

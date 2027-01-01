@@ -9,7 +9,7 @@ import { type View, button, el } from "./dom.ts";
 import type { CameTo, Feed, Value } from "./gen/feed.ts";
 import type { Reagent, Starts } from "./gen/schedule.ts";
 import type { WebhookCreateArgs } from "./gen/webhook.ts";
-import { Choices, type Field, type Ground, type Listing, Missing, Page, Rows, facts, metadata, part, pill, row, security, statePill, when } from "./parts.ts";
+import { Choices, type Field, type Ground, type Listing, Missing, Page, Rows, facts, metadata, part, pill, row, security, statePill, suspended, when } from "./parts.ts";
 import { programs } from "./programs.ts";
 import { reading } from "./reading.ts";
 import { runs } from "./runs.ts";
@@ -204,7 +204,7 @@ export function automation(ground: Ground): View {
     },
     ({ webhook, state, path, starts: what, last }, again, called) => row(
       called,
-      metadata(statePill(state), starts(what), el("code", {}, path), last && `Last ${when(last.at)}`, state === "paused" && `Open ${security(ground)} and press Use again.${"reagent" in what ? ` ${what.reagent} has to be in use.` : ""}`),
+      metadata(state === "paused" ? suspended() : statePill(state), starts(what), el("code", {}, path), last && `Last ${when(last.at)}`, state === "paused" && `Open ${security(ground)} and press Use again.${"reagent" in what ? ` ${what.reagent} has to be in use.` : ""}`),
       button("Copy its path", () => ground.asks.copy(path)),
       page.act("webhook.delete", { webhook }, again),
     ),

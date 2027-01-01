@@ -2156,8 +2156,8 @@ test("a run that returned its error is told from one that did what it was asked,
   kernel.says(fixtureId("exec", 2), { state: { state: "running" } }, 1);
   kernel.says(fixtureId("exec", 2), { state: { state: "completed", answered: "err" } }, 2);
   await settle();
-  assert.deepEqual(made.classed("events")[0]?.tagged("li").map((said) => said.textContent), ["running", "returned an error"]);
-  assert.ok(made.tagged("dd").some((fact) => fact.textContent === "returned an error"));
+  assert.deepEqual(made.classed("events")[0]?.tagged("li").map((said) => said.textContent), ["Running", "Returned an error"]);
+  assert.ok(made.tagged("dd").some((fact) => fact.textContent === "Returned an error"));
   assert.ok(made.says.includes('{"url":"https://bad.example/","all":"of it"}'));
   view.end?.();
   // One that says nothing of what it was given has no part for it.
@@ -2167,11 +2167,11 @@ test("a run that returned its error is told from one that did what it was asked,
   assert.throws(() => silent.button("Open the thread"));
 
   // One that their Aqua started says so, and leads to the thread it did in.
-  assert.deepEqual(rows.slice(2, 4).map((row) => row.textContent.includes("your Aqua")), [false, true]);
+  assert.deepEqual(rows.slice(2, 4).map((row) => row.textContent.includes("Your Aqua")), [false, true]);
   const itsOwn = await shown(run(on, fixtureId("exec", 5)));
   itsOwn.button("All runs").click();
   assert.deepEqual(gone.at(-1), { page: "automation" });
-  assert.ok(itsOwn.tagged("dd").some((fact) => fact.textContent === "your Aqua"));
+  assert.ok(itsOwn.tagged("dd").some((fact) => fact.textContent === "Your Aqua"));
   itsOwn.button("Open the thread").click();
   assert.deepEqual(gone.at(-1), { page: "thread", thread: THREAD });
 });
@@ -2185,6 +2185,24 @@ test("a webhook that is paused says where it is used again, and what has to be i
   assert.ok(says("Pushes").includes(`${WHERE} r:local.hook has to be in use.`));
   assert.ok(says("Letters").includes(WHERE) && !says("Letters").includes("has to be in use"));
   assert.equal(says("Orders").includes("Security"), false);
+  const pill = (title: string) => made.classed("row").find((row) => row.textContent.startsWith(title))?.classed("pill")[0]?.textContent;
+  assert.deepEqual(["Pushes", "Letters", "Orders"].map(pill), ["Suspended", "Suspended", "Active"]);
+});
+
+test("a run whose effect nobody knows says how much of it that is, in words, and shows no name or key of what it asked", async () => {
+  const named = fixtureId("exec", 1);
+  const of = (uncertain: Json[]) => ({ run: { run: { run: named, entry: "r:local.http:2.0.4", function: "api#go", origin: "schedule", started_at: 1, ended_at: 2, state: "uncertain" }, uncertain } });
+  const said = async (uncertain: Json[]) => {
+    const { ground: on } = await ground({ "run.get": of(uncertain) });
+    const view = run(on, named);
+    const made = await shown(view);
+    const part = made.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Result unknown");
+    view.end?.();
+    return [part?.tagged("p")[0]?.textContent, made.tagged("dd").map((fact) => fact.textContent).filter((fact) => ["Result unknown", "A schedule"].includes(fact)), made.says.includes("k-1") || made.says.includes("fetch") || made.says.includes("file.write")];
+  };
+  assert.deepEqual(await said([{ op: "fetch", key: "k-1" }]), ["CYFR doesn’t know whether a request to another service went through. Check before you run it again.", ["Result unknown", "A schedule"], false]);
+  assert.deepEqual(await said([{ op: "fetch", key: "k-1" }, { op: "fetch", key: "k-2" }, { op: "file.write", key: "k-3" }]), ["CYFR doesn’t know whether 2 requests to other services and a change on this CYFR went through. Check before you run it again.", ["Result unknown", "A schedule"], false]);
+  assert.deepEqual((await said([]))[0], undefined);
 });
 
 test("Refresh reads the schedules with the runs, so that Last run opens the last one", async () => {
@@ -2250,7 +2268,7 @@ test("where a run's events stop before it is over the page says why and reads th
   assert.deepEqual(told(), ['{"n":1}']);
   kernel.says(named, { said: { n: 1 } }, 1);
   kernel.says(named, { state: { state: "completed" } }, 2);
-  assert.deepEqual(told(), ['{"n":1}', "completed"]);
+  assert.deepEqual(told(), ['{"n":1}', "Completed"]);
 
   // A run that is over has said all it had to.
   kernel.stops(named, "ended");
@@ -7524,7 +7542,7 @@ test("a row that somebody turned to while a list was read again stays until they
   await turns();
   assert.deepEqual(kernel.asked("run.list").slice(-2), [{}, { before: fixtureId("exec", 2) }]);
   const states = () => runs.classed("row").map((row) => row.classed("pill")[0]?.textContent);
-  assert.deepEqual([details.isConnected, states()], [true, ["Parked", "Completed"]]);
+  assert.deepEqual([details.isConnected, states()], [true, ["Waiting for you", "Completed"]]);
   (document.body as unknown as Page).focus();
   at.mock.timers.tick(250);
   await turns();
@@ -7568,7 +7586,7 @@ test("the page of a run says how it stands as its events say it, also where it w
   const { ground: on, kernel } = await ground({ "run.get": () => ({ run: { run: { run: named, entry: "r:local.http:2.0.4", function: "api#fetch", origin: "interactive", started_at: 1, state }, uncertain: [] } }) });
   const view = run(on, named);
   const made = await shown(view);
-  const stands = () => made.tagged("dd").map(({ textContent }) => textContent).find((said) => ["running", "parked", "completed"].includes(said));
+  const stands = () => made.tagged("dd").map(({ textContent }) => textContent).find((said) => ["Running", "Waiting for you", "Completed"].includes(said));
   const says = async (next: string) => {
     state = next;
     kernel.says(named, { state: { state } }, 1);
@@ -7579,14 +7597,14 @@ test("the page of a run says how it stands as its events say it, also where it w
   const stop = made.button("Stop this run");
   stop.focus();
   await says("parked");
-  assert.deepEqual([stop.isConnected, stands()], [true, "running"]);
+  assert.deepEqual([stop.isConnected, stands()], [true, "Running"]);
   (document.body as unknown as Page).focus();
   at.mock.timers.tick(250);
   await turns();
-  assert.deepEqual([stop.isConnected, stands()], [false, "parked"]);
-  for (const next of ["running", "completed"]) {
+  assert.deepEqual([stop.isConnected, stands()], [false, "Waiting for you"]);
+  for (const [next, said] of [["running", "Running"], ["completed", "Completed"]] as const) {
     await says(next);
-    assert.equal(stands(), next);
+    assert.equal(stands(), said);
   }
   // What it went through before comes all at once as the page opens, and is read once.
   const asked = kernel.asked("run.get").length;
@@ -7778,7 +7796,7 @@ test("the runs are read again as one begins or ends, as far as they are shown, a
     await turns();
   };
   const changes = (item: Json) => kernel.says("runs.changes", item, 1);
-  assert.deepEqual(states(), ["Parked"]);
+  assert.deepEqual(states(), ["Waiting for you"]);
   // What the stream begins with is read once, when it has said all of it.
   for (let n = 0; n < 5; n++) changes({ item: { refresh: true, data: { kind: "completed" } } });
   await wait();
@@ -7789,7 +7807,7 @@ test("the runs are read again as one begins or ends, as far as they are shown, a
 
   runs.button("More").click();
   await turns();
-  assert.deepEqual([states(), asked()], [["Parked", "Completed"], 3]);
+  assert.deepEqual([states(), asked()], [["Waiting for you", "Completed"], 3]);
   // The question was answered elsewhere. However often that is said by then, both pages are read once.
   state = "completed";
   for (let n = 0; n < 5; n++) changes({ item: { refresh: false, data: { kind: "completed" } } });

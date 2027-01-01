@@ -8,6 +8,9 @@
 import type { Appearance } from "./appearance.ts";
 import { type Args, type Done, type Operation, words } from "./catalog.ts";
 import { type Child, type View, button, el, focuses, sure } from "./dom.ts";
+import type { FeedState } from "./gen/feed.ts";
+import type { State } from "./gen/run.ts";
+import type { ScheduleState } from "./gen/schedule.ts";
 import { help } from "./help.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import type { Posture } from "./layout.ts";
@@ -904,11 +907,27 @@ export class Rows<Item> {
 export const pill = (label: string, tone?: "good" | "warn" | "wait" | "bad"): HTMLElement =>
   el("span", { class: "pill", "data-tone": tone }, label.charAt(0).toUpperCase() + label.slice(1));
 
-/** How a run, or what starts one, stands. */
-export const statePill = (state: string) => pill(
-  state,
-  state === "failed" ? "bad" : ["parked", "lapsed", "uncertain"].includes(state) ? "warn" : state === "running" ? "good" : undefined,
-);
+/** How a run, or what starts one, may stand. */
+export type Stated = State | ScheduleState | FeedState;
+/** What each way of standing is called, and its tone: one without words here does not compile, so none is shown by its own name. */
+const STANDS: Record<Stated, readonly [says: string, tone?: "good" | "warn" | "wait" | "bad"]> = {
+  admitted: ["Starting"],
+  running: ["Running", "good"],
+  parked: ["Waiting for you", "wait"],
+  completed: ["Completed"],
+  failed: ["Failed", "bad"],
+  stopped: ["Stopped"],
+  lapsed: ["Card not answered", "warn"],
+  uncertain: ["Result unknown", "warn"],
+  active: ["Active"],
+  paused: ["Paused"],
+  over: ["Ended"],
+};
+/** How something stands, in words. */
+export const stands = (state: Stated): string => STANDS[state][0];
+export const statePill = (state: Stated) => pill(...STANDS[state]);
+/** A webhook that a restore or an archive stopped for a while. */
+export const suspended = () => pill("Suspended", "warn");
 
 /** Short facts of a row, side by side, each in a `div` as what `row` has under its name. */
 export const metadata = (...parts: Child[]) => el("div", { class: "metadata numeric" }, ...parts.map((one) => typeof one === "string" ? el("div", {}, one) : one));
