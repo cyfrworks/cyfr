@@ -3,7 +3,7 @@
 
 // What the proofs drive a browser by, against one that fails as it opens:
 // whoever asked for it is told, and nothing of it is left. Nor is anything
-// left of one whose proof is killed.
+// left of one whose proof is killed. And that no proof clicks on nothing.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 const DRIVER = String(new URL("./browser.mjs", import.meta.url));
-const { until } = await import(DRIVER);
+const { click, until } = await import(DRIVER);
 
 // A browser as far as its first request, which it answers in the way of `END`.
 const FAKE = `#!${process.execPath}
@@ -137,5 +137,24 @@ require("node:fs").writeFileSync(${JSON.stringify(join(folder, "helper"))}, Stri
   } finally {
     for (const id of started) if (runs(id)) process.kill(id, "SIGKILL");
     await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("a click waits for what it is to press, clicks it once, and fails by its name where that never comes", async (t) => {
+  let clicked = 0;
+  const shown: object[] = [];
+  const held = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { querySelectorAll: () => shown } });
+  try {
+    const pressed = click("button", "Show");
+    shown.push({ textContent: " Show ", click: () => void clicked++ });
+    assert.deepEqual([await pressed, clicked], [true, 1]);
+    assert.deepEqual([click("button", "Show"), clicked], [true, 2]);
+    let now = 0;
+    t.mock.method(performance, "now", () => (now += 6_000));
+    await assert.rejects(click("button", "Hide"), /never: "Hide" to click, at button/);
+  } finally {
+    if (held) Object.defineProperty(globalThis, "document", held);
+    else Reflect.deleteProperty(globalThis, "document");
   }
 });

@@ -35,9 +35,10 @@ use serde_json::Value;
 use wasmtime::component::{Accessor, HasSelf};
 
 use super::bindings::cyfr::host::secrets;
-use super::{Error, Guest, Run, args, guarded, refused, run_of};
+use super::{Error, Guest, Run, args, guarded, object, refused, run_of};
 use crate::budget;
 use crate::host::{Outcome, Reading};
+use crate::wire::Json;
 use crate::words;
 
 /// The longest field name a guest's read may name.
@@ -101,7 +102,7 @@ impl<U: Send + 'static> secrets::HostWithStore<U> for HasSelf<Guest> {
 async fn disclosed(
     run: &Run,
     op: Callback,
-    mut call: serde_json::Map<String, Value>,
+    mut call: Json,
     ask_no: u64,
 ) -> wasmtime::Result<Result<String, Error>> {
     let args_text = crate::wire::json_len(&call) + RECIPIENT_TEXT_BYTES;
@@ -125,12 +126,12 @@ async fn disclosed(
         });
         return Ok(Err(unavailable()));
     };
-    let recipient = args([
+    let recipient = object([
         ("public_key", Value::from(public_key)),
         ("signature", Value::from(signature)),
     ]);
-    call.insert("recipient".to_owned(), Value::Object(recipient));
-    let (outcome, _opening) = guarded(&run.host, op, &call, ask_no, &ticket).await?;
+    call.insert("recipient", recipient);
+    let (outcome, _opening) = guarded(&run.host, op, call, ask_no, &ticket).await?;
     Ok(match outcome {
         Outcome::Answered(Reading::Disclosed(value)) => Ok(value.to_string()),
         Outcome::Answered(Reading::GuestError {

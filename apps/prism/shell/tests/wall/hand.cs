@@ -85,7 +85,10 @@ static class Hand {
         // It moves, and the left button or the right one goes down and up. Whose
         // window that is on is said: the one that has all the others there.
         var at = new Point { x = int.Parse(said[1]), y = int.Parse(said[2]) };
-        Console.WriteLine("\"{0}\"", Title(GetAncestor(WindowFromPoint(at), 2)));
+        var under = GetAncestor(WindowFromPoint(at), 2);
+        uint owner;
+        GetWindowThreadProcessId(under, out owner);
+        Console.WriteLine("\"{0}\" of {1}", Title(under), Process.GetProcessById((int)owner).ProcessName);
         SetCursorPos(at.x, at.y);
         foreach (var what in said[0] == "press" ? new uint[] { 1, 2, 4 } : new uint[] { 1, 8, 16 }) {
           mouse_event(what, 0, 0, 0, UIntPtr.Zero);

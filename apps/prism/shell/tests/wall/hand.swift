@@ -15,19 +15,40 @@ func posts(_ event: CGEvent?) {
   usleep(50_000)
 }
 
+/// What a window list says of `window`.
+func its(_ window: [String: Any], _ key: CFString) -> String {
+  window[key as String].map { "\($0)" } ?? ""
+}
+
+/// The windows on the screen, the one in front first.
+func windows() -> [[String: Any]] {
+  CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+}
+
+/// The window that takes a press there, and the program it is of. The Dock and the
+/// system have some over the whole screen that take none.
+func window(at: CGPoint) -> String {
+  let under = windows().first { window in
+    let box = window[kCGWindowBounds as String] as? NSDictionary
+    let rect = box.flatMap { CGRect(dictionaryRepresentation: $0) }
+    return rect?.contains(at) == true
+      && !["Dock", "Window Server"].contains(its(window, kCGWindowOwnerName))
+  }
+  return under.map { "\"\(its($0, kCGWindowName))\" of \(its($0, kCGWindowOwnerName))" } ?? "nothing"
+}
+
 guard AXIsProcessTrusted() else { fatalError("it is not let control this computer") }
 switch said.first {
 case "windows":
   // Those of a program, by its process, that can be seen.
-  let all = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)
-  for window in all as? [[String: Any]] ?? [] {
-    let its = { (key: CFString) in window[key as String].map { "\($0)" } ?? "" }
-    guard its(kCGWindowOwnerPID) == "\(Int(numbers[0]))", its(kCGWindowAlpha) != "0" else { continue }
-    print(its(kCGWindowNumber), its(kCGWindowName))
+  for window in windows()
+  where its(window, kCGWindowOwnerPID) == "\(Int(numbers[0]))" && its(window, kCGWindowAlpha) != "0" {
+    print(its(window, kCGWindowNumber), its(window, kCGWindowName))
   }
 case "press", "menu":
   let at = CGPoint(x: numbers[0], y: numbers[1])
   let button = said.first == "menu" ? CGMouseButton.right : .left
+  print(window(at: at))
   let kinds: [CGEventType] =
     button == .left ? [.leftMouseDown, .leftMouseUp] : [.rightMouseDown, .rightMouseUp]
   for kind in [.mouseMoved] + kinds {
@@ -37,7 +58,7 @@ case "reads":
   // As a screen reader presses the list that is in a program's windows, by no
   // pointer and no key.
   let program = AXUIElementCreateApplication(pid_t(numbers[0]))
-  let its = { (one: AXUIElement, what: String) -> CFTypeRef? in
+  let has = { (one: AXUIElement, what: String) -> CFTypeRef? in
     var value: CFTypeRef?
     AXUIElementCopyAttributeValue(one, what as CFString, &value)
     return value
@@ -48,12 +69,12 @@ case "reads":
   sleep(1)
   var all = [program]
   while let one = all.popLast() {
-    if its(one, kAXRoleAttribute) as? String == kAXPopUpButtonRole {
+    if has(one, kAXRoleAttribute) as? String == kAXPopUpButtonRole {
       AXUIElementPerformAction(one, kAXPressAction as CFString)
       print("pressed")
       break
     }
-    all += its(one, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    all += has(one, kAXChildrenAttribute) as? [AXUIElement] ?? []
   }
 case "key", "down", "again", "up":
   let key: CGKeyCode = said.last == "enter" ? 36 : 0
