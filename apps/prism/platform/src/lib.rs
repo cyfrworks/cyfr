@@ -28,7 +28,7 @@ mod system;
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 compile_error!("the device key has no store on this system");
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub use system::hold;
 #[cfg(windows)]
 pub use system::page_ends;

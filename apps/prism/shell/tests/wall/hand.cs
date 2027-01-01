@@ -24,6 +24,8 @@ static class Hand {
   [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int most);
   [DllImport("user32")] static extern IntPtr WindowFromPoint(Point at);
   [DllImport("user32")] static extern IntPtr GetAncestor(IntPtr window, uint which);
+  [DllImport("user32")] static extern IntPtr GetWindow(IntPtr window, uint which);
+  [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder text, int most);
   [DllImport("user32")] static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
   [DllImport("user32")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32")] static extern void mouse_event(uint what, int x, int y, uint data, UIntPtr extra);
@@ -49,6 +51,17 @@ static class Hand {
     return title.ToString();
   }
 
+  /// What tells a window without a title from another: its class, its size, and
+  /// the window that it belongs to.
+  static string Whole(IntPtr window) {
+    Box box;
+    var kind = new StringBuilder(200);
+    GetClassName(window, kind, 200);
+    GetWindowRect(window, out box);
+    return string.Format("\"{0}\" {1} {2}x{3} of \"{4}\"", Title(window), kind,
+      box.right - box.left, box.bottom - box.top, Title(GetWindow(window, 4)));
+  }
+
   /// The processes that `parent` started, by what their command line has.
   static List<uint> Children(uint parent, string with) {
     var all = new List<uint>();
@@ -65,7 +78,7 @@ static class Hand {
         // The engine is a child of the program's.
         var its = Children(uint.Parse(said[1]), "");
         its.Add(uint.Parse(said[1]));
-        foreach (var window in Windows(its)) Console.WriteLine("{0} {1}", window.Key, window.Value);
+        foreach (var window in Windows(its)) Console.WriteLine("{0} {1}", window.Key, Whole(window.Key));
         return 0;
       case "press":
       case "menu":
