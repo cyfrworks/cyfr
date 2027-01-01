@@ -43,9 +43,11 @@
   ${Loop}
 !macroend
 
-; Notes `path` where it is open, and ends what runs from it.
+; Notes `path` where it is open, and ends what runs from it. An uninstaller that
+; another program waits for runs from its own file, and leaves that.
 !macro Frees path
   ${If} $Held == ""
+  ${AndIf} "${path}" != $EXEPATH
   ${AndIf} ${FileExists} "${path}"
     ; To be written and to be removed, whatever others let it be shared for.
     System::Call 'kernel32::CreateFile(t "${path}", i 0x40010000, i 7, p 0, i 3, i 0, p 0) p .r0'
