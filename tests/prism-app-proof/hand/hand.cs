@@ -367,7 +367,7 @@ static class Hand
             case "types": Presses(rest[0], rest[1], rest[2]); Writes(rest[3]); break;
             case "measures":
                 var of = Until($"the {rest[1]} \"{rest[2]}\" of {rest[0]}", () => Things(rest[0]).Find(it => it.Role == rest[1] && it.Text == rest[2]));
-                return new[] { of.Wide, of.High };
+                return new[] { of.X - of.Wide / 2, of.Y - of.High / 2, of.Wide, of.High };
             case "scrolls":
                 var at = Until($"a dialog of {rest[0]}", () => Things(rest[0]).Find(it => it.Role == "dialog"));
                 SetCursorPos(at.X, at.Y);

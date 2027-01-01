@@ -347,7 +347,7 @@ func does(_ what: String, _ rest: [String]) throws -> Any {
     try writes(rest[3])
   case "measures":
     let box = try until("the \(rest[1]) \"\(rest[2])\" of \(rest[0])") { things(rest[0]).first { $0.role == rest[1] && $0.text == rest[2] }?.box }
-    return [box.width, box.height]
+    return [box.minX, box.minY, box.width, box.height]
   case "scrolls":
     let at = try until("a dialog of \(rest[0])") { things(rest[0]).first { $0.role == "dialog" }?.middle }
     mouse(.mouseMoved, at)
