@@ -11,6 +11,7 @@ use sanctum::testing::orders::{
     After, Came, Event, Kind, MOST_OTHERS, OTHERS, PASSES_MS, after, all_hold, follows, orders,
 };
 use sanctum::testing::{athanor_kept, known, people, person, sits};
+use sanctum::writes::{There, Writes};
 use sanctum::{Clearance, Said};
 
 use super::*;
@@ -203,6 +204,7 @@ fn writes(path: &str) -> LineKind {
         path: path.to_owned(),
         action: StorageAction::Write,
         declared: folder(path),
+        writes: Some(Writes::all(b"", There::Nothing, "not text")),
     }
 }
 
