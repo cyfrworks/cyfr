@@ -134,7 +134,7 @@ func TestSnapshotsArePrivateInAFolderOpenToAll(t *testing.T) {
 	write("backups/open.log", "before\n", 0o600)
 	u := &updater{command: "restore", toolLog: filepath.Join(project, "backups", "open.log")}
 	err := u.keepNamed(homesFault{"holds a device", "letters-to-a-lawyer"})
-	if got := read(t, u.toolLog); got != "before\n" || err == nil || !strings.Contains(err.Error(), "could not be kept") || strings.Contains(err.Error(), "lawyer") {
+	if got := read(t, u.toolLog); got != "before\n" || err == nil || !strings.Contains(err.Error(), "could not be saved") || strings.Contains(err.Error(), "lawyer") {
 		t.Errorf("a log every account may read holds %q, and it is said: %v", got, err)
 	}
 
