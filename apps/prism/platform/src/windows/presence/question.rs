@@ -120,8 +120,14 @@ impl Question {
         })
     }
 
+    /// What it came to. One that was taken back came to nothing, whatever
+    /// Windows says of it, and whenever.
     fn answer(&self) -> Option<Answer> {
-        held(&self.came).answer
+        let came = held(&self.came);
+        match came.is_taken_back {
+            true => Some(Err(PresenceError::Cancelled)),
+            false => came.answer,
+        }
     }
 
     /// The first one counts.
@@ -135,15 +141,11 @@ impl Question {
         self.signal.gives();
     }
 
-    fn is_waited_for(&self) -> bool {
-        !held(&self.came).is_taken_back
-    }
-
     /// Asks, and sees it to its end.
     fn goes<D: Desk>(self: &Arc<Self>, line: &Line, desk: &D, said: &str, clock: Arc<dyn Clock>) {
         let _one = held(&line.one);
         *held(&line.now) = Arc::downgrade(self);
-        if !self.is_waited_for() || line.has_ended.load(Ordering::SeqCst) {
+        if self.answer().is_some() || line.has_ended.load(Ordering::SeqCst) {
             return;
         }
         let (window, prompt) = match desk.asks(said) {
@@ -159,7 +161,7 @@ impl Question {
             its.answers(answer.map(|()| now));
         });
         let mut is_heard = tells.is_ok();
-        while is_heard && self.is_waited_for() && self.answer().is_none() {
+        while is_heard && self.answer().is_none() {
             is_heard = self.signal.rests(INFINITE).is_ok();
         }
         // Nobody waits for it, or nobody would hear of its answer. It is over
