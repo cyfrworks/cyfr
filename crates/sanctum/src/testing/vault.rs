@@ -60,6 +60,7 @@ impl Keeping for Allow {
     /// Nobody is at a provider's page.
     fn waiting(
         &self,
+        _by: (&Core, &AthanorRead<'_, '_>),
         _rows: &Rows<'_, '_>,
         _athanor: AthanorId,
         _session: SessionId,
@@ -99,6 +100,7 @@ impl Keeping for Refuse {
 
     fn waiting(
         &self,
+        _by: (&Core, &AthanorRead<'_, '_>),
         _rows: &Rows<'_, '_>,
         _athanor: AthanorId,
         _session: SessionId,

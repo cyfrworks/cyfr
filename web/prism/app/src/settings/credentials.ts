@@ -68,11 +68,14 @@ function placeOf(address: string): { scheme: string; host: string; port: number;
 }
 export const hostOf = (address: string): string | undefined => placeOf(address)?.host;
 
-/** What is asked with a credential: at `url`, by each of `methods`, and all of it below `path` of that address, where it has to go there for certain. */
+/** One kind of request: its method, and its path past the address it is asked at. */
+export type Request = readonly [method: string, past: string];
+/** What is asked with a credential: at `url`, by each of `methods`, and all of it below `path` of that address, where it has to go there for certain. Of `oneOf` it has to go to one at least. */
 export interface Asked {
   url: string;
   methods: readonly string[];
   path?: string;
+  oneOf?: readonly Request[];
   /** Where in a request it is read. */
   as: string;
 }
@@ -80,7 +83,7 @@ export interface Asked {
 export const UNREAD = "Where this one may go could not be read, so your CYFR says it once this is sent. Choose it again to look once more.";
 
 /** Why the credential `is` cannot be used for what is `asked`, or nothing where it can: its home says the same once it is sent. */
-export function misfit({ name: named, destination, placement }: Entry, { url, methods, path, as }: Asked): string | undefined {
+export function misfit({ name: named, destination, placement }: Entry, { url, methods, path, oneOf, as }: Asked): string | undefined {
   const to = placeOf(url);
   if (!to || !destination) return undefined;
   const name = quoted(named);
@@ -90,8 +93,17 @@ export function misfit({ name: named, destination, placement }: Entry, { url, me
   if (scheme !== to.scheme || port !== to.port) return `${name} goes to ${scheme} at port ${port}, and this address is ${to.scheme} at port ${to.port}. ${instead}`;
   if (!methods.every((method) => (destination.methods as string[]).includes(method))) return `${name} goes with ${destination.methods.join(", ")}, and this is asked with ${methods.join(" and ")}. ${instead}`;
   if (placement !== as) return `${name} is sent ${placement ? `as ${placement}` : "nowhere"}, and this is read as ${as}. ${instead}`;
-  if (path === undefined || paths.length === 0) return undefined;
-  const below = `${to.path.replace(/\/$/, "")}${path}`;
+  if (paths.length === 0) return undefined;
+  const base = to.path.replace(/\/$/, "");
+  if (oneOf) {
+    const there = oneOf.filter(([, past]) => paths.some((of) => `${base}${past}/`.startsWith(`${of.replace(/\/$/, "")}/`)));
+    if (there.some(([method]) => (destination.methods as string[]).includes(method))) return undefined;
+    // What is asked along its paths is asked by other methods than it goes with.
+    if (there.length > 0) return `${name} goes with ${destination.methods.join(", ")}, and this is asked with ${[...new Set(there.map(([method]) => method))].join(" and ")}. ${instead}`;
+    return `${name} goes to ${paths.join(", ")} alone, and a program asks ${to.host} at ${oneOf.map(([, past]) => `${base}${past}`).join(", ")}. ${instead}`;
+  }
+  if (path === undefined) return undefined;
+  const below = `${base}${path}`;
   const isBelow = paths.some((of) => below.startsWith(`${of.replace(/\/$/, "")}/`) || of.startsWith(below));
   return isBelow ? undefined : `${name} goes to ${paths.join(", ")} alone, and this is asked under ${below}. ${instead}`;
 }

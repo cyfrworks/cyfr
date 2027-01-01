@@ -271,6 +271,19 @@ impl Opus {
         self.sanctum.vault().renewed(allowed, &Dialed(self)).await
     }
 
+    /// The same for a request that is over `within` a time
+    /// (`Vault::renewed_for`).
+    pub(crate) async fn renewed_for(
+        &self,
+        allowed: Allowed,
+        within: Duration,
+    ) -> Result<Allowed, Refusal> {
+        let vault = self.sanctum.vault();
+        vault
+            .renewed_for(allowed, Some(within), &Dialed(self))
+            .await
+    }
+
     /// One use of a bucket of the run's rate.
     fn take_rate(tx: &WriteTx<'_>, of: &Of, bucket: &str) -> Step<Answer> {
         let live = of.live(tx, false)?;
@@ -599,9 +612,13 @@ impl Opus {
             })?;
             let Admitted { allowed, limits } =
                 decided.await.map_err(|stopped| stopped.answer(ask_no))?;
+            let timeout = prima::locus::authority::parse_duration(&limits.timeout);
+            let timeout = timeout.and_then(|ms| u64::try_from(ms).ok());
+            let timeout_ms = timeout.unwrap_or(30_000);
             // An account's token that is about to end is renewed first, which
             // sends nothing of the run's.
-            let renewed = self.renewed(allowed).await;
+            let within = Duration::from_millis(timeout_ms);
+            let renewed = self.renewed_for(allowed, within).await;
             let allowed = renewed.map_err(|why| unsent(&call_id, why))?;
             // Allowed, and only now looked up. The teller dials what the home
             // pins: a public address, or a private one of a host the operator
@@ -617,10 +634,7 @@ impl Opus {
                 });
                 return Err(said.await);
             };
-            let timeout = prima::locus::authority::parse_duration(&limits.timeout);
-            let timeout = timeout.and_then(|ms| u64::try_from(ms).ok());
-            let timeout_ms = timeout.unwrap_or(30_000);
-            let attach = Attach {
+            let mut attach = Attach {
                 line: digest,
                 head: RequestHead {
                     method: request.method,
@@ -642,22 +656,25 @@ impl Opus {
             // That transaction is the one that holds the home's lease.
             // It is written down there as sent, since it is from here on that
             // nobody can take it back: a home that goes away meanwhile finds
-            // it so. The credential is held to be there still, as it was
-            // allowed.
+            // it so. The credential is held to be there still, with all that
+            // it was allowed for.
             let (at, post, unsent_as) = (of.clone(), post.clone(), call_id.clone());
             let still = self.step(move |tx| {
                 let live = at.live(tx, false)?;
-                match at.sanctum.cards().stands(tx, &allowed) {
-                    Ok(()) => {}
+                let stands = at.sanctum.cards().stands(tx, allowed);
+                let lasts = stands.and_then(|it| Ok((it.lasts(timeout_ms, tx.now())?, it)));
+                let (timeout_ms, allowed) = match lasts {
+                    Ok(lasts) => lasts,
                     Err(why) if matches!(why.class, Class::NotFound | Class::Stale) => {
                         return answered(unsent(&unsent_as, why));
                     }
                     Err(why) => return Err(why.into()),
-                }
+                };
                 rows::posted(&live.rows, at.run, &post, Known::Sent)?;
-                Ok(allowed)
+                Ok((timeout_ms, allowed))
             });
-            let allowed = still.await?;
+            let (timeout_ms, allowed) = still.await?;
+            attach.limits.timeout_ms = timeout_ms;
             Ok((place, allowed, attach, timeout_ms))
         };
         let ready = tokio::time::timeout(CALL_WITHIN, ready).await;

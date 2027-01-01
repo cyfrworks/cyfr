@@ -18,7 +18,7 @@ use prima::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::cards::{Code, Defining, Definition};
+use crate::cards::{Code, Defining, Definition, Program};
 use crate::custody::Custody;
 use crate::gate::{Caller, Execution, Outcome, RawCall, RawSubject, Subscription};
 use crate::people::Freshness;
@@ -207,8 +207,8 @@ pub trait Definitions: Send + Sync {
     /// argument out, and how each part it changes stands in `rows`. Beside it
     /// is every credential the change gives. `lost` says which credentials a
     /// thing was signed for with and is not given any more, and `fits` fails
-    /// unless one can be given those it names. Nothing for an operation that is
-    /// another's. A change that cannot be made as things stand is refused, by
+    /// unless one can be given those it names, and answers what of them is for
+    /// less than the thing asks with it. Nothing for an operation that is another's. A change that cannot be made as things stand is refused, by
     /// the rules that it is made by, and nobody is asked to sign for it.
     fn shows(
         &self,
@@ -216,8 +216,18 @@ pub trait Definitions: Send + Sync {
         operation: &OpName,
         args: &str,
         lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
-        fits: &dyn Fn(&Definition) -> Result<(), Refusal>,
+        fits: &dyn Fn(&Definition) -> Result<Vec<String>, Refusal>,
     ) -> Result<Defining, Refusal>;
+
+    /// The program that is known as `server`, as it stands in `rows` and as its
+    /// person signed for it. None for one that is gone or that is given no credential.
+    fn program(
+        &self,
+        _rows: &AthanorRead<'_, '_>,
+        _server: &str,
+    ) -> Result<Option<Program>, Refusal> {
+        Ok(None)
+    }
 
     /// What the schedule, the webhook or the feed `standing` is called in
     /// `rows`. None for one that is gone, and for whatever else acts for its

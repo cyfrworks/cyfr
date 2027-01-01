@@ -12,8 +12,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
-use arca::{Lane, SecurityCap, Store, StoreError, Tx, WallTime};
+use arca::{AthanorRead, Lane, SecurityCap, Store, StoreError, Tx, WallTime};
 use prima::b64;
 use prima::dest::{Destination, HostPattern, Method, Scheme, Target};
 use prima::digest::Digest;
@@ -335,6 +336,31 @@ fn attachable(core: &Core, held: Held, bound: Digest) -> Attachable {
         bound,
         binding: *held.binding,
         envelope: held.envelope,
+        ends_by: None,
+    }
+}
+
+/// Why an account was not renewed.
+struct Unrenewed {
+    why: Refusal,
+    /// Whether its provider was asked nothing, and may be another time: what there
+    /// is of the account is as good as it was.
+    is_unasked: bool,
+}
+
+impl Unrenewed {
+    /// Nothing had left the home as `why` came.
+    fn before(why: Refusal) -> Self {
+        let passes = [Class::Unavailable, Class::Timeout, Class::RateLimited];
+        let is_unasked = passes.contains(&why.class);
+        Self { why, is_unasked }
+    }
+}
+
+impl From<Refusal> for Unrenewed {
+    fn from(why: Refusal) -> Self {
+        let is_unasked = false;
+        Self { why, is_unasked }
     }
 }
 
@@ -354,7 +380,11 @@ pub(crate) fn same(
 /// `entry` as it is now, for whoever was given leave to use it as it stood
 /// then: `bound` says how that was (`deck::bound`). One that stands otherwise,
 /// by its person or by its provider, is not what they were let use.
-fn as_bound(rows: &Rows<'_, '_>, entry: EntryId, bound: Digest) -> Result<EntryRow, Refusal> {
+pub(crate) fn as_bound(
+    rows: &Rows<'_, '_>,
+    entry: EntryId,
+    bound: Digest,
+) -> Result<EntryRow, Refusal> {
     let row = rows.entry(entry)?.filter(EntryRow::live);
     let row = row.ok_or(NO_ENTRY)?;
     (deck::bound(&row)? == bound).then_some(row).ok_or(NOT_NEXT)
@@ -560,6 +590,7 @@ fn shown(athanor: AthanorId, client: &Through) -> Vec<Also> {
 /// that is called `name` and is of `client`, bound to `destination` and to go
 /// in `placement`, and asked for with `scopes`.
 fn taken(
+    by: (&Core, &AthanorRead<'_, '_>),
     rows: &Rows<'_, '_>,
     held: Option<&EntryRow>,
     (name, provider, oauth): (&str, &str, &OauthBinding),
@@ -580,7 +611,7 @@ fn taken(
         ..held.clone()
     };
     now.preferred = stays_first(rows, held, &now)?;
-    connected_instead(rows, Some(held), &now)
+    connected_instead(by, rows, Some(held), &now)
 }
 
 impl AskedGrant {
@@ -603,10 +634,15 @@ impl AskedGrant {
 
     /// Fails where `held` is not what stood there as its person signed for
     /// this in its place.
-    fn is_instead_of(&self, rows: &Rows<'_, '_>, held: Option<&EntryRow>) -> Result<(), Refusal> {
+    fn is_instead_of(
+        &self,
+        by: (&Core, &AthanorRead<'_, '_>),
+        rows: &Rows<'_, '_>,
+        held: Option<&EntryRow>,
+    ) -> Result<(), Refusal> {
         let of = (&*self.name, &*self.provider, &self.oauth);
         let to = (&self.destination, &self.placement);
-        let taken = taken(rows, held, of, to, &self.scopes)?;
+        let taken = taken(by, rows, held, of, to, &self.scopes)?;
         (taken.stood == self.instead).then_some(()).ok_or(NOT_NEXT)
     }
 }
@@ -614,22 +650,25 @@ impl AskedGrant {
 /// What a confirmation of `decl` shows its person of the account they connect
 /// (`shown`). Fails for what is refused however it is signed. Any other
 /// operation shows nothing of this.
-pub(crate) fn confirming(
+pub(crate) fn confirming<'x>(
     core: &Core,
-    rows: &Rows<'_, '_>,
-    (athanor, session): (AthanorId, Option<&Session>),
+    tx: &impl Tx<'x>,
+    basis: &Basis,
     decl: &OpDecl,
     asked: Arguments<'_>,
 ) -> Result<Stands, Refusal> {
     if decl.name != VaultAuthorize::NAME {
         return Ok(Stands::default());
     }
-    if let Some(session) = session {
+    let own = core.enter(tx, basis).map_err(|why| why.at(Stage::Fresh))?;
+    let (rows, athanor) = (&core.rows(tx), own.athanor());
+    if let Some(session) = &basis.session {
         back_to(core, rows, session).map_err(|why| why.at(Stage::Fresh))?;
     }
     let args: VaultAuthorizeArgs = read(asked)?;
     let client = through(rows, athanor, &args).map_err(|why| why.at(Stage::Fresh))?;
-    let taken = taken_by(rows, &args, &client).map_err(|why| why.at(Stage::Fresh))?;
+    let taken = taken_by((core, &tx.read_athanor(&own)), rows, &args, &client);
+    let taken = taken.map_err(|why| why.at(Stage::Fresh))?;
     says(athanor, &client, taken).map_err(|why| why.at(Stage::Fresh))
 }
 
@@ -643,6 +682,7 @@ fn says(athanor: AthanorId, client: &Through, taken: Stands) -> Result<Stands, R
 
 /// The same of the account that `args` ask for through `client`.
 fn taken_by(
+    by: (&Core, &AthanorRead<'_, '_>),
     rows: &Rows<'_, '_>,
     args: &VaultAuthorizeArgs,
     client: &Through,
@@ -651,7 +691,7 @@ fn taken_by(
     let scopes = args.scopes.as_deref().unwrap_or_default();
     let held = rows.entry(args.entry)?;
     let to = (&args.destination, &args.placement);
-    taken(rows, held.as_ref(), of, to, scopes)
+    taken(by, rows, held.as_ref(), of, to, scopes)
 }
 
 /// The session whoever connects an account asks in, and the address of the home's
@@ -675,10 +715,11 @@ fn asked<'x>(
     tx: &impl Tx<'x>,
     call: &Admitted<VaultAuthorize>,
 ) -> Result<(AthanorId, AskedGrant, String, Stands), Refusal> {
-    let athanor = call.enter(tx)?.athanor();
+    let own = call.enter(tx)?;
+    let athanor = own.athanor();
     let (rows, args) = (core.rows(tx), call.args());
     let client = through(&rows, athanor, args)?;
-    let taken = taken_by(&rows, args, &client)?;
+    let taken = taken_by((core, &tx.read_athanor(&own)), &rows, args, &client)?;
     let instead = taken.stood;
     let says = says(athanor, &client, taken)?;
     let (session, home) = back_to(core, &rows, call.session().ok_or(NO_SESSION)?)?;
@@ -897,9 +938,12 @@ impl Vault {
                     reduces: false,
                     of_the_home: false,
                 };
-                let athanor = core.enter(tx, &basis)?.athanor();
+                let own = core.enter(tx, &basis)?;
+                let by = (&*core, &tx.read_athanor(&own));
                 let now = tx.now().0;
-                let waits = core.judge.waiting(&rows, athanor, asks, &hash, now)?;
+                let waits = core
+                    .judge
+                    .waiting(by, &rows, own.athanor(), asks, &hash, now)?;
                 Ok::<_, Refusal>((Arc::new(basis), waits))
             }
         });
@@ -913,9 +957,12 @@ impl Vault {
         let attempt = core.store.write(Lane::Normal, {
             let (core, basis) = (core.clone(), basis.clone());
             move |tx| {
-                let athanor = core.enter(tx, &basis)?.athanor();
+                let own = core.enter(tx, &basis)?;
                 let (rows, now) = (core.rows_mut(tx), tx.now().0);
-                let (entry, _) = core.judge.waiting(&rows, athanor, asks, &hash, now)?;
+                let by = (&*core, &tx.read_athanor(&own));
+                let (entry, _) = core
+                    .judge
+                    .waiting(by, &rows, own.athanor(), asks, &hash, now)?;
                 spend(&rows, core.store.home(), entry)
             }
         });
@@ -928,7 +975,8 @@ impl Vault {
         let connected = core.store.write(Lane::Normal, {
             let core = core.clone();
             move |tx| {
-                let athanor = core.enter(tx, &basis)?.athanor();
+                let own = core.enter(tx, &basis)?;
+                let (athanor, by) = (own.athanor(), (&*core, &tx.read_athanor(&own)));
                 let (rows, now) = (core.rows_mut(tx), tx.now().0);
                 let there = rows.entry(entry)?;
                 // This one was spent, so what waits there was asked for since:
@@ -938,7 +986,7 @@ impl Vault {
                 }
                 let binding = &account.binding;
                 vault::next(there.as_ref(), athanor, binding.revision)?;
-                asked.is_instead_of(&rows, there.as_ref())?;
+                asked.is_instead_of(by, &rows, there.as_ref())?;
                 // It is renewed through that client, or through none.
                 drop(asked.client(&rows)?);
                 vault::free(&rows, athanor, entry, &asked.name)?;
@@ -966,7 +1014,7 @@ impl Vault {
                     Some(held) => {
                         row.preferred = stays_first(&rows, held, &row)?;
                         rows.set_entry(&row)?;
-                        deck::gives_instead(&rows, held, &row)?;
+                        deck::gives_instead(by, &rows, held, &row)?;
                     }
                     None => rows.add_entry(&row)?,
                 }
@@ -999,6 +1047,19 @@ impl Vault {
         allowed: Allowed,
         addresses: &dyn Addresses,
     ) -> Result<Allowed, Refusal> {
+        self.renewed_for(allowed, None, addresses).await
+    }
+
+    /// The same for what is over `within` a time. Where its account could not be
+    /// renewed, and the provider was asked nothing yet, the token there is serves
+    /// whatever ends before that does, and is good for no longer (`Allowed::lasts`). It
+    /// is shown to no code.
+    pub async fn renewed_for(
+        &self,
+        allowed: Allowed,
+        within: Option<Duration>,
+        addresses: &dyn Addresses,
+    ) -> Result<Allowed, Refusal> {
         let core = &self.core;
         let shown = allowed.disclosure.as_ref().map(|shown| shown.held());
         let (entry, revision, bound) = match allowed.credential.as_deref().or(shown) {
@@ -1017,29 +1078,35 @@ impl Vault {
                     let row = as_bound(&rows, entry, bound)?;
                     let due = Self::runs_out(row.expires_at, tx.now());
                     let current = held(&rows, &row)?;
-                    Ok::<_, Refusal>((due.then_some(row.oauth).flatten(), current))
+                    let due = due.then_some(row.oauth.zip(row.expires_at)).flatten();
+                    Ok::<_, Refusal>((due, current))
                 }
             })
         };
         let (due, mut current) = look().await?;
-        if let Some(oauth) = due {
-            let address = dial(&oauth, addresses).await?;
-            let step = || GrantStep::Refresh { revision, address };
-            let came_to = match core.custody.exchange(entry, step()).await {
-                // The teller remembers what it came to, and says it again.
-                Err(why) if why.class == Class::Uncertain => {
-                    core.custody.exchange(entry, step()).await
+        let mut ends_by = None;
+        if let Some((oauth, expires_at)) = due {
+            match self.renews((entry, revision), &oauth, addresses).await {
+                Ok((renewed, stands)) if stands == bound => current = renewed,
+                Ok(_) => return Err(NOT_NEXT),
+                Err(Unrenewed { why, is_unasked }) => {
+                    let now = core.store.now();
+                    let within = within.and_then(|it| u64::try_from(it.as_millis()).ok());
+                    let over = within.and_then(|within| now.0.checked_add(within));
+                    // What code is shown goes with nobody knows what.
+                    let is_shown = allowed.disclosure.is_some();
+                    if is_shown || !is_unasked || over.is_none_or(|over| over > expires_at) {
+                        return Err(why);
+                    }
+                    ends_by = Some(expires_at);
                 }
-                came_to => came_to,
-            };
-            let (renewed, stands) = self.keep_renewed(tokens(finished(came_to)?)?).await?;
-            if stands != bound {
-                return Err(NOT_NEXT);
             }
-            current = renewed;
         }
         let Some(shown) = allowed.disclosure else {
-            let credential = Some(Box::new(attachable(core, current, bound)));
+            let credential = Some(Box::new(Attachable {
+                ends_by,
+                ..attachable(core, current, bound)
+            }));
             return Ok(Allowed {
                 credential,
                 ..allowed
@@ -1054,6 +1121,28 @@ impl Vault {
             disclosure: Some(disclosure),
             ..allowed
         })
+    }
+
+    /// Renews the account `entry`, which was at `revision` as leave to use it was
+    /// given, and answers its new tokens and how it stands with them.
+    async fn renews(
+        &self,
+        (entry, revision): (EntryId, u64),
+        oauth: &OauthBinding,
+        addresses: &dyn Addresses,
+    ) -> Result<(Held, Digest), Unrenewed> {
+        let custody = &self.core.custody;
+        let address = dial(oauth, addresses).await.map_err(Unrenewed::before)?;
+        let step = || GrantStep::Refresh { revision, address };
+        let came_to = match custody.exchange(entry, step()).await {
+            // The teller remembers what it came to, and says it again. The
+            // provider may have been asked by then, whatever this one says.
+            Err(why) if why.class == Class::Uncertain => {
+                finished(custody.exchange(entry, step()).await)?
+            }
+            came_to => came_to.map_err(Unrenewed::before)?,
+        };
+        Ok(self.keep_renewed(tokens(came_to)?).await?)
     }
 
     /// Leave to show what `shown` is of as it is now, written down beside what
@@ -1116,6 +1205,7 @@ fn finished<T>(came_to: Result<T, Refusal>) -> Result<T, Refusal> {
 /// hashes to `brought`, and what they asked for, if it waits for that at
 /// `now` (`Keeping::waiting`).
 pub(crate) fn waiting(
+    by: (&Core, &AthanorRead<'_, '_>),
     rows: &Rows<'_, '_>,
     athanor: AthanorId,
     session: SessionId,
@@ -1128,7 +1218,7 @@ pub(crate) fn waiting(
     let grant = held.grant.clone().filter(waits).ok_or(NO_GRANT)?;
     // Said before the grant is spent on it.
     vault::free(rows, athanor, held.id, &grant.asked.name)?;
-    grant.asked.is_instead_of(rows, Some(&held))?;
+    grant.asked.is_instead_of(by, rows, Some(&held))?;
     Ok((held.id, grant.asked))
 }
 

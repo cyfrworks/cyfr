@@ -632,7 +632,7 @@ async fn says_of_before(home: &Home, me: &Caller, put: Value) -> Vec<(String, St
 }
 
 /// Whoever replaces a credential is shown what stands there now and what will,
-/// whatever kinds the two are: that what it holds is gone, each thing that
+/// whatever kinds the two are: that it is no longer used, each thing that
 /// will be otherwise, and that it is used first no more. What stays as it is
 /// is not said twice, and a new one takes nothing's place.
 #[tokio::test]
@@ -653,10 +653,21 @@ async fn a_replacement_shows_what_stands_there_now() {
     };
     let gone = (
         "Takes the place of",
-        "“OpenAI”. What it holds is gone for good once this is done.",
+        "“OpenAI”. CYFR no longer uses the old one once this is done.",
     );
     key["revision"] = json!(2);
     assert_eq!(says_of_before(&home, &me, key.clone()).await, of(&[gone]));
+    // What code read of one is where it was read.
+    let mut read = a_key("Read", "api_key", BOT, 1);
+    read["disclosable"] = json!(true);
+    home.stores(&me, read.clone()).await;
+    read["revision"] = json!(2);
+    let was_read = (
+        "Takes the place of",
+        "“Read”. CYFR no longer uses the old one once this is done. Code that read it may \
+         still have it: end it where you got it, too.",
+    );
+    assert_eq!(says_of_before(&home, &me, read).await, of(&[was_read]));
 
     key["name"] = json!("Other");
     key["disclosable"] = json!(true);

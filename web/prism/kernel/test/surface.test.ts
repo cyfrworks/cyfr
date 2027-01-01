@@ -474,6 +474,7 @@ test("the way on has the focus where it gives nothing away, a field where there 
     [page({ page: "homes", homes: [] }), "a field"],
     // What is only read.
     [page({ page: "notice", notice: "not_finished" }), "Close"],
+    [page({ page: "notice", notice: "not_confirmed" }), "Close"],
     [page({ page: "works" }), "Close"],
     // What could give something away.
     [{ t: "ask", ask: "open_link", facts }, "Cancel"],
@@ -1334,6 +1335,8 @@ test("what the host says is over is only read, and its one key waits for the gua
   assert.match(form().textContent, /^Couldn’t save your last changeThis computer’s disk may be full\.Trying again…DetailsIf it is not saved before you close CYFR, that change is gone the next time you open it\.Close$/);
   shows({ t: "page", page: { page: "notice", notice: "not_finished" } }, null);
   assert.match(form().textContent, /^Account not connectedConnect it again under Settings, Credentials\./);
+  shows({ t: "page", page: { page: "notice", notice: "not_confirmed" } }, null);
+  assert.match(form().textContent, /^That account was not confirmedLook under Settings, Credentials before you try again\./);
   assert.equal((form().elements[0] as FakeElement).hidden, true);
 });
 

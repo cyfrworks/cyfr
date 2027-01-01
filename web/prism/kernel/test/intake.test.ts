@@ -928,6 +928,9 @@ test("what a credential holds is replaced in a form that says all else of it, an
     assert.deepEqual([(form.home.sent.at(-1) as Json).op, (form.home.sent.at(-1) as Json).args], ["vault.list", { entry: ENTRY }]);
     await form.answer({ ok: { entry: { entry: { ...its, kind, ...more } } } });
     assert.equal(form.dialog.querySelectorAll("h2")[0]?.textContent, "Replace “OpenAI”");
+    const becomes = form.dialog.textContent ?? "";
+    assert.match(becomes, /Once this is done, CYFR no longer uses the old one\./);
+    assert.equal(becomes.includes("Code that read it may still have it: end it where you got it, too."), more.disclosable === true, kind);
     assert.equal(form.labels().includes("Kind"), false, "what it is stays what it is");
     assert.equal(form.field("Secret").value, "");
     form.field("Secret").value = SECRET;

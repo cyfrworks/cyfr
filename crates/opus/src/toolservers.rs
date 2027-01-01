@@ -316,7 +316,7 @@ pub(crate) fn shows(
     operation: &OpName,
     args: &str,
     lost: &dyn Fn(&cards::Definition) -> Result<Vec<EntryId>, Refusal>,
-    fits: &dyn Fn(&cards::Definition) -> Result<(), Refusal>,
+    fits: &dyn Fn(&cards::Definition) -> Result<Vec<String>, Refusal>,
 ) -> Result<Option<Defining>, Refusal> {
     let named = Listed {
         name: "tools",
@@ -345,7 +345,7 @@ pub(crate) fn shows(
             attached.as_ref().map(placed).transpose()?;
         }
         match rows::as_signed(name, at, patterns)? {
-            Some(server) => fits(&cards::Definition::ToolServer(server)),
+            Some(server) => fits(&cards::Definition::ToolServer(server)).map(drop),
             None => Ok(()),
         }
     };

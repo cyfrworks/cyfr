@@ -355,6 +355,10 @@ async fn a_key_is_for_what_a_model_is_asked_alone() {
         paths: vec![prima::dest::PathPrefix::parse("/llm/v1/messages").unwrap()],
         ..destination()
     };
+    let for_posts = Destination {
+        methods: vec![prima::dest::Method::Post],
+        ..destination()
+    };
     let get = |path: &str| {
         let mut asks = request("r1", path, 0);
         asks["method"] = json!("GET");
@@ -385,8 +389,8 @@ async fn a_key_is_for_what_a_model_is_asked_alone() {
         (anywhere(), get("/v1/models/../../other"), "refused"),
         (anywhere(), get("/v1/models/%2e%2e/files"), "refused"),
         (anywhere(), others, "unfit"),
-        // Its credential is for posts, and for one path.
-        (destination(), get("/v1/models"), "refused"),
+        // Its credential is for posts, or for one path.
+        (for_posts, get("/v1/models"), "refused"),
         (
             narrow(),
             request("r1", "/v1/messages/count_tokens?a=b", 0),

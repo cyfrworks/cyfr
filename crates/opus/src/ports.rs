@@ -298,7 +298,7 @@ impl Definitions for DefinitionTable {
         operation: &OpName,
         args: &str,
         lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
-        fits: &dyn Fn(&Definition) -> Result<(), Refusal>,
+        fits: &dyn Fn(&Definition) -> Result<Vec<String>, Refusal>,
     ) -> Result<Defining, Refusal> {
         if let Some(shown) = webhooks::shows(&*self.readers, rows, operation, args)? {
             return Ok(shown);
@@ -312,6 +312,14 @@ impl Definitions for DefinitionTable {
             of_a_server => of_a_server,
         };
         Ok(shown.unwrap_or_default())
+    }
+
+    fn program(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        server: &str,
+    ) -> Result<Option<sanctum::cards::Program>, Refusal> {
+        Ok(Programs::signed(rows, server)?)
     }
 
     fn called(
