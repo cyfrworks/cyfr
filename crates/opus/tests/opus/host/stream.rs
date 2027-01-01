@@ -110,6 +110,35 @@ async fn a_run_waits_for_a_locus_that_comes_a_little_later() {
     assert_eq!(ended(&home, run).await, None);
 }
 
+/// A run that is stopped while it waits for the Locus has nobody wait any
+/// longer, and is given out to none that comes after.
+#[tokio::test]
+async fn a_stop_ends_the_wait_of_a_run_for_its_locus() {
+    let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+    is_down(&worker).await;
+    let mut begun = home.sanctum.store().signal(opus::RUN_STARTED);
+    let mut starts = Box::pin(home.start_keyed(Some("k1"), HTTP, "api#fetch", json!({})));
+    tokio::select! {
+        biased;
+        _ = &mut starts => panic!("it did not wait"),
+        begun = begun.changed() => begun.unwrap(),
+    }
+    let stopped = Instant::now();
+    let (opus, athanor, me) = (home.opus.clone(), home.athanor, home.me);
+    let ends = home.sanctum.store().write(arca::Lane::Normal, move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor);
+        opus.runs().end_by_key(&tx.athanor(&grant), me, "k1")
+    });
+    let (ends, run) = tokio::join!(ends, &mut starts);
+    ends.unwrap();
+    assert!(stopped.elapsed() < Duration::from_secs(5), "{stopped:?}");
+    let end = ended(&home, run.unwrap()).await;
+    assert_eq!(end, Some(RunEnd::Stopped));
+    worker.runtime.comes_up("boot_again", &[]);
+    worker.runtime.has_welcomed(2).await;
+    assert!(worker.started.try_recv().is_err());
+}
+
 /// Ready once the Locus is gone and a dial came to nothing.
 async fn is_down(worker: &Worker) {
     worker.runtime.goes_down();

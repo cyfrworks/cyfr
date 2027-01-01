@@ -1031,7 +1031,12 @@ impl Opus {
         };
         let locus = self.loci.runs_at(athanor).await.map_err(failed)?;
         let endpoint = locus.endpoint().map_err(failed)?;
-        let runtime = locus.runtime_to_begin().await.map_err(failed)?;
+        // Nobody waits for a Locus with a run that was stopped meanwhile.
+        let runtime = tokio::select! {
+            biased;
+            runtime = locus.runtime_to_begin() => runtime.map_err(failed)?,
+            () = self.is_over(id) => return Ok(()),
+        };
         let deadline = over_by(timeout_ms(&runnable).map_err(failed)?);
         // Whatever it was for may have ended meanwhile, and it with that.
         let given_out = insists(self.sanctum.store(), move |tx| {
@@ -1077,6 +1082,25 @@ impl Opus {
             Some(Dispatched::Lost) => Err(RunEnd::Uncertain),
             // The home is off that Locus by now, which was asked nothing.
             None => Err(failed(UNAVAILABLE)),
+        }
+    }
+
+    /// Ready once `run` has ended. Of one that cannot be read nothing is said.
+    async fn is_over(&self, run: RunId) {
+        let store = self.sanctum.store();
+        let mut ended = store.signal(RUN_ENDED);
+        loop {
+            ended.mark_unchanged();
+            let live = store.read(move |tx| rows::live(&tx.home::<OpusTables>(), run));
+            if live
+                .await
+                .is_ok_and(|live| live.is_none_or(|live| live.ended))
+            {
+                return;
+            }
+            if ended.changed().await.is_err() {
+                return std::future::pending().await;
+            }
         }
     }
 
@@ -1229,7 +1253,6 @@ mod tests {
     use sanctum::{Caller, Execution, Place, RawCall, TurnClaim};
 
     use super::*;
-    use crate::LocusEndpoint;
     use crate::ops::{
         RunGet, RunGetAnswer, RunGetArgs, RunHandlers, RunList, RunListAnswer, RunListArgs,
         RunStartArgs,
@@ -1237,6 +1260,7 @@ mod tests {
     use crate::testkit::Hosts;
     use crate::testkit::locus::runtime::Runtime;
     use crate::testkit::locus::worker::{SERVICE, root};
+    use crate::{LocusClient, LocusEndpoint};
 
     /// Locus is told the same (`authority_wire.json`), and ends a runner that
     /// does not keep its run's time by it.
@@ -1675,6 +1699,44 @@ mod tests {
         assert_eq!(owed(&store).await, []);
         tend(&opus, &mut unreached).await;
         assert!(service.asked().is_empty());
+    }
+
+    /// A home that closes has no run wait for its Locus: nobody dials it any more.
+    #[tokio::test]
+    async fn no_run_waits_for_a_locus_once_the_home_closes() {
+        let runtime = Runtime::nowhere();
+        let (opus, _clock) = opened(&runtime);
+        let (ends, closes) = prima::task::Token::new();
+        let home = opus.sanctum.store().home();
+        let endpoint = LocusEndpoint {
+            dial: Arc::new(runtime.clone()),
+            service: SERVICE.to_owned(),
+            root: root(),
+            builds: None,
+            backends: None,
+        };
+        let locus = Arc::new(LocusClient::new(home, Some(endpoint)));
+        let tasks = opus.sanctum.tasks();
+        let keeps = Arc::new(opus.clone()).keeps_on_locus(
+            locus.clone(),
+            prima::task::Token::default(),
+            tasks.clone(),
+        );
+        let keeps = tokio::spawn(keeps(closes));
+        let waits = tokio::time::timeout(Duration::from_millis(300), locus.runtime_to_begin());
+        assert!(waits.await.is_err(), "it waits while the home is open");
+
+        let began = tokio::time::Instant::now();
+        let waits = async {
+            tokio::join!(locus.runtime_to_begin(), async {
+                tokio::task::yield_now().await;
+                ends.cancel();
+            })
+        };
+        assert!(waits.await.0.is_err());
+        assert!(locus.runtime_to_begin().await.is_err());
+        assert!(began.elapsed() < Duration::from_secs(5), "{began:?}");
+        keeps.await.unwrap();
     }
 
     /// One run the service never ends keeps no other waiting: the next is

@@ -69,6 +69,8 @@ pub struct LocusEndpoint {
 /// Whether the home is on its Locus.
 #[derive(Clone)]
 pub(crate) enum At {
+    /// It is not, and nobody dials: it has nothing to do there, or no more.
+    Over,
     /// It is not, and nobody knows when it will be.
     Nowhere,
     /// It is about to be told.
@@ -285,7 +287,7 @@ impl LocusClient {
             Some(Backends::new(home, address, key, way(its)))
         });
         // Whoever needs it before the first dial is answered waits for that.
-        let at = if has_runs { At::Dialing } else { At::Nowhere };
+        let at = if has_runs { At::Dialing } else { At::Over };
         Self {
             home,
             node,
@@ -374,10 +376,10 @@ impl LocusClient {
     }
 
     /// The same for a run that is to begin, which waits for the home to be on
-    /// one, whatever the last dial came to.
+    /// one, whatever the last dial came to, and for none that nobody dials.
     pub(crate) async fn runtime_to_begin(&self) -> Result<Runtime, Refusal> {
-        let is_on = |at: &At| matches!(at, At::On { .. });
-        self.on(is_on, COMES_WITHIN).await
+        let is_told = |at: &At| matches!(at, At::On { .. } | At::Over);
+        self.on(is_told, COMES_WITHIN).await
     }
 
     /// The runtime it is on once `is_so` of where it is, if that is `within`.
@@ -393,7 +395,7 @@ impl LocusClient {
                 line: line.clone(),
                 boot: boot.clone(),
             }),
-            Some(At::Nowhere | At::Dialing) | None => Err(UNAVAILABLE),
+            Some(At::Over | At::Nowhere | At::Dialing) | None => Err(UNAVAILABLE),
         }
     }
 
