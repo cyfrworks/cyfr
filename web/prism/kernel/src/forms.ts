@@ -195,6 +195,8 @@ const BY_NETWORK = "It opens only for people in the Tailscale network this CYFR 
 const LOCAL_ALONE = "This CYFR is reached from its own computer alone. “cyfr access” gives it a way that others reach.";
 /** What the door for a new computer is, said before it is opened: for one's own, and for somebody else's. */
 const OWN_DOOR = "It opens the door for ten minutes, or until a computer of yours has come, for your account alone. You get a link to open in the CYFR app on the new computer. It then waits to be let in, and you confirm that there with your passkey.";
+/** The same, to whoever the home has not told whether it has a private link: no link is promised. */
+const OWN_DOOR_MAYBE = "Where this CYFR has a private link, this opens its door for ten minutes, or until a computer of yours has come, for your account alone, and shows you the link to open in the CYFR app on the new computer. It then waits to be let in, and you confirm that there with your passkey.";
 const THEIR_DOOR = "When someone who is let in here has a new computer, and no other one left to open the door from, you open it for them. It is open for ten minutes, or until a computer of theirs has come, for their account alone. You get a link to send them.";
 /** What opening it for somebody else does not do, said before and with the link. */
 const LETS_NOBODY_IN = "It lets nobody in: they confirm with their own passkey on the new computer. While it is open, their Security page says that an administrator opened it.";
@@ -625,8 +627,8 @@ export class Forms extends FormDialog {
     );
   }
 
-  /** Says what became of a call that was made again once its card was signed, unless another card is asked for it: what it gave where it gives something to pass on, how a publication ended (`published`), and otherwise what its answer says became of what its card was called (`signed`). Of an answer it knows no word for, it says nothing. */
-  done(asked: Asked | undefined, outcome: Outcome, signed?: string): void {
+  /** Says what became of a call that was made again once its card was signed, unless another card is asked for it: what it gave where it gives something to pass on, how a publication ended (`published`), and otherwise what its answer says became of what its card was called (`signed`). Of an answer it knows no word for, it says nothing. Of a door that an administrator opened, `whose` it is where that is known by a name. */
+  done(asked: Asked | undefined, outcome: Outcome, signed?: string, whose?: string): void {
     // Another card is asked for it, which says that something changed since.
     const card = cardOf(outcome);
     if (card !== undefined && this.home.holds(card)) return;
@@ -650,6 +652,11 @@ export class Forms extends FormDialog {
       return void this.ask(`Sign in at ${asked.args.provider}`, `Allow there what you asked for, at ${new URL(url).host}. You come back here after it.`, [], undefined, { next: ["Continue", () => this.home.visit(url)] });
     }
     if (asked?.op === "invitation.create" && typeof given.code === "string") return this.#invited(given.code, given.expires_at, isObject(given.links) ? given.links : {});
+    // A door that was opened is shown with its link, also where its page was closed before the home answered: it stands open all the same.
+    if ((asked?.op === "pairing.expect" || asked?.op === "door.expect") && asked.args.open === true && "expires_at" in given) {
+      const { open: _, ...of } = asked.args;
+      return this.#expected(asked.op, of, given, asked.op === "pairing.expect" ? undefined : (whose ?? accountSaid(String(asked.args.account), undefined)));
+    }
     const said: Record<string, [title: string, what: unknown]> = {
       "vault.put": ["Stored", asked?.args.name],
       "share.create": ["Shared", "It can be used from now on. What you share is listed in Settings under Shares, and you can end it there."],
@@ -713,13 +720,13 @@ export class Forms extends FormDialog {
       // There is no link to come by: what was opened for it is closed again before that is said.
       void this.home.call(op, { ...args, open: false });
       const at = browser ?? network;
-      return void this.ask("This CYFR has no private link", typeof at === "string" ? `A new computer signs in at ${at}, and then waits to be let in.` : LOCAL_ALONE, []);
+      return void this.ask("This CYFR has no private link", typeof at === "string" ? `A new computer signs in at ${at}.` : LOCAL_ALONE, []);
     }
     const ends = Number.isSafeInteger(given.expires_at) ? (given.expires_at as number) : undefined;
     const until = ends === undefined ? "for ten minutes" : `until ${new Date(ends).toLocaleTimeString(undefined, { timeStyle: "short" })}`;
     const closes = this.guard.button("Call it off", () => {
       closes.disabled = true;
-      void this.callsOff(op, args, whose).then((came) => {
+      void this.callsOff(op, args, whose, true).then((came) => {
         if (came && "refusal" in came) [closes.disabled, this.status.textContent] = [false, came.refusal.message];
       });
     }, {}, "guard");
@@ -734,31 +741,34 @@ export class Forms extends FormDialog {
       stands.textContent = "The time is up. Open the door again for a new computer.";
       closes.hidden = true;
     }, Math.min(Math.max(0, ends - Date.now()), 2 ** 31 - 1));
+    // A page that nobody closes holds nothing up by waiting.
+    (up as { unref?(): void }).unref?.();
     void shown.finally(() => clearTimeout(up));
   }
 
   /**
    * Closes the door that was opened for a new computer, and says what this
    * closed: one's own press closes whatever anybody opened for one's account,
-   * and an administrator's what administrators opened for `whose`. Whoever has
-   * come already still waits, and may still come at an address or by an
-   * invitation, so it says no more than that.
+   * which is the door they opened where the page with its link says so
+   * (`isOwn`), and an administrator's what administrators opened for `whose`.
+   * Whoever has come already still waits, and may still come at an address or
+   * by an invitation, so it says nothing of who may ask.
    */
-  async callsOff(op: "pairing.expect" | "door.expect" = "pairing.expect", args: Record<string, unknown> = {}, whose?: string): Promise<Outcome | undefined> {
+  async callsOff(op: "pairing.expect" | "door.expect" = "pairing.expect", args: Record<string, unknown> = {}, whose?: string, isOwn = false): Promise<Outcome | undefined> {
     const form = this.open;
     const came = await this.does(op, { ...args, open: false }, () => this.open === form);
     if (this.open !== form) return undefined;
     if ("refusal" in came) return came;
-    void this.ask("Called off", whose === undefined ? "The door that was opened for a new computer of yours is closed again. One that has come already still waits." : `What administrators opened for ${whose} is closed again.`, []);
+    const closed = whose !== undefined ? `What administrators opened for ${whose} is closed again.` : isOwn ? "The door you opened is closed." : "The door that was opened for a new computer of yours is closed.";
+    void this.ask("Called off", `${closed} A computer that has come already still waits.`, []);
     return came;
   }
 
-  /** Opens the door for another computer of whoever asks, and shows the link to open there. */
-  async addComputer(): Promise<void> {
+  /** Opens the door for another computer of whoever asks, and shows the link to open there. Whether the home has a link is `known` where it said so: else none is promised. */
+  async addComputer(known: boolean): Promise<void> {
     let came: Outcome | undefined;
-    const { state } = await this.ask("Add another computer of yours", OWN_DOOR, [], async (live) => (came = await this.does("pairing.expect", { open: true }, live)), { sends: "Open the door" });
-    const given = state === "done" && came && "ok" in came && isObject(came.ok) ? came.ok.expected : undefined;
-    if (isObject(given)) this.#expected("pairing.expect", {}, given);
+    const { state } = await this.ask("Add another computer of yours", known ? OWN_DOOR : OWN_DOOR_MAYBE, [], async (live) => (came = await this.does("pairing.expect", { open: true }, live)), { sends: "Open the door" });
+    if (state === "done" && came) this.done({ op: "pairing.expect", args: { open: true }, idem: "" }, came);
   }
 
   /** Asks an administrator whose new computer may knock, opens the door for that account, and shows the link to send them. */
@@ -772,8 +782,7 @@ export class Forms extends FormDialog {
     const asked = this.ask("Open the door for a new computer", `${THEIR_DOOR} ${LETS_NOBODY_IN}`, [field("Whose", whom)], send, { sends: "Open the door" });
     if (!people) this.status.textContent = "The people here could not be read. Open this page again.";
     const { state } = await asked;
-    const given = state === "done" && came && "ok" in came && isObject(came.ok) ? came.ok.expected : undefined;
-    if (isObject(given)) this.#expected("door.expect", { account: whom.value }, given, known.find(([account]) => account === whom.value)?.[1] ?? "them");
+    if (state === "done" && came) this.done({ op: "door.expect", args: { account: whom.value, open: true }, idem: "" }, came, undefined, known.find(([account]) => account === whom.value)?.[1]);
   }
 
   /** Asks who an invitation is for, and says its link once. */

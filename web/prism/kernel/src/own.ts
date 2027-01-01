@@ -82,7 +82,7 @@ function another(ways: Ways | undefined, origin: string, opens: () => unknown, g
   const here = isByLink(origin) || isOwn(new URL(origin).hostname) ? undefined : origin;
   const at = ways?.browser ?? ways?.network ?? here;
   const signs = at === undefined ? "" : `A new computer signs in at ${at}. `;
-  if (ways && !ways.app) return [el("p", {}, at === undefined ? "To add another computer, this CYFR needs a way that others reach: “cyfr access”, on the computer it runs on." : `${signs}It then asks here to be let in.`)];
+  if (ways && !ways.app) return [el("p", {}, at === undefined ? "To add another computer, this CYFR needs a way that others reach: “cyfr access”, on the computer it runs on." : signs.trim())];
   // Whoever came by the link knows of it as the home does.
   const has = ways?.app === true || isByLink(origin);
   const link = has ? "the private link, once you open the door for it." : "the private link, where this CYFR has one: you open the door for it here.";
@@ -236,7 +236,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     // Whoever waits to be let in is first: it is what this page is mostly opened for.
     ...part("Devices", devices, "None is paired, and none waits.", [!waiting && "Who asks to sign in", !known && "Your devices"]),
     ...opened(asks?.expected, gives("Call it off", () => forms.callsOff(), "takes")),
-    ...another(ways, home.origin, () => forms.addComputer(), gives),
+    ...another(ways, home.origin, () => forms.addComputer(ways?.app === true || isByLink(home.origin)), gives),
     ...(waiting?.length || known?.some(({ state }) => state !== "admitted") ? [el("p", {}, "To let one in, confirm with your passkey in the CYFR app there, which shows the same code.")] : []),
     signIns,
     old,

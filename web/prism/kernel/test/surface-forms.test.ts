@@ -213,7 +213,7 @@ test("the door for a new computer is opened from Security where a private link i
   assert.deepEqual(words(own), ["Open this link on the new computer", "It opens in the CYFR app there.", PLAIN, `The door is open until ${at}, or until a computer of yours has come, for your account alone.`, "The new computer then waits to be let in, and you confirm that there with your passkey."]);
   assert.deepEqual(own.form().querySelectorAll("button").filter((made) => !made.hidden).map((made) => made.textContent), ["Call it off", "Close", "Copy"]);
   await own.press("Call it off");
-  assert.deepEqual([own.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), words(own)], [[{ open: true }, { open: false }], ["Called off", "The door that was opened for a new computer of yours is closed again. One that has come already still waits."]]);
+  assert.deepEqual([own.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), words(own)], [[{ open: true }, { open: false }], ["Called off", "The door you opened is closed. A computer that has come already still waits."]]);
 
   const theirs = await opened("security", { answers: DOORS });
   await theirs.press("Open the door for a new computer");
@@ -225,7 +225,7 @@ test("the door for a new computer is opened from Security where a private link i
   assert.deepEqual(theirs.calls.filter(({ op }) => op === "door.expect").map(({ args }) => args), [{ account: BOB, open: true }]);
   assert.deepEqual(words(theirs), ["Send them this link", "They open it in the CYFR app on their new computer.", PLAIN, `The door is open until ${at}, or until a computer of theirs has come, for @bob (…b0b0b0b0) alone.`, "It lets nobody in: they confirm with their own passkey on the new computer. While it is open, their Security page says that an administrator opened it."]);
   await theirs.press("Call it off");
-  assert.deepEqual([theirs.calls.filter(({ op }) => op === "door.expect").map(({ args }) => args).at(-1), words(theirs)], [{ account: BOB, open: false }, ["Called off", "What administrators opened for @bob (…b0b0b0b0) is closed again."]]);
+  assert.deepEqual([theirs.calls.filter(({ op }) => op === "door.expect").map(({ args }) => args).at(-1), words(theirs)], [{ account: BOB, open: false }, ["Called off", "What administrators opened for @bob (…b0b0b0b0) is closed again. A computer that has come already still waits."]]);
 });
 
 test("Security says each way a new computer comes by: the address where there is one, the private link's door where there may be one, and no door where the home says that it has no link", async () => {
@@ -238,8 +238,8 @@ test("Security says each way a new computer comes by: the address where there is
   assert.deepEqual(await says({ app: true, browser: "https://cyfr.example" }), [true, true, "A new computer signs in at https://cyfr.example. Or it comes by the private link, once you open the door for it."]);
   assert.deepEqual(await says({ app: true }, LINKED), [true, true, "A new computer of yours comes by the private link, once you open the door for it."]);
   // The home says that it has no link: there is no door to open.
-  assert.deepEqual(await says({ app: false, browser: "https://cyfr.example" }), [false, false, "A new computer signs in at https://cyfr.example. It then asks here to be let in."]);
-  assert.deepEqual(await says({ app: false, network: "https://cyfr.tail.ts.net" }), [false, false, "A new computer signs in at https://cyfr.tail.ts.net. It then asks here to be let in."]);
+  assert.deepEqual(await says({ app: false, browser: "https://cyfr.example" }), [false, false, "A new computer signs in at https://cyfr.example."]);
+  assert.deepEqual(await says({ app: false, network: "https://cyfr.tail.ts.net" }), [false, false, "A new computer signs in at https://cyfr.tail.ts.net."]);
   assert.deepEqual(await says({ app: false }, { ...alice, origin: "http://localhost:4000" }), [false, false, "To add another computer, this CYFR needs a way that others reach: “cyfr access”, on the computer it runs on."]);
   // Who does not administer the home is not told how it is reached. The address is the one their page is at, and they are led to no link as if there were one.
   assert.deepEqual(await says(undefined), [true, false, `A new computer signs in at ${alice.origin}. Or by the private link, where this CYFR has one: you open the door for it here.`]);
@@ -248,8 +248,10 @@ test("Security says each way a new computer comes by: the address where there is
   // An answer that brings no link: what was opened for it is closed again, and then that is said.
   const guest = await opened("security", { answers: { ...DOORS, "settings.ways": () => refused("not_found"), "pairing.expect": ({ open }) => ({ ok: open ? { expected: { links: { browser: "https://cyfr.example" }, expires_at: UNTIL } } : { called_off: {} } }) } });
   await guest.press("Add another computer of yours");
+  // Nothing promises them a link before it is known that there is one.
+  assert.equal(guest.form().querySelectorAll("p")[0]?.textContent, "Where this CYFR has a private link, this opens its door for ten minutes, or until a computer of yours has come, for your account alone, and shows you the link to open in the CYFR app on the new computer. It then waits to be let in, and you confirm that there with your passkey.");
   await guest.press("Open the door");
-  assert.deepEqual([guest.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), guest.form().querySelectorAll("h2, p").filter((made) => made.textContent !== "").map((made) => made.textContent)], [[{ open: true }, { open: false }], ["This CYFR has no private link", "A new computer signs in at https://cyfr.example, and then waits to be let in."]]);
+  assert.deepEqual([guest.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), guest.form().querySelectorAll("h2, p").filter((made) => made.textContent !== "").map((made) => made.textContent)], [[{ open: true }, { open: false }], ["This CYFR has no private link", "A new computer signs in at https://cyfr.example."]]);
 });
 
 test("a door that stands open is said on Security with the way to call it off, whoever opened it, and a page whose door's time is up says so and has nothing left to call off", async () => {
@@ -259,7 +261,7 @@ test("a door that stands open is said on Security with the way to call it off, w
   assert.deepEqual([row.querySelectorAll("p")[0]?.textContent, row.querySelectorAll("button").map((made) => made.textContent)], [`An administrator opened the door for a new computer of yours, until ${new Date(UNTIL).toLocaleTimeString(undefined, { timeStyle: "short" })}.`, ["Call it off"]]);
   await page.press("Call it off");
   // Its person's own press closes whatever anybody opened for their account.
-  assert.deepEqual([page.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), page.form().querySelectorAll("h2, p").filter((made) => made.textContent !== "").map((made) => made.textContent)], [[{ open: false }], ["Called off", "The door that was opened for a new computer of yours is closed again. One that has come already still waits."]]);
+  assert.deepEqual([page.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), page.form().querySelectorAll("h2, p").filter((made) => made.textContent !== "").map((made) => made.textContent)], [[{ open: false }], ["Called off", "The door that was opened for a new computer of yours is closed. A computer that has come already still waits."]]);
 
   const over = await opened("security", { answers: { ...DOORS, "pairing.expect": () => ({ ok: { expected: { links: { app: PLAIN }, expires_at: Date.now() - 1 } } }) } });
   await over.press("Add another computer of yours");
@@ -267,6 +269,20 @@ test("a door that stands open is said on Security with the way to call it off, w
   await new Promise((resolve) => setTimeout(resolve, 5));
   const shown = over.form().all.filter((made) => made.getAttribute("class") === "row").at(-1)!;
   assert.deepEqual([shown.querySelectorAll("p")[0]?.textContent, shown.querySelectorAll("button").filter((made) => !made.hidden)], ["The time is up. Open the door again for a new computer.", []]);
+});
+
+test("a door whose page was closed before the home answered is shown with its link all the same, since it stands open", async () => {
+  const back = (done: Json) => opened("security", { more: { done } });
+  const words = (page: Awaited<ReturnType<typeof opened>>) => page.form().querySelectorAll("h2, p").filter((made) => made.textContent !== "").map((made) => made.textContent);
+  const at = new Date(UNTIL).toLocaleTimeString(undefined, { timeStyle: "short" });
+  const own = await back({ op: "pairing.expect", args: { open: true }, ok: { expected: { links: { app: PLAIN }, expires_at: UNTIL } } });
+  assert.deepEqual([words(own).slice(0, 4), own.form().querySelectorAll("button").map((made) => made.textContent).includes("Call it off")], [["Open this link on the new computer", "It opens in the CYFR app there.", PLAIN, `The door is open until ${at}, or until a computer of yours has come, for your account alone.`], true]);
+  // Whose it is, is said by their account where the page that knew their name is gone.
+  const theirs = await back({ op: "door.expect", args: { account: BOB, open: true }, ok: { expected: { account: BOB, links: { app: PLAIN }, expires_at: UNTIL } } });
+  assert.deepEqual(words(theirs).slice(0, 4), ["Send them this link", "They open it in the CYFR app on their new computer.", PLAIN, `The door is open until ${at}, or until a computer of theirs has come, for (…b0b0b0b0) alone.`]);
+  // One that was called off has nothing to show.
+  const off = await back({ op: "pairing.expect", args: { open: false }, ok: { called_off: {} } });
+  assert.equal(words(off)[0], "Security");
 });
 
 test("there is a way for every form of the table, and a form for every way", () => {

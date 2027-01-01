@@ -103,7 +103,7 @@ await proof(async (keep) => {
   await page.waitFor(KERNEL, "that it was copied", () => /Copied|Select it and copy it/.test(document.querySelector("dialog.form[open] .status")?.textContent ?? ""));
   await press("Call it off");
   await shown("Called off");
-  assert.deepEqual([(await page.call(KERNEL, stands)).says, asked("pairing.expect")], [["The door that was opened for a new computer of yours is closed again. One that has come already still waits."], [{ open: true }, { open: false }]]);
+  assert.deepEqual([(await page.call(KERNEL, stands)).says, asked("pairing.expect")], [["The door you opened is closed. A computer that has come already still waits."], [{ open: true }, { open: false }]]);
   await shoot("4-called-off");
   await press("Close");
   step("Security opens the door for another computer of one's own by the keys alone, shows the link and until when, copies it, and closes the door again");
@@ -147,7 +147,7 @@ await proof(async (keep) => {
   await page.resize(1280, 860);
   await press("Call it off");
   await shown("Called off");
-  assert.deepEqual([(await page.call(KERNEL, stands)).says, asked("door.expect").at(-1)], [["What administrators opened for @bob (…bob) is closed again."], { account: "bob", open: false }]);
+  assert.deepEqual([(await page.call(KERNEL, stands)).says, asked("door.expect").at(-1)], [["What administrators opened for @bob (…bob) is closed again. A computer that has come already still waits."], { account: "bob", open: false }]);
   await press("Close");
   step("an administrator opens the door for somebody else's new computer, is told what that does not do, and the link is whole in a narrow window and with large letters");
 
