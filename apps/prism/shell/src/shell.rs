@@ -329,6 +329,7 @@ impl Shell {
                 self.send(SYSTEM, instance, InvokeResponseBody::Json(told.write()));
             }
             Act::Unread(unread) => windows::marks(&self.app, unread),
+            Act::Calls(what) => windows::calls(&self.app, what),
             Act::Prompt(face) => {
                 let app = self.app.clone();
                 let presence = self.presence.clone();

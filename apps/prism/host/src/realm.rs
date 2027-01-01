@@ -188,6 +188,19 @@ pub enum Act {
     /// Something is there that the person has not seen, or nothing is: the
     /// window says so in its title, and never what.
     Unread(bool),
+    /// Something came that they are to be told of where they are at another
+    /// program, or what they were told of last is so no more.
+    Calls(Option<Calls>),
+}
+
+/// What a person is called for. It says no more: it is told on a screen that
+/// others may see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Calls {
+    /// Another card asks of them.
+    Card,
+    /// They are signed in no more.
+    SignedOut,
 }
 
 /// Who asked the host for something: a request of one page of one generation's,
@@ -543,6 +556,10 @@ pub struct Homes {
     /// Whether the last page of the host's own that there was closed, and
     /// nothing was sent from it.
     dismissed: bool,
+    /// How many cards asked of the person when that was last looked at.
+    cards: usize,
+    /// What they were called for last, while that is so.
+    called: Option<Calls>,
     /// What this device calls itself, to the account pages and to its homes.
     device: String,
     grants: Grants,
@@ -631,6 +648,8 @@ impl Homes {
             step: Step::Start,
             trial: Trial::default(),
             dismissed: false,
+            cards: 0,
+            called: None,
             device: device_name(device),
             grants: Grants::default(),
             main: Main::None,
@@ -1750,7 +1769,30 @@ impl Homes {
         );
     }
 
+    /// Each card that comes to ask calls its person once, also behind another.
+    /// Before the window it is asked in is made: where that waits for them, it
+    /// is by this that they hear of it.
+    fn calls(&mut self, acts: &mut Vec<Act>) {
+        let cards = self.surface.cards();
+        if cards > std::mem::replace(&mut self.cards, cards) {
+            self.called = Some(Calls::Card);
+            acts.push(Act::Calls(self.called));
+            return;
+        }
+        // Of a card that is over a page says so, and waits for no answer.
+        let is_so = match self.called {
+            Some(Calls::Card) => cards > 0,
+            Some(Calls::SignedOut) => self.surface.is_asking(),
+            None => return,
+        };
+        if !is_so {
+            self.called = None;
+            acts.push(Act::Calls(None));
+        }
+    }
+
     fn surfaced(&mut self, done: Vec<system::Act>, now: Now, acts: &mut Vec<Act>) {
+        self.calls(acts);
         for act in done {
             match act {
                 system::Act::Create(instance) => acts.push(Act::CreateSystem { instance }),

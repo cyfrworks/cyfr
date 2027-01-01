@@ -12,7 +12,7 @@ use prima::identity::Identifier;
 use prima::identity::grammar::Home;
 use prima::{Class, GateRejection};
 
-use super::{Act, Homes, Opened};
+use super::{Act, Calls, Homes, Opened};
 use crate::bridge::FormEnd;
 use crate::kept::{Kept, Unread};
 use crate::keys::HolderError;
@@ -393,6 +393,7 @@ impl Homes {
         }
         self.homes.clear();
         self.adding = None;
+        let before_any_window = acts.len();
         self.leave(None, now, &mut acts);
         self.signed(done, now, &mut acts);
         if self.sign_in.account().is_none() {
@@ -403,6 +404,8 @@ impl Homes {
         if let Some(page) = self.switcher_page() {
             self.close_page(page, FormEnd::Closed, now, &mut acts);
         }
+        self.called = Some(Calls::SignedOut);
+        acts.insert(before_any_window, Act::Calls(self.called));
         acts
     }
 }

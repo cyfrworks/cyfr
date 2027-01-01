@@ -9,6 +9,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use prism_host::commands::{DOCUMENT_START, MAIN, SYSTEM, document_of, is_embedded};
+use prism_host::realm::Calls;
 #[cfg(windows)]
 use tauri::webview::PlatformWebview;
 use tauri::webview::{NewWindowResponse, PermissionResponse};
@@ -86,6 +87,8 @@ fn focused(app: &AppHandle, label: &'static str, has: bool) {
     if has {
         let came = std::mem::replace(&mut *keyboard, Keyboard::In(label));
         drop(keyboard);
+        #[cfg(target_os = "linux")]
+        crate::notice::takes_back(app);
         // It came to the application while CYFR asks, by a press on that
         // window or as another program's went: it is CYFR's already, and
         // goes on to the window that asks.
@@ -101,11 +104,8 @@ fn focused(app: &AppHandle, label: &'static str, has: bool) {
                 let _ = asking.set_focus();
             }
         }
-        if label == MAIN
-            && IS_LEFT.load(Ordering::Acquire)
-            && let Some(main) = app.get_webview_window(MAIN)
-        {
-            let _ = main.destroy();
+        if label == MAIN {
+            left_goes(app);
         }
     } else if *keyboard == Keyboard::In(label) {
         *keyboard = Keyboard::Left(label);
@@ -165,6 +165,15 @@ fn shows(app: &AppHandle, asking: &tauri::WebviewWindow) {
     }
 }
 
+/// The application's window goes that stood without its page.
+fn left_goes(app: &AppHandle) {
+    if IS_LEFT.load(Ordering::Acquire)
+        && let Some(main) = app.get_webview_window(MAIN)
+    {
+        let _ = main.destroy();
+    }
+}
+
 /// Has a window go. The application's stays where it would take another in its
 /// place that comes before its person: its page ends at once, with all that was
 /// on it, and the window goes as they come to it.
@@ -210,11 +219,34 @@ fn leaves(window: &tauri::Window) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The host calls its person for something, or for nothing any more. Where
+/// windows open as they come, that is how they hear of it; where what is asked
+/// waits behind the application's, the desktop tells them of each.
+pub(crate) fn calls(app: &AppHandle, what: Option<Calls>) {
+    #[cfg(target_os = "linux")]
+    {
+        let app = app.clone();
+        // In the order in which the windows are made and go.
+        let _ = app.clone().run_on_main_thread(move || match what {
+            Some(what) if is_held_back(&app) && app.get_webview_window(MAIN).is_some() => {
+                crate::notice::gives(&app, what);
+            }
+            Some(_) => {}
+            None => crate::notice::takes_back(&app),
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (app, what);
+}
+
 /// Has the application's window say that something waits behind it, and the
 /// desktop tell its person.
 #[cfg(target_os = "linux")]
-fn calls_from(app: &AppHandle) {
+pub(crate) fn calls_from(app: &AppHandle) {
     names(app);
+    if crate::notice::is_enough() {
+        return;
+    }
     if let Some(Ok(main)) = app.get_webview_window(MAIN).map(|it| it.gtk_window()) {
         crate::press::front(&main, None);
     }
@@ -529,6 +561,9 @@ pub(crate) fn front(app: &AppHandle, press: Option<String>) {
             }
             if let Ok(window) = window.gtk_window() {
                 crate::press::front(&window, press.as_deref());
+            }
+            if press.is_some() && window.label() == SYSTEM {
+                left_goes(&app);
             }
         }
         #[cfg(not(target_os = "linux"))]

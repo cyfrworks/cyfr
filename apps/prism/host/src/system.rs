@@ -561,6 +561,19 @@ impl Surface {
         self.aside.0.len()
     }
 
+    /// How many cards ask of their person now: each that is presented, or is
+    /// to be without their doing anything for it.
+    pub(crate) fn cards(&self) -> usize {
+        let shown = self.shown.iter().map(|it| &it.item);
+        let asks = |item: &&Item| item.card().is_some() && !self.is_held(item);
+        shown.chain(&self.waiting).filter(asks).count()
+    }
+
+    /// Whether anything asks of them, or has something to say.
+    pub(crate) fn is_asking(&self) -> bool {
+        self.asks().is_some()
+    }
+
     /// Whether it is a card that cannot be presented now: it was set aside,
     /// its home is out of reach, or its answer is on its way.
     fn is_held(&self, item: &Item) -> bool {
