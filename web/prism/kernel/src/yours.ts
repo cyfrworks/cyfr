@@ -208,7 +208,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     const [, says] = noted(going.note as Note);
     const chip = el("div", { class: "chip", role: "status" }, ...named(going.name, going.home), spin("Waiting"));
     const where = el("p", { class: "lead" }, "In a browser or on another device, open this CYFR’s ", el("strong", {}, "Security"), " and press ", el("strong", {}, "Let in"), ". It opens here by itself.");
-    void form.ask("Waiting to be let in", "", [chip, where, ...(says ? [more(own(says))] : []), key("Open in browser", { browse: { home: going.home } }, "approve wide"), key("Cancel", { stop: {} }, "plain")], undefined, { face: "waits", callsOff: true, below: foot });
+    void form.ask("Waiting to be let in", "", [chip, where, ...(says ? [more(own(says))] : []), key("Open in browser", { browse: { home: going.home } }, "approve wide"), key("Cancel", { stop: {} }, "quiet wide")], undefined, { face: "waits", callsOff: true, below: foot });
     return kept;
   }
 
@@ -222,7 +222,7 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
       sent.value ||= going.home;
       const busy = el("button", { type: "button", class: "approve", "aria-busy": "true", "aria-label": "Adding" }, spin());
       sent.disabled = busy.disabled = true;
-      void form.ask("Add a CYFR", "Paste the link you were given.", [el("div", { class: "pasted" }, sent, busy), moving(), key("Cancel", { stop: {} }, "plain")], undefined, { face: "add", callsOff: true, above: [aqua(), ...whom], below: [ways, ...out] });
+      void form.ask("Add a CYFR", "Paste the link you were given.", [el("div", { class: "pasted" }, sent, busy), moving(), key("Cancel", { stop: {} }, "quiet")], undefined, { face: "add", callsOff: true, above: [aqua(), ...whom], below: [ways, ...out] });
       return { ...kept, address: sent };
     }
     const link = address({ required: "", placeholder: "https://…", ...(said ? { "aria-invalid": "true" } : {}) }, "Link");

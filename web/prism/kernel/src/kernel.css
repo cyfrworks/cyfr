@@ -92,6 +92,9 @@ aside a, main a, button.approve { background: var(--action-bg); color: var(--act
 button.approve { border-color: var(--action-bg); }
 button.approve:disabled:not([aria-busy]) { border-color: var(--border-default); background: var(--surface-subtle); color: var(--ink-muted); }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+/* A field that has the keyboard has one frame, in the colour of the focus, and a soft ring around it: no second frame inside the first. One that is wrong stays marked as that. */
+:is(input, select, textarea):focus-visible { outline: 2px solid transparent; outline-offset: 0; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent); }
+input[aria-invalid="true"]:focus-visible { border-color: var(--status-bad); }
 .status { min-height: 1.45em; margin: 8px 0 0; }
 .answers .status { flex-basis: 100%; margin: 0; }
 /* While it says nothing it has no room and leaves no gap among the answers, and is there for whoever hears it speak. */
@@ -120,6 +123,10 @@ p.changed { font-weight: 600; border-left: 3px solid var(--accent); padding-left
   position: sticky; bottom: -20px; z-index: 1; justify-content: flex-end; gap: 8px; margin: 12px -20px -20px; padding: 8px 20px 20px;
   border-top: 1px solid var(--border-default); background: var(--surface-raised);
 }
+/* What scrolls under the answers fades into the ground before their line, and no line of it is cut through there. */
+.answers { box-shadow: 0 -14px 12px -8px var(--surface-raised); }
+.surface .answers { box-shadow: 0 -14px 12px -8px var(--surface-ground); }
+[data-face] .answers { box-shadow: none; }
 /* A card that was not read to its end says so over its answers, and what approves is plainly not to be pressed yet, and still read. */
 .answers .more { display: none; order: -1; flex-basis: 100%; min-height: 1.45em; margin: 0; text-align: right; color: var(--ink-muted); font-size: 0.85rem; }
 /* A card that began longer than its window keeps the line for it, so that no answer moves as the word goes. */
@@ -192,7 +199,7 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 [data-face] :is(input, button.approve, button.quiet) { min-height: 44px; }
 [data-face] input { padding-inline: 15px; border-radius: var(--radius-lg); }
 [data-face] button.wide { width: 100%; }
-[data-face] form > button.plain { align-self: flex-end; }
+[data-face] form > button.plain, [data-face] form > button.quiet:not(.wide) { align-self: flex-end; }
 /* What closes the page stands at the end of its last line, small: the window closes it too. */
 [data-face] button.safe { position: absolute; inset-block-end: 0; inset-inline-end: 0; min-height: 0; padding: 2px 4px; border: 0; background: none; color: var(--ink-secondary); font-size: 0.87rem; font-weight: var(--weight-medium); text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 2.5px; }
 .foot, .ways { margin: 0; color: var(--ink-muted); font-size: 0.87rem; }
@@ -211,7 +218,7 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 .pasted input { flex: 1; min-width: 0; }
 [data-face="add"] .status { grid-row: 2; margin-top: 8px; }
 [data-face="add"] :is(.trouble, .moving) { grid-row: 3; margin-top: 8px; }
-[data-face="add"] form > button.plain { grid-row: 4; justify-self: end; margin-top: 10px; }
+[data-face="add"] form > :is(button.plain, button.quiet) { grid-row: 4; justify-self: end; width: auto; margin-top: 10px; }
 [data-face="add"] .ways { grid-row: 5; margin-top: 24px; }
 [data-face="add"] .foot { grid-row: 8; }
 /* The list: each CYFR on a card of its own, and under them the line that adds one. */
