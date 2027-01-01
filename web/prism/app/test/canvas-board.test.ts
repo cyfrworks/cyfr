@@ -2953,7 +2953,7 @@ test("what a scene draws without stays said for as long as it does, and an avata
   // The node is renamed. Its model is kept, and so is what is said of it.
   opened.home.says("canvas.changes", batch(6, [{ ...(nodes[2] as NodeView), name: "Kiko the second", changed: 6 }]));
   await settle(8);
-  assert.deepEqual([opened.drawing.count("model"), /“Kiko the second” stands at rest/.test(says()), /“Kiko the second”: A compressed texture of it is not drawn/.test(says())], [1, true, true]);
+  assert.deepEqual([opened.drawing.count("model"), /“Kiko the second” is shown at rest/.test(says()), /“Kiko the second”: A compressed texture of it is not drawn/.test(says())], [1, true, true]);
 });
 
 test("what was decoded for a desk is let go of when the screen comes to be held in a hand, and decoded again at a hand's size", async () => {

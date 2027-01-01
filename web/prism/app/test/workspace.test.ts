@@ -594,7 +594,7 @@ test("whoever has said nothing here yet is welcomed, a guest to which CYFR and b
     "entry.inspect": { entry: { entry: "r:local.openai", active: "2.1.0", versions: [], described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } } } } },
   };
   // One that was lent and goes elsewhere is said, to whoever reads it: they have one, and are not told to get one shared.
-  const LENT = "It has no key for api.openai.com, where its model is asked. “GitHub”, which @bob shares with you, is for api.github.com. Choose a model at that address under Your Aqua, or get a key for api.openai.com.";
+  const LENT = "It has no key for api.openai.com, the address of its model. “GitHub”, which @bob shares with you, is for api.github.com. Choose a model at that address under Your Aqua, or get a key for api.openai.com.";
   for (const runs of [true, false]) {
     // A key of their own for something else is none for a model.
     for (const [entries, offered] of [[[], []], [[github], []], [[], [{ share: fixtureId("shr", 1), name: github.name, kind: github.kind, hosts: github.hosts, owner: OTHER_PERSON }]]]) {

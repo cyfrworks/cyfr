@@ -277,7 +277,7 @@ test("a KTX2 texture is a flat picture in one of three encodings, each held to i
   const basis = readsKtx2(ktx2({ scheme: 1, model: 163, levels: 2 }));
   assert.deepEqual("ok" in basis && [basis.ok.encoding, basis.ok.blocks], ["etc1s", [256, 64]]);
   assert.match(whyNot(ktx2({ scheme: 1, model: 163, unpacked: (blocks) => blocks * 16 })), /not the size its dimensions give/);
-  assert.match(whyNot(ktx2({ scheme: 1, model: 163, sgd: 0 })), /lacks what unpacks it/);
+  assert.match(whyNot(ktx2({ scheme: 1, model: 163, sgd: 0 })), /lacks the data to unpack it/);
   // Any other pairing is no encoding there is.
   for (const [scheme, colour] of [[1, 166], [0, 163], [2, 163], [3, 166], [0, 1]] as const) assert.match(whyNot(ktx2({ scheme, model: colour })), /encoded in a way that is not drawn here/);
 });
@@ -356,7 +356,7 @@ test("an asset's facts decide whether it fits, before a byte of it is asked for"
   assert.match(refused(model({}, { nodes: 4097 })), /parts/);
   assert.match(refused(model({}, { morphs: 129 })), /shapes of one mesh/);
   // A hand draws less, of the very same facts.
-  for (const [of, says] of [[{ drawn: 400_001 }, /at most 200,000 triangles or 400,000 points or line indices per model/], [{ vertices: 400_001 }, /points/], [{ plays: 33 }, /movements/], [{ joints: 129 }, /joints/], [{ geometry_bytes: 32 * 1024 * 1024 + 1 }, /shape takes more memory/]] as const) {
+  for (const [of, says] of [[{ drawn: 400_001 }, /at most 200,000 triangles or 400,000 points or line indices per model/], [{ vertices: 400_001 }, /points/], [{ plays: 33 }, /animations/], [{ joints: 129 }, /joints/], [{ geometry_bytes: 32 * 1024 * 1024 + 1 }, /shape takes more memory/]] as const) {
     assert.deepEqual([refused(model({}, of)), says.test(refused(model({}, of), HAND))], ["", true]);
   }
 });
