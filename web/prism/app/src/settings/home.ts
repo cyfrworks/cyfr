@@ -84,7 +84,7 @@ function reached({ kernel }: Ground, page: Page): HTMLElement {
     const { app, browser, network } = answer.ways;
     const at = browser ?? network;
     ways.replaceChildren(el("div", { class: "rows" },
-      way("The CYFR app, by a private link", app, "Only members get through."),
+      way("The CYFR app, by a private link", app, "Only members and the people they invite get through."),
       way(at === undefined ? "A browser" : `A browser, at ${URL.canParse(at) ? new URL(at).host : at}`, at !== undefined, browser !== undefined ? "Anyone can open the page. Only members can sign in." : "Only people in this CYFR’s Tailscale network can open the page."),
     ));
   });
