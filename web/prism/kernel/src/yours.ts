@@ -22,7 +22,13 @@ export interface Pasted {
   address?: HTMLInputElement;
   homes: number;
   typed: string;
+  /** The list, and how far down it its person was: it is there again as the host tells the page anew, so that no other row comes under a press. */
+  list?: HTMLElement;
+  scrolled?: number;
 }
+
+/** Whether what is done with one CYFR beside opening it stands open in `within`: nothing is drawn under it meanwhile. */
+export const menuOpen = (within: HTMLElement): boolean => [...within.querySelectorAll("details")].some((made) => made.getAttribute("class") === "manage" && made.getAttribute("open") !== null);
 
 /** How a CYFR stands, in words. */
 const STANDS: Record<NonNullable<HomeRow["state"]>, string> = {
@@ -80,7 +86,7 @@ function ofRow(note: Note, byLink?: true): Said | undefined {
     no_home: { says: "No CYFR at this address.", does: ["again"] },
     other_directory: { says: "This app can’t sign in there.", more: OTHER_ACCOUNTS, does: ["browser"] },
     app_older: { says: "Newer than this app. Update the app.", does: ["browser"] },
-    home_older: { says: "Older than this app. Update it.", more: "Run “cyfr update” on the computer where it runs.", does: ["browser"] },
+    home_older: { says: "Older than this app. Update this CYFR.", more: "Run “cyfr update” on the computer where it runs.", does: ["browser"] },
     unlike: { says: "Doesn’t match this app. Update both.", does: ["browser"] },
     stopped: { says: "Keeps stopping on this computer.", does: ["open", "browser"] },
   };
@@ -193,10 +199,11 @@ const named = (name: string, origin: string, byLink?: true) => [tile(name, origi
  * Draws the page of a person's CYFRs in `form`, for the presentation `mine`, and answers what is typed where a link
  * goes, to stand there again in the page the host tells next.
  */
-export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: Mine, form: FormDialog, page: Homes, before: Pasted | undefined): Pasted {
+export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: Mine, form: FormDialog, page: Homes, before: Pasted | undefined, shut: () => boolean = () => false): Pasted {
   const { guard, sends, goes, aside } = by;
   const does = (act: Act): Submission => ({ page: "homes", act });
-  const again = () => void yours(by, mine, form, page, undefined);
+  // Whoever comes back from a page of one CYFR has the list as the host told it last.
+  const again = () => void (shut() || yours(by, mine, form, page, undefined, shut));
   const key = (label: string, act: Act, look = "") => {
     const made = goes(mine, form, label, does(act));
     if (look) made.setAttribute("class", look);
@@ -234,9 +241,11 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
   if (going && waits === "waits") {
     const { home = "", name = "", by_link: byLink } = going;
     const [, says] = noted(going.note as Note);
+    // The code this computer is listed with there, where its CYFR says one: its person compares it before they let it in.
+    const code = (Object.values(going.note as Note)[0] as { code?: string } | undefined)?.code;
     const chip = el("div", { class: "chip", role: "status" }, ...named(name, home, byLink), spin("Waiting"));
     const where = el("p", { class: "lead" }, `${byLink ? "On another device of yours that is let in" : "In a browser or on another device"}, open this CYFR’s `, el("strong", {}, "Security"), " and press ", el("strong", {}, "Let in"), ". It opens here by itself.");
-    void form.ask("Waiting to be let in", "", [chip, where, ...(byLink ? [] : [...(says ? [more(own(says))] : []), key("Open in browser", { browse: { home } }, "approve wide")]), key("Cancel", { stop: {} }, "quiet wide")], undefined, { face: "waits", callsOff: true, below: foot });
+    void form.ask("Waiting to be let in", "", [chip, ...(code ? [el("dl", { class: "listed" }, el("dt", {}, "This computer’s code"), el("dd", { class: "code" }, code))] : []), where, ...(byLink ? [] : [...(says ? [more(own(says))] : []), key("Open in browser", { browse: { home } }, "approve wide")]), key("Cancel", { stop: {} }, "quiet wide")], undefined, { face: "waits", callsOff: true, below: foot });
     return kept;
   }
 
@@ -267,9 +276,18 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     const [press, ...others] = opens;
     const called = line({ required: "", maxlength: "80", value: name, "aria-label": "Name" });
     const dots = el("summary", { "aria-label": `More for ${name}` }, stroke(DOTS, "2.8"));
-    const manage = el("details", { class: "manage" }, dots, el("div", {},
+    const menu = el("div", {},
       guard.button("Rename", () => aside(mine, form, again, `Rename ${quoted(name)}`, "", [called], () => does({ rename: { home, name: called.value.trim() } }), "Save", "Cancel")),
-      guard.button("Remove", () => aside(mine, form, again, `Remove ${quoted(name)} from this app?`, "Nothing in it changes.", [more("It still lists this computer under Security. Remove it there too if you want it gone.")], () => does({ remove: { home } }), "Remove", "Keep"))));
+      guard.button("Remove", () => aside(mine, form, again, `Remove ${quoted(name)} from this app?`, "Nothing in it changes.", [more("It still lists this computer under Security. Remove it there too if you want it gone.")], () => does({ remove: { home } }), "Remove", "Keep")));
+    const manage = el("details", { class: "manage" }, dots, menu);
+    manage.addEventListener("toggle", () => {
+      manage.removeAttribute("data-up");
+      // Put away, the list is drawn as the host told it meanwhile.
+      if (manage.getAttribute("open") === null) return void shut();
+      // Where there is no room under its row, as at the last that is seen, it opens upward.
+      const within = manage.parentElement?.parentElement?.getBoundingClientRect();
+      if (within && menu.getBoundingClientRect().bottom > within.bottom) manage.setAttribute("data-up", "");
+    });
     // What waits for its person is marked as that, and what the home refused as not well. What the app goes on trying turns, and says so in words.
     const stands = said
       ? [said.tries ? spin() : el("span", { class: `dot ${said.no ? "bad" : note && "waits" in note ? "waits" : "rests"}`, "aria-hidden": "true" }), el("span", {}, said.says), ...(said.tries ? [el("span", { class: "tries" }, "Trying again…")] : [])]
@@ -286,6 +304,27 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     return el("div", { class: "cyfr" }, head, manage, ...(others.length > 0 ? [el("div", { class: "beside" }, ...others.map(([label, act]) => key(label, act, "quiet")))] : []), ...(said?.more ? [more(said.more)] : []));
   };
   const link = address({ required: "", placeholder: "Paste a link to add a CYFR" }, "Add a CYFR");
-  void form.ask("Your CYFRs", "", [el("div", { class: "cyfrs" }, ...page.homes.map(row)), link], () => sends(mine, does({ add: { address: link.value.trim() } })), { face: "list", sends: "Add", closes: "Close", reads: true, above: first ? whom : [], below: first ? out : foot });
-  return { ...kept, address: link };
+  const list = el("div", { class: "cyfrs" }, ...page.homes.map(row));
+  void form.ask("Your CYFRs", "", [list, link], () => sends(mine, does({ add: { address: link.value.trim() } })), { face: "list", sends: "Add", closes: "Close", reads: true, above: first ? whom : [], below: first ? out : foot });
+  // Its person is as far down the list as they were.
+  if (before?.scrolled) list.scrollTop = before.scrolled;
+  /** Puts away whatever menu stands open, and answers whether one did. */
+  const putAway = () => {
+    const open = [...list.querySelectorAll("details")].filter((made) => made.getAttribute("class") === "manage" && made.getAttribute("open") !== null);
+    for (const made of open) made.removeAttribute("open");
+    return open.length > 0;
+  };
+  // A press beside an open menu puts it away, as one puts a menu away, and does nothing else: not what stands where it fell. Escape puts the menu away, and not the page.
+  form.open?.addEventListener("click", (event) => {
+    const inIt = [...list.querySelectorAll("details")].some((made) => made.getAttribute("open") !== null && made.contains(event.target as Node));
+    if (inIt || !putAway()) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
+  form.open?.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !putAway()) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
+  return { ...kept, address: link, list };
 }
