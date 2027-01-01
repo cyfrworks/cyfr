@@ -68,10 +68,10 @@ fn of(why: &Refusal) -> Unanswered {
         "entry_not_active" => Unanswered::ReagentOff,
         "program_not_found" | "program_no_brain" => Unanswered::ProgramMissing,
         "program_signed_out" => Unanswered::ProgramSignedOut,
-        "program_not_ready"
-        | "program_outdated"
-        | "program_unrunnable"
-        | "program_being_installed" => Unanswered::ProgramNotReady,
+        "program_not_ready" | "program_outdated" | "program_unrunnable" => {
+            Unanswered::ProgramNotReady
+        }
+        "program_being_installed" => Unanswered::ProgramInstalling,
         "program_permission_denied" => Unanswered::ProgramDenied,
         "program_folder_full" => Unanswered::FolderFull,
         "program_post_uncertain" | "program_uncertain" => Unanswered::ProgramUnsure,
@@ -89,25 +89,5 @@ fn of(why: &Refusal) -> Unanswered {
             Class::RateLimited => Unanswered::ToldToWait,
             _ => Unanswered::Fault,
         },
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use prima::Reason;
-
-    use super::*;
-
-    /// One that is being installed is not there yet, and did not fail.
-    #[test]
-    fn a_program_that_is_being_installed_is_not_ready() {
-        for (reason, is) in [
-            ("program_being_installed", Unanswered::ProgramNotReady),
-            ("program_unrunnable", Unanswered::ProgramNotReady),
-            ("program_sessions_limit", Unanswered::ProgramFailed),
-        ] {
-            let why = Refusal::new(Class::Conflict, Reason::new(reason), "No.");
-            assert_eq!(of(&why), is, "{reason}");
-        }
     }
 }

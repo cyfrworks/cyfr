@@ -175,7 +175,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   function whyNot(last: State["turn"], who: string): { says: string; way?: Way; whole?: true } | undefined {
     if (last?.why === undefined) return undefined;
     const runs = people.me?.administrator === true;
-    if (last.why !== "key_missing") return unanswered(last.why, runs, who);
+    if (last.why !== "key_missing") return unanswered(last.why, runs, who, last.program);
     if (keyless?.turn !== last.id) {
       const mine: NonNullable<typeof keyless> = (keyless = { turn: last.id });
       void keyed(ground, last.member).catch(() => undefined).then((is) => {

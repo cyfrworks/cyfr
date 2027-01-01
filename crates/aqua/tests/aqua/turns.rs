@@ -989,6 +989,11 @@ pub(crate) async fn turn(home: &Home, thread: ThreadId) -> TurnId {
 
 /// Why the last turn of `thread` gave no answer, as `me` is told.
 pub(crate) async fn unanswered(home: &Home, thread: ThreadId) -> Option<Unanswered> {
+    last_change(home, thread).await.why
+}
+
+/// What `me` reads last of the turns of `thread`.
+pub(crate) async fn last_change(home: &Home, thread: ThreadId) -> TurnChange {
     let mut events = home.events(&person(me()), thread, None).await.unwrap();
     let mut last = None;
     loop {
@@ -996,10 +1001,10 @@ pub(crate) async fn unanswered(home: &Home, thread: ThreadId) -> Option<Unanswer
         match until_it_waits(&mut next).await {
             Some(Some(event)) => {
                 if let ThreadEvent::Turn(turn) = event.data {
-                    last = turn.why;
+                    last = Some(turn);
                 }
             }
-            Some(None) | None => return last,
+            Some(None) | None => return last.expect("there was a turn"),
         }
     }
 }
