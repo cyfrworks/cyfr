@@ -33,6 +33,7 @@ jobs:
       - run: rustup component add clippy
       - run: cargo clippy --manifest-path apps/prism/Cargo.toml --locked -p prism -p prism-platform --all-targets -- -D warnings
       - run: |
+          set +e; set +o pipefail
           F=apps/prism/shell/src/windows.rs; N="whoever is at the application is there, though its page lets go of the keyboard"; M="both come by a press in the taskbar"
           if [ ${{ matrix.n }} = planted ]; then
             python - <<'P'
