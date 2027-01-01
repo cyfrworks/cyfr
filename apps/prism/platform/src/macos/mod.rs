@@ -17,6 +17,7 @@ use crate::sealed::Files;
 
 mod clipboard;
 mod enclave;
+mod exchange;
 mod hold;
 mod later;
 pub mod notices;
@@ -33,6 +34,7 @@ mod session;
 mod sight;
 
 pub use clipboard::copy;
+pub use exchange::{exchange, exchanges};
 pub use hold::{hold, shows_over, stands_alone};
 pub(crate) use later::calls_back;
 pub use passkey::passkeys;

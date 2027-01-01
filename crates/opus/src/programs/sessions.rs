@@ -284,7 +284,8 @@ pub(super) fn settle(
 /// program's version ends that, too: what the version was shown is forgotten
 /// with it. An end that was the program's own fault is held against it,
 /// whichever version ran. At its terminal its person sees how it ended, and
-/// opens it again themselves or does not.
+/// opens it again themselves or does not, and whom they signed it in as there is
+/// known to nobody else.
 fn ended(rows: &impl ScopedTx, id: RunId) -> Result<(), Refusal> {
     let of = rows::session(rows, id)?.ok_or(rows::CORRUPT)?;
     if let (Some(over), Some(program)) = (&of.reason, rows::program_of(rows, &of.server)?)
@@ -296,6 +297,9 @@ fn ended(rows: &impl ScopedTx, id: RunId) -> Result<(), Refusal> {
         if of.way == Way::Mcp && over.is_fault() {
             ToolServers::ends_starting(rows, &program.name)?;
         }
+    }
+    if of.way == Way::Terminal {
+        rows::another_account(rows, &of.server)?;
     }
     let is_over = rows::version_over(rows, &of.server, of.epoch)?;
     let over = is_over.then_some(ProgramVersion {
@@ -700,7 +704,7 @@ impl Opus {
     /// Whether what the session goes on by stands still, whoever uses it now:
     /// one from before its person's account was closed is not theirs to go on
     /// with once they are back.
-    fn still_stands<'x>(&self, tx: &impl Tx<'x>, live: &Live) -> Result<bool, Refusal> {
+    pub(super) fn still_stands<'x>(&self, tx: &impl Tx<'x>, live: &Live) -> Result<bool, Refusal> {
         let (person, claim) = claimed(live);
         match self.sanctum.enter_execution(tx, person, claim, None) {
             Ok(_) => Ok(!live.right.is_cancelled()),
@@ -848,7 +852,7 @@ impl Opus {
 /// the session at `by`, where they may do nothing with it now. None is any of
 /// its person's.
 pub(super) fn stands(
-    rows: &AthanorTx<'_, '_>,
+    rows: &impl arca::ScopedRead,
     id: RunId,
     by: Option<Generation>,
     of: impl Fn(&Program, &Session) -> bool,

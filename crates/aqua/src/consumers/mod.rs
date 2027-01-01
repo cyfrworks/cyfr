@@ -6,7 +6,7 @@
 //! record gives no right: what a reaction enters, it enters by what Sanctum
 //! says of the record's scope now, or by the turn's own carrying.
 
-mod card;
+pub(crate) mod card;
 mod fill;
 mod next;
 mod pressed;

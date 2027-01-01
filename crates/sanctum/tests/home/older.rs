@@ -7,6 +7,7 @@
 use arca::testkit::{by_hand, clock, read_by_hand};
 use arca::{Table, TableScope};
 
+use super::restore::closed;
 use super::*;
 
 /// Sanctum's domain as its first `many` migrations leave a home, with the
@@ -430,4 +431,75 @@ async fn a_device_of_an_older_home_was_last_here_as_it_was_let_in() {
     opens(&folder, &clock, sanctum::DOMAIN).await;
     let here = named(&folder, "device_kid || ' ' || here_at", "sanctum_devices");
     assert_eq!(here, ["a 7"]);
+}
+
+/// Sanctum's tables in the home that is open and in the one beside it, each
+/// with its columns as both have them.
+fn alike(folder: &Folder) -> Vec<(String, String)> {
+    let names =
+        "SELECT m.name, group_concat(c.name) FROM sqlite_schema m, pragma_table_info(m.name) c
+        WHERE m.type = 'table' AND m.name LIKE 'sanctum_%' GROUP BY m.name";
+    let rows = read_by_hand(&folder.0, names).into_iter();
+    rows.map(|row| (row[0].1.clone(), row[1].1.clone()))
+        .collect()
+}
+
+/// A call that was answered before an update, and is made again after it under
+/// its key, is known by its row: it is answered as it was and not done twice,
+/// and another call under that key is told that it is taken. What the version
+/// before kept of every other call is gone.
+#[tokio::test]
+async fn a_call_made_again_across_an_update_is_known_by_its_row() {
+    use super::kept::Owner;
+    let (home, owner) = (home_in_a_file(), Owner::default());
+    let me = home.alice().await;
+    let args = |thread: u8| json!({ "thread": prima::ThreadId::mint(1, [thread; 10]) });
+    let first = home.asks_of(&owner, &me, keyed("k1", args(1)), "one").await;
+    let answered = first.unwrap().answer;
+    answer(home.probe(&me, raw(json!({}))).await);
+    let clock = home.clock.clone();
+    let now = closed(home).await;
+
+    // The same rows in a home as the version before has one: it says of each call
+    // what it was asked with and how large that was, and in a word which hold a key.
+    let was = Folder::new();
+    opens(&was, &clock, before(28, &[])).await;
+    let nothing = Digest::of(b"{}");
+    // Every row is there in the end, in whichever order they come.
+    let beside = now.0.join("home.db");
+    let mut fills = format!(
+        "PRAGMA foreign_keys = OFF; ATTACH '{}' AS now;",
+        beside.display()
+    );
+    for (table, columns) in alike(&was) {
+        fills += &format!("DELETE FROM main.{table};");
+        fills += &if table == "sanctum_decisions" {
+            let same = columns
+                .split(',')
+                .filter(|it| !["digest", "bytes", "keyed", "answer_bytes"].contains(it));
+            let same = same.collect::<Vec<_>>().join(",");
+            format!(
+                "INSERT INTO main.{table} ({same}, digest, bytes, keyed, answer_bytes)
+                    SELECT {same}, coalesce(digest, '{nothing}'), 2, digest IS NOT NULL, 2
+                    FROM now.{table};"
+            )
+        } else {
+            format!("INSERT INTO main.{table} ({columns}) SELECT {columns} FROM now.{table};")
+        };
+    }
+    by_hand(&was.0, &fills);
+    let digests = "sanctum_decisions WHERE digest IS NOT NULL";
+    assert!(named(&was, "named", digests).len() > 1);
+
+    let home = home_of(Some(was));
+    let me = home.today().await;
+    let again = home.asks_of(&owner, &me, keyed("k1", args(1)), "two").await;
+    let again = again.unwrap();
+    assert!(again.is_repeat);
+    assert_eq!(again.answer.get(), answered.get());
+    let other = home.asks_of(&owner, &me, keyed("k1", args(2)), "two").await;
+    let why = other.unwrap_err().refusal().reason.as_str().to_owned();
+    assert_eq!(why, "idempotency_key_reused");
+    let folder = closed(home).await;
+    assert_eq!(named(&folder, "idem", digests), ["k1"]);
 }

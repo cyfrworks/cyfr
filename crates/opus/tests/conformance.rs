@@ -16,12 +16,12 @@ use opus::ops::{
     FeedDelete, FeedInspect, FeedList, FeedPause, FeedResume, FeedSet, FeedValues, FileAccept,
     FileDecline, FileDelete, FileList, FileLook, FileMove, FileOffer, FileOffers, FileRead,
     FileWithdraw, FileWrite, ProgramCreate, ProgramDelete, ProgramEmpty, ProgramErrors,
-    ProgramFolder, ProgramInspect, ProgramInstall, ProgramList, ProgramModels, ProgramOutput,
-    ProgramRefusals, ProgramSession, ProgramStatus, ProgramUpdate, RunEvents, RunGet, RunList,
-    RunStart, RunStop, RunsChanges, ScheduleDelete, ScheduleInspect, ScheduleList, SchedulePause,
-    ScheduleResume, ScheduleRunsChanges, ScheduleSet, SchedulesChanges, ToolserverCall,
-    ToolserverCheck, ToolserverCreate, ToolserverDelete, ToolserverInspect, ToolserverList,
-    ToolserverUpdate, UsageRead, WebhookCreate, WebhookDelete, WebhookList,
+    ProgramFolder, ProgramInput, ProgramInspect, ProgramInstall, ProgramList, ProgramModels,
+    ProgramOutput, ProgramRefusals, ProgramSession, ProgramStatus, ProgramUpdate, RunEvents,
+    RunGet, RunList, RunStart, RunStop, RunsChanges, ScheduleDelete, ScheduleInspect, ScheduleList,
+    SchedulePause, ScheduleResume, ScheduleRunsChanges, ScheduleSet, SchedulesChanges,
+    ToolserverCall, ToolserverCheck, ToolserverCreate, ToolserverDelete, ToolserverInspect,
+    ToolserverList, ToolserverUpdate, UsageRead, WebhookCreate, WebhookDelete, WebhookList,
 };
 use prima::dest::{Destination, Scheme};
 use prima::op::{CallerClass, Effect, Reduces, Replay, ScopeClass};
@@ -315,6 +315,7 @@ async fn every_example_of_the_eleven_families_is_met_as_it_says_by_every_caller(
     homes.operation::<ProgramEmpty>().await;
     homes.operation::<ProgramErrors>().await;
     homes.operation::<ProgramFolder>().await;
+    homes.operation::<ProgramInput>().await;
     homes.operation::<ProgramInspect>().await;
     homes.operation::<ProgramInstall>().await;
     homes.operation::<ProgramList>().await;
@@ -443,7 +444,7 @@ async fn whatever_its_person_signs_for_can_be_shown_to_them_whole() {
 fn the_eleven_families_keep_to_their_ceiling_and_to_what_their_person_signs_for() {
     let catalog = opus::ops::declare(Catalog::default());
     let operations: Vec<_> = catalog.operations().collect();
-    assert_eq!(operations.len(), 51);
+    assert_eq!(operations.len(), 52);
     let named = |picked: &dyn Fn(&OpDecl) -> bool| -> BTreeSet<String> {
         let picked = operations.iter().filter(|decl| picked(decl));
         picked.map(|decl| decl.name.to_string()).collect()
@@ -509,6 +510,7 @@ fn the_eleven_families_keep_to_their_ceiling_and_to_what_their_person_signs_for(
             "program.empty",
             "program.errors",
             "program.folder",
+            "program.input",
             "program.inspect",
             "program.install",
             "program.models",
@@ -546,6 +548,7 @@ fn the_eleven_families_keep_to_their_ceiling_and_to_what_their_person_signs_for(
         these(&[
             "feed.resume",
             "feed.set",
+            "program.input",
             "program.install",
             "program.models",
             "program.session",
@@ -573,5 +576,14 @@ fn the_eleven_families_keep_to_their_ceiling_and_to_what_their_person_signs_for(
             "webhook.create",
         ])
     );
-    assert_eq!(named(&|decl| decl.replay == Replay::Never), these(&[]));
+    // What is typed may be a secret: it is written down nowhere, so nothing
+    // holds a key of it, and nobody sends it again.
+    assert_eq!(
+        named(&|decl| decl.replay == Replay::Never),
+        these(&["program.input"])
+    );
+    assert_eq!(
+        named(&|decl| !decl.recorded && decl.effect != Effect::Read),
+        these(&["program.input"])
+    );
 }

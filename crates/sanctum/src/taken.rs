@@ -40,10 +40,8 @@ struct Says {
 /// An admitted call that only takes away, until something is taken by it.
 /// Whoever answers it has this, and so has each transaction of it that waits.
 pub(crate) struct Taking {
-    /// As the call was let in.
+    /// As the call was let in, with its key where that is one call's.
     row: DecisionRow,
-    /// Whether its key is one call's.
-    once: bool,
     reach: Reach,
     athanor: AthanorId,
     footing: Arc<Footing>,
@@ -59,14 +57,12 @@ pub(crate) struct Taking {
 impl Taking {
     pub(crate) fn new(
         row: DecisionRow,
-        once: bool,
         (reach, athanor): (Reach, AthanorId),
         footing: Arc<Footing>,
         (unsaid, if_changed): (Unsaid, Option<CameTo>),
     ) -> Self {
         Self {
             row,
-            once,
             reach,
             athanor,
             footing,
@@ -105,9 +101,9 @@ impl Taking {
         let Says { asks, refusal } = std::mem::take(&mut *self.says());
         let card = asks.map(|card| rows.card(card)).transpose()?.flatten();
         let is_answered = refusal.is_none();
-        let read = (self.once && is_answered).then(|| serde_json::to_string(&read).ok());
+        let holds = self.row.digest.filter(|_| is_answered);
+        let read = holds.map(|_| serde_json::to_string(&read).ok());
         Ok(DecisionRow {
-            keyed: self.once,
             at: now.0,
             ended_at: Some(now.0),
             read_scopes: read.flatten(),
@@ -134,7 +130,7 @@ pub(crate) fn enters(
 ) -> Result<(), Refusal> {
     let taking = taking.filter(|it| it.written().is_none()).cloned();
     let mut over = None;
-    if let Some(taking) = taking.as_ref().filter(|it| it.once)
+    if let Some(taking) = taking.as_ref().filter(|it| it.row.digest.is_some())
         && let Some(idem) = &taking.row.idem
     {
         let rows = core.rows(tx);

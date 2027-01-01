@@ -877,7 +877,7 @@ impl Engine {
             // How this process began, for the first it is told.
             let began = mind.began.clone();
             let has = |posts: &[String]| posts.contains(&open.idem);
-            let telling = brain::telling(request, open.unheard);
+            let telling = brain::telling(request, open.unheard, &open.missed);
             let own =
                 |results: &[brain::Came<'_>]| results.iter().all(|it| mind.made.contains(it.call));
             // Whether it took what this step posts, and with that all its
@@ -885,9 +885,14 @@ impl Engine {
             // may yet not be taken: that it heard it is written once it
             // answers or calls for it.
             let mut has_it = false;
+            // What of it was too much to be told with the rest stays to be told.
+            let mut given = brain::Given::default();
             let told = match &telling.next {
                 // It was told this before whoever told it was gone.
-                _ if began.as_ref().is_some_and(|it| has(&it.held)) => Ok(Vec::new()),
+                _ if began.as_ref().is_some_and(|it| has(&it.held)) => {
+                    given = telling.context(Past::Unheard, 0, Sight::Older).1;
+                    Ok(Vec::new())
+                }
                 _ if began.as_ref().is_some_and(|it| has(&it.uncertain)) => {
                     return failed(brain::NOT_KNOWN_TOLD).await;
                 }
@@ -946,10 +951,12 @@ impl Engine {
                     if let (Some(look), Ok(bytes)) = (look, seen) {
                         content.extend(look.blocks(bytes));
                     }
+                    let (context, which) = telling.context(past, beside, sight);
+                    given = which;
                     let post = BrainPost {
                         id: open.idem.clone(),
                         content,
-                        context: telling.context(past, beside, sight),
+                        context,
                     };
                     let posted = mind.brain.post(post).await;
                     has_it = matches!(posted, Ok(BrainPosted::Taken));
@@ -973,6 +980,7 @@ impl Engine {
                 seq: open.seq,
                 hearing: mind.hearing(turn.turn),
                 has_it,
+                given,
                 notice: None,
                 came: None,
             });
@@ -980,6 +988,8 @@ impl Engine {
         let Some(at) = mind.at.as_mut() else {
             return Ok(None);
         };
+        // The step may be read anew, as after a write that did not go through.
+        let _is_known = open.given.set(at.given.clone());
         if at.has_it {
             let of = open.clone();
             let noted = self.write(turn, move |_, _, turns| turns.note_heard(&of));
@@ -1385,6 +1395,7 @@ impl Engine {
             code: asking::aqua(turns.rows.scope()),
             read_scopes: step.read.clone(),
             digest,
+            asked: None,
         }
     }
 
@@ -1411,6 +1422,7 @@ impl Engine {
                 call: call.clone(),
                 widening,
             }),
+            Clearance::Refused(why) => Ok(refused(call, why)),
         }
     }
 }
@@ -1478,6 +1490,8 @@ struct Thinking {
     /// Whether the program took what this step posted, and that is still to
     /// be written down.
     has_it: bool,
+    /// Which of what was said before that told it.
+    given: brain::Given,
     /// A turned-down prompt that still needs to be written to the thread.
     notice: Option<&'static str>,
     /// What it came to, until that has landed.
