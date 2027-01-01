@@ -313,6 +313,19 @@ impl Answer {
         if !verifier.ed25519(key.as_bytes(), said.as_bytes(), sig) {
             return Err(NotIts::AnotherKey);
         }
+        self.is_to(question, now, verifier)
+    }
+
+    /// The same as far as it goes without the home's lasting key: whether whoever
+    /// has the key that the statement names answered `question`, by `now`. It
+    /// says nothing of which home that is.
+    pub fn is_to(
+        &self,
+        question: &Question,
+        now: u64,
+        verifier: &dyn Verifier,
+    ) -> Result<(), NotIts> {
+        let Statement { key: by, until, .. } = &self.statement;
         if now >= until.saturating_add(TOLERANCE_MS) {
             return Err(NotIts::Over);
         }

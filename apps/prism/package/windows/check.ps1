@@ -44,8 +44,10 @@ $uninstaller = Join-Path $folder "uninstall.exe"
 $data = Join-Path $local "run.cyfr.app"
 # As the app has its key and its homes there.
 $written = Join-Path $data "written"
+# And what the app itself writes as it starts: which release it is.
+$keeps = Join-Path $data "kept.json"
 $entry = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CYFR"
-$scheme = "HKCU:\Software\Classes\run.cyfr.app"
+$schemes = "run.cyfr.app", "cyfr" | ForEach-Object { "HKCU:\Software\Classes\$_" }
 $shortcuts = @("Programs", "DesktopDirectory" | ForEach-Object { Join-Path ([Environment]::GetFolderPath($_)) "CYFR.lnk" })
 
 function Signed($file) {
@@ -92,7 +94,7 @@ function Installed($version) {
     $leads = "$($item.GetLink.Path) as $($item.ExtendedProperty("System.AppUserModel.ID"))"
     if ($leads -ne "$app as run.cyfr.app") { throw "$one leads to $leads" }
   }
-  foreach ($one in $entry, $scheme) {
+  foreach ($one in @($entry) + $schemes) {
     $everybody = $one.Replace("HKCU:", "HKLM:")
     if (Test-Path $everybody) { throw "$everybody is everybody's" }
   }
@@ -149,7 +151,7 @@ function Removed($arguments, $kept) {
   $left = Left
   "left behind after ${arguments}:"
   $left | ForEach-Object { "  $_" }
-  $more = @($left | Where-Object { $_ -notmatch $always -and -not ($kept -and $_ -in $data, $written) })
+  $more = @($left | Where-Object { $_ -notmatch $always -and -not ($kept -and $_ -in $data, $written, $keeps) })
   if ($more) { throw "more is left than was to be: $($more -join '; ')" }
   if ((Test-Path -LiteralPath $written) -ne $kept) { throw "$written is there: $(-not $kept)" }
 }
@@ -180,8 +182,10 @@ if ($text -match "[A-Z]:\\(a|Users)\\[ -~]{0,60}") { throw "the app names a path
 if (-not $text.Contains((Get-Content -LiteralPath $Trusts -Raw).Trim())) { throw "the app trusts another key for its updates" }
 $says = (Get-Item -LiteralPath $app).VersionInfo.ProductVersion
 if ($says -ne $Version) { throw "the app says it is $says" }
-$command = (Get-Item "$scheme\shell\open\command").GetValue("")
-if ($command -ne "`"$app`" `"%1`"") { throw "a link is opened by $command" }
+foreach ($scheme in $schemes) {
+  $command = (Get-Item "$scheme\shell\open\command").GetValue("")
+  if ($command -ne "`"$app`" `"%1`"") { throw "a link is opened by $command" }
+}
 
 "opens"
 Opens $app | Out-Null

@@ -309,6 +309,12 @@ impl PasskeyAnswer {
         ])
     }
 
+    /// Whether it says that it is an answer to `request`, in what was signed as
+    /// beside it. Whether a passkey did sign it, and whose, `verify` finds.
+    pub fn is_to(&self, request: &Request) -> bool {
+        self.challenge == request.challenge && self.assertion.is_over(&request.digest())
+    }
+
     /// The passkey of `account` that signed `request`, which this home
     /// minted and holds. Where that lets a device in, `account` is the one that
     /// the device said hello as, and never one that the answer names: it lists

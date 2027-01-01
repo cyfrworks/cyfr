@@ -118,6 +118,9 @@ display=$(tr '\0' '\n' <"/proc/$app/environ" | sed -n 's/^DISPLAY=//p')
 authority=$(tr '\0' '\n' <"/proc/$app/environ" | sed -n 's/^XAUTHORITY=//p')
 DISPLAY=$display XAUTHORITY=$authority xwininfo -root -tree | grep -q '"CYFR"' || fails "the app has no window"
 
+grep -q '^MimeType=x-scheme-handler/run.cyfr.app;x-scheme-handler/cyfr;$' /usr/share/applications/run.cyfr.app.desktop ||
+  refuse "the app is not what opens a CYFR's links"
+
 for space in user mnt pid net; do
   [ "$(readlink "/proc/$page/ns/$space")" != "$(readlink "/proc/$app/ns/$space")" ] || fails "the page has the app's own $space namespace"
 done

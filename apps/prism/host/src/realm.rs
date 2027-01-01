@@ -16,13 +16,14 @@
 //! It is rules, as all of this crate is: the caller does each `Act` in order
 //! and tells what came of it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
-use prima::device::Id;
 use prima::identity::grammar::Home;
+use prima::identity::sign_in::Request;
 use prima::identity::{self, Identifier};
 use prima::json::{Value, object};
+use prima::link::PlainLink;
 use prima::net::is_this_computer;
 use prima::op::{IdempotencyKey, Lane, Replay};
 use prima::refusal::{CARD_REFUSED, STILL_AT_WORK};
@@ -32,14 +33,16 @@ use zeroize::Zeroizing;
 
 use self::account::Trial;
 use self::adding::Adding;
+use self::confirming::Confirming;
+use self::ways::Drawn;
 use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
     Beside, Bridge, FormEnd, FromApp, HomeSays, HostAct, Payload, Refused, Reply, Saved,
     Whereabouts,
 };
-use crate::by_link::ByLink;
+use crate::by_link::TunnelKey;
 use crate::catalog::{Catalog, Operation};
-use crate::channel::{Channel, device_name};
+use crate::channel::{Channel, Known, device_name};
 use crate::commands::{Command, MAIN, SYSTEM};
 use crate::kept::Kept;
 use crate::keys::{Attended, CardFace, PresenceError};
@@ -48,6 +51,7 @@ use crate::lock::{DeviceState, Keys};
 use crate::oauth::{self, Grants, Redeem};
 use crate::outside::{Draw, Millis, Now, Retry, Steady, Tries};
 use crate::refusals::{Fault, refused};
+use crate::routes::{Places, Route, Routes};
 use crate::saving::Saving;
 use crate::signin::{SignIn, Step};
 use crate::sync::frame::Answer;
@@ -78,11 +82,12 @@ pub enum Act {
         home: Home,
         net: Net,
     },
-    /// Has `cyfr-dial` say where a link leads. `Homes::led` is told, by this
-    /// number.
+    /// Has `cyfr-dial` say by which tunnel key this device comes by a link.
+    /// `Homes::led` is told, by this number.
     Lead {
         number: u64,
-        by: ByLink,
+        link: PlainLink,
+        key: TunnelKey,
     },
     /// Makes the `main` WebView of this generation, for this home. Where it
     /// cannot be made, `Homes::main_failed` is told.
@@ -379,13 +384,23 @@ enum Turn {
 }
 
 struct Enrolled {
+    /// The address it is here by, which is its name in this process. Where it is
+    /// gone to, `routes` says.
     home: Home,
-    /// By what it is reached, where no address leads to it.
-    by: Option<ByLink>,
+    routes: Routes,
+    /// The key that is drawn for its link, and the channel by which one was drawn
+    /// because another device has the one before.
+    drawn: Option<Drawn>,
+    redrawn: u64,
+    /// The way by which its person was given what lets them in, where they were.
+    brought_by: Option<Route>,
     /// As the person named it.
     name: String,
     /// What there is to say of it beside how it is connected.
     note: Option<Note>,
+    /// What its person is to sign to let this device in, until it came back or is
+    /// over.
+    confirms: Option<Confirming>,
     channel: Channel,
     sync: Sync,
     /// Which of all enrollments of the process it is.
@@ -593,6 +608,12 @@ pub struct Homes {
     unkept: Option<Steady>,
     /// The home that is gone to for the page that asks to add one.
     adding: Option<Adding>,
+    /// A link to a home that was pressed elsewhere, until its person sends it or
+    /// something else: nobody is gone to by it before.
+    offered: Option<String>,
+    /// What homes had signed to let this device in, and is waited for no more: a
+    /// page that is still open may hand it over once more.
+    confirmed: VecDeque<Request>,
     /// Whether its person asked for the page that adds one, and not the list.
     adds: bool,
     /// Whoever asked for the menu at the name of the home, while that is open.
@@ -692,6 +713,8 @@ impl Homes {
             kept: Kept::default(),
             unkept: None,
             adding: None,
+            offered: None,
+            confirmed: VecDeque::new(),
             adds: false,
             offering: None,
             step: Step::Start,
@@ -760,14 +783,19 @@ impl Homes {
     fn place(&self, at: usize) -> Option<Place> {
         let account = self.sign_in.account()?.into();
         let Enrolled {
-            home, name, epoch, ..
+            home,
+            routes,
+            name,
+            epoch,
+            ..
         } = &self.homes[at];
         Some(Place {
             home: home.clone(),
+            at: routes.by().home(),
             epoch: *epoch,
             face: HomeFace {
                 name: name.clone(),
-                origin: home.as_str().to_owned(),
+                origin: routes.shown().as_str().to_owned(),
                 account,
             },
         })
@@ -788,20 +816,20 @@ impl Homes {
 
     // ----- The homes.
 
-    /// Adds a home, which is reached `by` its link where no address leads to
-    /// it, and calls this device `client` where it let it in before. Nothing is
-    /// dialed before `connect`.
+    /// Adds a home by its address, with the other ways there, and with what is
+    /// `known` of it from before. Nothing is dialed before
+    /// `connect`.
     pub fn enroll(
         &mut self,
         home: Home,
-        by: Option<ByLink>,
+        places: Places,
         name: &str,
-        client: Option<Id>,
+        known: Option<Known>,
     ) -> Result<(), Unenrolled> {
         if self.at(&home).is_some() {
             return Err(Unenrolled::Already);
         }
-        let is_sealed = home.as_str().starts_with("https://") || by.is_some();
+        let is_sealed = home.as_str().starts_with("https://") || places.link.is_some();
         if !is_sealed && !is_this_computer(home.host()) {
             return Err(Unenrolled::InTheClear);
         }
@@ -814,11 +842,15 @@ impl Homes {
         // first to be opened then.
         sync.sub(CARDS_OWNER, Lane::System, cards());
         self.homes.push(Enrolled {
+            routes: Routes::to(home.clone(), places),
             home,
-            by,
+            drawn: None,
+            redrawn: 0,
+            brought_by: None,
             name: name.to_owned(),
             note: None,
-            channel: Channel::new(client, self.draw.clone()),
+            confirms: None,
+            channel: Channel::new(known, self.draw.clone()),
             sync,
             nth: self.last,
             sockets: [0; 2],
@@ -2042,6 +2074,7 @@ impl Homes {
                     let reply = match &opened {
                         Opened::Own => {
                             self.dismissed = true;
+                            self.offered = None;
                             self.sign_in_page = self.sign_in_page.filter(|it| *it != number);
                             continue;
                         }
@@ -2089,7 +2122,14 @@ impl Homes {
             Submit::Homes(HomesAct::Remove { home }) => acts.extend(self.remove(&home, now)),
             Submit::Homes(HomesAct::Add { address }) => self.add(number, &address, now, acts),
             Submit::Homes(HomesAct::Browse { home }) => {
-                acts.push(Act::Visit(home));
+                let browsed = self.at(&home).map(|at| self.homes[at].routes.shown());
+                acts.extend(browsed.cloned().map(Act::Visit));
+                self.show_rows(now, acts);
+            }
+            Submit::Homes(HomesAct::Confirm { home }) => {
+                acts.extend(self.at_the_door(&home, now, |channel, device| {
+                    channel.asks_to_confirm(device, now.steady)
+                }));
                 self.show_rows(now, acts);
             }
             // The system's own window for it comes, or it is open by now:
@@ -3003,6 +3043,7 @@ impl Homes {
             .chain(self.newer_is_due().then_some(now.steady))
             .chain(self.unkept)
             .chain(self.unanswered_is_due())
+            .chain(self.confirming_is_due())
             .min()
     }
 
@@ -3018,6 +3059,7 @@ impl Homes {
             self.tries_key(now, &mut acts);
         }
         self.keeps_again(now, &mut acts);
+        self.confirming_is_over(now, &mut acts);
         self.leaves_unanswered(now, &mut acts);
         for home in self.origins() {
             acts.extend(self.at_the_door(&home, now, |channel, device| {
@@ -3056,7 +3098,7 @@ impl Homes {
 
 fn says(enrolled: &Enrolled, state: State) -> HomeSays<'_> {
     HomeSays {
-        origin: enrolled.home.as_str(),
+        origin: enrolled.routes.shown().as_str(),
         name: &enrolled.name,
         activation: enrolled.sync.activation(),
         state,
@@ -3165,8 +3207,10 @@ impl Realm {
 mod account;
 mod adding;
 mod choosing;
+mod confirming;
 mod door;
 mod leaving;
 #[cfg(test)]
 mod tests;
 mod update;
+mod ways;
