@@ -10,9 +10,9 @@
 //   - to the link's relay alone, a TLS connection on its port and STUN; a
 //     look whether the relay answers, one connection closed at once, where no
 //     proxy carries what goes there (relayAnswers);
-//   - to the public addresses the server's end has, as that end says them
-//     inside the tunnel, for a direct path, over one UDP port for IPv4 and
-//     one for IPv6;
+//   - to the addresses the server's end gives inside the tunnel for a direct
+//     path, of which cyfr-link gives its public ones alone, over one UDP port
+//     for IPv4 and one for IPv6;
 //   - a network check every 5 minutes, and all of it anew once the network
 //     changes.
 //

@@ -577,7 +577,7 @@ func TestItGoesNowhereElse(t *testing.T) {
 	a.speaks()
 	host := strings.TrimPrefix(is["home"], "http://")
 	name, _, _ := strings.Cut(host, ":")
-	for _, other := range []string{"127.0.0.1:4000", "h-aaaaaaaaaaaaaaaa.localhost:4000", name + ":4001", "cyfr.run:443", strings.ToUpper(host)} {
+	for _, other := range []string{"127.0.0.1:4000", "h-aaaaaaaaaaaaaaaa.localhost:4000", name + ":4010", "cyfr.run:443", strings.ToUpper(host)} {
 		if got, _ := a.connects(other); got.StatusCode != http.StatusMisdirectedRequest {
 			t.Errorf("%s was answered %d", other, got.StatusCode)
 		}
