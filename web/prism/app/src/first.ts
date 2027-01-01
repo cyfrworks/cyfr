@@ -9,6 +9,7 @@ import { aquaFace } from "../../shared/src/aqua.ts";
 import { keyed } from "./keyed.ts";
 import type { Ground } from "./parts.ts";
 import { why } from "./thread.ts";
+import { calledOf } from "./standing.ts";
 import { lent } from "./unanswered.ts";
 import { KEYLESS, greeting, welcome } from "./welcome.ts";
 
@@ -19,7 +20,7 @@ export const TODAY = "Today is your thread with your Aqua, a new one each day.";
 async function ready(ground: Ground): Promise<{ says: string; lacks: boolean } | undefined> {
   const is = await keyed(ground);
   if (!is) return undefined;
-  if ("program" in is) return { says: `Your Aqua uses your program ${is.program}. Write below.`, lacks: false };
+  if ("program" in is) return { says: `Your Aqua uses ${await calledOf(ground, is.program)}. Write below.`, lacks: false };
   // Whether one that goes there is taken is known once it is asked: the answer says so then.
   if (is.fits) return { says: "Your Aqua is ready. Write below.", lacks: false };
   return is.lent.length > 0 ? { says: `${lent(is.asked, is.lent, (person) => ground.people.name(person)).says} Then write below.`, lacks: true } : undefined;

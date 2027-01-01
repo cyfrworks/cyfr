@@ -12,18 +12,25 @@
 // is. Whatever else the library would answer is dropped with everything that it
 // has to say (`onData`), which nobody listens to.
 
+import { Unicode11Addon } from "@xterm/addon-unicode11/lib/addon-unicode11.mjs";
 import type { IBufferCell, IBufferLine, IMarker } from "@xterm/headless";
 import { Terminal } from "@xterm/headless/lib-headless/xterm-headless.mjs";
+
+import { isTab } from "../../shared/src/keys.ts";
+import { withAddresses } from "./addresses.ts";
+import { Held } from "./held.ts";
+import { URL_LENGTH } from "./markdown.ts";
 
 /** How large a screen is, in letters. */
 export interface Size {
   columns: number;
   rows: number;
 }
-/** Letters that look alike: `as` has the classes they are drawn by. */
+/** Letters that look alike: `as` has the classes they are drawn by. Those of an address that can be opened say which, and whether it begins with them. */
 export interface Piece {
   text: string;
   as: string;
+  address?: { to: string; isFirst: boolean } | undefined;
 }
 /** One row. `joins` the row above where the program wrote on past the edge: both are one line. */
 export interface Row {
@@ -35,6 +42,8 @@ export interface Drawing {
   /** The rows that went up out of the screen since, and whether those drawn before are gone. */
   past: Row[];
   isAnew: boolean;
+  /** The last of those drawn before as they are now, where an address goes on from them: there may be more of it since. */
+  again: Row[];
   /** How many of them are kept in all. */
   kept: number;
   rows: Row[];
@@ -42,7 +51,7 @@ export interface Drawing {
   caret: { row: number; column: number };
 }
 /** A key as the browser tells of it. */
-export type Pressed = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey" | "getModifierState">;
+export type Pressed = Pick<KeyboardEvent, "key" | "code" | "keyCode" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey" | "getModifierState">;
 
 /** How many rows that left the screen are kept: a program may write for days. */
 const PAST = 2_000;
@@ -50,6 +59,8 @@ const PAST = 2_000;
 const MOST_WAITING = 2_000_000;
 /** How much of it is read before what there is to draw is told of. */
 const AT_ONCE = 200_000;
+/** How much the library is given in one piece. It leaves the page its turns between two of them and never within one, and two bytes may have it clear everything. */
+const PIECE = 1_024;
 /** What ends whatever a program was in the midst of saying, and how its letters looked. */
 const BREAKS = new TextEncoder().encode("\u0018\u001b[0m");
 
@@ -154,6 +165,7 @@ export class Screen {
   #isBroken = false;
   #isReading = false;
   #isOver = false;
+  readonly #held = new Held();
   /** How many bytes came faster than they could be read. */
   missed = 0;
 
@@ -163,6 +175,9 @@ export class Screen {
     // Of all that may be asked of a window, how many letters it holds is the one thing that is heard here.
     const terminal = new Terminal({ cols: columns, rows, scrollback: PAST, allowProposedApi: true, logLevel: "off", windowOptions: { getWinSizeChars: true } });
     this.#terminal = terminal;
+    // How many letters wide a sign is, as programs count it. What the library counts by itself is older than most signs in colour.
+    terminal.loadAddon(new Unicode11Addon());
+    terminal.unicode.activeVersion = "11";
     this.#cell = terminal.buffer.active.getNullCell();
     const { parser } = terminal;
     const caret = () => {
@@ -205,16 +220,21 @@ export class Screen {
   breaks(): void {
     this.write(BREAKS);
   }
+  /** Gives the library what is to be read next. */
+  #gives(bytes: Uint8Array): void {
+    const held = this.#held.held(bytes, this.size);
+    for (let at = 0; at < held.length; at += PIECE) this.#terminal.write(held.subarray(at, at + PIECE));
+  }
   #reads(): void {
     if (this.#isReading || this.#waiting.length === 0) return;
     this.#isReading = true;
-    if (this.#isBroken) this.#terminal.write(BREAKS);
+    if (this.#isBroken) this.#gives(BREAKS);
     this.#isBroken = false;
     let read = 0;
     while (read < AT_ONCE && this.#waiting.length > 0) {
       const bytes = this.#waiting.shift() as Uint8Array;
       read += bytes.length;
-      this.#terminal.write(bytes);
+      this.#gives(bytes);
     }
     this.#terminal.write("", () => {
       this.#size -= read;
@@ -248,14 +268,17 @@ export class Screen {
     // Those at the very top may be gone by now, and the last that was drawn with them.
     const isAnew = this.#isAnew || (this.#drawn?.isDisposed ?? false);
     const from = isAnew || !this.#drawn ? 0 : this.#drawn.line + 1;
-    const past = Array.from({ length: Math.max(0, baseY - from) }, (_, nth) => row(from + nth));
-    if (isAnew || past.length > 0) {
+    const caret = isTyped && this.#hasCaret ? column : undefined;
+    // An address may have begun as far up as the longest goes.
+    const top = Math.max(0, from - Math.ceil(URL_LENGTH / cols));
+    const read = Array.from({ length: baseY + rows - top }, (_, nth) => row(top + nth, top + nth === baseY + cursorY ? caret : undefined));
+    const { rows: all, from: first } = withAddresses(read, cols, from - top);
+    if (isAnew || baseY > from) {
       this.#drawn?.dispose();
       this.#drawn = baseY > 0 ? this.#terminal.registerMarker(-1 - cursorY) : undefined;
     }
     this.#isAnew = false;
-    const caret = isTyped && this.#hasCaret ? column : undefined;
-    return { past, isAnew, kept: baseY, rows: Array.from({ length: rows }, (_, nth) => row(baseY + nth, nth === cursorY ? caret : undefined)), caret: { row: cursorY, column } };
+    return { past: all.slice(from - top, baseY - top), isAnew, again: all.slice(first, from - top), kept: baseY, rows: all.slice(baseY - top), caret: { row: cursorY, column } };
   }
 
   /** What `text` that is pasted says to the program: it may have asked to be told that it was no typing. */
@@ -279,7 +302,7 @@ export class Screen {
     if (key === "Enter") return `${escaped}\r`;
     if (key === "Escape") return `${escaped}\u001b`;
     if (key === "Backspace") return `${escaped}${control ? "\b" : "\u007f"}`;
-    if (key === "Tab") return control || alt ? undefined : shift ? "\u001b[Z" : "\t";
+    if (isTab(pressed)) return control || alt ? undefined : shift ? "\u001b[Z" : "\t";
     // With AltGr a letter is written, which some systems tell of as Control and Alt.
     if ([...key].length !== 1 || pressed.getModifierState("AltGraph")) return undefined;
     // A Mac writes letters with its Option key.

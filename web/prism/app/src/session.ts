@@ -5,7 +5,6 @@
 // page of the programs, and in the window that sets one up.
 
 import { el } from "./dom.ts";
-import type { Act } from "./gen/program.ts";
 import type { Ground, Page } from "./parts.ts";
 import { type Shown, type Terminal, terminal } from "./terminal.ts";
 
@@ -18,11 +17,15 @@ export interface Watched {
 }
 
 /** Shows the terminal of a session, and tells `over` once that ended. */
-export function watched({ kernel }: Ground, page: Page, { over, ...shown }: Shown & { over(): void }): Watched {
+export function watched({ kernel, asks }: Ground, page: Page, { over, ...shown }: Shown & { over(): void }): Watched {
   const { program, session } = shown;
   // Said here, beside what was pressed: the head of the page may be out of view.
   const trouble = el("p", { class: "trouble", role: "alert" });
-  const act = (act: Act) => page.does(() => kernel.call("program.session", { program, act }), undefined, (sentence) => void (trouble.textContent = sentence));
-  const made = terminal(kernel, shown, { act, over });
-  return { element: el("div", { class: "session" }, made.element, trouble), terminal: made, ends: async () => (await act({ close: { session } })) !== undefined };
+  const does = <T>(run: () => Promise<T>) => page.does(run, undefined, (sentence) => void (trouble.textContent = sentence));
+  const made = terminal(kernel, shown, {
+    gives: (input) => does(() => kernel.call("program.input", { program, session, input })),
+    opens: (address) => asks.open(address),
+    over,
+  });
+  return { element: el("div", { class: "session" }, made.element, trouble), terminal: made, ends: async () => (await does(() => kernel.call("program.session", { program, act: { close: { session } } }))) !== undefined };
 }

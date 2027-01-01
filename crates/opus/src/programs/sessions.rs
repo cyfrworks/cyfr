@@ -706,7 +706,7 @@ impl Opus {
     /// Whether what the session goes on by stands still, whoever uses it now:
     /// one from before its person's account was closed is not theirs to go on
     /// with once they are back.
-    fn still_stands<'x>(&self, tx: &impl Tx<'x>, live: &Live) -> Result<bool, Refusal> {
+    pub(super) fn still_stands<'x>(&self, tx: &impl Tx<'x>, live: &Live) -> Result<bool, Refusal> {
         let (person, claim) = claimed(live);
         match self.sanctum.enter_execution(tx, person, claim, None) {
             Ok(_) => Ok(!live.right.is_cancelled()),
@@ -854,7 +854,7 @@ impl Opus {
 /// the session at `by`, where they may do nothing with it now. None is any of
 /// its person's.
 pub(super) fn stands(
-    rows: &AthanorTx<'_, '_>,
+    rows: &impl arca::ScopedRead,
     id: RunId,
     by: Option<Generation>,
     of: impl Fn(&Program, &Session) -> bool,

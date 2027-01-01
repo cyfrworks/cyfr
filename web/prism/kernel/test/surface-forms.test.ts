@@ -213,7 +213,7 @@ test("the door for a new computer is opened from Security where a private link i
   await own.press("Get a link");
   assert.deepEqual(own.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), [{ open: true }]);
   assert.deepEqual(words(own), ["Open this link on the new computer", "It opens in the CYFR app there.", PLAIN, TO_YOURSELF, `One new computer of yours can ask to be let in with this link until ${at}.`]);
-  assert.deepEqual(own.form().querySelectorAll("button").filter((made) => !made.hidden).map((made) => made.textContent), ["Cancel", "Close", "Copy"]);
+  assert.deepEqual(own.form().querySelectorAll("button").map((made) => made.textContent), ["Cancel", "Close", "Copy"]);
   await own.press("Cancel");
   assert.deepEqual([own.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), words(own)], [[{ open: true }, { open: false }], ["Cancelled", "The link for adding a computer of yours was cancelled. One that already asked still waits."]]);
 
@@ -274,9 +274,9 @@ test("a door that stands open is said on Security with the way to call it off, w
   await over.press("Get a link");
   await new Promise((resolve) => setTimeout(resolve, 5));
   const shown = over.form().all.filter((made) => made.getAttribute("class") === "row").at(-1)!;
-  assert.deepEqual([shown.querySelectorAll("p")[0]?.textContent, shown.querySelectorAll("button").filter((made) => !made.hidden)], ["This link’s time is up.", []]);
+  assert.deepEqual([shown.querySelectorAll("p")[0]?.textContent, shown.querySelectorAll("button")], ["This link’s time is up.", []]);
   // How to get the link there goes with it: it would open nothing.
-  assert.equal(over.form().querySelectorAll("p").find((made) => made.textContent === TO_YOURSELF)?.hidden, true);
+  assert.equal(over.form().querySelectorAll("p").some((made) => made.textContent === TO_YOURSELF), false);
 });
 
 test("a door whose page was closed before the home answered is shown with its link all the same, since it stands open", async () => {

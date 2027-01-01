@@ -191,7 +191,7 @@ export class CardDialog {
     this.dialog.addEventListener("close", () => {
       if (this.#card && !this.dialog.open) this.#show(this.#at);
     });
-    trapFocus(this.dialog, () => [...this.dialog.querySelectorAll("button")]);
+    trapFocus(this.dialog);
   }
 
   /** The card that is asked. */

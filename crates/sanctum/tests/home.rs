@@ -136,6 +136,8 @@ struct Start;
 /// Something its person signs for that only takes authority away, as
 /// removing a device is.
 struct Remove;
+/// Something that is done and not recorded, as typing into a program is.
+struct Typing;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -227,6 +229,22 @@ impl Operation for Start {
         &[Plane::External, Plane::Turn],
         None,
     );
+    type Args = ProbeArgs;
+    type Answer = ();
+
+    fn thread(_args: &ProbeArgs) -> Option<ThreadRef> {
+        None
+    }
+}
+
+impl Operation for Typing {
+    const NAME: OpName = OpName::declared("test.typing");
+    const DECL: &'static OpDecl = &{
+        let mut decl = declared(Self::NAME, Effect::Execute, &[Plane::External], None);
+        decl.replay = Replay::Never;
+        decl.recorded = false;
+        decl
+    };
     type Args = ProbeArgs;
     type Answer = ();
 
@@ -534,6 +552,7 @@ fn home_of_parts(
         clock: clock.clone(),
         catalog: catalog
             .with::<Probe>()
+            .with::<Typing>()
             .with::<Start>()
             .with::<Remove>()
             .with::<places::Draw>()

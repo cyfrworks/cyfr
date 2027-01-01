@@ -33,6 +33,7 @@ import { PROGRAM, WORLD } from "../src/starters.ts";
 import { LENSES, THEMES } from "../src/themes.ts";
 import { ME, OTHER_PERSON, RUN, reads } from "../../kernel/test/stub-roster.ts";
 import { fixtureDigest, fixtureId, idAt } from "../../test/fixture-names.ts";
+import { BACK_ON_LINUX } from "../../test/pressed.ts";
 import { type Choice, titled } from "../../shared/src/names.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { later } from "./canvas.ts";
@@ -2411,7 +2412,7 @@ test("what a program said last stays where it ended while nothing was read of it
     kernel.says("program.output", { ended: { reason: ended } }, 1);
     await onScreen();
     assert.equal(terminal.classed("screen")[0]?.textContent.trimEnd(), "$ make\nerror: no rule");
-    assert.ok(terminal.textContent.includes(`It ended: ${ended}`));
+    assert.ok(terminal.textContent.includes(ended) && !terminal.textContent.includes("It ended: "));
     view.end?.();
   }
 });
@@ -3916,13 +3917,15 @@ test("of several readings of a folder the last one is what is said of it, whoeve
   view.end?.();
 });
 
-test("what runs of a program at no terminal is ended from its row, and what a tool said as it crashed is shown", async () => {
+test("what runs of a program is ended from its row, at a terminal too without anybody watching it, and what a tool said as it crashed is shown", async () => {
   const program = { program: "tools", way: "mcp", command: "serve", revision: 1, folder: { scratch: {} }, environment: [], keys: [], sessions: [{ session: "s1", way: "mcp", state: "open", opened_at: 1 }, { session: "s2", way: "terminal", state: "open", opened_at: 1 }], ended: [{ session: "s0", opened_at: 1, reason: "It ended with status 1." }] };
-  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program] } }, "program.session": { done: { session: "s1" } }, "program.errors": { said: { program: "tools", at: 1, text: "boom: no such file" } } });
+  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program] } }, "program.session": { closed: { session: "s1" } }, "program.errors": { said: { program: "tools", at: 1, text: "boom: no such file" } } });
   const view = programsPage(on);
   const made = await shown(view);
   await twice(made, `End the one opened ${when(1)} (1 of 2)`);
-  assert.deepEqual(kernel.asked("program.session"), [{ program: "tools", act: { close: { session: "s1" } } }]);
+  await twice(made, `End the one opened ${when(1)} (2 of 2)`);
+  assert.deepEqual(kernel.asked("program.session"), ["s1", "s2"].map((session) => ({ program: "tools", act: { close: { session } } })));
+  assert.equal(kernel.reading.has("program.output"), false);
   assert.ok(made.button(`${WATCH} (2 of 2)`));
   assert.throws(() => made.button(`${WATCH} (1 of 2)`));
   made.button("Its last errors").click();
@@ -3934,6 +3937,66 @@ test("what runs of a program at no terminal is ended from its row, and what a to
   made.button("Close this terminal").click();
   await settle();
   assert.equal(made.classed("terminal")[0]?.classed("trouble")[0]?.textContent, "The session has ended.");
+  view.end?.();
+});
+
+test("whoever ends a session in its program's row is at the next key there, and stays where they turned to since", async () => {
+  const sessions = [1, 2].map((nth) => ({ session: `s${nth}`, way: "terminal", state: "open", opened_at: nth * 86_400_000 }));
+  const program = (left: Json[]) => ({ program: "shell", way: "terminal", command: "sh", revision: 1, folder: { kept: { megabytes: 64 } }, environment: [], keys: [], sessions: left, ended: [] });
+  for (const isElsewhere of [false, true]) {
+    let left = sessions;
+    const { ground: on } = await ground({ "program.list": () => ({ programs: { programs: [program(left)] } }), "program.session": ({ act }: Json) => ((left = left.filter(({ session }) => session !== act.close.session)), { closed: act.close }) });
+    const view = programsPage(on);
+    const made = await shown(view);
+    rowOf(made, "shell").button("Settings").click();
+    const at = () => (document.activeElement as unknown as Page | null)?.textContent;
+    const ends = `End the one opened ${when(86_400_000)}`;
+    made.button(ends).click();
+    made.button(ends).click();
+    const other = made.tagged("summary")[0] as Page;
+    if (isElsewhere) other.focus();
+    await settle();
+    assert.throws(() => made.button(ends));
+    assert.equal(at(), isElsewhere ? other.textContent : `Watch the one opened ${when(2 * 86_400_000)}`);
+    if (!isElsewhere) {
+      await twice(made, `End the one opened ${when(2 * 86_400_000)}`);
+      assert.equal(at(), "Its folder");
+    }
+    view.end?.();
+  }
+});
+
+test("whoever closes what a program's row showed is at the key they opened it by, or at the next one where that went with it", async () => {
+  let sessions: Json[] = [{ session: "s1", way: "terminal", state: "open", opened_at: 1 }];
+  const { ground: on } = await ground({
+    "program.list": () => ({ programs: { programs: [{ program: "shell", way: "terminal", command: "sh", revision: 1, folder: { kept: { megabytes: 64 } }, hosts: ["a.example"], environment: [], keys: [], sessions, ended: [] }] } }),
+    "program.folder": { folder: { program: "shell", folder: "f1", megabytes: 64 } },
+    "program.refusals": { refusals: { revision: 1, refusals: [] } },
+    "program.session": ({ act }: Json) => ((sessions = []), { closed: act.close }),
+  });
+  const view = programsPage(on);
+  const made = await shown(view);
+  const at = () => (document.activeElement as unknown as Page | null)?.textContent;
+  const press = async (label: string) => {
+    made.button(label).focus();
+    made.button(label).click();
+    await turnsOf();
+  };
+  await press("Settings");
+  for (const [opens, closes] of [["Its folder", "Close"], ["Hosts it couldn’t reach", "Close"], [WATCH, "Stop watching"]] as const) {
+    await press(opens);
+    await press(closes);
+    assert.equal(at(), opens);
+  }
+  // Folded meanwhile, the key is out of sight: what can be pressed there has the keyboard.
+  await press(WATCH);
+  await press("Settings");
+  await press("Stop watching");
+  assert.equal(at(), "Open terminal");
+  await press("Settings");
+  await press(WATCH);
+  await press("Close this terminal");
+  assert.equal(at(), "Open terminal");
   view.end?.();
 });
 
@@ -3993,7 +4056,7 @@ test("what is answered late of one program leaves alone what is looked at since"
   made.button(`${WATCH} (1 of 2)`).click();
   made.button("Close this terminal").click();
   made.button(`${WATCH} (2 of 2)`).click();
-  answers({ done: { session: "s1" } });
+  answers({ closed: { session: "s1" } });
   await settle();
   assert.equal(says(), "What tools writes");
   assert.ok(kernel.reading.has("program.output"));
@@ -4050,7 +4113,7 @@ test("a second press counts on the button that was pressed first, and on no othe
 });
 
 test("a program's terminal is typed to and watched, and what moves its cursor is not shown", async () => {
-  const { ground: on, kernel } = await ground({ "program.session": ({ act }: Json) => ("open" in act ? { opened: { session: "s1" } } : { done: { session: "s1" } }) });
+  const { ground: on, kernel } = await ground({ "program.session": ({ act }: Json) => ("open" in act ? { opened: { session: "s1" } } : { closed: { session: "s1" } }), "program.input": { taken: {} } });
   const view = programsPage(on);
   const made = await shown(view);
   made.button("Open terminal").click();
@@ -4065,7 +4128,7 @@ test("a program's terminal is typed to and watched, and what moves its cursor is
   assert.ok(made.classed("terminal")[0]?.textContent.includes("5 bytes were written too fast to show."));
   const typed = made.classed("terminal")[0]?.tagged("textarea")[0] as Page;
   typed.types("ls");
-  assert.deepEqual(kernel.asked("program.session").at(-1), { program: "shell", act: { write: { session: "s1", base64: base64("ls") } } });
+  assert.deepEqual(kernel.asked("program.input"), [{ program: "shell", session: "s1", input: { base64: base64("ls") } }]);
   view.end?.();
   assert.equal(kernel.reading.size, 0);
 });
@@ -6257,6 +6320,7 @@ test("whoever goes up by their own hand is away at once, however little that is 
     ["a key, with the keyboard in the thread", ({ said }) => happens("keydown", { key: "PageUp", target: said })],
     ["Space with Shift", ({ said }) => happens("keydown", { key: " ", target: said, shiftKey: true })],
     ["Tab to something further up", ({ said }) => (happens("keydown", { key: "Tab", target: said }), said.dispatch("focusin"))],
+    ["Tab to that, as WebKit on Linux says it", ({ said }) => (happens("keydown", { ...BACK_ON_LINUX, target: said }), said.dispatch("focusin"))],
     ["the scroll bar", ({ said }) => said.dispatch("pointerdown")],
   ] as [string, (its: Awaited<ReturnType<typeof laidOut>>) => void][]) {
     const its = await laidOut();

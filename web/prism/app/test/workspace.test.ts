@@ -728,7 +728,9 @@ test("whoever has said nothing here yet, and has set up what their Aqua thinks w
     [[model(["api.openai.com"])], [], { base_url: "https://models.studio.test" }, undefined, NEEDS],
     [[{ ...model(["api.openai.com"]), state: "suspended" }], [], undefined, undefined, NEEDS],
     [[], [{ share: fixtureId("shr", 1), name: "Studio", kind: "api_key", hosts: ["*.openai.com"], owner: OTHER_PERSON }], undefined, undefined, READY],
-    [[], [], undefined, { program: { name: "codex" } }, "Your Aqua uses your program codex. Write below."],
+    // A program is called what its maker calls it, and one that CYFR does not know what its person does.
+    [[], [], undefined, { program: { name: "codex" } }, "Your Aqua uses OpenAI Codex. Write below."],
+    [[], [], undefined, { program: { name: "mine" } }, "Your Aqua uses “mine”. Write below."],
   ] as const) {
     const vault = { more: false, entries: [] as readonly Json[] };
     const at = await opened(1200, {
@@ -736,6 +738,7 @@ test("whoever has said nothing here yet, and has set up what their Aqua thinks w
       "vault.list": () => ({ entries: vault }),
       "share.list": { shares: { yours: [], offered, more: false } },
       "crew.inspect": { crew: { crew: { name: "aqua", revision: 1, retired: false, offered: false, release, ...(brain ? { brain } : {}) } } },
+      "program.list": { programs: { programs: [["codex", "cyfr-codex codex"], ["mine", "cyfr-acp mine"]].map(([program, command]) => ({ program, command, way: "brain", revision: 1, folder: { kept: { megabytes: 64 } }, environment: [], keys: [], sessions: [], ended: [] })) } },
       "entry.inspect": { entry: { entry: "r:local.openai", active: "2.1.0", versions: [], described: { version: "2.1.0", digest: "", manifest }, ...(changes ? { changes } : {}) } },
     });
     // A key that is added while the page is open counts from then on.
