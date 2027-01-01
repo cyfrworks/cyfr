@@ -1566,7 +1566,7 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
         name: "alice".into(),
         origin: "https://alice.example".into(),
         by_link: false,
-        state: State::Live,
+        state: Some(State::Live),
         note: None,
         waiting: 0,
         shown: false,
@@ -1618,8 +1618,6 @@ fn a_page_that_says_something_else_is_presented_anew() {
     let before = desk.token.clone();
     let waiting = Page::SignIn(SignInPage::Waiting {
         accounts: "account.example".into(),
-        name: "Laptop".into(),
-        code: "96aa".into(),
     });
     let now = desk.now();
     let acts = desk.surface.replace_page(number, waiting, now);

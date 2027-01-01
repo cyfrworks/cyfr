@@ -41,6 +41,8 @@ const LATE = "Your answer came too late";
 const NOT_FINISHED = ["Account not connected", "Connect it again under Settings, Credentials."] as const;
 /** What is said once where what changed could not be written on the computer. */
 const NOT_KEPT = { title: "Couldn’t save your last change", says: "This computer’s disk may be full.", more: "If it is not saved before you close CYFR, that change is gone the next time you open it." } as const;
+/** What is said of a sign-in that came back and that nobody here began: a link of somebody else's may have had this app's person sign it. The page that lists the devices is the account service's. */
+const unasked = (accounts: string) => ({ title: "This app did not ask for that sign-in", says: `Nothing was changed here. If somebody sent you to that page, look through your devices at ${accounts}/account/devices.`, more: "They may have wanted to get into your account. Remove any device there that is not yours." });
 
 
 /** Every one of `names`, as they are said one after another. */
@@ -232,6 +234,10 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     if (notice.notice === "not_finished") return void form.ask(...NOT_FINISHED, []);
     if (notice.notice === "updated") return void form.ask(`CYFR is now ${notice.version}`, "The update is done.", [], undefined, { face: "update", above: [medal("update")] });
     if (notice.notice === "not_kept") return void form.ask(NOT_KEPT.title, "", [trouble({ says: NOT_KEPT.says, tries: true, more: NOT_KEPT.more })]);
+    if (notice.notice === "unasked") {
+      const { title, says, more: rest } = unasked(notice.accounts);
+      return void form.ask(title, says, [more(rest)]);
+    }
     const card = el("dl", {}, el("dt", {}, "Card"), el("dd", {}, notice.title));
     // What became of the card is said with it, in the home's own words: whoever said no wants to know that somebody had said yes.
     if (notice.notice === "late") return void form.ask(LATE, notice.says ? `It says: ${quoted(notice.says, notice.says.length)}` : "", [card]);

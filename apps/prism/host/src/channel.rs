@@ -40,7 +40,7 @@ use prima::device::proof::{Challenge, Proof};
 use prima::device::unlock::{LOCK, UNLOCK};
 use prima::device::whose::HomeKey;
 use prima::device::wire::{
-    Admission, Close, FromDevice, FromHome, Hello, Intent, Ways, retry_after_s,
+    Admission, Close, FromDevice, FromHome, Hello, Intent, Ways, is_name, retry_after_s,
 };
 use prima::identity::grammar::{Address, Home};
 use prima::identity::sign_in::Request;
@@ -49,6 +49,7 @@ use prima::json::{self, Members, Value};
 use prima::link::PeerKey;
 use prima::op::OpName;
 use prima::websocket::Closed;
+use prima::words::titled;
 
 use crate::keys::{HolderError, SignInRequest, Unattended};
 use crate::lock::Keys;
@@ -70,6 +71,21 @@ const LATER_MS: Millis = 60_000;
 
 /// The longest a home has a device wait before it comes again.
 const LONGEST_MS: Millis = 10 * 60_000;
+
+/// What a computer is called whose own name shows nobody anything.
+const UNNAMED: &str = "This computer";
+
+/// What a computer that its system says is called `written` calls itself: on
+/// one line, with nothing in it that nobody sees, and no longer than a
+/// device's name is.
+pub fn device_name(written: &str) -> String {
+    let mut name = titled(written).unwrap_or_else(|| UNNAMED.to_owned());
+    while !is_name(&name) {
+        name.pop();
+        name.truncate(name.trim_end().len());
+    }
+    name
+}
 
 /// The device whose channel it is, and its person's account.
 pub struct Device<'a> {

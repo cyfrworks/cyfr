@@ -6,13 +6,13 @@
 use std::collections::BTreeSet;
 
 use crate::Secret;
+use crate::digest::Digest;
 use crate::identity::Key;
 use crate::identity::sign_in::{DeviceAnswer, Purpose};
 use crate::json::Value;
 use crate::testkit::{integer, text, vectors};
 
 use super::{Json, Said, home, key, refusal, said, value};
-use crate::device::Signer as _;
 use crate::device::came::Came;
 use crate::device::hello;
 use crate::device::whose::HomeKey;
@@ -20,6 +20,7 @@ use crate::device::wire::{
     Admission, CONTINUOUS_FIELDS, Close, DEVICE_TYPES, FromDevice, FromHome, HOME_TYPES,
     MAX_ARGS_BYTES, PROTOCOL, Unread, Ways, rate_limited, retry_after_s,
 };
+use crate::device::{Signer as _, code, shown_code};
 
 /// Reads what `sender` sent, and answers its type and what it writes back to.
 fn read(sender: &Json, message: &Value) -> Result<(&'static str, Value), Unread> {
@@ -69,6 +70,7 @@ fn the_protocol_its_types_and_its_closes() {
             "types",
             "continuous_fields",
             "close_codes",
+            "codes",
             "keys",
             "messages",
             "refusals",
@@ -103,6 +105,17 @@ fn the_protocol_its_types_and_its_closes() {
     );
     let codes: BTreeSet<u16> = Close::ALL.map(Close::code).into();
     assert_eq!(codes.len(), 7);
+}
+
+/// Both sides of a device that waits show its code, and people compare the two.
+#[test]
+fn a_device_is_told_by_the_code_of_its_key() {
+    let vectors = vectors("device");
+    for case in vectors.cases("codes") {
+        let kid = Digest::parse(text(&case["kid"])).unwrap();
+        assert_eq!(code(&kid), case["code"]);
+        assert_eq!(shown_code(&kid), case["shown"]);
+    }
 }
 
 #[test]

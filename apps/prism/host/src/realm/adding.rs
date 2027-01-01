@@ -186,22 +186,40 @@ impl Homes {
         self.key().as_ref().map(shown_code).unwrap_or_default()
     }
 
-    /// The person is signed in: the homes that were kept for their account
-    /// are gone to, and the one they were at last is shown.
-    pub(super) fn come_back(&mut self, now: Now, acts: &mut Vec<Act>) {
+    /// The person signed in to an account that this app was not of. The list
+    /// says whose it is before anything else, and no home that is kept here of
+    /// that account is gone to before its person opens one (`switch`).
+    pub(super) fn arrives(&mut self, now: Now, acts: &mut Vec<Act>) {
+        self.enrolls(&mut Vec::new());
+        self.unopened = !self.homes.is_empty();
+        acts.extend(self.open_switcher(now));
+    }
+
+    /// The homes that were kept for the account are here, each once and no more
+    /// of them than there may be. `into` is told which.
+    fn enrolls(&mut self, into: &mut Vec<Home>) {
         let Some(account) = self.sign_in.account().map(|it| it.identifier) else {
             return;
         };
         let key = self.key();
         let kept: Vec<_> = self.kept.homes_of(&account).cloned().collect();
         for it in kept {
-            // Each is kept once, and no more of them than there may be. One
-            // that knows the device by another key is said hello to.
+            // One that knows the device by another key is said hello to.
             let known = it.known_by(key);
             let enrolled = self.enroll(it.home.clone(), it.places, &it.name, known);
             if enrolled.is_ok() {
-                acts.extend(self.connect(&it.home, None, now).unwrap_or_default());
+                into.push(it.home);
             }
+        }
+    }
+
+    /// The person is signed in to the account this app is of: the homes that
+    /// were kept for it are gone to, and the one they were at last is shown.
+    pub(super) fn come_back(&mut self, now: Now, acts: &mut Vec<Act>) {
+        let mut here = Vec::new();
+        self.enrolls(&mut here);
+        for home in here {
+            acts.extend(self.connect(&home, None, now).unwrap_or_default());
         }
         let last = self.kept.shown.clone().filter(|it| self.at(it).is_some());
         let first = self.homes.first().map(|it| it.home.clone());
@@ -708,7 +726,7 @@ impl Homes {
             name: it.name.clone(),
             origin: it.routes.shown().as_str().to_owned(),
             by_link: is_private_host(it.routes.shown().host()),
-            state: self.state_of(at),
+            state: (!self.unopened).then(|| self.state_of(at)),
             note: it.note.clone().or_else(|| {
                 let is_given_up = self.is_given_up(&it.home);
                 is_given_up.then_some(Note::Stopped {})

@@ -30,8 +30,8 @@ use prism_host::outside::Now;
 use prism_host::prima::device::login::{self, Unnamed};
 use prism_host::prima::device::unlock::{COMPLETE_FORM, COMPLETE_PATH};
 use prism_host::prima::device::whose::HomeKey;
-use prism_host::prima::identity::Identifier;
 use prism_host::prima::identity::grammar::{Address, Home};
+use prism_host::prima::identity::{Entry, Identifier};
 use prism_host::prima::json::{self, object};
 use prism_host::prima::link::PlainLink;
 use prism_host::prima::websocket::Closed;
@@ -295,10 +295,25 @@ impl Network {
 
     /// Reads an account's log. `Homes::account_read` is told what came.
     pub fn read(&self, account: &Identifier) {
+        self.reads(account, None);
+    }
+
+    /// Sends the account's directory one more entry of its log, and reads the
+    /// log then. `Homes::account_read` is told what came.
+    pub fn append(&self, account: &Identifier, entry: &Entry) {
+        self.reads(account, Some(entry.clone()));
+    }
+
+    fn reads(&self, account: &Identifier, first: Option<Entry>) {
         let (shared, account) = (self.0.clone(), *account);
         self.0.runtime.spawn(async move {
             let came = match &shared.account {
-                Some(service) => service.reads(&account).await,
+                Some(service) => {
+                    if let Some(entry) = first {
+                        service.appends(&account, &entry).await;
+                    }
+                    service.reads(&account).await
+                }
                 None => Directory::Unreachable,
             };
             let tells = move |homes: &mut Homes, now| homes.account_read(&account, &came, now);

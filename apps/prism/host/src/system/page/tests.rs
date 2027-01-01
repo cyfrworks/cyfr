@@ -41,7 +41,7 @@ fn a_change_of_the_homes() {
             name: "Alice".to_owned(),
             origin: HOME.to_owned(),
             by_link: false,
-            state: State::SignedOut,
+            state: Some(State::SignedOut),
             note: None,
             waiting: 2,
             shown: true,
@@ -108,11 +108,10 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
     };
     let waiting = SignInPage::Waiting {
         accounts: "account.example".into(),
-        name: "Laptop".into(),
-        code: "96aa".into(),
     };
-    let confirm = SignInPage::ConfirmAccount {
-        account: alice.clone(),
+    let back = |waits: Option<&str>| SignInPage::SigningIn {
+        accounts: "account.example".into(),
+        waits: waits.map(str::to_owned),
     };
     let acts = [
         json!({"start": {}}),
@@ -120,7 +119,6 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
         json!({"forget": {}}),
         json!({"forget_others": {}}),
         json!({"cancel": {}}),
-        json!({"confirm": {}}),
     ];
     for (step, offers) in [
         (start(None), &["start"][..]),
@@ -129,7 +127,8 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
         (failed(None), &["start"]),
         (failed(Some(alice)), &["start", "another", "forget"]),
         (waiting, &["cancel"]),
-        (confirm, &["cancel", "confirm"]),
+        (back(None), &["cancel"]),
+        (back(Some("untaken")), &["cancel"]),
     ] {
         let page = Page::SignIn(step.clone());
         for act in &acts {

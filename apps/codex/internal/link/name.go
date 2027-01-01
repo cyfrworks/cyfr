@@ -108,10 +108,11 @@ func (k HomeKey) Name() string {
 	return "h-" + base32Lower.EncodeToString(sum[:])[:26]
 }
 
-// Address is the server's private address on port:
-// http://<private name>.localhost:<port>, the address its own machine
-// reaches it at whatever browser address it has. It is the origin as a
-// browser serialises it, so on port 80, http's default, it has no port.
+// Address is the server's address by its link on port:
+// http://<private name>.localhost:<port>, at which the link leads to it on
+// whichever computer has the link. On its own machine it is at localhost. It is
+// the origin as a browser serialises it, so on port 80, http's default, it has
+// no port.
 func (k HomeKey) Address(port int) string {
 	if port == 80 {
 		return "http://" + k.Name() + ".localhost"
