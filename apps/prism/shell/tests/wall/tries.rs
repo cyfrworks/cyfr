@@ -563,9 +563,6 @@ fn typed_into(app: &AppHandle) {
     hears(app, r#"["pointerdown","keydown"]"#);
 }
 
-/// A home is switched from elsewhere, or its page ends, while its person has
-/// the menu open. Or the menu never came, since another program has the pointer.
-#[cfg(target_os = "linux")]
 /// Whoever waits to be let in goes to another program, and the application's window
 /// comes in the place of the one that said so.
 fn nothing_taken_by_a_late_home(app: &AppHandle) {
@@ -584,6 +581,9 @@ fn nothing_taken_by_a_late_home(app: &AppHandle) {
     });
 }
 
+/// A home is switched from elsewhere, or its page ends, while its person has
+/// the menu open. Or the menu never came, since another program has the pointer.
+#[cfg(target_os = "linux")]
 fn nothing_taken_after_a_menu(app: &AppHandle) {
     let nothing = on_screen(id());
     open(app, MAIN);
