@@ -28,7 +28,7 @@ import { KEYRING_LOCKED } from "../../shared/src/names.ts";
 import { tile } from "../../shared/src/tile.ts";
 
 const AUTOMATION: [place: Place, called: string] = [{ page: "automation" }, "Automation"];
-const SERVERS: [place: Place, called: string] = [{ page: "settings", section: "servers" }, "Settings, Tool servers"];
+const SERVERS: [place: Place, called: string] = [{ page: "settings", section: "servers" }, "Settings → Tool servers"];
 /** Where the form is that each call is sent from which a home may refuse once it was signed for, and what that page is called. */
 const FORMS: Record<string, [place: Place, called: string]> = {
   "program.create": AUTOMATION,
@@ -53,11 +53,11 @@ const PAGES: [label: string, picture: SymbolName, place: Place][] = [
 ];
 
 const STANDING: Record<Home["state"], string> = {
-  live: "Live",
+  live: "Connected",
   lost: "Out of reach",
   locked: "Locked",
   key_locked: "Keyring locked",
-  mismatch: "Not compatible",
+  mismatch: "Another version",
   signed_out: "Signed out",
 };
 

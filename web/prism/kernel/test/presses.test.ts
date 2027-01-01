@@ -66,7 +66,7 @@ test("whatever of the kernel's says yes, sends or changes something waits for wh
   ];
   assert.deepEqual(guarded.filter(([, , waits]) => waits !== '"all"'), less);
   // And there are controls that wait for everything: the bar's own key, a form's, what opens, asks, renames or removes a CYFR in the desktop app or has an account forgotten there, and no fewer.
-  assert.deepEqual(guarded.filter(([, , waits]) => waits === '"all"').map(([name, what]) => [name, what]), [["bar.ts", "act"], ["form.ts", "send"], ["signin.ts", '"Forget this account"'], ["signin.ts", '"Forget them"'], ["surface.ts", "label"], ["yours.ts", '"Rename"'], ["yours.ts", '"Remove"']]);
+  assert.deepEqual(guarded.filter(([, , waits]) => waits === '"all"').map(([name, what]) => [name, what]), [["bar.ts", "act"], ["form.ts", "send"], ["signin.ts", '"Remove this account"'], ["signin.ts", '"Remove them"'], ["surface.ts", "label"], ["yours.ts", '"Rename"'], ["yours.ts", '"Remove"']]);
 });
 
 test("the way on has the focus on a page that gives nothing away by it, each of which is named here with when it does", () => {

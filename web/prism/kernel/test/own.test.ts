@@ -94,7 +94,7 @@ test("the page says who acts for its person and how each stands, every page of i
       [`Code k3, called “Laptop” ${paired(OPENED - 86_400_000, OPENED)}`, ["Remove"]],
       ["Code k5, called “Lost laptop”, signed out since its key or its passkey was removed from your account. It can ask to be let back in", ["Remove"]],
       ["Code k2, called “Old laptop”, removed", []],
-      ["A new computer signs in at https://home.example, or with a link from here, if this CYFR has a private link.", ["Add another computer of yours"]],
+      ["A new computer signs in at https://home.example, or with a link from here, if this CYFR has a private link.", ["Add another computer"]],
       [`${signedIn(OPENED)} at https://home.example, this browser`, ["Sign out"]],
       [`${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000`, ["Sign out"]],
       ["Everywhere else you are signed in", ["Sign out everywhere else"]],
@@ -108,13 +108,13 @@ test("the page says who acts for its person and how each stands, every page of i
       ["Discord <i>general, active", ["Let it allow cards once", "Pause"]],
       ["WhatsApp waiting for its code", ["Let it allow cards once"]],
       ["Another chat app suspended while you were blocked", ["Let it allow cards once", "Resume"]],
-      ["“Old bot” 88, suspended while you were archived", ["Let it allow cards once", "Resume"]],
+      ["“Old bot” 88, suspended while your account was archived", ["Let it allow cards once", "Resume"]],
       ["“Never paired” suspended by a restore", ["Let it allow cards once"]],
-      ["“Morning” schedule, paused", ["Use again"]],
+      ["“Morning” schedule, paused or suspended", ["Use again"]],
       // One whose one time has passed starts nothing any more, and is not there.
-      ["“Next century” schedule, paused", ["Use again"]],
-      ["“Weather” feed, paused", ["Use again"]],
-      ["“Pushes” webhook, paused", ["Use again"]],
+      ["“Next century” schedule, paused or suspended", ["Use again"]],
+      ["“Weather” feed, paused or suspended", ["Use again"]],
+      ["“Pushes” webhook, suspended", ["Use again"]],
       ["“OpenAI” suspended", ["Use again"]],
     ],
   );
@@ -155,7 +155,7 @@ test("each thing is done by the one operation it says, on that thing", async () 
 test("beside where its person is signed in stands what signing out ends, what it does not, and what removing a passkey does instead", async () => {
   const { page } = await shown();
   const texts = page.querySelectorAll("p").map((made) => made.textContent);
-  for (const said of ["Signing out a browser closes this CYFR there.", "What already runs for you keeps running. A passkey on that computer can sign in again. To stop that, remove the passkey at accounts.example: that signs out every browser and device it let in.", "Signing out somewhere else, or removing a device, needs your passkey.", "No passkey here? Do it in the CYFR app, or use your recovery code at accounts.example."]) assert.ok(texts.includes(said), texts.join("\n"));
+  for (const said of ["Signing out a browser closes this CYFR there, or as soon as that browser is back online.", "A passkey on that computer can still sign in again. Removing the passkey at accounts.example stops that, usually within five minutes, and signs out every browser and device it let in.", "What already runs for you keeps running.", "Signing out somewhere else, or removing a device, needs your passkey.", "No passkey here? Do it in the CYFR app, or use your recovery code at accounts.example."]) assert.ok(texts.includes(said), texts.join("\n"));
   // Sign-ins that the home does not tell of are not shown as none.
   assert.equal((await shown({ "session.list": { ok: { listed: { more: false, devices: [] } } } })).status(), "Some of this couldn’t be read. Open this page again.");
 });
@@ -459,7 +459,7 @@ test("every page of what is paused is read: each list goes on from what its home
     return undefined;
   });
   const said = rows().map((row) => row.querySelectorAll("p")[0]?.textContent).filter((words) => /(feed|hook)/.test(words ?? ""));
-  assert.deepEqual(said, ["“First feed” feed, paused", "“Later feed” feed, paused", "“Later hook” webhook, paused"]);
+  assert.deepEqual(said, ["“First feed” feed, paused or suspended", "“Later feed” feed, paused or suspended", "“Later hook” webhook, suspended"]);
   assert.deepEqual(home.sent.filter(({ op, args }) => /^(feed|webhook)\.list$/.test(op) && args.after).map(({ op, args }) => [op, args.after]), [["feed.list", "a"], ["webhook.list", fixtureId("std", 23)]]);
 });
 
@@ -566,7 +566,7 @@ test("an invitation's link is said once, and only an administrator invites", asy
   // The page it was opened from went with its key, which had the focus: the form's field has it now, and not nothing.
   assert.equal((globalThis.document as unknown as { activeElement: unknown }).activeElement, page.querySelectorAll("input")[0]);
   // Who was removed is let back in, and by no link: the form says so before one is made in vain.
-  assert.match(page.textContent, /To bring back someone who was removed, use People instead\./);
+  assert.match(page.textContent, /To allow someone again who was removed, use People instead\./);
   (page.querySelectorAll("input")[0] as FakeElement).value = " Sam ";
   // The form has stood for its guard.
   const stood = performance.now() + GUARD_MS;
@@ -706,7 +706,7 @@ test("the keyboard stays at its key as the page is read again, also where that i
   await reads();
   assert.ok(key("Laptop") !== remove);
   isAt(key("Laptop"));
-  const adds = made.button("Add another computer of yours");
+  const adds = made.button("Add another computer");
   adds.focus();
   isIn = false;
   sessions = [mine, other];

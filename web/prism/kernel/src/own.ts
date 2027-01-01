@@ -23,14 +23,18 @@ import { apart, quoted, titled } from "../../shared/src/names.ts";
 /** Something its person can do about one thing here. One that `takes` something away, or refuses it, is done whoever the line says is signed in; anything else waits for that. */
 type Act = [label: string, op: string, args: Record<string, unknown>, takes?: "takes"];
 
-/** How a chat that does not reach its Aqua stands, by why it is suspended. */
-const SUSPENDED = new Map<unknown, string>([
-  ["unpaired", "waiting for its code"],
-  ["paused", "paused"],
-  ["restore", "suspended by a restore"],
-  ["person_denied", "suspended while you were blocked"],
-  ["athanor_archived", "suspended while you were archived"],
-]);
+/** Why a chat does not reach its Aqua, as the home says it. */
+type Reason = "unpaired" | "paused" | "restore" | "person_denied" | "athanor_archived" | "token_unfit";
+/** How a chat that does not reach its Aqua stands, by why. One whose token cannot be used is active to the home, and is not to its person. */
+const SUSPENDED: Record<Reason, string> = {
+  unpaired: "waiting for its code",
+  paused: "paused",
+  restore: "suspended by a restore",
+  person_denied: "suspended while you were blocked",
+  athanor_archived: "suspended while your account was archived",
+  token_unfit: "its token can’t be used",
+};
+const isReason = (reason: unknown): reason is Reason => typeof reason === "string" && Object.hasOwn(SUSPENDED, reason);
 
 /** What the row of a sign-in says that a paired device opened, in the place of a key that signs it out. */
 const COMES_BACK = ". It signs in again automatically. To stop it, remove it under Devices.";
@@ -53,7 +57,7 @@ const isOver = ({ when }: Record<string, unknown>) => isObject(when) && typeof w
 
 /** What is paused of the schedules, feeds and webhooks `listed`, and has something left to start, as rows of `row`. No list says why: whatever paused one, a signature has it act again. */
 function paused(kind: string, listed: readonly Record<string, unknown>[] | undefined, row: (of: unknown, name: unknown, stands: string, acts: Act[]) => Row): Row[] {
-  return (listed ?? []).filter((one) => one.state === "paused" && !isOver(one)).map((one) => row(one[kind], quoted(String(one.title ?? one.label)), ` ${kind}, paused`, [["Use again", "system.reenable", { item: one[kind] }]]));
+  return (listed ?? []).filter((one) => one.state === "paused" && !isOver(one)).map((one) => row(one[kind], quoted(String(one.title ?? one.label)), ` ${kind}, ${kind === "webhook" ? "suspended" : "paused or suspended"}`, [["Use again", "system.reenable", { item: one[kind] }]]));
 }
 
 /** What is read of the devices: who waits to be let in, whether a door stands open for one (`expected`), and those that were let in or put out. What could not be read is none of it. */
@@ -96,7 +100,7 @@ function another(ways: Ways | undefined, origin: string, opens: () => unknown, g
   const has = ways?.app === true || isByLink(origin);
   const link = has ? "a link from here." : "a link from here, if this CYFR has a private link.";
   const says = at === undefined ? `A new computer of yours needs ${link}` : `${signs}, or with ${link}`;
-  return [el("div", { class: "row" }, el("p", {}, says), gives("Add another computer of yours", opens))];
+  return [el("div", { class: "row" }, el("p", {}, says), gives("Add another computer", opens))];
 }
 
 /** Which sign-ins these are, by their ids. */
@@ -270,7 +274,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   });
   const reaching = (chats ?? []).filter(({ state }) => state !== "revoked").map(({ channel, platform, label, chat, state, reason, allow_once }) => {
     const once: Act = allow_once === true ? ["Stop it allowing cards", "channel.update", { channel, allow_once: false }, "takes"] : ["Let it allow cards once", "channel.update", { channel, allow_once: true }];
-    const stands = state === "active" ? "active" : (SUSPENDED.get(reason) ?? "suspended");
+    const stands = isReason(reason) ? SUSPENDED[reason] : state === "active" ? "active" : "suspended";
     return row(channel, typeof label === "string" ? quoted(label) : (CHATS[String(platform)]?.[0] ?? "Another chat app"), ` ${[chat, stands, allow_once === true && "can allow a card once"].filter(Boolean).join(", ")}`, [once, ...turns(channel, state, reason, platform === "external" || Boolean(chat))]);
   });
   const suspended = (entries ?? []).filter(({ state }) => state === "suspended").map(({ entry, name }) => row(entry, quoted(String(name)), " suspended", [["Use again", "system.reenable", { item: entry }]]));
@@ -279,17 +283,18 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     computers,
     signIns,
     old,
-    el("p", {}, "Signing out a browser closes this CYFR there."),
-    more(`What already runs for you keeps running.${home.accounts && ` A passkey on that computer can sign in again. To stop that, remove the passkey at ${home.accounts}: that signs out every browser and device it let in.`}`),
+    el("p", {}, "Signing out a browser closes this CYFR there, or as soon as that browser is back online."),
+    ...(home.accounts ? [el("p", {}, `A passkey on that computer can still sign in again. Removing the passkey at ${home.accounts} stops that, usually within five minutes, and signs out every browser and device it let in.`)] : []),
+    more("What already runs for you keeps running."),
     ...(home.shownIn === "browser" ? [el("p", {}, "Signing out somewhere else, or removing a device, needs your passkey."), more(`No passkey here? Do it in the CYFR app${home.accounts && `, or use your recovery code at ${home.accounts}`}.`)] : []),
     ...(known?.some(({ state }) => state === "admitted") === false ? [] : [el("p", {}, STAYS_PAIRED), more(SIGNS_IN_AGAIN)]),
     ...(signOut ? [el("h3", {}, "This app"), el("div", { class: "row" }, el("p", {}, "Signing out closes every CYFR in this app. Anything you wrote and didn’t send is lost."), gives("Sign out of this app", signsOut, "takes"))] : []),
     // The home spells out what an answer is about, as on the card: every space of it counts.
     ...part("Always allowed", answered, "Nothing. You are asked each time.", [!answers && "What is always allowed"], (words) => words),
     ...part("Chats", reaching, "No chat is connected.", [!chats && "Your chats"]),
-    ...part("Paused schedules, feeds and webhooks", [...paused("schedule", schedules, row), ...paused("feed", feeds, row), ...paused("webhook", webhooks, row)], "None.", [!schedules && "Your schedules", !feeds && "Your feeds", !webhooks && "Your webhooks"]),
+    ...part("Paused or suspended schedules, feeds and webhooks", [...paused("schedule", schedules, row), ...paused("feed", feeds, row), ...paused("webhook", webhooks, row)], "None.", [!schedules && "Your schedules", !feeds && "Your feeds", !webhooks && "Your webhooks"]),
     ...part("Credentials suspended by a restore", suspended, "None.", [!entries && "Your credentials"]),
-    ...(isAdministrator ? [el("h3", {}, "People"), gives("Invite someone", () => forms.invite()), ...(ways?.app ? [gives("Let someone add a new computer", () => forms.expects())] : [])] : []),
+    ...(isAdministrator ? [el("h3", {}, "People"), gives("Invite someone", () => forms.invite()), ...(ways?.app ? [gives("Let someone add a computer", () => forms.expects())] : [])] : []),
   ], undefined, { called });
   // What could not be read is said where it would stand, and what to do about it here.
   if (!isWhole || !answers || !entries || !chats || !schedules || !feeds || !webhooks || !listed || "refusal" in me) forms.status.textContent = "Some of this couldn’t be read. Open this page again.";

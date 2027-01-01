@@ -17,7 +17,7 @@ export const REFUSED: Record<Reason, string> = {
   local_stays_home: "Local entries are made here, and no registry has them. Get an entry by its publisher’s name.",
   not_yours_to_publish: "You can only publish a version you built or copied. Make your own copy first.",
   namespace_invalid: "That isn’t a valid namespace, or it’s listed twice. Write it as it appears in an entry’s name.",
-  publishing_refused: `The registry refused this key. A publishing key works for one namespace and may have been ended, or the registry blocked this entry. Check the key ${THERE}.`,
+  publishing_refused: `The registry refused this key. A publishing key works for one namespace and may have been revoked, or the registry blocked this entry. Check the key ${THERE}.`,
   pulls_open: "Several registries are still answering. Wait a moment, then try again.",
   registries_full: "You have the most registries allowed. Remove one, then add this one.",
   registry_address_invalid: "That isn’t a registry’s address. Write it like https://registry.example, with nothing after it.",

@@ -34,7 +34,7 @@ const AREAS: Record<Section, [title: string, subtitle: string, helps?: string | 
   registries: ["Registries", "Where this CYFR looks for entries.", "If you add none, this CYFR uses the default ones."],
   usage: ["Usage", "Memory used in the last 30 days, in GB hours.", "One GB hour is one gigabyte of memory held for one hour."],
   people: ["People", "Who may use this CYFR.", (ground) => `Open ${security(ground)} to invite someone. They are listed under Invitations until they come.`],
-  home: ["This CYFR", "Your account here, and what this CYFR did as you.", "Decisions are what this CYFR did, refused or asked you first."],
+  home: ["This CYFR", "Your account here, and what this CYFR did as you.", "Activity is what this CYFR did, refused or asked you first."],
 };
 /** The picture before each section's name. */
 const PICTURES: Record<Exclude<Section, "aqua">, SymbolName> = {

@@ -160,7 +160,7 @@ async function slice() {
   await page.waitFor(KERNEL, "the socket back", () => document.querySelector("header p").textContent === "");
   await sleep(GUARD_MS);
   await page.call(KERNEL, click, "dialog.system button", "Cancel");
-  await page.waitFor(KERNEL, "that what was filled in goes with it", () => document.querySelector("dialog.system .status").textContent === "Press Cancel again to throw away what you filled in.");
+  await page.waitFor(KERNEL, "that what was filled in goes with it", () => document.querySelector("dialog.system .status").textContent === "Press Cancel again to discard what you filled in.");
   await sleep(GUARD_MS);
   await page.call(KERNEL, click, "dialog.system button", "Cancel");
   await page.waitFor(KERNEL, "the card cancelled", () => !document.querySelector("dialog.system").open);

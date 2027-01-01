@@ -403,7 +403,7 @@ export class Threads {
    */
   follow(): void {
     this.#changes?.end();
-    this.#changes = reading(this.#ground.kernel, "the changes of your threads", "thread.changes", {}, {
+    this.#changes = reading(this.#ground.kernel, "updates to your threads", "thread.changes", {}, {
       item: (item) => void ("item" in item && this.#hears()),
       reread: () => {},
       // Without it the list is read once all the same.

@@ -651,7 +651,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
   function unfit(of: NodeView): string | undefined {
     const asset = store.asset(propsOf(of, "image")?.asset);
     if (!asset) return "its picture isn’t on this canvas.";
-    if (asset.model || asset.media === "ktx2") return "its file isn’t a picture.";
+    if (asset.model || asset.media === "ktx2") return "its file isn’t a picture this canvas shows.";
     const past = canvasFit().assets.get(asset.asset);
     if (past !== undefined) return past;
     const fits = preflightAsset(asset, budgetOf(options.posture()), 16);

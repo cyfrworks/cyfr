@@ -52,7 +52,7 @@ export const menuOpen = (within: HTMLElement): boolean => [...within.querySelect
 /** How a CYFR stands, in words. */
 const STANDS: Record<NonNullable<HomeRow["state"]>, string> = {
   live: "Connected",
-  lost: "Reconnecting…",
+  lost: "Out of reach",
   locked: "Locked",
   key_locked: "Keyring locked",
   mismatch: "Another version",
@@ -75,7 +75,7 @@ interface Said {
 
 const NOT_RUNNING = "Nothing answered there. That CYFR may not be running, or this computer can’t reach it.";
 /** Where a new computer of somebody who is in a CYFR already gets the link it comes by. */
-const BY_SECURITY = "open Security and press “Add another computer of yours”. Or ask an administrator there for a link.";
+const BY_SECURITY = "open Security and press “Add another computer”. Or ask an administrator there for a link.";
 const OWN_LINK = `On a computer that already opens that CYFR, ${BY_SECURITY}`;
 /** The same before anything was tried, for whoever has no link. */
 const IN_ALREADY = `Already in a CYFR? On a computer that opens it, ${BY_SECURITY}`;

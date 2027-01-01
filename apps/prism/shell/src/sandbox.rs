@@ -246,7 +246,7 @@ fn witness() -> ! {
             Some(why) => format!(
                 "CYFR runs each page in a sandbox, so a broken page can’t reach your files. \
                  It opens no page without one.\n\n{why}\n\n\
-                 Use this CYFR in a browser meanwhile."
+                 Use this CYFR in a browser in the meantime."
             ),
             None => "It stopped before its window appeared. The system’s log says more: \
                      journalctl --user"

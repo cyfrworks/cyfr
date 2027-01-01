@@ -71,7 +71,7 @@ const checklist: Card = {
 /** Cancels the card that is asked, which goes with what was filled in to a form: that is said at the first press, and done at the next. */
 function cancels({ button, wait }: { button(label: string): FakeElement; wait(ms: number): void }): void {
   button("Cancel").click();
-  assert.match((button("Cancel").parent as FakeElement).parent!.textContent, /Press Cancel again to throw away what you filled in\./);
+  assert.match((button("Cancel").parent as FakeElement).parent!.textContent, /Press Cancel again to discard what you filled in\./);
   wait(GUARD_MS);
   button("Cancel").click();
 }

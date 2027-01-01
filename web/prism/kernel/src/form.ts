@@ -18,7 +18,7 @@ export const RECONNECTS = "Reconnecting…";
 export const AT_WORK = "This CYFR is working on it…";
 
 /** What is said, after how, before a form is closed with what its person typed in it. */
-const GOES = "again to throw away what you typed.";
+const GOES = "again to discard what you typed.";
 
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };

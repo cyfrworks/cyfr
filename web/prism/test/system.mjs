@@ -649,7 +649,7 @@ async function run(keep, pictures) {
   // The host is told that something is typed there, and that it was said: the window's own close goes by that.
   const said = (await asked()).slice(typed).map(([, { t, is }]) => [t, is]);
   assert.deepEqual([said.every(([t]) => t === "typed"), said.at(-1)], [true, ["typed", false]]);
-  assert.equal(await call(() => document.querySelector("dialog[open] .status").textContent), "Press Cancel again to throw away what you typed.");
+  assert.equal(await call(() => document.querySelector("dialog[open] .status").textContent), "Press Cancel again to discard what you typed.");
   await picture("form-cancel-said-once");
   await sleep(400);
   await escape();

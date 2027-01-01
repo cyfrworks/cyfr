@@ -95,7 +95,7 @@ export function howEnded({ state, verdict, answered_on: on, undone }: Pick<Card,
   return [`${verdict === "sign" ? "Signed" : "Answered"} ${where}`, "Nothing more to do here."];
 }
 /** What is said once before a card is cancelled that goes with what its person filled in to a form. */
-const GOES = "Press Cancel again to throw away what you filled in.";
+const GOES = "Press Cancel again to discard what you filled in.";
 
 /** The most letters of a name that stand on a key. */
 const MOST_ON_A_KEY = 20;

@@ -311,7 +311,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       case "fetching":
         return void form.ask(`Downloading CYFR ${page.newer}…`, "", [moving()], undefined, { closes: "Cancel", face: "update", above });
       case "installing":
-        return form.standsAs({ face: "update", above: () => above, below: () => [moving()] }, `Installing CYFR ${page.newer}…`, "CYFR restarts by itself.");
+        return form.standsAs({ face: "update", above: () => above, below: () => [moving()] }, `Installing CYFR ${page.newer}…`, "CYFR restarts automatically.");
       case "fetched":
         void form.ask(`Install CYFR ${page.newer}`, "Run this in a terminal. Then quit CYFR and open it again.", [el("p", { class: "link" }, page.command), more("The download was checked: it is what CYFR signed. The command asks for your password, since it installs CYFR for this whole computer.")], begins, { sends: "Copy", closes: "Close", onward: true, face: "update", above });
         // The page stands after it, since it says what to do with the command.

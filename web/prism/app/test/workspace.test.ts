@@ -129,11 +129,11 @@ test("where the host has no bar of its own the name of the CYFR brings up its pe
   const asked = ({ posted }: { posted: Json[] }) => posted.filter(({ t }) => t === "host").map(({ id: _id, ...more }) => more);
   const browser = await opened();
   browser.tells({ t: "sys_state", open: false, waiting: 2 });
-  assert.deepEqual([ways(browser), head(browser)], [[], ["HHome", "Live"]]);
+  assert.deepEqual([ways(browser), head(browser)], [[], ["HHome", "Connected"]]);
 
   const app = await opened(1200, {}, undefined, undefined, { bar: null });
   assert.deepEqual(ways(app).map((made) => made.textContent), ["HHome"]);
-  assert.deepEqual([head(app), ways(app)[0]?.getAttribute("aria-label")], [["HHome", "Live"], "Home, your CYFRs"]);
+  assert.deepEqual([head(app), ways(app)[0]?.getAttribute("aria-label")], [["HHome", "Connected"], "Home, your CYFRs"]);
   await app.press("HHome");
   assert.deepEqual(asked(app), [{ t: "host", act: "homes" }]);
   app.tells({ t: "sys_state", open: false, waiting: 1 });
@@ -474,7 +474,7 @@ test("a call that is handed back while its page is open is said there in place: 
   on.home("live", { refused: server });
   await on.turns();
   assert.deepEqual([on.heading(), typed.isConnected, line(on.body)], ["Automation", true, undefined]);
-  assert.ok(on.body.textContent.includes("Your change wasn’t made. It is kept at the top of Settings, Tool servers."));
+  assert.ok(on.body.textContent.includes("Your change wasn’t made. It is kept at the top of Settings → Tool servers."));
   await on.press("Settings");
   await on.press("Tool servers");
   assert.deepEqual([line(on.body), on.body.textContent.includes("It is kept at the top of")], [SAID.replace("Pushes", "search"), false]);
@@ -775,12 +775,12 @@ test("the declarative canvas goes read-only when the host says the home is lost 
   assert.equal(body.classed("home-name")[0]?.textContent, "Home");
   const banner = () => canvas.classed("cv-standing")[0]?.textContent;
   const readonly = () => canvas.classList.contains("cv-readonly");
-  assert.deepEqual([status.textContent, readonly(), banner()], ["Live", false, ""]);
-  assert.equal(status.getAttribute("title"), "Live · Home");
+  assert.deepEqual([status.textContent, readonly(), banner()], ["Connected", false, ""]);
+  assert.equal(status.getAttribute("title"), "Connected · Home");
   home("lost");
   // It may be of the very same version: what does not fit is said, and no version.
   home("mismatch");
-  assert.equal(status.textContent, "Not compatible");
+  assert.equal(status.textContent, "Another version");
   home("lost");
   assert.deepEqual([status.textContent, readonly(), banner()], ["Out of reach", true, "Out of reach. You see what was here last."]);
   home("live");
@@ -3852,7 +3852,7 @@ test("a notice of the thread that is open uncovers it where the list lies over i
 test("what is said of a change that waits on another page goes with the session it was made in", async () => {
   const on = await opened();
   composer(on).type("half a thought");
-  const says = () => on.body.classed("trouble").filter(({ textContent }) => textContent.includes("It is kept at the top of Settings, Tool servers.")).length;
+  const says = () => on.body.classed("trouble").filter(({ textContent }) => textContent.includes("It is kept at the top of Settings → Tool servers.")).length;
   on.home("live", { refused: { op: "toolserver.create", args: { server: "search", at: { url: { url: "https://mcp.example/mcp" } } }, why: "This CYFR is busy." } });
   await on.turns();
   assert.equal(says(), 1);

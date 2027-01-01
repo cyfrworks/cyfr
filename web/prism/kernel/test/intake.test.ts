@@ -534,9 +534,9 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   const message = "It was taken away when this computer locked.";
   const locked = { refusal: { class: "conflict", reason: "shown_no_more", message, stage: "surface" } } as const;
   for (const [op, args, title, says, keys] of [
-    ["channel.create", { label: "Backup script" }, "A token for “Backup script” was made", `${message} It can no longer be shown. End it under Settings → Chats, and make another.`, ["Close", "Make another"]],
+    ["channel.create", { label: "Backup script" }, "A token for “Backup script” was made", `${message} It can no longer be shown. Disconnect it under Settings → Chats, and make another.`, ["Close", "Make another"]],
     ["channel.pair", {}, "The pairing code can no longer be shown", `${message} Start again to get another.`, ["Close", "Start again"]],
-    ["invitation.create", { label: "Sam" }, "A link for “Sam” was made", `${message} Take it back under Settings → People, then make another.`, ["Close"]],
+    ["invitation.create", { label: "Sam" }, "A link for “Sam” was made", `${message} Cancel it under Settings → People, then make another.`, ["Close"]],
   ] as const) {
     forms.done({ op, args, idem: "k" }, locked);
     assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, title);
@@ -832,10 +832,10 @@ test("each field of a credential says what it holds it to, and what it means to 
   };
   assert.match(says("Hosts"), /^CYFR sends it only to these servers\./);
   assert.match(says("Paths"), /not \/v10\. Empty, or with \/ among them, means every path\./);
-  assert.match(says("Methods"), /GET reads, POST sends.* Name at least one\./);
+  assert.match(says("Request methods"), /GET reads, POST sends.* Name at least one\./);
   assert.match(says("Sent as"), /^Where in a request it goes\.$/);
-  assert.match(says("Provider"), /An entry that names this service uses its keys first\./);
-  for (const [kind, labels] of [["bundle", ["Provider"]], ["oauth", ["Hosts", "Paths", "Methods", "Scopes"]], ["oauth_client", ["Provider", "Client ID", "Sign-in address", "Token address"]]] as const) {
+  assert.match(says("Provider"), /A reagent that names this service uses its keys first\./);
+  for (const [kind, labels] of [["bundle", ["Provider"]], ["oauth", ["Hosts", "Paths", "Request methods", "Access it asks for"]], ["oauth_client", ["Provider", "Client ID", "Sign-in address", "Token address"]]] as const) {
     choose(kind);
     for (const label of labels) assert.notEqual(says(label), "", `${kind} ${label}`);
   }
@@ -843,7 +843,7 @@ test("each field of a credential says what it holds it to, and what it means to 
 
 test("each kind of credential is asked for what it is made of, and stored as that kind", async () => {
   const { key, intake } = await teller();
-  const goes = ["Hosts it may be sent to", "Paths, one on each line", "Methods", "Sent as, with {} for the secret"];
+  const goes = ["Hosts it may be sent to", "Paths, one on each line", "Request methods", "Sent as, with {} for the secret"];
   const shown = ["Provider (optional)", "Reagents and programs can read it, once you allow that on a card"];
   const nowhere = { destination: undefined, placement: undefined };
   type Form = ReturnType<typeof forms_>;
@@ -999,7 +999,7 @@ test("what its person leaves alone of a credential is asked for again exactly as
 
   const account = { kind: "oauth", provider: "example", destination: to([]), scopes: ["mail,read", "mail.send"] };
   assert.deepEqual((await sends(account, alone)).scopes, ["mail,read", "mail.send"]);
-  assert.deepEqual((await sends(account, ({ field }) => void (field("Scopes").value += " a,b"))).scopes, ["mail,read", "mail.send", "a,b"]);
+  assert.deepEqual((await sends(account, ({ field }) => void (field("Access it asks for").value += " a,b"))).scopes, ["mail,read", "mail.send", "a,b"]);
 
   const client = { id: "client-1", sign_in_url: "https://id.example/authorize", exchange_url: "https://id.example/oauth/token" };
   const wide = { ...to(["/oauth"]), hosts: ["*.example.com", "id.example"] };
@@ -1065,7 +1065,7 @@ test("what is refused before it is signed leaves what was typed, and what cannot
   choose("api_key");
   for (const [label, wrong, right, why] of [
     ["Hosts it may be sent to", "https://api.example.com", "api.example.com", "“Hosts it may be sent to”: write api.example.com, without https://."],
-    ["Methods", "SEND", "POST", "“Methods” takes one or more of GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS."],
+    ["Request methods", "SEND", "POST", "“Request methods” takes one or more of GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS."],
     ["Paths, one on each line", "v1", "/v1", "“Paths”: write the path after the host, such as /v1. It begins with / and has no ?, #, % or space."],
   ] as const) {
     for (const [other, value] of [["Secret", SECRET], ["Hosts it may be sent to", "api.example.com"], [label, wrong]] as const) field(other).value = value;
@@ -1107,7 +1107,7 @@ test("the form says what becomes of each kind, and of a key as its person marks 
   assert.equal((choose("chat"), says()), kept);
   // The tick is made from the methods, whoever wrote them: taken out of them by hand, it is gone.
   choose("registry");
-  const [tick, sent] = [field("It is a publishing key") as Json, field("Methods")];
+  const [tick, sent] = [field("It is a publishing key") as Json, field("Request methods")];
   tick.checked = true;
   field("It is a publishing key").dispatch("change");
   assert.deepEqual([sent.value, tick.checked], ["GET, HEAD, POST, PUT", true]);
@@ -1122,8 +1122,8 @@ test("the form says what becomes of each kind, and of a key as its person marks 
   for (const [kind, said] of [
     ["bundle", "Reagents and programs you allow on a card can read it, and send it anywhere they can connect to. CYFR sends it nowhere itself."],
     ["signing", "sends it nowhere"],
-    ["oauth", "CYFR uses that sign-in only at the hosts you name."],
-    ["oauth_client", "Everyone in this CYFR connects their accounts at this provider with it."],
+    ["oauth", "CYFR uses that sign-in only at the hosts you name. The card shows where its tokens are fetched."],
+    ["oauth_client", "Everyone on this CYFR connects their accounts at this provider with it."],
     ["oauth_client", "https://home.example/auth/oauth/callback"],
   ] as const) assert.ok((choose(kind), says()).includes(said), `${kind}: ${says()}`);
 });
@@ -1221,11 +1221,11 @@ test("an account is connected at a provider this CYFR has a client at: signed fo
   const { forms, dialog, home, store, left, submit, ops, field, labels, choose, answer, said, button } = forms_();
   const filled = forms.secret();
   choose("oauth");
-  assert.deepEqual(labels(), ["Name", "Kind", "Provider", "Hosts it may be sent to", "Paths, one on each line", "Methods", "Sent as, with {} for the secret", "Scopes, with a space between"]);
+  assert.deepEqual(labels(), ["Name", "Kind", "Provider", "Hosts it may be sent to", "Paths, one on each line", "Request methods", "Sent as, with {} for the secret", "Access it asks for, with a space between"]);
   assert.deepEqual(ops(), ["vault.providers"]);
   await answer({ ok: { providers: { providers: [{ provider: "example" }, { provider: "other.example" }], more: false } } });
   assert.deepEqual(field("Provider").elements.map((option) => option.textContent), ["example", "other.example"]);
-  [field("Name").value, field("Hosts").value, field("Scopes").value] = ["Mail", "Mail.example", "mail.read mail.send"];
+  [field("Name").value, field("Hosts").value, field("Access it asks for").value] = ["Mail", "Mail.example", "mail.read mail.send"];
   submit();
   const { op, args } = home.sent.at(-1) as Json;
   const { entry, ...rest } = args;
@@ -1276,7 +1276,7 @@ test("the share form offers what can be shared and with whom by what each is cal
   assert.deepEqual(dialog.querySelectorAll("li").map((one) => one.textContent), ["“Wide”, sent to api.openai.com"]);
   assert.match(dialog.textContent, /Limit it to a path such as \/v1 under Credentials first\./);
   assert.doesNotMatch(dialog.textContent, /Seen|Bot/);
-  assert.deepEqual(words("With"), [["person", "One person"], ["thread", "Everyone in a shared thread"], ["everyone", "Everyone in this CYFR"]]);
+  assert.deepEqual(words("With"), [["person", "One person"], ["thread", "Everyone in a shared thread"], ["everyone", "Everyone on this CYFR"]]);
   assert.deepEqual(words("Who"), [["", "Choose one"], [OTHER_PERSON, "@bob"]]);
   assert.doesNotMatch(dialog.textContent, /usr_|sth_|ent_/);
   // Nothing is chosen for its person, and nothing is sent until they chose: the browser asks for either.
