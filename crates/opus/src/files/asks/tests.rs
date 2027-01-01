@@ -6,11 +6,15 @@
 //! the files that they were asked about.
 
 use prima::CardId;
+use prima::digest::Digest;
 use sanctum::Caller;
 use sanctum::ops::system::Verdict;
 use sanctum::testing::by_device;
 use serde_json::{Value, json};
 
+use super::{Brings, Was, Writing};
+use crate::core::files::FilePath;
+use crate::files::KEEPS_CHANGING;
 use crate::files::home::{Home, live_home};
 
 const NOTES: (&str, &str) = ("Always allows", "Write anything under data/notes/");
@@ -225,25 +229,39 @@ async fn what_a_turn_writes_is_read_on_its_card_while_that_waits() {
     assert_eq!(home.shows(card).await, Value::Null);
 }
 
-/// What is compared is the very file that its person is asked about: where another is
-/// saved between the two, that is read and compared.
+/// A card shows a comparison with the very file that it is about: with another there as
+/// it is raised it says nothing, and that one is compared. What was held against no one
+/// file, and what is only added, is shown whatever is there.
 #[tokio::test]
-async fn a_file_saved_while_it_is_compared_is_compared_as_it_was_saved() {
-    let (home, turn) = turn().await;
-    let at = "data/notes/a.md";
-    home.puts(home.sender, at, b"call Tomas\n").await;
-    // There is room to be found between the two.
-    let waits = home.rooms.holds_next();
-    let meanwhile = async {
-        waits.came.await.unwrap();
-        home.puts(home.sender, at, b"call Sam\n").await;
-        waits.go.send(()).unwrap();
-    };
-    let over = writes(at, "call Ann\n");
-    let (card, ()) = tokio::join!(home.is_asked(&turn, "file.write", over), meanwhile);
-    let part = |is: &str, text: &str| json!({ "is": is, "text": text });
-    let changes = [part("gone", "call Sam"), part("new", "call Ann")];
-    assert_eq!(home.shows(card).await, json!({ "parts": changes }));
+async fn a_comparison_is_shown_of_the_very_file_alone() {
+    let (home, _) = turn().await;
+    let (at, given) = ("data/notes/a.md", &b"its own\n"[..]);
+    home.puts(home.sender, at, b"theirs\n").await;
+    let over = |was: &Was| Brings::over(given, was);
+    for (brings, is_shown) in [
+        (over(&Was::held(1, b"theirs\n".to_vec())), true),
+        (over(&Was::held(2, b"theirs\n".to_vec())), false),
+        (over(&Was::NOTHING), false),
+        (over(&Was::CHANGING), true),
+        (Brings::added(given, true), true),
+    ] {
+        let asks = Writing {
+            path: FilePath::parse(at).unwrap(),
+            digest: Digest::of(given),
+            size: given.len() as u64,
+            is_behind: false,
+        };
+        let about = home.rows(home.sender, move |rows| {
+            let about = asks.about(rows, None, Digest::of(given), Some(&brings))?;
+            Ok(about.is_some())
+        });
+        let shown = if is_shown {
+            Ok(true)
+        } else {
+            Err(KEEPS_CHANGING)
+        };
+        assert_eq!(about.await, shown);
+    }
 }
 
 /// A write that is allowed is made over a file that somebody saves meanwhile: nothing
