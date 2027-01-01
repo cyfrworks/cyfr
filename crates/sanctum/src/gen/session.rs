@@ -54,6 +54,7 @@ pub mod session {
             resource: None,
             labels: &[("session", "Session")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "End the session you are in, as by signing out of this CYFR here.",
             args_schema: None,
@@ -127,6 +128,7 @@ pub mod session {
             resource: None,
             labels: &[],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Where you are signed in, and your devices here.",
             args_schema: None,
@@ -189,6 +191,7 @@ pub mod session {
             resource: None,
             labels: &[],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Lock the session a device of yours unlocked.",
             args_schema: None,
@@ -258,12 +261,13 @@ pub mod session {
             }),
             labels: &[("session", "Where")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Sign out another place where you are signed in.",
             args_schema: None,
             title: "Sign out there",
             sentence: Some(
-                "This CYFR closes there. A paired device signs in again by itself until you remove it under Devices, and a browser can with a passkey.",
+                "You are signed out there. A device you let in signs in again automatically until you remove it under Settings → Devices, and a browser can sign in again with a passkey.",
             ),
         };
         type Args = SessionRevokeArgs;
@@ -324,12 +328,13 @@ pub mod session {
             resource: None,
             labels: &[],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Sign out everywhere but here.",
             args_schema: None,
             title: "Sign out everywhere else",
             sentence: Some(
-                "This CYFR closes everywhere but here. A paired device signs in again by itself until you remove it under Devices, and a browser can with a passkey.",
+                "You are signed out everywhere but here. A device you let in signs in again automatically until you remove it under Settings → Devices, and a browser can sign in again with a passkey.",
             ),
         };
         type Args = SessionRevokeOthersArgs;
@@ -402,6 +407,7 @@ pub mod session {
             resource: None,
             labels: &[],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Open a session in the browser beside a device of yours.",
             args_schema: None,
@@ -469,6 +475,7 @@ pub mod session {
             resource: None,
             labels: &[],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Whose session this is, by their account.",
             args_schema: None,
@@ -481,7 +488,7 @@ pub mod session {
             None
         }
     }
-    /// That where you are signed in is not as it was.
+    /// Says when the places where you are signed in have changed.
     pub struct SessionChanges;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -739,7 +746,7 @@ pub mod session {
             &self,
             call: ::sanctum::Admitted<SessionWhose>,
         ) -> ::prima::task::BoxFuture<'_, Result<SessionWhoseAnswer, ::prima::Refusal>>;
-        /// That where you are signed in is not as it was.
+        /// Says when the places where you are signed in have changed.
         fn changes(
             &self,
             grant: ::sanctum::Grant<SessionChanges>,

@@ -10,7 +10,7 @@ import { el } from "./dom.ts";
 import type { People } from "./people.ts";
 
 /** What their Aqua lacks before it has a key. */
-export const KEYLESS = "Add a model key so your Aqua can reply, or choose another model under Your Aqua.";
+export const KEYLESS = "Add an API key so your Aqua can reply, or choose another model under Your Aqua.";
 
 /** Greets its person by the name that everyone here reads, once the home has one. */
 export function greeting(people: People): HTMLElement {

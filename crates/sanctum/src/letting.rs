@@ -47,7 +47,7 @@ const TOLD_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 const ASKED_ANEW: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("let_in_over"),
-    "That took too long, or was asked again meanwhile. Confirm with your passkey once more.",
+    "That took too long, or was asked again in the meantime. Confirm with your passkey again.",
 );
 
 /// What devices asked for, and nobody answered yet: the last request of each.
@@ -234,8 +234,9 @@ fn tells(
             true,
         ),
         fact(
-            "Was it not you?",
-            "Remove it here, and take the passkey that was used off your account.".to_owned(),
+            "If it wasn't you",
+            "Remove the device here, and remove the passkey that was used from your account."
+                .to_owned(),
             false,
         ),
     ];

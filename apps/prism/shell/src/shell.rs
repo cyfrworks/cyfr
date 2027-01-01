@@ -52,16 +52,16 @@ const DIRECTORY: &str = "https://cyfr.run";
 
 /// What the person is told as what the host asks can be shown no more: beside
 /// the application, and where there is no window at all.
-const GIVEN_UP: &str = "CYFR’s own window stopped again and again on this computer. \
-     Nothing was answered for you.\n\nTry again, or open your CYFR in a browser.";
-const NO_WINDOW: &str = "CYFR cannot keep a window open on this computer, and closes.\n\n\
-     Start it again, or open your CYFR in a browser.";
+const GIVEN_UP: &str = "CYFR’s own window keeps stopping on this computer. \
+     Nothing was answered for you.\n\nTry again, or open this CYFR in a browser.";
+const NO_WINDOW: &str = "CYFR can’t keep a window open on this computer, so it will close.\n\n\
+     Start it again, or open this CYFR in a browser.";
 /// The same, where the engine was not told what no page may do.
 const NOT_SHUT_IN: &str = if cfg!(windows) {
-    "CYFR cannot shut its pages in safely with the Microsoft Edge WebView2 on this computer, \
-     and closes."
+    "CYFR can’t run its pages safely with the Microsoft Edge WebView2 on this computer, \
+     so it will close."
 } else {
-    "CYFR cannot shut its pages in safely on this version of macOS, and closes."
+    "CYFR can’t run its pages safely on this version of macOS, so it will close."
 };
 
 /// The most a call waits for its WebView to be told which it is.
@@ -441,7 +441,7 @@ impl Shell {
                 let why = if self.is_not_shut_in.load(Ordering::Acquire) {
                     format!(
                         "{NOT_SHUT_IN}\n\nA newer CYFR may be able to:\n{RELEASES}\n\n\
-                         Until then, open your CYFR in a browser."
+                         Until then, open this CYFR in a browser."
                     )
                 } else {
                     NO_WINDOW.to_owned()

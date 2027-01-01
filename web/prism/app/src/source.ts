@@ -23,14 +23,14 @@ type Source = NonNullable<Inspected["source"]>;
 const ASKED_EVERY = 3000;
 const goesOn = ({ state }: Build) => state === "queued" || state === "running";
 /** How a build that goes on, or was built, stands for whoever closed the form it was ordered from. */
-const ENDED: Partial<Record<Build["state"], string>> = { queued: "The build is waiting for its turn.", running: "The build is under way.", built: "It is built." };
+const ENDED: Partial<Record<Build["state"], string>> = { queued: "The build is waiting for its turn.", running: "The build is running.", built: "It is built." };
 const STATES: Record<Build["state"], string> = { queued: "Waiting for the builder", running: "Building", built: "Built", refused: BUILT_NOTHING.other };
 const stands = ({ state, reason }: Build) => (state === "refused" && reason ? BUILT_NOTHING[reason] : STATES[state]);
 
 /** What a file is saved for, said to whoever writes it. */
-const SAVED = "Nothing runs by this until you build it and use that version.";
+const SAVED = "Nothing runs this until you build it and use that version.";
 /** What became of what was typed where a file is another by now. */
-const KEPT = "Nothing was written, and what you wrote is still here.";
+const KEPT = "Nothing was saved, and what you wrote is still here.";
 
 /** A file of the source of `entry`, as whatever writes it is told from what writes another. */
 export const fileOf = (entry: string, path: string) => `${entry} ${path}`;
@@ -52,7 +52,7 @@ export async function write({ kernel }: Ground, page: Page, entry: string, files
     const answer = await page.does(() => kernel.call("source.write", { entry, at: seen, path, content: { text } }));
     if (!answer) return false;
     if (!("written" in answer)) {
-      page.say("Its source was changed meanwhile. Look at what it holds now.");
+      page.say("Its source changed in the meantime. Check what it has now.");
       return false;
     }
     seen = answer.written.revision;
@@ -62,7 +62,7 @@ export async function write({ kernel }: Ground, page: Page, entry: string, files
 
 /** One reagent that is built in, as a row names it. */
 function exactly({ entry, version }: Record<string, string>): string {
-  if (!version) throw new Missing(`Which version of ${entry} is built in has to be chosen.`);
+  if (!version) throw new Missing(`Choose which version of ${entry} is built in.`);
   return `${entry}:${version}`;
 }
 
@@ -186,7 +186,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
   /** Whether what is open has to be saved or given up first, which is said there. */
   function isInTheWay(): boolean {
     if (!edited || !isUnsaved()) return false;
-    page.say(`What you typed in ${quoted(edited.called)} is not saved. Save it or cancel it first.`);
+    page.say(`What you typed in ${quoted(edited.called)} isn’t saved. Save it or cancel it first.`);
     focuses(edited.area);
     return true;
   }
@@ -200,7 +200,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
     const file = await page.does(() => whole(pieceOf(path), isWanted), "It changed while it was read. Open it again.", (sentence) => void (isWanted() && page.say(sentence)));
     if (!file || !isWanted()) return;
     const text = file.bytes && textOf(file.bytes, true);
-    if (text === undefined) return page.say(file.bytes ? "That file is not text." : "That file is too long to edit here.");
+    if (text === undefined) return page.say(file.bytes ? "That file isn’t text." : "That file is too long to edit here.");
     // It may have been typed in while this one was read.
     if (isInTheWay()) return;
     const { area } = opens({ path, called, text, revision: file.revision }, from);
@@ -253,8 +253,8 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
     const now = await there({
       piece: pieceOf(path),
       says,
-      send: "Write it all the same",
-      unshown: (why) => ({ shown: [el("p", {}, `${why}, so it is not written over from here. Give yours another name, or remove that one first.`)] }),
+      send: "Write it anyway",
+      unshown: (why) => ({ shown: [el("p", {}, `${why}, so it can’t be overwritten from here. Give yours another name, or remove that one first.`)] }),
     });
     return now ?? { revision: held?.source?.revision ?? 0 };
   }
@@ -268,7 +268,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
     SAVED,
     {
       of: ({ path }) => fileOf(own, path ?? ""),
-      over: { there: ({ path }) => stoodAt(path, (size) => `There is a ${path} in this source already, ${bytes(size)}. Nothing was written, and what you filled in is still here.`), looksFirst: true },
+      over: { there: ({ path }) => stoodAt(path, (size) => `This source already has ${path}, ${bytes(size)}. Nothing was saved, and what you filled in is still here.`), looksFirst: true },
     },
   );
 
@@ -293,7 +293,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
     if (!was) return;
     unsaved.get(kernel)?.delete(own);
     const says = (form: Form) => {
-      const note = el("p", { class: "quiet", role: "status" }, "You typed this before. It is not saved.");
+      const note = el("p", { class: "quiet", role: "status" }, "You typed this before. It isn’t saved.");
       form.querySelector(".form-panel")?.prepend(note);
       form.addEventListener("toggle", () => void (form.hasAttribute("open") || note.remove()));
       form.setAttribute("open", "");
@@ -334,7 +334,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
             both.disabled = isBuiltNext = false;
             if (edited === at) {
               // Its own form says why, and shows what is there where that is the reason.
-              unsaved.textContent = `${quoted(at.called)} could not be saved. Why is said where you edit it.`;
+              unsaved.textContent = `${quoted(at.called)} couldn’t be saved. The reason is shown where you edit it.`;
               return at.form.scrollIntoView({ block: "nearest" });
             }
             // Its files are listed as they are now, whatever comes of the build.
@@ -344,9 +344,9 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
             await compile.send(`${quoted(at.called)} is saved.`);
             compile.scrollIntoView({ block: "nearest" });
           }, { class: "send" });
-          return { revision: 0, now: { says: `What you typed in ${quoted(at.called)} is not saved, and a build is of what is saved.`, shown: [unsaved, both] } };
+          return { revision: 0, now: { says: `What you typed in ${quoted(at.called)} isn’t saved, and a build uses only what is saved.`, shown: [unsaved, both] } };
         },
-        refused: (reason) => (reason === "version_exists" && latest !== undefined ? `This version is stored already. Give cyfr-manifest.json one that is not, such as ${raised(latest)}, and build again.` : undefined),
+        refused: (reason) => (reason === "version_exists" && latest !== undefined ? `This version already exists. Give cyfr-manifest.json a new one, such as ${raised(latest)}, and build again.` : undefined),
       },
     },
   );
@@ -355,8 +355,8 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
     const answer = await page.does(() => kernel.call("build.validate", { entry: own }));
     if (!answer) return;
     if ("invalid" in answer) return page.say(answer.invalid.message);
-    const unsaved = edited && isUnsaved() ? ` What you typed in ${quoted(edited.called)} is not saved, and is not in it.` : "";
-    page.feedback(`cyfr-manifest.json and the names in it are in order, for ${answer.valid.entry}. Only a build shows whether the code is right.${unsaved}`);
+    const unsaved = edited && isUnsaved() ? ` What you typed in ${quoted(edited.called)} isn’t saved, and wasn’t checked.` : "";
+    page.feedback(`cyfr-manifest.json and the names in it are in order, for ${answer.valid.entry}. Only a build shows whether the code works.${unsaved}`);
   });
 
   /** Its files, and what can be done with them. */
@@ -396,11 +396,11 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
       const now = await page.does(() => find(ground, entry));
       if (now?.source) {
         await again();
-        page.feedback("It has a source already: this is it.");
+        page.feedback("It already has a source: this is it.");
       } else if (now && (await write(ground, page, entry, starter(entry, latest && raised(latest)), 0))) await again();
       begin.disabled = false;
     });
-    return part("Source", el("p", { class: "quiet" }, "It has no source here. What you write is built into a new version, and the ones that are stored stay as they are."), !entry.startsWith("t:") && el("div", { class: "acts" }, begin), open, add);
+    return part("Source", el("p", { class: "quiet" }, "It has no source here. What you write builds a new version, and the versions you have stay as they are."), !entry.startsWith("t:") && el("div", { class: "acts" }, begin), open, add);
   }
 
   const logged = el("pre", { class: "log", hidden: "" });
@@ -417,7 +417,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
       said.push(answer.log.text);
       from = answer.log.next;
     }
-    logged.textContent = said.join("") || "It said nothing.";
+    logged.textContent = said.join("") || "The log is empty.";
     logged.hidden = false;
   }
 

@@ -155,7 +155,7 @@ async function main(browser) {
       return;
     }
     const place = await formOf(app(page), "Choose where a namespace comes from");
-    await fills(place, { Namespace: "proof", Registry: REGISTRY, "Public key that has to have signed it, if any": signer });
+    await fills(place, { Namespace: "proof", Registry: REGISTRY, "Signing key (public), if its entries must be signed": signer });
     if (pictured) await pictures(page, pictured);
     await presses(place, "Choose where a namespace comes from");
     // The form closes once the home has it: a namespace that was held to another key reads the same before and after.
@@ -242,9 +242,9 @@ async function main(browser) {
     const row = app(page).locator(".row").filter({ hasText: `r:local.${name}` }).first();
     await row.waitFor({ timeout: 30_000 });
     await presses(row, "Details");
-    const copy = await formOf(app(page), "Make your own");
+    const copy = await formOf(app(page), "Make your own copy");
     await fills(copy, { Yours: `r:proof.${name}` });
-    await presses(copy, "Make your own");
+    await presses(copy, "Make your own copy");
     await keyOf(app(page), "Publish this").waitFor({ timeout: 30_000 });
     return (await app(page).locator("h1").first().innerText()).trim();
   };
@@ -298,12 +298,12 @@ async function main(browser) {
   await signature.waitFor({ timeout: 30_000 });
   const lines = (await app(page).locator(".code pre").innerText()).trim();
   // It says where the tool comes from and how its key is made, for whoever has neither.
-  assert.match(await app(page).locator(".signing").innerText(), /cosign comes from sigstore\.dev, and cosign generate-key-pair makes cosign\.key, and cosign\.pub for whoever holds this namespace to it\./);
+  assert.match(await app(page).locator(".signing").innerText(), /cosign comes from sigstore\.dev, and cosign generate-key-pair makes cosign\.key, and cosign\.pub, the signing key you give the namespace in Settings → Registries\./);
   await pictures(page, "signing-step");
   const { bundle } = await ask({ op: "sign", lines });
   await signature.fill(bundle);
   const sealed = await publishes("signed");
-  assert.match(sealed.says, /as sha256:[0-9a-f]{64}, with what you pasted as its signature, which is checked before anything is sent\./);
+  assert.match(sealed.says, /as sha256:[0-9a-f]{64}, with the signature you pasted, which is checked before anything is sent\./);
   assert.ok(sealed.shown.includes("Signed yes"), sealed.shown);
   assert.equal(sealed.ended[0], "Published, signed");
   assert.equal(await released("openai", versionOf(sealed)), /as (sha256:[0-9a-f]{64})/.exec(sealed.says)[1]);
@@ -338,14 +338,14 @@ async function main(browser) {
   await holds(there, others);
   const forged = await gets("openai", versionOf(sealed));
   assert.equal(forged.has, false, forged.says);
-  assert.match(forged.says, /This is not signed by the key its namespace is held to, and was not kept\./);
+  assert.match(forged.says, /This isn’t signed by its namespace’s key, so it wasn’t kept\./);
   // Held to the publisher's key: the signed release is let in, and the unsigned one is not.
   await holds(there, signer);
   const verified = await gets("openai", versionOf(sealed));
   assert.equal(verified.has, true, verified.says);
   const unsigned = await gets("http", versionOf(plain));
   assert.equal(unsigned.has, false, unsigned.says);
-  assert.match(unsigned.says, /This is not signed, and its namespace is held to a key\./);
+  assert.match(unsigned.says, /This isn’t signed, and its namespace requires a signature\./);
   await pictures(there, "pull-refused");
   // Held to no key, it gets what is public.
   await holds(there, undefined);
@@ -372,9 +372,9 @@ async function main(browser) {
   await holds(page, undefined);
   await copies("openrouter");
   const late = await publishes("ended");
-  assert.equal(late.ended[0], "That was not done", late.ended[1]);
+  assert.equal(late.ended[0], "That wasn’t done", late.ended[1]);
   // The refusal of a key that is no more, and of nothing else that keeps a release from going out.
-  assert.match(late.ended[1], /^The registry did not let this credential publish this here\. A publishing key is for one namespace and may have been ended/);
+  assert.match(late.ended[1], /^The registry didn't allow this credential to publish here\. A publishing key is for one namespace and may have been revoked/);
   assert.equal(await released("openrouter", versionOf(late)), 404);
   step(`end: the key is ended at /account/publishing, and the next publication is refused: ${JSON.stringify(late.ended[1])}`);
 }

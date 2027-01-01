@@ -34,12 +34,13 @@ use crate::ops::{ProgramOutput, ProgramSession};
 const NOT_TYPED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("program_input_invalid"),
-    "Nothing can be typed there so: it is base64 of 1 to 65,536 bytes.",
+    "That can't be typed there: it has to be base64 of 1 to 65,536 bytes.",
 );
 const WORDS: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("program_arguments_invalid"),
-    "A word after a program's command holds no character that is not shown, and none goes with its sign-in.",
+    "The arguments after a program's command can't have invisible characters, and a sign-in \
+     takes none.",
 );
 
 /// What came of one act at a terminal.

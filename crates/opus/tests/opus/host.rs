@@ -1167,7 +1167,7 @@ async fn nothing_is_looked_up_for_a_credential_before_its_person_allows_it() {
 /// number is decided anew once there is room.
 #[tokio::test]
 async fn a_share_that_is_used_up_is_said_to_be_so_and_is_nobodys_no() {
-    const SAYS: &str = "This was used as often as its owner allows in a day.";
+    const SAYS: &str = "This was already used as often as its owner allows per day.";
     let used_up = || {
         let why = prima::Refusal::new(Class::RateLimited, sanctum::SHARE_USED_UP, SAYS);
         LineAnswer::Refuse(why)

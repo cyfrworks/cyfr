@@ -143,7 +143,7 @@ export function written(log: HTMLElement): { element: HTMLElement; write(text: s
     adds(text);
     trims();
     if (follows) ends();
-    else back.textContent = "There is more. To the end";
+    else back.textContent = "More below. To the end";
   }
 
   return {

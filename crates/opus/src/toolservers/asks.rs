@@ -47,7 +47,7 @@ const LOOKED_FOR_EVERY: Duration = Duration::from_secs(60);
 const GONE: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("server_changed"),
-    "The server was changed meanwhile.",
+    "The server was changed in the meantime.",
 );
 
 /// What `why`, which a server at `at` was found to fail by, is to its person:

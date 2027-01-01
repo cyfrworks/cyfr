@@ -47,7 +47,8 @@ const NO_FUNCTIONS: Refusal = Refusal::new(
 const NO_FILES: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("no_files"),
-    "Only a scroll's version has files to read. Name the entry without a version for its source.",
+    "Only a version of a scroll has files to read. For the source, name the entry without a \
+     version.",
 );
 const NOT_IN_IT: Refusal = Refusal::new(
     Class::NotFound,
@@ -57,17 +58,17 @@ const NOT_IN_IT: Refusal = Refusal::new(
 const NO_DIGEST: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("digest_missing"),
-    "Name the files that what came before was of, by the digest it answered.",
+    "To read on, give the digest that came with the part before.",
 );
 const ANOTHER: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("version_replaced"),
-    "This version was removed and made again. Read it from its start.",
+    "This version was removed and created again. Read it from the start.",
 );
 const NO_PIECE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("piece_invalid"),
-    "Nothing is read from there. Read on from what the piece before named.",
+    "You can't read from there. Continue from the point the last piece gave.",
 );
 const NO_BUILD: Refusal = Refusal::new(
     Class::NotFound,
@@ -700,7 +701,7 @@ impl BuildHandlers for Compendium {
         const NOTHING_BUILDS: Refusal = Refusal::new(
             Class::Unavailable,
             Reason::new("builds_unavailable"),
-            "Nothing builds just now.",
+            "Nothing can be built right now. Try again in a moment.",
         );
         Box::pin(async move {
             let whose = self

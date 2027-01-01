@@ -140,15 +140,21 @@ pub(super) fn as_signed(
     way: Option<Way>,
     definition: &Definition,
 ) -> Result<Option<cards::Program>, StoreError> {
-    let shown = definition.shown().map(|(entry, named)| {
-        let named = named.map(str::to_owned);
-        cards::EntryField { entry, named }
+    let shown = definition.shown().map(|(variable, entry, named)| {
+        let (variable, named) = (variable.to_owned(), named.map(str::to_owned));
+        cards::EntryField {
+            variable,
+            entry,
+            named,
+        }
     });
     let environment: Vec<_> = shown.collect();
     let keys = definition.keys.iter().map(|key| cards::ProgramKey {
+        provider: key.provider.said(),
         entry: key.entry,
         url: key.url.clone(),
         placement: key.provider.placed(),
+        asks: key.provider.asks(),
     });
     let keys: Vec<_> = keys.collect();
     if environment.is_empty() && keys.is_empty() {

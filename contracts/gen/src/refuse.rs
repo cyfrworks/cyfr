@@ -135,7 +135,7 @@ const UNSEATED: &str =
 /// Why two threads are refused, wherever the second is held.
 const TWO_THREADS: &str = "a call reaches one thread, and its arguments name more than one";
 
-const OF_OPERATIONS: [Rule<Operation>; 41] = [
+const OF_OPERATIONS: [Rule<Operation>; 42] = [
     // Its person would find out once it is done: they are asked each time,
     // and nothing they said before is taken for a yes.
     (
@@ -291,7 +291,7 @@ const OF_OPERATIONS: [Rule<Operation>; 41] = [
             let named = op.resource.as_ref().and_then(|(arg, _)| op.args.field(arg));
             named.is_some_and(|field| {
                 let kind = family.resolved(&field.kind);
-                !matches!(kind, Type::Text { .. } | Type::Enum(_))
+                !matches!(kind, Type::Text { .. } | Type::Enum { .. })
             })
         },
     ),
@@ -309,6 +309,13 @@ const OF_OPERATIONS: [Rule<Operation>; 41] = [
             let labels = &op.words.labels;
             let mut whole = labels.keys().filter_map(|name| name.split_once('.'));
             whole.any(|(argument, _)| !labels.contains_key(argument))
+        },
+    ),
+    (
+        "a person signs for a value that has no x-words: they would be shown its code",
+        |family, op| {
+            let mut shown = family.worded(op).into_iter();
+            op.fresh.is_some() && shown.any(|(_, words)| words.is_empty())
         },
     ),
     // A card says an argument itself or whether it came, and never both. What
@@ -861,7 +868,7 @@ fn threads_within(family: &Family, kind: &Type, listed: bool) -> usize {
         }
         Type::Ref(_)
         | Type::Text { .. }
-        | Type::Enum(_)
+        | Type::Enum { .. }
         | Type::Integer { .. }
         | Type::Boolean
         | Type::Document { .. } => 0,
@@ -902,7 +909,7 @@ fn is_member(family: &Family, args: &Object, path: &str) -> bool {
             }
             Type::Ref(_)
             | Type::Text { .. }
-            | Type::Enum(_)
+            | Type::Enum { .. }
             | Type::Integer { .. }
             | Type::Boolean
             | Type::List { .. }
@@ -939,7 +946,7 @@ fn holds(family: &Family, path: &str, kind: &Type, found: &dyn Fn(&str, &Type) -
             Type::OneOf(cases) => cases.iter().any(|(name, kind)| within(name, kind)),
             Type::Ref(_)
             | Type::Text { .. }
-            | Type::Enum(_)
+            | Type::Enum { .. }
             | Type::Integer { .. }
             | Type::Boolean
             | Type::Document { .. } => false,
@@ -1000,7 +1007,11 @@ fn of_type(kind: &Type) -> Vec<&'static str> {
         }
         Type::Object(object) => of_object(object),
         Type::OneOf(cases) => cases.iter().flat_map(|(_, kind)| of_type(kind)).collect(),
-        Type::Ref(_) | Type::Enum(_) | Type::Boolean | Type::Document { .. } => Vec::new(),
+        Type::Enum { values, words } => unless([(
+            !words.is_empty() && !words.keys().eq(BTreeSet::from_iter(values)),
+            "x-words are not for each of its values and no other",
+        )]),
+        Type::Ref(_) | Type::Boolean | Type::Document { .. } => Vec::new(),
     }
 }
 

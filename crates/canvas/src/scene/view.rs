@@ -6,7 +6,6 @@
 use std::collections::BTreeSet;
 
 use prima::canvas::NodeId;
-use serde_json::Value as Json;
 
 use crate::ops::canvas::{
     self as wire, Kind, MeasureAlong, NodeView, NodeViewActed, Outlined, OutlinedKind, Placed,
@@ -260,11 +259,6 @@ fn root(of: i128) -> i128 {
         }
     }
     low
-}
-
-/// Every property of `node` as the disclosure of a batch shows it.
-pub(crate) fn props_as_json(node: &Node) -> Json {
-    Json::Object(node.props().clone())
 }
 
 #[cfg(test)]

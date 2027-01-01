@@ -73,7 +73,7 @@ const STOPPED: Refusal = Refusal::new(
 const SILENT: Refusal = Refusal::new(
     Class::Timeout,
     Reason::new("tool_server_program_silent"),
-    "The program did not answer in time.",
+    "The program didn't respond in time.",
 );
 const STARTING: Refusal = Refusal::new(
     Class::Timeout,
@@ -83,7 +83,7 @@ const STARTING: Refusal = Refusal::new(
 const NOT_ONE: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("tool_server_program_not_found"),
-    "You have no program of this name that is a server of tools.",
+    "You have no program with this name that is a tool server.",
 );
 
 type Answer = Result<Value, Fault>;
@@ -171,7 +171,7 @@ fn turned_down(line: &[u8]) -> Option<String> {
     let code = json::read(METHOD_NOT_FOUND.to_string().as_bytes()).ok()?;
     let error = object([
         ("code", code),
-        ("message", "CYFR does not do this for a server.".into()),
+        ("message", "CYFR doesn't do this for a tool server.".into()),
     ]);
     Some(json::write(&object([
         ("jsonrpc", "2.0".into()),

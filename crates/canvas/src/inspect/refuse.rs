@@ -64,45 +64,52 @@ macro_rules! bounds {
 }
 
 refusals! {
-    UNKNOWN, "asset_unknown", "That file is not a model or a picture a canvas takes.";
+    UNKNOWN, "asset_unknown", "A canvas can't show this type of file. It takes 3D models and \
+        pictures.";
 
-    CONTAINER, "asset_container_broken", "This model's file is cut short or put together wrong.";
-    VERSION, "asset_version_unknown", "This model is not glTF 2.0.";
-    UNREADABLE, "asset_description_unreadable", "This model's description cannot be read.";
-    TWICE, "asset_member_twice", "This model's description gives one member twice.";
-    MALFORMED, "asset_malformed", "This model is not put together as glTF says.";
-    ELSEWHERE, "asset_data_elsewhere", "This model names data outside its own file.";
-    BEYOND, "asset_data_beyond", "This model names data past the end of what its file holds.";
-    NEEDS, "asset_extension_needed", "This model needs a glTF extension that is not drawn here. Compressed and quantized geometry need one.";
+    CONTAINER, "asset_container_broken", "This model's file is cut off or damaged.";
+    VERSION, "asset_version_unknown", "This model isn't glTF 2.0.";
+    UNREADABLE, "asset_description_unreadable", "This model's description couldn't be read.";
+    TWICE, "asset_member_twice", "This model's description has the same field twice.";
+    MALFORMED, "asset_malformed", "This model doesn't follow the glTF format.";
+    ELSEWHERE, "asset_data_elsewhere", "This model refers to data outside its own file.";
+    BEYOND, "asset_data_beyond", "This model refers to data past the end of its file.";
+    NEEDS, "asset_extension_needed", "This model needs a glTF extension that CYFR doesn't \
+        support, such as compressed or quantized geometry.";
     EXTENSION, "asset_extension_broken", "One of this model's extensions breaks its own rules.";
-    INDEX, "asset_index_beyond", "This model names a point or a joint it does not have.";
-    ENDLESS, "asset_number_endless", "This model holds a number that is not finite.";
-    TREE, "asset_not_a_tree", "This model's parts are not a tree.";
-    WIDE, "asset_too_wide", "A model reaches at most 10 km from its middle.";
+    INDEX, "asset_index_beyond", "This model refers to a point or a joint it doesn't have.";
+    ENDLESS, "asset_number_endless", "This model has a number that isn't finite.";
+    TREE, "asset_not_a_tree", "This model's parts don't form a tree.";
+    WIDE, "asset_too_wide", "A model can reach at most 10 km from its center.";
 
-    PICTURE, "asset_picture_unreadable", "This picture does not say what it is or how large.";
-    TEXTURE, "asset_texture_broken", "This texture's file is cut short or put together wrong.";
-    FLAT, "asset_texture_not_flat", "A texture is one flat picture.";
-    EDGES, "asset_texture_edges", "A texture's edges are multiples of 4 pixels.";
+    PICTURE, "asset_picture_unreadable", "This picture doesn't say its format or size.";
+    TEXTURE, "asset_texture_broken", "This texture's file is cut off or damaged.";
+    FLAT, "asset_texture_not_flat", "A texture has to be one flat picture.";
+    EDGES, "asset_texture_edges", "A texture's sides have to be multiples of 4 pixels.";
     LEVELS, "asset_texture_levels", "A texture has 1 to 13 levels, and no more than its longer edge can have.";
-    ENCODING, "asset_texture_encoding", "A texture is ETC1S under BasisLZ, or UASTC, plain or under Zstandard.";
-    LEVEL_SIZE, "asset_texture_level_size", "This texture's levels are not of the size its edges give.";
-    TURNED, "asset_texture_turned", "A texture begins at its top left.";
-    SWAPPED, "asset_texture_swapped", "A texture's channels are red, green, blue and alpha, in that order.";
+    ENCODING, "asset_texture_encoding", "A texture has to be ETC1S with BasisLZ, or UASTC, \
+        plain or with Zstandard.";
+    LEVEL_SIZE, "asset_texture_level_size", "This texture's levels don't match its size.";
+    TURNED, "asset_texture_turned", "A texture has to start at its top left.";
+    SWAPPED, "asset_texture_swapped", "A texture's channels have to be red, green, blue and \
+        alpha, in that order.";
 }
 
 const MIB: u64 = 1024 * 1024;
 
 bounds! {
-    BYTES, 20_000_000, "asset_bytes", "A model or a picture is at most 20 MB.";
-    EDGE, 4_096, "asset_picture_edge", "A picture is at most 4,096 pixels on each edge.";
-    TEXTURE_BYTES, 192 * MIB, "asset_texture_memory", "A model's pictures take at most 192 MiB once they are decoded, each as often as it is read another way.";
-    GEOMETRY_BYTES, 96 * MIB, "asset_geometry_memory", "A model's geometry takes at most 96 MiB, its shapes at 16 bytes for each point they move or turn.";
+    BYTES, 20_000_000, "asset_bytes", "A model or a picture can have at most 20 MB.";
+    EDGE, 4_096, "asset_picture_edge", "A picture can have at most 4,096 pixels on each side.";
+    TEXTURE_BYTES, 192 * MIB, "asset_texture_memory", "A model's pictures can take at most 192 \
+        MiB once decoded, each counted as often as it is used in a different way.";
+    GEOMETRY_BYTES, 96 * MIB, "asset_geometry_memory", "A model's geometry can take at most 96 \
+        MiB, with 16 bytes for each point its shapes move or turn.";
     DRAW, 1_000_000, "asset_drawn", "A model can draw at most 500,000 triangles or 1,000,000 points or line indices. Triangles count twice toward the combined limit.";
     VERTICES, 1_000_000, "asset_vertices", "Reduce this model to at most 1,000,000 vertices.";
     NODES, 4_096, "asset_nodes", "A model has at most 4,096 nodes.";
     JOINTS, 256, "asset_joints", "A model's skin has at most 256 joints.";
-    NAMES, 256 * 1024, "asset_names_long", "What a model calls its parts and its movements is at most 256 KiB together.";
+    NAMES, 256 * 1024, "asset_names_long", "The names of a model's parts and movements can have \
+        at most 256 KiB together.";
     PLAYS, 64, "asset_movements", "A model has at most 64 movements.";
     MORPHS, 128, "asset_morphs", "A model's mesh has at most 128 morph targets.";
     MORPH_WORK, 8_000_000, "asset_morph_work", "A model's starting shapes take at most 8,000,000 point adjustments.";

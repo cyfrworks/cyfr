@@ -53,22 +53,22 @@ pub(super) const NO_USE: Refusal = Refusal::new(
 const OTHER_WAY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_other_way"),
-    "The program is not used so. Its terminal is the one way every program has.",
+    "The program can't be used this way. Open its terminal instead.",
 );
 pub(super) const TOO_MANY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_sessions_limit"),
-    "The program has as many sessions open as it may. Close one first.",
+    "The program has as many sessions open as it can have. Close one first.",
 );
 const HELD_BACK: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("program_held_back"),
-    "The program ended badly too often.",
+    "The program crashed too often.",
 );
 const SUPERSEDED: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("session_superseded"),
-    "Another goes on with this session since.",
+    "This session is being used somewhere else now.",
 );
 pub(super) const SESSION_OVER: Refusal = Refusal::new(
     Class::Conflict,
@@ -80,8 +80,8 @@ pub(super) const SESSION_OVER: Refusal = Refusal::new(
 /// so long yet.
 fn held_back(faults: Faults, wait_ms: u64) -> Refusal {
     let message = format!(
-        "The program ended badly {} times in a row. It can be started again in {}. Its terminal \
-         opens at any time.",
+        "The program crashed {} times in a row. It can be started again in {}. You can open its \
+         terminal at any time.",
         faults.count,
         in_words(wait_ms),
     );
@@ -115,12 +115,13 @@ where
 pub(super) const CHANGED_SINCE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_changed"),
-    "The program was changed meanwhile. Look at it again.",
+    "The program was changed in the meantime. Look at it again.",
 );
 pub(super) const KEEPS_NOTHING: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_keeps_no_folder"),
-    "The program keeps no folder: what it writes is gone as each session ends. Change it to keep one first.",
+    "The program has no folder of its own: what it writes is deleted as each session ends. Give \
+     it a folder first.",
 );
 
 /// Whose the session is, and what it goes on as.
