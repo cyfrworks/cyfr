@@ -26,6 +26,17 @@ const isRefusedFor = (error: unknown, reason: string): error is Refused => error
 /** Whether what was to be done with `one` is the same with `other`. */
 const isAlike = (one: Program, other: Program) => one.command === other.command && one.way === other.way && "kept" in one.folder === "kept" in other.folder;
 
+/** The programs that one of the crew answered with, as whom each may be signed in now. */
+async function answered(kernel: Pick<Kernel, "call">): Promise<ReadonlySet<Name>> {
+  const names = new Set<Name>();
+  for (let after: string | undefined, more = true; more; more = after !== undefined) {
+    const { crew } = await kernel.call("crew.list", after ? { after } : {});
+    for (const { brain, answered_at } of crew.members) if (answered_at !== undefined && "program" in brain) names.add(brain.program.name);
+    after = crew.next;
+  }
+  return names;
+}
+
 export class Standings {
   readonly #kernel: Pick<Kernel, "call">;
   readonly #courses = new Map<Name, Course>();
@@ -80,6 +91,7 @@ export class Standings {
     });
     // Whether any runs here by now, one of them says.
     if (owed.some(({ program }) => this.#isAskable(program))) this.#tries();
+    this.#hearsCrew();
     this.#tells();
     void this.#works();
   }
@@ -159,6 +171,18 @@ export class Standings {
     const { models } = this.#courses.get(program.program) ?? {};
     if (!models || models.isOld) void this.models(program);
     return models?.lists !== undefined && models.lists !== "none";
+  }
+
+  /** Has the home say of those that cannot tell whether they are signed in which answered one of the crew. What it does not say stands as it was. */
+  #hearsCrew(): void {
+    const names = [...this.#courses].filter(([, { stands }]) => stands?.state === "unknown").map(([name]) => name);
+    if (names.length === 0) return;
+    const nth = ++this.#nth;
+    for (const name of names) this.#step(name, { crew: nth });
+    void answered(this.#kernel).catch(() => undefined).then((those) => {
+      for (const name of names) this.#step(name, { heard: nth, isAnswered: those?.has(name) });
+      this.#tells();
+    });
   }
 
   #asksModels(name: Name): Promise<unknown> {
@@ -284,6 +308,7 @@ export class Standings {
       (error) => (this.#ran(nth, !isRefusedFor(error, NOWHERE)) ? undefined : { revision, stands: { state: "no_answer", why: why(error, "It couldn’t be asked.") } as const }),
     );
     this.#step(name, { saw: nth, as: as && { ...as, at: Date.now() } });
+    if (as?.stands.state === "unknown") this.#hearsCrew();
     // It is another than the one that the pages have.
     if (as && as.revision > (this.#programs.get(name)?.revision ?? Infinity)) for (const reads of this.#hears.values()) void reads();
     this.#tells();

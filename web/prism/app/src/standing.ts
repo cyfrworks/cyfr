@@ -29,6 +29,8 @@ const WORDS = {
   not_needed: ["Ready", "good"],
   signed_out: ["Needs sign-in", "warn"],
   unknown: ["Sign-in unconfirmed", "warn"],
+  // It cannot say whether it is signed in, and answered one of the crew as whom it is signed in now.
+  answered: ["Ready", "good"],
   no_folder: ["Keeps no folder", "warn"],
 } as const satisfies Record<string, readonly [says: string, tone?: Tone]>;
 type State = keyof typeof WORDS;
@@ -71,7 +73,10 @@ export type Step =
   | { changed: true; isBare?: boolean }
   /** It is asked for its models, and what came of that one: those it lists, or why it lists none where its driver says that. */
   | { asks: number }
-  | { named: number; models?: Models | undefined; why?: Stands | undefined };
+  | { named: number; models?: Models | undefined; why?: Stands | undefined }
+  /** The home is asked whether it answered one of the crew since anybody may have signed in to it anew, and what came of that one: nothing, where that could not be read. */
+  | { crew: number }
+  | { heard: number; isAnswered?: boolean | undefined };
 
 /** What is known of one program. */
 export interface Course {
@@ -85,6 +90,9 @@ export interface Course {
   /** It is to be asked once more, as soon as nothing goes on with it. */
   readonly isOwed: boolean;
   /** The models it listed, or none, once the asking of this number came back. They go with how it stood: where it was asked that again since, they are of before. */
+  /** Whether it answered one of the crew, as far as the home said since it may have become another, and the asking for that which goes on. */
+  readonly isAnswered?: boolean | undefined;
+  readonly crew?: number | undefined;
   readonly models?: { readonly asked: number; readonly lists?: Models | "none" | undefined; readonly isOld?: boolean } | undefined;
 }
 
@@ -93,7 +101,7 @@ export const listedAt = (revision: number): Course => ({ revision, isOwed: false
 
 export function after(is: Course, step: Step): Course {
   // It may have become another: what was asked before counts for nothing, and it is asked anew.
-  const anew = { looks: undefined, models: undefined, isOwed: true };
+  const anew = { looks: undefined, models: undefined, isAnswered: undefined, crew: undefined, isOwed: true };
   // A list that was read before the last one says nothing new. At a later revision it is another program, whatever is done with the one before.
   if ("listed" in step) return step.listed > is.revision ? { ...is, ...anew, revision: step.listed, stands: undefined, came: undefined } : is;
   if ("wanted" in step) return { ...is, isOwed: true };
@@ -101,6 +109,8 @@ export function after(is: Course, step: Step): Course {
   if ("looks" in step) return { ...is, looks: step.looks, isOwed: false };
   if ("acts" in step) return { ...is, ...anew, acts: step.acts, came: undefined };
   if ("did" in step) return step.did === is.acts ? { ...is, ...anew, acts: undefined, came: step.came } : is;
+  if ("crew" in step) return { ...is, crew: step.crew };
+  if ("heard" in step) return step.heard === is.crew ? { ...is, crew: undefined, isAnswered: step.isAnswered ?? is.isAnswered } : is;
   if ("asks" in step) return { ...is, models: { ...is.models, asked: step.asks, isOld: is.models?.lists !== undefined } };
   if ("named" in step) {
     if (step.named !== is.models?.asked) return is;
@@ -112,15 +122,14 @@ export function after(is: Course, step: Step): Course {
   if (step.saw !== is.looks) return is;
   const { as } = step;
   if (!as) return { ...is, looks: undefined };
-  const { stands, at } = as;
-  // It may be a later one than the list had. Of an earlier one nothing is heard here any more, once the list has a later.
-  const revision = Math.max(is.revision, as.revision);
-  const isOther = revision > is.revision;
+  const { stands, at, revision } = as;
+  // It may be a later one than the list had: that is another program. Of an earlier one nothing is heard here any more, once the list has a later.
+  const now = revision > is.revision ? after(is, { listed: revision }) : is;
   // What models it has was asked before this look, or after that began. Those it listed before are there until it lists others, as long as it stands the same.
-  const { models } = is;
-  const isSame = !isOther && is.stands?.state === stands.state && is.stands.version === stands.version;
+  const { models } = now;
+  const isSame = now.stands?.state === stands.state && now.stands.version === stands.version;
   const old = isSame && models?.lists !== undefined ? { ...models, isOld: true } : undefined;
-  return { ...is, revision, stands: { ...stands, at }, looks: undefined, came: isOther ? undefined : is.came, models: models && !isOther && models.asked > step.saw ? models : old };
+  return { ...now, stands: { ...stands, at }, looks: undefined, isOwed: is.isOwed, models: models && models.asked > step.saw ? models : old };
 }
 
 /** How long what a program said is taken for how it stands: a sign-in may end at its maker's at any time. What its person has still to do for it they may have done elsewhere since. */
@@ -128,8 +137,8 @@ const KEPT_MS = 10 * 60_000;
 const UNDONE_MS = 30_000;
 const UNDONE: readonly State[] = ["missing", "outdated", "signed_out", "unknown", "no_answer", "unsaid", "unversioned"];
 /** Whether it is to be asked, as whoever looks at it at `now` would have it. */
-export const isStale = ({ stands, looks, acts, isOwed }: Course, now: number): boolean =>
-  looks === undefined && acts === undefined && !isOwed && (!stands || stands.state === "installing" || now - stands.at > (UNDONE.includes(stands.state) ? UNDONE_MS : KEPT_MS));
+export const isStale = ({ stands, isAnswered, looks, acts, isOwed }: Course, now: number): boolean =>
+  looks === undefined && acts === undefined && !isOwed && (!stands || stands.state === "installing" || now - stands.at > (UNDONE.includes(stands.state) && !isAnswered ? UNDONE_MS : KEPT_MS));
 
 /** How a program stands, as a page says it. */
 export interface Standing extends Stands {
@@ -144,7 +153,10 @@ export function standingOf(is: Course | undefined, { revision, folder }: Pick<Pr
   if (!is || is.revision < revision) return { state: "asking", isAsked: true };
   const { at: _, ...as } = is.stands ?? { at: 0, state: "asking" as const };
   if (is.acts !== undefined) return { ...as, state: "installing", why: undefined, isAsked: false };
-  return { ...as, came: is.came, isAsked: as.state !== "installing" && (is.looks !== undefined || is.isOwed || as.state === "asking") };
+  // Before the home said whether it answered anybody, nothing is unconfirmed.
+  const isWaiting = as.state === "unknown" && is.isAnswered === undefined && is.crew !== undefined;
+  const state = as.state === "unknown" && is.isAnswered ? "answered" : as.state;
+  return { ...as, state, came: is.came, isAsked: state !== "installing" && (is.looks !== undefined || is.isOwed || isWaiting || state === "asking") };
 }
 
 const BY_HAND = "It can’t be installed or updated from here. Do it in its terminal, following its maker’s instructions.";

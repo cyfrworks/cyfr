@@ -226,3 +226,33 @@ test("a program is asked for its models once, and once more after it may have be
   await last("program.models").says(lists());
   assert.deepEqual([standings.listsAny(named("a")), times()], [false, 4]);
 });
+
+test("one that cannot say whether it is signed in is ready once one of the crew was answered by it, for as long as the home says so", async () => {
+  const { standings, last, asked, stands } = home();
+  const member = (name: string, program: string, answered_at?: number) => ({ name, text: "", tools: [], revision: 1, retired: false, shipped: false, brain: { program: { name: program } }, ...(answered_at !== undefined && { answered_at }) });
+  const crew = (members: unknown[], next?: string) => ({ crew: { members, ...(next !== undefined && { next }) } });
+  standings.asks([named("a"), named("b")]);
+  await last().says(status("a", "unknown"));
+  // Nobody is told that it is unconfirmed before the home said whether it answered.
+  assert.deepEqual(stands(named("a")), ["unknown", true, undefined]);
+  // All of the crew is read, however many there are.
+  await last("crew.list").says(crew([member("aqua", "a")], "aqua"));
+  await last("crew.list").says(crew([member("Ada", "a", 5)]));
+  assert.deepEqual([stands(named("a")), last("crew.list").args], [["answered", false, undefined], { after: "aqua" }]);
+  // Somebody opens its terminal: what the home said before that counts for nothing, and it says none since.
+  await last("program.status").says(status("b"));
+  void standings.again([named("a")]);
+  assert.deepEqual(stands(named("a")), ["unknown", true, undefined]);
+  await last("program.status").says(status("a", "unknown"));
+  await last("crew.list").says(crew([member("aqua", "a"), member("Ada", "a")]));
+  assert.deepEqual(stands(named("a")), ["unknown", false, undefined]);
+  // Its Aqua answers, and its person comes back to the page. It is not asked itself for that.
+  const times = asked().filter((op) => op.startsWith("status")).length;
+  standings.asks([named("a")]);
+  await last("crew.list").says(crew([member("aqua", "a", 9)]));
+  assert.deepEqual([stands(named("a")), asked().filter((op) => op.startsWith("status")).length], [["answered", false, undefined], times]);
+  // Where the crew cannot be read it is as it was.
+  standings.asks([named("a")]);
+  await last("crew.list").says(refusal("busy", "Not now.", "unavailable"));
+  assert.deepEqual(stands(named("a")), ["answered", false, undefined]);
+});

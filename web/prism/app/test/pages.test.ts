@@ -3227,6 +3227,33 @@ test("the program that an Aqua uses is asked first, one at a time, and one whose
   again.end?.();
 });
 
+test("one whose sign-in nobody can confirm is ready on every page once their Aqua answered by it, and no more as its terminal is opened", async () => {
+  const antigravity = knownOne({ program: "antigravity", command: "cyfr-antigravity agy" });
+  let answered: Json = { answered_at: 9_000_000_000_000 };
+  const crew = () => ({ crew: { members: [{ name: "aqua", text: "", tools: [], revision: 1, retired: false, shipped: true, brain: { program: { name: "antigravity" } }, ...answered }] } });
+  const more = { "crew.list": crew, "program.session": ({ act }: Json) => ((answered = {}), "open" in act ? { opened: { session: "s1", revision: 3 } } : { closed: act.close }) };
+  const aqua = await aquaPage({ programs: [antigravity], is: { antigravity: { is: "available", account: { is: "unknown" } } }, brain: { program: { name: "antigravity" } }, more });
+  // When it was is said nowhere: a clock that was set back says a time to come.
+  assert.deepEqual([aqua.ready(), aqua.made.button("Ask Aqua").disabled, standsIn(aqua.made, "Antigravity"), rowOf(aqua.made, "Antigravity").textContent], ["Ready", false, ["Ready", undefined, ""], "AntigravityReady"]);
+  aqua.view.end?.();
+  const { made, view } = await standing([antigravity], stood({ is: "available", account: { is: "unknown" } }), { "crew.inspect": { crew: { crew: { name: "aqua", revision: 1, retired: false, release: { revision: 1 }, brain: { program: { name: "antigravity" } } } } }, ...more });
+  await turnsOf();
+  assert.deepEqual(standsIn(made, "Antigravity"), ["Ready", undefined, ""]);
+  made.button("Open terminal").click();
+  await turnsOf();
+  assert.deepEqual(standsIn(made, "Antigravity"), ["Sign-in unconfirmed", "Ask Aqua", ""]);
+  // Their Aqua answers again once it is closed, and they come back to the page.
+  made.button("Close this terminal").click();
+  await turnsOf();
+  assert.equal(standsIn(made, "Antigravity")[0], "Sign-in unconfirmed");
+  answered = { answered_at: 1 };
+  comesToFront(false);
+  comesToFront(true);
+  await turnsOf();
+  assert.deepEqual(standsIn(made, "Antigravity"), ["Ready", undefined, ""]);
+  view.end?.();
+});
+
 test("an installation that goes on is the home's to say: whoever comes back finds it, begins no second one, and is told once it is done", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let is: Json = { is: "installing", version: "2.1.357" };
