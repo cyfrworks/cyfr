@@ -78,7 +78,20 @@ const restoredSignIns = "Every program's sign-in in the folders programs keep is
 
 // sayNext says, as a declared restore ends, what its people do next: their
 // pages list what there is to do, where there is any.
-func (r *restorer) sayNext() { fmt.Fprintln(r.out, restoreNext) }
+func (r *restorer) sayNext() {
+	fmt.Fprintln(r.out, restoreNext)
+	if r.moved {
+		fmt.Fprintln(r.out, restoredElsewhere)
+	}
+}
+
+const (
+	// restoredElsewhere is what a folder is told that held another CYFR than the
+	// snapshot's, or none: two of one CYFR have one key and one link.
+	restoredElsewhere = "The CYFR this snapshot is of must not run anywhere else from now on. If it does, stop it there with 'cyfr down'."
+	// restoredLinkStays is said where the snapshot has a tunnel key of before.
+	restoredLinkStays = "CYFR's link stays the one it has now. The snapshot's was given up since."
+)
 
 // restoreIDPattern is each id of a declaration's line, the CYFR's and the
 // restore's.
@@ -613,6 +626,9 @@ type restorer struct {
 	// devices are the device settings the restored .env takes in place of
 	// the snapshot's, for each the snapshot's .env assigns (restoreDevices).
 	devices map[string]string
+	// moved is whether the folder held another CYFR than the snapshot's before
+	// this restore, or none.
+	moved bool
 }
 
 // releaseHold gives up the start that an interrupted command owes: from here on
@@ -972,7 +988,10 @@ func (r *restorer) restoreDevices() error {
 
 // restoredEnv is the snapshot's .env with this machine's device settings
 // (restoreDevices) and this folder's own project, never the snapshot's, which is
-// the stack's it was taken of, every other line as the snapshot holds it.
+// the stack's it was taken of, every other line as the snapshot holds it. Where
+// the folder holds the same CYFR its tunnel key stays too: one that was given up
+// since the snapshot (`cyfr access link rotate`) may be in somebody's hands, and
+// the computers that are let in have the link that took its place.
 func (r *restorer) restoredEnv() ([]byte, error) {
 	env, err := os.ReadFile(r.snap.path(".env"))
 	if err != nil {
@@ -980,8 +999,32 @@ func (r *restorer) restoredEnv() ([]byte, error) {
 	}
 	set := map[string]string{access.ProjectVar: r.engine.Project()}
 	maps.Copy(set, r.devices)
+	here, there, err := r.bothEnvs(env)
+	if err != nil {
+		return nil, err
+	}
+	if _, _, err := link.ParseKey(here[link.KeyVar]); err == nil && isSameCYFR(here, there) {
+		set[link.KeyVar] = here[link.KeyVar]
+	}
 	out, err := access.EditEnv(env, set, nil)
 	return out, engineFailure(err)
+}
+
+// bothEnvs are what this folder's .env names now, nothing where there is none,
+// and what env does, the snapshot's.
+func (r *restorer) bothEnvs(env []byte) (here, there map[string]string, err error) {
+	if there, err = access.EnvValues(env); err != nil {
+		return nil, nil, engineFailure(err)
+	}
+	if here, err = access.ReadEnvValues(".env"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, engineFailure(err)
+	}
+	return here, there, nil
+}
+
+// isSameCYFR is whether two .env files name one CYFR.
+func isSameCYFR(one, other map[string]string) bool {
+	return one[access.InstanceVar] != "" && one[access.InstanceVar] == other[access.InstanceVar]
 }
 
 // putConfigFiles writes the snapshot's .env over the project's, with this
@@ -994,6 +1037,18 @@ func (r *restorer) putConfigFiles() error {
 	env, err := r.restoredEnv()
 	if err != nil {
 		return err
+	}
+	taken, err := os.ReadFile(r.snap.path(".env"))
+	if err != nil {
+		return err
+	}
+	here, there, err := r.bothEnvs(taken)
+	if err != nil {
+		return err
+	}
+	r.moved = !isSameCYFR(here, there)
+	if !r.moved && here[link.KeyVar] != there[link.KeyVar] {
+		fmt.Fprintln(r.out, restoredLinkStays)
 	}
 	barred, err := r.barred(r.snap.envFile(env))
 	if err != nil {

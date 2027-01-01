@@ -3,6 +3,7 @@
 
 use std::collections::VecDeque;
 
+use prima::device::whose::HomeKey;
 use prima::device::wire::Close;
 use prima::digest::Digest;
 use prima::websocket::Closed;
@@ -10,10 +11,12 @@ use prima::{Reason, Refusal};
 use serde_json::{Value as Json, json};
 
 use super::*;
+use crate::by_link::ByLink;
 use crate::kept::{Kept, Unread};
 use crate::keys::{Holder as _, HolderError, Presence as _};
 use crate::links::AttemptId;
 use crate::outside::{Clock as _, Millis};
+use crate::routes::Route;
 use crate::signin::{ATTEMPT_MS, Attempt, Called, Directory};
 use crate::system::GUARD_MS;
 use crate::system::menu::Choice;
@@ -23,6 +26,7 @@ use crate::testkit::{
     wait_for,
 };
 use crate::transport::{Socket, Unmet};
+use crate::whose::Met;
 use crate::wire::Text;
 
 const ACT: &str = "act_01a09fee-045b-770b-b745-a62792bb8800";
@@ -89,10 +93,16 @@ struct App {
     doors: BTreeMap<String, FakeHome>,
     /// The homes that were left since.
     left: Vec<String>,
-    /// By what link the network was told that a home is reached.
+    /// Where the network was told that each home is, in order, and by which link
+    /// where it is by one.
+    gone: Vec<(String, String)>,
+    /// The account's pages that were opened.
+    pages: Vec<String>,
     through: Vec<(String, ByLink)>,
     /// The last link that was asked where it leads, and its number.
-    leads: Option<(u64, ByLink)>,
+    leads: Option<(u64, PlainLink, TunnelKey)>,
+    /// By which key each home is held to have to show itself.
+    knows: Vec<(String, HomeKey)>,
     /// What each home was sent and has not answered, in order.
     sent: BTreeMap<&'static str, VecDeque<Json>>,
     posts: VecDeque<(Home, Post)>,
@@ -144,9 +154,11 @@ impl App {
         let mut doors = BTreeMap::new();
         for name in ["alice", "bob"] {
             let door = FakeHome::new(origin(name), holder.key());
-            let client = Some(door.client());
+            let known = Some(door.known());
             doors.insert(origin(name).as_str().to_owned(), door);
-            homes.enroll(origin(name), None, name, client).unwrap();
+            homes
+                .enroll(origin(name), Places::default(), name, known)
+                .unwrap();
         }
         Self {
             homes,
@@ -157,8 +169,11 @@ impl App {
             holder,
             doors,
             left: Vec::new(),
+            gone: Vec::new(),
+            pages: Vec::new(),
             through: Vec::new(),
             leads: None,
+            knows: Vec::new(),
             sent: ["alice", "bob", "carol"]
                 .map(|name| (name, VecDeque::new()))
                 .into(),
@@ -266,8 +281,8 @@ impl App {
                     self.prompts.push(face);
                     continue;
                 }
-                Act::Lead { number, by } => {
-                    self.leads = Some((number, by));
+                Act::Lead { number, link, key } => {
+                    self.leads = Some((number, link, key));
                     continue;
                 }
                 Act::CreateMain { generation, home } => {
@@ -294,9 +309,13 @@ impl App {
                         None => continue,
                     }
                 }
-                Act::Open(_) => "open".to_owned(),
+                Act::Open(Text(address)) => {
+                    self.pages.push(address);
+                    "open".to_owned()
+                }
                 Act::Visit(home) => format!("visit {}", home.host()),
                 Act::Guide => "guide".to_owned(),
+                Act::Licences => "licences".to_owned(),
                 Act::Read(_) => "read".to_owned(),
                 Act::Append(..) => "append".to_owned(),
                 Act::Update(version) => format!("update {version}"),
@@ -339,11 +358,58 @@ impl App {
                     self.did.push("abort".to_owned());
                 }
                 Net::Leave => self.left.push(name),
-                Net::Through(by) => self.through.push((name, by)),
+                Net::Through(route) => self.goes_by(&home, route),
+                Net::Knows(key) => self.knows.push((name, key)),
                 Net::Dial(_) | Net::Close(_) => {}
                 Net::Look | Net::Redeem { .. } => panic!("a home answers it"),
             }
         }
+    }
+
+    /// The network is told by which way a home is reached.
+    fn goes_by(&mut self, home: &Home, route: Route) {
+        let name = home.host().split('.').next().unwrap().to_owned();
+        let address = route.home().as_str().to_owned();
+        self.gone.push((name.clone(), address));
+        if let Route::Link(by) = route {
+            self.through.push((name, by));
+        }
+    }
+
+    /// What comes with a socket to the home `name`.
+    fn met(&self, name: &str) -> Met {
+        let door = &self.doors[origin(name).as_str()];
+        door.met(self.now().wall)
+    }
+
+    /// The home is gone to once it is due, and nobody is met there for this.
+    fn comes_to_nothing(&mut self, home: &Home, why: Unmet) {
+        let at = self.homes.at(home).unwrap();
+        let due = self.homes.homes[at].channel.due().unwrap();
+        self.clock.pass(due.saturating_sub(self.now().steady));
+        let now = self.now();
+        let acts = self.homes.tick(now);
+        let dials = |act: &Act| {
+            matches!(
+                act,
+                Act::Net {
+                    net: Net::Dial(_),
+                    ..
+                }
+            )
+        };
+        assert!(acts.iter().any(dials), "{acts:?}");
+        for act in acts {
+            if let Act::Net {
+                home,
+                net: Net::Through(route),
+            } = act
+            {
+                self.goes_by(&home, route);
+            }
+        }
+        let acts = self.homes.unmet(home, None, why, now);
+        self.done(acts);
     }
 
     fn did(&mut self) -> Vec<String> {
@@ -382,7 +448,8 @@ impl App {
         let acts = self.homes.connect(&origin(name), None, now).unwrap();
         self.done(acts);
         let socket = self.socket(name);
-        let acts = self.homes.opened(&origin(name), socket, now);
+        let met = self.met(name);
+        let acts = self.homes.opened(&origin(name), socket, met, now);
         self.done(acts);
         self.says(
             name,
@@ -1294,6 +1361,14 @@ fn the_programs_menu_leads_to_what_is_the_hosts_own() {
     presses(&mut app, Entry::Cards);
     assert_eq!(app.shown["card"]["card"], card_id(1).to_string());
     assert_eq!(app.homes.what_waits().aside, 0);
+    // Whose each part of the program is opens beside the app.
+    let before = app.shown.clone();
+    app.did.clear();
+    presses(&mut app, Entry::Licences);
+    assert_eq!(
+        (&app.did, &app.shown),
+        (&vec!["licences".to_owned()], &before)
+    );
     // Signing out takes it and everything else away.
     presses(&mut app, Entry::SignOut);
     assert!(!app.homes.is_signed_in());
@@ -1409,14 +1484,10 @@ fn an_answer_is_told_to_the_presentation_that_asked() {
     let mut app = App::live();
     // It says what became of a signature, so nobody's request opened it.
     opens(&mut app, "security");
-    app.calls(1, "pairing.readmit", &json!({"device": "x"}));
-    app.answers("alice", "pairing.readmit", &needs(1));
+    app.calls(1, "pairing.remove", &json!({"device": "x"}));
+    app.answers("alice", "pairing.remove", &needs(1));
     app.signs(1);
-    app.answers(
-        "alice",
-        "pairing.readmit",
-        &json!({"ok": {"readmitted": {}}}),
-    );
+    app.answers("alice", "pairing.remove", &json!({"ok": {"removed": {}}}));
     app.calls(1, "vault.list", &json!({}));
     let first = app.frame("alice", "call");
     let (generation, now) = (app.homes.generation, app.now());
@@ -1464,6 +1535,36 @@ fn a_form_whose_call_is_signed_for_says_what_became_of_it() {
     app.closes();
     assert_eq!(form_state(&mut app), None, "whoever opened it was answered");
     assert!(app.homes.opened.is_empty() && !app.homes.surface.is_open());
+}
+
+/// From the card that tells of a device that one is removed: the host calls for
+/// it, the card to sign comes next, and how it ends is said. The one that told of
+/// it waits, set aside, until its home takes it back.
+#[test]
+fn a_device_is_removed_from_the_card_that_tells_of_it() {
+    let mut app = App::live();
+    let device = json!({"device": "sha256:x"});
+    let news = json!({"card": card_id(7).to_string(), "revision": 0, "kind": "news",
+        "state": "open", "title": "A computer was let in with your passkey", "facts": [],
+        "verdicts": ["dismiss"], "device": "sha256:x"});
+    app.card("alice", &news);
+    app.responds(Command::SystemCall, json!({"t": "removes"}));
+    let asked = app.answers("alice", "pairing.remove", &needs(1));
+    assert_eq!(asked["args"], device);
+    assert_eq!(app.homes.what_waits().aside, 1, "it waits still");
+    app.signs(1);
+    let again = app.answers(
+        "alice",
+        "pairing.remove",
+        &json!({"ok": {"removed": device}}),
+    );
+    assert_eq!(again["confirmation"], card_id(1).to_string());
+    assert_eq!(
+        app.shown["page"]["done"],
+        json!({"op": "pairing.remove", "args": device, "title": "Store this credential",
+            "ok": {"removed": device}})
+    );
+    assert!(is_told_signed(&mut app));
 }
 
 /// A call that asks for another card as it is made again has that one asked
@@ -1674,23 +1775,24 @@ fn a_home_that_is_removed_takes_everything_with_it() {
     assert_eq!(app.did(), [format!("create {} bob.example", old + 1)]);
     // Enrolled again, it has none of what it had.
     app.homes
-        .enroll(origin("alice"), None, "alice", None)
+        .enroll(origin("alice"), Places::default(), "alice", None)
         .unwrap();
     app.listens();
     app.shows("alice");
     assert!(app.told().iter().all(|it| it.get("draft").is_none()));
     assert_eq!(
-        app.homes.enroll(origin("bob"), None, "bob", None),
+        app.homes
+            .enroll(origin("bob"), Places::default(), "bob", None),
         Err(Unenrolled::Already)
     );
     // In the clear nobody is gone to but this very computer.
     let mut enroll = |home: &str| {
         let home = Home::parse(home).unwrap();
-        app.homes.enroll(home, None, "one", None)
+        app.homes.enroll(home, Places::default(), "one", None)
     };
     assert_eq!(enroll("http://carol.example"), Err(Unenrolled::InTheClear));
     assert_eq!(enroll("http://10.0.0.1:4000"), Err(Unenrolled::InTheClear));
-    let linked = "http://h-xeypbemm44chehc5.localhost:4000";
+    let linked = "http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000";
     assert_eq!(enroll(linked), Err(Unenrolled::InTheClear));
     assert_eq!(enroll("http://localhost:4000"), Ok(()));
     assert_eq!(enroll("http://one.localhost:4000"), Ok(()));
@@ -1829,6 +1931,7 @@ fn a_home_that_needs_its_person_first_leads_to_the_list() {
     app.homes.homes[at].note = Some(Note::Waits {
         says: "Let it in.".to_owned(),
         code: "1234".to_owned(),
+        passkey: None,
     });
     app.app(&host(1, "homes"));
     assert_eq!(app.offers()[1], "bob…");
@@ -1998,7 +2101,9 @@ fn two_homes_at_one_host_are_told_apart_by_the_port() {
         ("http://localhost:4002", "This computer"),
     ] {
         let home = Home::parse(home).unwrap();
-        app.homes.enroll(home, None, name, None).unwrap();
+        app.homes
+            .enroll(home, Places::default(), name, None)
+            .unwrap();
     }
     app.app(&host(1, "homes"));
     assert_eq!(
@@ -2854,7 +2959,9 @@ fn a_home_is_told_what_the_device_calls_itself() {
         let keys = Keys::new(holder.clone(), watch.clone(), Box::new(|_| ()));
         let mut homes = homes_on(written, keys, following(&holder, true));
         let (home, now) = (origin("alice"), FakeClock::at(1_000).now());
-        homes.enroll(home.clone(), None, "alice", None).unwrap();
+        homes
+            .enroll(home.clone(), Places::default(), "alice", None)
+            .unwrap();
         let door = FakeHome::new(home.clone(), holder.key());
         let mut doors = BTreeMap::from([(home.as_str().to_owned(), door)]);
         let acts = homes.connect(&home, None, now).unwrap();
@@ -3030,9 +3137,9 @@ fn what_one_sign_in_asked_is_never_answered_in_the_next() {
     app.done(acts);
     app.homes.sign_in = following(&app.holder, true);
     app.homes.keys.follow(&app.homes.sign_in);
-    let client = Some(app.doors[home.as_str()].client());
+    let known = Some(app.doors[home.as_str()].known());
     app.homes
-        .enroll(home.clone(), None, "alice", client)
+        .enroll(home.clone(), Places::default(), "alice", known)
         .unwrap();
     app.sent.get_mut("alice").unwrap().clear();
     app.connects("alice", ACT, 9);
@@ -3224,9 +3331,9 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     let mut app = App::new();
     let keys = Keys::new(holder.clone(), watch, Box::new(|_| ()));
     app.homes = homes_of(keys, following(&holder, false));
-    let client = app.doors[origin("alice").as_str()].client();
+    let known = app.doors[origin("alice").as_str()].known();
     app.homes
-        .enroll(origin("alice"), None, "alice", Some(client))
+        .enroll(origin("alice"), Places::default(), "alice", Some(known))
         .unwrap();
     let now = app.now();
     assert_eq!(
@@ -3283,18 +3390,26 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     assert_eq!(app.homes.keys().key(), Some(holder.key()));
     let now = app.now();
     let dialed = app.homes.connect(&origin("alice"), None, now).unwrap();
-    assert_eq!(dialed.len(), 1);
+    let nets = dialed.iter().filter_map(|act| match act {
+        Act::Net { net, .. } => Some(net),
+        _ => None,
+    });
+    let nets: Vec<&Net> = nets.collect();
+    assert!(
+        matches!(nets[..], [Net::Through(_), Net::Knows(_), Net::Dial(_)]),
+        "{nets:?}"
+    );
 }
 
 #[test]
 fn a_change_on_the_security_page_is_told_to_the_application() {
     let mut app = App::live();
     opens(&mut app, "security");
-    let device = json!({"device": "dev_1", "verdict": "admit"});
-    app.calls(1, "pairing.settle", &device);
-    let call = app.answers("alice", "pairing.settle", &json!({"ok": {"admitted": {}}}));
+    let device = json!({"device": "dev_1"});
+    app.calls(1, "pairing.refuse", &device);
+    let call = app.answers("alice", "pairing.refuse", &json!({"ok": {"refused": {}}}));
     assert_eq!(call["args"], device);
-    assert_eq!(app.heard.pop().unwrap()["ok"], json!({"admitted": {}}));
+    assert_eq!(app.heard.pop().unwrap()["ok"], json!({"refused": {}}));
     assert!(is_told_signed(&mut app));
     // One that only reads changes nothing.
     app.calls(2, "session.list", &json!({}));
@@ -3981,7 +4096,9 @@ fn a_window_says_nothing_of_a_home_that_signed_its_person_out() {
 
 mod adding;
 mod carried;
+mod confirming;
 mod leaving;
+mod ways;
 fn version(text: &str) -> Version {
     Version::parse(text).unwrap()
 }
@@ -4018,10 +4135,10 @@ impl App {
 fn an_update_is_asked_about_and_names_the_homes_as_they_say_their_release() {
     let mut app = App::live();
     let door = FakeHome::new(origin("carol"), app.holder.key());
-    let client = Some(door.client());
+    let known = Some(door.known());
     app.doors.insert(origin("carol").as_str().to_owned(), door);
     app.homes
-        .enroll(origin("carol"), None, "carol", client)
+        .enroll(origin("carol"), Places::default(), "carol", known)
         .unwrap();
     app.sent.insert("carol", VecDeque::new());
     app.did.clear();

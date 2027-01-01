@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! A device let in where it waits, by a passkey of its person's: what they sign,
+//! what that is good for, and who hears of it.
+
+use prima::device::shown_code;
+use prima::identity::sign_in::{LIFETIME_MS, PasskeyAnswer, Purpose, Request};
+use sanctum::ops::{DecisionHandlers, DecisionList};
+use sanctum::{Greeted, Settled, Waits};
+
+use super::sessions::{bob_and_device, home_of_both};
+use super::*;
+
+const PHONE: &str = "phone";
+
+impl Home {
+    async fn asked(&self, waits: &Waits) -> Request {
+        self.sanctum.devices().asked(waits).await.unwrap()
+    }
+
+    /// Why `answer` does not let the device that `waits` in, or none where it does.
+    async fn refused(&self, waits: &Waits, answer: PasskeyAnswer) -> Option<String> {
+        let devices = self.sanctum.devices();
+        let why = devices.confirmed(waits, answer).await.err()?;
+        Some(why.reason.as_str().to_owned())
+    }
+
+    /// The open cards that `caller` is only told something by.
+    async fn news(&self, caller: &Caller) -> Vec<Card> {
+        tokio::task::yield_now().await;
+        let mut changes = self.cards_after(caller, Some(0)).await;
+        let mut told: Vec<Card> = Vec::new();
+        while let Some(Some(event)) = ready(changes.next()) {
+            told.retain(|card| card.card != event.data.card);
+            told.push(event.data);
+            tokio::task::yield_now().await;
+        }
+        told.retain(|card| card.kind == CardKind::News && card.state == CardState::Open);
+        told
+    }
+
+    /// Puts away all that `caller` is told.
+    pub(super) async fn has_read(&self, caller: &Caller) {
+        for told in self.news(caller).await {
+            answer(self.says(caller, told.card, "dismiss").await);
+        }
+    }
+
+    /// What was done as `caller`'s person, as they are told it.
+    async fn did(&self, caller: &Caller) -> Vec<Value> {
+        let first = self.sanctum.clone();
+        let list = move |call| -> BoxFuture<'static, _> {
+            Box::pin(async move { DecisionHandlers::list(&*first, call).await })
+        };
+        let gate = self.sanctum.gate();
+        let args = raw(json!({}));
+        let listed = gate.answer::<DecisionList>(caller, args, list, sanctum::unrepeatable);
+        let listed = answer(listed.await)["decisions"]["decisions"].clone();
+        serde_json::from_value(listed).unwrap()
+    }
+}
+
+/// What is signed names this home, this key and five minutes, and whether its
+/// person removed the device, and it has no way back to the home by a browser.
+#[tokio::test]
+async fn what_is_signed_names_the_home_the_key_and_the_time_and_nothing_else() {
+    let home = home();
+    let me = home.alice().await;
+    let alice = alice();
+    for is_out in [false, true] {
+        if is_out {
+            drop(home.lets_device_in(&alice).await);
+            home.removes_device(&me, &alice).await;
+        }
+        let waits = home.waits(&alice).await;
+        let asked = home.asked(&waits).await;
+        let expected = Purpose::LetIn {
+            kid: alice.device_kid(),
+            removed: is_out,
+        };
+        assert_eq!(asked.purpose, expected);
+        assert_eq!(asked.audience.as_str(), ORIGIN);
+        assert_eq!(asked.expires_at, home.clock.now().0 + LIFETIME_MS);
+        assert_eq!(asked.return_to, None);
+    }
+}
+
+/// An answer is good once, for five minutes, for what the device asked last, and
+/// for that device alone: by whichever passkey of its person's account, and by
+/// no one else's.
+#[tokio::test]
+async fn an_answer_lets_in_that_device_once_and_while_it_lasts() {
+    let home = home_of_both();
+    home.alice().await;
+    let alice = alice();
+    let over = Some("let_in_over".to_owned());
+    let no = Some("signature_refused".to_owned());
+    let mut waits = home.waits(&alice).await;
+    let stands = async |waits: &mut Waits| {
+        let stands = home.sanctum.devices().settled(waits).await;
+        assert!(matches!(stands, Ok(Settled::Waits)));
+    };
+
+    // Before it asked there is nothing to answer.
+    let asked = home.asked(&waits).await;
+    let first = alice.passkey_answers(&asked);
+    assert_eq!(home.refused(&waits, first.clone()).await, None);
+    home.came_in(&mut waits).await;
+    assert_eq!(home.refused(&waits, first.clone()).await, over);
+
+    // Another device of hers.
+    let other = home.adds_device(alice.clone(), "alice-recovery");
+    let mut waits = home.waits(&other).await;
+    assert_eq!(home.refused(&waits, first.clone()).await, over);
+    let before = home.asked(&waits).await;
+    let asked = home.asked(&waits).await;
+    for answer in [first, alice.passkey_answers(&before)] {
+        assert_eq!(home.refused(&waits, answer).await, over);
+    }
+    // Somebody else's passkey, one used on another's pages, and one that signed
+    // for another device.
+    let for_another = Request {
+        purpose: Purpose::LetIn {
+            kid: alice.device_kid(),
+            removed: false,
+        },
+        ..asked.clone()
+    };
+    for answer in [
+        bob_and_device().passkey_answers(&asked),
+        alice.passkey_answers_at(&asked, "https://evil.test"),
+        alice.passkey_answers(&for_another),
+    ] {
+        assert_eq!(home.refused(&waits, answer).await, no);
+        stands(&mut waits).await;
+    }
+    // Too late.
+    let answer = alice.passkey_answers(&asked);
+    home.clock.advance_ms(LIFETIME_MS);
+    assert_eq!(home.refused(&waits, answer).await, over);
+    stands(&mut waits).await;
+
+    // It is good on whichever channel this device says it, and on no other's.
+    let asked = home.asked(&waits).await;
+    let answer = alice.passkey_answers(&asked);
+    let mut again = home.waits(&other).await;
+    assert_eq!(home.refused(&again, answer).await, None);
+    for waits in [&mut waits, &mut again] {
+        home.came_in(waits).await;
+    }
+}
+
+/// What was signed is good where the device asked it, and its key has to be on the
+/// account still as the answer comes.
+#[tokio::test]
+async fn an_answer_is_good_at_the_address_it_names_and_for_a_key_that_is_listed() {
+    let home = home();
+    home.alice().await;
+    let alice = alice();
+    let here = home.waits(&alice).await;
+    let answer = alice.passkey_answers(&home.asked(&here).await);
+    let elsewhere = home.says_hello(&alice, "http://127.0.0.1:4000", None).await;
+    let Ok(Greeted::Waits(elsewhere)) = elsewhere else {
+        panic!("it waits there too")
+    };
+    let refused = home.refused(&elsewhere, answer.clone()).await;
+    assert_eq!(refused.as_deref(), Some("signature_refused"));
+
+    let without = alice.without_its_device("alice-recovery");
+    home.directory.serve(&alice.identifier, without);
+    let refused = home.refused(&here, answer).await;
+    assert_eq!(refused.as_deref(), Some("signature_refused"));
+}
+
+/// Whoever is signed in elsewhere is told that a device was let in, which it was
+/// and when. The device is not, by its connection or by a session it opened, and
+/// cannot put that away. It ends as the device is removed, as it is let in anew,
+/// and by itself.
+#[tokio::test]
+async fn a_persons_other_places_are_told_of_a_device_that_was_let_in() {
+    let home = home();
+    let me = home.alice().await;
+    let alice = alice();
+    let at = home.clock.now().0;
+    let device = home.lets_in_as(&alice, PHONE).await;
+    let in_session = home.unlocks(&device, &alice).await.caller;
+    let [told] = &home.news(&me).await[..] else {
+        panic!("she is told of it")
+    };
+    assert_eq!(told.title, "A computer was let in with your passkey");
+    assert_eq!(told.verdicts, [Verdict::Dismiss]);
+    assert_eq!(told.device, Some(alice.device_kid().to_string()));
+    let facts: Vec<_> = told
+        .facts
+        .iter()
+        .map(|it| (&*it.label, &*it.value))
+        .collect();
+    let (code, at) = (shown_code(&alice.device_kid()), prima::words::time(at));
+    let says = "Remove it here, and take the passkey that was used off your account.";
+    let expected = [
+        ("Code", &*code),
+        ("Calls itself", PHONE),
+        ("At", &*at),
+        ("Was it not you?", says),
+    ];
+    assert_eq!(facts, expected);
+    for its in [&device, &in_session] {
+        assert_eq!(home.news(its).await, []);
+        let dismisses = json!({ "card": told.card, "revision": 0, "verdict": "dismiss" });
+        let dismissed = home.settle(its, raw(dismisses)).await;
+        assert_eq!(why(dismissed).0, Class::NotFound);
+    }
+
+    // Let in anew it is told anew, and once.
+    home.removes_device(&me, &alice).await;
+    assert_eq!(home.news(&me).await, []);
+    let device = home.lets_in_as(&alice, PHONE).await;
+    let [anew] = &home.news(&me).await[..] else {
+        panic!("she is told of it again")
+    };
+    assert_ne!(anew.card, told.card);
+
+    // One that comes after it is told of it, and it of that one. What she puts
+    // away is away for all of them, and the rest ends after a month.
+    let other = home.adds_device(alice, "alice-recovery");
+    let other = home.lets_in_as(&other, "another").await;
+    let of = async |caller: &Caller| {
+        let told = home.news(caller).await.into_iter();
+        told.map(|card| card.card).collect::<Vec<_>>()
+    };
+    assert_eq!(of(&other).await, [anew.card]);
+    let [its] = of(&device).await[..] else {
+        panic!("it is told of the other one")
+    };
+    assert_eq!(of(&me).await, [anew.card, its]);
+    answer(home.says(&me, anew.card, "dismiss").await);
+    assert_eq!((of(&me).await, of(&other).await), (vec![its], vec![]));
+    home.clock.advance_ms(30 * 24 * 60 * 60 * 1_000);
+    let me = home.alice().await;
+    assert_eq!(home.news(&me).await, []);
+}
+
+/// It is written down as what its person did, by a name of its own, since nobody
+/// calls it. What let nothing in is not.
+#[tokio::test]
+async fn a_device_that_was_let_in_is_written_down() {
+    let home = home();
+    let me = home.alice().await;
+    let alice = alice();
+    let waits = home.waits(&alice).await;
+    let asked = home.asked(&waits).await;
+    let stranger = bob().passkey_answers(&asked);
+    assert!(home.refused(&waits, stranger).await.is_some());
+    assert_eq!(home.did(&me).await, Vec::<Value>::new());
+    let answer = alice.passkey_answers(&asked);
+    assert_eq!(home.refused(&waits, answer).await, None);
+    let at = home.clock.now().0;
+    let [did] = &home.did(&me).await[..] else {
+        panic!("it is written down once")
+    };
+    for (name, value) in [
+        ("operation", json!("device.let_in")),
+        ("title", json!("Let this device in")),
+        ("actor", json!("person")),
+        ("admitted", json!(true)),
+        ("came_to", json!("done")),
+        ("at", json!(at)),
+    ] {
+        assert_eq!(did[name], value, "{name}");
+    }
+}

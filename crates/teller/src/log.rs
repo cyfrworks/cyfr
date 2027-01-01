@@ -85,6 +85,7 @@ impl Entry {
                 _ => ("mask", None, None),
             },
             Job::Verify { binding, .. } => ("verify", of(binding), None),
+            Job::Vouch { .. } => ("vouch", None, None),
             Job::Socket { binding, head, .. } => ("socket", of(binding), host(&head.url)),
         };
         Self::began(job, credential, host)

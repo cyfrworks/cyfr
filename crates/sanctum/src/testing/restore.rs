@@ -149,6 +149,7 @@ fn new_card(at: u8, athanor: AthanorId, state: CardState) -> CardRow {
         deadline: None,
         seq: 0,
         asked_of: None,
+        kept_from: None,
         answered_on: None,
     }
 }
@@ -465,8 +466,8 @@ fn things(
         at: 1,
     })?;
     // One a device said hello through, one a browser alone came through,
-    // one an earlier restore suspended, and one of a device that is let in
-    // no more.
+    // one an earlier restore suspended, and one of a device that its person
+    // removed.
     let peers = [
         (1, Some(2), false),
         (2, None, false),

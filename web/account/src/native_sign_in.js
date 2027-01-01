@@ -22,6 +22,11 @@ const FIELDS = ["v", "attempt", "key", "expires_at"]
 /** The longest from now that a request may end: as long as an attempt lives, and room for clocks that differ. */
 const LONGEST_MS = CONTRACT.limits.attempt_ms + CONTRACT.limits.clock_ms
 
+/** Refuses (`ends_too_late`) a request of the app's that ends at `expiresAt`, later than any it opens a page with does: a link that is to lie about until somebody follows it. */
+export function endsInTime(expiresAt, now) {
+  if (!(expiresAt - now <= LONGEST_MS)) refuse("ends_too_late")
+}
+
 /**
  * Read a request from its JSON map as it is at `now`: `{attempt, device,
  * expiresAt, account, known}`, with `device` the offered key as a log lists it,
@@ -39,7 +44,7 @@ export async function readRequest(map, now) {
   check(map, "expires_at", isMs)
   if (Object.hasOwn(map, "account")) check(map, "account", isIdentifier)
   if (Object.hasOwn(map, "known")) check(map, "known", isDigest)
-  if (!(map.expires_at - now <= LONGEST_MS)) refuse("ends_too_late")
+  endsInTime(map.expires_at, now)
   return {attempt: map.attempt, device, expiresAt: map.expires_at, account: map.account, known: map.known}
 }
 

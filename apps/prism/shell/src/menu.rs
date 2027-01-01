@@ -76,16 +76,16 @@ pub(crate) fn bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         let (label, live) = (entry.label(&waits), entry.is_live(&waits));
         MenuItem::with_id(app, entry.id(), label, live, None::<&str>)
     };
-    let [security, homes, cards, update, sign_out] = Entry::ALL.map(made);
-    let entries = [security?, homes?, cards?, update?, sign_out?];
+    let [security, homes, cards, update, sign_out, licences] = Entry::ALL.map(made);
+    let entries = [security?, homes?, cards?, update?, sign_out?, licences?];
     let (above, below) = (
         PredefinedMenuItem::separator(app)?,
         PredefinedMenuItem::separator(app)?,
     );
     let quit = MenuItem::with_id(app, QUIT, "Quit CYFR", true, Some("CmdOrCtrl+Q"))?;
-    let [security, homes, cards, update, sign_out] = &entries;
-    let own: [&dyn IsMenuItem<Wry>; 8] = [
-        security, homes, cards, update, &above, sign_out, &below, &quit,
+    let [security, homes, cards, update, sign_out, licences] = &entries;
+    let own: [&dyn IsMenuItem<Wry>; 9] = [
+        security, homes, cards, update, &above, sign_out, &below, licences, &quit,
     ];
     // A Mac calls it by the program's own name, whatever it is called here.
     let head = Submenu::with_items(app, waits.head(), true, &own)?;
