@@ -12,7 +12,7 @@ await hand("presses", S, "text", "PIN (Windows Hello)"); await hand("presses", S
 await hand("types", A, "password text", "New PIN", PIN); await hand("types", A, "password text", "Confirm PIN", PIN); await hand("presses", A, "button", "OK"); await hand("sees", S, "Change PIN"); await hand("presses", S, "button", "Close Settings");
 console.log(`== a PIN: ${await available()}`);
 await run("cmd", ["/c", "start", "", "msedge", "--no-first-run", "about:blank"], { stdio: "ignore" }); await wait(6000); await picture("edge");
-for (const [kind, by] of [0, 40, 90, 130, 170, 300].map((ms) => [`owned-helper-rooted-front-early${ms}`, "early"])) {
+for (const [kind, by] of [["owned-helper-rooted-letgo", "pin"], ["owned-helper-rooted-letgo-closed", "wait"], ["owned-helper-rooted-letgo", "cancel"], ["owned-helper-rooted-letgo-closed", "wait"], ["alone-helper-rooted-letgo", "pin"]]) {
   const child = spawn(over, [kind], { stdio: ["ignore", "pipe", "inherit"] }); let said = ""; child.stdout.on("data", (it) => (said += it)); const ended = new Promise((r) => child.once("exit", r));
   await wait(1500);
   await tried(`${kind} by ${by}`, async () => {
