@@ -15,7 +15,7 @@ jobs:
         with: { name: native-documents, path: "web/prism/native\nweb/prism/licences.json" }
   wall:
     needs: documents
-    strategy: { fail-fast: false, matrix: { on: [windows-11-arm], n: [1] } }
+    strategy: { fail-fast: false, matrix: { on: [windows-2025, windows-11-arm], n: [3] } }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
@@ -39,4 +39,5 @@ jobs:
           held() { cp tries.rs $T; python -c "p='$T'; s=open(p,encoding='utf8').read(); a=s.index(\"    let asks = \\\"addEventListener('click'\"); b=s.index('says(app, MAIN, asks);',a)+len('says(app, MAIN, asks);'); open(p,'w',encoding='utf8',newline='').write(s[:a]+'    asks_for_the_menu(app);'+s[b:])"; git diff --stat $T; }
           gone() { cp keep.rs $F; sed -i '/#\[cfg(windows)\]/{N;/let _still/d}' $F; }
           toggled() { cp keep.rs $F; sed -i 's/let _still = still(&main)?;/drop(still(\&main)?);/' $F; }
-          if [ ${{ matrix.n }} = 1 ]; then one "click, with it"; gone; one "click, without it"; else toggled; one "click, toggled"; gone; held; one "while held, without it"; fi
+          echo "== all of the wall"; cargo test --manifest-path apps/prism/Cargo.toml --locked -p prism --test wall 2>&1 | grep -E ": (ok|FAILED)" | sort | uniq -c | sort -rn | head -40
+          one "click, with it"
