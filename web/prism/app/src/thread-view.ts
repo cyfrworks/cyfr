@@ -350,12 +350,17 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const isAtEnd = () => said.scrollHeight - said.scrollTop - said.clientHeight < 48;
   /** Whether its person is at the end of the thread, and stays there whatever comes or gets its height later: a picture, a text, an answer that is still written. */
   let follows = true;
-  /** Where the thread stood when that was last looked at. */
-  let top = 0;
+  /** Where the thread stood when that was last looked at, and how high its lines and its own box were. */
+  let [top, lines, box] = [0, 0, 0];
+  function notes(is: boolean): void {
+    [follows, top, lines, box] = [is, said.scrollTop, said.scrollHeight, said.clientHeight];
+    // The end is held here alone: a browser that holds a line in its place too would take them from it (app.css).
+    said.toggleAttribute("data-follows", is);
+  }
   function toEnd(): void {
     reads = undefined;
     said.scrollTop = said.scrollHeight;
-    [follows, top] = [true, said.scrollTop];
+    notes(true);
   }
   /** Where its person reads, as lines went that they had before them: the first that was in view, how far below the edge it stood, and the `last` of the thread. They are had there again, and stay there until somebody moves the thread or all of it is before them. */
   let reads: { place: number; below: number; last: number } | undefined;
@@ -385,16 +390,24 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       const isThere = at === place && height + stood > 0;
       said.scrollTop += from - said.getBoundingClientRect().top - (isThere ? stood : Math.max(stood, 0));
     }
-    top = said.scrollTop;
-    if (([...shown.keys()].at(-1) ?? 0) >= last && isAtEnd()) [reads, follows] = [undefined, true];
+    const isThrough = ([...shown.keys()].at(-1) ?? 0) >= last && isAtEnd();
+    if (isThrough) reads = undefined;
+    notes(isThrough);
   }
-  /** Looks where they are. Away from the end they follow it only where the thread itself put them, and a line has grown since: from any other place somebody went there. Where the messages are not shown they are where they were. */
+  /**
+   * Looks where they are. Away from the end they follow it only where nobody took them there: a line has grown since the
+   * thread itself put them where they are, or the browser pulled it up. It does as the lines get lower, or their box
+   * higher, and says so only once something else may have grown: then the sizes are others, and all of it is brought to
+   * its end before it is drawn. Where the messages are not shown they are where they were.
+   */
   function looksWhere(): void {
     if (said.clientHeight === 0) return;
     // Nobody moved it since: the lines that are there may not be all yet.
     if (reads && Math.abs(said.scrollTop - top) <= 1) return;
     reads = undefined;
-    [follows, top] = [isAtEnd() || (follows && Math.abs(said.scrollTop - top) <= 1), said.scrollTop];
+    const went = said.scrollTop - top;
+    const isPulled = went < 0 && (said.scrollHeight !== lines || said.clientHeight !== box);
+    notes(isAtEnd() || (follows && (Math.abs(went) <= 1 || isPulled)));
   }
   function scrolled(): void {
     looksWhere();

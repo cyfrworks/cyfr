@@ -5659,6 +5659,29 @@ test("a thread that is read at its end stays there as something in it gets its h
   view.end?.();
 });
 
+test("whoever is at the end stays there as the browser pulls the thread up, and something grows before it says so", async () => {
+  const { said, scrolls, grows, line, isAtEnd, at } = await laidOut();
+  // The box that is written in gives back its room, or a line gets lower: there is less to scroll, and the thread is pulled up.
+  for (const gives of [() => (said.clientHeight += 70), () => grows(-60, false)]) {
+    const was = at();
+    gives();
+    said.scrollTop = was;
+    assert.ok(at() < was);
+    // A picture has its height right then.
+    grows(200, false);
+    scrolls();
+    line().dispatch("resized");
+    assert.equal(isAtEnd(), true);
+    assert.equal(said.getAttribute("data-follows"), "");
+  }
+  // Nothing has another size as they go up by themselves: the browser holds the line they read from then on.
+  scrolls(at() - 70);
+  const there = at();
+  assert.equal(said.getAttribute("data-follows"), null);
+  grows(200);
+  assert.equal(at(), there);
+});
+
 test("whoever reads further up stays where they are as something below gets its height, until they are at the end again", async () => {
   const { view, says, scrolls, grows, isAtEnd, below, at } = await laidOut();
   scrolls(250);
