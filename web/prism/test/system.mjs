@@ -178,6 +178,10 @@ async function run(keep, pictures) {
       assert.equal(await call(() => document.activeElement.textContent), "Details");
       await types(" ");
       assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] details")].map((made) => made.open)), [true]);
+      // What it opened moved the keys under it, which wait anew for as long as the guard has them: after that nothing is held back, and its person mends the link or leaves.
+      await sleep(450);
+      assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] button:disabled")].map((made) => made.textContent)), []);
+      assert.equal(await call(() => document.querySelector("dialog[open]").getAttribute("data-held")), null);
       await picture(`${name}-details`);
     }
     if (name === "homes-waiting") {
@@ -198,14 +202,26 @@ async function run(keep, pictures) {
   await sleep(450);
   await picture("homes-more");
   await call(() => document.querySelector("dialog[open] .manage summary").click());
+  // The whole row opens its CYFR: a press on its name does, as one on its key.
+  const name = await call(() => {
+    const { x, y, width, height } = [...document.querySelectorAll("dialog[open] button.opens strong")].find((made) => made.textContent === "Bob").getBoundingClientRect();
+    return { x: x + width / 2, y: y + height / 2 };
+  });
+  await sleep(450);
+  await page.press(name.x, name.y);
+  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { show: { home: "https://bob.example" } } }, token: "three" }]);
+  await says({ t: "close", token: "three", why: "replaced" });
+  await says({ t: "page", showing: { token: "three", seq: 3, home: null }, page: list });
+  await arms("three");
   await call(() => document.querySelector("dialog[open] input").focus());
   await page.type("carol\n");
   assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { add: { address: "carol" } } }, token: "three" }]);
   await says({ t: "close", token: "three", why: "replaced" });
   await says({ t: "page", showing: { token: "four", seq: 4, home: null }, page: list });
-  await says({ t: "say", token: "four", field: "address", refusal: { class: "invalid_argument", reason: "malformed", message: "That is not what this may be.", stage: "surface" } });
+  await says({ t: "say", token: "four", field: "address", refusal: { class: "invalid_argument", reason: "no_address", message: "That’s not a CYFR’s link. One looks like cyfr.example.com.", stage: "surface" } });
   await page.waitFor(PAGE, "the refusal", () => document.querySelector("dialog[open] .status").textContent !== "");
   assert.equal(await call(() => document.querySelector("dialog[open] input").value), "carol");
+  await arms("four");
   await picture("homes-refused");
   step("a page takes what is typed at once, sends it, and keeps it where the host does not take it");
 
@@ -273,7 +289,7 @@ async function run(keep, pictures) {
   await says({ t: "card", showing: { token: "lost", seq: 5, home: alice }, card: { ...card, deadline: Date.now() + 90_000 }, own: true, again: true });
   await arms("lost");
   assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] button")].map((made) => made.textContent)), ["Deny", "Allow once"], "one this app waits for is not set aside");
-  assert.match(await call(() => document.querySelector("dialog[open]").textContent), /something changed since you signed.*for \d+ more seconds/);
+  assert.match(await call(() => document.querySelector("dialog[open]").textContent), /this request changed while you signed.*for \d+ more seconds/);
   await picture("card-again");
   await says({ t: "close", token: "lost", why: "expired" });
   await says({ t: "page", showing: { token: "over", seq: 5, home: alice }, page: { page: "notice", notice: "card", title: card.title, why: "expired" } });
@@ -347,6 +363,11 @@ async function run(keep, pictures) {
   await press("Copy");
   assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "update" }, token: "update-fetched" }]);
   await says({ t: "close", token: "update-fetched", why: "answered" });
+  // Once the app is the newer one it says so, once.
+  await says({ t: "page", showing: { token: "updated", seq: 5, home: null }, page: { page: "notice", notice: "updated", version: "2.2.0" } });
+  await arms("updated");
+  await picture("update-done");
+  await says({ t: "close", token: "updated", why: "answered" });
   step("an update is asked, fetched and put in place on one page, and its command is copied by the host");
 
   await says({ t: "ask", showing: { token: "ask", seq: 5, home: alice }, ask: "open_link", facts: [{ label: "Address", value: "example.com", untrusted: true }] });

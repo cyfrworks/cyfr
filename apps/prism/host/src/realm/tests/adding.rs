@@ -677,6 +677,55 @@ fn the_next_start_goes_to_every_home_and_shows_the_last() {
     assert_eq!(app.shown["page"]["homes"], json!([]));
 }
 
+/// A program that starts as a newer release than it last ran as says so,
+/// once and with its version. One that starts as what it was says nothing.
+#[test]
+fn an_update_that_is_done_is_said_once() {
+    let mut app = App::asks_to_add(Lets::In);
+    app.adds(CAROL);
+    // The first start that keeps which release it is says nothing of it.
+    app.starts_again();
+    let release = Some(semver::Version::new(2, 1, 0));
+    assert_eq!(app.kept.clone().unwrap().release, release);
+    let updated = json!({"page": "notice", "notice": "updated", "version": "2.1.0"});
+    /// Every page that comes up as the program starts, each closed in turn.
+    fn pages(app: &mut App) -> Vec<Json> {
+        let mut told = Vec::new();
+        for _ in 0..4 {
+            if app.shown["page"].is_null() {
+                break;
+            }
+            told.push(app.shown["page"].clone());
+            let before = app.shown.clone();
+            app.responds(Command::SystemClosed, json!({"t": "closed"}));
+            if app.shown == before {
+                app.shown = Json::Null;
+            }
+            app.pass(1);
+        }
+        told
+    }
+    app.starts_again();
+    assert!(!pages(&mut app).contains(&updated), "it is what it was");
+    // It last ran as an older one.
+    app.kept.as_mut().unwrap().release = Some(semver::Version::new(2, 0, 9));
+    app.starts_again();
+    let told = pages(&mut app);
+    assert_eq!(
+        told.iter().filter(|it| **it == updated).count(),
+        1,
+        "{told:?}"
+    );
+    assert_eq!(app.kept.clone().unwrap().release, release);
+    app.starts_again();
+    assert!(!pages(&mut app).contains(&updated), "it is said once");
+    // One that ran as a newer one before says nothing of that.
+    app.kept.as_mut().unwrap().release = Some(semver::Version::new(3, 0, 0));
+    app.starts_again();
+    assert!(!pages(&mut app).contains(&updated));
+    assert_eq!(app.kept.clone().unwrap().release, release);
+}
+
 #[test]
 fn whoever_signs_out_sees_none_of_theirs_and_finds_them_again() {
     let mut app = App::asks_to_add(Lets::In);

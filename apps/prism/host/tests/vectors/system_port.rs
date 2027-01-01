@@ -193,6 +193,9 @@ fn page_of(json: &Json) -> Page {
             },
             "not_finished" => Notice::NotFinished,
             "not_kept" => Notice::NotKept,
+            "updated" => Notice::Updated {
+                version: string(&json["version"]),
+            },
             other => panic!("{other}"),
         }),
         "form" => Page::Form(Box::new(form::Shown {

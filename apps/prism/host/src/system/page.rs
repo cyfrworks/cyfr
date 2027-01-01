@@ -182,6 +182,9 @@ pub enum Notice {
     NotFinished,
     /// What the next start is to find could not be written. It is tried again.
     NotKept,
+    /// The program is this release since this start, and was an older one
+    /// before.
+    Updated { version: String },
 }
 
 /// What the host says of a newer release of the app.

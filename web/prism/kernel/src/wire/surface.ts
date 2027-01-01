@@ -19,8 +19,8 @@ export type Showing = { token: string; seq: number; home: HomeFace | null; rests
 /** What there is to say of a home beside how it is connected: by its name, and with the home's own words where it has any. */
 export type Note = { waits: { says: string } } | { later: { says: string } } | { refused: { says: string } } | { elsewhere: { says: string } } | { [name in "unreached" | "not_this_time" | "untrusted" | "ended" | "no_home" | "other_directory" | "app_older" | "home_older" | "unlike" | "stopped"]?: object };
 
-/** One home in the list of a person's own. */
-export type HomeRow = { home: string; name: string; origin: string; state: "live" | "lost" | "locked" | "key_locked" | "mismatch" | "signed_out"; note?: Note; waiting: number; shown: boolean };
+/** One home in the list of a person's own. It has no `state` before it is gone to: whoever signs in to an account that this app was not of sees the list first. */
+export type HomeRow = { home: string; name: string; origin: string; state?: "live" | "lost" | "locked" | "key_locked" | "mismatch" | "signed_out"; note?: Note; waiting: number; shown: boolean };
 
 /** Why a sign-in ended without one. */
 export type Failure = "not_answered" | "expired" | "not_listed" | "not_trusted" | "unreachable" | "no_key" | "key_locked" | "lock_unwatched" | "other_account" | "key_unopened" | "unread" | "no_browser";
@@ -41,7 +41,9 @@ export type Notice =
   /** What was signed for came to nothing, or nobody knows what it came to, and whoever had asked for it is gone. */
   | { notice: "undone"; title: string; refusal: Rejection }
   | { notice: "not_finished" }
-  | { notice: "not_kept" };
+  | { notice: "not_kept" }
+  /** The app is this release since this start, and was an older one before. */
+  | { notice: "updated"; version: string };
 
 /** What stands in the surface: the app's own pages, each with what the host knows for it; a form of the kernel's; that what was signed for is at work; and what the host says of something that is over. */
 export type HostPage =

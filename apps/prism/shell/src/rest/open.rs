@@ -67,7 +67,7 @@ fn opened(app: &AppHandle, address: &str) -> Result<Reply, GateRejection> {
     is_opened.then_some(Reply::Opened).ok_or_else(|| {
         undone(
             "not_opened",
-            "This computer has no browser that opens it. Nothing was opened.",
+            "No browser opened. Set a default browser, then try again.",
         )
     })
 }

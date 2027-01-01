@@ -44,10 +44,10 @@ test("each role of the kernel's look is the application's, value for value", () 
   for (const [name, value] of kernel) assert.equal(value, application.get(name), name);
   // The surfaces, the inks, what acts and the focus are among them: no page of the kernel's has a colour for one of its own.
   for (const name of ["--surface-ground", "--surface-raised", "--ink-primary", "--ink-muted", "--action-bg", "--action-ink", "--border-default", "--accent", "--status-bad", "--wait-accent", "--font-sans", "--radius-pill"]) assert.ok(kernel.has(name), name);
-  // The kernel's rules name roles alone, but for how a button looks that does not count yet, for the shade behind a card, and for the letters on a CYFR's tile, whose ground is that CYFR's own colour.
+  // The kernel's rules name roles alone, but for the shade behind a card and for the letters on a CYFR's tile, whose ground is that CYFR's own colour.
   const rules = read("../kernel/src/kernel.css");
   const own = roles(rules, [":root"]);
-  assert.deepEqual([...own.keys()], ["--unread", "--unread-ink", "--behind", "--on-tile"]);
+  assert.deepEqual([...own.keys()], ["--behind", "--on-tile"]);
   assert.deepEqual([...rules.matchAll(/#[0-9a-f]{3,8}\b|rgba?\(/g)].map(([found]) => found).filter((found) => ![...own.values()].some((value) => value.includes(found))), []);
   for (const [, name = ""] of rules.matchAll(/var\((--[\w-]+)\)/g)) assert.ok(kernel.has(name) || own.has(name), name);
 });
