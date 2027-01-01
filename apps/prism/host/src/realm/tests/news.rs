@@ -512,7 +512,8 @@ fn a_press_leads_to_that_home_and_that_thread() {
 /// it, the press of before leads nowhere.
 #[test]
 fn a_press_opens_nothing_over_what_cyfr_asks_nor_after_it() {
-    let ends: [(&str, fn(&mut App)); 4] = [
+    type Ends = fn(&mut App);
+    let ends: [(&str, Ends); 4] = [
         ("they answer", |app| {
             app.verdict("allow_once");
             app.answers("bob", "system.settle", &json!({"ok": {}}));
