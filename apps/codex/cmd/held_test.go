@@ -359,3 +359,81 @@ func TestARestoreThatIsRunAgainStillSaysTheCYFRMoved(t *testing.T) {
 		t.Errorf("the second go: %v\n%s", err, out)
 	}
 }
+
+// What is saved while CYFR stops ends the update there: no backup is made of files that
+// no plan is for, and CYFR starts again as it was.
+func TestAFileSavedDuringTheStopEndsTheUpdateBeforeTheBackup(t *testing.T) {
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	saved := scenarioEnv + "# mine\n"
+	out := &doneAt{at: "stopped caddy"}
+	out.then = func() { s.edit(".env", saved) }
+	err := runHomeUpdate(t.Context(), out, out, updateOptions{yes: true})
+	if err == nil || !strings.HasPrefix(err.Error(), ".env was saved while cyfr update ran, so nothing was switched: run 'cyfr update' again") || !strings.Contains(err.Error(), "The old stack was started again") {
+		t.Errorf("the update answered %v", err)
+	}
+	if got := read(t, ".env"); got != saved {
+		t.Errorf(".env is %q, want it as it was saved", got)
+	}
+	s.noBackups()
+}
+
+// takes is an engine whose Take has do happen.
+type takes struct {
+	stackEngine
+	do func()
+}
+
+func (e takes) Take(ctx context.Context) error {
+	e.do()
+	return e.stackEngine.Take(ctx)
+}
+
+// Making the project the folder's may write its name into .env, which is no save of
+// somebody's: the command goes on from .env with the name. Anything else there is one.
+func TestTheProjectsNameInEnvIsNobodysSave(t *testing.T) {
+	for _, run := range []struct {
+		name string
+		does func(*updateScenario) (string, error)
+	}{
+		{"cyfr update", func(s *updateScenario) (string, error) { return s.run(t.Context()) }},
+		{"cyfr backup", (*updateScenario).backup},
+	} {
+		for _, mine := range []bool{false, true} {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			s.backupScaffold()
+			project := projectName(s.project)
+			lines := ""
+			for _, line := range strings.SplitAfter(scenarioEnv, "\n") {
+				if !strings.HasPrefix(line, access.ProjectVar+"=") {
+					lines += line
+				}
+			}
+			s.edit(".env", lines)
+			before := openEngine
+			t.Cleanup(func() { openEngine = before })
+			openEngine = func(dir string) (stackEngine, error) {
+				e, err := before(dir)
+				return takes{e, func() {
+					if err := access.EditEnvFile(".env", map[string]string{access.ProjectVar: project}, nil); err != nil {
+						t.Error(err)
+					}
+					if mine {
+						s.edit(".env", read(t, ".env")+"# mine\n")
+					}
+				}}, err
+			}
+			out, err := run.does(s)
+			if mine {
+				if want := ".env was saved as " + run.name + " began; nothing was changed. Run it again"; err == nil || err.Error() != want {
+					t.Errorf("%s over a save at that moment answered %v, want %q", run.name, err, want)
+				}
+				s.noBackups()
+			} else if err != nil {
+				t.Errorf("%s: %v\n%s", run.name, err, out)
+			} else if got := read(t, filepath.Join(s.snapshotDir(), ".env")); !strings.Contains(got, access.ProjectVar+"="+project) {
+				t.Errorf("%s has .env without the project's name in the backup: %q", run.name, got)
+			}
+			openEngine = before
+		}
+	}
+}

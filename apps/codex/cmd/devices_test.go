@@ -352,9 +352,9 @@ func TestUpdateSaysWhatItDoesToTheDevices(t *testing.T) {
 			if c.emptied == "" {
 				s.onlyReadTheSchema()
 			} else {
-				// The emptying took the stack's lock, and nothing else ran
-				// but the offer's reads.
-				if log := s.log(); !slices.Equal(log, append([]string{"ENGINE lock update"}, s.offerReads()...)) {
+				// The emptying came into the folder by the one way, and nothing else
+				// ran but the offer's reads.
+				if log := s.log(); !slices.Equal(log, append([]string{"ENGINE lock update", "ENGINE resume"}, s.offerReads()...)) {
 					t.Errorf("the update ran:\n%s", strings.Join(log, "\n"))
 				}
 				s.composeUnchanged()
