@@ -25,7 +25,8 @@ name: Desktop app
 # whose packages are not signed.
 #
 # A release's is made for the systems that apps/prism/package/released.json lets
-# in, so none that is left out stops it, and any other for every system. The
+# in, and what they need and nothing else is made for them, so none that is left
+# out stops it. Any other is made for every system. The
 # third and the fourth machine, and whoever takes the packages after them, ask
 # for them by the number GitHub gave each as it was handed on: a name would be given again to
 # what another job of the run puts in its place.
@@ -89,6 +90,8 @@ jobs:
       macos: ${{ steps.systems.outputs.macos }}
       windows: ${{ steps.systems.outputs.windows }}
       linux: ${{ steps.systems.outputs.linux }}
+      dial: ${{ steps.systems.outputs.dial }}
+      homes: ${{ steps.systems.outputs.homes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -130,11 +133,12 @@ jobs:
   # secret.
   dial:
     name: What reaches a CYFR by its link, compiled (${{ matrix.kind }})
+    needs: web
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       matrix:
-        kind: [macos, windows, linux]
+        include: ${{ fromJSON(needs.web.outputs.dial) }}
     outputs:
       macos: ${{ steps.dial.outputs.macos }}
       windows: ${{ steps.dial.outputs.windows }}
@@ -154,9 +158,10 @@ jobs:
         id: dial
         env:
           KIND: ${{ matrix.kind }}
+          SYSTEMS: ${{ matrix.systems }}
         run: |
           set -euo pipefail
-          python3 -I apps/prism/package/dial.py dial "$KIND" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -I apps/prism/package/dial.py dial $SYSTEMS | tee -a "$GITHUB_STEP_SUMMARY"
           tar -cf dial.tar dial
           sha256=$(shasum -a 256 dial.tar)
           echo "$KIND=${sha256%% *}" >>"$GITHUB_OUTPUT"
@@ -178,7 +183,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [amd64, arm64]
+        arch: ${{ fromJSON(needs.web.outputs.homes) }}
     runs-on: ubuntu-24.04${{ matrix.arch == 'arm64' && '-arm' || '' }}
     timeout-minutes: 40
     steps:
@@ -897,7 +902,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        system: [Ubuntu 24.04, Ubuntu 26.04, Debian 13, Fedora 45]
+        system: [Ubuntu 24.04, Ubuntu 26.04, Debian 13, Fedora 44, Fedora 45]
         arch: ${{ fromJSON(needs.web.outputs.linux) }}
         include:
           - system: Ubuntu 24.04
@@ -913,6 +918,10 @@ jobs:
             runner: ubuntu-26.04
             image: debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
             package: deb
+          - system: Fedora 44
+            runner: ubuntu-26.04
+            image: fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e
+            package: rpm
           - system: Fedora 45
             runner: ubuntu-26.04
             image: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c

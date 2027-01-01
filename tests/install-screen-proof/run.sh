@@ -13,7 +13,7 @@
 #   RELEASE_BOOT_IMAGE=IMAGE tests/install-screen-proof/run.sh [--out DIR]
 #
 #   installs   the install script, as `curl ... | sh` pipes it, puts the
-#              published release's cyfr down, verified, and links it onto PATH;
+#              published release's cyfr down, verified, and says how it is found;
 #              this tree's cyfr then takes its place (candidate.txt). While
 #              no release is published yet there is nothing for it to install:
 #              the step is not shown, which the run and its results.txt say,
@@ -43,7 +43,7 @@
 #              the first person signs in as the same person, at the same
 #              athanor.
 #   goes       `cyfr down` stops it all; `cyfr uninstall` takes the images, the
-#              networks, the program and its link, leaves CYFR's folder and its
+#              networks and the program, leaves CYFR's folder and its
 #              volumes byte for byte, and names the command for each.
 #
 # The candidate is a stand-in for a signed one, which results.txt says: its
@@ -221,11 +221,12 @@ installs_the_program() {
   pane_step script "cat install.sh | CYFR_FOLDER=cyfr-proof sh" 900 "$SUDO_PROMPT" @password
   check "the install script exits 0 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 0
   check "it says it installs release $INSTALL_VERSION" transcript_has script "^Installing cyfr v${INSTALL_VERSION//./\\.}, the newest "
-  check "sudo's own prompt asked once, for cosign and the link (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 1
+  check "sudo's own prompt asked once, for cosign (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 1
   check "the release's signature is verified" transcript_has script 'Signature verified'
   check "the archive's checksum is verified" says script 'Checksum verified.'
-  check "it linked cyfr onto PATH" transcript_has script '^Linked /usr/local/bin/cyfr to /home/proof/\.local/bin/cyfr, so cyfr is on your PATH\.'
-  check "it names cyfr up" says script "Next: at a terminal, run cyfr up to set CYFR up and start it."
+  check "it says how cyfr is found by its name" transcript_has script '^Run it as /home/proof/\.local/bin/cyfr\. After you log in again, or in this terminal after$'
+  check "nothing is put where everybody would find it" guest_ssh '! ls -d /usr/local/bin/cyfr 2>/dev/null'
+  check "it names cyfr up" says script "Next: at a terminal, run /home/proof/.local/bin/cyfr up to set CYFR up and start it."
   check "no Docker installed, no docker group joined, no folder made" guest_ssh '! dpkg -s docker.io >/dev/null 2>&1 && ! id -nG proof | grep -qw docker && ! test -e ~/cyfr && ! test -e ~/cyfr-proof'
   pane_step_end script
   guest_copy_in "$CANDIDATE_BIN" .local/bin/cyfr || fail "the candidate was not copied into the guest"
@@ -233,11 +234,10 @@ installs_the_program() {
 }
 
 # While no release is published: this tree's cyfr where the install script puts
-# a release's, and its link onto PATH.
+# a release's.
 puts_the_program() {
   step "this tree's cyfr where the install script puts one, since no release is published yet"
   guest_ssh 'mkdir -p ~/.local/bin && install -m 0755 /dev/null ~/.local/bin/cyfr' &&
-    guest_root 'ln -s /home/proof/.local/bin/cyfr /usr/local/bin/cyfr' &&
     guest_copy_in "$CANDIDATE_BIN" .local/bin/cyfr || fail "the candidate was not put into the guest ($GUEST_DIR/root.txt)"
   candidate_release_load
 }
@@ -482,7 +482,7 @@ goes() {
   check "no container and no network of CYFR is left" guest_root '[ -z "$(docker ps -aq)$(docker network ls -q --filter type=custom)" ]'
   guest_root_out 'docker image ls --digests' >"$GUEST_DIR/images-after.txt"
   check "no image of CYFR is left ($GUEST_DIR/images-after.txt)" sh -c '[ -s "$1" ] && ! grep -q cyfr "$1"' sh "$GUEST_DIR/images-after.txt"
-  check "the program and its link onto PATH are gone" guest_ssh '! ls -d ~/.local/bin/cyfr /usr/local/bin/cyfr 2>/dev/null'
+  check "the program is gone" guest_ssh '! ls -d ~/.local/bin/cyfr 2>/dev/null'
   # cosign is the install script's.
   check "Docker and the packages stay" guest_root "docker info >/dev/null && for package in docker.io ${PUBLISHED:+cosign}; do
     [ \"\$(dpkg-query -W -f '\${db:Status-Status}' \$package)\" = installed ] || exit 1; done"
@@ -495,6 +495,10 @@ server_install() {
   cyfr_run_guard
   account_standin
   if [ -n "$PUBLISHED" ]; then installs_the_program; else puts_the_program; fi
+  # As the install script says it: the terminal is older than the folder.
+  pane_step by-name '. ~/.profile && command -v cyfr' 60
+  check "cyfr is found by its name then" transcript_has by-name '^/home/proof/\.local/bin/cyfr$'
+  pane_step_end by-name
   requirements_refused
   first_run
   step "this tree's images in the guest, and its account service in .env"

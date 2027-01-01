@@ -90,7 +90,10 @@ ended=0
 says=$(echo '{}' | runuser -u "$person" -- /usr/bin/cyfr-dial 2>"$work/said") || ended=$?
 [ "$ended $says" = '2 {"refused":"link"}' ] || refuse "cyfr-dial ends with $ended and says: $says $(cat "$work/said")"
 
-! ldd /usr/bin/prism | grep 'not found' || refuse "a library is missing"
+for program in $programs; do
+  needs=$(ldd "$program" 2>&1) || [ "${needs//[[:space:]]/}" = notadynamicexecutable ] || refuse "what $program needs could not be told: $needs"
+  ! grep 'not found' <<<"$needs" || refuse "$program lacks a library"
+done
 grep -qaF -- "$trusts" /usr/bin/prism || refuse "the app trusts another key for its updates"
 # What a software centre reads of it.
 told=/usr/share/metainfo/run.cyfr.app.metainfo.xml

@@ -872,8 +872,8 @@ FOR_WINDOWS, FOR_LINUX = "${{ fromJSON(needs.web.outputs.windows) }}", "${{ from
 LISTED = "python3 -I apps/prism/package/licences.py licences.txt web/prism/licences.json dial"
 OTHERS = {
     "web": ([], None, None, ["python3 -I scripts/release/app.py systems | tee -a \"$GITHUB_OUTPUT\""]),
-    "homes": (["web"], None, ["amd64", "arm64"], ["machine/build.sh"]),
-    "dial": ([], None, None, ['python3 -I apps/prism/package/dial.py dial "$KIND"']),
+    "homes": (["web"], None, "${{ fromJSON(needs.web.outputs.homes) }}", ["machine/build.sh"]),
+    "dial": (["web"], None, None, ["python3 -I apps/prism/package/dial.py dial $SYSTEMS"]),
     "mac-compile": (["web", "dial"], "needs.web.outputs.macos != '[]'", None, ["tauri.sh build", LISTED]),
     "windows-compile": (["web", "dial"], "needs.web.outputs.windows != '[]'", FOR_WINDOWS, ["tauri.sh build", LISTED]),
     "windows-sign": (["web", "dial", "windows-compile"], None, FOR_WINDOWS, [
@@ -923,7 +923,7 @@ TAKES = {
     "mac-compile": {**THE_WEB, **DIALS["macos"]}, "windows-compile": {**THE_WEB, **DIALS["windows"]}, "linux-compile": {**THE_WEB, **DIALS["linux"]},
     "windows-sign": DIALS["windows"], "linux-package": DIALS["linux"],
 }
-DIALED = ('set -euo pipefail\npython3 -I apps/prism/package/dial.py dial "$KIND" | tee -a "$GITHUB_STEP_SUMMARY"\n'
+DIALED = ('set -euo pipefail\npython3 -I apps/prism/package/dial.py dial $SYSTEMS | tee -a "$GITHUB_STEP_SUMMARY"\n'
           'tar -cf dial.tar dial\nsha256=$(shasum -a 256 dial.tar)\necho "$KIND=${sha256%% *}" >>"$GITHUB_OUTPUT"')
 
 
@@ -940,7 +940,10 @@ def check_handed(desktop, actions):
         if took != TAKES.get(name, {}):
             return f"desktop.yml's {name} takes {took} by a digest, not {TAKES.get(name, {})}"
     compiles = next(step for step in desktop["jobs"]["dial"]["steps"] if "dial.py" in str(step.get("run")))
-    return step_differs(compiles, {"id": "dial", "env": {"KIND": "${{ matrix.kind }}"}, "run": DIALED})
+    # For the systems that are in the release, and no other.
+    if desktop["jobs"]["dial"]["strategy"] != {"matrix": {"include": "${{ fromJSON(needs.web.outputs.dial) }}"}}:
+        return f"desktop.yml's dial is compiled for {desktop['jobs']['dial']['strategy']}, and not for what the app is made for"
+    return step_differs(compiles, {"id": "dial", "env": {"KIND": "${{ matrix.kind }}", "SYSTEMS": "${{ matrix.systems }}"}, "run": DIALED})
 
 
 # What an expression reads of the secrets: any of them, by whatever spelling,
@@ -3293,6 +3296,9 @@ HANDED_MUTANTS = [
     ("cyfr-dial by its name alone", desktop_takes("linux-package", "cyfr-dial", lambda s, _: s.update({"uses": "actions/download-artifact@" + "0" * 40, "with": {"name": "dial-linux"}}))),
     ("a package without cyfr-dial", desktop_takes("windows-sign", "cyfr-dial", lambda s, steps: steps.remove(s))),
     ("the digest of another system's", desktop_takes("mac-compile", "cyfr-dial", lambda s, _: s["with"].update(sha256="${{ needs.dial.outputs.linux }}"))),
+    ("what reaches a CYFR compiled for every kind of system", in_desktop(lambda w: w["jobs"]["dial"].update(strategy={"matrix": {"kind": ["macos", "windows", "linux"]}}))),
+    ("what reaches a CYFR compiled for every system of its kind", desktop_step("dial", "dial.py", lambda s, _: s.update(run=s["run"].replace("$SYSTEMS", "$KIND")))),
+    ("homes that no system in the release is proved at", in_desktop(lambda w: w["jobs"]["homes"]["strategy"]["matrix"].update(arch=["amd64", "arm64"]))),
     ("the digest of something else", desktop_step("dial", "dial.py", lambda s, _: s.update(run=s["run"].replace("256 dial.tar", "256 README.md")))),
     ("what the app shows whatever its digest", desktop_takes("linux-compile", "prism-web", lambda s, _: s["with"].pop("sha256"))),
     *[(f"{name} that looks at no digest", lambda _, actions, name=name: actions[name]["runs"]["steps"][1].update(

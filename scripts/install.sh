@@ -78,8 +78,7 @@ main() {
     printf "\ncyfr v%s installed successfully to %s/%s\n" "$version" "$install_dir" "$binary"
 
     cyfr="cyfr"
-    up_words="$(words "$@")"
-    check_path "$install_dir" || cyfr="$install_dir/$binary"
+    check_path "$install_dir" "$install_target" || cyfr="$install_dir/$binary"
 
     set_up "$cyfr" "$install_target" "$@"
 }
@@ -586,50 +585,39 @@ install_binary() (
     $elevate mv -f -- "$stage_dir/$name" "$dest_dir/"
 )
 
-# A script cannot change the PATH of the shell that started it, so a cyfr
-# that lands outside PATH is linked into /usr/local/bin, which PATH holds
-# here and now. The file stays the person's, so `cyfr update` replaces it
-# without root. It fails where cyfr is left off PATH, having said so and
-# named its full path; a login reads ~/.profile, which on Ubuntu puts
-# ~/.local/bin on PATH where it exists.
+# Whether cyfr, by its name, is the one installed in folder $1, as file $2.
+# Where it is not, it says how it is run. A script cannot change the PATH of the
+# shell that started it, and the one installed in a person's home is theirs
+# alone: it is never put where everybody on the computer would run it, and
+# another that is there for everybody stays as it is. A login reads ~/.profile,
+# which on Ubuntu puts ~/.local/bin on PATH where it exists.
 check_path() {
-    dir="$1"
-    case ":${PATH}:" in
-        *":${dir}:"*) return 0 ;;
-    esac
-    link_onto_path "$dir" && return 0
+    dir="$1" installed="$2"
+    found="$(command -v cyfr 2>/dev/null)" || found=""
+    if [ "${found%/*}" = "$dir" ] || { [ -n "$found" ] && [ "$(resolve_path "$found" 2>/dev/null)" = "$installed" ]; }; then
+        return 0
+    fi
+    if [ -n "$found" ]; then
+        printf "\nThere is a cyfr on this computer already, %s, and your PATH finds that one. It stays as it is.\n" "$found"
+        printf "Run the one installed now as %s/cyfr.\n" "$dir"
+        return 1
+    fi
     printf "\ncyfr is not on your PATH.\n"
     if [ "$dir" = "$HOME/.local/bin" ] && grep -qs '\.local/bin' "$HOME/.profile"; then
-        printf "Run it as %s/cyfr; after you log in again, cyfr is found by its name.\n" "$dir"
+        printf "Run it as %s/cyfr. After you log in again, or in this terminal after\n  . ~/.profile\ncyfr is found by its name.\n" "$dir"
+        return 1
+    fi
+    case "${SHELL:-}" in
+        */zsh) reads="~/.zshrc" ;;
+        */bash) reads="~/.bashrc" ;;
+        *) reads="" ;;
+    esac
+    if [ -n "$reads" ]; then
+        printf "Run it as %s/cyfr. To have it by its name in every new terminal of yours:\n  echo 'export PATH=\"%s:\$PATH\"' >> %s\n" "$dir" "$dir" "$reads"
     else
         printf "Run it as %s/cyfr.\n" "$dir"
     fi
     return 1
-}
-
-link_onto_path() {
-    [ -z "${CYFR_INSTALL_DIR:-}" ] || return 1
-    [ -d /usr/local/bin ] || return 1
-    case ":${PATH}:" in
-        *":/usr/local/bin:"*) ;;
-        *) return 1 ;;
-    esac
-    # A link an earlier install made already leads to the installed file.
-    [ "$(readlink /usr/local/bin/cyfr 2>/dev/null)" != "$1/cyfr" ] || return 0
-    command -v sudo >/dev/null 2>&1 || return 1
-    has_tty || return 1
-    printf "\nLinking cyfr into /usr/local/bin, which is on your PATH, with sudo:\n  sudo ln -sf %s/cyfr /usr/local/bin/cyfr\n" "$1"
-    # Ctrl-C at sudo's prompt ends the install, which has installed cyfr
-    # and done nothing else: the ending names the cyfr up that goes on,
-    # whether CYFR's folder holds a CYFR or not.
-    linking="$1/cyfr"
-    trap 'printf "\n\nInterrupted. cyfr is installed as %s, and is not on your PATH; nothing else was done.\nNext: run %s up%s to set CYFR up or start it.\n" "$linking" "$linking" "$up_words"; exit 130' INT
-    linked=0
-    say_password
-    sudo ln -sf "$1/cyfr" /usr/local/bin/cyfr </dev/tty || linked=1
-    trap - INT
-    [ "$linked" = 0 ] || return 1
-    printf "Linked /usr/local/bin/cyfr to %s/cyfr, so cyfr is on your PATH.\n" "$1"
 }
 
 main "$@"

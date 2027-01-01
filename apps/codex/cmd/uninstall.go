@@ -69,7 +69,8 @@ Each step is said as it is done; when one fails, the command says what is alread
 	},
 }
 
-// usrLocalLink is the link install.sh makes onto PATH; tests stand in for it.
+// usrLocalLink is where a person may have linked this program for everybody on
+// the computer, and it goes with what it links; tests stand in for it.
 var usrLocalLink = "/usr/local/bin/cyfr"
 
 // uninstallPlan is what cyfr uninstall removes and leaves, read before

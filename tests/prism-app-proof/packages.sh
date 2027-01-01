@@ -42,7 +42,8 @@ asked=${FOR_RELEASE:-false}
 trap 'restores; rm -rf "$work"' EXIT
 
 if [ -z "${DIAL:-}" ]; then
-  case "$(uname -s)" in Linux) system=linux ;; Darwin) system=macos ;; *) system=windows ;; esac
+  case "$(uname -m)" in arm64 | aarch64) processor=arm64 ;; *) processor=amd64 ;; esac
+  case "$(uname -s)" in Linux) system=linux-$processor ;; Darwin) system=macos-arm64 ;; *) system=windows-${processor/amd64/x64} ;; esac
   DIAL=$work/dial
   python3 -I "$package/dial.py" "$DIAL" "$system"
 fi

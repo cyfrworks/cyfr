@@ -416,15 +416,19 @@ run_case "CYFR_VERSION names a pre-release exactly" ok \
      [ \"\$version\" = 0.6.0-alpha.1 ]" \
     "resolved 0.6.0-alpha.1"
 
-# check_path says nothing when cyfr is on PATH. Off PATH, with no link to
-# make, it names the whole path, and never a line to type into the shell.
-run_case "a directory on PATH needs no word" ok \
-    "out=\$(PATH=\"/opt/cyfr-test:\$PATH\" check_path /opt/cyfr-test)
+# check_path says nothing when cyfr is on PATH. Off PATH it names the whole path,
+# and where it does not know the person's shell no line to put it there.
+mkdir "$fixture/on-path"
+printf '#!/bin/sh\n' >"$fixture/on-path/cyfr"
+chmod +x "$fixture/on-path/cyfr"
+run_case "a cyfr that PATH finds needs no word" ok \
+    "out=\$(PATH='$fixture/on-path:'\"\$PATH\" check_path '$fixture/on-path' '$fixture/on-path/cyfr')
      [ -z \"\$out\" ]"
 
-run_case "off PATH with no link, it names the path to run" ok \
-    "CYFR_INSTALL_DIR=/opt/cyfr-test
-     out=\$(check_path /opt/cyfr-test) && exit 1
+run_case "off PATH it names the path to run" ok \
+    "SHELL=/bin/other
+     PATH=/usr/bin:/bin
+     out=\$(check_path /opt/cyfr-test /opt/cyfr-test/cyfr) && exit 1
      printf '%s\n' \"\$out\"
      case \"\$out\" in *'export PATH'*) exit 1 ;; esac" \
     "cyfr is not on your PATH.
@@ -571,7 +575,8 @@ fi
 # up is interrupted as Ctrl-C interrupts it, its whole process group
 # signalled, and says so a moment later. HOME is a new folder, whose
 # .local/bin is the install's, and TMPDIR another; sudo is a stand-in that
-# notes its runs and answers sudo.exit. script_args are the script's own
+# notes its runs and answers sudo.exit. SHELL is none that is known.
+# script_args are the script's own
 # arguments.
 fake_cyfr="$fixture/fake-cyfr"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/cyfr.runs"\n[ -t 0 ] && echo "(a terminal)" >> "%s/cyfr.runs"\n[ "$*" = "internal folder-holds-cyfr" ] && cat "%s/holds"\nif [ "$1" = up ] && [ -f "%s/up.int" ]; then\n    trap "sleep 1; echo Interrupted, as cyfr says it.; exit 130" INT\n    kill -INT 0\n    while :; do sleep 1; done\nfi\nexit 0\n' "$fixture" "$fixture" "$fixture" "$fixture" >"$fake_cyfr"
@@ -599,16 +604,17 @@ run_case "installation through an existing symlink replaces its binary" ok \
 
 sudo_bin="$fixture/sudo-bin"
 mkdir "$sudo_bin"
-printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/sudo.runs"\n[ -f "%s/sudo.int" ] && kill -INT "$PPID"\nexit "$(cat "%s/sudo.exit" 2>/dev/null || echo 0)"\n' "$fixture" "$fixture" "$fixture" >"$sudo_bin/sudo"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/sudo.runs"\nexit "$(cat "%s/sudo.exit" 2>/dev/null || echo 0)"\n' "$fixture" "$fixture" >"$sudo_bin/sudo"
 chmod +x "$sudo_bin/sudo"
 install_case() {
-    rm -rf "$fixture/home" "$fixture/tmp" "$fixture/cyfr.runs" "$fixture/sudo.runs" "$fixture/sudo.exit" "$fixture/sudo.int" "$fixture/up.int" "$fixture/verification.runs"
+    rm -rf "$fixture/home" "$fixture/tmp" "$fixture/cyfr.runs" "$fixture/sudo.runs" "$fixture/sudo.exit" "$fixture/up.int" "$fixture/verification.runs"
     mkdir "$fixture/home" "$fixture/tmp"
     printf '%s\n' "${holds:-no}" >"$fixture/holds"
     run_case "$1" "$2" "HOME='$fixture/home'
          export TMPDIR='$fixture/tmp'
          PATH='$sudo_bin:/usr/local/bin:/usr/bin:/bin'
          unset CYFR_INSTALL_DIR
+         SHELL=
          fail_check=''
          $3
          [ -n \"\${CYFR_VERSION:-}\" ] || resolve_version() { echo 1.2.3; }
@@ -625,7 +631,7 @@ runs() { cat "$fixture/$1.runs" 2>/dev/null; }
 
 # With no terminal, under dash, the install ends on its last line, names
 # cyfr up by the path it is installed at, says cyfr is off PATH, runs
-# nothing of cyfr's but the question, links nothing, and exits 0.
+# nothing of cyfr's but the question, and exits 0.
 runner=notty
 install_case "with no terminal it ends naming cyfr up, and exits 0" ok "" \
     "cyfr is not on your PATH.
@@ -784,11 +790,10 @@ runner=tty
 install_case "on a terminal it runs cyfr up" ok "" \
     "cyfr v1.2.3 installed successfully to $bin/cyfr
 
-Linking cyfr into /usr/local/bin, which is on your PATH, with sudo:
-  sudo ln -sf $bin/cyfr /usr/local/bin/cyfr
-Linked /usr/local/bin/cyfr to $bin/cyfr, so cyfr is on your PATH.
+cyfr is not on your PATH.
+Run it as $bin/cyfr.
 
-Setting CYFR up: cyfr up"
+Setting CYFR up: $bin/cyfr up"
 if [ "$(runs cyfr)" != "internal folder-holds-cyfr
 up
 (a terminal)" ]; then
@@ -796,7 +801,7 @@ up
     failures=$((failures + 1))
 fi
 script_args="--enterprise --no-pull" install_case "on a terminal cyfr up takes the script's arguments, in order" ok "" \
-    "Setting CYFR up: cyfr up --enterprise --no-pull"
+    "Setting CYFR up: $bin/cyfr up --enterprise --no-pull"
 if [ "$(runs cyfr)" != "internal folder-holds-cyfr
 up --enterprise --no-pull
 (a terminal)" ]; then
@@ -805,7 +810,7 @@ up --enterprise --no-pull
 fi
 install_case "with its output in a file it runs no cyfr up and names it" ok \
     "exec >'$fixture/install.log'" ""
-if [ "$(runs cyfr)" != "internal folder-holds-cyfr" ] || ! grep -q "^Next: at a terminal, run cyfr up to set CYFR up and start it.$" "$fixture/install.log"; then
+if [ "$(runs cyfr)" != "internal folder-holds-cyfr" ] || ! grep -qxF "Next: at a terminal, run $bin/cyfr up to set CYFR up and start it." "$fixture/install.log"; then
     printf 'FAIL: with its output in a file, cyfr ran as\n%s\nand the file ends\n%s\n' "$(runs cyfr)" "$(tail -n 2 "$fixture/install.log")"
     failures=$((failures + 1))
 fi
@@ -817,42 +822,68 @@ if [ "$(printf '%s\n' "$output" | tail -n 1)" != "Interrupted, as cyfr says it."
     failures=$((failures + 1))
 fi
 holds=yes install_case "where a CYFR is set up it names cyfr up and runs nothing" ok "" \
-    "CYFR is set up on this computer: cyfr up starts it."
+    "CYFR is set up on this computer: $bin/cyfr up starts it."
 if [ "$(runs cyfr)" != "internal folder-holds-cyfr" ]; then
     printf 'FAIL: over a CYFR, cyfr ran as\n%s\n' "$(runs cyfr)"
     failures=$((failures + 1))
 fi
 
-# Where /usr/local/bin/cyfr already leads to the installed file, as an
-# earlier install linked it, nothing is asked and cyfr goes by its name.
-install_case "a link already in place is not asked for again" ok \
-    "readlink() { [ \"\$1\" = /usr/local/bin/cyfr ] && echo \"\$HOME/.local/bin/cyfr\"; }" \
+# What a person installs for themselves is run by nobody else: nothing is put
+# where everybody on the computer would find it, whatever is there.
+if [ -n "$(runs sudo)" ]; then
+    printf 'FAIL: a cyfr in a person'"'"'s home had sudo run\n%s\n' "$(runs sudo)"
+    failures=$((failures + 1))
+fi
+# Another that the PATH finds stays as it is, and is told of: one for everybody
+# that is a program, and one that an earlier install linked into somebody's home.
+everybody="$fixture/everybody"
+for kind in program link; do
+    rm -rf "$everybody"
+    mkdir -p "$everybody" "$fixture/other-home"
+    printf '#!/bin/sh\n# the other\n' >"$fixture/other-home/cyfr"
+    chmod +x "$fixture/other-home/cyfr"
+    if [ "$kind" = link ]; then ln -s "$fixture/other-home/cyfr" "$everybody/cyfr"; else cp "$fixture/other-home/cyfr" "$everybody/cyfr"; fi
+    before="$(ls -l "$everybody")"
+    install_case "a cyfr that is there for everybody, a $kind, stays and is told of" ok \
+        "PATH='$everybody:'\"\$PATH\"" \
+        "There is a cyfr on this computer already, $everybody/cyfr, and your PATH finds that one. It stays as it is.
+Run the one installed now as $bin/cyfr.
+
+Setting CYFR up: $bin/cyfr up"
+    if [ "$(ls -l "$everybody")" != "$before" ] || ! grep -q 'the other' "$everybody/cyfr" || [ -n "$(runs sudo)" ]; then
+        printf 'FAIL: the cyfr for everybody, a %s, is changed: %s; sudo ran as %s\n' "$kind" "$(ls -l "$everybody")" "$(runs sudo)"
+        failures=$((failures + 1))
+    fi
+done
+# A link of the person's own that leads to the installed file is found by name.
+rm -rf "$everybody"
+mkdir "$everybody"
+ln -s "$bin/cyfr" "$everybody/cyfr"
+install_case "a link that leads to it has cyfr go by its name" ok \
+    "PATH='$everybody:'\"\$PATH\"" \
     "cyfr v1.2.3 installed successfully to $bin/cyfr
 
 Setting CYFR up: cyfr up"
-if [ -n "$(runs sudo)" ]; then
-    printf 'FAIL: with the link in place sudo ran as\n%s\n' "$(runs sudo)"
-    failures=$((failures + 1))
-fi
-
-# A refused password for the link leaves cyfr off PATH, said so, with its
-# full path, and where a login puts ~/.local/bin on PATH, that a new login
-# finds it; Ctrl-C at the password ends the install, saying cyfr is
-# installed and where.
-link_refused='printf 1 >"'"$fixture"'/sudo.exit"'
-install_case "a refused link names cyfr by its full path" ok "$link_refused" \
+# Off PATH, it says how a person puts it on their own: what a login reads, or a
+# line for the shell they have.
+install_case "where a login reads ~/.local/bin it says so" ok \
+    "printf 'PATH=\"\$HOME/.local/bin:\$PATH\"\\n' >\"\$HOME/.profile\"" \
     "cyfr is not on your PATH.
-Run it as $bin/cyfr.
+Run it as $bin/cyfr. After you log in again, or in this terminal after
+  . ~/.profile
+cyfr is found by its name."
+for shell in zsh bash; do
+    install_case "elsewhere it gives the line for $shell" ok \
+        "SHELL=/bin/$shell" \
+        "cyfr is not on your PATH.
+Run it as $bin/cyfr. To have it by its name in every new terminal of yours:
+  echo 'export PATH=\"$bin:\$PATH\"' >> ~/.${shell}rc
 
 Setting CYFR up: $bin/cyfr up"
-install_case "a refused link where a login reads ~/.local/bin says a new login finds it" ok \
-    "$link_refused
-     printf 'PATH=\"\$HOME/.local/bin:\$PATH\"\\n' >\"\$HOME/.profile\"" \
-    "cyfr is not on your PATH.
-Run it as $bin/cyfr; after you log in again, cyfr is found by its name."
+done
 # A sudo that will ask is announced before it asks, in cyfr's own words
 # (apps/codex/cmd/prerequisites.go holds each), naming Ubuntu on Ubuntu
-# 26.04 alone; one that asks nothing is not announced (above).
+# 26.04 alone; one that asks nothing is not announced.
 ubuntu_words="Ubuntu will now ask for your password: the one you log in to this machine with."
 other_words="This machine will now ask for your password: the one you log in to it with."
 for words in "$ubuntu_words" "$other_words"; do
@@ -861,43 +892,25 @@ for words in "$ubuntu_words" "$other_words"; do
         failures=$((failures + 1))
     fi
 done
-install_case "a sudo that asks is announced first, naming Ubuntu on Ubuntu 26.04" ok \
-    "$link_refused
-     ubuntu_2604() { return 0; }" \
-    "  sudo ln -sf $bin/cyfr /usr/local/bin/cyfr
-$ubuntu_words
-"
-install_case "a sudo that asks is announced first, naming no system elsewhere" ok \
-    "$link_refused
-     ubuntu_2604() { return 1; }" \
-    "  sudo ln -sf $bin/cyfr /usr/local/bin/cyfr
-$other_words
-"
-if [ "$(runs sudo)" != "-n true
-ln -sf $bin/cyfr /usr/local/bin/cyfr" ]; then
-    printf 'FAIL: announcing the link'"'"'s password, sudo ran as\n%s\n' "$(runs sudo)"
-    failures=$((failures + 1))
-fi
-script_args="--enterprise --no-pull" install_case "Ctrl-C at the link's password says cyfr is installed and where, and names the cyfr up that goes on" 130 \
-    ": >'$fixture/sudo.int'
-     $link_refused" \
-    "Interrupted. cyfr is installed as $bin/cyfr, and is not on your PATH; nothing else was done.
-Next: run $bin/cyfr up --enterprise --no-pull to set CYFR up or start it."
-holds=yes install_case "Ctrl-C at the link's password where CYFR's folder holds a CYFR says nothing of setting it up" 130 \
-    ": >'$fixture/sudo.int'
-     $link_refused" \
-    "Interrupted. cyfr is installed as $bin/cyfr, and is not on your PATH; nothing else was done.
-Next: run $bin/cyfr up to set CYFR up or start it."
-case "$output" in
-    *"not set up"*)
-        printf 'FAIL: over a CYFR, Ctrl-C at the link'"'"'s password said\n%s\n' "$output"
-        failures=$((failures + 1))
-        ;;
-esac
-if [ "$(runs cyfr)" != "" ]; then
-    printf 'FAIL: after Ctrl-C at the password cyfr ran as\n%s\n' "$(runs cyfr)"
-    failures=$((failures + 1))
-fi
+for it in "0 1 $ubuntu_words" "1 1 $other_words" "0 0 "; do
+    read -r is_other asks words <<WORDS
+$it
+WORDS
+    run_case "a sudo that asks is announced, and by the system's name on Ubuntu 26.04 (${words:-one that asks nothing})" ok \
+        "PATH='$sudo_bin:/usr/bin:/bin'
+         printf '$asks' >'$fixture/sudo.exit'
+         ubuntu_2604() { return $is_other; }
+         say_password
+         printf 'said\\n'" \
+        "${words:+$words
+}said"
+    case "$asks$output" in
+        0*password*)
+            printf 'FAIL: a sudo that asks nothing is announced:\n%s\n' "$output"
+            failures=$((failures + 1)) ;;
+    esac
+done
+rm -f "$fixture/sudo.exit"
 runner=sh
 
 if [ "$failures" -gt 0 ]; then
