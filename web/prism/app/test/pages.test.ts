@@ -305,7 +305,7 @@ test("a credential is shown by its name and where it goes; a new one is the kern
   made.button("Add a credential").click();
   await settle();
   const said = () => [made.classed("trouble")[0]?.textContent, made.classed("feedback")[0]?.textContent];
-  assert.deepEqual([kernel.hosted, said()], [[["secret_form"]], ["", "Sign the card to finish this."]]);
+  assert.deepEqual([kernel.hosted, said()], [[["secret_form"]], ["", "Your CYFR asks you to sign for this. It is done once you do."]]);
   // Its card is over, however it ended: nothing is asked any more.
   kernel.over.pop()?.();
   assert.deepEqual(said(), ["", ""]);

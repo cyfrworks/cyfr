@@ -16,6 +16,7 @@ import { runs } from "./runs.ts";
 import { credentialChoices, listed } from "./settings/credentials.ts";
 import { MINUTES, type Starting, often, target, timed, usedReagents } from "./starting.ts";
 import { TODAY, ownChoices } from "./threads.ts";
+import { quoted } from "../../shared/src/names.ts";
 
 /** What a feed's result has to be, for whoever writes that down. */
 const SHAPES = 'The shape a result must have to be kept. {"type": "json", "nullable": true} accepts anything. {"type": "object", "fields": {"n": {"type": "integer"}}} accepts only {"n": 1}. Types: string, number, integer, boolean, time, enum, list, object, json.';
@@ -46,7 +47,7 @@ async function hears(kernel: Ground["kernel"], { entry, function: called, input 
   if (is === "unused") throw new Missing(`No version of ${entry} is in use. Choose one first.`);
   if (is === "unknown") throw new Missing(`${entry} has no function called ${called}. ${instead}`);
   if (is === "takes_none") throw new Missing(`${called} can’t receive a webhook. ${instead}`);
-  if (Object.hasOwn(input, fills)) throw new Missing(`The webhook itself fills in “${fills}”. Leave it out.`);
+  if (Object.hasOwn(input, fills)) throw new Missing(`The webhook itself fills in ${quoted(fills)}. Leave it out.`);
   return digest === undefined ? {} : { digest };
 }
 

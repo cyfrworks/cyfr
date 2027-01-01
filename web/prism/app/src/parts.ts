@@ -351,7 +351,7 @@ export class Page implements View {
 
   /** Says that the host asks its person to sign for what they filled in, for as long as it does: what came of it is said there. */
   signs(): void {
-    const sentence = "Sign the card to finish this.";
+    const sentence = "Your CYFR asks you to sign for this. It is done once you do.";
     const isAsked = this.ground.kernel.asksNow(() => void (this.#feedback.textContent === sentence && this.feedback("")));
     if (isAsked) this.feedback(sentence);
   }
@@ -917,7 +917,7 @@ const STANDS: Record<Stated, readonly [says: string, tone?: "good" | "warn" | "w
   completed: ["Completed"],
   failed: ["Failed", "bad"],
   stopped: ["Stopped"],
-  lapsed: ["Card not answered", "warn"],
+  lapsed: ["Not answered", "warn"],
   uncertain: ["Result unknown", "warn"],
   active: ["Active"],
   paused: ["Paused"],
