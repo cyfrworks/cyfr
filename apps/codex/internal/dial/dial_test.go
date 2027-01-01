@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -392,18 +393,6 @@ func TestNobodyAndNoRelayAreTwoThings(t *testing.T) {
 	if took := time.Since(asked); took > heardWithin*3/2 {
 		t.Errorf("one who is not let in heard of it after %v", took)
 	}
-	// Nobody knocks on once nobody asks.
-	s.mu.Lock()
-	before := s.asked
-	s.mu.Unlock()
-	time.Sleep(3 * time.Second)
-	s.mu.Lock()
-	after := s.asked
-	s.mu.Unlock()
-	if before == 0 || after != before {
-		t.Errorf("it knocked %d times, and %d more once nobody asked", before, after-before)
-	}
-
 	closed, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -680,6 +669,47 @@ func linkBy(change func(*tailcfg.DERPNode)) string {
 		PresharedKey: tailcat.NewPresharedKey(), Region: []*tailcfg.DERPRegion{{RegionID: 1, Nodes: []*tailcfg.DERPNode{node}}},
 	}
 	return link.Link{Port: port, Tailcat: ci.Addr()}.String()
+}
+
+// Once nobody asks any more nothing goes on: no relay is called that turned the
+// last try away.
+func TestNothingGoesOnUnasked(t *testing.T) {
+	t.Parallel()
+	turnsAway, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer turnsAway.Close()
+	var calls atomic.Int64
+	go func() {
+		for {
+			conn, err := turnsAway.Accept()
+			if err != nil {
+				return
+			}
+			calls.Add(1)
+			conn.Close()
+		}
+	}()
+	called := netip.MustParseAddrPort(turnsAway.Addr().String())
+	l, err := link.ParseLink(linkBy(func(n *tailcfg.DERPNode) { n.IPv4, n.IPv6, n.DERPPort = "127.0.0.1", "none", int(called.Port()) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := open(l, key.NewNode(), []relay{relayAt("relay.example", called)}, logger.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.Dial(context.Background()); !errors.Is(err, ErrUnanswered) {
+		t.Fatalf("it heard %v", err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	before := calls.Load()
+	time.Sleep(3 * time.Second)
+	if after := calls.Load(); before == 0 || after != before {
+		t.Errorf("the relay was called %d times, and %d more once nobody asked", before, after-before)
+	}
 }
 
 // A name leads to where it is now, and never to this computer nor into the
