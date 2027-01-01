@@ -16,7 +16,7 @@ import { until } from "./waits.mjs";
 
 const WORDS = "half a";
 /** A link of the app's that it never sent anybody for. */
-const NOBODYS = "run.cyfr.app:/oauth?state=nobody.asked&code=for-it";
+const NOBODYS = `run.cyfr.app:/oauth?state=n.${"A".repeat(43)}&code=for-it`;
 /** The app looks every five seconds whether it is seen still, and its window comes back after ten. */
 const COMES_BACK = 30_000;
 

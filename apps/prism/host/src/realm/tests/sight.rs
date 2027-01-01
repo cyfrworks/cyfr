@@ -327,11 +327,14 @@ fn the_window_comes_back_once_the_app_is_seen_nowhere() {
     app.done(acts);
     app.pass(60_000);
     assert!(app.is_seen(Seen::Nowhere).is_empty());
-    // They were told that they see it nowhere.
+    // They were told that they see it nowhere, whatever panel comes and goes.
     let mut app = unseen(Seen::Nowhere);
-    app.is_seen(Seen::Nowhere);
-    app.pass(60_000);
-    assert!(app.is_seen(Seen::Nowhere).is_empty());
+    for seen in [Seen::Nowhere, Seen::Panel, Seen::Nowhere] {
+        for _ in 0..2 {
+            assert!(app.is_seen(seen).is_empty());
+            app.pass(60_000);
+        }
+    }
 }
 
 /// Where nothing shows that the app runs, closing its window ends it, and the menu
