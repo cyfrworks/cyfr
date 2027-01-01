@@ -91,7 +91,16 @@ export class Page {
     this.dispatch("input", { inputType: back });
   }
 
+  /** The desktop app's engine on Linux hands these words on to nobody (`test/told.json`), so no page is given them: by the attribute, however it is spelt, or by the property a browser writes into it. */
+  get ariaDescription(): string | null {
+    return null;
+  }
+  set ariaDescription(words: string | null) {
+    throw new Error(`"${words}" as an aria-description is told to nobody on Linux: sayings (dom.ts) says it`);
+  }
+
   setAttribute(name: string, value: string): void {
+    if (name.toLowerCase() === "aria-description") this.ariaDescription = value;
     const isOpened = name === "open" && !this.open;
     this.attributes.set(name, value);
     if (name === "value") this.value = value;
@@ -218,6 +227,15 @@ export class Page {
   }
   set textContent(text: string) {
     this.replaceChildren(...(text === "" ? [] : [text]));
+  }
+
+  /** What an assistive program says of it besides what it is called: the words of what it is described by, wherever in its page that stands. Nothing where it names nothing that is there. */
+  get described(): string | null {
+    const ids = (this.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean);
+    let top: Page = this;
+    while (top.parentElement) top = top.parentElement;
+    const said = ids.flatMap((id) => [top, ...top.all].filter((one) => one.getAttribute("id") === id).map((one) => one.textContent));
+    return said.length > 0 ? said.join(" ") : null;
   }
 
   /** Every element under this one, in the document's order. */

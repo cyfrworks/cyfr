@@ -413,6 +413,9 @@ struct Enrolled {
     /// because another device has the one before.
     drawn: Option<Drawn>,
     redrawn: u64,
+    /// The time of its ways that it is yet to hear that this device has, and the
+    /// write by which the next start finds them.
+    has: Option<(u64, u64)>,
     /// The way by which its person was given what lets them in, where they were.
     brought_by: Option<Route>,
     /// As the person named it.
@@ -641,6 +644,9 @@ pub struct Homes {
     sign_in: SignIn,
     /// What the next start finds.
     kept: Kept,
+    /// How often that was handed over to be written, and of how many of those it
+    /// was told what came of it: of each in its turn.
+    writes: (u64, u64),
     /// When it is tried again, where it could not be written.
     unkept: Option<Steady>,
     /// The home that is gone to for the page that asks to add one.
@@ -757,6 +763,7 @@ impl Homes {
             sign_in,
             sign_in_page: None,
             kept: Kept::default(),
+            writes: (0, 0),
             unkept: None,
             adding: None,
             offered: None,
@@ -896,6 +903,7 @@ impl Homes {
             home,
             drawn: None,
             redrawn: 0,
+            has: None,
             brought_by: None,
             name: name.to_owned(),
             note: None,

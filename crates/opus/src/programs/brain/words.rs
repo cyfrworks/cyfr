@@ -178,6 +178,10 @@ pub struct BrainBegan {
     pub session: String,
     /// Whether that is new, so that the program knows nothing yet.
     pub fresh: bool,
+    /// Whether it goes on with one whose last process nobody is known to have
+    /// heard out. What another session of the program's wrote to that, nobody
+    /// says any more.
+    pub unheard: bool,
     /// The posts the start named as pending that the program has. It may
     /// never have answered them.
     pub held: Vec<String>,
@@ -253,9 +257,6 @@ pub enum BrainSaid {
         /// The posts it answered.
         answered: Vec<String>,
         stop: BrainStop,
-        /// Whose message it answered besides: another session of the
-        /// program's, by its name, and what that one wrote.
-        from: Option<(String, String)>,
     },
     Failed {
         kind: BrainFailure,
@@ -268,8 +269,12 @@ pub enum BrainSaid {
     },
     /// What goes on in it by itself, in words a person reads.
     Background(Vec<String>),
-    /// It began something by itself, which it says once it is given work.
+    /// It began something by itself, which it says once it is given work. That
+    /// may be for what another session of the program's wrote to it.
     Woke,
+    /// Another session of the program's wrote to it, or may have. All it says
+    /// and calls from here on may follow from that.
+    Written,
     /// It is over, and nothing follows.
     Over(BrainOver),
 }
@@ -664,18 +669,21 @@ impl BrainBegan {
     pub(super) fn again(self) -> Self {
         Self {
             fresh: false,
+            unheard: false,
             held: Vec::new(),
             uncertain: Vec::new(),
             ..self
         }
     }
 
-    /// How a start that named `pending` was taken.
-    pub(super) fn of(started: &event::Started, pending: &[Id]) -> Self {
+    /// How a start that named `pending` was taken, where the process before it
+    /// was `unheard`.
+    pub(super) fn of(started: &event::Started, pending: &[Id], unheard: bool) -> Self {
         let resumed = started.resumed(pending);
         Self {
             session: text(&started.session),
             fresh: started.fresh,
+            unheard: unheard && !started.fresh,
             held: texts(&resumed.held),
             uncertain: texts(&resumed.uncertain),
             signed_out: started.account.is_some(),
@@ -726,12 +734,12 @@ impl From<Native> for BrainSaid {
             Native::Idle(idle) => Self::Rests {
                 answered: texts(&idle.answered),
                 stop: idle.stop.into(),
-                from: idle.from.map(|it| (text(&it.name), it.text)),
             },
             Native::Error(failure) => Self::Failed {
                 kind: failure.kind.into(),
                 says: says(failure.message.as_str()),
             },
+            Native::Written => Self::Written,
         }
     }
 }

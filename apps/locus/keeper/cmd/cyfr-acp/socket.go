@@ -29,7 +29,7 @@ func (d *driver) Listed() error {
 }
 
 // Called shows a call as an ask of the native turn under way.
-func (d *driver) Called(ask, name string, arguments json.RawMessage) (string, error) {
+func (d *driver) Called(ask, _, name string, arguments json.RawMessage) (string, error) {
 	if !d.running() || d.signedOut {
 		return "CYFR runs no call before its session has started.", nil
 	}

@@ -11,17 +11,19 @@ import (
 )
 
 // Words are what a person reads for a head, each shown as before → after
-// when a change is previewed. None names a compose term. Private is the
+// when a change is previewed. None names a compose term. Opens is who can open
+// the page at its browser address, and who can sign in there. Private is the
 // address the server's own machine reaches it at, which every server has;
 // Browser is its browser address, "" with none, and said only when it has
 // one, as Forward is said with proxy alone; Link is "on" or "off", the
-// tunnel the devices a person approves reach the server through.
+// tunnel the devices a person approves reach the server through, and Relay the
+// operator's own relay it goes through, "" on Tailscale's.
 // CertificateEmail is the email a domain's certificates are asked for under,
 // "" with none, and said only when there is one. Certificate is what a domain's public
 // certificate needs of the ports, "" where the ports are the ones it is asked
 // for by.
 type Words struct {
-	Who, Private, Browser, Link, CertificateEmail, Ports, Certificate, Forward string
+	Who, Opens, Private, Browser, Link, Relay, CertificateEmail, Ports, Certificate, Forward string
 }
 
 // The settings that name the ports a domain is served on, on this machine.
@@ -72,6 +74,9 @@ func (w Words) on(values map[string]string) Words {
 	return w
 }
 
+// signsIn is who gets further than the page at a browser address.
+const signsIn = "Only people who are let in can sign in."
+
 // Describe is the words a head reads as, on a server whose private
 // address is private.
 func Describe(h Head, private string) Words {
@@ -83,15 +88,18 @@ func Describe(h Head, private string) Words {
 	case BrowserNone:
 		w.Who = "only this computer"
 		if h.Link() {
-			w.Who = "this computer, and the devices you approve through CYFR's link"
+			w.Who = "this computer, and the CYFR app of people who are let in"
 		}
 	case BrowserTailnet:
 		w.Who = "your devices on Tailscale, and people you share this machine with"
+		w.Opens = "Your devices on Tailscale, and people you share this machine with there, can open the page. " + signsIn
 	case BrowserDomain:
 		w.Who = "anyone on the internet, who still has to sign in"
+		w.Opens = "Anyone can open the page. " + signsIn
 		w = w.on(nil)
 	case BrowserProxy:
 		w.Who = "whoever your own proxy lets through, who still has to sign in"
+		w.Opens = "Whoever your own proxy lets through can open the page. " + signsIn
 		w.Forward = "http://" + h.Publish
 	}
 	if h.ACMEEmail != "" {
@@ -109,19 +117,25 @@ func (w Words) Shared() string {
 	return w.Private
 }
 
-// Sentences are the lines the words are printed as, in the order shown:
-// who reaches CYFR, its address on this computer, its browser address when it
-// has one, whether its link is on, the certificate email when there is one,
-// the ports, and with proxy where the person's proxy sends CYFR's requests.
+// Sentences are the lines the words are printed as, in the order shown: each
+// way to CYFR, whether it is on and whom it lets through, then its address on
+// this computer, the certificate email when there is one, the ports, and with
+// proxy where the person's proxy sends CYFR's requests.
 func (w Words) Sentences() []string {
-	lines := []string{"Who can reach CYFR: " + w.Who}
+	app, browser := "The CYFR app, by a private link: "+w.Link+".", "A browser on other devices: off."
+	if w.Link == LinkOn {
+		app += " Only people who are let in get through."
+		if w.Relay != "" {
+			app += " It goes through your own relay, " + w.Relay + "."
+		}
+	}
+	if w.Browser != "" {
+		browser = "A browser, at " + w.Browser + ": on. " + w.Opens
+	}
+	lines := []string{app, browser}
 	if w.Private != "" {
 		lines = append(lines, "Address on this computer: "+w.Private)
 	}
-	if w.Browser != "" {
-		lines = append(lines, "Browser address: "+w.Browser)
-	}
-	lines = append(lines, "CYFR's link: "+w.Link)
 	if w.CertificateEmail != "" {
 		lines = append(lines, "Certificate email: "+w.CertificateEmail)
 	}
