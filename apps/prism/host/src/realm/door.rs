@@ -133,7 +133,7 @@ impl Homes {
                     continue;
                 }
                 channel::Out::Confirm(request) => {
-                    self.opens_to_confirm(home, *request, now, acts);
+                    self.is_to_confirm(home, *request, now, acts);
                     continue;
                 }
                 channel::Out::Listed(is_its) => {
@@ -220,6 +220,7 @@ impl Homes {
     pub(super) fn leave_home(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
         self.ends(home, State::SignedOut, now, acts);
         if let Some(at) = self.at(home) {
+            self.waits_for_nothing(at);
             let out = self.homes[at].channel.stop();
             self.passed(home, out, now, acts);
         }

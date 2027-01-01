@@ -10,7 +10,7 @@ import { el } from "./dom.ts";
 import type { FormDialog } from "./form.ts";
 import type { Guard } from "./guard.ts";
 import type { Outcome } from "./outcome.ts";
-import type { AccountFace, Failure, FromSurface, Holdup, HostPage, Submission, Taken } from "./wire/surface.ts";
+import type { AccountFace, Failure, FromSurface, Holdup, HostPage, Submission, Taken, Touch } from "./wire/surface.ts";
 import { moving, trouble } from "./yours.ts";
 
 /** What the surface draws a page of its own with, for the presentation `Mine` that the page is of. */
@@ -31,13 +31,14 @@ const FAILED: Record<Failure, string> = {
   not_answered: "You did not sign in in your browser. Try again when you are ready.",
   expired: `That took longer than ${SIGN_IN_LASTS}. Try again.`,
   not_listed: "Your account does not list this computer. Try again.",
+  unknown_passkey: "Your account does not list that passkey, as after you removed it there. Try again with another, or use your browser.",
   held_up: "Your account did not take this computer in within the time, though you did your part. Try again in a while.",
   not_trusted: "The record of your account does not hold together, so this app does not go by it. Nobody was signed in.",
   unreachable: "Your account’s record could not be read. This app goes on trying.",
   no_key: "This computer has no keyring that this app can keep your key in, so nobody can sign in here. Use CYFR in your browser.",
   key_locked: "Your computer’s keyring is locked. Unlock it, then try again.",
   lock_unwatched: "This app cannot tell when this computer is locked, so it signs nothing here. Use CYFR in your browser.",
-  other_account: "Your browser came back with another account than this one. Try again with this one, or use another.",
+  other_account: "That was another account than this one. Try again with this one, or use another.",
   key_unopened: "This app’s key does not open on this computer, as after you moved to a new one. Sign in again, and it gets a new key.",
   unread: "What this app kept on this computer could not be read. Sign in again, then add your CYFRs again.",
   no_browser: "No browser opened. Set a default browser, then try again.",
@@ -51,6 +52,14 @@ const HELD: Record<Holdup, (accounts: string) => { says: string; more: string }>
 };
 /** What the first window says to whoever has no account: it is got where one signs in. */
 const NEWCOMER = "New to CYFR? You get your account there first: an @name of your own, and a passkey.";
+/** The same where the system asks for the passkey itself. */
+const NEWCOMER_HERE = "New to CYFR? Use your browser: you get your account there first, an @name of your own and a passkey.";
+/** What the system asks a passkey of `accounts` for, each time it does. Its own window names the site and no more. */
+const TOUCHES: Record<Touch, (accounts: string) => [title: string, says: string]> = {
+  first: (accounts) => ["First: who you are", `This computer asks for your ${accounts} passkey.`],
+  only: (accounts) => ["Use your passkey", `This computer asks for your ${accounts} passkey.`],
+  second: () => ["Once more: this lets this computer into your account", "Use the same passkey again."],
+};
 /** What it says to them of the link that brought them: it has its place once they are signed in. */
 const LINK_LATER = "Were you sent a link? Sign in first. You paste it on the next page.";
 /** The same where they pressed it, and it waits here for them. */
@@ -78,7 +87,7 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
   const { guard, sends, goes, aside } = by;
   const act = (act: Extract<Submission, { page: "sign_in" }>["act"]) => sends(mine, { page: "sign_in", act });
   // Whoever leaves a sign-in that is under way calls it off.
-  if (page.step === "waiting" || page.step === "signing_in") mine.no = { t: "submit", submit: { page: "sign_in", act: { cancel: {} } } };
+  if (page.step === "passkey" || page.step === "waiting" || page.step === "signing_in") mine.no = { t: "submit", submit: { page: "sign_in", act: { cancel: {} } } };
   const again = () => signIn(by, mine, form, page);
   /** The account this app has, what begins with another, and what has any of them forgotten here. */
   const held = ({ account: its, others }: { account?: AccountFace; others?: true }) => {
@@ -96,19 +105,25 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
       ] : []),
     ];
   };
+  /** The other way, where the system asks for the passkey itself. */
+  const browser = () => goes(mine, form, "Use your browser instead", { page: "sign_in", act: { browse: {} } });
   switch (page.step) {
     case "start": {
+      const begins = page.passkey ? `This computer asks for your ${page.accounts} passkey. If it is new to your account, it asks twice.` : `Your browser opens at ${page.accounts}. Sign in there with your passkey, and you come back here.`;
+      const newcomer = page.passkey ? NEWCOMER_HERE : NEWCOMER;
       const [title, sentence, tells] = page.taken
         ? ["Sign in again", `${TAKEN[page.taken.how]} ${when(page.taken.at)}. Sign in again on this computer.`, [NOT_YOU[page.taken.how](page.accounts)]] as const
-        : ["Sign in to CYFR", `Your browser opens at ${page.accounts}. Sign in there with your passkey, and you come back here.`, page.account ? [] : page.offered ? [NEWCOMER] : [NEWCOMER, LINK_LATER]] as const;
+        : ["Sign in to CYFR", begins, page.account ? [] : page.offered ? [newcomer] : [newcomer, LINK_LATER]] as const;
       const says = [...tells, ...(page.offered ? [LINK_KEPT] : [])].map((says) => el("p", {}, says));
-      return void form.ask(title, sentence, [...says, ...held(page)], () => act({ start: {} }), { sends: signsIn(page.account), closes: "Close", onward: true });
+      return void form.ask(title, sentence, [...says, ...(page.passkey ? [browser()] : []), ...held(page)], () => act({ start: {} }), { sends: signsIn(page.account), closes: "Close", onward: true });
     }
     case "failed":
-      return void form.ask("You are not signed in", FAILED[page.why], held(page), () => act({ start: {} }), { sends: "Try again", closes: "Close", onward: true });
+      return void form.ask("You are not signed in", FAILED[page.why], [...(page.passkey ? [browser()] : []), ...held(page)], () => act({ start: {} }), { sends: "Try again", closes: "Close", onward: true });
+    case "passkey":
+      return void form.ask(...TOUCHES[page.touch](page.accounts), [browser()], undefined, { closes: "Cancel", under: true });
     case "waiting":
-      return void form.ask("Go on in your browser", `The page is in your browser, at ${page.accounts}, perhaps in front of this window.`, [el("p", {}, NO_PAGE)], undefined, { closes: "Cancel" });
+      return void form.ask("Go on in your browser", `${page.instead ? "This computer gave this app no passkey, so the page" : "The page"} is in your browser, at ${page.accounts}, perhaps in front of this window.`, [el("p", {}, NO_PAGE)], undefined, { closes: "Cancel" });
     case "signing_in":
-      return void form.ask("Signing you in…", "You are done in your browser.", [page.waits ? trouble({ ...HELD[page.waits](page.accounts), tries: true }) : moving()], undefined, { closes: "Cancel" });
+      return void form.ask("Signing you in…", "Your part is done.", [page.waits ? trouble({ ...HELD[page.waits](page.accounts), tries: true }) : moving()], undefined, { closes: "Cancel" });
   }
 }

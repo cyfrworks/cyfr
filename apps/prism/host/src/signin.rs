@@ -2,7 +2,9 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! `cyfr-native-sign-in/v2`: how the app comes to be signed in to an
-//! account, through the account pages in the system's own browser.
+//! account, through the account pages in the system's own browser, or with no
+//! browser where the system gives this app the passkeys of those pages
+//! (`passkeys`).
 //!
 //! **The pages sign and the app writes.** They hand back what the person's
 //! passkey signed for the attempt that is open (`Signed`), and put nothing on
@@ -10,6 +12,13 @@
 //! new key, reads the log again and verifies every entry. So a link that a
 //! stranger sent brings the stranger nothing: what comes of it goes to the
 //! computer of whoever followed it, whose app asked for no such thing.
+//!
+//! **By the system's own window** the same two things are signed, each asked
+//! for here: first that the passkey is used for this attempt, which says whose
+//! account it is, and then, unless that lists a key of this device already, the
+//! entry. Both are held to the log as what the pages hand back is. The same
+//! attempt goes on in the browser as its person asks for that, and by itself
+//! where the system has no passkey to give.
 //!
 //! **The person is signed in by their passkey,** for this attempt and for the
 //! key that was made for it. Cancelling, `none`, expiry and a restart each
@@ -23,7 +32,7 @@ use std::sync::Arc;
 use prima::digest::Digest;
 use prima::identity::grammar::Address;
 use prima::identity::sign_in::{PasskeyAnswer, fragment, parse_fragment};
-use prima::identity::{Change, Entry, Identifier, Key, Signer, State};
+use prima::identity::{Change, Entry, Identifier, Key, Signature, Signer, State};
 use prima::jcs;
 use prima::json::{Members, Value, object};
 
@@ -31,6 +40,7 @@ use crate::curves::Curves;
 use crate::keys::{Holder, HolderError, PublicKey, leaving_no_seed};
 use crate::links::{AttemptId, Page, Return};
 use crate::outside::{Draw, Millis, Wall};
+use crate::passkeys::{Ask, Given, Ungiven};
 use crate::wire::{Fields, Text, Unfit};
 
 mod taken;
@@ -38,6 +48,15 @@ pub use taken::{How, Taken};
 
 /// How long an attempt can be returned to.
 pub const ATTEMPT_MS: Millis = 600_000;
+
+/// How far apart this device's clock and that of whoever asks may be.
+pub const CLOCK_MS: Millis = 300_000;
+
+/// Whether a request that ends at `expires_at` may be signed at `now`: it is not
+/// over, and is good for no longer than the account's pages take.
+pub fn is_in_time(expires_at: Wall, now: Wall) -> bool {
+    now < expires_at && expires_at - now <= ATTEMPT_MS + CLOCK_MS
+}
 
 /// How long after its attempt a key is kept for a directory that does not
 /// answer.
@@ -304,6 +323,9 @@ pub enum Failure {
     Expired,
     /// What was signed does not hold, or the account changed meanwhile.
     NotListed,
+    /// The account lists the passkey that was used here no more, or it names
+    /// none of CYFR's.
+    UnknownPasskey,
     /// The person did their part, and the account's directory did not do its
     /// own before the attempt was over.
     HeldUp,
@@ -353,12 +375,29 @@ pub enum Holdup {
     Untaken,
 }
 
+/// Which signature the system's window is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Touch {
+    /// It says whose account it is. A second one lets this device into that.
+    First,
+    /// It says that its person is there. Their account lists this device, as far
+    /// as this app knows.
+    Only,
+    /// It lets this device into the account.
+    Second,
+}
+
 /// What the person is shown of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
     Start,
-    /// The account pages are open.
-    Waiting,
+    /// The system asks for the person's passkey.
+    Passkey(Touch),
+    /// The account pages are open. `instead` of the system's own window, which
+    /// had no passkey to give.
+    Waiting {
+        instead: bool,
+    },
     /// The person is back, and has nothing left to do: what they signed is on
     /// its way, and tried again where something holds it up.
     SigningIn(Option<Holdup>),
@@ -376,30 +415,70 @@ pub enum Act {
     Remember(Account),
     /// Opens the account pages in the system's browser.
     Open(Text),
+    /// Has the system ask for a passkey, in the place of whatever it asked for
+    /// before. `SignIn::given` is told what came.
+    Ask(Ask),
+    /// Takes that away, where it is there still.
+    Unask,
     /// Reads the account's log. `SignIn::read` is told what came.
     Read(Identifier),
     /// Sends the entry to the account's directory, whatever that answers, and
     /// then reads the log. `SignIn::read` is told what came of that.
     Append(Identifier, Box<Entry>),
     Show(Step),
-    /// The person is signed in: homes may be connected. `is_new` says that the
-    /// app was of no such account before.
-    SignedIn {
-        account: Identifier,
-        is_new: bool,
-    },
+    /// The person is signed in to this account: homes may be connected.
+    SignedIn(Identifier),
+}
+
+/// What an attempt goes on with that the system's passkeys sign for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Here {
+    /// The key that was made for it.
+    offered: PublicKey,
+    /// Where the same attempt goes on in the browser.
+    pages: Text,
+}
+
+/// What the system's passkey is asked to sign.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Signs {
+    /// That it is used for this attempt.
+    Use,
+    /// The entry that lists the offered key, by the passkey of that name.
+    Entry(Box<Entry>, Vec<u8>),
+}
+
+impl Signs {
+    fn challenge(&self, pending: &Pending) -> Digest {
+        match self {
+            Self::Use => asked_of(pending),
+            Self::Entry(entry, _) => Digest::of(entry.signing_bytes().as_bytes()),
+        }
+    }
+}
+
+/// Where the person signs for an attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum By {
+    /// On the account pages, which are open where that was done since the app
+    /// started.
+    Pages(Option<Text>),
+    /// In the system's own window.
+    Passkey(Here, Signs),
 }
 
 enum Phase {
     Idle,
-    /// The account pages are open.
-    Waiting(Pending),
+    /// The person signs.
+    Waiting(Pending, By),
     /// The log is being read, or will be again at `again`, and the entry sent.
     /// `signed` is what signs the person in after it, where they still wait,
-    /// and `told` what they were told holds it up.
+    /// and `told` what they were told holds it up. `here` is there where the
+    /// system's passkeys sign.
     Reading {
         pending: Pending,
         signed: Option<Signed>,
+        here: Option<Here>,
         told: Option<Holdup>,
         again: Option<Wall>,
         wait: Millis,
@@ -426,6 +505,8 @@ pub struct SignIn {
     begun: Vec<Pending>,
     /// Whether the device's key does not open.
     is_shut: bool,
+    /// Whether the system gives this app the passkeys of the account pages.
+    has_passkeys: bool,
 }
 
 impl SignIn {
@@ -438,14 +519,30 @@ impl SignIn {
             phase: Phase::Idle,
             begun: Vec::new(),
             is_shut: false,
+            has_passkeys: false,
         }
+    }
+
+    /// The same where the system gives this app the passkeys of the account
+    /// pages (`passkeys`), if it `has` them.
+    #[must_use]
+    pub fn with_passkeys(self, has: bool) -> Self {
+        Self {
+            has_passkeys: has,
+            ..self
+        }
+    }
+
+    /// Whether a sign-in begins with the system's own window for a passkey.
+    pub fn has_passkeys(&self) -> bool {
+        self.has_passkeys
     }
 
     /// The attempt the account pages are open for.
     #[cfg(test)]
     pub(crate) fn attempt(&self) -> Option<AttemptId> {
         match &self.phase {
-            Phase::Waiting(pending) => Some(pending.attempt.id),
+            Phase::Waiting(pending, _) => Some(pending.attempt.id),
             Phase::Idle | Phase::Reading { .. } | Phase::Checking { .. } => None,
         }
     }
@@ -475,10 +572,10 @@ impl SignIn {
     }
 
     /// Whether something is still to come of an attempt that the person is
-    /// part of: a return from the browser, or what it brought to be written.
+    /// part of: what they sign, or that to be written.
     pub fn is_under_way(&self) -> bool {
         match &self.phase {
-            Phase::Waiting(_) => true,
+            Phase::Waiting(..) => true,
             Phase::Reading { signed, .. } => signed.is_some(),
             Phase::Idle | Phase::Checking { .. } => false,
         }
@@ -512,10 +609,7 @@ impl SignIn {
     pub fn opened(&mut self) -> Vec<Act> {
         let was_shut = std::mem::take(&mut self.is_shut);
         let account = self.account.as_ref().filter(|it| was_shut && it.signed_in);
-        let is_in = account.map(|it| Act::SignedIn {
-            account: it.identifier,
-            is_new: false,
-        });
+        let is_in = account.map(|it| Act::SignedIn(it.identifier));
         is_in.into_iter().collect()
     }
 
@@ -538,7 +632,7 @@ impl SignIn {
         let Some(pending) = kept else {
             return Vec::new();
         };
-        self.phase = Phase::Waiting(pending);
+        self.phase = Phase::Waiting(pending, By::Pages(None));
         if let Some(back) = link.and_then(Return::parse) {
             let acts = self.returned(&back, now);
             if !acts.is_empty() {
@@ -550,6 +644,19 @@ impl SignIn {
 
     /// The person begins.
     pub fn start(&mut self, draw: &dyn Draw, now: Wall) -> Vec<Act> {
+        self.starts(self.has_passkeys, draw, now)
+    }
+
+    /// The person begins in their browser, or goes on there with the attempt
+    /// that the system's window is open for.
+    pub fn browse(&mut self, draw: &dyn Draw, now: Wall) -> Vec<Act> {
+        match &self.phase {
+            Phase::Waiting(_, By::Passkey(..)) => self.opens_pages(false),
+            _ => self.starts(false, draw, now),
+        }
+    }
+
+    fn starts(&mut self, here: bool, draw: &dyn Draw, now: Wall) -> Vec<Act> {
         let is_in = self.is_signed_in();
         match &mut self.phase {
             Phase::Idle | Phase::Checking { .. } if is_in => return Vec::new(),
@@ -565,14 +672,14 @@ impl SignIn {
                 *again = Some(now);
                 return vec![Act::Show(Step::Failed(Failure::Unreachable))];
             }
-            Phase::Reading { .. } | Phase::Waiting(_) => return Vec::new(),
+            Phase::Reading { .. } | Phase::Waiting(..) => return Vec::new(),
         }
         let account = self.account.as_ref().map(|it| it.identifier);
-        self.begins(account, draw, now)
+        self.begins(account, here, draw, now)
     }
 
-    /// The person begins, and it is not for the account this app has: their
-    /// browser says for which. Until the key is on another one the app stays
+    /// The person begins, and it is not for the account this app has: what they
+    /// sign says for which. Until the key is on another one the app stays
     /// that account's.
     pub fn start_another(&mut self, draw: &dyn Draw, now: Wall) -> Vec<Act> {
         let mut acts = Vec::new();
@@ -580,15 +687,23 @@ impl SignIn {
             Phase::Idle | Phase::Checking { .. } if !self.is_signed_in() => {}
             // The key of an attempt before is asked after no more.
             Phase::Reading { .. } => acts = self.destroys(),
-            Phase::Idle | Phase::Waiting(_) | Phase::Checking { .. } => return acts,
+            Phase::Idle | Phase::Waiting(..) | Phase::Checking { .. } => return acts,
         }
         self.phase = Phase::Idle;
-        acts.extend(self.begins(None, draw, now));
+        acts.extend(self.begins(None, self.has_passkeys, draw, now));
         acts
     }
 
-    /// Offers a new key to `account`, or to whichever the person picks.
-    fn begins(&mut self, account: Option<Identifier>, draw: &dyn Draw, now: Wall) -> Vec<Act> {
+    /// Offers a new key to `account`, or to whichever the person picks: in the
+    /// system's own window for a passkey where that is asked `here`, and else on
+    /// the account pages.
+    fn begins(
+        &mut self,
+        account: Option<Identifier>,
+        here: bool,
+        draw: &dyn Draw,
+        now: Wall,
+    ) -> Vec<Act> {
         let attempt = Attempt {
             id: AttemptId::draw(draw),
             expires_at: now.saturating_add(ATTEMPT_MS),
@@ -620,8 +735,7 @@ impl SignIn {
         }
         let request = fragment(&Value::Object(request));
         let pages = self.directory.home();
-        let url = format!("{}{DEVICE_PATH}#{request}", pages.as_str());
-        self.phase = Phase::Waiting(pending.clone());
+        let pages = Text(format!("{}{DEVICE_PATH}#{request}", pages.as_str()));
         // A page hands nothing over once its attempt has ended, and whoever
         // left it open may press there later all the same.
         self.begun.retain(|it| it.attempt.is_of_late(now));
@@ -638,12 +752,126 @@ impl SignIn {
             account.signed_in = false;
             acts.push(Act::Remember(account.clone()));
         }
-        acts.extend([
-            Act::Keep(pending),
-            Act::Show(Step::Waiting),
-            Act::Open(Text(url)),
-        ]);
+        acts.push(Act::Keep(pending.clone()));
+        let here = here.then(|| Here {
+            offered: key,
+            pages: pages.clone(),
+        });
+        acts.extend(match here {
+            Some(here) => {
+                let is_known = pending.account.is_some() && self.known().is_some();
+                let touch = if is_known { Touch::Only } else { Touch::First };
+                self.asks(pending, here, Signs::Use, touch)
+            }
+            None => {
+                self.phase = Phase::Waiting(pending, By::Pages(Some(pages.clone())));
+                let shown = Act::Show(Step::Waiting { instead: false });
+                vec![shown, Act::Open(pages)]
+            }
+        });
         acts
+    }
+
+    /// The system asks for the passkey that is to sign this.
+    fn asks(&mut self, pending: Pending, here: Here, signs: Signs, touch: Touch) -> Vec<Act> {
+        let ask = Ask {
+            site: self.directory.home().host().to_owned(),
+            challenge: signs.challenge(&pending),
+            by: match &signs {
+                Signs::Use => None,
+                Signs::Entry(_, by) => Some(by.clone()),
+            },
+        };
+        self.phase = Phase::Waiting(pending, By::Passkey(here, signs));
+        vec![Act::Show(Step::Passkey(touch)), Act::Ask(ask)]
+    }
+
+    /// The attempt that the system's window is open for goes on in the browser:
+    /// by itself, `instead`, or because its person asks for that.
+    fn opens_pages(&mut self, instead: bool) -> Vec<Act> {
+        let Phase::Waiting(_, by) = &mut self.phase else {
+            return Vec::new();
+        };
+        let By::Passkey(Here { pages, .. }, _) = by else {
+            return Vec::new();
+        };
+        let pages = pages.clone();
+        *by = By::Pages(Some(pages.clone()));
+        vec![
+            Act::Unask,
+            Act::Show(Step::Waiting { instead }),
+            Act::Open(pages),
+        ]
+    }
+
+    /// Whether the system is to ask for a passkey over `challenge`.
+    pub fn is_asking_for(&self, challenge: &Digest) -> bool {
+        matches!(&self.phase, Phase::Waiting(pending, By::Passkey(_, signs))
+            if signs.challenge(pending) == *challenge)
+    }
+
+    /// What came of the system's asking for a passkey over `challenge`. What is
+    /// asked for no more changes nothing.
+    pub fn given(
+        &mut self,
+        challenge: &Digest,
+        came: Result<Given, Ungiven>,
+        now: Wall,
+    ) -> Vec<Act> {
+        let Phase::Waiting(pending, By::Passkey(here, signs)) = &self.phase else {
+            return Vec::new();
+        };
+        if !self.is_asking_for(challenge) || now >= pending.attempt.expires_at {
+            return Vec::new();
+        }
+        let given = match came {
+            Ok(given) => given,
+            Err(Ungiven::Closed) => return self.ends(Step::Start, now),
+            Err(Ungiven::Nothing) => return self.opens_pages(true),
+        };
+        let signed = match signs {
+            Signs::Use => given
+                .answers(*pending.attempt.id.bytes())
+                .map(|proof| (Some(proof.identifier), Signed::Proof(Box::new(proof)))),
+            Signs::Entry(entry, _) => {
+                let mut entry = entry.clone();
+                entry.signature = Some(Signature::Passkey(given.assertion));
+                Some((pending.account, Signed::Entry(entry)))
+            }
+        };
+        let Some((account, signed)) = signed else {
+            return self.ends(Step::Failed(Failure::UnknownPasskey), now);
+        };
+        if pending.account.is_some() && pending.account != account {
+            return self.ends(Step::Failed(Failure::OtherAccount), now);
+        }
+        let pending = Pending {
+            account,
+            ..pending.clone()
+        };
+        let here = Some(here.clone());
+        let mut acts = vec![Act::Show(Step::SigningIn(None))];
+        acts.extend(self.reads(pending, Some(signed), here));
+        acts
+    }
+
+    /// The entry that puts the key of this attempt on the account of `state`, by
+    /// the passkey of it that is called `by`. It is not signed yet.
+    fn entry_of(state: &State, here: &Here, by: &[u8], now: Wall) -> Option<Box<Entry>> {
+        let (passkey, _) = state.passkey(by)?;
+        Some(Box::new(Entry {
+            prev: Some(state.head),
+            seq: state.seq + 1,
+            at: now,
+            signer: Signer::Key(passkey.kid()),
+            change: Change::AddKey {
+                key: Key::Device {
+                    public: here.offered.0,
+                },
+                aaguid: None,
+            },
+            signature: None,
+        }))
     }
 
     /// What this app began of late, to be kept for the next start.
@@ -675,7 +903,7 @@ impl SignIn {
     /// Whether `back` is the return of the open attempt, in its time and with
     /// what was signed, if anything was, for the key that was made for it.
     pub fn awaits(&self, back: &Return, now: Wall) -> bool {
-        let Phase::Waiting(pending) = &self.phase else {
+        let Phase::Waiting(pending, _) = &self.phase else {
             return false;
         };
         let (attempt, is_for_it) = match back {
@@ -695,7 +923,7 @@ impl SignIn {
         if !self.awaits(back, now) {
             return Vec::new();
         }
-        let Phase::Waiting(pending) = &self.phase else {
+        let Phase::Waiting(pending, _) = &self.phase else {
             return Vec::new();
         };
         let Return::Done {
@@ -711,18 +939,20 @@ impl SignIn {
             account: Some(*account),
             ..pending.clone()
         };
-        let mut acts = vec![Act::Show(Step::SigningIn(None))];
-        acts.extend(self.reads(pending, Some(signed.clone())));
+        let mut acts = self.asks_no_more();
+        acts.push(Act::Show(Step::SigningIn(None)));
+        acts.extend(self.reads(pending, Some(signed.clone()), None));
         acts
     }
 
-    fn reads(&mut self, pending: Pending, signed: Option<Signed>) -> Vec<Act> {
+    fn reads(&mut self, pending: Pending, signed: Option<Signed>, here: Option<Here>) -> Vec<Act> {
         let Some(account) = pending.account else {
             return Vec::new();
         };
         self.phase = Phase::Reading {
             pending,
             signed,
+            here,
             told: None,
             again: None,
             wait: FIRST_RETRY_MS,
@@ -732,14 +962,26 @@ impl SignIn {
 
     /// The attempt is over and signs nobody in. A key that was sent to an
     /// account may be listed there by now, and is asked after. Any other is on
-    /// no account, and goes.
+    /// no account, and goes. What the system asked for it is asked no more.
     fn ends(&mut self, shown: Step, now: Wall) -> Vec<Act> {
+        let mut acts = self.asks_no_more();
+        acts.extend(self.settles(shown, now));
+        acts
+    }
+
+    /// What the system asks is over, where it asks.
+    fn asks_no_more(&self) -> Vec<Act> {
+        let asks = matches!(self.phase, Phase::Waiting(_, By::Passkey(..)));
+        asks.then_some(Act::Unask).into_iter().collect()
+    }
+
+    fn settles(&mut self, shown: Step, now: Wall) -> Vec<Act> {
         let shown = Act::Show(shown);
         let is_asked_after = |pending: &Pending| pending.is_sent && pending.attempt.is_of_late(now);
         match std::mem::replace(&mut self.phase, Phase::Idle) {
-            Phase::Waiting(pending) if is_asked_after(&pending) => {
+            Phase::Waiting(pending, _) if is_asked_after(&pending) => {
                 let mut acts = vec![shown];
-                acts.extend(self.reads(pending, None));
+                acts.extend(self.reads(pending, None, None));
                 acts
             }
             Phase::Reading {
@@ -751,13 +993,14 @@ impl SignIn {
                 self.phase = Phase::Reading {
                     pending,
                     signed: None,
+                    here: None,
                     told: None,
                     again,
                     wait,
                 };
                 vec![shown]
             }
-            Phase::Waiting(_) | Phase::Reading { .. } => {
+            Phase::Waiting(..) | Phase::Reading { .. } => {
                 let mut acts = self.destroys();
                 acts.push(shown);
                 acts
@@ -773,20 +1016,34 @@ impl SignIn {
         vec![Act::Forget]
     }
 
-    /// The system says that it opened no browser: an attempt that waits for
-    /// one is over, and its person is told why.
-    pub fn unopened(&mut self, now: Wall) -> Vec<Act> {
-        match self.phase {
-            Phase::Waiting(_) => self.ends(Step::Failed(Failure::NoBrowser), now),
-            Phase::Idle | Phase::Checking { .. } | Phase::Reading { .. } => Vec::new(),
+    /// Whether its person is at the page that was opened at `address`.
+    fn is_at(&self, address: &str) -> bool {
+        matches!(&self.phase, Phase::Waiting(_, By::Pages(Some(at))) if at.0 == address)
+    }
+
+    /// The system says that it opened no browser at `address`: an attempt that
+    /// waits for that is over, and its person is told why.
+    pub fn unopened(&mut self, address: &str, now: Wall) -> Vec<Act> {
+        if !self.is_at(address) {
+            return Vec::new();
         }
+        self.ends(Step::Failed(Failure::NoBrowser), now)
+    }
+
+    /// The page at `address` was put away, and nothing came of it: an attempt
+    /// that waits for that is over.
+    pub fn unreturned(&mut self, address: &str, now: Wall) -> Vec<Act> {
+        if !self.is_at(address) {
+            return Vec::new();
+        }
+        self.ends(Step::Start, now)
     }
 
     /// The person cancels.
     pub fn cancel(&mut self, now: Wall) -> Vec<Act> {
         match self.phase {
             Phase::Idle | Phase::Checking { .. } => Vec::new(),
-            Phase::Waiting(_) | Phase::Reading { .. } => self.ends(Step::Start, now),
+            Phase::Waiting(..) | Phase::Reading { .. } => self.ends(Step::Start, now),
         }
     }
 
@@ -929,6 +1186,7 @@ impl SignIn {
         let Phase::Reading {
             pending,
             signed,
+            here,
             told,
             again: None,
             wait,
@@ -936,7 +1194,7 @@ impl SignIn {
         else {
             return Vec::new();
         };
-        let (mut pending, told, wait) = (pending.clone(), *told, *wait);
+        let (mut pending, here, told, wait) = (pending.clone(), here.clone(), *told, *wait);
         let is_late = now >= pending.attempt.expires_at;
         // Too late it signs nobody in, and its person hears that.
         let late = signed.as_ref().filter(|_| is_late).map(|_| Failure::HeldUp);
@@ -951,11 +1209,12 @@ impl SignIn {
             self.known_kid().as_ref(),
         );
         // It is tried again, and whoever waits for it is told what of, once.
-        let waits = |pending, signed: Option<Signed>, why| {
+        let waits = |pending, signed: Option<Signed>, here, why| {
             let is_news = signed.is_some() && told != Some(why);
             let phase = Phase::Reading {
                 pending,
                 signed,
+                here,
                 told: Some(why),
                 again: Some(now.saturating_add(wait)),
                 wait: (wait * 2).min(LAST_RETRY_MS),
@@ -963,11 +1222,17 @@ impl SignIn {
             let shown = is_news.then_some(Step::SigningIn(Some(why)));
             (phase, shown.map(Act::Show))
         };
+        // The pages hold what they hand back to the log themselves. Here it is the
+        // first that is read of it.
+        let unproven = match here {
+            Some(_) => Failure::UnknownPasskey,
+            None => Failure::NotListed,
+        };
         let state = match found {
             // Nobody signs that the account is closed: its log may list the
             // offered key by now, and is read again for that.
             Reconciled::Unreachable | Reconciled::Closed => {
-                let (phase, shown) = waits(pending, signed, Holdup::Unread);
+                let (phase, shown) = waits(pending, signed, here, Holdup::Unread);
                 self.phase = phase;
                 return match late {
                     Some(why) => self.ends(Step::Failed(why), now),
@@ -982,7 +1247,7 @@ impl SignIn {
                 {
                     let entry = entry.clone();
                     if pending.is_sent {
-                        let (phase, shown) = waits(pending, signed, Holdup::Untaken);
+                        let (phase, shown) = waits(pending, signed, here, Holdup::Untaken);
                         self.phase = phase;
                         return shown.into_iter().collect();
                     }
@@ -991,11 +1256,27 @@ impl SignIn {
                     self.phase = Phase::Reading {
                         pending,
                         signed,
+                        here,
                         told,
                         again: None,
                         wait,
                     };
                     return vec![keeps, Act::Append(*account, entry)];
+                }
+                // The first of the two says whose account it is, and the second
+                // puts the key on it.
+                if let (Some(proof @ Signed::Proof(by)), Some(here)) = (&signed, here) {
+                    let entry = proof
+                        .is_by(&state, &pending)
+                        .then(|| Self::entry_of(&state, &here, &by.credential_id, now))
+                        .flatten();
+                    return match entry {
+                        Some(entry) => {
+                            let signs = Signs::Entry(entry, by.credential_id.clone());
+                            self.asks(pending, here, signs, Touch::Second)
+                        }
+                        None => self.is_nobodys(Some(Failure::UnknownPasskey)),
+                    };
                 }
                 return self.is_nobodys(signed.map(|_| Failure::NotListed).or(late));
             }
@@ -1006,7 +1287,7 @@ impl SignIn {
                 if let Some(proof @ Signed::Proof(_)) = &signed
                     && !proof.is_by(&state, &pending)
                 {
-                    return self.is_nobodys(Some(Failure::NotListed));
+                    return self.is_nobodys(Some(unproven));
                 }
                 // A process that ended between adopting the key and forgetting
                 // its record finds it the device's already.
@@ -1033,7 +1314,7 @@ impl SignIn {
                     .as_ref()
                     .is_some_and(|it| !it.is_by(&state, &pending))
                 {
-                    return self.is_nobodys(Some(Failure::NotListed));
+                    return self.is_nobodys(Some(unproven));
                 }
                 self.destroys();
                 state
@@ -1044,7 +1325,6 @@ impl SignIn {
         };
         // Which account the key is of is known from here. What the passkey
         // signed for this attempt signs its person in, and nothing else does.
-        let is_new = held.is_none();
         let account = Account {
             identifier: *account,
             handle: handle.after(held.and_then(|it| it.handle.as_ref())),
@@ -1055,10 +1335,7 @@ impl SignIn {
         };
         self.account = Some(account.clone());
         self.phase = Phase::Idle;
-        let is_in = signed.map(|_| Act::SignedIn {
-            account: account.identifier,
-            is_new,
-        });
+        let is_in = signed.map(|_| Act::SignedIn(account.identifier));
         let mut acts = vec![Act::Forget, Act::Remember(account)];
         acts.extend(is_in);
         acts.extend(late.map(|why| Act::Show(Step::Failed(why))));
@@ -1078,7 +1355,7 @@ impl SignIn {
     pub fn due(&self) -> Option<Wall> {
         match &self.phase {
             Phase::Idle => None,
-            Phase::Waiting(pending) => Some(pending.attempt.expires_at),
+            Phase::Waiting(pending, _) => Some(pending.attempt.expires_at),
             Phase::Checking { again, .. } => *again,
             Phase::Reading {
                 pending,
@@ -1098,7 +1375,7 @@ impl SignIn {
         }
         match &mut self.phase {
             Phase::Idle => Vec::new(),
-            Phase::Waiting(_) => self.ends(Step::Failed(Failure::Expired), now),
+            Phase::Waiting(..) => self.ends(Step::Failed(Failure::Expired), now),
             Phase::Checking { again, .. } => {
                 *again = None;
                 let account = self.account.as_ref();

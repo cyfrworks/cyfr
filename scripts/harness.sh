@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Check what the release proofs stand on, against stand-ins, with no
+# Check what a release and its proofs stand on, against stand-ins, with no
 # home, no container and nothing built, side by side: scripts/harness.sh
 #
 # It needs Node, Python, OpenSSL and pgrep. Exit 0 when each passed, 1 naming
@@ -18,6 +18,7 @@ tests=(
   'node --test tests/lib/home-test.mjs'
   'node --test tests/lib/accounts-test.mjs'
   'python3 -I tests/registry-stand-in/standin_test.py'
+  'python3 -I apps/prism/package/mac/passkeys_test.py'
   'bash tests/install-screen-proof/printed-test.sh'
   'bash tests/install-screen-proof/published-test.sh'
 )

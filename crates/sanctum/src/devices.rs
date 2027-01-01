@@ -43,8 +43,8 @@ use crate::called::quoted;
 use crate::cards::{Also, Arguments};
 use crate::deck;
 use crate::gate::{Ends, Found, Going, PersonCaller};
-use crate::handlers::elsewhere;
-use crate::letting::{asks_no_more, tells_no_more};
+use crate::handlers::{At, elsewhere};
+use crate::letting::{asks_no_more, still_theirs, tells_no_more};
 use crate::link;
 use crate::live::whose;
 use crate::ops::PairingRemove;
@@ -384,16 +384,24 @@ impl Unlocking {
         is_good.then_some(ticketed)
     }
 
-    /// Ends every step of the device `kid`, or that of the one session `of`,
-    /// by the commit of `tx`, and says whether there is any.
-    fn end(self: &Arc<Self>, tx: &WriteTx<'_>, kid: Digest, of: Option<Id>) -> bool {
-        let is = move |session: Option<&Id>| of.is_none() || session == of.as_ref();
+    /// Ends every step of the device `kid` that `ends` says, by the session it
+    /// is of and where that is to be, by the commit of `tx`, and says whether
+    /// there is any.
+    fn end(
+        self: &Arc<Self>,
+        tx: &WriteTx<'_>,
+        kid: Digest,
+        ends: impl Fn(Option<&Id>, &Home) -> bool + Clone + Send + 'static,
+    ) -> bool {
         let challenged = {
-            let is = is.clone();
-            move |(by, challenge): &(Digest, Challenge)| *by == kid && is(challenge.session())
+            let ends = ends.clone();
+            move |(by, challenge): &(Digest, Challenge)| {
+                *by == kid && ends(challenge.session(), &challenge.binding().home)
+            }
         };
         let ticketed = move |it: &Ticketed| {
-            it.connection.kid == kid && is(Id::parse(&it.session.to_string()).as_ref())
+            let session = Id::parse(&it.session.to_string());
+            it.connection.kid == kid && ends(session.as_ref(), &it.connection.home)
         };
         let steps = lock(&self.0);
         let any = steps.challenges.iter().any(&challenged) || steps.tickets.iter().any(&ticketed);
@@ -431,7 +439,7 @@ fn end(
     rows.set_device(&device)?;
     end_sessions_where(core, tx, device.person, |it| it.device == Some(kid))?;
     core.connections.end(tx, kid);
-    core.unlocking.end(tx, kid, None);
+    core.unlocking.end(tx, kid, |_, _| true);
     asks_no_more(core, tx, kid);
     if let Some(athanor) = rows.athanor_of(device.person)? {
         tells_no_more(&rows, &athanor, kid, tx.now().0)?;
@@ -450,10 +458,14 @@ pub(crate) fn end_where(
     ends: impl Fn(&DeviceRow) -> bool,
     by: Option<&EndedBy>,
 ) -> Result<(), Refusal> {
-    let rows = core.rows(tx);
+    let rows = core.rows_mut(tx);
     for device in rows.devices_of(person)? {
         match ends(&device) {
-            true if device.is_out() => asks_no_more(core, tx, device.kid),
+            // It may wait to be let back in, and hears that nobody can.
+            true if device.is_out() => {
+                asks_no_more(core, tx, device.kid);
+                rows.signal(DEVICES);
+            }
             true => end(core, tx, device, by.cloned())?,
             false => {}
         }
@@ -471,6 +483,16 @@ pub(crate) fn gone_for_good(rows: &RowsMut<'_, '_>, person: PersonId, state: &St
         }
     }
     Ok(())
+}
+
+/// Takes that `device` calls itself `name` now. Its person knows it by the name
+/// they let it in by, and whatever it calls itself later is told beside that.
+pub(crate) fn calls_itself(device: &mut DeviceRow, name: &str) {
+    if device.state == DeviceState::Waiting {
+        name.clone_into(&mut device.name);
+    } else {
+        device.calls_itself = (*name != device.name).then(|| name.to_owned());
+    }
 }
 
 /// Lets `device` in, on the word of whoever signed with `signer`, and issues
@@ -674,12 +696,12 @@ pub(crate) fn code(decl: &OpDecl, asked: Arguments<'_>) -> Option<Also> {
 /// the name its person let it in by, and what it calls itself since, where that
 /// is another; and which browsers stay. The key says which device it is, so a
 /// name that cannot be shown is left out and keeps nobody from signing. It is
-/// asked `at` a session, where its person is in one, and a time. Nothing for any
-/// other operation, and nobody is asked to sign for a device there is none of.
+/// asked `at` a session, where its person is in one. Nothing for any other
+/// operation, and nobody is asked to sign for a device there is none of.
 pub(crate) fn confirming(
     rows: &Rows<'_, '_>,
     person: PersonId,
-    at: (Option<SessionId>, u64),
+    at: At<'_>,
     decl: &OpDecl,
     asked: Arguments<'_>,
 ) -> Result<Vec<Also>, Refusal> {
@@ -704,11 +726,7 @@ pub(crate) fn confirming(
 /// The browsers that `person` is signed in to by themselves, but for the one they
 /// are `at`: whichever device goes, these stay. Of none of them
 /// does the home know on which computer it is.
-fn browsers(
-    rows: &Rows<'_, '_>,
-    person: PersonId,
-    at: (Option<SessionId>, u64),
-) -> Result<Option<Also>, Refusal> {
+fn browsers(rows: &Rows<'_, '_>, person: PersonId, at: At<'_>) -> Result<Option<Also>, Refusal> {
     let mut stay = elsewhere(rows, person, at)?;
     stay.retain(|it| it.device.is_none());
     let (many, one) = match stay.len() {
@@ -807,7 +825,11 @@ pub(crate) fn locks<O: Operation>(
         .map_err(|_| UNPROVEN)?;
     // No row says what waits to be unlocked, and it is taken away all the
     // same.
-    if core.unlocking.end(tx, device.kid, Some(session.clone())) {
+    let of = session.clone();
+    if core
+        .unlocking
+        .end(tx, device.kid, move |session, _| session == Some(&of))
+    {
         core.rows_mut(tx).reduces()?;
     }
     let Ok(id) = SessionId::parse(session.as_str()) else {
@@ -856,6 +878,8 @@ pub struct Waits {
     /// let in.
     pub(crate) is_out: bool,
     pub(crate) kid: Digest,
+    /// What it calls itself. Of one that is out no row says it meanwhile.
+    pub(crate) name: String,
     pub(crate) person: PersonId,
     peer: Option<PeerKey>,
     pub(crate) home: Home,
@@ -1156,13 +1180,7 @@ impl Devices {
             {
                 return Err(NOT_LET_IN);
             }
-            // Its person knows it by the name they let it in by, and whatever it
-            // calls itself later is told beside that.
-            if device.state == DeviceState::Waiting {
-                device.name = asking.name;
-            } else {
-                device.calls_itself = Some(asking.name).filter(|name| *name != device.name);
-            }
+            calls_itself(&mut device, &asking.name);
             if is_new {
                 rows.add_device(&device)?;
             }
@@ -1193,6 +1211,7 @@ impl Devices {
                         message,
                         is_out,
                         kid: device.kid,
+                        name: asking.name,
                         person: id,
                         peer: asking.came.peer().copied(),
                         home: asking.home,
@@ -1210,23 +1229,20 @@ impl Devices {
     }
 
     /// How a device that `waits` stands by now. One that its person refused
-    /// meanwhile waits on, as one that is out, and is told that.
+    /// meanwhile waits on, as one that is out, and is told that. One that they
+    /// could not let in any more is refused, and told why.
     pub async fn settled(&self, waits: &mut Waits) -> Result<Settled, Refusal> {
         let (core, was_out) = (self.core.clone(), waits.is_out);
         let (kid, of, peer) = (waits.kid, waits.person, waits.peer);
         let (home, ingress) = (waits.home.clone(), waits.ingress);
         let settled = self.core.store.write(Lane::Control, move |tx| {
             let (rows, now) = (core.rows_mut(tx), tx.now());
-            if let Some(row) = rows.device(&kid)?.filter(|row| row.person == of)
-                && row.state != DeviceState::Admitted
-            {
+            let (_, row) = still_theirs(&rows, of, &kid)?;
+            if row.state != DeviceState::Admitted {
                 let refused = (row.is_out() && !was_out).then(|| let_out(row.ended_by.as_ref()));
                 return Ok((None, refused));
             }
             let (person, mut device) = let_in(&rows, kid)?;
-            if person.id != of {
-                return Err(NOT_LET_IN);
-            }
             // The one its person's answer issued is good where they were.
             let issued = match good_at(&core, &device, &home, now.0)? {
                 Some(certificate) => certificate,
@@ -1390,6 +1406,8 @@ impl Devices {
                 return Err(NOT_LET_IN);
             }
             let (_, (certificate, is_new)) = stood(&held, tx, &proving, &reading)?;
+            held.rows_mut(tx)
+                .set_device_here(&connection.kid, tx.now().0)?;
             let terms = certificate.terms();
             let standing = Standing {
                 client_id: terms.client_id.clone(),
@@ -1456,6 +1474,7 @@ impl Devices {
                 ended: false,
             };
             rows.add_session(&row)?;
+            rows.set_device_here(&connection.kid, now.0)?;
             rises_for(&rows, person, SESSIONS)?;
             crate::names::arrives(&core, tx, person)?;
             let (sessions, expires_at) = (core.sessions.clone(), WallTime(row.expires_at));
@@ -1526,7 +1545,8 @@ impl Devices {
     }
 
     /// Says that the channel of `caller`'s device closed. With the last of
-    /// a device's channels at an address, the sessions it unlocked there end.
+    /// a device's channels at an address, the sessions it unlocked there end,
+    /// and so does what it had begun to unlock there.
     pub async fn closed(&self, caller: &PersonCaller) -> Result<(), Refusal> {
         let Some(device) = caller.device().cloned() else {
             return Ok(());
@@ -1535,7 +1555,8 @@ impl Devices {
         let closed = self.core.store.write(Lane::Control, move |tx| {
             if core.connections.close(&device) {
                 core.rows_mut(tx).set_device_here(&device.kid, tx.now().0)?;
-                core.unlocking.end(tx, device.kid, None);
+                let home = device.home.clone();
+                core.unlocking.end(tx, device.kid, move |_, at| *at == home);
                 end_sessions_where(&core, tx, person, |it| device.unlocked(it))?;
             }
             Ok(())

@@ -573,7 +573,7 @@ button, input:not([type="checkbox"], [type="radio"], [type="range"]), select, te
 }
 button { cursor: pointer; border-radius: var(--radius-pill); font-weight: var(--weight-medium); }
 button:hover:enabled { background: var(--surface-subtle); }
-button:disabled { color: var(--ink-muted); border-color: var(--border-default); background: var(--surface-subtle); cursor: default; }
+button:is(:disabled, [aria-disabled=true]) { color: var(--ink-muted); border-color: var(--border-default); background: var(--surface-subtle); cursor: default; }
 input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: var(--accent); }
 textarea { resize: vertical; }
 :is(input, textarea)::placeholder { color: var(--ink-muted); opacity: 1; }
