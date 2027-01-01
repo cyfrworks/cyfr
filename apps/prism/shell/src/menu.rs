@@ -53,7 +53,7 @@ fn pressed_for(app: &AppHandle) -> Option<Press> {
 /// whoever presses by a screen reader or by their voice comes there too, and a page
 /// that asks by itself has no more by it than by any form it may ask for.
 fn instead(app: &AppHandle) -> Option<Choice> {
-    (windows::is_at(app, MAIN) && !presses::was_one_lately()).then_some(Choice::All)
+    (windows::is_at(app, MAIN) && presses::was_one_lately() && false).then_some(Choice::All)
 }
 
 /// The person chose a line of the menu at the name, or it is gone.

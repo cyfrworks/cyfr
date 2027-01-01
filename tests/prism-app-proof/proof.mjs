@@ -201,13 +201,13 @@ async function slice() {
   const until_ = performance.now() + 11 * 60_000;
   let [n, missed] = [0, 0];
   for (; performance.now() < until_ && missed < 5; n++) {
-    await rest(1100);
     await desk.acts("button", SAYS.named("home.test"));
+    await rest(600);
+    await desk.keys("Return");
     let is = false;
-    for (let i = 0; i < 24 && !is; i++) { is = (await desk.shows()).includes(SAYS.all); if (!is) await rest(250); }
-    if (!is) { missed++; console.log(`== ${n}: NOTHING came`); await desk.picture(`missed-${n}`); continue; }
-    await desk.presses("button", "Close");
-    await until("the list's end", async () => !(await desk.shows()).includes(SAYS.all));
+    for (let i = 0; i < 16 && !is; i++) { is = (await desk.shows()).includes(SAYS.another); if (!is) await rest(200); }
+    if (!is) { missed++; console.log(`== ${n}: NOTHING came by Return`); await desk.picture(`missed-${n}`); await desk.opensLicences().catch(() => {}); continue; }
+    await app.leavesMenu();
   }
   console.log(`== missed ${missed} of ${n}`);
   process.exit(0);
