@@ -12,10 +12,12 @@ import { Refused } from "./kernel.ts";
 import { KNOWN, driverOf, knownOf, need } from "./known.ts";
 import { type Field, type Ground, type Listing, Missing, type Page, bytes, facts, metadata, part, row, turns, untilCancelled, when } from "./parts.ts";
 import { type Column, type NamedWords, type Picks, type Row, has, named, rows } from "./rows.ts";
-import { SIZE, type Watched, watched } from "./session.ts";
+import type { Size } from "./screen.ts";
+import { type Watched, watched } from "./session.ts";
 import { type Opener, type Sets, setsUp } from "./setup.ts";
 import { type Request, Stored, UNREAD, fitting, goesTo, hostOf, listed, misfit } from "./settings/credentials.ts";
 import { type Step, addable, aquasProgram, away, isAquas, stand, standingsOf, titleOf } from "./standing.ts";
+import { sizeIn } from "./terminal.ts";
 import { type Choice, apart } from "../../shared/src/names.ts";
 
 const AS_OPENAI: readonly Request[] = [["POST", "/responses"], ["POST", "/responses/compact"], ["POST", "/chat/completions"], ["GET", "/models"]];
@@ -556,19 +558,19 @@ export function programs(ground: Ground, page: Page): () => void {
     // Its row is made anew, with everything there that opens one.
     void list.again();
     const isMine = turn();
-    const answer = await page.does(() => kernel.call("program.session", { program, act: { open: SIZE } }));
+    const size = sizeIn(terminal);
+    const answer = await page.does(() => kernel.call("program.session", { program, act: { open: size } }));
     opening.delete(program);
     if (opening.size === 0) starts.textContent = "";
     // Opened late it is there to be watched, in its row.
-    if (answer && "opened" in answer && isMine()) watch(program, answer.opened.session, answer.opened.revision);
+    if (answer && "opened" in answer && isMine()) watch(program, answer.opened.session, answer.opened.revision, size);
     void list.again();
   }
   /** Shows the terminal `session` of `program`, which runs it as it is at the revision `of`, where that is known. */
-  function watch(program: string, session: string, of?: number): void {
+  function watch(program: string, session: string, of?: number, size?: Size): void {
     turn();
     close();
     const refused = refusals(program, of === undefined ? {} : { of });
-    let over = false;
     // One whose revision nobody knows is of a program that is another by now.
     const isRefusedNone = of === undefined || everywhere.get(program) === of;
     let next: ReturnType<typeof setTimeout> | undefined;
@@ -582,9 +584,9 @@ export function programs(ground: Ground, page: Page): () => void {
       if (isReading) return;
       const owes = owed;
       isReading = true;
-      const isRead = isSeen(at.shown) && (await refused.read());
+      const isRead = isSeen(at.terminal.log) && (await refused.read());
       isReading = false;
-      if (isLeft || (isRead && over && owes === owed)) return;
+      if (isLeft || (isRead && at.terminal.isOver && owes === owed)) return;
       if (owes !== owed) return looks();
       next = setTimeout(looks, EVERY);
     };
@@ -595,13 +597,12 @@ export function programs(ground: Ground, page: Page): () => void {
       void looks();
     };
     told = { program, read: owes };
-    const at: Watched = watched(ground, page, { program, session, over() {
-      over = true;
+    const at: Watched = watched(ground, page, { program, session, opened: size, over() {
       owes();
       void list.again();
     } });
     const leaves = () => {
-      at.leaves();
+      at.terminal.end();
       isLeft = true;
       clearTimeout(next);
       terminal.replaceChildren();
@@ -619,6 +620,7 @@ export function programs(ground: Ground, page: Page): () => void {
       void list.again();
     });
     terminal.replaceChildren(el("h3", {}, program), at.element, refused.element, el("div", { class: "acts" }, button("Stop watching", () => close()), ends));
+    at.terminal.comes();
     owes();
   }
   page.actions(button("Refresh", () => (asksAll(true), list.again())));

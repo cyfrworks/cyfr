@@ -700,7 +700,7 @@ test("a guest is told who invited them, and asks them for a key with words they 
   for (const named of [undefined, fixtureId("usr", 3)]) {
     const not = await first(named, ["bob", "eve"]);
     assert.deepEqual([not.welcome(), not.acts()], [["This is Home."], ["Set up your Aqua"]], `${named}`);
-    assert.match(not.told.textContent, /An administrator can share one with you/);
+    assert.match(not.told.textContent, /An administrator can share a key with you/);
   }
   // One that is reached by a private link is called by nothing but that it is a CYFR, which says nothing of where one is.
   assert.deepEqual((await first(bob, ["bob", "eve"], {}, "CYFR")).welcome(), ["@bob invited you."]);

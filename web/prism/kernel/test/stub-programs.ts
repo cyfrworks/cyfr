@@ -8,7 +8,11 @@
 
 import { readFileSync } from "node:fs";
 
+import type { AtTerminal } from "./stub-home.ts";
+
 type Json = Record<string, any>;
+/** Opens a terminal at which `runs` is what goes on there, and says what its session is called. */
+type Opens = (size: AtTerminal["size"], runs: (at: AtTerminal) => void) => string;
 
 /** How one of them stands as it is asked. */
 export interface StubStands {
@@ -27,17 +31,17 @@ const [VERSION, PLAN] = ["2.1.358", "Max"];
 
 export class StubPrograms {
   readonly #all: { program: Json; stands: StubStands }[];
-  /** What the home says of a session, to whoever reads it. */
-  readonly #says: (session: string, said: Json) => void;
+  readonly #opens: Opens;
+  /** Whether a session is over, by its name. */
+  readonly #isOver: (session: string) => boolean;
   /** How long an installer takes, and a program that is asked. */
   installs = 600;
   asks = 120;
   /** Nothing that runs programs is there. */
   away = false;
-  #sessions = 0;
 
-  constructor(all: readonly StubProgram[], says: (session: string, said: Json) => void) {
-    this.#says = says;
+  constructor(all: readonly StubProgram[], opens: Opens, isOver: (session: string) => boolean) {
+    [this.#opens, this.#isOver] = [opens, isOver];
     this.#all = all.map(({ program, command, ...stands }) => ({ program: this.#made({ program, command, way: "brain", folder: { kept: { megabytes: 5120 } } }), stands }));
   }
 
@@ -53,7 +57,7 @@ export class StubPrograms {
     const nowhere = { refusal: { class: "unavailable", reason: "locus_unavailable", message: "Nothing can run just now.", stage: "handler" } };
     switch (op) {
       case "program.list":
-        return { ok: { programs: { programs: this.#all.map(({ program }) => program) } } };
+        return { ok: { programs: { programs: this.#all.map(({ program }) => ({ ...program, sessions: program.sessions.filter(({ session }: Json) => !this.#isOver(session)) })) } } };
       case "program.create":
         this.#all.push({ program: this.#made(args), stands: { is: "missing" } });
         return { ok: { created: { program: args.program, revision: 1 } } };
@@ -67,7 +71,7 @@ export class StubPrograms {
       case "program.models":
         if (!one) return none;
         await waits(this.asks);
-        return { ok: { models: { program: args.program, models: [{ model: "opus", name: "Opus" }, { model: "sonnet", name: "Sonnet" }], default: "opus" } } };
+        return { ok: { models: { program: args.program, revision: one.program.revision, models: [{ model: "opus", name: "Opus" }, { model: "sonnet", name: "Sonnet" }], default: "opus" } } };
       case "program.install":
         if (!one) return none;
         await waits(this.installs);
@@ -75,23 +79,23 @@ export class StubPrograms {
         one.stands = { is: "available", version: VERSION, account: { is: one.program.command.startsWith("cyfr-opencode") ? "unknown" : "signed_out" } };
         return { ok: { done: { program: args.program, did: "installed", version: VERSION } } };
       case "program.session": {
-        if (!one) return none;
-        const { open, write, close } = args.act;
-        if (open) {
-          const session = `s${++this.#sessions}`;
-          one.program.sessions = [{ session, way: "terminal", state: "open", opened_at: Date.now() }, ...one.program.sessions];
-          const written = open.sign_in === undefined ? "$ " : (LOGINS.find(({ program }) => program === args.program)?.writes ?? "Sign in here.\n");
-          setTimeout(() => this.#says(session, { base64: Buffer.from(written).toString("base64") }), 100);
-          return { ok: { opened: { session, revision: one.program.revision } } };
-        }
-        const session = (write ?? close ?? args.act.resize).session;
-        // Whoever pastes the code is signed in, and the login ends by itself.
-        if (write) one.stands = { ...one.stands, account: { is: "signed_in", plan: PLAN } };
-        if (write || close) {
-          one.program.sessions = one.program.sessions.filter((it: Json) => it.session !== session);
-          this.#says(session, { ended: { reason: write ? "It ended." : "It was closed." } });
-        }
-        return { ok: { done: { session } } };
+        const { open } = args.act;
+        // What is done at a terminal that is open is the home's.
+        if (!one || !open) return one ? undefined : none;
+        const session = this.#opens({ columns: open.columns, rows: open.rows }, (at) => {
+          at.writes(open.sign_in === undefined ? "$ " : (LOGINS.find(({ program }) => program === args.program)?.writes ?? "Sign in here.\n").replaceAll("\n", "\r\n"));
+          let typed = "";
+          // Whoever sends the code is signed in, and the login ends by itself.
+          at.typed = (text) => {
+            typed += text;
+            at.writes(text);
+            if (open.sign_in === undefined || !typed.includes("\r")) return;
+            one.stands = { ...one.stands, account: { is: "signed_in", plan: PLAN } };
+            at.ends("It ended.");
+          };
+        });
+        one.program.sessions = [{ session, way: "terminal", state: "open", opened_at: Date.now() }, ...one.program.sessions];
+        return { ok: { opened: { session, revision: one.program.revision } } };
       }
       default:
         return undefined;

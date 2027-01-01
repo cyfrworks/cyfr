@@ -11,9 +11,10 @@ import type { Program } from "./gen/program.ts";
 import { type Keyed, keyed } from "./keyed.ts";
 import { type Known, knownOf } from "./known.ts";
 import { type Ground, type Page, turns } from "./parts.ts";
-import { SIZE, type Watched, watched } from "./session.ts";
+import { type Watched, watched } from "./session.ts";
 import { uses } from "./settings/aqua.ts";
 import { addsKnown, isReady, says, standingsOf, stepOf, titleOf } from "./standing.ts";
+import { sizeIn } from "./terminal.ts";
 
 /** What is set up: a program that CYFR knows and that is not there yet, among those that are, or one that is. */
 export type Sets = { known: Known; beside: readonly Program[] } | { program: Program };
@@ -97,14 +98,14 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
   const turn = turns();
   const terminal = el("div", { class: "window-body", hidden: "" });
   /** The terminal that is shown, and whether it is the one to sign in at, which is there for no longer than that. */
-  let at: { shown: Watched; isToSignIn: boolean; isOver: boolean } | undefined;
+  let at: { shown: Watched; isToSignIn: boolean } | undefined;
   const leaves = async (ends: boolean) => {
     const was = at;
     turn();
     if (!was) return;
-    if (ends && !was.isOver && !(await was.shown.ends()) && isOpen) return;
+    if (ends && !was.shown.terminal.isOver && !(await was.shown.ends()) && isOpen) return;
     at = undefined;
-    was.shown.leaves();
+    was.shown.terminal.end();
     terminal.replaceChildren();
     draws();
     if (program) void standings.again(program);
@@ -115,19 +116,26 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
     const isMine = turn();
     doing = "opening";
     say("");
-    const answer = await page.does(() => kernel.call("program.session", { program: of.program, act: { open: { ...SIZE, ...(isToSignIn && { sign_in: of.revision }) } } }), undefined, say);
+    // It is as large as there is room for it here, in the place of the steps.
+    [steps.hidden, terminal.hidden] = [true, false];
+    const size = sizeIn(terminal);
+    draws();
+    const answer = await page.does(() => kernel.call("program.session", { program: of.program, act: { open: { ...size, ...(isToSignIn && { sign_in: of.revision }) } } }), undefined, say);
     doing = undefined;
     if (answer && "opened" in answer) {
       const { session } = answer.opened;
       if (isOpen && isMine()) {
-        const now = { shown: watched(ground, page, { program: of.program, session, called: title, over() {
-          now.isOver = true;
+        const shown = watched(ground, page, { program: of.program, session, opened: size, over() {
           // A sign-in that is done ends by itself: its program says so, and the steps are back.
-          if (at === now && isToSignIn) void standings.again(of).then(() => void (at === now && isReady(standings.of(of), of) && leaves(false)));
-        } }), isToSignIn, isOver: false };
-        at = now;
-        terminal.replaceChildren(now.shown.element);
-      } else if (isToSignIn) await kernel.call("program.session", { program: of.program, act: { close: { session } } }).catch(() => undefined);
+          if (at?.shown === shown && isToSignIn) void standings.again(of).then(() => void (at?.shown === shown && isReady(standings.of(of), of) && leaves(false)));
+        } });
+        at = { shown, isToSignIn };
+        terminal.replaceChildren(shown.element);
+        draws();
+        shown.terminal.comes();
+        return;
+      }
+      if (isToSignIn) await kernel.call("program.session", { program: of.program, act: { close: { session } } }).catch(() => undefined);
     }
     draws();
   };
@@ -216,6 +224,8 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
     close.textContent = isAtTerminal ? "Close" : isDone || isUsed ? "Done" : "Close, finish later";
   }
 
+  // Escape is the program's while its terminal has the keyboard.
+  element.addEventListener("cancel", (event) => void (at?.shown.element.contains(document.activeElement) && event.preventDefault()));
   const unwatched = standings.watch(draws);
   const closes = () => {
     if (!isOpen) return;

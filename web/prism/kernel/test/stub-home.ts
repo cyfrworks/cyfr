@@ -43,10 +43,23 @@ export interface Options {
   lent?: boolean;
   /** Its person's programs, in place of the roster's one, each of which is installed, signed in to and asked as a home's are. */
   programs?: StubProgram[];
+  /** Begins what its person's program `claude` does at each terminal that is opened, which `writes` there and may end. */
+  runs?: (at: AtTerminal) => void;
   port?: number;
   accountPort?: number;
   /** Where the account's pages are, when they are on a site of their own: whoever opens the home there answers for them, with `signPage`. */
   accounts?: string;
+}
+
+/** A terminal of a program, as the program has it. */
+export interface AtTerminal {
+  /** How large it was opened. */
+  size: { columns: number; rows: number };
+  writes(text: string | Uint8Array): void;
+  ends(reason: string): void;
+  /** Who is told of what is typed there, and of another size. */
+  typed?: (text: string) => void;
+  resized?: (size: { columns: number; rows: number }) => void;
 }
 
 /** A secret the stub's teller opened, and the binding it opened under. */
@@ -277,13 +290,37 @@ export async function stubHome(options: Options): Promise<StubHome> {
   const faces = new Map<string, { revision: number; avatar?: Json }>();
   /** What the person's Aqua was set to use. */
   let thinks: { revision: number; brain?: Json } | undefined;
-  let saidSeq = 0;
-  const programs = options.programs && new StubPrograms(options.programs, (session, said) => publish("program.output", ++saidSeq, said, session));
   /** The person's own threads, today's first. */
   const today = (): Json => ({ id: thread, kind: "daily", title: "", day, archived: false, at: Date.now() });
   const threads: Json[] = options.unused ? [] : [today()];
   /** What was written among the person's files since the home began, by its path. */
   const written = new Map<string, { bytes: Buffer; revision: number }>();
+  /** The terminals that are open, or were, each with all that was written there. */
+  const terminals = new Map<string, { at: AtTerminal; wrote: Json[]; since: number; isOver: boolean }>();
+  const PROGRAM = { program: "claude", command: "cyfr-claude-code claude", way: "brain", environment: [], keys: [], folder: { kept: { megabytes: 2048 } }, revision: 1, ended: [] };
+  function opens(size: AtTerminal["size"], runs = options.runs): string {
+    const session = id("run");
+    const writes = (item: Json) => {
+      const held = terminals.get(session);
+      if (!held || held.isOver) return;
+      held.isOver = "ended" in item;
+      held.wrote.push(item);
+      publish("program.output", held.wrote.length, item, session);
+    };
+    const at: AtTerminal = {
+      size,
+      // At most 32,000 bytes of it at a time.
+      writes(text) {
+        const bytes = typeof text === "string" ? Buffer.from(text) : Buffer.from(text);
+        for (let from = 0; from < bytes.length; from += 32_000) writes({ base64: bytes.subarray(from, from + 32_000).toString("base64") });
+      },
+      ends: (reason) => writes({ ended: { reason } }),
+    };
+    terminals.set(session, { at, wrote: [], since: Date.now(), isOver: false });
+    runs?.(at);
+    return session;
+  }
+  const programs = options.programs && new StubPrograms(options.programs, opens, (session) => terminals.get(session)?.isOver !== false);
   let cardSeq = 0;
   let listsSeq = 0;
   let turn: { id: string; card?: string } | undefined;
@@ -702,15 +739,30 @@ export async function stubHome(options: Options): Promise<StubHome> {
         if (args.server === "taken") return { refusal: refusal("conflict", "server_exists", "You have a server called that already.", "handler") };
         return { ok: { created: { server: args.server, revision: 1 } } };
       }
+      case "program.list": {
+        if (!options.runs) break;
+        const sessions = [...terminals].filter(([, { isOver }]) => !isOver).map(([session, { since }]) => ({ session, opened_at: since, state: "open", way: "terminal" }));
+        return { ok: { programs: { programs: [{ ...PROGRAM, sessions }] } } };
+      }
+      case "program.session": {
+        const { open, write, resize, close } = args.act as Record<string, Json | undefined>;
+        if (!options.runs && !programs) break;
+        if (open) return { ok: { opened: { session: opens({ columns: open.columns, rows: open.rows }), revision: 1 } } };
+        const { session } = (write ?? resize ?? close) as { session: string };
+        const held = terminals.get(session);
+        if (!held || held.isOver) return { refusal: refusal("not_found", "session_not_found", "There is no such session.", "handler") };
+        if (write) held.at.typed?.(Buffer.from(write.base64, "base64").toString());
+        if (resize) held.at.resized?.({ columns: resize.columns, rows: resize.rows });
+        if (close) held.at.ends("It was closed.");
+        return { ok: { done: { session } } };
+      }
       case "athanor.get": {
         const { athanor } = reads(op, args) as Json;
         return { ok: { athanor: { ...athanor, administrator: !options.guest, ...(options.guest && { invited_by: OTHER_PERSON }) } } };
       }
-      default: {
-        const ok = (options.bare ? nothing[op] : undefined) ?? lent(op, args) ?? reads(op, args);
-        return ok ? { ok } : { refusal: refusal("not_found", "not_offered_here", "There is no such operation here.", "known") };
-      }
     }
+    const ok = (options.bare ? nothing[op] : undefined) ?? lent(op, args) ?? reads(op, args);
+    return ok ? { ok } : { refusal: refusal("not_found", "not_offered_here", "There is no such operation here.", "known") };
   }
 
   /** What is read where nothing of the person's is there yet. */
@@ -801,8 +853,11 @@ export async function stubHome(options: Options): Promise<StubHome> {
             } else if (frame.stream === "canvas.presence") {
               deliver(reading, 1, { you: ++screen, done: true, here: [], left: [] });
             }
-          } else if (frame.stream === "program.output" && programs) {
-            readings.add({ ...reading, of: frame.args.session });
+          } else if (frame.stream === "program.output" && terminals.has(frame.args.session)) {
+            reading.of = frame.args.session as string;
+            reading.credit = frame.credit ?? 0;
+            readings.add(reading);
+            for (const [nth, item] of (terminals.get(reading.of)?.wrote ?? []).entries()) if (frame.cursor === undefined || nth + 1 > Number(frame.cursor)) deliver(reading, nth + 1, item);
           } else if (frame.stream === "thread.changes") {
             reading.credit = frame.credit ?? 0;
             readings.add(reading);
