@@ -317,6 +317,9 @@ struct Running {
     output: Output,
     plays: Box<dyn Plays>,
     told: Vec<Vec<u8>>,
+    /// The last of what it wrote that whoever reads it said they have, once
+    /// they asked for what comes next.
+    read_to: Option<u64>,
     last_used: u64,
     /// Since when its program has waited for its next work.
     rests: Option<u64>,
@@ -1042,6 +1045,7 @@ impl State {
             output,
             plays: part(&program.command),
             told: Vec::new(),
+            read_to: None,
             last_used: now,
             rests: None,
             refused_hosts: Vec::new(),
@@ -1914,10 +1918,19 @@ impl Service {
         max_wait_ms: u64,
     ) -> Option<Refusal<Reading<Vec<u8>>>> {
         let now = self.now();
-        let at = match self.state().reach(of, session, mode, now) {
+        let reached = {
+            let mut state = self.state();
+            let reached = state.reach(of, session, mode, now);
+            reached.inspect(|at| {
+                let read_to = &mut state.running[*at].read_to;
+                *read_to = (*read_to).max(Some(after));
+            })
+        };
+        let at = match reached {
             Ok(at) => at,
             Err(refused) => return Some(Err(refused)),
         };
+        self.changes();
         let ready = self.until(Some(now + max_wait_ms), |state, _| {
             let running = &state.running[at];
             let is_ready = running.output.is_past(after) || running.stage >= Stage::Ended;
@@ -2070,6 +2083,13 @@ impl State {
     pub(super) fn waits(&self, session: &str) -> bool {
         let running = self.running.iter().find(|it| it.session == session);
         running.is_some_and(|it| it.rests.is_some())
+    }
+
+    /// Whether whoever reads the process `session` has all it wrote, and asked
+    /// for what comes after that.
+    pub(super) fn is_heard_out(&self, session: &str) -> bool {
+        let mut running = self.running.iter().filter(|it| it.session == session);
+        running.any(|it| it.read_to.is_some_and(|to| !it.output.is_past(to)))
     }
 
     /// All that was handed to the process `session`, in order.
