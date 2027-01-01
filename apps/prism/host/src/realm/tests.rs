@@ -3926,8 +3926,10 @@ fn a_providers_code_goes_to_the_session_that_asked() {
         .homes
         .handed_in(&origin("alice"), &state, Handed::Unknown, now);
     app.done(acts);
+    // That something stands over the application is told it too.
     let told = app.told();
-    assert_eq!((told.len(), &told[0]["signed"]), (1, &json!(true)));
+    let again = told.iter().filter(|it| it["signed"] == true).count();
+    assert_eq!(again, 1, "{told:?}");
     let not_confirmed = json!({"page": "notice", "notice": "not_confirmed"});
     assert_eq!(app.shown["page"], not_confirmed);
     app.closes();
