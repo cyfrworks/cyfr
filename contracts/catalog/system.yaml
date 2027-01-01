@@ -198,6 +198,10 @@ operations:
       labels: { item: What }
 
 streams:
+  # Some cards are asked of one device or one session alone, and their places
+  # go on from the last that this one was told. So a new session opens this
+  # without a cursor: after that of the session before, the first card that is
+  # its own may be missing.
   system.cards:
     summary: The cards that wait for you, and what became of them.
     subject: { type: object, additionalProperties: false, properties: {} }

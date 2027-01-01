@@ -45,9 +45,10 @@ $defs:
     additionalProperties: false
     required: [decision, operation, actor, admitted, came_to, at]
     properties:
-      # Which of your own it is: a later one has a higher number. What others
-      # do, and what is told to one device or session of yours alone, does not
-      # show in it.
+      # Which of your own it is: a later one has a higher number. Of what two
+      # devices or sessions of yours were each told alone, the numbers do not
+      # say which was first. What others do, and what is told to another of
+      # yours alone, does not show in them.
       decision: { type: integer, minimum: 1, maximum: 9007199254740991 }
       # `unknown` for a name there is none of.
       operation: { type: string, minLength: 3, maxLength: 64 }
