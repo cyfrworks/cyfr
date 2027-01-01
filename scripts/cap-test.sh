@@ -41,6 +41,21 @@ grep -q 'went on' "$S/out" && fail "one over the cap went on"
 [ "$(grep -c "^==> memory cap: python3 .*holds.py 400 held [0-9]* MB and was killed by this cap .*: 200 MB is the most" "$S/err")" = 2 ] || fail "it is not said as it is killed and at the end, by its name, with what it held and the cap: $(cat "$S/err")"
 [ $((SECONDS - began)) -lt 10 ] || fail "it took $((SECONDS - began)) s"
 
+# A machine too busy to write at once says it whole as well.
+mkdir "$S/late"
+cat >"$S/late/tee" <<'SH'
+#!/usr/bin/env bash
+said=$(cat)
+sleep 1
+printf '%s\n' "$said" >>"$2"
+sleep 1
+printf '%s\n' "$said"
+SH
+chmod +x "$S/late/tee"
+PATH=$S/late:$PATH TMPDIR=$S bash "$S/run.sh" "$PWD" "$S/holds.py" 400 >"$S/out" 2>"$S/err"
+grep -qx 'capped' "$S/out" || fail "a busy machine's run was not told that one was killed"
+[ "$(grep -c '^==> memory cap: ' "$S/err")" = 2 ] || fail "a busy machine does not say it twice: $(cat "$S/err")"
+
 # One under it goes on, and so does one over it that is not the run's.
 python3 -I "$S/holds.py" 400 >"$S/other" &
 other=$!
