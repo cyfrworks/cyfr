@@ -59,6 +59,9 @@ const SYSTEMS = {
   },
 };
 
+/** The image of the desktop at which a package of this ending is installed. */
+export const built = (ending) => SYSTEMS[ending].built();
+
 /** Begins it all: two homes of one person's, neither of which knows of the other, the account pages at the name `accounts`, and the desktop. */
 export async function begin({ accounts, packages, pictures, keeps, screen }) {
   const system = SYSTEMS[extname(packages[0])];

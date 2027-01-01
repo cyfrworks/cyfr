@@ -1570,9 +1570,10 @@ jobs:
 
       # Ubuntu keeps user namespaces from a program in a container, by which the
       # engine shuts its pages in.
-      - name: Test the package at a desktop
+      - name: Test the windows that the app makes, and its package, at a desktop
         run: |
           sudo sysctl --quiet kernel.apparmor_restrict_unprivileged_userns=0
+          tests/prism-app-proof/tries.sh
           node tests/prism-app-proof/proof.mjs packages/ours.deb packages "$RUNNER_TEMP/pictures" --x11
         env:
           RELEASE_BOOT_IMAGE: cyfr:ci
