@@ -131,6 +131,37 @@ test("a hand's edit shows at once, one batch flies at a time, and what is writte
   assert.deepEqual([store.view("a")?.rect, store.view("a")?.changed], [{ x: 50, y: 60, w: 200, h: 200 }, 5]);
 });
 
+test("what is let go of over something lies over it at once, until the home says so, or that it is not kept", async () => {
+  const rect = { x: 0, y: 0, w: 200, h: 200 };
+  const nodes = [note("a", "a", 4, { order: 10 }), note("b", "b", 4, { order: 20 }), note("box", "box", 4, { order: 30 }), note("last", "last", 4, { order: 40 })];
+  const order = (of: { inside(): readonly { node: string }[] }) => of.inside().map(({ node }) => node);
+  const answers = [later<unknown>(), later<unknown>()];
+  let applies = 0;
+  const { home, store } = opened({ "canvas.read": page(4, nodes), "canvas.apply": () => answers[applies++]?.promise });
+  await settle();
+  const drops = (node: string, after: string) => {
+    store.hold(node, rect);
+    void store.write([{ set: { node, rect } }, { place: { node, at: { after } } }]);
+  };
+  drops("a", "box");
+  drops("b", "a");
+  assert.deepEqual(order(store), ["box", "a", "b", "last"]);
+  // Taken up again meanwhile it stays over what it was put over.
+  store.hold("a", { ...rect, x: 9 });
+  assert.deepEqual(order(store), ["box", "a", "b", "last"]);
+  store.hold("a", rect);
+  void store.write([{ set: { node: "a", rect } }]);
+  await settle();
+  answers[0]?.resolve({ applied: { revision: 5, replaced: [], more: 0 } });
+  await settle();
+  home.says("canvas.changes", batch(5, [note("a", "a", 5, { order: 35 })]));
+  assert.deepEqual(order(store), ["box", "a", "b", "last"]);
+  // The second is not kept: it is back where the home has it.
+  answers[1]?.resolve({ changed: { revision: 5, newer: [], more: 0 } });
+  await settle();
+  assert.deepEqual(order(store), ["b", "box", "a", "last"]);
+});
+
 test("an edit the home did not keep is withdrawn, said in the words of what was newer, and the nodes are read again", async () => {
   const newer = [
     { node: "a", what: "locked", revision: 7, by: { person: "per_ben", through: "hand" } },

@@ -133,6 +133,8 @@ const quiet = (): Told => ({ nodes: new Set(), moved: new Set(), remade: new Set
 
 interface Held {
   rect: Placed;
+  /** What it was let go of over: until its home has said so it is shown right after that in the board's order, as it is shown where it was let go of. */
+  after?: NodeId;
   /** Which holding this is: an answer to an earlier one leaves it. */
   nth: number;
   /** The revision that brings what was written, once the home has said it. */
@@ -301,6 +303,13 @@ export class CanvasStore {
         else this.#inside.set(view.inside, [shown]);
       }
       for (const among of this.#inside.values()) among.sort((one, other) => one.order - other.order || (one.node < other.node ? -1 : 1));
+      // In the order in which they were let go of: one may lie over another of them.
+      for (const [node, { after }] of this.#held) {
+        const among = after === undefined ? undefined : this.#inside.get(this.#nodes.get(node)?.inside);
+        if (!among?.some((of) => of.node === after)) continue;
+        const [held] = among.splice(among.findIndex((of) => of.node === node), 1);
+        among.splice(among.findIndex((of) => of.node === after) + 1, 0, held as NodeView);
+      }
     }
     return this.#inside.get(container) ?? [];
   }
@@ -503,7 +512,8 @@ export class CanvasStore {
 
   /** Shows a node where a hand holds it, before it is let go. Without a rectangle, it is back where the home has it. */
   hold(node: NodeId, rect: Placed | undefined): void {
-    if (rect && this.#nodes.has(node)) this.#held.set(node, { rect, nth: ++this.#nth, until: Number.POSITIVE_INFINITY });
+    const after = this.#held.get(node)?.after;
+    if (rect && this.#nodes.has(node)) this.#held.set(node, { rect, ...(after === undefined ? {} : { after }), nth: ++this.#nth, until: Number.POSITIVE_INFINITY });
     else this.#held.delete(node);
     this.#moved(node);
   }
@@ -545,7 +555,12 @@ export class CanvasStore {
       // A rectangle is laid on member by member, as its home lays it: a side one of them leaves out stays as the other said it.
       if (last && "set" in last && plain(last) && "set" in op) Object.assign(last.set, op.set, last.set.rect && op.set.rect ? { rect: { ...last.set.rect, ...op.set.rect } } : {});
       else this.#next.ops.push(op);
-      if (node !== undefined) this.#next.nodes.set(node, { made, nth: this.#held.get(node)?.nth ?? 0 });
+      const held = node === undefined ? undefined : this.#held.get(node);
+      if (node !== undefined) this.#next.nodes.set(node, { made, nth: held?.nth ?? 0 });
+      if (held && node !== undefined && "place" in op && op.place.at.after !== undefined && op.place.at.inside === this.#nodes.get(node)?.inside) {
+        held.after = op.place.at.after;
+        this.#moved(node);
+      }
     }
     const waiting = this.#next?.waiting;
     const ended = unkept !== undefined || !waiting ? Promise.resolve(unkept) : new Promise<string | undefined>((ends) => waiting.push({ nodes, ends }));
