@@ -92,20 +92,22 @@ export async function drawings(scroll = SCROLL) {
   if (version === undefined || others.length > 0) throw new Error(`${scroll.pathname} holds ${others.length + (version === undefined ? 0 : 1)} versions, and the faces are drawn from one`);
   const folder = new URL(`${version}/skills/avatars/`, scroll);
   const { canvas, slots, palette, arcane, swatches } = JSON.parse(await readFile(new URL("set.json", folder), "utf8"));
-  // A colour of the set is six hexadecimal digits and nothing else: it is written into every picture as it stands here.
-  for (const colour of [...swatches, ...arcane.swatches, ...palette.choices.flatMap(({ colours }) => Object.values(colours))]) {
+  // A colour of the set is six hexadecimal digits and nothing else: it is written into every picture as it stands here. Each is chosen by its name.
+  for (const colour of [...swatches, ...arcane.swatches].map(({ colour }) => colour).concat(palette.choices.flatMap(({ colours }) => Object.values(colours)))) {
     if (typeof colour !== "string" || !/^#[0-9a-f]{6}$/.test(colour)) throw new Error(`set.json says a colour is ${JSON.stringify(colour)}`);
   }
-  for (const { name } of [...palette.choices, ...slots.map(({ slot }) => ({ name: slot }))]) {
+  for (const { name, title } of [...palette.choices, ...swatches, ...arcane.swatches, ...slots.map(({ slot, title }) => ({ name: slot, title }))]) {
     if (typeof name !== "string" || !/^[a-z0-9-]{1,64}$/.test(name)) throw new Error(`set.json calls something ${JSON.stringify(name)}`);
+    if (typeof title !== "string" || !/^[A-Za-z][A-Za-z ]{0,31}$/.test(title)) throw new Error(`set.json titles ${name} ${JSON.stringify(title)}`);
   }
-  const [glow] = arcane.swatches;
+  const named = (all) => all.map(({ name, title, colour }) => [name, title, colour]);
+  const [{ colour: glow }] = arcane.swatches;
   return {
     canvas,
     colours: palette.choices.map(({ colours }) => ({ ...colours, glow, "glow-core": paler(glow, 0.35) })),
     furs: palette.choices.map(({ name, title }) => [name, title]),
-    glows: arcane.swatches,
-    swatches,
+    glows: named(arcane.swatches),
+    swatches: named(swatches),
     slots: await Promise.all(slots.map(async ({ slot, title, always, view }) => {
       const names = (await readdir(new URL(`${slot}/`, folder))).sort();
       const parts = await Promise.all(names.map(async (name) => {

@@ -37,7 +37,7 @@ const stands = () => {
     choices: made.querySelectorAll(".wardrobe-choices button").length,
     drawn: [...made.querySelectorAll("img")].every((one) => one.complete && one.naturalWidth > 0),
     fits: [...made.querySelectorAll("button")].every((one) => one.getBoundingClientRect().right <= right + 1) && bottom > 0,
-    over: made.querySelector(".acts button").disabled,
+    over: [...made.querySelectorAll(".acts button")].find((one) => one.textContent === "Start over").disabled,
   };
 };
 /** In the application: the face that stands in the row of `name`. */
@@ -85,6 +85,28 @@ await proof(async (keep) => {
   await shoot("1-wardrobe-opens");
   step("the wardrobe opens in the row of whose face it is, on the face their name has");
 
+  // The keyboard is at what is open, and a key that is held there, or on Shuffle, chooses nothing.
+  const focused = () => page.call(APP, () => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent);
+  assert.equal(await focused(), "Fur");
+  const enter = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" };
+  const hold = async () => {
+    for (let times = 0; times < 12; times++) await page.devtools("Input.dispatchKeyEvent", { type: "keyDown", ...enter, autoRepeat: true });
+    await page.devtools("Input.dispatchKeyEvent", { type: "keyUp", ...enter });
+  };
+  await hold();
+  await page.call(APP, () => [...document.querySelectorAll(".wardrobe button")].find((one) => one.textContent === "Shuffle").focus());
+  await hold();
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const held = await page.call(APP, stands);
+  assert.deepEqual([held.says, held.face === first.face, await focused()], ["Avatar, by their name", true, "Shuffle"]);
+  // The control: the same key pressed once does choose, and what stood before is had again.
+  await page.devtools("Input.dispatchKeyEvent", { type: "keyDown", ...enter });
+  await page.devtools("Input.dispatchKeyEvent", { type: "keyUp", ...enter });
+  await settled("a face by one press", ({ says, face }) => says === "Avatar, as you chose it" && face !== first.face);
+  await press(".wardrobe button", "As it was");
+  await settled("the face of the name again", ({ says, face }) => says === "Avatar, by their name" && face === first.face);
+  step("a key that is held chooses nothing, and one press of it does");
+
   await press(".wardrobe-things button", "Hat");
   const hats = await settled("the hats", ({ open }) => open.join() === "Hat");
   assert.ok(hats.choices > 10, `${hats.choices}`);
@@ -92,17 +114,27 @@ await proof(async (keep) => {
   const worn = await settled("the hat worn", ({ chosen, says }) => chosen.join() === "Rune halo" && says === "Avatar, as you chose it");
   assert.notEqual(worn.face, first.face);
   assert.equal(await page.call(APP, () => document.activeElement?.getAttribute("aria-label")), "Rune halo", "the keyboard stays at what was chosen");
-  await press(".wardrobe-tones button", "Colour 1");
+  await press(".wardrobe-tones button", "Colour: Wine");
   const toned = await settled("its colour", ({ face }) => face !== worn.face);
   await shoot("2-wardrobe-hat");
   // Whoever else of the crew stands on the page is as they were, and what was chosen is theirs in the row once they are done.
+  // What stood as the wardrobe was opened is had again until it is closed.
+  await press(".wardrobe button", "As it was");
+  const back = await settled("the face it opened with", ({ says }) => says === "Avatar, by their name");
+  assert.equal(back.face, first.face);
+  await press(".wardrobe-things button", "Hat");
+  await press(".wardrobe-choices button", "Rune halo");
+  await settled("the hat worn again", ({ chosen, says }) => chosen.join() === "Rune halo" && says === "Avatar, as you chose it");
+  await press(".wardrobe-tones button", "Colour: Wine");
+  await settled("its colour again", ({ face }) => face === toned.face);
   await press(".wardrobe button", "Done");
+  await until("the keyboard back at Change face", async () => (await focused()) === "Change the face of scout");
   const kept = await until("the face in the row", async () => {
     const now = await page.call(APP, inRow, "scout");
     return now && now !== byName && now;
   });
   assert.equal(await page.call(APP, () => document.querySelector(".wardrobe")), null);
-  step("a part and its colour are chosen a slot at a time, kept at once, and are the face in the row");
+  step("a part and its colour are chosen a slot at a time, kept at once, had back as it was, and are the face in the row");
 
   // Loaded anew, the home says what they wear: it is no other face.
   await page.goto(`${home.origin}/`);

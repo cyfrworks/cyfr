@@ -363,17 +363,25 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
    * yet, as of somebody who has only just come in, it is asked again in a
    * while: sooner at first.
    */
+  /** The account of the session there is, once its home said it. */
+  let whoseSession: { session: typeof session; account: string } | undefined;
   async function who(): Promise<void> {
     const [mine, began] = [++reading, session];
     browser.clock.cancel(again);
     if (stands === undefined) whose(READING);
-    const me = await confirmations.call("athanor.get", {});
+    // Whose it is, is said by their account, as every host of theirs says it: the home tells that to its host alone, and once a session is enough.
+    const isTold = whoseSession?.session === began;
+    const [me, said] = await Promise.all([confirmations.call("athanor.get", {}), isTold ? undefined : confirmations.call("session.whose", {})]);
     if (mine !== reading || began !== session) return;
-    // Whose it is, is said by their account, as every host of theirs says it: who they are in this home is the home's own name for them.
-    const { account: own, name, name_read: isRead } = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) ? me.ok.athanor : ({} as Record<string, unknown>);
+    const told = said !== undefined && "ok" in said && isObject(said.ok) && isObject(said.ok.whose) ? said.ok.whose.account : undefined;
+    if (typeof told === "string") whoseSession = { session: began, account: told };
+    // A home that does not answer who they are has not said who is signed in, whatever the session said before.
+    const athanor = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) ? me.ok.athanor : undefined;
+    const own = athanor && whoseSession?.session === began ? whoseSession.account : undefined;
+    const { name, name_read: isRead } = athanor ?? ({} as Record<string, unknown>);
     const isNamed = typeof name === "string";
-    whose(typeof own === "string" ? { account: `${account(own, isNamed ? name : undefined)}${isNamed || isRead === true ? "" : UNNAMED}` } : UNSAID);
-    if (typeof own === "string" && (isNamed || isRead === true)) return void (soon = 0);
+    whose(own === undefined ? UNSAID : { account: `${account(own, isNamed ? name : undefined)}${isNamed || isRead === true ? "" : UNNAMED}` });
+    if (own !== undefined && (isNamed || isRead === true)) return void (soon = 0);
     again = browser.clock.after(SOON_MS[soon++] ?? AGAIN_MS, () => void who());
   }
 

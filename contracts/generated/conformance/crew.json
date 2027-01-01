@@ -22,14 +22,14 @@
             "crew": {
               "crew": {
                 "avatar": {
-                  "fur": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                  "glow": "aaaaaaa",
+                  "glow": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "palette": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                   "worn": {
                     "$repeat": [
                       [
                         {
-                          "accent": "aaaaaaa",
-                          "main": "aaaaaaa",
+                          "accent": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                          "main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                           "part": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                           "slot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                         }
@@ -181,14 +181,14 @@
                   [
                     {
                       "avatar": {
-                        "fur": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                        "glow": "aaaaaaa",
+                        "glow": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "palette": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                         "worn": {
                           "$repeat": [
                             [
                               {
-                                "accent": "aaaaaaa",
-                                "main": "aaaaaaa",
+                                "accent": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                                "main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                                 "part": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                                 "slot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                               }
@@ -342,14 +342,14 @@
         {
           "args": {
             "avatar": {
-              "fur": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-              "glow": "aaaaaaa",
+              "glow": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "palette": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "worn": {
                 "$repeat": [
                   [
                     {
-                      "accent": "aaaaaaa",
-                      "main": "aaaaaaa",
+                      "accent": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "part": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "slot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                     }
@@ -401,14 +401,14 @@
         {
           "args": [
             {
-              "fur": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-              "glow": "aaaaaaa",
+              "glow": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "palette": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "worn": {
                 "$repeat": [
                   [
                     {
-                      "accent": "aaaaaaa",
-                      "main": "aaaaaaa",
+                      "accent": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "part": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "slot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                     }
@@ -480,13 +480,13 @@
           "args": {
             "avatar": [
               "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-              "aaaaaaa",
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               {
                 "$repeat": [
                   [
                     {
-                      "accent": "aaaaaaa",
-                      "main": "aaaaaaa",
+                      "accent": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "part": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "slot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                     }
@@ -500,70 +500,6 @@
           },
           "expect": "refused",
           "why": "avatar as a list of its members"
-        },
-        {
-          "args": {
-            "avatar": {},
-            "name": "a",
-            "seen": 0
-          },
-          "expect": "accepted",
-          "why": "avatar fur left out"
-        },
-        {
-          "args": {
-            "avatar": {
-              "fur": null
-            },
-            "name": "a",
-            "seen": 0
-          },
-          "expect": "refused",
-          "why": "avatar fur null"
-        },
-        {
-          "args": {
-            "avatar": {
-              "fur": ""
-            },
-            "name": "a",
-            "seen": 0
-          },
-          "expect": "refused",
-          "why": "avatar fur empty"
-        },
-        {
-          "args": {
-            "avatar": {
-              "fur": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-            },
-            "name": "a",
-            "seen": 0
-          },
-          "expect": "refused",
-          "why": "avatar fur one character past its most"
-        },
-        {
-          "args": {
-            "avatar": {
-              "fur": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-            },
-            "name": "a",
-            "seen": 0
-          },
-          "expect": "accepted",
-          "why": "avatar fur at its most"
-        },
-        {
-          "args": {
-            "avatar": {
-              "fur": 1
-            },
-            "name": "a",
-            "seen": 0
-          },
-          "expect": "refused",
-          "why": "avatar fur a number"
         },
         {
           "args": {
@@ -599,7 +535,7 @@
         {
           "args": {
             "avatar": {
-              "glow": "aaaaaaaa"
+              "glow": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             },
             "name": "a",
             "seen": 0
@@ -610,7 +546,7 @@
         {
           "args": {
             "avatar": {
-              "glow": "aaaaaaa"
+              "glow": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             },
             "name": "a",
             "seen": 0
@@ -628,6 +564,70 @@
           },
           "expect": "refused",
           "why": "avatar glow a number"
+        },
+        {
+          "args": {
+            "avatar": {},
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "accepted",
+          "why": "avatar palette left out"
+        },
+        {
+          "args": {
+            "avatar": {
+              "palette": null
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar palette null"
+        },
+        {
+          "args": {
+            "avatar": {
+              "palette": ""
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar palette empty"
+        },
+        {
+          "args": {
+            "avatar": {
+              "palette": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar palette one character past its most"
+        },
+        {
+          "args": {
+            "avatar": {
+              "palette": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "accepted",
+          "why": "avatar palette at its most"
+        },
+        {
+          "args": {
+            "avatar": {
+              "palette": 1
+            },
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "avatar palette a number"
         },
         {
           "args": {
@@ -714,8 +714,8 @@
             "avatar": {
               "worn": [
                 [
-                  "aaaaaaa",
-                  "aaaaaaa",
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                 ]
@@ -782,7 +782,7 @@
             "avatar": {
               "worn": [
                 {
-                  "accent": "aaaaaaaa",
+                  "accent": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                   "part": "a",
                   "slot": "a"
                 }
@@ -799,7 +799,7 @@
             "avatar": {
               "worn": [
                 {
-                  "accent": "aaaaaaa",
+                  "accent": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                   "part": "a",
                   "slot": "a"
                 }
@@ -883,7 +883,7 @@
             "avatar": {
               "worn": [
                 {
-                  "main": "aaaaaaaa",
+                  "main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                   "part": "a",
                   "slot": "a"
                 }
@@ -900,7 +900,7 @@
             "avatar": {
               "worn": [
                 {
-                  "main": "aaaaaaa",
+                  "main": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                   "part": "a",
                   "slot": "a"
                 }

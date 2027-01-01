@@ -40,26 +40,26 @@ pub struct Shipped {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Faces {
     /// The colours of a character, by their names.
-    furs: Vec<String>,
-    /// The lights of what is lit.
+    palettes: Vec<String>,
+    /// The lights of what is lit, by their names.
     glows: Vec<String>,
-    /// The colours a part's own two may be.
+    /// The colours a part's own two may be, by their names.
     swatches: Vec<String>,
-    /// Each slot with the names of its parts.
+    /// Each slot with the names of its parts, in the set's order.
     slots: Vec<(String, Vec<String>)>,
 }
 
 impl Faces {
-    pub fn has_fur(&self, name: &str) -> bool {
-        self.furs.iter().any(|it| it == name)
+    pub fn has_palette(&self, name: &str) -> bool {
+        self.palettes.iter().any(|it| it == name)
     }
 
-    pub fn has_glow(&self, colour: &str) -> bool {
-        self.glows.iter().any(|it| it == colour)
+    pub fn has_glow(&self, name: &str) -> bool {
+        self.glows.iter().any(|it| it == name)
     }
 
-    pub fn has_swatch(&self, colour: &str) -> bool {
-        self.swatches.iter().any(|it| it == colour)
+    pub fn has_swatch(&self, name: &str) -> bool {
+        self.swatches.iter().any(|it| it == name)
     }
 
     /// Whether the slot `slot` is there, and holds `part`.
@@ -68,66 +68,79 @@ impl Faces {
         held.is_some_and(|(_, parts)| parts.iter().any(|it| it == part))
     }
 
+    /// Where `slot` stands among the set's, and after them all one it has
+    /// not.
+    pub fn place(&self, slot: &str) -> usize {
+        let at = self.slots.iter().position(|(name, _)| name == slot);
+        at.unwrap_or(self.slots.len())
+    }
+
     /// A set by what it names, for whoever has no seed folder.
-    pub fn of(furs: &[&str], glows: &[&str], swatches: &[&str], slots: &[(&str, &[&str])]) -> Self {
+    pub fn of(
+        palettes: &[&str],
+        glows: &[&str],
+        swatches: &[&str],
+        slots: &[(&str, &[&str])],
+    ) -> Self {
         let all = |of: &[&str]| of.iter().map(|it| (*it).to_owned()).collect();
+        let slots = slots
+            .iter()
+            .map(|(slot, parts)| ((*slot).to_owned(), all(parts)));
         Self {
-            furs: all(furs),
+            palettes: all(palettes),
             glows: all(glows),
             swatches: all(swatches),
-            slots: slots
-                .iter()
-                .map(|(slot, parts)| ((*slot).to_owned(), all(parts)))
-                .collect(),
+            slots: slots.collect(),
         }
     }
 
     /// From the release's seed folder: the set of the scroll at
     /// `entries/local/s/cyfr/<its one version>/skills/avatars`. A release
-    /// without that scroll has no face to choose.
+    /// without that scroll has no face to choose. A link anywhere on the
+    /// way refuses it, as what is told of Aqua is refused.
     fn read(root: &Path) -> Result<Self, Refusal> {
+        let is_folder = |path: &Path| std::fs::symlink_metadata(path).map(|it| it.is_dir());
         let scroll = root.join("entries/local/s/cyfr");
         let Ok(versions) = std::fs::read_dir(&scroll) else {
             return Ok(Self::default());
         };
-        let mut versions = versions.filter_map(Result::ok).map(|it| it.path());
-        let (Some(version), None) = (versions.next(), versions.next()) else {
+        let versions: Result<Vec<_>, _> = versions.collect();
+        let versions = versions.map_err(|_| UNREADABLE)?;
+        let [version] = versions.as_slice() else {
             return Err(UNREADABLE);
         };
-        let folder = version.join("skills/avatars");
-        if std::fs::symlink_metadata(&folder).is_err() {
-            return Ok(Self::default());
+        let folder = version.path().join("skills/avatars");
+        match is_folder(&folder) {
+            Err(_) => return Ok(Self::default()),
+            Ok(false) => return Err(UNREADABLE),
+            Ok(true) => {}
         }
         let set: serde_json::Value =
             serde_json::from_str(&bounded(&folder.join("set.json"), MAX_SET_BYTES)?)
                 .map_err(|_| UNREADABLE)?;
-        let colours = |of: &serde_json::Value| -> Result<Vec<String>, Refusal> {
+        // Each is said by a name, and a colour is six hexadecimal digits.
+        let named = |of: &serde_json::Value, by: &str, coloured: bool| {
             let all = of.as_array().ok_or(UNREADABLE)?.iter();
-            all.map(|it| {
-                it.as_str()
-                    .filter(|it| is_colour(it))
-                    .map(str::to_owned)
-                    .ok_or(UNREADABLE)
-            })
-            .collect()
-        };
-        let named = |of: &serde_json::Value, by: &str| -> Result<Vec<String>, Refusal> {
-            let all = of.as_array().ok_or(UNREADABLE)?.iter();
-            all.map(|it| {
-                it[by]
-                    .as_str()
-                    .filter(|it| is_part(it))
-                    .map(str::to_owned)
-                    .ok_or(UNREADABLE)
-            })
-            .collect()
+            let one = |it: &serde_json::Value| {
+                let is_coloured = !coloured || it["colour"].as_str().is_some_and(is_colour);
+                let name = it[by].as_str().filter(|name| is_part(name) && is_coloured);
+                name.map(str::to_owned).ok_or(UNREADABLE)
+            };
+            all.map(one).collect::<Result<Vec<String>, Refusal>>()
         };
         let mut slots = Vec::new();
-        for slot in named(&set["slots"], "slot")? {
+        for slot in named(&set["slots"], "slot", false)? {
+            if !is_folder(&folder.join(&slot)).map_err(|_| UNREADABLE)? {
+                return Err(UNREADABLE);
+            }
             let mut parts = Vec::new();
             let held = std::fs::read_dir(folder.join(&slot)).map_err(|_| UNREADABLE)?;
             for file in held.take(MAX_PARTS + 1) {
-                let file = file.map_err(|_| UNREADABLE)?.file_name();
+                let file = file.map_err(|_| UNREADABLE)?;
+                if !file.file_type().is_ok_and(|it| it.is_file()) {
+                    return Err(UNREADABLE);
+                }
+                let file = file.file_name();
                 let part = file.to_str().and_then(|it| it.strip_suffix(".svg"));
                 parts.push(part.filter(|it| is_part(it)).ok_or(UNREADABLE)?.to_owned());
             }
@@ -138,9 +151,9 @@ impl Faces {
             slots.push((slot, parts));
         }
         Ok(Self {
-            furs: named(&set["palette"]["choices"], "name")?,
-            glows: colours(&set["arcane"]["swatches"])?,
-            swatches: colours(&set["swatches"])?,
+            palettes: named(&set["palette"]["choices"], "name", false)?,
+            glows: named(&set["arcane"]["swatches"], "name", true)?,
+            swatches: named(&set["swatches"], "name", true)?,
             slots,
         })
     }
@@ -157,7 +170,7 @@ pub fn is_part(name: &str) -> bool {
 }
 
 /// A colour as a set writes one.
-pub fn is_colour(colour: &str) -> bool {
+fn is_colour(colour: &str) -> bool {
     let digit = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
     colour.len() == 7 && colour.starts_with('#') && colour.bytes().skip(1).all(digit)
 }

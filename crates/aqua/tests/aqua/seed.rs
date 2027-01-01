@@ -176,9 +176,10 @@ async fn a_face_is_chosen_of_what_the_release_ships_and_judged_as_it_is_written(
     use aqua::ops::{CrewHandlers, CrewInspect, CrewList, CrewSet};
     let shipped = Shipped::read(&seed_folder()).unwrap();
     let faces = shipped.faces();
-    assert!(faces.has_fur("chestnut") && faces.has_part("hat", "rune-halo"));
-    assert!(faces.has_glow("#55d5ef") && faces.has_swatch("#82384c"));
+    assert!(faces.has_palette("chestnut") && faces.has_part("hat", "rune-halo"));
+    assert!(faces.has_glow("sky") && faces.has_swatch("wine"));
     assert!(!faces.has_part("hat", "capybara") && !faces.has_part("hats", "rune-halo"));
+    assert!(!faces.has_glow("#55d5ef") && !faces.has_swatch("sky"));
     let open = |parts| AllowGate::default().sanctum(parts);
     let home = home_seeded(Scripted::default(), Parts::default(), open, Some(shipped));
     testing::resident(&home.sanctum, me()).await;
@@ -196,11 +197,16 @@ async fn a_face_is_chosen_of_what_the_release_ships_and_judged_as_it_is_written(
         }
         args
     };
-    let hers = json!({
-        "fur": "chestnut", "glow": "#55d5ef",
-        "worn": [{ "slot": "hat", "part": "rune-halo", "main": "#82384c" }, { "slot": "eyes", "part": "wink" }],
+    // It is kept in the order of the set's slots, in whichever it came.
+    let sent = json!({
+        "palette": "chestnut", "glow": "sky",
+        "worn": [{ "slot": "hat", "part": "rune-halo", "main": "wine" }, { "slot": "eyes", "part": "wink" }],
     });
-    let set = sets("f1", ada(0, Some(hers.clone()))).await.unwrap();
+    let hers = json!({
+        "palette": "chestnut", "glow": "sky",
+        "worn": [{ "slot": "eyes", "part": "wink" }, { "slot": "hat", "part": "rune-halo", "main": "wine" }],
+    });
+    let set = sets("f1", ada(0, Some(sent))).await.unwrap();
     assert_eq!(set, aqua::ops::CrewSetAnswer::Set { revision: 1 });
     let listed = || async {
         let call = admitted::<CrewList>(&home, me(), "l", &json!({})).await;
@@ -222,12 +228,12 @@ async fn a_face_is_chosen_of_what_the_release_ships_and_judged_as_it_is_written(
     assert_eq!(listed().await[1]["avatar"], json!({}));
     // What is none of the set's is refused, and nothing is written.
     for (nth, bad) in [
-        json!({ "fur": "tartan" }),
-        json!({ "glow": "#000000" }),
-        json!({ "glow": "#00000g" }),
+        json!({ "palette": "tartan" }),
+        json!({ "glow": "wine" }),
+        json!({ "glow": "#55d5ef" }),
         json!({ "worn": [{ "slot": "hat", "part": "../../aqua" }] }),
         json!({ "worn": [{ "slot": "nowhere", "part": "rune-halo" }] }),
-        json!({ "worn": [{ "slot": "hat", "part": "rune-halo", "accent": "#123456" }] }),
+        json!({ "worn": [{ "slot": "hat", "part": "rune-halo", "accent": "sky" }] }),
         json!({ "worn": [{ "slot": "hat", "part": "rune-halo" }, { "slot": "hat", "part": "glowcap" }] }),
     ]
     .into_iter()
@@ -245,9 +251,54 @@ async fn a_face_is_chosen_of_what_the_release_ships_and_judged_as_it_is_written(
     assert_eq!(over, aqua::ops::CrewSetAnswer::Set { revision: 3 });
     assert_eq!(listed().await[1].get("avatar"), None);
 
-    // A home that ships nothing has no face to choose.
+    // What a face names that a release has no more stops nothing: it stands
+    // as it stood through any other change, a slot at a time. What is
+    // changed is judged, and what is gone is taken off by leaving it out.
+    let old = json!({
+        "palette": "tartan", "glow": "neon",
+        "worn": [{ "slot": "eyes", "part": "wink" }, { "slot": "hat", "part": "top-hat", "main": "puce" }],
+    });
+    // A release before this one had them, and kept the face then.
+    let before = aqua::seed::Faces::of(
+        &["tartan"],
+        &["neon"],
+        &["puce"],
+        &[("eyes", &["wink"]), ("hat", &["top-hat"])],
+    );
+    let args: CrewSetArgs = serde_json::from_value(ada(3, Some(old.clone()))).unwrap();
+    let kept = writes(&home, move |rows| {
+        Crew::set(rows, &args, Some(&before), |_| Ok(None))
+    });
+    assert_eq!(kept.await, CrewSetAnswer::Set { revision: 4 });
+    let mut told = ada(4, Some(old.clone()));
+    told["text"] = json!("You are Ada, retired.");
+    told["retired"] = json!(true);
+    let kept = sets("g1", told).await.unwrap();
+    assert_eq!(kept, aqua::ops::CrewSetAnswer::Set { revision: 5 });
+    let mut next = old.clone();
+    next["worn"][0]["part"] = json!("happy");
+    next["palette"] = json!("chestnut");
+    let mut args = ada(5, Some(next.clone()));
+    (args["text"], args["retired"]) = (json!("You are Ada, retired."), json!(true));
+    let changed = sets("g2", args.clone()).await.unwrap();
+    assert_eq!(changed, aqua::ops::CrewSetAnswer::Set { revision: 6 });
+    // A colour of a part that is gone is not had for another part.
+    let mut other = next.clone();
+    other["worn"][1]["part"] = json!("rune-halo");
+    args["seen"] = json!(6);
+    args["avatar"] = other;
+    let refused = sets("g3", args.clone()).await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "crew_face_unknown");
+    next["worn"] = json!([{ "slot": "eyes", "part": "happy" }]);
+    args["avatar"] = next.clone();
+    let off = sets("g4", args).await.unwrap();
+    assert_eq!(off, aqua::ops::CrewSetAnswer::Set { revision: 7 });
+    assert_eq!(listed().await[1]["avatar"], next);
+
+    // A home that ships nothing has no part and no colour to choose.
     let none = super::turns::home(Scripted::default());
-    let call = admitted::<CrewSet>(&none, me(), "n", &ada(0, Some(json!({})))).await;
+    let named = json!({ "palette": "chestnut" });
+    let call = admitted::<CrewSet>(&none, me(), "n", &ada(0, Some(named))).await;
     let refused = CrewHandlers::set(&*none.aqua, call).await.unwrap_err();
     assert_eq!(refused.reason.as_str(), "crew_face_unknown");
 }

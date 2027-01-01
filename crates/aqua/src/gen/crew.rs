@@ -322,13 +322,13 @@ pub mod crew {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
-        pub fur: Option<String>,
+        pub glow: Option<String>,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
-        pub glow: Option<String>,
+        pub palette: Option<String>,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",
@@ -344,11 +344,11 @@ pub mod crew {
     }
     impl ::prima::op::Bounded for Avatar {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            if let Some(value) = &self.fur {
-                ::prima::op::check_text("fur", value, 1, 64)?;
-            }
             if let Some(value) = &self.glow {
-                ::prima::op::check_text("glow", value, 7, 7)?;
+                ::prima::op::check_text("glow", value, 1, 64)?;
+            }
+            if let Some(value) = &self.palette {
+                ::prima::op::check_text("palette", value, 1, 64)?;
             }
             if let Some(value) = &self.worn {
                 ::prima::op::check_len("worn", value.len(), 0, 12)?;
@@ -665,10 +665,10 @@ pub mod crew {
     impl ::prima::op::Bounded for Worn {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.accent {
-                ::prima::op::check_text("accent", value, 7, 7)?;
+                ::prima::op::check_text("accent", value, 1, 64)?;
             }
             if let Some(value) = &self.main {
-                ::prima::op::check_text("main", value, 7, 7)?;
+                ::prima::op::check_text("main", value, 1, 64)?;
             }
             ::prima::op::check_text("part", &self.part, 1, 64)?;
             ::prima::op::check_text("slot", &self.slot, 1, 64)?;

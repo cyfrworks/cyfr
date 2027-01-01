@@ -314,11 +314,16 @@ export function aqua(ground: Ground, page: Page): void {
   };
   /** Opens the wardrobe of `name` in their own `row`, which is drawn anew once its person is done: the faces elsewhere on the page change as they choose. */
   const dress = async (name: string, again: () => unknown, row: HTMLElement) => {
-    const made = await wardrobe(ground, page, name, again, () => {});
+    const made = await wardrobe(ground, page, name, async () => {
+      await again();
+      // The keyboard is back where the wardrobe was opened from, in the row as it is drawn anew.
+      focuses([...crew.element.querySelectorAll("button")].find((one) => one.getAttribute("aria-label") === `Change the face of ${name}`));
+    });
     if (!made || !row.isConnected) return;
     row.replaceChildren(made);
     row.classList.add("dressing");
-    focuses(made.querySelector("button"));
+    // Not at what saves a face: at the first of what there is to change, which changes nothing by itself.
+    focuses(made.querySelector(".wardrobe-things button"));
   };
   const crew = page.list(
     async (after) => {

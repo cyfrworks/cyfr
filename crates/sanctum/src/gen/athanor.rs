@@ -116,7 +116,6 @@ pub mod athanor {
     pub enum AthanorGetAnswer {
         #[serde(rename = "athanor")]
         Athanor {
-            account: String,
             administrator: bool,
             athanor: ::prima::AthanorId,
             bytes: u64,
@@ -125,7 +124,7 @@ pub mod athanor {
                 deserialize_with = "::prima::op::present",
                 skip_serializing_if = "Option::is_none"
             )]
-            invited_by: Option<String>,
+            invited_by: Option<::prima::PersonId>,
             #[serde(
                 default,
                 deserialize_with = "::prima::op::present",

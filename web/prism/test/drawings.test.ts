@@ -56,10 +56,12 @@ test("a set whose colour is anything but six hexadecimal digits fails the build,
   const real = new URL("../../../seed/entries/local/s/cyfr/", import.meta.url);
   const [version] = await readdir(real);
   for (const [what, spoils] of [
-    ["a swatch", (set: any) => void (set.swatches[0] = "red")],
-    ["a light", (set: any) => void (set.arcane.swatches[1] = "#55d5ef\"/><script>")],
+    ["a swatch", (set: any) => void (set.swatches[0].colour = "red")],
+    ["a swatch without a name", (set: any) => void (set.swatches[0] = "#82384c")],
+    ["a light", (set: any) => void (set.arcane.swatches[1].colour = "#55d5ef\"/><script>")],
+    ["a light's title", (set: any) => void (set.arcane.swatches[1].title = "<b>Sky</b>")],
     ["a fur", (set: any) => void (set.palette.choices[0].colours.fur = "url(#x)")],
-    ["an upper-case colour", (set: any) => void (set.swatches[0] = "#82384C")],
+    ["an upper-case colour", (set: any) => void (set.swatches[0].colour = "#82384C")],
     ["a fur's name", (set: any) => void (set.palette.choices[0].name = "Logo tan")],
   ] as const) {
     const scroll = await mkdtemp(join(tmpdir(), "prism-set-"));

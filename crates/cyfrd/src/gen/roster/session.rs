@@ -49,6 +49,16 @@ pub(super) mod session {
                     Box::pin(async move { owner.unlock(call).await })
                 }
             });
+        table
+            .operation::<
+                ::sanctum::ops::SessionWhose,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.whose(call).await })
+                }
+            });
         {
             let owner = owner.clone();
             table
@@ -66,6 +76,7 @@ pub(super) mod session {
         held.operation::<::sanctum::ops::SessionList>().await;
         held.operation::<::sanctum::ops::SessionLock>().await;
         held.operation::<::sanctum::ops::SessionUnlock>().await;
+        held.operation::<::sanctum::ops::SessionWhose>().await;
         held.stream::<::sanctum::ops::SessionChanges>().await;
     }
 }

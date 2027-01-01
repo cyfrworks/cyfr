@@ -278,8 +278,8 @@ arca::statements! { AquaTables;
     ADD_REVISION = insert aqua_crew_revisions (
         name, revision, text, tools, brain, content, at
     );
-    // One whose person chose its face, and the face of one. Nothing else
-    // reads or writes it: who answers a turn has none.
+    // One whose person chose its face, and the face of one, for whoever is
+    // shown the crew. Who answers a turn is read without it.
     FACE_AT = query "SELECT r.avatar FROM own_aqua_crew_revisions r
         WHERE r.name = :name AND r.revision = :revision";
     ADD_FACED_REVISION = insert aqua_crew_revisions (

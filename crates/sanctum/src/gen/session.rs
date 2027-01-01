@@ -284,6 +284,65 @@ pub mod session {
             None
         }
     }
+    /// Whose session this is, by their account.
+    pub struct SessionWhose;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct SessionWhoseArgs {}
+    ::prima::object_only!(SessionWhoseArgs);
+    impl ::std::fmt::Debug for SessionWhoseArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("SessionWhoseArgs")
+        }
+    }
+    impl ::prima::op::Bounded for SessionWhoseArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum SessionWhoseAnswer {
+        #[serde(rename = "whose")]
+        Whose { account: String },
+    }
+    ::prima::object_only!(SessionWhoseAnswer);
+    impl ::std::fmt::Debug for SessionWhoseAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("SessionWhoseAnswer")
+        }
+    }
+    impl ::prima::Operation for SessionWhose {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("session.whose");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "sanctum",
+            effect: ::prima::op::Effect::Read,
+            planes: &[::prima::Plane::External],
+            turn_card: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: true,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: false,
+            resource: None,
+            labels: &[],
+            whether: &[],
+            as_written: &[],
+            summary: "Whose session this is, by their account.",
+            args_schema: None,
+            title: "Who is signed in",
+            sentence: None,
+        };
+        type Args = SessionWhoseArgs;
+        type Answer = SessionWhoseAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     /// That where you are signed in is not as it was.
     pub struct SessionChanges;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -502,6 +561,11 @@ pub mod session {
             &self,
             call: ::sanctum::Admitted<SessionUnlock>,
         ) -> ::prima::task::BoxFuture<'_, Result<SessionUnlockAnswer, ::prima::Refusal>>;
+        /// Whose session this is, by their account.
+        fn whose(
+            &self,
+            call: ::sanctum::Admitted<SessionWhose>,
+        ) -> ::prima::task::BoxFuture<'_, Result<SessionWhoseAnswer, ::prima::Refusal>>;
         /// That where you are signed in is not as it was.
         fn changes(
             &self,
@@ -522,6 +586,7 @@ pub mod session {
             .with::<SessionList>()
             .with::<SessionLock>()
             .with::<SessionUnlock>()
+            .with::<SessionWhose>()
             .with_stream::<SessionChanges>()
     }
 }
@@ -529,5 +594,5 @@ pub use session::{
     SessionChanges, SessionChangesSubject, SessionEnd, SessionEndAnswer, SessionEndArgs,
     SessionHandlers, SessionList, SessionListAnswer, SessionListArgs, SessionLock,
     SessionLockAnswer, SessionLockArgs, SessionUnlock, SessionUnlockAnswer,
-    SessionUnlockArgs,
+    SessionUnlockArgs, SessionWhose, SessionWhoseAnswer, SessionWhoseArgs,
 };

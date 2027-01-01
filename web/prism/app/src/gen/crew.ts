@@ -30,14 +30,12 @@ export interface CrewSetArgs {
 export type CrewSetAnswer = { changed: { revision: Revision } } | { set: { revision: Revision } };
 
 export interface Avatar {
-  fur?: Part;
-  glow?: Colour;
+  glow?: Part;
+  palette?: Part;
   worn?: Array<Worn>;
 }
 
 export type Brain = { model: Model } | { program: Program };
-
-export type Colour = string;
 
 export type Digest = string;
 
@@ -95,8 +93,8 @@ export interface Whole {
 }
 
 export interface Worn {
-  accent?: Colour;
-  main?: Colour;
+  accent?: Part;
+  main?: Part;
   part: Part;
   slot: Part;
 }

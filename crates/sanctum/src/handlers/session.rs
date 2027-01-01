@@ -16,7 +16,8 @@ use crate::gate::malformed;
 use crate::ops::session::{Device, DeviceState as State, Others, Session, SessionChangesSubject};
 use crate::ops::{
     SessionChanges, SessionEnd, SessionEndAnswer, SessionHandlers, SessionList, SessionListAnswer,
-    SessionLock, SessionLockAnswer, SessionUnlock, SessionUnlockAnswer,
+    SessionLock, SessionLockAnswer, SessionUnlock, SessionUnlockAnswer, SessionWhose,
+    SessionWhoseAnswer,
 };
 use crate::people::{SESSIONS, end_session};
 use crate::projection::{Picture, Telling, projects};
@@ -90,6 +91,20 @@ impl SessionHandlers for Sanctum {
             let row = own.ok_or(NO_SESSION)?;
             end_session(&core, tx, row)?;
             Ok(SessionEndAnswer::Ended {})
+        }))
+    }
+
+    fn whose(
+        &self,
+        call: Admitted<SessionWhose>,
+    ) -> BoxFuture<'_, Result<SessionWhoseAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.read(move |tx| {
+            drop(call.enter(tx)?);
+            let person = core.rows(tx).person(call.person())?.ok_or(NO_SESSION)?;
+            Ok(SessionWhoseAnswer::Whose {
+                account: person.account,
+            })
         }))
     }
 
