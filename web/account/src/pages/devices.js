@@ -25,16 +25,18 @@ import {$, attempt, keyRow, only, say, words} from "../view.js"
 
 /**
  * The `add_key` entry for a new passkey shown as the account's `name`
- * (`shownName`), signed by the session's passkey. The new passkey may replace
+ * (`shownName`), signed by the session's passkey, for which the person is asked
+ * once the new one is `made()`. The new passkey may replace
  * none the account lists: an authenticator that holds one of them, the one
  * in use among them, refuses to make it. Once it is made, a confirmation
  * that fails leaves it on the person's device and on no account:
  * `made_not_added` says so.
  */
-export async function addition(env, session, name) {
+export async function addition(env, session, name, made = () => {}) {
   const listed = session.state.keys.filter((key) => key.kind === "passkey").map((key) => unb64(key.credential_id, 1, 1023))
   const own = await newPasskey(env, session.identifier, name, listed)
   const entry = next(session.state, "add_key", own, {at: env.now(), signer: session.passkey.kid})
+  made()
   try {
     return await signedByPasskey(env, session, entry)
   } catch (_error) {
@@ -92,7 +94,8 @@ export async function run(doc, env) {
       const retry = kept !== null
       if (!retry) {
         await reread()
-        kept = await addition(env, session, await shownName(place, session.identifier))
+        const confirms = () => say(doc, "add-note", "Now confirm with the passkey in use.")
+        kept = await addition(env, session, await shownName(place, session.identifier), confirms)
       }
       const read = await appendOnce(place.directory, session.identifier, kept, retry, () => (kept = null))
       kept = null

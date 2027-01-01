@@ -1341,6 +1341,11 @@ describe("/account/devices adds a passkey", () => {
     const net = world()
     const {browser, doc, identifier, env, press, error} = await opened(net)
     assert.equal(doc.getElementById("list").hidden, false)
+    const asked = []
+    for (const asks of ["create", "assert"]) {
+      const answers = browser[asks]
+      browser[asks] = (...given) => (asked.push([asks, doc.getElementById("add-note").textContent]), answers(...given))
+    }
     await press()
     assert.equal(error(), "")
 
@@ -1349,6 +1354,7 @@ describe("/account/devices adds a passkey", () => {
     assert.equal(create.create.name, "@alice")
     assert.deepEqual(sign.assert.allow.map(b64), [identity.keys.passkey_1.credential_id])
     assert.deepEqual(ceremonies(browser), ["create", "assert"])
+    assert.deepEqual(asked, [["create", ""], ["assert", "Now confirm with the passkey in use."]], "what the second question is for is said as it comes, and not before")
 
     const log = net.logs.get(identifier)
     const added = log.at(-1)
@@ -1499,7 +1505,7 @@ describe("/account/devices adds a passkey", () => {
       }
     })
     await press()
-    assert.equal(error(), "You have a passkey there already. If a computer of yours is lost or stolen, first sign it out of your Google or Apple account or password manager, or remove it there. Then press Add a passkey again and choose another device or a security key, or use your recovery code.")
+    assert.equal(error(), "You have a passkey there already. Choose another password manager, device or security key. If you have none, use your recovery code.")
     assert.deepEqual(ceremonies(browser), ["create"])
     assert.deepEqual(browser.calls[0].create.exclude.map(b64), [identity.keys.passkey_1.credential_id, third.credential_id], "exactly the passkeys, no device")
     assert.deepEqual(env.wire.posts, [])
@@ -3754,11 +3760,11 @@ describe("ways on", () => {
     assert.match(readFileSync(new URL("../src/publishing.html", import.meta.url), "utf8"), /unless it is the last one used or made for its name\./)
   })
 
-  test("the devices page says how long a removed key may last", () => {
+  test("the question before a key is removed says how long it may last", () => {
     const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8")
     const bound = read("../../../crates/sanctum/src/people.rs").match(/POLL_MS: RangeInclusive<u64> = [\d_]+\.\.=(\d+) \* 60 \* 1_000;/)[1]
-    assert.equal(Number(bound), 5, "the five minutes the devices page names")
-    assert.match(read("../src/devices.html").match(/<section id="list" hidden>[\s\S]*?<\/section>/)[0], /can still open a CYFR for a while, usually up to five minutes\./)
+    assert.equal(Number(bound), 5, "the five minutes that the question names")
+    assert.match(read("../src/view.js"), /It stops working at every CYFR, usually within five minutes\./)
   })
 
   test("a person who comes from a CYFR has a way with an @name and one without, alike and neither smaller", () => {
@@ -3773,7 +3779,7 @@ describe("ways on", () => {
 
   // Whatever keeps a person's passkeys gives a new one to each computer that is
   // signed in there, the lost one among them.
-  test("each page warns whoever lost a computer before it makes a passkey, and before it replaces everything", () => {
+  test("whoever lost a computer finds what comes first: on the recovery page before anything they press, and on the devices page beside the key that adds a passkey, before which one thing is said", () => {
     const warning = "<strong>Is a computer of yours lost or stolen?</strong> First sign it out of your Google or Apple account or password manager, or remove it there. A new passkey would reach it too."
     const before = (page, section, ...presses) => {
       const [, held] = readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8").match(new RegExp(`<section id="${section}" hidden>([\\s\\S]*?)</section>`))
@@ -3781,11 +3787,12 @@ describe("ways on", () => {
       assert.ok(at >= 0, `${page}: ${section}`)
       for (const id of presses) assert.ok(at < held.indexOf(`id="${id}"`), `${page}: before ${id}`)
     }
-    before("devices", "list", "add-passkey")
     before("recover", "make", "make-passkey")
     before("recover", "account", "add-passkey", "replace")
-    const held = words(Object.assign(new Error("excluded"), {name: "InvalidStateError"}))
-    assert.ok(held.indexOf("lost or stolen") < held.indexOf("your recovery code"), "and where it leads to the recovery page")
+    const [, adds] = readFileSync(new URL("../src/devices.html", import.meta.url), "utf8").match(/<h2>Add a passkey<\/h2>\n([\s\S]*?)<h2>/)
+    const [first, rest] = adds.split(/<div class="actions">.*<\/div>\n/)
+    assert.equal(first, "<p>Save it somewhere else than the one in use: another password manager, device or security key.</p>\n")
+    assert.ok(rest.includes("<summary>Is a computer of yours lost or stolen?</summary>\n<p>First sign it out of your Google or Apple account or password manager, or remove it there. A new passkey would reach it too.</p>"))
   })
 
   // What a page offers has to be there: a passkey is added on the devices and
@@ -3801,7 +3808,7 @@ describe("ways on", () => {
       const shown = html(page).replace(ends, "")
       assert.doesNotMatch(page === "sign" ? shown.replace(lettingIn, "") : shown, /\bapp\b|\bbox\b|approve/i, page)
     }
-    assert.ok(html("devices").includes('The passkey you are using cannot remove itself. Add one below, reload this page and use that one. Or use <a href="recover">your recovery code</a>.'), "nor to a device for what a passkey or the code alone does")
+    assert.ok(html("devices").includes('It cannot remove itself. Add another, reload this page and use that one. Or use <a href="recover">your recovery code</a>.'), "nor to a device for what a passkey or the code alone does")
     assert.match(html("device").match(/<section id="signed" hidden>([\s\S]*?)<\/section>/)[1], /<h1>Return to the CYFR app<\/h1>\s*<p>Go back to the app\./)
     assert.match(html("device"), /<button type="button" class="primary wide" id="return" hidden>Return to the CYFR app<\/button>/)
   })

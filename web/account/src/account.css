@@ -183,6 +183,16 @@ hr {
   font-size: 0.92rem;
 }
 
+/* What few need, closed until somebody looks for it. */
+details {
+  margin-top: 16px;
+}
+
+summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
 .code {
   font-family: var(--font-mono);
   font-size: 1.05rem;
