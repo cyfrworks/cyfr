@@ -3213,12 +3213,12 @@ test("where nothing runs programs the page says so once, at its top, and not in 
   for (const [administrator, tells] of [[true, "run cyfr status on its server"], [false, "tell an administrator"]] as const) {
     const { made, kernel, view } = await standing([knownOne(), knownOne({ program: "openai-codex", command: "cyfr-codex codex" })], nowhere, {}, administrator);
     const said = () => made.classed("handed").map(({ textContent }) => textContent).filter(Boolean);
-    assert.deepEqual(said(), [`This CYFR can’t run programs right now. Try again in a few minutes. If that doesn’t help, ${tells}.Refresh`]);
+    assert.deepEqual(said(), [`This CYFR can’t run programs right now. Try again in a few minutes. If that doesn’t help, ${tells}.`]);
     // The one that was asked spoke for the others, and no row says anything of itself.
     assert.equal(kernel.asked("program.status").length, 1);
     assert.deepEqual(["Claude Code", "OpenAI Codex"].map((title) => standsIn(made, title)), [[undefined, undefined, ""], [undefined, undefined, ""]]);
     kernel.answers["program.status"] = stood({ is: "available", account: { is: "signed_in" } });
-    made.classed("handed").find(({ textContent }) => textContent)?.button("Refresh").click();
+    made.button("Refresh").click();
     for (let turn = 0; turn < 12; turn++) await settle();
     assert.deepEqual([said(), ["Claude Code", "OpenAI Codex"].map((title) => standsIn(made, title)[0])], [[], ["Ready", "Ready"]]);
     view.end?.();

@@ -355,14 +355,14 @@ export function stand(standings: Standings, program: Program, isUsed: () => bool
   return { state, version, next, why, draws };
 }
 
-/** Says once, at the top of a page of programs, that none runs here now, for as long as that is so. `tries` asks them again. */
-export function away({ people }: Ground, standings: Standings, tries: () => unknown): { element: HTMLElement; draws(): void } {
+/** Says once, at the top of a page of programs, that none runs here now, for as long as that is so. `tries` asks them again, where the page has no other way to. */
+export function away({ people }: Ground, standings: Standings, tries?: () => unknown): { element: HTMLElement; draws(): void } {
   const tell = people.me?.administrator ? "run cyfr status on its server" : "tell an administrator";
   const element = el("div", { class: "handed", role: "status", hidden: "" });
   const draws = () => {
     if (element.hidden === !standings.isAway) return;
     element.hidden = !standings.isAway;
-    element.replaceChildren(...(standings.isAway ? [el("p", { class: "trouble" }, `This CYFR can’t run programs right now. Try again in a few minutes. If that doesn’t help, ${tell}.`), el("div", { class: "acts" }, button("Refresh", tries))] : []));
+    element.replaceChildren(...(standings.isAway ? [el("p", { class: "trouble" }, `This CYFR can’t run programs right now. Try again in a few minutes. If that doesn’t help, ${tell}.`), ...(tries ? [el("div", { class: "acts" }, button("Refresh", tries))] : [])] : []));
   };
   draws();
   return { element, draws };

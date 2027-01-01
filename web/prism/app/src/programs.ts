@@ -284,7 +284,7 @@ export function programs(ground: Ground, page: Page): () => void {
   const standings = standingsOf(kernel);
   /** What draws how each row's program stands. */
   const draws = new Map<string, () => void>();
-  const nowhere = away(ground, standings, () => asksAll(true));
+  const nowhere = away(ground, standings);
   ends.push(standings.watch(() => {
     nowhere.draws();
     for (const draw of draws.values()) draw();
