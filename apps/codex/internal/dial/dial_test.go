@@ -751,6 +751,10 @@ func TestANameLeadsToNoOwnAddress(t *testing.T) {
 			}
 			return []netip.Addr{netip.MustParseAddr(is)}, nil
 		}
+		// That nobody answers there says nothing of whether it was gone to.
+		if at, err := d.find(context.Background(), d.relays[0]); err == nil {
+			t.Errorf("a name leads to %s", at)
+		}
 		if _, err := d.Dial(context.Background()); !errors.Is(err, ErrUnreached) {
 			t.Errorf("at %s: %v", is, err)
 		}
@@ -762,7 +766,7 @@ func TestANameLeadsToNoOwnAddress(t *testing.T) {
 	}
 	defer d.Close()
 	d.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
-		return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("192.0.2.7"), netip.MustParseAddr("192.0.2.8")}, nil
+		return addresses("127.0.0.1", "10.1.2.3", "fd00::5", "192.0.2.7", "192.0.2.8"), nil
 	}
 	c := d.current()
 	if err := d.ready(context.Background(), c); err != nil {
@@ -849,36 +853,65 @@ func TestTheLibraryLooksNoNameUp(t *testing.T) {
 	}
 }
 
-// No address that CYFR is never let reach is one the app goes to by a link, but
-// for a private one that the link says itself, and those of documentation and of
-// nobody, where nothing is.
-func TestNoRelayIsWhereNothingMayGo(t *testing.T) {
+// The list of where nobody goes is the home's own, address by address and in
+// whatever an address carries.
+func TestAnAddressIsWhatTheHomeSaysOfIt(t *testing.T) {
 	var vectors struct {
 		Addresses []struct{ Address, Refused string }
+		Carriers  []struct {
+			Form, Around, Refused string
+			At                    []int
+			Inverted              bool
+		}
 	}
 	if err := json.Unmarshal(repotest.Vector(t, "egress_blocks.json"), &vectors); err != nil {
 		t.Fatal(err)
 	}
-	seen := map[string]int{}
+	seen := map[judged]int{}
 	for _, row := range vectors.Addresses {
-		switch row.Refused {
-		case "metadata", "loopback", "link_local", "multicast", "broadcast", "unspecified":
-			// One inside another address leads nowhere but by a gateway.
-			if at := netip.MustParseAddr(row.Address); at.Is6() && strings.HasPrefix(row.Address, "2002:") {
-				continue
+		at := netip.MustParseAddr(row.Address)
+		seen[judged(row.Refused)]++
+		if what := judge(at); what != judged(row.Refused) {
+			t.Errorf("%s is %q, want %q", at, what, row.Refused)
+		}
+		if !at.Is4() {
+			continue
+		}
+		for _, carrier := range vectors.Carriers {
+			bytes, four := netip.MustParseAddr(carrier.Around).As16(), at.As4()
+			for i, place := range carrier.At {
+				if bytes[place] = four[i]; carrier.Inverted {
+					bytes[place] = ^four[i]
+				}
 			}
-			seen[row.Refused]++
-			if isAbroad(netip.MustParseAddr(row.Address)) {
-				t.Errorf("a link leads to %s (%s)", row.Address, row.Refused)
-			}
-		case "":
-			if !isAbroad(netip.MustParseAddr(row.Address)) {
-				t.Errorf("no link leads to %s", row.Address)
+			carried := netip.AddrFrom16(bytes)
+			what := judge(carried)
+			switch carrier.Refused {
+			case "as_carried":
+				if what != judged(row.Refused) {
+					t.Errorf("%s in %s is %q, want %q", at, carrier.Form, what, row.Refused)
+				}
+			case "always":
+				if what == public || what == private || mayLead(carried) {
+					t.Errorf("%s in %s is %q", at, carrier.Form, what)
+				}
+			default:
+				t.Fatalf("%s is refused %q", carrier.Form, carrier.Refused)
 			}
 		}
 	}
-	if len(seen) != 6 {
-		t.Errorf("the vectors have %v", seen)
+	if len(seen) != 10 || len(vectors.Carriers) == 0 {
+		t.Errorf("the vectors have %v, and %d carriers", seen, len(vectors.Carriers))
+	}
+	for at, goes := range map[string][2]bool{
+		"1.1.1.1": {true, true}, "64:ff9b::1.1.1.1": {true, true}, "192.0.2.1": {true, true},
+		"10.1.2.3": {true, false}, "fd00::5": {true, false}, "64:ff9b::10.1.2.3": {true, false},
+		"64:ff9b::169.254.169.254": {}, "fec0::1": {}, "198.18.0.1": {}, "fe80::1%eth0": {}, "2606:4700::1%eth0": {},
+	} {
+		at := netip.MustParseAddr(at)
+		if is := [2]bool{mayLead(at), isPublic(at)}; is != goes {
+			t.Errorf("a link leads to %s, and a name: %v, want %v", at, is, goes)
+		}
 	}
 }
 

@@ -464,7 +464,7 @@ func relaysOf(l link.Link) ([]relay, error) {
 				continue
 			}
 			at, err := netip.ParseAddr(ip)
-			if err != nil || !isAbroad(at) {
+			if err != nil || !mayLead(at) {
 				return nil, ErrRelay
 			}
 			it.at = append(it.at, at.Unmap())
@@ -480,34 +480,6 @@ func relaysOf(l link.Link) ([]relay, error) {
 // hostName is a name of the DNS as a certificate has it, in lowercase.
 var hostName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
 
-// clouds are the addresses by which a cloud's own machine gives keys away, where
-// a router could lead there (contracts/vectors/egress_blocks.json).
-var clouds = []netip.Addr{
-	netip.MustParseAddr("100.100.100.200"),
-	netip.MustParseAddr("168.63.129.16"),
-	netip.MustParseAddr("192.0.0.192"),
-	netip.MustParseAddr("fd00:ec2::254"),
-	netip.MustParseAddr("fd20:ce::254"),
-}
-
-// isAbroad is whether at is an address of another computer that a router
-// leads to, and no cloud's own.
-func isAbroad(at netip.Addr) bool {
-	at = at.Unmap()
-	isNobodys := at.Is4() && (at.As4()[0] == 0 || at.As4()[0] >= 240)
-	return at.Zone() == "" && !isNobodys && at.IsGlobalUnicast() && !slices.Contains(clouds, at)
-}
-
-// shared is what providers, and Tailscale's networks, give to computers that
-// the internet does not reach (RFC 6598).
-var shared = netip.MustParsePrefix("100.64.0.0/10")
-
-// isPrivate is whether at is of a network that not everybody reaches.
-func isPrivate(at netip.Addr) bool {
-	at = at.Unmap()
-	return at.IsPrivate() || shared.Contains(at)
-}
-
 // find is where r is. Of a name it is the public addresses the name has: a
 // name that leads to this computer or into the person's own network leads
 // nowhere.
@@ -519,16 +491,16 @@ func (d *Dialer) find(ctx context.Context, r relay) ([]netip.Addr, error) {
 	if err != nil {
 		return nil, err
 	}
-	var public []netip.Addr
+	var open []netip.Addr
 	for _, at := range all {
-		if at = at.Unmap(); isAbroad(at) && !isPrivate(at) {
-			public = append(public, at)
+		if at = at.Unmap(); isPublic(at) {
+			open = append(open, at)
 		}
 	}
-	if len(public) == 0 {
+	if len(open) == 0 {
 		return nil, fmt.Errorf("%s has no public address", r.name)
 	}
-	return public, nil
+	return open, nil
 }
 
 // ready gives c the link's address with its relays where they are now, so that
