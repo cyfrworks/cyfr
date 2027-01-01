@@ -94,11 +94,13 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
         name: Some("alice".into()),
     };
     let start = |account| SignInPage::Start {
+        taken: None,
         accounts: "account.example".into(),
         account,
         others: false,
     };
     let beside = SignInPage::Start {
+        taken: None,
         accounts: "account.example".into(),
         account: None,
         others: true,

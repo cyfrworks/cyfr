@@ -1955,6 +1955,7 @@ fn a_home_that_needs_its_person_first_leads_to_the_list() {
     app.homes.homes[at].note = Some(Note::Waits {
         says: "Let it in.".to_owned(),
         code: "1234".to_owned(),
+        new_key: false,
         passkey: None,
     });
     app.app(&host(1, "homes"));
