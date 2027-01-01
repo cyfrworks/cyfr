@@ -176,11 +176,12 @@ const WINDOWS = {
     // time they do.
     await its.locks();
     await its.unlocks();
-    // Nothing of Windows' own stays open over the desktop, such as its menu and
-    // what it says on arm64 of its paging file, nor the window that GitHub's
-    // agent writes to.
+    // Nothing of Windows' own stays open over the desktop or comes up there, such
+    // as its menu, what it says on arm64 of its paging file, and the first
+    // greeting of its OneDrive, nor the window that GitHub's agent writes to.
     await hand("keys", "Escape");
     await run("taskkill", ["/f", "/im", "SystemPropertiesPerformance.exe"], { check: false });
+    await run("taskkill", ["/f", "/im", "OneDrive.exe"], { check: false });
     await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", "(New-Object -ComObject Shell.Application).MinimizeAll()"]);
     return Object.assign(its, await hello({ desk, hand, password }));
   },

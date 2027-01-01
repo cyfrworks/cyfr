@@ -43,14 +43,14 @@ jobs:
         tests/prism-app-proof/machine/emulator.sh
 
         '
-    - timeout-minutes: 20
-      run: PROOF_MACHINE=$PWD/homes/machine node tests/prism-app-proof/proof.mjs package/*.exe beside pictures --keep
+    - timeout-minutes: 25
+      run: cargo build --release --manifest-path tests/prism-app-proof/watch/Cargo.toml --target-dir watch-target && mkdir -p pictures && (watch-target/release/watch.exe > pictures/watch.log 2>&1 &) && PROOF_MACHINE=$PWD/homes/machine node tests/prism-app-proof/proof.mjs package/*.exe beside pictures --keep
     - if: always()
       run: cp "$(cygpath "$TEMP")"/cyfr-desk-*/own*.png pictures/ || true
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       if: always()
       with:
-        name: pictures-mended-x64-${{ matrix.planted }}
+        name: pictures-watch-x64-${{ matrix.planted }}
         path: pictures
     strategy:
       fail-fast: false
@@ -59,7 +59,7 @@ jobs:
         - '1'
         - '2'
         - '3'
-    name: mended-x64 ${{ matrix.planted }}
+    name: watch-x64 ${{ matrix.planted }}
 'on':
   push:
     branches:
