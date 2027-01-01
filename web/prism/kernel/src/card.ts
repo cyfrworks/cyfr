@@ -94,7 +94,7 @@ export function howEnded({ state, verdict, answered_on: on, undone }: Pick<Card,
   if (verdict === "cancel" || verdict === "deny") return [`${verdict === "deny" ? "Denied" : "Called off"} ${where}`, undone ?? "It was not done."];
   if (verdict === "sign" || verdict === "dismiss") return [`${verdict === "sign" ? "Signed" : "Dismissed"} ${where}`, "Nothing more to do here."];
   // What was allowed is called as on the card: once and always are not the same to whoever pressed something else.
-  return [`Answered ${verdict === undefined ? "" : `“${words[verdict]}” `}${where}`, "Nothing more to do here."];
+  return [`Answered ${verdict === undefined ? "" : `${quoted(words[verdict])} `}${where}`, "Nothing more to do here."];
 }
 /** What is said once before a card is cancelled that goes with what its person filled in to a form. */
 const GOES = "Press Cancel again to throw away what you filled in.";
