@@ -51,6 +51,7 @@ pub mod note {
             resource: None,
             labels: &[],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "How many notes there are, /* counted */ every */5 minutes.",
             args_schema: None,
@@ -116,6 +117,7 @@ pub mod note {
             }),
             labels: &[("note", "Note")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Erase a note.",
             args_schema: None,
@@ -184,6 +186,7 @@ pub mod note {
             resource: None,
             labels: &[],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Gather what was written.",
             args_schema: Some(
@@ -261,6 +264,7 @@ pub mod note {
             }),
             labels: &[("note", "Note")],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "Show a note to everyone here.",
             args_schema: None,
@@ -343,6 +347,7 @@ pub mod note {
             resource: None,
             labels: &[],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "What was pointed at, a piece at a time.",
             args_schema: None,
@@ -410,6 +415,16 @@ pub mod note {
         ToDo,
     }
     ::prima::name_only!(NoteWriteArgsKind);
+    impl NoteWriteArgsKind {
+        /// What a person is shown for it.
+        pub const fn said(self) -> &'static str {
+            match self {
+                Self::List => "A list",
+                Self::Plain => "A plain one",
+                Self::ToDo => "Something to do",
+            }
+        }
+    }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct TagsItem {
@@ -584,6 +599,16 @@ pub mod note {
                 ("weight", "Weight"),
             ],
             whether: &[],
+            worded: &[
+                (
+                    "kind",
+                    &[
+                        ("LIST", "A list"),
+                        ("plain", "A plain one"),
+                        ("to_do", "Something to do"),
+                    ],
+                ),
+            ],
             as_written: &[],
             summary: "Write a note — “anything”, in any language.",
             args_schema: Some(

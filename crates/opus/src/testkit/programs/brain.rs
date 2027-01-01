@@ -6,8 +6,10 @@
 //! test says what it answers instead.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use serde_json::{Value, json};
+use tokio::time::{sleep, timeout};
 
 use super::super::locus::backends::{Does, FakeBackends, Heard, Plays, Start};
 use crate::locus::brain::command::post_uuid;
@@ -101,6 +103,17 @@ impl FakeBrain {
         let mut told = self.told();
         told.retain(|line| line["t"] == name);
         told
+    }
+
+    /// Waits until it was told a message of this name.
+    pub async fn until_heard(&self, name: &str) {
+        let heard = async {
+            while self.heard(name).is_empty() {
+                sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let heard = timeout(Duration::from_secs(20), heard).await;
+        heard.unwrap_or_else(|_| panic!("it was told no {name}"));
     }
 
     /// The refusal of what it was told as `id`: the driver's own `kind` of

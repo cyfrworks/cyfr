@@ -94,7 +94,7 @@ async function following(revision: Revision, nodes: NodeView[]): Promise<{ home:
 }
 
 /** What a person is told of each thing their change did not go with. */
-const kept = (newer: readonly Newer[]): Notice[] => newer.map(({ node, by, what }) => ({ node, by, says: `Your change was not kept: ${whyNot(what)}.` }));
+const kept = (newer: readonly Newer[]): Notice[] => newer.map(({ node, by, what }) => ({ node, by, says: `Your change wasn’t kept: ${whyNot(what)}.` }));
 /** How a home declines: with a class, a reason and a sentence. */
 const declined = (reason: string, kind = "invalid_argument") => new Refused({ class: kind, reason, message: `It was declined as ${reason}.`, stage: "home" });
 
@@ -232,7 +232,7 @@ for (const refused of scene.refused) {
     await settle();
     assert.deepEqual([documentOf(store), store.revision, presence.others], [{ a: was }, 1, [here]]);
     // A reading that was told something that is no change is over: nothing after it could be laid on what it left out, and its person is told.
-    if ("change" in refused) assert.deepEqual([store.standing, store.trouble], ["fault", "Your CYFR said something of this canvas that is no change to one. Read it again."]);
+    if ("change" in refused) assert.deepEqual([store.standing, store.trouble], ["fault", "A change to this canvas couldn’t be read. Read it again."]);
     else assert.equal(store.standing, "live");
     store.end();
     presence.end();

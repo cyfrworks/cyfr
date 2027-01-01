@@ -137,7 +137,7 @@ async fn a_run_is_told_why_an_answer_is_not_passed_on() {
     assert_eq!(kind, "http_error");
     assert_eq!(
         message,
-        "The answer came in part or compressed, and is not passed on."
+        "The response came in parts or compressed, which CYFR can't check, so it isn't passed on."
     );
     assert_eq!(home.run(run).await.unwrap().uncertain_posts, []);
 }

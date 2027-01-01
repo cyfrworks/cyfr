@@ -126,6 +126,17 @@ const WINDOWS = {
       },
       /** Whatever starts it hands it what it writes to, and would wait for the app's end. */
       opens: () => run("cmd", ["/c", "start", "", app], { stdio: "ignore" }),
+      closesWindow: () => desk.presses("button", "Close"),
+      /** They put its window away, and close it in the taskbar. */
+      async quitsFromAway() {
+        await desk.presses("button", "Minimize");
+        await wait(1000);
+        await hand("closes", "prism");
+      },
+      async ticks(entry) {
+        await desk.presses("menu item", "CYFR");
+        await desk.presses("menu item", entry);
+      },
       /** By its window's own button. An app that was opened under the lock takes their first press as what brings it to them, and they press again. */
       async closes() {
         for (let presses = 1; ; presses++) {

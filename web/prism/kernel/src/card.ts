@@ -81,29 +81,30 @@ export const runsOut = ({ deadline }: Card): number | undefined => (deadline ===
 /** The longest that `lasts` says of each kind. What it stands in keeps room for them, so that nothing moves as one takes the place of another. */
 export const LONGEST = [`for ${SHORT_MS / 1_000} more seconds`, "until 30 Sept, 00:00"] as const;
 /** What a card says once its time is over: the longest of all it says of its time. */
-const OVER = "Its time is over. Waiting for this CYFR to say what came of it.";
+const OVER = "Time’s up. Waiting for this CYFR to say what happened.";
 
 /** What a card longer than its window says until its person has had its end before them. */
 const MORE = "More below. Read to the end first.";
 
-/** How a card was answered by `verdict`, which is called as on the card: once and always are not the same to whoever pressed something else. */
-export const answeredBy = (verdict: Verdict | undefined): string =>
-  verdict === "deny" ? "Denied" : verdict === "cancel" ? "Called off" : verdict === "sign" ? "Signed" : verdict === "dismiss" ? "Dismissed" : `Answered${verdict === undefined ? "" : ` ${quoted(words[verdict])}`}`;
+/** How a card was answered, by its verdict: once and always are not the same to whoever pressed something else. */
+const ANSWERED: Record<Verdict, string> = { deny: "Denied", cancel: "Cancelled", dismiss: "Dismissed", allow_once: "Allowed once", allow_always: "Always allowed", sign: "Signed" };
+/** The same, where the home may have told of none. */
+export const answeredBy = (verdict: Verdict | undefined): string => (verdict === undefined ? "Answered" : ANSWERED[verdict]);
 
 /** What is said of a card that is over, which its person was looking at and did not answer here: what became of it and where, and what is so still. */
 export function howEnded({ state, verdict, answered_on: on, undone }: Pick<Card, "state" | "verdict" | "answered_on" | "undone">): [title: string, sentence: string] {
   if (state === "expired") return ["Too late to answer", undone ?? "Nothing was allowed."];
   if (state === "withdrawn") return ["No longer asked", undone ?? ""];
   const where = on === undefined ? "somewhere else" : on.kind === "device" ? `on ${quoted(on.name)}` : on.kind === "browser" ? `in a browser at ${on.name}` : `in ${on.name}`;
-  return [`${answeredBy(verdict)} ${where}`, verdict === "cancel" || verdict === "deny" ? (undone ?? "It was not done.") : "Nothing more to do here."];
+  return [`${answeredBy(verdict)} ${where}`, verdict === "cancel" || verdict === "deny" ? (undone ?? "It wasn’t done.") : "Nothing more to do here."];
 }
 /** What is said once before a card is cancelled that goes with what its person filled in to a form. */
-const GOES = "Press Cancel again to throw away what you filled in.";
+const GOES = "Press Cancel again to discard what you filled in.";
 
 /** The most letters of a name that stand on a key. */
 const MOST_ON_A_KEY = 20;
 /** What is said of a card that is asked in the place of one that was signed. */
-const CHANGED = "Nothing was done: this request changed since you signed, or timed out. Here is how it stands now.";
+const CHANGED = "Nothing was done: this request changed after you signed, or timed out. This is how it stands now.";
 
 /** `value` as a card, or nothing when it is none. */
 export function readCard(value: unknown): Card | undefined {

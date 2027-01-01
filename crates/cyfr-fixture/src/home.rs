@@ -11,12 +11,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use arca::{AthanorRead, DomainSpec, LeaseKeeper, Store};
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Computing, Tasks, Work};
-use prima::{Catalog, Class, EntryId, Mark, OpName, Operation, Reason, Refusal};
-use sanctum::cards::{Defining, Definition};
+use prima::{Catalog, Class, Mark, OpName, Operation, Reason, Refusal};
+use sanctum::cards::Defining;
 use sanctum::{
-    Admitted, Caller, Chats, Custody, Definitions, DirectoryTransport, Dispatch, Foundation,
-    Freshness, Handlers, Logged, Naming, Opened, Outcome, Ports, RawCall, Sanctum, Subscribe,
-    Subscription, ToolFacts, ToolProxy, Witness, unrepeatable,
+    Admitted, Caller, Chats, Credentials, Custody, Definitions, DirectoryTransport, Dispatch,
+    Foundation, Freshness, Handlers, Logged, Naming, Opened, Outcome, Ports, RawCall, Sanctum,
+    Subscribe, Subscription, ToolFacts, ToolProxy, Witness, unrepeatable,
 };
 use serde_json::Value;
 
@@ -73,8 +73,7 @@ impl Definitions for Nobody {
         _rows: &AthanorRead<'_, '_>,
         _operation: &OpName,
         _args: &str,
-        _lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
-        _fits: &dyn Fn(&Definition) -> Result<(), Refusal>,
+        _credentials: &Credentials<'_>,
     ) -> Result<Defining, Refusal> {
         Ok(Defining::default())
     }

@@ -59,7 +59,7 @@ const checklist: Card = {
   revision: 1,
   kind: "news",
   state: "open",
-  title: "Your CYFR was restored",
+  title: "This CYFR was restored",
   sentence: "These were suspended. Turn on again what you still want.",
   facts: [
     { label: "Credential", value: "OpenAI", untrusted: false },
@@ -71,7 +71,7 @@ const checklist: Card = {
 /** Cancels the card that is asked, which goes with what was filled in to a form: that is said at the first press, and done at the next. */
 function cancels({ button, wait }: { button(label: string): FakeElement; wait(ms: number): void }): void {
   button("Cancel").click();
-  assert.match((button("Cancel").parent as FakeElement).parent!.textContent, /Press Cancel again to throw away what you filled in\./);
+  assert.match((button("Cancel").parent as FakeElement).parent!.textContent, /Press Cancel again to discard what you filled in\./);
   wait(GUARD_MS);
   button("Cancel").click();
 }
@@ -427,10 +427,10 @@ test("a card that ends elsewhere as it is asked is said to have, with where and 
   const on = { kind: "device", name: "home-pc" } as const;
   const undone = "“tomas-pc” is still let in here.";
   for (const [ends, says] of [
-    [{ state: "settled", verdict: "cancel", answered_on: on, undone }, `Called off on “home-pc”. ${undone}`],
-    [{ state: "settled", verdict: "deny", answered_on: { kind: "chat", name: "Telegram “42”" } }, "Denied in Telegram “42”. It was not done."],
+    [{ state: "settled", verdict: "cancel", answered_on: on, undone }, `Cancelled on “home-pc”. ${undone}`],
+    [{ state: "settled", verdict: "deny", answered_on: { kind: "chat", name: "Telegram “42”" } }, "Denied in Telegram “42”. It wasn’t done."],
     [{ state: "settled", verdict: "sign", answered_on: { kind: "browser", name: "https://home.example" } }, "Signed in a browser at https://home.example. Nothing more to do here."],
-    [{ state: "settled", verdict: "allow_once" }, "Answered “Allow once” somewhere else. Nothing more to do here."],
+    [{ state: "settled", verdict: "allow_once" }, "Allowed once somewhere else. Nothing more to do here."],
     [{ state: "expired", undone }, `Too late to answer. ${undone}`],
     [{ state: "expired" }, "Too late to answer. Nothing was allowed."],
     [{ state: "withdrawn" }, "No longer asked."],
@@ -1403,7 +1403,7 @@ test("what was signed is not used in another session than asked for it: nothing 
   const theirs = back(OTHER);
   assert.deepEqual(kept(), {});
   const { outcome } = await theirs.signed(CARD, 3, "c2lnbmVk");
-  assert.deepEqual("refusal" in outcome && [outcome.refusal.reason, outcome.refusal.message], ["session_changed", "You signed in again since you asked for this, so it was not done. Ask for it again."]);
+  assert.deepEqual("refusal" in outcome && [outcome.refusal.reason, outcome.refusal.message], ["session_changed", "You signed in again after you asked for this, so it wasn’t done. Ask for it again."]);
   assert.equal(later.sent.some(({ t }) => t === "call"), false);
 });
 
@@ -1614,7 +1614,7 @@ test("a call that another card is asked for is signed for again in the tab that 
     // What it says of the change came under the pointer: its approving answer waits anew.
     button("Sign").click();
     assert.equal(left.length, 0);
-    assert.equal(dialog.textContent.includes("this request changed since you signed"), isKept);
+    assert.equal(dialog.textContent.includes("this request changed after you signed"), isKept);
     wait(GUARD_MS);
     button("Sign").click();
     assert.equal(left.length, isKept ? 1 : 0);
@@ -1630,7 +1630,7 @@ test("a call that another card is asked for is signed for again in the tab that 
 });
 
 test("a publication whose connection goes while it is at work is asked again under its key and its card, and its person is told what the home says became of the first", async () => {
-  const refused = { class: "forbidden", reason: "publishing_refused", message: "The registry did not take this.", stage: "handler" };
+  const refused = { class: "forbidden", reason: "publishing_refused", message: "The registry didn’t take this.", stage: "handler" };
   const atWork = { class: "unavailable", reason: "call_in_progress", message: "This is still being done. Ask again in a moment.", stage: "once" };
   for (const refusal of [refused, atWork]) {
     const { sync, home, clock } = wired();
@@ -1673,7 +1673,7 @@ test("a card that is signed for where the tab has room for nothing more is not l
   };
   button("Sign").click();
   assert.deepEqual(left, []);
-  assert.match(dialog.textContent, /This browser could not keep what you are about to sign for\./);
+  assert.match(dialog.textContent, /This browser couldn’t keep what you are about to sign\./);
   store.setItem = (key, value) => void store.held.set(key, value);
   wait(GUARD_MS);
   cancels({ button, wait });
@@ -1717,7 +1717,7 @@ test("what a card came to is what the home recorded, said once it has answered t
   const call = home.sent.at(-1) as Json;
   assert.equal(call.args.verdict, "deny");
   layer.take({ ...ask, revision: 2, state: "settled", verdict: "allow_once", verdicts: [], answered_on: { kind: "device", name: "Kitchen" } });
-  home.say({ t: "ret", id: call.id, refusal: { class: "conflict", reason: "card_settled", message: "This card was already answered: Allow once.", stage: "handler" } });
+  home.say({ t: "ret", id: call.id, refusal: { class: "conflict", reason: "card_settled", message: "This card was already answered: allowed once.", stage: "handler" } });
   await settle();
   assert.equal(dialog.open, false);
   assert.match(over.join(" "), /Kitchen/);
@@ -1781,13 +1781,13 @@ test("how a card ended elsewhere is said once, whichever of the reply and the st
 });
 
 test("whoever answered too late is told which answer was given, and where", async () => {
-  for (const [choice, wording] of [["allow_always", "Always allow"],["allow_once","Allow once"]] as const) {
+  for (const [choice, wording] of [["allow_always", "Always allowed"], ["allow_once", "Allowed once"]] as const) {
     const { layer, over, button, home, wait } = layered();
     layer.take(ask);
     wait(GUARD_MS);
     button("Deny").click();
     layer.take(ends(choice));
-    home.say({t:"ret",id:home.sent.at(-1)?.id,refusal:{...OVER,message:"This card was already answered: " + wording + "."}});
+    home.say({t:"ret",id:home.sent.at(-1)?.id,refusal:{...OVER,message:`This card was already answered: ${wording.toLowerCase()}.`}});
     await settle();
     assert.match(over.join(" "), /Kitchen/);
     assert.ok(over.join(" ").includes(wording), over.join(" "));
@@ -1884,7 +1884,7 @@ test("whoever pressed hears that a card is over from the reply, where the stream
 });
 
 test("in every order of what two devices answer, what the home says to that and what its stream tells, a card ends once: with one line, or none where the home says that it was the answer here, nothing to press after its last word, and the answer of each press told", async () => {
-  const LABELS: Json = { deny: "Denied", allow_once: "Answered “Allow once”", allow_always: "Answered “Always allow”", expired: "Too late to answer", withdrawn: "No longer asked" };
+  const LABELS: Json = { deny: "Denied", allow_once: "Allowed once", allow_always: "Always allowed", expired: "Too late to answer", withdrawn: "No longer asked" };
   /** Every order of `steps` in which the first of any two that the stream tells stays the first. */
   const orders = (steps: readonly string[], told: readonly string[]): string[][] =>
     steps.length === 0 ? [[]] : steps.filter((one) => !told.includes(one) || one === told.find((other) => steps.includes(other))).flatMap((one) => orders(steps.filter((other) => other !== one), told).map((rest) => [one, ...rest]));
@@ -1989,7 +1989,7 @@ test("an answer whose word was lost is open for the card as it was then, and for
   const calls = home.sent.filter(({ op }) => op === "system.settle");
   assert.deepEqual(calls.map(({ args }) => [args.revision, args.verdict]), [[1, "allow_always"], [2, "deny"]]);
   layer.take({ ...ends("allow_always"), revision: 3 });
-  home.say({ t: "ret", id: calls[1]?.id, refusal: { ...OVER, message: "This card was already answered: Always allow." } });
+  home.say({ t: "ret", id: calls[1]?.id, refusal: { ...OVER, message: "This card was already answered: always allowed." } });
   await settle();
   assert.equal(dialog.open, false);
   assert.match(over.join(" "), /Always allow.*Kitchen/);
@@ -2058,7 +2058,7 @@ test("a last word keeps the card closed at that revision, over a break too", asy
 test("whoever answered twice over a break is told what came of it where that is not what they pressed last, and nothing where it is", async () => {
   const orders = ["one two end", "one end two", "end one two", "end two one", "two end one", "two one end", "one two restart", "two one restart", "one restart two", "restart two one"];
   for (const last of ["Deny", "Always allow"]) {
-    for (const reply of [{ ...OVER, message: "This card was already answered: Always allow." }, BUSY, LOST]) {
+    for (const reply of [{ ...OVER, message: "This card was already answered: always allowed." }, BUSY, LOST]) {
       for (const order of orders) {
         const { layer, dialog, button, wait, home, over } = layered();
         layer.take(ask);
@@ -2079,9 +2079,9 @@ test("whoever answered twice over a break is told what came of it where that is 
         }
         const says = `${last}, ${reply.reason}, ${order}: ${over}`;
         assert.deepEqual([layer.waiting, dialog.open], [0, false], says);
-        const told = over.filter((line) => line.includes("Always allow"));
+        const told = over.filter((line) => /always allowed/i.test(line));
         assert.equal(told.length, last === "Deny" ? 1 : 0, says);
-        if (last === "Deny" && order.includes("end")) assert.match(over.at(-1) ?? "", /“Always allow” in a browser at home\.example/, says);
+        if (last === "Deny" && order.includes("end")) assert.match(over.at(-1) ?? "", /Always allowed in a browser at home\.example/, says);
       }
     }
   }
@@ -2094,9 +2094,9 @@ test("what the home said without the place is made whole as its record comes, on
   button("Deny").click();
   const id = home.sent.at(-1)?.id;
   layer.clear();
-  home.say({ t: "ret", id, refusal: { ...OVER, message: "This card was already answered: Always allow." } });
+  home.say({ t: "ret", id, refusal: { ...OVER, message: "This card was already answered: always allowed." } });
   await settle();
-  assert.deepEqual([over, dialog.open], [[`${ask.title}: This card was already answered: Always allow.`], false]);
+  assert.deepEqual([over, dialog.open], [[`${ask.title}: This card was already answered: always allowed.`], false]);
   for (let turn = 0; turn < 2; turn++) layer.take(ends("allow_always"));
-  assert.deepEqual(over.slice(1), [`${ask.title}: Answered “Always allow” on “Kitchen”. Nothing more to do here.`]);
+  assert.deepEqual(over.slice(1), [`${ask.title}: Always allowed on “Kitchen”. Nothing more to do here.`]);
 });

@@ -36,7 +36,7 @@ use crate::version::{Origin, Provenance, Version};
 pub(crate) const NOT_FOUND: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("entry_not_found"),
-    "There is no such entry here.",
+    "You have no such entry.",
 );
 /// Of one that is there, and whose person uses no version of it.
 pub(crate) const NOT_ACTIVE: Refusal = Refusal::new(
@@ -47,7 +47,7 @@ pub(crate) const NOT_ACTIVE: Refusal = Refusal::new(
 pub(crate) const CHANGED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("version_immutable"),
-    "This version is already stored, and it is not this one.",
+    "You already have a different one under this version number.",
 );
 /// A row that does not read as what was written there.
 pub(crate) const CORRUPT: StoreError = StoreError::Corrupt {

@@ -384,6 +384,15 @@ func does(_ what: String, _ rest: [String]) throws -> Any {
   case "chooses": try chooses(rest[0], rest[1])
   case "writes": try writes(rest[0])
   case "keys": try presses(rest)
+  // The window's own button for it, which has no name.
+  case "closes", "puts away":
+    press(try until("the button that \(what) the window of \(rest[0])") {
+      let windows: [AXUIElement] = programs(rest[0]).first.flatMap { value(AXUIElementCreateApplication($0), "AXWindows") } ?? []
+      let button: AXUIElement? = windows.first.flatMap { value($0, what == "closes" ? "AXCloseButton" : "AXMinimizeButton") }
+      return button.flatMap(frame).map { CGPoint(x: $0.midX, y: $0.midY) }
+    })
+  // As in the Dock.
+  case "quits": programs(rest[0]).first.flatMap(NSRunningApplication.init(processIdentifier:))?.terminate()
   case "goes": programs(rest[0]).first.flatMap(NSRunningApplication.init(processIdentifier:))?.activate()
   case "windows": return watch.names
   case "before": return before()

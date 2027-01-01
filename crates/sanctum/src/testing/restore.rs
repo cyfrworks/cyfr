@@ -314,7 +314,14 @@ fn things(
         }),
         ..new_entry(2, mine, "Mail", EntryState::Authorizing)
     };
-    let key = new_entry(3, mine, "OpenAI", EntryState::Live);
+    // It is being replaced as the backup is made, and is whole until it is.
+    let key = EntryRow {
+        grant: authorizing.grant.clone().map(|grant| PendingGrant {
+            hash: digest("what they come back with for another"),
+            ..grant
+        }),
+        ..new_entry(3, mine, "OpenAI", EntryState::Live)
+    };
     for entry in [
         &chat,
         &authorizing,

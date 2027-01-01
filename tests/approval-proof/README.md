@@ -43,7 +43,7 @@ not.
 | Step | What holds |
 |---|---|
 | `credentials` | Alice stores four keys: OpenAI Work, OpenAI Home and "A key of my own" may be sent to `api.openai.com`, and Elsewhere to another host |
-| `asked` | the run waits at a card that names the reagent, `api.openai.com` and OpenAI Home. Under "Not used, and would fit" are the other two that may be sent there, and Elsewhere is not. Nothing was sent |
+| `asked` | the run waits at a card that names the reagent, `api.openai.com` and OpenAI Home. Under "Other credentials that fit (not used)" are the other two that may be sent there, and Elsewhere is not. Nothing was sent |
 | `others` | Bob is refused the card with the same words as one that never was. Alice is refused a verdict it does not offer (`verdict_not_allowed_here`) |
 | `allow_once` | OpenAI Home is sent, once. No standing answer is left, and the card takes no second answer (`card_settled`) |
 | `deny` | the next run asks anew. Denied, it sends nothing, and is told that the person said no |

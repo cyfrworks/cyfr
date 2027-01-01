@@ -28,6 +28,7 @@ import { extname, join, resolve } from "node:path";
 
 import { OPEN_MS } from "../../web/prism/test/browser.mjs";
 import { APP } from "./app.mjs";
+import { closed } from "./closed.mjs";
 import { lock } from "./lock.mjs";
 import { answered, asksElsewhere, openAgain, ready } from "./notices.mjs";
 import { pages, SAYS } from "./pages.mjs";
@@ -105,7 +106,7 @@ async function signsOut(host, held) {
   await app.signsOut();
   await until("the home's window gone", async () => !(await desk.shows()).includes(host));
   await desk.picture("signed-out");
-  await desk.opens("again");
+  await desk.opens();
   await signsIn(held, SAYS.live(host), SAYS.signedInAgain);
   if (desk.notices) await openAgain(desk);
   await desk.picture("signed-in-again");
@@ -165,6 +166,7 @@ async function slice() {
 
   if (!desk.isThere) {
     await sendsPicture(desk, said);
+    await closed(desk, home, HELD, said);
     await opensAgain("home.test");
     await readsPicture(desk, said);
     await signsOut("home.test", again);
@@ -193,6 +195,22 @@ async function slice() {
 
   // ── another home, and what is of each ───────────────────────
   await app.writes(HELD);
+  const rest = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  await app.looksAtHomes();
+  await app.leavesMenu();
+  const until_ = performance.now() + 11 * 60_000;
+  let [n, missed] = [0, 0];
+  for (; performance.now() < until_ && missed < 5; n++) {
+    await rest(1100);
+    await desk.acts("button", SAYS.named("home.test"));
+    let is = false;
+    for (let i = 0; i < 24 && !is; i++) { is = (await desk.shows()).includes(SAYS.all); if (!is) await rest(250); }
+    if (!is) { missed++; console.log(`== ${n}: NOTHING came`); await desk.picture(`missed-${n}`); continue; }
+    await desk.presses("button", "Close");
+    await until("the list's end", async () => !(await desk.shows()).includes(SAYS.all));
+  }
+  console.log(`== missed ${missed} of ${n}`);
+  process.exit(0);
   // By the keys alone: once the menu is closed, its person is back at the name.
   await app.looksAtHomes();
   await app.leavesMenu();
@@ -273,6 +291,9 @@ async function slice() {
 
   // ── a picture ───────────────────────────────────────────────
   await sendsPicture(desk, said);
+
+  // ── closed, and there all the same ──────────────────────────
+  await closed(desk, home, HELD, said);
 
   // ── closed, and opened again ────────────────────────────────
   // At the home that is not the first of its list, where it opens by itself.

@@ -92,7 +92,7 @@ impl App {
     }
 
     /// Mira writes at `seq` in the shared thread.
-    fn mira_writes(&mut self, name: &str, seq: u64) {
+    pub(super) fn mira_writes(&mut self, name: &str, seq: u64) {
         self.is_new(name, &[row(SHARED, seq)]);
         self.says_last(name, seq, &message("person", MIRA));
         self.says_name(name, &json!({"person": MIRA, "name": "mira"}));
@@ -100,7 +100,7 @@ impl App {
 
     /// Both homes live, with nothing new at either, and their person at
     /// another program.
-    fn elsewhere() -> Self {
+    pub(super) fn elsewhere() -> Self {
         let mut app = Self::live();
         for name in ["alice", "bob"] {
             app.is_new(name, &[]);
@@ -116,7 +116,7 @@ impl App {
         [title, says]
     }
 
-    fn presses_notice(&mut self, name: &str) {
+    pub(super) fn presses_notice(&mut self, name: &str) {
         let at = self.homes.at(&origin(name)).unwrap();
         let (place, now) = (self.homes.homes[at].nth, self.now());
         let acts = self.homes.told_pressed(place, now);
@@ -175,13 +175,9 @@ fn each_author_has_a_sentence_of_the_apps_own() {
         ),
         (message("aqua", MIRA), &nameless, "New message."),
         (message("person", MIRA), &nameless, "New message."),
-        (tile("person"), &named, "@mira put something on the canvas."),
-        (
-            tile("aqua"),
-            &named,
-            "@mira’s Aqua put something on the canvas.",
-        ),
-        (tile("aqua"), &nameless, "New on the canvas."),
+        (tile("person"), &named, "@mira added a tile."),
+        (tile("aqua"), &named, "@mira’s Aqua added a tile."),
+        (tile("aqua"), &nameless, "New tile in a thread."),
     ] {
         let mut app = App::elsewhere();
         app.is_new("bob", &[row(SHARED, 7)]);
@@ -557,7 +553,7 @@ fn what_is_new_at_another_home_is_marked_wherever_a_card_of_it_is() {
     // Of the home that is shown its own page says what is new.
     app.shows("bob");
     assert_eq!(app.homes.title(), "bob · CYFR");
-    assert!(menu(&mut app).contains(&"* bob · 1 waiting".to_owned()));
+    assert!(menu(&mut app).contains(&"* bob · 1 card waiting".to_owned()));
 }
 
 /// What is asked is before them instead. However it is over, and whoever ends
