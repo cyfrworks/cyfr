@@ -99,17 +99,34 @@ await proof(async (keep) => {
   };
   const selected = () => page.call(APP, () => getSelection().toString());
 
-  // The whole bar is one line at this width, beside the messages and with them over the board.
+  // The bar is one line at this width, beside the messages and with them over the board: what is used least stands in a menu of its own, where it is reached, and is back in the bar where that has the room.
   const beside = () => page.call(APP, () => document.querySelector('[aria-label="Keep beside the canvas"]').click());
-  const rows = () => page.call(APP, () => {
-    const parts = [...document.querySelectorAll(".cv-bar > :not(:empty), .cv-bar > .outline-toggle")].map((part) => part.getBoundingClientRect()).filter(({ width }) => width > 0);
-    return [parts.length > 8, new Set(parts.map(({ top, height }) => Math.round(top + height / 2))).size];
+  const bar = () => page.call(APP, () => {
+    const seen = (part) => part.checkVisibility() && part.getBoundingClientRect().width > 0;
+    const parts = [...document.querySelectorAll(".cv-bar > :not(:empty), .cv-bar > .outline-toggle")].filter(seen).map((part) => part.getBoundingClientRect());
+    const more = document.querySelector(".cv-more");
+    return { lines: new Set(parts.map(({ top, height }) => Math.round(top + height / 2))).size, name: document.querySelector(".cv-name").textContent, more: seen(more), inBar: [...document.querySelectorAll('.cv-bar > [aria-label="Zoom in"], .cv-bar > .cv-follow')].filter(seen).length };
   });
-  assert.deepEqual(await rows(), [true, 1], "beside the messages");
+  assert.deepEqual(await bar(), { lines: 1, name: "Canvas", more: true, inBar: 0 }, "beside the messages");
   await beside();
-  assert.deepEqual(await rows(), [true, 1], "with the messages over it");
+  assert.deepEqual(await bar(), { lines: 1, name: "Canvas", more: true, inBar: 0 }, "with the messages over it");
   await beside();
-  step("everything in the board's bar is on one line at 1280 wide");
+  // Its menu opens under it, with the board's scale and who follows, each pressed there as in the bar.
+  await page.call(APP, () => document.querySelector(".cv-more > summary").click());
+  const before = await page.call(APP, () => document.querySelector(".cv-zoom").textContent);
+  assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".cv-more .form-panel > *")].filter((part) => part.checkVisibility()).map((part) => part.getAttribute("aria-label") ?? part.textContent)), ["Zoom out", before, "Zoom in", "Let others follow"]);
+  await page.call(APP, () => document.querySelector('.cv-more [aria-label="Zoom in"]').click());
+  await page.waitFor(APP, "the board larger", (before) => document.querySelector(".cv-zoom").textContent !== before, before);
+  await page.call(APP, () => document.querySelector('.cv-more [aria-label="Zoom out"]').click());
+  await page.waitFor(APP, "the board as it was", (before) => document.querySelector(".cv-zoom").textContent === before, before);
+  await page.call(APP, () => document.querySelector(".cv-more > summary").click());
+  // With the messages out of the way the bar has the room, and holds all of it.
+  await page.call(APP, () => [...document.querySelectorAll("button")].find((made) => made.textContent === "Hide messages").click());
+  await page.waitFor(APP, "the whole bar", () => !document.querySelector(".cv-more").checkVisibility());
+  assert.deepEqual(await bar(), { lines: 1, name: "Canvas", more: false, inBar: 2 }, "with the messages hidden");
+  await page.call(APP, () => [...document.querySelectorAll("button")].find((made) => made.textContent === "Show messages").click());
+  await page.waitFor(APP, "the menu again", () => document.querySelector(".cv-more").checkVisibility());
+  step("the board's bar is one line at 1280 wide, with what is used least in a menu of its own where the bar has no room for it");
 
   // From the middle of a note over the gap to the line above it, which is there all the way, and by that line.
   await goes(await place(of("todo")));
