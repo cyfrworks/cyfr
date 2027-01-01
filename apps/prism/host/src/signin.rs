@@ -841,6 +841,13 @@ impl SignIn {
             }
             Reconciled::NotTrusted => return self.is_nobodys(Some(Failure::NotTrusted)),
             Reconciled::Listed(state) => {
+                // That it is listed says that a passkey signed for it. That one
+                // was used for this attempt, its proof has to say by itself.
+                if let Some(proof @ Signed::Proof(_)) = &signed
+                    && !proof.is_by(&state, &pending)
+                {
+                    return self.is_nobodys(Some(Failure::NotListed));
+                }
                 // A process that ended between adopting the key and forgetting
                 // its record finds it the device's already.
                 let has_it = |it: &Self| it.known_kid() == Some(pending.kid);

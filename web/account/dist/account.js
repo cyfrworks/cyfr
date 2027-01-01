@@ -1496,6 +1496,7 @@
       const back = $(doc, "return");
       back.addEventListener("click", () => env2.navigate(link2));
       back.hidden = false;
+      $(doc, "opens").hidden = section !== "signed";
       only(doc, section);
       back.focus();
     };

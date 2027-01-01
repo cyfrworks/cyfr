@@ -247,6 +247,38 @@ fn an_entry_whose_answer_is_lost_is_sent_again() {
     assert!(is_in(&device.read(now)));
 }
 
+/// Where the log lists the offered key already, a proof is held to it as
+/// anywhere: one that no passkey of the account made signs nobody in.
+#[test]
+fn a_proof_is_held_to_the_log_where_that_lists_the_offered_key() {
+    for is_theirs in [true, false] {
+        let mut device = Device::new();
+        let pending = device.start(0);
+        let entry = device.log.signs(device.offered(&pending));
+        device.log.takes(entry);
+        let (attempt, account) = (pending.attempt.id, device.log.account());
+        let mut proof = if is_theirs {
+            device.log.proves(&attempt, &pending.kid)
+        } else {
+            with_passkey(9).proves(&attempt, &pending.kid)
+        };
+        proof.identifier = account;
+        let back = Return::Done {
+            attempt,
+            account,
+            signed: Signed::Proof(Box::new(proof)),
+        };
+        let acts = device.goes_through(&back, 1);
+        assert_eq!(is_in(&acts), is_theirs, "{acts:?}");
+        let held = if is_theirs {
+            Holds::Own
+        } else {
+            Holds::Nothing
+        };
+        assert_eq!(device.holder.holds(), held);
+    }
+}
+
 /// A computer that the account lists already keeps its key. Whoever sits there
 /// used the passkey, for this very attempt.
 #[test]

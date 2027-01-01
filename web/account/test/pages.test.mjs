@@ -667,7 +667,7 @@ describe("/account/device and /account/devices", () => {
     const {entry: {sig}} = handed(link).signed
     const parts = [link.split("signed=")[1], ...Object.values(sig)]
     assert.deepEqual(parts.flatMap((part) => page.doc.written(part)), [])
-    assert.ok(parts.every((part) => !JSON.stringify([kept, page.addresses, page.at("return").href]).includes(part)))
+    assert.ok(parts.every((part) => !JSON.stringify([kept, page.addresses]).includes(part)))
     assert.deepEqual(page.addresses, ["device"], "loaded again, or found in the browser's history, it asks nobody anything")
     assert.deepEqual([page.at("return").hidden, page.doc.activeElement === page.at("return")], [false, true])
     await page.at("return").click()
@@ -675,6 +675,18 @@ describe("/account/device and /account/devices", () => {
     const html = readFileSync(new URL("../src/device.html", import.meta.url), "utf8")
     assert.match(html, /<button type="button"[^>]* id="return"/, "a browser shows where a link leads as the pointer is on it")
     assert.match(html, /There is nothing here to copy or to send to anyone\./)
+  })
+
+  // Chrome on Linux asks to open "xdg-open" where no program is there for the link, and that may hand it to a browser that shows it.
+  test("whoever is asked by their browser to open anything but CYFR is told to say no, under what they press, and once something was signed", async () => {
+    const html = readFileSync(new URL("../src/device.html", import.meta.url), "utf8")
+    const says = "If your browser asks to open CYFR, say yes. If it names anything else, such as “xdg-open”, press Cancel: the app is not on this computer."
+    assert.ok(html.indexOf(says) > html.indexOf('id="return"'), "the browser's question lies over what stands above it")
+    const page = await openedByApp(asks(offered))
+    assert.equal(page.at("opens").hidden, true)
+    await page.press()
+    assert.equal(page.at("opens").hidden, false)
+    assert.equal((await openedByApp(asks(offered, {expires_at: 1790000000000}))).at("opens").hidden, true, "nothing is handed over by one that is late")
   })
 
   test("who alone is to go on is said over what they press, whoever is there", async () => {
@@ -1626,7 +1638,7 @@ function documentFor(page) {
       return this[name] ?? null
     }
     constructor(id = "", tag = undefined) {
-      Object.assign(this, {id, tag, children: [], handlers: {}, hidden: false, checked: false, textContent: "", value: ""})
+      Object.assign(this, {id, tag, children: [], handlers: {}, dataset: {}, hidden: false, checked: false, textContent: "", value: ""})
     }
     setAttribute(name, value) {
       this[name] = value
@@ -1675,8 +1687,8 @@ function documentFor(page) {
     querySelectorAll: (what = "main > section") => ({"main > section": sections, "main button": [...buttons, ...[...elements.values()].flatMap(made)]})[what],
     createElement: (tag) => new Element("", tag),
     createTextNode: (textContent) => ({textContent}),
-    /** The elements whose own text has `text` in it. */
-    written: (text) => [...elements.values()].filter(({textContent}) => textContent.includes(text)).map(({id}) => id)
+    /** The elements that hold `text`: as their own text, or in any attribute or property of theirs. */
+    written: (text) => [...elements.values()].filter((it) => [...Object.values(it), ...Object.values(it.dataset)].some((held) => typeof held === "string" && held.includes(text))).map(({id}) => id)
   }
   return doc
 }

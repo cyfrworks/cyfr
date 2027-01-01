@@ -27,7 +27,10 @@
 // What was signed is as good as the account's key to whoever sent the link. It
 // goes to the app by the browser alone: it stands in no text, no address and no
 // storage of this page, and the second way back is a button, over which no
-// browser shows where it leads.
+// browser shows where it leads. Where no app takes the link a browser does
+// nothing with it, but for one: Chrome on Linux asks to open `xdg-open` then,
+// which may hand the link to another browser, and that one shows it. With the
+// app there it asks to open CYFR. So the page says which of the two is meant.
 //
 // The app takes an answer until the request's time ends. From then on the page
 // asks for nothing and hands over nothing (`sign_in_over`). The time is by this
@@ -118,6 +121,7 @@ export async function run(doc, env) {
     const back = $(doc, "return")
     back.addEventListener("click", () => env.navigate(link))
     back.hidden = false
+    $(doc, "opens").hidden = section !== "signed"
     only(doc, section)
     back.focus()
   }
