@@ -262,14 +262,14 @@ export class Page {
   classed(name: string): Page[] {
     return this.all.filter((element) => element.classList.contains(name));
   }
-  /** What a button says that it does: what it asks, for as long as it does. */
+  /** What a button says that it does: what it asks, for as long as it does. One that is a picture, with no label and no words, is called by its title. */
   get says(): string {
-    return this.getAttribute("aria-label") ?? this.textContent;
+    return this.getAttribute("aria-label") ?? (this.textContent || (this.getAttribute("title") ?? ""));
   }
   /** The first button whose words or name are `label`. */
   button(label: string): Page {
-    const found = this.tagged("button").find((made) => made.textContent === label || made.getAttribute("aria-label") === label);
-    if (!found) throw new Error(`no button "${label}" among ${this.tagged("button").map((made) => made.textContent || made.getAttribute("aria-label")).join(" | ")}`);
+    const found = this.tagged("button").find((made) => made.textContent === label || made.says === label);
+    if (!found) throw new Error(`no button "${label}" among ${this.tagged("button").map((made) => made.textContent || made.says).join(" | ")}`);
     return found;
   }
 

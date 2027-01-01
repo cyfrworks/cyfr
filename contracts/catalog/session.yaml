@@ -243,10 +243,12 @@ $defs:
   Device:
     type: object
     additionalProperties: false
-    required: [at, device, name, state]
+    required: [at, device, here_at, name, state]
     properties:
       # When it came to stand as it does.
       at: { $ref: "#/$defs/Time" }
+      # When it was last here, which is now for one that is connected.
+      here_at: { $ref: "#/$defs/Time" }
       device: { $ref: "#/$defs/DeviceKey" }
       # What it called itself as its person let it in, and where it calls
       # itself something else since, that.

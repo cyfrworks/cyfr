@@ -9,6 +9,7 @@
 // the application asks, which learns no more of it than how it ended, and
 // that something was done there.
 
+import { codeOf } from "../../shared/src/code.ts";
 import { el } from "./dom.ts";
 import type { Filled } from "./form.ts";
 import { CHATS, type Forms, isOwn } from "./forms.ts";
@@ -30,8 +31,6 @@ const SUSPENDED = new Map<unknown, string>([
   ["athanor_archived", "suspended while its athanor was archived"],
 ]);
 
-/** The code of a device by its key's id, as the device shows it itself and its person's account lists it. */
-const codeOf = (kid: string): string => kid.replace(/^sha256:/, "").slice(0, 16).match(/.{1,4}/g)?.join(" ") ?? "";
 /** What the row of a sign-in says that a paired device opened, in the place of a key that signs it out. */
 const COMES_BACK = ". It signs in again by itself: to shut it out, remove it under Devices.";
 /** What stands beneath the sign-ins where a device is paired, or may be: one that is off or locked has no row there. */
@@ -89,6 +88,9 @@ function another(ways: Ways | undefined, origin: string, opens: () => unknown, g
   const says = at === undefined ? `A new computer of yours comes by ${link}` : `${signs}Or ${has ? "it comes " : ""}by ${link}`;
   return [el("div", { class: "row" }, el("p", {}, says), gives("Add another computer of yours", opens))];
 }
+
+/** A time, as its reader's clock has it. */
+const timed = (at: unknown): string => new Date(Number(at)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 /** Which sign-ins these are, by their ids. */
 const idsOf = (sessions: readonly Record<string, unknown>[] | undefined): string => (sessions ?? []).map(({ session }) => session).join();
@@ -151,15 +153,17 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     const seen = typeof now === "string" ? titled(now) : undefined;
     return seen === undefined ? "" : `, which calls itself ${quoted(seen)} now,`;
   };
+  const listedIn = (answer: Outcome) => ("ok" in answer && isObject(answer.ok) && isObject(answer.ok.listed) && Array.isArray(answer.ok.listed.sessions) ? answer.ok.listed.sessions.filter(isObject) : undefined);
+  const listed = listedIn(signedIn);
+  /** The device that opened the sign-in this page is in, where one did. */
+  const own = listed?.find(({ here }) => here === true)?.device;
   const devices = [
     ...(waiting ?? []).map(({ device, name }) => row(device, quoted(String(name)), ", asks to sign in as you", [["Refuse", "pairing.refuse", { device }, "takes"]], { code: codeOf(String(device)) })),
     ...(known ?? []).filter(({ state }) => state === "suspended").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself) || ","} put out by a restore`, [["Remove", "pairing.remove", { device }, "takes"]], { code: codeOf(String(device)) })),
-    ...(known ?? []).filter(({ state }) => state === "admitted").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself)} is paired, and opens this CYFR as you`, [["Remove", "pairing.remove", { device }, "takes"]])),
+    ...(known ?? []).filter(({ state }) => state === "admitted").map(({ device, name, calls_itself, at, here_at }) => row(device, quoted(String(name)), `${device === own ? `, this computer${since(calls_itself) || ","}` : since(calls_itself)} is paired, and opens this CYFR as you. Let in ${timed(at)}. ${device === own ? "Here now" : `Last here ${timed(here_at)}`}`, [["Remove", "pairing.remove", { device }, "takes"]], { code: codeOf(String(device)) })),
     ...(known ?? []).filter(({ state }) => state === "key_gone").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself) || ","} out since its key or its passkey was taken off your account; it may ask to come back`, [["Remove", "pairing.remove", { device }, "takes"]], { code: codeOf(String(device)) })),
     ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself) || ","} removed`, [], { code: codeOf(String(device)) })),
   ];
-  const listedIn = (answer: Outcome) => ("ok" in answer && isObject(answer.ok) && isObject(answer.ok.listed) && Array.isArray(answer.ok.listed.sessions) ? answer.ok.listed.sessions.filter(isObject) : undefined);
-  const listed = listedIn(signedIn);
   /** The paired device that opened a session, by the name it has here. */
   const by = (opened: unknown) => {
     const name = opened === undefined ? undefined : known?.find(({ device }) => device === opened)?.name;
@@ -170,7 +174,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   /** Where its person is signed in, as the home `listed` it. */
   const places = (listed: readonly Record<string, unknown>[] | undefined): HTMLElement[] => {
     const sessions = (listed ?? []).map(({ session, address, opened_at, here, device }) =>
-      row(session, `Signed in ${new Date(Number(opened_at)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`, `${isByLink(String(address)) ? " by the private link" : ` at ${address}`}${by(device)}${here === true ? `, this ${home.shownIn}` : comesBack(device) ? COMES_BACK : ""}`, comesBack(device) ? [] : [here === true ? ["Sign out", "session.end", { session }, "takes"] : ["Sign out", "session.revoke", { session }, "takes"]]));
+      row(session, `Signed in ${timed(opened_at)}`, `${isByLink(String(address)) ? " by the private link" : ` at ${address}`}${by(device)}${here === true ? `, this ${home.shownIn}` : comesBack(device) ? COMES_BACK : ""}`, comesBack(device) ? [] : [here === true ? ["Sign out", "session.end", { session }, "takes"] : ["Sign out", "session.revoke", { session }, "takes"]]));
     const isElsewhere = (listed ?? []).some(({ here, device }) => here !== true && !comesBack(device));
     const all = "Everywhere else";
     return [

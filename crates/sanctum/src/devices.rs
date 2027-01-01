@@ -275,18 +275,20 @@ impl Connections {
         });
     }
 
+    /// Whether the device `kid` is connected.
+    pub(crate) fn has(&self, kid: &Digest) -> bool {
+        let held = lock(&self.held);
+        held.iter()
+            .any(|it| it.kid == *kid && !it.going.revoked.is_cancelled())
+    }
+
     /// How many of the devices `kids` say that they have the home's ways of `at`,
     /// once each of them that is connected does, or `ANSWERS_WITHIN` is over.
     pub(crate) async fn have_ways(&self, kids: &[Digest], at: u64) -> usize {
-        let is_connected = |kid: &Digest| {
-            let held = lock(&self.held);
-            held.iter()
-                .any(|it| it.kid == *kid && !it.going.revoked.is_cancelled())
-        };
         let mut ways = self.ways.subscribe();
         let all = ways.wait_for(|ways| {
             kids.iter()
-                .all(|kid| ways.get(kid) == Some(&at) || !is_connected(kid))
+                .all(|kid| ways.get(kid) == Some(&at) || !self.has(kid))
         });
         let _ = timeout(ANSWERS_WITHIN, all).await;
         let ways = self.ways.borrow();
@@ -971,6 +973,7 @@ fn connected(
         expires_at: terms.expires_at,
     };
     let connection = Connection::of(key, home.clone(), WallTime(terms.expires_at));
+    core.rows_mut(tx).set_device_here(&device.kid, tx.now().0)?;
     core.connections.begin(tx, connection.clone());
     Ok(LetIn {
         caller: PersonCaller {
@@ -1179,6 +1182,7 @@ impl Devices {
                 state: DeviceState::Waiting,
                 suspended: false,
                 at: now.0,
+                here_at: now.0,
                 ended_by: None,
             });
             if device.person != id {
@@ -1599,6 +1603,7 @@ impl Devices {
         let (core, person) = (self.core.clone(), caller.person());
         let closed = self.core.store.write(Lane::Control, move |tx| {
             if core.connections.close(&device) {
+                core.rows_mut(tx).set_device_here(&device.kid, tx.now().0)?;
                 core.unlocking.end(tx, device.kid, None);
                 end_sessions_where(&core, tx, person, |it| device.unlocked(it))?;
             }

@@ -51,6 +51,10 @@ const HELD: Record<Holdup, (accounts: string) => { says: string; more: string }>
 };
 /** What the first window says to whoever has no account: it is got where one signs in. */
 const NEWCOMER = "New to CYFR? You get your account there first: an @name of your own, and a passkey.";
+/** What it says to them of the link that brought them: it has its place once they are signed in. */
+const LINK_LATER = "Were you sent a link? Sign in first. You paste it on the next page.";
+/** The same where they pressed it, and it waits here for them. */
+const LINK_KEPT = "Your link is waiting. Sign in first, then you can add that CYFR.";
 /** What begins a sign-in is called: with whose account, where this app has one that holds a name. */
 const signsIn = (its?: AccountFace): string => (its?.name ? `Sign in as @${its.name}` : "Sign in");
 
@@ -78,7 +82,7 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
   };
   switch (page.step) {
     case "start":
-      return void form.ask("Sign in to CYFR", `Your browser opens at ${page.accounts}. Sign in there with your passkey, and you come back here.`, page.account ? held(page) : [el("p", {}, NEWCOMER), ...held(page)], () => act({ start: {} }), { sends: signsIn(page.account), closes: "Close", onward: true });
+      return void form.ask("Sign in to CYFR", `Your browser opens at ${page.accounts}. Sign in there with your passkey, and you come back here.`, [...(page.account ? [] : [el("p", {}, NEWCOMER)]), ...(page.offered ? [el("p", {}, LINK_KEPT)] : page.account ? [] : [el("p", {}, LINK_LATER)]), ...held(page)], () => act({ start: {} }), { sends: signsIn(page.account), closes: "Close", onward: true });
     case "failed":
       return void form.ask("You are not signed in", FAILED[page.why], held(page), () => act({ start: {} }), { sends: "Try again", closes: "Close", onward: true });
     case "waiting":

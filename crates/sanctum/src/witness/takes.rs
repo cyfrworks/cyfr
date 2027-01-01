@@ -269,6 +269,7 @@ mod tests {
             state: DeviceState::Waiting,
             suspended: false,
             at: 1,
+            here_at: 1,
             ended_by: None,
         };
         held(
@@ -454,6 +455,7 @@ mod tests {
             seq: 1,
             asked_of: None,
             kept_from: None,
+            put_away: Vec::new(),
             answered_on: None,
         };
         for verdict in [Verdict::AllowOnce, Verdict::Sign] {

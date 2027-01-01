@@ -7,6 +7,7 @@
 use arca::{EitherRead, Lane, ReadTx};
 use prima::confirm::Detail;
 use prima::device::unlock::{Unlock, challenged, read_lock};
+use prima::digest::Digest;
 use prima::identity::grammar::Home;
 use prima::json::{self, Document, Value, object};
 use prima::link::is_private_host;
@@ -74,9 +75,15 @@ fn said(answer: &Value) -> Result<SessionUnlockAnswer, Refusal> {
     serde_json::from_str(&json::write(answer)).map_err(|_| UNSAID)
 }
 
-/// The devices of `person` that are let in, are suspended or are out. One that
-/// waits is asked about elsewhere.
-fn listed(rows: &Rows<'_, '_>, person: PersonId) -> Result<Vec<Device>, Refusal> {
+/// The devices of `person` that are let in, are suspended or are out, with when
+/// each was last here: `now`, if it `is_here`. One that waits is asked about
+/// elsewhere.
+fn listed(
+    rows: &Rows<'_, '_>,
+    person: PersonId,
+    is_here: impl Fn(&Digest) -> bool,
+    now: u64,
+) -> Result<Vec<Device>, Refusal> {
     let Some(of) = rows.person(person)? else {
         return Ok(Vec::new());
     };
@@ -94,6 +101,7 @@ fn listed(rows: &Rows<'_, '_>, person: PersonId) -> Result<Vec<Device>, Refusal>
             at: row.at,
             calls_itself: row.calls_itself,
             device: row.kid.to_string(),
+            here_at: if is_here(&row.kid) { now } else { row.here_at },
             name: row.name,
             state,
         });
@@ -324,7 +332,8 @@ impl SessionHandlers for Sanctum {
                 opened_at: row.opened_at,
                 session: row.id,
             });
-            let mut devices = listed(&rows, call.person())?;
+            let is_here = |kid: &Digest| core.connections.has(kid);
+            let mut devices = listed(&rows, call.person(), is_here, now)?;
             // What may act, or may again, is before what is only history.
             devices.sort_by(|one, other| {
                 let place = |it: &Device| (it.state == State::Removed, std::cmp::Reverse(it.at));

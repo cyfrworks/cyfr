@@ -172,7 +172,12 @@ impl Card {
         if card.signing.is_some() != card.verdicts.contains(&Verdict::Sign) {
             return Err(Unfit("signing"));
         }
-        let device = fields.may("device", |it| text(it, 71))?;
+        let device = fields.may("device", |it| {
+            let fields = Fields::of(it, "device").ok()?;
+            let device = fields.only("device", &["key", "name"], &[]).ok()?;
+            text(device.get("name")?, 64)?;
+            text(device.get("key")?, 71)
+        })?;
         if device.is_some() && !card.verdicts.contains(&Verdict::Dismiss) {
             return Err(Unfit("device"));
         }
@@ -193,11 +198,15 @@ impl Card {
         !self.is_over() && !self.verdicts.is_empty()
     }
 
-    /// The device that news is of, which its person may have removed from
-    /// there.
+    /// The key of the device that news is of, which its person may have removed
+    /// from there.
     pub fn device(&self) -> Option<String> {
         let device = self.whole.value();
-        device.get("device")?.as_text().map(str::to_owned)
+        device
+            .get("device")?
+            .get("key")?
+            .as_text()
+            .map(str::to_owned)
     }
 
     /// Whether it is answered by a signature.
@@ -254,8 +263,16 @@ mod tests {
             ("sentence", "a".repeat(401).into()),
             ("link", "a".repeat(513).into()),
             ("payload", "a".repeat(6_145).into()),
-            ("device", "a".repeat(72).into()),
-            ("device", "a".into()),
+            (
+                "device",
+                serde_json::json!({"key": "a".repeat(72), "name": "a"}),
+            ),
+            (
+                "device",
+                serde_json::json!({"key": "a", "name": "a".repeat(65)}),
+            ),
+            ("device", serde_json::json!({"key": "a"})),
+            ("device", serde_json::json!({"key": "a", "name": "a"})),
             ("line", "door".into()),
             ("deadline", (-1).into()),
             ("verdict", "yes".into()),
