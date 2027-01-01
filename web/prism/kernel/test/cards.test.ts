@@ -701,10 +701,11 @@ test("a card that is over leaves nothing that it said in the page", () => {
     const { layer, dialog, button } = layered();
     layer.take(file);
     button("Show what is written (31 more lines)").click();
-    assert.ok(dialog.textContent.includes(text) && dialog.textContent.includes("api.openai.com"));
+    for (const said of [text, ...line.facts.map(({ value }) => value)]) assert.ok(dialog.textContent.includes(said), said);
     ends(layer);
     assert.equal(dialog.open, false);
-    assert.deepEqual(dialog.elements, []);
+    assert.equal(dialog.textContent, "");
+    assert.deepEqual(dialog.elements.map((left) => left.getAttribute("class")), ["notice"]);
     // Nor is it there as the next is asked.
     layer.take({ ...line, card: "card_01a09fee-045c-770b-b745-a62792bb8798" });
     assert.equal(dialog.open, true);

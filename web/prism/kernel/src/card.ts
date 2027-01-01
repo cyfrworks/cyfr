@@ -317,14 +317,14 @@ export class CardDialog {
     return made;
   }
 
-  /** Nothing is asked any more, and nothing that the card said stays in the page. */
+  /** Nothing is asked any more, and nothing that the card said stays in the page. What the kernel says of itself is no part of it, and does. */
   shut(): void {
     this.#card = undefined;
     this.#made = [];
     this.#status = el("p");
     this.#time.textContent = "";
     if (this.dialog.open) this.dialog.close();
-    this.dialog.replaceChildren();
+    this.dialog.replaceChildren(this.notice);
   }
 
   /** Puts an open card over what the kernel itself opened since, the one thing that ever stands over a card. Uncovered, its approving answers wait anew. */

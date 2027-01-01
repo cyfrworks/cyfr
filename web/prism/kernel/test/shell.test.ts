@@ -207,7 +207,7 @@ test("every card and form says above it which CYFR asks and who is signed in, an
   kernel.clock.advance(250);
   kernel.home.account = undefined;
   kernel.home.greet("app1", "act_1", OTHER);
-  assert.equal(kernel.system.elements.length, 0);
+  assert.equal(kernel.system.textContent, "");
   // Where the home does not say whose session it is, the line says that, with a way to ask again, whatever name it says. Nothing is approved; no is said as ever.
   kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: { ...next, revision: 3 } });
   assert.equal(kernel.system.elements[0]?.textContent, "https://home.example Reading who is signed in…");
