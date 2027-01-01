@@ -7,7 +7,7 @@
 // kept until something changes, whichever page is open.
 
 import { button, el, focuses } from "./dom.ts";
-import type { Program, ProgramInstallAnswer, ProgramModelsAnswer, ProgramStatusAnswer } from "./gen/program.ts";
+import type { Program, ProgramInstallAnswer, ProgramModelsAnswer, ProgramStatusAnswer, Unanswered } from "./gen/program.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import { KNOWN, type Known, MEGABYTES, knownOf } from "./known.ts";
 import { type Ground, pill } from "./parts.ts";
@@ -53,6 +53,8 @@ export interface Standing {
   updates?: boolean;
   /** Nothing is installed or brought up to date from here: its person does that at its terminal. */
   isByHand?: boolean;
+  /** It stands as it did before an install that had to wait, which `why` says what for. */
+  isInUse?: boolean;
 }
 
 const NOT_DONE: Record<Extract<ProgramInstallAnswer, { not_done: unknown }>["not_done"]["why"], string> = {
@@ -60,6 +62,8 @@ const NOT_DONE: Record<Extract<ProgramInstallAnswer, { not_done: unknown }>["not
   signed_out: "Sign in to it first, then try again.",
   unsupported: "It can’t be installed or updated from here. Do it in its terminal, following its maker’s instructions.",
 };
+/** How a program stands that did not answer, by why it did not: its driver says that apart from the program's words. */
+const UNANSWERED: Record<Unanswered["why"], State> = { signed_out: "signed_out", missing: "missing", outdated: "outdated", blocked: "blocked", failed: "no_answer" };
 const BY_HAND = { why: NOT_DONE.unsupported, isByHand: true };
 /** What a program said, between marks as its own. */
 const itSaid = (says: string) => says && `It said: ${quoted(says, says.length)}`;
@@ -69,6 +73,8 @@ const ALL = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).
 const NOWHERE = "locus_unavailable";
 /** Why an install is not begun while another goes on: whoever asks how it stands is told of that one. */
 const GOES_ON = "program_being_installed";
+/** Why nothing is installed while its terminal is open or an Aqua answers with it. What is there goes on, and nothing failed. */
+const IN_USE = "program_in_use";
 /** How long until a program that is being installed is asked about once more. */
 const INSTALLS_MS = 3_000;
 /** How long what a program said is taken for how it stands: a sign-in may end at its maker's at any time. What its person has still to do for it they may have done elsewhere since. */
@@ -171,7 +177,7 @@ export class Standings {
     if (anew) for (const { program } of programs) this.#ages(program);
     const isOld = ({ program, revision }: Program) => {
       const last = this.#said.get(program);
-      return !last || last.revision < revision || last.is.state === "installing" || Date.now() - last.at > (UNDONE.includes(last.is.state) ? UNDONE_MS : KEPT_MS);
+      return !last || last.revision < revision || last.is.state === "installing" || Date.now() - last.at > (last.is.isInUse || UNDONE.includes(last.is.state) ? UNDONE_MS : KEPT_MS);
     };
     const waited = this.#queue.filter(({ done }) => done.length > 0);
     const isWaited = ({ program }: Program) => waited.some((one) => one.program.program === program);
@@ -210,7 +216,11 @@ export class Standings {
         return failed(ALL(NOT_DONE[why], itSaid(says)), { version, isByHand: why === "unsupported", ...(why === "signed_out" && { state: "signed_out" }) });
       },
       // Where nobody knows what came of it, the program does, and the home where another goes on.
-      (error) => (!this.#isNowhere(error) && error instanceof Refused && error.refusal.class !== "uncertain" && error.refusal.reason !== GOES_ON ? failed(why(error, "")) : undefined),
+      (error) => {
+        if (this.#isNowhere(error) || !(error instanceof Refused) || error.refusal.class === "uncertain" || error.refusal.reason === GOES_ON) return undefined;
+        const stood = this.#said.get(name)?.is;
+        return error.refusal.reason === IN_USE && stood ? { ...stood, why: why(error, ""), isInUse: true } : failed(why(error, ""));
+      },
     );
     this.#going.delete(name);
     if (is) this.#said.set(name, { revision, at: Date.now(), is });
@@ -223,7 +233,17 @@ export class Standings {
     const there = this.#models.get(program);
     if (there?.revision === revision) return there.lists;
     const lists = this.#kernel.call("program.models", { program }).then(
-      (answer) => ("models" in answer && answer.models.models.length > 0 ? answer.models : undefined),
+      (answer) => {
+        if ("models" in answer) return answer.models.models.length > 0 ? answer.models : undefined;
+        // It may say by this what it could not say as it was asked whether it is signed in.
+        const { why, says } = answer.unanswered;
+        const last = this.#said.get(program);
+        if (why !== "failed" && last?.revision === revision && last.is.state === "unknown") {
+          last.is = { ...last.is, state: UNANSWERED[why], why: itSaid(says) };
+          this.#tells();
+        }
+        return undefined;
+      },
       () => void this.#models.delete(program),
     );
     this.#models.set(program, { revision, lists });
@@ -285,7 +305,7 @@ export class Standings {
     this.#going.set(name, "asking");
     this.#tells();
     const found = await this.#kernel.call("program.status", { program: name }).then(
-      (answer) => ("status" in answer ? { revision: answer.status.revision, is: standing(answer.status) } : { revision: program.revision, is: { state: "no_answer", why: itSaid(answer.unanswered.says) } as Standing }),
+      (answer) => ("status" in answer ? { revision: answer.status.revision, is: standing(answer.status) } : { revision: program.revision, is: { state: UNANSWERED[answer.unanswered.why], why: itSaid(answer.unanswered.says) } as Standing }),
       (error) => (this.#isNowhere(error) ? undefined : { revision: program.revision, is: { state: "no_answer", why: why(error, "It couldn’t be asked.") } as Standing }),
     );
     if (found) this.isAway = false;

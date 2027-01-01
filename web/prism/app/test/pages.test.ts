@@ -3179,9 +3179,15 @@ test("a row says how its program stands by its own word, and has what is next as
   assert.deepEqual(standsIn(changed.made, "Claude Code"), ["Not installed", "Install", ""]);
   changed.view.end?.();
   // One that did not answer says why, in its own words or its home's.
-  for (const [answer, says] of [[{ unanswered: { program: "claude-code", says: "no such option" } }, "It said: “no such option”"], [refusal("program_no_room", "There is no room to run it just now.", "unavailable"), "There is no room to run it just now."]] as const) {
+  for (const [answer, says] of [[{ unanswered: { program: "claude-code", why: "failed", says: "no such option" } }, "It said: “no such option”"], [refusal("program_no_room", "There is no room to run it just now.", "unavailable"), "There is no room to run it just now."]] as const) {
     const { made, view } = await standing([knownOne()], answer);
     assert.deepEqual(standsIn(made, "Claude Code"), ["No answer", "Refresh", says]);
+    view.end?.();
+  }
+  // Its driver says why apart from that, and what helps is offered by it.
+  for (const [why, word, next] of [["signed_out", "Needs sign-in", "Sign in"], ["missing", "Not installed", "Install"], ["outdated", "Needs an update", "Update"], ["blocked", "Can’t run", undefined]] as const) {
+    const { made, view } = await standing([knownOne()], { unanswered: { program: "claude-code", why, says: "no" } });
+    assert.deepEqual(standsIn(made, "Claude Code"), [word, next, "It said: “no”"], why);
     view.end?.();
   }
   // One whose models answer without a sign-in is ready where it cannot say that it has one.
@@ -3224,6 +3230,8 @@ test("an installation that goes on is the home's to say: whoever comes back find
   let is: Json = { is: "installing", version: "2.1.357" };
   const { made, kernel, view } = await standing([knownOne()], (args: Json) => stood(is)(args));
   assert.deepEqual(standsIn(made, "Claude Code"), ["Installing…", undefined, ""]);
+  const isOpenable = () => !rowOf(made, "Claude Code").button("Open terminal").disabled;
+  assert.equal(isOpenable(), false);
   // It is asked about again and again, and shown as it goes on meanwhile.
   t.mock.timers.tick(3_000);
   assert.equal(standsIn(made, "Claude Code")[0], "Installing…");
@@ -3232,7 +3240,7 @@ test("an installation that goes on is the home's to say: whoever comes back find
   is = { is: "available", version: "2.1.358", account: { is: "signed_out" } };
   t.mock.timers.tick(3_000);
   for (let turn = 0; turn < 5; turn++) await settle();
-  assert.deepEqual(standsIn(made, "Claude Code"), ["Needs sign-in", "Sign in", ""]);
+  assert.deepEqual([standsIn(made, "Claude Code"), isOpenable()], [["Needs sign-in", "Sign in", ""], true]);
   t.mock.timers.tick(60_000);
   await settle();
   assert.equal(kernel.asked("program.status").length, 3);
@@ -3515,6 +3523,18 @@ test("an install that was not done offers what helps, by why it was not and not 
   }
 });
 
+test("an install that has to wait for who is at the program leaves it as it was, and says what for", async () => {
+  for (const [is, word, next] of [[{ is: "available", account: { is: "signed_in" } }, "Ready", undefined], [{ is: "outdated", version: "1.0.0" }, "Needs an update", "Update"]] as const) {
+    const { made, kernel, view } = await standing([knownOne()], stood(is));
+    kernel.answers["program.install"] = refusal("program_in_use", "Its terminal is open. End it first.");
+    rowOf(made, "Claude Code").tagged("button").filter(({ textContent }) => textContent === "Update").at(-1)?.click();
+    await turnsOf();
+    assert.deepEqual(standsIn(made, "Claude Code"), [word, next, "Its terminal is open. End it first."]);
+    assert.equal(kernel.asked("program.status").length, 1);
+    view.end?.();
+  }
+});
+
 test("a program whose models are free is ready without a sign-in, and its window says so", async () => {
   const { made, kernel, held, sets, press, view } = await setting();
   kernel.answers["program.install"] = ({ program }: Json) => ((held.is = { is: "available", version: "2.6.6", account: { is: "unknown" } }), { done: { program, did: "installed" } });
@@ -3574,9 +3594,11 @@ test("what is connected is there to choose in the second step, with the models t
     programs: [knownOne(), codex, knownOne({ program: "antigravity", command: "cyfr-antigravity agy" })],
     // One that is not signed in is none, and one that cannot say is one only where it lists a model.
     is: { "openai-codex": { is: "available", account: { is: "signed_out" } }, antigravity: { is: "available", account: { is: "unknown" } } },
-    more: { "program.models": ({ program }: Json) => (program === "antigravity" ? { unanswered: { program, says: "sign in first" } } : { models: { program, revision: 3, models: [{ model: "opus", name: "Opus" }, { model: "sonnet", name: "Sonnet" }], default: "opus" } }) },
+    more: { "program.models": ({ program }: Json) => (program === "antigravity" ? { unanswered: { program, why: "signed_out", says: "sign in first" } } : { models: { program, revision: 3, models: [{ model: "opus", name: "Opus" }, { model: "sonnet", name: "Sonnet" }], default: "opus" } }) },
   });
   assert.deepEqual([ready(), offeredTo(made), part("aqua-crew").getAttribute("data-stands")], ["Not set up", ["Claude Code"], "now"]);
+  // Asked for its models, it said what it could not say of itself.
+  assert.deepEqual(standsIn(made, "Antigravity"), ["Needs sign-in", "Sign in", "It said: “sign in first”"]);
   const [, model] = (made.classed("choice")[0] as Page).tagged("select") as [Page, Page];
   assert.deepEqual(model.tagged("option").map(({ textContent }) => textContent), ["Its default model, Opus", "Opus", "Sonnet"]);
   model.value = "sonnet";

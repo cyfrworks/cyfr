@@ -70,6 +70,7 @@ export class StubPrograms {
     const one = this.#all.find(({ program }) => program.program === args.program);
     const waits = (ms: number) => new Promise((done) => setTimeout(done, ms));
     const none = { refusal: { class: "not_found", reason: "no_such_program", message: "You have no such program.", stage: "handler" } };
+    const installing = { refusal: { class: "conflict", reason: "program_being_installed", message: "The program is being installed.", stage: "handler" } };
     const nowhere = { refusal: { class: "unavailable", reason: "locus_unavailable", message: "Nothing can run just now.", stage: "handler" } };
     switch (op) {
       case "program.list":
@@ -87,15 +88,18 @@ export class StubPrograms {
         // That one is being installed is the home's to say, and the program is asked nothing.
         if (one.isInstalling) return { ok: { status: { program: args.program, revision: one.program.revision, is: "installing", installs: false, updates: false } } };
         await waits(this.asks);
-        if (this.silent !== undefined && !this.away) return { ok: { unanswered: { program: args.program, says: this.silent } } };
+        if (this.silent !== undefined && !this.away) return { ok: { unanswered: { program: args.program, why: "failed", says: this.silent } } };
         return this.away ? nowhere : { ok: { status: { program: args.program, revision: one.program.revision, installs: one.stands.is === "missing", updates: one.stands.is !== "missing", ...one.stands } } };
       case "program.models":
         if (!one) return none;
+        if (one.isInstalling) return installing;
         await waits(this.asks);
         return { ok: { models: { program: args.program, revision: one.program.revision, models: [{ model: "opus", name: "Opus" }, { model: "sonnet", name: "Sonnet" }], default: "opus" } } };
       case "program.install":
         if (!one) return none;
-        if (one.isInstalling) return { refusal: { class: "conflict", reason: "program_being_installed", message: "The program is being installed.", stage: "handler" } };
+        if (one.isInstalling) return installing;
+        // What is open at its terminal goes on.
+        if (one.program.sessions.some(({ session }: Json) => !this.#isOver(session))) return { refusal: { class: "conflict", reason: "program_in_use", message: "Its terminal is open. End it first.", stage: "handler" } };
         one.isInstalling = true;
         await waits(this.installs);
         one.isInstalling = false;
@@ -127,6 +131,7 @@ export class StubPrograms {
         const { open } = args.act;
         // What is done at a terminal that is open is the home's.
         if (!one || !open) return one ? undefined : none;
+        if (one.isInstalling) return installing;
         if (this.away) return nowhere;
         // There is one sign-in of a program at a time.
         if (open.sign_in !== undefined) one.signsIn?.ends("It was closed.");

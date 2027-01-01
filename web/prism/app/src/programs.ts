@@ -369,8 +369,16 @@ export function programs(ground: Ground, page: Page): () => void {
       else everywhere.set(name, revision);
       const title = titleOf(program, all);
       const at = isAquas(program) ? stand(standings, program, () => used === name, (step) => does(program, step)) : undefined;
-      if (at) draws.set(name, at.draws);
-      else draws.delete(name);
+      const terminal = way && way !== "mcp" && opens(name, "Open terminal");
+      if (at) {
+        const redraws = () => {
+          at.draws();
+          // Nothing of it is opened while its folder is written.
+          if (terminal) terminal.disabled = opening.has(name) || standings.of(program)?.state === "installing";
+        };
+        draws.set(name, redraws);
+        redraws();
+      } else draws.delete(name);
       const below = settles(program, again);
       const folds = button("Settings", () => {
         if (!unfolded.delete(name)) unfolded.add(name);
@@ -385,7 +393,7 @@ export function programs(ground: Ground, page: Page): () => void {
         title,
         metadata(at ? at.state : way ? WAYS.find(([of]) => of === way)?.[1] : "Can no longer be used. You can remove it.", at?.version, name === used && "Your Aqua uses it", sessions.length > 0 && `${sessions.length} open`),
         at?.next,
-        way && way !== "mcp" && opens(name, "Open terminal"),
+        terminal,
         folds,
       );
       if (at) made.append(at.why);
