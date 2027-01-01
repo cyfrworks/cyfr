@@ -64,8 +64,8 @@ export type HostPage =
   | { page: "update"; step: "fetching" | "installing"; newer: string }
   /** The system installs it, by this command of its person's, which is on the clipboard where they had it `copied`. */
   | { page: "update"; step: "fetched"; newer: string; command: string; copied?: true }
-  /** `adding` is the home that is gone to from this page, where there is one, with what came of the last try: nothing while there is nothing to say of it yet, and no home before it is known where a link leads. */
-  | { page: "homes"; homes: HomeRow[]; account?: AccountFace; adds?: true; adding?: { home?: string; name?: string; by_link?: true; note?: Note } }
+  /** `adding` is the home that is gone to from this page, where there is one, with what came of the last try: nothing while there is nothing to say of it yet, and no home before it is known where a link leads. `invited` where an invitation goes with what was given. */
+  | { page: "homes"; homes: HomeRow[]; account?: AccountFace; adds?: true; adding?: { home?: string; name?: string; by_link?: true; invited?: true; note?: Note } }
   /** `account` is the one this app has, where it has one, and `others` that CYFRs of any other are kept. */
   | { page: "sign_in"; step: "start"; accounts: string; account?: AccountFace; others?: true }
   | { page: "sign_in"; step: "waiting"; accounts: string }

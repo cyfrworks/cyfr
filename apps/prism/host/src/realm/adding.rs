@@ -60,6 +60,8 @@ pub(super) struct Adding {
     given: Digest,
     /// What the page says of the last try.
     told: Option<Note>,
+    /// Whether it was given with an invitation.
+    invited: bool,
     /// Whether its person had it before this.
     known: bool,
     /// It has answered for good, and is gone to no more.
@@ -88,6 +90,10 @@ impl Adding {
             At::Asked { .. } => None,
         }
     }
+}
+
+fn is_invitation(admission: Option<&Admission>) -> bool {
+    matches!(admission, Some(Admission::Invitation(_)))
 }
 
 /// How long a home that is known may leave its person without an answer
@@ -294,6 +300,7 @@ impl Homes {
                     number,
                     by: by.clone(),
                 });
+                let invited = is_invitation(admission.as_ref());
                 self.adding = Some(Adding {
                     page,
                     at: At::Asked {
@@ -303,6 +310,7 @@ impl Homes {
                     },
                     given,
                     told: None,
+                    invited,
                     known: false,
                     over: false,
                 });
@@ -357,6 +365,7 @@ impl Homes {
             at: At::Home(home.clone()),
             given,
             told: None,
+            invited: is_invitation(admission.as_ref()),
             known,
             over: false,
         });
@@ -708,6 +717,7 @@ impl Homes {
                     .map(|it| it.name.clone())
                     .or_else(|| it.home().map(called)),
                 by_link: it.home().is_none_or(|it| is_private_host(it.host())),
+                invited: it.invited,
                 note: it.told.clone(),
             })
         };
