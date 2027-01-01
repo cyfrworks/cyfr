@@ -28,7 +28,7 @@ use crate::ops::{
 };
 use crate::people::{SESSIONS, end_session};
 use crate::projection::{Picture, Telling, projects};
-use crate::rows::{DeviceRow, DeviceState, Kept, SessionRow};
+use crate::rows::{DeviceRow, DeviceState, EndedBy, Kept, SessionRow};
 use crate::tables::Rows;
 use crate::{Admitted, Event, Grant, Repeat, Sanctum, Source};
 
@@ -74,13 +74,14 @@ fn said(answer: &Value) -> Result<SessionUnlockAnswer, Refusal> {
     serde_json::from_str(&json::write(answer)).map_err(|_| UNSAID)
 }
 
-/// A device that is let in, is suspended or was removed. One that waits is
-/// asked about elsewhere.
+/// A device that is let in, is suspended, is out by its key or was removed. One
+/// that waits is asked about elsewhere.
 fn listed(row: DeviceRow) -> Option<Device> {
     let state = match row.state {
         DeviceState::Waiting => return None,
         DeviceState::Admitted => State::Admitted,
         DeviceState::Removed if row.suspended => State::Suspended,
+        DeviceState::Removed if row.ended_by == Some(EndedBy::Key) => State::KeyGone,
         DeviceState::Removed => State::Removed,
     };
     Some(Device {

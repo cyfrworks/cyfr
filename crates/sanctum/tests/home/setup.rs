@@ -1261,13 +1261,13 @@ async fn a_device_a_restore_put_out_waits_where_it_came_by_until_its_person_lets
     assert_eq!(home.reach(&peer(1)).await, Reach::Kept);
     assert_eq!(home.reach(&peer(2)).await, Reach::Kept);
     assert_eq!(home.reach(&peer(3)).await, Reach::Refused);
-    // It is one for its own person alone: nobody else the home knows is
-    // let in through it, and nobody it does not.
-    let others = home.greets_through(peer(1), &bob_and_device(), None).await;
-    assert_eq!(why(others), not_let_in());
+    // It is one for its own person alone: nobody else is let in through it, and
+    // whether the home knows them is not told.
     let carol = carol().with_its_device("page-key-00");
-    let unmet = home.greets_through(peer(1), &carol, None).await;
-    assert_eq!(why(unmet), not_admitted());
+    for other in [bob_and_device(), carol] {
+        let others = home.greets_through(peer(1), &other, None).await;
+        assert_eq!(why(others), not_let_in());
+    }
     assert_eq!(home.reach(&peer(1)).await, Reach::Kept);
 
     // Her device says hello with nothing but its key, and waits for her. What
@@ -1409,7 +1409,8 @@ async fn home_with_a_device(by_passkey: bool) -> Home {
 /// suspended: its own key taken away, though it is listed again, the key that
 /// had let it in taken away, a recovery, though it lists the very same keys, and
 /// an account that was closed. The home reads of it as the device comes, and it
-/// does not wait.
+/// does not wait as it did. The first is its person's word on that very device,
+/// and it has no place there any more.
 #[tokio::test]
 async fn what_ends_a_device_ends_one_that_a_restore_suspended() {
     let account = alice().identifier;
@@ -1433,6 +1434,11 @@ async fn what_ends_a_device_ends_one_that_a_restore_suspended() {
         }
         home.directory.serve(&account, log);
         let back = home.greets_through(peer(1), &alice(), None).await;
+        if what == "its own key" {
+            assert_eq!(why(back), not_let_in());
+            assert_eq!(home.reach(&peer(1)).await, Reach::Refused);
+            continue;
+        }
         let closed = "This device is let in here no more.";
         is_out(
             back,
@@ -1887,7 +1893,7 @@ async fn an_installation_is_a_way_back_for_the_device_that_came_through_it_alone
     assert_eq!(home.reach(&peer(1)).await, Reach::Kept);
     let another = home.greets_through(peer(1), &other, None).await;
     assert_eq!(why(another), not_let_in());
-    assert_eq!(home.reach(&peer(1)).await, Reach::Joining);
+    assert_eq!(home.reach(&peer(1)).await, Reach::Kept);
     let mut waits = home.waits_to_be_let_back_in(None).await;
     home.alice().await;
     drop(home.lets_device_in(&alice()).await);

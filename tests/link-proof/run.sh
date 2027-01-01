@@ -83,6 +83,10 @@
 #   direct       the routers changed for ones that keep a port, as most at home
 #                do: a direct path opens between the two houses, and a
 #                connection by it goes on while the relay is gone
+#   replaced     alice replaces everything of her account: the key that her
+#                computer had is refused, and by the one it has since it says
+#                hello at the same installation, with no door open, and comes in
+#                by her new passkey
 #   kept         once the stand-in's map offers a second region, which a
 #                start that chooses its region takes and whose node the
 #                link would then name, the link service started again, and
@@ -769,6 +773,23 @@ docker network disconnect "${RUN}-street_street" "$standin" || fail "the relay w
 ask "$FAR" held name=alice goes=on
 docker network connect --ip "$RELAY" "${RUN}-street_street" "$standin" || fail "the relay was not put back"
 ask "$FAR" reaches name=alice within=60
+
+# `$1`'s person, at the computer `$2`, replaces everything of their account.
+replaces() {
+  local out
+  out="$(person replace "who=$1" "stand_in=http://127.0.0.1:$DIR_PORT" "computer.container=$2" "computer.installation=$1" \
+    "computer.key=$(cat "$WORK/$1.key")" "computer.origin=http://$HOSTPORT" "computer.home_key=$HOME_KEY")" || fail "$1 did not replace everything"
+  ok "$1 replaced everything of their account, and their computer's old key is refused"
+  ask "$2" removed "name=$1"
+  out="$(person anew "who=$1" "computer.container=$2" "computer.installation=$1" \
+    "computer.key=$(cat "$WORK/$1.key")" "computer.origin=http://$HOSTPORT" "computer.home_key=$HOME_KEY")" || fail "$1's computer does not come in by its new key"
+  [ -n "$(json "$out" device)" ] || fail "$1's computer answered $out"
+  ok "$1's computer is let in by its new key, with $1's new passkey, and nobody had to open the door"
+  ask "$2" reaches "name=$1" within=30
+}
+
+step "replaced: alice replaced everything of her account, and her only computer keeps its place at the link"
+replaces alice "$FAR"
 
 step "kept: with a second region on offer, the link service started again, then made again, keeps its region and its link"
 : >"$WORK/relay/next"

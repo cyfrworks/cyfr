@@ -14,7 +14,7 @@ export interface Device {
   calls_itself?: string;
   device: DeviceKey;
   name: string;
-  state: "admitted" | "suspended" | "removed";
+  state: "admitted" | "key_gone" | "removed" | "suspended";
 }
 
 export type DeviceKey = string;

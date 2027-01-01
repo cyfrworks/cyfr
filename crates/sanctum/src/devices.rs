@@ -1253,7 +1253,8 @@ impl Devices {
     /// Refuses whoever comes through an installation that is kept for somebody
     /// else, before a directory is asked of them: what is kept is for one person,
     /// and has the home ask about nobody else. Who `brought` something to be let
-    /// in by is told that it is good at another.
+    /// in by is told that it is good at another. Whether the home knows them is
+    /// not told, for nobody has shown yet who they are.
     async fn is_for(&self, asking: &Asking, brought: bool) -> Result<(), Refusal> {
         let Some(peer) = asking.came.peer().copied() else {
             return Ok(());

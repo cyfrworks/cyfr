@@ -389,10 +389,14 @@ async fn a_computer_that_is_expected_knocks_once_and_waits_for_its_person() {
     assert_eq!(home.reach(&peer(2)).await, Reach::Refused);
     assert_eq!(home.reach(&peer(1)).await, Reach::Kept);
     waits(home.greets_through(peer(1), &bob_and_device(), None).await);
-    // Nobody else comes by it, whatever they bring.
+    // Nobody else comes by it, whatever they bring, and that they are here as well
+    // is told to nobody who has not shown who they are.
     let (invitation, code) = invites(&home, &me).await;
     let invited = Some(Admission::Invitation(Secret::new(code)));
-    not_let_in(home.greets_through(peer(1), &alice(), invited).await);
+    let hers = home.greets_through(peer(1), &alice(), invited).await;
+    let why = hers.map(drop).unwrap_err();
+    assert_eq!(why.reason.as_str(), "installation_anothers");
+    not_let_in(home.greets_through(peer(1), &alice(), None).await);
     takes_back(&home, &me, &invitation).await;
     let here = home.greets_through(peer(1), &bob_and_device(), None).await;
     let Ok(Greeted::Waits(here)) = here else {
