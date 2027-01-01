@@ -800,7 +800,8 @@ async fn a_providers_code_is_handed_in_and_what_came_of_it_is_told() {
     }));
     let state = format!("n.{}", "A".repeat(43));
     let network = app.network.get().unwrap();
-    let comes_to = async |home: &Home, says: Option<Says>| {
+    // What is told of it, in order, once that is as much as is `expected`.
+    let comes_to = async |home: &Home, says: Option<Says>, expected: &[&str]| {
         held(&app.did).clear();
         held(&house.says).extend(says);
         network.hand_in(Redeem {
@@ -811,14 +812,14 @@ async fn a_providers_code_is_handed_in_and_what_came_of_it_is_told() {
             code: Secret::new("a code".to_owned()),
         });
         let came = async {
-            while held(&app.did).is_empty() {
+            while held(&app.did).len() < expected.len() {
                 sleep(Duration::from_millis(5)).await;
             }
-            held(&app.did).clone()
         };
-        timeout(WITHIN, came).await.unwrap()
+        timeout(WITHIN, came).await.unwrap();
+        assert_eq!(*held(&app.did), expected);
     };
-    assert_eq!(comes_to(&house.home, None).await, ["signed"]);
+    comes_to(&house.home, None, &["signed"]).await;
     let asked = house.asked().pop().unwrap();
     assert_eq!(asked.line, "POST /auth/oauth/callback");
     let body: Json = serde_json::from_str(&asked.body).unwrap();
@@ -829,20 +830,18 @@ async fn a_providers_code_is_handed_in_and_what_came_of_it_is_told() {
         let why = json!({"class": class, "reason": "grant_not_found", "message": "No."});
         Says::Bytes(answer("409 Conflict", "", &why.to_string()))
     };
-    let refused = comes_to(&house.home, Some(refuses("not_found"))).await;
-    assert_eq!(refused, ["not finished"]);
+    comes_to(&house.home, Some(refuses("not_found")), &["not finished"]).await;
     for unknown in [
         Says::Nothing,
         Says::Bytes(answer("502 Bad Gateway", "", "{}")),
         refuses("uncertain"),
     ] {
-        let came = comes_to(&house.home, Some(unknown)).await;
-        assert_eq!(came[0], "not confirmed");
+        comes_to(&house.home, Some(unknown), &["signed", "not confirmed"]).await;
     }
     // There is no way to one that was left meanwhile.
     let before = house.asked().len();
     let gone = Home::parse("https://alice.example").unwrap();
-    assert_eq!(comes_to(&gone, None).await, ["not finished"]);
+    comes_to(&gone, None, &["not finished"]).await;
     assert_eq!(house.asked().len(), before);
 }
 
