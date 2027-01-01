@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use aqua::ops::thread::Unanswered;
 use aqua::ops::{CrewHandlers, CrewList, CrewListAnswer, CrewSet, CrewSetAnswer};
 use opus::ops::{
-    ProgramCreate, ProgramDelete, ProgramEmpty, ProgramFolder, ProgramHandlers, ProgramInspect,
-    ProgramSession, ProgramUpdate,
+    ProgramCreate, ProgramDelete, ProgramEmpty, ProgramFolder, ProgramHandlers, ProgramInput,
+    ProgramInspect, ProgramSession, ProgramUpdate,
 };
 use opus::testkit::Scripted;
 use opus::testkit::programs::brain::FakeBrain;
@@ -178,8 +178,9 @@ async fn nothing_is_said_of_a_program_while_somebody_is_at_its_terminal() {
     assert_eq!(answered(&home, "aqua").await, None, "it is open");
     asks(&home).await;
     assert_eq!(answered(&home, "aqua").await, None, "it answers meanwhile");
-    let types = json!({ "write": { "session": terminal, "base64": "L2xvZ291dA0=" } });
-    acts(&home, types).await;
+    let typed = json!({ "program": "thinker", "session": terminal,
+        "input": { "base64": "L2xvZ291dA0=" } });
+    program!(home, ProgramInput, input, typed);
     assert_eq!(answered(&home, "aqua").await, None, "/logout is typed");
     acts(&home, json!({ "close": { "session": terminal } })).await;
     assert_eq!(answered(&home, "aqua").await, None, "they left");
