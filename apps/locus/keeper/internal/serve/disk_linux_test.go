@@ -829,6 +829,9 @@ func TestThePersonsScrubNeverEndsALiveSession(t *testing.T) {
 	if retiring != nil {
 		t.Fatal("the uid is retiring while the other program's session lives")
 	}
+	// Its shell wrote ready and only then started its sleep, so the sleep is
+	// waited for; the first's is gone with its end.
+	eventually(t, "the other program's sleep", func() bool { return len(pidsOf(t, uid, "sleep")) > 0 })
 	if got := pidsOf(t, uid, "sleep"); len(got) != 1 {
 		t.Fatalf("the other program's sleep after the first's end: %v", got)
 	}
@@ -873,6 +876,9 @@ func TestThePersonsScrubNeverEndsALiveSession(t *testing.T) {
 	}
 	rcN := k.accept(t)
 	rcN.readUntil(t, func() bool { return strings.Contains(string(rcN.got[frame.StreamStdout]), "after\n") })
+	// The shell writes after and only then starts its sleep, so the sleep is
+	// waited for; a scrub that ended the session leaves none to find.
+	eventually(t, "the next session's sleep", func() bool { return len(pidsOf(t, uid, "sleep")) > 0 })
 	if got := pidsOf(t, uid, "sleep"); len(got) != 1 {
 		t.Fatalf("the next session's sleep after the retirement: %v", got)
 	}
