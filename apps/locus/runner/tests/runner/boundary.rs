@@ -72,8 +72,13 @@ fn find(component: &Component, name: &str) -> Result<Export, Fault> {
     boundary::find(&FIXTURES.engine, component, name)
 }
 
-fn export(name: &str) -> Export {
+pub(crate) fn export(name: &str) -> Export {
     find(&FIXTURES.types, name).expect(name)
+}
+
+/// The text of `vals`, a result of `export`'s, in `room`.
+fn written(export: &Export, vals: &[Val], room: usize) -> Result<String, Fault> {
+    boundary::result(export, vals, room).map(|text| text.to_string())
 }
 
 /// The call document naming `function` with `args`' text.
@@ -213,7 +218,7 @@ fn every_types_case_reads_writes_and_refuses_as_the_vector_says() {
             assert_eq!(vals.len(), 1);
             let value = accept.get("value").unwrap_or(json);
             assert!(same(&vals[0], value), "{wit} {args}: {:?}", vals[0]);
-            let out = boundary::result(&export, &vals, usize::MAX).expect("writes");
+            let out = written(&export, &vals, usize::MAX).expect("writes");
             let expected = accept.get("out").unwrap_or(json);
             let written = read_json(&out);
             // Numbers compare by their text: 1000.0 is not 1000 or 1e3.
@@ -242,12 +247,12 @@ fn every_types_case_reads_writes_and_refuses_as_the_vector_says() {
 fn a_result_is_written_in_declared_order_without_spaces() {
     let point = export("t16");
     let vals = build(&point, r#"{"v":{"label":"a\"b","x":-1}}"#).expect("builds");
-    let out = boundary::result(&point, &vals, usize::MAX).expect("writes");
+    let out = written(&point, &vals, usize::MAX).expect("writes");
     assert_eq!(out, r#"{"x":-1,"label":"a\"b"}"#);
     let u64s = export("t8");
     let vals = build(&u64s, r#"{"v":18446744073709551615}"#).expect("builds");
     assert_eq!(
-        boundary::result(&u64s, &vals, usize::MAX).as_deref(),
+        written(&u64s, &vals, usize::MAX).as_deref(),
         Ok("18446744073709551615")
     );
     let f64s = export("t10");
@@ -258,10 +263,7 @@ fn a_result_is_written_in_declared_order_without_spaces() {
         ("2.5e-8", "2.5e-8"),
     ] {
         let vals = build(&f64s, &format!(r#"{{"v":{input}}}"#)).expect(input);
-        assert_eq!(
-            boundary::result(&f64s, &vals, usize::MAX).as_deref(),
-            Ok(output)
-        );
+        assert_eq!(written(&f64s, &vals, usize::MAX).as_deref(), Ok(output));
     }
 }
 
@@ -500,13 +502,10 @@ fn a_list_of_records_reserves_what_each_field_holds() {
 fn a_result_passes_at_its_room_and_is_refused_one_byte_short() {
     let bytes = export("t13");
     let vals = vec![Val::List((0..300u16).map(|b| Val::U8(b as u8)).collect())];
-    let text = boundary::result(&bytes, &vals, usize::MAX).expect("writes");
+    let text = written(&bytes, &vals, usize::MAX).expect("writes");
     assert_eq!(text.len(), 402);
-    assert_eq!(
-        boundary::result(&bytes, &vals, 402).as_deref(),
-        Ok(text.as_str())
-    );
-    let fault = boundary::result(&bytes, &vals, 401).expect_err("one byte short");
+    assert_eq!(written(&bytes, &vals, 402).as_deref(), Ok(text.as_str()));
+    let fault = written(&bytes, &vals, 401).expect_err("one byte short");
     assert_eq!((fault.kind, fault.path.as_str()), (FaultKind::TooLarge, ""));
     // A fault deeper in the result is at its path.
     let names = export("t14");
@@ -514,24 +513,21 @@ fn a_result_passes_at_its_room_and_is_refused_one_byte_short() {
         Val::String("a".into()),
         Val::String("bcd".into()),
     ])];
-    let fault = boundary::result(&names, &vals, 8).expect_err("short");
+    let fault = written(&names, &vals, 8).expect_err("short");
     assert_eq!(
         (fault.kind, fault.path.as_str()),
         (FaultKind::TooLarge, "/1")
     );
-    assert_eq!(
-        boundary::result(&names, &vals, 11).as_deref(),
-        Ok(r#"["a","bcd"]"#)
-    );
+    assert_eq!(written(&names, &vals, 11).as_deref(), Ok(r#"["a","bcd"]"#));
     // No result is null.
     let reset = find(&FIXTURES.shapes, "example:shapes/geometry@0.1.0#reset").expect("reset");
-    assert_eq!(boundary::result(&reset, &[], 4).as_deref(), Ok("null"));
+    assert_eq!(written(&reset, &[], 4).as_deref(), Ok("null"));
     assert_eq!(
-        boundary::result(&reset, &[], 3).map_err(|f| f.kind),
+        written(&reset, &[], 3).map_err(|f| f.kind),
         Err(FaultKind::TooLarge)
     );
     // A value not of the result's type is refused, never written.
-    let fault = boundary::result(&names, &[Val::U8(1)], usize::MAX).expect_err("mismatch");
+    let fault = written(&names, &[Val::U8(1)], usize::MAX).expect_err("mismatch");
     assert_eq!(fault.kind, FaultKind::Invalid);
 }
 
@@ -735,7 +731,7 @@ fn the_deepest_type_builds_and_writes_on_a_test_threads_stack() {
     let json = format!("{}7{}", "[".repeat(95), "]".repeat(95));
     let vals = build(&deep, &format!(r#"{{"v":{json}}}"#)).expect("builds");
     assert_eq!(
-        boundary::result(&deep, &vals, usize::MAX).as_deref(),
+        written(&deep, &vals, usize::MAX).as_deref(),
         Ok(json.as_str())
     );
     let fault = build(
@@ -793,7 +789,7 @@ fn no_call_text_panics() {
                 && export.ty.params().len() == 1
                 && export.ty.results().len() == 1
             {
-                boundary::result(&export, &vals, 1 << 20).expect("what is built is written");
+                written(&export, &vals, 1 << 20).expect("what is built is written");
             }
             checked += 1;
         }

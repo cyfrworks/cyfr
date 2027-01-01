@@ -287,8 +287,11 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
       await desk.presses("button", "Open CYFR", "Google Chrome");
       await screen.comesBack?.();
     },
-    /** What the app itself said, for whoever looks into a failure. */
-    log: () => text(run("docker", ["exec", name, "journalctl", "--no-pager", "--lines", "40", "--output", "cat", "_SYSTEMD_USER_UNIT=prism.service"], { check: false })),
+    /** Whether the app is there still, and what it said, for whoever looks into a failure. */
+    async log() {
+      const noted = text(run("docker", ["exec", name, "journalctl", "--no-pager", "--lines", "40", "--output", "short-precise", "_SYSTEMD_USER_UNIT=prism.service", "+", "USER_UNIT=prism.service"], { check: false }));
+      return [(await app()) === "" ? "the app is not there any more" : "the app is there still", await screen.said?.(), await noted].filter(Boolean).join("\n");
+    },
     async leaves() {
       hands.stdin.end();
       for (const page of tabs) await page.close();

@@ -112,6 +112,8 @@ export async function wayland({ root, ada, text }) {
   return {
     unasked,
     pictures: ["grim", "-"],
+    /** What the app itself said, without what its library says for `windows`. */
+    said: () => text(root(`grep -v '^\\[' ${said} | tail -40 || true`)),
     /** They go to the app's window, as by a desktop's list of windows, once it is there to go to. */
     async activates() {
       const [window] = await until("the app's window", async () => ((all) => all.length > 0 && all)(await its()));
@@ -131,8 +133,6 @@ export async function wayland({ root, ada, text }) {
         const over = Number(await text(root(`cat ${said} 2>/dev/null | grep -c 'xdg_surface[@#][0-9]*\\.get_popup(' || true`)));
         return [...came.map((id) => names.get(id)), ...Array.from({ length: over }, () => "prism: something open over its window")];
       },
-      /** What the app itself said, without what its library says for `windows`, and whether it runs. */
-      log: () => text(root(`pgrep -a -x prism || echo 'the app is gone'; grep -v '^\\[' ${said} | tail -40; tail -4 ${said} || true`)),
     },
   };
 }
