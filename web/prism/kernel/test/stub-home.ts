@@ -72,6 +72,10 @@ export interface StubHome {
   probes: { url: string; cookie: boolean; status?: number }[];
   /** Has something happen in a thread, today's where none is named: said by whomever, a tile placed, a turn. A message carries `files`, each with its bytes in base64, which the home hands out as any it was sent. */
   say(data: Json, thread?: string, files?: Json[]): void;
+  /** The message `id` says `body` from now, or is gone where none is given, to whoever reads its thread from its start. */
+  amends(id: string, body?: string): void;
+  /** Whoever reads a thread fell too far behind: each is told so, and reads it from its start. */
+  fallBehind(): void;
   /** Has somebody else begin a shared thread with this person in it, or change one: its title, or who sits there. */
   shares(thread: Json): void;
   /** Raises a card of any kind as Sanctum would, and resolves to what its person answered. */
@@ -978,6 +982,18 @@ document.getElementById("sign").onclick = () => {
       if (!files) return void say(data, of);
       attached.set(data.message.id, files);
       say({ message: { ...data.message, attachments: files.map(({ name, media_type, base64 }) => ({ name, media_type, size: Buffer.from(base64, "base64").length })) } }, of);
+    },
+    amends(id, body) {
+      const journal = journalOf(thread);
+      const at = journal.findIndex(({ data }) => data.message?.id === id);
+      const { seq, data } = journal[at]!;
+      journal.splice(at, 1, ...(body === undefined ? [] : [{ seq, data: { ...data, message: { ...data.message, body } } }]));
+    },
+    fallBehind() {
+      for (const reading of [...readings].filter(({ stream }) => stream === "thread.events")) {
+        readings.delete(reading);
+        reading.socket.send({ t: "end", id: reading.id, reason: "gap" });
+      }
     },
     shares(thread) {
       const held = sharedThreads.find((other) => other.thread === thread.thread);

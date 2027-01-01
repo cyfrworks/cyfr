@@ -57,6 +57,8 @@ const MAX_BEGUN: usize = 16;
 
 /// Where the account pages take a request.
 const DEVICE_PATH: &str = "/account/device";
+/// Where they list the devices and the passkeys of whoever signs in there.
+const DEVICES_PATH: &str = "/account/devices";
 
 /// One opening of the account pages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -452,6 +454,11 @@ impl SignIn {
     pub(crate) fn accounts(&self) -> String {
         let page = Page::parse(self.directory.home().as_str());
         page.map(|it| it.site().to_owned()).unwrap_or_default()
+    }
+
+    /// The page of the account's devices.
+    pub(crate) fn devices(&self) -> Option<Page> {
+        Page::parse(&format!("{}{DEVICES_PATH}", self.directory.home().as_str()))
     }
 
     pub fn directory(&self) -> &Address {

@@ -51,6 +51,10 @@ const HELD: Record<Holdup, (accounts: string) => { says: string; more: string }>
 };
 /** What the first window says to whoever has no account: it is got where one signs in. */
 const NEWCOMER = "New to CYFR? You get your account there first: an @name of your own, and a passkey.";
+/** What it says to them of the link that brought them: it has its place once they are signed in. */
+const LINK_LATER = "Were you sent a link? Sign in first. You paste it on the next page.";
+/** The same where they pressed it, and it waits here for them. */
+const LINK_KEPT = "Your link is waiting. Sign in first, then you can add that CYFR.";
 /** How the account came to list this computer no more, by the title of the page that asks its person to sign in again. */
 const TAKEN: Record<Taken["how"], string> = {
   replaced: "Your account’s keys were replaced",
@@ -77,14 +81,14 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
   if (page.step === "waiting" || page.step === "signing_in") mine.no = { t: "submit", submit: { page: "sign_in", act: { cancel: {} } } };
   const again = () => signIn(by, mine, form, page);
   /** The account this app has, what begins with another, and what has any of them forgotten here. */
-  const held = ({ taken, account: its, others }: { taken?: Taken; account?: AccountFace; others?: true }) => {
+  const held = ({ account: its, others }: { account?: AccountFace; others?: true }) => {
     const forget = its && `Forget ${account(its.id, its.name)} on this computer?`;
     return [
       ...(forget ? [
         el("p", { class: "account" }, account(its.id, its.name)),
         el("div", { class: "beside" },
           goes(mine, form, "Use another account", { page: "sign_in", act: { another: {} } }),
-          guard.button("Forget this account", () => aside(mine, form, again, forget, `This app forgets its CYFRs and the key it signed in with. Nothing in them changes. ${taken ? "They" : "They and your account"} list this computer until you remove it there.`, [], () => ({ page: "sign_in", act: { forget: {} } }), "Forget", "Keep"))),
+          guard.button("Forget this account", () => aside(mine, form, again, forget, "This app forgets its CYFRs and the key it signed in with. Nothing in them changes. Your CYFRs list this computer until you remove it there.", [], () => ({ page: "sign_in", act: { forget: {} } }), "Forget", "Keep"))),
       ] : []),
       ...(others ? [
         el("p", {}, "The CYFRs of another account are kept on this computer too."),
@@ -96,8 +100,9 @@ export function signIn<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: 
     case "start": {
       const [title, sentence, tells] = page.taken
         ? ["Sign in again", `${TAKEN[page.taken.how]} ${when(page.taken.at)}. Sign in again on this computer.`, [NOT_YOU[page.taken.how](page.accounts)]] as const
-        : ["Sign in to CYFR", `Your browser opens at ${page.accounts}. Sign in there with your passkey, and you come back here.`, page.account ? [] : [NEWCOMER]] as const;
-      return void form.ask(title, sentence, [...tells.map((says) => el("p", {}, says)), ...held(page)], () => act({ start: {} }), { sends: signsIn(page.account), closes: "Close", onward: true });
+        : ["Sign in to CYFR", `Your browser opens at ${page.accounts}. Sign in there with your passkey, and you come back here.`, page.account ? [] : page.offered ? [NEWCOMER] : [NEWCOMER, LINK_LATER]] as const;
+      const says = [...tells, ...(page.offered ? [LINK_KEPT] : [])].map((says) => el("p", {}, says));
+      return void form.ask(title, sentence, [...says, ...held(page)], () => act({ start: {} }), { sends: signsIn(page.account), closes: "Close", onward: true });
     }
     case "failed":
       return void form.ask("You are not signed in", FAILED[page.why], held(page), () => act({ start: {} }), { sends: "Try again", closes: "Close", onward: true });

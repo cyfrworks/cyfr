@@ -387,3 +387,22 @@ async fn an_account_that_a_device_said_was_not_read_says_so_itself() {
     let people = named(&folder, "person_id || ' ' || unread", "sanctum_people");
     assert_eq!(people, ["a 1", "b 0", "c 0"]);
 }
+
+/// A device that was there before the home kept when each was here was last here,
+/// as far as the home knows, as it came to stand as it does.
+#[tokio::test]
+async fn a_device_of_an_older_home_was_last_here_as_it_was_let_in() {
+    let (folder, clock) = (Folder::new(), clock());
+    opens(&folder, &clock, before(25, &[])).await;
+    by_hand(
+        &folder.0,
+        "INSERT INTO sanctum_people (person_id, account, administrator, state, security_rev,
+                account_log, read_at, paused)
+            VALUES ('usr', 'did', 1, 'admitted', 1, '', 0, 0);
+         INSERT INTO sanctum_devices (device_kid, person_id, name, state, at)
+            VALUES ('a', 'usr', 'A', 'admitted', 7);",
+    );
+    opens(&folder, &clock, sanctum::DOMAIN).await;
+    let here = named(&folder, "device_kid || ' ' || here_at", "sanctum_devices");
+    assert_eq!(here, ["a 7"]);
+}

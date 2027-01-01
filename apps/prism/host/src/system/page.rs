@@ -212,7 +212,8 @@ pub struct Going {
 pub enum SignInPage {
     /// `accounts` is the host of the account pages, which the browser opens
     /// at, `account` the one this app has, where it has one, and `others`
-    /// whether homes are kept of any other.
+    /// whether homes are kept of any other. `offered` says that a link to a
+    /// home was pressed, which is kept until its person is signed in.
     /// `taken` is how that account came to list this device no more, until its
     /// person has signed in again.
     Start {
@@ -223,6 +224,8 @@ pub enum SignInPage {
         account: Option<AccountFace>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         others: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        offered: bool,
     },
     /// The page is open at `accounts`.
     Waiting { accounts: String },
@@ -235,8 +238,6 @@ pub enum SignInPage {
     },
     Failed {
         why: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        taken: Option<TakenFace>,
         #[serde(skip_serializing_if = "Option::is_none")]
         account: Option<AccountFace>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]

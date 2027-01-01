@@ -46,15 +46,16 @@ use prima::net::is_this_computer;
 use prima::words::titled;
 
 use super::held_back::Look;
-use super::{Act, Enrolled, Homes, Silence, Unenrolled};
+use super::{Act, Enrolled, Homes, Offered, Silence, Unenrolled};
 use crate::bridge::FormEnd;
 use crate::by_link::{ByLink, TunnelKey, Unled};
 use crate::channel::{Door, Known};
 use crate::kept::{Client, Kept, KeptHome};
 use crate::lock::DeviceState;
-use crate::outside::{Millis, Now};
+use crate::outside::{Millis, Now, Wall};
 use crate::refusals::refused;
 use crate::routes::{Places, Route};
+use crate::signin::ATTEMPT_MS;
 use crate::sync::{Older, State};
 use crate::system::page::{Going, HomeRow, Note, Notice, Page, Passkey};
 use crate::way::{Astray, To, Way};
@@ -388,9 +389,19 @@ impl Homes {
     /// shown in the field that it would be pasted into, and its person sends it
     /// or not: whoever had them press it is trusted no more than what they type.
     pub(super) fn was_pressed(&mut self, link: &str, now: Now, acts: &mut Vec<Act>) {
-        self.offered = Some(link.to_owned());
-        if !self.is_signed_in() {
+        // While its person is in their browser nobody would see one take the
+        // place of another.
+        let is_seen = self.is_signed_in() || !self.sign_in.is_under_way();
+        if !is_seen && self.offered.is_some() {
             return;
+        }
+        self.offered = Some(Offered {
+            link: link.to_owned(),
+            at: now.wall,
+        });
+        if !self.is_signed_in() {
+            // It is kept until they are, and the page that asks them to says so.
+            return self.follow_step(now, acts);
         }
         // The page is not that of another home any more, whose person went on.
         if let Some(page) = self.switcher_page() {
@@ -904,7 +915,7 @@ impl Homes {
             account: account.map(Into::into),
             adds: self.adds,
             adding: self.adding.as_ref().map(going),
-            offered: self.offered.clone(),
+            offered: self.offered.as_ref().map(|it| it.link.clone()),
         }
     }
 
@@ -923,6 +934,20 @@ impl Homes {
             .surface
             .replace_page(number, self.switcher(), now.steady);
         self.surfaced(shown, now, acts);
+    }
+
+    /// When a link that waits for its person to be signed in is let go, by the
+    /// wall: it waits as long as a sign-in lasts.
+    pub(super) fn offer_ends_at(&self) -> Option<Wall> {
+        let waits = self.offered.as_ref().filter(|_| !self.is_signed_in());
+        waits.map(|it| it.at + ATTEMPT_MS)
+    }
+
+    pub(super) fn offer_is_over(&mut self, now: Now, acts: &mut Vec<Act>) {
+        if self.offer_ends_at().is_some_and(|at| now.wall >= at) {
+            self.offered = None;
+            self.follow_step(now, acts);
+        }
     }
 
     /// The list follows how each home stands, where it is open: it is shown
