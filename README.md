@@ -104,7 +104,7 @@ CYFR does not bundle a free model; Aqua calls a model provider or coding program
 
 - **OpenAI (`r:local.openai`, paid):** billed per token by OpenAI through your API key for `api.openai.com`.
 - **OpenRouter (`r:local.openrouter`, paid and free-tier models):** one API key for the models of many providers, [free ones](https://openrouter.ai/docs/guides/routing/model-variants/free) among them, within OpenRouter's limits and terms.
-- **A coding program you already have a subscription or account for:** add it under **Automation → Programs**, as [Programs](#programs) says. Then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add one to your crew**) set **Thinks with** to **A program of yours** and choose it under **For a program: its name**.
+- **A coding program you already have a subscription or account for:** add it under **Automation → Programs**, as [Programs](#programs) says. Then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add a crew member**) set **Thinks with** to **A program of yours** and choose it under **For a program: its name**.
 
 Aqua begins on an OpenAI model, through the reagent `r:local.openai`, and needs your key for it:
 
@@ -114,7 +114,7 @@ Aqua begins on an OpenAI model, through the reagent `r:local.openai`, and needs 
 
 Now write to Aqua in **Today**. The first time, a card asks whether the key may be used. **Always allow** ends the question for that use.
 
-**With OpenRouter instead,** make an account there and add its API key in **Settings → Credentials**, for `openrouter.ai`. In **Settings → Your Aqua**, press **Change** on your Aqua or **Add one to your crew**, set **Thinks with** to **A model**, choose `r:local.openrouter` under **For a model: the reagent that asks it**, and type the model's full ID under **Which model**. [OpenRouter's free models](https://openrouter.ai/models?max_price=0) end in `:free`.
+**With OpenRouter instead,** make an account there and add its API key in **Settings → Credentials**, for `openrouter.ai`. In **Settings → Your Aqua**, press **Change** on your Aqua or **Add a crew member**, set **Thinks with** to **A model**, choose `r:local.openrouter` under **For a model: its reagent**, and type the model's full ID under **Which model**. [OpenRouter's free models](https://openrouter.ai/models?max_price=0) end in `:free`.
 
 **With a service that answers as OpenAI's does,** open `r:local.openai` under **Entries**, press **Change its defaults**, and set `base_url` to its `https` address, without a port, like `{"base_url": "https://models.example.com"}`. The reagent adds `/v1/responses` and `/v1/models` to it. Your key has to be for that address. It then holds for all that uses that reagent.
 

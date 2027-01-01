@@ -239,11 +239,11 @@ test("someone new takes nobody's place: whoever has the name already is shown fi
   });
   const app = new AppPage(ground, "Aqua");
   aqua(ground, app);
-  const add = form(app.element as unknown as Page, "Add one to your crew");
+  const add = form(app.element as unknown as Page, "Add a crew member");
   add.open = true;
   const [name, text] = [add.tagged("input")[0], add.tagged("textarea")[0]] as [Page, Page];
   [name.value, text.value] = ["Ada", "Mine."];
-  add.button("Add one to your crew").click();
+  add.button("Add a crew member").click();
   await rest();
   assert.match(said(add), /There is already someone called Ada/);
   assert.ok(add.textContent.includes("Elsewhere."));
