@@ -17,7 +17,7 @@
 // the page says who alone is to go on.
 
 import {refuse} from "../encoding.js"
-import {endsInTime, noneLink} from "../native_sign_in.js"
+import {back, endsInTime, noneLink} from "../native_sign_in.js"
 import {answer, digest, fragment} from "../sign_in.js"
 import {answeredBy, endsAt, shortCode} from "./common.js"
 import {$, attempt, factRow, only, showWays} from "../view.js"
@@ -26,7 +26,7 @@ import {$, attempt, factRow, only, showWays} from "../view.js"
 const BY_LINK = /^http:\/\/h-[a-z2-7]{22}([a-z2-7]{4})\.localhost(?::\d+)?$/
 
 /** The link back to the app with the passkey's answer, by whose challenge it knows which CYFR asked. */
-const letInLink = (signed) => `run.cyfr.app:/account/let-in?answer=${fragment(signed)}`
+const letInLink = (signed) => back(`let-in?answer=${fragment(signed)}`)
 
 /**
  * What a person is told the CYFR at `audience` is: one by its private link as

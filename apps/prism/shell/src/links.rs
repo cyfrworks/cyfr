@@ -122,6 +122,8 @@ pub(crate) fn came(app: &AppHandle, link: Option<String>, press: Option<String>)
 mod tests {
     use std::time::Duration;
 
+    use prism_host::links::SCHEME;
+
     use super::*;
 
     #[test]
@@ -129,7 +131,7 @@ mod tests {
         let of = |arguments: &[&str]| Start::of(arguments.iter().map(OsString::from)).link;
         assert_eq!(of(&[]), None);
         assert_eq!(of(&["prism"]), None);
-        let link = "run.cyfr.app:/oauth?state=n.a&code=b";
+        let link = &*format!("{SCHEME}:/oauth?state=n.a&code=b");
         assert_eq!(of(&["prism", link]).as_deref(), Some(link));
         assert_eq!(of(&["prism", link, "--more"]), None);
     }
@@ -142,7 +144,7 @@ mod tests {
             (start.link, start.press)
         };
         let text = |it: &str| Some(it.to_owned());
-        let link = "run.cyfr.app:/account/none?attempt=a";
+        let link = &*format!("{SCHEME}:/account/none?attempt=a");
         assert_eq!(of(&["prism", link, "--press=a"]), (text(link), text("a")));
         assert_eq!(of(&["prism", "--press=a"]), (None, text("a")));
         assert_eq!(of(&["prism", link]), (text(link), None));
@@ -194,7 +196,7 @@ mod tests {
     /// link.
     #[test]
     fn an_address_that_was_read_is_written_as_it_was() {
-        let link = "run.cyfr.app:/oauth?state=n.AAEC-_&code=4%2F0A%25b.c~d";
-        assert_eq!(String::from(tauri::Url::parse(link).unwrap()), link);
+        let link = format!("{SCHEME}:/oauth?state=n.AAEC-_&code=4%2F0A%25b.c~d");
+        assert_eq!(String::from(tauri::Url::parse(&link).unwrap()), link);
     }
 }

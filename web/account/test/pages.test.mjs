@@ -386,7 +386,7 @@ describe("/account/sign", () => {
       assert.deepEqual(["care", "new-way", "recover-way", "start-again", "return"].map((id) => doc.getElementById(id).hidden), [false, true, true, true, true])
       assert.deepEqual([went, passkey.asked.length], [[], 0])
       await press("use-passkey")
-      const link = `run.cyfr.app:/account/let-in?answer=${fragment(canned.answer)}`
+      const link = `${nativeSignIn.scheme}:/account/let-in?answer=${fragment(canned.answer)}`
       assert.deepEqual([shown(), went, addresses], [["signed"], [link], ["sign"]], name)
       // Where the browser did nothing with it, a button does it again.
       await press("return")
@@ -407,7 +407,7 @@ describe("/account/sign", () => {
   test("asks for no passkey to let a computer in once its time is over, and hands over nothing signed after it", async () => {
     const {request} = signIn.requests.let_in
     const text = signIn.fragments.requests.let_in
-    const none = `run.cyfr.app:/account/none?attempt=${request.challenge}`
+    const none = `${nativeSignIn.scheme}:/account/none?attempt=${request.challenge}`
     const late = await lettingIn(text, undefined, request.expires_at)
     assert.deepEqual(late.shown(), ["over"])
     await late.press("return")
@@ -735,7 +735,8 @@ describe("/account/device and /account/devices", () => {
   const {device_1: offered, device_2: held, passkey_1: own} = identity.keys
   /** What the browser brought to the app: the attempt, and what was signed for it. */
   const handed = (link) => {
-    const [, attempt, signed] = link.match(/^run\.cyfr\.app:\/account\/done\?attempt=([^&]+)&signed=([^&]+)$/)
+    const [, scheme, attempt, signed] = link.match(/^([^:]+):\/account\/done\?attempt=([^&]+)&signed=([^&]+)$/)
+    assert.equal(scheme, nativeSignIn.scheme)
     return {attempt, signed: parseFragment(signed)}
   }
   const allowed = (page) => page.prompts.map(({assert: {allow}}) => allow?.map(b64))
@@ -971,7 +972,7 @@ describe("/account/device and /account/devices", () => {
   })
 
   test("past the time of the request the page asks nothing and hands over nothing, and leads back to begin again", async () => {
-    const none = `run.cyfr.app:/account/none?attempt=${ATTEMPT}`
+    const none = `${nativeSignIn.scheme}:/account/none?attempt=${ATTEMPT}`
     const ENDS = 1790000600000
     const over = async (page) => {
       assert.deepEqual([page.shown(), page.went, page.at("return").hidden, page.addresses], [["over"], [], false, ["device"]])
@@ -3620,7 +3621,7 @@ describe("ways on", () => {
     await doc.getElementById("saved").click()
     const [again, late] = [doc.getElementById("start-again"), doc.getElementById("done-late")]
     assert.deepEqual([went, net.handles.has("alice"), late.hidden, addresses], [[], true, false, ["devices"]])
-    assert.deepEqual([again.hidden, again.textContent, again.href], [false, "Return to the CYFR app", `run.cyfr.app:/account/none?attempt=${ATTEMPT}`])
+    assert.deepEqual([again.hidden, again.textContent, again.href], [false, "Return to the CYFR app", `${nativeSignIn.scheme}:/account/none?attempt=${ATTEMPT}`])
     // The recovery page asks for no code for an app that waits no more.
     const recover = documentFor("recover")
     await recoveryRun(recover, {...env, location: {hash}})

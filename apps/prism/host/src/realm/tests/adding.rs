@@ -27,7 +27,7 @@ fn link_of(attempt: AttemptId, account: &Identifier, entry: &Entry) -> String {
     ]);
     let signed = prima::identity::sign_in::fragment(&signed);
     let attempt = attempt.encoded();
-    format!("run.cyfr.app:/account/done?attempt={attempt}&signed={signed}")
+    format!("{SCHEME}:/account/done?attempt={attempt}&signed={signed}")
 }
 
 pub(super) fn account() -> Identifier {

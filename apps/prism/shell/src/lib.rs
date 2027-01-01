@@ -35,15 +35,13 @@ pub mod windows;
 
 use std::sync::Arc;
 
+#[cfg(target_os = "linux")]
+use prism_host::app::NAME;
 use prism_host::outside::{Clock, SystemClock};
 use tauri::{Manager as _, RunEvent};
 
 use shell::Shell;
 use store::Store;
-
-/// The entry that the package has in a Linux desktop's menu, with its picture.
-#[cfg(target_os = "linux")]
-pub(crate) const ENTRY: &str = "run.cyfr.app";
 
 /// Runs the program until it is quit.
 pub fn run() {
@@ -54,7 +52,7 @@ pub fn run() {
         sandbox::begin();
         press::begin();
         // Each window says whose it is by this, and has the entry's picture so.
-        gtk::glib::set_prgname(Some(ENTRY));
+        gtk::glib::set_prgname(Some(NAME));
         if !press::is_given() {
             windows::starts_unasked();
         }

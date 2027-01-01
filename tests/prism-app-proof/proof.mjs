@@ -27,6 +27,7 @@ import { mkdir } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 
 import { OPEN_MS } from "../../web/prism/test/browser.mjs";
+import { APP } from "./app.mjs";
 import { lock } from "./lock.mjs";
 import { answered, asksElsewhere, openAgain, ready } from "./notices.mjs";
 import { pages, SAYS } from "./pages.mjs";
@@ -90,7 +91,7 @@ async function signsIn(held, then, tells) {
   await pressed(page, DEVICE, "use-passkey");
   await page.waitFor(DEVICE, "that it is signed", () => document.getElementById("signed")?.checkVisibility());
   const written = await page.call(DEVICE, () => document.documentElement.outerHTML + location.href + JSON.stringify({ ...localStorage }));
-  assert.doesNotMatch(written, /signature|client_data|run\.cyfr\.app/, "what was signed stands nowhere in the browser's page");
+  for (const its of ["signature", "client_data", `${APP}:`]) assert.ok(!written.includes(its), `what was signed stands nowhere in the browser's page: ${its}`);
   const after = await passkeys();
   await desk.comesBack(page, tells);
   await desk.sees(then);

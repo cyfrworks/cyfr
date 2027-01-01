@@ -304,6 +304,37 @@ if [ -n "$missing" ]; then
   echo "$missing"
   fail=1
 fi
+# The CYFR app has one name to every system, a domain read backwards, and its
+# package says it (apps/prism/shell/tauri.conf.json). Whatever else looks like
+# one is another spelling of it, in any tracked file, with its dots escaped too,
+# but for what Docker's labels are called, which are of a home and its images. In
+# the app's own tree it is written in that one place, and read from there,
+# whatever stands between its parts.
+conf=apps/prism/shell/tauri.conf.json
+app="$(sed -n 's/^  "identifier": "\([a-z0-9.]*\)",$/\1/p' "$conf")"
+[ -n "$app" ] || { echo "::error::$conf does not say what the app is called"; fail=1; app=none; }
+status=0
+hits="$(git grep -IinoE '(run|works)\\*[._-]cyfr\\*[._-][a-z0-9_-]+(\\*\.[a-z0-9_-]+)*' -- . ':(exclude)scripts/ci/vocabulary.sh')" || status=$?
+if [ "$status" -ne 0 ]; then
+  echo "::error::the app's name could not be searched for (git grep exited $status)"; fail=1
+fi
+hits="$hits
+$(git ls-files | grep -iE '(run|works)[._-]cyfr[._-]' || true)"
+hits="$(printf '%s\n' "$hits" | APP="$app" awk '
+  { name = tolower($0); sub(/^.*:/, "", name); gsub(/\\/, "", name) }
+  $0 == "" || name == ENVIRON["APP"] || index(name, ENVIRON["APP"] ".") == 1 { next }
+  name ~ /^run\.cyfr\.(folder|home|smoke|started-with)$/ || name == "works.cyfr.image-inputs" { next }
+  { print }')"
+if [ -n "$hits" ]; then
+  echo "::error::the app is called $app ($conf), and by no other name"
+  echo "$hits"
+  fail=1
+fi
+if hits="$(git grep -IinE '(^|[^a-z0-9])(run|works)\\*[./_-]cyfr\\*[./_-][a-z]' -- apps/prism ":(exclude)$conf")"; then
+  echo "::error::the app's name is read from $conf, and not written again beside it"
+  echo "$hits"
+  fail=1
+fi
 # The assistant is written Aqua wherever it is written, in every tracked
 # file.
 status=0
