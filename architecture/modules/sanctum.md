@@ -588,7 +588,7 @@ A live seat says that a person may be in a thread. It does not say that this tur
 - terminates every session, device admission, open card, unused settled confirmation or yes, pairing code, and invitation;
 - suspends every standing with reason `restore`—keys, schedules, webhooks, feeds, and paired channels alike;
 - revokes every share and deletes every standing answer;
-- marks every vault entry `suspended`, so credential attachment refuses until its owner re-enables it with fresh confirmation;
+- marks every vault entry `suspended`, so credential attachment refuses until its owner re-enables it with fresh confirmation, and forgets a first sign-in to an account that was never finished;
 - **leaves people, door rules, shared threads, and seats exactly as recorded in the snapshot;**
 - raises every `security_rev` and advances the home's `authority_rev` past both its stored value and the witness's value (the lease generation was already raised past everything known when the lease was taken);
 - suspends each device that was let in, and with it each `cyfr-link` installation through which one said hello, for that device to wait at; one that only waited waits on as the new one it is;

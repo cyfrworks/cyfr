@@ -150,6 +150,8 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
             set(&mut row, "code_expires_at", "NULL");
             set(&mut row, "code_tries", "0");
         }
+        // A first sign-in that nobody finished is none.
+        "sanctum_vault_entries" if row["state"] == "authorizing" => return None,
         "sanctum_vault_entries" => {
             if row["state"] != "revoked" {
                 set(&mut row, "state", "suspended");
@@ -725,9 +727,10 @@ async fn each_checklist_is_its_persons_alone_and_is_dismissed_in_the_kernel_alon
         title,
         [
             a_fact("People let in", &let_in, false),
+            // Nobody finished the sign-in to “Mail”: it was none yet.
             a_fact(
                 "Suspended credentials",
-                "“Mail”, “OpenAI”, “Put away”, “Telegram bot”",
+                "“OpenAI”, “Put away”, “Telegram bot”",
                 false
             ),
             // The one the home let in until then, and one that an earlier
