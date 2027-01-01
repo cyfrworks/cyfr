@@ -1580,18 +1580,20 @@ func (s *updateScenario) nothingRan() {
 // the release the home is on, that the release's compose file replaces
 // its own, each managed image line that changes and where the release
 // notes are; then it asks.
-// No, or no answer, changes nothing and says so, as no failure; with no
+// No, or no answer, changes nothing and says so, as no failure, the latter on a
+// line of its own; with no
 // terminal and no --yes the change is shown and not made; yes makes it.
 func TestUpdateShowsTheChangeAndAsks(t *testing.T) {
 	compose := strings.ReplaceAll(string(shippedCompose(t)), "image: ghcr.io/cyfrworks/cyfr:latest", "image: ghcr.io/cyfrworks/cyfr:0.8.0@"+digestOld)
 	for name, c := range map[string]struct {
 		terminal bool
 		answer   string
+		ends     string
 		says     string
 	}{
-		"no":          {true, "no\n", ""},
-		"no answer":   {true, "", ""},
-		"no terminal": {false, "yes\n", "Nothing changed: there is no terminal to ask at. Run it again at a terminal, or with --yes to update without asking"},
+		"no":          {true, "no\n", "", ""},
+		"no answer":   {true, "", "\n", ""},
+		"no terminal": {false, "yes\n", "", "Nothing changed: there is no terminal to ask at. Run it again at a terminal, or with --yes to update without asking"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newUpdateScenario(t, []byte(compose), nil)
@@ -1599,7 +1601,7 @@ func TestUpdateShowsTheChangeAndAsks(t *testing.T) {
 			var out bytes.Buffer
 			err := runHomeUpdate(context.Background(), &out, &out, updateOptions{})
 			switch {
-			case c.says == "" && (err != nil || !strings.HasSuffix(out.String(), "Update your CYFR? (yes/no) [no]: Nothing changed. Run 'cyfr update' again when you want this release.\n")):
+			case c.says == "" && (err != nil || !strings.HasSuffix(out.String(), "Update your CYFR? (yes/no) [no]: "+c.ends+"Nothing changed. Run 'cyfr update' again when you want this release.\n")):
 				t.Fatalf("a declined update answered %v:\n%s", err, out.String())
 			case c.says != "" && (err == nil || err.Error() != c.says):
 				t.Fatalf("the update answered %v, want %q:\n%s", err, c.says, out.String())
