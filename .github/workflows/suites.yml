@@ -1559,7 +1559,7 @@ jobs:
           set -euo pipefail
           npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
           npm ci --prefix apps/prism/package --ignore-scripts --no-audit --no-fund
-          scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends appstream desktop-file-utils dpkg-dev rpm
+          scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends appstream desktop-file-utils dpkg-dev libgdk-pixbuf2.0-bin rpm
 
       - name: Compile the app's package, and the two that the proof has beside it
         run: tests/prism-app-proof/packages.sh --debug packages ours taken older
