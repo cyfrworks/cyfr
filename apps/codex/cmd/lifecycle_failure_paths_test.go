@@ -191,7 +191,6 @@ func TestUpForcePullsTheImagesBeforeItLaysTheFiles(t *testing.T) {
 	s.answer("image.absent", image+"\n")
 	s.answer("pull.err", "dial tcp: lookup ghcr.io: no such host\n")
 	s.answer("pull.exit", "1")
-	t.Cleanup(upAsTyped)
 	before := folderText(t)
 	_, err := runCommand(t, t.Context(), "up", "--force")
 	if want := "CYFR still runs as it was: the image " + shortDigest(image) + " could not be pulled (dial tcp: lookup ghcr.io: no such host), and this computer does not have it. docker-compose.yml is unchanged. Check that this computer is online, then run cyfr up --force again"; err == nil || err.Error() != want {

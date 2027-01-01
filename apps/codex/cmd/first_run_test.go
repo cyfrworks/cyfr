@@ -101,17 +101,7 @@ func newFirstRunScenario(t *testing.T) *updateScenario {
 		return releaseFiles{"docker-compose.yml": compose, ".env.example": []byte(template), scaffold.KeeperProfile: []byte("{}")}, nil
 	}
 	stubLauncher(t, true, nil)
-	t.Cleanup(upAsTyped)
 	return s
-}
-
-// upAsTyped has cyfr up's flags be as where none is typed, for the next test.
-func upAsTyped() {
-	for _, name := range []string{"no-pull", "enterprise", "force"} {
-		flag := upCmd.Flags().Lookup(name)
-		_ = flag.Value.Set("false")
-		flag.Changed = false
-	}
 }
 
 // releaseFiles is a release's files by name: Write lays each down in the

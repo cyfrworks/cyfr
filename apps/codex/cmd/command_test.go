@@ -50,18 +50,45 @@ func freshCommandLine(t *testing.T) {
 	t.Cleanup(fresh)
 }
 
-// What one run of the command line was given, the next is not.
+// What one run of the command line was given, the next is not: each command is given
+// every flag it takes, and --help, so it does nothing.
 func TestARunIsGivenNothingOfTheOneBefore(t *testing.T) {
-	t.Run("the one before", func(t *testing.T) {
-		if out, err := runCommand(t, t.Context(), "update", "--version", testVersion, "--yes", "--no-interactive", "--help"); err != nil {
-			t.Fatalf("cyfr update --help answered %v\n%s", err, out)
+	var walk func(c *cobra.Command)
+	walk = func(c *cobra.Command) {
+		for _, sub := range c.Commands() {
+			walk(sub)
 		}
-	})
-	updateCmd.Flags().VisitAll(func(f *pflag.Flag) {
-		if f.Changed || f.Value.String() != f.DefValue {
-			t.Errorf("--%s is still %q", f.Name, f.Value)
+		if c == rootCmd || c.DisableFlagParsing {
+			return
 		}
-	})
+		args := append(strings.Fields(c.CommandPath())[1:], "--help")
+		eachFlag := func(do func(*pflag.Flag)) {
+			c.LocalFlags().VisitAll(do)
+			rootCmd.PersistentFlags().VisitAll(do)
+		}
+		eachFlag(func(f *pflag.Flag) {
+			switch kind := f.Value.Type(); {
+			case f.Name == "help":
+			case kind == "bool" && f.DefValue == "false":
+				args = append(args, "--"+f.Name)
+			case kind == "string":
+				args = append(args, "--"+f.Name+"=given")
+			default:
+				t.Errorf("%s --%s is a %s of %s, which this test has nothing to give", c.CommandPath(), f.Name, kind, f.DefValue)
+			}
+		})
+		t.Run(c.CommandPath(), func(t *testing.T) {
+			if out, err := runCommand(t, t.Context(), args...); err != nil {
+				t.Errorf("%v answered %v\n%s", args, err, out)
+			}
+		})
+		eachFlag(func(f *pflag.Flag) {
+			if f.Changed || f.Value.String() != f.DefValue {
+				t.Errorf("%s: --%s is still %q", c.CommandPath(), f.Name, f.Value)
+			}
+		})
+	}
+	walk(rootCmd)
 }
 
 // runCommand runs the command line with args, as given, under ctx.
