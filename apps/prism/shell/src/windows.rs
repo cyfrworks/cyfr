@@ -226,6 +226,7 @@ fn focused(app: &AppHandle, label: &'static str, has: bool) {
                 let _ = asking.set_focus();
             }
         }
+        #[cfg(target_os = "linux")]
         left_goes(app);
     } else if *keyboard == Keyboard::In(label) {
         *keyboard = Keyboard::Left(label);
@@ -309,14 +310,30 @@ fn shows(app: &AppHandle, asking: &tauri::WebviewWindow) {
     }
 }
 
-/// The application's window goes that stood without its page.
+/// The application's window goes that stood without its page. Its person may have
+/// come to it by a press, and hold the button down in it yet: that it is let go
+/// of is told to that window alone. Without it the next press, on what CYFR asks,
+/// would count as one of a second button, which no page takes for a press.
+#[cfg(target_os = "linux")]
 fn left_goes(app: &AppHandle) {
-    if IS_LEFT.load(Ordering::Acquire)
-        && let Some(main) = app.get_webview_window(MAIN)
-    {
-        let _ = destroys(&main.as_ref().window());
-    }
+    use gtk::glib::{ControlFlow, timeout_add_local};
+    let Some(main) = staying(app).filter(|_| IS_LEFT.load(Ordering::Acquire)) else {
+        return;
+    };
+    lets_go(app, MAIN);
+    timeout_add_local(HOLDS, move || {
+        if crate::press::is_held(&main) {
+            return ControlFlow::Continue;
+        }
+        let _ = main.destroy();
+        ControlFlow::Break
+    });
 }
+
+/// How often it is asked whether they hold it still. The press comes with the
+/// keyboard, and is there by the first time.
+#[cfg(target_os = "linux")]
+const HOLDS: Duration = Duration::from_millis(50);
 
 /// Has a window go. The application's stays where it would take another in its
 /// place that comes before its person: its page ends at once, with all that was
