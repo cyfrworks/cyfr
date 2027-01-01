@@ -255,11 +255,11 @@ mod tests {
 
     #[test]
     fn a_notification_says_its_two_lines_and_has_one_press() {
-        let of = notification("Alice", "@mira wrote to you.");
+        let of = notification("Alice", "@mira sent a message.");
         assert_eq!(of.type_().as_str(), "(susssasa{sv}i)");
         assert_eq!(of.child_value(0).str(), Some("CYFR"));
         assert_eq!(of.child_value(3).str(), Some("Alice"));
-        assert_eq!(of.child_value(4).str(), Some("@mira wrote to you."));
+        assert_eq!(of.child_value(4).str(), Some("@mira sent a message."));
         assert_eq!(
             of.child_value(5).get::<Vec<String>>().unwrap(),
             [PRESSED, ""]

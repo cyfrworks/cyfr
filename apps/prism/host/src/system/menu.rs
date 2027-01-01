@@ -48,7 +48,7 @@ impl Entry {
         match (self, aside) {
             (Self::Security, _) => "Security".to_owned(),
             (Self::Homes, _) => "Your CYFRs".to_owned(),
-            (Self::Tells, _) => "Tell me when somebody writes".to_owned(),
+            (Self::Tells, _) => "Show notifications".to_owned(),
             (Self::SignOut, _) => "Sign out".to_owned(),
             (Self::Cards, 0) => "No cards waiting".to_owned(),
             (Self::Cards, 1) => "1 card waiting".to_owned(),
@@ -84,7 +84,7 @@ mod tests {
                 "Security",
                 "Your CYFRs",
                 "No cards waiting",
-                "Tell me when somebody writes",
+                "Show notifications",
                 "Sign out"
             ]
         );

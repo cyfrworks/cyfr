@@ -92,7 +92,7 @@ mod tests {
 
     #[test]
     fn what_a_notice_says_is_text_and_no_markup() {
-        let document = written("<b>Alice & Bob</b>", "@mira wrote to you.").unwrap();
+        let document = written("<b>Alice & Bob</b>", "@mira sent a message.").unwrap();
         let lines = document
             .GetElementsByTagName(&HSTRING::from("text"))
             .unwrap();
@@ -100,7 +100,7 @@ mod tests {
         assert_eq!(lines.Length().unwrap(), 2);
         assert_eq!(
             [line(0), line(1)],
-            ["<b>Alice & Bob</b>", "@mira wrote to you."]
+            ["<b>Alice & Bob</b>", "@mira sent a message."]
         );
         let bold = document.GetElementsByTagName(&HSTRING::from("b")).unwrap();
         assert_eq!(bold.Length().unwrap(), 0);
@@ -110,7 +110,7 @@ mod tests {
     /// goes on.
     #[test]
     fn one_that_is_not_shown_ends_nothing() {
-        gives(7, "Alice", "@mira wrote to you.");
+        gives(7, "Alice", "@mira sent a message.");
         takes_back(7);
         takes_back(7);
         clears();

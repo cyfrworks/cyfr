@@ -288,14 +288,14 @@ async function slice() {
   // What its Aqua answered there is told by the desktop, and of no home but that.
   const [notice] = await until("a notice of the answer", async () => ((all) => all.length > 0 && all)(await notices()));
   const [number, ...says] = notice;
-  assert.deepEqual([says, await icon()], [["home.test", "There is an answer for you."], 1]);
+  assert.deepEqual([says, await icon()], [["home.test", "New message."], 1]);
   await ada("--pipe", "--wait", "busctl", "--user", "call", "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "test.Presses", "Press", "u", `${number}`);
   await sees("Live · home.test");
   await sees("run-start came to");
   await until("nothing new any more", async () => (await icon()) === 0);
   assert.deepEqual([(await notices()).length, (await told()).filter(({ takes }) => takes === number).length], [1, 1]);
   await picture("come-by-a-notice");
-  said("the desktop tells that there is an answer at that home, and not what; a press on that leads to it, and once it is seen nothing is new");
+  said("the desktop tells of a new message at that home, and not what it says; a press on that leads to it, and once it is seen nothing is new");
   for (const [one, other] of [[home, "work.test"], [work, "home.test"]]) {
     const folder = await one.folder();
     assert.ok(!folder.includes(other), `no home is told of ${other}`);

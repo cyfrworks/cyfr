@@ -53,7 +53,7 @@ impl App {
     fn is_new(&mut self, name: &str, rows: &[Json]) {
         self.changes(name);
         if !self.has_asked(name, "thread.unread") {
-            self.pass(1_000);
+            self.waits(1_000);
         }
         let unread = json!({"ok": {"unread": {"threads": rows, "more": false}}});
         self.answers(name, "thread.unread", &unread);
@@ -137,7 +137,7 @@ fn a_person_is_told_who_wrote_and_never_what() {
     app.says_last("bob", 7, &message("person", MIRA));
     let call = app.says_name("bob", &json!({"person": MIRA, "name": "mira"}));
     assert_eq!(call["args"], json!({"after": BEFORE_MIRA}));
-    assert_eq!(app.notice(), ["bob", "@mira wrote to you."]);
+    assert_eq!(app.notice(), ["bob", "@mira sent a message."]);
     // What was read of it is read no more, and the page heard nothing.
     assert!(
         app.sent["bob"]
@@ -156,11 +156,20 @@ fn each_author_has_a_sentence_of_the_apps_own() {
     let named = json!({"person": MIRA, "name": "mira"});
     let nameless = json!({"person": MIRA});
     for (item, person, says) in [
-        (message("aqua", MIRA), &named, "@mira’s Aqua wrote."),
-        (message("aqua", MIRA), &nameless, "Somebody’s Aqua wrote."),
-        (message("person", MIRA), &nameless, "Somebody wrote to you."),
-        (tile("person"), &named, "@mira put something on the board."),
-        (tile("aqua"), &named, "@mira’s Aqua wrote."),
+        (
+            message("aqua", MIRA),
+            &named,
+            "@mira’s Aqua sent a message.",
+        ),
+        (message("aqua", MIRA), &nameless, "New message."),
+        (message("person", MIRA), &nameless, "New message."),
+        (tile("person"), &named, "@mira put something on the canvas."),
+        (
+            tile("aqua"),
+            &named,
+            "@mira’s Aqua put something on the canvas.",
+        ),
+        (tile("aqua"), &nameless, "New on the canvas."),
     ] {
         let mut app = App::elsewhere();
         app.is_new("bob", &[row(SHARED, 7)]);
@@ -172,11 +181,11 @@ fn each_author_has_a_sentence_of_the_apps_own() {
     let mut app = App::elsewhere();
     app.is_new("bob", &[row(SHARED, 7)]);
     app.says_last("bob", 7, &message("home", MIRA));
-    assert_eq!(app.notice(), ["bob", "Somebody wrote to you."]);
+    assert_eq!(app.notice(), ["bob", "New message."]);
     // In a thread of their own it is their Aqua, or one of their crew.
     let mut app = App::elsewhere();
     app.is_new("bob", &[row(THREAD, 7)]);
-    assert_eq!(app.notice(), ["bob", "There is an answer for you."]);
+    assert_eq!(app.notice(), ["bob", "New message."]);
 }
 
 #[test]
@@ -196,14 +205,14 @@ fn nothing_a_home_says_is_a_sentence_of_its_own() {
         app.is_new("bob", &[row(SHARED, 7)]);
         app.says_last("bob", 7, &message("person", MIRA));
         app.says_name("bob", &json!({"person": MIRA, "name": name}));
-        assert_eq!(app.notice(), ["bob", "Somebody wrote to you."], "{name:?}");
+        assert_eq!(app.notice(), ["bob", "New message."], "{name:?}");
     }
     // Nor is the name of another than it was asked for.
     let mut app = App::elsewhere();
     app.is_new("bob", &[row(SHARED, 7)]);
     app.says_last("bob", 7, &message("person", MIRA));
     app.says_name("bob", &json!({"person": BEFORE_MIRA, "name": "ada"}));
-    assert_eq!(app.notice(), ["bob", "Somebody wrote to you."]);
+    assert_eq!(app.notice(), ["bob", "New message."]);
     // What is no event, or of another place, names nobody.
     for (seq, item) in [
         (7, json!({"message": "the words"})),
@@ -214,7 +223,7 @@ fn nothing_a_home_says_is_a_sentence_of_its_own() {
         app.is_new("bob", &[row(SHARED, 7)]);
         app.says_last("bob", seq, &item);
         assert!(!app.has_asked("bob", "shared_thread.everyone"));
-        assert_eq!(app.notice(), ["bob", "Somebody wrote to you."]);
+        assert_eq!(app.notice(), ["bob", "New message."]);
     }
 }
 
@@ -226,22 +235,22 @@ fn a_home_that_does_not_say_who_it_was_holds_nothing_up() {
     app.pass(4_999);
     assert!(app.notices.is_empty());
     app.pass(1);
-    assert_eq!(app.notice(), ["bob", "Somebody wrote to you."]);
+    assert_eq!(app.notice(), ["bob", "New message."]);
     // It says that, and never who that is; and as it does after all, nothing
     // is told twice.
     let mut app = App::elsewhere();
     app.is_new("bob", &[row(SHARED, 7)]);
     app.says_last("bob", 7, &message("person", MIRA));
     app.pass(5_000);
-    assert_eq!(app.notice(), ["bob", "Somebody wrote to you."]);
+    assert_eq!(app.notice(), ["bob", "New message."]);
     app.says_name("bob", &json!({"person": MIRA, "name": "mira"}));
-    assert_eq!((app.notice()[1], app.given), ("Somebody wrote to you.", 1));
+    assert_eq!((app.notice()[1], app.given), ("New message.", 1));
     // It ends what it was asked for.
     let mut app = App::elsewhere();
     app.is_new("bob", &[row(SHARED, 7)]);
     let id = app.stream("bob", "thread.events")["id"].clone();
     app.says("bob", &json!({"t": "end", "id": id, "reason": "forbidden"}));
-    assert_eq!(app.notice(), ["bob", "Somebody wrote to you."]);
+    assert_eq!(app.notice(), ["bob", "New message."]);
 }
 
 #[test]
@@ -307,13 +316,19 @@ fn a_notice_goes_once_its_thread_was_seen_wherever_that_was() {
 fn a_home_tells_one_thing_at_a_time_and_not_again_at_once() {
     let mut app = App::elsewhere();
     app.mira_writes("bob", 7);
+    let first = app.now().steady;
     // However much it says meanwhile.
     for seq in 8..20 {
         app.is_new("bob", &[row(SHARED, seq)]);
     }
     assert_eq!((app.given, app.icon), (1, 1));
-    // What came by then is told once, in the place of the first.
-    app.waits(30_000);
+    // What came by then is told once, in the place of the first, as soon as the
+    // half minute after that is over.
+    while app.stream("bob", "thread.events")["cursor"] != json!(18) {
+        assert!(app.now().steady < first + 30_000, "it is time");
+        app.waits(1_000);
+    }
+    assert_eq!(app.now().steady, first + 30_000);
     app.says_last("bob", 19, &message("person", MIRA));
     app.says_name("bob", &json!({"person": MIRA, "name": "mira"}));
     assert_eq!((app.given, app.notices.len()), (2, 1));
@@ -321,10 +336,7 @@ fn a_home_tells_one_thing_at_a_time_and_not_again_at_once() {
     assert_eq!(app.given, 2, "nothing is told twice");
     // Of several threads at once it says how many.
     app.is_new("bob", &[row(THREAD, 1), row(SHARED, 20), row(OTHER, 3)]);
-    assert_eq!(
-        app.notice(),
-        ["bob", "There is something new in 3 threads."]
-    );
+    assert_eq!(app.notice(), ["bob", "New in 3 threads."]);
     // Another home's stands beside it.
     app.mira_writes("alice", 7);
     assert_eq!((app.given, app.notices.len()), (4, 2));
@@ -407,7 +419,7 @@ fn nothing_is_told_while_the_device_is_locked_and_what_came_is_told_after() {
     app.sent.get_mut("bob").unwrap().clear();
     app.connects("bob", ACT, 2);
     app.mira_writes("bob", 8);
-    assert_eq!(app.notice(), ["bob", "@mira wrote to you."]);
+    assert_eq!(app.notice(), ["bob", "@mira sent a message."]);
 }
 
 #[test]
@@ -498,5 +510,5 @@ fn a_person_turns_it_off_and_it_stays_so() {
     app.turns_telling();
     assert_eq!((app.icon, app.given), (1, 1));
     app.mira_writes("bob", 9);
-    assert_eq!(app.notice(), ["bob", "@mira wrote to you."]);
+    assert_eq!(app.notice(), ["bob", "@mira sent a message."]);
 }

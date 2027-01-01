@@ -55,12 +55,13 @@ const MOST: usize = 99;
 /// What a notice says. There is no other.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Told {
-    /// Somebody wrote in a thread that they share.
+    /// Somebody wrote in a thread that they share, which need not be to them.
     Wrote(Option<Name>),
     /// Somebody's Aqua did.
     AquaWrote(Option<Name>),
-    /// Somebody put a tile on the board of one.
+    /// Somebody put a tile on the canvas of one, or their Aqua did.
     Put(Option<Name>),
+    AquaPut(Option<Name>),
     /// Something is there in a thread of their own: their Aqua, or one of their
     /// crew, has done what was asked.
     Answer,
@@ -71,14 +72,13 @@ enum Told {
 impl Told {
     fn says(&self) -> String {
         match self {
-            Self::Wrote(Some(name)) => format!("@{name} wrote to you."),
-            Self::Wrote(None) => "Somebody wrote to you.".to_owned(),
-            Self::AquaWrote(Some(name)) => format!("@{name}’s Aqua wrote."),
-            Self::AquaWrote(None) => "Somebody’s Aqua wrote.".to_owned(),
-            Self::Put(Some(name)) => format!("@{name} put something on the board."),
-            Self::Put(None) => "Somebody put something on the board.".to_owned(),
-            Self::Answer => "There is an answer for you.".to_owned(),
-            Self::Several(threads) => format!("There is something new in {threads} threads."),
+            Self::Wrote(Some(name)) => format!("@{name} sent a message."),
+            Self::AquaWrote(Some(name)) => format!("@{name}’s Aqua sent a message."),
+            Self::Wrote(None) | Self::AquaWrote(None) | Self::Answer => "New message.".to_owned(),
+            Self::Put(Some(name)) => format!("@{name} put something on the canvas."),
+            Self::AquaPut(Some(name)) => format!("@{name}’s Aqua put something on the canvas."),
+            Self::Put(None) | Self::AquaPut(None) => "New on the canvas.".to_owned(),
+            Self::Several(threads) => format!("New in {threads} threads."),
         }
     }
 }
@@ -99,7 +99,8 @@ impl Last {
         let told: fn(_) -> _ = match (kind, whose) {
             ("message", "person") => Told::Wrote,
             ("tile", "person") => Told::Put,
-            ("message" | "tile", "aqua") => Told::AquaWrote,
+            ("message", "aqua") => Told::AquaWrote,
+            ("tile", "aqua") => Told::AquaPut,
             _ => return None,
         };
         let person = PersonId::parse(person.as_text()?).ok()?;
