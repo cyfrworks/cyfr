@@ -6,9 +6,14 @@
 // buttons stands here and nowhere else in the proof. Which of them are pressed,
 // and what is to come of it, is each step's.
 
+import assert from "node:assert/strict";
 import { basename } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { until } from "./waits.mjs";
+
+/** How long a press by a hand counts (`COUNTS` in `shell/src/presses.rs`), and a while more: one by none counts after that. */
+const SEEN_MS = 11_000;
 
 /** What a page or a card says by which it is known. */
 export const SAYS = {
@@ -25,6 +30,8 @@ export const SAYS = {
   first: "Add a CYFR",
   /** A line of the menu at the name of the home that is shown, which it has whatever homes there are. */
   another: "Add a CYFR…",
+  /** The page that lists them all. */
+  all: "Your CYFRs",
   /** What is at the head of the strip, by which its person goes to another. */
   named: (host) => `${host}, your CYFRs`,
   live: (host) => `Live · ${host}`,
@@ -85,6 +92,16 @@ export function pages(desk) {
       await desk.keys("Escape");
       await until("the menu's end", async () => !(await desk.shows()).includes(SAYS.another));
       await desk.sees("your CYFRs");
+    },
+    /** Has the name of the home at `host` pressed by no hand, a while after the last press by one, and comes to the list of them all, where no menu is. */
+    async comesToAll(host) {
+      await sleep(SEEN_MS);
+      await desk.acts("button", SAYS.named(host));
+      await desk.sees(SAYS.all);
+      assert.ok(!(await desk.shows()).includes(SAYS.another), "a menu came for a press that nobody saw");
+      await desk.picture("all-homes");
+      await presses("Close");
+      await until("the list's end", async () => !(await desk.shows()).includes(SAYS.all));
     },
     /** Adds their first home, for which the app asks as they have none. */
     addsFirst: adds,

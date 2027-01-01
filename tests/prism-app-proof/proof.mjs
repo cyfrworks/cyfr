@@ -199,6 +199,8 @@ async function slice() {
   await desk.sees(SAYS.another);
   await desk.picture("the-menu-at-the-name");
   await app.leavesMenu();
+  await app.comesToAll("home.test");
+  said("the name leads on by the pointer and by a key, and to the list of them all where a screen reader presses it");
   await app.adds("work.test", work.setup);
   assert.doesNotMatch(await desk.shows(), /Hello there|weather/, "nothing of the one home is at the other");
   await desk.picture("another-home");

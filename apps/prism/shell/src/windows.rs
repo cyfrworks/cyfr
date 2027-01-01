@@ -574,8 +574,8 @@ pub fn make<R: Resource>(
             focused(&its, label, *has);
         }
     });
-    // Where none is seen, no menu comes up at the name, and the program's own
-    // leads to the same.
+    // Where none is seen, the list of homes comes in the place of the menu at the
+    // name.
     if label == MAIN
         && let Err(why) = presses::sees(&window)
     {
