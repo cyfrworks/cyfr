@@ -709,6 +709,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   looks();
   whose();
   const header = el("header", {}, el("strong", {}, "CYFR"), status, signIn, signedIn, bar.element, aside);
+  // A press of the pointer on the line leaves the keyboard where it is: what it opens gives that back as it closes. What the bar asks may be marked, and copied.
+  header.addEventListener("mousedown", (event) => void (bar.element.contains(event.target as Node) || event.preventDefault()));
   new MutationObserver(() => asking.moves()).observe(header, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden"] });
   document.body.append(header, stage, forms.dialog, layer.dialog);
   const left = confirmations.returned();
