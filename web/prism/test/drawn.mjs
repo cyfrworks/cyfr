@@ -130,6 +130,15 @@ await proof(async (keep) => {
   };
   const [MOUSE, FINGER] = [["mousePressed", "mouseMoved", "mouseReleased"], ["touchStart", "touchMove", "touchEnd"]];
   await page.devtools("Emulation.setTouchEmulationEnabled", { enabled: true });
+  // Each frame says that it came 16 ms after the last: a computer that is slow while they turn it is shown a still picture, with Try again in the place of Everything.
+  await page.call(APP, () => {
+    const asks = requestAnimationFrame;
+    let [last, now] = [0, performance.now()];
+    globalThis.requestAnimationFrame = (then) => asks((at) => {
+      if (at !== last) [last, now] = [at, now + 16];
+      then(now);
+    });
+  });
   for (const [by, turns, presses] of [
     ["the mouse", async () => strokes(mouse, MOUSE, await middle(page, scene), 60), async () => strokes(mouse, MOUSE, await middle(page, everything), 0)],
     ["a finger", async () => strokes(finger, FINGER, await middle(page, scene), 60), async () => strokes(finger, FINGER, await middle(page, everything), 0)],
