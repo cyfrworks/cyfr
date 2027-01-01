@@ -425,7 +425,10 @@ export function workspace(transport: Transport): void {
 
   /** `thread` is open no more, if it is still: its person may be elsewhere by now. */
   function leaves(thread: string): void {
-    if (threadHere === thread) go({ page: "thread" });
+    if (threadHere !== thread) return;
+    // What they pressed for it may be gone by now, and the keyboard with it: nobody has gone elsewhere then.
+    const at = focused();
+    go({ page: "thread" }, at === null || at === document.body || main.contains(at));
   }
 
   /**

@@ -3678,3 +3678,21 @@ test("the keyboard stays in the list of threads as that is drawn anew: at Older,
   assert.equal(row("Garden") === undefined, true);
   assert.equal(isAt(rows().find((link) => link.getAttribute("aria-current") === "page")), true);
 });
+
+test("whoever puts the open thread away by the keyboard has it on the page that comes, and keeps it where they went meanwhile", async () => {
+  for (const isElsewhere of [false, true]) {
+    const on = await opened(1200, { ...inGarden(), "shared_thread.update": { updated: { thread: SHARED } } });
+    const main = on.body.classed("page")[0] as Page;
+    await composer(on).open("Garden");
+    const menu = on.body.classed("manage")[0] as Page;
+    menu.open = true;
+    const away = menu.button("Put away");
+    const title = on.body.classed("new-thread")[0]?.tagged("input")[0] as Page;
+    away.focus();
+    away.click();
+    if (isElsewhere) title.focus();
+    await on.turns();
+    assert.equal(on.heading(), "Today");
+    assert.equal((document.activeElement as unknown) === (isElsewhere ? title : main), true, `${isElsewhere}`);
+  }
+});
