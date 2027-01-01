@@ -30,11 +30,12 @@ use crate::wire::Raw;
 /// What a step is on the page, in an app that is `account`'s and has homes of
 /// `others` too or not. A failure is said by its name: the page has the words.
 fn page_of(step: Step, accounts: String, account: Option<&Account>, others: bool) -> SignInPage {
-    let account = account.map(AccountFace::from);
+    let face = account.map(AccountFace::from);
     match step {
         Step::Start => SignInPage::Start {
             accounts,
-            account,
+            taken: account.and_then(|it| it.taken).map(Into::into),
+            account: face,
             others,
         },
         Step::Waiting => SignInPage::Waiting { accounts },
@@ -62,7 +63,7 @@ fn page_of(step: Step, accounts: String, account: Option<&Account>, others: bool
                 Failure::NoBrowser => "no_browser",
             }
             .to_owned(),
-            account,
+            account: face,
             others,
         },
     }
@@ -283,7 +284,7 @@ impl Homes {
                         let shown = self.surface.finish(page, why, now.steady);
                         self.surfaced(shown, now, acts);
                     }
-                    let done = self.sign_in.check_anyway();
+                    let done = self.sign_in.check_to_forget();
                     return self.signed(done, now, acts);
                 }
                 let done = self.sign_in.removed();
@@ -420,7 +421,8 @@ impl Homes {
     }
 
     /// An account's log came, or it did not. One that lists this device no
-    /// more signs its person out, and is forgotten here.
+    /// more signs its person out. What was held back of a home until it was read
+    /// is said then.
     pub fn account_read(
         &mut self,
         account: &Identifier,
@@ -435,6 +437,7 @@ impl Homes {
         }
         let mut acts = Vec::new();
         self.signed(done, now, &mut acts);
+        self.says_held_back(now, &mut acts);
         acts
     }
 

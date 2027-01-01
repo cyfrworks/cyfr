@@ -3130,7 +3130,7 @@ fn a_home_that_ends_the_device_is_left_and_the_account_asked() {
     app.done(acts);
     assert_eq!(app.did(), ["read"]);
     reads(&mut app, &log);
-    assert_eq!(app.did(), ["destroy 1"]);
+    assert_eq!(app.did(), ["remember false", "destroy 1"]);
     assert_eq!(
         (app.left.as_slice(), app.holder.holds()),
         (&["bob".to_owned()][..], Holds::Nothing)
@@ -4126,6 +4126,7 @@ mod carried;
 mod confirming;
 mod leaving;
 mod news;
+mod replaced;
 mod ways;
 fn version(text: &str) -> Version {
     Version::parse(text).unwrap()

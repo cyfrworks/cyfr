@@ -419,6 +419,7 @@ pub fn following(holder: &Arc<FakeHolder>, signed_in: bool) -> SignIn {
         seq,
         head,
         signed_in,
+        taken: None,
     };
     SignIn::new(holder.clone(), directory(), Some(account))
 }
@@ -563,11 +564,22 @@ impl FakeLog {
     }
 
     fn append(&mut self, change: Change) {
+        self.append_at(1, change);
+    }
+
+    /// Every key of the account goes, by its recovery code, `at` that time.
+    pub fn replace(&mut self, at: u64) {
+        let recovery = vec![self.recovery.verifying_key().to_bytes()];
+        let keys = Vec::new();
+        self.append_at(at, Change::Recover { keys, recovery });
+    }
+
+    fn append_at(&mut self, at: u64, change: Change) {
         let kid = Digest::of(&self.recovery.verifying_key().to_bytes());
         let mut entry = Entry {
             prev: self.entries.last().map(Entry::hash),
             seq: self.entries.len() as u64,
-            at: 1,
+            at,
             signer: Signer::Recovery(kid),
             change,
             signature: None,

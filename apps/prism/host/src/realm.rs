@@ -34,6 +34,7 @@ use zeroize::Zeroizing;
 use self::account::Trial;
 use self::adding::Adding;
 use self::confirming::Confirming;
+use self::held_back::{HeldBack, Silence};
 use self::ways::Drawn;
 use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
@@ -446,9 +447,10 @@ struct Enrolled {
     /// How long what is owed waits before it is made again, and until when.
     wait: Retry,
     due: Option<Steady>,
-    /// Since when it has not answered and until when nothing is said of that,
-    /// and what is said then.
-    unanswered: Option<(Steady, Note)>,
+    /// It has not answered, where it is there to.
+    silence: Option<Silence>,
+    /// What came of it since the account began to be read for that.
+    held_back: Vec<HeldBack>,
 }
 
 impl Enrolled {
@@ -912,7 +914,8 @@ impl Homes {
             over: BTreeMap::new(),
             wait: Retry::default(),
             due: None,
-            unanswered: None,
+            silence: None,
+            held_back: Vec::new(),
         });
         Ok(())
     }
@@ -3120,7 +3123,7 @@ impl Homes {
             .chain(self.trial.again)
             .chain(self.newer_is_due().then_some(now.steady))
             .chain(self.unkept)
-            .chain(self.unanswered_is_due())
+            .chain(self.silence_is_due())
             .chain(self.confirming_is_due())
             .min()
     }
@@ -3288,6 +3291,7 @@ mod adding;
 mod choosing;
 mod confirming;
 mod door;
+mod held_back;
 mod leaving;
 mod news;
 #[cfg(test)]

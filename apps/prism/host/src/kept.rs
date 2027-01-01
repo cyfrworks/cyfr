@@ -7,9 +7,11 @@
 //!
 //! Each home is kept with the account it was added under. Whoever signs out
 //! sees none of theirs and finds them again, and another account begins with
-//! none. An account goes with all that is kept of it once its log lists the
-//! device no more, or its person says so. What a home calls this device is kept with the key it was given to:
-//! by another key the device is a new one there.
+//! none. An account goes with all that is kept of it where its person says so, and
+//! with nothing else: one whose log lists the device no more is signed out, and
+//! its homes are there once they sign in to it again. What a home calls this
+//! device is kept with the key it was given to: by another key the device is a new
+//! one there.
 //!
 //! A home that has let the device in is kept with its own key, by which it is
 //! known from then on (`whose`). One without that is a new one still: what such
@@ -103,6 +105,18 @@ impl KeptHome {
     fn client_by(&self, key: Option<Digest>) -> Option<&Id> {
         let client = self.client.as_ref().filter(|_| self.home_key.is_some())?;
         (key == Some(client.key)).then_some(&client.id)
+    }
+
+    /// The home lets the device of `key` in no more. What it called one by another
+    /// key stands until it has let this one in.
+    pub fn lets_out(&mut self, key: Option<Digest>) {
+        self.client.take_if(|it| Some(it.key) == key);
+    }
+
+    /// Whether the home knew this device by another key than `key` last.
+    pub fn had_another_key(&self, key: Option<Digest>) -> bool {
+        let client = self.client.as_ref();
+        client.is_some_and(|it| Some(it.key) != key)
     }
 
     /// What is known of the home, for the device of `key`.

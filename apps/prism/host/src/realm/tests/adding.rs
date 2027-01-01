@@ -118,7 +118,7 @@ impl App {
 
     /// The person begins on the page by `act`, and signs in to the account of
     /// `log` in their browser, whose passkey signs for the key that is offered.
-    fn signs_in(&mut self, act: &str, log: &mut FakeLog, handle: &str) {
+    pub(super) fn signs_in(&mut self, act: &str, log: &mut FakeLog, handle: &str) {
         log.passkey();
         self.submits(&json!({"page": "sign_in", "act": {act: {}}}));
         let id = self.homes.sign_in.attempt().unwrap();
@@ -1069,26 +1069,6 @@ fn a_key_is_tried_once_the_device_is_unlocked() {
 }
 
 #[test]
-fn a_device_that_its_account_lists_no_more_keeps_nothing() {
-    let mut app = App::asks_to_add(Lets::In);
-    app.homes.kept.account = app.homes.sign_in.account().cloned();
-    app.adds(CAROL);
-    let log = FakeLog::new(1);
-    let read = Directory::Answered {
-        log: log.values(),
-        handle: Called::Held("alice".to_owned()),
-    };
-    let mut acts = Vec::new();
-    let now = app.now();
-    app.homes.check_account(now, &mut acts);
-    acts.extend(app.homes.account_read(&log.account(), &read, now));
-    app.done(acts);
-    assert_eq!(app.shown["page"]["page"], "sign_in");
-    assert_eq!(app.keeps(), []);
-    assert_eq!(app.kept.unwrap().account, None);
-}
-
-#[test]
 fn a_home_is_renamed_and_removed_from_the_list() {
     let mut app = App::asks_to_add(Lets::Wait);
     app.adds(CAROL);
@@ -1315,7 +1295,7 @@ fn no_home_is_told_of_another() {
 pub(super) const LINK: &str =
     "cyfr://link/1/4000/tcAbc/4cYxIsPrNWbu9FMUcDIval1FNltOfla7XQgPuc01Uys";
 /// Where it leads, by the word of `cyfr-dial`.
-const LINKED: &str = "http://h-g4hdczs3qsndbmrid2bgpe6mfp.localhost:4000";
+pub(super) const LINKED: &str = "http://h-g4hdczs3qsndbmrid2bgpe6mfp.localhost:4000";
 
 impl App {
     /// The list is open, and a home stands behind a link.
@@ -1519,6 +1499,7 @@ fn a_home_by_a_link_that_lets_the_device_go_is_told_of_in_its_words() {
     app.is_led(Ok(()));
     assert_eq!(app.goes_on(), LINKED);
     app.is_put_out(&Home::parse(LINKED).unwrap());
+    app.is_answered(&Directory::Unreachable);
     let row = app.row(LINKED);
     let code = shown_code(&app.holder.key().kid());
     let says = json!({"refused": {"says": "This CYFR lets nobody in.", "code": code}});
@@ -1539,6 +1520,7 @@ fn a_home_by_a_link_that_lets_nobody_in_is_said_to_be_one() {
     };
     let acts = app.homes.closed(&home, socket, Some(&why), now);
     app.done(acts);
+    app.is_answered(&Directory::Unreachable);
     assert_eq!(
         (app.came_of(), app.homes.at(&home)),
         ("refused".to_owned(), None)
@@ -1613,6 +1595,7 @@ fn a_relay_that_goes_away_is_told_from_a_home_that_falls_silent() {
         for _ in 0..40 {
             app.pass(1_000);
         }
+        app.is_answered(&Directory::Unreachable);
         let row = app.row_of(LINKED);
         assert!(row["note"].get(says).is_some(), "{says}: {row}");
     }

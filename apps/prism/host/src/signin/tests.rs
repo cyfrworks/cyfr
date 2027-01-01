@@ -881,7 +881,12 @@ fn a_log_that_lists_the_device_no_more_signs_its_person_out() {
     device.log.remove(known.kid());
     device.sign_in.check();
     let acts = device.read(1);
-    assert_eq!(acts, [Act::Forget, Act::Show(Step::Start)]);
+    let account = device.sign_in.account().cloned().unwrap();
+    let (how, at) = (How::Removed, 1);
+    assert_eq!(account.taken, Some(Taken { how, at }));
+    assert_eq!((account.seq, account.head), device.log.head());
+    let says = [Act::Forget, Act::Remember(account), Act::Show(Step::Start)];
+    assert_eq!(acts, says);
     assert!(!device.sign_in.is_signed_in());
     assert_eq!(device.holder.holds(), Holds::Nothing);
 
@@ -903,17 +908,17 @@ fn a_log_is_read_for_whoever_presses_for_it_and_holds_up_no_sign_in() {
     for mut device in [Device::signed_out(), shut()] {
         let known = device.holder.key().kid();
         let reads = [Act::Read(device.log.account())];
-        assert_eq!(device.sign_in.check_anyway(), reads);
+        assert_eq!(device.sign_in.check_to_forget(), reads);
         assert!(device.read(1).is_empty() && !device.sign_in.is_signed_in());
         device.log.remove(known);
-        assert_eq!(device.sign_in.check_anyway(), reads);
+        assert_eq!(device.sign_in.check_to_forget(), reads);
         assert_eq!(device.read(1), [Act::Forget, Act::Show(Step::Start)]);
         assert_eq!(device.sign_in.account(), None);
     }
     // One that does not answer is asked again, and a sign-in goes before it.
     for begins in [SignIn::start, SignIn::start_another] {
         let mut device = Device::signed_out();
-        device.sign_in.check_anyway();
+        device.sign_in.check_to_forget();
         let (account, nothing) = (device.log.account(), Directory::Unreachable);
         assert!(device.sign_in.read(&account, &nothing, 1).is_empty());
         assert!(device.sign_in.due().is_some());
@@ -1240,4 +1245,65 @@ fn a_key_store_that_is_locked_is_said() {
     device.holder.lock(true);
     assert_eq!(shown(&device.read(2)), locked.as_ref());
     assert!(!device.sign_in.is_signed_in());
+}
+
+/// How the key came off the account is what its log says last of that: whoever
+/// replaced everything may have taken it off before.
+#[test]
+fn an_account_says_how_it_came_to_list_a_key_no_more() {
+    type Changes = fn(&mut FakeLog, PublicKey);
+    let (ours, other) = (PublicKey([7; 32]), PublicKey([8; 32]));
+    let taken = |how, at| Some(Taken { how, at });
+    let rows: [(Changes, Option<Taken>); 7] = [
+        (|_, _| {}, None),
+        (|log, ours| log.add(ours), None),
+        (|log, _| log.replace(5), None),
+        (
+            |log, ours| {
+                log.add(ours);
+                log.remove(ours.kid());
+            },
+            taken(How::Removed, 1),
+        ),
+        (
+            |log, ours| {
+                log.add(ours);
+                log.replace(5);
+                log.replace(9);
+            },
+            taken(How::Replaced, 9),
+        ),
+        (
+            |log, ours| {
+                log.add(ours);
+                log.remove(ours.kid());
+                log.replace(5);
+            },
+            taken(How::Replaced, 5),
+        ),
+        (
+            |log, ours| {
+                log.add(ours);
+                log.replace(5);
+                log.add(ours);
+            },
+            None,
+        ),
+    ];
+    for (at, (changes, says)) in rows.into_iter().enumerate() {
+        let mut log = FakeLog::new(1);
+        log.add(other);
+        changes(&mut log, ours);
+        assert_eq!(Taken::by(&log.values(), &ours.kid()), says, "{at}");
+    }
+}
+
+/// It is there at the next start, and reads back as it was.
+#[test]
+fn how_a_key_came_off_its_account_is_kept_with_that() {
+    for how in [How::Replaced, How::Removed] {
+        let mut account = Device::signed_out().sign_in.account.unwrap();
+        account.taken = Some(Taken { how, at: 9 });
+        assert_eq!(Account::read(&account.to_json()).unwrap(), account);
+    }
 }
