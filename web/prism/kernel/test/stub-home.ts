@@ -825,6 +825,16 @@ export async function stubHome(options: Options): Promise<StubHome> {
     const by = member ? { member } : {};
     turn = mine;
     say({ turn: { id: mine.id, state: "working", ...by } }, of);
+    // An Aqua that uses a program is answered by that, as it stands now: one that is not there or not signed in answers nobody, and the turn says which.
+    const program: string | undefined = programs && !member ? thinks?.brain?.program?.name : undefined;
+    if (programs && program !== undefined) {
+      const stands = programs.standsOf(program);
+      const why = !stands ? "program_missing" : stands.is !== "available" ? "program_not_ready" : stands.account?.is === "signed_out" ? "program_signed_out" : undefined;
+      turn = undefined;
+      if (why) return void say({ turn: { id: mine.id, state: "failed", why, program, ...by } }, of);
+      say({ message: { at: Date.now(), author: { aqua: ME }, body: `You said: ${body}`, id: id("msg") } }, of);
+      return void say({ turn: { id: mine.id, state: "answered", ...by } }, of);
+    }
     if (options.unused) {
       turn = undefined;
       return void say({ turn: { id: mine.id, state: "failed", why: "key_missing", ...by } }, of);

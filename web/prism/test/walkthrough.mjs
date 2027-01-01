@@ -254,7 +254,7 @@ await proof(async (keep) => {
         // Started again on a home that answers late: nothing is said of them before it is read how their Aqua stands, and the key that was pressed is busy until then.
         await page.call(APP, () => document.querySelector(".thread-head .help summary").click());
         await page.waitFor(APP, "Show me around", () => [...document.querySelectorAll(".help button")].some((made) => made.textContent === "Show me around" && made.checkVisibility()));
-        home.late = 500;
+        home.late = 800;
         await page.call(APP, () => {
           // Every sentence that a box was drawn with, from the press on.
           globalThis.drawn = [];
@@ -270,11 +270,17 @@ await proof(async (keep) => {
         await page.waitFor(APP, "the key busy", () => document.querySelector(".help button[aria-busy=true]") !== null);
         is = await at();
         assert.deepEqual([is.hidden, is.busy, is.help], [true, ["Show me around"], true]);
+        // After a second it is said why, where the step will stand: with no key, and the keyboard where it was.
+        await page.waitFor(APP, "why it waits", () => !document.querySelector(".walkthrough-drawn").hidden && document.querySelector(".walkthrough-box p").textContent === "Checking how your Aqua is set up…");
+        is = await at();
+        assert.deepEqual([is.title, is.said, is.busy, is.keyboard, await page.call(APP, () => document.querySelector(".walkthrough-box footer").hidden)], ["Show me around", "Show me around. Checking how your Aqua is set up…", ["Show me around"], "elsewhere", true]);
+        assert.ok(is.frame && within(is.frame, is.view) && Math.round(is.view.bottom - is.frame.bottom) === 16, "at the foot of the screen");
+        await shoot("waits");
         is = await comes(`1 of ${of}`, FIRST[1]);
         home.late = 0;
         assert.deepEqual([is.words, is.keyboard, is.help, is.busy], [way.first, "Next", false, []]);
-        assert.deepEqual(await page.call(APP, () => globalThis.drawn), [way.first], "no other sentence was drawn meanwhile");
-        step("on a home that answers late, the key that starts it again is busy until it is read whom the steps are said to, and nothing else is said first");
+        assert.deepEqual(await page.call(APP, () => globalThis.drawn), ["Checking how your Aqua is set up…", way.first], "nothing was said of its reader before it was read");
+        step("on a home that answers late, the key that starts it again is busy until it is read whom the steps are said to: after a second it is said why, and nothing of its reader before that is known");
       }
       await page.close();
       await home.close();
@@ -307,7 +313,7 @@ await proof(async (keep) => {
       }
     };
     // Their thread has the way to its canvas, so there is a step for that too.
-    const steps = [FIRST, THREADS, CANVAS, PAGES, SECURITY, ["Your Aqua is set up", ["#aqua-ready"]]];
+    const steps = [FIRST, THREADS, CANVAS, PAGES, SECURITY, ["Your Aqua is set up", ["#aqua-connect"]]];
     await shown("1 of 6");
     await sleep(300);
     let is = await page.call(APP, stands, FIRST[1]);
@@ -322,7 +328,7 @@ await proof(async (keep) => {
       assert.deepEqual([is.title, is.target !== null && is.ring !== null], [title, true], `step ${nth + 1}`);
       await shoot(`${nth + 1}`);
     }
-    assert.deepEqual([is.words, is.keys, is.keyboard, is.help], ["Look here if it ever doesn’t answer. Write to it in Today.", ["Back", "Done"], "Done", false]);
+    assert.deepEqual([is.words, is.keys, is.keyboard, is.help], ["Change what it uses here, and look here if it ever doesn’t answer. Write to it in Today.", ["Back", "Done"], "Done", false]);
     // Begun anew over “done”, which their file said, and each step kept once from there.
     assert.deepEqual(home.heard.map((text) => JSON.parse(text)).filter(({ t, op }) => t === "call" && op === "file.write").map(({ args }) => JSON.parse(args.content.text).around), [0, 1, 2, 3, 5, 6]);
     step("one whose Aqua is set up is told so, and has a step for the canvas of a thread that has one");

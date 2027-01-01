@@ -119,7 +119,7 @@ CYFR does not bundle a free model; Aqua calls a model provider or coding program
 
 CYFR asks you to sign for what you add: in a browser with your passkey, and you come back to the same page; in the app as you unlock your computer.
 
-The word at the top of that page then says **Ready**, and **Ask Aqua** takes you to **Today**. With a key, a card asks the first time whether it may be used. With **Always allow** you are not asked again for that use. A program that can't tell whether it is signed in says **Sign-in unconfirmed**: your Aqua's first answer shows it.
+The word at the top of that page then says **Ready**, and **Ask Aqua** takes you to **Today**. What your Aqua uses stays at the top of the page: choose another program, key or model there at any time and press **Save**. Under it the page says how that one stands, with **Sign in**, **Update** or **Install** beside it when it needs one of them. With a key, a card asks the first time whether it may be used. With **Always allow** you are not asked again for that use. A program that can't tell whether it is signed in says **Sign-in unconfirmed**: your Aqua's first answer shows it.
 
 **With an OpenRouter key,** type the model's full ID under **Model**. [OpenRouter's free models](https://openrouter.ai/models?max_price=0) end in `:free`.
 

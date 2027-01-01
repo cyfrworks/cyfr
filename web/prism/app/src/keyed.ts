@@ -2,9 +2,10 @@
 // Copyright 2026 CYFR Works Inc.
 
 // Whether a key here goes where an Aqua's model is asked, by what the
-// application reads of its person already: what the Aqua thinks with, where
+// application reads of its person already: what the Aqua uses, where
 // that is asked, their own credentials, and what is shared with them.
 
+import type { Brain } from "./gen/crew.ts";
 import type { Offered } from "./gen/share.ts";
 import { SERVICES, type Service } from "./known.ts";
 import type { Ground } from "./parts.ts";
@@ -44,17 +45,27 @@ export function astray({ title, host }: Service, keys: readonly Key[]): Key[] {
   return keys.filter((key) => isMeant(key) && !SERVICES.some(({ host }) => goesThere([key], host)));
 }
 
+/** What `name` of the crew uses, the person's own Aqua where none is named: what their person chose, and what their release has. */
+export async function usedBy({ kernel }: Pick<Ground, "kernel">, name: string = SOUL): Promise<{ brain?: Brain; release?: Brain }> {
+  const { brain, release } = (await kernel.call("crew.inspect", { name })).crew.crew;
+  return { ...(brain && { brain }), ...(release.brain && { release: release.brain }) };
+}
+
 /** The program that the person's own Aqua uses, by its name, where it uses one. */
-export async function aquasProgram({ kernel }: Pick<Ground, "kernel">): Promise<string | undefined> {
-  const { crew } = (await kernel.call("crew.inspect", { name: SOUL })).crew;
-  const brain = crew.brain ?? crew.release.brain;
-  return brain && "program" in brain ? brain.program.name : undefined;
+export async function aquasProgram(ground: Pick<Ground, "kernel">): Promise<string | undefined> {
+  const { brain, release } = await usedBy(ground);
+  const uses = brain ?? release;
+  return uses && "program" in uses ? uses.program.name : undefined;
 }
 
 /** How `name` of the crew, the person's own Aqua where none is named, stands with a key. Nothing where that cannot be read. */
-export async function keyed({ kernel }: Pick<Ground, "kernel">, name: string = SOUL): Promise<Keyed | undefined> {
-  const { crew } = (await kernel.call("crew.inspect", { name })).crew;
-  const brain = crew.brain ?? crew.release.brain;
+export async function keyed(ground: Pick<Ground, "kernel">, name: string = SOUL): Promise<Keyed | undefined> {
+  const { brain, release } = await usedBy(ground, name);
+  return keyedAs(ground, brain ?? release);
+}
+
+/** How whoever uses `brain` stands with a key. */
+export async function keyedAs({ kernel }: Pick<Ground, "kernel">, brain: Brain | undefined): Promise<Keyed | undefined> {
   if (!brain) return undefined;
   if ("program" in brain) return { program: brain.program.name };
   const answer = await kernel.call("entry.inspect", { entry: brain.model.reagent });

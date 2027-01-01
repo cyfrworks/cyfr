@@ -14,26 +14,40 @@ import { knownOf } from "../../shared/src/setups.ts";
 import { quoted } from "../../shared/src/names.ts";
 
 export type Tone = "good" | "warn" | "bad" | "wait";
-/** What each way of standing is called, and its tone. */
-const WORDS = {
-  asking: ["Checking…"],
-  installing: ["Installing…"],
-  missing: ["Not installed"],
-  blocked: ["Can’t run", "bad"],
-  outdated: ["Needs an update", "warn"],
-  unversioned: ["Can’t tell its version", "warn"],
-  no_answer: ["No answer", "warn"],
-  unsaid: ["Not known yet"],
-  signed_in: ["Ready", "good"],
-  key: ["Ready", "good"],
-  not_needed: ["Ready", "good"],
-  signed_out: ["Needs sign-in", "warn"],
-  unknown: ["Sign-in unconfirmed", "warn"],
+/** One way a program stands. */
+interface Way {
+  /** What it is called. */
+  says: string;
+  /** How that is coloured, which nothing is decided by. */
+  tone?: Tone;
+  /** It is installed, as far as it said: there is something to sign in to. */
+  isThere?: true;
+  /** Whether it answers whoever asks it: it does, it does not, or that is not known of one that stands so. */
+  answers?: boolean;
+  /** Its person has something to do about it, which they may have done elsewhere since: it is asked again soon. */
+  isUndone?: true;
+}
+/** Every way a program stands, and all that follows from each. */
+const WAYS = {
+  asking: { says: "Checking…" },
+  installing: { says: "Installing…", answers: false },
+  missing: { says: "Not installed", answers: false, isUndone: true },
+  blocked: { says: "Can’t run", tone: "bad", answers: false },
+  outdated: { says: "Needs an update", tone: "warn", answers: false, isUndone: true },
+  unversioned: { says: "Can’t tell its version", tone: "warn", isUndone: true },
+  no_answer: { says: "No answer", tone: "warn", isUndone: true },
+  unsaid: { says: "Not known yet", isThere: true, isUndone: true },
+  signed_in: { says: "Ready", tone: "good", isThere: true, answers: true },
+  key: { says: "Ready", tone: "good", isThere: true, answers: true },
+  not_needed: { says: "Ready", tone: "good", isThere: true, answers: true },
+  signed_out: { says: "Needs sign-in", tone: "warn", isThere: true, answers: false, isUndone: true },
+  unknown: { says: "Sign-in unconfirmed", tone: "warn", isThere: true, isUndone: true },
   // It cannot say whether it is signed in, and answered one of the crew as whom it is signed in now.
-  answered: ["Ready", "good"],
-  no_folder: ["Keeps no folder", "warn"],
-} as const satisfies Record<string, readonly [says: string, tone?: Tone]>;
-type State = keyof typeof WORDS;
+  answered: { says: "Ready", tone: "good", isThere: true, answers: true },
+  no_folder: { says: "Keeps no folder", tone: "warn", answers: false },
+} as const satisfies Record<string, Way>;
+export type State = keyof typeof WAYS;
+const wayOf = (state: State): Way => WAYS[state];
 
 /** How a program stands by its own word, or by the home's while it is installed. */
 export interface Stands {
@@ -148,10 +162,9 @@ export function after(is: Course, step: Step): Course {
 /** How long what a program said is taken for how it stands: a sign-in may end at its maker's at any time. What its person has still to do for it they may have done elsewhere since. */
 const KEPT_MS = 10 * 60_000;
 const UNDONE_MS = 30_000;
-const UNDONE: readonly State[] = ["missing", "outdated", "signed_out", "unknown", "no_answer", "unsaid", "unversioned"];
 /** Whether it is to be asked, as whoever looks at it at `now` would have it. */
 export const isStale = ({ stands, isAnswered, looks, acts, isOwed }: Course, now: number): boolean =>
-  looks === undefined && acts === undefined && !isOwed && (!stands || stands.state === "installing" || now - stands.at > (UNDONE.includes(stands.state) && !isAnswered ? UNDONE_MS : KEPT_MS));
+  looks === undefined && acts === undefined && !isOwed && (!stands || stands.state === "installing" || now - stands.at > (wayOf(stands.state).isUndone && !isAnswered ? UNDONE_MS : KEPT_MS));
 
 /** How a program stands, as a page says it. */
 export interface Standing extends Stands {
@@ -161,7 +174,7 @@ export interface Standing extends Stands {
 }
 /** How `program` stands by what is known of it. */
 export function standingOf(is: Course | undefined, { revision, folder }: Pick<Program, "revision" | "folder">): Standing {
-  if (!("kept" in folder)) return { state: "no_folder", isAsked: false, why: "Nothing can be installed and no sign-in is kept. Press Change to give it a folder." };
+  if (!("kept" in folder)) return { state: "no_folder", isAsked: false, why: "Nothing can be installed and no sign-in is kept. Give it a folder under Programs: press Change in its row." };
   // Of an older one than the page has nothing is known here.
   if (!is || is.revision < revision) return { state: "asking", isAsked: true };
   const { at: _, ...as } = is.stands ?? { at: 0, state: "asking" as const };
@@ -202,7 +215,7 @@ export function standsBy({ is, version, account, installs, updates }: Extract<Pr
     case "outdated":
       return { state: "outdated", ...of(updates) };
     case "blocked":
-      return { state: "blocked", version, why: "Empty its folder, then install it again." };
+      return { state: "blocked", version, why: "Empty its folder under Programs, in its row’s Settings, then install it again." };
     case "unknown":
       return { state: "unversioned", version };
     case "available":
@@ -210,15 +223,22 @@ export function standsBy({ is, version, account, installs, updates }: Extract<Pr
   }
 }
 
+/** The way `standing` is said to stand: one that is asked is said to be, and one that cannot say whether it is signed in, and answers either way, is ready. */
+const shownAs = ({ state, isAsked }: Pick<Standing, "state" | "isAsked">, { command }: Pick<Program, "command">): State =>
+  isAsked ? "asking" : state === "unknown" && knownOf(command)?.isFree ? "not_needed" : state;
 /** The word for how a program stands, and the plan where it names one. One that needs no sign-in says so. */
-export function says({ state, plan, isAsked }: Standing, program: Pick<Program, "command">): { word: string; tone?: Tone } {
-  // One that cannot say whether it is signed in, and answers either way, is ready.
-  const [word, tone] = WORDS[isAsked ? "asking" : state === "unknown" && knownOf(program.command)?.isFree ? "not_needed" : state] as readonly [string, Tone?];
+export function says(standing: Standing, program: Pick<Program, "command">): { word: string; tone?: Tone } {
+  const { says: word, tone } = wayOf(shownAs(standing, program));
+  const { state, plan, isAsked } = standing;
   const by = isAsked ? undefined : state === "signed_in" ? plan : state === "key" ? "your API key" : undefined;
   return { word: by ? `${word} · ${by}` : word, ...(tone && { tone }) };
 }
+/** Whether `program` answers as it stood when it was asked last: it does, it does not, or that is not known. */
+const answers = (standing: Standing, program: Pick<Program, "command">): boolean | undefined => wayOf(shownAs({ ...standing, isAsked: false }, program)).answers;
 /** Whether an Aqua is answered by a program that stands so, as far as the program said last. */
-export const isReady = (standing: Standing | undefined, program: Pick<Program, "command">) => standing !== undefined && says({ ...standing, isAsked: false }, program).tone === "good";
+export const isReady = (standing: Standing | undefined, program: Pick<Program, "command">) => standing !== undefined && answers(standing, program) === true;
+/** Whether a program that stands so is installed, as far as it said: there is something to sign in to. */
+export const isThere = (state: State): boolean => wayOf(state).isThere === true;
 
 /** What a person does next about a program: the one button of its row. */
 export type Act = "install" | "update" | "sign_in" | "ask" | "aqua";
@@ -245,31 +265,42 @@ export function nextOf({ state, isInstallable, came }: Standing, program: Pick<P
   }
 }
 
-/** Those at which a program answers nobody, whoever asks it. */
-const CANNOT: readonly State[] = ["missing", "blocked", "outdated", "signed_out", "installing", "no_folder"];
-/** How an Aqua stands: in a word, whether it has something to answer by, and whether it may be asked. Before that is known, nothing is said of it. */
+/**
+ * How an Aqua stands, which every page says in its own words:
+ * - `unread`: what it uses was not read yet, and nothing is said of it.
+ * - `unset`: it has nothing to answer by: no key goes to its model, or its program is not there.
+ * - `own`: its model is asked where nobody here knows, which its person set up themselves.
+ * - `ready`: a key goes to its model, or its program said that it answers.
+ * - `away`: no program runs on this CYFR now.
+ * - `asking`: its program is asked how it stands, and nothing is known of it yet.
+ * - `cannot`: its program answers nobody as it stands.
+ * - `unsure`: its program may answer, and cannot say.
+ */
+export type AquaIs = "unread" | "unset" | "own" | "ready" | "away" | "asking" | "cannot" | "unsure";
 export interface AquaStands {
+  is: AquaIs;
+  /** How what it uses stands in a word, and its tone: its program's own where it uses one. */
   word: string;
   tone?: Tone;
-  isSet?: boolean | undefined;
-  canAsk: boolean;
-  /** Nothing comes of asking it, by how its program stands now. */
-  cannot?: boolean;
 }
+/** Whether an Aqua that stands so has something to answer by, once that is known. */
+export const isSet = (is: AquaIs): boolean | undefined => (is === "unread" ? undefined : is !== "unset");
+/** Whether something may come of asking an Aqua that stands so. */
+export const mayAnswer = (is: AquaIs): boolean => is === "ready" || is === "own" || is === "unsure";
 /**
  * How an Aqua stands by what it `uses`, which is nothing before that was read: a model by a key, a model that is asked where
  * nobody here knows, which its person set up themselves (`undefined`), or a program, which is there and `stands` so.
  */
 export function aquaStands(uses: { is: Keyed | undefined } | undefined, program: Program | undefined, stands: Standing | undefined): AquaStands {
-  const no = { word: "Not set up", isSet: false, canAsk: false };
-  if (!uses) return { word: "", canAsk: false };
+  const no: AquaStands = { is: "unset", word: "Not set up" };
+  if (!uses) return { is: "unread", word: "" };
   const { is } = uses;
-  if (!is) return { word: "", isSet: true, canAsk: true };
-  if (!("program" in is)) return is.fits ? { word: "Ready", tone: "good", isSet: true, canAsk: true } : no;
+  if (!is) return { is: "own", word: "" };
+  if (!("program" in is)) return is.fits ? { is: "ready", word: "Ready", tone: "good" } : no;
   if (!program) return no;
-  // No program runs here now.
-  if (!stands) return { word: "Not ready", tone: "warn", isSet: true, canAsk: false };
-  const ready = isReady(stands, program);
+  if (!stands) return { is: "away", word: "Not ready", tone: "warn" };
+  const can = answers(stands, program);
   const { word, tone } = says(stands, program);
-  return { word: ready && !stands.isAsked ? "Ready" : word, ...(tone && { tone }), isSet: true, canAsk: ready || stands.state === "unknown", cannot: CANNOT.includes(stands.state) };
+  // That it is ready is said of the Aqua, whatever plan its program is signed in with.
+  return { is: stands.state === "asking" ? "asking" : can === undefined ? "unsure" : can ? "ready" : "cannot", word: can && !stands.isAsked ? "Ready" : word, ...(tone && { tone }) };
 }

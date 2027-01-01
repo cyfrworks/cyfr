@@ -13,7 +13,7 @@ import { addsKnown, isAquas, thereOf, titleOf } from "./known.ts";
 import { type Ground, type Page, turns } from "./parts.ts";
 import { type Watched, closes as closesSession, watched } from "./session.ts";
 import { uses } from "./settings/aqua.ts";
-import { isReady, nextOf, says } from "./standing.ts";
+import { isReady, isThere as installed, nextOf, says } from "./standing.ts";
 import { AWAY } from "./standing-view.ts";
 import { standingsOf } from "./standings.ts";
 import { sizeIn } from "./terminal.ts";
@@ -94,9 +94,6 @@ export function setups(ground: Ground, page: Page, on: Opener): Setups {
     },
   };
 }
-
-/** How a program stands that is not there to sign in to, or may not be. */
-const NOT_THERE = ["asking", "installing", "missing", "blocked", "outdated", "no_folder", "no_answer", "unversioned"];
 
 function setsUp(ground: Ground, page: Page, of: Sets, { changed, keys, at: goesTo }: Opener, begins: Begins | undefined): Open {
   const { kernel } = ground;
@@ -256,7 +253,7 @@ function setsUp(ground: Ground, page: Page, of: Sets, { changed, keys, at: goesT
     const is = program && standings.of(program);
     const { state, came, isAsked = false } = is ?? {};
     const next = is && program ? nextOf(is, program, false) : undefined;
-    const isThere = state !== undefined && !NOT_THERE.includes(state);
+    const isThere = state !== undefined && installed(state);
     const isDone = isThere && program !== undefined && isReady(is, program);
 
     const word = doing === "adding" ? "Waiting for you to confirm it" : !is ? "" : isThere ? (is.version ? `Version ${is.version}` : "Installed") : says(is, program as Program).word;
@@ -291,7 +288,8 @@ function setsUp(ground: Ground, page: Page, of: Sets, { changed, keys, at: goesT
 
     const isAtTerminal = at !== undefined;
     name.textContent = at?.isToSignIn ? `Sign in to ${title}` : isAtTerminal ? `${title}’s own terminal` : `Set up ${title}`;
-    about.textContent = at?.isToSignIn ? "Sign in here. Close this when you are finished." : isAtTerminal ? "It keeps running when you close this. You find it under Programs." : "You can close this and come back.";
+    // What its sign-in asks first is said where nothing there says which answer is whose.
+    about.textContent = at?.isToSignIn ? ["Sign in here. Close this when you are finished.", known?.signIn].filter(Boolean).join(" ") : isAtTerminal ? "It keeps running when you close this. You find it under Programs." : "You can close this and come back.";
     steps.hidden = isAtTerminal;
     terminal.hidden = !isAtTerminal;
     others.hidden = isAtTerminal;

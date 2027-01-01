@@ -7,11 +7,10 @@ import { words } from "../catalog.ts";
 import { button, el, focuses, sure } from "../dom.ts";
 import { face, wears } from "../faces.ts";
 import type { Brain, Member, Whole } from "../gen/crew.ts";
-import { Choices, type Control, type Field, type Ground, Missing, type Page, type There, facts, part, pill, row, untilCancelled, when } from "../parts.ts";
-import { programChoices } from "../programs.ts";
+import { type Control, type Field, type Ground, type Page, type There, facts, part, pill, row, untilCancelled, when } from "../parts.ts";
 import { titleOf } from "../known.ts";
-import { reagentAt } from "../starting.ts";
 import { byWords } from "../../../shared/src/lists.ts";
+import { AS_IT_COMES, type Chooser, type Offers, chooser, offering, thinksWith } from "./chooser.ts";
 import { connects } from "./connects.ts";
 import { wardrobe } from "./wardrobe.ts";
 
@@ -24,10 +23,6 @@ const RULES = "rules";
 /** What one of the crew is called, as a sentence begins and in the midst of one: the person's Aqua itself is theirs by no name. */
 const who = (name: string): string => (name === SOUL ? "Your Aqua" : name);
 const whom = (name: string): string => (name === SOUL ? "your Aqua" : name);
-/** What stands in the place of what nobody chose. */
-const AS_IT_COMES = "CYFR’s default";
-
-const thinksWith = (brain: Brain, titles?: Map<string, string>) => ("model" in brain ? `${brain.model.model}, through ${brain.model.reagent}` : (titles?.get(brain.program.name) ?? `the program ${brain.program.name}`));
 /** A program's own word for an effort or an access, as one would say it: the programs name theirs, and CYFR keeps no list of them. */
 const plain = (word: string) => (word === "xhigh" ? "extra high" : word.replaceAll(/[-_]/g, " "));
 /** The same, with all that was chosen of a program. */
@@ -43,12 +38,9 @@ const told = ({ name, text, tools, brain, retired }: Whole): [label: string, val
   return name === RULES ? [said] : [said, [labels.tools ?? "", tools?.join(", ") ?? AS_IT_COMES], [labels.brain ?? "", brain ? thinksWhole(brain) : AS_IT_COMES], [labels.retired ?? "", retired ? "Yes" : "No"]];
 };
 
-/** How a service of its person's own is asked, by the one reagent that asks as it does. */
-const ELSEWHERE = "To use another service that works like OpenAI, set its address in the defaults of r:local.openai under Entries, and add a key for it under Credentials.";
-
 /** What comes of a change, as it is said before it is made. */
 const COMES = {
-  aqua: "This applies from your next message. What you leave as CYFR’s default follows each new release. Another program starts with its own model, effort and access.",
+  aqua: "This applies from your next message. What you leave as CYFR’s default follows each new release.",
   rules: "Your whole crew goes by this from your next message. Left as CYFR’s default, it follows each new release.",
   member: "This applies from your next message. Someone who is retired finishes what they are doing and starts nothing new: your Aqua answers in their threads from then on. Another program starts with its own model, effort and access.",
 };
@@ -74,37 +66,27 @@ function whose(name: string, label: string, own: string, held: { label: string; 
   return { name, label, make };
 }
 
-/** What someone thinks with, field by field. The reagent and the program are chosen from what there is. `named` is told that its person wrote which model. */
-const thinking = (ground: Ground, release: string, brain?: Brain, named?: () => void): Field[] => {
-  const programs = new Choices("You have no program for this yet");
-  void programs.offer(() => programChoices(ground, "brain"));
-  return [
-    { name: "thinks", kind: "choice", label: words("crew.set").labels.brain ?? "", options: [["release", release], ["model", "A model"], ["program", "A program of yours"]], value: !brain ? "release" : "model" in brain ? "model" : "program" },
-    { name: "reagent", label: "For a model: its reagent", optional: true, about: ELSEWHERE, make: reagentAt(ground, brain && "model" in brain ? brain.model.reagent : undefined) },
-    { name: "model", label: "Which model", optional: true, like: "gpt-5.2", ...(named && { wrote: named }), ...(brain ? { value: ("model" in brain ? brain.model.model : brain.program.model) ?? "" } : {}) },
-    { name: "program", label: "For a program: its name", optional: true, kind: "pick", choices: programs, ...(brain && "program" in brain ? { value: brain.program.name } : {}) },
-  ];
-};
-/** What was filled in of a brain, and whether its person wrote which model, or left the one that stood there. None is what CYFR comes with. What was filled in for another than the one that is chosen is asked about, and never dropped. */
-function chosen({ thinks, reagent, model, program }: Record<string, any>, isWritten = true, was?: Brain, now = was): { brain?: Brain } {
-  const [wasModel, wasProgram] = [was && "model" in was ? was.model : undefined, was && "program" in was ? was.program : undefined];
-  if (thinks === "release") {
-    if (was === undefined && (reagent || model || program)) throw new Missing("Choose a model or a program of yours, or clear the fields below.");
-    return {};
-  }
-  if (thinks === "model") {
-    if (!(reagent && model)) throw new Missing("Enter the model and choose its reagent.");
-    if (program && program !== wasProgram?.name) throw new Missing("You named a program but chose a model. Choose the program, or clear its name.");
-    return { brain: { model: { reagent, model } } };
-  }
-  if (!program) throw new Missing("Choose the program.");
-  if (reagent && reagent !== wasModel?.reagent) throw new Missing("You named a reagent but chose a program. Choose the model, or clear the reagent.");
-  // How hard a program thinks and what it may do go with that program, and no form asks for them: they are as they stand `now`.
-  const { effort, access } = (now && "program" in now && now.program.name === program ? now.program : undefined) ?? { effort: undefined, access: undefined };
-  // The model that stands there still, and that nobody wrote, is that of what was chosen before, and goes with it.
-  const its = wasProgram?.name === program || isWritten ? model : undefined;
-  return { brain: { program: { name: program, ...(its ? { model: its } : {}), ...(effort ? { effort } : {}), ...(access ? { access } : {}) } } };
+/** How a service of its person's own is asked, by the one reagent that asks as it does. */
+const ELSEWHERE = "To use another service that works like OpenAI, set its address in the defaults of r:local.openai under Entries, and add a key for it under Credentials.";
+
+/** What was `chosen` here, as it is sent over one who uses `now`: another model of the program that they use still is of that program as it is by now, with how hard it thinks and what it may do. */
+function asNow(chosen: Brain | undefined, now: Brain | undefined): Brain | undefined {
+  if (!chosen || !("program" in chosen) || !now || !("program" in now) || now.program.name !== chosen.program.name) return chosen;
+  const { name, effort, access } = now.program;
+  return { program: { name, ...(chosen.program.model && { model: chosen.program.model }), ...(effort && { effort }), ...(access && { access }) } };
 }
+
+/** The choice of what one of the crew uses, as a form has it: the one that a person's Aqua has on its own page. `made` is told of each that is made. */
+const using = (ground: Ground, offers: Offers, is: { brain?: Brain | undefined; release?: Brain | undefined }, made: (one: Chooser) => void): Field => ({
+  name: "brain",
+  label: words("crew.set").labels.brain ?? "",
+  about: ELSEWHERE,
+  make: () => {
+    const one = chooser(ground, offers, { ...is, label: "Uses" });
+    made(one);
+    return one;
+  },
+});
 
 export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false): () => void {
   const { kernel } = ground;
@@ -125,6 +107,8 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false
       },
     };
   };
+  /** What there is to choose from for whoever of the crew, as the part that leads the page reads it. */
+  const offers = offering();
   const changing = el("div", { class: "setting-detail" });
   /** Which was asked for last: one that is read later than that opens nothing. */
   let opening = 0;
@@ -141,16 +125,19 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false
     const tools = (one.tools ?? release.tools ?? []).join(", ");
     /** What was asked for here is through. Another may be open in its place by now, with what was typed in it. */
     const done = () => {
+      for (const one of choosers) one.end();
       if (editor.isConnected) changing.replaceChildren();
       again();
     };
-    /** Its person wrote which model, if only the same one again. */
-    let isModelWritten = false;
+    /** The choices of what they use that this form made: none is told of anything once it is closed. */
+    const choosers: Chooser[] = [];
     const form = page.form(
       "crew.set",
       [
         release.text === undefined ? { name: "text", kind: "long", value: text } : whose("text", labels.text ?? "", "My own words", { label: labels.text ?? "", long: true, value: text, isOwn: one.text !== undefined }),
-        ...(isMember ? [...thinking(ground, `${AS_IT_COMES}: ${release.brain ? thinksWith(release.brain) : ""}`, brain, () => void (isModelWritten = true)), whose("tools", "What it may use", "Only these", { label: labels.tools ?? "", value: tools, isOwn: one.tools !== undefined })] : []),
+        // What the person's Aqua uses is chosen on its page, where it stays.
+        ...(isMember && name !== SOUL ? [using(ground, offers, { brain, release: release.brain }, (made) => void choosers.push(made))] : []),
+        ...(isMember ? [whose("tools", "What it may use", "Only these", { label: labels.tools ?? "", value: tools, isOwn: one.tools !== undefined })] : []),
         // The person's Aqua itself stays.
         ...(isMember && name !== SOUL ? [{ name: "retired", kind: "check" as const, value: one.retired }] : []),
       ],
@@ -159,9 +146,10 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false
         const typed = isMember && filled.tools !== null ? byWords.read(filled.tools) : undefined;
         const words = filled.text === (one.text ?? null) ? now.text : (filled.text ?? undefined);
         const uses = typed?.join() === one.tools?.join() ? now.tools : typed;
-        const chose = isMember ? chosen(filled, isModelWritten, brain).brain : undefined;
-        const isLeft = (chose && thinksWhole(chose)) === (brain && thinksWhole(brain));
-        const thinks = isLeft ? now.brain : chosen(filled, isModelWritten, brain, now.brain).brain;
+        // What they use is as it is `now` where nobody chose another here, and for the person's Aqua, whose form has no such choice.
+        const chose: Brain | undefined = filled.brain ?? undefined;
+        const isLeft = !("brain" in filled) || (chose && thinksWhole(chose)) === (brain && thinksWhole(brain));
+        const thinks = isLeft ? now.brain : asNow(chose, now.brain);
         const retired = (filled.retired ?? false) === one.retired ? now.retired : filled.retired;
         return {
           name,
@@ -227,7 +215,10 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false
     };
     beside.replaceChildren(...ships(one));
     changing.replaceChildren(editor);
-    untilCancelled(form, from, () => changing.replaceChildren());
+    untilCancelled(form, from, () => {
+      for (const one of choosers) one.end();
+      changing.replaceChildren();
+    });
   };
   /** What `brain` names one version of a reagent by, where a later one is here: the latest, and as what it `goes` by the one in use, where that is a later one too. */
   const newer = async (brain: Brain | undefined) => {
@@ -366,7 +357,9 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false
     ({ text, offered }, again) => row("Rules for the whole crew", el("div", { class: "setting-meta" }, offered && pill("New words", "good"), text === undefined ? AS_IT_COMES : "Your own words"), button("Change the rules", () => change(RULES, again))),
     "There are no rules.",
   );
-  const add = page.form("crew.set", [{ name: "name", names: true }, { name: "text", kind: "long" }, ...thinking(ground, AS_IT_COMES), { name: "tools", optional: true }], (filled, over = 0) => ({ name: filled.name, seen: over, text: filled.text, ...chosen(filled), ...(filled.tools ? { tools: byWords.read(filled.tools) } : {}) }), () => crew.again(), "Add a crew member", undefined, { of: ({ name }) => name ?? "", over: { there: ({ name }) => there(name) } });
+  /** The choices of what a new one uses, which the form to add one made. */
+  const adding: Chooser[] = [];
+  const add = page.form("crew.set", [{ name: "name", names: true }, { name: "text", kind: "long" }, using(ground, offers, {}, (made) => void adding.push(made)), { name: "tools", optional: true }], (filled, over = 0) => ({ name: filled.name, seen: over, text: filled.text, ...(filled.brain ? { brain: filled.brain as Brain } : {}), ...(filled.tools ? { tools: byWords.read(filled.tools) } : {}) }), () => crew.again(), "Add a crew member", undefined, { of: ({ name }) => name ?? "", over: { there: ({ name }) => there(name) } });
   const notes = page.list(
     async (before) => {
       const { notes } = await kernel.call("note.list", before ? { before } : {});
@@ -393,15 +386,18 @@ export function aqua(ground: Ground, page: Page, _viewer?: unknown, keys = false
   );
   about.addEventListener("change", () => void memory.again());
   const members = part("Crew", crew.element, rules.element, changing, add);
-  const connected = connects(ground, page, { crew: members, changed: () => crew.again(), stands: (now) => void (now !== isSet && ((isSet = now), shows())), keys });
+  const connected = connects(ground, page, { crew: members, offers, changed: () => crew.again(), stands: (now) => void (now !== isSet && ((isSet = now), shows())), keys });
   page.also(() => connected.again());
-  page.add(connected.leads, members, connected.folded, part("Memory", el("div", { class: "acts" }, about), memory.element), part("Notes", notes.element, page.form("note.add", [{ name: "body", kind: "long" }], ({ body }) => ({ body }), () => notes.again())));
-  return connected.end;
+  page.add(connected.leads, members, part("Memory", el("div", { class: "acts" }, about), memory.element), part("Notes", notes.element, page.form("note.add", [{ name: "body", kind: "long" }], ({ body }) => ({ body }), () => notes.again())));
+  return () => {
+    for (const one of adding) one.end();
+    connected.end();
+  };
 }
 
-/** Has the person's Aqua use `brain`, with all else of it as it is. Resolves to whether it does: it may have been changed by somebody else just then. */
-export async function uses({ kernel }: Pick<Ground, "kernel">, brain: Brain): Promise<boolean> {
+/** Has the person's Aqua use `brain`, or what CYFR comes with where that is nothing, with all else of it as it is. Resolves to whether it does: it may have been changed by somebody else just then. */
+export async function uses({ kernel }: Pick<Ground, "kernel">, brain: Brain | undefined): Promise<boolean> {
   const { revision, release, text, tools, avatar } = (await kernel.call("crew.inspect", { name: SOUL })).crew.crew;
-  const answer = await kernel.call("crew.set", { name: SOUL, seen: revision, ...(text === undefined ? { release: release.revision } : { text }), ...(tools ? { tools } : {}), ...(avatar ? { avatar } : {}), brain });
+  const answer = await kernel.call("crew.set", { name: SOUL, seen: revision, ...(text === undefined ? { release: release.revision } : { text }), ...(tools ? { tools } : {}), ...(avatar ? { avatar } : {}), ...(brain && { brain }) });
   return "set" in answer;
 }

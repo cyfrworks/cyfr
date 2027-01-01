@@ -139,11 +139,12 @@ const STEPS: readonly Step[] = [
   {
     to: (at) => (at?.page === "settings" && at.section === "aqua" ? undefined : { page: "settings", section: "aqua" }),
     only: (told) => !asks(told),
-    targets: ({ stands }) => [stands === "unset" ? "#aqua-connect" : "#aqua-ready"],
+    // What it uses is chosen at the head of that page, whether or not it is set up, with how that stands. Of one that is not known the page's own word is pointed at.
+    targets: ({ stands }) => [stands === "unread" ? "#aqua-ready" : "#aqua-connect"],
     tells: true,
     says: ({ stands, lent }) =>
       stands === "set_up"
-        ? ["Your Aqua is set up", "Look here if it ever doesn’t answer. Write to it in Today."]
+        ? ["Your Aqua is set up", "Change what it uses here, and look here if it ever doesn’t answer. Write to it in Today."]
         : stands === "unread"
           ? ["Your Aqua’s own page", "This says whether your Aqua can answer, and what it needs if it can’t."]
           : ["Set up your Aqua", lent ?? "Connect a program or a key here. One is enough."],
@@ -170,6 +171,9 @@ const SEEN = 24;
 const TIP = 24;
 /** How long what is gone is waited for: as a page is drawn again, and after a press that goes to it. */
 const [LOST_MS, GOING_MS] = [600, 2000];
+/** How long a press that began it waits unseen for what its first step says: after that it is said why, where the step will stand. */
+const WAIT_MS = 1000;
+const WAITS = "Checking how your Aqua is set up…";
 /** How often it is looked again where what is pointed at stands, though nothing said that it moved. */
 const BEAT_MS = 400;
 
@@ -243,7 +247,8 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
   const next: HTMLButtonElement = button("Next", () => turns(next, 1), { class: "primary" });
   const there = button("Take me there", () => goes(), { class: "primary", hidden: "" });
   const tip = el("i", { class: "walkthrough-tip", "aria-hidden": "true" });
-  const box = el("section", { class: "walkthrough-box", "aria-label": AROUND }, tip, el("div", { class: "walkthrough-head" }, aquaFace(), title), words, el("footer", {}, count, back, skip, next, there));
+  const keys = el("footer", {}, count, back, skip, next, there);
+  const box = el("section", { class: "walkthrough-box", "aria-label": AROUND }, tip, el("div", { class: "walkthrough-head" }, aquaFace(), title), words, keys);
   const ring = el("div", { class: "walkthrough-ring", "aria-hidden": "true" });
   const drawn = el("div", { class: "walkthrough-drawn", hidden: "" }, box, ring);
   // What a step says is said as its box is drawn, to whoever does not see it: nothing of it takes the keyboard. A status is heard as its words change and
@@ -321,7 +326,7 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
       // One that was asked for since knows more.
       if (mine !== reading) return read;
       const aqua = aquaStands(uses, uses?.program, uses?.program && standingsOf(kernel).of(uses.program));
-      const stands = aqua.isSet === false ? "unset" : aqua.tone === "good" ? "set_up" : "unread";
+      const stands = aqua.is === "unset" ? "unset" : aqua.is === "ready" ? "set_up" : "unread";
       const found = uses?.is;
       const shared = found !== undefined && "lent" in found && found.lent.length > 0 && { lent: lent(found.asked, found.lent, (person) => people.name(person)).says };
       told = { ...is, canvas: told.canvas, stands, ...(invited && { invited }), ...shared };
@@ -330,10 +335,35 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
     return read;
   }
 
-  /** Reads that, and has `key` be busy until it is known: what was pressed waits for what it leads to. */
+  /** Reads that, and has `key` be busy until it is known: what was pressed waits for what it leads to. Where no step stands yet and it takes long, why is said in the place of the step to come. */
   async function awaits(key: HTMLElement): Promise<void> {
     key.setAttribute("aria-busy", "true");
-    await reads().finally(() => key.removeAttribute("aria-busy"));
+    const slow = setTimeout(() => void (key.getAttribute("aria-busy") === "true" && !on && !shows.isCovered() && waits()), WAIT_MS);
+    await reads().finally(() => {
+      clearTimeout(slow);
+      key.removeAttribute("aria-busy");
+      if (!on) rests();
+    });
+  }
+  /** Says that it is being read whom the steps are said to: a box with no keys, at the foot of the screen, which is said too. */
+  function waits(): void {
+    puts(title, AROUND);
+    puts(words, WAITS);
+    [keys.hidden, drawn.hidden] = [true, false];
+    tip.removeAttribute("data-side");
+    const { width, height } = box.getBoundingClientRect();
+    const placed = boxPlace({ ring: undefined, width, height, view: view(), hand: ground.posture() === "hand" });
+    writes(box, "left", px(placed.left));
+    writes(box, "top", px(placed.top));
+    flags(box, "data-placed", "");
+    puts(said, `${AROUND}. ${WAITS}`);
+  }
+  /** Nothing is waited for any more, and nothing of that is drawn. */
+  function rests(): void {
+    keys.hidden = false;
+    drawn.hidden = true;
+    box.removeAttribute("data-placed");
+    puts(said, "");
   }
 
   /** Shows `step`, which nobody pressed for where it `offers` itself. */
@@ -341,7 +371,7 @@ export function walkthrough(ground: Ground, shows: Shows): { element: HTMLElemen
     // Its tip points at what the step before it was of, until this one's own thing is found.
     if (step !== on) tip.removeAttribute("data-side");
     [on, isOffer, until] = [step, offers, now() + LOST_MS];
-    drawn.hidden = false;
+    [keys.hidden, drawn.hidden] = [false, false];
     draws();
     if (beat !== undefined) return;
     beat = setInterval(looks, BEAT_MS);

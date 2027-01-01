@@ -11,6 +11,7 @@ import { Pictures, UNTYPED, fromBase64, picturedAs, textOf, toBase64 } from "./b
 import { type CanvasView, canvasView } from "./canvas/board.ts";
 import { LIGHTS, type Spoken } from "./canvas/landmarks.ts";
 import { canvasPort } from "./canvas/port.ts";
+import { standingsOf } from "./standings.ts";
 import { type TileView, Tiles, tileView } from "./tiles.ts";
 import { words } from "./catalog.ts";
 import { type Child, type View, button, copyButton, el, floating, focuses, icon, isCovered, onceScrolled, sayings, shut, sure, uncovered } from "./dom.ts";
@@ -36,7 +37,7 @@ import { type Change, type Stands, dateOf, day, dayIn } from "./threads.ts";
 import { SOUL } from "./settings/aqua.ts";
 import { UNSEATED } from "./stopped.ts";
 import { calledAt } from "./known.ts";
-import { type Way, lent, unanswered } from "./unanswered.ts";
+import { type Way, isOfProgram, lent, unanswered } from "./unanswered.ts";
 
 /** What a window hears as its person comes back to it. */
 const SEEN = ["focus", "visibilitychange"];
@@ -177,8 +178,19 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
    * shared with them that goes elsewhere: they are not told to have one shared who have one. Of a program that is being
    * installed it is said by the name its maker has for it.
    */
+  /** The turn whose program was told of last. */
+  let toldOf: string | undefined;
+  /** Has every page know that the program of a turn that failed for it may stand in another way: *Programs* says nothing else than the thread did. */
+  function tellsOf({ id, program, member }: NonNullable<State["turn"]>): void {
+    if (toldOf === id) return;
+    toldOf = id;
+    const standings = standingsOf(ground.kernel);
+    if (program !== undefined) return standings.failed(program, id);
+    void keyed(ground, member).then((is) => void (is && "program" in is && standings.failed(is.program, id)), () => undefined);
+  }
   function whyNot(last: State["turn"], who: string): { says: string; way?: Way; whole?: true } | undefined {
     if (last?.why === undefined) return undefined;
+    if (isOfProgram(last.why)) tellsOf(last);
     const runs = people.me?.administrator === true;
     if (last.why === "program_installing" && last.program !== undefined) {
       if (installing?.turn !== last.id) {

@@ -54,6 +54,16 @@ export class StubPrograms {
     return { ...args, environment: environment.map(({ name }: Json) => name), keys: keys.map(({ provider }: Json) => provider), revision: ++this.#revision, sessions: [], ended: [] };
   }
 
+  /** Has `program` stand so from now on, whatever it said before: a sign-in ends at its maker's at any time, and nobody here is told. */
+  standsAs(program: string, stands: StubStands): void {
+    const one = this.#all.find((one) => one.program.program === program);
+    if (one) one.stands = stands;
+  }
+  /** How `program` stands, or nothing where it is not there. */
+  standsOf(program: string): StubStands | undefined {
+    return this.#all.find((one) => one.program.program === program)?.stands;
+  }
+
   /** What its home refuses of `op` before anybody is asked to sign for it: there is one program of a name. */
   refuses(op: string, args: Json): Json | undefined {
     const isTaken = op === "program.create" && this.#all.some(({ program }) => program.program === args.program);

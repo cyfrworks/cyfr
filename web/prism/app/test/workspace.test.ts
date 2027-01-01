@@ -27,6 +27,10 @@ const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
 const SHARED = THREAD.replace("thr_", "sth_");
 const day = Math.floor(Date.now() / 86_400_000);
 
+/** An answer that refuses by the reason called `reason`. */
+const REFUSED = Symbol("refused");
+const refused = (reason: string, cls = "not_found") => ({ [REFUSED]: { class: cls, reason, message: "No.", stage: "handler" } });
+
 /** The workspace in a window `width` wide, over a kernel that answers as the stub's roster does. */
 async function opened(width = 1200, answers: Record<string, unknown> = {}, draft?: string, refused?: Json, first: Json = {}, stands: Home["state"] = "live") {
   const body = page();
@@ -84,7 +88,8 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
     if (why) return tells({ epoch: under, msg: { t: "ret", id, refusal: { class: "invalid_argument", reason: "malformed_arguments", message: why, stage: "shaped" } } });
     const given = answers[op];
     const held = op in answers ? await (typeof given === "function" ? given(args) : given) : defaults[op] ?? reads(op, args);
-    const msg = held ? { t: "ret", id, ok: held } : { t: "ret", id, refusal: { class: "not_found", reason: "x", message: `No ${op}.`, stage: "known" } };
+    // What is answered with nothing is refused, for the reason that `refused` named where it did.
+    const msg = held?.[REFUSED] ? { t: "ret", id, refusal: held[REFUSED] } : held ? { t: "ret", id, ok: held } : { t: "ret", id, refusal: { class: "not_found", reason: "x", message: `No ${op}.`, stage: "known" } };
     tells({ epoch: under, msg });
   }
   workspace(portTransport(port));
@@ -754,6 +759,26 @@ test("whoever has said nothing here yet, and has set up what their Aqua thinks w
     assert.ok(typeof says === "string" ? said === says : says.test(said), said);
     assert.ok(told.button(says === NEEDS ? "Set up your Aqua" : "Open Your Aqua"));
   }
+});
+
+test("Today says nothing of an Aqua that its home has not made yet, looks for it again, and says how it is set up once it is there", async () => {
+  const release = { brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } } };
+  let looks = 0;
+  const at = await opened(1200, {
+    "thread.list": { threads: { threads: [] } },
+    // A home gives a new person their Aqua a moment after it makes their place.
+    "crew.inspect": () => (++looks <= 2 ? refused("crew_member_not_found") : { crew: { crew: { name: "aqua", revision: 1, retired: false, offered: false, release } } }),
+    "entry.inspect": { entry: { entry: "r:local.openai", active: "2.1.0", versions: [], described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["api.openai.com"] } } } } } },
+    "vault.list": { entries: { more: false, entries: [] } },
+    "share.list": { shares: { yours: [], offered: [], more: false } },
+  });
+  const told = () => (at.body.classed("first")[0] as Page).tagged("p").map(({ textContent }) => textContent).join(" ");
+  for (let turn = 0; turn < 12; turn++) await settle();
+  assert.doesNotMatch(told(), /couldn’t be read|Connect a program/);
+  await new Promise((resolve) => setTimeout(resolve, 1_100));
+  for (let turn = 0; turn < 12; turn++) await settle();
+  assert.match(told(), /Connect a program you have a plan for, or an API key, so your Aqua can reply\.$/);
+  assert.ok(looks >= 3);
 });
 
 test("Today says by how its program stands whether an Aqua can answer, and knows nothing of that any more once the home began again or its person was signed out", async () => {

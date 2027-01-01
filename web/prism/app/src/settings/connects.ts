@@ -3,39 +3,45 @@
 
 // What a person's Aqua answers by: the programs and the keys there are, each
 // with the way to have it, and the choice of one of them. Until that is done
-// these are two steps that lead the page of the Aqua, and after that they
-// are folded under its crew.
+// these are two steps that lead the page of the Aqua. After that the choice
+// stays at its head, with how what is in use stands, what is next about it,
+// and the ways to the pages of the programs and the credentials.
 
 import { button, comesBack, el, focuses } from "../dom.ts";
 import type { Brain } from "../gen/crew.ts";
 import type { Program } from "../gen/program.ts";
-import { type Keyed, astray, goesThere, keyed, keysOf } from "../keyed.ts";
+import type { Offered } from "../gen/share.ts";
+import { type Keyed, astray, goesThere, keyedAs, keysOf, usedBy } from "../keyed.ts";
 import { type Service, SERVICES, addable, isAquas, need, titleOf } from "../known.ts";
-import { type Ground, type Page, fills, inRow, isAt, metadata, onceFree, pill, row, turns } from "../parts.ts";
+import { type Ground, type Page, fills, inRow, isAt, metadata, onceFree, part, pill, row, turns } from "../parts.ts";
 import { setups } from "../setup.ts";
-import { type Act, type AquaStands, type Models, aquaStands, isReady } from "../standing.ts";
+import { type Act, type AquaStands, aquaStands, isReady, isSet as isSetBy, mayAnswer } from "../standing.ts";
 import { away, stand } from "../standing-view.ts";
 import { standingsOf } from "../standings.ts";
 import { quoted } from "../../../shared/src/names.ts";
 import { KNOWN, knownOf } from "../../../shared/src/setups.ts";
 import { uses } from "./aqua.ts";
+import { type Offer, type Offering, chooser } from "./chooser.ts";
 
-/** What an Aqua can be set to now. */
-type Connected = { title: string } & ({ program: Program } | { service: Service });
-const idOf = (one: Connected) => ("program" in one ? `program ${one.program.program}` : `key ${one.service.reagent}`);
+/** How a key is used that is shared for an address of its own. */
+const ELSEWHERE = "To use it, set its address in the defaults of r:local.openai under Entries.";
 
 /**
- * Has `page` lead its person to an Aqua that answers: `leads` stands at its head until that is done, and `folded` has the
- * programs and the keys after `crew`, the part for the crew, from then on. `changed` has the crew read again, and `stands` is told whether the Aqua is set up, as soon as that is known and as it becomes another. With `keys`
- * the way to add a key is brought into view. Whoever changes the Aqua elsewhere on the page has all of it read `again`.
+ * Has `page` lead its person to an Aqua that answers, and keep the choice of what that uses: `leads` stands at its head,
+ * as two steps until something answers and as the one choice from then on. `crew` is the part for the crew. `changed` has
+ * the crew read again, and `stands` is told whether the Aqua is set up, as soon as that is known and as it becomes another.
+ * With `keys` the way to a key is brought into view. Whoever changes the Aqua elsewhere on the page has all of it read
+ * `again`. It says in `offers` what there is to choose from, for every other of the crew too.
  */
-export function connects(ground: Ground, page: Page, { crew, changed, stands: tells, keys }: { crew: HTMLElement; changed(): unknown; stands(isSet: boolean | undefined): void; keys: boolean }): { leads: HTMLElement; folded: HTMLElement; again(): unknown; end(): void } {
-  const { kernel } = ground;
+export function connects(ground: Ground, page: Page, { crew, offers, changed, stands: tells, keys }: { crew: HTMLElement; offers: Offering; changed(): unknown; stands(isSet: boolean | undefined): void; keys: boolean }): { leads: HTMLElement; again(): unknown; end(): void } {
+  const { kernel, people } = ground;
   const standings = standingsOf(kernel);
   /** What was read last of each. Where one could not be read, what was known of it stands, and nothing where that was nothing. */
   let programs: readonly Program[] = [];
   let isListed = false;
-  let aqua: { is: Keyed | undefined } | undefined;
+  let aqua: { is: Keyed | undefined; brain?: Brain | undefined; release?: Brain | undefined } | undefined;
+  /** The keys that are shared with the person and go to none of the services. */
+  let apart: Offered[] = [];
   /** Whether a key of the person's own, or one that is shared with them, goes where each service is asked. */
   let has: { own: Set<Service>; lent: Set<Service> } = { own: new Set(), lent: new Set() };
   /** Of each service that a key of the person's own seems to be meant for, and that none goes to: what there is instead. */
@@ -55,16 +61,14 @@ export function connects(ground: Ground, page: Page, { crew, changed, stands: te
 
   // ── the first step ─────────────────────────────────────────
 
+  /** Where a key is added: in its row while the page leads, and on the page of the credentials from then on. */
   const toKeys = () => {
-    folded.open = true;
-    services.scrollIntoView?.({ block: "nearest" });
-    focuses(services.querySelector("button"));
+    const to = isLeading ? services.querySelector("button") : toCredentials;
+    to?.scrollIntoView?.({ block: "nearest" });
+    focuses(to);
   };
-  /** In its row, or where there is nothing more to do in that or it is folded away, at what there is to do by now. */
-  const at = (title: string): HTMLElement | undefined => {
-    if (isLeading || folded.open) return inRow(rowsOf, title) ?? (isLeading ? which : undefined);
-    return asks.disabled ? (folded.querySelector("summary") ?? undefined) : asks;
-  };
+  /** In its row, or where there is nothing more to do in that, at what there is to do by now: asking the Aqua once it may answer, or the choice. */
+  const at = (title: string): HTMLElement | undefined => inRow(isLeading ? rowsOf : inUse, title) ?? (isLeading || asks.disabled ? choice.first : asks);
   const window = setups(ground, page, { changed: () => (changed(), reads()), keys: toKeys, at });
   // What one press added, and its person signed for.
   page.added = async (name) => {
@@ -93,7 +97,7 @@ export function connects(ground: Ground, page: Page, { crew, changed, stands: te
   /** A row for each program: those that CYFR knows, in its order, whether or not they are there, and any other that is. */
   function rows(): void {
     // What is there already stays, with whoever is at it.
-    const now = JSON.stringify([programs.map(({ program, revision }) => [program, revision]), used(), ...[has.own, has.lent].map((has) => [...has].map(({ title }) => title)), [...instead.values()]]);
+    const now = JSON.stringify([programs.map(({ program, revision }) => [program, revision]), used(), ...[has.own, has.lent].map((has) => [...has].map(({ title }) => title)), [...instead.values()], apart.map(({ share, name, hosts, owner }) => [share, name, hosts, people.name(owner)])]);
     if (now === drawn) return;
     drawn = now;
     const was = rowsOf.contains(document.activeElement) ? document.activeElement?.closest(".row")?.querySelector("strong")?.textContent : undefined;
@@ -119,71 +123,72 @@ export function connects(ground: Ground, page: Page, { crew, changed, stands: te
       const says = isThere ? undefined : instead.get(service);
       if (says) made.append(el("p", { class: "row-says quiet" }, says));
       return made;
+    }), ...apart.map(({ name, hosts, owner }) => {
+      // One that is shared for another address is theirs to use too, and is said with how.
+      const by = people.name(owner);
+      const made = row(quoted(name), metadata(pill("Shared with you", "good"), `An API key for the host ${hosts.join(", ")}`));
+      made.append(el("p", { class: "row-says quiet" }, `${by === undefined ? "" : `${by} shares it with you. `}${ELSEWHERE}`));
+      return made;
     }));
     if (was) focuses(inRow(rowsOf, was));
   }
 
-  // ── the second step ────────────────────────────────────────
+  // ── the choice ─────────────────────────────────────────────
 
-  const connected = (): Connected[] => [
+  const connected = (): Offer[] => [
     ...programs.filter(isAquas).filter((one) => {
       const is = standings.of(one);
       // One that cannot say whether it is signed in is there to choose once it lists a model.
       return isReady(is, one) || (is?.state === "unknown" && standings.listsAny(one));
-    }).map((program): Connected => ({ title: titleOf(program, programs), program })),
-    ...SERVICES.filter((service) => has.own.has(service) || has.lent.has(service)).map((service): Connected => ({ title: `${service.title} key`, service })),
+    }).map((program): Offer => ({ title: titleOf(program, programs), program })),
+    ...SERVICES.filter((service) => has.own.has(service) || has.lent.has(service)).map((service): Offer => ({ title: `${service.title} key`, service })),
   ];
-  const which = el("select", {});
-  const model = el("select", {});
-  const named = el("input", { type: "text", autocomplete: "off", autocapitalize: "none", spellcheck: "false" });
+  offers.has({ connected, programs: () => programs, models: (program) => standings.models(program) });
+  const choice = chooser(ground, offers, { leads: true });
   const trouble = el("p", { class: "row-trouble", role: "alert" });
   const saves = button("Save", async () => {
-    const one = connected().find((one) => idOf(one) === which.value);
-    if (!one) return;
-    const asked = "program" in one ? model.value : named.value.trim();
-    if ("service" in one && asked === "") return void (trouble.textContent = "Enter which model.");
-    const brain: Brain = "program" in one ? { program: { name: one.program.program, ...(asked && { model: asked }) } } : { model: { reagent: one.service.reagent, model: asked } };
+    trouble.textContent = choice.wants() ?? "";
+    if (trouble.textContent !== "") return;
+    const [brain, title] = [choice.read(), choice.title()];
     saves.disabled = true;
-    const isDone = await page.does(() => uses(ground, brain), undefined, (sentence) => void (trouble.textContent = sentence));
+    const isDone = await page.does(() => uses(ground, brain ?? undefined), undefined, (sentence) => void (trouble.textContent = sentence));
     saves.disabled = false;
     if (isDone === false) trouble.textContent = "Your Aqua was changed elsewhere just now. Press Save again.";
     if (!isDone) return;
     changed();
     await reads();
-    page.feedback(`Your Aqua uses ${one.title} from your next message.`);
+    page.feedback(`Your Aqua uses ${title} from your next message.`);
   }, { class: "primary" });
-  const turn = turns();
-  let offered = "";
-  /** Has there be to choose from what is connected by now, with what was chosen still chosen. */
-  function chooses(): void {
-    const all = connected();
-    const now = JSON.stringify(all.map((one) => [idOf(one), one.title]));
-    if (now === offered) return;
-    offered = now;
-    const chosen = which.value;
-    which.replaceChildren(...all.map((one) => el("option", { value: idOf(one) }, one.title)));
-    which.value = all.some((one) => idOf(one) === chosen) ? chosen : all[0] ? idOf(all[0]) : "";
-    if (which.value !== chosen) models();
+  choice.element.append(saves);
+  const choosing = el("div", { class: "choosing" }, choice.element, trouble);
+
+  // ── how what is in use stands ──────────────────────────────
+
+  const inUse = el("div", { class: "rows" });
+  let [usedNow, drawsUse]: [string, () => void] = ["", () => {}];
+  /** Has there be a row of what the Aqua uses, with how it stands and the one thing that is next about it. */
+  function stood(): void {
+    const is = aqua?.is;
+    const program = programs.find(({ program }) => program === used());
+    const service = is && "asked" in is ? SERVICES.find(({ host }) => host === is.asked) : undefined;
+    const now = JSON.stringify([program && [program.program, program.revision], service?.title, service && has.own.has(service)]);
+    if (now === usedNow) return drawsUse();
+    usedNow = now;
+    drawsUse = () => {};
+    if (program) {
+      const stands = stand(standings, program, () => true, (act) => does(program, act));
+      drawsUse = stands.draws;
+      const made = row(titleOf(program, programs), metadata(stands.state, stands.version), stands.next);
+      made.append(stands.why);
+      return inUse.replaceChildren(made);
+    }
+    inUse.replaceChildren(...(service ? [row(`${service.title} key`, metadata(pill(has.own.has(service) ? "Key added" : "Shared with you", "good"), `An API key for the host ${service.host}`))] : []));
   }
-  /** Has the model be one that goes with what is chosen: of a program one that it lists, and its own where nobody chooses. */
-  function models(): void {
-    const isMine = turn();
-    const one = connected().find((one) => idOf(one) === which.value);
-    const isProgram = one !== undefined && "program" in one;
-    [model.hidden, named.hidden] = [!isProgram, isProgram];
-    if (!one) return;
-    if (!isProgram) return void (named.value = one.service.model);
-    const itsOwn = (says = "Its default model") => el("option", { value: "" }, says);
-    model.replaceChildren(itsOwn());
-    void standings.models(one.program).then((lists: Models | undefined) => {
-      if (!isMine() || !lists) return;
-      const name = lists.models.find(({ model }) => model === lists.default)?.name;
-      const chosen = model.value;
-      model.replaceChildren(itsOwn(name && `Its default model, ${name}`), ...lists.models.map(({ model, name }) => el("option", { value: model }, name)));
-      model.value = chosen;
-    });
-  }
-  which.addEventListener("change", models);
+  const toCredentials = button("Open Credentials", () => ground.go({ page: "settings", section: "credentials" }));
+  const ways = el("div", { class: "acts" }, button("Open Programs", () => ground.go({ page: "settings", section: "programs" })), toCredentials);
+  const set = part("What your Aqua uses");
+  set.append(inUse, ways);
+  set.hidden = true;
 
   // ── the two of them ────────────────────────────────────────
 
@@ -197,26 +202,24 @@ export function connects(ground: Ground, page: Page, { crew, changed, stands: te
     } };
   };
   const rowsOf = el("div", { class: "connects" }, there, services);
-  const first = step(1, "Connect a program or a key", "One is enough.");
-  const choice = el("div", { class: "choice" }, el("label", {}, el("span", {}, "Model or program"), which), el("label", {}, el("span", {}, "Model"), model, named), saves);
-  const second = step(2, "Choose what your Aqua uses", "You can change it at any time.", choice, trouble);
+  const first = step(1, "Connect a program or a key", "One is enough.", rowsOf);
+  const second = step(2, "Choose what your Aqua uses", "You can change it at any time.");
   const steps = el("ol", { class: "steps", hidden: "" }, first.element, second.element);
-  const line = el("span", { class: "quiet" });
-  const folded = el("details", { class: "fold", hidden: "" }, el("summary", {}, el("h2", {}, "Programs and keys"), line));
   const nowhere = away(ground, standings, () => standings.again(ordered()));
   /** What could not be read, for as long as that is so. What is known of it stands as it was. */
   const unread = el("p", { class: "trouble" });
   const unknown = el("div", { class: "handed", role: "status", hidden: "" }, unread, el("div", { class: "acts" }, button("Try again", () => reads())));
-  const leads = el("div", { class: "parts" }, unknown, nowhere.element, steps);
+  const leads = el("div", { class: "parts" }, unknown, nowhere.element, steps, set);
   /** Whether the page leads to an Aqua that answers, or stands as it does once that is done. */
   let isLeading: boolean | undefined;
-  /** Puts what there is where it belongs now. */
+  /** Puts what there is where it belongs now: the choice in the second step, or at the head of what the Aqua uses. */
   const places = (isSet: boolean) => {
     isLeading = !isSet;
-    (isSet ? folded : first.body).append(rowsOf);
-    [steps.hidden, folded.hidden] = [isSet, !isSet];
+    if (isSet) set.insertBefore(choosing, inUse);
+    else second.body.append(choosing);
+    [steps.hidden, set.hidden] = [isSet, !isSet];
     // What speaks of either finds it in every state of the page.
-    for (const [id, now, before] of [["aqua-connect", folded, first.element], ["aqua-crew", crew, second.element]] as const) {
+    for (const [id, now, before] of [["aqua-connect", set, first.element], ["aqua-crew", crew, second.element]] as const) {
       (isSet ? before : now).removeAttribute("id");
       (isSet ? now : before).setAttribute("id", id);
     }
@@ -226,23 +229,23 @@ export function connects(ground: Ground, page: Page, { crew, changed, stands: te
   function shows(): void {
     nowhere.draws();
     for (const draw of draws) draw();
-    const { word, tone, isSet, canAsk } = stands();
+    const { is, word, tone } = stands();
+    const isSet = isSetBy(is);
     tells(isSet);
     if (state.textContent !== word) state.replaceChildren(...(word ? [pill(word, tone)] : []));
     asks.hidden = !isSet;
-    asks.disabled = !canAsk;
+    asks.disabled = !mayAnswer(is);
     if (isSet === undefined) return;
-    chooses();
-    const all = connected();
-    const names = all.map(({ title }) => title);
-    line.textContent = names.length > 0 ? `${names.join(", ").replace(/, ([^,]*)$/, " and $1")} connected` : "Nothing here is ready right now.";
-    first.draws(names.length > 0 ? "done" : "now");
-    second.draws(names.length > 0 ? "now" : "later");
-    choice.hidden = names.length === 0;
+    choice.of(aqua?.brain, aqua?.release, !isSet);
+    offers.tells();
+    stood();
+    const isAny = connected().length > 0;
+    first.draws(isAny ? "done" : "now");
+    second.draws(isAny ? "now" : "later");
     if (isLeading === undefined) places(isSet);
     // Nobody who is at something of it has it go from under them.
-    else if (isLeading === isSet) onceFree(() => isAt(leads) || isAt(folded), () => {
-      const { isSet } = stands();
+    else if (isLeading === isSet) onceFree(() => isAt(leads), () => {
+      const isSet = isSetBy(stands().is);
       if (isSet !== undefined && isLeading === isSet) places(isSet);
     });
   }
@@ -254,12 +257,13 @@ export function connects(ground: Ground, page: Page, { crew, changed, stands: te
   async function hears(): Promise<void> {
     const isLast = latest();
     const read = <Made>(run: Promise<Made>) => run.then((is) => ({ is }), () => undefined);
-    const [list, is, keys] = await Promise.all([read(kernel.call("program.list", {})), read(keyed(ground)), read(keysOf(ground))]);
+    const [list, is, keys] = await Promise.all([read(kernel.call("program.list", {})), read(usedBy(ground).then(async (uses) => ({ ...uses, is: await keyedAs(ground, uses.brain ?? uses.release) }))), read(keysOf(ground))]);
     if (!isLast()) return last;
-    if (is) aqua = is;
+    if (is) aqua = is.is;
     if (keys) {
       const goes = (held: Parameters<typeof goesThere>[0]) => new Set(SERVICES.filter(({ host }) => goesThere(held, host)));
       has = { own: goes(keys.is.own), lent: goes(keys.is.offered) };
+      apart = keys.is.offered.filter((key) => !SERVICES.some(({ host }) => goesThere([key], host)));
       const { own } = keys.is;
       instead = new Map(SERVICES.flatMap((service) => {
         const all = astray(service, own).map(({ name, hosts }) => `Your key ${quoted(name)} is for ${hosts.join(" and ")}, not ${service.host}.`);
@@ -281,7 +285,6 @@ export function connects(ground: Ground, page: Page, { crew, changed, stands: te
   void reads().then(() => void (keys && toKeys()));
   return {
     leads,
-    folded,
     again: reads,
     end() {
       // What is still read is told to nobody.
@@ -289,6 +292,7 @@ export function connects(ground: Ground, page: Page, { crew, changed, stands: te
       last = undefined;
       unwatched();
       isLeft();
+      choice.end();
       window.ends();
     },
   };

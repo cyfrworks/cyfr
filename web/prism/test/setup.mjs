@@ -4,7 +4,11 @@
 // Somebody who has a plan for a program and has never seen CYFR sets their
 // Aqua up, in a real browser: they are led there, sign once, and come back to
 // the window they left. An install goes on though the page is loaded anew, the
-// program's own sign-in has the keyboard, and then their Aqua uses it.
+// program's own sign-in has the keyboard, and then their Aqua uses it. What
+// it uses stays to choose on its page: another program and back. One whose
+// sign-in ran out is signed in to again from Today, with nothing to open on
+// the way, and a turn that fails for its program has the page of the programs
+// say what the thread said.
 //
 //   node build.mjs && [ENGINE=firefox|webkit] node test/setup.mjs [folder for pictures]
 
@@ -47,7 +51,8 @@ const inRow = (title) => {
 };
 
 await proof(async (keep) => {
-  const home = keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)), bare: true, programs: [] }));
+  // Its person has said nothing here yet: today's thread begins with what their Aqua needs.
+  const home = keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)), bare: true, unused: true, programs: [] }));
   home.programs.installs = 6_000;
   const page = keep(await engine());
   const { sign } = person(page, KERNEL);
@@ -170,10 +175,10 @@ await proof(async (keep) => {
   await page.key("Escape");
   await sees("the page", (now) => now === undefined);
   await until("the Aqua, ready", async () => (await ready()) === "Ready");
-  // What opened the window is folded away by now: the keyboard is at what there is to do.
+  // What opened the window is there no more: the keyboard is at what there is to do.
   await page.waitFor(APP, "the keyboard at the Aqua", () => document.activeElement.textContent === "Ask Aqua");
   await page.waitFor(APP, "the crew as it is now", () => document.querySelector(".row .setting-meta")?.textContent === "Claude Code");
-  assert.deepEqual(await page.call(APP, () => [document.querySelector(".steps").hidden, document.getElementById("aqua-connect").tagName, document.getElementById("aqua-crew").querySelector("h2").textContent]), [true, "DETAILS", "Crew"]);
+  assert.deepEqual(await page.call(APP, () => [document.querySelector(".steps").hidden, document.getElementById("aqua-connect").tagName, document.getElementById("aqua-crew").querySelector("h2").textContent]), [true, "SECTION", "Crew"]);
   await shoot("aqua-3-ready");
   await isNarrow("the page that is set up");
   await press(".sections button", "Programs");
@@ -182,4 +187,98 @@ await proof(async (keep) => {
   await isNarrow("the programs");
   await press(".page-head button", "Refresh");
   step("the Aqua uses it, and says that it is ready");
+
+  // ── changed, and back ──────────────────────────────────────
+  const [READY, SIGNED_OUT] = [{ is: "available", version: "2.1.358", account: { is: "signed_in", plan: "Plus" } }, { is: "available", version: "2.1.358", account: { is: "signed_out" } }];
+  // A second program is there and signed in to.
+  await home.programs.answers("program.create", { program: "openai-codex", way: "brain", command: "cyfr-codex codex", folder: { kept: { megabytes: 5120 } } });
+  home.programs.standsAs("openai-codex", READY);
+  /** In the application: what the Aqua's page says of what it uses. */
+  const uses = () => {
+    const part = document.getElementById("aqua-connect");
+    const [which, model] = part?.querySelectorAll(".choice select") ?? [];
+    const row = part?.querySelector(".rows .row");
+    return part && which && {
+      head: part.querySelector("h2")?.textContent,
+      offered: [...which.options].map(({ textContent }) => textContent),
+      chosen: which.selectedOptions[0]?.textContent,
+      model: model?.selectedOptions[0]?.textContent,
+      inUse: row ? [row.querySelector("strong")?.textContent, row.querySelector(".pill")?.textContent, row.querySelector(".next-step button")?.textContent ?? null] : null,
+      ways: [...part.querySelectorAll(":scope > .acts button")].map(({ textContent }) => textContent),
+      folds: document.querySelectorAll(".page details.fold").length,
+      crew: document.querySelector("#aqua-crew .row .setting-meta")?.textContent,
+      ready: document.getElementById("aqua-ready")?.textContent,
+      isSeen: row ? row.getBoundingClientRect().bottom <= innerHeight : false,
+    };
+  };
+  const ALWAYS = ["A reagent of your own", "CYFR’s default: gpt-5.2, through r:local.openai"];
+  const chooses = (title) => page.call(APP, (title) => {
+    const which = document.querySelector("#aqua-connect .choice select");
+    which.value = [...which.options].find(({ textContent }) => textContent === title).value;
+    which.dispatchEvent(new Event("change", { bubbles: true }));
+  }, title);
+  const used = (what, is) => until(what, async () => {
+    const now = await page.call(APP, uses).catch(() => undefined);
+    return now && is(now) && now;
+  });
+  await press(".sections button", "Your Aqua");
+  let now = await used("the choice, with both programs", (now) => now.offered.includes("OpenAI Codex") && now.chosen === "Claude Code" && now.inUse?.[1] === "Ready · Max");
+  assert.deepEqual([now.head, now.offered, now.model, now.inUse, now.ways, now.folds, now.ready], ["What your Aqua uses", ["Claude Code", "OpenAI Codex", ...ALWAYS], "Its default model, Opus", ["Claude Code", "Ready · Max", null], ["Open Programs", "Open Credentials"], 0, "Ready"]);
+  await chooses("OpenAI Codex");
+  await press("#aqua-connect .choice button", "Save");
+  now = await used("that it uses the other", (now) => now.inUse?.[0] === "OpenAI Codex" && now.crew === "OpenAI Codex");
+  assert.deepEqual([now.chosen, now.inUse, now.ready], ["OpenAI Codex", ["OpenAI Codex", "Ready · Plus", null], "Ready"]);
+  assert.match(await page.call(APP, () => document.querySelector(".page .feedback")?.textContent ?? ""), /^Your Aqua uses OpenAI Codex from your next message\.$/);
+  await chooses("Claude Code");
+  await press("#aqua-connect .choice button", "Save");
+  now = await used("that it uses the first again", (now) => now.inUse?.[0] === "Claude Code" && now.crew === "Claude Code");
+  assert.deepEqual([now.chosen, now.inUse, now.ready], ["Claude Code", ["Claude Code", "Ready · Max", null], "Ready"]);
+  await shoot("aqua-4-set-up");
+  await isNarrow("the page with the choice");
+  step("what the Aqua uses is changed where it stands, to another program that is ready and back");
+
+  // ── its sign-in ran out ────────────────────────────────────
+  home.programs.standsAs("claude-code", SIGNED_OUT);
+  await page.goto(`${home.origin}/`);
+  // It opens where its person was, and says there what the program says by now.
+  await page.waitFor(APP, "the page it was on", () => document.querySelector(".page h1")?.textContent === "Your Aqua" && document.getElementById("aqua-ready")?.textContent === "Needs sign-in");
+  await press(".thread-link", "Today");
+  await page.waitFor(APP, "today's thread", () => document.querySelector(".page h1")?.textContent === "Today");
+  await page.waitFor(APP, "what Today says of it", () => [...document.querySelectorAll(".page p")].some((one) => one.textContent === "Your Aqua can’t reply yet. Claude Code: Needs sign-in."));
+  await press("button", "Set up your Aqua");
+  // The one thing to do is in sight as the page stands, with nothing to unfold.
+  now = await used("what is next about it", (now) => now.inUse?.[2] === "Sign in");
+  assert.deepEqual([now.ready, now.chosen, now.inUse, now.isSeen, now.folds], ["Needs sign-in", "Claude Code", ["Claude Code", "Needs sign-in", "Sign in"], true, 0]);
+  assert.equal(await page.call(APP, () => [...document.querySelectorAll(".page-head button")].find((one) => one.textContent === "Ask Aqua")?.disabled), true);
+  await shoot("aqua-5-signed-out");
+  await press("#aqua-connect .next-step button", "Sign in");
+  await sees("its sign-in, with the keyboard", (now) => now?.title === "Sign in to Claude Code" && now.isTyping);
+  await page.waitFor(APP, "what it asks for", () => document.querySelector(".screen")?.textContent.includes("Paste code here"));
+  await page.type("the-code");
+  await page.key("Enter");
+  await sees("that it is signed in", (now) => now === undefined || now.steps[1]?.[0] === "done");
+  await page.key("Escape");
+  await sees("the page", (now) => now === undefined);
+  now = await used("that it is ready again", (now) => now.inUse?.[1] === "Ready · Max");
+  assert.deepEqual([now.ready, now.inUse], ["Ready", ["Claude Code", "Ready · Max", null]]);
+  step("an Aqua whose program is signed out is led from Today to Sign in, which stands in sight, and is ready after");
+
+  // ── a turn that fails for its program ──────────────────────
+  // It runs out again, and nothing here is told: every page says what the program said last.
+  home.programs.standsAs("claude-code", SIGNED_OUT);
+  await press(".sections button", "Programs");
+  await page.waitFor(APP, "what it said last", (row) => JSON.stringify((0, eval)(`(${row})`)("Claude Code")) === '["Ready · Max",null]', String(inRow).replace("?.textContent]", "?.textContent ?? null]"));
+  await press(".thread-link", "Today");
+  await page.waitFor(APP, "the message box", () => document.querySelector(".composer textarea") !== null);
+  await page.call(APP, () => document.querySelector(".composer textarea").focus());
+  await page.type("Are you there?");
+  await page.key("Enter");
+  await page.waitFor(APP, "why it could not answer", () => /couldn’t answer\. The program it uses isn’t signed in\./.test(document.querySelector(".turn")?.textContent ?? ""));
+  await press(".turn button", "Open Programs");
+  // The page the thread leads to says what the thread said, and has the way to put it right.
+  await page.waitFor(APP, "what the thread said, on the page of the programs", (row) => JSON.stringify((0, eval)(`(${row})`)("Claude Code")) === '["Needs sign-in","Sign in"]', String(inRow));
+  await press(".sections button", "Your Aqua");
+  now = await used("the same on the Aqua's page", (now) => now.inUse?.[2] === "Sign in");
+  assert.deepEqual([now.ready, now.inUse], ["Needs sign-in", ["Claude Code", "Needs sign-in", "Sign in"]]);
+  step("a turn that fails for its program has Programs and the Aqua's page say what the thread said, with Sign in");
 }, 120_000);

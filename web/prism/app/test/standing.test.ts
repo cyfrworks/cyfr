@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { Program } from "../src/gen/program.ts";
-import { type Came, type Course, type Models, type Stands, type Step, after, aquaStands, cameOf, isStale, listedAt, nextOf, says, standingOf, standsBy, unansweredBy } from "../src/standing.ts";
+import { type Came, type Course, type Models, type Stands, type Step, after, aquaStands, cameOf, isReady, isSet, isStale, isThere, listedAt, mayAnswer, nextOf, says, standingOf, standsBy, unansweredBy } from "../src/standing.ts";
 import { addedBy, adds, KNOWN } from "../../shared/src/setups.ts";
 
 const program = (revision = 1, more: Partial<Program> = {}): Program => ({ program: "claude-code", way: "brain", command: "cyfr-claude-code claude", revision, folder: { kept: { megabytes: 64 } }, environment: [], keys: [], sessions: [], ended: [], ...more });
@@ -321,24 +321,53 @@ test("the models a program lists go with how it stood as it was asked for them",
   assert.equal(of({ asks: 2 }, { named: 2, models: lists }, { looks: 3 }, saw(3, { state: "signed_out" })).models, undefined);
 });
 
-test("an Aqua stands by what it uses and how that stands, and nothing is said of one that could not be read", () => {
+test("an Aqua stands in one of a few named ways, by what it uses and how that stands, and nothing is said of one that could not be read", () => {
   const stands = (is: Stands, isAsked = false) => ({ ...is, isAsked });
   const uses = { is: { program: "claude-code" } };
   const of = (...args: Parameters<typeof aquaStands>) => {
-    const { word, isSet, canAsk, cannot } = aquaStands(...args);
-    return [word, isSet, canAsk, cannot];
+    const { is, word } = aquaStands(...args);
+    return [is, word, isSet(is), mayAnswer(is)];
   };
-  assert.deepEqual(of(undefined, undefined, undefined), ["", undefined, false, undefined]);
+  assert.deepEqual(of(undefined, undefined, undefined), ["unread", "", undefined, false]);
   // It names one that is not there, has no key that fits, has one, or is asked where nobody here knows.
-  assert.deepEqual(of(uses, undefined, undefined), ["Not set up", false, false, undefined]);
-  assert.deepEqual(of({ is: { asked: "a.example", fits: false, lent: [] } }, undefined, undefined), ["Not set up", false, false, undefined]);
-  assert.deepEqual(of({ is: { asked: "a.example", fits: true, lent: [] } }, undefined, undefined), ["Ready", true, true, undefined]);
-  assert.deepEqual(of({ is: undefined }, undefined, undefined), ["", true, true, undefined]);
+  assert.deepEqual(of(uses, undefined, undefined), ["unset", "Not set up", false, false]);
+  assert.deepEqual(of({ is: { asked: "a.example", fits: false, lent: [] } }, undefined, undefined), ["unset", "Not set up", false, false]);
+  assert.deepEqual(of({ is: { asked: "a.example", fits: true, lent: [] } }, undefined, undefined), ["ready", "Ready", true, true]);
+  assert.deepEqual(of({ is: undefined }, undefined, undefined), ["own", "", true, true]);
   // One that is set up stays so, whether or not its program answers now.
-  assert.deepEqual(of(uses, program(), undefined), ["Not ready", true, false, undefined]);
-  for (const [is, word, canAsk, cannot] of [[ready, "Ready", true, false], [{ state: "unknown" }, "Sign-in unconfirmed", true, false], [{ state: "signed_out" }, "Needs sign-in", false, true], [{ state: "installing" }, "Installing…", false, true], [{ state: "no_answer" }, "No answer", false, false]] as [Stands, string, boolean, boolean][]) assert.deepEqual(of(uses, program(), stands(is)), [word, true, canAsk, cannot]);
-  // As it is asked once more it may be asked as before.
-  assert.deepEqual(of(uses, program(), stands(ready, true)), ["Checking…", true, true, false]);
+  assert.deepEqual(of(uses, program(), undefined), ["away", "Not ready", true, false]);
+  const ways: [Stands, string, string, boolean][] = [
+    [ready, "ready", "Ready", true],
+    [{ state: "signed_in", plan: "Max" }, "ready", "Ready", true],
+    [{ state: "unknown" }, "unsure", "Sign-in unconfirmed", true],
+    [{ state: "no_answer" }, "unsure", "No answer", true],
+    [{ state: "signed_out" }, "cannot", "Needs sign-in", false],
+    [{ state: "installing" }, "cannot", "Installing…", false],
+    [{ state: "asking" }, "asking", "Checking…", false],
+  ];
+  for (const [is, named, word, may] of ways) assert.deepEqual(of(uses, program(), stands(is)), [named, word, true, may], JSON.stringify(is));
+  // As it is asked once more it stands as it did, and says that it is asked.
+  assert.deepEqual(of(uses, program(), stands(ready, true)), ["ready", "Checking…", true, true]);
+  assert.deepEqual(of(uses, program(), stands({ state: "signed_out" }, true)), ["cannot", "Checking…", true, false]);
+});
+
+test("every way a program stands says in the one table whether it is installed, whether it answers, and whether its person has something to do", () => {
+  const all = ["asking", "installing", "missing", "blocked", "outdated", "unversioned", "no_answer", "unsaid", "signed_in", "key", "not_needed", "signed_out", "unknown", "answered", "no_folder"] as const;
+  const known = { command: "cyfr-claude-code claude" };
+  const of = (state: (typeof all)[number]) => ({ state, isAsked: false });
+  // What answers is what an Aqua may be set to, whatever colour its word has.
+  assert.deepEqual(all.filter((state) => isReady(of(state), known)), ["signed_in", "key", "not_needed", "answered"]);
+  // What is installed is there to sign in to.
+  assert.deepEqual(all.filter(isThere), ["unsaid", "signed_in", "key", "not_needed", "signed_out", "unknown", "answered"]);
+  // What its person may have put right elsewhere is asked again after half a minute, and what answers after ten.
+  const stale = (state: (typeof all)[number], after: number) => isStale({ ...listedAt(1), stands: { state, at: 0 } }, after);
+  assert.deepEqual(all.filter((state) => state !== "installing" && stale(state, 31_000)), ["missing", "outdated", "unversioned", "no_answer", "unsaid", "signed_out", "unknown"]);
+  assert.deepEqual(all.filter((state) => !stale(state, 601_000)), []);
+  // One that answers without a sign-in is ready though it cannot say whether it is signed in.
+  assert.equal(isReady(of("unknown"), { command: "cyfr-opencode opencode" }), true);
+});
+
+test("what a program says of itself is one way of standing", () => {
   assert.deepEqual(standsBy({ program: "claude-code", revision: 1, is: "available", installs: false, updates: true }), { state: "unsaid", version: undefined, plan: undefined, isInstallable: true });
 });
 

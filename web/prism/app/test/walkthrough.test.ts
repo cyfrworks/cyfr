@@ -74,7 +74,7 @@ test("the first and the last step say how their Aqua stands: to whoever runs thi
   // One that is set up is said to be, to either, and the step points at what says whether it can answer.
   for (const runs of [true, false]) {
     const ready = ends({ runs, stands: "set_up", bar: true, canvas: true, invited: "Mira" });
-    assert.deepEqual([ready.first[1], ready.last, ready.at], ["Your assistant. Write to it here: it answers, remembers and makes things for you.", ["Your Aqua is set up", "Look here if it ever doesn’t answer. Write to it in Today."], ["#aqua-ready"]]);
+    assert.deepEqual([ready.first[1], ready.last, ready.at], ["Your assistant. Write to it here: it answers, remembers and makes things for you.", ["Your Aqua is set up", "Change what it uses here, and look here if it ever doesn’t answer. Write to it in Today."], ["#aqua-connect"]]);
   }
   // Where that is not known, what is so for everybody: no answer is promised, and nothing asked for.
   for (const runs of [true, false]) {
@@ -212,7 +212,7 @@ function shown({ file, unset = false, keyed = false, lent = false, me = { admini
     title: () => frame.tagged("h2")[0]!.textContent,
     words: () => frame.tagged("p")[0]!.textContent,
     count: () => frame.classed("walkthrough-count")[0]!.textContent,
-    keys: () => frame.tagged("button").filter((made) => !made.hidden).map((made) => made.textContent),
+    keys: () => (frame.tagged("footer")[0]?.hidden ? [] : frame.tagged("button").filter((made) => !made.hidden).map((made) => made.textContent)),
     press: async (label: string) => {
       frame.button(label).focus();
       frame.button(label).click();
@@ -358,14 +358,14 @@ test("a thread that has no canvas, and no way to one, has no step for it", async
 
 test("an Aqua is said to be set up where its own page says that it is ready, by that page's rule: with a key that goes to its model, or by a program that is known to be ready", async () => {
   const [ready, open] = ["Your assistant. Write to it here: it answers, remembers and makes things for you.", "Your assistant. You write to it here."];
-  for (const [given, isAsked, first, title] of [[{ keyed: true }, false, ready, "Your Aqua is set up"], [{}, false, open, "Your Aqua’s own page"], [{}, true, ready, "Your Aqua is set up"]] as const) {
+  for (const [given, isAsked, first, title, at] of [[{ keyed: true }, false, ready, "Your Aqua is set up", "475px"], [{}, false, open, "Your Aqua’s own page", "695px"], [{}, true, ready, "Your Aqua is set up", "475px"]] as const) {
     const on = shown(given);
     if (isAsked) await on.asked();
     await on.reads();
     assert.equal(on.words(), first, title);
     for (let step = 1; step < 6; step++) await on.press("Next");
-    // Either points at what says on that page how it stands.
-    assert.deepEqual([on.title(), on.ring.style.left], [title, "695px"], title);
+    // One that is set up has what it uses at the head of its page, with how that stands: that is pointed at. Of one that is not known, the page's own word is.
+    assert.deepEqual([on.title(), on.ring.style.left], [title, at], title);
     // The walkthrough asks no program how it stands: that starts the program, and is its own page's to do.
     assert.equal(on.kernel.asked("program.status").length, Number(isAsked), title);
   }
@@ -426,6 +426,10 @@ test("a step that says how their Aqua stands is shown once that is read: the key
   starts.click();
   await turns();
   assert.deepEqual([starts.getAttribute("aria-busy"), on.isGone(), on.title(), on.kept()], ["true", true, "", "done"], "nothing is said of them before it is known");
+  // After a second it is said why, where the step will stand: in a box with no keys, which says nothing of its reader.
+  await new Promise((resolve) => setTimeout(resolve, 1_050));
+  assert.deepEqual([on.isGone(), on.title(), on.words(), on.keys(), on.said(), on.frame.style.left, on.frame.style.top], [false, "Show me around", "Checking how your Aqua is set up…", [], "Show me around. Checking how your Aqua is set up…", "912px", "634px"]);
+  assert.equal(document.activeElement, starts as unknown, "and takes no keyboard");
   // A second press of a key that waits is none.
   starts.click();
   gate.resolve();
