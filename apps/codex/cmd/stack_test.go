@@ -147,8 +147,8 @@ func TestARefusalToStartIsSaidAsItsProgramSaidIt(t *testing.T) {
 // programs has its folder where a start makes it.
 func TestAStackWithItsFoldersElsewhereIsRefused(t *testing.T) {
 	for service, says := range map[string]string{
-		access.CyfrService: "the cyfrd service has a folder other than data//srv/cyfr/home at home, so cyfr backup cannot back it up; nothing was changed",
-		"teller":           "the teller service has a folder other than data//srv/cyfr/teller at teller, so cyfr backup cannot back it up; nothing was changed",
+		access.CyfrService: "the cyfrd service has a folder other than data/home at /srv/cyfr/home, so cyfr backup cannot back it up; nothing was changed",
+		"teller":           "the teller service has a folder other than data/teller at /srv/cyfr/teller, so cyfr backup cannot back it up; nothing was changed",
 	} {
 		s := newUpdateScenario(t, shippedCompose(t), nil)
 		s.editService(service, func(service map[string]any) {

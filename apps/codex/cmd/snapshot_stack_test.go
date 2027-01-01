@@ -203,7 +203,7 @@ func TestAnInterruptLetsTheStackReadFinish(t *testing.T) {
 		return func() {}
 	}
 	out, err := s.run(ctx)
-	if err == nil || !strings.Contains(err.Error(), "interrupted during the backup (complete at") {
+	if err == nil || !strings.Contains(err.Error(), "interrupted during the backup (it is complete, in") {
 		t.Fatalf("cyfr update answered %v:\n%s", err, out)
 	}
 	if _, err := readSnapshot(s.snapshotDir()); err != nil {

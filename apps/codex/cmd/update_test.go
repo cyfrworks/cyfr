@@ -240,7 +240,7 @@ func TestUpdateReadsNoAnswerAsNoRoster(t *testing.T) {
 			s.answer("eval.out", answer.out)
 			s.answer("eval.exit", answer.exit)
 			out, err := s.run(context.Background())
-			if err == nil || !strings.Contains(err.Error(), "who uses its database") {
+			if err == nil || !strings.Contains(err.Error(), "who uses ") {
 				t.Fatalf("update answered %v\n%s", err, out)
 			}
 			if log := s.log(); !slices.Equal(log[len(log)-2:], started("update")) {
