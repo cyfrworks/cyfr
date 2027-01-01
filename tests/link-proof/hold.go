@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -191,7 +192,8 @@ func (h *holder) relayStep(_ url.Values, say sayer) error {
 		return fmt.Errorf("the link's address names %d relay regions, not one region of one relay", len(ci.Region))
 	}
 	n := ci.Region[0].Nodes[0]
-	say("host=%s port=%d", n.HostName, n.DERPPort)
+	// A node that says no port serves on 443.
+	say("host=%s port=%d", n.HostName, cmp.Or(n.DERPPort, 443))
 	return nil
 }
 

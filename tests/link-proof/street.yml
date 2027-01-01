@@ -34,6 +34,19 @@ services:
     networks:
       street:
         ipv4_address: ${PROOF_RELAY:?set PROOF_RELAY}
+  # A relay of the operator's own. It would serve a map as well, which nobody asks
+  # it for.
+  own-relay:
+    image: ${PROOF_APP_IMAGE}
+    pull_policy: never
+    user: "0:0"
+    entrypoint: ["/link-proof", "relay", "--out", "/relay", "--names", "nobody.link-proof.test,own.link-proof.test", "--region", "976", "--next", "977"]
+    volumes:
+      - ./bin/link-proof:/link-proof:ro
+      - ./own:/relay
+    networks:
+      street:
+        ipv4_address: ${PROOF_OWN_RELAY:?set PROOF_OWN_RELAY}
   near-router: &router
     image: ${PROOF_APP_IMAGE}
     pull_policy: never

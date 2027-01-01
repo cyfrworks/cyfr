@@ -34,11 +34,13 @@ services:
     extra_hosts:
       - "tailcat.dev:${PROOF_RELAY:?set PROOF_RELAY}"
       - "relay.link-proof.test:${PROOF_RELAY}"
+      - "own.link-proof.test:${PROOF_OWN_RELAY:?set PROOF_OWN_RELAY}"
     environment:
       - SSL_CERT_FILE=/run/link-proof/ca.pem
       - SSL_CERT_DIR=/run/link-proof
     volumes:
       - ./relay/ca.pem:/run/link-proof/ca.pem:ro
+      - ./own/ca.pem:/run/link-proof/own.pem:ro
   locus-guard:
     image: ${PROOF_LOCUS_IMAGE:?set PROOF_LOCUS_IMAGE}
     pull_policy: never

@@ -71,6 +71,12 @@
 #   changed      cyfr access link rotate: the old link leads nowhere, and by the
 #                new one each computer is a new installation, whose key is on no
 #                list; once it may knock, its device stands, which the home knows
+#   own relay    cyfr access link relay, with one of the operator's own on the
+#                street: the link names it alone, and with tailcat.dev and its
+#                relay taken away both computers are let in by it, and reach the
+#                CYFR again once its link has started again; back on
+#                Tailscale's the CYFR has the link it had, and whoever was let in
+#                by that reaches it by themselves
 #   direct       the routers changed for ones that keep a port, as most at home
 #                do: a direct path opens between the two houses, and a
 #                connection by it goes on while the relay is gone
@@ -123,13 +129,15 @@ OTHER="$RUN-other"
 REGION=974
 NEXT=975
 RELAY_HOST=relay.link-proof.test
+# The name of the relay of the operator's own.
+OWN_RELAY_HOST=own.link-proof.test
 SOCKET=/run/cyfr-link/endpoint.sock
 READY=/api/health/ready
 # Learned as the run goes: the tunnel listener's host, and the sessions' tokens
 # of the first person, alice, whose computer is the far one, and of bob, whose
 # is the near one.
 HOSTPORT="" TOKEN="" BOB=""
-DIR_PID="" DIR_PORT="" GATEWAY="" HOUSES="" STREET="" RELAY="" SETUP_TOKEN=""
+DIR_PID="" DIR_PORT="" GATEWAY="" HOUSES="" STREET="" RELAY="" OWN_RELAY="" SETUP_TOKEN=""
 # How the routers give ports to what goes out (router.go).
 PORTS=anew
 
@@ -157,14 +165,14 @@ fail() {
 }
 
 compose() {
-  PROOF_APP_IMAGE="$IMAGE" PROOF_LOCUS_IMAGE="$LOCUS_IMAGE" PROOF_GATEWAY="$GATEWAY" PROOF_HOUSES="$HOUSES" PROOF_RELAY="$RELAY" \
+  PROOF_APP_IMAGE="$IMAGE" PROOF_LOCUS_IMAGE="$LOCUS_IMAGE" PROOF_GATEWAY="$GATEWAY" PROOF_HOUSES="$HOUSES" PROOF_RELAY="$RELAY" PROOF_OWN_RELAY="$OWN_RELAY" \
     docker compose --project-name "$RUN" --project-directory "$WORK" \
     -f "$WORK/docker-compose.yml" -f "$WORK/docker-compose.override.yml" --profile link "$@"
 }
 
 # The same of the street and its routers, a project beside it (street.yml).
 street() {
-  PROOF_APP_IMAGE="$IMAGE" PROOF_HOUSES="$HOUSES" PROOF_STREET="$STREET" PROOF_RELAY="$RELAY" PROOF_PORTS="$PORTS" PROOF_NEAR="${RUN}_link" \
+  PROOF_APP_IMAGE="$IMAGE" PROOF_HOUSES="$HOUSES" PROOF_STREET="$STREET" PROOF_RELAY="$RELAY" PROOF_OWN_RELAY="$OWN_RELAY" PROOF_PORTS="$PORTS" PROOF_NEAR="${RUN}_link" \
     docker compose --project-name "$RUN-street" --project-directory "$WORK" -f "$HERE/street.yml" "$@"
 }
 
@@ -270,9 +278,10 @@ cyfr_cli() {
   (
     umask 022
     exec env -i CYFR_FOLDER="$WORK" HOME="$WORK/home" PATH="$PATH" LANG=C.UTF-8 TERM=dumb \
-      PROOF_APP_IMAGE="$IMAGE" PROOF_LOCUS_IMAGE="$LOCUS_IMAGE" PROOF_GATEWAY="$GATEWAY" PROOF_HOUSES="$HOUSES" PROOF_RELAY="$RELAY" \
+      PROOF_APP_IMAGE="$IMAGE" PROOF_LOCUS_IMAGE="$LOCUS_IMAGE" PROOF_GATEWAY="$GATEWAY" PROOF_HOUSES="$HOUSES" PROOF_RELAY="$RELAY" PROOF_OWN_RELAY="$OWN_RELAY" \
       DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}" \
       ${OVER_SSH:+SSH_CONNECTION="$OVER_SSH"} \
+      ${TRUSTS:+SSL_CERT_FILE="$TRUSTS"} \
       ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${DOCKER_CONTEXT:+DOCKER_CONTEXT="$DOCKER_CONTEXT"} \
       "$CYFR" "$@"
   )
@@ -358,7 +367,8 @@ new_key() {
 # A computer with the CYFR app, the container `$1` in the house `$2`, a network
 # whose router is its way out.
 computer() {
-  docker run --detach --name "$1" --user "$(id -u):$(id -g)" --cap-drop ALL --network "$2" --add-host "$RELAY_HOST:$RELAY" \
+  docker run --detach --name "$1" --user "$(id -u):$(id -g)" --cap-drop ALL --network "$2" --add-host "$RELAY_HOST:$RELAY" --add-host "$OWN_RELAY_HOST:$OWN_RELAY" \
+    -v "$WORK/own/ca.pem:/run/link-proof/own.pem:ro" \
     -v "$WORK/bin/link-proof:/link-proof:ro" -v "$WORK/bin/cyfr-dial:/cyfr-dial:ro" -v "$WORK/relay/ca.pem:/run/link-proof/ca.pem:ro" \
     -v "$WORK/link.txt:/link.txt:ro" -e SSL_CERT_FILE=/run/link-proof/ca.pem -e SSL_CERT_DIR=/run/link-proof \
     --entrypoint /link-proof "$IMAGE" hold --link /link.txt >/dev/null || fail "the computer on $2 did not start"
@@ -412,8 +422,8 @@ for module in github.com/tailscale/tailcat tailscale.com; do
 done
 
 step "the command line, cyfr-dial and the proof's program, built from this tree"
-mkdir -p "$WORK/bin" "$WORK/home" "$WORK/relay"
-chmod 755 "$WORK/relay"
+mkdir -p "$WORK/bin" "$WORK/home" "$WORK/relay" "$WORK/own"
+chmod 755 "$WORK/relay" "$WORK/own"
 docker image inspect "$LOCUS_IMAGE" >/dev/null 2>&1 || "$ROOT/scripts/ci/retry.sh" docker pull --quiet "$LOCUS_IMAGE" >/dev/null
 (cd "$ROOT/apps/codex" && CGO_ENABLED=0 go build -mod=readonly -o "$CYFR" .) || fail "the command line did not build"
 case "$(docker version --format '{{.Server.Arch}}')" in
@@ -433,7 +443,7 @@ chmod 755 "$WORK/bin/link-proof" "$WORK/bin/cyfr-dial"
 ok "built $CYFR, $WORK/bin/cyfr-dial and $WORK/bin/link-proof"
 
 step "the project's directory: the .env cyfr up's first run writes, the shipped file and the overlay, the link on"
-read -r PROOF_NET HOUSES STREET RELAY < <(python3 -I - <<'PY'
+read -r PROOF_NET HOUSES STREET RELAY OWN_RELAY < <(python3 -I - <<'PY'
 import ipaddress, subprocess
 ids = subprocess.check_output(["docker", "network", "ls", "-q"], text=True).split()
 used_nets = []
@@ -456,7 +466,7 @@ streets = [cand for block in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24
            if not any(net.version == 4 and net.overlaps(cand) for net in used_nets)]
 if len(free) < 2 or not streets:
     raise SystemExit("no two free 172.16.241-254 subnets and a street")
-print(*free[:2], streets[0], streets[0][10])
+print(*free[:2], streets[0], streets[0][10], streets[0][11])
 PY
 ) || fail "there is no room for the run's networks"
 GATEWAY="${PROOF_NET}.129"
@@ -509,16 +519,19 @@ env_set PROOF_LOCUS_IMAGE "$LOCUS_IMAGE"
 env_set PROOF_GATEWAY "$GATEWAY"
 env_set PROOF_HOUSES "$HOUSES"
 env_set PROOF_RELAY "$RELAY"
+env_set PROOF_OWN_RELAY "$OWN_RELAY"
 [ -n "$(env_value CYFR_LINK_KEY)" ] && [ -n "$(env_value CYFR_LINK_SECRET)" ] || fail "cyfr up's first run minted no tunnel key or control secret"
 ok "wrote $WORK/.env: CYFR_PORT=$PORT, CYFR_BROWSER=$(env_value CYFR_BROWSER), CYFR_LINK=on, the tunnel key and control secret minted"
 
 step "the street with tailcat.dev's stand-in and two routers, then cyfrd, teller and link, started by cyfr up"
-street up -d standin >"$WORK/up.log" 2>&1 || fail "the stand-in did not start: $(tail -n 20 "$WORK/up.log")"
+street up -d standin own-relay >"$WORK/up.log" 2>&1 || fail "the stand-in did not start: $(tail -n 20 "$WORK/up.log")"
 # Reads a container's log whole before it matches, so that no early exit of the
 # match fails the pipe.
 logged() { local logs; logs="$("$@" 2>/dev/null)" && grep -q "$LOGGED" <<<"$logs"; }
 standin_serves() { LOGGED='^serving$' logged street logs --no-log-prefix standin && [ -s "$WORK/relay/ca.pem" ]; }
 await "the stand-in to serve" 60 standin_serves
+own_serves() { LOGGED='^serving$' logged street logs --no-log-prefix own-relay && [ -s "$WORK/own/ca.pem" ]; }
+await "the relay of the operator's own to serve" 60 own_serves
 # The server's house has its cable before its router is there, and the link, which
 # trusts the stand-in's authority, starts with both.
 compose up --no-start link >"$WORK/up.log" 2>&1 || fail "the server's house was not made: $(tail -n 20 "$WORK/up.log")"
@@ -697,6 +710,46 @@ done <<EOF
 alice $FAR
 bob $NEAR
 EOF
+
+step "own relay: with one of the operator's own the link asks tailcat.dev and its relays for nothing"
+maps="$(street logs --no-log-prefix standin | grep -c '^map ' || true)"
+# cyfr asks the relay from this host, which finds none of the street's names and is
+# on its cable: so it is given the address too.
+TRUSTS="$WORK/own/ca.pem" cyfr_cli access link relay "$OWN_RELAY_HOST@$OWN_RELAY" --yes </dev/null >"$WORK/own.log" 2>&1 ||
+  fail "cyfr access link relay failed: $(grep -v -e 'cyfr://' -e '[█▀▄]' "$WORK/own.log" | tail -n 30)"
+tailscales="$link"
+await "cyfrd to hold another link" 90 another_link
+link="$(held_link)"
+printf '%s\n' "$link" >"$WORK/link.txt"
+relay="$(docker exec "$FAR" /link-proof ask relay)" || fail "the computer read no relay from the link: $relay"
+[ "$relay" = "host=$OWN_RELAY_HOST port=443" ] || fail "the link names the relay $relay, not the operator's own"
+ok "the link names $OWN_RELAY_HOST:443 as its one relay"
+ask "$FAR" unlisted name=alice-anew
+docker network disconnect "${RUN}-street_street" "$standin" || fail "tailcat.dev was not taken from the street"
+while read -r who at; do
+  L="$(new_key "$at" "$who-own")"
+  theirs "$at" "$who" "$who-own" knock
+  ok "$who's device stands by the operator's own relay, and nobody had to answer for it"
+  its_own "$at" "$who" "$who-own" "$L"
+done <<EOF
+alice $FAR
+bob $NEAR
+EOF
+compose restart link >"$WORK/own-again.log" 2>&1 || fail "the link service did not start again: $(tail -n 20 "$WORK/own-again.log")"
+ask "$FAR" reaches name=alice-own within=90
+ask "$NEAR" reaches name=bob-own within=90
+[ "$(held_link)" = "$link" ] || fail "after a restart cyfrd holds another link than the one by the operator's own relay"
+docker network connect --ip "$RELAY" "${RUN}-street_street" "$standin" || fail "tailcat.dev was not put back"
+[ "$(street logs --no-log-prefix standin | grep -c '^map ' || true)" = "$maps" ] || fail "tailcat.dev was asked for its map meanwhile"
+ok "with tailcat.dev and its relay away both are let in, and reach the CYFR once its link has started again"
+cyfr_cli access link relay tailscale --yes </dev/null >"$WORK/back.log" 2>&1 || fail "cyfr access link relay tailscale failed: $(grep -v -e 'cyfr://' -e '[█▀▄]' "$WORK/back.log" | tail -n 30)"
+back_again() { [ "$(held_link)" = "$tailscales" ]; }
+await "cyfrd to hold the link it had before" 90 back_again
+link="$tailscales"
+printf '%s\n' "$link" >"$WORK/link.txt"
+ask "$FAR" reaches name=alice-anew within=90
+ask "$NEAR" reaches name=bob-anew within=90
+ok "back on Tailscale's relays cyfrd holds the link it had"
 
 step "direct: between routers that keep a port a direct path opens, and a connection outlives the relay"
 PORTS=kept
