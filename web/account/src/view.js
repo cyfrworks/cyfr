@@ -42,6 +42,7 @@ const WORDS = {
   made_not_added:
     "A new passkey was made on your device but was not added to your account, so it signs in nowhere. Press Add a passkey to try again, or delete that passkey from your device.",
   already_held: "You have a passkey there already. If a computer of yours is lost or stolen, first sign it out of your Google or Apple account or password manager, or remove it there. Then press Add a passkey again and choose another device or a security key, or use your recovery code.",
+  held_here: "This account has a passkey there already, which works: use that one. Or choose another device or a security key.",
   timed_out: "That took too long. Try again.",
   label_empty: "Give the key a name.",
   label_invalid: "Use plain letters, digits and signs for the name, 64 at most.",

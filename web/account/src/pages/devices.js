@@ -18,9 +18,9 @@
 // overtaken meets that refusal (`stale_head`) on its next try, unless the
 // log read first shows it landed.
 
-import {refuse, unb64} from "../encoding.js"
+import {refuse} from "../encoding.js"
 import {next} from "../identity.js"
-import {appendOnce, here, listing, namedByPasskey, newPasskey, removing, shownName, signedByPasskey} from "./common.js"
+import {appendOnce, here, listedPasskeys, listing, namedByPasskey, newPasskey, removing, shownName, signedByPasskey} from "./common.js"
 import {$, attempt, keyRow, only, say, words} from "../view.js"
 
 /**
@@ -32,8 +32,7 @@ import {$, attempt, keyRow, only, say, words} from "../view.js"
  * `made_not_added` says so.
  */
 export async function addition(env, session, name) {
-  const listed = session.state.keys.filter((key) => key.kind === "passkey").map((key) => unb64(key.credential_id, 1, 1023))
-  const own = await newPasskey(env, session.identifier, name, listed)
+  const own = await newPasskey(env, session.identifier, name, listedPasskeys(session.state))
   const entry = next(session.state, "add_key", own, {at: env.now(), signer: session.passkey.kid})
   try {
     return await signedByPasskey(env, session, entry)

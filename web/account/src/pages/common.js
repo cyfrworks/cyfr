@@ -151,6 +151,9 @@ export async function newPasskey(env, identifier, name, exclude = []) {
   return passkeyAdded(await env.passkeys.create({userId: userId(identifier), name, challenge: env.random(32), exclude}))
 }
 
+/** The passkeys that `state` lists, by their raw credential ids: none that an authenticator is to replace with a new one. */
+export const listedPasskeys = ({keys}) => keys.filter(({kind}) => kind === "passkey").map(({credential_id}) => unb64(credential_id, 1, 1023))
+
 /**
  * Append `entry` and answer the log read after it. A `retry` of an entry
  * whose response or read was lost reads first: when the log already holds

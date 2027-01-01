@@ -2107,6 +2107,29 @@ describe("the way back after a loss", () => {
     }
   })
 
+  test("a passkey that is added with the code replaces none that the account lists, and where there is one already it is said to work", async () => {
+    const net = world()
+    const account = await accountWithPasskey(net)
+    const passkeys = await holdingAndMaking(account.identifier, {holding: true})
+    const before = net.logs.get(account.identifier).length
+    for (const [hash, button, error] of [["", "add-passkey", "account-error"], [`#device=${asks(identity.keys.device_1)}`, "make-passkey", "make-error"]]) {
+      const doc = documentFor("recover")
+      const at = (id) => doc.getElementById(id)
+      await recoveryRun(doc, {...account.env, passkeys, location: {hash}})
+      at("code-input").value = account.code
+      await at("enter-code").click()
+      await at(button).click()
+      assert.deepEqual(passkeys.calls.at(-1).create.exclude.map(b64), [identity.keys.passkey_1.credential_id])
+      assert.equal(at(error).textContent, "This account has a passkey there already, which works: use that one. Or choose another device or a security key.")
+      assert.equal(net.logs.get(account.identifier).length, before)
+    }
+    // Once the account lists it no more it is nobody's, and is replaced.
+    const recovery = await Recovery.open({...account.env, passkeys}, await here(account.env), account.code)
+    await recovery.removeKey(identity.keys.passkey_1.kid)
+    await recovery.addPasskey()
+    assert.deepEqual([passkeys.calls.at(-1).create.exclude, recovery.state.keys.map(({kid}) => kid)], [[], [identity.keys.passkey_2.kid]])
+  })
+
   test("a new code begins as every code of the account does, and its page says how to tell it from the old one, and what becomes of that", async () => {
     for (const [id, old] of [["add-code", "Your old code keeps working."], ["replace", "Keep your old code until this page says that everything is replaced."]]) {
       const page = await opened()

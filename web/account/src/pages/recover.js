@@ -30,12 +30,12 @@
 // account. Until then the page says so and offers Try again; and while it
 // offers that, for whatever change, it makes no other.
 
-import {refuse} from "../encoding.js"
+import {Refusal, refuse} from "../encoding.js"
 import {Unreachable} from "../network.js"
 import {next, signWith} from "../identity.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
 import {remembered} from "../remembered.js"
-import {appendOnce, here, listing, newPasskey, shownName} from "./common.js"
+import {appendOnce, here, listedPasskeys, listing, newPasskey, shownName} from "./common.js"
 import {goToDevice, isOver, readDevice, showWayToApp} from "./device.js"
 import {goBack, readSigned, showAsked, sign} from "./sign.js"
 import {named} from "../sign_in.js"
@@ -67,8 +67,10 @@ export class Recovery {
   }
 
   /**
-   * A new passkey for the account, shown as its name. A person here holds
-   * no passkey to keep, so none is excluded from being replaced. The log is
+   * A new passkey for the account, shown as its name. It replaces none that
+   * the account lists: an authenticator that holds one refuses to make it
+   * (`held_here`), since the old one would be gone there before the new one is
+   * on the account, which it may never be. The log is
    * read before the passkey is made and again after its prompt, which a
    * person may leave waiting. One made and then refused is on no account:
    * `made_not_added` says so; one whose entry's outcome is unknown stays
@@ -76,7 +78,9 @@ export class Recovery {
    */
   async addPasskey() {
     await this.reread()
-    const own = await newPasskey(this.env, this.identifier, await this.name())
+    const own = await newPasskey(this.env, this.identifier, await this.name(), listedPasskeys(this.state)).catch((error) => {
+      throw error?.name === "InvalidStateError" ? new Refusal("held_here") : error
+    })
     try {
       await this.reread()
       await this.submit(await this.sign("add_key", own))
