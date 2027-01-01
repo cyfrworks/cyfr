@@ -101,7 +101,7 @@ function layered(...malformedCalls: string[]) {
   guard.watch(window, () => window.away);
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
-    removes: ({ device }) => confirmations.call("pairing.remove", { device }),
+    removes: ({ device }) => confirmations.call("pairing.remove", { device: device?.key }),
     sign: (card) => confirmations.sign(card),
     isAgain: ({ card }) => confirmations.isAgain(card),
     isFilled: ({ card }) => confirmations.isFilled(card),
@@ -118,25 +118,41 @@ function layered(...malformedCalls: string[]) {
   return { layer, guard, dialog, button, home, store, left, states, asides, over, confirmations, sync, document, page, window, day, hand: hand(page), wait: (ms: number) => void (now += ms) };
 }
 
+test("news says when it came by its reader's own clock, as it says until when it can be answered", () => {
+  const { layer, dialog } = layered();
+  const asked_at = Date.UTC(2027, 0, 1, 8, 51, 53);
+  layer.take({ ...checklist, asked_at });
+  assert.deepEqual(dialog.querySelectorAll("dl")[0]?.elements.slice(-2).map((made) => made.textContent), ["At", new Date(asked_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })]);
+  assert.doesNotMatch(dialog.textContent, /UTC/);
+});
+
+test("the key that removes a device says which, by a name that is one name there whatever it is, and no longer than a key", () => {
+  const { layer, dialog } = layered();
+  const name = `” and allow it. “${"m".repeat(40)}`;
+  layer.take({ ...checklist, device: { key: "sha256:96aad24ea69f89ca", name } });
+  assert.match(dialog.querySelectorAll("button")[1]?.textContent ?? "", /^Remove “' and allow it\. 'm*…”$/);
+  assert.equal(dialog.querySelectorAll("button")[1]?.textContent.length, "Remove “”".length + 20);
+});
+
 test("the device that news tells of is removed from there, by a signature that is asked next", async () => {
   const { layer, dialog, button, home, wait } = layered();
   const device = "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4";
-  const news: Card = { ...checklist, card: "card_01a09fee-045b-770b-b745-a62792bb8718", title: "A computer was let in with your passkey", device };
+  const news: Card = { ...checklist, card: "card_01a09fee-045b-770b-b745-a62792bb8718", title: "Another device, not this one, was let in with your passkey", device: { key: device, name: "edda-pc" } };
   layer.take(news);
-  assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Dismiss", "Remove", "Later"]);
+  assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Dismiss", "Remove “edda-pc”", "Later"]);
   const calls = () => home.sent.filter(({ t }) => t === "call");
-  button("Remove").click();
+  button("Remove “edda-pc”").click();
   assert.deepEqual(calls(), [], "the press that was on its way");
   wait(GUARD_MS);
-  button("Remove").click();
-  button("Remove").click();
+  button("Remove “edda-pc”").click();
+  button("Remove “edda-pc”").click();
   const [asked, ...more] = calls();
   assert.deepEqual([asked?.op, asked?.args, more], ["pairing.remove", { device }, []]);
   // One that cannot be says why, and may be pressed again.
   home.say({ t: "ret", id: asked?.id, refusal: { class: "not_found", reason: "device_not_found", message: "There is no such device.", stage: "fresh" } });
   await settle();
   assert.match(dialog.textContent, /There is no such device\./);
-  button("Remove").click();
+  button("Remove “edda-pc”").click();
   // What is to be signed for it stands before it, and it stands again where its person calls that off.
   home.say({ t: "ret", id: calls().at(-1)?.id, refusal: { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: fresh.card } });
   await settle();
@@ -144,13 +160,28 @@ test("the device that news tells of is removed from there, by a signature that i
   layer.take({ ...fresh, title: "Remove this device" });
   assert.match(dialog.textContent, /Remove this device/);
   layer.take({ ...fresh, state: "settled", verdict: "cancel", verdicts: [], signing: undefined, revision: fresh.revision + 1 });
-  assert.match(dialog.textContent, /A computer was let in with your passkey/);
+  assert.match(dialog.textContent, /Another device, not this one, was let in with your passkey/);
   // The home takes it back once the device is gone.
   layer.take({ ...news, state: "withdrawn", verdicts: [], device: undefined, revision: news.revision + 1 });
   assert.equal(dialog.open, false);
   // A restore's news is of no device.
   layer.take(checklist);
   assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Dismiss", "Later"]);
+});
+
+test("a card that comes again as it was is not drawn anew, and is answered as it was shown", async () => {
+  const { layer, dialog, button, home, wait } = layered();
+  layer.take(checklist);
+  wait(GUARD_MS);
+  const [made] = dialog.elements;
+  layer.take({ ...checklist });
+  assert.equal(dialog.elements[0], made);
+  button("Dismiss").click();
+  const call = home.sent.at(-1);
+  assert.deepEqual(call?.args, { card: checklist.card, revision: checklist.revision, verdict: "dismiss" });
+  home.say({ t: "ret", id: call?.id, ok: { settled: { card: checklist.card, revision: checklist.revision, verdict: "dismiss" } } });
+  await settle();
+  assert.equal(dialog.open, false);
 });
 
 test("a card is shown as the home stored it, in plain text, with the answers it offers", () => {
@@ -1058,6 +1089,97 @@ test("nothing is kept of what was ended: no order of keys, buttons and windows m
   hand.down(button("Allow once"));
   hand.up(button("Allow once"));
   assert.deepEqual(asked(), ["allow_once"]);
+});
+
+/** A card that stands, a list to choose from and some words beside it, and the ways its person presses its answer. */
+function besideList() {
+  const its = layered();
+  const { layer, button, home, hand, page, document } = its;
+  const [list, words] = ["select", "p"].map((tag) => document.createElement(tag)) as [FakeElement, FakeElement];
+  layer.take(line);
+  const answer = button("Allow once");
+  /** The mouse goes down on the answer and comes up, where the browser says so of its pointer too, or of the mouse alone. */
+  const answers = (isTold = true) => {
+    if (isTold) hand.down(answer);
+    else hand.moves(answer, 1);
+    hand.mouse(answer);
+    hand.up(answer);
+  };
+  const opens = () => (hand.moves(list), hand.down(list), hand.mouse(list));
+  return { ...its, page, list, words, answer, answers, opens, asked: () => home.sent.filter(({ t }) => t === "call").length };
+}
+
+test("the press after a list that the system showed is a press, whatever the browser says of how that one ended", () => {
+  const ways: [string, (its: ReturnType<typeof besideList>) => void][] = [
+    ["nobody hears that the pointer came up, and it goes down again", ({ opens, answers }) => (opens(), answers())],
+    ["WebKit: it moves with nothing held, and then the mouse alone goes down", ({ opens, answers, hand, words }) => (opens(), hand.moves(words), answers(false))],
+    ["the same, where it did not move in between", ({ opens, answers }) => (opens(), answers(false))],
+    ["the same, after a list in the application's frame, of which nothing was heard here", ({ answers, hand, words }) => (hand.moves(words), answers(false))],
+    ["it comes up in the page", ({ opens, answers, hand, list }) => (opens(), hand.off(list), answers())],
+    ["a menu that the second button opened, over anything", ({ answers, hand, words }) => (hand.down(words, 1, 2), hand.mouse(words, 2), answers())],
+    ["a key, once the list has closed", ({ opens, hand, words, answer }) => (opens(), hand.moves(words), hand.enter(answer), hand.release(answer, "Enter"))],
+    ["a finger, once the list has closed", ({ opens, hand, words, answer }) => (opens(), hand.moves(words), hand.down(answer, 10), hand.up(answer, 10))],
+  ];
+  for (const [how, does] of ways) {
+    const its = besideList();
+    its.wait(GUARD_MS);
+    does(its);
+    assert.equal(its.asked(), 1, how);
+  }
+});
+
+test("a mouse that its browser tells of without a pointer is held back as any press is", () => {
+  const { hand, guard, document, page, wait, list, words, answer, answers, asked } = besideList();
+  hand.moves(words);
+  hand.moves(answer, 1);
+  hand.mouse(answer);
+  wait(GUARD_MS);
+  hand.up(answer);
+  assert.equal(asked(), 0, "it began before the card could be answered");
+  for (const [what, holds, lets] of [
+    ["a finger on the list", () => hand.down(list, 10), () => hand.off(list, 10)],
+    ["a finger on the answer", () => hand.down(answer, 10), () => hand.off(answer, 10)],
+    ["Enter on the answer", () => hand.enter(answer), () => hand.release(answer, "Enter")],
+  ] as [string, () => void, () => void][])
+    for (const isTold of [true, false]) {
+      holds();
+      answers(isTold);
+      lets();
+      answer.dispatch("click", { pointerId: 10, detail: 1 });
+      assert.equal(asked(), 0, `${what} is held: two things at once are no press`);
+    }
+  // The browser says of the mouse what a finger did, once that is up: it is the finger's press, and the only one.
+  hand.down(list, 10);
+  hand.off(list, 10);
+  hand.mouse(answer);
+  hand.up(answer);
+  assert.equal(asked(), 0);
+  // A second button beside the first.
+  hand.down(answer);
+  hand.mouse(answer);
+  page.dispatch("mousedown", { target: answer, button: 2, buttons: 3 });
+  hand.up(answer);
+  assert.equal(asked(), 0);
+  // The mouse goes down while a finger is held, and the finger comes up first.
+  hand.down(answer, 10);
+  hand.moves(answer, 1);
+  hand.mouse(answer);
+  hand.up(answer, 10);
+  hand.up(answer);
+  assert.equal(asked(), 0);
+  // The middle button follows a link, and not where it goes down beside the left one.
+  let followed = 0;
+  const link = guard.on(document.createElement("a") as unknown as HTMLElement, () => void followed++, "nothing") as unknown as FakeElement;
+  const middle = (isBeside: boolean) => {
+    if (isBeside) (hand.down(link), hand.mouse(link));
+    else hand.down(link, 1, 1);
+    hand.mouse(link, 1, isBeside ? 5 : 4);
+    hand.up(link, 1, 1);
+    return followed;
+  };
+  assert.deepEqual([middle(true), middle(false)], [0, 1]);
+  answers(false);
+  assert.equal(asked(), 1, "and alone it is one");
 });
 
 test("a pointer's click is the press of the pointer that came up, by the button that went down, and of no other that is there", () => {

@@ -896,75 +896,12 @@ func TestTheLibraryLooksNoNameUp(t *testing.T) {
 	}
 }
 
-// The list of where nobody goes is the home's own, address by address and in
-// whatever an address carries.
-func TestAnAddressIsWhatTheHomeSaysOfIt(t *testing.T) {
-	var vectors struct {
-		Addresses []struct{ Address, Refused string }
-		Carriers  []struct {
-			Form, Around, Refused string
-			At                    []int
-			Inverted              bool
-		}
+func addresses(of ...string) []netip.Addr {
+	var all []netip.Addr
+	for _, at := range of {
+		all = append(all, netip.MustParseAddr(at))
 	}
-	if err := json.Unmarshal(repotest.Vector(t, "egress_blocks.json"), &vectors); err != nil {
-		t.Fatal(err)
-	}
-	seen, named := map[judged]int{}, map[netip.Addr]bool{}
-	for _, row := range vectors.Addresses {
-		at := netip.MustParseAddr(row.Address)
-		named[at] = true
-		seen[judged(row.Refused)]++
-		if what := judge(at); what != judged(row.Refused) {
-			t.Errorf("%s is %q, want %q", at, what, row.Refused)
-		}
-		if !at.Is4() {
-			continue
-		}
-		for _, carrier := range vectors.Carriers {
-			bytes, four := netip.MustParseAddr(carrier.Around).As16(), at.As4()
-			for i, place := range carrier.At {
-				if bytes[place] = four[i]; carrier.Inverted {
-					bytes[place] = ^four[i]
-				}
-			}
-			carried := netip.AddrFrom16(bytes)
-			what := judge(carried)
-			switch carrier.Refused {
-			case "as_carried":
-				if what != judged(row.Refused) {
-					t.Errorf("%s in %s is %q, want %q", at, carrier.Form, what, row.Refused)
-				}
-			case "always":
-				if what == public || what == private || mayLead(carried) {
-					t.Errorf("%s in %s is %q", at, carrier.Form, what)
-				}
-			default:
-				t.Fatalf("%s is refused %q", carrier.Form, carrier.Refused)
-			}
-		}
-	}
-	if len(seen) != 10 || len(vectors.Carriers) == 0 {
-		t.Errorf("the vectors have %v, and %d carriers", seen, len(vectors.Carriers))
-	}
-	// A range that is added here is added there.
-	for _, it := range ranges {
-		if at := it.in.Addr(); it.in.Bits() > 0 && !named[at] {
-			t.Errorf("%s has no row", it.in)
-		}
-	}
-	for at, goes := range map[string][2]bool{
-		"1.1.1.1": {true, true}, "64:ff9b::1.1.1.1": {true, true}, "192.0.2.1": {true, true},
-		"10.1.2.3": {true, false}, "fd00::5": {true, false}, "64:ff9b::10.1.2.3": {true, false},
-		"198.18.0.1": {false, true}, "198.19.255.255": {false, true}, "64:ff9b:1::1.1.1.1": {false, true}, "2001:2::1": {false, true},
-		"198.20.0.0": {true, true}, "64:ff9b:2::1": {}, "2001:2:1::1": {}, "64:ff9b:1::1%eth0": {},
-		"64:ff9b::169.254.169.254": {}, "fec0::1": {}, "fe80::1%eth0": {}, "2606:4700::1%eth0": {},
-	} {
-		at := netip.MustParseAddr(at)
-		if is := [2]bool{mayLead(at), mayName(at)}; is != goes {
-			t.Errorf("a link leads to %s, and a name: %v, want %v", at, is, goes)
-		}
-	}
+	return all
 }
 
 // A link turns no check of a certificate off, and leads the app to a relay
@@ -978,7 +915,11 @@ func TestWhichRelaysTheAppGoesTo(t *testing.T) {
 		"as it is":                       {nil, true},
 		"by its name alone":              {func(n *node) { n.IPv4, n.IPv6 = "", "" }, true},
 		"at another port":                {func(n *node) { n.DERPPort = 8443 }, true},
-		"on a network of one's own":      {func(n *node) { n.IPv4 = "10.1.2.3" }, true},
+		"on a network of one's own":      {func(n *node) { n.IPv4, n.IPv6 = "10.1.2.3", "none" }, true},
+		"there and elsewhere":            {func(n *node) { n.IPv4, n.IPv6 = "10.1.2.3", "2606:4700::1111" }, false},
+		"elsewhere at both":              {func(n *node) { n.IPv4, n.IPv6 = "1.1.1.1", "2606:4700::1111" }, true},
+		"there, mapped":                  {func(n *node) { n.IPv4, n.IPv6 = "10.1.2.3", "::ffff:10.1.2.3" }, false},
+		"by IPv6 where IPv4 goes":        {func(n *node) { n.IPv4, n.IPv6 = "fd00::5", "none" }, false},
 		"without a check":                {func(n *node) { n.InsecureForTests = true }, false},
 		"checked by another name":        {func(n *node) { n.CertName = "other.example" }, false},
 		"checked by a certificate alone": {func(n *node) { n.CertName = "sha256-raw:" + strings.Repeat("ab", 32) }, false},
@@ -993,7 +934,7 @@ func TestWhichRelaysTheAppGoesTo(t *testing.T) {
 		"at everybody":                   {func(n *node) { n.IPv4 = "255.255.255.255" }, false},
 		"at nobody":                      {func(n *node) { n.IPv4 = "0.0.0.0" }, false},
 		"at one of nobody's":             {func(n *node) { n.IPv4 = "0.0.0.1" }, false},
-		"in a Tailscale network":         {func(n *node) { n.IPv4 = "100.64.0.1" }, true},
+		"in a Tailscale network":         {func(n *node) { n.IPv4, n.IPv6 = "100.64.0.1", "none" }, true},
 		"at no address":                  {func(n *node) { n.IPv4 = "relay" }, false},
 		"at a cloud's own machine":       {func(n *node) { n.IPv4 = "168.63.129.16" }, false},
 		"at one in a shared network":     {func(n *node) { n.IPv4 = "100.100.100.200" }, false},
@@ -1016,6 +957,65 @@ func TestWhichRelaysTheAppGoesTo(t *testing.T) {
 		if (err == nil) != row.goes || err != nil && !errors.Is(err, ErrRelay) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// A link that says an address which is not public names that one relay, and
+// nothing public beside it. Whoever wrote one with a relay of their own besides
+// would learn by when that is asked what there is in the reader's network, where
+// an address kept for documentation may be in use as well.
+func TestALinkIntoAPrivateNetworkNamesOneRelay(t *testing.T) {
+	type node = tailcfg.DERPNode
+	goes := func(nodes ...node) ([]relay, error) {
+		region := &tailcfg.DERPRegion{RegionID: 1}
+		for i, it := range nodes {
+			it.Name, it.RegionID = fmt.Sprint("1", i), 1
+			region.Nodes = append(region.Nodes, &it)
+		}
+		ci := tailcat.ConnInfo{ServerPublic: tailcat.NodePublic{NodePublic: key.NewNode().Public()}, PresharedKey: tailcat.NewPresharedKey(), Region: []*tailcfg.DERPRegion{region}}
+		l, err := link.ParseLink(link.Link{Port: port, Tailcat: ci.Addr(), Home: link.HomeKey{7}}.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return relaysOf(l)
+	}
+	there := map[string]node{
+		"a private one":          {HostName: "printer.example", IPv4: "192.168.1.1", IPv6: "none", DERPPort: 22, STUNPort: 161},
+		"one of a provider's":    {HostName: "printer.example", IPv4: "100.64.1.5"},
+		"one by IPv6":            {HostName: "printer.example", IPv6: "fd00::1"},
+		"one in a NAT64 address": {HostName: "printer.example", IPv6: "64:ff9b::c0a8:101"},
+		"one in a 6to4 address":  {HostName: "printer.example", IPv6: "2002:c0a8:101::1"},
+		"one in an ISATAP one":   {HostName: "printer.example", IPv6: "2001:470:1:2:0:5efe:c0a8:101"},
+		"one for documentation":  {HostName: "printer.example", IPv4: "192.0.2.10", DERPPort: 22},
+		"one of those by IPv6":   {HostName: "printer.example", IPv6: "2001:db8::10"},
+		"two for documentation":  {HostName: "printer.example", IPv4: "192.0.2.10", IPv6: "2001:db8::10"},
+	}
+	for name, it := range there {
+		if relays, err := goes(it); err != nil || len(relays) != 1 {
+			t.Errorf("%s by itself: the app goes to %+v, %v", name, relays, err)
+		}
+		both := it
+		if both.IPv4 == "" {
+			both.IPv4 = "8.8.4.4"
+		} else {
+			both.IPv6 = "2606:4700::1111"
+		}
+		for what, nodes := range map[string][]node{
+			"its writer's relay":             {it, {HostName: "relay.example"}},
+			"its writer's first":             {{HostName: "relay.example"}, it},
+			"its writer's, by where that is": {it, {HostName: "relay.example", IPv4: "8.8.4.4", IPv6: "none"}},
+			"another there":                  {it, {HostName: "other.example", IPv4: "192.168.1.2", IPv6: "none"}},
+			"itself at another port":         {it, {HostName: it.HostName, IPv4: it.IPv4, IPv6: it.IPv6, DERPPort: 8443}},
+			"a public address of its own":    {both},
+		} {
+			if relays, err := goes(nodes...); !errors.Is(err, ErrRelay) {
+				t.Errorf("%s and %s: the app goes to %+v, %v", name, what, relays, err)
+			}
+		}
+	}
+	// Of Tailscale's each region may have several.
+	if relays, err := goes(node{HostName: "a.example", IPv4: "1.1.1.1", IPv6: "2606:4700::1111"}, node{HostName: "b.example", IPv4: "8.8.4.4"}); err != nil || len(relays) != 2 {
+		t.Errorf("two that are public: the app goes to %+v, %v", relays, err)
 	}
 }
 

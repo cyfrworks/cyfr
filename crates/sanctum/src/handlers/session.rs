@@ -7,6 +7,7 @@
 use arca::{EitherRead, Lane, ReadTx};
 use prima::confirm::Detail;
 use prima::device::unlock::{Unlock, challenged, read_lock};
+use prima::digest::Digest;
 use prima::identity::grammar::Home;
 use prima::json::{self, Document, Value, object};
 use prima::link::is_private_host;
@@ -17,7 +18,7 @@ use prima::{Class, OpDecl, Operation, PersonId, Reason, Refusal, ScopeId, Seq, S
 
 use crate::called::quoted;
 use crate::cards::{Also, Arguments, Called, Says};
-use crate::devices::{begins, locks, proves};
+use crate::devices::{begins, locks, may_ask, proves};
 use crate::gate::malformed;
 use crate::ops::session::{Device, DeviceState as State, Others, Session, SessionChangesSubject};
 use crate::ops::{
@@ -26,9 +27,9 @@ use crate::ops::{
     SessionRevokeOthersAnswer, SessionUnlock, SessionUnlockAnswer, SessionWhose,
     SessionWhoseAnswer,
 };
-use crate::people::{SESSIONS, end_session};
+use crate::people::{SESSIONS, Sessions, end_session, end_sessions_where, held_of};
 use crate::projection::{Picture, Telling, projects};
-use crate::rows::{DeviceRow, DeviceState, Kept, SessionRow};
+use crate::rows::{DeviceState, Kept, SessionRow};
 use crate::tables::Rows;
 use crate::{Admitted, Event, Grant, Repeat, Sanctum, Source};
 
@@ -74,39 +75,64 @@ fn said(answer: &Value) -> Result<SessionUnlockAnswer, Refusal> {
     serde_json::from_str(&json::write(answer)).map_err(|_| UNSAID)
 }
 
-/// A device that is let in, is suspended or was removed. One that waits is
-/// asked about elsewhere.
-fn listed(row: DeviceRow) -> Option<Device> {
-    let state = match row.state {
-        DeviceState::Waiting => return None,
-        DeviceState::Admitted => State::Admitted,
-        DeviceState::Removed if row.suspended => State::Suspended,
-        DeviceState::Removed => State::Removed,
+/// The devices of `person` that are let in, are suspended or are out, with when
+/// each was last here: `now`, if it `is_here`. One that waits is asked about
+/// elsewhere.
+fn listed(
+    rows: &Rows<'_, '_>,
+    person: PersonId,
+    is_here: impl Fn(&Digest) -> bool,
+    now: u64,
+) -> Result<Vec<Device>, Refusal> {
+    let Some(of) = rows.person(person)? else {
+        return Ok(Vec::new());
     };
-    Some(Device {
-        at: row.at,
-        calls_itself: row.calls_itself,
-        device: row.kid.to_string(),
-        name: row.name,
-        state,
-    })
+    let account = held_of(&of)?;
+    let mut devices = Vec::new();
+    for row in rows.devices_of(person)? {
+        let state = match row.state {
+            DeviceState::Waiting => continue,
+            DeviceState::Admitted => State::Admitted,
+            DeviceState::Removed if row.suspended => State::Suspended,
+            DeviceState::Removed if may_ask(rows, &account, &row)? => State::KeyGone,
+            DeviceState::Removed => State::Removed,
+        };
+        devices.push(Device {
+            at: row.at,
+            calls_itself: row.calls_itself,
+            device: row.kid.to_string(),
+            here_at: if is_here(&row.kid) { now } else { row.here_at },
+            name: row.name,
+            state,
+        });
+    }
+    Ok(devices)
 }
 
-/// The sessions of `person` that go on at `now`, the newest first.
-fn going_on(rows: &Rows<'_, '_>, person: PersonId, now: u64) -> Result<Vec<SessionRow>, Refusal> {
+/// The sessions of `person` that go on, as `held` knows of each, the newest
+/// first.
+fn going_on(
+    rows: &Rows<'_, '_>,
+    person: PersonId,
+    held: &Sessions,
+) -> Result<Vec<SessionRow>, Refusal> {
     let mut sessions = rows.sessions_of(person)?;
-    sessions.retain(|row| now < row.expires_at);
+    sessions.retain(|row| held.goes_on(row));
     sessions.sort_by_key(|row| std::cmp::Reverse((row.opened_at, row.id)));
     Ok(sessions)
 }
 
-/// Where `person` is signed in at `now` but for `here`, the newest first.
+/// Where a call is made: the session it is made in, where there is one, and
+/// those that go on.
+pub(crate) type At<'a> = (Option<SessionId>, &'a Sessions);
+
+/// Where `person` is signed in but for `here`, the newest first.
 pub(crate) fn elsewhere(
     rows: &Rows<'_, '_>,
     person: PersonId,
-    (here, now): (Option<SessionId>, u64),
+    (here, held): At<'_>,
 ) -> Result<Vec<SessionRow>, Refusal> {
-    let mut sessions = going_on(rows, person, now)?;
+    let mut sessions = going_on(rows, person, held)?;
     sessions.retain(|row| Some(row.id) != here);
     Ok(sessions)
 }
@@ -116,7 +142,7 @@ pub(crate) fn elsewhere(
 fn there(
     rows: &Rows<'_, '_>,
     person: PersonId,
-    at: (Option<SessionId>, u64),
+    at: At<'_>,
     named: SessionId,
 ) -> Result<SessionRow, Refusal> {
     let mut others = elsewhere(rows, person, at)?.into_iter();
@@ -162,14 +188,14 @@ fn named_by(asked: Arguments<'_>) -> Option<SessionId> {
     SessionId::parse(named).ok()
 }
 
-/// What a confirmation shows of what a call of `decl`, asked `at` a session and
-/// a time, ends: since when its person is signed in there, or each place, as
-/// far as a card has room for them. Nothing for any other operation, and nobody
+/// What a confirmation shows of what a call of `decl`, asked `at` a session,
+/// ends: since when its person is signed in there, or each place, as far as a
+/// card has room for them. Nothing for any other operation, and nobody
 /// is asked to sign where there is nothing to end.
 pub(crate) fn ended(
     rows: &Rows<'_, '_>,
     person: PersonId,
-    at: (Option<SessionId>, u64),
+    at: At<'_>,
     decl: &OpDecl,
     asked: Arguments<'_>,
 ) -> Result<Vec<Also>, Refusal> {
@@ -225,7 +251,7 @@ impl SessionHandlers for Sanctum {
         let core = self.core.clone();
         Box::pin(self.core.store.write(Lane::Control, move |tx| {
             drop(call.consume_confirmation(tx)?);
-            let at = (call.session().map(|it| it.id()), tx.now().0);
+            let at = (call.session().map(|it| it.id()), &*core.sessions);
             let session = call.args().session;
             let row = there(&core.rows(tx), call.person(), at, session)?;
             end_session(&core, tx, row)?;
@@ -241,7 +267,7 @@ impl SessionHandlers for Sanctum {
         Box::pin(self.core.store.read(move |tx| {
             call.read(tx)?;
             let session = call.args().session;
-            let at = (None, tx.now().0);
+            let at = (None, &*core.sessions);
             match there(&core.rows(tx), call.person(), at, session) {
                 Err(why) if why == NOT_THERE => Ok(SessionRevokeAnswer::Revoked { session }),
                 Ok(_) => Err(Repeat::<SessionRevoke>::unanswerable()),
@@ -257,10 +283,9 @@ impl SessionHandlers for Sanctum {
         let core = self.core.clone();
         Box::pin(self.core.store.write(Lane::Control, move |tx| {
             drop(call.consume_confirmation(tx)?);
-            let at = (call.session().map(|it| it.id()), tx.now().0);
-            for row in elsewhere(&core.rows(tx), call.person(), at)? {
-                end_session(&core, tx, row)?;
-            }
+            // Also one whose time has come, so that no clock opens it again.
+            let here = call.session().map(|it| it.id());
+            end_sessions_where(&core, tx, call.person(), |row| Some(row.id) != here)?;
             Ok(SessionRevokeOthersAnswer::RevokedOthers {})
         }))
     }
@@ -299,7 +324,7 @@ impl SessionHandlers for Sanctum {
             drop(call.enter(tx)?);
             let (rows, now) = (core.rows(tx), tx.now().0);
             let here = call.session().map(|session| session.id());
-            let mut sessions = going_on(&rows, call.person(), now)?;
+            let mut sessions = going_on(&rows, call.person(), &core.sessions)?;
             // The one that asks is said however many there are after it.
             if let Some(at) = sessions.iter().position(|row| Some(row.id) == here)
                 && at >= MAX_LISTED
@@ -315,8 +340,8 @@ impl SessionHandlers for Sanctum {
                 opened_at: row.opened_at,
                 session: row.id,
             });
-            let devices = rows.devices_of(call.person())?.into_iter();
-            let mut devices: Vec<_> = devices.filter_map(listed).collect();
+            let is_here = |kid: &Digest| core.connections.has(kid);
+            let mut devices = listed(&rows, call.person(), is_here, now)?;
             // What may act, or may again, is before what is only history.
             devices.sort_by(|one, other| {
                 let place = |it: &Device| (it.state == State::Removed, std::cmp::Reverse(it.at));
@@ -377,7 +402,7 @@ impl SessionHandlers for Sanctum {
         let (core, person) = (self.core.clone(), grant.person());
         let look = move |tx: &ReadTx<'_>, _: &EitherRead<'_, '_>, _: &SessionChangesSubject| {
             // Which they are tells one picture from the next, and is said to nobody.
-            let sessions = going_on(&core.rows(tx), person, tx.now().0)?;
+            let sessions = going_on(&core.rows(tx), person, &core.sessions)?;
             let ids: Vec<_> = sessions.iter().map(|row| row.id.to_string()).collect();
             Ok(Picture {
                 items: vec![(ids.join(" "), Others {})],

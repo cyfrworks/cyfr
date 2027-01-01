@@ -151,6 +151,7 @@ fn new_card(at: u8, athanor: AthanorId, state: CardState) -> CardRow {
         seq: 0,
         asked_of: None,
         kept_from: None,
+        put_away: Vec::new(),
         answered_on: None,
     }
 }
@@ -455,6 +456,7 @@ fn things(
             state,
             suspended: at == 4,
             at: 2,
+            here_at: 2,
             ended_by: None,
         })?;
     }
@@ -479,6 +481,7 @@ fn things(
             person: me,
             device: device.map(|at: u8| digest(&format!("device {at}"))),
             suspended,
+            was_let_in: matches!(device, Some(2 | 4)),
             at: 2,
         })?;
     }

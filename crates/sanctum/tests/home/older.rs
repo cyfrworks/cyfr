@@ -366,6 +366,31 @@ async fn a_device_that_ended_with_a_key_says_no_more_whose_it_was() {
     assert_eq!(ended, ["a \"key\"", "b \"key\"", person]);
 }
 
+/// A device that is let in, or that a restore put out, was let in here, and so was the
+/// computer whose installation it has. Of one that waits or is out nothing says so.
+#[tokio::test]
+async fn the_place_of_a_device_that_is_let_in_says_that_it_was() {
+    let (folder, clock) = (Folder::new(), clock());
+    opens(&folder, &clock, before(27, &[])).await;
+    by_hand(
+        &folder.0,
+        "INSERT INTO sanctum_people (person_id, account, administrator, state, security_rev,
+                account_log, read_at, paused)
+            VALUES ('usr', 'did', 1, 'admitted', 1, '', 0, 0);
+         INSERT INTO sanctum_devices (device_kid, person_id, name, state, at, suspended)
+            VALUES ('a', 'usr', 'A', 'admitted', 1, 0),
+                   ('b', 'usr', 'B', 'removed', 1, 1),
+                   ('c', 'usr', 'C', 'removed', 1, 0),
+                   ('d', 'usr', 'D', 'waiting', 1, 0);
+         INSERT INTO sanctum_link_peers (tunnel_key, person_id, device_kid, state, at)
+            SELECT 'at ' || device_kid, 'usr', device_kid, 'standing', 1 FROM sanctum_devices;",
+    );
+    opens(&folder, &clock, sanctum::DOMAIN).await;
+    let says = "device_kid || ' ' || was_let_in";
+    let places = named(&folder, says, "sanctum_link_peers");
+    assert_eq!(places, ["a 1", "b 1", "c 0", "d 0"]);
+}
+
 /// A device said that its person's account was not read since a restore. The
 /// account says it now, for every device of theirs.
 #[tokio::test]
@@ -386,4 +411,23 @@ async fn an_account_that_a_device_said_was_not_read_says_so_itself() {
     opens(&folder, &clock, sanctum::DOMAIN).await;
     let people = named(&folder, "person_id || ' ' || unread", "sanctum_people");
     assert_eq!(people, ["a 1", "b 0", "c 0"]);
+}
+
+/// A device that was there before the home kept when each was here was last here,
+/// as far as the home knows, as it came to stand as it does.
+#[tokio::test]
+async fn a_device_of_an_older_home_was_last_here_as_it_was_let_in() {
+    let (folder, clock) = (Folder::new(), clock());
+    opens(&folder, &clock, before(25, &[])).await;
+    by_hand(
+        &folder.0,
+        "INSERT INTO sanctum_people (person_id, account, administrator, state, security_rev,
+                account_log, read_at, paused)
+            VALUES ('usr', 'did', 1, 'admitted', 1, '', 0, 0);
+         INSERT INTO sanctum_devices (device_kid, person_id, name, state, at)
+            VALUES ('a', 'usr', 'A', 'admitted', 7);",
+    );
+    opens(&folder, &clock, sanctum::DOMAIN).await;
+    let here = named(&folder, "device_kid || ' ' || here_at", "sanctum_devices");
+    assert_eq!(here, ["a 7"]);
 }

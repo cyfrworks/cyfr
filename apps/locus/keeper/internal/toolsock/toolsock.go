@@ -16,8 +16,8 @@
 // Each connection carries one request and its answer, one JSON object a
 // line each way: `{"op":"list"}` is answered `{"tools":[…]}`, each tool
 // the brain wire's own, `{name, description, parameters}`, the tools the
-// session's start named, which the stub lists in MCP's form; `{"op":"call","name":…,"arguments":{…}}` is
-// answered `{"text":…,"is_error":…}` once CYFR has answered the call,
+// session's start named, which the stub lists in MCP's form; `{"op":"call","name":…,"arguments":{…}}`, with the
+// `use` the harness names it by where it names one, is answered `{"text":…,"is_error":…}` once CYFR has answered the call,
 // which the driver shows the holder as an ask and holds until then, with
 // no clock of its own. A connection whose peer is not of the listener's
 // own uid is closed unread.
@@ -48,6 +48,8 @@ type Request struct {
 	Op        string          `json:"op"`
 	Name      string          `json:"name,omitempty"`
 	Arguments json.RawMessage `json:"arguments,omitempty"`
+	// Use is the harness's own id of the tool use the call is of.
+	Use string `json:"use,omitempty"`
 }
 
 // Listing answers a list.

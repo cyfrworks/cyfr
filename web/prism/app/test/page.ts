@@ -91,7 +91,16 @@ export class Page {
     this.dispatch("input", { inputType: back });
   }
 
+  /** The desktop app's engine on Linux hands these words on to nobody (`test/told.json`), so no page is given them: by the attribute, however it is spelt, or by the property a browser writes into it. */
+  get ariaDescription(): string | null {
+    return null;
+  }
+  set ariaDescription(words: string | null) {
+    throw new Error(`"${words}" as an aria-description is told to nobody on Linux: sayings (dom.ts) says it`);
+  }
+
   setAttribute(name: string, value: string): void {
+    if (name.toLowerCase() === "aria-description") this.ariaDescription = value;
     const isOpened = name === "open" && !this.open;
     this.attributes.set(name, value);
     if (name === "value") this.value = value;
@@ -220,6 +229,15 @@ export class Page {
     this.replaceChildren(...(text === "" ? [] : [text]));
   }
 
+  /** What an assistive program says of it besides what it is called: the words of what it is described by, wherever in its page that stands. Nothing where it names nothing that is there. */
+  get described(): string | null {
+    const ids = (this.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean);
+    let top: Page = this;
+    while (top.parentElement) top = top.parentElement;
+    const said = ids.flatMap((id) => [top, ...top.all].filter((one) => one.getAttribute("id") === id).map((one) => one.textContent));
+    return said.length > 0 ? said.join(" ") : null;
+  }
+
   /** Every element under this one, in the document's order. */
   get all(): Page[] {
     return this.children.flatMap((child) => (typeof child === "string" ? [] : [child, ...child.all]));
@@ -236,22 +254,22 @@ export class Page {
   querySelector(selector: string): Page | null {
     return this.querySelectorAll(selector)[0] ?? null;
   }
-  /** Whether this one, or one it is in, has any of the classes in `selector`. */
+  /** This one, or the next it is in, that has any of the classes in `selector`, or is called by any of its tags. */
   closest(selector: string): Page | null {
-    const names = selector.split(",").map((one) => one.trim().slice(1));
-    return names.some((name) => this.classList.contains(name)) ? this : (this.parentElement?.closest(selector) ?? null);
+    const names = selector.split(",").map((one) => one.trim());
+    return names.some((name) => (name.startsWith(".") ? this.classList.contains(name.slice(1)) : this.tagName === name)) ? this : (this.parentElement?.closest(selector) ?? null);
   }
   classed(name: string): Page[] {
     return this.all.filter((element) => element.classList.contains(name));
   }
-  /** What a button says that it does: what it asks, for as long as it does. */
+  /** What a button says that it does: what it asks, for as long as it does. One that is a picture, with no label and no words, is called by its title. */
   get says(): string {
-    return this.getAttribute("aria-label") ?? this.textContent;
+    return this.getAttribute("aria-label") ?? (this.textContent || (this.getAttribute("title") ?? ""));
   }
   /** The first button whose words or name are `label`. */
   button(label: string): Page {
-    const found = this.tagged("button").find((made) => made.textContent === label || made.getAttribute("aria-label") === label);
-    if (!found) throw new Error(`no button "${label}" among ${this.tagged("button").map((made) => made.textContent || made.getAttribute("aria-label")).join(" | ")}`);
+    const found = this.tagged("button").find((made) => made.textContent === label || made.says === label);
+    if (!found) throw new Error(`no button "${label}" among ${this.tagged("button").map((made) => made.textContent || made.says).join(" | ")}`);
     return found;
   }
 
@@ -262,8 +280,8 @@ export class Page {
     this.#listeners.set(type, (this.#listeners.get(type) ?? []).filter((held) => held !== run));
   }
   dispatch(type: string, more: object = {}): void {
-    // What is filled in or pressed is heard of by all it is in.
-    const heard = type === "input" || type === "change" || type === "click";
+    // What is filled in or pressed, or has the keyboard, is heard of by all it is in.
+    const heard = ["input", "change", "click", "focusin", "focusout"].includes(type);
     for (let one: Page | undefined = this; one; one = heard ? one.parentElement : undefined) for (const run of one.#listeners.get(type) ?? []) run({ type, target: this, preventDefault() {}, stopPropagation() {}, ...more });
   }
   click(): void {
@@ -277,7 +295,14 @@ export class Page {
     this.dispatch(event.type);
   }
   focus(): void {
+    const had = document.activeElement as unknown as Page | null;
+    if (had === this) return;
+    had?.dispatch?.("focusout", { relatedTarget: this });
     Object.assign(document, { activeElement: this });
+    this.dispatch("focusin");
+  }
+  checkVisibility(): boolean {
+    return this.isConnected && !this.hidden && (this.parentElement?.checkVisibility() ?? true);
   }
   scrollIntoView(): void {}
   showPopover(): void {}
@@ -304,6 +329,19 @@ export function painted(): void {
   const due = frames;
   frames = [];
   for (const run of due) run(performance.now());
+}
+
+/** `element` is scrolled, and the screen is drawn of it. Nothing of it is measured as that is told: WebKit would hold no line in it from then on. */
+export function scrolled(element: Page): void {
+  const own = ["scrollTop", "scrollHeight", "clientHeight"].map((name) => [name, Object.getOwnPropertyDescriptor(element, name)] as const);
+  let measured: string | undefined;
+  for (const [name, is] of own) {
+    Object.defineProperty(element, name, { configurable: true, get: () => ((measured ??= name), is?.get ? is.get.call(element) : is?.value), set: (to) => (is?.set ? is.set.call(element, to) : is && (is.value = to)) });
+  }
+  element.dispatch("scroll");
+  for (const [name, is] of own) is ? Object.defineProperty(element, name, is) : delete (element as unknown as Record<string, unknown>)[name];
+  if (measured) throw new Error(`its ${measured} is read as its scroll is told`);
+  painted();
 }
 
 /** Makes `document` one of these, in a window that is listened to as one of them is, and returns its body. */

@@ -49,6 +49,10 @@ pub(super) struct Held {
 }
 
 impl Held {
+    pub(super) fn page(&self) -> Option<u64> {
+        self.page
+    }
+
     /// Whether a press now is one with the press before it.
     fn is_same_press(&mut self, now: Steady) -> bool {
         let before = std::mem::replace(&mut self.pressed, now);
@@ -203,7 +207,7 @@ impl Homes {
             self.surfaced(shown, now, acts);
             Some(page)
         } else if let Some((page, shown)) = self.surface.page_first(says, now.steady) {
-            self.presented(page, shown, now, acts);
+            self.presented((page, super::Opened::Own), shown, now, acts);
             Some(page)
         } else {
             let said = self.surface.says(unsent(leaving));

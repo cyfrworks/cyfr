@@ -687,7 +687,7 @@ def check_candidate(suites, action):
         return f"suites.yml proves the hosting daemon by {proofs}, not each of {sorted(HOSTING_PROOFS)} once, on {HOSTS}"
     desktop = suites["jobs"]["desktop"]
     app = [{k: v for k, v in step.items() if k != "name"} for step in desktop["steps"] if str(step.get("name", "")).startswith("Test")]
-    if app != [DESKTOP_TEST] or {"defaults", "continue-on-error", "strategy"} & set(desktop):
+    if app != [DESKTOP_TEST] or {"defaults", "continue-on-error", "strategy"} & set(desktop) or desktop.get("if") != "contains(format(' {0} ', inputs.suites), ' desktop ')":
         return f"suites.yml's desktop tests the app by {app}, not by its windows' tries and its proof, each with a failure that counts"
     its = [{k: v for k, v in step.items() if k != "name"} for step in suites["jobs"]["update"]["steps"]]
     reason = len(its) < 2 or '--record "$RUNNER_TEMP/proved-against"' not in str(its[-2].get("run")) or step_differs(its[-1], PROVED_AGAINST)
@@ -1674,9 +1674,27 @@ _SCRATCH = []
 _LOCALE = []
 
 
+# Makes a run's folder in $1 and says where, and puts it away once the run is
+# over, which closes what it reads: the system does that for whoever is ended
+# too. Something may still write there then, so it is tried more than once. Each
+# tool goes by its place, whatever the run's PATH is.
+KEEPS_A_FOLDER = """trap '' HUP INT TERM PIPE
+folder=$(/usr/bin/mktemp -d "$1/ci-release-graph.XXXXXXXX") || exit
+echo "$folder"
+/bin/cat >/dev/null
+for _ in 1 2 3 4 5; do /bin/rm -rf -- "$folder" && exit; /bin/sleep 1; done"""
+
+
 def scratch():
+    """The run's folder, which goes with the run however that ends (main). Who
+    makes it puts it away, in a session of its own, where nothing that ends the
+    run ends it: there is none that nobody waits to put away."""
     if not _SCRATCH:
-        _SCRATCH.append(tempfile.mkdtemp(prefix="ci-release-graph."))
+        keeper = subprocess.Popen(["/bin/sh", "-c", KEEPS_A_FOLDER, "sh", tempfile.gettempdir()], stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True)
+        path = os.fsdecode(keeper.stdout.readline()).rstrip("\n")
+        if not path:
+            raise SystemExit("FAIL: no folder could be made for this run")
+        _SCRATCH.extend([path, keeper])
     return _SCRATCH[0]
 
 
@@ -2345,6 +2363,17 @@ def helper_origin(repo):
     return repo + "-origin.git"
 
 
+def judged_alone(judges, scripts, declared, what):
+    """judges(repo, what) in a helper_repo of its own, which goes once it is
+    judged: a run has hundreds of them."""
+    repo = helper_repo(scripts, declared)
+    try:
+        return judges(repo, what)
+    finally:
+        for path in (repo, helper_origin(repo)):
+            shutil.rmtree(path, ignore_errors=True)
+
+
 def run_in(repo, script, args, extra_env=None):
     """A script of repo's, run in it with nothing on its standard input,
     under helper_env(repo) and extra_env. Returns (status, output)."""
@@ -2397,8 +2426,7 @@ def helper_failure(script):
     accepted, refused = version_vectors()
     at = "0.6.0-alpha.1"
 
-    def tags(version):
-        repo = helper_repo({RELEASE_SH: script}, version)
+    def tags(repo, version):
         # A file git does not track is nobody's version.
         write(os.path.join(repo, "notes.txt"), "not committed\n")
         head = helper_git(repo, "rev-parse", "HEAD")
@@ -2410,9 +2438,8 @@ def helper_failure(script):
             return f"release.sh of {version!r} without --push pushed the tag, or does not say how to: {output.strip()[-300:]}"
         return tag_note_failure(repo, version)
 
-    def refuses(case):
+    def refuses(repo, case):
         what, said, change, given = case
-        repo = helper_repo({RELEASE_SH: script}, at)
         if change:
             change(repo)
         before, ran = helper_state(repo), repo + "-advisories-read"
@@ -2459,7 +2486,8 @@ def helper_failure(script):
         ("no run of full.yml", "nothing proves it", None, {"env": {"GH_FULL_RUNS": full_runs()}}),
         ("another workflow's red run", "is not proved green on GitHub", None, {"env": {"GH_CHECK_RUNS": HELPER_GREEN_RUNS.replace("success", "failure")}}),
     ]
-    reason = next((r for r in together(tags, accepted) + together(refuses, cases) if r), None)
+    reason = next((r for r in together(lambda version: judged_alone(tags, {RELEASE_SH: script}, version, version), accepted)
+                   + together(lambda case: judged_alone(refuses, {RELEASE_SH: script}, at, case), cases) if r), None)
     if reason:
         return reason
     for manifest in ("Cargo.toml", "apps/prism/Cargo.toml"):
@@ -2530,8 +2558,7 @@ def bump_failure(script):
     def holds(repo, version):
         return all(read_text(os.path.join(repo, path)) == text for path, text in helper_version_files(version).items())
 
-    def writes(version):
-        repo = helper_repo({BUMP_SH: script}, "0.0.1" if version == HELPER_BASE else HELPER_BASE)
+    def writes(repo, version):
         status, output = run_in(repo, BUMP_SH, [version])
         if status != 0 or not holds(repo, version):
             return f"bump.sh of {version!r} exits {status}, or did not write it: {output.strip()[-300:]}"
@@ -2540,13 +2567,16 @@ def bump_failure(script):
             return f"bump.sh of {version!r} committed, tagged or changed another file: {changed}"
         return None
 
-    def refuses(version):
-        repo = helper_repo({BUMP_SH: script}, HELPER_BASE)
+    def refuses(repo, version):
         before = helper_state(repo)
         status, output = run_in(repo, BUMP_SH, [version])
         return None if status != 0 and helper_state(repo) == before else f"bump.sh of {version!r} exits {status} or changed a file: {output.strip()[-300:]}"
 
-    reason = next((r for r in together(writes, accepted) + together(refuses, [*refused, '0.1.0" # ']) if r), None)
+    def other_than(version):
+        return "0.0.1" if version == HELPER_BASE else HELPER_BASE
+
+    reason = next((r for r in together(lambda version: judged_alone(writes, {BUMP_SH: script}, other_than(version), version), accepted)
+                   + together(lambda version: judged_alone(refuses, {BUMP_SH: script}, HELPER_BASE, version), [*refused, '0.1.0" # ']) if r), None)
     if reason:
         return reason
     for args in ([], ["0.1.0", "0.2.0"]):
@@ -3470,6 +3500,7 @@ CANDIDATE_MUTANTS = [
     ("the desktop app's test left out", on_suite("desktop", lambda j: app_test(j).update({"if": "false"}))),
     ("the desktop app's test in a shell that runs nothing", on_suite("desktop", lambda j: app_test(j).update({"shell": "true {0}"}))),
     ("the desktop's job in a shell that goes on after a failure", on_suite("desktop", lambda j: j.update({"defaults": {"run": {"shell": "bash {0}"}}}))),
+    ("the desktop's job passed over", on_suite("desktop", lambda j: j.update({"if": "false"}))),
     ("the desktop's job that may fail", on_suite("desktop", lambda j: j.update({"continue-on-error": True}))),
     ("the custody of a teller of its own", on_suite("custody", lambda j: step_of(j, lambda s: "proof.py" in str(s.get("run"))).update(
         run="python3 -I crates/teller/tests/custody-proof/proof.py --runs 1"))),
@@ -3715,13 +3746,14 @@ def graph_mode():
 
 
 def main(argv):
-    if argv:
-        return manifest_mode(argv)
     try:
-        return graph_mode()
+        return manifest_mode(argv) if argv else graph_mode()
     finally:
-        for path in _SCRATCH:
-            shutil.rmtree(path, ignore_errors=True)
+        for keeper in _SCRATCH[1:]:
+            keeper.stdin.close()
+            keeper.wait()
+            if os.path.exists(_SCRATCH[0]):
+                print(f"this run's folder could not be put away: {_SCRATCH[0]}", file=sys.stderr)
 
 
 if __name__ == "__main__":

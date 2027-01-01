@@ -6,16 +6,25 @@
 // buttons stands here and nowhere else in the proof. Which of them are pressed,
 // and what is to come of it, is each step's.
 
+import assert from "node:assert/strict";
 import { basename } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { until } from "./waits.mjs";
+
+/** How long a press by a hand counts (`COUNTS` in `shell/src/presses.rs`), and a while more: one by none counts after that. */
+const SEEN_MS = 11_000;
 
 /** What a page or a card says by which it is known. */
 export const SAYS = {
   /** The window's title at the home at `host`, as long as nothing there is new to its person. */
   title: (host) => `${host} · CYFR`,
   /** What the program is called, in that title too, while a card waits at another home that was set aside. */
-  elsewhere: "CYFR · 1 card waiting elsewhere",
+  elsewhere: "CYFR · 1 card waiting in another CYFR",
+  /** The same while another home has something new. */
+  newElsewhere: "CYFR · New in another CYFR",
+  /** What that one's line of the menu says after its name. */
+  isNew: " · New",
   signIn: "Sign in to CYFR",
   browser: "Go on in your browser",
   /** Whose account it is: by its name, and by the end of what it is known by. */
@@ -23,6 +32,8 @@ export const SAYS = {
   first: "Add a CYFR",
   /** A line of the menu at the name of the home that is shown, which it has whatever homes there are. */
   another: "Add a CYFR…",
+  /** The page that lists them all. */
+  all: "Your CYFRs",
   /** What is at the head of the strip, by which its person goes to another. */
   named: (host) => `${host}, your CYFRs`,
   live: (host) => `Live · ${host}`,
@@ -39,9 +50,9 @@ export const SAYS = {
   notDone: "That was not done",
   // What a home says that did not do in time what was asked of it.
   tooSlow: "That took too long.",
-  // Notices, which say no more than this.
-  ready: "CYFR has something to tell you.",
-  answered: "New message.",
+  // Notices of what CYFR asks or says itself, which say no more than this.
+  word: "CYFR has something to tell you.",
+  signedInAgain: "You’re signed in.",
   // An update.
   update: "Update to CYFR ",
   notTaken: "The download wasn’t CYFR’s: it was not signed as this version. Nothing was changed.",
@@ -60,9 +71,17 @@ export function pages(desk) {
     await desk.sees(SAYS.keyless);
   }
   const app = {
+    /** Signs in as the app asks it: where it knows an account, by the key that names that. */
     async signsIn() {
-      await presses("Sign in");
+      await presses(await until("the key that signs in", async () => /^button: (Sign in( as @.+)?)$/m.exec(await desk.shows())?.[1]));
       await desk.sees(SAYS.browser);
+    },
+    /** Signs out, in the list of their homes. */
+    async signsOut() {
+      await app.looksAtHomes();
+      await desk.presses("menu item", "Your CYFRs…");
+      await presses("Sign out");
+      await desk.sees(SAYS.signIn);
     },
 
     /** Has the menu come up at the name of the home that is shown. */
@@ -76,6 +95,16 @@ export function pages(desk) {
       await until("the menu's end", async () => !(await desk.shows()).includes(SAYS.another));
       await desk.sees("your CYFRs");
     },
+    /** Has the name of the home at `host` pressed by no hand, a while after the last press by one, and comes to the list of them all, where no menu is. */
+    async comesToAll(host) {
+      await sleep(SEEN_MS);
+      await desk.acts("button", SAYS.named(host));
+      await desk.sees(SAYS.all);
+      assert.ok(!(await desk.shows()).includes(SAYS.another), "a menu came for a press that nobody saw");
+      await desk.picture("all-homes");
+      await presses("Close");
+      await until("the list's end", async () => !(await desk.shows()).includes(SAYS.all));
+    },
     /** Adds their first home, for which the app asks as they have none. */
     addsFirst: adds,
     /** Adds another, by the menu. */
@@ -84,14 +113,14 @@ export function pages(desk) {
       await desk.presses("menu item", SAYS.another);
       await adds(host, link);
     },
-    /** Opens the home at `host`, which is not the one that is shown, by its line of the menu. */
-    async opens(host) {
+    /** Opens the home at `host`, which is not the one that is shown, by its line of the menu, which is `marked` where something is new there. */
+    async opens(host, marked = "") {
       await app.looksAtHomes();
-      await desk.presses("menu item", host);
+      await desk.presses("menu item", `${host}${marked}`);
     },
     /** The same, until it is there. */
-    async goes(host) {
-      await app.opens(host);
+    async goes(host, marked) {
+      await app.opens(host, marked);
       await desk.sees(SAYS.live(host));
       await desk.sees(SAYS.named(host));
     },

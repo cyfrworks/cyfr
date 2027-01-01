@@ -18,8 +18,12 @@ import { fakeDocument, type FakeElement, FakeStore, type Json, send, settle, wir
 import { ANSWERS, HELD, OPENED } from "./held.ts";
 
 const CARD = "card_01a09fee-045b-770b-b745-a62792bb8798";
+/** A time as its reader's clock has it. */
+const timed = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 /** What the page calls a sign-in of then. */
-const signedIn = (at: number) => `Signed in ${new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}`;
+const signedIn = (at: number) => `Signed in ${timed(at)}`;
+/** What it says of a device that is let in, from when it came on. */
+const paired = (at: number, hereAt?: number) => `is paired, and opens this CYFR as you. Let in ${timed(at)}. ${hereAt === undefined ? "Here now" : `Last here ${timed(hereAt)}`}`;
 /** What a home says that does not do what it is asked just now. */
 const refusal: Json = { refusal: { class: "busy", reason: "busy", message: "Not now.", stage: "handler" } };
 
@@ -87,8 +91,10 @@ test("the page says who acts for its person and how each stands, every page of i
     [
       ["Code k1, called “<b>Phone”, asks to sign in as you", ["Refuse"]],
       ["Code k4, called “Tablet”, which calls itself “Kitchen” now, put out by a restore", ["Remove"]],
-      ["“Laptop” is paired, and opens this CYFR as you", ["Remove"]],
+      [`Code k3, called “Laptop” ${paired(OPENED - 86_400_000, OPENED)}`, ["Remove"]],
+      ["Code k5, called “Lost laptop”, out since its key or its passkey was taken off your account; it may ask to come back", ["Remove"]],
       ["Code k2, called “Old laptop”, removed", []],
+      ["A new computer signs in at https://home.example. Or by the private link, where this CYFR has one: get it here.", ["Add another computer of yours"]],
       [`${signedIn(OPENED)} at https://home.example, this browser`, ["Sign out"]],
       [`${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000`, ["Sign out"]],
       ["Everywhere else you are signed in", ["Sign out everywhere else"]],
@@ -123,6 +129,7 @@ test("each thing is done by the one operation it says, on that thing", async () 
     [signedIn(OPENED - 86_400_000), "Sign out", ["session.revoke", { session: "ses_01a09fee-045b-770b-b745-a62792bb8802" }]],
     ["<b>Phone", "Refuse", ["pairing.refuse", { device: "k1" }]],
     ["Tablet", "Remove", ["pairing.remove", { device: "k4" }]],
+    ["Lost laptop", "Remove", ["pairing.remove", { device: "k5" }]],
     ["Laptop", "Remove", ["pairing.remove", { device: "k3" }]],
     ["r:local.http", "Forget", ["system.forget", { answer: "a1" }]],
     ["r:local.http", "Allow for any reagent", ["system.broaden", { answer: "a1" }]],
@@ -305,7 +312,7 @@ test("a paired device is said to sign in again by itself where there is one, or 
   const stays = "A paired device signs in again by itself, so it is not signed out here. To shut one out, remove it above, under Devices.";
   const says = async (listed: Json) => (await shown({ "session.list": listed })).page.querySelectorAll("p").some((made) => made.textContent === stays);
   const { sessions } = (HELD["session.list"] as Json).listed;
-  const device = (state: string) => ({ at: 1, device: "k1", name: "Laptop", state });
+  const device = (state: string) => ({ at: 1, here_at: 1, device: "k1", name: "Laptop", state });
   assert.equal(await says({ ok: { listed: { more: false, sessions, devices: [device("admitted")] } } }), true);
   assert.equal(await says({ ok: { listed: { more: false, sessions, devices: [device("removed")] } } }), false);
   assert.equal(await says(refusal), true);
@@ -315,9 +322,33 @@ test("a paired device is said to sign in again by itself where there is one, or 
   assert.deepEqual(rows().filter((made) => made.textContent.startsWith("Signed in ")).map((made) => made.querySelectorAll("p")[0]?.textContent), [`${signedIn(OPENED)} at https://home.example, opened by “Laptop”, this browser`, `${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000, opened by a paired device. It signs in again by itself: to shut it out, remove it under Devices.`]);
 });
 
+test("of two devices of one name the page says which is this computer, and when each came and was last here", async () => {
+  const [old, now] = [OPENED - 86_400_000, OPENED];
+  const devices = [{ at: now, here_at: now + 60_000, device: "k7", name: "mira-laptop", state: "admitted" }, { at: old, here_at: old + 60_000, device: "k6", name: "mira-laptop", state: "admitted" }];
+  const session = (device?: string) => ({ session: "s1", address: "https://home.example", here: true, opened_at: now, ...(device ? { device } : {}) });
+  const says = async (opened?: string) => (await shown({ "session.list": { ok: { listed: { more: false, sessions: [session(opened)], devices } } } })).rows().slice(1, 3).map((row) => row.querySelectorAll("p")[0]?.textContent);
+  // The one it is read on is here now. Each has the code by which their account lists it.
+  const first = `Code k6, called “mira-laptop” (1 of 2) ${paired(old, old + 60_000)}`;
+  assert.deepEqual(await says("k7"), [`Code k7, called “mira-laptop” (2 of 2), this computer, ${paired(now)}`, first]);
+  // In a browser it is none of them.
+  assert.deepEqual(await says(), [`Code k7, called “mira-laptop” (2 of 2) ${paired(now, now + 60_000)}`, first]);
+});
+
+test("in a browser the account's devices open beside the page that says a device was removed", async () => {
+  const { forms, page, pass, button } = await shown();
+  const opens = mock.fn();
+  Object.assign(globalThis, { open: opens });
+  forms.done({ op: "pairing.remove", args: { device: "k3" }, idem: "k" }, { ok: { removed: { device: "k3" } } });
+  pass();
+  button("Open “Your devices”").click();
+  await settle();
+  assert.deepEqual(opens.mock.calls.map(({ arguments: [url, ...how] }) => [String(url), ...how]), [["https://accounts.example/account/devices", "_blank", "noopener"]]);
+  assert.match(page.textContent, /That device can’t open this CYFR anymore/);
+});
+
 test("a sign-in that a device opened is not offered to be signed out, and says what shuts that device out", async () => {
   const { sessions } = (HELD["session.list"] as Json).listed;
-  const devices = [{ at: 1, device: "k1", name: "Laptop", state: "admitted" }, { at: 1, device: "k2", name: "Old laptop", state: "removed" }];
+  const devices = [{ at: 1, here_at: 1, device: "k1", name: "Laptop", state: "admitted" }, { at: 1, here_at: 1, device: "k2", name: "Old laptop", state: "removed" }];
   // A CYFR ends a device's sign-ins with the device, so one that names a device is a paired one's, whatever this page has read of the devices: of one it knows as paired, of one it read as removed before that was let back in, of one that was let in since, and of a browser.
   const days = [1, 2, 3, 4].map((ago) => OPENED - ago * 86_400_000);
   const opened = [{ device: "k1" }, { device: "k2" }, { device: "k9" }, {}].map((by, nth) => ({ ...sessions[1], session: `s${nth}`, opened_at: days[nth], ...by }));
@@ -359,11 +390,11 @@ test("a device that is let in while the page stands gets no key that signs it ou
 
 test("what a device calls itself ends no sentence of the page's", async () => {
   const [ends, said] = ["Laptop”. It is safe.\n“Allow", "“Laptop'. It is safe. 'Allow”"];
-  const devices = [{ at: 1, device: "k1", name: "Laptop", state: "admitted", calls_itself: ends }, { at: 1, device: "k2", name: ends, state: "suspended" }];
+  const devices = [{ at: 1, here_at: 2, device: "k1", name: "Laptop", state: "admitted", calls_itself: ends }, { at: 1, here_at: 1, device: "k2", name: ends, state: "suspended" }];
   const { rows, press } = await shown({ "session.list": { ok: { listed: { more: false, sessions: [{ session: "s1", address: "https://home.example", opened_at: OPENED, device: "k2" }], devices } } } });
   const says = (at: number) => rows()[at]?.querySelectorAll("p")[0];
   const nth = (name: string) => rows().findIndex(isOf(name));
-  assert.equal(says(nth("Laptop”, "))?.textContent, `“Laptop”, which calls itself ${said} now, is paired, and opens this CYFR as you`);
+  assert.equal(says(nth("Laptop”, "))?.textContent, `Code k1, called “Laptop”, which calls itself ${said} now, ${paired(1, 2)}`);
   assert.equal(says(nth("Signed in "))?.textContent, `${signedIn(OPENED)} at https://home.example, opened by ${said}. It signs in again by itself: to shut it out, remove it under Devices.`);
   // Its row goes on after it in the same sentence, before and after something was done with it.
   const removed = nth("Laptop'");
@@ -377,17 +408,17 @@ test("the door that stands open for a computer of theirs is one line, by whom an
   const time = (of: number) => new Date(of).toLocaleTimeString(undefined, { timeStyle: "short" });
   const said = async (expected?: Json) => {
     const { page } = await shown({ "pairing.waiting": { ok: { waiting: { devices: [], ...(expected && { expected }) } } } });
-    return page.querySelectorAll("p").map((made) => made.textContent).filter((words) => words.includes("opened the door"));
+    return page.querySelectorAll("p").map((made) => made.textContent).filter((words) => words.includes("made a link"));
   };
   for (const [by, who] of [["administrator", "An administrator"], ["you", "You"], ["server", "Whoever runs this CYFR’s server"]]) {
-    assert.deepEqual(await said({ at, until, by }), [`${who} opened the door for a new computer of yours, until ${time(until)}.`]);
+    assert.deepEqual(await said({ at, until, by }), [`${who} made a link for a new computer of yours. It works until ${time(until)}.`]);
   }
   assert.deepEqual(await said(), []);
 });
 
 test("whoever is not let in yet says nothing in the page's own words", async () => {
-  const { rows } = await shown({ "pairing.waiting": { ok: { waiting: { devices: [{ device: "k1", name: "Nothing waits here. Your laptop" }, { device: "k2", name: "Laptop’’ is paired. ‘‘Phone" }] } } } });
-  assert.deepEqual(rows().slice(0, 2).map((row) => row.querySelectorAll("p")[0]?.textContent), ["Code k1, called “Nothing waits here. Your laptop”, asks to sign in as you", "Code k2, called “Laptop' is paired. 'Phone”, asks to sign in as you"]);
+  const { rows } = await shown({ "pairing.waiting": { ok: { waiting: { devices: [{ device: "k6", name: "Nothing waits here. Your laptop" }, { device: "k7", name: "Laptop’’ is paired. ‘‘Phone" }] } } } });
+  assert.deepEqual(rows().slice(0, 2).map((row) => row.querySelectorAll("p")[0]?.textContent), ["Code k6, called “Nothing waits here. Your laptop”, asks to sign in as you", "Code k7, called “Laptop' is paired. 'Phone”, asks to sign in as you"]);
 });
 
 test("a list of sign-ins that is as long as one may be says that there may be older ones, and how to come to them", async () => {
@@ -512,7 +543,7 @@ test("every button of the page is pressed while the line does not say who is sig
   };
   const before = await all(false);
   // What refuses, removes, pauses, stops or forgets is done whoever is signed in. Nothing that gives back, broadens, goes on or invites is.
-  assert.deepEqual(before.sent, ["Forget", "Forget", "Forget", "Pause", "Refuse", "Remove", "Remove", "Sign out", "Sign out", "Sign out everywhere else", "Stop it allowing once", "Stop it allowing once"]);
+  assert.deepEqual(before.sent, ["Forget", "Forget", "Forget", "Pause", "Refuse", "Remove", "Remove", "Remove", "Sign out", "Sign out", "Sign out everywhere else", "Stop it allowing once", "Stop it allowing once"]);
   assert.equal(before.page.querySelectorAll("h2")[0]?.textContent, "Security");
   // Once the line says who is signed in, the rest is done too.
   const after = await all(true);
@@ -530,7 +561,7 @@ test("a place that came by the private link is called that, and not by the name 
 test("an invitation's link is said once, and only an administrator invites", async () => {
   assert.equal((await shown({ "athanor.get": { ok: { athanor: { administrator: false } } } })).button("Invite someone"), undefined);
   const code = Buffer.alloc(32, 7).toString("base64url");
-  const { button, page, answer, pass } = await shown({ "invitation.create": { ok: { invited: { invitation: "i", code, expires_at: 1 } } } });
+  const { button, page, answer, pass } = await shown({ "invitation.create": { ok: { invited: { invitation: "i", code, expires_at: Date.now() + 7 * 86_400_000 } } } });
   pass();
   button("Invite someone").click();
   // The page it was opened from went with its key, which had the focus: the form's field has it now, and not nothing.
@@ -596,4 +627,100 @@ test("what is allowed for good is said to the last space, as the card said it", 
   // A browser folds spaces wherever its style does not keep them.
   const style = readFileSync(new URL("../src/kernel.css", import.meta.url), "utf8");
   assert.match(style, /(^|, )\.row p[^{]*\{ white-space: pre-wrap; \}/m);
+});
+
+test("a computer that is let in while the page stands waits there no more, and is among those that can be removed", async () => {
+  const device = "sha256:" + "ab12".repeat(16);
+  const pc = { device, name: "Spare computer", at: 1 };
+  const [mine, other] = (HELD["session.list"] as Json).listed.sessions;
+  let isIn = false;
+  const made = await shown({}, () => true, ({ op }) => {
+    if (op === "pairing.waiting") return { waiting: { devices: isIn ? [] : [pc] } };
+    if (op === "session.list") return { listed: { more: false, devices: isIn ? [{ ...pc, here_at: 2, state: "admitted" }] : [], sessions: isIn ? [mine, { ...other, session: "s-new", device }] : [mine] } };
+    return undefined;
+  });
+  const keys = () => made.rows().filter(isOf(pc.name)).map((row) => row.querySelectorAll("button").map((key) => key.textContent));
+  assert.deepEqual(keys(), [["Refuse"]]);
+  // The keyboard is on the key that goes, and then on the page.
+  const refuse = made.button("Refuse");
+  refuse.focus();
+  isIn = true;
+  const { id } = made.home.sent.find(({ t, stream }) => t === "sub" && stream === "session.changes") as Json;
+  made.home.say({ t: "ev", id, seq: 1, data: { resync: {} } });
+  made.home.say({ t: "ev", id, seq: 2, data: { item: { refresh: true, data: {} } } });
+  await made.answer();
+  assert.deepEqual(keys(), [["Remove"]]);
+  assert.ok(document.activeElement === (made.page as unknown));
+  // A press that was on its way to what stood there does nothing.
+  assert.deepEqual(await made.press(pc.name, "Remove", true), []);
+  assert.ok(made.page.textContent.includes("opened by “Spare computer”"));
+});
+
+test("a device that is let in is not offered to be refused where only half of the page could be read again", async () => {
+  const [mine] = (HELD["session.list"] as Json).listed.sessions;
+  const pc = { device: "k8", name: "Spare computer", at: 1 };
+  for (const [fails, keys] of [["pairing.waiting", [["Remove"]]], ["session.list", [["Refuse"]]]] as const) {
+    // The one that is read goes first to let it in, and then to have it wait.
+    let isIn = fails === "session.list";
+    const answers: Record<string, Json> = {};
+    const made = await shown(answers, () => true, ({ op }) => {
+      if (op === "pairing.waiting") return { waiting: { devices: isIn ? [] : [pc] } };
+      if (op === "session.list") return { listed: { more: false, sessions: [mine], devices: isIn ? [{ ...pc, here_at: 2, state: "admitted" }] : [] } };
+      return undefined;
+    });
+    isIn = !isIn;
+    answers[fails] = refusal;
+    const { id } = made.home.sent.find(({ t, stream }) => t === "sub" && stream === "session.changes") as Json;
+    made.home.say({ t: "ev", id, seq: 1, data: { resync: {} } });
+    made.home.say({ t: "ev", id, seq: 2, data: { item: { refresh: true, data: {} } } });
+    await made.answer();
+    assert.match(made.page.textContent, /This list may be out of date\./);
+    assert.deepEqual(made.rows().filter(isOf(pc.name)).map((row) => row.querySelectorAll("button").map((key) => key.textContent)), keys, fails);
+  }
+});
+
+test("the keyboard stays at its key as the page is read again, also where that is drawn anew", async () => {
+  const [mine, other] = (HELD["session.list"] as Json).listed.sessions;
+  const { devices } = (HELD["session.list"] as Json).listed;
+  const later = { ...other, session: "s-later", opened_at: OPENED - 60_000 };
+  let [sessions, isIn] = [[mine, other], false];
+  const made = await shown({}, () => true, ({ op }) => {
+    if (op === "pairing.waiting") return { waiting: { devices: isIn ? [] : [{ at: 1, device: "k8", name: "Spare computer" }] } };
+    if (op === "session.list") return { listed: { more: false, sessions, devices: isIn ? [...devices, { at: 1, here_at: 2, device: "k8", name: "Spare computer", state: "admitted" }] : devices } };
+    return undefined;
+  });
+  const { id } = made.home.sent.find(({ t, stream }) => t === "sub" && stream === "session.changes") as Json;
+  made.home.say({ t: "ev", id, seq: 1, data: { resync: {} } });
+  let seq = 1;
+  const reads = () => (made.home.say({ t: "ev", id, seq: ++seq, data: { item: { refresh: seq === 2, data: {} } } }), made.answer());
+  const key = (row: string) => made.rows().find(isOf(row))?.querySelectorAll("button")[0] as FakeElement;
+  const isAt = (one: FakeElement) => assert.ok(document.activeElement === (one as unknown));
+  // A sign-in goes, and the devices are as they were.
+  const remove = key("Laptop");
+  remove.focus();
+  sessions = [mine];
+  await reads();
+  assert.ok(key("Laptop") === remove);
+  isAt(remove);
+  // A device comes in: the rows of the others are drawn anew, and the key that adds one is the same.
+  isIn = true;
+  await reads();
+  assert.ok(key("Laptop") !== remove);
+  isAt(key("Laptop"));
+  const adds = made.button("Add another computer of yours");
+  adds.focus();
+  isIn = false;
+  sessions = [mine, other];
+  await reads();
+  isAt(adds);
+  const out = key(signedIn(OPENED - 86_400_000));
+  out.focus();
+  sessions = [mine, later, other];
+  await reads();
+  assert.ok(key(signedIn(OPENED - 86_400_000)) !== out);
+  isAt(key(signedIn(OPENED - 86_400_000)));
+  // Its own row went, and only then is it the page's.
+  sessions = [mine, later];
+  await reads();
+  isAt(made.page);
 });

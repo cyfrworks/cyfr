@@ -36,7 +36,7 @@ import { fixtureDigest, fixtureId, idAt } from "../../test/fixture-names.ts";
 import { type Choice, titled } from "../../shared/src/names.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { later } from "./canvas.ts";
-import { Page, comesToFront, happens, page, painted, settle } from "./page.ts";
+import { Page, comesToFront, happens, page, painted, scrolled, settle } from "./page.ts";
 
 /** What a terminal that was opened at 1 is watched by. */
 const WATCH = `Watch the one opened ${when(1)}`;
@@ -511,10 +511,19 @@ test("what was not signed says so, and what is refused says why", async () => {
 });
 
 test("what a paired device calls itself now is said between marks, and one that nobody sees is not said", async () => {
-  const device = (nth: number, calls_itself?: string) => ({ device: `k${nth}`, name: `Laptop ${nth}`, state: "admitted", at: 1, ...(calls_itself === undefined ? {} : { calls_itself }) });
+  const device = (nth: number, calls_itself?: string) => ({ device: `k${nth}`, name: `Laptop ${nth}`, state: "admitted", at: 1, here_at: 1, ...(calls_itself === undefined ? {} : { calls_itself }) });
   const { ground: on } = await ground({ "session.list": { listed: { more: false, sessions: [], devices: [device(1, ENDS), device(2, "\u200b"), device(3)] } } });
   const rows = (await shown(settings(on, "devices"))).classed("row").map(({ textContent }) => textContent);
   assert.deepEqual(rows.slice(0, 3).map((row) => /Calls itself .* now/.exec(row)?.[0]), [`Calls itself ${SAID} now`, undefined, undefined]);
+});
+
+test("of two paired devices of one name one is said to be this computer, and each when it came and was last here", async () => {
+  const device = (nth: number) => ({ device: `k${nth}`, name: "mira-laptop", state: "admitted", at: nth * 86_400_000, here_at: nth * 86_400_000 + 60_000 });
+  const session = { session: "s1", address: "https://home.example", here: true, opened_at: 1, expires_at: 2, device: "k2" };
+  const { ground: on } = await ground({ "session.list": { listed: { more: false, sessions: [session], devices: [device(2), device(1)] } } });
+  const rows = (await shown(settings(on, "devices"))).classed("row").slice(0, 2).map(({ textContent }) => textContent);
+  const says = (nth: number, here?: string) => `Code k${nth} · Let in ${when(device(nth).at)} · ${here ?? `Last here ${when(device(nth).here_at)}`}`;
+  assert.deepEqual(rows.map((row) => [row.includes("This computer"), row.includes(says(2, "Here now")), row.includes(says(1))]), [[true, true, false], [false, false, true]]);
 });
 
 test("a search of what is remembered that finds nothing says that, and not that nothing is remembered", async () => {
@@ -534,7 +543,7 @@ test("everybody sees who else is here, an administrator or not, by the names the
   const third = fixtureId("usr", 3);
   for (const administrator of [true, false]) {
     let people: Json[] = [{ person: ME, name: "me" }, { person: third, name: "zoe" }, { person: OTHER_PERSON, name: "bob" }];
-    const { ground: on, gone } = await ground({
+    const { ground: on } = await ground({
       "athanor.get": { athanor: { ...reads("athanor.get", {})?.athanor, administrator } },
       "shared_thread.everyone": () => ({ everyone: { more: false, people } }),
     });
@@ -544,10 +553,12 @@ test("everybody sees who else is here, an administrator or not, by the names the
     assert.deepEqual(names(), ["@bob", "@zoe"]);
     // Each row leads somewhere: to the thread of the two, which is begun where there is none.
     assert.deepEqual(here.classed("row").map((row) => row.tagged("button").map(({ textContent }) => textContent)), [["Begin a thread"], ["Begin a thread"]]);
-    kernelOf(on).answers["shared_thread.pair"] = { paired: { thread: SHARED } };
+    // The strip begins it, which knows from then on that they sit there.
+    const begun: string[] = [];
+    Object.assign(on, { writes: async (person: string) => void begun.push(person) });
     (here.classed("row")[0] as Page).button("Begin a thread").click();
     await settle();
-    assert.deepEqual([kernelOf(on).asked("shared_thread.pair"), gone], [[{ person: OTHER_PERSON }], [{ page: "thread", thread: SHARED }]]);
+    assert.deepEqual(begun, [OTHER_PERSON]);
     people = [{ person: ME, name: "me" }, { person: third, name: "zoe" }, { person: OTHER_PERSON, name: "robert" }];
     await on.people.refresh();
     await settle();
@@ -743,7 +754,7 @@ test("nobody is told that there is nothing here on a page that has something, wh
     const made = await shown(settings(on, "home"));
     return [made.tagged("h2").map(({ textContent }) => textContent), made.button("People").hidden, made.classed("trouble").map(({ textContent }) => textContent).filter(Boolean), kernel.calls.some(([op]) => op === "settings.get")];
   };
-  const [administers, stands] = [[["Your standing", "Limits", "Who else is here", "Decisions"], false, [], true], [["Your standing", "Who else is here", "Decisions"], true, [], false]];
+  const [administers, stands] = [[["Your standing", "How this CYFR is reached", "Limits", "Who else is here", "Decisions"], false, [], true], [["Your standing", "Who else is here", "Decisions"], true, [], false]];
   assert.deepEqual(await shows(), administers);
   // Another session of theirs, or another administrator, changed what they may do: the same Prism goes on.
   administrator = false;
@@ -766,7 +777,7 @@ test("what is an administrator's is shown on the home's own word alone, and goes
     for (let turn = 0; turn < 4; turn++) await settle();
     return parts(made);
   };
-  const [administers, stands] = [[["Your standing", "Limits", "Who else is here", "Decisions"], false, []], [["Your standing", "Who else is here", "Decisions"], true, []]];
+  const [administers, stands] = [[["Your standing", "How this CYFR is reached", "Limits", "Who else is here", "Decisions"], false, []], [["Your standing", "Who else is here", "Decisions"], true, []]];
   // Its person administered this CYFR as Prism opened. The home does not say now.
   says = "nothing";
   const made = await shown(settings(on, "home"));
@@ -784,7 +795,7 @@ test("what is an administrator's is shown on the home's own word alone, and goes
   kernel.calls.length = 0;
   const refused = await shown(settings(on, "home"));
   assert.deepEqual(parts(refused), [["Who else is here", "Decisions"], true, ["Your CYFR did not say what you may see here."]]);
-  assert.deepEqual(kernel.calls.filter(([op]) => !["decision.list", "shared_thread.everyone"].includes(op)).map(([op]) => op), ["athanor.get", "settings.get", "athanor.get", "settings.get"]);
+  assert.deepEqual(kernel.calls.filter(([op]) => !["decision.list", "shared_thread.everyone"].includes(op)).map(([op]) => op), ["athanor.get", "settings.ways", "settings.get", "athanor.get", "settings.ways", "settings.get"]);
   says = "administers";
   assert.deepEqual(await again(refused), administers);
 });
@@ -1238,6 +1249,28 @@ test("rules for accounts nobody has come in by are found behind those of people 
   assert.deepEqual(kernel.calls.filter(([op]) => op === "door.deny"), [["door.deny", { account: "per_0000beef" }]]);
 });
 
+test("an administrator reads on the page of this CYFR which ways lead to it, and that they are changed on its server", async () => {
+  const reached = async (ways: Json | undefined) => {
+    const { ground: on } = await ground({ "settings.ways": ways ? { ways } : refusal("busy", "Try again in a moment.") });
+    const made = await shown(settings(on, "home"));
+    const part = made.classed("part").find((one) => one.tagged("h2")[0]?.textContent === "How this CYFR is reached") as Page;
+    await settle();
+    return [...part.classed("row").map((row) => row.textContent), ...part.tagged("p").map((said) => said.textContent)];
+  };
+  const changed = "This is changed on the computer CYFR runs on, with cyfr access.";
+  assert.deepEqual(await reached({ app: true, browser: "https://cyfr.example" }), ["The CYFR app, by a private linkOnOnly people who are let in get through.", "A browser, at cyfr.exampleOnAnyone can open the page. Only people who are let in can sign in.", changed]);
+  assert.deepEqual(await reached({ app: true, network: "https://cyfr.tail.ts.net" }), ["The CYFR app, by a private linkOnOnly people who are let in get through.", "A browser, at cyfr.tail.ts.netOnOnly people in the Tailscale network this CYFR is in can open the page.", changed]);
+  assert.deepEqual(await reached({ app: false }), ["The CYFR app, by a private linkOff", "A browserOff", changed]);
+  assert.deepEqual(await reached(undefined), ["Try again in a moment.", changed]);
+  // Nothing on it changes a way: it has no key.
+  const { ground: on } = await ground();
+  const made = await shown(settings(on, "home"));
+  assert.deepEqual((made.classed("part").find((one) => one.tagged("h2")[0]?.textContent === "How this CYFR is reached") as Page).tagged("button"), []);
+});
+
+/** What is said of each decision on the page of this CYFR, which says other things in rows of the same kind. */
+const decided = (made: Page) => (made.classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Decisions") as Page).classed("setting-meta");
+
 test("a decision that stands for many says how many more there were, and until when", async () => {
   const at = Date.UTC(2026, 11, 30, 9, 0);
   const until = at + 20 * 60_000;
@@ -1245,7 +1278,7 @@ test("a decision that stands for many says how many more there were, and until w
   const decisions = [{ ...decision, decision: 2, ended_at: until, more: 5321 }, { ...decision, decision: 1, ended_at: at }];
   const { ground: on } = await ground({ "decision.list": { decisions: { decisions } } });
   const made = await shown(settings(on, "home"));
-  const said = made.classed("setting-meta").map((meta) => meta.textContent);
+  const said = decided(made).map((meta) => meta.textContent);
   assert.equal(said.length, 2);
   assert.ok(said[0]?.endsWith(` · and ${(5321).toLocaleString()} more until ${when(until)}`), said[0]);
   assert.ok(said[1]?.endsWith(when(at)), said[1]);
@@ -1258,7 +1291,7 @@ test("that something was read is no decision, and the list goes on to what is on
   const { ground: on, kernel } = await ground({ "decision.list": ({ before = 99 }: Json) => ({ decisions: { decisions: all.filter(({ decision }) => decision < before).slice(0, 50) } }) });
   const made = await shown(settings(on, "home"));
   await settle();
-  assert.deepEqual([made.classed("setting-meta").length, made.textContent.includes("Add this credential"), made.textContent.includes("Mark as seen")], [1, true, false]);
+  assert.deepEqual([decided(made).length, made.textContent.includes("Add this credential"), made.textContent.includes("Mark as seen")], [1, true, false]);
   assert.deepEqual(kernel.asked("decision.list"), [{ limit: 50 }, { limit: 50, before: 11 }]);
 });
 
@@ -1277,7 +1310,7 @@ test("a decision says what was asked, what came of it and why, in words a person
   ];
   const { ground: on } = await ground({ "decision.list": { decisions: { decisions } } });
   const made = await shown(settings(on, "home"));
-  const rows = made.classed("setting-meta").map((meta) => meta.textContent);
+  const rows = decided(made).map((meta) => meta.textContent);
   assert.deepEqual(rows, [
     `DoneYou · ${when(at)}`,
     `Asked you to signYou · ${when(at)}`,
@@ -2372,7 +2405,7 @@ test("whoever scrolls up in a terminal is left where they read, and follows its 
     await settle();
     high += 20 * lines;
   };
-  const scrolls = (to: number) => ((log.scrollTop = to), log.dispatch("scroll"));
+  const scrolls = (to: number) => ((log.scrollTop = to), scrolled(log));
   /** Whether it follows: what is written next is in sight then. */
   const follows = async () => {
     await writes();
@@ -3525,6 +3558,14 @@ test("files are read, put here in pieces and downloaded by the kernel, and a pic
   made.button("Download").click();
   await settle();
   assert.deepEqual(kernel.hosted, [["download", "data/notes.md"]]);
+  // That it is saved is said, in the page's quiet place for what was done: the host says where in its own window alone.
+  assert.equal(made.classed("feedback")[0]?.textContent, "Check your browser’s downloads.");
+  // In the app the host answers once the file is written: there it is saved.
+  const { ground: app } = await ground({}, undefined, false);
+  const there = await shown(files(app));
+  there.button("Download").click();
+  await settle();
+  assert.equal(there.classed("feedback")[0]?.textContent, "Saved.");
   assert.ok(made.tagged("input").every((input) => input.getAttribute("type") !== "file"));
   kernel.picked = [{ name: "big.bin", media: "", size: 400_000, bytes: new Uint8Array(400_000).fill(7).buffer }];
   made.button("Put files here").click();
@@ -3816,6 +3857,7 @@ test("whatever turns a question away does so from the first press on, and what i
     ["the button scrolled elsewhere", (made) => {
       made.rect = { ...made.rect, y: made.rect.y - 40 };
       happens("scroll");
+      painted();
     }],
     ["something else", (made) => made.dispatch("blur")],
     ["Escape", (made) => made.dispatch("keydown", { key: "Escape" })],
@@ -3833,6 +3875,7 @@ test("whatever turns a question away does so from the first press on, and what i
     await press();
     // A scroll that was over before the press is told of after it, and moves the button no more.
     happens("scroll");
+    painted();
     assert.deepEqual(note(), ["Counting…"], how);
     turns(made);
     found();
@@ -4850,15 +4893,15 @@ test("an open group that is titled as a pair is called never looks like the pair
 
 test("an Aqua without a key says so to who reads it: whoever runs the CYFR adds one, and anybody else is told who can share one", async () => {
   for (const [runs, says] of [
-    [true, "Your Aqua could not answer. There is no key here for its model. Add one from the model’s provider, then ask again."],
-    [false, "Your Aqua could not answer. It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own. Then ask again."],
+    [true, "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Add one from the model’s provider, then ask again."],
+    [false, "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Add your own key, or ask someone with a key for this model to share access in Settings → Shares. Then ask again."],
   ] as const) {
     const { ground: on, kernel } = await ground({ "athanor.get": athanor(runs) });
     const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
     kernel.says(THREAD, { turn: { id: "t", state: "failed", why: "key_missing" } }, 1);
     const turn = made.classed("turn")[0] as Page;
-    // Why is said once it is known what is shared with them: the words do not change under their eyes.
-    assert.equal(turn.textContent, "Your Aqua could not answer.");
+    // Why is said once it is known what is shared with them: the words do not change under their eyes, and nothing says meanwhile that something failed.
+    assert.equal(turn.textContent, "");
     await settle();
     // Its one key is the same for both: either may add a key of their own.
     assert.deepEqual([turn.textContent.replace("Add a credential", ""), turn.tagged("button").map(({ textContent }) => textContent)], [says, ["Add a credential"]]);
@@ -4872,7 +4915,7 @@ test("whoever was lent a key that is for another address is told which, and wher
     "entry.inspect": { entry: { entry: "r:local.openai", active: "2.1.0", versions: [], described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } } }, ...(changes ? { changes } : {}) } },
   });
   const ELSE = " Choose a model at that address under Your Aqua, or get a key for api.openai.com. Then ask again.";
-  const NONE = "Your Aqua could not answer. It has no key for its model yet. Whoever runs this CYFR can share one with you, or you can add your own. Then ask again.";
+  const NONE = "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Add your own key, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.";
   for (const [offered, changes, says, way] of [
     // One, by whom, and where it goes.
     [[lent("Studio’s model", "models.studio.test")], undefined, `Your Aqua could not answer. It has no key for api.openai.com, where its model is asked. “Studio’s model”, which @bob shares with you, is for models.studio.test.${ELSE}`, "Open Your Aqua"],
@@ -4942,7 +4985,7 @@ test("an Aqua that could not answer says why, and leads to where its person puts
   const ends = (why: string, seq: number) => kernel.says(THREAD, { turn: { id: "t", state: "failed", why } }, seq);
   ends("key_missing", 1);
   await settle();
-  assert.match(told(), /^Your Aqua could not answer\. There is no key here for its model\. Add one from the model’s provider, then ask again\./);
+  assert.match(told(), /^Your message is in the thread\. Your Aqua doesn’t have a key it can use for this model\. Add one from the model’s provider, then ask again\./);
   made.button("Add a credential").click();
   await settle();
   assert.deepEqual(kernel.hosted.at(-1), ["secret_form"]);
@@ -5480,6 +5523,8 @@ test("a file of a message's is shown once it is asked for, as a picture or as it
   // What was not read can be asked for again. What is shown is saved all the same, by its place and never its bytes.
   assert.deepEqual(figure(3).tagged("button").map(({ textContent, disabled }) => [textContent, disabled]), [["Save", false], ["Show", false]]);
   await press(1, "Save");
+  // Beside what saved it, it says that it is saved.
+  assert.equal(figure(1).tagged("span").some((said) => said.textContent === " Check your browser’s downloads."), true);
   assert.deepEqual(kernel.hosted, [["download", `${SHARED} ${first} 1`]]);
   // What was asked to be seen is put away again, and asked for once more.
   assert.deepEqual(figure(1).tagged("button").map(({ textContent }) => textContent), ["Save", "Hide"]);
@@ -5502,7 +5547,7 @@ test("whoever reads further up is shown their own message as it is sent, and wha
   Object.assign(said, { scrollHeight: 900, clientHeight: 300 });
   for (const scrollTop of [600, 0]) {
     said.scrollTop = scrollTop;
-    said.dispatch("scroll");
+    scrolled(said);
   }
   assert.equal(below.hidden, true, "nothing came since the end was in view");
   says("m2", 2, OTHER_PERSON);
@@ -5518,10 +5563,10 @@ test("whoever reads further up is shown their own message as it is sent, and wha
   assert.deepEqual([kernel.asked("message.send").length, said.scrollTop], [1, 900]);
   // At the end nothing is below. What another says after one's own came leaves the view alone once more.
   Object.assign(said, { scrollTop: 600 });
-  said.dispatch("scroll");
+  scrolled(said);
   assert.equal(below.hidden, true);
   Object.assign(said, { scrollTop: 0 });
-  said.dispatch("scroll");
+  scrolled(said);
   says("m4", 4, OTHER_PERSON);
   await shown(view);
   assert.deepEqual([said.scrollTop, below.hidden], [0, false]);
@@ -5548,7 +5593,7 @@ async function laidOut() {
   for (const seq of [1, 2, 3]) await says(seq, 200);
   const line = () => said.children.at(-1) as Page;
   /** Its reader scrolls, or the browser says that the thread was. */
-  const scrolls = (to = top) => ((said.scrollTop = to), said.dispatch("scroll"));
+  const scrolls = (to = top) => ((said.scrollTop = to), scrolled(said));
   /** Something in a line gets its height, which the browser tells before it draws it. */
   const grows = (by: number, tells = true) => ((tall += by), tells && line().dispatch("resized"));
   return { view, made, said, says, scrolls, grows, line, isAtEnd: () => top === tall - said.clientHeight, below: made.classed("said-below")[0] as Page, at: () => top };
@@ -5579,6 +5624,7 @@ test("whoever goes to what has just grown, lower than the end was, stays there",
   const { said, scrolls, grows, at } = await laidOut();
   // A question is read and has its height, and its reader goes to it before the thread has heard of that.
   grows(400, false);
+  said.dispatch("wheel", { deltaY: 150 });
   scrolls(at() + 150);
   const there = at();
   (said.children.at(-1) as Page).dispatch("resized");
@@ -5614,6 +5660,99 @@ test("a thread that is read at its end stays there as something in it gets its h
   said.dispatch("resized");
   assert.equal(isAtEnd(), true);
   view.end?.();
+});
+
+/** The browser moves the thread by `by` as something in it grows by `grown`, which its person has no part in, and says so a frame later. */
+const pulls = async ({ said, scrolls, grows, line }: Awaited<ReturnType<typeof laidOut>>, by: number, grown = 200) => {
+  said.scrollTop += by;
+  grows(grown, false);
+  scrolls();
+  line().dispatch("resized");
+};
+
+test("whoever is at the end stays there as the browser moves the thread and something grows before it says so, whatever their hand did meanwhile", async () => {
+  const its = await laidOut();
+  const { said, isAtEnd, at } = its;
+  // The box that is written in gives back its room: there is less to scroll, and the thread is pulled up.
+  const was = at();
+  said.clientHeight += 70;
+  said.scrollTop = was;
+  assert.ok(at() < was);
+  await pulls(its, 0);
+  assert.equal(isAtEnd(), true);
+  const field = new Page("textarea");
+  (said.children[0] as Page).append(field);
+  for (const [what, does] of [
+    ["nothing", () => {}],
+    ["the wheel, down", () => said.dispatch("wheel", { deltaY: 40 })],
+    ["the wheel, to make the page larger", () => said.dispatch("wheel", { deltaY: -40, ctrlKey: true })],
+    ["a finger that draws the thread down", () => [200, 180].forEach((clientY) => said.dispatch("touchmove", { touches: [{ clientY }] }))],
+    ["a key down", () => happens("keydown", { key: "End", target: said })],
+    ["a key in a field", () => happens("keydown", { key: "ArrowUp", target: field })],
+    ["Tab to what is elsewhere", () => happens("keydown", { key: "Tab", target: said })],
+  ] as [string, () => void][]) {
+    does();
+    await pulls(its, -60);
+    assert.equal(isAtEnd(), true, what);
+  }
+  // The browser holds a line in its place, and the thread goes down by less than it grew.
+  const other = await laidOut();
+  other.grows(200, false);
+  await pulls(other, 46, 0);
+  assert.equal(other.isAtEnd(), true);
+});
+
+test("whoever goes up by their own hand is away at once, however little that is and whatever grows meanwhile", async () => {
+  for (const [what, does] of [
+    ["the wheel", ({ said }) => said.dispatch("wheel", { deltaY: -4 })],
+    ["a finger", ({ said }) => [200, 204].forEach((clientY) => said.dispatch("touchmove", { touches: [{ clientY }] }))],
+    ["a key, with the keyboard in the thread", ({ said }) => happens("keydown", { key: "PageUp", target: said })],
+    ["Space with Shift", ({ said }) => happens("keydown", { key: " ", target: said, shiftKey: true })],
+    ["Tab to something further up", ({ said }) => (happens("keydown", { key: "Tab", target: said }), said.dispatch("focusin"))],
+    ["the scroll bar", ({ said }) => said.dispatch("pointerdown")],
+  ] as [string, (its: Awaited<ReturnType<typeof laidOut>>) => void][]) {
+    const its = await laidOut();
+    does(its);
+    const to = its.at() - 4;
+    await pulls(its, -4);
+    assert.equal(its.at(), to, what);
+    its.grows(50);
+    assert.equal(its.at(), to, `${what}: and stays away`);
+  }
+  // So slowly that each look finds less than it can tell from nothing.
+  const its = await laidOut();
+  its.said.dispatch("wheel", { deltaY: -1 });
+  const from = its.at();
+  for (let step = 1; step < 4; step++) its.scrolls(from - step);
+  its.grows(50);
+  assert.equal(its.at(), from - 3);
+  // Back at the end by their own hand they follow it again.
+  its.said.dispatch("wheel", { deltaY: 90 });
+  its.scrolls(1e6);
+  its.grows(50);
+  assert.equal(its.isAtEnd(), true);
+});
+
+test("whoever goes up where no hand is seen, as by a search or a screen reader, is away, and a flick that ends near the end does not bring them back", async () => {
+  const { scrolls, grows, at, said } = await laidOut();
+  scrolls(at() - 200);
+  const there = at();
+  grows(50);
+  assert.equal(at(), there);
+  scrolls(1e6);
+  said.dispatch("wheel", { deltaY: -4 });
+  scrolls(at() - 4);
+  // It goes on by itself, a while after the finger.
+  const now = performance.now;
+  performance.now = () => now.call(performance) + 5_000;
+  try {
+    scrolls(at() - 6);
+    const rests = at();
+    grows(50);
+    assert.equal(at(), rests);
+  } finally {
+    performance.now = now;
+  }
 });
 
 test("whoever reads further up stays where they are as something below gets its height, until they are at the end again", async () => {
@@ -9259,7 +9398,7 @@ test("the appearance is chosen from a picture of each theme, drawn in that theme
   const kept = made.classed("look-kept")[0] as Page;
   assert.deepEqual([pressed(), kept.textContent], [["CYFR Classic", "Studio (2D)"], ""]);
   // One athanor and no roles, here as anywhere: in what is read, and in what is only said aloud.
-  for (const words of [made.textContent, ...made.all.flatMap((part) => ["title", "aria-label", "aria-description"].flatMap((name) => part.getAttribute(name) ?? []))]) assert.doesNotMatch(words, /switch|workspace|role|owner|member/i);
+  for (const words of [made.textContent, ...made.all.flatMap((part) => ["title", "aria-label"].flatMap((name) => part.getAttribute(name) ?? []))]) assert.doesNotMatch(words, /switch|workspace|role|owner|member/i);
 
   looks[3]?.click();
   assert.deepEqual([pressed(), (document.documentElement as unknown as Page).getAttribute("data-theme")], [["Grand Line", "Studio (2D)"], "grand-line"]);

@@ -227,6 +227,13 @@ const DIRECTORY_UNREAD: Refusal = Refusal::new(
     Reason::new("directory_unread"),
     "Your account's keys could not be read just now.",
 );
+/// Said after a restore to whoever comes from elsewhere until the home has read
+/// their account since.
+const UNREAD_SINCE: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("account_unread_since"),
+    "This CYFR was restored and has not read your account since. You can sign in once it has.",
+);
 
 /// The two curves an account's keys are on.
 pub(crate) struct Curves;
@@ -375,6 +382,11 @@ impl Sessions {
         let (mut held, now) = self.held();
         let going = held.of(session, expires_at, now)?;
         (!going.is_over(now)).then(|| going.clone())
+    }
+
+    /// Whether the session of `row` goes on.
+    pub(crate) fn goes_on(&self, row: &SessionRow) -> bool {
+        self.of(row.id, WallTime(row.expires_at)).is_some()
     }
 
     /// Has `session`, which would have ended at `expires_at`, go on until
@@ -648,8 +660,9 @@ async fn read_now(core: &Core, person: &PersonRow, began: &Arc<Began>) -> Result
 /// While the directory cannot be read, what the home read within the
 /// freshness window stands. Past it, a home at an address others reach
 /// believes no key of the account, and one that is reached on its own
-/// machine alone goes on with what it has. No home believes a key of an
-/// account that was closed.
+/// machine alone goes on with what it has. So it is from a restore on until
+/// the directory has answered: what the snapshot knew may be gone since. No
+/// home believes a key of an account that was closed.
 async fn read_again(
     core: &Core,
     person: &PersonRow,
@@ -659,9 +672,12 @@ async fn read_again(
     let now = core.store.now().0;
     match read_now(core, person, began).await {
         Err(Unread::Refused(why)) if why.class == Class::Unavailable => {
-            let is_over = core.freshness.is_over(person, now) && !is_this_computer(home.host());
-            if is_over || person.is_closed() {
+            let is_reached = !is_this_computer(home.host());
+            if person.is_closed() || is_reached && core.freshness.is_over(person, now) {
                 return Err(DIRECTORY_UNREAD.into());
+            }
+            if is_reached && person.unread {
+                return Err(UNREAD_SINCE.into());
             }
             Ok(Reading {
                 state: held_of(person)?,
@@ -773,6 +789,10 @@ pub(crate) fn keep(
         rows.reduces()?;
     }
     end_sessions_where(core, tx, person, |session| is_gone(&session.signer))?;
+    let is_named =
+        |kid: &Digest| since().any(|(_, taken)| matches!(taken, Taken::Key(key) if key == kid));
+    let is_anew = since().any(|(_, taken)| matches!(taken, Taken::All));
+    devices::end_places(&rows, person, is_named, is_anew)?;
     devices::end_where(
         core,
         tx,
@@ -785,7 +805,6 @@ pub(crate) fn keep(
         },
         Some(&EndedBy::Key),
     )?;
-    devices::gone_for_good(&rows, person, state)?;
     Ok(state.clone())
 }
 
@@ -1205,7 +1224,7 @@ pub(crate) fn everyone(rows: &Rows<'_, '_>) -> Kept<Vec<PersonRow>> {
 /// What `person`, whom the home lets in no more, is told of that, whichever
 /// way they come: with what became of what they kept, and, where they `brought`
 /// an invitation, that it is no way back and what is.
-fn removed(rows: &Rows<'_, '_>, person: &PersonRow, brought: bool) -> Kept<Refusal> {
+pub(crate) fn removed(rows: &Rows<'_, '_>, person: &PersonRow, brought: bool) -> Kept<Refusal> {
     let athanor = rows.athanor_of(person.id)?;
     let why = match athanor.map(|it| it.state) {
         Some(AthanorState::Live | AthanorState::Archived) => REMOVED,

@@ -314,7 +314,8 @@ impl House {
             }
             let text = String::from_utf8(payload).unwrap();
             let answers = if asked.line == "GET /device/websocket" {
-                held(&self.device).hears(&text)
+                let now = SystemClock::start().now().wall;
+                held(&self.device).hears(&text, now)
             } else {
                 self.synced(&text)
             };
@@ -432,7 +433,10 @@ impl Program for App {
         while let Some(act) = acts.pop_front() {
             match act {
                 Act::Net { home, net } => net.carry(&home, self.network.get().unwrap()),
-                Act::Keep(kept) => *held(&self.kept) = *kept,
+                Act::Keep(kept) => {
+                    *held(&self.kept) = *kept;
+                    acts.extend(homes.was_kept(true, now));
+                }
                 Act::CreateSystem { instance } => {
                     acts.extend(homes.system_listen(instance, now));
                 }

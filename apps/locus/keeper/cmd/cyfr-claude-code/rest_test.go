@@ -148,16 +148,58 @@ func TestWhatClaudeCodeBeginsByItselfIsItsNextWork(t *testing.T) {
 	})
 }
 
-// A turn that answers a message of another session says whom it came from and
-// what it said.
-func TestAnotherSessionsMessageIsNamed(t *testing.T) {
-	s := answeredOnce(t, "stirs a message")
-	stir(s)
-	s.expect("woke")
-	worked(s, "b")
-	got := s.until("idle")
-	if from := fmt.Sprint(got[len(got)-1]["from"]); from != "map[name:reviewer text:are you there?]" {
-		t.Fatalf("the turn's idle names the message it answered: %s", from)
+// order reads a work to its idle, answers each call of CYFR's tools at once, and
+// says what came in the order it came.
+func order(s *wireSession) string {
+	s.t.Helper()
+	var all []string
+	for {
+		e := s.next()
+		t := e["t"].(string)
+		switch t {
+		case "ask":
+			s.send(map[string]any{"t": "answer", "id": "ans_" + e["ask"].(string)[:8], "ask": e["ask"], "content": "ok", "is_error": false})
+		case "written", "said", "idle":
+		default:
+			continue
+		}
+		all = append(all, t)
+		if t == "idle" {
+			return strings.Join(all, " ")
+		}
+	}
+}
+
+// What another session writes is told before anything that may follow from it, a
+// call above all, whenever it comes: at rest, or in the middle of a turn, where
+// Claude Code says nothing of it at the turn's end. What the session itself set
+// to work, or left running, is no other.
+func TestWhatAnotherSessionWroteIsToldBeforeWhatFollows(t *testing.T) {
+	t.Run("at rest", func(t *testing.T) {
+		s := answeredOnce(t, "stirs a message")
+		stir(s)
+		s.expect("woke")
+		worked(s, "b")
+		if got := order(s); got != "written ask said written idle" {
+			t.Fatal(got)
+		}
+	})
+	usedWithin = 300 * time.Millisecond
+	for _, c := range []struct{ words, want string }{
+		{"is told midway", "written ask said idle"},
+		{"is told by its own", "ask said idle"},
+		{"is overtaken", "written ask said idle"},
+		// Nothing says what came before these two.
+		{"calls unread", "written ask written ask said idle"},
+	} {
+		t.Run(c.words, func(t *testing.T) {
+			s := startDriver(t)
+			startFresh(s, map[string]any{})
+			posted(s, "a", c.words)
+			if got := order(s); got != c.want {
+				t.Fatal(got)
+			}
+		})
 	}
 }
 

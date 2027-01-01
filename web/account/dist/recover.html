@@ -6,7 +6,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta name="build" content="6b5da818e71fb6aa">
+<meta name="build" content="39f1e6ad9cbe51eb">
 <title>Use your recovery code</title>
 <link rel="stylesheet" href="account.css">
 <script src="account.js" defer></script>
@@ -31,13 +31,16 @@
 </section>
 <section id="make" hidden>
 <h1>Welcome back, <span class="account" id="make-name"></span></h1>
+<div id="make-for">
 <p>Add a passkey to go on with this:</p>
 <p><strong class="account" id="make-what"></strong></p>
 <dl class="facts" id="make-what-facts"></dl>
 <p class="account" id="make-what-by"></p>
-<p class="hint"><strong>Is a computer of yours lost or stolen?</strong> First sign it out of your Google or Apple account or password manager, or remove it there. A new passkey would reach it too.</p>
+</div>
+<p class="hint"><strong>If a computer of yours is lost or stolen</strong>, first sign it out of your Google or Apple account or password manager, or remove it there: a new passkey would reach it too.</p>
 <div class="actions"><button type="button" class="primary" id="make-passkey">Add a passkey</button></div>
 <p class="error" id="make-error" role="alert" hidden></p>
+<p id="have-way">Do you have a passkey already? <a href="sign" id="have-link" data-in-place>Use it instead</a>.</p>
 </section>
 <section id="added" hidden>
 <h1>Your passkey is added</h1>
@@ -49,9 +52,14 @@
 <div class="actions"><button type="button" class="primary" id="continue">Use your passkey</button></div>
 <p class="error" id="return-error" role="alert" hidden></p>
 </section>
+<section id="added-late" hidden>
+<h1>Your passkey is added</h1>
+<p>Your recovery code still works.</p>
+<p>The sign-in ran out of time meanwhile. Start it again with your new passkey:</p>
+</section>
 <section id="account" hidden>
 <h1>Your account</h1>
-<p class="hint"><strong>Is a computer of yours lost or stolen?</strong> First sign it out of your Google or Apple account or password manager, or remove it there. A new passkey would reach it too.</p>
+<p class="hint"><strong>If a computer of yours is lost or stolen</strong>, first sign it out of your Google or Apple account or password manager, or remove it there: a new passkey would reach it too.</p>
 <p id="spoiled" role="status" hidden></p>
 <div id="listed">
 <h2>Passkeys and devices</h2>
@@ -72,7 +80,10 @@
 <p class="hint">Replace everything if somebody else may have your recovery code, or a computer you are unsure of. You get a new code.</p>
 <div class="actions"><button type="button" class="danger" id="replace">Replace everything</button></div>
 <div id="replacing" hidden>
-<p id="replacing-text"><strong>Replace everything?</strong> This ends every passkey, device, recovery code and publishing key of your account. Every browser and CYFR app of yours is signed out, usually within five minutes. Nothing ends before you have saved the new code. Then add a passkey, and sign in again.</p>
+<div id="replacing-text">
+<p><strong>Replace everything?</strong> This ends every passkey, device, recovery code and publishing key of your account. Every browser and CYFR app of yours is signed out, usually within five minutes. Nothing ends before you have saved the new code. Then add a passkey and sign in again. Each CYFR asks for your new passkey once on each computer.</p>
+<p><strong>If you lost a computer, remove it in your CYFR too:</strong> then it stays out.</p>
+</div>
 <div class="actions">
 <button type="button" class="danger" id="replace-yes">Replace everything</button>
 <button type="button" id="replace-no">Keep everything</button>
@@ -94,6 +105,7 @@
 </div>
 <p class="error" id="code-error" role="alert" hidden></p>
 </section>
+<p id="over-note" role="status" hidden></p>
 <p class="actions"><a class="button primary" id="start-again" data-in-place hidden>Start again</a></p>
 </main>
 <footer>

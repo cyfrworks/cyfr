@@ -303,6 +303,10 @@ async function driven(address, isOurs, finds, ends) {
     async press(x, y) {
       for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }, page);
     },
+    /** A turn of the wheel by `by` pixels, down or up, over a place of the page's window. */
+    async turns(x, y, by) {
+      await send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: by }, page);
+    },
     /** Types `text` as its person would, a letter at a time, to whatever has the keyboard. */
     async type(text) {
       for (const letter of text) {
@@ -325,7 +329,7 @@ async function driven(address, isOurs, finds, ends) {
       await ends();
       const said = [...unsaid].map(([where, words]) => `  ${where}: ${words}`);
       unsaid.clear();
-      if (said.length > 0) throw new UntoldError(`a screen reader on Linux is not told these, each in a span that is laid out as a block (test/untold.mjs):\n${said.join("\n")}`);
+      if (said.length > 0) throw new UntoldError(`a screen reader on Linux is not told these (test/untold.mjs):\n${said.join("\n")}`);
     },
   };
 }
