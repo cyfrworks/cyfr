@@ -6,7 +6,7 @@ use std::io::{BufRead as _, BufReader, ErrorKind};
 use std::net::{TcpListener, UdpSocket};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::{Child, Command, Stdio, exit, id};
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "linux"))]
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread::sleep;
@@ -187,7 +187,12 @@ fn ends(mut child: Child, most: Duration) -> Option<i32> {
 
 /// Has the windows' own thread run, and `tries` beside it.
 fn run(tries: fn(&AppHandle)) -> ! {
-    let app = tauri::Builder::default()
+    let app = tauri::Builder::default();
+    #[cfg(windows)]
+    let app = app.on_menu_event(|_, _| {
+        CHOSEN.fetch_add(1, Ordering::Relaxed);
+    });
+    let app = app
         .manage(menu::Waiting::default())
         .invoke_handler(tauri::generate_handler![bridge_post])
         .build(tauri::generate_context!(test = true))
@@ -209,6 +214,10 @@ fn run(tries: fn(&AppHandle)) -> ! {
     });
     unreachable!("a try ends the process")
 }
+
+/// How many lines of a menu were chosen.
+#[cfg(windows)]
+static CHOSEN: AtomicUsize = AtomicUsize::new(0);
 
 // ── what is tried ───────────────────────────────────────────
 
@@ -501,8 +510,9 @@ fn each_press_counts(app: &AppHandle) {
     }
 }
 
-/// They read the menu before they go on to a line of it, as anybody does. Of
-/// each press that it came by the page hears, and of none on the menu.
+/// They read the menu before they go on to a line of it, as anybody does. Each
+/// press on a line chooses it. Of each that the menu came by the page hears, and
+/// of none on the menu.
 #[cfg(windows)]
 fn nothing_through_the_menu(app: &AppHandle) {
     open(app, MAIN);
@@ -523,7 +533,9 @@ fn nothing_through_the_menu(app: &AppHandle) {
         sleep(NEVER / 4);
     }
     let heard = heard(app, MAIN).matches("pointerdown").count();
-    assert_eq!(heard, 12, "the page heard as many presses");
+    let chosen = CHOSEN.load(Ordering::Relaxed);
+    let what = "how many lines were chosen, and how many presses the page heard";
+    assert_eq!([chosen, heard], [12; 2], "{what}");
 }
 
 /// An engine hands out a key once more that a page made nothing of, whenever that
