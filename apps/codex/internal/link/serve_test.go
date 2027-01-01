@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -286,6 +287,36 @@ func TestServiceDrop(t *testing.T) {
 	defer r.ep.mu.Unlock()
 	if len(r.ep.requests) != 1 {
 		t.Errorf("the endpoint saw %v; want the one request before the drop", r.ep.requests)
+	}
+}
+
+// Whoever is let in is told where the service is as the relay sees it, and no
+// address that this computer has on its own networks.
+func TestTheServiceNamesNoAddressOfItsOwn(t *testing.T) {
+	t.Parallel()
+	r := start(t, realClock{})
+	c := r.client(t, key.NewNode())
+	r.ep.list(c.PublicKey())
+	r.admitted(t, c)
+	own := map[netip.Addr]bool{}
+	nets, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range nets {
+		if at := netip.MustParsePrefix(at.String()).Addr(); !at.IsLoopback() {
+			own[at.WithZone("")] = true
+		}
+	}
+	if len(own) == 0 {
+		t.Skip("this computer is on no network")
+	}
+	// The relay here is on this computer, and so is what it sees.
+	waitUntil(t, "the service to know where it is", func() bool { return len(r.svc.srv.Status().Self.Addrs) > 0 })
+	for _, at := range r.svc.srv.Status().Self.Addrs {
+		if is := netip.MustParseAddrPort(at).Addr().WithZone(""); own[is] || !is.IsLoopback() {
+			t.Errorf("the service names %s", at)
+		}
 	}
 }
 

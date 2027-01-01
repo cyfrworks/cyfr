@@ -27,6 +27,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/tailscale/tailcat"
+	"tailscale.com/envknob"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
@@ -231,6 +232,12 @@ type Service struct {
 	afterYes func(key.NodePublic)
 }
 
+// tellsNoOwnAddress has the library name no address of an interface here to
+// those it lets in, the container's own among them: they are told the one the
+// relay sees. It is the library's setting for a whole process, and cyfr-dial's
+// is another.
+var tellsNoOwnAddress = sync.OnceFunc(func() { envknob.Setenv("TS_DEBUG_OMIT_LOCAL_ADDRS", "true") })
+
 // Start starts the tailcat server on cfg's relay region, serves the
 // tunnel port and opens the control channel, which it keeps reopening
 // while the service runs. ctx bounds the start alone.
@@ -249,6 +256,7 @@ type Service struct {
 // region's file. A start that is given none, or one without a relay, runs by the
 // one kept, since its relays serve without tailcat.dev.
 func Start(ctx context.Context, cfg Config) (*Service, error) {
+	tellsNoOwnAddress()
 	kept := tailcfg.DERPRegionID(0)
 	if cfg.RegionFile != "" {
 		var err error
