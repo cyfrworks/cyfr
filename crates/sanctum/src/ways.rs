@@ -15,7 +15,6 @@ use prima::Refusal;
 use prima::device::wire::Ways as Told;
 use prima::identity::grammar::Home;
 use prima::link::{PlainLink, is_private_host};
-use prima::secret::Secret;
 use tokio::sync::watch;
 
 use crate::Core;
@@ -119,26 +118,20 @@ impl Core {
 
     /// A link for each way that is on, which brings the `invitation` of that code
     /// where there is one. To an address its plain link is the address itself.
-    pub(crate) fn links(
-        &self,
-        rows: &Rows<'_, '_>,
-        invitation: Option<&Secret<String>>,
-    ) -> Kept<Links> {
+    pub(crate) fn links(&self, rows: &Rows<'_, '_>, invitation: Option<&str>) -> Kept<Links> {
         let Opened {
             browser,
             network,
             app,
         } = self.ways.opened();
         let (_, link) = self.ways_now(rows.ways()?.as_ref());
-        // What is drawn here is said here, to whoever asked for it.
-        let reveal = |code: &Secret<String>| code.expose_secret().clone();
         let at = |home: &Home| match invitation {
-            Some(code) => format!("{}/invite#{}", home.as_str(), reveal(code)),
+            Some(code) => format!("{}/invite#{code}", home.as_str()),
             None => home.as_str().to_owned(),
         };
         let page = |link: PlainLink| {
             let directory = app.as_ref()?;
-            Some(link.page(directory, invitation, &reveal))
+            Some(link.page(directory, invitation))
         };
         Ok(Links {
             app: link.and_then(page),
