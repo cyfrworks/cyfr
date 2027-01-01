@@ -9,7 +9,9 @@ use std::sync::Mutex;
 #[cfg(target_os = "macos")]
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+#[cfg(not(target_os = "macos"))]
+use std::time::Duration;
+use std::time::Instant;
 
 use prism_host::commands::{DOCUMENT_START, MAIN, SYSTEM, document_of, is_embedded};
 use prism_host::realm::Calls;
