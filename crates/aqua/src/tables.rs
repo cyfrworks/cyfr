@@ -260,12 +260,12 @@ arca::statements! { AquaTables;
     DROP_ALL_SETTLED = delete aqua_settled where "at >= 0";
 
     CREW = query "SELECT c.name, c.kind, c.revision, c.retired, c.shipped, c.offered,
-            r.text, r.tools, r.brain, r.avatar, r.content
+            r.text, r.tools, r.brain, r.content
         FROM own_aqua_crew c CROSS JOIN own_aqua_crew_revisions r
             ON r.name = c.name AND r.revision = c.revision
         WHERE c.kind = :kind AND c.name > :after ORDER BY c.name LIMIT :limit";
     CREW_ONE = query "SELECT c.name, c.kind, c.revision, c.retired, c.shipped, c.offered,
-            r.text, r.tools, r.brain, r.avatar, r.content
+            r.text, r.tools, r.brain, r.content
         FROM own_aqua_crew c CROSS JOIN own_aqua_crew_revisions r
             ON r.name = c.name AND r.revision = c.revision
         WHERE c.name = :name";
@@ -276,15 +276,22 @@ arca::statements! { AquaTables;
             offered = :offered, at = :at"
         where "name = :name";
     ADD_REVISION = insert aqua_crew_revisions (
+        name, revision, text, tools, brain, content, at
+    );
+    // One whose person chose its face, and the face of one. Nothing else
+    // reads or writes it: who answers a turn has none.
+    FACE_AT = query "SELECT r.avatar FROM own_aqua_crew_revisions r
+        WHERE r.name = :name AND r.revision = :revision";
+    ADD_FACED_REVISION = insert aqua_crew_revisions (
         name, revision, text, tools, brain, avatar, content, at
     );
     CREW_AT = query "SELECT c.name, c.kind, r.revision, c.retired, c.shipped, c.offered,
-            r.text, r.tools, r.brain, r.avatar, r.content
+            r.text, r.tools, r.brain, r.content
         FROM own_aqua_crew c CROSS JOIN own_aqua_crew_revisions r ON r.name = c.name
         WHERE c.name = :name AND r.revision = :revision";
     // What a release brought last of it, whatever its person made of it.
     CREW_SHIPPED = query "SELECT c.name, c.kind, r.revision, c.retired, c.shipped, c.offered,
-            r.text, r.tools, r.brain, r.avatar, r.content
+            r.text, r.tools, r.brain, r.content
         FROM own_aqua_crew c CROSS JOIN own_aqua_crew_revisions r ON r.name = c.name
         WHERE c.name = :name AND r.content = c.shipped ORDER BY r.revision DESC LIMIT 1";
     LAST_REVISION = query "SELECT r.revision FROM own_aqua_crew_revisions r
@@ -876,8 +883,6 @@ pub(crate) struct CrewRow {
     pub(crate) text: String,
     pub(crate) tools: Option<String>,
     pub(crate) brain: Option<String>,
-    /// The face its person chose, as JSON.
-    pub(crate) avatar: Option<String>,
     /// The digest of all this revision is.
     pub(crate) content: String,
 }
@@ -894,9 +899,17 @@ impl Record for CrewRow {
             text: row.text("text")?.to_owned(),
             tools: text(row, "tools")?,
             brain: text(row, "brain")?,
-            avatar: text(row, "avatar")?,
             content: row.text("content")?.to_owned(),
         })
+    }
+}
+
+/// The face its person chose for one of the crew at a revision, as JSON.
+pub(crate) struct FaceRow(pub(crate) Option<String>);
+
+impl Record for FaceRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self(text(row, "avatar")?))
     }
 }
 
