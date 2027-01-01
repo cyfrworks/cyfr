@@ -220,7 +220,7 @@ await proof(async (keep) => {
   const LENT = "It has no key for api.openai.com, where its model is asked. “Studio’s model”, which @bob shares with you, is for models.studio.test. Choose a model at that address under Your Aqua, or get a key for api.openai.com.";
   /** What stands first in the CYFR at `host`, to each. */
   const FIRST = (host) => ({
-    runs: ["Welcome, @me.", "This is your own CYFR.", "Add a model key so your Aqua can reply, or choose another model under Your Aqua.", ["Add a key", "Open Your Aqua"]],
+    runs: ["Welcome, @me.", "A secure alchemy lab for your circle — human and agent", "Add a model key so your Aqua can reply, or choose another model under Your Aqua.", ["Add a key", "Open Your Aqua"]],
     guest: ["Welcome, @me.", `This is ${host}. @bob invited you.`, "Your Aqua needs a model key to reply. Ask @bob for one, or add your own.", ["Ask @bob for one", "Add a key"]],
     lent: ["Welcome, @me.", `This is ${host}. @bob invited you.`, `${LENT} Then write below.`, ["Add a key", "Open Your Aqua"]],
   });

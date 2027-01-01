@@ -551,7 +551,7 @@ test("whoever has said nothing here yet is welcomed, a guest to which CYFR and b
       const told = blank().classed("first")[0] as Page;
       const its = runs ? told : (told.classed("its-aqua")[0] as Page);
       assert.deepEqual([blank().hidden, told.tagged("h2")[0]?.textContent, its.tagged("p").filter((made) => !made.classList.contains("trouble")).map(({ textContent }) => textContent)], [false, "Welcome, @me.", [
-        runs ? "This is your own CYFR." : "Today is your thread with your Aqua, a new one each day.",
+        runs ? "A secure alchemy lab for your circle — human and agent" : "Today is your thread with your Aqua, a new one each day.",
         // Said by who reads it: whoever runs it adds a key, and anybody else is told who can share one.
         lent
           ? `${LENT} Then write below.`

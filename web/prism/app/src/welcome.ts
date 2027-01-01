@@ -5,6 +5,7 @@
 // do first. What else there is to run here is in the settings.
 
 import { aquaFace } from "../../shared/src/aqua.ts";
+import { TAGLINE } from "../../shared/src/tagline.ts";
 import { el } from "./dom.ts";
 import type { People } from "./people.ts";
 
@@ -20,4 +21,4 @@ export function greeting(people: People): HTMLElement {
 
 /** `stands` says how it is with their Aqua, and `ways` lead on from there. */
 export const welcome = (people: People, stands: HTMLElement, ...ways: HTMLElement[]): HTMLElement =>
-  el("div", { class: "first welcome" }, aquaFace(), greeting(people), el("p", {}, "This is your own CYFR."), stands, el("div", { class: "acts" }, ...ways));
+  el("div", { class: "first welcome" }, aquaFace(), greeting(people), el("p", {}, TAGLINE), stands, el("div", { class: "acts" }, ...ways));
