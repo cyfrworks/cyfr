@@ -824,11 +824,39 @@ fn whoever_signs_out_sees_none_of_theirs_and_finds_them_again() {
     assert!(app.homes.at(&origin("carol")).is_some());
 }
 
-/// The home opens by itself then, and no window comes before whoever is at the
-/// browser yet.
+/// Their home is shown by itself then, and no window comes before whoever is at the
+/// browser yet. That they are in is another thing, which the home alone can say: one
+/// that has this computer wait says so only as it is let in, from wherever that is.
 #[test]
-fn whoever_signs_in_again_is_told_that_their_home_is_open() {
-    let ready = Some(Calls::Ready);
+fn whoever_signs_in_again_is_told_so_and_that_they_are_in_once_they_are() {
+    let mut app = App::asks_to_add(Lets::In);
+    app.homes.kept.account = app.homes.sign_in.account().cloned();
+    app.adds(CAROL);
+    app.homes.attended(true);
+    let now = app.now();
+    let mut acts = app.homes.sign_out(now);
+    acts.extend(app.homes.main_gone(app.homes.generation, now));
+    app.done(acts);
+    app.homes.attended(false);
+    (app.carol().heard, app.carol().lets) = (Vec::new(), Lets::Wait);
+    app.called.clear();
+    app.signs_in("start", &mut FakeLog::new(1), "alice");
+    assert_eq!(app.homes.shown(), Some(&origin("carol")));
+    assert!(app.row_of(CAROL)["note"].get("waits").is_some());
+    assert_eq!(app.called, [None, Some(Calls::SignedIn)]);
+    app.pass(60_000);
+    let (admits, now) = (app.carol().admits(), app.now());
+    let at = app.homes.at(&origin("carol")).unwrap();
+    let socket = app.homes.homes[at].socket(Line::Device);
+    app.called.clear();
+    let acts = app.homes.text(&origin("carol"), socket, &admits, now);
+    app.done(acts);
+    assert_eq!(app.called, [Some(Calls::LetIn)]);
+}
+
+#[test]
+fn what_came_of_a_sign_in_is_so_until_its_person_comes() {
+    let signed_in = Some(Calls::SignedIn);
     for has_a_link in [false, true] {
         let mut app = App::asks_to_add(Lets::In);
         app.homes.kept.account = app.homes.sign_in.account().cloned();
@@ -843,6 +871,7 @@ fn whoever_signs_in_again_is_told_that_their_home_is_open() {
             app.comes_back(LINK);
         }
         app.called.clear();
+        app.carol().lets = Lets::Wait;
         app.signs_in("start", &mut FakeLog::new(1), "alice");
         assert_eq!(app.homes.shown(), Some(&origin("carol")));
         if has_a_link {
@@ -850,7 +879,7 @@ fn whoever_signs_in_again_is_told_that_their_home_is_open() {
             assert_eq!(app.called, [None, Some(Calls::Word)]);
             continue;
         }
-        assert_eq!(app.called, [None, ready]);
+        assert_eq!(app.called, [None, signed_in]);
         // They count as here where they press their way back, and did not come.
         app.called.clear();
         app.pass(60_000);
@@ -858,20 +887,20 @@ fn whoever_signs_in_again_is_told_that_their_home_is_open() {
         let now = app.now();
         let acts = app.homes.came_not(now);
         app.done(acts);
-        assert_eq!(app.called, [ready]);
-        // Something asks of them meanwhile and is over, and they are in still.
+        assert_eq!(app.called, [signed_in]);
+        // Something asks of them meanwhile and is over, and they are signed in still.
         app.called.clear();
         let acts = app.homes.says(Notice::NotFinished, now);
         app.done(acts);
         app.closes();
-        assert_eq!(app.called, [Some(Calls::Word), ready]);
+        assert_eq!(app.called, [Some(Calls::Word), signed_in]);
         // They came, and are called for it no more.
         app.called.clear();
         app.homes.attended(true);
         app.homes.attended(false);
         let acts = app.homes.came_not(now);
         app.done(acts);
-        assert!(!app.called.contains(&ready));
+        assert!(!app.called.contains(&signed_in));
     }
 }
 
