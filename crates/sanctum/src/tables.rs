@@ -258,10 +258,11 @@ arca::statements! { SanctumTables;
     DROP_CODES = update sanctum_channels set "code_hash = NULL, code_expires_at = NULL, code_tries = 0" where "code_hash IS NOT NULL";
     DROP_INVITATIONS = delete sanctum_door where "kind = 'invitation'";
     // The key that let one in stays with it: what takes that away takes its way
-    // back, too. One that only waited to be let in had none, and has none now.
-    SUSPEND_DEVICES = update sanctum_devices set "suspended = (state = 'admitted'), state = 'removed', certificate = NULL, put_out = 1, at = :at" where "state <> 'removed'";
-    // One that an earlier restore put out is of this one's snapshot, too.
-    UNREAD_DEVICES = update sanctum_devices set "unread = 1" where "put_out = 1";
+    // back, too. One that only waited to be let in waits on.
+    SUSPEND_DEVICES = update sanctum_devices set "suspended = 1, state = 'removed', certificate = NULL, put_out = 1, at = :at" where "state = 'admitted'";
+    // One that an earlier restore put out is of this one's snapshot, too. So is
+    // one that waits: its key may have been taken away since.
+    UNREAD_DEVICES = update sanctum_devices set "unread = 1" where "put_out = 1 OR state = 'waiting'";
     READ_DEVICES = update sanctum_devices set "unread = 0" where "person_id = :person_id AND unread = 1";
     // One whose device its person removed before is out with that, and stays so.
     SUSPEND_LINK_PEERS = update sanctum_link_peers set "state = 'suspended'" where "device_kid IN (SELECT device_kid FROM sanctum_devices WHERE state = 'admitted')";
