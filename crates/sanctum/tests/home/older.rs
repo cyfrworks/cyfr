@@ -366,10 +366,10 @@ async fn a_device_that_ended_with_a_key_says_no_more_whose_it_was() {
     assert_eq!(ended, ["a \"key\"", "b \"key\"", person]);
 }
 
-/// A device that is let in, or that a restore put out, was let in here. Of one that
-/// waits or is out nothing says that it was.
+/// A device that is let in, or that a restore put out, was let in here, and so was the
+/// computer whose installation it has. Of one that waits or is out nothing says so.
 #[tokio::test]
-async fn a_device_that_is_let_in_says_that_it_was() {
+async fn the_place_of_a_device_that_is_let_in_says_that_it_was() {
     let (folder, clock) = (Folder::new(), clock());
     opens(&folder, &clock, before(27, &[])).await;
     by_hand(
@@ -381,11 +381,14 @@ async fn a_device_that_is_let_in_says_that_it_was() {
             VALUES ('a', 'usr', 'A', 'admitted', 1, 0),
                    ('b', 'usr', 'B', 'removed', 1, 1),
                    ('c', 'usr', 'C', 'removed', 1, 0),
-                   ('d', 'usr', 'D', 'waiting', 1, 0);",
+                   ('d', 'usr', 'D', 'waiting', 1, 0);
+         INSERT INTO sanctum_link_peers (tunnel_key, person_id, device_kid, state, at)
+            SELECT 'at ' || device_kid, 'usr', device_kid, 'standing', 1 FROM sanctum_devices;",
     );
     opens(&folder, &clock, sanctum::DOMAIN).await;
-    let stood = named(&folder, "device_kid || ' ' || stood", "sanctum_devices");
-    assert_eq!(stood, ["a 1", "b 1", "c 0", "d 0"]);
+    let says = "device_kid || ' ' || was_let_in";
+    let places = named(&folder, says, "sanctum_link_peers");
+    assert_eq!(places, ["a 1", "b 1", "c 0", "d 0"]);
 }
 
 /// A device said that its person's account was not read since a restore. The

@@ -256,10 +256,10 @@ $defs:
       calls_itself: { type: string, minLength: 1, maxLength: 64 }
       # Suspended is one that a restore put out, for which its person has not
       # answered since: it waits where it came by until they let it back in
-      # there, with a passkey, or remove it. Key gone is one that is out since its
-      # own key, or the passkey that had let it in, was taken off their account, and
-      # that may ask to come back until they remove it: its key is listed still, or
-      # its place at the CYFR's link is kept. Removed is every other that is out.
+      # there, with a passkey, or remove it. Key gone is one that is out
+      # and may ask to come back until they remove it: its own key, or the passkey that
+      # had let it in, was taken off their account and its key is listed still, or its
+      # computer's place at the CYFR's link is kept. Removed is every other that is out.
       state: { type: string, enum: [admitted, key_gone, removed, suspended] }
   # The id of the device's key, as the account's log names it.
   DeviceKey: { type: string, minLength: 1, maxLength: 71 }

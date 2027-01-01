@@ -16,7 +16,7 @@
 //! (`changed`), and whoever holds a socket or a control channel reads again
 //! how its peers stand.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::poll_fn;
 use std::num::NonZeroU16;
 use std::pin::pin;
@@ -92,6 +92,13 @@ const ASKING_TOO_OFTEN: Refusal = Refusal::new(
     "This is asked for more often than it can be done. Try again in a moment.",
 )
 .at(Stage::Surface);
+
+/// Said to a device over a connection that it has left for another.
+const CAME_AGAIN: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("came_again"),
+    "This device has come again by another connection since.",
+);
 
 const OPENED_OFTEN: Refusal = Refusal::new(
     Class::RateLimited,
@@ -184,16 +191,14 @@ struct Held {
     id: u64,
     over: Canceller,
     seat: Seat,
-    /// The device that said hello over it, once the home has answered that.
-    device: Option<Digest>,
 }
 
-/// How a device's channel came through the link: by which installation, and over
-/// which of its sockets.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct CameBy {
-    pub(crate) peer: PeerKey,
-    id: u64,
+/// The connection over which a device said the newest of the hellos that the home has
+/// answered, and the newest of those through the link: it may be at an address too.
+#[derive(Debug, Clone, Copy, Default)]
+struct Newest {
+    any: u64,
+    by_link: u64,
 }
 
 #[derive(Default)]
@@ -207,6 +212,10 @@ struct State {
     /// are kept and knock.
     joining: BTreeMap<PeerKey, u64>,
     knocking: BTreeMap<PeerKey, u64>,
+    /// Of each device that has a row here, which of its hellos are the newest. It
+    /// outlasts their connections: an older hello may be answered after those have
+    /// gone.
+    newest: HashMap<Digest, Newest>,
     /// How many sockets were given another seat since this opening began.
     seated: u64,
     /// How often each joining peer asked in the minute that began then.
@@ -225,6 +234,10 @@ impl State {
     fn number(&mut self) -> u64 {
         self.next += 1;
         self.next
+    }
+
+    fn newest(&self, device: &Digest) -> Newest {
+        self.newest.get(device).copied().unwrap_or_default()
     }
 
     /// The link the newest open control channel brought.
@@ -439,28 +452,48 @@ impl Roster {
             .max_by_key(|expected| expected.until)
     }
 
-    /// Whether the device `kid` said hello over no socket of another installation that
-    /// it opened later than the one it came `by`. Its installation is that of the
-    /// last, in whichever order the home has answered them: one that was overtaken
-    /// ends, once `tx` has committed.
-    fn is_last(self: &Arc<Self>, tx: &WriteTx<'_>, by: CameBy, kid: Digest) -> bool {
-        let others = |(peer, held): (&PeerKey, &Vec<Held>)| {
-            let is_later = |held: &Held| held.device == Some(kid) && held.id > by.id;
-            *peer != by.peer && held.iter().any(is_later)
-        };
-        let is_last = !self.state().sockets.iter().any(others);
+    /// Numbers a connection that a device comes by, after every one before it.
+    pub(crate) fn number(&self) -> u64 {
+        self.state().number()
+    }
+
+    /// Takes the hello that the device `kid` said over the connection `nth`, which came
+    /// `by_link` or at an address, for its newest once `tx` has committed. It is refused
+    /// where the home has answered one over a later connection, whether or not that
+    /// goes on: whoever said this one has come again since, and nothing that it says is
+    /// written over what that said. This is asked before anything is written for it.
+    pub(crate) fn greets(
+        self: &Arc<Self>,
+        tx: &WriteTx<'_>,
+        (nth, by_link): (u64, bool),
+        kid: Digest,
+    ) -> Result<(), Refusal> {
+        if !self.is_newest(nth, &kid) {
+            return Err(CAME_AGAIN);
+        }
         let roster = self.clone();
         tx.after_commit(move || {
             let mut state = roster.state();
-            if !is_last {
-                return state.ends(|_, held| held.id == by.id);
-            }
-            let held = state.sockets.get_mut(&by.peer).into_iter().flatten();
-            for held in held.filter(|held| held.id == by.id) {
-                held.device = Some(kid);
+            let newest = state.newest.entry(kid).or_default();
+            newest.any = nth;
+            if by_link {
+                newest.by_link = nth;
             }
         });
-        is_last
+        Ok(())
+    }
+
+    /// Whether the home has answered no hello of the device `kid` over a later
+    /// connection than the `nth`.
+    pub(crate) fn is_newest(&self, nth: u64, kid: &Digest) -> bool {
+        self.state().newest(kid).any <= nth
+    }
+
+    /// Refuses the device `kid`, which waited over the connection `nth` through the
+    /// link, where it came over a later one there since: it has its installation.
+    pub(crate) fn waited(&self, nth: u64, kid: &Digest) -> Result<(), Refusal> {
+        let is_last = self.state().newest(kid).by_link <= nth;
+        is_last.then_some(()).ok_or(CAME_AGAIN)
     }
 
     /// The link the newest open control channel brought, or none while none is
@@ -492,44 +525,40 @@ pub(crate) fn hears(
     Ok(is_theirs || rows.invitations_open(now)? > 0 || core.link.expected(account, now).is_some())
 }
 
-/// Keeps the installation that `device` of `person`'s came `by` for it, which waits
-/// for them there: it may come again and say hello, and nothing else, and nobody
-/// else comes in by it. One that is listed is one computer's, and is that of the key
-/// it comes by now: of a new key it is what it was of the one before, so what its
-/// person says of either is said of that computer. Only where the one before is let
-/// in still it stays that one's, until this one is. Whether it `waited` here before
-/// this hello, at any address, is the caller's to say.
+/// Keeps the installation `peer` for `device` of `person`'s, which waits for them
+/// there: it may come again and say hello, and nothing else, and nobody else comes in
+/// by it. An installation is one computer's, and is that of the key it comes by now.
+/// Only where the key before is let in still it stays that one's, until this one is.
+/// What is known of the computer stays with its installation, whichever key it has,
+/// and goes with it to another: this answers whether it was let in here. Whether the
+/// device `waited` before this hello, at any address, is the caller's to say.
 pub(crate) fn waits_at(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
-    by: CameBy,
-    (person, device): (&PersonRow, &mut DeviceRow),
+    peer: &PeerKey,
+    (person, device): (&PersonRow, &DeviceRow),
     waited: bool,
-) -> Kept<()> {
-    if !core.link.is_last(tx, by, device.kid) {
-        return Ok(());
-    }
-    let (rows, peer) = (core.rows_mut(tx), &by.peer);
+) -> Kept<bool> {
+    let rows = core.rows_mut(tx);
     let known = rows.link_peer(peer)?;
     let before = match known.as_ref().and_then(|row| row.device) {
         Some(kid) if kid != device.kid => rows.device(&kid)?,
         _ => None,
     };
-    let before =
-        before.filter(|before| before.person == person.id && before.state != DeviceState::Admitted);
-    if known.is_none() || before.is_some() {
+    let is_left =
+        before.is_some_and(|it| it.person == person.id && it.state != DeviceState::Admitted);
+    if known.is_none() || is_left {
+        let its = rows.link_peers_by(&device.kid)?;
+        let was_let_in = its.iter().chain(&known).any(|row| row.was_let_in);
         rows.put_link_peer(&LinkPeerRow {
             key: *peer,
             person: person.id,
             device: Some(device.kid),
             suspended: false,
+            was_let_in,
             at: tx.now().0,
         })?;
         rows.drop_link_peers_by(&device.kid, Some(peer))?;
-    }
-    if device.state == DeviceState::Waiting && before.is_some_and(|before| before.stood) {
-        device.stood = true;
-        rows.set_device(device)?;
     }
     // The computer that was expected has come. One that has its place here, its
     // own or the one it had under another key, needs nobody to expect it. Nor is
@@ -538,7 +567,8 @@ pub(crate) fn waits_at(
     if !has_its_place && !waited && !device.is_out() {
         core.link.expects_no_more(tx, &person.account, None);
     }
-    Ok(())
+    let its = rows.link_peers_by(&device.kid)?;
+    Ok(its.iter().any(|row| row.was_let_in))
 }
 
 /// Said to whoever comes with a word of their own through what is kept for
@@ -640,7 +670,11 @@ pub(crate) fn came_through(
     };
     let row = match stands {
         Some(row) if row.person == person && device.is_some() && row.device != device => {
-            LinkPeerRow { device, ..row }
+            LinkPeerRow {
+                device,
+                was_let_in: true,
+                ..row
+            }
         }
         Some(_) => return Ok(()),
         None => LinkPeerRow {
@@ -648,6 +682,7 @@ pub(crate) fn came_through(
             person,
             device,
             suspended: false,
+            was_let_in: device.is_some(),
             at: now,
         },
     };
@@ -658,21 +693,6 @@ pub(crate) fn came_through(
     // Whoever else was provisional or joining is read again.
     core.link.changed(tx);
     Ok(())
-}
-
-/// Lists the installation that the device `kid` of `person`'s came `by`, in the
-/// transaction that let it in through that (`came_through`).
-pub(crate) fn device_came(
-    core: &Core,
-    tx: &WriteTx<'_>,
-    by: CameBy,
-    person: PersonId,
-    kid: Digest,
-) -> Result<(), Refusal> {
-    match core.link.is_last(tx, by, kid) {
-        true => came_through(core, tx, &by.peer, person, Some(kid)),
-        false => Ok(()),
-    }
 }
 
 /// Lists the installation `peer` as the one by which the device `kid` of
@@ -700,6 +720,7 @@ pub(crate) fn comes_by(
             person,
             device: Some(kid),
             suspended: false,
+            was_let_in: true,
             at: tx.now().0,
         })?;
     }
@@ -864,12 +885,7 @@ impl Link {
             }
         }
         let id = state.number();
-        let held = Held {
-            id,
-            over,
-            seat,
-            device: None,
-        };
+        let held = Held { id, over, seat };
         state.sockets.entry(peer).or_default().push(held);
         Ok(Tracked {
             link: Self::new(self.core.clone()),
@@ -1175,10 +1191,10 @@ pub struct Tracked {
 }
 
 impl Tracked {
-    /// What a device that says hello over this socket came by.
-    pub(crate) const fn came_by(&self) -> CameBy {
-        let (peer, id) = (self.peer, self.id);
-        CameBy { peer, id }
+    /// What a device comes by that says hello over this socket: the installation, and
+    /// the number of the connection.
+    pub(crate) const fn came_by(&self) -> (PeerKey, u64) {
+        (self.peer, self.id)
     }
 
     /// Ready once the peer may hold this socket no more: it is refused, or
@@ -1214,9 +1230,9 @@ impl Tracked {
     /// The device that said hello over this socket waits for its person: it
     /// gives back the places it had among strangers, and has one of that
     /// person's own, if there is one free or it is out. It waits in one place, on
-    /// the socket it opened last: every other it waited on, by whichever
-    /// installation, ends. That may be this one, where its account took longer to
-    /// be read.
+    /// the connection of its newest hello (`Roster::greets`): every other it
+    /// waited on, by whichever installation, ends. That may be this one, where
+    /// another was answered meanwhile.
     pub fn waits(&self, waits: &Waits) -> Result<(), Refusal> {
         let mut state = self.link.state();
         let held = state.sockets.get(&self.peer).into_iter().flatten();
@@ -1244,9 +1260,8 @@ impl Tracked {
         self.seats(&mut state, seat);
         let is_its =
             |held: &Held| matches!(held.seat, Seat::Waits { device: its, .. } if its == device);
-        let held = state.sockets.values().flatten();
-        let last = held.filter(|held| is_its(held)).map(|held| held.id).max();
-        state.ends(|_, held| is_its(held) && Some(held.id) != last);
+        let newest = state.newest(&device).by_link;
+        state.ends(|_, held| is_its(held) && held.id != newest);
         Ok(())
     }
 

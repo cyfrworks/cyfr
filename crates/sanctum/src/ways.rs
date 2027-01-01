@@ -109,6 +109,8 @@ impl Core {
             && (&last.addresses, &last.link) == (&addresses, &link)
             && last.is_taken(tx.now().0)
         {
+            let (core, at) = (self.clone(), last.at);
+            tx.after_commit(move || core.connections.tells_ways(at));
             return Ok(last.clone());
         }
         let told = Told {
@@ -117,8 +119,11 @@ impl Core {
             link,
         };
         rows.put_ways(&told)?;
-        let core = self.clone();
-        tx.after_commit(move || core.ways.rises());
+        let (core, at) = (self.clone(), told.at);
+        tx.after_commit(move || {
+            core.connections.tells_ways(at);
+            core.ways.rises();
+        });
         Ok(told)
     }
 
@@ -174,6 +179,7 @@ impl Ways {
             }))
         });
         if let Some(told) = read.await? {
+            self.core.connections.told_ways(told.at);
             return Ok(told);
         }
         let core = self.core.clone();

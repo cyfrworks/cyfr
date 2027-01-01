@@ -64,7 +64,6 @@ pub async fn has_device(
             state,
             suspended: false,
             at: now,
-            stood: state == DeviceState::Admitted,
             here_at: now,
             ended_by: None,
         })?;

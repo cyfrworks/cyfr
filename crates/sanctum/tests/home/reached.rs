@@ -618,6 +618,44 @@ async fn devices_are_told_a_new_link_before_the_old_one_ends() {
     }
 }
 
+/// Who has the new link is counted by what they say of that one alone. So it makes no
+/// difference that one said so of another by a clock that ran a day ahead, or that it
+/// has come again as new since: its app had taken this CYFR off its list.
+#[tokio::test]
+async fn who_has_the_new_link_is_counted_though_a_clock_was_put_right() {
+    let home = home_with_ways(None);
+    home.alice().await;
+    let (link, ways) = (home.sanctum.link(), home.sanctum.ways());
+    let devices = home.sanctum.devices();
+    let before = home.lets_device_in(&alice()).await;
+    home.clock.advance_ms(25 * HOUR_MS);
+    let _channel = opens(&link, "tcold").await;
+    let ahead = ways.told().await.unwrap();
+    devices.has_ways(&before.caller, ahead.at);
+    devices.closed(&before.caller).await.unwrap();
+
+    home.clock.set_back_ms(25 * HOUR_MS);
+    let Ok(Greeted::LetIn(back)) = home.says_hello(&alice(), ORIGIN, None).await else {
+        panic!("it is let in")
+    };
+    let anew = ways.told().await.unwrap();
+    assert!(anew.at < ahead.at);
+    devices.has_ways(&back.caller, anew.at);
+    let mut changed = ways.changed();
+    changed.borrow_and_update();
+    let says = async {
+        changed.changed().await.unwrap();
+        let newest = ways.told().await.unwrap();
+        assert!(newest.is_news(&home_key(), Some(&anew), home.clock.now().0));
+        for at in [newest.at, ahead.at, anew.at] {
+            devices.has_ways(&back.caller, at);
+        }
+    };
+    let (moved, ()) = tokio::join!(link.moves("tcnew"), says);
+    let moved = moved.unwrap().unwrap();
+    assert_eq!((moved.told, moved.later, moved.by_hand), (1, 0, 0));
+}
+
 /// Of two control channels that are open at once the newest leads. Where that one
 /// closes first it is the other's link again, for whoever is handed one and for the
 /// devices that were told.

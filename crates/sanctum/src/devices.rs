@@ -10,7 +10,7 @@
 //! of theirs. One that is let in has a certificate, and proves its key on
 //! every connection. What it may do ends in the commit that ends the device.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -45,7 +45,7 @@ use crate::deck;
 use crate::gate::{Ends, Found, Going, PersonCaller};
 use crate::handlers::{At, elsewhere};
 use crate::letting::{asks_no_more, still_theirs, tells_no_more};
-use crate::link::{self, CameBy, Tracked};
+use crate::link::{self, Tracked};
 use crate::live::whose;
 use crate::ops::PairingRemove;
 use crate::ops::system::{AnsweredOn, AnsweredOnKind};
@@ -55,7 +55,7 @@ use crate::people::{
     ticket_known_by,
 };
 use crate::rates::{Client, Counted, Kind, Tried};
-use crate::rows::{DeviceRow, DeviceState, EndedBy, Kept, PersonRow, SessionRow};
+use crate::rows::{DeviceRow, DeviceState, EndedBy, Kept, LinkPeerRow, PersonRow, SessionRow};
 use crate::shared_threads::rises_for;
 use crate::tables::{Rows, RowsMut};
 use crate::{Admitted, Core, entropy};
@@ -257,9 +257,16 @@ pub const ANSWERS_WITHIN: Duration = Duration::from_secs(5);
 #[derive(Default)]
 pub(crate) struct Connections {
     held: Mutex<Vec<Connection>>,
-    /// The time of the latest of the home's ways that each device says it has,
-    /// since this opening began.
-    ways: watch::Sender<HashMap<Digest, u64>>,
+    ways: watch::Sender<Receipts>,
+}
+
+/// Which devices say that they have the ways the home tells of now (`ways`). What
+/// one says of any others counts for nothing, however late or early it comes.
+#[derive(Default)]
+struct Receipts {
+    /// The time that names those ways. None while this opening told of none.
+    of: Option<u64>,
+    by: HashSet<Digest>,
 }
 
 impl Connections {
@@ -282,17 +289,38 @@ impl Connections {
             .any(|it| it.kid == *kid && !it.going.revoked.is_cancelled())
     }
 
+    /// The home tells its devices of the ways of `at` from here on. Who said that
+    /// they have the very same ones has them still.
+    pub(crate) fn tells_ways(&self, at: u64) {
+        self.ways.send_modify(|said| {
+            if said.of != Some(at) {
+                (said.of, said.by) = (Some(at), HashSet::new());
+            }
+        });
+    }
+
+    /// It tells of those of `at`, which it has told of before this opening, where it
+    /// has told of no others since.
+    pub(crate) fn told_ways(&self, at: u64) {
+        self.ways.send_modify(|said| {
+            said.of.get_or_insert(at);
+        });
+    }
+
     /// How many of the devices `kids` say that they have the home's ways of `at`,
     /// once each of them that is connected does, or `ANSWERS_WITHIN` is over.
     pub(crate) async fn have_ways(&self, kids: &[Digest], at: u64) -> usize {
         let mut ways = self.ways.subscribe();
-        let all = ways.wait_for(|ways| {
-            kids.iter()
-                .all(|kid| ways.get(kid) == Some(&at) || !self.has(kid))
+        let all = ways.wait_for(|said| {
+            said.of != Some(at)
+                || kids
+                    .iter()
+                    .all(|kid| said.by.contains(kid) || !self.has(kid))
         });
         let _ = timeout(ANSWERS_WITHIN, all).await;
-        let ways = self.ways.borrow();
-        kids.iter().filter(|kid| ways.get(kid) == Some(&at)).count()
+        let said = self.ways.borrow();
+        let has = |kid: &&Digest| said.of == Some(at) && said.by.contains(kid);
+        kids.iter().filter(has).count()
     }
 
     /// Whether `connection` was the last of its device at its address, now
@@ -316,8 +344,8 @@ impl Connections {
                 }
                 it.kid != kid
             });
-            connections.ways.send_modify(|ways| {
-                ways.remove(&kid);
+            connections.ways.send_modify(|said| {
+                said.by.remove(&kid);
             });
         });
     }
@@ -467,12 +495,6 @@ pub(crate) fn end_where(
             // It may wait to be let back in, and hears that nobody can.
             true if device.is_out() => {
                 asks_no_more(core, tx, device.kid);
-                // One that went with its account, which was closed, is out by its
-                // own key from here on.
-                if device.stood && device.ended_by.is_none() {
-                    let ended_by = by.cloned();
-                    rows.set_device(&DeviceRow { ended_by, ..device })?;
-                }
                 rows.signal(DEVICES);
             }
             true => end(core, tx, device, by.cloned())?,
@@ -488,8 +510,8 @@ pub(crate) fn end_where(
 /// computer, and whether it is listed again since makes no difference.
 ///
 /// An account that `is_anew`, with every key replaced, says nothing of which
-/// computer is the bad one: each that `stood` keeps its place, and may say hello by
-/// the key it is given next. It is no way in, for whoever held it could come by it
+/// computer is the bad one: each that `was_let_in` keeps its place, and may say hello
+/// by the key it is given next. It is no way in, for whoever held it could come by it
 /// before. One that its person had sent away here, or that only ever waited, has
 /// none any more.
 pub(crate) fn end_places(
@@ -498,13 +520,12 @@ pub(crate) fn end_places(
     is_named: impl Fn(&Digest) -> bool,
     is_anew: bool,
 ) -> Kept<()> {
-    for mut device in rows.devices_of(person)? {
-        if is_named(&device.kid) && device.stood {
-            device.stood = false;
-            rows.set_device(&device)?;
-        }
-        if is_named(&device.kid) || is_anew && !device.stood {
-            rows.drop_link_peers_by(&device.kid, None)?;
+    for row in rows.link_peers_of(person)? {
+        // By one that has none a browser alone came through.
+        if let Some(kid) = row.device
+            && (is_named(&kid) || is_anew && !row.was_let_in)
+        {
+            rows.drop_link_peers_by(&kid, None)?;
         }
     }
     Ok(())
@@ -532,7 +553,11 @@ pub(crate) fn admit(
 ) -> Result<Certificate, Refusal> {
     device.signer = Some(signer);
     (device.state, device.at) = (DeviceState::Admitted, now);
-    (device.suspended, device.stood, device.ended_by) = (false, true, None);
+    (device.suspended, device.ended_by) = (false, None);
+    for row in rows.link_peers_by(&device.kid)? {
+        let was_let_in = true;
+        rows.put_link_peer(&LinkPeerRow { was_let_in, ..row })?;
+    }
     rows.signal(DEVICES);
     certify(core, rows, person, device, home, now)
 }
@@ -626,17 +651,20 @@ fn named(
     (device.state == state).then_some(device).ok_or(NO_DEVICE)
 }
 
-/// Whether `device` is out by a key alone and may ask to come back: its own key is
-/// listed still by its person's `account`, or its place at the link is kept, where
-/// that computer may have another key by now.
+/// Whether `device` is out and may ask to come back until its person says otherwise:
+/// it is out by a key alone and its own is listed still by their `account`, or it has
+/// the place at the link of a computer that was let in, which may have another key by
+/// now.
 pub(crate) fn may_ask(
     rows: &Rows<'_, '_>,
     account: &State,
     device: &DeviceRow,
 ) -> Result<bool, Refusal> {
-    let is_out_by_it = device.is_out() && device.ended_by == Some(EndedBy::Key);
-    Ok(is_out_by_it
-        && (key_of(account, &device.kid).is_some() || rows.has_link_peer(&device.kid)?))
+    let is_listed = || key_of(account, &device.kid).is_some();
+    let places = rows.link_peers_by(&device.kid)?;
+    Ok(device.is_out()
+        && (places.iter().any(|row| row.was_let_in)
+            || device.ended_by == Some(EndedBy::Key) && is_listed()))
 }
 
 /// `person`'s device that they name `named`, where removing it takes
@@ -664,23 +692,28 @@ pub(crate) fn removes(
     let device = removable(&rows, found.person, device)?;
     let person = rows.person(found.person)?.ok_or(NO_DEVICE)?;
     let is_gone = key_of(&held_of(&person)?, &device.kid).is_none();
-    sends_away(core, tx, found, device, is_gone)
+    sends_away(core, tx, found, device, |_| is_gone)
 }
 
-/// Ends `device` by the word of `found`'s person on that computer, and with it its
-/// place at the link where that `ends_too`.
+/// Ends `device` by the word of `found`'s person on that computer. Its place at the
+/// link ends with it where that `ends_too`, and is no more one of a computer that was
+/// let in.
 fn sends_away(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
     found: &Found,
-    mut device: DeviceRow,
-    ends_too: bool,
+    device: DeviceRow,
+    ends_too: impl Fn(&LinkPeerRow) -> bool,
 ) -> Result<(), Refusal> {
     let rows = core.rows_mut(tx);
-    if ends_too {
-        rows.drop_link_peers_by(&device.kid, None)?;
+    for row in rows.link_peers_by(&device.kid)? {
+        if ends_too(&row) {
+            rows.drop_link_peers_by(&device.kid, None)?;
+        } else {
+            let was_let_in = false;
+            rows.put_link_peer(&LinkPeerRow { was_let_in, ..row })?;
+        }
     }
-    device.stood = false;
     let by = deck::answered_on(&rows, found)?.map(EndedBy::Person);
     end(core, tx, device, by)
 }
@@ -697,8 +730,7 @@ pub(crate) fn refuses(
 ) -> Result<(), Refusal> {
     let rows = core.rows(tx);
     let device = named(&rows, found.person, device, DeviceState::Waiting)?;
-    let has_place_of_before = device.stood;
-    sends_away(core, tx, found, device, has_place_of_before)
+    sends_away(core, tx, found, device, |row| row.was_let_in)
 }
 
 /// Where its person did something, as a sentence goes on with it.
@@ -918,7 +950,8 @@ pub struct Asking {
     /// How it came, as the home sees it: by which installation through the
     /// link, if by one. What it signs names the same.
     came: Came,
-    by: Option<CameBy>,
+    /// The number of the connection it came by (`Roster::greets`).
+    nth: u64,
     request: Request,
     home: Home,
     ingress: Ingress,
@@ -944,7 +977,9 @@ pub struct Waits {
     /// What it calls itself. Of one that is out no row says it meanwhile.
     pub(crate) name: String,
     pub(crate) person: PersonId,
-    by: Option<CameBy>,
+    peer: Option<PeerKey>,
+    /// As it is in `Asking`.
+    pub(crate) nth: u64,
     pub(crate) home: Home,
     ingress: Ingress,
 }
@@ -1094,8 +1129,9 @@ fn let_in(rows: &Rows<'_, '_>, kid: Digest) -> Result<(PersonRow, DeviceRow), Re
 pub struct Devices {
     pub(crate) core: Arc<Core>,
     client: Client,
-    /// What whoever has the channel came through the link by.
-    by: Option<CameBy>,
+    /// What whoever has the channel came through the link by: the installation, and
+    /// the number of the connection.
+    by: Option<(PeerKey, u64)>,
 }
 
 impl Devices {
@@ -1119,7 +1155,7 @@ impl Devices {
     }
 
     fn peer(&self) -> Option<PeerKey> {
-        self.by.map(|by| by.peer)
+        self.by.map(|(peer, _)| peer)
     }
 
     /// Takes the hello of a device the home has no certificate of, and asks
@@ -1134,6 +1170,10 @@ impl Devices {
         }
         let request = sign_in_at(&self.core, origin)?;
         let came = Came::to(&request.audience, self.peer(), hello.reads).ok_or(NOT_LET_IN)?;
+        // Through the link it came as its connection was opened, and elsewhere now.
+        let nth = self
+            .by
+            .map_or_else(|| self.core.link.number(), |(_, nth)| nth);
         let (invitation, setup) = match &hello.admission {
             Some(Admission::Invitation(code)) => (Some(known_by(code)), None),
             Some(Admission::Setup(token)) => {
@@ -1149,7 +1189,7 @@ impl Devices {
             invitation,
             setup,
             came,
-            by: self.by,
+            nth,
             home: request.audience.clone(),
             request,
             ingress,
@@ -1207,6 +1247,8 @@ impl Devices {
         };
         let held = core.clone();
         let greeted = core.store.write(Lane::Normal, move |tx| {
+            let by_link = asking.came.peer().is_some();
+            held.link.greets(tx, (asking.nth, by_link), asking.kid)?;
             let (id, begins) = arrival.lets_in(&held, tx)?;
             let (rows, now) = (held.rows_mut(tx), tx.now());
             let person = rows.person(id)?.ok_or(NOT_LET_IN)?;
@@ -1235,7 +1277,6 @@ impl Devices {
                 signer: None,
                 state: DeviceState::Waiting,
                 suspended: false,
-                stood: false,
                 at: now.0,
                 here_at: now.0,
                 ended_by: None,
@@ -1269,15 +1310,16 @@ impl Devices {
                         rows.set_device(&device)?;
                         rows.signal(DEVICES);
                     }
-                    if let Some(by) = asking.by {
-                        link::waits_at(&held, tx, by, (&person, &mut device), waited)?;
-                    }
+                    let was_let_in = match asking.came.peer() {
+                        Some(peer) => link::waits_at(&held, tx, peer, (&person, &device), waited)?,
+                        None => false,
+                    };
                     let message = match asking.invitation {
                         _ if returns => format!("{RESTORED} {LETS_BACK_IN}"),
                         _ if is_out => let_out(device.ended_by.as_ref()),
                         Some(_) => format!("{NOT_INVITED} {LETS_IN}"),
                         // It comes by the place of one that was here before.
-                        None if device.stood => format!("{NEW_KEY} {LETS_IN}"),
+                        None if was_let_in => format!("{NEW_KEY} {LETS_IN}"),
                         None => format!("{NEW_HERE} {LETS_IN}"),
                     };
                     return Ok(Greeted::Waits(Waits {
@@ -1286,14 +1328,15 @@ impl Devices {
                         kid: device.kid,
                         name: asking.name,
                         person: id,
-                        by: asking.by,
+                        peer: asking.came.peer().copied(),
+                        nth: asking.nth,
                         home: asking.home,
                         ingress: asking.ingress,
                     }));
                 }
             };
-            if let Some(by) = asking.by {
-                link::device_came(&held, tx, by, id, device.kid)?;
+            if let Some(peer) = asking.came.peer() {
+                link::came_through(&held, tx, peer, id, Some(device.kid))?;
             }
             let let_in = connected(&held, tx, &device, (issued, true), at)?;
             Ok(Greeted::LetIn(Box::new(let_in)))
@@ -1331,7 +1374,7 @@ impl Devices {
     /// could not let in any more is refused, and told why.
     pub async fn settled(&self, waits: &mut Waits) -> Result<Settled, Refusal> {
         let (core, was_out) = (self.core.clone(), waits.is_out);
-        let (kid, of, by) = (waits.kid, waits.person, waits.by);
+        let (kid, of, peer, nth) = (waits.kid, waits.person, waits.peer, waits.nth);
         let (home, ingress) = (waits.home.clone(), waits.ingress);
         let settled = self.core.store.write(Lane::Control, move |tx| {
             let (rows, now) = (core.rows_mut(tx), tx.now());
@@ -1346,8 +1389,9 @@ impl Devices {
                 Some(certificate) => certificate,
                 None => certify(&core, &rows, &person, &mut device, &home, now.0)?,
             };
-            if let Some(by) = by {
-                link::device_came(&core, tx, by, of, kid)?;
+            if let Some(peer) = &peer {
+                core.link.waited(nth, &kid)?;
+                link::came_through(&core, tx, peer, of, Some(kid))?;
             }
             let at = (&home, ingress);
             let let_in = connected(&core, tx, &device, (issued, true), at)?;
@@ -1636,11 +1680,10 @@ impl Devices {
     pub fn has_ways(&self, caller: &PersonCaller, at: u64) {
         let device = caller.device();
         if let Some(device) = device.filter(|it| !it.going.revoked.is_cancelled()) {
-            self.core.connections.ways.send_modify(|ways| {
-                // It takes none but later ones. What it says of older ones came by
-                // another of its channels, which was slower.
-                let has = ways.entry(device.kid).or_insert(at);
-                *has = at.max(*has);
+            self.core.connections.ways.send_modify(|said| {
+                if said.of == Some(at) {
+                    said.by.insert(device.kid);
+                }
             });
         }
     }
