@@ -32,7 +32,7 @@ impl SettingsHandlers for Sanctum {
             let opened = core.ways.opened();
             let address = |home: &Option<Home>| home.as_ref().map(|it| it.as_str().to_owned());
             Ok(SettingsWaysAnswer::Ways {
-                app: opened.app,
+                app: opened.app.is_some(),
                 browser: address(&opened.browser),
                 network: address(&opened.network),
             })

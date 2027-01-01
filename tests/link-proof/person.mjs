@@ -137,7 +137,7 @@ const acts = {
   },
   async expect({ session, device }) {
     const { expected } = await session.call("pairing.expect", { open: true });
-    assert.ok(expected?.links.app?.endsWith(`/${cfg.computer.home_key}`), "the page is given no plain link of the home's");
+    assert.ok(expected?.links.app?.includes("/open#1/") && expected.links.app.endsWith(`/${cfg.computer.home_key}`), "the page is given no plain link of the home's");
     return { device: device.kid };
   },
   add: (one) => saysHello(one, {

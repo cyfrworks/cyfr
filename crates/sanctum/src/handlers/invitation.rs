@@ -5,7 +5,6 @@
 
 use arca::Lane;
 use prima::Refusal;
-use prima::device::wire::Admission;
 use prima::secret::Secret;
 use prima::task::BoxFuture;
 
@@ -30,7 +29,7 @@ impl InvitationHandlers for Sanctum {
                 code,
                 expires_at,
             } = invite(&core, tx, call.person(), &call.args().label)?;
-            let brings = Admission::Invitation(Secret::new(code.clone()));
+            let brings = Secret::new(code.clone());
             let ways::Links {
                 app,
                 browser,

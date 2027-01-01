@@ -55,7 +55,7 @@ async fn a_home_tells_its_own_user_where_it_is_at_and_what_goes_on() {
     }
     let view = Arc::new(View::new(opening.store.clone(), root.clone()));
     let ways = sanctum::Opened {
-        app: true,
+        app: prima::identity::grammar::Home::parse("https://cyfr.run"),
         ..sanctum::Opened::default()
     };
     let sanctum = AllowGate::default().sanctum(Parts {

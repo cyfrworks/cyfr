@@ -215,11 +215,13 @@ const linkExpect = "expect"
 // expectMarker begins the line that cyfrd admin expect answers on.
 const expectMarker = "CYFR_EXPECTED="
 
-// expected is that answer: whose computer may ask to come in, by which link and
-// until when, or, where nobody was named, who is here.
+// expected is that answer: whose computer may ask to come in, by which link, the
+// page of the account directory's that hands that out, and until when, or,
+// where nobody was named, who is here.
 type expected struct {
 	Whose string   `json:"whose"`
 	Link  string   `json:"link"`
+	Page  string   `json:"page"`
 	Until string   `json:"until"`
 	Here  []string `json:"here"`
 }
@@ -266,12 +268,11 @@ func runLinkExpect(ctx context.Context, named string, out io.Writer) error {
 		}
 		return fmt.Errorf("%s: `cyfr access link expect <name>`. Here are: %s. Nobody is expected.", says, strings.Join(is.Here, ", "))
 	}
-	l, err := link.ParseLink(is.Link)
-	if err != nil {
-		return fmt.Errorf("CYFR's link is not ready yet (%v). Run `cyfr access link expect` again in a minute.", err)
+	if _, err := link.ParseLink(is.Link); err != nil || is.Page == "" {
+		return errors.New("CYFR's link is not ready yet. Run `cyfr access link expect` again in a minute.")
 	}
-	fmt.Fprintf(out, "For ten minutes a computer of %s's can ask to be let in by CYFR's link. Nobody is let in by this: %[1]s does that on that computer, with their passkey. Add CYFR in the app there by this link.\n", is.Whose)
-	sayLink(out, l, nil)
+	fmt.Fprintf(out, "For ten minutes a computer of %s's can ask to be let in by CYFR's link. Nobody is let in by this: %[1]s does that on that computer, with their passkey. Have them open this there, or add CYFR by it in the app:\n", is.Whose)
+	sayText(out, is.Page)
 	return nil
 }
 
@@ -607,11 +608,16 @@ func sayLink(out io.Writer, l link.Link, err error) {
 		fmt.Fprintf(out, "CYFR's link is not ready yet (%v). It goes on connecting by itself: `cyfr access link show` prints it once it is ready, and `cyfr access link off` turns it off.\n", err)
 		return
 	}
-	text, code := l.String(), ""
+	fmt.Fprintln(out, "CYFR's link, which no browser opens (`cyfr access browser` gives CYFR an address that one does):")
+	sayText(out, l.String())
+}
+
+// sayText prints text on a line of its own, at a terminal its QR code before it.
+func sayText(out io.Writer, text string) {
+	code := ""
 	if askTerminal() {
 		// A text no code holds is printed alone.
 		code, _ = qr.Text(text)
 	}
-	fmt.Fprintln(out, "CYFR's link, which no browser opens (`cyfr access browser` gives CYFR an address that one does):")
 	fmt.Fprint(out, code+text+"\n")
 }

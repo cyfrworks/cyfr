@@ -10,7 +10,10 @@ use prima::task::BoxFuture;
 use super::session::MAX_LISTED;
 use crate::devices::{NO_DEVICE, is, is_removed, lets_in, refuses, removes};
 use crate::door::expect;
-use crate::ops::pairing::{Links, PairingSettleArgsVerdict as Verdict, Waiting};
+use crate::link::{self, By};
+use crate::ops::pairing::{
+    Expected, ExpectedBy, Links, PairingSettleArgsVerdict as Verdict, Waiting,
+};
 use crate::ops::{
     PairingExpect, PairingExpectAnswer, PairingHandlers, PairingReadmit, PairingReadmitAnswer,
     PairingRemove, PairingRemoveAnswer, PairingSettle, PairingSettleAnswer, PairingWaiting,
@@ -36,8 +39,9 @@ impl PairingHandlers for Sanctum {
             drop(call.enter(tx)?);
             let rows = core.rows(tx);
             let person = rows.person(call.person())?.ok_or(NO_DEVICE)?;
-            let (_, until) = expect(&core, tx, &person.account, call.args().open)?;
-            let Some(expires_at) = until else {
+            let by = call.args().open.then_some(By::You);
+            let (_, expected) = expect(&core, tx, &person.account, by)?;
+            let Some(link::Expected { until, .. }) = expected else {
                 return Ok(PairingExpectAnswer::CalledOff {});
             };
             let ways::Links {
@@ -46,7 +50,7 @@ impl PairingHandlers for Sanctum {
                 network,
             } = core.links(&rows, None)?;
             Ok(PairingExpectAnswer::Expected {
-                expires_at,
+                expires_at: until,
                 links: Links {
                     app,
                     browser,
@@ -167,7 +171,10 @@ impl PairingHandlers for Sanctum {
         let core = self.core.clone();
         Box::pin(self.core.store.read(move |tx| {
             drop(call.enter(tx)?);
-            let mut devices = core.rows(tx).devices_of(call.person())?;
+            let rows = core.rows(tx);
+            let person = rows.person(call.person())?.ok_or(NO_DEVICE)?;
+            let expected = core.link.expected(&person.account, tx.now().0);
+            let mut devices = rows.devices_of(person.id)?;
             devices.retain(|row| row.state == DeviceState::Waiting);
             devices.sort_by_key(|row| std::cmp::Reverse(row.at));
             let devices = devices.into_iter().take(MAX_LISTED).map(|row| Waiting {
@@ -177,6 +184,15 @@ impl PairingHandlers for Sanctum {
             });
             Ok(PairingWaitingAnswer::Waiting {
                 devices: devices.collect(),
+                expected: expected.map(|it| Expected {
+                    at: it.at,
+                    until: it.until,
+                    by: match it.by {
+                        By::You => ExpectedBy::You,
+                        By::Administrator => ExpectedBy::Administrator,
+                        By::Server => ExpectedBy::Server,
+                    },
+                }),
             })
         }))
     }

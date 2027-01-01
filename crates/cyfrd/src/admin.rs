@@ -198,9 +198,15 @@ impl View {
         let named = Some(named.trim()).filter(|named| !named.is_empty());
         let named = named.map(|named| named.trim_start_matches('@').to_owned());
         Some(match self.link.get()?.expect(named).await {
-            Ok(Knock::Expected { whose, link, until }) => json!({
+            Ok(Knock::Expected {
+                whose,
+                link,
+                page,
+                until,
+            }) => json!({
                 "whose": whose,
                 "link": link.as_ref().map(PlainLink::as_str),
+                "page": page,
                 "until": opus::utc(until),
             }),
             Ok(Knock::Whose(here)) => json!({ "here": here }),

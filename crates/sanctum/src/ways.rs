@@ -12,9 +12,9 @@ use std::sync::Arc;
 
 use arca::{Lane, WriteTx};
 use prima::Refusal;
-use prima::device::wire::{Admission, Ways as Told};
+use prima::device::wire::Ways as Told;
 use prima::identity::grammar::Home;
-use prima::link::PlainLink;
+use prima::link::{PlainLink, is_private_host};
 use prima::secret::Secret;
 use tokio::sync::watch;
 
@@ -29,8 +29,9 @@ pub struct Opened {
     pub browser: Option<Home>,
     /// The one that a browser opens in its operator's own network alone.
     pub network: Option<Home>,
-    /// Whether the app comes by the home's link.
-    pub app: bool,
+    /// Where the app comes by the home's link, the origin of the account
+    /// directory whose page hands that out (`PlainLink::page`).
+    pub app: Option<Home>,
 }
 
 /// What of them this opening tells, and whether that changed.
@@ -76,7 +77,22 @@ impl Core {
                 .or_else(|| last.and_then(|last| last.link.clone()))
         };
         let addresses = [browser, network].into_iter().flatten().cloned();
-        (addresses.collect(), app.then(link).flatten())
+        (addresses.collect(), app.as_ref().and_then(|_| link()))
+    }
+
+    /// Where a browser comes back to somebody who is signed in `at` that address:
+    /// there, and where they came by the home's link at another of its addresses.
+    /// On their own computer nothing of the home listens at the name that it has
+    /// by its link. What comes back says nothing of who is signed in, and their app
+    /// brings it here.
+    pub(crate) fn opened_by_a_browser(&self, at: Home) -> Option<Home> {
+        if !is_private_host(at.host()) {
+            return Some(at);
+        }
+        let Opened {
+            browser, network, ..
+        } = self.ways.opened();
+        browser.as_ref().or(network.as_ref()).cloned()
     }
 
     /// What the home's devices are told, which is kept with when it last
@@ -101,29 +117,31 @@ impl Core {
         Ok(told)
     }
 
-    /// A link for each way that is on, which brings `admission` where there is
-    /// one. To an address its plain link is the address itself.
-    pub(crate) fn links(&self, rows: &Rows<'_, '_>, admission: Option<&Admission>) -> Kept<Links> {
+    /// A link for each way that is on, which brings the `invitation` of that code
+    /// where there is one. To an address its plain link is the address itself.
+    pub(crate) fn links(
+        &self,
+        rows: &Rows<'_, '_>,
+        invitation: Option<&Secret<String>>,
+    ) -> Kept<Links> {
         let Opened {
-            browser, network, ..
+            browser,
+            network,
+            app,
         } = self.ways.opened();
         let (_, link) = self.ways_now(rows.ways()?.as_ref());
         // What is drawn here is said here, to whoever asked for it.
         let reveal = |code: &Secret<String>| code.expose_secret().clone();
-        let at = |home: &Home| match admission {
-            Some(Admission::Invitation(code)) => {
-                format!("{}/invite#{}", home.as_str(), reveal(code))
-            }
-            Some(Admission::Setup(token)) => {
-                format!("{}/setup#{}", home.as_str(), reveal(token))
-            }
+        let at = |home: &Home| match invitation {
+            Some(code) => format!("{}/invite#{}", home.as_str(), reveal(code)),
             None => home.as_str().to_owned(),
         };
+        let page = |link: PlainLink| {
+            let directory = app.as_ref()?;
+            Some(link.page(directory, invitation, &reveal))
+        };
         Ok(Links {
-            app: link.map(|link| match admission {
-                Some(admission) => link.bringing(admission, &reveal),
-                None => link.as_str().to_owned(),
-            }),
+            app: link.and_then(page),
             browser: browser.as_ref().map(at),
             network: network.as_ref().map(at),
         })
