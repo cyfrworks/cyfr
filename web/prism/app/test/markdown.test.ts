@@ -136,6 +136,18 @@ test("a refused address leaves the letters its writer wrote", () => {
   for (const text of ["javascript:alert(1)", "https://", "http://a b", " https://a.example", "ftp://a.example", `https://a.example/${"x".repeat(2048)}`]) assert.equal(address(text), undefined, text);
 });
 
+/** The least milliseconds of a processor that reading `text` takes, of a few readings or of the first that takes no more than `enough`. By the clock it takes longer wherever others are at work too. */
+function cost(text: string, enough = 0): number {
+  let least = Infinity;
+  for (let reading = 0; reading < 5 && least > enough; reading++) {
+    const began = process.threadCpuUsage();
+    read(text);
+    const { user, system } = process.threadCpuUsage(began);
+    least = Math.min(least, (user + system) / 1_000);
+  }
+  return least;
+}
+
 test("text of any making is read in no time to speak of, and nested no deeper than a page goes", () => {
   const most = 32_768;
   const made: Record<string, string> = {
@@ -160,10 +172,9 @@ test("text of any making is read in no time to speak of, and nested no deeper th
     rules: `${"* ".repeat(most / 2)}x`,
   };
   for (const [name, text] of Object.entries(made)) {
-    const began = performance.now();
+    const took = cost(text, 500);
+    assert.ok(took < 500, `${name} takes ${took.toFixed(1)} ms of a processor`);
     const blocks = read(text);
-    const took = performance.now() - began;
-    assert.ok(took < 500, `${name} took ${Math.round(took)} ms`);
     const deep = (value: unknown): number => (typeof value === "object" && value !== null ? 1 + Math.max(0, ...Object.values(value).map(deep)) : 0);
     assert.ok(deep(blocks) < 120, `${name} goes ${deep(blocks)} deep`);
   }
@@ -182,12 +193,13 @@ test("a crafted text of any size is read about as fast as a plain one", () => {
     "links whose target is spaces": `[a](${" ".repeat(2200)}`.repeat(50),
     "links that never end, one in the other": "[](x".repeat(30_000),
   };
-  read("warm [a](https://a.example) `up` https://a.example");
+  const plain = "I read the **three** quotes, and the `second` is the cheapest: see https://a.example/quotes for it.\n\n";
   for (const [name, text] of Object.entries(cases)) {
-    const began = performance.now();
-    read(text);
-    const took = performance.now() - began;
-    assert.ok(took < 200, `${name} took ${Math.round(took)} ms`);
+    const its = cost(plain.repeat(Math.ceil(text.length / plain.length)));
+    // Where the cost grows with the square of a length it is forty times as much and more. What takes next to nothing is not told apart from twice that.
+    const limit = 20 * its + 10;
+    const took = cost(text, limit);
+    assert.ok(took <= limit, `${name} takes ${took.toFixed(1)} ms of a processor, and a plain text as long ${its.toFixed(1)}`);
   }
 });
 
