@@ -10,11 +10,13 @@
 import assert from "node:assert/strict";
 
 import { until } from "../../web/prism/test/browser.mjs";
+import { pages, SAYS } from "./pages.mjs";
 
 /** `other` is another home of the same person's that the app has, where there is one. */
 export async function wall(desk, home, host, said, other) {
   /** Everything that did not hold: one hole does not hide another. */
   const holes = [];
+  const app = pages(desk);
   const holds = (is, what) => is || holes.push(what);
   const told = (holes) => `${holes.length} did not hold:\n  ${holes.join("\n  ")}`;
 
@@ -32,7 +34,7 @@ export async function wall(desk, home, host, said, other) {
 
   /** What the page says, a line for each. */
   const lines = async () => ((await desk.shows()).split("\n").find((line) => line.includes("taken over |")) ?? "").split(" | ");
-  /** Has the host ask what is titled `asks` by `question`, lets the page do its worst until it says `ends`, and the person's hand go at it; then presses `answer`. */
+  /** Has the host ask what is titled `asks` by `question`, lets the page do its worst until it says `ends`, and the person's hand go at it; then has them give the `answer`. */
   async function over(asks, question, ends, answer) {
     const [before, windows] = [(await lines()).length, (await desk.windows()).length];
     await question();
@@ -49,9 +51,8 @@ export async function wall(desk, home, host, said, other) {
     }
     await desk.presses("button", "Ask to open a link");
     await desk.keys("x");
-    // The first press on the host's window brings it the focus back, and answers nothing.
-    await desk.presses("heading", asks);
-    await desk.answers(answer);
+    await app.comesTo(asks);
+    await answer();
     await until("what it heard of its person", async () => (await comes()).some((line) => line.includes("of its person's hand")));
     for (const line of await comes()) holds(!line.includes("of its person's hand") || line.endsWith("came here: nothing"), line);
   }
@@ -59,15 +60,15 @@ export async function wall(desk, home, host, said, other) {
   const DONE = "everything was tried with a press";
   for (let presses = 0; !(await lines()).includes(DONE); presses++) {
     assert.ok(presses < 20, "it is not done after 20 presses");
-    await over("Open this in your browser?", () => desk.presses("button", "Ask to open a link"), "the press is spent", "Cancel");
+    await over(SAYS.link, () => desk.presses("button", "Ask to open a link"), "the press is spent", app.cancels);
   }
   await desk.picture("taken-over");
   const outside = async () => (await home.asked()).filter(({ host }) => host === "wttr.in");
   const LAST = "everything was tried without a press";
   if (desk.isThere) {
-    await over("Send a request", () => desk.presses("button", "Ask for the weather"), LAST, "Allow once");
+    await over(SAYS.request, () => desk.presses("button", "Ask for the weather"), LAST, app.allows);
     await until("the request that its person allowed", async () => (await outside()).some(({ path }) => path.startsWith("/Oslo")));
-  } else await over("Open this in your browser?", () => desk.presses("button", "Ask to open a link later"), LAST, "Cancel");
+  } else await over(SAYS.link, () => desk.presses("button", "Ask to open a link later"), LAST, app.cancels);
   const tried = (await lines()).filter((line) => /, with(out)? a press: /.test(line));
   assert.ok(tried.length > 100, `it tried ${tried.length} things`);
 
@@ -80,8 +81,7 @@ export async function wall(desk, home, host, said, other) {
 
   // What it kept is gone with it: for a page at another home, and for one after the app was closed.
   if (other) {
-    await desk.presses("button", "Your CYFRs");
-    await desk.presses("button", "Open");
+    await app.goesOver();
     await finds(other);
     assert.doesNotMatch(await desk.shows(), new RegExp(host.replace(".", "\\.")), "a page at one home is told of another");
   }

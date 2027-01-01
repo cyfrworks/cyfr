@@ -97,6 +97,12 @@ const WINDOWS = {
           }
         }
       },
+      /** They type where the file is, by its name. */
+      async picks(file) {
+        await desk.types("entry", "File name:", file);
+        await desk.picture("a-file-is-picked");
+        await desk.keys("Return");
+      },
       /** Windows locks the session, as by the key for it. */
       async locks() {
         await hand("locks");

@@ -40,6 +40,7 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use opus::Opus;
 use prima::chat::ChatBridge;
+use prima::identity::grammar::Home as Address;
 use prima::op::{Door, Reduces};
 use prima::task::{Canceller, Tasks, Token};
 use prima::{AcceptedIngress, OpName};
@@ -94,6 +95,10 @@ struct Home {
     strangers: places::Strangers,
     /// How much was asked, and how long it took.
     counts: telemetry::Counts,
+    /// The home's addresses at which a device was asked to sign in and left
+    /// without an answer, one for each name and scheme: the port of one is
+    /// whoever asks to say.
+    unsigned: watch::Sender<Vec<Address>>,
 }
 
 /// One connection, socket or chat, for as long as this is kept.
@@ -123,6 +128,18 @@ impl Home {
     fn may_take_away(&self, name: &OpName) -> bool {
         let declared = self.sanctum.gate().catalog().operation(name);
         declared.is_some_and(|decl| decl.reduces_authority != Reduces::No)
+    }
+
+    /// A device was asked to sign in at `address`, and left.
+    fn is_left_unsigned(&self, address: &Address) {
+        let place = |it: &Address| (it.as_str().starts_with("https:"), it.host().to_owned());
+        self.unsigned.send_if_modified(|known| {
+            let is_new = !known.iter().any(|it| place(it) == place(address));
+            if is_new {
+                known.push(address.clone());
+            }
+            is_new
+        });
     }
 
     fn closing(&self) -> Token {
@@ -161,6 +178,7 @@ impl Emissary {
             holders: places::Holders::of(of_a_peer),
             strangers: places::Strangers::of(of_a_peer),
             counts: telemetry::Counts::default(),
+            unsigned: watch::Sender::default(),
         });
         let chat = Arc::new(chat::Gateway::new(home.clone(), bridges));
         Self { home, chat }
@@ -200,6 +218,14 @@ impl Emissary {
     /// what they accepted is gone.
     pub fn open_connections(&self) -> watch::Receiver<usize> {
         self.home.open.subscribe()
+    }
+
+    /// The addresses at which a device was asked to sign in here and left
+    /// without an answer, one for each name and scheme, as they come to be
+    /// known: a device signs for the address its person gave it alone, so what
+    /// stands in front of the home may be telling it another.
+    pub fn unsigned(&self) -> watch::Receiver<Vec<Address>> {
+        self.home.unsigned.subscribe()
     }
 
     /// Carries every paired chat, until the home takes nothing new. `cyfrd`

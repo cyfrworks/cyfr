@@ -5,6 +5,7 @@
 // first one on an empty canvas stands whole in sight with nothing pressed,
 // and so does the next. A room is lit whatever its light leaves unsaid. And
 // what they pick out is what the line above it acts on, whatever lies beside.
+// A drawing that they turned goes back by the button that lies in it.
 //
 //   node build.mjs && node test/drawn.mjs [folder for pictures]
 
@@ -44,6 +45,8 @@ const floorOf = (node) => {
   if (ink.getImageData(4, 4, 1, 1).data[3] !== 255) return undefined;
   return [...ink.getImageData(Math.round(poster.width * 0.5), Math.round(poster.height * 0.72), 1, 1).data.subarray(0, 3)];
 };
+/** In the application: the picture that the scene `node` has now. */
+const pictureOf = (node) => document.querySelector(`[data-node="${node}"] canvas.cv-poster`).toDataURL();
 /** In the application: how far each scene stands within what of the stage nothing lies over. */
 const standing = () => {
   const [stage, bar] = [".cv-stage", ".cv-bar"].map((one) => document.querySelector(one).getBoundingClientRect());
@@ -51,6 +54,13 @@ const standing = () => {
     const { left, top, right, bottom } = made.getBoundingClientRect();
     return Math.min(left - bar.left, top - bar.bottom, stage.right - right, stage.bottom - bottom);
   });
+};
+
+/** Where the middle of the application's `selector` is in the window of `page`. */
+const middle = async (page, selector) => {
+  const frame = await page.call(KERNEL, () => (({ x, y }) => ({ x, y }))(document.querySelector("iframe").getBoundingClientRect()));
+  const to = await page.call(APP, (selector) => (({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 }))(document.querySelector(selector).getBoundingClientRect()), selector);
+  return { x: frame.x + to.x, y: frame.y + to.y };
 };
 
 await proof(async (keep) => {
@@ -102,17 +112,47 @@ await proof(async (keep) => {
   assert.ok(all.length === 4 && all.every((within) => within >= 0), `what comes after it hangs out of sight: ${all}`);
   step("what is drawn beside it is in sight too, lit by a sky, a point and a spot that say as little");
 
+  // Their hand is on the drawing itself: what they press in it is seen by what is drawn.
+  const [scene, everything] = ['[data-node="room_sun"] .cv-content', '[data-node="room_sun"] .cv-views button'];
+  assert.equal(await page.call(APP, (key) => document.querySelector(key).textContent, everything), "Everything");
+  const whole = await page.call(APP, pictureOf, "room_sun");
+  const mouse = (type, { x, y }) => page.devtools("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+  const finger = (type, at) => page.devtools("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [at] });
+  const key = async (key, code) => {
+    for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: code, ...(key === "Enter" && type === "keyDown" ? { text: "\r" } : {}) });
+  };
+  /** Goes down at `from`, to the right by `by`, and up again there once it has come to rest: after a flick the browser takes the next tap to end that, and for no press. */
+  const strokes = async (hand, [down, moves, up], from, by) => {
+    await hand(down, from);
+    for (let gone = 20; gone <= by; gone += 20) await hand(moves, { x: from.x + gone, y: from.y });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await hand(up, { x: from.x + by, y: from.y });
+  };
+  const [MOUSE, FINGER] = [["mousePressed", "mouseMoved", "mouseReleased"], ["touchStart", "touchMove", "touchEnd"]];
+  await page.devtools("Emulation.setTouchEmulationEnabled", { enabled: true });
+  for (const [by, turns, presses] of [
+    ["the mouse", async () => strokes(mouse, MOUSE, await middle(page, scene), 60), async () => strokes(mouse, MOUSE, await middle(page, everything), 0)],
+    ["a finger", async () => strokes(finger, FINGER, await middle(page, scene), 60), async () => strokes(finger, FINGER, await middle(page, everything), 0)],
+    ["the keys", () => key("ArrowRight", 39), async () => (await key("Tab", 9), await key("Enter", 13))],
+  ]) {
+    await turns();
+    await until(`the room turned by ${by}`, async () => (await page.call(APP, pictureOf, "room_sun")) !== whole);
+    await shoot(`turned by ${by}`);
+    await presses();
+    await until(`all of the room again, by ${by}`, async () => (await page.call(APP, pictureOf, "room_sun")) === whole);
+  }
+  step("a drawing that was turned is whole in sight again by its Everything, pressed with the mouse, a finger and the keys");
+
   // Notes in a row, as one after the other is put beside the last. The line above each is wider than it is, and reaches over the next.
   const NOTES = ["Order the glue", "Bring the plans", "Call the mill"];
   const { page: board } = await opens(NOTES.map((text, nth) => ({ ...node(`note_${nth}`, { note: { text } }, { rect: { x: nth * 232, y: 0, w: 200, h: 200 }, by: { person: ME, through: "hand" } }), made: 1, changed: 1 })));
   const noted = () => board.call(APP, () => [...document.querySelectorAll(".cv-note .cv-text")].map((note) => note.textContent).sort());
   await board.waitFor(APP, "the notes", (many) => document.querySelectorAll(".cv-note").length === many, NOTES.length);
-  const frame = await board.call(KERNEL, () => (({ x, y }) => ({ x, y }))(document.querySelector("iframe").getBoundingClientRect()));
   /** Presses the middle of `selector`, which they come to from below, as from the item under it. */
   const presses = async (selector) => {
-    const to = await board.call(APP, (selector) => (({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 }))(document.querySelector(selector).getBoundingClientRect()), selector);
-    for (const below of [48, 24, 12, 0]) await board.devtools("Input.dispatchMouseEvent", { type: "mouseMoved", x: frame.x + to.x, y: frame.y + to.y + below });
-    await board.press(frame.x + to.x, frame.y + to.y);
+    const to = await middle(board, selector);
+    for (const below of [48, 24, 12, 0]) await board.devtools("Input.dispatchMouseEvent", { type: "mouseMoved", x: to.x, y: to.y + below });
+    await board.press(to.x, to.y);
   };
   await presses('[data-node="note_0"]');
   await board.waitFor(APP, "the first note picked out", () => document.querySelector(".cv-picked")?.dataset.node === "note_0");
