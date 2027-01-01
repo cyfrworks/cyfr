@@ -574,7 +574,8 @@ fn shows(app: &AppHandle, asking: &tauri::WebviewWindow) {
     }
     #[cfg(target_os = "macos")]
     if let Ok(window) = asking.ns_window() {
-        prism_platform::shows_over(window);
+        let below = staying(app).and_then(|main| main.ns_window().ok());
+        prism_platform::shows_over(window, below);
     }
     #[cfg(windows)]
     {
@@ -905,7 +906,10 @@ pub fn make<R: Resource>(
             .inner_size(520.0, 640.0)
             .prevent_overflow_with_margin(tauri::LogicalSize::new(0.0, FRAME))
             .resizable(false);
-        if let Some(main) = over {
+        // A Mac shows a window as it is tied to another: one that waits is tied as its
+        // person comes (`shows`).
+        let is_tied_later = cfg!(target_os = "macos") && stands == Stands::Unseen;
+        if let Some(main) = over.filter(|_| !is_tied_later) {
             window = window.parent(&main)?;
         }
     } else {
