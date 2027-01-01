@@ -4005,19 +4005,12 @@ fn shows_an_item(signed: &Confirmed<'_>, argument: &str, item: &str) -> bool {
     lists.any(|detail| matches!(detail, Detail::List(items) if items.iter().any(|it| it == item)))
 }
 
-/// Whether `signed` shows that the variable of `held` holds its field of `entry`.
-/// One that is shown without a field is all there is to say of a credential that
-/// has one value, and not enough of a `bundle`.
+/// Whether `signed` shows that the variable of `held` holds `entry`, with the very
+/// field that it names, or with none where it names none.
 fn shown_as_one(signed: &Confirmed<'_>, held: &EntryField, entry: &EntryRow) -> bool {
-    let shows = |field| {
-        let says = credential_shown(&called_so(entry), field);
-        shows_an_item(
-            signed,
-            "environment",
-            &one_of_several(&held.variable, &says),
-        )
-    };
-    shows(Some(held.field())) || entry.kind != CredentialKind::Bundle && shows(None)
+    let says = credential_shown(&called_so(entry), held.named.as_deref());
+    let says = one_of_several(&held.variable, &says);
+    shows_an_item(signed, "environment", &says)
 }
 
 /// Whether `signed` shows the provider of `key`, its address and the credential
@@ -4634,13 +4627,13 @@ mod tests {
             placement: Placement::declared("authorization: Bearer {}"),
             asks: &[],
         };
-        let held = |variable: &str, field: &str| EntryField {
+        let held = |variable: &str, field: Option<&str>| EntryField {
             variable: variable.to_owned(),
             entry: entry.id,
-            named: Some(field.to_owned()),
+            named: field.map(str::to_owned),
         };
-        // Whether it is shown at the address, and with the field so called.
-        let shows_of = |entry: &EntryRow, argument: &str, item: String, field: &str| {
+        // Whether it is shown at the address, and with the field so called or with none.
+        let shows_of = |entry: &EntryRow, argument: &str, item: String, field: Option<&str>| {
             let details = [(argument.to_owned(), Detail::List(vec![item]))];
             let signed = Confirmed {
                 person: PersonId::mint(1, [1; 10]),
@@ -4656,7 +4649,8 @@ mod tests {
                 shown_as_one(&signed, &held("V", field), entry),
             )
         };
-        let shows = |argument: &str, item, field: &str| shows_of(&entry, argument, item, field);
+        let f = Some("f");
+        let shows = |argument: &str, item, field| shows_of(&entry, argument, item, field);
         let of_key = |provider: &str, entry: &EntryRow, url: &str| {
             one_of_several(provider, &credential_sent(&called_so(entry), url))
         };
@@ -4665,14 +4659,14 @@ mod tests {
         };
         let environment = "environment";
         let at_url = || of_key("Anthropic", &entry, URL);
-        assert_eq!(shows("keys", at_url(), "f"), (true, false));
-        for field in ["f", URL, "a: b\" of", "f\u{200b}"] {
-            let shown = variable("V", &entry, Some(field));
+        assert_eq!(shows("keys", at_url(), f), (true, false));
+        for field in [f, Some(URL), Some("a: b\" of"), Some("f\u{200b}"), None] {
+            let shown = variable("V", &entry, field);
             assert_eq!(shows(environment, shown, field), (false, true));
         }
         for list in ["new_environment", "again_environment"] {
-            let shown = variable("V", &entry, None);
-            assert_eq!(shows(list, shown, "f"), (false, true), "it has one value");
+            let shown = variable("V", &entry, f);
+            assert_eq!(shows(list, shown, f), (false, true), "{list}");
         }
         // No other credential is shown by it: not one of the very same name, nor one
         // whose name reads the same or says that it is this one.
@@ -4680,54 +4674,55 @@ mod tests {
         for name in ["Work", "Wo\u{200b}rk", "Other", &this] {
             let other = called(2, name);
             let sent = of_key("Anthropic", &other, URL);
-            assert_eq!(shows("keys", sent, "f"), (false, false), "{name}");
-            for field in [Some("f"), None] {
+            assert_eq!(shows("keys", sent, f), (false, false), "{name}");
+            for field in [f, None] {
                 let shown = variable("V", &other, field);
-                assert_eq!(shows(environment, shown, "f"), (false, false), "{name}");
+                assert_eq!(shows(environment, shown, field), (false, false), "{name}");
             }
             // And each is by its own.
             let sent = of_key("Anthropic", &other, URL);
-            assert_eq!(shows_of(&other, "keys", sent, "f"), (true, false), "{name}");
+            assert_eq!(shows_of(&other, "keys", sent, f), (true, false), "{name}");
         }
         // Nor is another field, variable, provider or address of this one.
         for shown in [
             variable("V", &entry, Some("g")),
             variable("V", &entry, Some("f\u{200b}")),
-            variable("W", &entry, Some("f")),
+            variable("W", &entry, f),
         ] {
-            assert_eq!(shows(environment, shown, "f"), (false, false));
+            assert_eq!(shows(environment, shown, f), (false, false));
         }
         for sent in [
             of_key("Anthropic", &entry, &format!("{URL}/v1")),
             of_key("OpenAI", &entry, URL),
         ] {
-            assert_eq!(shows("keys", sent, "f"), (false, false));
+            assert_eq!(shows("keys", sent, f), (false, false));
         }
-        // A bundle has more than one field, and its card says which.
-        let bundle = EntryRow {
-            kind: CredentialKind::Bundle,
-            ..called(3, "App")
-        };
-        let of_bundle = |field| {
-            let shown = variable("V", &bundle, field);
-            shows_of(&bundle, environment, shown, "f")
-        };
-        assert_eq!(of_bundle(Some("f")), (false, true));
-        for field in [None, Some("g")] {
-            assert_eq!(of_bundle(field), (false, false));
+        // Where no field is shown none is signed for by its name, nor the other way
+        // round, of a credential that has several or one.
+        for kind in [CredentialKind::Bundle, CredentialKind::ApiKey] {
+            let its = EntryRow {
+                kind,
+                ..called(3, "App")
+            };
+            let value = Some(EntryField::UNNAMED);
+            for (said, field) in [(None, f), (f, None), (None, value), (value, None)] {
+                let shown = variable("V", &its, said);
+                let shows = shows_of(&its, environment, shown, field);
+                assert_eq!(shows, (false, false), "{said:?} {field:?}");
+            }
         }
         // Neither is it under the other's argument, or under a third.
-        assert_eq!(shows(environment, at_url(), "f"), (false, false));
-        let shown = variable("V", &entry, Some("f"));
-        assert_eq!(shows("keys", shown, "f"), (false, false));
-        assert_eq!(shows("hosts", at_url(), "f"), (false, false));
+        assert_eq!(shows(environment, at_url(), f), (false, false));
+        let shown = variable("V", &entry, f);
+        assert_eq!(shows("keys", shown, f), (false, false));
+        assert_eq!(shows("hosts", at_url(), f), (false, false));
         // What a person wrote may say the same, and is between quotes.
-        for wrote in [
-            credential_shown(&called_so(&entry), Some("f")),
-            variable("V", &entry, None),
-        ] {
-            let text = one_of_several("V", &words::in_words(&wrote.as_str().into()));
-            assert_eq!(shows(environment, text, "f"), (false, false));
+        for field in [f, None] {
+            let its = credential_shown(&called_so(&entry), field);
+            for wrote in [its, variable("V", &entry, field)] {
+                let text = one_of_several("V", &words::in_words(&wrote.as_str().into()));
+                assert_eq!(shows(environment, text, field), (false, false));
+            }
         }
     }
 

@@ -662,15 +662,18 @@ async fn a_definition_is_given_nothing_its_signature_showed_as_something_else() 
         let refused = two.defines_by(adds(&holds(both.clone())), &others);
         assert_eq!(refused.await, Err(not_signed()));
     }
-    // A bundle whose field was not shown is given none of its fields, and a
-    // credential of one value is the value it has.
+    // Where no field was shown none is given by its name, of a bundle or of a
+    // credential of one value.
     let unnamed = |entry: &str| {
         let shown = json!({ "name": "V0", "is": { "credential": { "entry": entry } } });
         json!({ "program": coder().name, "environment": [shown] })
     };
     let of_a_bundle = program(holds(vec![field("V0", BUNDLE, "client_secret")]));
-    let refused = two.defines_by(unnamed(BUNDLE), &of_a_bundle).await;
-    assert_eq!(refused, Err(not_signed()));
+    let of_one_value = program(holds(vec![field("V0", KEY, "value")]));
+    for (entry, its) in [(BUNDLE, of_a_bundle), (KEY, of_one_value)] {
+        let refused = two.defines_by(unnamed(entry), &its).await;
+        assert_eq!(refused, Err(not_signed()), "{entry}");
+    }
 
     // What was shown as a variable is attached nowhere, though it is called
     // by an address, and what was shown at an address is no variable's.
@@ -713,7 +716,10 @@ async fn a_definition_is_given_nothing_its_signature_showed_as_something_else() 
 
     // Each as it was shown is given.
     assert_eq!(two.defines(&program(holds(both))).await, Ok(()));
-    let one = program(holds(vec![field("V0", KEY, "value")]));
+    let one = program(holds(vec![EntryField {
+        named: None,
+        ..field("V0", KEY, "value")
+    }]));
     assert_eq!(two.defines_by(unnamed(KEY), &one).await, Ok(()));
 }
 
