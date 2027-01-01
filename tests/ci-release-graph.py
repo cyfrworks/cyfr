@@ -1583,21 +1583,27 @@ _SCRATCH = []
 _LOCALE = []
 
 
-# Puts a run's folder away once the run is over, which closes what it reads: the
-# system does that for whoever is ended too. Something may still write there then,
-# so it is tried more than once.
-PUTS_AWAY = """trap '' HUP INT TERM
-cat
-for _ in 1 2 3 4 5; do rm -rf -- "$1" && exit; sleep 1; done"""
+# Makes a run's folder in $1 and says where, and puts it away once the run is
+# over, which closes what it reads: the system does that for whoever is ended
+# too. Something may still write there then, so it is tried more than once. Each
+# tool goes by its place, whatever the run's PATH is.
+KEEPS_A_FOLDER = """trap '' HUP INT TERM PIPE
+folder=$(/usr/bin/mktemp -d "$1/ci-release-graph.XXXXXXXX") || exit
+echo "$folder"
+/bin/cat >/dev/null
+for _ in 1 2 3 4 5; do /bin/rm -rf -- "$folder" && exit; /bin/sleep 1; done"""
 
 
 def scratch():
     """The run's folder, which goes with the run however that ends (main). Who
-    puts it away is in a session of its own, where nothing that ends the run
-    ends it."""
+    makes it puts it away, in a session of its own, where nothing that ends the
+    run ends it: there is none that nobody waits to put away."""
     if not _SCRATCH:
-        path = tempfile.mkdtemp(prefix="ci-release-graph.")
-        _SCRATCH.extend([path, subprocess.Popen(["sh", "-c", PUTS_AWAY, "sh", path], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)])
+        keeper = subprocess.Popen(["/bin/sh", "-c", KEEPS_A_FOLDER, "sh", tempfile.gettempdir()], stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True)
+        path = os.fsdecode(keeper.stdout.readline()).rstrip("\n")
+        if not path:
+            raise SystemExit("FAIL: no folder could be made for this run")
+        _SCRATCH.extend([path, keeper])
     return _SCRATCH[0]
 
 
@@ -3600,9 +3606,11 @@ def main(argv):
     try:
         return manifest_mode(argv) if argv else graph_mode()
     finally:
-        for puts_away in _SCRATCH[1:]:
-            puts_away.stdin.close()
-            puts_away.wait()
+        for keeper in _SCRATCH[1:]:
+            keeper.stdin.close()
+            keeper.wait()
+            if os.path.exists(_SCRATCH[0]):
+                print(f"this run's folder could not be put away: {_SCRATCH[0]}", file=sys.stderr)
 
 
 if __name__ == "__main__":
