@@ -9,6 +9,7 @@ import { type View, button, el, focuses } from "./dom.ts";
 import { type SymbolName, symbol } from "./icons.ts";
 import { type Ground, Page, security } from "./parts.ts";
 import type { Section } from "./places.ts";
+import { programs } from "./programs.ts";
 import { servers } from "./servers.ts";
 import { appearance } from "./settings/appearance.ts";
 import { aqua } from "./settings/aqua.ts";
@@ -24,17 +25,18 @@ import { Viewer } from "./settings/viewer.ts";
 
 /** Each section by its title, what it is for, and what to do there first where it does not say that itself. */
 const AREAS: Record<Section, [title: string, subtitle: string, helps?: string | ((ground: Ground) => string)]> = {
-  appearance: ["Appearance", "Only you see these choices. Everyone else keeps their own."],
-  credentials: ["Credentials", "Manage the credentials your CYFR can send and where it can send them.", ({ bar }) => `Press Add a credential to give your CYFR a key, and name the hosts it may be sent to. You sign for it${bar ? " with your passkey" : ""}.`],
-  shares: ["Shares", "See what you share, who can use it, and what others share with you.", "Press Share a credential to let a person, a thread or everyone here use one of yours. They use it and never see it, until you stop sharing it."],
-  chats: ["Chats", "Paired chats talk to your Aqua as you.", "Press Pair a chat to write to your Aqua from Telegram, Slack, Discord or WhatsApp, through a bot of yours."],
-  devices: ["Devices", "Review paired devices, requests to join, and active sessions.", "Nothing has to be done here first. Remove a paired device you no longer have."],
-  aqua: ["Your Aqua", "Manage your crew and what your Aqua keeps in memory and notes.", "Press Change beside aqua to choose what it thinks with and what it may use. Add one to your crew for work that needs instructions of its own."],
-  servers: ["Tool servers", "Connect the tools available to your Aqua and reagents.", "Fill in Connect this server with an address, or with the name of a program of yours. Then open Its tools and try one."],
-  registries: ["Registries", "Choose where your CYFR looks for entries and their namespaces.", "Add a registry, then look through what it has under Entries. As long as you choose none, the default ones are used."],
-  usage: ["Usage", "Memory use over the last 30 days, measured in GB hours.", "What runs for you holds memory while it goes on. One gigabyte held for one hour is one GB hour."],
-  people: ["People", "Manage access to this CYFR and review outstanding invitations.", (ground) => `Open ${security(ground)} to invite someone, who stands under Invitations until they come. Whoever was removed is let back in beside their name.`],
-  home: ["This CYFR", "How you stand here, and what was asked of this CYFR as you.", "Decisions are what this CYFR did, refused or asked you first. Its limits hold for everyone here; an administrator sees and sets them."],
+  appearance: ["Appearance", "Only you see these choices."],
+  credentials: ["Credentials", "The keys and sign-ins your CYFR keeps for you.", "Press Add a credential to give your CYFR a key and say where it may be sent."],
+  shares: ["Shares", "What you share, and what is shared with you.", "Press Share a credential to let someone use one of yours. They never see it."],
+  chats: ["Chats", "Chat apps that reach your Aqua as you.", "Press Connect a chat. You need a bot of your own there."],
+  devices: ["Devices", "The computers and phones that use this CYFR as you.", "Remove a device you no longer have."],
+  aqua: ["Your Aqua", "Your Aqua, its crew, and what it remembers.", "Connect a program or a key, then choose what your Aqua uses. Press Change beside aqua for what it is told and what it may use."],
+  programs: ["Programs", "What your Aqua can use, and the terminals you open.", "Press Set up beside a program you have a plan for. Your CYFR installs it, and you sign in on its maker’s own page."],
+  servers: ["Tool servers", "The tools your Aqua and your entries can use.", "Fill in Connect this server with an address, or with the name of a program of yours. Then open Its tools and try one."],
+  registries: ["Registries", "Where your CYFR looks for entries.", "If you add none, your CYFR uses the default ones."],
+  usage: ["Usage", "Memory used in the last 30 days, in GB hours.", "One GB hour is one gigabyte of memory held for one hour."],
+  people: ["People", "Who may use this CYFR.", (ground) => `Open ${security(ground)} to invite someone. They are listed under Invitations until they come.`],
+  home: ["This CYFR", "Your account here, and what this CYFR did as you.", "Decisions are what this CYFR did, refused or asked you first."],
 };
 /** The picture before each section's name. */
 const PICTURES: Record<Exclude<Section, "aqua">, SymbolName> = {
@@ -43,6 +45,7 @@ const PICTURES: Record<Exclude<Section, "aqua">, SymbolName> = {
   shares: "link",
   chats: "threads",
   devices: "device",
+  programs: "terminal",
   servers: "plug",
   registries: "list",
   usage: "today",
@@ -52,19 +55,20 @@ const PICTURES: Record<Exclude<Section, "aqua">, SymbolName> = {
 const GROUPS: readonly [title: string, areas: readonly Section[]][] = [
   ["Personal", ["appearance"]],
   ["Access", ["credentials", "shares", "chats", "devices"]],
-  ["Tools", ["aqua", "servers", "registries"]],
+  ["Tools", ["aqua", "programs", "servers", "registries"]],
   // Whoever sees People sees it last: nothing stands beneath that moves as the home says that they may.
   ["CYFR", ["usage", "home", "people"]],
 ];
 
 /** What each section shows, and what ends with it. Its person is the `viewer`, as the home says by now: what they may do can change while Prism is open. */
-const SHOWS: Record<Section, (ground: Ground, page: Page, viewer: Viewer) => void | (() => void)> = {
+const SHOWS: Record<Section, (ground: Ground, page: Page, viewer: Viewer, keys: boolean) => void | (() => void)> = {
   appearance,
   credentials,
   shares,
   chats,
   devices,
   aqua,
+  programs,
   servers,
   registries,
   usage,
@@ -72,7 +76,8 @@ const SHOWS: Record<Section, (ground: Ground, page: Page, viewer: Viewer) => voi
   home,
 };
 
-export function settings(ground: Ground, section: Section): View {
+/** `keys` brings the way to add a key into view, on the page of the Aqua. */
+export function settings(ground: Ground, section: Section, keys = false): View {
   const [title, subtitle, helps] = AREAS[section];
   const page = new Page(ground, title, subtitle, typeof helps === "function" ? helps(ground) : helps);
   const viewer = new Viewer(ground.people);
@@ -116,6 +121,6 @@ export function settings(ground: Ground, section: Section): View {
     expand(false);
     focuses(toggle);
   });
-  const end = SHOWS[section](ground, page, viewer);
-  return { element: el("div", { class: "settings" }, navigation, page.element), handed: () => page.handed(), anew: () => page.anew(), ...(end ? { end } : {}) };
+  const end = SHOWS[section](ground, page, viewer, keys);
+  return { element: el("div", { class: "settings" }, navigation, page.element), handed: () => page.handed(), added: (program) => page.added?.(program), anew: () => page.anew(), ...(end ? { end } : {}) };
 }

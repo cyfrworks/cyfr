@@ -99,7 +99,7 @@ export async function browser({ flags = [], windows = false } = {}) {
   let over = false;
   let late;
   const fails = new Promise((_, reject) => {
-    late = setTimeout(() => reject(new Error(`the browser runs, and did not open in ${OPEN_MS} ms`)), OPEN_MS);
+    late = setTimeout(() => reject(new Error(`the browser runs, and didn’t open in ${OPEN_MS} ms`)), OPEN_MS);
     void exited.then(() => reject(new Error("the browser ended as it started")));
   }).finally(() => (over = true));
   /** Lets go of the browser, and resolves once it and its folder are gone. */
@@ -303,6 +303,10 @@ async function driven(address, isOurs, finds, ends) {
     async press(x, y) {
       for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }, page);
     },
+    /** A turn of the wheel by `by` pixels, down or up, over a place of the page's window. */
+    async turns(x, y, by) {
+      await send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: by }, page);
+    },
     /** Types `text` as its person would, a letter at a time, to whatever has the keyboard. */
     async type(text) {
       for (const letter of text) {
@@ -313,6 +317,15 @@ async function driven(address, isOurs, finds, ends) {
         await send("Input.dispatchKeyEvent", { type: "keyUp", ...key }, page);
         await sleep(40);
       }
+    },
+    /** Presses the key `name`, as the browser calls it, with Control held where that is said before it. */
+    async key(name) {
+      const key = name.replace(/^Control\+/, "");
+      const code = { Enter: 13, Escape: 27, Tab: 9, Backspace: 8, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39 }[key] ?? key.toUpperCase().charCodeAt(0);
+      const pressed = { key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key, windowsVirtualKeyCode: code, modifiers: name === key ? 0 : 2 };
+      await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...pressed }, page);
+      await send("Input.dispatchKeyEvent", { type: "keyUp", ...pressed }, page);
+      await sleep(40);
     },
     /** The page as it is drawn now, as PNG bytes. */
     async screenshot() {
@@ -325,7 +338,7 @@ async function driven(address, isOurs, finds, ends) {
       await ends();
       const said = [...unsaid].map(([where, words]) => `  ${where}: ${words}`);
       unsaid.clear();
-      if (said.length > 0) throw new UntoldError(`a screen reader on Linux is not told these (test/untold.mjs):\n${said.join("\n")}`);
+      if (said.length > 0) throw new UntoldError(`a screen reader on Linux isn’t told these (test/untold.mjs):\n${said.join("\n")}`);
     },
   };
 }

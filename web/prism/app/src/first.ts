@@ -15,21 +15,21 @@ import { KEYLESS, greeting, welcome } from "./welcome.ts";
 /** What today's thread is, for whoever asks at its title too. */
 export const TODAY = "Today is your thread with your Aqua, a new one each day.";
 
-/** What their Aqua is set up to think with, in words: by a key that goes where its model is asked, with one that is shared with them and goes elsewhere, or nothing where it has none at all. Only the first hides the way to add one. */
+/** What their Aqua is set up to think with, in words: by a key that goes where its model is asked, with one that is shared with them and goes elsewhere, or nothing where it has none at all. All but the first lead to where one is connected. */
 async function ready(ground: Ground): Promise<{ says: string; lacks: boolean } | undefined> {
   const is = await keyed(ground);
   if (!is) return undefined;
-  if ("program" in is) return { says: `It thinks with your program ${is.program}. Write below.`, lacks: false };
+  if ("program" in is) return { says: `Your Aqua uses your program ${is.program}. Write below.`, lacks: false };
   // Whether one that goes there is taken is known once it is asked: the answer says so then.
-  if (is.fits) return { says: "It is set up, with a key for its model. Write below.", lacks: false };
+  if (is.fits) return { says: "Your Aqua is ready. Write below.", lacks: false };
   return is.lent.length > 0 ? { says: `${lent(is.asked, is.lent, (person) => ground.people.name(person)).says} Then write below.`, lacks: true } : undefined;
 }
 
-const NOT_OPENED = "That thread could not be opened.";
+const NOT_OPENED = "That thread couldn’t be opened.";
 /** How many of the others are named: the rest are counted, and found where a thread is begun. */
 const NAMED = 5;
 /** What a guest is given to send to whoever invited them. */
-const ASKS = "Could you share a key for my Aqua with me?";
+const ASKS = "Could you share an API key for my Aqua with me?";
 
 /** Who invited this page's person, where that one is here still: whom a guest asks. Who runs the CYFR they are not told. */
 export async function inviter({ people }: Pick<Ground, "people">): Promise<string | undefined> {
@@ -56,7 +56,7 @@ function others({ people, writes }: Ground): HTMLElement {
   void people.others().then((found) => {
     const all = found();
     list.replaceChildren(...all.slice(0, NAMED).map(([person]) => row(person)));
-    more.textContent = all.length > NAMED ? `And ${all.length - NAMED} more. “Begin a thread” has them all.` : "";
+    more.textContent = all.length > NAMED ? `And ${all.length - NAMED} more, under “New thread”.` : "";
     more.hidden = all.length <= NAMED;
     here.hidden = all.length === 0;
   }, () => undefined);
@@ -65,13 +65,12 @@ function others({ people, writes }: Ground): HTMLElement {
 
 /** `again` looks anew whether it is set up: something was done since. */
 export function first(ground: Ground): { element: HTMLElement; again(): void } {
-  const { kernel, people, go } = ground;
+  const { people, go } = ground;
   const runs = people.me?.administrator === true;
   // Said by who reads it: whoever runs this CYFR has the key to add, and anybody else may be given one.
-  let needed = runs ? KEYLESS : "Your Aqua needs a model key to reply. Whoever runs this CYFR can share one with you, or you can add your own.";
+  let needed = runs ? KEYLESS : "Your Aqua needs an API key or a program to reply. An administrator can share a key with you, or you can connect your own.";
   const stands = el("p", {}, needed);
-  const add = button("Add a key", () => kernel.form("secret_form").catch(() => undefined), { class: "primary" });
-  const opens = button("Open Your Aqua", () => go({ page: "settings", section: "aqua" }));
+  const sets = button("Set up your Aqua", () => go({ page: "settings", section: "aqua" }), { class: "primary" });
   const trouble = el("p", { class: "trouble", role: "alert" });
   let by: string | undefined;
   const asks = button("", () => {
@@ -84,15 +83,15 @@ export function first(ground: Ground): { element: HTMLElement; again(): void } {
     void ready(ground).catch(() => undefined).then((is) => {
       if (mine !== looks) return;
       stands.textContent = is?.says ?? needed;
-      add.hidden = is?.lacks === false;
+      const lacks = is?.lacks !== false;
+      sets.textContent = lacks ? "Set up your Aqua" : "Open Your Aqua";
       // Whoever has one that goes elsewhere is told that, and whoever has none has somebody to ask, and that is the one thing to do first.
       asks.hidden = by === undefined || is !== undefined;
-      opens.hidden = !asks.hidden;
-      add.classList.toggle("primary", asks.hidden);
+      sets.classList.toggle("primary", lacks && asks.hidden);
     });
   };
   again();
-  if (runs) return { again, element: welcome(people, stands, add, opens) };
+  if (runs) return { again, element: welcome(people, stands, sets) };
   // One that is reached by a private link has no address to go by, and is a CYFR until its person names it.
   const place = ground.called === "CYFR" ? "" : `This is ${ground.called}.`;
   const where = el("p", {}, place);
@@ -104,7 +103,7 @@ export function first(ground: Ground): { element: HTMLElement; again(): void } {
       const name = people.name(found);
       [where.textContent, asks.textContent] = [`${place} ${name} invited you.`.trim(), `Ask ${name} for one`];
       where.hidden = false;
-      needed = `Your Aqua needs a model key to reply. Ask ${name} for one, or add your own.`;
+      needed = `Your Aqua needs an API key or a program to reply. Ask ${name} for a key, or connect your own.`;
     });
     again();
   }, () => undefined);
@@ -113,7 +112,7 @@ export function first(ground: Ground): { element: HTMLElement; again(): void } {
     element: el("div", { class: "first" },
       el("header", {}, aquaFace(), greeting(people), where),
       others(ground),
-      el("section", { class: "its-aqua" }, el("p", {}, TODAY), stands, el("div", { class: "acts" }, asks, add, opens), trouble),
+      el("section", { class: "its-aqua" }, el("p", {}, TODAY), stands, el("div", { class: "acts" }, asks, sets), trouble),
     ),
   };
 }

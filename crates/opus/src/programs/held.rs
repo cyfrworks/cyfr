@@ -15,7 +15,7 @@ use prima::teller::SessionOwner;
 use prima::{AthanorId, Generation, RunId};
 use tokio::sync::{MappedMutexGuard, MutexGuard, Notify, OnceCell};
 
-use super::brain::Rests;
+use super::brain::{Asking, Rests};
 use super::errors::Wrote;
 use super::keys::{Kept, Room};
 use super::output::{Tail, Written};
@@ -75,6 +75,8 @@ pub(crate) struct Live {
     pub(super) loads_packs: bool,
     /// whether it has its folder and nothing else of its person's,
     pub(super) apart: bool,
+    /// whether it is there for one question (`rows::Session::once`),
+    pub(super) once: bool,
     /// whether the process that ran under its key before it was not heard out,
     pub(super) unheard: bool,
     /// whether its program was asked to begin: nothing comes to its session by
@@ -137,6 +139,7 @@ pub(super) struct New {
     pub(super) is_shown: bool,
     pub(super) loads_packs: bool,
     pub(super) apart: bool,
+    pub(super) once: bool,
     pub(super) unheard: bool,
     pub(super) asks: Vec<Key>,
     pub(super) folder: Option<String>,
@@ -161,6 +164,7 @@ impl Live {
             is_shown: new.is_shown,
             loads_packs: new.loads_packs,
             apart: new.apart,
+            once: new.once,
             unheard: new.unheard,
             has_begun: AtomicBool::new(false),
             kept: (!new.asks.is_empty()).then(Kept::default),
@@ -424,6 +428,8 @@ pub(crate) struct Held {
     pub(super) talks: Talks,
     /// The brains that wait for their next turn.
     pub(super) rests: Rests,
+    /// What programs are being asked once.
+    pub(super) asking: Asking,
     pub(super) resumes: Resumes,
     /// The room there is for what programs ask their providers.
     pub(super) room: Room,
@@ -459,6 +465,7 @@ impl Default for Held {
             idles: Arc::default(),
             talks: Talks::default(),
             rests: Rests::default(),
+            asking: Asking::default(),
             resumes: Resumes::default(),
             room: Room::default(),
             errors: Wrote::default(),
@@ -663,6 +670,14 @@ impl Held {
         self.known().live.values().cloned().collect()
     }
 
+    /// Whether the program `server` is being installed, or brought up to date. An
+    /// opening of the home that is over left nothing that goes on.
+    pub(super) fn installs(&self, server: &str) -> bool {
+        let known = self.known();
+        let is_it = |live: &Arc<Live>| live.server == server && live.apart && live.over().is_none();
+        known.live.values().any(is_it)
+    }
+
     /// The session that goes on of the program `server` under `key`.
     pub(super) fn of_key(&self, server: &str, key: &str) -> Option<Arc<Live>> {
         let known = self.known();
@@ -781,6 +796,7 @@ pub(super) mod tests {
             is_shown,
             loads_packs: false,
             apart: false,
+            once: false,
             unheard: false,
             asks: Vec::new(),
             folder: None,

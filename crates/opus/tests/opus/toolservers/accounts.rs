@@ -219,6 +219,72 @@ async fn a_token_that_ends_is_renewed_before_a_request_goes_with_it() {
     assert_eq!(home.did(from), [Renews, Sends(3), Sends(3)]);
 }
 
+/// Where the provider cannot be asked for the next token, what is over before this one
+/// ends goes with it: an asking is, and has no longer than that. A use may take longer.
+#[tokio::test]
+async fn what_ends_before_its_token_goes_with_it_though_that_is_not_renewed() {
+    let (home, who) = Home::with_an_account().await;
+    home.clock.advance_ms(59 * MINUTE_MS + 40_000);
+    let unmet = || {
+        home.renews(Ok(Answer::Refused {
+            why: TellerRefusal::ConnectFailed,
+            sent: false,
+        }));
+    };
+    let from = home.custody.asked().len();
+    unmet();
+    home.answers(json!({ "capabilities": { "tools": {} } }));
+    unmet();
+    home.answers(json!({ "tools": [tool("get")] }));
+    home.round().await;
+    assert_eq!(home.did(from), [Renews, Sends(1), Renews, Sends(1)]);
+
+    unmet();
+    let (came, did) = home.uses_get(&who).await;
+    let unmet = (Class::Unavailable, "connect_failed".to_owned());
+    assert_eq!((why(came), did), (unmet, vec![Renews]));
+}
+
+/// While the server's own address is looked up another call may renew the account. The
+/// request goes with what it was renewed to, and has all of its own time.
+#[tokio::test]
+async fn a_request_has_the_time_of_the_token_that_it_leaves_with() {
+    let (home, _) = Home::with_an_account().await;
+    home.clock.advance_ms(59 * MINUTE_MS + 40_000);
+    home.renews(Ok(Answer::Refused {
+        why: TellerRefusal::ConnectFailed,
+        sent: false,
+    }));
+    home.hosts.holds(HOST);
+    let before = home.hosts.looked_up().len();
+    let from = home.custody.asked().len();
+    let mut round = Box::pin(home.round());
+    let looks = async {
+        while !home.hosts.looked_up()[before..].iter().any(|it| it == HOST) {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::select! {
+        biased;
+        () = &mut round => panic!("nothing waits"),
+        () = looks => {}
+    }
+    // The one that could not be renewed is over by the time that the address is there.
+    let account = EntryId::parse(ACCOUNT).unwrap();
+    sanctum::testing::lasts_until(&home.sanctum, account, home.now() + 60 * MINUTE_MS).await;
+    home.clock.advance_ms(MINUTE_MS);
+    home.offers(json!([tool("get")]));
+    (0..2).for_each(|_| home.hosts.release(HOST));
+    round.await;
+    assert_eq!(home.did(from), [Renews, Sends(2), Sends(2)]);
+    let asked = home.custody.asked().split_off(from).into_iter();
+    let most = asked.filter_map(|(job, _)| match job {
+        Job::Send { limits, .. } => Some(limits.timeout_ms),
+        _ => None,
+    });
+    assert!(most.min() > Some(5_000), "it has its own time");
+}
+
 /// Nothing goes where the token could not be renewed, and whoever looks, or
 /// uses a tool, is told why. That nobody knows what
 /// became of a renewal is not that nobody knows what the server did.

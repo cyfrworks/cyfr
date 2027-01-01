@@ -655,9 +655,9 @@ test("forgotten, nothing that was written lies anywhere: not at the host, not on
   const [one, other] = [drafts.at("one"), drafts.at("other")];
   one.write(words("a line"));
   other.write(words("and"));
-  other.gives({ draft: words("one that did not go"), why: "Not now." });
+  other.gives({ draft: words("one that didn’t go"), why: "Not now." });
   other.write(words("and another"));
-  for (const kept of ["a line", "and another", "one that did not go"]) assert.ok(held().includes(kept), kept);
+  for (const kept of ["a line", "and another", "one that didn’t go"]) assert.ok(held().includes(kept), kept);
   drafts.forget();
   assert.deepEqual([held(), one.draft, other.draft, other.unsent, one.isOver], ["", words(""), words(""), [], true]);
   // What is written on a desk that was open then goes nowhere.

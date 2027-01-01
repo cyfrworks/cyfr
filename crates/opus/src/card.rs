@@ -24,6 +24,12 @@ pub(crate) fn text(name: &'static str, label: &'static str, value: &str) -> Also
     Also { name, label, value }
 }
 
+/// The same of several, each by itself.
+pub(crate) fn several(name: &'static str, label: &'static str, items: Vec<String>) -> Also {
+    let value = Detail::List(items);
+    Also { name, label, value }
+}
+
 /// How a part of a change stands to what was there before, in the order in
 /// which a card shows them: what is allowed anew comes first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

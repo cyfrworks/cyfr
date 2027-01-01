@@ -9,8 +9,8 @@ import { TAGLINE } from "../../shared/src/tagline.ts";
 import { el } from "./dom.ts";
 import type { People } from "./people.ts";
 
-/** What their Aqua lacks before it has a key. */
-export const KEYLESS = "Add a model key so your Aqua can reply, or choose another model under Your Aqua.";
+/** What their Aqua lacks before it has anything to answer by. */
+export const KEYLESS = "Connect a program you have a plan for, or an API key, so your Aqua can reply.";
 
 /** Greets its person by the name that everyone here reads, once the home has one. */
 export function greeting(people: People): HTMLElement {

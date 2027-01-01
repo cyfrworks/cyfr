@@ -16,7 +16,7 @@ const NEVER = /^(?:on|href$|src|action$|formaction$|style$|data$|xlink:)/i;
 export function el<Tag extends keyof HTMLElementTagNameMap>(tag: Tag, attributes: Record<string, string | undefined> = {}, ...children: Child[]): HTMLElementTagNameMap[Tag] {
   const made = document.createElement(tag);
   for (const [name, value] of Object.entries(attributes)) {
-    if (NEVER.test(name)) throw new TypeError(`${name} is not set here`);
+    if (NEVER.test(name)) throw new TypeError(`${name} isn’t set here`);
     if (value !== undefined) made.setAttribute(name, value);
   }
   made.append(...children.filter((child) => child !== undefined && child !== false));
@@ -274,6 +274,8 @@ export interface View {
   reach?(live: boolean, restarted: boolean): void;
   /** A call was handed back that is said on this page, or the one that was is gone with its session: the page says so in place, and nothing else of it moves. */
   handed?(): void;
+  /** Its person signed for the program of this name as they set it up here, and it is there now: they go on with that. */
+  added?(program: string): void;
   /** Reads anew what the page lists, where it stands and with all that was typed beside it left alone. Answers whether that is all it shows of the home. */
   anew?(): boolean;
 }

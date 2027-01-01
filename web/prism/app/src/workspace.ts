@@ -29,18 +29,19 @@ import { KEYRING_LOCKED } from "../../shared/src/names.ts";
 import { tile } from "../../shared/src/tile.ts";
 
 const AUTOMATION: [place: Place, called: string] = [{ page: "automation" }, "Automation"];
+const PROGRAMS: [place: Place, called: string] = [{ page: "settings", section: "programs" }, "Settings, Programs"];
 const SERVERS: [place: Place, called: string] = [{ page: "settings", section: "servers" }, "Settings, Tool servers"];
 /** Where the form is that each call is sent from which a home may refuse once it was signed for, and what that page is called. */
 const FORMS: Record<string, [place: Place, called: string]> = {
-  "program.create": AUTOMATION,
-  "program.update": AUTOMATION,
+  "program.create": PROGRAMS,
+  "program.update": PROGRAMS,
   "webhook.create": AUTOMATION,
   "toolserver.create": SERVERS,
   "toolserver.update": SERVERS,
 };
 /** The place that a page is by the name a host has of it. */
 /** What is said on another page of a change that waits on the one that is `called` so. */
-const keptAt = (called: string): string => `Your change was not made. It is kept at the top of ${called}.`;
+const keptAt = (called: string): string => `Your change wasn’t made. It is kept at the top of ${called}.`;
 const placeOf = (page: PageName): Place => {
   const section = SECTIONS.find((name) => page === `settings.${name}`);
   return section ? { page: "settings", section } : { page: page as "thread" | "entries" | "automation" | "files" };
@@ -59,15 +60,15 @@ const STANDING: Record<Home["state"], string> = {
   locked: "Locked",
   key_locked: "Keyring locked",
   mismatch: "Not compatible",
-  signed_out: "Not let in",
+  signed_out: "Signed out",
 };
 
 /** Why nothing goes on: what the person at this computer does to end that, or what it means for what they see and send until it ends by itself. */
 const HELD_UP: Partial<Record<Home["state"], string>> = {
-  lost: "Your CYFR is out of reach. What you see is as it was. What is not here yet shows once it is back, and what you send waits until then.",
-  locked: "This computer is locked. Unlock it to go on.",
+  lost: "Your CYFR is out of reach. You see what was here last, and what you send waits until it is back.",
+  locked: "This computer is locked. Unlock it to continue.",
   key_locked: KEYRING_LOCKED,
-  signed_out: "This CYFR does not let this computer in. Press its name at the top, then “Your CYFRs”, to see why.",
+  signed_out: "This computer is signed out of this CYFR. Press its name at the top, then “Your CYFRs”, to see why.",
 };
 
 export function workspace(transport: Transport): void {
@@ -104,7 +105,7 @@ export function workspace(transport: Transport): void {
   /** Where *Threads* leads: back to that one, as long as its person sits there, and else to today's. */
   const back = (): Place => ({ page: "thread", ...(last !== undefined && threads.sits(last) && { thread: last }) });
   const kernel = new Kernel(transport, {
-    home(home, { bar, draft, page, thread, led, entry, signed, refused, restarted }) {
+    home(home, { bar, draft, page, thread, led, entry, signed, program, refused, restarted }) {
       if (bar !== undefined) {
         hasBar = bar;
         heads();
@@ -166,8 +167,10 @@ export function workspace(transport: Transport): void {
       }
       // What its person signed for, or did on a page of the kernel's, is done, or the home is back that was out of reach or began again: what the page shows may be of before.
       // Let in again, its person is where they were, on that page as it opens anew.
+      if (program !== undefined) added = program;
       if (live && isOut && people.me) letIn(at ?? first);
       else if (signed || (live && (!wasLive || restarted))) rereads();
+      goesOn();
       // A call that is handed back is said at the top of the page of the form it was sent from. Its person is taken there, unless they are there or typed something where they are: nothing of that is lost.
       const from = refused && FORMS[refused.op];
       if (!refused || !from) return;
@@ -186,7 +189,7 @@ export function workspace(transport: Transport): void {
       cardsWait = waiting;
       ways();
       if (isDone) returns();
-      const notice = waiting === 0 ? "CYFR has something open. Close it to go on here." : "Your CYFR is asking you something.";
+      const notice = waiting === 0 ? "CYFR has something open. Close it to continue here." : "A card from your CYFR is open.";
       asking.replaceChildren(notice, ...(waiting > 1 ? [el("div", { class: "waiting-count" }, ` ${waiting} cards waiting.`)] : []));
     },
   });
@@ -203,7 +206,7 @@ export function workspace(transport: Transport): void {
   // A press that led to another page is none on that one: what was pressed is gone with the page it was on.
   for (const used of ["input", "change", "click"]) main.addEventListener(used, ({ target }) => void (isUsed ||= main.contains(target as Node)));
   const people = new People(kernel);
-  const says = (error: unknown) => void (trouble.textContent = why(error, "That could not be done."));
+  const says = (error: unknown) => void (trouble.textContent = why(error, "That couldn’t be done."));
   const ground: Ground = {
     kernel,
     people,
@@ -212,7 +215,10 @@ export function workspace(transport: Transport): void {
       open: (url) => void kernel.openLink(url).catch(says),
       copy: (text) => void kernel.copy(text).catch(says),
     },
-    go: (place) => go(place, true),
+    go(place) {
+      go(place, true);
+      if (place.page === "thread" && place.begun) threadShown?.answers();
+    },
     get called() {
       return homeName.textContent ?? "";
     },
@@ -293,6 +299,16 @@ export function workspace(transport: Transport): void {
     void threads.read();
   }
 
+  /** The program that was signed for on the page that is shown, or that is about to be. */
+  let added: string | undefined;
+  /** Has the page go on with the program that was added from there, once. */
+  function goesOn(): void {
+    if (added === undefined || !people.me || !shown) return;
+    const program = added;
+    added = undefined;
+    shown.added?.(program);
+  }
+
   function go(place: Place, focus = false): void {
     shown?.end?.();
     threadShown = threadHere = openedOn = broughtTo = undefined;
@@ -323,7 +339,7 @@ export function workspace(transport: Transport): void {
     if (at.page === "thread") return void shown.anew?.();
     const [focused, top, tall] = [document.activeElement, main.scrollTop, shown.element.offsetHeight];
     if (isUsed || (focused !== main && main.contains(focused))) {
-      if (!shown.anew?.()) trouble.textContent = "This page may still show what was there before. Open it again to see what is there now.";
+      if (!shown.anew?.()) trouble.textContent = "This page may be out of date. Open it again to see it as it is now.";
       return;
     }
     go(at);
@@ -367,7 +383,7 @@ export function workspace(transport: Transport): void {
       case "files":
         return files(ground, place.path, place.puts);
       case "settings":
-        return settings(ground, place.section);
+        return settings(ground, place.section, place.keys);
     }
   }
 
@@ -421,7 +437,7 @@ export function workspace(transport: Transport): void {
       "nav",
       { class: "tools", "aria-label": "Tools" },
       button("Add a credential", () => void kernel.form("secret_form").catch(says)),
-      button("Pair a chat", () => void kernel.form("pair_form").catch(says)),
+      button("Connect a chat", () => void kernel.form("pair_form").catch(says)),
     );
     made.element.append(tools);
     return made;
@@ -561,7 +577,7 @@ export function workspace(transport: Transport): void {
     try {
       await people.know();
     } catch (error) {
-      main.replaceChildren(el("p", { class: "trouble", role: "alert" }, why(error, "Your CYFR did not say who you are here, so nothing is shown yet.")), button("Try again", () => void begin()));
+      main.replaceChildren(el("p", { class: "trouble", role: "alert" }, why(error, "Your CYFR didn’t say who you are here, so nothing is shown yet.")), button("Try again", () => void begin()));
       return;
     } finally {
       beginning = false;
@@ -569,6 +585,7 @@ export function workspace(transport: Transport): void {
     // Put out again while that was read, nothing is opened.
     if (isOut && !live) return;
     letIn(first);
+    goesOn();
     threads.follow();
     // What each of the crew wears is read once: until then, and where that fails, a face is by its name.
     void dressed(kernel).catch(() => {});

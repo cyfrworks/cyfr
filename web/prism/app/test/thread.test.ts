@@ -77,12 +77,12 @@ test("a reader that fell behind reads the thread anew, and one who lost their se
   kernel.says(SHARED, message("m2", "new", { person: "usr_2" }), 900);
   assert.deepEqual(bodies(thread.state), [[900, false, "new"]]);
   kernel.reading.get(SHARED)?.end("revoked");
-  assert.equal(thread.state.trouble, "You may read this thread no more. Ask someone who can to let you in again.");
+  assert.equal(thread.state.trouble, "You can no longer read this thread. Ask someone who can to give you access again.");
   // That one does not open is no word of whether they sit there.
   for (const one of [SHARED, OWN]) {
     const again = new Thread(kernel.as, () => {}, one, ME);
     kernel.reading.get(one)?.end("refused");
-    assert.deepEqual([again.state.trouble, again.state.isOver], ["This thread cannot be read just now. Open it again in a moment.", undefined]);
+    assert.deepEqual([again.state.trouble, again.state.isOver], ["This thread can’t be read just now. Open it again in a moment.", undefined]);
   }
 });
 

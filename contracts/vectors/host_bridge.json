@@ -43,6 +43,7 @@
     {"why": "a section of the settings, chats", "msg": {"t": "page", "page": "settings.chats"}},
     {"why": "a section of the settings, devices", "msg": {"t": "page", "page": "settings.devices"}},
     {"why": "a section of the settings, aqua", "msg": {"t": "page", "page": "settings.aqua"}},
+    {"why": "a section of the settings, programs", "msg": {"t": "page", "page": "settings.programs"}},
     {"why": "a section of the settings, servers", "msg": {"t": "page", "page": "settings.servers"}},
     {"why": "a section of the settings, registries", "msg": {"t": "page", "page": "settings.registries"}},
     {"why": "a section of the settings, usage", "msg": {"t": "page", "page": "settings.usage"}},

@@ -131,7 +131,7 @@ export const POSTER_EDGE = 2048;
 const POSTER_PARTS = [1, 1 / 2, 1 / 4, 1 / 8];
 
 /** What is said of what is drawn too slowly, over its last picture: of this computer as it is, and nothing of what it has. */
-export const TOO_SLOW = "This computer draws it too slowly, so this is a still picture.";
+export const TOO_SLOW = "This computer draws this too slowly, so you see a still picture.";
 
 const loadStage: StageLoad = async (canvas, extensions, isWanted) => {
   const { Stage } = await import("./stage3d.ts");
@@ -518,7 +518,7 @@ export class Viewports {
   /** A scene is not drawn at all: what it held is let go, and why is said in its place. */
   #refuse(scene: NodeId, shown: Shown, why: string): void {
     this.#release(scene, shown);
-    shown.why = `This scene is not drawn: ${why}`;
+    shown.why = `This scene isn’t drawn: ${why}`;
     this.#unposter(shown);
   }
 
@@ -532,7 +532,7 @@ export class Viewports {
     const shown = this.#shown.get(scene) as Shown;
     // It is not tried again as it is. A making of it that is under way began from a later document, and begins again with the others.
     shown.failed = shown.making === shown.drawn?.making;
-    this.#refuse(scene, shown, "something in it could not be drawn.");
+    this.#refuse(scene, shown, "something in it couldn’t be drawn.");
     // There is nothing to look at from another place, and nothing for its words to stand by.
     shown.views.replaceChildren();
     shown.words.replaceChildren();
@@ -687,7 +687,7 @@ export class Viewports {
     const stage = await this.#load();
     if (stale()) return;
     if (!stage) {
-      shown.why = "3D cannot be drawn on this screen.";
+      shown.why = "3D can’t be drawn on this screen.";
       return this.#says(shown);
     }
     if (store.away) {
@@ -760,7 +760,7 @@ export class Viewports {
       } catch (error) {
         if (stale()) return;
         if (assetInterrupted(error)) shown.retry = true;
-        for (const other of models) blobOf(other.node) === blob && skipped.set(other.node, "Its file could not be read from your CYFR.");
+        for (const other of models) blobOf(other.node) === blob && skipped.set(other.node, "Its file couldn’t be read from your CYFR.");
       }
     }
     const pictures = new Map<Blob, Picture>();
@@ -842,7 +842,7 @@ export class Viewports {
       });
       // What was kept is the scene's, and whatever ended the making since has let go of it with the scene.
       if (came === "stale" || stale()) return;
-      if (came !== "kept") for (const node of users) skipped.set(node.node, came === "full" ? "There is no room left for it on this screen." : "It could not be made ready to draw.");
+      if (came !== "kept") for (const node of users) skipped.set(node.node, came === "full" ? "There is no room left for it on this screen." : "It couldn’t be made ready to draw.");
     }
     for (const [blob, read] of pictures) {
       const came = await made(`texture:${blob}`, read.charge * uploads(blob), () => stage.picture(read, calls.signal), (laid) => void shown.textures.set(blob, { laid, charge: read.charge }));
@@ -867,7 +867,7 @@ export class Viewports {
       });
     } catch {
       // Whatever of it was made is let go of, and its place says so.
-      return refuse("it could not be put together.");
+      return refuse("it couldn’t be put together.");
     }
     settles();
     // What is on the screen now is this: the document at this revision, with these nodes in it.
@@ -877,18 +877,18 @@ export class Viewports {
 
     // What is said beside the scene is said of what it holds now, each time it is made: what it draws without stays said.
     const missing = [...fit.textures].filter(([blob]) => shown.refused.has(blob) || interrupted.has(blob));
-    const notes = [...fit.notes, ...missing.flatMap(([blob, { assets }]) => assets.map((asset) => `A material's picture is not drawn: ${shown.refused.get(blob) ?? `${asset} could not be read.`}`))];
+    const notes = [...fit.notes, ...missing.flatMap(([blob, { assets }]) => assets.map((asset) => `A material's picture isn’t drawn: ${shown.refused.get(blob) ?? `${asset} couldn’t be read.`}`))];
     for (const node of drawn) {
       const ready = shown.models.get(blobOf(node.node) as Blob);
       if (!ready || skipped.has(node.node)) continue;
       const called = among(node.name, "A model");
       notes.push(...ready.model.missing.map((why) => `${called}: ${why}`));
       // An avatar is drawn as its file stands where nothing plays it.
-      if ((ready.file.json.extensionsUsed ?? []).some((name) => name === "VRM" || name.startsWith("VRMC_")) && !shown.seen.played.includes(node.node)) notes.push(`${called} stands at rest: its faces, its gaze and its springs are not drawn on this screen.`);
-      if (node.stale) notes.push(`${called} is being made anew. This is its last result.`);
+      if ((ready.file.json.extensionsUsed ?? []).some((name) => name === "VRM" || name.startsWith("VRMC_")) && !shown.seen.played.includes(node.node)) notes.push(`${called} is shown at rest: its expressions, gaze and springs aren’t drawn on this screen.`);
+      if (node.stale) notes.push(`${called} is being made again. This is its last result.`);
     }
     delete shown.why;
-    shown.notes = [...[...skipped].map(([node, why]) => `${among(store.view(node)?.name, node)} is not drawn: ${why}`), ...new Set(notes)].join(" ");
+    shown.notes = [...[...skipped].map(([node, why]) => `${among(store.view(node)?.name, node)} isn’t drawn: ${why}`), ...new Set(notes)].join(" ");
     this.#says(shown);
     shown.views.replaceChildren(...[{ name: "Everything", look: "whole" as const }, ...shown.seen.bookmarks].map(({ name, look }) => button(name, () => this.look(scene, look))));
     shown.words.replaceChildren(...shown.seen.labels.map(({ says }) => el("div", { class: "cv-word" }, says)));

@@ -155,7 +155,7 @@ async function main(browser) {
       return;
     }
     const place = await formOf(app(page), "Choose where a namespace comes from");
-    await fills(place, { Namespace: "proof", Registry: REGISTRY, "Public key that has to have signed it, if any": signer });
+    await fills(place, { Namespace: "proof", Registry: REGISTRY, "Signing key (public), if its entries must be signed": signer });
     if (pictured) await pictures(page, pictured);
     await presses(place, "Choose where a namespace comes from");
     // The form closes once the home has it: a namespace that was held to another key reads the same before and after.
@@ -298,12 +298,12 @@ async function main(browser) {
   await signature.waitFor({ timeout: 30_000 });
   const lines = (await app(page).locator(".code pre").innerText()).trim();
   // It says where the tool comes from and how its key is made, for whoever has neither.
-  assert.match(await app(page).locator(".signing").innerText(), /cosign comes from sigstore\.dev, and cosign generate-key-pair makes cosign\.key, and cosign\.pub for whoever holds this namespace to it\./);
+  assert.match(await app(page).locator(".signing").innerText(), /cosign comes from sigstore\.dev, and cosign generate-key-pair makes cosign\.key, and cosign\.pub, the signing key you give the namespace in Settings → Registries\./);
   await pictures(page, "signing-step");
   const { bundle } = await ask({ op: "sign", lines });
   await signature.fill(bundle);
   const sealed = await publishes("signed");
-  assert.match(sealed.says, /as sha256:[0-9a-f]{64}, with what you pasted as its signature, which is checked before anything is sent\./);
+  assert.match(sealed.says, /as sha256:[0-9a-f]{64}, with the signature you pasted, which is checked before anything is sent\./);
   assert.ok(sealed.shown.includes("Signed yes"), sealed.shown);
   assert.equal(sealed.ended[0], "Published, signed");
   assert.equal(await released("openai", versionOf(sealed)), /as (sha256:[0-9a-f]{64})/.exec(sealed.says)[1]);

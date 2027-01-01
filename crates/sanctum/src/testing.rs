@@ -97,8 +97,8 @@ pub use threads::{
 
 pub use cards::{
     Shown, allows_once, answers_kept, attached, chat_of, chats_of, disclosed, ends_at, enters_anew,
-    gives_more, gives_to, holds_back, lets, lets_in, makes, may_do, places, renames, renews,
-    revokes, stood,
+    gives_more, gives_to, holds_back, lasts_until, lets, lets_in, makes, may_do, places, renames,
+    renews, revokes, stood,
 };
 pub use conformance::{
     CODE, Decision, Made, card_stands, card_state, decisions, last_decision, lodger, stands,
@@ -882,6 +882,7 @@ fn attachable(
             oauth: None,
         },
         envelope: Envelope("test".to_owned()),
+        ends_by: None,
     }
 }
 
@@ -1678,7 +1679,7 @@ impl Definitions for Nothing {
         _operation: &OpName,
         _args: &str,
         _lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
-        _fits: &dyn Fn(&Definition) -> Result<(), Refusal>,
+        _fits: &dyn Fn(&Definition) -> Result<Vec<String>, Refusal>,
     ) -> Result<Defining, Refusal> {
         Ok(Defining::default())
     }
@@ -2042,6 +2043,7 @@ pub mod custody {
                 bound: Digest::of(b"as it stands"),
                 binding: (*held.binding).clone(),
                 envelope: held.envelope.clone(),
+                ends_by: None,
             })),
             lent: None,
             disclosure: None,
@@ -2076,6 +2078,7 @@ pub mod custody {
             bound: Digest::of(b"as it stands"),
             binding: (*held.binding).clone(),
             envelope: held.envelope.clone(),
+            ends_by: None,
         };
         let leave = Disclosure::unrecorded(shown, field.to_owned(), reader.clone());
         Allowed {

@@ -13,7 +13,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use arca::{AthanorGrant, Lane, ReserveState, Store, Tx, WriteTx};
+use arca::{AthanorGrant, Lane, ReserveState, Store, Tx, WallTime, WriteTx};
 use icu_normalizer::ComposingNormalizerBorrowed;
 use icu_properties::CodePointMapData;
 use icu_properties::props::GeneralCategory;
@@ -571,7 +571,26 @@ impl Allowed {
             revision: binding.revision,
         })
     }
+
+    /// How long what it goes with may take from `now` on, in milliseconds, where
+    /// that may be `most`: no longer than its account's token lasts, if that could
+    /// not be renewed.
+    pub fn lasts(&self, most: u64, now: WallTime) -> Result<u64, Refusal> {
+        let ends_by = self.credential.as_ref().and_then(|held| held.ends_by);
+        let Some(ends_by) = ends_by else {
+            return Ok(most);
+        };
+        let left = ends_by.saturating_sub(now.0);
+        (left > 0).then_some(left.min(most)).ok_or(RAN_OUT)
+    }
 }
+
+/// An account's token that could not be renewed ended before it was sent.
+const RAN_OUT: Refusal = Refusal::new(
+    Class::Stale,
+    Reason::new("account_ran_out"),
+    "The account's sign-in ran out before this was sent. Try again.",
+);
 
 /// A credential as it was last entered or narrowed: one that was since is
 /// another.
@@ -589,6 +608,9 @@ pub(crate) struct Attachable {
     pub(crate) bound: Digest,
     pub(crate) binding: Binding,
     pub(crate) envelope: Envelope,
+    /// When whatever it goes with has to be over: its account's token ends then,
+    /// and was not renewed. None where nothing holds it to a time.
+    pub(crate) ends_by: Option<u64>,
 }
 
 /// One field of a credential that one recipient may be shown. Whoever holds
@@ -763,6 +785,28 @@ pub struct ProgramKey {
     pub url: String,
     /// Where in a request the provider reads it.
     pub placement: Placement,
+    /// What the program asks there.
+    pub asks: &'static [ProviderAsk],
+}
+
+/// One kind of request that a program makes of a provider: by this method, at this
+/// path past the provider's base address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProviderAsk {
+    pub method: Method,
+    pub path: &'static str,
+}
+
+impl ProviderAsk {
+    /// Whether a request by `method` to `path`, past that address, is one of this
+    /// kind. What is read is read by itself too, below its path. Read where it is
+    /// posted to, a path may list what was asked with the same account before.
+    pub fn is(&self, method: Method, path: &str) -> bool {
+        let past = path
+            .strip_prefix(self.path)
+            .filter(|_| method == self.method);
+        past.is_some_and(|past| past.is_empty() || method == Method::Get && past.starts_with('/'))
+    }
 }
 
 /// Which one, and never where it goes.
@@ -834,6 +878,13 @@ impl Defined<'_> {
             Self::ToolServer(name) => format!("{}:{name}", self.family()),
             Self::Program(server) => format!("{}:{server}", self.family()),
         }
+    }
+
+    /// What a program is known as that an answer names by `word`, or none for another
+    /// thing.
+    pub(crate) fn program_of(word: &str) -> Option<&str> {
+        let (family, server) = word.split_once(':')?;
+        (family == Defined::Program("").family()).then_some(server)
     }
 
     /// Who asks by such an answer: this at the definition `digest`, and no
@@ -1252,18 +1303,20 @@ impl Cards {
         Ok(row.is_some_and(|row| deck::waits(&row) && !deck::late(&row, tx.now().0)))
     }
 
-    /// Fails where what `allowed` attaches may be attached no more. The
-    /// credential ended, or waits for its person: it is not found. Its person
-    /// entered, authorized or narrowed it since: that is another one, and this
-    /// is stale. Or it is somebody else's, and the share it was allowed by
-    /// ended, is with others by now, or lost either of its two seats: that is
-    /// not found either, and no other share is taken for it.
+    /// `allowed` as it is handed over now, or why what it attaches may be
+    /// attached no more. The credential ended, or waits for its person: it is
+    /// not found. Its person entered, authorized or narrowed it since, or its
+    /// provider lets it do something else: that is another one, and this is
+    /// stale. Or it is somebody else's, and the share it was allowed by ended,
+    /// is with others by now, or lost either of its two seats: that is not found
+    /// either, and no other share is taken for it. An account that another call
+    /// renewed meanwhile, as the same, goes out with what it was renewed to.
     ///
     /// Whoever sends a request asks this in the transaction that writes down
     /// that it is sent: what was allowed may be over since, and from there on
     /// nobody takes it back. A use of a share was counted as it was allowed,
     /// and is not counted here.
-    pub fn stands(&self, tx: &WriteTx<'_>, allowed: &Allowed) -> Result<(), Refusal> {
+    pub fn stands(&self, tx: &WriteTx<'_>, allowed: Allowed) -> Result<Allowed, Refusal> {
         let judge = &self.core.judge;
         judge.stands_still(&self.core, tx, allowed)
     }
@@ -1693,10 +1746,13 @@ pub(crate) trait Asking: Send + Sync {
         is_watched: bool,
     ) -> Result<Checked, Refusal>;
 
-    /// Whether what `allowed` attaches may be attached still
-    /// (`Cards::stands`).
-    fn stands_still(&self, core: &Core, tx: &WriteTx<'_>, allowed: &Allowed)
-    -> Result<(), Refusal>;
+    /// What `allowed` attaches, if it may be attached still (`Cards::stands`).
+    fn stands_still(
+        &self,
+        core: &Core,
+        tx: &WriteTx<'_>,
+        allowed: Allowed,
+    ) -> Result<Allowed, Refusal>;
 
     /// Leaves a card nobody watches for its person (`Cards::leave`).
     fn leave(&self, core: &Core, tx: &WriteTx<'_>, card: CardId) -> Result<(), Refusal>;
@@ -1744,13 +1800,14 @@ pub(crate) trait Asking: Send + Sync {
     ) -> Result<(), Refusal>;
 
     /// Fails unless a tool server or a program may be given every credential
-    /// that it names (`Cards::define`).
+    /// that it names (`Cards::define`). Answers what each of a program's keys is for
+    /// that is not for all that it asks with it.
     fn fits(
         &self,
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
         definition: &Definition,
-    ) -> Result<(), Refusal>;
+    ) -> Result<Vec<String>, Refusal>;
 
     /// The credentials a tool server or a program was signed for with and is
     /// not given any more.
@@ -1870,8 +1927,8 @@ impl Asking for Live {
         &self,
         core: &Core,
         tx: &WriteTx<'_>,
-        allowed: &Allowed,
-    ) -> Result<(), Refusal> {
+        allowed: Allowed,
+    ) -> Result<Allowed, Refusal> {
         deck::stands(core, tx, allowed)
     }
 
@@ -1927,8 +1984,9 @@ impl Asking for Live {
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
         definition: &Definition,
-    ) -> Result<(), Refusal> {
-        deck::given_to(rows, athanor, definition).map(drop)
+    ) -> Result<Vec<String>, Refusal> {
+        let given = deck::given_to(rows, athanor, definition)?.into_iter();
+        Ok(given.filter_map(deck::Given::in_part).collect())
     }
 
     fn lost(

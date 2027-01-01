@@ -56,7 +56,7 @@ export type ToHost =
 /** The application's pages, each by its name. A host holds the one its person is on, and never anything of what the page shows. */
 export const PAGES = [
   "thread", "entries", "automation", "files",
-  "settings.appearance", "settings.credentials", "settings.shares", "settings.chats", "settings.devices", "settings.aqua", "settings.servers", "settings.registries", "settings.usage", "settings.people", "settings.home",
+  "settings.appearance", "settings.credentials", "settings.shares", "settings.chats", "settings.devices", "settings.aqua", "settings.programs", "settings.servers", "settings.registries", "settings.usage", "settings.people", "settings.home",
 ] as const;
 export type Page = (typeof PAGES)[number];
 /** Where in the application its person is: on which page, and in which thread. */
@@ -88,20 +88,20 @@ export type FromHost =
 /** What a host refuses by itself: the class of each reason, and its words. */
 const FAULTS = {
   kernel_only: ["forbidden", "Only CYFR itself does that."],
-  use_asset: ["invalid_argument", "A picture or a model is asked for as one."],
-  malformed: ["invalid_argument", "That is not what this may be."],
-  unsendable: ["invalid_argument", "That does not fit in a request."],
-  number_reused: ["invalid_argument", "That number was used before."],
-  epoch_over: ["stale", "The session this was asked in is over."],
-  too_large: ["invalid_argument", "That is more than this page takes at once."],
+  use_asset: ["invalid_argument", "That picture or 3D model couldn’t be loaded."],
+  malformed: ["invalid_argument", "That request isn’t valid."],
+  unsendable: ["invalid_argument", "That can’t be sent."],
+  number_reused: ["invalid_argument", "That request was sent twice."],
+  epoch_over: ["stale", "This page has started over since that was asked. Try again."],
+  too_large: ["invalid_argument", "That is too large to send."],
   busy: ["rate_limited", "Too much at once. Try again in a moment."],
-  card_open: ["conflict", "Answer what your CYFR asks you first."],
-  form_open: ["conflict", "Finish what is open first."],
-  question_open: ["conflict", "Answer what the bar at the top asks you first."],
-  not_granted: ["forbidden", "You cannot see this just now."],
-  asset_corrupt: ["corrupt", "This file did not arrive as it should be."],
-  catalog_mismatch: ["unavailable", "This page and your CYFR do not match. Reload it."],
-  uncertain: ["uncertain", "Your CYFR's answer was lost: this may or may not have been done."],
+  card_open: ["conflict", "Answer the card first."],
+  form_open: ["conflict", "Finish the page that is open first."],
+  question_open: ["conflict", "Answer the bar at the top first."],
+  not_granted: ["forbidden", "You can’t see this right now."],
+  asset_corrupt: ["corrupt", "This file arrived damaged."],
+  catalog_mismatch: ["unavailable", "This page doesn’t match your CYFR. Reload it."],
+  uncertain: ["uncertain", "Your CYFR’s answer was lost, so this may or may not have been done."],
 } as const;
 export type Fault = keyof typeof FAULTS;
 export const faults = () => Object.keys(FAULTS) as Fault[];

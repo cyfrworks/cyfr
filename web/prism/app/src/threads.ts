@@ -25,7 +25,7 @@ export const dayIn = (thread: string): number => Math.floor(givenAt(thread) / DA
 export const dateOf = (of: number): string => new Date(of * DAY_MS).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" });
 /** Whether it is known who answers in the thread that is open: it is, it is being asked, or it could not be found out, and why. */
 export type Answers = "known" | "asked" | { unknown: string };
-const NONE_OF_THEIRS: Answers = { unknown: "This thread is not among yours." };
+const NONE_OF_THEIRS: Answers = { unknown: "This thread isn’t one of yours." };
 /** How a thread stands, as its home last said. What was not said of it is left out. */
 export interface Stands {
   /** One of the person's own, as the home lists it. */
@@ -191,7 +191,7 @@ export class Threads {
   #isNew = false;
   /** Whether those that were put away are listed, in place of those that are not. */
   #archived = false;
-  readonly #put = button("Show those put away", () => {
+  readonly #put = button("Show archived", () => {
     this.#turn(!this.#archived);
     void this.read();
   }, { class: "thread-history" });
@@ -357,7 +357,7 @@ export class Threads {
       if (now) this.#says(thread, own(now), asked);
     } catch (error) {
       if (looking !== this.#looking || isKnown) return;
-      this.#answers = { unknown: why(error, "Your threads could not be read.") };
+      this.#answers = { unknown: why(error, "Your threads couldn’t be read.") };
     }
     this.#changed();
   }
@@ -492,7 +492,7 @@ export class Threads {
       if (!this.#archived) [this.#isWhole, this.#isNew] = [this.#next === undefined, this.#own.length === 0];
       // The list may say it of the open one, or be the newer: one that is waited for, or could not be read, is looked for from here.
       if (this.#answers !== "known") void this.look();
-    }, "Your own threads could not be read.", () => this.#readOwn(on));
+    }, "Your own threads couldn’t be read.", () => this.#readOwn(on));
   }
 
   #readShared(): Promise<void> {
@@ -503,14 +503,14 @@ export class Threads {
         this.#over.delete(id);
       }
       [this.#sits, this.#sitsOf] = [[...sits.keys()], asked];
-    }, "The threads you share could not be read.", () => this.#readShared());
+    }, "The threads you share couldn’t be read.", () => this.#readShared());
   }
 
   #readUnread(): Promise<void> {
     return this.#part("unread", this.#allUnread(), (unread) => {
       this.#unread = new Map(unread.map((news) => [news.thread, news]));
       for (const thread of this.#unread.keys()) this.#tell(thread);
-    }, "What is unread could not be read.", () => this.#readUnread());
+    }, "What is unread couldn’t be read.", () => this.#readUnread());
   }
 
   async #allUnread(): Promise<Unread[]> {
@@ -728,7 +728,7 @@ export class Threads {
     // What is unread in a thread that is not shown is said at the way to it: further down, or among the others.
     const hidden = [...this.#unread.values()].filter(({ thread }) => this.#isNews(thread) && thread !== today && !own.some(({ id }) => id === thread) && !sits.includes(thread));
     if (more) this.#marks(more, hidden.some(({ archived }) => archived === this.#archived));
-    const shows = this.#archived ? "Show those in use" : "Show those put away";
+    const shows = this.#archived ? "Show active" : "Show archived";
     this.#put.replaceChildren(symbol("stored"), shows);
     this.#put.setAttribute("title", shows);
     this.#marks(this.#put, hidden.some(({ archived }) => archived !== this.#archived));
@@ -788,10 +788,10 @@ export class Threads {
     };
     // While the list is read anew nobody counts as chosen, and whoever was does once it is whole.
     members.watch(faces);
-    const others = new Choices("Nobody else is here yet.", { ofPeople: true });
-    const [one, several] = [picker("With whom", others), pickers("People to seat", others)];
-    const titleField = el("label", {}, el("span", {}, "Title"), title, el("small", {}, "It needs one. You can change it later."));
-    const adds = button("Add one to your crew", () => go({ page: "settings", section: "aqua" }));
+    const others = new Choices("Nobody else is on this CYFR yet.", { ofPeople: true });
+    const [one, several] = [picker("With whom", others), pickers("People to add", others)];
+    const titleField = el("label", {}, el("span", {}, "Title"), title, el("small", {}, "You can change it later."));
+    const adds = button("Add to your crew", () => go({ page: "settings", section: "aqua" }));
     members.watch(() => void (adds.hidden = members.state !== "whole" || members.now.length > 0));
     adds.hidden = true;
     const crewField = el("div", { class: "filling", hidden: "" }, el("label", {}, el("span", {}, "Which of your crew"), el("span", { class: "faced" }, facing, crew.element)), adds);
@@ -815,7 +815,7 @@ export class Threads {
       const open = (thread: string, fresh?: true) => {
         if (edits !== edited) return;
         empties();
-        opens({ page: "thread", thread, ...(fresh && { fresh }) });
+        opens({ page: "thread", thread, begun: true, ...(fresh && { fresh }) });
       };
       const [whom, member] = [one.read(), crew.read()];
       const chosen = kind.value === "pair" ? one : kind.value === "crew" ? crew : undefined;
@@ -841,14 +841,19 @@ export class Threads {
         return open(created.thread, true);
       } catch (error) {
         // Of what was taken away since, as this computer was let in no more, nothing is said.
-        if (emptied === was) trouble.textContent = why(error, "That thread could not be begun.");
+        if (emptied === was) trouble.textContent = why(error, "That thread couldn’t be started.");
       } finally {
         begin.disabled = false;
       }
     });
     begin.classList.add("primary");
+    title.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      if (!event.repeat) begin.click();
+    });
     const folded = floating(el("details", { class: "form new-thread" },
-      el("summary", { title: "Begin a thread" }, symbol("plus"), "Begin a thread"),
+      el("summary", { title: "New thread" }, symbol("plus"), "New thread"),
       el("div", { class: "form-panel", tabindex: "-1" }, el("label", {}, el("span", {}, "Thread type"), kind), titleField, crewField, oneField, severalField, trouble, begin),
     ));
     offersPeople(this.#ground, others, folded);

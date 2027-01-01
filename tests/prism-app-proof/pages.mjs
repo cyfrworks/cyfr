@@ -26,7 +26,7 @@ export const SAYS = {
   /** What that one's line of the menu says after its name. */
   isNew: " · New",
   signIn: "Sign in to CYFR",
-  browser: "Go on in your browser",
+  browser: "Continue in your browser",
   /** Whose account it is: by its name, and by the end of what it is known by. */
   signedIn: (name) => new RegExp(`Signed in as @${name} \\(…[0-9a-f]{8}\\)`),
   first: "Add a CYFR",
@@ -55,7 +55,7 @@ export const SAYS = {
   signedInAgain: "You’re signed in.",
   // An update.
   update: "Update to CYFR ",
-  notTaken: "The download wasn’t CYFR’s: it was not signed as this version. Nothing was changed.",
+  notTaken: "The download wasn’t CYFR’s: it wasn’t signed as this version. Nothing was changed.",
   install: "Install CYFR ",
   updated: (version) => `CYFR is now ${version}`,
 };
@@ -141,7 +141,7 @@ export function pages(desk) {
 
     /** Begins the thread `title`, and is in it. */
     async begins(title) {
-      await desk.presses("summary", "Begin a thread");
+      await desk.presses("summary", "New thread");
       await desk.types("entry", "Title", title);
       await presses("New thread");
       await app.isIn(title);

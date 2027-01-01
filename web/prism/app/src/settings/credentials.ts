@@ -6,21 +6,26 @@
 // only what it is called and where it may go.
 
 import { button, el } from "../dom.ts";
-import type { Entry, EntryKind, Listed } from "../gen/vault.ts";
+import type { Entry, EntryKind, EntryState, Listed } from "../gen/vault.ts";
 import { Choices, type Ground, type Listing, Missing, type Page, asks, fills, part, row } from "../parts.ts";
 import { nothingYet } from "../nothing.ts";
 import { type Choice, lendable, quoted } from "../../../shared/src/names.ts";
 import { misdirected } from "../../../shared/src/destinations.ts";
 import { byLines, byWords } from "../../../shared/src/lists.ts";
 
-const HOSTS = "The servers this secret may go to, by name. *.example.com is every name under example.com, so api.example.com stays allowed for as long as that is here.";
-const PATHS = "Where on those servers it may go. /v1 is /v1 itself and all under it, such as /v1/chat, and not /v10. With none named it may go anywhere on them, so the last one cannot be taken away here.";
+const HOSTS = "You can only remove hosts here. *.example.com covers every name under example.com, so api.example.com stays allowed for as long as that is here.";
+const PATHS = "You can only remove paths here, and one has to stay. /v1 covers /v1 and everything under it, such as /v1/chat, and not /v10.";
 
 /** Whether CYFR picks one of several such credentials by itself, so that one of them can be used first: any other is named by what uses it. */
 const isPicked = ({ kind, provider }: { kind: string; provider?: string | undefined }) => ["api_key", "oauth", "oauth_client"].includes(kind) || (kind === "bundle" && !!provider);
 
 /** What gives a credential of `kind` something else to hold, and another place in a request, is called. */
 const replaces = (kind: string) => (kind === "oauth" ? "Connect again" : "Replace");
+
+/** What each kind of credential is called. */
+const KINDS = { api_key: "API key", oauth: "Account", oauth_client: "Provider client", bundle: "Bundle of secrets", registry: "Registry login", chat: "Chat bot token", signing: "Signing secret" } as const satisfies Record<EntryKind, string>;
+/** How a credential that is not in use stands, in words. */
+const STATES = { suspended: "Suspended", revoked: "Ended" } as const satisfies Record<Exclude<EntryState, "live">, string>;
 
 /** The kinds that go in requests, each in the one place it says. */
 const PLACED = ["api_key", "oauth", "registry", "chat"];
@@ -50,7 +55,7 @@ export function fitting(all: readonly Listed[], fits: (one: Listed) => boolean, 
   const does = (one: Listed) => one.state === "live" && fits(one);
   const these = all.filter((one) => does(one) || one.entry === stood);
   const names = new Map(lendable(these.map(({ entry, name }) => [entry, name])));
-  return these.map((one): Choice => [one.entry, does(one) ? [names.get(one.entry), goes(one)].filter(Boolean).join(", ") : `${names.get(one.entry)}, which cannot be used here`]);
+  return these.map((one): Choice => [one.entry, does(one) ? [names.get(one.entry), goes(one)].filter(Boolean).join(", ") : `${names.get(one.entry)}, which can’t be used here`]);
 }
 
 /** Whether one that goes to `hosts` may go to `host`: to each by its name, and to every name under one that begins with `*.`. */
@@ -68,32 +73,44 @@ function placeOf(address: string): { scheme: string; host: string; port: number;
 }
 export const hostOf = (address: string): string | undefined => placeOf(address)?.host;
 
-/** What is asked with a credential: at `url`, by each of `methods`, and all of it below `path` of that address, where it has to go there for certain. */
+/** One kind of request: its method, and its path past the address it is asked at. */
+export type Request = readonly [method: string, past: string];
+/** What is asked with a credential: at `url`, by each of `methods`, and all of it below `path` of that address, where it has to go there for certain. Of `oneOf` it has to go to one at least. */
 export interface Asked {
   url: string;
   methods: readonly string[];
   path?: string;
+  oneOf?: readonly Request[];
   /** Where in a request it is read. */
   as: string;
 }
 /** Said beside one that was chosen and could not be looked into. */
-export const UNREAD = "Where this one may go could not be read, so your CYFR says it once this is sent. Choose it again to look once more.";
+export const UNREAD = "Where this one may be sent couldn’t be read. Your CYFR checks it when you send this.";
 
 /** Why the credential `is` cannot be used for what is `asked`, or nothing where it can: its home says the same once it is sent. */
-export function misfit({ name: named, destination, placement }: Entry, { url, methods, path, as }: Asked): string | undefined {
+export function misfit({ name: named, destination, placement }: Entry, { url, methods, path, oneOf, as }: Asked): string | undefined {
   const to = placeOf(url);
   if (!to || !destination) return undefined;
   const name = quoted(named);
   const { scheme, port, hosts, paths } = destination;
-  const instead = "Choose another, or store one that does under Settings, Credentials.";
-  if (!goesTo(hosts, to.host)) return `${name} does not go to ${to.host}. ${instead}`;
-  if (scheme !== to.scheme || port !== to.port) return `${name} goes to ${scheme} at port ${port}, and this address is ${to.scheme} at port ${to.port}. ${instead}`;
-  if (!methods.every((method) => (destination.methods as string[]).includes(method))) return `${name} goes with ${destination.methods.join(", ")}, and this is asked with ${methods.join(" and ")}. ${instead}`;
-  if (placement !== as) return `${name} is sent ${placement ? `as ${placement}` : "nowhere"}, and this is read as ${as}. ${instead}`;
-  if (path === undefined || paths.length === 0) return undefined;
-  const below = `${to.path.replace(/\/$/, "")}${path}`;
+  const instead = "Choose another, or add one that fits under Settings → Credentials.";
+  if (!goesTo(hosts, to.host)) return `${name} may not be sent to ${to.host}. ${instead}`;
+  if (scheme !== to.scheme || port !== to.port) return `${name} is for ${scheme} at port ${port}, and this address is ${to.scheme} at port ${to.port}. ${instead}`;
+  if (!methods.every((method) => (destination.methods as string[]).includes(method))) return `${name} is sent with ${destination.methods.join(", ")}, and this uses ${methods.join(" and ")}. ${instead}`;
+  if (placement !== as) return `${name} is sent ${placement ? `as ${placement}` : "nowhere"}, and this needs it as ${as}. ${instead}`;
+  if (paths.length === 0) return undefined;
+  const base = to.path.replace(/\/$/, "");
+  if (oneOf) {
+    const there = oneOf.filter(([, past]) => paths.some((of) => `${base}${past}/`.startsWith(`${of.replace(/\/$/, "")}/`)));
+    if (there.some(([method]) => (destination.methods as string[]).includes(method))) return undefined;
+    // What is asked along its paths is asked by other methods than it is sent with.
+    if (there.length > 0) return `${name} is sent with ${destination.methods.join(", ")}, and this uses ${[...new Set(there.map(([method]) => method))].join(" and ")}. ${instead}`;
+    return `${name} may only be sent to ${paths.join(", ")}, and a program asks ${to.host} at ${oneOf.map(([, past]) => `${base}${past}`).join(", ")}. ${instead}`;
+  }
+  if (path === undefined) return undefined;
+  const below = `${base}${path}`;
   const isBelow = paths.some((of) => below.startsWith(`${of.replace(/\/$/, "")}/`) || of.startsWith(below));
-  return isBelow ? undefined : `${name} goes to ${paths.join(", ")} alone, and this is asked under ${below}. ${instead}`;
+  return isBelow ? undefined : `${name} may only be sent to ${paths.join(", ")}, and this asks under ${below}. ${instead}`;
 }
 
 /** All that is known of the credential `entry`, or nothing where that cannot be read: then its home alone says whether it can be used. */
@@ -209,7 +226,7 @@ export function credentials(ground: Ground, page: Page): void {
     ({ entry, kind, hosts, placement, state, default: first, disclosable, provider }, again, called) =>
       row(
         called,
-        [kind.replace("_", " "), provider, state !== "live" && state, goes({ kind, hosts, placement, state }), first && isPicked({ kind, provider }) && `used first ${provider ? `at ${provider}` : "for these hosts"}`, disclosable && (kind === "bundle" ? "for code to see" : "code may see it")].filter(Boolean).join(" · "),
+        [KINDS[kind], provider, state !== "live" && STATES[state], goes({ kind, hosts, placement, state }), first && isPicked({ kind, provider }) && `default ${provider ? `at ${provider}` : "for these hosts"}`, disclosable && "reagents and programs can read it"].filter(Boolean).join(" · "),
         state !== "revoked" && button("Change", () => change(entry, called, again)),
         state !== "revoked" && button(replaces(kind), () => fills(page, () => kernel.replace(entry), again)),
         state !== "revoked" && page.act("vault.revoke", { entry }, () => (details.ended(entry), again())),
@@ -225,15 +242,15 @@ export function credentials(ground: Ground, page: Page): void {
     // It was ended since its row was read: what is open for another stays.
     if (state === "revoked") {
       details.ended(entry);
-      page.say(`${quoted(called)} was ended, and is not changed any more.`);
+      page.say(`${quoted(called)} was ended and can no longer be changed.`);
       return void again();
     }
     const form = page.form(
       "vault.update",
-      [{ name: "name", value: name }, ...(isPicked({ kind, provider }) ? [{ name: "default", kind: "check", label: "Used first. Any other that fits some of the same is used first no more", ...(kind === "oauth_client" ? {} : { about: "What you always allowed with another may ask about this one next." }), value: first } as const] : []), ...(destination ? [{ name: "hosts", label: "Hosts it may be sent to, of those it may now", about: HOSTS, value: byWords.shown(destination.hosts) }, { name: "paths", kind: "long", label: "Paths, of those it may now, one on each line", about: PATHS, optional: true, value: byLines.shown(destination.paths) } as const] : []), ...(disclosable && kind === "api_key" ? [{ name: "disclosable", kind: "check", label: "Code may see it", value: true } as const] : [])],
+      [{ name: "name", value: name }, ...(isPicked({ kind, provider }) ? [{ name: "default", kind: "check", label: "Default. It takes the place of any other default for the same hosts", ...(kind === "oauth_client" ? {} : { about: "What you always allowed with another credential may ask again with this one." }), value: first } as const] : []), ...(destination ? [{ name: "hosts", label: "Hosts it may be sent to", about: HOSTS, value: byWords.shown(destination.hosts) }, { name: "paths", kind: "long", label: "Paths, one on each line", about: PATHS, optional: true, value: byLines.shown(destination.paths) } as const] : []), ...(disclosable && kind === "api_key" ? [{ name: "disclosable", kind: "check", label: "Entries may read it", value: true } as const] : [])],
       (filled) => {
         const narrowed = destination && { ...destination, hosts: byWords.read(filled.hosts, destination.hosts), paths: byLines.read(filled.paths ?? "", destination.paths) };
-        if (narrowed?.paths.length === 0 && destination && destination.paths.length > 0) throw new Missing("One path has to stay: with none named it could go anywhere on those servers.");
+        if (narrowed?.paths.length === 0 && destination && destination.paths.length > 0) throw new Missing("One path has to stay. With none, it could be sent anywhere on those hosts.");
         const wrong = narrowed && misdirected(narrowed);
         if (wrong) throw new Missing(wrong);
         const isSame = JSON.stringify(narrowed) === JSON.stringify(destination);
@@ -245,9 +262,9 @@ export function credentials(ground: Ground, page: Page): void {
       { of: () => entry },
     );
     form.setAttribute("open", "");
-    shows(...(placement && destination ? [el("p", { class: "quiet" }, `Sent as ${placement}, with ${destination.methods.join(", ")}. ${replaces(kind)} changes both.`)] : []), form);
+    shows(...(placement && destination ? [el("p", { class: "quiet" }, `Sent as ${placement}, with ${destination.methods.join(", ")}. To change either, press ${replaces(kind)}.`)] : []), form);
   };
   page.actions(asks(ground, page, "Add a credential", "secret_form", list)).add(
-    part("Stored credentials", el("p", { class: "quiet" }, "You enter secrets in your CYFR’s secure form. This page never shows them."), list.element, details.element),
+    part("Your credentials", list.element, details.element),
   );
 }

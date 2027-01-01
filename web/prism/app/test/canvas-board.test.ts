@@ -82,7 +82,7 @@ class FakeStage implements Staging {
   set(scene: string, input: { pictures: ReadonlyMap<string, unknown>; nodes: readonly NodeView[]; skipped: ReadonlySet<string>; avatar?: unknown }): Seen {
     this.did.push(["set", scene, input.nodes.map(({ node }) => node), [...input.skipped]]);
     this.live.delete(scene);
-    if (this.breaks) throw new Error("it cannot be put together");
+    if (this.breaks) throw new Error("it can’t be put together");
     this.live.set(scene, new Set(input.pictures.values()));
     return { ...this.seen, moves: this.plays.has(scene), played: input.avatar ? input.nodes.flatMap(({ node }) => (this.avatars.has(node) ? [node] : [])) : [] };
   }
@@ -98,7 +98,7 @@ class FakeStage implements Staging {
   readonly looks = new Map<string, Region["look"]>();
   frame(shown: readonly Region[]): Frame {
     for (const { scene, look } of shown) this.looks.set(scene, look);
-    assert.ok(!this.isSpent, "what a scene could not be drawn with draws again");
+    assert.ok(!this.isSpent, "what a scene couldn’t be drawn with draws again");
     this.did.push(["frame", shown.map(({ scene, rect }) => [scene, rect.w, rect.h])]);
     const placed: Frame["placed"] = new Map();
     for (const { scene } of shown) {
@@ -207,7 +207,7 @@ async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "de
   await settle();
   const node = (id: string) => {
     const found = root.all.find((element) => element.getAttribute("data-node") === id);
-    if (!found) throw new Error(`${id} is not mounted`);
+    if (!found) throw new Error(`${id} isn’t mounted`);
     return found;
   };
   return { home, made, root, stage, asked, pointed, time, drawing, held, copied, painted, filled, loads: () => loads, frame: () => frames.splice(0).forEach((run, nth) => run(16 * (nth + 1))), run: (ms: number) => frames.splice(0).forEach((run) => run(ms)), node };
@@ -327,7 +327,7 @@ const adds = async (root: Page, text: string) => {
 test("a note that was not written stays as it was typed, with why", async () => {
   // Refused, or met by a canvas that is another by now: the home was asked once, and the words are there to send again.
   const refused = Object.assign(new Error("no"), { name: "Refused" });
-  for (const [answer, says] of [[refused, "Your change could not be made."], [{ changed: { revision: 9, newer: [], more: 0 } }, "This canvas changed meanwhile, and your change was not made. Make it again."]] as const) {
+  for (const [answer, says] of [[refused, "Your change couldn’t be made."], [{ changed: { revision: 9, newer: [], more: 0 } }, "This canvas changed in the meantime, and your change wasn’t made. Make it again."]] as const) {
     const { root, home } = await canvas([], { answers: { "canvas.apply": answer } });
     const { adding, field, add, why } = await adds(root, "Order the rooms");
     assert.deepEqual([home.asked("canvas.apply").length, field.value, why(), adding.open, add.disabled], [1, "Order the rooms", says, true, false]);
@@ -336,14 +336,14 @@ test("a note that was not written stays as it was typed, with why", async () => 
   const away = await canvas([]);
   away.made.reach(false);
   const { field, why } = await adds(away.root, "Order the rooms");
-  assert.deepEqual([away.home.asked("canvas.apply").length, field.value, why()], [0, "Order the rooms", "Your CYFR cannot be reached. Nothing was changed."]);
+  assert.deepEqual([away.home.asked("canvas.apply").length, field.value, why()], [0, "Order the rooms", "Your CYFR can’t be reached. Nothing was changed."]);
 
   // The canvas is read anew before the home answers: whether it was written is not known, and that is said.
   const slow = await canvas([], { answers: { "canvas.apply": () => later<unknown>().promise } });
   const waits = await adds(slow.root, "Order the rooms");
   slow.home.says("canvas.changes", { reread: true });
   await settle(8);
-  assert.deepEqual([waits.field.value, waits.why(), waits.add.disabled], ["Order the rooms", "Your CYFR did not say whether your change was made. Look whether it is there.", false]);
+  assert.deepEqual([waits.field.value, waits.why(), waits.add.disabled], ["Order the rooms", "Your CYFR didn’t say whether your change was made. Check whether it is there.", false]);
 });
 
 test("what is typed while a note is on its way is kept whole, whatever it begins with", async () => {
@@ -678,7 +678,7 @@ test("in a shared thread a press stands on the node, attributed, starts nobody's
   node("go").button("Approve the plan").click();
   await settle();
   assert.deepEqual(home.asked("canvas.act"), [{ thread: THREAD, node: "go", seen: fixtureDigest(1), did: { pressed: {} } }]);
-  assert.deepEqual(words(node("go"), "cv-status"), ["Noted here for everyone. Nobody’s Aqua was started."]);
+  assert.deepEqual(words(node("go"), "cv-status"), ["Saved for everyone. No Aqua was told."]);
 
   // Asking one's own Aqua opens the composer with the control as what is pointed at. Nothing is sent by it.
   const before = home.calls.length;
@@ -706,7 +706,7 @@ test("in a person's own thread a press tells their Aqua, and the offer to ask it
   assert.deepEqual([home.asked("canvas.act").length, node("dim").tagged("output")[0]?.textContent], [1, "65 %"]);
   range.dispatch("change");
   await settle();
-  assert.deepEqual([home.asked("canvas.act")[1], words(node("dim"), "cv-status")], [{ thread: THREAD, node: "dim", seen: fixtureDigest(15), did: { moved: 65 } }, ["Kept."]]);
+  assert.deepEqual([home.asked("canvas.act")[1], words(node("dim"), "cv-status")], [{ thread: THREAD, node: "dim", seen: fixtureDigest(15), did: { moved: 65 } }, ["Saved."]]);
 });
 
 test("a control that changed since it was drawn is not pressed for its person: it says so, and nothing is said to the home", async () => {
@@ -778,7 +778,7 @@ test("who used a control last says so when it could not be read, or was in no pa
   let acts: unknown = Object.assign(new Error("Your CYFR is busy."), { name: "Refused" });
   const { home, node } = await canvas([light], { answers: { "canvas.read": ({ of }: { of?: { acts?: string } }) => (of?.acts ? acts : paged(4, [light])) } });
   await settle();
-  const unread = [["Used by 1 person"], ["Who used it last could not be read."]];
+  const unread = [["Used by 1 person"], ["Who used it last couldn’t be read."]];
   const said = () => [words(node("light"), "cv-acted"), words(node("light"), "cv-unread")];
   assert.deepEqual(said(), unread);
   // An answer without the act the control names says no more of who used it than none does.
@@ -809,7 +809,7 @@ async function listed(asset: Asset, answers: () => unknown) {
   };
   return { rows, again };
 }
-const UNREAD = "Its parts could not be read. Choose this to try again.";
+const UNREAD = "Its parts couldn’t be read. Choose this to try again.";
 
 test("a model's parts say so when they could not be read, or not all of them came, and are read again when asked", async () => {
   const both = [{ node_index: 0, part_name: "plate" }, { node_index: 3 }];
@@ -940,8 +940,8 @@ test("in a hand a canvas opens as one column of its nodes in outline order, with
   // A node flows with the column: no rectangle is put on it, and what a box holds follows inside it.
   assert.deepEqual([node("plan").style.left, node("plan").classList.contains("cv-flowing"), node("step").parentElement?.parentElement === node("plan")], ["", true, true]);
   // What is only painted on the board has a line of its own here, so nothing vanishes.
-  assert.match(node("ring").textContent, /“Here”: shape, on the board\./);
-  root.button("Board").click();
+  assert.match(node("ring").textContent, /“Here”: shape, on the canvas\./);
+  root.button("Canvas").click();
   assert.deepEqual([stage.hidden, stack.hidden, node("plan").style.left, root.all.some((element) => element.getAttribute("data-node") === "ring")], [false, true, "400px", false]);
 });
 
@@ -994,7 +994,7 @@ test("a model whose facts do not fit this screen is a placeholder that says why,
   const { home, drawing, node } = await canvas(yard(), { assets: [model({}, { drawn: 1_200_000 })], files: { [BLOB]: plate() } });
   await settle(8);
   assert.deepEqual([home.asked("asset"), drawing.did.find(([what]) => what === "set")], [[], ["set", "yard", ["bracket"], ["bracket"]]]);
-  assert.equal(words(node("yard"), "cv-scene-note")[0], "“Bracket” is not drawn: This screen draws at most 500,000 triangles or 1,000,000 points or line indices per model. Triangles count twice toward the combined limit.");
+  assert.equal(words(node("yard"), "cv-scene-note")[0], "“Bracket” isn’t drawn: This screen draws at most 500,000 triangles or 1,000,000 points or line indices per model. Triangles count twice toward the combined limit.");
 });
 
 test("a model that fits is read from its bytes, held to its own header, and counted in the ledger until its scene leaves the view", async () => {
@@ -1017,7 +1017,7 @@ test("a model that fits is read from its bytes, held to its own header, and coun
   home.says("canvas.changes", batch(6, [view("other", { model: { asset: "other_1" } }, { inside: "yard", name: "Other", changed: 6 })], [], [model({ asset: "other_1", blob: `sha256:${"0".repeat(64)}` })]));
   home.files.set(`sha256:${"0".repeat(64)}`, { media: "glb", size: 4, bytes: Uint8Array.from([1, 2, 3, 4]).buffer });
   await settle(8);
-  assert.match(words(node("yard"), "cv-scene-note")[0] ?? "", /^“Other” is not drawn: It is not a glTF file\.$/);
+  assert.match(words(node("yard"), "cv-scene-note")[0] ?? "", /^“Other” isn’t drawn: It isn’t a glTF file\.$/);
 
   home.says("canvas.changes", batch(7, [], [{ node: "yard", at: 7 }, { node: "bracket", at: 7 }, { node: "other", at: 7 }]));
   await settle(8);
@@ -1035,7 +1035,7 @@ test("one scene alone fills the stage in the same context, and is given back to 
   made.resize();
   assert.equal(node("yard").parentElement === alone, true);
   made.camera.x = 500;
-  alone.button("Back to the board").click();
+  alone.button("Back to the canvas").click();
   assert.deepEqual([alone.hidden, stage.hidden, node("yard").style.width, loads()], [true, false, "640px", 1]);
 });
 
@@ -1108,10 +1108,10 @@ test("when the home goes out of reach every other screen is cleared at once, and
   home.says("canvas.presence", { you: 1, here: [{ screen: 2, person: "per_ana", now: { picked: ["a"] } }], left: [], done: true });
   assert.equal(made.presence.others.length, 1);
   made.reach(false);
-  assert.deepEqual([made.presence.others.length, made.store.away, words(root, "cv-standing")], [0, true, ["Out of reach. What you see is as it was."]]);
+  assert.deepEqual([made.presence.others.length, made.store.away, words(root, "cv-standing")], [0, true, ["Out of reach. You see what was here last."]]);
   made.store.write([{ remove: "a" }]);
   await settle();
-  assert.deepEqual([home.asked("canvas.apply"), root.classed("cv-notices")[0]?.textContent], [[], "Your CYFR cannot be reached. Nothing was changed."]);
+  assert.deepEqual([home.asked("canvas.apply"), root.classed("cv-notices")[0]?.textContent], [[], "Your CYFR can’t be reached. Nothing was changed."]);
 });
 
 const pointer = (stage: Page, type: string, x: number, y: number, more: object = {}) => stage.dispatch(type, { pointerId: 1, pointerType: "mouse", button: 0, clientX: x, clientY: y, target: stage, ...more });
@@ -1340,7 +1340,7 @@ test("entering a form picks nothing out and tells nobody, and what became of a s
   assert.deepEqual([node("lunch") === before, node("lunch").button("Order").disabled], [false, true]);
   sent.resolve({ acted: { revision: 5, told: false } });
   await settle();
-  assert.deepEqual([words(node("lunch"), "cv-status"), words(before, "cv-status")], [["Noted here for everyone. Nobody’s Aqua was started."], [""]]);
+  assert.deepEqual([words(node("lunch"), "cv-status"), words(before, "cv-status")], [["Saved for everyone. No Aqua was told."], [""]]);
 });
 
 test("a slider someone else holds says who holds it and where, before they let go", async () => {
@@ -1365,7 +1365,7 @@ test("what a box holds is cut where it reaches past the box, and the strip besid
 test("a box that shows a tile of the thread is read where it stands, says who put it, and is answered once it is opened whole", async () => {
   const asks = { tile: fixtureId("til", 1), by: "per_ana", holds: "0".repeat(16), key: "T4", revision: 1, tile_kind: "question", title: "Where should it run?", text: "", mark: "open", stands: "open", waits: true, asks: "one", choices: ["Netlify", "Fly"], question: "3f9a0c1d2e4b5a69", after: [], made_at: 1 };
   const nodes = [view("ask", { box: { title: "Hosting", shows: fixtureId("til", 1) } }, { ...at(40, 40, 320, 300), by: { person: "per_ben", through: "hand" } }), view("lost", { box: { shows: fixtureId("til", 9) } }, at(400, 40, 320, 200))];
-  const refused = Object.assign(new Error("This is in the thread no more."), { name: "Refused" });
+  const refused = Object.assign(new Error("This tile is no longer in the thread."), { name: "Refused" });
   const { node, home, made, root } = await canvas(nodes, { shared: false, answers: { "tile.list": ({ tile }: { tile: string }) => (tile === fixtureId("til", 1) ? { tiles: { tiles: [asks] } } : refused), "tile.act": { acted: { tiles: [{ tile: fixtureId("til", 1), revision: 2 }] } } } });
   await settle();
   const shown = node("ask").classed("tile-view")[0] as Page;
@@ -1376,7 +1376,7 @@ test("a box that shows a tile of the thread is read where it stands, says who pu
   const strip = node("ask").classed("cv-strip")[0] as Page;
   assert.deepEqual([shown.tagged("input").length, shown.tagged("button").length, (node("ask").classed("cv-content")[0] as Page).all.includes(strip.button("Open in full")), strip.classList.contains("cv-told")], [0, 0, false, true]);
   strip.button("Open in full").click();
-  const whole = root.classed("cv-acts").find((panel) => panel.getAttribute("aria-label") === "What Aqua put in this thread") as Page;
+  const whole = root.classed("cv-acts").find((panel) => panel.getAttribute("aria-label") === "Tile") as Page;
   assert.deepEqual([whole.hidden, whole.tagged("h3")[0]?.textContent, whole.classed("tile-choice").map((choice) => choice.textContent)], [false, "Where should it run?", ["Netlify", "Fly"]]);
   (whole.tagged("input")[1] as Page).checked = true;
   // Whoever is called something else by now is said so in both drawings, and what was picked stays.
@@ -1392,7 +1392,7 @@ test("a box that shows a tile of the thread is read where it stands, says who pu
   whole.button("Close").click();
   assert.deepEqual([whole.hidden, whole.children.length], [true, 0]);
   // One that could not be read is a failure with the way to try again, and never a box that looks whole.
-  assert.equal(node("lost").classed("tile-head")[0]?.textContent, "This could not be read.Try again");
+  assert.equal(node("lost").classed("tile-head")[0]?.textContent, "This couldn’t be read.Try again");
   // A canvas that is closed draws its tiles no more: nothing of them is read again.
   const read = home.asked("tile.list").length;
   made.end?.();
@@ -1409,11 +1409,11 @@ test("a picture of the board is held to its own first bytes and decoded at the s
   const hand = await canvas([photo], { posture: "hand", assets: [picture(4096, 2048)], files: { [BLOB]: png(4096, 2048).buffer as ArrayBuffer }, bitmap });
   await settle(8);
   // The list says a picture in words, and reads nothing of it.
-  assert.deepEqual([hand.node("pic").classed("cv-content")[0]?.textContent, hand.home.asked("asset")], ["“The yard in spring”: picture, on the board.", []]);
-  hand.root.button("Board").click();
+  assert.deepEqual([hand.node("pic").classed("cv-content")[0]?.textContent, hand.home.asked("asset")], ["“The yard in spring”: picture, on the canvas.", []]);
+  hand.root.button("Canvas").click();
   await settle(8);
   assert.deepEqual(sizes, [{ resizeWidth: 2048, resizeHeight: 1024, resizeQuality: "high" }]);
-  assert.doesNotMatch(hand.root.textContent, /is not drawn/);
+  assert.doesNotMatch(hand.root.textContent, /isn’t drawn/);
   const desk = await canvas([photo], { assets: [picture(4096, 2048)], files: { [BLOB]: png(4096, 2048).buffer as ArrayBuffer }, bitmap });
   await settle(8);
   assert.deepEqual([sizes[1], desk.root.all.some((element) => element.getAttribute("data-node") === "pic")], [{}, false]);
@@ -1421,15 +1421,15 @@ test("a picture of the board is held to its own first bytes and decoded at the s
 
 test("a picture that is not what its facts said, or cannot be decoded, is a labeled refusal and never an empty place", async () => {
   // Its facts say a small picture. Its own first bytes say one no canvas takes.
-  const lying = await canvas([photo], { assets: [picture(640, 480)], files: { [BLOB]: png(9000, 480).buffer as ArrayBuffer }, bitmap: async () => assert.fail("it is not decoded") });
+  const lying = await canvas([photo], { assets: [picture(640, 480)], files: { [BLOB]: png(9000, 480).buffer as ArrayBuffer }, bitmap: async () => assert.fail("it isn’t decoded") });
   await settle(8);
-  assert.deepEqual(words(lying.node("pic"), "cv-placeholder"), ["“The yard in spring” is not drawn: One of its pictures is larger than 4096 pixels an edge."]);
+  assert.deepEqual(words(lying.node("pic"), "cv-placeholder"), ["“The yard in spring” isn’t drawn: One of its pictures is larger than 4096 pixels an edge."]);
   const broken = await canvas([photo], { assets: [picture(640, 480)], files: { [BLOB]: png(640, 480).buffer as ArrayBuffer }, bitmap: async () => Promise.reject(new Error("corrupt")) });
   await settle(8);
-  assert.deepEqual(words(broken.node("pic"), "cv-placeholder"), ["“The yard in spring” is not drawn: its picture could not be read."]);
-  const none = await canvas([photo], { assets: [picture(640, 480)], files: { [BLOB]: Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8]).buffer }, bitmap: async () => assert.fail("it is not decoded") });
+  assert.deepEqual(words(broken.node("pic"), "cv-placeholder"), ["“The yard in spring” isn’t drawn: its picture couldn’t be read."]);
+  const none = await canvas([photo], { assets: [picture(640, 480)], files: { [BLOB]: Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8]).buffer }, bitmap: async () => assert.fail("it isn’t decoded") });
   await settle(8);
-  assert.match(none.node("pic").textContent, /no kind that is drawn here/);
+  assert.match(none.node("pic").textContent, /a format that isn’t drawn here/);
 });
 
 test("a disconnected image is read and decoded again when the same canvas recovers", async () => {
@@ -1442,7 +1442,7 @@ test("a disconnected image is read and decoded again when the same canvas recove
     async asset() {
       if (++requests === 1) {
         await first.promise;
-        throw refusal("not_granted", "You cannot see this just now.", "forbidden");
+        throw refusal("not_granted", "You can’t see this right now.", "forbidden");
       }
       return { media: "png", size: bytes.byteLength, bytes };
     },
@@ -1450,12 +1450,12 @@ test("a disconnected image is read and decoded again when the same canvas recove
   });
   first.resolve();
   await settle();
-  assert.match(root.textContent, /its picture could not be read/);
+  assert.match(root.textContent, /its picture couldn’t be read/);
   made.reach(false);
   made.reach(true);
   await settle();
   assert.deepEqual([requests, decoded], [2, 1]);
-  assert.doesNotMatch(root.textContent, /is not drawn/);
+  assert.doesNotMatch(root.textContent, /isn’t drawn/);
   made.end?.();
 });
 
@@ -1483,7 +1483,7 @@ test("every node that shows one file draws one picture of it, counted once, and 
   made.camera.x = 500;
   made.resize();
   await settle(8);
-  assert.deepEqual([decoded, ledger.total, words(node("pic0"), "cv-placeholder"), words(node("pic11"), "cv-placeholder")], [2, 0, ["“Yard 0” is not drawn: this screen has no memory left for its picture."], ["“Yard 11” is not drawn: this screen has no memory left for its picture."]]);
+  assert.deepEqual([decoded, ledger.total, words(node("pic0"), "cv-placeholder"), words(node("pic11"), "cv-placeholder")], [2, 0, ["“Yard 0” isn’t drawn: this screen has no memory left for its picture."], ["“Yard 11” isn’t drawn: this screen has no memory left for its picture."]]);
 });
 
 test("a picture of the board gives way to what is looked at after it, and says so", async () => {
@@ -1497,11 +1497,11 @@ test("a picture of the board gives way to what is looked at after it, and says s
   const before = closed.length;
   assert.deepEqual([ledger.total, ledger.reserve("yard", ledger.limit, () => {})], [1024 * 512 * 4, true]);
   await settle(8);
-  assert.deepEqual([closed.length - before, ledger.total - ledger.of("yard"), words(node("near"), "cv-placeholder")], [1, 0, ["“Near” is not drawn: its picture was let go of to make room for what is looked at now."]]);
+  assert.deepEqual([closed.length - before, ledger.total - ledger.of("yard"), words(node("near"), "cv-placeholder")], [1, 0, ["“Near” isn’t drawn: its picture was unloaded to make room for what you are looking at."]]);
   // Once the scene has let go of its room, the picture is there again.
   ledger.release("yard");
   await settle(8);
-  assert.deepEqual([ledger.total, made.element.textContent.includes("is not drawn")], [1024 * 512 * 4, false]);
+  assert.deepEqual([ledger.total, made.element.textContent.includes("isn’t drawn")], [1024 * 512 * 4, false]);
 });
 
 /** The bytes of a picture of 4,096 pixels an edge once it is decoded: a desk has room for eight. */
@@ -1553,7 +1553,7 @@ test("no more is decoded at once than the screen has room for, however many pict
   assert.equal(wall.decodes.length, 8);
   await wall.finish();
   assert.deepEqual([wall.decodes.length, wall.decodes.some(({ isClosed }) => isClosed), ledger.total, wall.most.bytes], [8, false, 8 * VAST, 8 * VAST]);
-  assert.equal(root.classed("cv-placeholder").filter(({ textContent }) => /^“Picture \d+” is not drawn: this screen has no memory left for its picture\.$/.test(textContent)).length, 56);
+  assert.equal(root.classed("cv-placeholder").filter(({ textContent }) => /^“Picture \d+” isn’t drawn: this screen has no memory left for its picture\.$/.test(textContent)).length, 56);
   await looksAt(made, 70_000);
   assert.deepEqual([wall.decodes.every(({ isClosed }) => isClosed), ledger.total], [true, 0]);
 });
@@ -1589,13 +1589,13 @@ test("a reading that fails after its picture was read anew takes nothing from th
   assert.deepEqual([reads, wall.decodes.length, made.viewports.ledger.total], [2, 1, VAST]);
   fails?.();
   await settle(8);
-  assert.deepEqual([made.viewports.ledger.total, wall.decodes[0]?.isClosed, /is not drawn/.test(root.textContent)], [VAST, false, false]);
+  assert.deepEqual([made.viewports.ledger.total, wall.decodes[0]?.isClosed, /isn’t drawn/.test(root.textContent)], [VAST, false, false]);
 
   await looksAt(made, 70_000);
   await looksAt(made, 500);
   wall.decodes[1]?.fail();
   await settle(8);
-  assert.deepEqual([made.viewports.ledger.total, words(root, "cv-placeholder")], [0, ["“Picture 0” is not drawn: its picture could not be read."]]);
+  assert.deepEqual([made.viewports.ledger.total, words(root, "cv-placeholder")], [0, ["“Picture 0” isn’t drawn: its picture couldn’t be read."]]);
 });
 
 test("a picture there was no room for is drawn once it is on the screen and others are only near it, and two that are both looked at never take turns", async () => {
@@ -1604,16 +1604,16 @@ test("a picture there was no room for is drawn once it is on the screen and othe
   const { ledger } = made.viewports;
   await settle(8);
   await wall.finish();
-  assert.deepEqual([wall.decodes.length, words(root, "cv-placeholder")], [8, ["“Picture 8” is not drawn: this screen has no memory left for its picture."]]);
+  assert.deepEqual([wall.decodes.length, words(root, "cv-placeholder")], [8, ["“Picture 8” isn’t drawn: this screen has no memory left for its picture."]]);
   // The ninth alone is on the screen, and the others are still within its margin.
   await looksAt(made, 690);
   await wall.finish();
-  assert.deepEqual([wall.decodes.length, wall.decodes.filter(({ isClosed }) => isClosed).length, ledger.total, root.textContent.includes("“Picture 8” is not drawn")], [9, 1, 8 * VAST, false]);
+  assert.deepEqual([wall.decodes.length, wall.decodes.filter(({ isClosed }) => isClosed).length, ledger.total, root.textContent.includes("“Picture 8” isn’t drawn")], [9, 1, 8 * VAST, false]);
   // All nine are looked at again: the one that made room says so, and nothing is read over and over.
   await looksAt(made, 500);
   await looksAt(made, 499);
   await wall.finish();
-  assert.deepEqual([wall.decodes.length, ledger.total, words(node("pic0"), "cv-placeholder")], [9, 8 * VAST, ["“Picture 0” is not drawn: its picture was let go of to make room for what is looked at now."]]);
+  assert.deepEqual([wall.decodes.length, ledger.total, words(node("pic0"), "cv-placeholder")], [9, 8 * VAST, ["“Picture 0” isn’t drawn: its picture was unloaded to make room for what you are looking at."]]);
 });
 
 test("a picture is decoded at the size its room was taken for, however the screen is held by the time its file is here", async () => {
@@ -1641,7 +1641,7 @@ test("a picture is decoded at the size its room was taken for, however the scree
     const { ledger } = made.viewports;
     const others = {};
     assert.ok(ledger.reserve(others, ledger.limit, () => {}));
-    if (from === "hand") root.button("Board").click();
+    if (from === "hand") root.button("Canvas").click();
     comes.resolve();
     await settle(8);
     assert.deepEqual([reads, decodes], [1, []]);
@@ -1656,7 +1656,7 @@ test("a picture is decoded at the size its room was taken for, however the scree
     assert.deepEqual([decodes, ledger.total], [[[first, first]], first]);
     // Once that is told of, it is decoded anew at the size this way holds it.
     made.resize();
-    if (to === "hand") root.button("Board").click();
+    if (to === "hand") root.button("Canvas").click();
     await settle(8);
     assert.deepEqual([decodes.at(-1), ledger.total], [[then, then], then]);
     made.end?.();
@@ -1690,7 +1690,7 @@ test("a picture that a group holds outside its own frame is drawn for as long as
   frame();
   assert.deepEqual([wall.decodes.map(({ isClosed }) => isClosed), copied.map(({ onto, from }) => [onto.getAttribute("class"), ...from])], [[false], [["cv-ink", 1000, 80, 20, 20]]]);
   // One that is not drawn says why there too.
-  assert.deepEqual(words(node("lost"), "cv-placeholder"), ["“Lost” is not drawn: its picture is not on this canvas."]);
+  assert.deepEqual(words(node("lost"), "cv-placeholder"), ["“Lost” isn’t drawn: its picture isn’t on this canvas."]);
   await looksAt(made, 3000);
   assert.deepEqual([wall.decodes.map(({ isClosed }) => isClosed), made.viewports.ledger.total, root.classed("cv-placeholder").length], [[true], 0, 0]);
 });
@@ -1701,10 +1701,10 @@ test("a picture that is looked at again while the home is out of reach says so, 
   await settle(8);
   await wall.finish();
   made.reach(false);
-  assert.doesNotMatch(root.textContent, /is not drawn/, "what is held is still drawn");
+  assert.doesNotMatch(root.textContent, /isn’t drawn/, "what is held is still drawn");
   await looksAt(made, 70_000);
   await looksAt(made, 500);
-  assert.deepEqual([words(root, "cv-placeholder"), home.asked("asset").length], [["“Picture 0” is not drawn: its picture cannot be read while your CYFR is out of reach."], 1]);
+  assert.deepEqual([words(root, "cv-placeholder"), home.asked("asset").length], [["“Picture 0” isn’t drawn: its picture can’t be read while your CYFR is out of reach."], 1]);
   made.reach(true);
   await settle(8);
   await wall.finish();
@@ -1736,7 +1736,7 @@ test("a chart is drawn only while it is on the screen, and of one that reaches p
     const { style } = plotted(root)[10]?.surface as Page;
     assert.deepEqual([style.left, style.width, Number.parseFloat(style.top as string).toFixed(2), Number.parseFloat(style.height as string).toFixed(2)], ["0%", "100%", "28.57", "71.43"]);
     // On the board the longest side is held to its most, however wide the screen.
-    root.button("Board").click();
+    root.button("Canvas").click();
     for (const name of ["cv-stage", "cv-body"]) (root.classed(name)[0] as Page).rect = { x: 0, y: 0, width: 3000, height: 600 };
     frame();
     (plotted(root)[0] as { plot: Page }).plot.rect = { x: -9000, y: -9000, width: 20_000, height: 20_000 };
@@ -1808,8 +1808,8 @@ test("a pie that no slice could show gives its figures, and a chart without any 
     return [words(one, "cv-placeholder"), one.tagged("td").map(({ textContent }) => textContent), one.classed("cv-plot").length, one.classed("cv-read").length];
   };
   const pie = (...values: number[]): Kinds["chart"] => ({ drawn_as: "pie", series: values.map((value, nth) => ({ key: `p${nth}`, values: [value] })) });
-  assert.deepEqual(await says(pie(8, -3)), [["These figures cannot be drawn as a pie."], ["8", "-3"], 0, 0]);
-  assert.deepEqual(await says(pie(0, 0)), [["These figures cannot be drawn as a pie."], ["0", "0"], 0, 0]);
+  assert.deepEqual(await says(pie(8, -3)), [["These figures can’t be drawn as a pie."], ["8", "-3"], 0, 0]);
+  assert.deepEqual(await says(pie(0, 0)), [["These figures can’t be drawn as a pie."], ["0", "0"], 0, 0]);
   assert.deepEqual((await says(pie(8, 0)))[2], 1);
   for (const drawn_as of ["bar", "pie", "line"] as const) assert.deepEqual(await says({ drawn_as, series: [{ key: "a", values: [] }, { key: "b" }] }), [["This chart has no figures yet."], [], 0, 0]);
 });
@@ -1873,7 +1873,7 @@ test("charts that lie over one another stay within what the screen has room for,
     const drawn = () => plotted(root).map(({ pixels }) => pixels > 0);
     assert.deepEqual([drawn().filter(Boolean).length, ledger.total, drawn().at(-1), drawn()[0]], [room, room * each, true, false], "the ones on top are drawn first");
     const under = plotted(root)[0]?.plot as Page;
-    assert.deepEqual([under.classList.contains("cv-full"), words(under, "cv-placeholder"), under.tagged("td").map(({ textContent }) => textContent)], [true, ["This chart is not drawn: this screen has no memory left for it. Its figures are below."], ["1", "2"]]);
+    assert.deepEqual([under.classList.contains("cv-full"), words(under, "cv-placeholder"), under.tagged("td").map(({ textContent }) => textContent)], [true, ["This chart isn’t drawn: this screen has no memory left for it. Its figures are below."], ["1", "2"]]);
     // Once those over it are gone there is room, and it is drawn.
     home.says("canvas.changes", batch(5, [], Array.from({ length: 63 }, (_, nth) => ({ node: `c${String(nth + 1).padStart(2, "0")}`, at: 5 }))));
     await settle();
@@ -2121,7 +2121,7 @@ test("a scene that does not fit says why, and keeps no last picture and no room 
   assert.equal(ledger.total, 300 * 200 * 4);
   home.says("canvas.changes", batch(6, Array.from({ length: 17 }, (_, nth) => view(`lamp${nth}`, { light: {} }, { inside: "yard", changed: 6 }))));
   await settle(8);
-  const refused = /^This scene is not drawn: It has more than \d+ lights\.$/;
+  const refused = /^This scene isn’t drawn: It has more than \d+ lights\.$/;
   assert.match(words(node("yard"), "cv-scene-note")[0] ?? "", refused);
   assert.equal(ledger.total, 0);
   // Losing the context says nothing over it.
@@ -2215,7 +2215,7 @@ test("an interrupted 3D texture refusal arrives before loss and the same texture
     },
   });
   assert.deepEqual([reads, drawing.count("picture")], [1, 0]);
-  assert.match(node("yard").textContent, /wood_1 could not be read/);
+  assert.match(node("yard").textContent, /wood_1 couldn’t be read/);
   made.reach(false);
   made.reach(true);
   await settle();
@@ -2247,7 +2247,7 @@ test("no picture of a material is asked for where the scene's pictures together 
   const assets = [1, 2, 3, 4, 5].map((nth) => wood(nth, third));
   const { home, node, drawing } = await canvas([view("yard", { scene: {} }, at(40, 40, 320, 200)), ...[1, 2, 3, 4, 5].map(box)], { posture: "hand", assets, files: Object.fromEntries(assets.map(({ blob }) => [blob, png(64, 64).buffer as ArrayBuffer])) });
   await settle(8);
-  assert.deepEqual([home.asked("asset"), drawing.count("set"), words(node("yard"), "cv-scene-note")], [[], 0, ["This scene is not drawn: Its pictures take more memory than this screen gives one scene."]]);
+  assert.deepEqual([home.asked("asset"), drawing.count("set"), words(node("yard"), "cv-scene-note")], [[], 0, ["This scene isn’t drawn: Its pictures take more memory than this screen gives one scene."]]);
 });
 
 test("a scene that is made anew from an unchanged document keeps what it holds, and its charge", async () => {
@@ -2272,21 +2272,21 @@ test("what was taken for a model that could not be made is given back", async ()
   opened.drawing.fails = true;
   opened.home.says("canvas.changes", batch(5, yard().map((node) => ({ ...node, changed: 5 })), [], [model()]));
   await settle(8);
-  assert.deepEqual([opened.made.viewports.ledger.total, words(opened.node("yard"), "cv-scene-note")], [0, ["“Bracket” is not drawn: It could not be made ready to draw."]]);
+  assert.deepEqual([opened.made.viewports.ledger.total, words(opened.node("yard"), "cv-scene-note")], [0, ["“Bracket” isn’t drawn: It couldn’t be made ready to draw."]]);
 });
 
 test("a ninth scene, and a file past the sixty-fourth, are placeholders that say so", async () => {
   const scenes = Array.from({ length: 9 }, (_, nth) => view(`s${nth}`, { scene: {} }, { order: nth, ...at(40 + nth * 100, 40, 90, 90) }));
   const many = await canvas(scenes);
   await settle(8);
-  assert.deepEqual([words(many.node("s8"), "cv-scene-note"), words(many.node("s7"), "cv-scene-note"), many.drawing.count("set")], [["This scene is not drawn: This canvas has more than 8 scenes."], [""], 8]);
+  assert.deepEqual([words(many.node("s8"), "cv-scene-note"), words(many.node("s7"), "cv-scene-note"), many.drawing.count("set")], [["This scene isn’t drawn: This canvas has more than 8 scenes."], [""], 8]);
 
   const files = Array.from({ length: 65 }, (_, nth) => ({ ...picture(64, 64), asset: `p${String(nth).padStart(2, "0")}`, blob: `sha256:${String(nth).padStart(64, "0")}` }));
   // Each is a file of the canvas because a node names it: the others stand far from what is looked at.
   const named = (file: Asset, nth: number) => view(`far${nth}`, { image: { asset: file.asset } }, at(90_000 + nth * 100, 40, 64, 64));
   const past = await canvas([view("pic", { image: { asset: "p64", says: "The last one" } }, at(40, 40, 64, 64)), ...files.slice(0, 64).map(named)], { assets: files });
   await settle(8);
-  assert.deepEqual([words(past.node("pic"), "cv-placeholder"), past.home.asked("asset")], [["“The last one” is not drawn: This canvas has more than 64 files."], []]);
+  assert.deepEqual([words(past.node("pic"), "cv-placeholder"), past.home.asked("asset")], [["“The last one” isn’t drawn: This canvas has more than 64 files."], []]);
 });
 
 test("a material's compressed texture is asked for, charged what this device's own format takes, and said to be missing where it cannot be read", async () => {
@@ -2306,7 +2306,7 @@ test("a material's compressed texture is asked for, charged what this device's o
   opened.drawing.unreadable = true;
   opened.home.says("canvas.changes", batch(5, scene.map((node) => ({ ...node, changed: 5 })), [], [basis]));
   await settle(8);
-  assert.deepEqual([words(opened.node("yard"), "cv-scene-note"), opened.made.viewports.ledger.total], [["A material's picture is not drawn: wood_1 could not be read."], box_bytes]);
+  assert.deepEqual([words(opened.node("yard"), "cv-scene-note"), opened.made.viewports.ledger.total], [["A material's picture isn’t drawn: wood_1 couldn’t be read."], box_bytes]);
 });
 
 test("a model is charged each texture its file makes, and what a picture that could not be read was charged is given back", async () => {
@@ -2386,7 +2386,7 @@ test("one file is one picture of a scene by whatever names its materials have fo
   for (const absent of [false, true]) {
     const { home, made, drawing, node } = await canvas([yard()[0] as NodeView, named("a", "wood_1"), named("b", "oak")], { assets: [file, oak], files: absent ? {} : { [file.blob]: png(64, 64).buffer as ArrayBuffer } });
     await settle(8);
-    const missing = (...names: string[]) => [absent ? names.map((name) => `A material's picture is not drawn: ${name} could not be read.`).join(" ") : ""];
+    const missing = (...names: string[]) => [absent ? names.map((name) => `A material's picture isn’t drawn: ${name} couldn’t be read.`).join(" ") : ""];
     const seen = () => [home.asked("asset").length, drawing.count("picture"), made.viewports.ledger.total, drawing.live.get("yard")?.size, words(node("yard"), "cv-scene-note")];
     const once = [1, absent ? 0 : 1, 2 * solid + (absent ? 0 : held), absent ? 0 : 1];
     assert.deepEqual(seen(), [...once, missing("wood_1", "oak")]);
@@ -2478,7 +2478,7 @@ test("a scene is held to this device's own format as soon as it is known: textur
   const nodes = [view("yard", { scene: {} }, at(40, 40, 640, 400)), ...[1, 2, 3, 4, 5].map(box)];
   const { home, node, drawing } = await canvas(nodes, { assets, block: 64 });
   await settle(8);
-  assert.deepEqual([words(node("yard"), "cv-scene-note"), home.asked("asset"), drawing.count("set")], [["This scene is not drawn: Its pictures take more memory than this screen gives one scene."], [], 0]);
+  assert.deepEqual([words(node("yard"), "cv-scene-note"), home.asked("asset"), drawing.count("set")], [["This scene isn’t drawn: Its pictures take more memory than this screen gives one scene."], [], 0]);
 });
 
 test("a hand draws a scene of large compressed textures by what it draws of them, and is charged that", async () => {
@@ -2516,7 +2516,7 @@ test("an avatar is said to stand at rest where nothing plays it", async () => {
   const nodes = [view("yard", { scene: {} }, at(40, 40, 640, 400)), view("mika", { model: { asset: "bracket_r4", face: "happy", watches_you: true } }, { inside: "yard", name: "Mika" })];
   const { node } = await canvas(nodes, { assets: [model({ media: "vrm" })], files: { [BLOB]: avatar.done().buffer as ArrayBuffer } });
   await settle(8);
-  assert.deepEqual(words(node("yard"), "cv-scene-note"), ["“Mika” stands at rest: its faces, its gaze and its springs are not drawn on this screen."]);
+  assert.deepEqual(words(node("yard"), "cv-scene-note"), ["“Mika” is shown at rest: its expressions, gaze and springs aren’t drawn on this screen."]);
 });
 
 test("a stage that is made again is given its size before it draws, and each scene keeps a picture of itself whatever the others do", async () => {
@@ -2564,7 +2564,7 @@ test("a model drawn as a strip is counted in the ledger by the triangles written
   assert.deepEqual([fits.made.viewports.ledger.total, fits.drawing.count("model")], [uploaded, 1]);
   const full = await drawn(uploaded - 1);
   assert.deepEqual([full.made.viewports.ledger.total, full.drawing.count("model")], [0, 0]);
-  assert.equal(words(full.node("yard"), "cv-scene-note")[0], "“Bracket” is not drawn: There is no room left for it on this screen.");
+  assert.equal(words(full.node("yard"), "cv-scene-note")[0], "“Bracket” isn’t drawn: There is no room left for it on this screen.");
 });
 
 test("a screen that comes to be held in a hand holds a hand's ledger, and a scene that was let go of to make room is drawn again when asked", async () => {
@@ -2688,7 +2688,7 @@ test("a session that begins again is a whole reading that begins again: the docu
   assert.deepEqual(says(), ["", undefined, false]);
   made.reach(false);
   assert.deepEqual([made.store.standing, made.presence.you], ["over", undefined]);
-  assert.deepEqual(says(), ["Out of reach. What you see is as it was.", undefined, false]);
+  assert.deepEqual(says(), ["Out of reach. You see what was here last.", undefined, false]);
   const reads = home.asked("canvas.read").length;
   made.reach(true);
   await settle();
@@ -2744,7 +2744,7 @@ test("a scene is held to its sum again by what its files really take, before any
   const { made, drawing, node, home: asked } = await canvas(nodes, { posture: "hand", assets, files: Object.fromEntries(blobs.map((blob) => [blob, pictured([4096, 1024], [2048, 2048])])) });
   await settle(12);
   // By their facts they might fit. By their own first bytes each takes 26.67 MiB here, and four of them 106.67.
-  assert.deepEqual([asked.asked("asset").length, drawing.count("model"), drawing.count("set"), made.viewports.ledger.total, words(node("yard"), "cv-scene-note")], [4, 0, 0, 0, ["This scene is not drawn: Its pictures take more memory than this screen gives one scene."]]);
+  assert.deepEqual([asked.asked("asset").length, drawing.count("model"), drawing.count("set"), made.viewports.ledger.total, words(node("yard"), "cv-scene-note")], [4, 0, 0, 0, ["This scene isn’t drawn: Its pictures take more memory than this screen gives one scene."]]);
   // Three of them fit: 80 MiB of the 96.
   const three = await canvas(nodes.slice(0, 4), { posture: "hand", assets, files: Object.fromEntries(blobs.map((blob) => [blob, pictured([4096, 1024], [2048, 2048])])) });
   await settle(12);
@@ -2779,7 +2779,7 @@ test("a scene that comes before eight others makes the last of them one too many
   const standing = new Set<string>();
   for (const [what, scene] of drawing.did) if (what === "set") standing.add(scene as string);
   else if (what === "drop") standing.delete(scene as string);
-  assert.deepEqual([[...standing].sort(), words(node("s7"), "cv-scene-note"), words(node("first"), "cv-scene-note")], [["first", "s0", "s1", "s2", "s3", "s4", "s5", "s6"], ["This scene is not drawn: This canvas has more than 8 scenes."], [""]]);
+  assert.deepEqual([[...standing].sort(), words(node("s7"), "cv-scene-note"), words(node("first"), "cv-scene-note")], [["first", "s0", "s1", "s2", "s3", "s4", "s5", "s6"], ["This scene isn’t drawn: This canvas has more than 8 scenes."], [""]]);
 });
 
 test("what is still being made when the context is lost, or when the canvas ends, is let go of as it arrives", async () => {
@@ -2829,7 +2829,7 @@ test("a scene that cannot be put together is a labeled refusal, and holds nothin
   opened.drawing.breaks = true;
   opened.home.says("canvas.changes", batch(5, yard().map((node) => ({ ...node, changed: 5 })), [], [model()]));
   await settle(8);
-  assert.deepEqual([words(opened.node("yard"), "cv-scene-note"), opened.made.viewports.ledger.total, opened.drawing.count("model let go")], [["This scene is not drawn: it could not be put together."], 0, 1]);
+  assert.deepEqual([words(opened.node("yard"), "cv-scene-note"), opened.made.viewports.ledger.total, opened.drawing.count("model let go")], [["This scene isn’t drawn: it couldn’t be put together."], 0, 1]);
 });
 
 /** Says how large the scenes of a canvas stand on the screen, one beside the other, and draws what waits to be: answers which were asked for, or nothing where no frame was. */
@@ -2839,7 +2839,7 @@ const drawnBeside = ({ node, frame, drawing }: Opened, ...scenes: string[]) => {
   frame();
   return drawing.count("frame") === was ? [] : (drawing.did.findLast(([what]) => what === "frame")?.[1] as [string][]).map(([scene]) => scene);
 };
-const FAILED = "This scene is not drawn: something in it could not be drawn.";
+const FAILED = "This scene isn’t drawn: something in it couldn’t be drawn.";
 
 test("a scene that fails as it is drawn says so and holds nothing, the others are drawn on by what takes the place of what drew it, and it is drawn again once it is another", async () => {
   const hall = view("hall", { scene: { ground: "grid" } }, at(700, 40, 280, 400));
@@ -2943,17 +2943,17 @@ test("what a scene draws without stays said for as long as it does, and an avata
   const opened = await canvas([], { assets: [model({ media: "vrm" })], files: { [BLOB]: avatar.done().buffer as ArrayBuffer }, extensions: { avatar: (...with_) => (given.push(with_), undefined) } });
   // The host's build plays Mika. Kiko it does not.
   opened.drawing.avatars.add("mika");
-  opened.drawing.missing = ["A compressed texture of it is not drawn on this screen."];
+  opened.drawing.missing = ["A compressed texture of it isn’t drawn on this screen."];
   opened.home.says("canvas.changes", batch(5, nodes.map((node) => ({ ...node, changed: 5 })), [], [model({ media: "vrm" })]));
   await settle(8);
   const says = () => words(opened.node("yard"), "cv-scene-note")[0] ?? "";
-  assert.match(says(), /“Kiko” stands at rest/);
-  assert.doesNotMatch(says(), /“Mika” stands at rest/);
-  assert.match(says(), /“Mika”: A compressed texture of it is not drawn on this screen\./);
+  assert.match(says(), /“Kiko” is shown at rest/);
+  assert.doesNotMatch(says(), /“Mika” is shown at rest/);
+  assert.match(says(), /“Mika”: A compressed texture of it isn’t drawn on this screen\./);
   // The node is renamed. Its model is kept, and so is what is said of it.
   opened.home.says("canvas.changes", batch(6, [{ ...(nodes[2] as NodeView), name: "Kiko the second", changed: 6 }]));
   await settle(8);
-  assert.deepEqual([opened.drawing.count("model"), /“Kiko the second” stands at rest/.test(says()), /“Kiko the second”: A compressed texture of it is not drawn/.test(says())], [1, true, true]);
+  assert.deepEqual([opened.drawing.count("model"), /“Kiko the second” is shown at rest/.test(says()), /“Kiko the second”: A compressed texture of it isn’t drawn/.test(says())], [1, true, true]);
 });
 
 test("what was decoded for a desk is let go of when the screen comes to be held in a hand, and decoded again at a hand's size", async () => {
@@ -2972,7 +2972,7 @@ test("what was decoded for a desk is let go of when the screen comes to be held 
   assert.deepEqual([sizes, drawing.did.filter(([what]) => what === "picture"), made.viewports.ledger.total], [[{}], [["picture", 4096, 2048, 1]], charge(1)]);
   held.as = "hand";
   made.resize();
-  root.button("Board").click();
+  root.button("Canvas").click();
   await settle(8);
   assert.deepEqual([sizes[1], closed, drawing.did.filter(([what]) => what === "picture" || what === "picture let go"), made.viewports.ledger.total], [{ resizeWidth: 2048, resizeHeight: 1024, resizeQuality: "high" }, ["bitmap 1"], [["picture", 4096, 2048, 1], ["picture let go"], ["picture", 4096, 2048, 2]], charge(2)]);
 });
@@ -2985,7 +2985,7 @@ test("a picture whose node comes to name a file that is refused is let go of, an
   assert.equal(closed.length, 0);
   home.says("canvas.changes", batch(6, [{ ...photo, is: { image: { asset: "nowhere", says: "The yard in spring" } }, changed: 6 }]));
   await settle(8);
-  assert.deepEqual([closed.length, words(node("pic"), "cv-placeholder")], [1, ["“The yard in spring” is not drawn: its picture is not on this canvas."]]);
+  assert.deepEqual([closed.length, words(node("pic"), "cv-placeholder")], [1, ["“The yard in spring” isn’t drawn: its picture isn’t on this canvas."]]);
 });
 
 test("an answer to a press in a scene is dropped once the node it met is another, the scene was made anew, or a newer press was made", async () => {
@@ -3187,7 +3187,7 @@ test("a picture whose file the canvas has no room for any more is let go of at o
   // A file whose name comes before all of them, named by a node that comes with it, makes this one the sixty-fifth.
   home.says("canvas.changes", batch(5, [view("first", { image: { asset: "a00" } }, { changed: 5, ...at(90_000, 400, 64, 64) })], [], [{ ...picture(64, 64), asset: "a00", blob: `sha256:${"f".repeat(64)}` }]));
   await settle(8);
-  assert.deepEqual([closed.length, words(node("pic"), "cv-placeholder")], [1, ["“The last one” is not drawn: This canvas has more than 64 files."]]);
+  assert.deepEqual([closed.length, words(node("pic"), "cv-placeholder")], [1, ["“The last one” isn’t drawn: This canvas has more than 64 files."]]);
 });
 
 test("a wheel turned over a scene that has the focus moves that scene nearer, and the board behind it not at all", async () => {
@@ -3390,12 +3390,12 @@ test("what somebody called a node ends no sentence that it is said in", async ()
   const by = { person: "per_ana", through: "hand" };
   const { root, made, node } = await canvas(nodes, { assets: [model({ media: "vrm" })], files: { [BLOB]: avatar.done().buffer as ArrayBuffer }, answers: { "canvas.apply": { changed: { revision: 4, newer: [{ node: "yard", by, what: "changed" }], more: 0 } } } });
   await settle(8);
-  assert.deepEqual(words(node("yard"), "cv-scene-note"), [`${said} stands at rest: its faces, its gaze and its springs are not drawn on this screen.`]);
-  assert.deepEqual(words(node("lost"), "cv-placeholder"), [`${said} is not drawn: its picture is not on this canvas.`]);
+  assert.deepEqual(words(node("yard"), "cv-scene-note"), [`${said} is shown at rest: its expressions, gaze and springs aren’t drawn on this screen.`]);
+  assert.deepEqual(words(node("lost"), "cv-placeholder"), [`${said} isn’t drawn: its picture isn’t on this canvas.`]);
   assert.ok(node("yard").button(`Look at ${said} on the whole stage`));
-  assert.ok(node("ask").button(`Open what ${said} shows, to read all of it and answer it`));
+  assert.ok(node("ask").button(`Open the tile ${said} shows, to read and answer it`));
   await made.store.write([{ remove: "yard" }]);
-  assert.ok(root.classed("cv-notices")[0]?.textContent.startsWith(`${said}: Your change was not kept: `), root.classed("cv-notices")[0]?.textContent);
+  assert.ok(root.classed("cv-notices")[0]?.textContent.startsWith(`${said}: Your change wasn’t kept: `), root.classed("cv-notices")[0]?.textContent);
 });
 
 test("a canvas with nothing on it says so once it was read, and one with anything does not", async () => {

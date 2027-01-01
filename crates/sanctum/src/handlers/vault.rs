@@ -772,7 +772,7 @@ impl VaultHandlers for Sanctum {
                 if let Some(held) = &held {
                     rows.set_entry(&row)?;
                     shares::replaced(&rows, held, &row)?;
-                    gives_instead(&rows, held, &row)?;
+                    gives_instead((&core, &own), &rows, held, &row)?;
                 } else {
                     rows.add_entry(&row)?;
                 }
