@@ -166,7 +166,7 @@ impl SignInRequest {
         let is_its = request.audience == *home;
         match request.purpose {
             Purpose::SignIn => is_its.then_some(Self(request, came)),
-            Purpose::Confirm { .. } | Purpose::LetIn(_) => None,
+            Purpose::Confirm { .. } | Purpose::LetIn { .. } => None,
         }
     }
 
