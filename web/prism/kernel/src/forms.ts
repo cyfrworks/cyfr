@@ -193,13 +193,14 @@ const BY_APP = "It opens in the CYFR app. Whoever does not have that yet is told
 const BY_NETWORK = "It opens only for people in the Tailscale network this CYFR is in.";
 /** What is said of a home that no way leads to but its own computer. */
 const LOCAL_ALONE = "This CYFR is reached from its own computer alone. “cyfr access” gives it a way that others reach.";
-/** What the door for a new computer is, said before it is opened: for one's own, and for somebody else's. */
-const OWN_DOOR = "It opens the door for ten minutes, or until a computer of yours has come, for your account alone. You get a link to open in the CYFR app on the new computer. It then waits to be let in, and you confirm that there with your passkey.";
+/** What the link for a new computer does, said before it is asked for: for one's own, and for somebody else's. By the private link a new computer may ask to come in only for a while, which the home calls expecting one. */
+const BY_IT = (whose: string) => `By it a new computer of ${whose} can ask to come in for ten minutes, or until one has come.`;
+const OWN_LINK = `You get a link to open in the CYFR app on the new computer. ${BY_IT("yours")} You confirm it there with your passkey.`;
 /** The same, to whoever the home has not told whether it has a private link: no link is promised. */
-const OWN_DOOR_MAYBE = "Where this CYFR has a private link, this opens its door for ten minutes, or until a computer of yours has come, for your account alone, and shows you the link to open in the CYFR app on the new computer. It then waits to be let in, and you confirm that there with your passkey.";
-const THEIR_DOOR = "When someone who is let in here has a new computer, and no other one left to open the door from, you open it for them. It is open for ten minutes, or until a computer of theirs has come, for their account alone. You get a link to send them.";
-/** What opening it for somebody else does not do, said before and with the link. */
-const LETS_NOBODY_IN = "It lets nobody in: they confirm with their own passkey on the new computer. While it is open, their Security page says that an administrator opened it.";
+const OWN_LINK_MAYBE = `Where this CYFR has a private link, you get it here, to open in the CYFR app on the new computer. ${BY_IT("yours")} You confirm it there with your passkey.`;
+const THEIR_LINK = `When someone who is let in here has a new computer, and no other one left to add it from, you do it for them. You get a link to send them. ${BY_IT("theirs")}`;
+/** What that does not do, said before and with the link. */
+const LETS_NOBODY_IN = "It lets nobody in by itself: they confirm with their own passkey on the new computer. While it works, their Security page says that an administrator made it.";
 /** What the forms have of the page they are in. */
 export interface Host {
   /** Takes the application down, so that nothing of it is there while a secret is typed. */
@@ -726,19 +727,17 @@ export class Forms extends FormDialog {
     const until = ends === undefined ? "for ten minutes" : `until ${new Date(ends).toLocaleTimeString(undefined, { timeStyle: "short" })}`;
     const closes = this.guard.button("Call it off", () => {
       closes.disabled = true;
-      void this.callsOff(op, args, whose, true).then((came) => {
-        if (came && "refusal" in came) [closes.disabled, this.status.textContent] = [false, came.refusal.message];
-      });
+      void this.callsOff(op, args, whose).then((came) => void (came && "refusal" in came && (closes.disabled = false)));
     }, {}, "guard");
-    const stands = el("p", {}, `The door is open ${until}, or until a computer ${whose === undefined ? "of yours" : "of theirs"} has come, for ${whose === undefined ? "your account" : whose} alone.`);
+    const stands = el("p", {}, `A new computer of ${whose ?? "yours"} can ask to come in by this link ${until}, or until one has come.`);
     const row = el("div", { class: "row" }, stands, closes);
     const shown = whose === undefined
-      ? this.#link("Open this link on the new computer", "It opens in the CYFR app there.", app, [row, "The new computer then waits to be let in, and you confirm that there with your passkey."])
+      ? this.#link("Open this link on the new computer", "It opens in the CYFR app there.", app, [row, "You confirm it there with your passkey."])
       : this.#link("Send them this link", "They open it in the CYFR app on their new computer.", app, [row, LETS_NOBODY_IN]);
     if (ends === undefined) return;
     // The page has the time: once that is up it says so by itself, and there is nothing left to call off. It is waited for no longer than the page stands.
     const up = setTimeout(() => {
-      stands.textContent = "The time is up. Open the door again for a new computer.";
+      stands.textContent = "The time is up: no new computer can ask to come in by this link now.";
       closes.hidden = true;
     }, Math.min(Math.max(0, ends - Date.now()), 2 ** 31 - 1));
     // A page that nobody closes holds nothing up by waiting.
@@ -747,27 +746,27 @@ export class Forms extends FormDialog {
   }
 
   /**
-   * Closes the door that was opened for a new computer, and says what this
-   * closed: one's own press closes whatever anybody opened for one's account,
-   * which is the door they opened where the page with its link says so
-   * (`isOwn`), and an administrator's what administrators opened for `whose`.
-   * Whoever has come already still waits, and may still come at an address or
-   * by an invitation, so it says nothing of who may ask.
+   * Takes back that a new computer may ask to come in by the link, and says
+   * what this press took back: one's own takes back whatever anybody gave for
+   * one's account, and an administrator's what administrators gave for
+   * `whose`. The link itself goes on leading computers that are in, and
+   * whoever has asked already still waits, so it says nothing of who else may
+   * come. Where the home refuses, the page that stands says so: its person
+   * has to know that it still holds.
    */
-  async callsOff(op: "pairing.expect" | "door.expect" = "pairing.expect", args: Record<string, unknown> = {}, whose?: string, isOwn = false): Promise<Outcome | undefined> {
+  async callsOff(op: "pairing.expect" | "door.expect" = "pairing.expect", args: Record<string, unknown> = {}, whose?: string): Promise<Outcome | undefined> {
     const form = this.open;
     const came = await this.does(op, { ...args, open: false }, () => this.open === form);
     if (this.open !== form) return undefined;
-    if ("refusal" in came) return came;
-    const closed = whose !== undefined ? `What administrators opened for ${whose} is closed again.` : isOwn ? "The door you opened is closed." : "The door that was opened for a new computer of yours is closed.";
-    void this.ask("Called off", `${closed} A computer that has come already still waits.`, []);
+    if ("refusal" in came) return void (this.status.textContent = came.refusal.message), came;
+    void this.ask("Called off", `${whose === undefined ? "The link lets no new computer of yours ask any more." : `What administrators allowed for a new computer of ${whose} is taken back.`} One that has asked already still waits.`, []);
     return came;
   }
 
-  /** Opens the door for another computer of whoever asks, and shows the link to open there. Whether the home has a link is `known` where it said so: else none is promised. */
+  /** Has a new computer of whoever asks be expected, and shows the link to open there. Whether the home has a link is `known` where it said so: else none is promised. */
   async addComputer(known: boolean): Promise<void> {
     let came: Outcome | undefined;
-    const { state } = await this.ask("Add another computer of yours", known ? OWN_DOOR : OWN_DOOR_MAYBE, [], async (live) => (came = await this.does("pairing.expect", { open: true }, live)), { sends: "Open the door" });
+    const { state } = await this.ask("Add another computer of yours", known ? OWN_LINK : OWN_LINK_MAYBE, [], async (live) => (came = await this.does("pairing.expect", { open: true }, live)), { sends: "Get a link" });
     if (state === "done" && came) this.done({ op: "pairing.expect", args: { open: true }, idem: "" }, came);
   }
 
@@ -779,7 +778,7 @@ export class Forms extends FormDialog {
     offers(whom, known);
     let came: Outcome | undefined;
     const send = async (live: () => boolean) => (came = await this.does("door.expect", { account: whom.value, open: true }, live));
-    const asked = this.ask("Open the door for a new computer", `${THEIR_DOOR} ${LETS_NOBODY_IN}`, [field("Whose", whom)], send, { sends: "Open the door" });
+    const asked = this.ask("Let someone add a new computer", `${THEIR_LINK} ${LETS_NOBODY_IN}`, [field("Whose", whom)], send, { sends: "Get a link" });
     if (!people) this.status.textContent = "The people here could not be read. Open this page again.";
     const { state } = await asked;
     if (state === "done" && came) this.done({ op: "door.expect", args: { account: whom.value, open: true }, idem: "" }, came, undefined, known.find(([account]) => account === whom.value)?.[1]);

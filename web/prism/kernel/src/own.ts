@@ -66,7 +66,7 @@ const OPENED_BY: Record<string, string> = { you: "You", administrator: "An admin
 function opened(expected: unknown, callsOff: HTMLElement): HTMLElement[] {
   if (!isObject(expected)) return [];
   const until = new Date(Number(expected.until)).toLocaleTimeString(undefined, { timeStyle: "short" });
-  return [el("div", { class: "row" }, el("p", {}, `${OPENED_BY[String(expected.by)] ?? "Somebody"} opened the door for a new computer of yours, until ${until}.`), callsOff)];
+  return [el("div", { class: "row" }, el("p", {}, `${OPENED_BY[String(expected.by)] ?? "Somebody"} made a link for a new computer of yours. It works until ${until}.`), callsOff)];
 }
 
 /**
@@ -85,7 +85,7 @@ function another(ways: Ways | undefined, origin: string, opens: () => unknown, g
   if (ways && !ways.app) return [el("p", {}, at === undefined ? "To add another computer, this CYFR needs a way that others reach: “cyfr access”, on the computer it runs on." : signs.trim())];
   // Whoever came by the link knows of it as the home does.
   const has = ways?.app === true || isByLink(origin);
-  const link = has ? "the private link, once you open the door for it." : "the private link, where this CYFR has one: you open the door for it here.";
+  const link = has ? "the private link: get it here." : "the private link, where this CYFR has one: get it here.";
   const says = at === undefined ? `A new computer of yours comes by ${link}` : `${signs}Or ${has ? "it comes " : ""}by ${link}`;
   return [el("div", { class: "row" }, el("p", {}, says), gives("Add another computer of yours", opens))];
 }
@@ -249,7 +249,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     ...part("Chats", reaching, "None reaches your Aqua.", [!chats && "Your chats"]),
     ...part("Schedules, feeds and webhooks that are paused", [...paused("schedule", schedules, row), ...paused("feed", feeds, row), ...paused("webhook", webhooks, row)], "None.", [!schedules && "Your schedules", !feeds && "Your feeds", !webhooks && "Your webhooks"]),
     ...part("Credentials a restore suspended", suspended, "None.", [!entries && "Your credentials"]),
-    ...(isAdministrator ? [el("h3", {}, "People"), gives("Invite someone", () => forms.invite()), ...(ways?.app ? [gives("Open the door for a new computer", () => forms.expects())] : [])] : []),
+    ...(isAdministrator ? [el("h3", {}, "People"), gives("Invite someone", () => forms.invite()), ...(ways?.app ? [gives("Let someone add a new computer", () => forms.expects())] : [])] : []),
   ], undefined, { called });
   // What could not be read is said where it would stand, and what to do about it here.
   if (!waiting || !known || !answers || !entries || !chats || !schedules || !feeds || !webhooks || !listed || "refusal" in me) forms.status.textContent = "Not all of this could be read. Open this page again.";
