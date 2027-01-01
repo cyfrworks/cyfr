@@ -326,6 +326,39 @@ async fn what_she_says_next_is_answered_and_what_waits_for_her_waits_still() {
     }
 }
 
+/// More waits for her than her model is told of with a long question: it is told
+/// the newest, whole, and that there is more. The question is answered all the
+/// same.
+#[tokio::test]
+async fn of_what_waits_as_much_is_told_as_there_is_room_for_and_that_there_is_more() {
+    // No letter is longer as a model is told it than one of these.
+    let long = |words: &str, most: usize| format!("{words} {}", "\u{1}".repeat(most));
+    let mut script = Scripted::default();
+    for _ in 0..20 {
+        script = script.then(keeps_a_note());
+    }
+    let home = home(script.then(ended(&says("At seven."))));
+    testing::resident(&home.sanctum, me()).await;
+    let thread = workspace(&home).await;
+    for nth in 1..=20 {
+        asks_first(&home, card(nth));
+        let body = long(&format!("Note {nth}."), 290);
+        asks(&home, thread, &format!("k{nth}"), &body).await;
+        home.carry().await;
+    }
+    asks(&home, thread, "last", &long("When does it open?", 32_700)).await;
+    home.carry().await;
+    let read = said(&home, thread).await;
+    assert_eq!(read[read.len() - 2..], ["aqua: At seven.", "Answered"]);
+    let told = told_last(&home);
+    let waits = |nth: u8| told.contains(&format!(r#"{{\"asked\":[\"Note {nth}. "#));
+    let named: Vec<u8> = (1..=20).filter(|nth| waits(*nth)).collect();
+    assert!(named.len() < 20, "all of them had room");
+    assert_eq!(named, (21 - named.len() as u8..=20).collect::<Vec<_>>());
+    assert!(!named.is_empty());
+    assert!(told.contains("More than is named here waits for them like this."));
+}
+
 /// Two questions of hers wait at a card each as she asks a third, which is
 /// told of both. Her stop ends the turn that goes on, and neither of those.
 #[tokio::test]
@@ -1864,6 +1897,39 @@ mod of_the_homes_own {
             }
             assert_eq!(read.last(), Some(&"Answered"));
         }
+    }
+
+    /// She stops what goes on beside a file that waits for her, and what its card
+    /// asked about is no more: she is told that, and not that she said no.
+    #[tokio::test]
+    async fn what_a_card_asked_about_that_is_no_more_is_told_as_that_after_her_stop() {
+        let script = Scripted::default()
+            .then(writes_a_file("notes/list.md"))
+            .then(ended(&says("At seven.")));
+        let (home, _teller) = live(script);
+        let (me, _) = signs_in(&home, &alice()).await;
+        writes_files(&home, &me).await;
+        let thread = say(&home, &me, "Write the list").await;
+        home.carry().await;
+        say(&home, &me, "When does it open").await;
+        home.carry().await;
+        let stop = raw(&json!({ "thread": thread }), "stop");
+        let stop = home
+            .sanctum
+            .gate()
+            .admit::<aqua::ops::ThreadStop>(&me, stop);
+        ThreadHandlers::stop(&*home.aqua, stop.await.unwrap())
+            .await
+            .unwrap();
+        let (card, _) = card_of(&home.sanctum, &me).await.expect("it waits");
+        testing::credential_gone(&home.sanctum, me.person().unwrap(), card).await;
+        hears(&home, "aqua.card").await;
+        home.carry().await;
+        let mut events = home.events(&me, thread, None).await.unwrap();
+        let read = waiting(&mut events).await;
+        let says_so = "aqua: What “Write this file” (“notes/list.md”) needs is no longer there, so it was not done. It was for “Write the list”.";
+        assert!(read.iter().any(|(_, said)| said == says_so), "{read:?}");
+        assert_eq!(home.runs.started().len(), 2);
     }
 
     /// `who` says `verdict` of what they are asked on now, which nobody hears of
