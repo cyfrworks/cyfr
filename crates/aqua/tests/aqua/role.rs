@@ -371,7 +371,7 @@ async fn one_of_the_crew_is_called_what_its_person_writes() {
     }
     for kept in [
         "Aqua",
-        "AQUA",
+        "aquA",
         " a-q u_a ",
         "Rules",
         "rules.",
