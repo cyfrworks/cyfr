@@ -3125,10 +3125,10 @@ test("while the page has not the focus, neither one that opens nor a list that i
   comesToFront(false);
   // Twice, so that what is at hand is another each time.
   for (const nth of [3, 4]) {
-    const was = document.activeElement;
     all = [work(nth), ...all];
     await at.moves();
-    assert.deepEqual([titles(list)[1], document.activeElement], [`Work ${nth}`, was]);
+    // The row it was at is another by now, and that one does not take it.
+    assert.deepEqual([titles(list)[1], document.activeElement === document.body], [`Work ${nth}`, true]);
   }
   comesToFront(true);
   assert.equal(document.activeElement, list.button("Work 1"));

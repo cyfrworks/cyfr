@@ -36,9 +36,14 @@ function step(nth: number, title: string, about: string) {
   const stands = el("span", { class: "quiet", role: "status" });
   const trouble = el("p", { class: "row-trouble", role: "alert" });
   const acts = el("div", { class: "acts" });
-  const element = el("li", { class: "step" }, mark, el("div", { class: "step-body" }, el("div", { class: "step-head" }, el("h3", {}, title), stands), el("p", { class: "quiet" }, about), trouble, acts));
+  // While it goes on by itself the keyboard is at it: the next thing to do comes after it.
+  const element = el("li", { class: "step", tabindex: "-1" }, mark, el("div", { class: "step-body" }, el("div", { class: "step-head" }, el("h3", {}, title), stands), el("p", { class: "quiet" }, about), trouble, acts));
   return {
     element,
+    /** Whether it is the one to do now, or that goes on. */
+    get isNext() {
+      return element.getAttribute("data-stands") === "now";
+    },
     /** Has it be as it is now. What was there already stays, with whatever is pointed at in it. */
     draws(is: "done" | "now" | "later", word: string, why: string, pressed: HTMLButtonElement | undefined): void {
       element.setAttribute("data-stands", is);
@@ -75,7 +80,7 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
   let aqua: Keyed | undefined;
   let isAquaRead = false;
   /** What is done by itself now, and what stood in the way of the last press. */
-  let [doing, trouble]: [doing: "adding" | "opening" | undefined, trouble: string] = [undefined, ""];
+  let [doing, trouble]: [doing: "adding" | "opening" | "using" | undefined, trouble: string] = [undefined, ""];
   let isOpen = true;
   const say = (sentence: string) => {
     trouble = sentence;
@@ -116,18 +121,21 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
     const was = at;
     turn();
     if (!was) return;
-    // Whoever is at what goes, or at nothing, goes on where the next thing is to do. Elsewhere in the window they stay.
-    const isLost = [null, document.body, back].includes(document.activeElement as HTMLElement | null) || terminal.contains(document.activeElement);
     if (ends && !was.shown.terminal.isOver && !(await was.shown.ends()) && isOpen) return;
     at = undefined;
     was.shown.terminal.end();
     terminal.replaceChildren();
     draws();
-    if (isLost && isOpen) goesOn();
     if (program && !said) void standings.again(program);
   };
-  /** Has the keyboard be at the next thing to do: what the window asks, or else the button of the step that is next. */
-  const goesOn = () => focuses([takes, asks, sign, again, install, close].find((one) => one.isConnected && !one.disabled && !one.hidden && !(offer.hidden && offer.contains(one))));
+  const isNowhere = () => [null, document.body].includes(document.activeElement as HTMLElement | null);
+  /** What of the window had the keyboard last, which a browser takes from what goes or takes no press. */
+  let had: HTMLElement | undefined;
+  const isGone = (one: HTMLElement) => !element.contains(one) || one.hidden || (one as HTMLButtonElement).disabled || (offer.hidden && offer.contains(one));
+  /** Has the keyboard be at the next thing to do: what the window asks, or else the button of the step that is next, or that step while it goes on. */
+  const goesOn = () => focuses([takes, asks, sign, again, install].find((one) => !isGone(one)) ?? [first, second].find((step) => step.isNext)?.element ?? close);
+  /** A browser takes the keyboard from a button that takes no press for a while, and gives it back to nothing. */
+  const stays = () => void (isOpen && isNowhere() && goesOn());
   const opens = async (isToSignIn: boolean) => {
     if (!program || doing) return;
     const of = program;
@@ -156,6 +164,7 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
       if (isToSignIn) await kernel.call("program.session", { program: of.program, act: { close: { session } } }).catch(() => undefined);
     }
     draws();
+    stays();
   };
 
   // ── the window ─────────────────────────────────────────────
@@ -172,12 +181,14 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
   const takes = button("Use it", async () => {
     if (!program) return;
     const { program: name } = program;
-    takes.disabled = true;
+    doing = "using";
+    draws();
     const isDone = await page.does(() => uses(ground, { program: { name } }), undefined, say);
-    takes.disabled = false;
+    doing = undefined;
     if (isDone === false) say("Your Aqua was changed elsewhere just now. Press Use it again.");
     if (isDone) void changed();
     await readsAqua();
+    stays();
   });
   const asks = button("Ask Aqua", () => {
     closes();
@@ -221,7 +232,9 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
     sign.textContent = doing === "opening" ? "Opening…" : "Sign in";
     sign.classList.toggle("primary", !isDone && state !== "unknown");
     const unsure = state === "unknown" && !isFree ? `${title} can’t say whether it is signed in. Your Aqua’s first answer shows it.` : "";
-    second.draws(isDone && !isFree ? "done" : isThere ? "now" : "later", isThere && is && program && !isFree ? (isAsked ? says(is, program).word : says({ ...is, state }, program).word) : "", isThere ? trouble || unsure : "", isThere && (!isDone || isFree) ? (state === "unsaid" ? again : sign) : undefined);
+    // Free models answer without it: whoever has a provider of their own may sign in, and nobody has to.
+    const isSigned = isDone && (!isFree || state === "signed_in" || state === "key");
+    second.draws(isSigned ? "done" : isThere && !isFree ? "now" : "later", isFree && !isSigned ? "Optional" : isThere && is && program ? (isAsked ? says(is, program).word : says({ ...is, state }, program).word) : "", isThere ? trouble || unsure : "", isThere && (!isDone || isFree) ? (state === "unsaid" ? again : sign) : undefined);
 
     // It is offered to the Aqua once it can answer, or nobody can tell but by asking.
     const isUsed = aqua !== undefined && "program" in aqua && aqua.program === program?.program;
@@ -229,6 +242,7 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
     offer.hidden = !(isThere && (isDone || state === "unknown") && isAquaRead);
     question.textContent = isUsed ? `Your Aqua uses ${title}.` : `Use ${title} for your Aqua?`;
     takes.hidden = notNow.hidden = isUsed;
+    takes.disabled = doing === "using";
     asks.hidden = !isUsed;
     takes.classList.toggle("primary", !isWell);
     asks.classList.add("primary");
@@ -242,8 +256,12 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
     back.hidden = !isAtTerminal || at?.isToSignIn === true;
     own.disabled = !isThere || doing !== undefined;
     close.textContent = isAtTerminal ? "Close" : isDone || isUsed ? "Done" : "Close, finish later";
+
+    // Whoever was at what is gone by this goes on at the next thing, once what they pressed is done. Elsewhere in the window they stay.
+    if (had && doing !== "opening" && doing !== "using" && isGone(had) && (isNowhere() || document.activeElement === had)) goesOn();
   }
 
+  element.addEventListener("focusin", ({ target }) => void (had = target as HTMLElement));
   // Escape is the program's while its terminal has the keyboard.
   element.addEventListener("cancel", (event) => void (at?.shown.element.contains(document.activeElement) && event.preventDefault()));
   const unwatched = standings.watch(draws);
@@ -263,6 +281,7 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
   draws();
   page.element.append(element);
   element.showModal();
+  if (begins !== "sign_in") goesOn();
   void readsAqua();
   if (program) standings.asks([program]);
   if (begins === "install") void installs();

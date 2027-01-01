@@ -3284,6 +3284,8 @@ test("a program that CYFR knows is added, installed and signed in to in one wind
   assert.deepEqual(kernel.asked("program.create"), [{ program: "claude-code", way: "brain", command: "cyfr-claude-code claude", folder: { kept: { megabytes: 5120 } } }]);
   assert.deepEqual(kernel.asked("program.install"), [{ program: "claude-code", seen: 1 }]);
   assert.deepEqual([stepsIn(made)[0], windowOn(made).button("Install").disabled], [["now", "Installing…", "", "Install"], true]);
+  // Its button takes no press now. The keyboard is at the step that goes on, and what comes next is after that.
+  assert.equal(document.activeElement, windowOn(made).classed("step")[0] as unknown);
   set?.();
   await turnsOf();
   assert.deepEqual(stepsIn(made), [["done", "Version 2.1.358", "", undefined], ["now", "Needs sign-in", "", "Sign in"]]);
@@ -3316,6 +3318,7 @@ test("a program that CYFR knows is added, installed and signed in to in one wind
   await press("Use it");
   assert.deepEqual(kernel.asked("crew.set"), [{ name: "aqua", seen: 4, text: "Be brief.", tools: ["note.add"], brain: { program: { name: "claude-code" } } }]);
   assert.equal(windowOn(made).classed("window-asks")[0]?.tagged("p")[0]?.textContent, "Your Aqua uses Claude Code.");
+  assert.equal(document.activeElement, windowOn(made).button("Ask Aqua") as unknown);
   await press("Ask Aqua");
   assert.deepEqual([windowOn(made), gone], [undefined, [{ page: "thread" }]]);
   view.end?.();
@@ -3456,7 +3459,8 @@ test("a program whose models are free is ready without a sign-in, and its window
   await sets("OpenCode");
   await press("Install");
   const [, second] = windowOn(made).classed("step");
-  assert.match(second?.textContent ?? "", /^2Sign inOpenCode’s free models need no sign-in\. Sign in to use a provider of your own\.Sign in$/);
+  assert.equal(second?.getAttribute("data-stands"), "later");
+  assert.match(second?.textContent ?? "", /^2Sign inOptionalOpenCode’s free models need no sign-in\. Sign in to use a provider of your own\.Sign in$/);
   assert.equal(windowOn(made).classed("window-asks")[0]?.tagged("p")[0]?.textContent, "Use OpenCode for your Aqua?");
   assert.ok(windowOn(made).button("Done"));
   view.end?.();
