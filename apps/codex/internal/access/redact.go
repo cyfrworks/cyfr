@@ -17,6 +17,8 @@ import (
 	"unicode"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/cyfr/codex/internal/link"
 )
 
 // redactedText replaces a .env value in what leaves the engine.
@@ -86,7 +88,8 @@ func publishedNames(dir string) []string {
 var engineWords = slices.Concat([]string{CyfrService, serveService, BrowserNone, BrowserTailnet, BrowserDomain, BrowserProxy, "localhost", redactedText}, headKeys(), trustKeys)
 
 // plainSettings are the settings of .env beside the head's that say where a
-// file is, which port is opened or which profile confines Locus, each with
+// file is, which port is opened, which relay the private link goes through or
+// which profile confines Locus, each with
 // whether a value is one: such a value keeps nothing secret, and a sentence
 // about a file that is not there, a port that is taken, or a profile that is
 // another names it. Any other value there is anyone's guess, a key
@@ -99,6 +102,7 @@ var plainSettings = map[string]func(value string) bool{
 	"CYFR_RESTORE_INCOMPLETE": func(v string) bool { return plainPath(v) && fromRoot.MatchString(v) },
 	HTTPPortVar:               func(v string) bool { return portOf(v) != "" },
 	HTTPSPortVar:              func(v string) bool { return portOf(v) != "" },
+	link.RelayVar:             func(v string) bool { _, ok := link.ParseRelay(v); return ok },
 	KVMSetting:                func(v string) bool { return v == "/dev/kvm" },
 	TunSetting:                func(v string) bool { return v == "/dev/net/tun" },
 	ProjectVar:                projectPattern.MatchString,

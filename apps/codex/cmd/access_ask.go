@@ -57,11 +57,11 @@ const waysAsked = `How do you want to reach this CYFR from other devices?
 // of its operator's own, the private link goes through that.
 func ways() string {
 	values, _ := access.ReadEnvValues(".env")
-	relay := strings.TrimSpace(values[link.RelayVar])
-	if relay == "" {
+	relay, ok := link.ParseRelay(strings.TrimSpace(values[link.RelayVar]))
+	if !ok {
 		return waysAsked
 	}
-	return strings.Replace(waysAsked, throughTailscale, "It goes through your own relay, "+relay+".", 1)
+	return strings.Replace(waysAsked, throughTailscale, "It goes through your own relay, "+relay.String()+".", 1)
 }
 
 // throughTailscale is what waysAsked says of Tailscale's relays.

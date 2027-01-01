@@ -145,7 +145,10 @@ func (st envState) describe(h Head) Words {
 		w = w.on(st.env.values())
 	}
 	if h.Link() && st.env != nil {
-		w.Relay = strings.TrimSpace(st.env.values()[link.RelayVar])
+		// What is no relay is not said: it may be a key on the wrong line.
+		if relay, ok := link.ParseRelay(strings.TrimSpace(st.env.values()[link.RelayVar])); ok {
+			w.Relay = relay.String()
+		}
 	}
 	return w
 }
