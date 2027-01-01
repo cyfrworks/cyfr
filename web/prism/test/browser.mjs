@@ -22,7 +22,7 @@ const CHROME = process.env.CHROME ?? "google-chrome";
 const KEEPER = fileURLToPath(new URL("./keeper.mjs", import.meta.url));
 const WAIT_MS = 15_000;
 /** The most a browser takes to open, whatever of that it takes it for: the first on a cold machine reads all of its program from the disk. */
-const OPEN_MS = 60_000;
+export const OPEN_MS = 60_000;
 /** The most that is kept of what a browser writes: its last letters. */
 const WRITTEN = 2_000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
-import { theirs, until } from "../../web/prism/test/browser.mjs";
+import { OPEN_MS, theirs, until } from "../../web/prism/test/browser.mjs";
 import { GITHUB } from "../slice-proof/stack.mjs";
 import { machine } from "./machine.mjs";
 import { SAYS } from "./pages.mjs";
@@ -186,7 +186,7 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
       /** Keys pressed, wherever they go. */
       keys: (...names) => hand("keys", ...names),
       /** Has a browser of theirs go to `address`. */
-      browses: (address) => until("the browser", () => fetch(`http://${DEVTOOLS}/json/new?${encodeURIComponent(address)}`, { method: "PUT" }).then(({ ok }) => ok, () => false)),
+      browses: (address) => until("the browser", () => fetch(`http://${DEVTOOLS}/json/new?${encodeURIComponent(address)}`, { method: "PUT" }).then(({ ok }) => ok, () => false), OPEN_MS),
       /** How many connections stand between this computer and `host`. */
       sockets: async (host) => homes.count(host),
       /** The windows that have come to be on the screen so far, by whose each is and what it is called. */
@@ -196,7 +196,7 @@ export async function begin(system, { accounts, packages, pictures, keeps }) {
       picture: (called) => system.pictured(hand, join(pictures, `${String(++pictured).padStart(2, "0")}-${called}.png`)),
       /** The browser's page at an address matching `where`, with the passkeys `credentials`. */
       async tab(where, credentials = []) {
-        const page = await until("the browser's page", () => theirs(DEVTOOLS, where).catch(() => undefined));
+        const page = await until("the browser's page", () => theirs(DEVTOOLS, where).catch(() => undefined), OPEN_MS);
         pagesOpen.set(page, where);
         await page.devtools("WebAuthn.enable");
         const options = { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true };
