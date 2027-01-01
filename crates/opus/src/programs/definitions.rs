@@ -13,10 +13,12 @@
 use std::time::Duration;
 
 use arca::{Lane, ScopedRead, ScopedTx, StoreError, WriteTx};
+use prima::words::{counted, in_words};
 use prima::{Class, EntryId, OpName, Operation, Reason, Refusal};
-use sanctum::cards::{self, Also, Confirmed, Defined, Defining};
-use sanctum::{Admitted, Repeat};
-use serde::Serialize;
+use sanctum::cards::{
+    self, Also, Confirmed, Defined, Defining, credential_sent, credential_shown, one_of_several,
+};
+use sanctum::{Admitted, Credentials, Repeat};
 use tokio::time::timeout;
 
 use super::held::Owner;
@@ -65,11 +67,11 @@ const MEASURED_WITHIN: Duration = Duration::from_secs(2);
 
 const ENVIRONMENT: Listed = Listed {
     name: "environment",
-    label: "Environment",
-    new: ("new_environment", "New in its environment"),
+    label: "Environment variables",
+    new: ("new_environment", "New environment variables"),
     again: Some((
         "again_environment",
-        "Given again in its environment, after you took it back or changed it",
+        "Environment variables given again, after you took them back or changed them",
     )),
 };
 const KEYS: Listed = Listed {
@@ -83,30 +85,43 @@ const KEYS: Listed = Listed {
 };
 const HOSTS: Listed = Listed {
     name: "hosts",
-    label: "May reach",
-    new: ("new_hosts", "May reach from now on"),
+    label: "Can connect to",
+    new: ("new_hosts", "Can now connect to"),
     again: None,
 };
 const EVERY_HOST: &str = "Every public host";
 /// What else the card of a change says of a program in one fact: its name.
 const OTHERS: usize = 1;
 
-/// An item of a list as a card shows one that is several things together.
-fn written(item: &impl Serialize) -> String {
-    serde_json::to_string(item).unwrap_or_default()
+/// A variable of a program's environment as a card shows it: with its text, or
+/// with the credential it holds.
+fn variable_said(Variable { name, is }: &Variable, named: &dyn Fn(EntryId) -> String) -> String {
+    match is {
+        VariableIs::Text(text) => one_of_several(name, &in_words(&text.as_str().into())),
+        VariableIs::Credential(shown) => {
+            let says = credential_shown(&named(shown.entry), shown.field.as_deref());
+            one_of_several(name, &says)
+        }
+    }
+}
+
+/// A provider's key as a card shows it: which credential it is, and where it goes.
+fn key_said(key: &Key, named: &dyn Fn(EntryId) -> String) -> String {
+    let says = credential_sent(&named(key.entry), &key.url);
+    one_of_several(key.provider.said(), &says)
 }
 
 /// What becomes of what a program writes to `folder`, and of what it wrote to
 /// the one it keeps until now, if it `keeps` one.
 fn kept_in(folder: &Folder, keeps: bool) -> String {
     match folder {
-        Folder::Kept(kept) => format!("Kept, up to {} megabytes", kept.megabytes),
+        Folder::Kept(kept) => format!("Kept, up to {}", counted(kept.megabytes, "megabyte")),
         Folder::Scratch(_) if keeps => {
-            "None from now on. Everything in the one it keeps is erased, what it installed and \
-             signed in to there too."
+            "None from now on. The folder it has is deleted with everything in it, also what it \
+             installed and its sign-in."
                 .to_owned()
         }
-        Folder::Scratch(_) => "None: what it writes is gone as each session ends".to_owned(),
+        Folder::Scratch(_) => "None: what it writes is deleted as each session ends".to_owned(),
     }
 }
 
@@ -398,20 +413,19 @@ impl Programs<'_> {
     /// program is given. It shows what the program runs, what it is given and
     /// where it may reach: what of all that is new, then what is given again,
     /// then what stays, and that it is every public host where none is named.
-    /// How each part that changes was stands behind that. `lost` says which
-    /// credentials the program is not given any more: one that its person took
-    /// back is given again by a change that names it. What would be refused
-    /// once they had signed is refused here, by the same rules: one that cannot
-    /// be run as it is written, that there is no place for or that was changed
-    /// since they looked, and a credential that it cannot be given, as `fits`
-    /// says. That says also which key may not go with all that the program asks.
+    /// How each part that changes was stands behind that. A credential that its
+    /// person took back is given again by a change that names it
+    /// (`Credentials::lost`). What would be refused once they had signed is
+    /// refused here, by the same rules: one that cannot be run as it is
+    /// written, that there is no place for or that was changed since they
+    /// looked, and a credential that it cannot be given. It says too which key may not
+    /// go with all that the program asks (`Credentials::fits`).
     pub(crate) fn shows(
         egress: &EgressPolicy,
         rows: &impl ScopedRead,
         operation: &OpName,
         args: &str,
-        lost: &dyn Fn(&cards::Definition) -> Result<Vec<EntryId>, Refusal>,
-        fits: &dyn Fn(&cards::Definition) -> Result<Vec<String>, Refusal>,
+        Credentials { lost, fits, named }: &Credentials<'_>,
     ) -> Result<Option<Defining>, Refusal> {
         let (name, way, now, was) = if *operation == ProgramCreate::NAME {
             let args: ProgramCreateArgs = said(args)?;
@@ -456,7 +470,7 @@ impl Programs<'_> {
         };
         let runs = stood(before.command == now.command);
         let command = match runs {
-            Stands::New => "Command from now on",
+            Stands::New => "New command",
             Stands::Again | Stands::Before => "Command",
         };
         let mut shown = vec![(runs, text("command", command, &now.command))];
@@ -467,11 +481,11 @@ impl Programs<'_> {
                 VariableIs::Credential(shown) => given(&shown.entry, was_there),
             }
         };
-        shown.extend(ENVIRONMENT.apart(&now.environment, variable, written));
+        shown.extend(ENVIRONMENT.apart(&now.environment, variable, |it| variable_said(it, named)));
         let key = |it: &Key| given(&it.entry, before.keys.contains(it));
-        shown.extend(KEYS.apart(&now.keys, key, written));
+        shown.extend(KEYS.apart(&now.keys, key, |it| key_said(it, named)));
         if !in_part.is_empty() {
-            let label = "A key that may not ask all of it";
+            let label = "Key that can't make every request";
             let part = several("keys_in_part", label, in_part);
             shown.push((stood(before.keys == now.keys), part));
         }
@@ -493,8 +507,8 @@ impl Programs<'_> {
         let mut first: Vec<_> = shown.into_iter().map(|(_, also)| also).collect();
         let taken = OTHERS + first.iter().map(Also::facts).sum::<usize>();
         let room = cards::MAX_FACTS.saturating_sub(taken);
-        first.extend(until_now(&before.was(&now), room));
-        let variables = now.shown().map(|(entry, _)| entry);
+        first.extend(until_now(&before.was(&now, named), room));
+        let variables = now.shown().map(|(_, entry, _)| entry);
         let given = variables.chain(now.keys.iter().map(|key| key.entry));
         Ok(Some(Defining {
             first,

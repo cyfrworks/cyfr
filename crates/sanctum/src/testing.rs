@@ -38,8 +38,8 @@ use prima::{
 };
 
 use crate::cards::{
-    Allowed, Arguments, Attachable, Checked, Confirmed, Content, Defining, Definition, Disclosure,
-    Line, LineKind, preview, unshowable,
+    Allowed, Arguments, Attachable, Checked, Confirmed, Content, Defining, Disclosure, Line,
+    LineKind, preview, unshowable,
 };
 use crate::custody::{
     Attempt, Begun, Body, Courier, Exchanged, GrantStep, Granted, Kept, NOT_ITS_ANSWER, Raw,
@@ -55,8 +55,8 @@ use crate::gate::{
 use crate::live::Live;
 use crate::people::Freshness;
 use crate::ports::{
-    Chats, Definitions, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, Handlers,
-    Logged, Naming, Place, Ports, Subscribe, ToolFacts, ToolProxy,
+    Chats, Credentials, Definitions, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences,
+    Handlers, Logged, Naming, Place, Ports, Subscribe, ToolFacts, ToolProxy,
 };
 use crate::rows::{AthanorState, StandingState};
 use crate::source::{Items, Source};
@@ -1678,8 +1678,7 @@ impl Definitions for Nothing {
         _rows: &arca::AthanorRead<'_, '_>,
         _operation: &OpName,
         _args: &str,
-        _lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
-        _fits: &dyn Fn(&Definition) -> Result<Vec<String>, Refusal>,
+        _credentials: &Credentials<'_>,
     ) -> Result<Defining, Refusal> {
         Ok(Defining::default())
     }

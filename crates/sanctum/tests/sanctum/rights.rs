@@ -883,6 +883,7 @@ async fn a_gate_that_lets_everyone_in_gives_a_definition_its_credentials() {
         placement: Placement::declared("authorization: Bearer {}"),
     };
     let held = |n: u8, field: &str| EntryField {
+        variable: field.to_uppercase(),
         entry: EntryId::mint(1, [n; 10]),
         named: Some(field.to_owned()),
     };

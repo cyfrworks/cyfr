@@ -35,7 +35,7 @@ use prima::json;
 use prima::placement::Placement;
 use prima::{Class, EntryId, Generation, OpName, Operation, Reason, Refusal, RunId};
 use sanctum::cards::{self, Also, Confirmed, Defined, Defining};
-use sanctum::{Admitted, Execution, Repeat, ToolFacts};
+use sanctum::{Admitted, Credentials, Execution, Repeat, ToolFacts};
 use tokio::time::Instant;
 
 use crate::card::{Listed, Stands, said, text};
@@ -303,21 +303,24 @@ pub(crate) fn declared(
 /// What a confirmation of a server shows first, and the credential the server
 /// is given. Each tool the change lets in is named whole, apart from those that
 /// were let in before it, and every tool is said where none is named. Of each
-/// part that is another than it was, what it was stands beside it. `lost` says
-/// whether the server is not given its credential any more: one that its person
-/// took back is given again by a change that names it. It is the server they
-/// looked at, and `update` changes no other. What would be refused once they
-/// had signed is refused here, by the same rules: how it is said, an address
-/// that `egress` lets nothing go to, and a credential that it cannot be given,
-/// as `fits` says.
+/// part that is another than it was, what it was stands beside it. A credential
+/// that its person took back is given again by a change that names it
+/// (`Credentials::lost`). It is the server they looked at, and `update` changes
+/// no other. What would be refused once they had signed is refused here, by the
+/// same rules: how it is said, an address that `egress` lets nothing go to, and
+/// a credential that it cannot be given.
 pub(crate) fn shows(
     egress: &EgressPolicy,
     rows: &impl ScopedRead,
     operation: &OpName,
     args: &str,
-    lost: &dyn Fn(&cards::Definition) -> Result<Vec<EntryId>, Refusal>,
-    fits: &dyn Fn(&cards::Definition) -> Result<Vec<String>, Refusal>,
+    credentials: &Credentials<'_>,
 ) -> Result<Option<Defining>, Refusal> {
+    let Credentials {
+        lost,
+        fits,
+        named: credential,
+    } = credentials;
     let named = Listed {
         name: "tools",
         label: "Tool",
@@ -358,7 +361,7 @@ pub(crate) fn shows(
             None => vec![every()],
             Some(patterns) => tools(patterns, &|_| true),
         };
-        shown.extend(place(&args.at));
+        shown.extend(place(&args.at, credential));
         return Ok(Some(gives(&args.at, shown)));
     }
     if *operation != ToolserverUpdate::NAME {
@@ -379,14 +382,17 @@ pub(crate) fn shows(
     if args.tools != was.patterns {
         let was = was.patterns.as_deref();
         let was = was.map_or("Every tool it offered".to_owned(), tools::shortened);
-        shown.push(text("until_now_tools", "Tools until now", &was));
+        shown.push(text("until_now_tools", "Until now: tools", &was));
     }
-    shown.extend(place(&args.at));
+    shown.extend(place(&args.at, credential));
     let ((at, attached), (at_was, attached_was)) = (reached(&args.at), reached(&was.at));
     if at != at_was {
         shown.push(text("until_now_at", at_was.until_now, at_was.named));
     }
-    let (is, before) = (placement(attached), placement(attached_was));
+    let (is, before) = (
+        placement(attached, credential),
+        placement(attached_was, credential),
+    );
     let again = match (attached, attached_was, was.as_signed()?) {
         (Some(now), Some(then), Some(server)) if now.entry == then.entry => {
             !lost(&cards::Definition::ToolServer(server))?.is_empty()
@@ -395,10 +401,10 @@ pub(crate) fn shows(
     };
     if again {
         let before =
-            format!("{before}. You took it back, or changed it, since: this gives it again");
-        shown.push(text("until_now_sent", "Credential until now", &before));
+            format!("{before}. You took it back or changed it since. This gives it again.");
+        shown.push(text("until_now_sent", "Until now: credential", &before));
     } else if is != before {
-        shown.push(text("until_now_sent", "Credential until now", &before));
+        shown.push(text("until_now_sent", "Until now: credential", &before));
     }
     if attached.is_none() && attached_was.is_some() {
         shown.push(text("sent", "Credential", "None"));
@@ -454,7 +460,7 @@ fn reached(at: &At) -> (Reached<'_>, Option<&Attached>) {
         At::Program(program) => {
             let at = Reached {
                 label: "Program",
-                until_now: "Program until now",
+                until_now: "Until now: program",
                 named: program,
             };
             (at, None)
@@ -462,7 +468,7 @@ fn reached(at: &At) -> (Reached<'_>, Option<&Attached>) {
         At::Url(Address { url, attached }) => {
             let at = Reached {
                 label: "Address",
-                until_now: "Address until now",
+                until_now: "Until now: address",
                 named: url,
             };
             (at, attached.as_ref())
@@ -472,7 +478,7 @@ fn reached(at: &At) -> (Reached<'_>, Option<&Attached>) {
 
 /// All that the argument `at` says, each part of it under a name of its own
 /// that begins with the argument's.
-fn place(at: &At) -> Vec<Also> {
+fn place(at: &At, credential: &dyn Fn(EntryId) -> String) -> Vec<Also> {
     let (reached, attached) = reached(at);
     let mut shown = vec![text("at", reached.label, reached.named)];
     if let Some(it) = attached {
@@ -482,8 +488,8 @@ fn place(at: &At) -> Vec<Also> {
             header,
             template: _,
         } = it;
-        let around = surrounds(it).unwrap_or("Alone, with nothing around it");
-        shown.push(text("at_entry", "Credential", &entry.to_string()));
+        let around = surrounds(it).unwrap_or("On its own, with nothing added");
+        shown.push(text("at_entry", "Credential", &credential(*entry)));
         shown.push(text("at_header", "Sent in the header", header));
         shown.push(text("at_template", "Sent as", around));
     }
@@ -496,14 +502,14 @@ fn surrounds(attached: &Attached) -> Option<&str> {
 }
 
 /// Which credential a server is given, and how, for its person to read.
-fn placement(attached: Option<&Attached>) -> String {
+fn placement(attached: Option<&Attached>, credential: &dyn Fn(EntryId) -> String) -> String {
     let Some(it) = attached else {
         return "None".to_owned();
     };
-    let header = it.header.to_ascii_lowercase();
+    let (header, entry) = (it.header.to_ascii_lowercase(), credential(it.entry));
     match surrounds(it) {
-        Some(around) => format!("{} in {header}, as \"{around}\"", it.entry),
-        None => format!("{} in {header}, alone", it.entry),
+        Some(around) => format!("{entry} in {header}, as \"{around}\""),
+        None => format!("{entry} in {header}, on its own"),
     }
 }
 

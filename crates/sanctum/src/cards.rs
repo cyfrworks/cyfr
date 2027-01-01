@@ -26,7 +26,7 @@ use prima::identity::grammar::Home;
 use prima::json::{self, Members, Value};
 use prima::placement::Placement;
 use prima::teller::{Binding, Envelope, SessionOwner};
-use prima::words::{is_unseen, shortened};
+use prima::words::{self, is_unseen, shortened};
 use prima::{
     Actor, AthanorId, CardId, Class, EntryId, EntryRef, Generation, HomeId, OpDecl, OpName,
     Operation, PersonId, Reason, Refusal, ShareId, Stage, StandingId,
@@ -779,6 +779,8 @@ pub struct Program {
 /// A credential that is attached to a program's requests to one provider.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ProgramKey {
+    /// What its card calls the provider.
+    pub provider: &'static str,
     pub entry: EntryId,
     /// The provider's base address, as its person was shown it. It is attached
     /// to nothing that is not there or below it.
@@ -816,9 +818,11 @@ impl fmt::Debug for ProgramKey {
     }
 }
 
-/// One field of one credential.
+/// A variable of a program's environment that holds one field of one credential.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntryField {
+    /// What the variable is called.
+    pub variable: String,
     pub entry: EntryId,
     /// The field as it was named. Of a credential that has one value it need
     /// not be.
@@ -924,6 +928,30 @@ pub(crate) enum Says {
     NameAndId(String),
     /// Each by itself.
     Each(Vec<String>),
+}
+
+/// One thing of several that a card says under one label: what it is called there,
+/// and what it `says` of it.
+pub fn one_of_several(called: &str, says: &str) -> String {
+    format!("{called}: {says}")
+}
+
+/// What a card says of the credential that something is shown, which is `called`
+/// so there: which field of it, where one is named. A signature gives a program
+/// what its card said in these very words, and nothing else (`Cards::define`).
+pub fn credential_shown(called: &str, field: Option<&str>) -> String {
+    match field {
+        None => format!("credential {called}"),
+        Some(field) => {
+            let field = words::in_words(&field.into());
+            format!("field {field} of credential {called}")
+        }
+    }
+}
+
+/// The same of one that is attached to what goes to `url` and below it.
+pub fn credential_sent(called: &str, url: &str) -> String {
+    format!("credential {called}, sent to {url}")
 }
 
 /// Something a card shows of a change that no argument of the call spells:

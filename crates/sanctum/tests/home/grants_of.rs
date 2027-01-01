@@ -61,7 +61,7 @@ impl Operation for Connect {
     const DECL: &'static OpDecl = &defining(
         Self::NAME,
         ("server", "toolserver"),
-        &[("server", "Called"), ("at", "At")],
+        &[("server", "Name"), ("at", "Address")],
     );
     type Args = Any;
     type Answer = ();
@@ -77,8 +77,8 @@ impl Operation for Add {
         Self::NAME,
         ("program", "program"),
         &[
-            ("program", "Called"),
-            ("environment", "Environment"),
+            ("program", "Name"),
+            ("environment", "Environment variables"),
             ("keys", "Provider keys"),
         ],
     );
@@ -166,21 +166,26 @@ fn docs() -> ToolServer {
     }
 }
 
+/// The variable `name`, which holds `field` of `entry`.
+fn field(name: &str, entry: &str, field: &str) -> EntryField {
+    EntryField {
+        variable: name.to_owned(),
+        entry: id(entry),
+        named: Some(field.to_owned()),
+    }
+}
+
 /// A program two variables of which are the one field of a credential, and
 /// one another's.
 fn coder() -> Program {
-    let field = |entry, field: &str| EntryField {
-        entry: id(entry),
-        named: Some(field.to_owned()),
-    };
     Program {
         name: "coder".to_owned(),
         server: "srv_1".to_owned(),
         definition: digest("coder, as it was signed for"),
         environment: vec![
-            field(OTHER, "token"),
-            field(KEY, "api_key"),
-            field(OTHER, "token"),
+            field("TOKEN", OTHER, "token"),
+            field("API_KEY", KEY, "api_key"),
+            field("AGAIN", OTHER, "token"),
         ],
         keys: Vec::new(),
     }
@@ -193,6 +198,7 @@ const MESSAGES: &str = "https://api.example.com/llm/v1/messages";
 
 fn key(entry: &str, url: &str) -> ProgramKey {
     ProgramKey {
+        provider: "Anthropic",
         entry: id(entry),
         url: url.to_owned(),
         placement: Placement::declared("authorization: Bearer {}"),
@@ -222,18 +228,26 @@ fn connects(server: &ToolServer) -> Value {
 }
 
 fn adds(program: &Program) -> Value {
-    let variables = program.environment.iter().enumerate();
+    let variables = program.environment.iter();
     let variables: Vec<_> = variables
-        .map(|(nth, it)| {
+        .map(|it| {
             let shown = json!({ "entry": it.entry, "field": it.field() });
-            json!({ "name": format!("V{nth}"), "is": { "credential": shown } })
+            json!({ "name": it.variable, "is": { "credential": shown } })
         })
         .collect();
     let keys = program.keys.iter();
     let keys: Vec<_> = keys
-        .map(|it| json!({ "provider": "anthropic", "url": it.url, "entry": it.entry }))
+        .map(|it| json!({ "provider": it.provider, "url": it.url, "entry": it.entry }))
         .collect();
     json!({ "program": program.name, "environment": variables, "keys": keys })
+}
+
+/// What a person sends for `definition`.
+fn sent(definition: &Definition) -> Value {
+    match definition {
+        Definition::ToolServer(server) => connects(server),
+        Definition::Program(program) => adds(program),
+    }
 }
 
 /// A home with Alice, who administers it, and Bob, who has two credentials
@@ -331,11 +345,7 @@ impl Two {
     }
 
     async fn defines(&self, definition: &Definition) -> Result<(), Refusal> {
-        let args = match definition {
-            Definition::ToolServer(server) => connects(server),
-            Definition::Program(program) => adds(program),
-        };
-        self.defines_by(args, definition).await
+        self.defines_by(sent(definition), definition).await
     }
 
     /// Both, given what they were signed for with.
@@ -597,10 +607,6 @@ async fn a_definition_is_given_nothing_its_signature_showed_as_something_else() 
     let two = Two::new().await;
     two.keeps_a(CredentialKind::Bundle, BUNDLE, "App", true)
         .await;
-    let field = |entry: &str, field: &str| EntryField {
-        entry: id(entry),
-        named: Some(field.to_owned()),
-    };
     let holds = |environment: Vec<EntryField>| Program {
         environment,
         ..coder()
@@ -610,35 +616,49 @@ async fn a_definition_is_given_nothing_its_signature_showed_as_something_else() 
     // A server's signature, and a program that would be shown its key.
     let shown_key = program(Program {
         name: docs().name,
-        ..holds(vec![field(KEY, "api_key")])
+        ..holds(vec![field("V0", KEY, "api_key")])
     });
     let by_a_server = two.defines_under::<Connect>(connects(&docs()), &shown_key);
     assert_eq!(by_a_server.await, Err(not_signed()));
     // And a program's, for a server.
-    let mut named = adds(&holds(vec![field(KEY, URL)]));
+    let mut named = adds(&holds(vec![field("V0", KEY, URL)]));
     named["program"] = json!(docs().name);
     let a_server = Definition::ToolServer(docs());
     let by_a_program = two.defines_under::<Add>(named, &a_server);
     assert_eq!(by_a_program.await, Err(not_signed()));
 
     // One field of a bundle was shown, and another is asked for.
-    let signed = adds(&holds(vec![field(BUNDLE, "client_id")]));
-    let other_field = program(holds(vec![field(BUNDLE, "client_secret")]));
+    let signed = adds(&holds(vec![field("V0", BUNDLE, "client_id")]));
+    let other_field = program(holds(vec![field("V0", BUNDLE, "client_secret")]));
     let refused = two.defines_by(signed, &other_field).await;
     assert_eq!(refused, Err(not_signed()));
     // Two were shown, each with its own field.
-    let both = vec![field(BUNDLE, "client_id"), field(OTHER, "token")];
-    let swapped = vec![field(BUNDLE, "token"), field(OTHER, "client_id")];
-    let swapped = program(holds(swapped));
-    let refused = two.defines_by(adds(&holds(both.clone())), &swapped);
-    assert_eq!(refused.await, Err(not_signed()));
+    let both = vec![
+        field("V0", BUNDLE, "client_id"),
+        field("V1", OTHER, "token"),
+    ];
+    for others in [
+        [
+            field("V0", BUNDLE, "token"),
+            field("V1", OTHER, "client_id"),
+        ],
+        // And each in its own variable.
+        [
+            field("V1", BUNDLE, "client_id"),
+            field("V0", OTHER, "token"),
+        ],
+    ] {
+        let others = program(holds(others.into()));
+        let refused = two.defines_by(adds(&holds(both.clone())), &others);
+        assert_eq!(refused.await, Err(not_signed()));
+    }
     // A bundle whose field was not shown is given none of its fields, and a
     // credential of one value is the value it has.
     let unnamed = |entry: &str| {
         let shown = json!({ "name": "V0", "is": { "credential": { "entry": entry } } });
         json!({ "program": coder().name, "environment": [shown] })
     };
-    let of_a_bundle = program(holds(vec![field(BUNDLE, "client_secret")]));
+    let of_a_bundle = program(holds(vec![field("V0", BUNDLE, "client_secret")]));
     let refused = two.defines_by(unnamed(BUNDLE), &of_a_bundle).await;
     assert_eq!(refused, Err(not_signed()));
 
@@ -649,9 +669,9 @@ async fn a_definition_is_given_nothing_its_signature_showed_as_something_else() 
         keys,
         ..coder()
     };
-    let variable = shown(vec![field(KEY, PROVIDER)], Vec::new());
+    let variable = shown(vec![field("V0", KEY, PROVIDER)], Vec::new());
     let attached = shown(Vec::new(), vec![key(KEY, PROVIDER)]);
-    let as_a_field = shown(vec![field(KEY, "anthropic")], Vec::new());
+    let as_a_field = shown(vec![field("Anthropic", KEY, "value")], Vec::new());
     for (signed, other) in [(&variable, &attached), (&attached, &as_a_field)] {
         let other = program(other.clone());
         let refused = two.defines_by(adds(signed), &other).await;
@@ -683,8 +703,44 @@ async fn a_definition_is_given_nothing_its_signature_showed_as_something_else() 
 
     // Each as it was shown is given.
     assert_eq!(two.defines(&program(holds(both))).await, Ok(()));
-    let one = program(holds(vec![field(KEY, "api_key")]));
+    let one = program(holds(vec![field("V0", KEY, "api_key")]));
     assert_eq!(two.defines_by(unnamed(KEY), &one).await, Ok(()));
+}
+
+/// Two credentials may read the same on a card: their names differ in what nobody
+/// sees. The one that was on it is given, and the other one never is, to a program in
+/// either way and to a tool server alike.
+#[tokio::test]
+async fn of_two_credentials_that_are_called_the_same_the_one_that_was_signed_for_is_given() {
+    const TWIN: &str = "ent_01a09fee-045b-770b-b745-a62792bb8790";
+    let two = Two::new().await;
+    two.keeps(TWIN, "Open\u{200b}AI", true).await;
+    let held = |entry: &str| {
+        Definition::Program(Program {
+            environment: vec![field("API_KEY", entry, "api_key")],
+            ..coder()
+        })
+    };
+    let attached = |entry: &str| {
+        Definition::Program(Program {
+            keys: vec![key(entry, PROVIDER)],
+            ..thinker()
+        })
+    };
+    let served = |entry: &str| {
+        Definition::ToolServer(ToolServer {
+            entry: id(entry),
+            ..docs()
+        })
+    };
+    for given in [&held as &dyn Fn(&str) -> Definition, &attached, &served] {
+        for (shown, other) in [(KEY, TWIN), (TWIN, KEY)] {
+            let (shown, other) = (given(shown), given(other));
+            let refused = two.defines_by(sent(&shown), &other).await;
+            assert_eq!(refused, Err(not_signed()), "{other:?}");
+            assert_eq!(two.defines(&shown).await, Ok(()));
+        }
+    }
 }
 
 /// A key of a program is attached at the address its person was shown it at and
@@ -963,7 +1019,7 @@ async fn a_definition_is_given_only_what_was_signed_for_with_it() {
     let holds = |entry| Program {
         environment: vec![EntryField {
             entry,
-            named: Some("api_key".to_owned()),
+            ..field("API_KEY", KEY, "api_key")
         }],
         ..coder()
     };
@@ -1167,8 +1223,8 @@ async fn a_replacement_names_whatever_has_it_and_gives_it_the_new_one() {
     placed["placement"] = json!("x-api-key: {}");
     let mut signs = a_key("OpenAI", "signing", KEY, 2);
     signs.as_object_mut().unwrap().remove("destination");
-    let on = "Goes on with the new one";
-    let at = "Goes on only where the new one may be sent";
+    let on = "Keeps working with the new one";
+    let at = "Keeps working only where the new one may be sent";
     let stops = "Stops until you set it up again";
     let (server, coder_) = (
         "Tool server docs: Use “OpenAI” at api.example.com",
@@ -1310,8 +1366,8 @@ async fn a_key_of_two_providers_is_for_what_both_are_asked() {
 #[tokio::test]
 async fn a_replaced_key_is_for_what_its_program_can_ask_with_it() {
     const FILES: &str = "ent_01a09fee-045b-770b-b745-a62792bb8790";
-    let on = "Goes on with the new one";
-    let at = "Goes on only where the new one may be sent";
+    let on = "Keeps working with the new one";
+    let at = "Keeps working only where the new one may be sent";
     let stops = "Stops until you set it up again";
     let whole = "Use “Files” at api.example.com";
     let chat = "Use “Files” at api.example.com, only for requests to /llm/chat/completions";
@@ -1438,7 +1494,7 @@ async fn a_program_goes_on_in_each_way_its_card_said() {
         said.map(|fact| fact.value.as_str())
     };
     let sent = "Program coder: Use “OpenAI” at api.example.com";
-    assert_eq!(says("Goes on with the new one"), Some(sent));
+    assert_eq!(says("Keeps working with the new one"), Some(sent));
     let shown = "Program coder: Show api_key of “OpenAI”";
     assert_eq!(says("Stops until you set it up again"), Some(shown));
     answer(two.home.signs(&two.bob, &bob(), card).await);
@@ -1467,7 +1523,7 @@ async fn a_card_names_no_more_than_64_that_have_a_credential() {
         said.map(|fact| fact.value.split(", ").count())
             .sum::<usize>()
     };
-    assert_eq!(named("Goes on with the new one"), 32);
+    assert_eq!(named("Keeps working with the new one"), 32);
     assert_eq!(named("Stops until you set it up again"), 32);
     // One more is refused, and so are fewer that are more than it can hold.
     let too_many = (Class::Conflict, "too_many_have_it".to_owned(), Stage::Fresh);
@@ -1771,15 +1827,11 @@ impl Mailer {
             };
             testing::store(&two.home.sanctum, owner, kind, entry).await;
         }
-        let field = |entry, field: &str| EntryField {
-            entry: id(entry),
-            named: Some(field.to_owned()),
-        };
         let program = Program {
             environment: vec![
-                field(ACCOUNT, "access_token"),
-                field(KEY, "api_key"),
-                field(ACCOUNT, "account_id"),
+                field("TOKEN", ACCOUNT, "access_token"),
+                field("API_KEY", KEY, "api_key"),
+                field("ACCOUNT", ACCOUNT, "account_id"),
             ],
             ..coder()
         };

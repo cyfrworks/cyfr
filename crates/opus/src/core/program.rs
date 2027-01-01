@@ -11,8 +11,9 @@ use prima::dest::Method;
 use prima::digest::Digest;
 use prima::placement::Placement;
 use prima::teller;
+use prima::words::counted;
 use prima::{Class, EntryId, Reason, Refusal};
-use sanctum::cards::ProviderAsk;
+use sanctum::cards::{ProviderAsk, credential_sent, credential_shown};
 use serde::{Deserialize, Serialize};
 
 use crate::card::Was;
@@ -257,8 +258,9 @@ impl Definition {
 
     /// How each part of it was that `now` has otherwise: what a variable or a
     /// provider's key of the same name was, and the names of those it has no
-    /// more. What `now` has beside them was not there.
-    pub(crate) fn was(&self, now: &Self) -> Vec<Was> {
+    /// more. What `now` has beside them was not there. A credential is called as
+    /// it is `named`.
+    pub(crate) fn was(&self, now: &Self, named: &dyn Fn(EntryId) -> String) -> Vec<Was> {
         let mut parts = Vec::new();
         let mut says = |label: &str, said: String, wrote: Option<&String>| {
             parts.push(Was {
@@ -278,34 +280,37 @@ impl Definition {
                 Some(_) => match is {
                     VariableIs::Text(text) => says(name, String::new(), Some(text)),
                     VariableIs::Credential(shown) => match &shown.field {
-                        None => says(name, shown.entry.to_string(), None),
-                        field => says(name, format!("{}, its field ", shown.entry), field.as_ref()),
+                        None => says(name, credential_shown(&named(shown.entry), None), None),
+                        field => {
+                            let of = format!("credential {}, its field ", named(shown.entry));
+                            says(name, of, field.as_ref());
+                        }
                     },
                 },
             }
         }
         if !gone.is_empty() {
-            says("Also in its environment", gone.join(", "), None);
+            says("Also had the environment variables", gone.join(", "), None);
         }
         let mut gone = Vec::new();
         for key in &self.keys {
-            let provider = key.provider.wire().word();
+            let provider = key.provider.said();
             match now.keys.iter().find(|it| it.provider == key.provider) {
                 None => gone.push(provider),
                 Some(it) if it == key => {}
                 Some(_) => {
                     let label = format!("The key for {provider}");
-                    says(&label, format!("{} at {}", key.entry, key.url), None);
+                    says(&label, credential_sent(&named(key.entry), &key.url), None);
                 }
             }
         }
         if !gone.is_empty() {
-            says("Also a key for", gone.join(", "), None);
+            says("Also had a key for", gone.join(", "), None);
         }
         if self.folder != now.folder {
             let folder = match &self.folder {
-                Folder::Scratch(_) => "none kept".to_owned(),
-                Folder::Kept(kept) => format!("{} megabytes kept", kept.megabytes),
+                Folder::Scratch(_) => "not kept".to_owned(),
+                Folder::Kept(kept) => format!("{} kept", counted(kept.megabytes, "megabyte")),
             };
             says("Folder", folder, None);
         }
@@ -313,7 +318,7 @@ impl Definition {
             let every = || "every public host".to_owned();
             let hosts = self.hosts.as_ref();
             says(
-                "May reach",
+                "Can connect to",
                 hosts.map_or_else(every, |it| it.join(", ")),
                 None,
             );
@@ -330,12 +335,14 @@ impl Definition {
         self.keys.iter().map(|key| key.provider)
     }
 
-    /// What of its person's vault its environment holds, in its order, and the
-    /// field of each that is named.
-    pub(crate) fn shown(&self) -> impl Iterator<Item = (EntryId, Option<&str>)> {
+    /// What of its person's vault its environment holds, in its order: the variable,
+    /// the credential, and the field of that where one is named.
+    pub(crate) fn shown(&self) -> impl Iterator<Item = (&str, EntryId, Option<&str>)> {
         self.environment.iter().filter_map(|it| match &it.is {
             VariableIs::Text(_) => None,
-            VariableIs::Credential(shown) => Some((shown.entry, shown.field.as_deref())),
+            VariableIs::Credential(shown) => {
+                Some((it.name.as_str(), shown.entry, shown.field.as_deref()))
+            }
         })
     }
 
@@ -680,7 +687,7 @@ mod tests {
         let program = said("run", json!([shown("C"), text("TZ", "UTC"), field]));
         let entry = EntryId::parse(ENTRY).unwrap();
         let fields: Vec<_> = program.shown().collect();
-        assert_eq!(fields, [(entry, None), (entry, Some("id"))]);
+        assert_eq!(fields, [("C", entry, None), ("B", entry, Some("id"))]);
         let sealed = &program.sealed_as()[PROGRAM];
         assert_eq!(sealed["C"], teller::Variable::Value(0));
         assert_eq!(sealed["B"], teller::Variable::Value(1));
@@ -712,7 +719,7 @@ mod tests {
             let warned = warns(command);
             assert_eq!(warned.len(), 1, "{command}");
             assert!(
-                warned[0].starts_with("The command has TOKEN in it"),
+                warned[0].starts_with("The command contains TOKEN,"),
                 "{warned:?}"
             );
         }

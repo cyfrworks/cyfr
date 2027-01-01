@@ -453,7 +453,7 @@ impl Home {
         let card = waits.unwrap_err().card().unwrap();
         let shown = self.signatures.preview(card).unwrap();
         let labels = shown.labels.into_iter();
-        let first = labels.take_while(|(_, label)| label != "Called");
+        let first = labels.take_while(|(_, label)| label != "Name");
         let lines = |(name, label): (String, String)| match &shown.details[&name] {
             Detail::Text(text) => vec![(label, text.clone())],
             Detail::List(items) => items.iter().map(|it| (label.clone(), it.clone())).collect(),
@@ -970,7 +970,10 @@ async fn a_card_says_what_a_change_of_a_server_adds_and_how_it_was() {
             said.extend([
                 ("Credential", entry),
                 ("Sent in the header", "X-Key"),
-                ("Sent as", around.unwrap_or("Alone, with nothing around it")),
+                (
+                    "Sent as",
+                    around.unwrap_or("On its own, with nothing added"),
+                ),
             ]);
         }
         facts(&said)
@@ -990,10 +993,10 @@ async fn a_card_says_what_a_change_of_a_server_adds_and_how_it_was() {
     let named: Vec<String> = long.iter().map(|it| format!("“{it}”")).collect();
     let shortened = format!("{}, {} and 22 more", named[0], named[1]);
     let mut all_long: Vec<_> = named.iter().map(|it| ("Tool", it.as_str())).collect();
-    all_long.push(("Tools until now", "Every tool it offered"));
+    all_long.push(("Until now: tools", "Every tool it offered"));
     let (alone, others) = (
-        format!("{key} in x-key, alone"),
-        format!("{other} in x-key, alone"),
+        format!("{key} in x-key, on its own"),
+        format!("{other} in x-key, on its own"),
     );
     let bearer = format!("{other} in x-key, as \"Bearer {{}}\"");
     let elsewhere = "https://tools.example/other";
@@ -1005,7 +1008,7 @@ async fn a_card_says_what_a_change_of_a_server_adds_and_how_it_was() {
             vec![
                 ("New tool", "“set”"),
                 ("Tool", "“get”"),
-                ("Tools until now", "“get”"),
+                ("Until now: tools", "“get”"),
             ],
         ),
         // One goes and another comes.
@@ -1015,7 +1018,7 @@ async fn a_card_says_what_a_change_of_a_server_adds_and_how_it_was() {
             vec![
                 ("New tool", "“read, write”"),
                 ("Tool", "“set”"),
-                ("Tools until now", "“get”, “set”"),
+                ("Until now: tools", "“get”, “set”"),
             ],
         ),
         (
@@ -1023,13 +1026,13 @@ async fn a_card_says_what_a_change_of_a_server_adds_and_how_it_was() {
             Some(json!([" *"])),
             vec![
                 ("New tool", "“\\u{20}*”"),
-                ("Tools until now", "“set”, “read, write”"),
+                ("Until now: tools", "“set”, “read, write”"),
             ],
         ),
         (
             plain(URL),
             None,
-            vec![EVERY, ("Tools until now", "“\\u{20}*”")],
+            vec![EVERY, ("Until now: tools", "“\\u{20}*”")],
         ),
         (plain(URL), Some(json!(long)), all_long),
         (
@@ -1037,28 +1040,28 @@ async fn a_card_says_what_a_change_of_a_server_adds_and_how_it_was() {
             get(),
             vec![
                 ("New tool", "“get”"),
-                ("Tools until now", &shortened),
-                ("Credential until now", "None"),
+                ("Until now: tools", &shortened),
+                ("Until now: credential", "None"),
             ],
         ),
         (with(key, None), get(), vec![("Tool", "“get”")]),
         (
             with(other, Some("{}")),
             get(),
-            vec![("Tool", "“get”"), ("Credential until now", &alone)],
+            vec![("Tool", "“get”"), ("Until now: credential", &alone)],
         ),
         (
             with(other, Some("Bearer {}")),
             get(),
-            vec![("Tool", "“get”"), ("Credential until now", &others)],
+            vec![("Tool", "“get”"), ("Until now: credential", &others)],
         ),
         (
             plain(elsewhere),
             get(),
             vec![
                 ("Tool", "“get”"),
-                ("Address until now", URL),
-                ("Credential until now", &bearer),
+                ("Until now: address", URL),
+                ("Until now: credential", &bearer),
                 ("Credential", "None"),
             ],
         ),
@@ -1139,15 +1142,14 @@ async fn a_card_says_that_a_credential_which_was_taken_back_is_given_again() {
         let card = asked.unwrap_err().card().unwrap();
         let facts = raised(&home.sanctum, &browser, card).await.facts;
         let mut facts = facts.into_iter();
-        let fact = facts.find(|fact| fact.label == "Credential until now");
+        let fact = facts.find(|fact| fact.label == "Until now: credential");
         fact.map(|fact| fact.value)
     };
     assert_eq!(until_now(json!(["get"])).await, None);
     home.forgets(&browser, "credential").await;
     let said = until_now(json!(["set"])).await.unwrap();
     let expected = format!(
-        "{} in authorization, as \"Bearer {{}}\". You took it back, or changed it, since: \
-         this gives it again",
+        "“Key 1” ({}) in authorization, as \"Bearer {{}}\". You took it back or changed it since. This gives it again.",
         home.key
     );
     assert_eq!(said, expected);
@@ -1167,8 +1169,8 @@ async fn a_server_is_set_up_anew_for_a_credential_that_goes_elsewhere() {
     let asked = home.update(&browser, raw(None, &args)).await;
     let card = asked.unwrap_err().card().unwrap();
     let facts = raised(&home.sanctum, &browser, card).await.facts;
-    let until_now = facts.iter().find(|it| it.label == "Credential until now");
-    assert!(until_now.unwrap().value.contains("or changed it, since"));
+    let until_now = facts.iter().find(|it| it.label == "Until now: credential");
+    assert!(until_now.unwrap().value.contains("or changed it since"));
     signs(&home.sanctum, &browser, card).await;
     let signed = RawCall {
         confirmation: Some(card),
@@ -1218,7 +1220,7 @@ async fn no_card_gives_a_credential_again_that_was_taken_back_after_it() {
         let another = card_of(signed).await;
         assert_ne!(another, card, "{stage}");
         let facts = raised(&home.sanctum, &browser, another).await.facts;
-        let says = |fact: &sanctum::ops::system::Fact| fact.value.ends_with("this gives it again");
+        let says = |fact: &sanctum::ops::system::Fact| fact.value.ends_with("This gives it again.");
         assert!(facts.iter().any(says), "{stage}");
         assert_eq!(answers_kept(&home.sanctum, home.me).await, 0);
         let stands = home.inspect(&browser, "github").await.unwrap();

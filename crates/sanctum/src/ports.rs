@@ -199,24 +199,34 @@ pub struct ToolFacts {
     pub input_schema: String,
 }
 
+/// What a home knows of its person's credentials, for the owner of a thing that is
+/// given some.
+pub struct Credentials<'a> {
+    /// Those that a thing was signed for with and is not given any more.
+    pub lost: &'a dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
+    /// Fails unless a thing can be given those it names, and says what each is for
+    /// that is for less than the thing asks with it.
+    pub fits: &'a dyn Fn(&Definition) -> Result<Vec<String>, Refusal>,
+    /// What a card calls one: by its name, and its id after that, or by its id
+    /// alone where there is none.
+    pub named: &'a dyn Fn(EntryId) -> String,
+}
+
 /// What the owner of what a person defines knows of it: of a change that they
 /// are asked to sign for, and what they call it.
 pub trait Definitions: Send + Sync {
     /// What a confirmation of `operation` with `args` shows before its other
     /// arguments: what the change adds, then what is said by leaving an
     /// argument out, and how each part it changes stands in `rows`. Beside it
-    /// is every credential the change gives. `lost` says which credentials a
-    /// thing was signed for with and is not given any more, and `fits` fails
-    /// unless one can be given those it names, and answers what of them is for
-    /// less than the thing asks with it. Nothing for an operation that is another's. A change that cannot be made as things stand is refused, by
+    /// is every credential the change gives. Nothing for an operation that is
+    /// another's. A change that cannot be made as things stand is refused, by
     /// the rules that it is made by, and nobody is asked to sign for it.
     fn shows(
         &self,
         rows: &AthanorRead<'_, '_>,
         operation: &OpName,
         args: &str,
-        lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
-        fits: &dyn Fn(&Definition) -> Result<Vec<String>, Refusal>,
+        credentials: &Credentials<'_>,
     ) -> Result<Defining, Refusal>;
 
     /// The program that is known as `server`, as it stands in `rows` and as its

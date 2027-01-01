@@ -11,9 +11,9 @@ use arca::AthanorRead;
 use prima::locus::identity::Identities;
 use prima::locus::stream::Unwelcome;
 use prima::task::BoxFuture;
-use prima::{EntryId, Generation, OpName, Refusal, RunId, ScopeSet, Seq, StandingId, ThreadId};
-use sanctum::cards::{Defining, Definition};
-use sanctum::{BegunBy, Definitions, ToolFacts, ToolProxy};
+use prima::{Generation, OpName, Refusal, RunId, ScopeSet, Seq, StandingId, ThreadId};
+use sanctum::cards::Defining;
+use sanctum::{BegunBy, Credentials, Definitions, ToolFacts, ToolProxy};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 pub use crate::builds::BuildClient;
@@ -297,8 +297,7 @@ impl Definitions for DefinitionTable {
         rows: &AthanorRead<'_, '_>,
         operation: &OpName,
         args: &str,
-        lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
-        fits: &dyn Fn(&Definition) -> Result<Vec<String>, Refusal>,
+        credentials: &Credentials<'_>,
     ) -> Result<Defining, Refusal> {
         if let Some(shown) = webhooks::shows(&*self.readers, rows, operation, args)? {
             return Ok(shown);
@@ -306,9 +305,9 @@ impl Definitions for DefinitionTable {
         if let Some(shown) = triggers::goes_on(&*self.readers, rows, operation, args)? {
             return Ok(shown);
         }
-        let shown = toolservers::shows(&self.egress, rows, operation, args, lost, fits)?;
+        let shown = toolservers::shows(&self.egress, rows, operation, args, credentials)?;
         let shown = match shown {
-            None => Programs::shows(&self.egress, rows, operation, args, lost, fits)?,
+            None => Programs::shows(&self.egress, rows, operation, args, credentials)?,
             of_a_server => of_a_server,
         };
         Ok(shown.unwrap_or_default())

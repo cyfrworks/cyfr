@@ -35,9 +35,9 @@ use crate::authority::{self, LineName, StandingKind};
 use crate::called::{self, quoted};
 use crate::cards::{
     Allowed, Also, Arguments, Attachable, Checked, Confirmed, Content, Defined, Defining,
-    Definition, Disclosure, Fact, FactKind, Lent, Line, LineKind, MAX_PATH_BYTES, Program,
-    ProgramKey, StorageAction, ToolServer, ToolVersion, Withdrawal, is_of, pieces, preview,
-    spelled, spelled_but, unshowable,
+    Definition, Disclosure, EntryField, Fact, FactKind, Lent, Line, LineKind, MAX_PATH_BYTES,
+    Program, ProgramKey, StorageAction, ToolServer, ToolVersion, Withdrawal, credential_sent,
+    credential_shown, is_of, one_of_several, pieces, preview, spelled, spelled_but, unshowable,
 };
 use crate::channels;
 use crate::custody::Reader;
@@ -51,7 +51,7 @@ use crate::instead;
 use crate::ops::SystemBroaden;
 use crate::ops::system::{self, AnsweredOn, AnsweredOnKind as On, SystemSettleArgs, Verdict};
 use crate::people::{Belief, RETURN_PATH};
-use crate::ports::BegunBy;
+use crate::ports::{BegunBy, Credentials};
 use crate::rows::{
     AnswerRow, AthanorRow, CardEvent, CardKind, CardRow, CardState, Carried, EntryRow, Kept,
     Through,
@@ -1653,10 +1653,20 @@ pub(crate) fn defining<'x>(
     let athanor = own.athanor();
     let lost = |definition: &Definition| core.judge.lost(core, &rows, athanor, definition);
     let fits = |definition: &Definition| core.judge.fits(&rows, athanor, definition);
+    let entries = rows.entries(athanor)?;
+    let named = |id: EntryId| {
+        let entry = entries.iter().find(|entry| entry.id == id);
+        entry.map_or_else(|| id.to_string(), called_so)
+    };
+    let credentials = Credentials {
+        lost: &lost,
+        fits: &fits,
+        named: &named,
+    };
     let owned = tx.read_athanor(&own);
     let shown = core
         .definitions
-        .shows(&owned, &decl.name, &args, &lost, &fits);
+        .shows(&owned, &decl.name, &args, &credentials);
     let Defining { first, given, kept } = shown?;
     // The card of a webhook that starts a reagent says what it was asked with,
     // and that alone.
@@ -3929,29 +3939,16 @@ fn is_below(url: &str, base: &str) -> bool {
     past.is_some_and(|past| past.is_empty() || past.starts_with(['/', '?']))
 }
 
-/// Every text `value` holds, at any depth.
-fn texts(value: &Value, into: &mut Vec<String>) {
-    match value {
-        Value::Text(text) => into.push(text.clone()),
-        Value::List(items) => items.iter().for_each(|item| texts(item, into)),
-        Value::Object(members) => members.iter().for_each(|(_, value)| texts(value, into)),
-        Value::Null | Value::Bool(_) | Value::Integer(_) | Value::Float(_) => {}
-    }
-}
-
-/// An item of a list as a card shows it: one that is an object is shown as
-/// it is written, and anything else is its own line.
-fn item_shown(shown: &str) -> Value {
-    let written = json::read(shown.as_bytes()).ok();
-    let object = written.filter(|value| matches!(value, Value::Object(_)));
-    object.unwrap_or_else(|| Value::Text(shown.to_owned()))
+/// What a card calls the credential `entry`: by its name, and its id after that.
+fn called_so(entry: &EntryRow) -> String {
+    format!("{} ({})", quoted(&entry.name), entry.id)
 }
 
 /// Whether the one argument of `decl`'s call that shows `url` shows `entry`
 /// with it. An argument that holds others is shown as each of them, under
 /// names that begin with its own: a credential that is shown beside an
 /// address, under another argument, was not signed for as that address's.
-fn shown_together(signed: &Confirmed<'_>, decl: &OpDecl, url: &str, entry: &str) -> bool {
+fn shown_together(signed: &Confirmed<'_>, decl: &OpDecl, url: &str, entry: &EntryRow) -> bool {
     let of = |key: &str| {
         let holds = |name: &&str| {
             let rest = key.strip_prefix(*name);
@@ -3960,73 +3957,52 @@ fn shown_together(signed: &Confirmed<'_>, decl: &OpDecl, url: &str, entry: &str)
         let names = decl.labels.iter().map(|(name, _)| *name);
         names.filter(holds).max_by_key(|name| name.len())
     };
-    let mut by_argument: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    let mut by_argument: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for (key, detail) in &signed.details {
         let Some(argument) = of(key) else { continue };
         let said = by_argument.entry(argument).or_default();
         match detail {
-            Detail::Text(text) => said.push(text.clone()),
-            Detail::List(items) => items.iter().for_each(|it| texts(&item_shown(it), said)),
+            Detail::Text(text) => said.push(text),
+            Detail::List(items) => said.extend(items.iter().map(String::as_str)),
         }
     }
-    let both =
-        |said: &Vec<String>| said.iter().any(|it| it == url) && said.iter().any(|it| it == entry);
+    let called = called_so(entry);
+    let both = |said: &Vec<&str>| said.contains(&url) && said.contains(&called.as_str());
     by_argument.values().any(both)
 }
 
-/// Whether any item of the list `signed` shows as `argument`, or one within
-/// it, `is_it`, those among them that are new of it or given again. What is
-/// shown under another argument was signed for as that.
-fn shows_an_item(signed: &Confirmed<'_>, argument: &str, is_it: impl Fn(&Members) -> bool) -> bool {
+/// Whether `signed` shows `item`, every word of it, as one of the several things of
+/// `argument`, those among them that are new of it or given again. What is shown
+/// under another argument was signed for as that. What a person wrote stands between
+/// quotes there, and reads as none of it.
+fn shows_an_item(signed: &Confirmed<'_>, argument: &str, item: &str) -> bool {
     let apart = ["new", "again"].map(|how| format!("{how}_{argument}"));
     let shown = [argument.to_owned()].into_iter().chain(apart);
-    let lists = shown.filter_map(|name| signed.details.get(&name));
-    let items = lists.flat_map(|detail| match detail {
-        Detail::List(items) => items.as_slice(),
-        Detail::Text(_) => &[],
-    });
-    let mut waiting: Vec<Value> = items.map(|it| item_shown(it)).collect();
-    while let Some(value) = waiting.pop() {
-        let Value::Object(members) = &value else {
-            if let Value::List(items) = value {
-                waiting.extend(items);
-            }
-            continue;
-        };
-        if is_it(members) {
-            return true;
-        }
-        waiting.extend(members.iter().map(|(_, value)| value.clone()));
-    }
-    false
+    let mut lists = shown.filter_map(|name| signed.details.get(&name));
+    lists.any(|detail| matches!(detail, Detail::List(items) if items.iter().any(|it| it == item)))
 }
 
-/// Whether the member `name` of `members` is the text `text`.
-fn holds(members: &Members, name: &str, text: &str) -> bool {
-    matches!(members.get(name), Some(Value::Text(held)) if held == text)
+/// Whether `signed` shows that the variable of `held` holds its field of `entry`.
+/// One that is shown without a field is all there is to say of a credential that
+/// has one value, and not enough of a `bundle`.
+fn shown_as_one(signed: &Confirmed<'_>, held: &EntryField, entry: &EntryRow) -> bool {
+    let shows = |field| {
+        let says = credential_shown(&called_so(entry), field);
+        shows_an_item(
+            signed,
+            "environment",
+            &one_of_several(&held.variable, &says),
+        )
+    };
+    shows(Some(held.field())) || entry.kind != CredentialKind::Bundle && shows(None)
 }
 
-/// Whether `signed` shows `entry` and `field` as one thing of the program's
-/// environment: an item whose `entry` is the credential's id has the field's
-/// name as its `field`. One that holds the id and nothing else names no field,
-/// which is all there is to say of a credential that has one value, and not
-/// enough of a `bundle`.
-fn shown_as_one(signed: &Confirmed<'_>, entry: &EntryRow, field: &str) -> bool {
-    let id = entry.id.to_string();
-    shows_an_item(signed, "environment", |members| {
-        let alone = members.iter().count() == 1 && entry.kind != CredentialKind::Bundle;
-        holds(members, "entry", &id) && (holds(members, "field", field) || alone)
-    })
-}
-
-/// Whether `signed` shows the provider's address of `key` and its credential
-/// as one of the program's keys. One that is shown with another address was
-/// not signed for as this one's.
-fn shown_at(signed: &Confirmed<'_>, key: &ProgramKey) -> bool {
-    let id = key.entry.to_string();
-    shows_an_item(signed, "keys", |members| {
-        holds(members, "entry", &id) && holds(members, "url", &key.url)
-    })
+/// Whether `signed` shows the provider of `key`, its address and the credential
+/// `entry` as one of the program's keys. One that is shown with another address
+/// was not signed for as this one's.
+fn shown_at(signed: &Confirmed<'_>, key: &ProgramKey, entry: &EntryRow) -> bool {
+    let says = credential_sent(&called_so(entry), &key.url);
+    shows_an_item(signed, "keys", &one_of_several(key.provider, &says))
 }
 
 /// Gives what was signed for with `admission`'s call its credentials, in the
@@ -4080,12 +4056,17 @@ pub(crate) fn define(
     }
     let given = given_to(&rows, athanor, definition)?;
     let is_as_shown = match definition {
-        Definition::ToolServer(it) => shown_together(signed, decl, &it.url, &it.entry.to_string()),
+        Definition::ToolServer(it) => given
+            .iter()
+            .any(|given| shown_together(signed, decl, &it.url, &given.entry)),
         Definition::Program(it) => {
             // What its environment holds is given first, in its order.
             let mut shown = it.environment.iter().zip(&given);
-            shown.all(|(it, given)| shown_as_one(signed, &given.entry, it.field()))
-                && it.keys.iter().all(|key| shown_at(signed, key))
+            shown.all(|(it, given)| shown_as_one(signed, it, &given.entry))
+                && it.keys.iter().all(|key| {
+                    let mut given = given.iter().filter(|given| given.entry.id == key.entry);
+                    given.any(|given| shown_at(signed, key, &given.entry))
+                })
         }
     };
     if !is_as_shown {
@@ -4575,28 +4556,30 @@ mod tests {
         assert_ne!(own.named(), shared.named());
     }
 
-    /// What a person is shown as one argument is signed for as that one, by
-    /// the member that says it, whatever else holds the same texts.
+    /// What a person is shown as one argument is signed for as that one, in every
+    /// word of it, whatever else says the same of another.
     #[test]
     fn a_credential_is_shown_only_as_what_it_was_signed_for_as() {
         const URL: &str = "https://api.example.com";
-        let entry = offer("a", None, false, false).entry;
-        let key = ProgramKey {
+        let called = |nth: u8, name: &str| EntryRow {
+            id: EntryId::mint(1, [nth; 10]),
+            ..offer(name, None, false, false).entry
+        };
+        let entry = called(1, "Work");
+        let key = |url: &str| ProgramKey {
+            provider: "Anthropic",
             entry: entry.id,
-            url: URL.to_owned(),
+            url: url.to_owned(),
             placement: Placement::declared("authorization: Bearer {}"),
             asks: &[],
         };
-        let id = entry.id.to_string();
-        let variable = |field: &str| {
-            let shown = format!(r#"{{"entry":"{id}","field":"{field}"}}"#);
-            format!(r#"{{"name":"V","is":{{"credential":{shown}}}}}"#)
-        };
-        let of_key = |provider: &str, url: &str| {
-            format!(r#"{{"provider":"{provider}","url":"{url}","entry":"{id}"}}"#)
+        let held = |variable: &str, field: &str| EntryField {
+            variable: variable.to_owned(),
+            entry: entry.id,
+            named: Some(field.to_owned()),
         };
         // Whether it is shown at the address, and with the field so called.
-        let shows = |argument: &str, item: String, field: &str| {
+        let shows_of = |entry: &EntryRow, argument: &str, item: String, field: &str| {
             let details = [(argument.to_owned(), Detail::List(vec![item]))];
             let signed = Confirmed {
                 person: PersonId::mint(1, [1; 10]),
@@ -4608,19 +4591,83 @@ mod tests {
                 used_in: std::marker::PhantomData,
             };
             (
-                shown_at(&signed, &key),
-                shown_as_one(&signed, &entry, field),
+                shown_at(&signed, &key(URL), entry),
+                shown_as_one(&signed, &held("V", field), entry),
             )
         };
+        let shows = |argument: &str, item, field: &str| shows_of(&entry, argument, item, field);
+        let of_key = |provider: &str, entry: &EntryRow, url: &str| {
+            one_of_several(provider, &credential_sent(&called_so(entry), url))
+        };
+        let variable = |name: &str, entry: &EntryRow, field: Option<&str>| {
+            one_of_several(name, &credential_shown(&called_so(entry), field))
+        };
         let environment = "environment";
-        assert_eq!(shows("keys", of_key("p", URL), "p"), (true, false));
-        assert_eq!(shows(environment, variable("f"), "f"), (false, true));
-        assert_eq!(shows(environment, variable(URL), URL), (false, true));
-        // Neither under the other's argument, nor by another of its members.
-        assert_eq!(shows(environment, of_key("p", URL), "p"), (false, false));
-        assert_eq!(shows("keys", variable(URL), URL), (false, false));
-        assert_eq!(shows("keys", of_key(URL, "p"), "p"), (false, false));
-        assert_eq!(shows("hosts", of_key("p", URL), "p"), (false, false));
+        let at_url = || of_key("Anthropic", &entry, URL);
+        assert_eq!(shows("keys", at_url(), "f"), (true, false));
+        for field in ["f", URL, "a: b\" of", "f\u{200b}"] {
+            let shown = variable("V", &entry, Some(field));
+            assert_eq!(shows(environment, shown, field), (false, true));
+        }
+        for list in ["new_environment", "again_environment"] {
+            let shown = variable("V", &entry, None);
+            assert_eq!(shows(list, shown, "f"), (false, true), "it has one value");
+        }
+        // No other credential is shown by it: not one of the very same name, nor one
+        // whose name reads the same or says that it is this one.
+        let this = format!("Work” ({})", entry.id);
+        for name in ["Work", "Wo\u{200b}rk", "Other", &this] {
+            let other = called(2, name);
+            let sent = of_key("Anthropic", &other, URL);
+            assert_eq!(shows("keys", sent, "f"), (false, false), "{name}");
+            for field in [Some("f"), None] {
+                let shown = variable("V", &other, field);
+                assert_eq!(shows(environment, shown, "f"), (false, false), "{name}");
+            }
+            // And each is by its own.
+            let sent = of_key("Anthropic", &other, URL);
+            assert_eq!(shows_of(&other, "keys", sent, "f"), (true, false), "{name}");
+        }
+        // Nor is another field, variable, provider or address of this one.
+        for shown in [
+            variable("V", &entry, Some("g")),
+            variable("V", &entry, Some("f\u{200b}")),
+            variable("W", &entry, Some("f")),
+        ] {
+            assert_eq!(shows(environment, shown, "f"), (false, false));
+        }
+        for sent in [
+            of_key("Anthropic", &entry, &format!("{URL}/v1")),
+            of_key("OpenAI", &entry, URL),
+        ] {
+            assert_eq!(shows("keys", sent, "f"), (false, false));
+        }
+        // A bundle has more than one field, and its card says which.
+        let bundle = EntryRow {
+            kind: CredentialKind::Bundle,
+            ..called(3, "App")
+        };
+        let of_bundle = |field| {
+            let shown = variable("V", &bundle, field);
+            shows_of(&bundle, environment, shown, "f")
+        };
+        assert_eq!(of_bundle(Some("f")), (false, true));
+        for field in [None, Some("g")] {
+            assert_eq!(of_bundle(field), (false, false));
+        }
+        // Neither is it under the other's argument, or under a third.
+        assert_eq!(shows(environment, at_url(), "f"), (false, false));
+        let shown = variable("V", &entry, Some("f"));
+        assert_eq!(shows("keys", shown, "f"), (false, false));
+        assert_eq!(shows("hosts", at_url(), "f"), (false, false));
+        // What a person wrote may say the same, and is between quotes.
+        for wrote in [
+            credential_shown(&called_so(&entry), Some("f")),
+            variable("V", &entry, None),
+        ] {
+            let text = one_of_several("V", &words::in_words(&wrote.as_str().into()));
+            assert_eq!(shows(environment, text, "f"), (false, false));
+        }
     }
 
     #[test]
