@@ -19,6 +19,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import APP from "../../../apps/prism/shell/tauri.conf.json" with { type: "json" };
 import { ANSWERS, HELD } from "../kernel/test/held.ts";
 import { reads } from "../kernel/test/stub-roster.ts";
 import { browser, proof, until } from "./browser.mjs";
@@ -524,7 +525,7 @@ async function run(keep, pictures) {
     ["asks", { this: "2.1.0", newer: "2.2.0", older: ["Alice"], unknown: ["Bob"], unsent: ["Alice"], why: null, notes: "github.com/cyfrworks/cyfr/releases" }],
     ["fetching", { newer: "2.2.0" }],
     ["installing", { newer: "2.2.0" }],
-    ["fetched", { newer: "2.2.0", command: "sudo apt install /home/alice/.cache/run.cyfr.app/cyfr_2.2.0_amd64.deb" }],
+    ["fetched", { newer: "2.2.0", command: `sudo apt install /home/alice/.cache/${APP.identifier}/cyfr_2.2.0_amd64.deb` }],
   ];
   for (const [step, with_] of updates) {
     const token = `update-${step}`;

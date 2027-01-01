@@ -268,8 +268,10 @@ impl Homes {
         if is {
             self.calls_later = false;
             self.callers.clear();
-        } else if self.called == Some(Calls::Ready) {
-            self.called = None;
+        } else {
+            self.came = None;
+            self.called
+                .take_if(|it| matches!(it, Calls::SignedIn | Calls::LetIn));
         }
     }
 
@@ -690,11 +692,12 @@ impl Homes {
         acts.push(Act::Calls(self.called));
     }
 
-    /// Their home opened by what they did in the browser or on another device, and
-    /// they may be there yet. Where something asks of them they are called for that.
-    pub(super) fn calls_as_ready(&mut self, acts: &mut Vec<Act>) {
+    /// What they did in the browser or on another device came to `what`, and they
+    /// may be there yet. Where something asks of them they are called for that.
+    pub(super) fn calls_for_what_came(&mut self, what: Calls, acts: &mut Vec<Act>) {
         if self.surface.cards() + self.surface.pages() == 0 {
-            self.called = Some(Calls::Ready);
+            self.came = Some(what);
+            self.called = self.came;
             acts.push(Act::Calls(self.called));
         }
     }

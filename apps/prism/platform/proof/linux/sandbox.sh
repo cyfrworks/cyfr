@@ -149,7 +149,7 @@ refuses 'This system doesn’t allow one: setting up uid map: Permission denied.
 mv /usr/bin/elsewhere /usr/bin/bwrap
 
 echo "  nor where the engine leaves it out and says nothing"
-printf '[Application]\nname=run.cyfr.app\n' >/.flatpak-info
+printf '[Application]\nname=org.example.App\n' >/.flatpak-info
 refuses 'The web engine doesn’t use one here.'
 rm /.flatpak-info
 

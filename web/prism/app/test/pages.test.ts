@@ -2914,8 +2914,9 @@ test("a key that is not sent as its provider is asked is said to be, as it is ch
     [{}, "https://api.openai.com:8443/v1", /^“openai” is for https at port 443, and this address is https at port 8443\./],
     [{ scheme: "http" }, "", /^“openai” is for http at port 443/],
     [{ placement: "x-api-key: {}" }, "", /^“openai” is sent as x-api-key: \{\}, and this needs it as authorization: Bearer \{\}\./],
-    // Which paths it goes to is asked of each request.
-    [{ paths: ["/other"] }, "", undefined],
+    [{ paths: ["/other"] }, "", /^“openai” may only be sent to \/other, and a program asks api\.openai\.com at \/v1\/responses, /],
+    // Where it goes to some of what is asked, its card says which.
+    [{ paths: ["/other", "/v1/chat"] }, "", undefined],
   ] as [Json, string, RegExp | undefined][]) {
     const { made, kernel, end } = await programming();
     kernel.answers["vault.list"] = vault(VAULT, { openai: to });
@@ -4803,6 +4804,16 @@ test("what is shared is said by the names of the credential, the people and the 
   for (const page of [made, own]) assert.doesNotMatch(page.textContent, /usr_|sth_|ent_/);
 });
 
+test("a credential goes to one at least of what is asked with it, or it is said where it goes", () => {
+  const oneOf = [["POST", "/responses"], ["POST", "/chat/completions"], ["GET", "/models"]] as const;
+  const says = (paths: string[], methods = ["POST"]) => misfit({ name: "Files", placement: "authorization: Bearer {}", destination: { hosts: ["api.openai.com"], scheme: "https", port: 443, methods, paths } } as never, { url: "https://api.openai.com/v1", methods: ["POST"], oneOf, as: "authorization: Bearer {}" });
+  for (const paths of [[], ["/"], ["/v1"], ["/v1/"], ["/v1/chat"], ["/v1/files", "/v1/responses"]]) assert.equal(says(paths), undefined, paths.join());
+  // By the method that it is asked with.
+  assert.equal(says(["/v1/models"], ["GET", "POST"]), undefined);
+  assert.equal(says(["/v1/models"]), "“Files” is sent with POST, and this uses GET. Choose another, or add one that fits under Settings → Credentials.");
+  for (const paths of [["/v1/files"], ["/v1/response"], ["/v1/responses/x"]]) assert.equal(says(paths), `“Files” may only be sent to ${paths}, and a program asks api.openai.com at /v1/responses, /v1/chat/completions, /v1/models. Choose another, or add one that fits under Settings → Credentials.`);
+});
+
 test("a credential that is called like other words of the page is taken for none of them, and stands as it is in a row and a field of its own", async () => {
   const name = "Weather, sent to a.example. It";
   const entry = { entry: fixtureId("ent", 1), name, kind: "registry", state: "live", hosts: ["b.example"], placement: "authorization: Bearer {}", revision: 1, disclosable: false };
@@ -6051,6 +6062,7 @@ test("whoever goes to what has just grown, lower than the end was, stays there",
   const { said, scrolls, grows, at } = await laidOut();
   // A question is read and has its height, and its reader goes to it before the thread has heard of that.
   grows(400, false);
+  said.dispatch("wheel", { deltaY: 150 });
   scrolls(at() + 150);
   const there = at();
   (said.children.at(-1) as Page).dispatch("resized");
@@ -6086,6 +6098,99 @@ test("a thread that is read at its end stays there as something in it gets its h
   said.dispatch("resized");
   assert.equal(isAtEnd(), true);
   view.end?.();
+});
+
+/** The browser moves the thread by `by` as something in it grows by `grown`, which its person has no part in, and says so a frame later. */
+const pulls = async ({ said, scrolls, grows, line }: Awaited<ReturnType<typeof laidOut>>, by: number, grown = 200) => {
+  said.scrollTop += by;
+  grows(grown, false);
+  scrolls();
+  line().dispatch("resized");
+};
+
+test("whoever is at the end stays there as the browser moves the thread and something grows before it says so, whatever their hand did meanwhile", async () => {
+  const its = await laidOut();
+  const { said, isAtEnd, at } = its;
+  // The box that is written in gives back its room: there is less to scroll, and the thread is pulled up.
+  const was = at();
+  said.clientHeight += 70;
+  said.scrollTop = was;
+  assert.ok(at() < was);
+  await pulls(its, 0);
+  assert.equal(isAtEnd(), true);
+  const field = new Page("textarea");
+  (said.children[0] as Page).append(field);
+  for (const [what, does] of [
+    ["nothing", () => {}],
+    ["the wheel, down", () => said.dispatch("wheel", { deltaY: 40 })],
+    ["the wheel, to make the page larger", () => said.dispatch("wheel", { deltaY: -40, ctrlKey: true })],
+    ["a finger that draws the thread down", () => [200, 180].forEach((clientY) => said.dispatch("touchmove", { touches: [{ clientY }] }))],
+    ["a key down", () => happens("keydown", { key: "End", target: said })],
+    ["a key in a field", () => happens("keydown", { key: "ArrowUp", target: field })],
+    ["Tab to what is elsewhere", () => happens("keydown", { key: "Tab", target: said })],
+  ] as [string, () => void][]) {
+    does();
+    await pulls(its, -60);
+    assert.equal(isAtEnd(), true, what);
+  }
+  // The browser holds a line in its place, and the thread goes down by less than it grew.
+  const other = await laidOut();
+  other.grows(200, false);
+  await pulls(other, 46, 0);
+  assert.equal(other.isAtEnd(), true);
+});
+
+test("whoever goes up by their own hand is away at once, however little that is and whatever grows meanwhile", async () => {
+  for (const [what, does] of [
+    ["the wheel", ({ said }) => said.dispatch("wheel", { deltaY: -4 })],
+    ["a finger", ({ said }) => [200, 204].forEach((clientY) => said.dispatch("touchmove", { touches: [{ clientY }] }))],
+    ["a key, with the keyboard in the thread", ({ said }) => happens("keydown", { key: "PageUp", target: said })],
+    ["Space with Shift", ({ said }) => happens("keydown", { key: " ", target: said, shiftKey: true })],
+    ["Tab to something further up", ({ said }) => (happens("keydown", { key: "Tab", target: said }), said.dispatch("focusin"))],
+    ["the scroll bar", ({ said }) => said.dispatch("pointerdown")],
+  ] as [string, (its: Awaited<ReturnType<typeof laidOut>>) => void][]) {
+    const its = await laidOut();
+    does(its);
+    const to = its.at() - 4;
+    await pulls(its, -4);
+    assert.equal(its.at(), to, what);
+    its.grows(50);
+    assert.equal(its.at(), to, `${what}: and stays away`);
+  }
+  // So slowly that each look finds less than it can tell from nothing.
+  const its = await laidOut();
+  its.said.dispatch("wheel", { deltaY: -1 });
+  const from = its.at();
+  for (let step = 1; step < 4; step++) its.scrolls(from - step);
+  its.grows(50);
+  assert.equal(its.at(), from - 3);
+  // Back at the end by their own hand they follow it again.
+  its.said.dispatch("wheel", { deltaY: 90 });
+  its.scrolls(1e6);
+  its.grows(50);
+  assert.equal(its.isAtEnd(), true);
+});
+
+test("whoever goes up where no hand is seen, as by a search or a screen reader, is away, and a flick that ends near the end does not bring them back", async () => {
+  const { scrolls, grows, at, said } = await laidOut();
+  scrolls(at() - 200);
+  const there = at();
+  grows(50);
+  assert.equal(at(), there);
+  scrolls(1e6);
+  said.dispatch("wheel", { deltaY: -4 });
+  scrolls(at() - 4);
+  // It goes on by itself, a while after the finger.
+  const now = performance.now;
+  performance.now = () => now.call(performance) + 5_000;
+  try {
+    scrolls(at() - 6);
+    const rests = at();
+    grows(50);
+    assert.equal(at(), rests);
+  } finally {
+    performance.now = now;
+  }
 });
 
 test("whoever reads further up stays where they are as something below gets its height, until they are at the end again", async () => {
@@ -7549,7 +7654,7 @@ test("whatever is asked for twice says at the first press what it comes to", asy
     pressed.remove();
   }
   assert.deepEqual([...says].filter(([, comes]) => comes === ""), []);
-  assert.equal(says.get("vault.revoke"), "What it holds is deleted here for good, and its shares end. What used it goes on only with another that fits. Where it is from it stays good, until you end it there.");
+  assert.equal(says.get("vault.revoke"), "CYFR no longer uses it, and its shares end. What used it goes on only with another that fits. It stays good where you got it, until you end it there.");
   assert.match(says.get("door.demote") ?? "", /^They let nobody in and remove nobody any more/);
 });
 

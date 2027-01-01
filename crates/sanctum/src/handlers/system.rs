@@ -51,8 +51,7 @@ impl Suspended {
 }
 
 /// Has the credential `id` of `athanor`'s vault be in use again. One that
-/// has no secret, because the restore met it before its account was
-/// authorized, has nothing to give back: it is authorized anew.
+/// has no secret has nothing to give back.
 fn give_back(rows: &RowsMut<'_, '_>, athanor: AthanorId, id: EntryId) -> Result<(), Refusal> {
     let held = rows.entry(id)?.filter(|row| row.athanor == athanor);
     let mut row = held.ok_or(NOT_SUSPENDED)?;

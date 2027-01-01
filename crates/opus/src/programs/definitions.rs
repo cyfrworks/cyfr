@@ -12,7 +12,7 @@
 
 use std::time::Duration;
 
-use arca::{Lane, ScopedRead, ScopedTx, WriteTx};
+use arca::{Lane, ScopedRead, ScopedTx, StoreError, WriteTx};
 use prima::{Class, EntryId, OpName, Operation, Reason, Refusal};
 use sanctum::cards::{self, Also, Confirmed, Defined, Defining};
 use sanctum::{Admitted, Repeat};
@@ -27,7 +27,7 @@ use super::sessions::{
 };
 use super::{NO_PROGRAM, Programs};
 use crate::Opus;
-use crate::card::{Listed, Stands, said, text, until_now};
+use crate::card::{Listed, Stands, said, several, text, until_now};
 use crate::core::egress::EgressPolicy;
 use crate::core::program::{Definition, check_name};
 use crate::core::session::{Faults, Over, State};
@@ -384,6 +384,16 @@ impl Programs<'_> {
         })
     }
 
+    /// The program that the backends service knows by `server`, as its person signed
+    /// for it, if it is given any credential.
+    pub(crate) fn signed(
+        rows: &impl ScopedRead,
+        server: &str,
+    ) -> Result<Option<cards::Program>, StoreError> {
+        let program = rows::program_of(rows, server)?;
+        Ok(program.map(|it| it.as_signed()).transpose()?.flatten())
+    }
+
     /// What a confirmation of a program shows first, and the credentials the
     /// program is given. It shows what the program runs, what it is given and
     /// where it may reach: what of all that is new, then what is given again,
@@ -394,14 +404,14 @@ impl Programs<'_> {
     /// once they had signed is refused here, by the same rules: one that cannot
     /// be run as it is written, that there is no place for or that was changed
     /// since they looked, and a credential that it cannot be given, as `fits`
-    /// says.
+    /// says. That says also which key may not go with all that the program asks.
     pub(crate) fn shows(
         egress: &EgressPolicy,
         rows: &impl ScopedRead,
         operation: &OpName,
         args: &str,
         lost: &dyn Fn(&cards::Definition) -> Result<Vec<EntryId>, Refusal>,
-        fits: &dyn Fn(&cards::Definition) -> Result<(), Refusal>,
+        fits: &dyn Fn(&cards::Definition) -> Result<Vec<String>, Refusal>,
     ) -> Result<Option<Defining>, Refusal> {
         let (name, way, now, was) = if *operation == ProgramCreate::NAME {
             let args: ProgramCreateArgs = said(args)?;
@@ -425,9 +435,10 @@ impl Programs<'_> {
         };
         // One that is added is known by nothing yet.
         let server = was.as_ref().map_or("", |was| &was.server);
-        if let Some(program) = rows::as_signed((&name, server), Some(way), &now)? {
-            fits(&cards::Definition::Program(program))?;
-        }
+        let in_part = match rows::as_signed((&name, server), Some(way), &now)? {
+            Some(program) => fits(&cards::Definition::Program(program))?,
+            None => Vec::new(),
+        };
         let lost = match was.as_ref().map(Program::as_signed).transpose()?.flatten() {
             Some(signed) => lost(&cards::Definition::Program(signed))?,
             None => Vec::new(),
@@ -459,6 +470,11 @@ impl Programs<'_> {
         shown.extend(ENVIRONMENT.apart(&now.environment, variable, written));
         let key = |it: &Key| given(&it.entry, before.keys.contains(it));
         shown.extend(KEYS.apart(&now.keys, key, written));
+        if !in_part.is_empty() {
+            let label = "A key that may not ask all of it";
+            let part = several("keys_in_part", label, in_part);
+            shown.push((stood(before.keys == now.keys), part));
+        }
         match (&now.hosts, &before.hosts) {
             (None, None) => shown.push((Stands::Before, text(HOSTS.name, HOSTS.label, EVERY_HOST))),
             (None, Some(_)) => {

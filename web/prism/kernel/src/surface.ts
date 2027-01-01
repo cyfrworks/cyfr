@@ -15,7 +15,7 @@ import { AT_WORK, FormDialog } from "./form.ts";
 import { Forms, SHARE } from "./forms.ts";
 import type { Guard } from "./guard.ts";
 import type { Home } from "./home.ts";
-import { type Outcome, undone } from "./outcome.ts";
+import { NOT_CONFIRMED, type Outcome, undone } from "./outcome.ts";
 import { showOwn } from "./own.ts";
 import { type Draws, signIn } from "./signin.ts";
 import { refused } from "./wire/rejection.ts";
@@ -267,6 +267,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
   /** Says what is over. It is only read, and its one key says that its person has. */
   function says(form: FormDialog, notice: Notice): void {
     if (notice.notice === "not_finished") return void form.ask(...NOT_FINISHED, []);
+    if (notice.notice === "not_confirmed") return void form.ask(...NOT_CONFIRMED, []);
     if (notice.notice === "updated") return void form.ask(`CYFR is now ${notice.version}`, "The update is done.", [], undefined, { face: "update", above: [medal("update")] });
     if (notice.notice === "not_kept") return void form.ask(NOT_KEPT.title, "", [trouble({ says: NOT_KEPT.says, tries: true, more: NOT_KEPT.more })]);
     if (notice.notice === "unasked") {

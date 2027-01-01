@@ -17,7 +17,7 @@ use crate::bridge::FormEnd;
 use crate::kept::{Kept, Unread};
 use crate::keys::HolderError;
 use crate::links::{GrantState, Page as Address, Return};
-use crate::oauth::{Authorizing, Returned};
+use crate::oauth::{Authorizing, Handed, Returned};
 use crate::outside::{Now, Steady, Tries};
 use crate::refusals::refused;
 use crate::signin::{self, Directory, Failure, Holdup, SignIn, Step, Touch};
@@ -244,7 +244,7 @@ impl Homes {
                         self.close_page(page, FormEnd::Done, now, acts);
                     }
                     self.comes_in(now, acts);
-                    self.calls_as_ready(acts);
+                    self.calls_for_what_came(Calls::SignedIn, acts);
                 }
                 signin::Act::Keep(pending) => {
                     let begun = self.sign_in.begun().to_vec();
@@ -422,20 +422,26 @@ impl Homes {
 
     /// `home` took the code of the grant with `state`, or it did not. The
     /// application reads again what it shows of its person's accounts, or they
-    /// are told, and the link may bring the code again.
+    /// are told, and the link may bring the code again. Where nobody knows, both:
+    /// the account may be there, and the code is spent then.
     pub fn handed_in(
         &mut self,
         home: &Home,
         state: &GrantState,
-        is_taken: bool,
+        came: Handed,
         now: Now,
     ) -> Vec<Act> {
         let mut acts = Vec::new();
-        if is_taken {
-            self.tell_signed(home, &mut acts);
-        } else {
-            self.grants.untaken(state);
-            acts.extend(self.says(Notice::NotFinished, now));
+        match came {
+            Handed::Taken => self.tell_signed(home, &mut acts),
+            Handed::Refused => {
+                self.grants.untaken(state);
+                acts.extend(self.says(Notice::NotFinished, now));
+            }
+            Handed::Unknown => {
+                self.tell_signed(home, &mut acts);
+                acts.extend(self.says(Notice::NotConfirmed, now));
+            }
         }
         acts
     }
@@ -538,7 +544,7 @@ impl Homes {
         // They are called once for all of it, and for that.
         let mut goes = acts.split_off(before_any_window);
         goes.retain(|act| !matches!(act, Act::Calls(_)));
-        self.called = Some(Calls::SignedOut);
+        (self.called, self.came) = (Some(Calls::SignedOut), None);
         acts.push(Act::Calls(self.called));
         acts.append(&mut goes);
         acts

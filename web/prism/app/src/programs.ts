@@ -14,15 +14,16 @@ import { type Field, type Ground, type Listing, Missing, type Page, bytes, facts
 import { type Column, type NamedWords, type Picks, type Row, has, named, rows } from "./rows.ts";
 import { SIZE, type Watched, watched } from "./session.ts";
 import { type Opener, type Sets, setsUp } from "./setup.ts";
-import { Stored, UNREAD, fitting, goesTo, hostOf, listed, misfit } from "./settings/credentials.ts";
+import { type Request, Stored, UNREAD, fitting, goesTo, hostOf, listed, misfit } from "./settings/credentials.ts";
 import { type Step, addable, aquasProgram, away, isAquas, stand, standingsOf, titleOf } from "./standing.ts";
 import { type Choice, apart } from "../../shared/src/names.ts";
 
-/** Where each provider is asked, unless its key is one of another address, and where in a request it reads a key (`Provider::placed`). */
-const PROVIDERS: Record<string, { url: string; placement: string }> = {
-  anthropic: { url: "https://api.anthropic.com", placement: "x-api-key: {}" },
-  openai: { url: "https://api.openai.com/v1", placement: "authorization: Bearer {}" },
-  xai: { url: "https://api.x.ai/v1", placement: "authorization: Bearer {}" },
+const AS_OPENAI: readonly Request[] = [["POST", "/responses"], ["POST", "/responses/compact"], ["POST", "/chat/completions"], ["GET", "/models"]];
+/** Where each provider is asked, unless its key is one of another address, where in a request it reads a key (`Provider::placed`), and what a program asks there, past that address (`Provider::asks`). */
+const PROVIDERS: Record<string, { url: string; placement: string; asks: readonly Request[] }> = {
+  anthropic: { url: "https://api.anthropic.com", placement: "x-api-key: {}", asks: [["POST", "/v1/messages"], ["POST", "/v1/messages/count_tokens"], ["GET", "/v1/models"]] },
+  openai: { url: "https://api.openai.com/v1", placement: "authorization: Bearer {}", asks: AS_OPENAI },
+  xai: { url: "https://api.x.ai/v1", placement: "authorization: Bearer {}", asks: AS_OPENAI },
 };
 /** What a program is used as and its command, as far as they are filled in. */
 interface Runs {
@@ -101,7 +102,10 @@ const keys = (stored: Stored, runs: Runs): Column[] => [
 ];
 const isSameKey = (one: Row, other: Row) => one.provider === other.provider && one.entry === other.entry && urlOf(one) === urlOf(other);
 /** What is asked of a provider is posted to it. */
-const posted = (key: Row) => ({ url: urlOf(key), methods: ["POST"], as: PROVIDERS[key.provider ?? ""]?.placement ?? "" });
+const posted = (key: Row) => {
+  const its = PROVIDERS[key.provider ?? ""];
+  return { url: urlOf(key), methods: ["POST"], ...(its && { oneOf: its.asks }), as: its?.placement ?? "" };
+};
 /** Why the driver of a program that `runs` so does not take `key`, or nothing where it does. */
 function untaken({ provider = "" }: Row, runs: Runs): string | undefined {
   const { providers, none } = askedBy(runs);

@@ -14,7 +14,8 @@ use super::*;
 use crate::by_link::ByLink;
 use crate::kept::{Kept, Unread};
 use crate::keys::{Holder as _, HolderError, Presence as _};
-use crate::links::AttemptId;
+use crate::links::{AttemptId, SCHEME};
+use crate::oauth::Handed;
 use crate::outside::{Clock as _, Millis};
 use crate::passkeys::Ungiven;
 use crate::routes::Route;
@@ -3499,7 +3500,7 @@ fn a_person_who_is_signed_out_reaches_no_home() {
     let proof = prima::json::object([("proof", log.proves(&id, &offered).to_json())]);
     let signed = prima::identity::sign_in::fragment(&proof);
     let attempt = id.encoded();
-    let link = format!("run.cyfr.app:/account/done?attempt={attempt}&signed={signed}");
+    let link = format!("{SCHEME}:/account/done?attempt={attempt}&signed={signed}");
     let now = app.now();
     let acts = app.homes.returned(&link, now);
     app.done(acts);
@@ -3847,7 +3848,7 @@ fn a_thread_that_left_the_list_is_given_out_nothing_of() {
 fn a_providers_code_goes_to_the_session_that_asked() {
     use crate::links::GrantState;
     const DRAWN: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
-    let link = format!("run.cyfr.app:/oauth?state=n.{DRAWN}&code=c0de");
+    let link = format!("{SCHEME}:/oauth?state=n.{DRAWN}&code=c0de");
     let answer = |url: &str| {
         json!({"ok": {"authorizing": {"entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "url": url, "expires_at": 1_000_000}}})
@@ -3900,18 +3901,39 @@ fn a_providers_code_goes_to_the_session_that_asked() {
     // again.
     let state = GrantState::parse(&format!("n.{DRAWN}")).unwrap();
     let now = app.now();
-    let acts = app.homes.handed_in(&origin("alice"), &state, false, now);
+    let acts = app
+        .homes
+        .handed_in(&origin("alice"), &state, Handed::Refused, now);
     app.done(acts);
     assert_eq!(app.shown["page"], not_finished);
     app.closes();
     assert_eq!(returns(&mut app), ["redeem alice.example"]);
     // The home took it, and the application reads its accounts again.
     app.told();
-    let acts = app.homes.handed_in(&origin("alice"), &state, true, now);
+    let acts = app
+        .homes
+        .handed_in(&origin("alice"), &state, Handed::Taken, now);
     app.done(acts);
     let told = app.told();
     assert_eq!((told.len(), &told[0]["signed"]), (1, &json!(true)));
     assert!(!app.homes.surface.is_open());
+    // Nobody knows whether the home took it: its person is told so, the
+    // application reads its accounts again, and the code is not brought twice.
+    let mut app = begun();
+    assert_eq!(returns(&mut app), ["redeem alice.example"]);
+    app.told();
+    let acts = app
+        .homes
+        .handed_in(&origin("alice"), &state, Handed::Unknown, now);
+    app.done(acts);
+    // That something stands over the application is told it too.
+    let told = app.told();
+    let again = told.iter().filter(|it| it["signed"] == true).count();
+    assert_eq!(again, 1, "{told:?}");
+    let not_confirmed = json!({"page": "notice", "notice": "not_confirmed"});
+    assert_eq!(app.shown["page"], not_confirmed);
+    app.closes();
+    assert!(returns(&mut app).is_empty() && !app.homes.surface.is_open());
     let mut app = begun();
     app.reconnects("alice", ACT, 2);
     assert!(returns(&mut app).is_empty());

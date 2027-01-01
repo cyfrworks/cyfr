@@ -525,7 +525,7 @@ pub mod vault {
             args_schema: None,
             title: "End this credential",
             sentence: Some(
-                "What it holds is deleted here for good, and its shares end. What used it goes on only with another that fits. Where it is from it stays good, until you end it there.",
+                "CYFR no longer uses it, and its shares end. What used it goes on only with another that fits. It stays good where you got it, until you end it there.",
             ),
         };
         type Args = VaultRevokeArgs;

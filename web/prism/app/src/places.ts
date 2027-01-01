@@ -13,8 +13,8 @@ export interface Puts {
 }
 
 export type Place =
-  /** Today's thread, where none is named. */
-  | { page: "thread"; thread?: string; fresh?: true }
+  /** Today's thread, where none is named. What was just begun here (`begun`) opens with the keyboard in its message, and is `fresh` where nothing can have been said in it. */
+  | { page: "thread"; thread?: string; begun?: true; fresh?: true }
   /** Of a scroll, with the file of its that is to be read. */
   | { page: "entries"; entry?: string; file?: string }
   | { page: "automation"; run?: string }

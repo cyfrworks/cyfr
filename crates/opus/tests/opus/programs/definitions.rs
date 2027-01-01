@@ -5,7 +5,7 @@
 
 use arca::testkit::by_hand;
 use opus::testkit::locus::backends::Operation;
-use prima::dest::{Destination, HostPattern, Method, Scheme};
+use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
 use prima::placement::Placement;
 use prima::teller::CredentialKind;
 use sanctum::VaultEntry;
@@ -347,7 +347,7 @@ pub(super) fn destination() -> Destination {
         hosts: vec![HostPattern::parse("api.example").unwrap()],
         scheme: Scheme::Https,
         port: 443,
-        methods: vec![Method::Post],
+        methods: vec![Method::Get, Method::Post],
         paths: Vec::new(),
     }
 }
@@ -449,6 +449,37 @@ impl Home {
         let facts = raised(&self.sanctum, &self.who, card).await.facts;
         let first = facts.into_iter().take_while(|fact| fact.label != "Called");
         first.map(|fact| (fact.label, fact.value)).collect()
+    }
+}
+
+/// Whoever signs for a program is told of a key that may not go with all that the
+/// program asks, and of one that may nothing is said.
+#[tokio::test]
+async fn a_program_s_card_says_what_a_key_is_only_good_for() {
+    let label = "A key that may not ask all of it";
+    for (paths, says) in [
+        (vec![], None),
+        (
+            vec!["/v1/messages/count_tokens", "/v1/files"],
+            Some("Use “Key 7” at api.example, only for requests to /v1/messages/count_tokens"),
+        ),
+    ] {
+        let home = Home::live().await;
+        let mut kept = readable(7);
+        let paths = paths.into_iter().map(|it| PathPrefix::parse(it).unwrap());
+        kept.destination.paths = paths.collect();
+        let entry = kept.entry;
+        store(&home.sanctum, home.me, CredentialKind::ApiKey, kept).await;
+        let args = json!({
+            "program": "claude", "way": "brain", "command": "cyfr-claude-code claude",
+            "environment": [], "folder": { "scratch": {} }, "hosts": ["a.example"],
+            "keys": [{ "provider": "anthropic", "entry": entry, "url": "https://api.example" }],
+        });
+        let shown = home.shows_first(&args).await;
+        let said = shown.iter().find(|(it, _)| it == label);
+        assert_eq!(said.map(|(_, value)| &**value), says);
+        // What its person signed for is what is kept of it.
+        home.signs_for(&args, false).await;
     }
 }
 

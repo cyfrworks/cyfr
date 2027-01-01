@@ -65,9 +65,9 @@ impl Asking for Allow {
         &self,
         _core: &Core,
         _tx: &WriteTx<'_>,
-        _allowed: &Allowed,
-    ) -> Result<(), Refusal> {
-        Ok(())
+        allowed: Allowed,
+    ) -> Result<Allowed, Refusal> {
+        Ok(allowed)
     }
 
     fn leave(&self, _core: &Core, _tx: &WriteTx<'_>, _card: CardId) -> Result<(), Refusal> {
@@ -130,8 +130,8 @@ impl Asking for Allow {
         _rows: &Rows<'_, '_>,
         _athanor: AthanorId,
         _definition: &Definition,
-    ) -> Result<(), Refusal> {
-        Ok(())
+    ) -> Result<Vec<String>, Refusal> {
+        Ok(Vec::new())
     }
 
     /// Nobody takes anything back here.
@@ -276,8 +276,8 @@ impl Asking for Refuse {
         &self,
         _core: &Core,
         _tx: &WriteTx<'_>,
-        _allowed: &Allowed,
-    ) -> Result<(), Refusal> {
+        _allowed: Allowed,
+    ) -> Result<Allowed, Refusal> {
         Err(self.why.clone())
     }
 
@@ -333,7 +333,7 @@ impl Asking for Refuse {
         _rows: &Rows<'_, '_>,
         _athanor: AthanorId,
         _definition: &Definition,
-    ) -> Result<(), Refusal> {
+    ) -> Result<Vec<String>, Refusal> {
         Err(self.why.clone())
     }
 
@@ -508,6 +508,17 @@ async fn goes_on(sanctum: &Sanctum, entry: EntryId, is_entered: bool) {
         crate::vault::keep(rows, &sealed)
     });
     renewed.await;
+}
+
+/// Has an account be renewed with a token that lasts until `expires_at`.
+pub async fn lasts_until(sanctum: &Sanctum, entry: EntryId, expires_at: u64) {
+    renews(sanctum, entry).await;
+    let made = kept(sanctum, move |rows, _| {
+        let mut row = rows.entry(entry)?.expect("the credential is stored");
+        row.expires_at = Some(expires_at);
+        rows.set_entry(&row)
+    });
+    made.await;
 }
 
 /// Has an account be renewed as one that may do `scopes`.

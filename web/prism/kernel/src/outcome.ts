@@ -27,6 +27,9 @@ export const SHOWN_NO_MORE = "shown_no_more";
 /** What a window says whose call another window of its person's carried out, under the one signature there was. */
 export const DONE_ELSEWHERE = "done_elsewhere";
 
+/** What is said where a provider's account may be connected and the home's answer was lost. */
+export const NOT_CONFIRMED = ["That account wasn’t confirmed", "Look under Settings → Credentials before you try again."] as const;
+
 /** The reason of text that was not put on the clipboard. */
 export const NOT_COPIED = "not_copied";
 /** What it came to that a browser `writes` text to its clipboard. */

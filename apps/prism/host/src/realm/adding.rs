@@ -46,7 +46,7 @@ use prima::net::is_this_computer;
 use prima::words::titled;
 
 use super::held_back::Look;
-use super::{Act, Enrolled, Homes, Offered, Silence, Unenrolled};
+use super::{Act, Calls, Enrolled, Homes, Offered, Silence, Unenrolled};
 use crate::bridge::FormEnd;
 use crate::by_link::{ByLink, TunnelKey, Unled};
 use crate::channel::{Door, Known};
@@ -631,9 +631,11 @@ impl Homes {
                 if let Some(page) = adding.map(|it| it.page).or_else(idle) {
                     self.close_page(page, FormEnd::Done, now, acts);
                     self.switch(home, now, acts);
-                    self.calls_as_ready(acts);
                 } else {
                     self.show_rows(now, acts);
+                }
+                if self.goes_to_show() == Some(home) {
+                    self.calls_for_what_came(Calls::LetIn, acts);
                 }
                 return;
             }

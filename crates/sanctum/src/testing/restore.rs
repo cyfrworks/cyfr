@@ -314,7 +314,14 @@ fn things(
         }),
         ..new_entry(2, mine, "Mail", EntryState::Authorizing)
     };
-    let key = new_entry(3, mine, "OpenAI", EntryState::Live);
+    // It is being replaced as the backup is made, and is whole until it is.
+    let key = EntryRow {
+        grant: authorizing.grant.clone().map(|grant| PendingGrant {
+            hash: digest("what they come back with for another"),
+            ..grant
+        }),
+        ..new_entry(3, mine, "OpenAI", EntryState::Live)
+    };
     for entry in [
         &chat,
         &authorizing,
@@ -481,6 +488,7 @@ fn things(
             person: me,
             device: device.map(|at: u8| digest(&format!("device {at}"))),
             suspended,
+            was_let_in: matches!(device, Some(2 | 4)),
             at: 2,
         })?;
     }

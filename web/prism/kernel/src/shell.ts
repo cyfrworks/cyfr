@@ -18,7 +18,7 @@ import { el } from "./dom.ts";
 import { RECONNECTS } from "./form.ts";
 import { Forms } from "./forms.ts";
 import { CATALOG_DIGEST } from "./gen/catalog_digest.ts";
-import { AT_WORK, type Outcome, copied } from "./outcome.ts";
+import { AT_WORK, NOT_CONFIRMED, type Outcome, copied } from "./outcome.ts";
 import { showOwn } from "./own.ts";
 import { type Clock, type Dial, type Posted, type Ready, Sync } from "./sync.ts";
 import { account } from "../../shared/src/names.ts";
@@ -118,6 +118,8 @@ const SILENT_MS = 3_000;
 const MOST_SILENT_MS = 60_000;
 const UNREACHED = "Your CYFR couldn’t be reached.";
 const isLink = (left: Handoff | undefined): left is Link => left?.kind === "setup" || left?.kind === "invite";
+/** By which scheme the app is come back to: its own name, as its package has it (`apps/prism/shell/tauri.conf.json`), which a home's image is not built with. */
+const APP = "works.cyfr.prism";
 /** This page's own release, which the build gives it. */
 declare const CYFR_RELEASE: string;
 const VERSION = /^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}(-(0|[1-9]\d*|\d*[a-z-][\da-z-]*)(\.(0|[1-9]\d*|\d*[a-z-][\da-z-]*))*)?$/i;
@@ -723,10 +725,13 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     if (asked === "n." && code) {
       // The app asked, and only it can finish: a browser opens it once this is pressed, and nobody need be signed in here.
       status.textContent = "Go back to the CYFR app to finish.";
-      stage.append(el("a", { href: `run.cyfr.app:/oauth?state=${state}&code=${encodeURIComponent(code)}` }, "Return to the CYFR app"));
+      stage.append(el("a", { href: `${APP}:/oauth?state=${state}&code=${encodeURIComponent(code)}` }, "Return to the CYFR app"));
       return layer;
     }
-    if (asked !== "b." || !(await post(page, { state, code }))?.ok) notice = "That account wasn’t connected.";
+    const answer = asked === "b." ? await post(page, { state, code }) : { ok: false, said: { class: "not_found", reason: "asked_by_nobody" } };
+    // It may be connected where the home's answer was lost, or is no word of the home's: only what it refused is known not to be.
+    const isKnown = isObject(answer?.said) && typeof answer.said.reason === "string" && typeof answer.said.class === "string" && answer.said.class !== "uncertain";
+    if (!answer?.ok) notice = isKnown ? "That account wasn’t connected." : NOT_CONFIRMED.join(". ");
   } else if (page === "/login" && left) {
     // Back from the account's pages, which lead here and nowhere else: what they signed is in the fragment, and
     // only this page reads it, and only when it left for them.
