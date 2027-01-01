@@ -210,12 +210,12 @@ async function slice() {
   await types("entry", "A link to it, or its address", home.setup);
   await presses("button", "Add");
   await sees("Live · home.test");
-  await sees("Today is your thread with your Aqua");
+  await sees("Add a model key so your Aqua can reply");
   await picture("the-application");
   said("the link of the home's operator is pasted, the home lets the device in, and its application is there");
 
   // ── what its Aqua thinks with ───────────────────────────────
-  await presses("button", "Add a credential");
+  await presses("button", "Add a key");
   await types("entry", "Name", "OpenAI");
   await types("password text", "Secret", KEY);
   await types("entry", "Hosts it may be sent to", "api.openai.com");
@@ -254,7 +254,7 @@ async function slice() {
   await types("entry", "A link to it, or its address", work.setup);
   await presses("button", "Add");
   await sees("Live · work.test");
-  await sees("Today is your thread with your Aqua");
+  await sees("Add a model key so your Aqua can reply");
   assert.doesNotMatch(await shows(), /Hello there|weather/, "nothing of the one home is at the other");
   await picture("another-home");
   await goes("home.test");

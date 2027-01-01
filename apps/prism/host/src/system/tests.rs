@@ -291,7 +291,8 @@ impl Desk {
         self.watch.enter(DeviceState::Locked);
         assert!(!self.keys.is_unlocked());
         let now = self.now();
-        let acts = self.surface.locked(true, now);
+        let mut acts = self.surface.locked(true, now);
+        acts.extend(self.surface.undecided(now));
         self.heard(acts)
     }
 
@@ -1838,6 +1839,55 @@ fn a_window_stays_before_whoever_types_for_a_prompt_that_is_gone() {
     assert_eq!(over(&mut desk, true), ["closed revoked", "destroyed"]);
 }
 
+/// What says how something ended stays over a session that another follows, as
+/// it stands. It goes with one that ends for good, whose person may be another
+/// next: at once, or where they may be typing for a prompt yet once they are
+/// not, or as the device locks.
+#[test]
+fn what_stands_goes_with_a_session_that_ends_for_good_once_nobody_types() {
+    let asked = || {
+        let mut desk = Desk::showing(confirmation(1));
+        desk.arm();
+        desk.verdict("sign");
+        desk
+    };
+    let ran_out = || {
+        let mut desk = asked();
+        let expired = json!({"revision": 2, "state": "expired", "verdicts": []});
+        desk.card("alice", card_of(1, expired));
+        assert_eq!(desk.shown["page"]["why"], "expired");
+        desk
+    };
+    let over = |desk: &mut Desk, again: bool| {
+        let now = desk.now();
+        let acts = desk.surface.over(&home("alice"), again, now);
+        desk.heard(acts)
+    };
+    let goes = ["unanswered", "closed revoked", "destroyed"];
+    let begins: [(&dyn Fn() -> Desk, &str); 2] = [(&asked, "lost"), (&ran_out, "card")];
+    for (begins, notice) in begins {
+        let mut desk = begins();
+        over(&mut desk, false);
+        assert_eq!(desk.shown["page"]["notice"], notice);
+        assert_eq!(desk.pass(TYPES_ON_MS - 1), ["armed"]);
+        assert_eq!(desk.surface.due(), Some(desk.now() + 1));
+        assert_eq!(desk.pass(1), goes, "{notice}");
+        assert_eq!(desk.surface.due(), None);
+        let mut desk = begins();
+        over(&mut desk, false);
+        let now = desk.now();
+        let acts = desk.surface.locked(true, now);
+        assert_eq!(desk.heard(acts), goes, "{notice}");
+        let acts = desk.surface.locked(false, now);
+        assert!(desk.heard(acts).is_empty(), "{notice}");
+    }
+    let mut desk = ran_out();
+    assert!(over(&mut desk, true).is_empty());
+    desk.pass(TYPES_ON_MS);
+    assert_eq!(desk.shown["page"]["why"], "expired");
+    assert_eq!(over(&mut desk, false), goes);
+}
+
 /// One that was begun elsewhere and taken up here is asked again in the next
 /// session as it was, and not set aside anew: its person was at it.
 #[test]
@@ -1921,7 +1971,8 @@ fn a_document_that_is_made_anew_after_a_prompt_is_told_to_rest() {
         desk.arm();
         desk.verdict("sign");
         let now = desk.now();
-        let acts = desk.surface.locked(hides, now);
+        let mut acts = desk.surface.locked(hides, now);
+        acts.extend(desk.surface.undecided(now));
         assert_eq!(
             desk.heard(acts),
             ["end prompt", "shown", "say: not_answered"]

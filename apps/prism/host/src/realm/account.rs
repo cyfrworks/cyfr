@@ -101,7 +101,7 @@ impl Homes {
         let is_read = kept.is_ok();
         self.kept = kept.unwrap_or_default();
         let pending = self.kept.pending.clone();
-        let mut acts = Vec::new();
+        let mut acts = self.follow_lock(now);
         // The program is another release than it last ran as. A newer one is
         // said once, below. What could not be read is not written over for it.
         let before = self.kept.release.clone();
@@ -311,7 +311,11 @@ impl Homes {
                     }
                     Some(Returned::Again) => {}
                     Some(Returned::Redeem(_) | Returned::NotFinished) | None => {
-                        acts.extend(self.says(Notice::NotFinished, now));
+                        // Its session's end may have said so.
+                        let says_it = |page: &Page| *page == Page::Notice(Notice::NotFinished);
+                        if self.surface.page(says_it).is_none() {
+                            acts.extend(self.says(Notice::NotFinished, now));
+                        }
                     }
                 }
             }
@@ -414,6 +418,8 @@ impl Homes {
             self.leave_home(&home, now, &mut acts);
         }
         self.homes.clear();
+        let gone = self.surface.left(now.steady);
+        self.surfaced(gone, now, &mut acts);
         self.adding = None;
         self.leave(None, now, &mut acts);
         self.signed(done, now, &mut acts);

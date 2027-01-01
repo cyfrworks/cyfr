@@ -79,6 +79,12 @@
   --cap-snout: light-dark(#a87c3a, #a0763a);
   --hat: light-dark(#5f2e8f, #7e48b5);
   --hat-line: light-dark(#34184c, #3a1c55);
+  --water: light-dark(#a9d8cf, #1f4a45);
+  --water-line: light-dark(#0b655f, #78d5c8);
+  --steam: light-dark(#8f8477, #85755f);
+  --yuzu: light-dark(#f5c63c, #f6cc4c);
+  --yuzu-line: light-dark(#4a3222, #8f5f16);
+  --leaf: light-dark(#5e8c3a, #9ccb5e);
 
   --canvas-node-border: var(--border-default);
   --canvas-grid: var(--border-default);
@@ -102,6 +108,7 @@
   --radius-md: 0.625rem;
   --radius-lg: 0.875rem;
   --radius-pill: 9999px;
+  --face-ground: light-dark(#ffffff, #2c2e2a);
   --frame: 0 0 #0000;
   --frame-marks: none;
   --canvas-grid-form: dots;
@@ -412,7 +419,7 @@ body { display: grid; grid-template: "strip notes" auto "strip page" minmax(0, 1
   color: var(--ink-primary);
 }
 .brand { display: flex; align-items: center; flex: none; gap: var(--space-2); min-width: 0; min-height: var(--head); padding-inline: var(--space-3); }
-.brand > .glyph { width: 28px; height: 28px; }
+.brand > .glyph.aqua-face { width: 32px; height: 32px; margin: 0; }
 .brand-name { flex: 1; min-width: 0; line-height: 1.2; }
 .brand-name strong { font-weight: var(--weight-bold); }
 .home-name { display: block; overflow: hidden; color: var(--ink-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
@@ -438,19 +445,22 @@ body { display: grid; grid-template: "strip notes" auto "strip page" minmax(0, 1
 .brand .home-status:is([data-standing="live"], [data-standing="connecting"]) { gap: 0; padding: 0; background: none; font-size: 0; }
 .home-status[data-standing="live"], .pill[data-tone="good"] { background: var(--status-good-soft); color: var(--status-good); }
 .home-status:is([data-standing="lost"], [data-standing="locked"]), .pill[data-tone="warn"] { background: var(--status-warn-soft); color: var(--status-warn); }
+.pill[data-tone="wait"] { background: var(--wait-surface); color: var(--wait-accent); }
 .home-status:is([data-standing="mismatch"], [data-standing="signed_out"]), .pill[data-tone="bad"] { background: var(--status-bad-soft); color: var(--status-bad); }
 .rail, .host-ways { flex: none; display: grid; gap: 2px; padding: var(--space-2); border-block-start: 1px solid var(--border-default); }
 /* The cards that wait stand over the pages: as one comes or goes, only the threads have less or more room. */
 .host-waits { flex: none; margin: 0 var(--space-2) var(--space-2); }
 .glyph { display: inline-block; flex: none; width: 17px; height: 17px; vertical-align: middle; }
-/* The face of an Aqua or of one of the crew, beside the name of whose it is. */
-.face { flex: none; width: 28px; height: 28px; }
-.face.large { width: 48px; height: 48px; }
+/* Aqua's eyes are as small as its logo has them, and are lost under 24 pixels: it is nowhere smaller, and stands over a line that is lower than it. */
+.glyph.aqua-face { width: 28px; height: 28px; margin-block: -6px; }
+/* The face of an Aqua or of one of the crew, beside the name of whose it is, as large as the frame is within. That ends its shoulders, and holds a dark one apart from a dark page. */
+.face { flex: none; box-sizing: content-box; width: 30px; height: 30px; overflow: hidden; border: 1px solid var(--border-default); border-radius: 30%; background: var(--face-ground); }
+.face.large { width: 46px; height: 46px; }
 .face.retired { filter: grayscale(1); }
 /* In a line of a list or of a head it stands taller than the words and takes no more of the page than they do. */
-:is(.thread-link, .crew, .faced) > .face, .facing > .face { width: 24px; height: 24px; margin-block: -4px; }
-.thread-link > .face { margin-inline: -4px -3px; }
-.crew:not([hidden]) { display: flex; align-items: center; gap: var(--space-1); }
+:is(.thread-link, .faced, .answering) > .face, .facing > .face { margin-block: -6px; }
+.thread-link > .face { margin-inline: -7px -3px; }
+.crew:not([hidden]) { display: flex; align-items: center; gap: var(--space-2); margin-inline-start: var(--space-3); }
 .faced { display: flex; align-items: center; gap: var(--space-2); }
 .faced > .picker { flex: 1; }
 .rail button, .host-ways button, .host-waits, .thread-link, .thread-history, .sections button {
@@ -673,7 +683,7 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   .thread.drawn:has(> .panes:not([data-pinned]))::before { box-shadow: var(--overlay-shadow); }
 }
 .tabs { display: none; }
-.message-log { position: relative; display: grid; flex: 1; min-height: 0; }
+.message-log { container-type: inline-size; position: relative; display: grid; flex: 1; min-height: 0; }
 .said {
   margin: 0;
   padding: var(--space-3) var(--space-4);
@@ -688,8 +698,11 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .said { grid-area: 1 / 1; }
 /* What came while its person reads further up is said at the foot of the messages, over them. */
 .said-below { grid-area: 1 / 1; z-index: 1; align-self: end; justify-self: center; min-height: 26px; margin-block-end: var(--space-2); padding: 0 var(--space-3); border-color: transparent; border-radius: var(--radius-pill); background: var(--accent); color: var(--surface-raised); font-size: 12px; font-weight: var(--weight-bold); box-shadow: var(--overlay-shadow); }
-.message-empty .glyph { display: block; width: 26px; height: 26px; margin: 0 auto var(--space-3); color: var(--accent); }
-.message-empty strong { display: block; margin-bottom: var(--space-1); color: var(--ink-primary); font-size: 16px; }
+.message-empty > .nothing-yet { width: min(34rem, 100cqi - 2 * var(--space-4)); }
+/* Beside a canvas the words alone are said: the bath is on that one. */
+.thread.drawn .message-empty > .nothing-yet { min-height: 0; padding: 0; border: 0; background: none; text-align: center; }
+.thread.drawn .message-empty .bath { display: none; }
+.thread.drawn .message-empty .nothing-said { max-width: none; margin: 0; }
 .said > li {
   position: relative;
   flex: none;
@@ -708,7 +721,12 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .said > li.mine, .said > li.peer { max-width: 90%; white-space: pre-wrap; }
 .said > li.mine { align-self: end; background: var(--surface-subtle); border-color: transparent; }
 .said > li.home { white-space: pre-wrap; color: var(--ink-secondary); background: var(--surface-raised); }
-.said > li.tile { background: var(--surface-raised); border-inline-start: 2px solid var(--accent); }
+.said > li.tile { background: var(--surface-raised); }
+/* Aqua's head over the edge of what it asks, in room of its own under what was said before. */
+.said > li.tile:has(> .peek) { margin-block-start: 72px; }
+.peek { position: absolute; inset-block-end: 100%; inset-inline-start: calc(50% - 52px); width: 104px; height: auto; overflow: hidden; pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) { .peek.comes > g { animation: peeks 280ms cubic-bezier(0.22, 1, 0.36, 1); } }
+@keyframes peeks { from { opacity: 0.1; transform: translateY(12px); } }
 /* A tile of the thread, where it was put and on the canvas alike. */
 .tile-view { display: grid; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
 .tile-view :is(h3, p) { margin: 0; }
@@ -732,9 +750,9 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .said > li[data-by][data-at]::before { content: attr(data-by) " · " attr(data-at); }
 .said > li[data-by=""][data-at]::before { content: attr(data-at); }
 .by[data-at]::after { content: " · " attr(data-at); font-weight: var(--weight-normal); }
-/* The face of who says it stands before their name, and what they say under both. */
-.said > li > .face { position: absolute; inset-block-start: 0; inset-inline-start: 0; }
-.said > li:has(> .face)::before, .said > li > .face ~ .by { min-height: 28px; padding-inline-start: 36px; line-height: 28px; }
+/* The face of who says it stands before their name and all that they say. */
+.said > li > .face { position: absolute; inset-block-start: 1px; inset-inline-start: 0; width: 40px; height: 40px; }
+.said > li:has(> .face) { min-height: 44px; padding-inline-start: 52px; }
 .said > li > .icon { position: absolute; inset-block-start: var(--space-1); inset-inline-end: var(--space-1); border-color: transparent; background: transparent; color: var(--ink-secondary); }
 .said :is(p, ul, ol) { margin: 0 0 var(--space-2); }
 .said ul, .said ol { padding-inline-start: var(--space-5); }
@@ -759,7 +777,7 @@ figure { margin: var(--space-2) 0 0; }
 /* The way on from there keeps its width, and goes under the words where there is no room beside them. */
 .turn > span:last-child { flex: none; max-width: 100%; }
 /* Whoever answers has their face there, and the bubbles rise beside it. */
-.answering { display: inline-flex; align-items: center; gap: var(--space-1); }
+.answering { display: inline-flex; align-items: center; gap: var(--space-2); }
 .turn > .answering { flex: none; }
 .bubbles { flex: none; width: 20px; height: 24px; overflow: visible; color: var(--wait-mark); }
 .bubble-pops { opacity: 0; }
@@ -814,7 +832,7 @@ figure { margin: var(--space-2) 0 0; }
 .pointing { padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--accent-strong); font-size: 12px; }
 .waits, .readers { padding: 0 var(--space-2); font-size: 12px; }
 .readers { margin: 0; }
-.readers svg { width: 18px; height: 18px; }
+.readers .glyph:not(.aqua-face) { width: 18px; height: 18px; }
 .readers[data-alone="true"] { color: var(--accent-strong); }
 .waits button { min-height: 28px; font-size: 12px; }
 .pointing button { min-height: 28px; margin-inline-start: auto; border-color: transparent; background: transparent; font-size: 12px; }
@@ -886,6 +904,21 @@ td.num, th.num { text-align: end; }
   color: var(--ink-secondary);
   overflow-wrap: anywhere;
 }
+/* What a page says that holds nothing yet, beside Aqua in its bath. In a narrow place the words stand over the water. */
+.nothing-yet { container-type: inline-size; max-width: 620px; position: relative; isolation: isolate; display: grid; align-content: start; gap: var(--space-4); min-height: 18rem; padding: var(--space-6); overflow: hidden; border: 1px solid var(--border-default); border-radius: var(--radius-2xl); background: var(--surface-raised); text-align: start; }
+.nothing-said { display: grid; gap: var(--space-1); max-width: min(26rem, 100cqi - 16.5rem); }
+.nothing-said strong { color: var(--ink-primary); font-size: 18px; font-weight: var(--weight-bold); }
+.nothing-said p { margin: 0; color: var(--ink-secondary); }
+.bath { position: absolute; z-index: -1; inset: auto 0 0 auto; width: 34rem; height: auto; overflow: visible; pointer-events: none; }
+@container (max-width: 33rem) {
+  .nothing-said { max-width: none; }
+  .nothing-yet > .acts { margin-block-end: 12rem; }
+  .nothing-said:nth-last-child(2) { margin-block-end: 12rem; }
+}
+/* Its first thing to do is the page's own: the button for that stands once, and so does the form that it opens. Where they stand is known once the list is read, and none is there before: it would go from under a press. */
+.sheet:has(.rows > .loading) > .page-head .page-actions > button.primary { visibility: hidden; }
+.part:has(> .listing > .rows > :is(.loading, .nothing-yet)) > .opens > .form:not([open]),
+.sheet:has(.nothing-yet > .acts) > .page-head .page-actions > button.primary { display: none; }
 .loading { background: var(--surface-subtle); border-style: solid; border-color: var(--border-subtle); }
 
 .form, .manage { min-width: 0; max-width: 100%; }
@@ -962,8 +995,15 @@ select + .filled { margin-block-start: var(--space-2); }
 .help p { margin: 0; font-size: 14px; }
 .thread-head:has(> .page-help:not([hidden])) > h1 { flex: none; }
 .thread-head .help { margin-inline: var(--space-1) auto; }
+.welcome h2 { margin: 0 0 var(--space-2); }
+/* What its person does first stands on it, and once. */
+.thread:has(.message-empty:not([hidden]) > .welcome) > .tools { display: none; }
+.thread:has(.message-empty:not([hidden]) > .welcome) .composer { margin-block-end: var(--space-3); }
+.welcome p { text-wrap: balance; }
+.welcome h2 { color: var(--ink-primary); font: var(--weight-bold) 24px/1.3 var(--font-display); letter-spacing: var(--display-spacing); }
 .first { display: grid; gap: var(--space-2); justify-items: center; max-width: 24rem; }
 .first p { margin: 0; }
+:is(.first, .welcome) > .glyph.aqua-face { width: 80px; height: 80px; margin: 0; }
 .first .acts { justify-content: center; }
 .manage > summary.icon { justify-content: center; width: var(--control-height); padding: 0; }
 .manage > summary.icon::after { content: none; }
@@ -1014,6 +1054,15 @@ select + .filled { margin-block-start: var(--space-2); }
 .sections { gap: var(--space-4); }
 .settings-group-name { margin: 0; padding-inline: var(--space-2); color: var(--ink-muted); font-size: 12px; font-weight: var(--weight-medium); }
 .sections button { width: 100%; padding-inline: var(--space-2); }
+/* Beside a page all of them are in sight on a small laptop. */
+@media (min-width: 720px) {
+  .sections { gap: var(--space-3); }
+  .section-group { gap: 2px; }
+}
+.sections .secures { border-color: var(--border-default); background: var(--surface-raised); font-weight: var(--weight-semibold); }
+.secures > span { flex: 1; min-width: 0; text-align: start; }
+.secures .glyph { color: var(--accent); }
+.sections .aqua-face { margin-inline: -6px -5px; }
 .setting-detail:empty { display: none; }
 .usage-table .num { white-space: nowrap; }
 
@@ -1110,6 +1159,9 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-gl { z-index: 0; pointer-events: none; }
 .cv-over { pointer-events: none; }
 .cv-stage, .cv-stack, .cv-alone { z-index: 1; }
+/* What is said of a canvas with nothing on it lies over the board, clear of the messages, and every press goes through it. */
+.cv-bare { position: absolute; z-index: 1; inset: 0 0 0 var(--covered, 0px); display: grid; place-content: center; grid-template-columns: min(34rem, 100% - 2 * var(--space-4)); pointer-events: none; }
+.cv-bare[hidden] { display: none; }
 .cv-stage:focus-visible { outline-offset: -2px; }
 .cv-resume { z-index: 2; }
 .cv-acts { z-index: 3; }
@@ -1118,8 +1170,14 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-plane .cv-strip, .cv-plane .cv-node:not(.cv-selects, .cv-locked, .cv-form, .cv-slider, .cv-toggle, .cv-button) > .cv-content { cursor: grab; -webkit-user-select: none; user-select: none; }
 /* A home sizes a node by its words: twenty units a line, eight between its parts, sixteen around them. */
 .cv-node { position: absolute; display: flex; flex-direction: column; font-size: 14px; line-height: 20px; }
-/* The line above an item may reach over the one beside it. From the lowest: the item that is looked at, a line that stays for a moment after that (2), what is picked out, so that nothing comes over its line as the mouse goes there, and what an item always says above itself, at rest (4), whole over what is close above it. */
-.cv-node:is(:hover, :focus-within) { z-index: 1; }
+/*
+ * What lies over what on the board, from the lowest:
+ *   the items, each over those before it in the board's order. One that is looked at stays where it lies, so that what lies on it can be got at;
+ *   the line of an item, which may reach over the item beside it: of one that is looked at (2) over one that is not (1). It changes its place only after a moment, so that on the straight way to what a line has the next one does not come over it;
+ *   an item that is picked out, with its line (3), so that nothing comes over that as the mouse goes there;
+ *   what an item always says above itself, at rest (4), whole over what is close above it.
+ * What is in a box keeps this order inside the box, and the box is one item, but while the mouse, the keyboard or a pick is in it: its lines are then among the board's. Not while the mouse is on the box itself, which would lie over the places its lines at rest are met by.
+ */
 .cv-node.cv-picked { z-index: 3; }
 .cv-node.cv-picked > .cv-content { outline: 2px solid var(--accent); outline-offset: 3px; }
 .cv-content { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 16px; overflow: auto; overscroll-behavior: contain; }
@@ -1127,6 +1185,8 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-content h3 { font-size: 16px; line-height: 28px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; }
 .cv-content :is(button, input:not([type="checkbox"], [type="radio"], [type="range"])) { height: 36px; padding: 0 10px; }
 .cv-inside { position: absolute; inset: 0; pointer-events: none; isolation: isolate; }
+.cv-inside:has(:is(:hover, :focus-within, .cv-picked)) { isolation: auto; }
+.cv-node:hover > .cv-inside:not(:has(:hover)) { isolation: isolate; transition: isolation 0s 400ms allow-discrete; }
 .cv-inside > * { pointer-events: auto; }
 .cv-box > .cv-content { overflow: hidden; }
 .cv-group > .cv-content { overflow: hidden; pointer-events: none; }
@@ -1180,12 +1240,12 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-full > .cv-read { position: static; width: auto; height: auto; clip-path: none; }
 .cv-placeholder { padding: 8px 10px; border: 1px dashed var(--border-default); border-radius: var(--radius-md); color: var(--ink-secondary); }
 /* Who drew a node and who sees it stand outside what the node says. */
-.cv-strip { position: absolute; left: 0; bottom: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; width: max-content; max-width: max(100%, 22rem); margin-bottom: 4px; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--surface-canvas); font-size: 12px; line-height: 18px; color: var(--ink-secondary); touch-action: none; z-index: 2; }
+.cv-strip { position: absolute; left: 0; bottom: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; width: max-content; max-width: max(100%, 22rem); margin-bottom: 4px; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--surface-canvas); font-size: 12px; line-height: 18px; color: var(--ink-secondary); touch-action: none; z-index: 2; transition: z-index 0s 400ms; }
 /* The gap to the node belongs to what stands above it: a pointer that goes there is still on the node. */
 .cv-strip::after, .cv-status::after { content: ""; position: absolute; inset: 100% 0 auto; height: 4px; }
 .cv-strip > span + span::before { content: "· "; }
 .cv-strip button { min-height: 20px; padding: 0 8px; font-size: 1em; line-height: 18px; white-space: nowrap; }
-.cv-node:not(:hover, :focus-within, .cv-picked) > .cv-strip:not(.cv-told) { opacity: 0; pointer-events: none; }
+.cv-node:not(:hover, :focus-within, .cv-picked) > .cv-strip:not(.cv-told) { z-index: 1; opacity: 0; pointer-events: none; }
 /* A line that is always there is one row at rest, as wide as its node, and takes no pointer from what is around it: that is met below the nodes, in the place of the row. */
 .cv-plane .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-told { z-index: 4; display: block; width: 100%; height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .cv-plane .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-told > button { opacity: 0; }
@@ -1279,7 +1339,7 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv-outline li:hover, .cv-outline li[aria-selected="true"] { background: var(--accent-soft); color: var(--accent-strong); }
 .cv-outline li[aria-selected="true"] { font-weight: var(--weight-semibold); }
 .cv-outline ul:focus-visible li.cv-active { outline: 2px solid var(--accent); outline-offset: -2px; }
-@media (prefers-reduced-motion: no-preference) { .cv-strip { transition: opacity 120ms; } }
+@media (prefers-reduced-motion: no-preference) { .cv-strip { transition: opacity 120ms, z-index 0s 400ms; } }
 
 
 /* A theme's frame, on every plate that holds words. */
@@ -1338,7 +1398,7 @@ select + .filled { margin-block-start: var(--space-2); }
   :root { --control-height: 44px; }
   body { grid-template: "host" auto "home" auto "notes" auto "page" minmax(0, 1fr) "rail" auto / minmax(0, 1fr); }
   .strip, .brand { display: contents; }
-  .brand > .glyph { grid-area: page; z-index: 5; align-self: start; margin: 9px 0 0 var(--space-3); width: 29px; height: 29px; pointer-events: none; }
+  .brand > .glyph.aqua-face { grid-area: page; z-index: 5; align-self: start; margin: 8px 0 0 var(--space-3); pointer-events: none; }
   .brand-name { display: none; }
   .brand .home-status { grid-area: home; justify-content: center; width: 100%; border-radius: 0; }
   .brand .home-status:is([data-standing="live"], [data-standing="connecting"]) { grid-area: page; z-index: 5; align-self: start; width: 7px; margin: 31px 0 0 35px; outline: 2px solid var(--head-surface); border-radius: 50%; }
@@ -1372,7 +1432,6 @@ select + .filled { margin-block-start: var(--space-2); }
   .tabs { grid-area: 2 / 1; display: grid; grid-template-columns: 1fr 1fr; border-block-end: 1px solid var(--border-default); }
   .tabs button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: 44px; border: 0; border-block-end: 2px solid transparent; border-radius: 0; background: transparent; color: var(--ink-secondary); }
   .tabs button[aria-pressed="true"] { border-block-end-color: var(--accent); color: var(--ink-primary); }
-  .tabs .aqua-face { width: 22px; height: 22px; }
   .talk { grid-area: 3 / 1; }
   .tools { grid-area: 4 / 1; }
   .board { grid-area: 3 / 1 / -1 / 2; }
