@@ -1260,8 +1260,10 @@ fn to_the_front(turn: &Turn<'_>, window: &tauri::WebviewWindow) {
         prism_platform::is_another_in_front()
     );
     if let Keyboard::In(label) = whose::now()
+        && std::env::var_os("NOMEND").is_none()
         && prism_platform::is_another_in_front()
     {
+        eprintln!("TRACE {:?}   whoever went is called", since0());
         focused(turn, (label, last_of(label).load(Ordering::Acquire)), false);
         whose::is_now(turn, |_| Keyboard::Coming(Instant::now()));
         return whose::settles(turn);

@@ -15,7 +15,7 @@ jobs:
         with: { name: native-documents, path: "web/prism/native\nweb/prism/licences.json" }
   wall:
     needs: documents
-    strategy: { fail-fast: false, matrix: { on: [macos-latest, macos-15, windows-2025, windows-11-arm] } }
+    strategy: { fail-fast: false, matrix: { on: [windows-2025, windows-11-arm] } }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
@@ -45,19 +45,13 @@ jobs:
           cargo test --manifest-path $M --locked -p prism --test wall --no-run --message-format json 2>err >json; grep -A9 "^error" err | head -60
           B=$(jq -r 'select(.target.name? == "wall") | .executable // empty' json | tr '\\' / | tail -1); echo "$B"
           cd apps/prism/shell
-          tells() { awk -v q="TRACE-TRY" 'index($0,"TRACE-TRY"){p=index($0,"made behind")||index($0,"while it is made")} p' err | grep -E "TRACE|panicked|did not|waits for|press on" | sed 's/^/== t: /'; }
-          one() { echo "== $1"; shift; "$@" >out 2>err; grep -E ": (ok|FAILED)$" out | grep -E "made" | sed 's/^/== /'; }
-          if [ "$RUNNER_OS" = Windows ]; then
-            one "whole wall" "$B"; tells
-            for n in 1 2; do
-              one "K2 alone by the wall, $n" env ONLY="$Q" "$B"; tells
-              one "K1 and K2 by the wall, $n" env ONLY="$A|$Q" "$B"; tells
-              one "elsewhere and K2 by the wall, $n" env ONLY="$E|$Q" "$B"; tells
-              one "K2 by itself, $n" env PRISM_WALL_TRY="$Q" "$B"; echo "== ended"; tells
-            done
-          else
-            one "hand" env ONLY=none "$B"
-            for w in activate ax all click; do for T in "$A" "$Q"; do for n in 1 2 3; do
-              if env WAY=$w PRISM_WALL_TRY="$T" "$B" 2>err; then echo "== $w $n $T: ok"; else echo "== $w $n $T: RED"; fi; [ $n = 3 ] || tells
-            done; done; done
-          fi
+          tells() { tr -d '\000' <err | tr -d '\r' | awk 'index($0,"TRACE-TRY"){p=index($0,"made behind")||index($0,"while it is made")} p' | grep -a -E "$1" | sed 's/^/== t: /'; }
+          one() { echo "== $1"; shift; "$@" >out 2>err; echo "== ended with $?"; grep -E ": (ok|FAILED)$" out | grep -E "made" | sed 's/^/== /'; }
+          Z='step by|panicked|did not|waits for it|press on|goes to|to_the_front|focused|asked;|hears|whoever'
+          export -n ONLY
+          for m in with without; do one "K1 $m the mend" env $([ $m = with ] || echo NOMEND=1) ONLY="$A" "$B"; tells 'K1 after|make |pressed|panicked|did not|hand is there|to_the_front|whoever'; done
+          for n in 1 2 3; do for c in yes no; do
+            one "K1 and K2 by the wall, comes $c, $n" env COMES=$c ONLY="$A|$Q" "$B"; tells "$Z"; sleep 22
+            one "K2 by itself, comes $c, $n" env COMES=$c PRISM_WALL_TRY="$Q" "$B"; tells "$Z"; sleep 22
+          done; done
+          for c in yes no; do one "whole wall, comes $c" env COMES=$c "$B"; tells "$Z"; done
