@@ -166,27 +166,51 @@ func TestAProgramThatIsCutOffAsItReplacesItselfStillStarts(t *testing.T) {
 	}
 }
 
-// A program that somebody reads, as a virus scanner does, is replaced once they are
-// done. Windows refuses it until then.
+// Somebody reads the program that is there, or the one that was just written, as a virus
+// scanner does both: it is replaced once they are done. Windows refuses it until then.
 func TestAProgramThatIsReadIsReplacedOnceItIsFree(t *testing.T) {
-	self := filepath.Join(t.TempDir(), "cyfr.exe")
-	if err := os.WriteFile(self, []byte("old"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	reads, err := os.Open(self)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const long = time.Second
-	began := time.Now()
-	time.AfterFunc(long, func() { reads.Close() })
-	if err := replaceExecutable(self, []byte("new")); err != nil {
-		t.Fatal(err)
-	}
-	if runtime.GOOS == "windows" && time.Since(began) < long {
-		t.Error("Windows replaced a file that was open")
-	}
-	if there, err := os.ReadFile(self); err != nil || string(there) != "new" {
-		t.Errorf("there is %q (%v)", there, err)
+	for _, which := range []string{"the one that is there", "the one that was written"} {
+		t.Run(which, func(t *testing.T) {
+			folder := t.TempDir()
+			self := filepath.Join(folder, "cyfr.exe")
+			if err := os.WriteFile(self, []byte("old"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			// Long enough to write that it is seen before it takes its place.
+			binary := bytes.Repeat([]byte("new"), 20<<20)
+			of := func() string { return self }
+			if which != "the one that is there" {
+				of = func() string {
+					if written, _ := filepath.Glob(filepath.Join(folder, ".cyfr.exe.update-*")); len(written) > 0 {
+						return written[0]
+					}
+					return ""
+				}
+			}
+			const long = time.Second
+			began := time.Now()
+			read := make(chan bool)
+			go func() {
+				var reads *os.File
+				for ; reads == nil && time.Since(began) < time.Minute; time.Sleep(time.Millisecond) {
+					reads, _ = os.Open(of())
+				}
+				time.Sleep(long)
+				read <- reads.Close() == nil
+			}()
+			if err := replaceExecutable(self, binary); err != nil {
+				t.Error(err)
+			}
+			took := time.Since(began)
+			if !<-read {
+				t.Fatal("nobody read it")
+			}
+			if runtime.GOOS == "windows" && took < long {
+				t.Errorf("Windows replaced it after %v, while it was read", took)
+			}
+			if there, err := os.ReadFile(self); err != nil || !bytes.Equal(there, binary) {
+				t.Errorf("there are %d bytes (%v)", len(there), err)
+			}
+		})
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -305,15 +304,16 @@ func fetchSelf(ctx context.Context, out io.Writer, self, target string, exact bo
 	return binary, nil
 }
 
-// freeWithin bounds how long replaceExecutable waits on Windows for whoever has the
-// program open: a virus scanner opens one that was just written or has just run.
+// freeWithin bounds how long replaceExecutable waits on Windows for whoever reads the
+// program that is there or the one it wrote: a virus scanner does, once one was written
+// and as it has just run.
 const freeWithin = 10 * time.Second
 
 // replaceExecutable writes binary beside self, synced and with self's mode, and
 // renames it over self in one step: whatever cuts it off, self is the old
 // program or the new one, whole. Renaming over a running program is allowed
 // where writing into it is not. Windows allows it only where the running one has
-// another name too, so it is given one first, and while nobody has it open, for
+// another name too, so it is given one first, and while nobody reads either, for
 // which it waits. A disk that gives no file two names keeps the old one. What one
 // that was cut off had written goes with the next install, and so does the other
 // name. One update runs at a time (lockUpdate).
@@ -337,16 +337,10 @@ func replaceExecutable(self string, binary []byte) error {
 	if err = errors.Join(err, tmp.Chmod(mode), tmp.Sync(), tmp.Close()); err != nil {
 		return err
 	}
-	if runtime.GOOS != "windows" {
-		return access.ReplaceFile(tmp.Name(), self)
-	}
-	if err := os.Link(self, tmp.Name()+".old"); err != nil {
-		return fmt.Errorf("this disk cannot replace a program that runs: %w", err)
-	}
-	for end := time.Now().Add(freeWithin); ; {
-		err := access.ReplaceFile(tmp.Name(), self)
-		if !errors.Is(err, fs.ErrPermission) || time.Now().After(end) {
-			return err
+	if runtime.GOOS == "windows" {
+		if err := os.Link(self, tmp.Name()+".old"); err != nil {
+			return fmt.Errorf("this disk cannot replace a program that runs: %w", err)
 		}
 	}
+	return access.ReplaceFileWithin(tmp.Name(), self, freeWithin)
 }
