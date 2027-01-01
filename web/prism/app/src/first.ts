@@ -93,13 +93,17 @@ export function first(ground: Ground): { element: HTMLElement; again(): void } {
   };
   again();
   if (runs) return { again, element: welcome(people, stands, add, opens) };
-  const where = el("p", {}, `This is ${ground.called}.`);
+  // One that is reached by a private link has no address to go by, and is a CYFR until its person names it.
+  const place = ground.called === "CYFR" ? "" : `This is ${ground.called}.`;
+  const where = el("p", {}, place);
+  where.hidden = place === "";
   void inviter(ground).then((found) => {
     if (found === undefined) return;
     by = found;
     people.says(where, () => {
       const name = people.name(found);
-      [where.textContent, asks.textContent] = [`This is ${ground.called}. ${name} invited you.`, `Ask ${name} for one`];
+      [where.textContent, asks.textContent] = [`${place} ${name} invited you.`.trim(), `Ask ${name} for one`];
+      where.hidden = false;
       needed = `Your Aqua needs a model key to reply. Ask ${name} for one, or add your own.`;
     });
     again();

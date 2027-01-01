@@ -53,7 +53,7 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
   };
   const home = (state: Home["state"], more: { epoch?: number; draft?: string; activation?: string; refused?: Json } & Json = {}) => {
     epoch = more.epoch ?? epoch;
-    tells({ t: "home", home: { origin: "https://home.example", name: "Home", epoch, activation: more.activation ?? "act_1", state }, bar: more.bar === undefined ? true : more.bar, draft: more.draft, page: more.page, thread: more.thread, entry: more.entry, signed: more.signed, ...(more.refused === undefined ? {} : { refused: more.refused }) });
+    tells({ t: "home", home: { origin: "https://home.example", name: more.name ?? "Home", epoch, activation: more.activation ?? "act_1", state }, bar: more.bar === undefined ? true : more.bar, draft: more.draft, page: more.page, thread: more.thread, entry: more.entry, signed: more.signed, ...(more.refused === undefined ? {} : { refused: more.refused }) });
   };
   const defaults: Record<string, unknown> = {
     "thread.list": { threads: { threads } },
@@ -611,7 +611,7 @@ test("whoever has said nothing here yet writes to one who is there by a press, i
 test("a guest is told who invited them, and asks them for a key with words they send themselves", async () => {
   const [bob, eve] = [fixtureId("usr", 1), fixtureId("usr", 2)];
   const thread = fixtureId("sth", 1);
-  const first = async (invited_by: string | undefined, names: [string, string], more: Record<string, unknown> = {}) => {
+  const first = async (invited_by: string | undefined, names: [string, string], more: Record<string, unknown> = {}, name?: string) => {
     const at = await opened(1200, {
       "thread.list": { threads: { threads: [] } },
       "athanor.get": { athanor: { ...reads("athanor.get", {})?.athanor, administrator: false, ...(invited_by !== undefined && { invited_by }) } },
@@ -619,7 +619,7 @@ test("a guest is told who invited them, and asks them for a key with words they 
       "shared_thread.pair": { paired: { thread } },
       "shared_thread.list": { threads: { threads: [{ thread, kind: "pair", others: [bob], seated: 2, archived: false, aqua_listens: false }], more: false } },
       ...more,
-    });
+    }, undefined, undefined, { name });
     const told = at.body.classed("first")[0] as Page;
     return { at, told, welcome: () => told.tagged("header")[0]?.tagged("p").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent), acts: () => told.classed("its-aqua")[0]?.tagged("button").filter(({ hidden }) => !hidden).map(({ textContent }) => textContent) };
   };
@@ -635,6 +635,9 @@ test("a guest is told who invited them, and asks them for a key with words they 
     assert.deepEqual([not.welcome(), not.acts()], [["This is Home."], ["Add a key", "Open Your Aqua"]], `${named} of ${names}`);
     assert.match(not.told.textContent, /Whoever runs this CYFR can share one with you/);
   }
+  // One that is reached by a private link is called by nothing but that it is a CYFR, which says nothing of where one is.
+  assert.deepEqual((await first("bob", ["bob", "eve"], {}, "CYFR")).welcome(), ["@bob invited you."]);
+  assert.deepEqual((await first(undefined, ["bob", "eve"], {}, "CYFR")).welcome(), []);
   // One who has a key is told how that stands, and to ask nobody.
   const lent = await first("bob", ["bob", "eve"], {
     "vault.list": { entries: { entries: [{ entry: fixtureId("ent", 1), name: "Studio", kind: "api_key", state: "live", hosts: ["api.openai.com"], default: true, disclosable: false }], more: false } },

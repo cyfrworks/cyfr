@@ -268,7 +268,7 @@ pub enum Page {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         adds: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
-        adding: Option<Going>,
+        adding: Option<Box<Going>>,
     },
     SignIn(SignInPage),
     Form(Box<form::Shown>),

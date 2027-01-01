@@ -13,6 +13,9 @@ use crate::realm::Asker;
 use crate::system::menu::{self, Choice, Offer, Waits};
 use crate::system::page::Note;
 
+/// How the name ends that a home has by its private link.
+const PRIVATE: &str = ".localhost";
+
 impl Homes {
     /// The lines of it as all stands now: each home by its name, how many of
     /// its cards wait, and an ellipsis where it needs something of its person
@@ -44,13 +47,21 @@ impl Homes {
         lines
     }
 
-    /// What `it` is called, with its host where another has that name too.
+    /// What `it` is called, with its host where another has that name too. That
+    /// of one by its private link says nothing to anybody but by its end, which
+    /// tells it from the next.
     fn told_apart(&self, it: &Enrolled) -> String {
         let is_alone = self.listed().filter(|(_, of)| of.name == it.name).count() == 1;
         if is_alone {
             it.name.clone()
         } else {
-            format!("{} ({})", it.name, it.home.host())
+            let host = it.home.host();
+            let key = host.strip_suffix(PRIVATE).filter(|_| it.by.is_some());
+            let end = key.and_then(|key| key.get(key.len().checked_sub(4)?..));
+            match end {
+                Some(end) => format!("{} (private link …{end})", it.name),
+                None => format!("{} ({host})", it.name),
+            }
         }
     }
 
@@ -70,8 +81,11 @@ impl Homes {
     pub fn title(&self) -> String {
         let head = self.what_waits().head();
         match self.shown().and_then(|home| self.at(home)) {
-            Some(at) => format!("{} · {head}", self.told_apart(&self.homes[at])),
-            None => head,
+            // One that nobody named, and that no address names, is a CYFR.
+            Some(at) if self.told_apart(&self.homes[at]) != "CYFR" => {
+                format!("{} · {head}", self.told_apart(&self.homes[at]))
+            }
+            _ => head,
         }
     }
 

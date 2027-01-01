@@ -1168,7 +1168,7 @@ impl App {
         let mut linked = FakeHome::new(Home::parse(LINKED).unwrap(), app.holder.key());
         linked.lets = lets;
         app.doors.insert(LINKED.to_owned(), linked);
-        app.app(&host(1, "homes"));
+        app.lists();
         app.did();
         app
     }
@@ -1188,14 +1188,6 @@ impl App {
         let acts = self.homes.main_gone(going, now);
         self.done(acts);
         self.homes.shown().unwrap().as_str().to_owned()
-    }
-
-    /// The person opens the list by the program's menu.
-    fn lists(&mut self) {
-        let now = self.now();
-        let acts = self.homes.pressed(Entry::Homes, now);
-        self.done(acts);
-        self.did();
     }
 
     fn kept_by(&self, home: &str) -> Option<ByLink> {
@@ -1236,6 +1228,28 @@ fn a_home_is_added_by_its_link() {
     assert_eq!(app.left.last().unwrap(), "h-abcdefghijkl2345");
     assert!(!app.through.is_empty());
     assert!(app.through.iter().all(|(_, it)| *it == by) && app.leads.is_none());
+}
+
+/// Its address says nothing to anybody. So it is a CYFR and no more until its
+/// person names it, and beside another of that name it is told by how it is
+/// reached.
+#[test]
+fn a_home_by_a_link_is_called_by_no_address() {
+    let mut app = App::asks_to_add_by_a_link(Lets::In);
+    app.adds(LINK);
+    app.is_led(Ok(LINKED));
+    assert_eq!(app.goes_on(), LINKED);
+    app.listens();
+    assert_eq!(app.homes.title(), "CYFR");
+    let (now, alice) = (app.now(), Home::parse("https://alice.example").unwrap());
+    let acts = app.homes.rename(&alice, "CYFR", now);
+    app.done(acts);
+    app.app(&host(1, "homes"));
+    let offers = app.offers();
+    for told in ["CYFR (alice.example)", "* CYFR (private link …2345)"] {
+        assert!(offers.iter().any(|it| it == told), "{offers:?}");
+    }
+    assert_eq!(app.homes.title(), "CYFR (private link …2345) · CYFR");
 }
 
 #[test]

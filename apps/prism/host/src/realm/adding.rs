@@ -693,7 +693,7 @@ impl Homes {
             homes: self.listed().map(row).collect(),
             account: account.map(Into::into),
             adds: self.adds,
-            adding: self.adding.as_ref().map(going),
+            adding: self.adding.as_ref().map(going).map(Box::new),
         }
     }
 
