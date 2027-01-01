@@ -123,9 +123,10 @@ func TestSwitchFenceRefusesAStalePreview(t *testing.T) {
 
 // A change that failed may have started CYFR without the address it drops, and
 // signed out whoever signed in there: its sentence says so, also where a kill
-// interrupted the rollback, and of no change that keeps the address.
+// interrupted the rollback, and of no change that keeps the address, as one of
+// the private link, whether or not the old head is served again.
 func TestARollbackSaysWhoMayHaveToSignInAgain(t *testing.T) {
-	const again = "Its address is back: it runs and is reached as before, "
+	const again = "Its address is back"
 	const signIn = "Browsers that used it may have to sign in again."
 	for name, c := range map[string]struct {
 		to   Target
@@ -162,6 +163,35 @@ func TestARollbackSaysWhoMayHaveToSignInAgain(t *testing.T) {
 			}
 			says := err.(*Refusal).Message()
 			if strings.Contains(says, again) != c.says || strings.Contains(says, signIn) != c.says {
+				t.Errorf("the sentence reads %q", says)
+			}
+		})
+	}
+}
+
+// The same where Tailscale does not serve the old head either.
+func TestARollbackToATailnetThatIsNotServedSaysWhoMayHaveToSignInAgain(t *testing.T) {
+	for name, c := range map[string]struct {
+		to    Target
+		fails string
+		says  bool
+	}{
+		"the private link": {LinkTarget(LinkOn), "CYFR_LINK=on", false},
+		"no address":       {Target{Browser: BrowserNone}, "CYFR_BROWSER=none", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHome(t)
+			h.fake.startStack(t, h.head())
+			h.toTailnet(1, testKey, false)
+			r := h.request(id(3), c.to, "")
+			h.fake.st.Volumes[stateVolume].HTTPS = false
+			unhealthyWhen(h, c.fails)
+			rc, err := h.e.Switch(bg, r)
+			if refusalCode(err) != "access_rolled_back" || rc.Payload["local"] != "tailnet_https_off" {
+				t.Fatalf("the change answered %+v, %v", rc, err)
+			}
+			says := rc.Refusal().Message()
+			if !strings.Contains(says, "Tailscale does not serve it") || strings.Contains(says, "Its address is back") != c.says || strings.Contains(says, "sign in again") != c.says {
 				t.Errorf("the sentence reads %q", says)
 			}
 		})

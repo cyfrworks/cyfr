@@ -643,7 +643,7 @@ func printPreview(out io.Writer, p access.Preview, consequences bool) {
 		fmt.Fprintln(out, "  "+line)
 	}
 	if len(p.AddressChanges) > 0 && consequences {
-		printAddressChanges(out, p.AddressChanges, p.Old.Browser != "")
+		printAddressChanges(out, p)
 	}
 }
 
@@ -656,17 +656,23 @@ func besideLink(p access.Preview) access.Preview {
 	return p
 }
 
-// printAddressChanges prints what changes with an address, changes, the
-// engine's list, and that accounts do not. known is false when the address
-// .env had could not be read: whether it changes is not known, and the
-// list is what follows if it does.
-func printAddressChanges(out io.Writer, changes []string, known bool) {
-	if known {
+// printAddressChanges prints what changes with the address in p, the engine's
+// list, and that accounts do not: with another address, or no longer one for
+// a browser on another device. Where the address .env had could not be read,
+// whether it changes is not known, and the list is what follows if it does.
+func printAddressChanges(out io.Writer, p access.Preview) {
+	known, closes := p.Old.Browser != "", p.New.Browser == access.BrowserNone
+	switch {
+	case known && closes:
+		fmt.Fprintf(out, "CYFR will no longer be at %s, so:\n", p.OldWords.Browser)
+	case known:
 		fmt.Fprintln(out, "The address changes, so:")
-	} else {
+	case closes:
+		fmt.Fprintln(out, "cyfr could not read the address that .env had. If there was one for browsers on other devices, it goes, so:")
+	default:
 		fmt.Fprintln(out, "cyfr could not read the address that .env had, so it cannot tell whether the address changes. If it does:")
 	}
-	for i, change := range changes {
+	for i, change := range p.AddressChanges {
 		fmt.Fprintf(out, "  %d. %s\n", i+1, change)
 	}
 	fmt.Fprintln(out, access.AccountsUnchanged)
@@ -1294,8 +1300,9 @@ func runAccessAsk(ctx context.Context, out io.Writer) error {
 		return err
 	}
 	was, err := e.Head()
-	if err == nil && chosen == appOnly && !was.Link() && defaultLink() == "" {
-		fmt.Fprintln(out, linkStaysOff)
+	if err == nil && chosen == appOnly && !was.Link() && defaultLink() == "" && (was.Browser == access.BrowserNone || neverBooted()) {
+		// Where an address goes, the preview's list says it.
+		fmt.Fprintln(out, access.LinkStaysOff)
 	}
 	err = makeWay(ctx, in, out, chosen, was, accessOptions{pull: true, again: "cyfr access"})
 	var r *access.Refusal

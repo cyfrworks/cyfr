@@ -1873,7 +1873,7 @@ says() {
 
 sign_ins_case() {
   local job cli pid id status
-  local OVER="are signed out for good once CYFR starts without it." AGAIN="Browsers that used it may have to sign in again."
+  local OVER="for good once CYFR starts without it." AGAIN="Browsers that used it may have to sign in again."
   shim_install
   cli_ok up-none up
   expect_head none localhost
@@ -1881,7 +1881,7 @@ sign_ins_case() {
 
   step "sign-ins: a first address for a browser, and CYFR started again at it"
   to_proxy first "$PORTED"
-  says first not "signed out"
+  says first not "for good"
   expect_head proxy "$PORTED"
   signs_in_at "$PORTED"
   cli_ok down down

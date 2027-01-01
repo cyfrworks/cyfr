@@ -235,15 +235,21 @@ done
 
 a='{"browser":"tailnet","host":"cyfr.proof.ts.net","port":4123,"public_url":"https://cyfr.proof.ts.net","node_id":"nA","profiles":["tailnet"]}'
 b='{"browser":"tailnet","host":"cyfr-1.proof.ts.net","port":4123,"public_url":"https://cyfr-1.proof.ts.net","node_id":"nB","profiles":["tailnet"]}'
-changes="$(python3 -I -c '
+changes_to() {
+  python3 -I -c '
 import json, re, sys
 source = open(sys.argv[1]).read()
-said = lambda name: json.loads(re.search(r"^\t%s\s+= (\".*\")$" % name, source, re.M).group(1))
-m = re.search(r"var oldAddress = \[\]string\{(.*?)\n\}", source, re.S)
-steps = [said("signedOut") + " " + said("signInThere")] + [json.loads(s) for s in re.findall(r"\"(?:[^\"\\\\]|\\\\.)*\"", m.group(1))]
+STRING = r"\"(?:[^\"\\\\]|\\\\.)*\""
+m = re.search(r"var %s = \[\]string\{(.*?)\n\}" % sys.argv[2], source, re.S)
+steps = [json.loads(s) for s in re.findall(STRING, m.group(1))]
+if sys.argv[2] == "noAddress":
+    steps.append(json.loads(re.search(r"^const LinkStaysOff = (%s)$" % STRING, source, re.M).group(1)))
 for i, s in enumerate(steps, 1):
     print(f"  {i}. {s}")
-print(json.loads(re.search(r"^const AccountsUnchanged = (\".*\")$", source, re.M).group(1)))' "$ROOT/apps/codex/internal/access/switch.go")"
+print(json.loads(re.search(r"^const AccountsUnchanged = (\".*\")$", source, re.M).group(1)))' "$ROOT/apps/codex/internal/access/switch.go" "$1"
+}
+changes="$(changes_to otherAddress)"
+closed="$(changes_to noAddress)"
 cat >"$scratch/preview" <<LOG
 \$ cyfr access browser tailnet
 CYFR will be reached by your devices on Tailscale at https://cyfr-1.proof.ts.net.
@@ -292,8 +298,8 @@ expect fail "the preview naming another publication" preview_holds "$scratch/pre
 cat >"$scratch/preview-none" <<LOG
 \$ cyfr access browser none
 CYFR will be reached from this computer at $private.
-The address changes, so:
-${changes/ At the new one, people sign in with the same passkey./}
+CYFR will no longer be at https://cyfr.example.com, so:
+$closed
 Error: Nothing changed: there is no terminal to ask at. Run it again at a terminal, or with --yes to make the change without asking
 LOG
 expect pass "the complete preview of proxy to none, at the private address" preview_holds "$scratch/preview-none" "$proxy_head" "$none_head" "$private"

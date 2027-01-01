@@ -202,22 +202,27 @@ func TestPreviewShowsBothHeadsAndTheAddressChange(t *testing.T) {
 		t.Errorf("an email-only change previews %+v", email)
 	}
 	// Whatever takes its place, whoever signed in at an address that goes is
-	// signed out, and only where there is a new one does anybody sign in there.
+	// signed out, and only where there is a new one is anybody told to use it.
+	stays := "The CYFR app stays as it is: it uses the private link."
 	for _, c := range []struct {
 		to   Target
-		says string
+		says []string
 	}{
-		{Target{Browser: BrowserDomain, Domain: "other.example.com"}, signedOut + " " + signInThere},
-		{Target{Browser: BrowserProxy, Domain: "home.example.com:8443", Hops: "1"}, signedOut + " " + signInThere},
-		{Target{Browser: BrowserNone}, signedOut},
+		{Target{Browser: BrowserDomain, Domain: "other.example.com"}, otherAddress},
+		{Target{Browser: BrowserProxy, Domain: "home.example.com:8443", Hops: "1"}, otherAddress},
+		{Target{Browser: BrowserNone}, append(slices.Clone(noAddress), LinkStaysOff)},
+		{Target{Browser: BrowserNone, Link: LinkOn}, append(slices.Clone(noAddress), stays)},
 	} {
 		changes := h.preview(c.to, "").AddressChanges
-		if len(changes) != 3 || changes[0] != c.says {
+		if !slices.Equal(changes, c.says) || !strings.Contains(changes[0], "for good once CYFR starts without it") {
 			t.Errorf("to %+v the address changes %q", c.to, changes)
 		}
 		for _, change := range changes {
 			if lower := strings.ToLower(change); strings.Contains(lower, "register the") || strings.Contains(lower, "registers") || strings.Contains(lower, "pair") {
 				t.Errorf("an address change asks for a passkey or a device again: %q", change)
+			}
+			if c.to.Browser == BrowserNone && (strings.Contains(change, "new") || strings.Contains(change, "change it")) {
+				t.Errorf("a closed address is said to have another: %q", change)
 			}
 		}
 	}

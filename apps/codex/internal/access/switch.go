@@ -24,25 +24,30 @@ const AccountsUnchanged = "Accounts and their passkeys stay as they are."
 // none, since CYFR keeps its address on this computer. Of an old that .env did not
 // say it is what follows if its address changes.
 func addressChanges(old, next Head) []string {
-	if old.Browser != "" && !old.dropsAddress(next) {
+	switch {
+	case old.Browser != "" && !old.dropsAddress(next):
 		return nil
+	case next.PublicURL != "":
+		return slices.Clone(otherAddress)
+	case next.Link():
+		return append(slices.Clone(noAddress), "The CYFR app stays as it is: it uses the private link.")
 	}
-	out := signedOut
-	if next.PublicURL != "" {
-		out += " " + signInThere
-	}
-	return append([]string{out}, oldAddress...)
+	return append(slices.Clone(noAddress), LinkStaysOff)
 }
 
-// signedOut is what becomes of who signed in at an address that goes, and
-// signInThere what they do where another takes its place.
-const (
-	signedOut   = "Browsers that signed in at the old address are signed out for good once CYFR starts without it."
-	signInThere = "At the new one, people sign in with the same passkey."
-)
+// LinkStaysOff is said where CYFR is left to the CYFR app alone while its private
+// link is off.
+const LinkStaysOff = "CYFR's private link is off, so the CYFR app reaches CYFR only on this computer. `cyfr access link on` turns it on."
 
-// oldAddress is what else has the address that changes.
-var oldAddress = []string{
+// noAddress is what changes where CYFR no longer has an address for a browser on
+// another device, and otherAddress where it has another.
+var noAddress = []string{
+	"Browsers on other devices no longer open CYFR. Their sign-ins at the old address end for good once CYFR starts without it. A browser on this computer stays signed in at `localhost`.",
+	"Whatever you gave the old address to no longer reaches CYFR: OAuth apps you registered with it, whoever calls your webhooks, and MCP clients.",
+}
+
+var otherAddress = []string{
+	"Browsers that signed in at the old address are signed out for good once CYFR starts without it. At the new one, people sign in with the same passkey.",
 	"Wherever you gave out the old address, change it: the redirect address of OAuth apps you registered, the address your webhook senders call, and MCP clients.",
 	"Every device that saved the old address needs the new one.",
 }
@@ -575,10 +580,10 @@ func (e *Engine) rollback(ctx context.Context, j *journal, why string, content [
 // without it before it failed, and whoever signed in there is signed out then.
 func (e *Engine) rolledBack(j *journal, why string, local *Refusal) *Refusal {
 	payload := map[string]string{"new": wordsText(e.describe(*j.NewHead)), "old": wordsText(e.describe(*j.OldHead)), "reason": why}
-	switch {
-	case local != nil:
+	if local != nil {
 		payload["local"] = local.Code
-	case j.OldHead.dropsAddress(*j.NewHead):
+	}
+	if j.OldHead.dropsAddress(*j.NewHead) {
 		payload["sign_ins"] = "may_be_over"
 	}
 	return Refuse("access_rolled_back", payload)
