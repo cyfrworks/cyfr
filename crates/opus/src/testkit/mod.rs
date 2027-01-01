@@ -215,31 +215,39 @@ impl Scripted {
         let script = self.clone();
         let started = crate::runs::insists(store, move |tx| {
             let grant = op.enter(tx)?;
-            script.starts(tx.athanor(&grant).scope(), op.read_scopes(tx)?, &op)
+            script.starts(tx, tx.athanor(&grant).scope(), &op)
         });
         started.await
     }
 
-    /// It is started having read `drew_on`, as Opus's own is.
+    /// It is started having read all that `op` had, as Opus's own is, and once
+    /// `tx` is kept.
     fn starts(
         &self,
+        tx: &WriteTx<'_>,
         scope: ScopeId,
-        drew_on: ScopeSet,
         op: &Admitted<RunStart>,
     ) -> Result<RunId, Refusal> {
+        let drew_on = op.read_scopes(tx)?;
         let mut script = self.script();
-        let (state, mut read_scopes) = script.next.pop_front().ok_or(UNSCRIPTED)?;
-        let state = state?;
+        let (state, mut read_scopes) = script.next.front().cloned().ok_or(UNSCRIPTED)?;
+        let state = match state {
+            Ok(state) => state,
+            Err(why) => {
+                script.next.pop_front();
+                return Err(why);
+            }
+        };
         read_scopes.absorb(&drew_on);
         read_scopes.insert(scope);
         let args = op.args();
         let run = RunId::mint(1, numbered(script.started.len() as u64));
-        script.started.push(Started {
+        let started = Started {
             run,
             entry: args.entry.clone(),
             function: args.function.clone(),
             input: args.input.value().clone(),
-        });
+        };
         let view = RunView {
             id: run,
             entry: args.entry.clone(),
@@ -256,10 +264,14 @@ impl Scripted {
             ended_at: None,
             uncertain_posts: Vec::new(),
         };
-        script.runs.insert(run, (scope, view));
-        if let Some(key) = op.key() {
-            script.by_key.insert(key.clone(), run);
-        }
+        let (scripted, key) = (self.clone(), op.key().cloned());
+        tx.after_commit(move || {
+            let mut script = scripted.script();
+            script.next.pop_front();
+            script.started.push(started);
+            script.runs.insert(run, (scope, view));
+            script.by_key.extend(key.map(|key| (key, run)));
+        });
         Ok(run)
     }
 

@@ -428,7 +428,10 @@ async fn a_program_answers_whichever_transaction_of_its_turn_runs_over() {
         let read = home.read(me(), thread).await;
         let said = [(3, "aqua: You have no notes."), (4, "Answered")];
         assert_eq!(read[1..], lines(said), "the one after {others}");
-        assert_eq!(home.tools_asked(), ["note.list"], "the one after {others}");
+        // One that is made again is the same one to the Gate.
+        let mut called = home.calls_made();
+        called.dedup();
+        assert_eq!(called.len(), 1, "the one after {others}: {called:?}");
         assert_eq!(program.heard("post").len(), 1, "the one after {others}");
         if is_last {
             assert!(others > 10, "{others}");

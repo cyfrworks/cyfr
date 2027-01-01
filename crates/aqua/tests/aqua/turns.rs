@@ -60,6 +60,9 @@ struct Owners {
     loses: AtomicBool,
     /// What the next calls that start no run are answered, in order.
     says: Mutex<VecDeque<Outcome>>,
+    /// What each was answered, by its key: one that is made again is answered so
+    /// again where nothing else is to be said, as the Gate does it.
+    said: Mutex<BTreeMap<String, Outcome>>,
     /// What happens before the next of those calls is answered.
     answering: Mutex<VecDeque<Meanwhile>>,
     /// Whether a file a turn writes is decided by the home's own rows.
@@ -136,8 +139,12 @@ impl Handlers for Owners {
                     looked
                 });
             }
-            let said = self.says.lock().unwrap().pop_front();
+            let (key, mut kept) = (call.raw.idem.clone(), self.said.lock().unwrap());
+            let before = key.as_ref().and_then(|key| kept.get(key).cloned());
+            let said = self.says.lock().unwrap().pop_front().or(before);
             let said = said.unwrap_or_else(|| panic!("nobody answers {}", call.name));
+            kept.extend(key.map(|key| (key, said.clone())));
+            drop(kept);
             return Box::pin(async {
                 if let Some(first) = first {
                     first().await;
