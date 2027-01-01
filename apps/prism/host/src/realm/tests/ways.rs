@@ -501,6 +501,23 @@ fn a_setup_link_is_brought_by_its_own_way_alone() {
     }
 }
 
+/// It is its one way for as long as it is brought, and no longer.
+#[test]
+fn a_home_that_took_what_it_was_brought_has_its_other_ways_again() {
+    let mut app = App::with_two_ways();
+    app.is_put_out_by("alice");
+    app.doors.get_mut(ALICE).unwrap().lets = Lets::In;
+    app.lists();
+    app.adds(&format!("{ALICE}/invite#{}", "A".repeat(43)));
+    assert!(app.keeps().contains(&("alice".to_owned(), true)));
+    app.is_told(5, &[NEW], None);
+    app.went();
+    app.is_cut();
+    app.comes_to_nothing(&origin("alice"), Unmet::Another);
+    app.pass(STEP_MS);
+    assert_eq!(app.went(), [ALICE, NEW]);
+}
+
 /// A home that is found at another address and had not let the device in by the
 /// first does now: it is asked anew, and is one row.
 #[test]
