@@ -106,6 +106,8 @@ async function answers(label) {
   await hand("prism", "scrolls");
   await presses("button", label);
 }
+/** What the window is called that its person is at. */
+const front = () => text(ada("--pipe", "--wait", "xdotool", "getactivewindow", "getwindowname"));
 /** Has the menu come up at the name of the home at `host`, which is the one that is shown. */
 async function menu(host) {
   await presses("button", `${host}, your CYFRs`);
@@ -252,8 +254,7 @@ async function slice() {
   await sees("You said: Hello there");
   await picture("the-run-goes-on");
   // The application has the keyboard back as the card's window goes: what comes is before its person, and the title says of nothing that it is new.
-  const front = await text(ada("--pipe", "--wait", "xdotool", "getactivewindow", "getwindowname"));
-  assert.equal(front, "home.test · CYFR", "what its person reads counts as read, and the window says at which home they are");
+  assert.equal(await front(), "home.test · CYFR", "what its person reads counts as read, and the window says at which home they are");
   const asked = (await home.asked()).filter(({ host }) => host === "api.openai.com");
   assert.equal(asked.length, 1);
   said("allowed once, the run goes on: the model was asked once, and its answer is in the thread, where it counts as read");
@@ -286,12 +287,21 @@ async function slice() {
   assert.doesNotMatch(await shows(), /Add a CYFR…/, "the card waits for no menu, and comes in its place");
   await sees("https://home.test");
   await picture("a-card-of-the-other-home");
+  // Set aside, it is said where the program is named, and by no application.
+  await answers("Later");
+  const elsewhere = "CYFR · 1 card waiting elsewhere";
+  await until("the title saying that it waits", async () => (await front()) === `work.test · ${elsewhere}`);
+  await picture("a-card-waits-elsewhere");
+  assert.doesNotMatch(await shows(), /^button: 1 card waiting$/m);
+  await presses("menu", elsewhere);
+  await presses("menu item", "1 card waiting");
+  await sees("https://home.test");
   await answers("Allow once");
   await until("the model holding its answer again", async () => (await home.asked()).at(-1)?.held);
   await home.release();
   assert.deepEqual((await home.asked()).filter(({ host }) => host === "wttr.in").length, 1);
   assert.deepEqual(await work.asked(), [], "the other home asked nobody anything");
-  said("a card of the home that is not shown comes in the place of the menu that is open, says whose it is, and its answer goes there");
+  said("a card of the home that is not shown comes in the place of the menu that is open, says whose it is, is counted in the window's title while it is set aside, and its answer goes there");
   await goes("home.test");
   await sees("run-start came to");
   for (const [one, other] of [[home, "work.test"], [work, "home.test"]]) {
@@ -299,6 +309,21 @@ async function slice() {
     assert.ok(!folder.includes(other), `no home is told of ${other}`);
   }
   said("neither home holds a word of the other");
+
+  // ── back where one was ──────────────────────────────────────
+  const heads = (title) => until(`the thread ${title}`, async () => new RegExp(`^heading: ${title}$`, "m").test(await shows()));
+  await presses("unknown", "Begin a thread");
+  await types("entry", "Title", "Errands");
+  await presses("button", "New thread");
+  await heads("Errands");
+  await goes("work.test");
+  await heads("Today");
+  await goes("home.test");
+  await heads("Errands");
+  await picture("back-in-the-thread");
+  await presses("button", "Today");
+  await heads("Today");
+  said("whoever goes to the other home and comes back is in the thread they left");
 
   // ── a picture ───────────────────────────────────────────────
   // It is picked in the desktop's own window for files, which takes an address
