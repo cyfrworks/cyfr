@@ -99,7 +99,7 @@ async fn whoever_was_invited_is_told_by_whom_and_the_host_their_account() {
     let asked = home.sanctum.gate().answer::<SessionWhose>(
         &guest,
         raw(json!({})),
-        move |call| Box::pin(async move { first.whose(call).await }),
+        move |call| Box::pin(async move { SessionHandlers::whose(&*first, call).await }),
         sanctum::unrepeatable,
     );
     let whose = answer(asked.await);
@@ -418,7 +418,7 @@ async fn whoever_is_let_in_by_a_device_is_asked_of_as_whoever_signs_in_is() {
     reads_names(&home.sanctum).await;
     home.directory.names(&account, "alice");
     home.directory.named();
-    home.lets_device_in(&me, &alice()).await;
+    home.lets_device_in(&alice()).await;
     reads_names(&home.sanctum).await;
     assert_eq!(home.directory.named(), [account]);
     let named = home.name_of(&me, person_of(&me)).await;
@@ -458,7 +458,7 @@ async fn whoever_unlocks_by_their_device_without_a_name_is_asked_of_at_once() {
     let home = home();
     let me = home.alice().await;
     let account = alice();
-    let device = sessions::device_of(&home.lets_device_in(&me, &account).await);
+    let device = sessions::device_of(&home.lets_device_in(&account).await);
     reads_names(&home.sanctum).await;
     home.directory.names(&account.identifier, "alice");
     home.directory.named();

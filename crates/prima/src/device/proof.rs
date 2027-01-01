@@ -16,6 +16,7 @@ use crate::json::{MAX_SAFE_INTEGER, Members, Value};
 use crate::secret::eq_ct;
 
 use super::Signer;
+use super::came::Came;
 use super::fields::{Fields, Id, bytes, encoded, home, id, invalid, number, text, time, written};
 
 /// The protocol a challenge and its proof name.
@@ -53,13 +54,15 @@ pub struct Binding {
     pub device_key: [u8; 32],
 }
 
-/// What a device proves its key for while it is there.
+/// What a device proves its key for while it is there. What lets it in names how
+/// it came, as the home sees it, and a device that came another way signs none
+/// of it (`Challenge::is_for`): somebody passed it on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Purpose {
     /// A new connection under its certificate.
-    Connect,
+    Connect(Came),
     /// A new certificate.
-    Renew,
+    Renew(Came),
     /// A session in the browser beside it, by the name it will have.
     Unlock { session: Id },
 }
@@ -127,8 +130,8 @@ impl Challenge {
     pub const fn purpose(&self) -> &'static str {
         match &self.asked {
             Asked::Now { purpose, .. } => match purpose {
-                Purpose::Connect => "connect",
-                Purpose::Renew => "renew",
+                Purpose::Connect(_) => "connect",
+                Purpose::Renew(_) => "renew",
                 Purpose::Unlock { .. } => "unlock",
             },
             Asked::Lock { .. } => "lock",
@@ -145,6 +148,22 @@ impl Challenge {
             | Asked::Lock { session } => Some(session),
             Asked::Now { .. } => None,
         }
+    }
+
+    /// How the device came that it lets in, as the home sees it.
+    pub const fn came(&self) -> Option<&Came> {
+        match &self.asked {
+            Asked::Now {
+                purpose: Purpose::Connect(came) | Purpose::Renew(came),
+                ..
+            } => Some(came),
+            Asked::Now { .. } | Asked::Lock { .. } => None,
+        }
+    }
+
+    /// Whether a device that went to `home` and came there so may sign it.
+    pub fn is_for(&self, home: &Home, came: &Came) -> bool {
+        self.binding.home == *home && self.came().is_none_or(|it| it == came)
     }
 
     const fn nonce(&self) -> Option<&[u8; NONCE_BYTES]> {
@@ -173,13 +192,14 @@ impl Challenge {
             .get("purpose")
             .ok_or(Invalid::MissingField("purpose"))?
             .as_text();
-        let (fresh, own): (&[&'static str], &[&'static str]) = match purpose {
-            Some("connect" | "renew") => (&FRESHNESS, &[]),
-            Some("unlock") => (&FRESHNESS, &["session_id"]),
-            Some("lock") => (&[], &["session_id"]),
+        type Names = &'static [&'static str];
+        let (fresh, own, at_a_link): (Names, Names, Names) = match purpose {
+            Some("connect" | "renew") => (&FRESHNESS, &["device_reads"], &["peer"]),
+            Some("unlock") => (&FRESHNESS, &["session_id"], &[]),
+            Some("lock") => (&[], &["session_id"], &[]),
             _ => return Err(invalid("purpose")),
         };
-        fields.only(&[&BINDING, fresh, own, beside].concat(), &[])?;
+        fields.only(&[&BINDING, fresh, own, beside].concat(), at_a_link)?;
         let binding = Binding {
             home: fields.need("home", home)?,
             athanor: fields.need("athanor", id)?,
@@ -193,8 +213,8 @@ impl Challenge {
         let nonce = fields.need("nonce", bytes)?;
         let expires_at = fields.need("expires_at", time)?;
         let purpose = match purpose {
-            Some("connect") => Purpose::Connect,
-            Some("renew") => Purpose::Renew,
+            Some("connect") => Purpose::Connect(Came::read(fields, &binding.home)?),
+            Some("renew") => Purpose::Renew(Came::read(fields, &binding.home)?),
             _ => Purpose::Unlock {
                 session: session()?,
             },
@@ -227,6 +247,9 @@ impl Challenge {
         if let Some(session) = self.session() {
             members.insert("session_id".to_owned(), text(session));
         }
+        if let Some(came) = self.came() {
+            came.write(&mut members);
+        }
         members
     }
 
@@ -255,6 +278,7 @@ impl Challenge {
             (one, two) => one.is_none() && two.is_none(),
         };
         let (one, two) = (&self.binding, &other.binding);
+        let (by, seen) = (self.came(), other.came());
         [
             ("purpose", self.purpose() == other.purpose()),
             ("home", one.home == two.home),
@@ -264,6 +288,8 @@ impl Challenge {
             ("nonce", nonces),
             ("expires_at", self.expires_at() == other.expires_at()),
             ("session_id", self.session() == other.session()),
+            ("device_reads", by.map(Came::reads) == seen.map(Came::reads)),
+            ("peer", by.map(Came::peer) == seen.map(Came::peer)),
         ]
         .into_iter()
         .find_map(|(field, same)| (!same).then_some(field))

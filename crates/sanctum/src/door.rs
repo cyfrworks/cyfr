@@ -21,6 +21,7 @@ use prima::{AthanorId, Class, OpName, Operation, PersonId, Reason, Refusal};
 
 use crate::events::{StandingChange, StandingChanged, standing_changed};
 use crate::handlers::SERVES;
+use crate::link::{By, Expected};
 use crate::ops::{DoorAllowAnswer, VaultPut};
 use crate::people::{self, Drawn, draw};
 use crate::purge::{self, RETENTION_MS};
@@ -310,6 +311,29 @@ pub(crate) fn invite(
         code,
         expires_at,
     })
+}
+
+/// Has a computer of `named`'s, whom the home lets in, knock at the link for a
+/// while by the word of `by` where it is `open`, or none any more by it. Whose
+/// account it is calls off whatever there is, and anybody else what was their
+/// own. Nobody is let in by that: whoever comes waits for its person. Of an
+/// account that is not let in here it says that there is none, and asks no
+/// directory.
+pub(crate) fn expect(
+    core: &Arc<Core>,
+    tx: &WriteTx<'_>,
+    named: &str,
+    (by, open): (By, bool),
+) -> Result<(String, Option<Expected>), Refusal> {
+    let (rows, named) = (core.rows(tx), account(named)?);
+    let person = rows.person_of(&named)?.filter(|row| row.admitted);
+    let account = person.ok_or(NO_PERSON)?.account;
+    let expected = open.then(|| core.link.expects(tx, &account, by));
+    if expected.is_none() {
+        let of = (by != By::You).then_some(by);
+        core.link.expects_no_more(tx, &account, of);
+    }
+    Ok((account, expected.transpose()?))
 }
 
 /// Takes back an invitation nobody has used. One that was used, one whose

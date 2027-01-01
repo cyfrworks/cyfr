@@ -5,8 +5,8 @@
 //! guarded call is asked about, the answers that stand, and who has them.
 
 use prima::confirm::Reference;
+use prima::identity::grammar::Home as Address;
 use prima::teller::CredentialKind;
-use sanctum::Reader;
 use sanctum::authority::StandingKind;
 use sanctum::cards::{MAX_PATH_BYTES, StorageAction, Withdrawal};
 use sanctum::ops::system::CardLine;
@@ -15,7 +15,9 @@ use sanctum::testing::{
     allows_once, answers_kept, by_device, chat_of, disclosed, ends_at, enters_anew, gives_more,
     lets, lets_in, makes, may_do, neighbour, renews, revokes,
 };
+use sanctum::{Opened, Reader};
 
+use super::door::comes_at;
 use super::*;
 
 const OTHER: &str = "ent_01a09fee-045b-770b-b745-a62792bb8797";
@@ -337,7 +339,10 @@ fn kinds() -> Vec<Kind> {
 
 /// A home in which every kind of line can be asked, and its person.
 async fn home_that_asks() -> (Home, Caller) {
-    let home = home();
+    asks_at(home()).await
+}
+
+async fn asks_at(home: Home) -> (Home, Caller) {
     let me = home.alice().await;
     home.stores(&me, visible("OpenAI", KEY, 1)).await;
     home.served.declares("Mail", "send", "sends a message");
@@ -1434,6 +1439,40 @@ async fn a_yes_to_show_a_secret_is_over_once_it_may_be_sent_elsewhere() {
     assert!(is_allowed(&home.checks(to(3, &[one])).await));
     for (number, addresses) in [(4, &[other][..]), (5, &[one, other]), (6, &[])] {
         asked_card(home.checks(to(number, addresses)).await);
+    }
+}
+
+/// Whoever came last by the home's link, in the app, is sent nowhere by a chat that
+/// leads to the name it has there: a browser finds nothing of it at that. They are
+/// given an address that one opens, or none. What they sign for in the app stays
+/// there.
+#[tokio::test]
+async fn no_chat_is_given_the_name_a_home_has_by_its_link() {
+    const AT: &str = "https://cyfr.tail1a2b3c.ts.net";
+    for network in [None, Some(AT)] {
+        let directory = Directory::holding(&[&alice()]);
+        let (home, me) = asks_at(home_of_parts(None, directory, |parts| Parts {
+            ways: Opened {
+                network: network.and_then(Address::parse),
+                app: Address::parse("https://cyfr.run"),
+                ..Opened::default()
+            },
+            ..parts
+        }))
+        .await;
+        home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+            .await;
+        let (standing, code) = home.pairs(&me).await;
+        let chat = home.redeems(&code).await.unwrap();
+        home.clock.advance_ms(1);
+        let there = comes_at(&home, &alice(), &testing::linked(), None).await;
+        home.begins_by(BegunBy::Standing(standing));
+        let line = asked_card(home.checks(asks(&me, 1, "code", credential("x"))).await);
+        let second = raw(a_key("Second", "api_key", OTHER, 1));
+        let sign = asked(home.put(&there, second).await);
+        let at = network.map(|at| format!("{at}/#{line}"));
+        assert_eq!(home.card(&chat, line).await.link, at);
+        assert_eq!(home.card(&chat, sign).await.link, None);
     }
 }
 

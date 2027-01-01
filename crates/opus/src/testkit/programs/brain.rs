@@ -37,8 +37,8 @@ struct Process {
 }
 
 /// The lines that are the program's own, of the work it was given last.
-const NATIVE: [&str; 9] = [
-    "text", "said", "own", "ask", "question", "unasked", "usage", "idle", "error",
+const NATIVE: [&str; 10] = [
+    "text", "said", "own", "ask", "question", "unasked", "usage", "idle", "error", "written",
 ];
 
 impl FakeBrain {

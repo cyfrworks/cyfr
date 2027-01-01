@@ -25,6 +25,20 @@ export interface Home {
   visit(url: string): void;
 }
 
+/** How others reach a home, as it says it: by the CYFR app with its private link, and at the address that a browser opens, from anywhere or inside its operator's own network alone. */
+export interface Ways {
+  readonly app: boolean;
+  readonly browser?: string;
+  readonly network?: string;
+}
+
+/** How others reach the home, or nothing where it did not say. */
+export async function readWays(home: Home): Promise<Ways | undefined> {
+  const outcome = await home.call("settings.ways", {});
+  const ways = "ok" in outcome && isObject(outcome.ok) ? outcome.ok.ways : undefined;
+  return isObject(ways) && typeof ways.app === "boolean" ? (ways as unknown as Ways) : undefined;
+}
+
 /** Every page of the list `held` in what `op` answers as `name`, each asked for after the last `key` of the one before. Nothing when it cannot be read whole. */
 export async function readList(home: Home, op: string, name: string, key: string, held = name): Promise<Record<string, unknown>[] | undefined> {
   const all: Record<string, unknown>[] = [];

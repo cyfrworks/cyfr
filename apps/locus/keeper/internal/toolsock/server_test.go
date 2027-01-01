@@ -31,11 +31,11 @@ func (l *loop) Tools() []brainwire.Tool {
 	return []brainwire.Tool{{Name: "files", Parameters: json.RawMessage(`{}`)}}
 }
 func (l *loop) Listed() error { l.listed++; return nil }
-func (l *loop) Called(ask, name string, arguments json.RawMessage) (string, error) {
+func (l *loop) Called(ask, use, name string, arguments json.RawMessage) (string, error) {
 	if l.refuse != "" {
 		return l.refuse, nil
 	}
-	l.asks = append(l.asks, ask+" "+name+" "+string(arguments))
+	l.asks = append(l.asks, ask+" "+name+use+" "+string(arguments))
 	return "", nil
 }
 

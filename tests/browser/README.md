@@ -157,6 +157,7 @@ by time.
 | `readLog` | an account's log, as any reader reads it |
 | `signIn`, `setUp`, `join` | comes in at a home by one of its doors, `/auth/*` |
 | `confirmHere` | a change its person signs for in the tab they asked in |
+| `letsInHere` | a device let in by its person, on the page its app opens |
 | `whileUnreachable`, `closeAccount` | the account service's operator's part, which `browser_account_service` does: it answers nobody, or closes an account for good |
 
 A home is asked at its doors from an empty page of its own origin. So no step
@@ -165,9 +166,9 @@ The publish proof alone goes on from there to the screens a home serves
 ([`tests/publish-proof/README.md`](../publish-proof/README.md)).
 
 `device.mjs` makes its key in the proof's own process, and speaks
-`/device/websocket` frame by frame. A device its person has yet to answer for
-waits (`greetDevice`, `settleDevice`), one they removed is let back in by a
-change they sign for (`readmitDevice`), and one that is let in signs a card it
+`/device/websocket` frame by frame. A device that is not let in waits
+(`greetDevice`) until its person signs there that it is (`letsIn`) or refuses it
+where they are signed in (`refuseDevice`), and one that is let in signs a card it
 reads by its reference (`confirmCard`). Its log has every frame's type and each
 close with its code, and no argument, signature or token.
 

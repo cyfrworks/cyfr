@@ -7,7 +7,8 @@
 #
 # The .deb or .rpm installs with what it asks for from the system's own
 # archive, is of this tree's version, and brings nothing that anybody but root
-# may change. A person who is not root then opens a link of the app's scheme,
+# may change. Its programs are the app's own and cyfr-dial, which starts and
+# refuses what is no link. A person who is not root then opens a link of the app's scheme,
 # as a browser does: the app opens a window, and the engine holds the page's
 # process in namespaces of its own, under a filter of system calls. It trusts
 # the key TRUSTS for its updates (scripts/release/app.py). Removed, it
@@ -79,6 +80,16 @@ while IFS= read -r path; do
   [ -z "$(find "$path" -perm /7022)" ] || refuse "$path has the mode $(stat -c %a "$path")"
 done < <(files)
 
+programs=$(grep '/bin/' "$work/brought" | sort | paste -sd ' ')
+[ "$programs" = '/usr/bin/cyfr-dial /usr/bin/prism' ] || refuse "it brings these programs: $programs"
+for of in 'three ' 'tauri ' "Rust's standard library " 'miniz_oxide ' 'tailscale.com '; do
+  grep -q "^$of.*: " /usr/share/cyfr/licences.txt || refuse "its licences do not name $of"
+done
+# It reads a line, and goes nowhere by this one.
+ended=0
+says=$(echo '{}' | runuser -u "$person" -- /usr/bin/cyfr-dial 2>"$work/said") || ended=$?
+[ "$ended $says" = '2 {"refused":"link"}' ] || refuse "cyfr-dial ends with $ended and says: $says $(cat "$work/said")"
+
 ! ldd /usr/bin/prism | grep 'not found' || refuse "a library is missing"
 grep -qaF -- "$trusts" /usr/bin/prism || refuse "the app trusts another key for its updates"
 # What a software centre reads of it.
@@ -117,6 +128,9 @@ tr '\0' '\n' <"/proc/$app/cmdline" | grep -qxF "$link" || fails "the app was not
 display=$(tr '\0' '\n' <"/proc/$app/environ" | sed -n 's/^DISPLAY=//p')
 authority=$(tr '\0' '\n' <"/proc/$app/environ" | sed -n 's/^XAUTHORITY=//p')
 DISPLAY=$display XAUTHORITY=$authority xwininfo -root -tree | grep -q '"CYFR"' || fails "the app has no window"
+
+grep -q '^MimeType=x-scheme-handler/run.cyfr.app;x-scheme-handler/cyfr;$' /usr/share/applications/run.cyfr.app.desktop ||
+  refuse "the app is not what opens a CYFR's links"
 
 for space in user mnt pid net; do
   [ "$(readlink "/proc/$page/ns/$space")" != "$(readlink "/proc/$app/ns/$space")" ] || fails "the page has the app's own $space namespace"

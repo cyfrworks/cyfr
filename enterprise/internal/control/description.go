@@ -17,6 +17,7 @@ type Description struct {
 	Teller    string    `json:"teller"`
 	Directory string    `json:"directory"`
 	Listeners Listeners `json:"listeners"`
+	Ways      Ways      `json:"ways"`
 	StatusFD  int       `json:"status_fd"`
 	Prism     string    `json:"prism,omitempty"`
 	Seed      string    `json:"seed,omitempty"`
@@ -40,6 +41,12 @@ type Listeners struct {
 type Listener struct {
 	FD    int       `json:"fd"`
 	Hosts [1]string `json:"hosts"`
+}
+
+// Ways are where a browser opens the home, as its devices and whoever is
+// invited are told.
+type Ways struct {
+	Browser string `json:"browser"`
 }
 
 // Locus is where the home dials for its runs, its builds and its programs, the
@@ -85,6 +92,7 @@ func Hosted(id, host, folder, teller, witness, directory string) Description {
 	return Description{
 		Version: Version, HomeID: id, Folder: folder, Teller: teller, Witness: witness, Directory: directory,
 		Listeners: Listeners{Home: Listener{FD: ListenerFD, Hosts: [1]string{host}}},
+		Ways:      Ways{Browser: "https://" + host},
 		StatusFD:  StatusFD,
 	}
 }

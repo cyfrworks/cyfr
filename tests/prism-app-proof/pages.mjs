@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// The app's own pages, for proof.mjs: what says that one of them is there, and
+// what its person does on it. What a page calls itself, its fields and its
+// buttons stands here and nowhere else in the proof. Which of them are pressed,
+// and what is to come of it, is each step's.
+
+import assert from "node:assert/strict";
+import { basename } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+
+import { until } from "./waits.mjs";
+
+/** How long after a press by a hand one by none counts (`LATELY` in `shell/src/presses.rs`), and a while more. */
+const SEEN_MS = 2_500;
+
+/** What a page or a card says by which it is known. */
+export const SAYS = {
+  /** The window's title at the home at `host`, as long as nothing there is new to its person. */
+  title: (host) => `${host} · CYFR`,
+  /** What the program is called, in that title too, while a card waits at another home that was set aside. */
+  elsewhere: "CYFR · 1 card waiting elsewhere",
+  signIn: "Sign in to CYFR",
+  browser: "Go on in your browser",
+  /** Whose account it is: by its name, and by the end of what it is known by. */
+  signedIn: (name) => new RegExp(`Signed in as @${name} \\(…[0-9a-f]{8}\\)`),
+  first: "Add a CYFR",
+  /** A line of the menu at the name of the home that is shown, which it has whatever homes there are. */
+  another: "Add a CYFR…",
+  /** The page that lists them all. */
+  all: "Your CYFRs",
+  /** What is at the head of the strip, by which its person goes to another. */
+  named: (host) => `${host}, your CYFRs`,
+  live: (host) => `Live · ${host}`,
+  locked: (host) => `Locked · ${host}`,
+  keyless: "Add a model key so your Aqua can reply",
+  carries: (name) => `Take ${name} off`,
+  sent: (name) => `${name},`,
+  // Cards, by what they ask, and what is said of one that was signed.
+  link: "Open this in your browser?",
+  use: "Use a credential",
+  request: "Send a request",
+  store: "Store this credential",
+  stored: "Stored",
+  notDone: "That was not done",
+  // What a home says that did not do in time what was asked of it.
+  tooSlow: "That took too long.",
+  // Notices, which say no more than this.
+  ready: "CYFR has something to tell you.",
+  answered: "New message.",
+  // An update.
+  update: "Update to CYFR ",
+  notTaken: "The download wasn’t CYFR’s: it was not signed as this version. Nothing was changed.",
+  install: "Install CYFR ",
+  updated: (version) => `CYFR is now ${version}`,
+};
+
+/** What their person does on the app's pages, with the hands of `desk`. */
+export function pages(desk) {
+  const presses = (called) => desk.presses("button", called);
+  /** Types the link to a home where the page asks for it, which opens it once it has let this computer in. */
+  async function adds(host, link) {
+    await desk.types("entry", "Link", link);
+    await presses("Add");
+    await desk.sees(SAYS.live(host));
+    await desk.sees(SAYS.keyless);
+  }
+  const app = {
+    async signsIn() {
+      await presses("Sign in");
+      await desk.sees(SAYS.browser);
+    },
+
+    /** Has the menu come up at the name of the home that is shown. */
+    async looksAtHomes() {
+      await presses(await until("the name of the home that is shown", async () => /^button: (.+, your CYFRs)$/m.exec(await desk.shows())?.[1]));
+      await desk.sees(SAYS.another);
+    },
+    /** Puts it away, chooses nothing, and reads what is before them again. What comes as fast as the press that closed a menu opens none. */
+    async leavesMenu() {
+      await desk.keys("Escape");
+      await until("the menu's end", async () => !(await desk.shows()).includes(SAYS.another));
+      await desk.sees("your CYFRs");
+    },
+    /** Has the name of the home at `host` pressed by no hand, a while after the last press by one, and comes to the list of them all, where no menu is. */
+    async comesToAll(host) {
+      await sleep(SEEN_MS);
+      await desk.acts("button", SAYS.named(host));
+      await desk.sees(SAYS.all);
+      assert.ok(!(await desk.shows()).includes(SAYS.another), "a menu came for a press that nobody saw");
+      await desk.picture("all-homes");
+      await presses("Close");
+      await until("the list's end", async () => !(await desk.shows()).includes(SAYS.all));
+    },
+    /** Adds their first home, for which the app asks as they have none. */
+    addsFirst: adds,
+    /** Adds another, by the menu. */
+    async adds(host, link) {
+      await app.looksAtHomes();
+      await desk.presses("menu item", SAYS.another);
+      await adds(host, link);
+    },
+    /** Opens the home at `host`, which is not the one that is shown, by its line of the menu. */
+    async opens(host) {
+      await app.looksAtHomes();
+      await desk.presses("menu item", host);
+    },
+    /** The same, until it is there. */
+    async goes(host) {
+      await app.opens(host);
+      await desk.sees(SAYS.live(host));
+      await desk.sees(SAYS.named(host));
+    },
+
+    writes: (words) => desk.types("entry", "Message", words),
+    sends: () => presses("Send"),
+    /** Has the file at `path` go with the message, by the system's own window for files. */
+    async attaches(path) {
+      await presses("Attach files");
+      await desk.picks(path);
+      await desk.sees(SAYS.carries(basename(path)));
+    },
+    /** Has a file that was sent shown, once the page only names it. */
+    async looksAt(name) {
+      await desk.sees(SAYS.sent(name));
+      await presses("Show");
+    },
+
+    /** Begins the thread `title`, and is in it. */
+    async begins(title) {
+      await desk.presses("summary", "Begin a thread");
+      await desk.types("entry", "Title", title);
+      await presses("New thread");
+      await app.isIn(title);
+    },
+    /** Sees that the thread before them is `title`. */
+    isIn: (title) => until(`the thread ${title}`, async () => (await desk.shows()).split("\n").includes(`heading: ${title}`)),
+    /** Goes to today's. */
+    async goesToToday() {
+      await presses("Today");
+      await app.isIn("Today");
+    },
+
+    looksAtSettings: () => presses("Settings"),
+    /** Fills in the form for the credential `name`, and sends it. What leads there is called `by`. */
+    async asksToStore(name, secret, by = "Add a credential") {
+      await presses(by);
+      await desk.types("entry", "Name", name);
+      await desk.types("password text", "Secret", secret);
+      await desk.types("entry", "Hosts it may be sent to", "api.openai.com");
+      await desk.keys("Return");
+      await desk.sees(SAYS.store);
+    },
+
+    /** Presses the card that asks `what` where it answers nothing. A press counts only in a window that has the keyboard, and this one brings it there. */
+    comesTo: (what) => desk.presses("heading", what),
+    signs: () => desk.answers("Sign"),
+    allows: () => desk.answers("Allow once"),
+    allowsAlways: () => desk.answers("Always allow"),
+    cancels: () => desk.answers("Cancel"),
+    setsAside: () => desk.answers("Later"),
+    /** Takes up again the one card that they set aside, by the program's menu, which is called by what it says of it. */
+    async takesUp() {
+      await desk.presses("menu", SAYS.elsewhere);
+      await desk.presses("menu item", "1 card waiting");
+    },
+    /** Puts away what the app only tells them. */
+    closes: () => presses("Close"),
+
+    updates: () => presses("Update"),
+    /** Reads that the app is of `version` now, which it says once, and puts that away. */
+    async isUpdated(version) {
+      await desk.sees(SAYS.updated(version));
+      await app.closes();
+    },
+  };
+  return app;
+}

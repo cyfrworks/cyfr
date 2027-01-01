@@ -273,11 +273,12 @@ impl Opus {
                 tools: Some(mind.tools.clone()),
                 keys: words::providers(&mind.live.asks),
             });
+            mind.begins();
             mind.writes(self, &command, enter).await?;
             loop {
                 match mind.hears(self).await {
                     Came::Event(Event::Started(started)) => {
-                        let began = BrainBegan::of(&started, &pending);
+                        let began = BrainBegan::of(&started, &pending, mind.live.unheard);
                         mind.start.goes_on = Some(BrainSession {
                             name: began.session.clone(),
                             pending: Vec::new(),
@@ -439,6 +440,13 @@ impl Brain {
                 Came::Over => {}
             }
         }
+    }
+
+    /// Has `said`, which `next` answered last, be what it answers next: nobody
+    /// has heard it yet. Where the brain is left so, whoever goes on with its
+    /// session is told (`BrainBegan::unheard`).
+    pub fn unhears(&mut self, said: BrainSaid) {
+        self.mind.unhears(said);
     }
 
     /// Whether the program is done with all it was given, so that it can be

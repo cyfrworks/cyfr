@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use prima::Mark;
 use prima::teller::{
@@ -103,8 +103,18 @@ fn greets(
         let Frame::Control(control) = Frame::read(kind, payload).unwrap() else {
             panic!("a job is no data")
         };
-        let Control::Job(Job::Hello { home, opening, .. }) = *control else {
-            panic!("nothing but a greeting is asked")
+        let Control::Job(job) = *control else {
+            panic!("a home asks for jobs")
+        };
+        // It is asked which home this is as well, which no test here is about.
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let now = now.as_millis().try_into().unwrap();
+        if let Some(vouched) = sanctum::testing::vouched(&job, now) {
+            let _ = stream.write_all(&Frame::from(vouched).write().unwrap());
+            continue;
+        }
+        let Job::Hello { home, opening, .. } = job else {
+            panic!("nothing else is asked")
         };
         assert_eq!(home.to_string(), HOME);
         greeted.fetch_add(1, Ordering::SeqCst);
