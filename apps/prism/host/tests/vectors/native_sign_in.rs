@@ -19,8 +19,8 @@ use prism_host::keys::{
 use prism_host::links::{AttemptId, Return};
 use prism_host::outside::Draw;
 use prism_host::signin::{
-    ATTEMPT_MS, Account, Act, Attempt, Called, Directory, Failure, Holdup, KEPT_MS, Pending,
-    Reconciled, SignIn, Signed, Step, reconcile,
+    ATTEMPT_MS, Account, Act, Attempt, CLOCK_MS, Called, Directory, Failure, Holdup, KEPT_MS,
+    Pending, Reconciled, SignIn, Signed, Step, is_in_time, reconcile,
 };
 use prism_host::testkit;
 use serde_json::{Value as Json, json};
@@ -139,7 +139,10 @@ fn directory(vectors: &Vectors, log: &Json, name: Option<&Json>) -> Directory {
 fn step_json(step: &Step) -> Json {
     match step {
         Step::Start => json!("start"),
-        Step::Waiting => json!("waiting"),
+        Step::Waiting { instead: false } => json!("waiting"),
+        Step::Waiting { instead: true } | Step::Passkey(_) => {
+            panic!("these sign in by the pages alone")
+        }
         Step::SigningIn(None) => json!("signing_in"),
         Step::SigningIn(Some(why)) => json!({"signing_in": match why {
             Holdup::Unread => "unread",
@@ -150,6 +153,7 @@ fn step_json(step: &Step) -> Json {
             Failure::Expired => "expired",
             Failure::HeldUp => "held_up",
             Failure::NotListed => "not_listed",
+            Failure::UnknownPasskey => "unknown_passkey",
             Failure::NotTrusted => "not_trusted",
             Failure::Unreachable => "unreachable",
             Failure::NoKey => "no_key",
@@ -170,14 +174,13 @@ fn act_json(act: &Act) -> Json {
         Act::Forget => json!({"forget": true}),
         Act::Remember(account) => json!({"remember": written(&account.to_json())}),
         Act::Open(_) => json!({"open": true}),
+        Act::Ask(_) | Act::Unask => panic!("these sign in by the pages alone"),
         Act::Read(account) => json!({"read": account.to_string()}),
         Act::Append(account, entry) => {
             json!({"append": {"account": account.to_string(), "entry": entry.hash().to_string()}})
         }
         Act::Show(step) => json!({"show": step_json(step)}),
-        Act::SignedIn { account, is_new } => {
-            json!({"signed_in": {"account": account.to_string(), "is_new": is_new}})
-        }
+        Act::SignedIn(account) => json!({"signed_in": account.to_string()}),
     }
 }
 
@@ -203,6 +206,7 @@ fn a_code_is_the_first_of_its_keys_name() {
     assert_eq!(vectors.section("protocol"), "cyfr-native-sign-in/v2");
     let limits = vectors.section("limits");
     assert_eq!(limits["attempt_ms"], ATTEMPT_MS);
+    assert_eq!(limits["clock_ms"], CLOCK_MS);
     assert_eq!(limits["kept_ms"], KEPT_MS);
     assert_eq!(limits["attempt_bytes"], 32);
     for case in vectors.cases("keys") {
@@ -258,7 +262,7 @@ fn the_account_pages_are_opened_with_one_request() {
         };
         let [
             Act::Keep(kept),
-            Act::Show(Step::Waiting),
+            Act::Show(Step::Waiting { instead: false }),
             Act::Open(address),
         ] = &acts[..]
         else {
@@ -272,11 +276,12 @@ fn the_account_pages_are_opened_with_one_request() {
         assert_eq!(integer(&request["expires_at"]), at + ATTEMPT_MS, "{why}");
     }
     // A page reads what this host opens it with, whichever of their clocks is
-    // ahead by no more than the room there is.
-    let room = integer(&vectors.section("limits")["clock_ms"]);
+    // ahead by no more than the room there is. The host asks for a passkey itself
+    // over nothing that the page would not read.
     for case in vectors.cases("ends") {
-        let lasts = integer(&case["expires_at"]) - integer(&case["at"]);
-        assert_eq!(case["read"], lasts <= ATTEMPT_MS + room, "{}", case["why"]);
+        let (ends, at) = (integer(&case["expires_at"]), integer(&case["at"]));
+        assert_eq!(case["read"], is_in_time(ends, at), "{}", case["why"]);
+        assert!(!is_in_time(at, at), "it is over as it ends");
     }
 }
 

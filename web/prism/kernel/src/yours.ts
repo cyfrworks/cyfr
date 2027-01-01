@@ -3,9 +3,10 @@
 
 // A person's own CYFRs in the desktop app's window, as pages that each have
 // one thing to do: the one that adds a CYFR, the one that waits to be let in
-// to it, the one that has the keyring unlocked, and the list. The host says
-// how all stands in one page (`homes`), and which of these it is follows
-// from that. What a press does is the host's to decide, as of every page.
+// to it, the one that stands over the system's own window for a passkey, the
+// one that has the keyring unlocked, and the list. The host says how all
+// stands in one page (`homes`), and which of these it is follows from that.
+// What a press does is the host's to decide, as of every page.
 
 import { placeOf } from "../../shared/src/address.ts";
 import { aquaFace, drawing, shape } from "../../shared/src/aqua.ts";
@@ -14,7 +15,7 @@ import { tile } from "../../shared/src/tile.ts";
 import { el } from "./dom.ts";
 import { type FormDialog, line } from "./form.ts";
 import type { Draws } from "./signin.ts";
-import type { FromSurface, HomeRow, HostPage, Note, Submission } from "./wire/surface.ts";
+import type { FromSurface, HomeRow, HostPage, LetsIn, Note, Submission } from "./wire/surface.ts";
 
 type Homes = Extract<HostPage, { page: "homes" }>;
 type Act = Extract<Submission, { page: "homes" }>["act"];
@@ -63,7 +64,7 @@ interface Said {
   says: string;
   tries?: true;
   more?: string;
-  does?: ("again" | "browser" | "confirm" | "open")[];
+  does?: ("again" | "browser" | "confirm" | "open" | "stop")[];
   /** It is only out of reach: one that let this computer in before is opened all the same, and says so itself. */
   away?: true;
   /** The home said no: its row is marked as what is not well, and no other as that. */
@@ -106,13 +107,19 @@ function noted(note: Note): [is: string, says: string | undefined, code: string 
 /** What came of it that the person of a CYFR that waits was to let this computer in by their passkey: one sentence, which is `waiting` before they pressed, and what stands under Details. The CYFR's own words are why it waits, or why it did not take what was signed. */
 function passkeyOf(note: Note, waiting: string): Pick<Said, "says" | "more"> {
   const { says: why, new_key: newKey, passkey } = "waits" in note ? note.waits : { says: undefined, new_key: undefined, passkey: undefined };
-  if (passkey && "opened" in passkey) return { says: "Confirm in your browser. It opens here by itself." };
+  if (passkey && "opened" in passkey) return { says: passkey.opened.instead ? "This computer gave this app no passkey. Confirm in your browser, and it opens here by itself." : "Confirm in your browser. It opens here by itself." };
+  if (passkey && "pressed" in passkey) return { says: "Waiting for its answer." };
+  if (passkey && "signed" in passkey) return { says: "Confirmed with your passkey. Waiting for its answer." };
   if (passkey && "no_browser" in passkey) return { says: NO_BROWSER };
+  if (passkey && "clock" in passkey) return { says: "This computer’s clock may be wrong. Set it, then try again." };
   if (passkey && "over" in passkey) return { says: "That took too long. Try again." };
   if (passkey && "other_account" in passkey) return { says: "That passkey is for another account. Use one of the account you’re signed in to here." };
   if (passkey && "refused" in passkey) return { says: "It wasn’t confirmed. Try again.", more: own(passkey.refused.says) };
   return { says: newKey ? NEW_KEY : waiting, more: own(why) };
 }
+
+/** What came of their passkey at a CYFR that waits, by its name, where anything did. */
+const cameOf = (note: Note): string | undefined => ("waits" in note && note.waits.passkey ? Object.keys(note.waits.passkey)[0] : undefined);
 
 /** What is `said`, with the `code` its person finds this computer by, where there is one. */
 const found = (said: Said | undefined, code: string | undefined): Said | undefined => said && (code ? { ...said, code } : said);
@@ -121,7 +128,8 @@ const found = (said: Said | undefined, code: string | undefined): Said | undefin
 function ofRow(note: Note, byLink?: true): Said | undefined {
   const [is, says, code] = noted(note);
   const rows: Record<string, Said> = {
-    waits: { ...passkeyOf(note, "Waiting for you to let this computer in."), does: ["confirm"] },
+    // Whoever pressed may let go of it, and whoever signed has done their part.
+    waits: { ...passkeyOf(note, "Waiting for you to let this computer in."), does: { pressed: ["stop" as const], signed: [] }[cameOf(note) ?? ""] ?? ["confirm"] },
     later: { says: "Can’t let you in right now.", tries: true, more: own(says) },
     unreached: { says: "Couldn’t connect.", tries: true, more: NOT_RUNNING, away: true },
     unplaced: { says: "Couldn’t connect. It may not know this computer.", tries: true, more: NO_PLACE },
@@ -233,6 +241,14 @@ export function tiled(name: string, origin: string, drawn = false): HTMLElement 
   return made;
 }
 
+/** The most of an address that has room over the system's window: two lines, of whatever letters. */
+const MOST = 52;
+/** The CYFR that a passkey is asked for, by the address that is signed and as every page says where it is: of one that is longer the end, which says whose it is. */
+function asked({ origin }: LetsIn): string {
+  const place = placeOf(origin);
+  return place.length > MOST ? `…${place.slice(1 - MOST)}` : place;
+}
+
 /** What is called `name` and is at `origin`, as every page names a CYFR. The address of one that is reached `byLink` says nothing to anybody but by its end, which tells it from the next, here and on the page where its person lets this computer in. Where it is stands in no `span`, as with `trouble`. */
 const named = (name: string, origin: string, byLink?: true) => [tiled(name, origin), el("span", { class: "meta" }, el("strong", {}, name), ...(hostOf(origin) === name ? [] : [el("small", { class: "host" }, byLink ? placeOf(origin) : hostOf(origin))]))];
 
@@ -279,6 +295,15 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     field.setSelectionRange(...at);
   };
 
+  // The system asks for a passkey in a window over this one, which says nothing of what is signed: that is said here, in the words of the account's page, and above that window.
+  if (page.confirms) {
+    const { home, by_link: linked, code, removed } = page.confirms;
+    mine.no = { t: "submit", submit: does({ stop: {} }) };
+    const facts = el("dl", { class: "asked" }, el("dt", {}, "CYFR"), el("dd", linked ? {} : { class: "address" }, asked(page.confirms)), el("dt", {}, "Code"), el("dd", { class: "code" }, code));
+    void form.ask(removed ? "Let this removed computer back in?" : "Let this computer in?", "", [facts, el("p", {}, "It can then read and do everything as you there, until you remove it."), key("Use your browser instead", { confirm: { home, in_browser: true } })], undefined, { closes: "Cancel", under: true });
+    return;
+  }
+
   // The keyring is locked, and nothing opens before it is not: the system's own window for it may have been put away, and a press asks for it again.
   if (!going && page.homes.some(({ state }) => state === "key_locked")) {
     void form.ask("Unlock your keyring", "Your keyring is locked. Your CYFRs open once it is unlocked.", [key("Unlock keyring", { unlock: {} }, "approve wide")], undefined, { face: "keyring", above: [medal("lock")], below: foot });
@@ -290,12 +315,13 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
     const { home = "", name = "", origin = home, by_link: byLink } = going;
     // The code is of this computer's own key, and what the account's page names it by: its person compares the two before they use their passkey.
     const [, , code] = noted(going.note as Note);
-    // While the account's page is open nothing more is to be pressed here, unless it was put away.
-    const opened = "waits" in (going.note as Note) && "opened" in ((going.note as { waits: { passkey?: object } }).waits.passkey ?? {});
-    const confirm = opened ? key("Open the page again", { confirm: { home } }, "quiet wide") : key("Confirm with your passkey", { confirm: { home } }, "approve wide");
+    // While the account's page is open nothing more is to be pressed here, unless it was put away, and nothing at all while the CYFR is to answer.
+    const came = cameOf(going.note as Note);
+    const browser: Act = { confirm: { home, ...(page.passkey ? { in_browser: true } : {}) } };
+    const confirm = came === "pressed" || came === "signed" ? [] : came === "opened" ? [key("Open the page again", browser, "quiet wide")] : [key("Confirm with your passkey", { confirm: { home } }, "approve wide"), ...(page.passkey ? [key("Use your browser instead", browser, "quiet wide")] : [])];
     const said = passkeyOf(going.note as Note, "Let this computer in with your passkey. It opens here then.");
     const chip = el("div", { class: "chip", role: "status" }, ...named(name, origin, byLink), spin("Waiting"));
-    void form.ask("Waiting to be let in", "", [chip, ...(code ? [el("dl", { class: "listed" }, el("dt", {}, "This computer’s code"), el("dd", { class: "code" }, code))] : []), el("p", { class: "lead" }, said.says), ...(said.more ? [more(said.more)] : []), confirm, key("Cancel", { stop: {} }, "quiet wide")], undefined, { face: "waits", callsOff: true, below: foot });
+    void form.ask("Waiting to be let in", "", [chip, ...(code ? [el("dl", { class: "listed" }, el("dt", {}, "This computer’s code"), el("dd", { class: "code" }, code))] : []), el("p", { class: "lead" }, said.says), ...(said.more ? [more(said.more)] : []), ...confirm, key("Cancel", { stop: {} }, "quiet wide")], undefined, { face: "waits", callsOff: true, below: foot });
     return;
   }
 
@@ -320,10 +346,12 @@ export function yours<Mine extends { no: FromSurface }>(by: Draws<Mine>, mine: M
 
   const row = ({ home, name, origin, by_link: byLink, state, note, waiting, new: isNew, shown }: HomeRow) => {
     const said = note && ofRow(note, byLink);
-    const acts: Record<"again" | "browser" | "confirm" | "open", [label: string, act: Act]> = { again: ["Ask again", { add: { address: home } }], browser: ["Open in browser", { browse: { home } }], confirm: ["Confirm", { confirm: { home } }], open: ["Open again", { show: { home } }] };
+    const acts: Record<"again" | "browser" | "confirm" | "open" | "stop", [label: string, act: Act]> = { stop: ["Cancel", { stop: {} }], again: ["Ask again", { add: { address: home } }], browser: ["Open in browser", { browse: { home } }], confirm: ["Confirm", { confirm: { home } }], open: ["Open again", { show: { home } }] };
     const open: [label: string, act: Act] = [shown ? "Open now" : "Open", { show: { home } }];
     const opens = said?.does ? said.does.map((it) => acts[it]) : !said || (said.away && state === "lost") ? [open] : [];
-    const [press, ...others] = opens;
+    // What lets go of something is a key of its own, and never the whole row.
+    const press = said?.does?.includes("stop") ? undefined : opens[0];
+    const others = press ? opens.slice(1) : opens;
     const called = line({ required: "", maxlength: "80", value: name, "aria-label": "Name" });
     const dots = el("summary", { "aria-label": `More for ${name}` }, stroke(DOTS, "2.8"));
     if (left === home) back = dots;

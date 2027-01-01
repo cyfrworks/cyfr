@@ -819,7 +819,7 @@ fn whoever_signs_out_sees_none_of_theirs_and_finds_them_again() {
     // They sign in again, on the same page as the first time.
     app.homes.sign_in = following(&app.holder, true);
     let (mut acts, now) = (Vec::new(), app.now());
-    app.homes.comes_in(false, now, &mut acts);
+    app.homes.comes_in(now, &mut acts);
     app.done(acts);
     assert!(app.homes.at(&origin("carol")).is_some());
 }
@@ -1779,6 +1779,41 @@ fn no_home_of_another_account_is_gone_to_by_a_start_before_its_person_opens_one(
     app.carol().heard.clear();
     app.starts_again();
     assert!(app.carol().heard.contains(&"hello".to_owned()));
+}
+
+/// The program may stop after any write of what that sign-in changes. Whatever
+/// the next start finds, it goes to none of them either.
+#[test]
+fn no_write_of_a_sign_in_has_the_next_start_go_to_a_home_by_itself() {
+    let writes = |app: &mut App| -> Vec<Kept> {
+        let mut log = FakeLog::new(1);
+        let entry = app.sends_its_key("another", &mut log);
+        log.takes(entry);
+        let directory = Directory::Answered {
+            log: log.values(),
+            handle: Called::Held("alice".to_owned()),
+        };
+        let now = app.now();
+        let acts = app.homes.account_read(&log.account(), &directory, now);
+        let kept = acts.into_iter().filter_map(|act| match act {
+            Act::Keep(kept) => Some(*kept),
+            _ => None,
+        });
+        kept.collect()
+    };
+    let is_in = |kept: &Kept| kept.account.as_ref().is_some_and(|it| it.signed_in);
+    let all = writes(&mut after_two());
+    assert!(all.iter().any(is_in));
+    for at in 0..all.len() {
+        let mut app = after_two();
+        let kept = writes(&mut app).swap_remove(at);
+        app.carol().heard.clear();
+        app.kept = Some(Kept::read(kept.write().as_bytes()).unwrap());
+        app.starts_again();
+        assert!(app.carol().heard.is_empty(), "{}", kept.write());
+        let asked = if is_in(&kept) { "homes" } else { "sign_in" };
+        assert_eq!(app.shown["page"]["page"], asked);
+    }
 }
 
 /// The program said that it is a newer release before anybody signed in. Whoever

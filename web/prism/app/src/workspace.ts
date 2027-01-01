@@ -38,6 +38,8 @@ const FORMS: Record<string, [place: Place, called: string]> = {
   "toolserver.update": SERVERS,
 };
 /** The place that a page is by the name a host has of it. */
+/** What is said on another page of a change that waits on the one that is `called` so. */
+const keptAt = (called: string): string => `Your change was not made. It is kept at the top of ${called}.`;
 const placeOf = (page: PageName): Place => {
   const section = SECTIONS.find((name) => page === `settings.${name}`);
   return section ? { page: "settings", section } : { page: page as "thread" | "entries" | "automation" | "files" };
@@ -110,7 +112,10 @@ export function workspace(transport: Transport): void {
       if (draft) drafts.restore(draft);
       // A call that nobody took up is of the session it was handed back in, and goes with it.
       if (handed && home.epoch !== session) {
-        if (first === FORMS[handed.op]?.[0]) first = { page: "thread" };
+        const [place, called = ""] = FORMS[handed.op] ?? [];
+        if (first === place) first = { page: "thread" };
+        // There is nothing at that page's top any more.
+        if (trouble.textContent === keptAt(called)) trouble.textContent = "";
         handed = undefined;
         shown?.handed?.();
       }
@@ -148,8 +153,13 @@ export function workspace(transport: Transport): void {
         const place: Place = entry !== undefined ? { page: "entries", entry: unversioned(entry) } : thread !== undefined ? { page: "thread", thread } : placeOf(page);
         // Led to a thread later, by a press on a notice of the host's, they are there at once, and where they answer.
         if (!people.me || isOut) [first, at, isLed] = [place, undefined, led === true];
+        else if (threadHere !== thread) brings(place, led === true, true);
         else {
-          if (threadHere !== thread) go(place, true);
+          // What they are brought to is there already, maybe behind the list that is open over it.
+          if (main.inert) {
+            drawer(false);
+            focuses(main, { preventScroll: true });
+          }
           if (led) threadShown?.answers();
         }
       }
@@ -166,7 +176,7 @@ export function workspace(transport: Transport): void {
       else if (!isAt(place) && !isUsed) go(place, true);
       else {
         shown?.handed?.();
-        if (!isAt(place)) trouble.textContent = `Your change was not made. It is kept at the top of ${called}.`;
+        if (!isAt(place)) trouble.textContent = keptAt(called);
       }
     },
     sysState(isOpen, waiting) {
@@ -206,10 +216,11 @@ export function workspace(transport: Transport): void {
       return homeName.textContent ?? "";
     },
     writes: async (person, words) => {
+      const opens = threads.opening();
       const thread = await threads.pairs(person);
       const desk = drafts.at(thread);
       if (words !== undefined && desk.draft.text === "") desk.write({ ...desk.draft, text: words });
-      go({ page: "thread", thread }, true);
+      opens({ page: "thread", thread });
     },
     secures: (way) => leads(way, "security"),
     handed(op) {
@@ -267,8 +278,21 @@ export function workspace(transport: Transport): void {
 
   /** The day today's page was opened on, while it is not known which thread that is. */
   let openedOn: number | undefined;
-  /** The thread its person was brought back to and did not choose, until the home said that it is theirs. */
-  let broughtTo: string | undefined;
+  /** The thread its person was brought to from outside this page, until the home said, by a list that was asked for `since` then, that it is theirs. */
+  let broughtTo: { thread: string; since: number; isToAnswer: boolean } | undefined;
+
+  /** Brings its person to `place`, which was not chosen on this page: where they were before it was loaded, or where a notice of the host's leads. Where they sit there no more they are at today's. */
+  function brings(place: Place, isToAnswer: boolean, focus = false): void {
+    go(place, focus);
+    if (isToAnswer) threadShown?.answers();
+    if (place.page !== "thread" || place.thread === undefined) return;
+    const { thread } = place;
+    broughtTo = { thread, since: 0, isToAnswer };
+    // As far as is known they do not: that is asked again, since the notice may be newer.
+    if (threads.has(thread) !== false) return;
+    broughtTo.since = threads.asking;
+    void threads.read();
+  }
 
   function go(place: Place, focus = false): void {
     shown?.end?.();
@@ -380,7 +404,7 @@ export function workspace(transport: Transport): void {
           if (over && named) return threads.over(named);
           if (over === false && named) {
             threads.sitsAgain(named);
-            if (threadHere === named) go({ page: "thread", thread: named }, main.contains(document.activeElement));
+            if (threadHere === named) go({ page: "thread", thread: named }, main.contains(focused()));
             return;
           }
           if (!gone || !named) return void threads.read();
@@ -406,7 +430,10 @@ export function workspace(transport: Transport): void {
 
   /** `thread` is open no more, if it is still: its person may be elsewhere by now. */
   function leaves(thread: string): void {
-    if (threadHere === thread) go({ page: "thread" });
+    if (threadHere !== thread) return;
+    // What they pressed for it may be gone by now, and the keyboard with it: nobody has gone elsewhere then.
+    const at = focused();
+    go({ page: "thread" }, at === null || at === document.body || main.contains(at));
   }
 
   /**
@@ -428,9 +455,19 @@ export function workspace(transport: Transport): void {
     }
     drafts.keeps((thread) => threads.sits(thread));
     // Whoever is brought back to where they sit no more is at today's: they chose nothing that could be told them as gone.
-    const isTheirs = broughtTo === undefined || threads.has(broughtTo);
-    if (isTheirs === false) return go({ page: "thread" });
-    if (isTheirs) broughtTo = undefined;
+    const isTheirs = broughtTo === undefined || threads.has(broughtTo.thread, broughtTo.since);
+    if (isTheirs === false) return go({ page: "thread" }, main.contains(focused()));
+    if (isTheirs && broughtTo !== undefined) {
+      const { thread, since, isToAnswer } = broughtTo;
+      broughtTo = undefined;
+      // It was opened as one where they sit no more, and is opened anew.
+      if (since > 0) {
+        const isHere = main.contains(focused());
+        go({ page: "thread", thread }, isHere);
+        if (isToAnswer && isHere) threadShown?.answers();
+        return;
+      }
+    }
     if (openedOn !== undefined) {
       const is = whose(openedOn);
       if ("thread" in is) {
@@ -481,6 +518,7 @@ export function workspace(transport: Transport): void {
     drafts.forget();
     forgetsFaces();
     forgetsCanvases();
+    threads.forgets();
     handed = undefined;
     if (isOut) return;
     isOut = true;
@@ -501,9 +539,7 @@ export function workspace(transport: Transport): void {
     isOut = false;
     document.body.removeAttribute("data-out");
     for (const part of pressable) part.inert = false;
-    go(place);
-    if (place.page === "thread") broughtTo = place.thread;
-    if (isLed) threadShown?.answers();
+    brings(place, isLed);
     isLed = false;
   }
 

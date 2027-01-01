@@ -19,6 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
+use prima::digest::Digest;
 use prima::identity::grammar::Home;
 use prima::identity::sign_in::Request;
 use prima::identity::{self, Identifier};
@@ -51,6 +52,7 @@ use crate::links::{GrantState, Page as Address};
 use crate::lock::{DeviceState, Keys};
 use crate::oauth::{self, Grants, Redeem};
 use crate::outside::{Draw, Millis, Now, Retry, Steady, Tries, Wall};
+use crate::passkeys::Ask;
 use crate::refusals::{Fault, refused};
 use crate::routes::{Places, Route, Routes};
 use crate::saving::Saving;
@@ -136,6 +138,11 @@ pub enum Act {
     /// Opens the account pages, in the window the system has for a sign-in or
     /// else in its browser.
     Open(Text),
+    /// Has the system ask for a passkey, in the place of whatever a sign-in has
+    /// open. `Homes::given` is told what came.
+    Ask(Ask),
+    /// Takes that away, where it is there still.
+    Unask,
     /// Opens the home itself in the system's browser.
     Visit(Home),
     /// Opens `links::GUIDE` there, and nothing a page said.
@@ -673,6 +680,11 @@ pub struct Homes {
     keys: Keys,
     /// How the device stood when that was last acted on.
     stands: DeviceState,
+    /// What the system is asked for a passkey once that can be read
+    /// (`has_asked`).
+    unasked: Option<Ask>,
+    /// What it asks now.
+    asks: Option<Digest>,
     sign_in: SignIn,
     /// What the next start finds.
     kept: Kept,
@@ -792,6 +804,8 @@ impl Homes {
             room,
             homes: Vec::new(),
             stands: keys.state(),
+            unasked: None,
+            asks: None,
             keys,
             sign_in,
             sign_in_page: None,
@@ -2153,6 +2167,7 @@ impl Homes {
                 system::Act::Submitted { number, submit } => {
                     self.submitted(number, submit, now, acts);
                 }
+                system::Act::Begins => self.lets_go_of_press(now, acts),
                 system::Act::Call { asked, op, args } => {
                     self.called(asked, (&op, args), now, acts);
                 }
@@ -2239,6 +2254,8 @@ impl Homes {
                 }
             }
         }
+        self.presses_while_they_look(now, acts);
+        self.asks_while_it_is_said(now, acts);
     }
 
     /// A form calls its home, in the session it was opened in. From a page that
@@ -2259,6 +2276,10 @@ impl Homes {
     }
 
     fn submitted(&mut self, number: u64, submit: Submit, now: Now, acts: &mut Vec<Act>) {
+        // Whatever else they do at that page, they go on to.
+        if matches!(&submit, Submit::Homes(act) if !matches!(act, HomesAct::Confirm { .. })) {
+            self.lets_go_of_press(now, acts);
+        }
         match submit {
             Submit::Homes(HomesAct::Show { home }) => {
                 self.close_page(number, FormEnd::Done, now, acts);
@@ -2274,11 +2295,8 @@ impl Homes {
                 acts.extend(browsed.cloned().map(Act::Visit));
                 self.show_rows(now, acts);
             }
-            Submit::Homes(HomesAct::Confirm { home }) => {
-                acts.extend(self.at_the_door(&home, now, |channel, device| {
-                    channel.asks_to_confirm(device, now.steady)
-                }));
-                self.show_rows(now, acts);
+            Submit::Homes(HomesAct::Confirm { home, in_browser }) => {
+                self.presses_confirm(&home, in_browser, now, acts);
             }
             // The system's own window for it comes, or it is open by now:
             // either is told by the device's state, and the list follows it.
@@ -2287,7 +2305,11 @@ impl Homes {
                 self.keys.asks_to_open();
                 self.show_rows(now, acts);
             }
-            Submit::Homes(HomesAct::Stop) => self.stops_adding(number, now, acts),
+            Submit::Homes(HomesAct::Stop) => {
+                if !self.stops_asking(now, acts) {
+                    self.stops_adding(number, now, acts);
+                }
+            }
             Submit::Homes(HomesAct::Guide) => {
                 acts.push(Act::Guide);
                 self.show_rows(now, acts);
@@ -2475,6 +2497,9 @@ impl Homes {
         } else {
             // A prompt goes for that, and not for a home that is left for it.
             acts.extend(self.on_surface(now, |surface| surface.undecided(now.steady)));
+            // Nobody presses at a device that is locked or asleep, for which the
+            // clock stands still.
+            self.lets_go_of_press(now, &mut acts);
             self.rest(now, &mut acts);
             self.waits_for_none();
         }
@@ -3404,6 +3429,7 @@ impl Realm {
 
 mod account;
 mod adding;
+mod asking;
 mod choosing;
 mod confirming;
 mod door;
