@@ -1410,6 +1410,8 @@ impl Devices {
                 return Err(NOT_LET_IN);
             }
             let (_, (certificate, is_new)) = stood(&held, tx, &proving, &reading)?;
+            held.rows_mut(tx)
+                .set_device_here(&connection.kid, tx.now().0)?;
             let terms = certificate.terms();
             let standing = Standing {
                 client_id: terms.client_id.clone(),
@@ -1476,6 +1478,7 @@ impl Devices {
                 ended: false,
             };
             rows.add_session(&row)?;
+            rows.set_device_here(&connection.kid, now.0)?;
             rises_for(&rows, person, SESSIONS)?;
             crate::names::arrives(&core, tx, person)?;
             let (sessions, expires_at) = (core.sessions.clone(), WallTime(row.expires_at));

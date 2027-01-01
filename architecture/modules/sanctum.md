@@ -194,7 +194,7 @@ Every Sanctum table lives in the `Security` scope, so no other crate can query i
 | `sanctum_seats` | *thread*. Person, whether their Aqua receives messages from the thread, and whether they have archived it for themselves |
 | `sanctum_door` | Allow and deny rules, plus invitations nobody has used (token hash and expiry). One whose time is up lets nobody in, is never listed, and is deleted by the hourly sweep |
 | `sanctum_sessions` | Token hash, person, address, signing key ID, ingress, expiry |
-| `sanctum_devices` | Device key ID, person, certificate, state, when it was last connected |
+| `sanctum_devices` | Device key ID, person, certificate, state, when it was last here: let in, connected, given another certificate, at a window it opened, or last connected |
 | `sanctum_ways` | One row: what the home's devices were last told of how it is reached, its addresses and its link, and when that last changed |
 | `sanctum_standings` | *athanor*. Kind, state, reason, ceiling, `security_rev` |
 | `sanctum_api_keys` | Standing, token hash, label |

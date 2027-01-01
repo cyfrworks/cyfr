@@ -165,6 +165,7 @@ impl Devices {
             }
             calls_itself(&mut device, &name);
             admit(&held, &rows, &person, &mut device, (signer, &home), now)?;
+            rows.set_device_here(&kid, now)?;
             let athanor = rows.athanor_of(of)?.ok_or(NOT_LET_IN)?;
             tells(&rows, &athanor, &device, now)?;
             Ok(rows.add_decision(&mut decision(of, &request, now))?)

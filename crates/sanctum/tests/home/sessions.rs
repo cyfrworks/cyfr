@@ -1437,6 +1437,49 @@ async fn a_device_was_last_here_as_its_last_channel_closed() {
     assert_eq!(listed["devices"][0]["here_at"], came + 3 * MINUTE_MS);
 }
 
+/// Its person let it in, and it was gone before it heard that.
+#[tokio::test]
+async fn a_device_was_here_as_it_was_let_in() {
+    let (home, alice) = (home(), alice());
+    let me = home.alice().await;
+    let waits = home.waits(&alice).await;
+    home.clock.advance_ms(MINUTE_MS);
+    home.confirms(&waits, &alice).await.unwrap();
+    drop(waits);
+    let let_in = home.clock.now().0;
+    home.clock.advance_ms(MINUTE_MS);
+    let device = &home.listed(&me).await["devices"][0];
+    assert_eq!([&device["at"], &device["here_at"]], [let_in, let_in]);
+}
+
+/// A home that stops without hearing a device leave knows that it was there as it
+/// opened its last window, and as it last got a certificate.
+#[tokio::test]
+async fn a_device_was_last_here_as_it_last_did_something_where_nobody_heard_it_leave() {
+    let alice = alice();
+    let opens = |folder| home_with(Some(folder), Directory::holding(&[&alice]), &[]);
+    for renews in [false, true] {
+        let home = opens(Folder::new());
+        home.alice().await;
+        let let_in = home.lets_device_in(&alice).await;
+        home.clock.advance_ms(MINUTE_MS);
+        if renews {
+            let devices = home.sanctum.devices();
+            let asked = devices.again(&let_in.caller, None, READS).await.unwrap();
+            let proof = alice.device_proves(asked.challenge());
+            let stands = devices.proven_again(&let_in.caller, asked, &proof).await;
+            assert!(stands.unwrap().certificate.is_some());
+        } else {
+            drop(home.unlocks(&device_of(&let_in), &alice).await);
+        }
+        let last = home.clock.now().0;
+        let home = opens(super::restore::closed(home).await);
+        let me = home.alice().await;
+        let listed = home.listed(&me).await;
+        assert_eq!(listed["devices"][0]["here_at"], last, "{renews}");
+    }
+}
+
 #[tokio::test]
 async fn a_person_sees_their_own_sessions_and_ends_the_one_they_are_in() {
     let home = home_of_both();
