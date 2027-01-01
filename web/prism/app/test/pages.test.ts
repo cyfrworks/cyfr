@@ -8774,8 +8774,8 @@ const chosen = (registries: Json[], namespaces: Json[], defaults: string[], thei
 
 test("whoever chose no registry is told which are used, and never that there are and are not any", async () => {
   for (const [defaults, own, everyones] of [
-    [["https://registry.cyfr.run"], "You have chosen none, so the default ones below are used.", "https://registry.cyfr.run"],
-    [[], "You have chosen none.", "There are none. Whoever gets an entry chooses a registry first."],
+    [["https://registry.cyfr.run"], "You have none, so the default registries below are used.", "https://registry.cyfr.run"],
+    [[], "You have none.", "There are none. To get an entry, someone chooses a registry first."],
   ] as const) {
     const { ground: on } = await ground(chosen([], [], [...defaults]));
     const made = await shown(settings(on, "registries"));
@@ -8796,7 +8796,7 @@ test("a registry is used with a credential chosen by its name, and nobody types 
   assert.ok(made.textContent.includes("Uses “Work registry”") && made.textContent.includes("Its credential can no longer be used"));
   assert.equal(made.textContent.includes("ent_"), false);
   const using = form(made, "Use a registry");
-  const NOBODYS = "None: what is public needs none";
+  const NOBODYS = "None: public entries need none";
   assert.deepEqual(offeredIn(using, "Credential"), ["Choose one", NOBODYS, "“Work registry”, sent to registry.example, more.example"]);
   // One that cannot be used any more is there by its name, and stays until another is chosen.
   const [, old] = made.tagged("details").filter((one) => one.tagged("summary")[0]?.textContent === "Choose its credential") as [Page, Page];
@@ -8834,10 +8834,10 @@ test("whoever administers a CYFR holds a namespace to a key for everyone, at the
   assert.deepEqual(form(theirs, TITLE).tagged("option").map(({ textContent }) => textContent), [AT, OTHER]);
   const { revision } = (kernel.answers["registry.inspect"] as Json).registries.defaults;
   const sent = () => kernel.asked("registry.defaults").at(-1);
-  await fill(made, TITLE, { Namespace: "saskia", Registry: AT, "Public key that has to have signed it, if any": KEY });
+  await fill(made, TITLE, { Namespace: "saskia", Registry: AT, "Signing key (public), if its entries must be signed": KEY });
   assert.deepEqual(sent(), { seen: revision, registries: [AT, OTHER], namespaces: [bob, { namespace: "saskia", registry: AT, signer: KEY }] });
   // One that is there is changed where it stands.
-  await fill(made, TITLE, { Namespace: "bob", Registry: AT, "Public key that has to have signed it, if any": KEY });
+  await fill(made, TITLE, { Namespace: "bob", Registry: AT, "Signing key (public), if its entries must be signed": KEY });
   assert.deepEqual(sent(), { seen: revision, registries: [AT, OTHER], namespaces: [{ namespace: "bob", registry: AT, signer: KEY }] });
   assert.deepEqual(kernel.asked("registry.set"), []);
 
@@ -8849,7 +8849,7 @@ test("whoever administers a CYFR holds a namespace to a key for everyone, at the
 });
 
 test("a default registry is given a credential from its own row, which makes it one of its person's, and one that is theirs already has the choice in their row alone", async () => {
-  const [HOMES, NONE] = ["https://registry.example", "None: what is public needs none"];
+  const [HOMES, NONE] = ["https://registry.example", "None: public entries need none"];
   const { ground: on, kernel } = await ground(chosen([], [], [HOMES, "https://other.example"]));
   const made = await shown(settings(on, "registries"));
   const [, theirs] = made.classed("part") as [Page, Page];
@@ -8859,7 +8859,7 @@ test("a default registry is given a credential from its own row, which makes it 
   await says(chooses, "Credential", NONE);
   await sendsOf(theirs, "Choose its credential");
   assert.deepEqual(kernel.asked("registry.add"), []);
-  assert.ok(chooses.textContent.includes("Choose a credential. What is public there is got without one."));
+  assert.ok(chooses.textContent.includes("Choose a credential. Public entries need none."));
   await says(chooses, "Credential", "“Work registry”, sent to registry.example, more.example");
   await sendsOf(theirs, "Choose its credential");
   assert.deepEqual([kernel.asked("registry.add"), kernel.asked("registry.defaults")], [[{ address: HOMES, entry: REGISTRY }], []]);
@@ -8897,15 +8897,15 @@ test("a registry's credential is one that its address reads, and one that was ch
   }
 
   const { ground: bare } = await ground({ ...chosen([], [], []), "vault.list": { entries: { entries: [], more: false } } });
-  assert.match(form(await shown(settings(bare, "registries")), "Use a registry").textContent, /You keep none for a registry\. Add one under/);
+  assert.match(form(await shown(settings(bare, "registries")), "Use a registry").textContent, /You have no credential for a registry\. Add one under/);
   const { made, kernel, using } = await adds();
   await sets(using, "Address", "https://near.example");
-  assert.deepEqual([offeredIn(using, "Credential"), partIn(using, "Credential").value], [["Choose one", "None: what is public needs none", "“Near”, sent to near.example"], ""]);
-  assert.match(await sendsOf(made, "Use a registry"), /^What was chosen does not go to this address\. Choose another credential, or none\./);
+  assert.deepEqual([offeredIn(using, "Credential"), partIn(using, "Credential").value], [["Choose one", "None: public entries need none", "“Near”, sent to near.example"], ""]);
+  assert.match(await sendsOf(made, "Use a registry"), /^That credential is not for this address\. Choose another, or none\./);
   assert.deepEqual(kernel.asked("registry.add"), []);
   await sets(using, "Address", "https://far.example");
-  assert.match(using.textContent, /You keep none that goes to far\.example\. Add one under Settings, Credentials\./);
-  await says(using, "Credential", "None: what is public needs none");
+  assert.match(using.textContent, /You have no credential for far\.example\. Add one under Settings, Credentials\./);
+  await says(using, "Credential", "None: public entries need none");
   await sendsOf(made, "Use a registry");
   assert.deepEqual(kernel.asked("registry.add"), [{ address: "https://far.example" }]);
 });
@@ -8924,7 +8924,7 @@ test("a registry goes with what comes from it said first, and each of that is pl
       return { registries: registries.map((one: Json | string) => (typeof one === "string" ? one : one.address)), namespaces };
     };
     const gone = form(made, "Remove");
-    assert.ok(gone.textContent.includes("alice comes from here. Say where from once it is gone."));
+    assert.ok(gone.textContent.includes("alice comes from here. Choose where from once it is removed."));
     await fill(made, "Remove", { "From then on": OTHER });
     assert.deepEqual(asked(), { registries: [OTHER], namespaces: [{ ...signed, registry: OTHER }, elsewhere] });
     await fill(made, "Remove", { "From then on": "" });
@@ -8941,7 +8941,7 @@ test("one's own registry goes with what comes from it said first, also where thi
   const gone = form(made, "Remove");
   assert.ok(gone.textContent.includes("alice comes from here."));
   assert.deepEqual((gone.tagged("select")[0] as Page).tagged("option").map(({ textContent }) => textContent), [
-    OTHER, "https://home.example", `${AT}, as everyone here uses it`, "No registry of its own, and no key",
+    OTHER, "https://home.example", `${AT}, as everyone here uses it`, "No registry of its own, and no signing key",
   ]);
   for (const [to, namespaces] of [[OTHER, [{ ...alice, registry: OTHER }]], [AT, [alice]], ["", []]] as const) {
     await fill(made, "Remove", { "From then on": to });
