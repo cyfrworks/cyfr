@@ -231,7 +231,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** In a hand one of the two is shown at a time, and these choose which. On a desk both stand side by side. */
   const messagesTab = button("Messages", () => shows("talk"));
   messagesTab.replaceChildren(aquaFace(), "Messages");
-  const tabs = el("div", { class: "tabs", role: "group", "aria-label": "What is shown", hidden: "" }, messagesTab, button("On the canvas", () => shows("board")));
+  const boardTab = button("On the canvas", () => shows("board"));
+  const tabs = el("div", { class: "tabs", role: "group", "aria-label": "What is shown", hidden: "" }, messagesTab, boardTab);
   const panes = el("div", { class: "panes", "data-shows": "talk" }, talk, board);
   /** The way to a canvas that nothing lies on, and away from it again: once something does, the canvas is there by itself. */
   const wayIn = button("Canvas", () => (isOpen ? (folds(), focuses(wayIn)) : unfolds("hand")), { class: "canvas-way", title: "Open this thread's canvas", "aria-pressed": "false", hidden: "" });
@@ -375,6 +376,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   function shows(pane: "talk" | "board"): void {
     panes.setAttribute("data-shows", pane);
+    if (pane === "board") news(false);
     for (const [nth, tab] of [...tabs.children].entries()) tab.setAttribute("aria-pressed", String((nth === 0) === (pane === "talk")));
     looked();
     canvas?.resize();
@@ -571,6 +573,14 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     focuses(canvas?.element.querySelector<HTMLElement>(holds ? ".cv-bar button:not([hidden])" : ".cv-add summary"));
   }
 
+  /** Marks the way to the canvas in a hand's row as a thread with something new is marked, until its person has looked there. */
+  function news(some: boolean): void {
+    if (some) boardTab.setAttribute("data-news", "new");
+    else boardTab.removeAttribute("data-news");
+    if (some) boardTab.setAttribute("aria-description", "Something new is on the canvas");
+    else boardTab.removeAttribute("aria-description");
+  }
+
   /** The way in stands until the canvas is there with something on it. Where it had the keyboard as it goes, the message box has it. */
   function ways(): void {
     const had = document.activeElement === wayIn;
@@ -604,6 +614,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     // It stood open as this page last knew it, and the home says that nothing lies there now.
     if (!some && isFirst && isOpen) folds();
     ways();
+    // In a hand, what came to lie there since the thread was opened is new to whoever looks at the messages, until they have looked.
+    if (some && !isFirst && ground.posture() === "hand" && panes.getAttribute("data-shows") !== "board") news(true);
     if (!some || isOpen) return;
     // Where they are is looked at now: a place they have just gone to may not have been told yet.
     looksWhere();

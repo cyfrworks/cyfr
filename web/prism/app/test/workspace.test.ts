@@ -3333,6 +3333,12 @@ test("a thread has the whole width until something lies on its canvas, and the c
   assert.deepEqual([stands(hand.body), tabs()], [{ open: false, way: true, waits: false }, true]);
   await puts(hand);
   assert.deepEqual([stands(hand.body), tabs(), (hand.body.classed("panes")[0] as Page).getAttribute("data-shows")], [{ open: true, way: false, waits: false }, false, "talk"]);
+  // The way to it is marked as a thread with something new is, until they have looked there.
+  const onCanvas = hand.body.button("On the canvas");
+  assert.deepEqual([onCanvas.getAttribute("data-news"), onCanvas.getAttribute("aria-description")], ["new", "Something new is on the canvas"]);
+  await hand.press("On the canvas");
+  assert.deepEqual([onCanvas.getAttribute("data-news"), onCanvas.getAttribute("aria-description")], [null, null]);
+  await hand.press("Messages");
 
   // A computer that is let in no more forgets how each thread stood.
   hand.home("signed_out");

@@ -207,7 +207,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const adding = floating(el("details", { class: "cv-add" }, el("summary", { title: "Puts a note of yours on this canvas" }, "Add a note"), el("div", { class: "form-panel" }, words, unadded, el("div", { class: "form-actions" }, add))));
   const undo = button("Undo", () => store.undo(), { title: "Takes back the last thing that you or your Aqua did here since you opened it", class: "cv-undo" });
   undo.replaceChildren(symbol("undo"), el("span", {}, "Undo"));
-  const bar = el("header", { class: "cv-bar" }, status, options.appearance && el("div", { class: "cv-lens", role: "group", "aria-label": "View" }, ...lenses.map(({ press }) => press)), ...looks, adding, undo, flip);
+  const bar = el("header", { class: "cv-bar" }, el("strong", { class: "cv-name" }, "Canvas"), status, options.appearance && el("div", { class: "cv-lens", role: "group", "aria-label": "View" }, ...lenses.map(({ press }) => press)), ...looks, adding, undo, flip);
 
   const store = new CanvasStore(port, thread, notice, (person) => name(person) === "You");
   const presence = new Presence(

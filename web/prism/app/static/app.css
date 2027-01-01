@@ -1154,6 +1154,7 @@ select + .filled { margin-block-start: var(--space-2); }
 .cv > :not(.cv-body) { z-index: 2; justify-self: start; max-width: calc(100% - var(--covered, 0px) - 2 * var(--space-3)); margin-inline: calc(var(--covered, 0px) + var(--space-3)) var(--space-3); }
 /* All of it is one line beside the messages on a screen of 1,280. */
 .cv-bar { grid-area: 1 / 1; display: flex; flex-wrap: wrap; align-items: center; margin-block-start: var(--space-3); padding: 3px; border: 1px solid var(--border-default); border-radius: var(--radius-2xl); background: var(--surface-raised); box-shadow: var(--overlay-shadow); }
+.cv-name { padding-inline: var(--space-2) var(--space-1); color: var(--ink-secondary); font-size: 12px; font-weight: 600; }
 .cv-bar button { min-width: 32px; min-height: 32px; padding: 2px 8px; border-color: transparent; background: transparent; font-size: 13px; }
 .cv-bar button:is(:hover, [aria-expanded="true"]):not(.pane-toggle), .cv-bar .pane-toggle { background: var(--surface-subtle); }
 .cv-bar .pane-toggle { margin-inline-end: var(--space-1); }

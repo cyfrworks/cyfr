@@ -83,7 +83,7 @@ await proof(async (keep) => {
   // The way in the head opens an empty one, with its bath and the keyboard at the first thing to do, and puts it away again.
   await page.call(APP, click, ".thread-head button", "Canvas");
   const byHand = await settled("an empty canvas", ({ canvas }) => canvas);
-  assert.deepEqual([byHand.focus, await page.call(APP, () => document.querySelector(".cv-bare").checkVisibility())], ["Add a note", true]);
+  assert.deepEqual([byHand.focus, await page.call(APP, () => document.querySelector(".cv-bare").checkVisibility()), await page.call(APP, () => document.querySelector(".cv-name").checkVisibility() && document.querySelector(".cv-name").textContent)], ["Add a note", true, "Canvas"]);
   await shoot("2-opened-by-hand");
   await page.call(APP, click, ".thread-head button", "Canvas");
   const away = await settled("no canvas again", ({ canvas }) => !canvas);
@@ -131,8 +131,15 @@ await proof(async (keep) => {
   await puts("shelf");
   const row = await settled("the row of the two", ({ row }) => row);
   assert.deepEqual([row.canvas, row.atEnd, await page.call(APP, () => document.querySelector(".talk").checkVisibility())], [false, true, true]);
+  // The way to it is marked as a thread with something new is, until they have looked there.
+  const marked = () => page.call(APP, () => [...document.querySelectorAll(".tabs button")].find((one) => one.textContent === "On the canvas").getAttribute("data-news"));
+  assert.equal(await marked(), "new");
   await shoot("6-hand-something-lies-there");
-  step("a narrow window has the messages alone, and gets the row of the two once something lies there, staying on the messages");
+  await page.call(APP, click, ".tabs button", "On the canvas");
+  await page.waitFor(APP, "the note in a hand", () => document.querySelector(".board").checkVisibility() && document.querySelector(".cv-name")?.textContent === "Canvas");
+  assert.equal(await marked(), null);
+  await shoot("7-hand-on-the-canvas");
+  step("a narrow window has the messages alone, and gets the row of the two once something lies there, marked until it was looked at, staying on the messages");
 
   // With something typed it waits too, and comes as that is sent.
   await opens(1280);
