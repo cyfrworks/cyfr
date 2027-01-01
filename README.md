@@ -104,17 +104,18 @@ CYFR does not bundle a free model; Aqua calls a model provider or coding program
 
 - **OpenAI (`r:local.openai`, paid):** billed per token by OpenAI through your API key for `api.openai.com`.
 - **OpenRouter (`r:local.openrouter`, paid and free-tier models):** one API key for the models of many providers, [free ones](https://openrouter.ai/docs/guides/routing/model-variants/free) among them, within OpenRouter's limits and terms.
-- **A coding program you already have a subscription or account for:** add it under **Settings → Programs**, as [Programs](#programs) says. Then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add a crew member**) set **Thinks with** to **A program of yours** and choose it under **For a program: its name**.
+- **A coding program you already have a subscription or account for:** Claude Code, OpenAI Codex, Antigravity, OpenCode or Grok Build. CYFR installs it, and you sign in to it with your own plan.
 
-Aqua begins on an OpenAI model, through the reagent `r:local.openai`, and needs your key for it:
+**Settings → Your Aqua** leads you in two steps until your Aqua has something to answer with:
 
-1. In **Settings → Credentials**, press **Add a credential**.
-2. Give it a name, choose **API key**, paste the key, and name the host it may be sent to: `api.openai.com`.
-3. CYFR asks you to sign for it: in a browser with your passkey, and you come back to the same tab; in the app as you unlock your computer.
+1. **Connect a program or a key.** One is enough. Press **Set up** beside a program: you sign once to add it, CYFR installs it, and you sign in on its maker's own page. Or press **Add key** beside a service: give the key a name, choose **API key**, paste it, and name the host it may be sent to, `api.openai.com` or `openrouter.ai`.
+2. **Choose what your Aqua uses:** what you connected, and which of its models.
 
-Now write to Aqua in **Today**. The first time, a card asks whether the key may be used. **Always allow** ends the question for that use.
+CYFR asks you to sign for what you add: in a browser with your passkey, and you come back to the same page; in the app as you unlock your computer.
 
-**With OpenRouter instead,** make an account there and add its API key in **Settings → Credentials**, for `openrouter.ai`. In **Settings → Your Aqua**, press **Change** on your Aqua or **Add a crew member**, set **Thinks with** to **A model**, choose `r:local.openrouter` under **For a model: its reagent**, and type the model's full ID under **Which model**. [OpenRouter's free models](https://openrouter.ai/models?max_price=0) end in `:free`.
+The word at the top of that page then says **Ready**, and **Ask Aqua** takes you to today's thread. With a key, a card asks the first time whether it may be used. **Always allow** ends the question for that use. A program that can't tell whether it is signed in says **Sign-in unconfirmed**: your Aqua's first answer shows it.
+
+**With an OpenRouter key,** type the model's full ID under **Model**. [OpenRouter's free models](https://openrouter.ai/models?max_price=0) end in `:free`.
 
 **With a service that answers as OpenAI's does,** open `r:local.openai` under **Entries**, press **Change its defaults**, and set `base_url` to its `https` address, without a port, like `{"base_url": "https://models.example.com"}`. The reagent adds `/v1/responses` and `/v1/models` to it. Your key has to be for that address. It then holds for all that uses that reagent.
 
@@ -338,19 +339,23 @@ CYFR=https://your-cyfr.example TOKEN=the-token node ask.mjs "What is on my list 
 
 ### Programs
 
-A program is a command of yours that Locus runs, each session in a sandbox of its own. Where the machine can run virtual machines, each person's programs run in a small computer of their own. A program is held to a bound of memory, whatever it asks for. In such a computer, all the programs of one person share at most 8 GiB by default, or less where the machine has less. Without one, each session may have half of the memory Locus has for its work, or 384 MiB where half is less. The memory a program sees is no promise. Add one under **Settings → Programs**, with a name, the command, and one of three uses:
+A program is a command of yours that Locus runs, each session in a sandbox of its own. Where the machine can run virtual machines, each person's programs run in a small computer of their own. A program is held to a bound of memory, whatever it asks for. In such a computer, all the programs of one person share at most 8 GiB by default, or less where the machine has less. Without one, each session may have half of the memory Locus has for its work, or 384 MiB where half is less. The memory a program sees is no promise.
+
+**Settings → Programs** lists yours, each with how it stands by its own word and the one thing to do next: **Install**, **Update**, **Sign in** or **Refresh**. **Settings** on a row has the rest: its folder, its sessions, the hosts it couldn't reach, **Change** and removing it. Under **Add a program** are the five that CYFR knows, and **Set up** beside each opens a window that installs it and signs you in. You may close the window at any time: an install goes on without it. CYFR gives each of them a folder of up to 5,120 megabytes and lets it connect to every public host. **Change** sets other limits.
+
+Under **Run your own command** you add any other program, with a name, the command, and one of three uses:
 
 | Use | For |
 |---|---|
 | **In its terminal** | A program you type to |
 | **A tool server** | An MCP server that runs as a command, which you then add under **Settings → Tool servers** |
-| **What your Aqua thinks with** | A coding program as a brain. The command is its driver, then the program: `cyfr-claude-code claude` or `cyfr-codex codex`, say. The other drivers are `cyfr-antigravity`, `cyfr-opencode` and `cyfr-grok` |
+| **The program your Aqua uses** | One of the five once more, with limits, variables or keys of your own. The command is its driver, then the program: `cyfr-claude-code claude` or `cyfr-codex codex`, say. The other drivers are `cyfr-antigravity`, `cyfr-opencode` and `cyfr-grok` |
 
-Set **Folder size in megabytes, or 0 for none** for how much its folder keeps (0 for a folder that goes when the session ends: a kept one that is set to 0 is erased with all that is in it). **Its folder** says how full it is while the program runs, and empties it. A program's sign-in lives in its folder, so one you sign in to needs a kept folder. Locus brings the drivers and none of the coding programs: for a program used as **What your Aqua thinks with** with a kept folder, press **Install or update** on its row once it is added—which runs its maker's own installer in its folder and with nothing else of yours—and then **Sign in** (if the installer asks you to sign in first, press **Sign in** and run **Install or update** again). Its maker's hosts have to be among those it may reach. Under **Can connect to**, choose **Every public host** or **Only these hosts**. A program that names its hosts sees any other as one there is not: **Hosts it couldn’t reach** on its row, and below its terminal, says which it asked for and lets you add one. Never put a credential into the command: everything the program starts can read it there.
+Set **Folder size in megabytes, or 0 for none** for how much its folder keeps (0 for a folder that goes when the session ends: a kept one that is set to 0 is erased with all that is in it). **Its folder** says how full it is while the program runs, and empties it. A program's sign-in lives in its folder, so one you sign in to needs a kept folder. Locus brings the drivers and none of the coding programs: a program is installed by its maker's own installer, in its folder and with nothing else of yours, so its maker's hosts have to be among those it can connect to. Under **Can connect to**, choose **Every public host** or **Only these hosts**. A program that names its hosts sees any other as one there is not: **Hosts it couldn’t reach** on its row, and below its terminal, says which it asked for and lets you add one. Never put a credential into the command: everything the program starts can read it there.
 
-Claude Code, Codex, OpenCode, and Grok can use either an existing subscription or account sign-in in their kept folder, or a pay-as-you-go API key from your vault; Antigravity takes no vault key and uses **Sign in** alone. For those four, keep the key in your vault, where it need never be shown to code, then press **Add a key** under **Provider keys, which the program never sees**, pick the **Provider**, set **Its address** first if you ask that provider through a custom gateway (leave it empty for the provider's own address), and choose the key by its name: `anthropic` for Claude Code, `openai` for Codex, `xai` for Grok, and any of the three for OpenCode. CYFR attaches the key as each request leaves, so the program never has it.
+Claude Code, Codex, OpenCode, and Grok can use either an existing subscription or account sign-in in their kept folder, or a pay-as-you-go API key from your vault; Antigravity takes no vault key and uses **Sign in** alone. For those four, keep the key in your vault, where it need never be shown to code, then press **Change** on the program, open **Advanced**, press **Add a key** under **Provider keys, which the program never sees**, pick the **Provider**, set **Its address** first if you ask that provider through a custom gateway (leave it empty for the provider's own address), and choose the key by its name: `anthropic` for Claude Code, `openai` for Codex, `xai` for Grok, and any of the three for OpenCode. CYFR attaches the key as each request leaves, so the program never has it.
 
-On the program's row under **Settings → Programs**, end a terminal session by pressing **Watch the one opened \<time\>** and then **Close this terminal** (**Stop watching** leaves the session open). End a brain or a tool server with **End the one opened \<time\>**. A program that Aqua thinks with also has its own tools. CYFR's cards do not cover those: the sandbox is what bounds them.
+Under **Settings** on the program's row, end a terminal session by pressing **Watch the one opened \<time\>** and then **Close this terminal** (**Stop watching** leaves the session open). End a brain or a tool server with **End the one opened \<time\>**. A program that Aqua thinks with also has its own tools. CYFR's cards do not cover those: the sandbox is what bounds them.
 
 ### Reagents
 
