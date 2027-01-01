@@ -244,7 +244,7 @@ impl Homes {
                         self.close_page(page, FormEnd::Done, now, acts);
                     }
                     self.comes_in(now, acts);
-                    self.calls_as_ready(acts);
+                    self.calls_for_what_came(Calls::SignedIn, acts);
                 }
                 signin::Act::Keep(pending) => {
                     let begun = self.sign_in.begun().to_vec();
@@ -544,7 +544,7 @@ impl Homes {
         // They are called once for all of it, and for that.
         let mut goes = acts.split_off(before_any_window);
         goes.retain(|act| !matches!(act, Act::Calls(_)));
-        self.called = Some(Calls::SignedOut);
+        (self.called, self.came) = (Some(Calls::SignedOut), None);
         acts.push(Act::Calls(self.called));
         acts.append(&mut goes);
         acts

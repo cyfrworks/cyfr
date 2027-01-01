@@ -2102,7 +2102,7 @@ function documentFor(page) {
     const section = elements.get(id)
     for (const [, held] of inner.matchAll(/\bid="([^"]+)"/g)) if (held !== id) elements.get(held).section = section
     const [, named, text] = inner.match(/<h1(?:[^>]*\bid="([^"]+)")?[^>]*>([\s\S]*?)<\/h1>/) ?? []
-    section.heading = elements.get(named) ?? Object.assign(new Element("", "h1"), {section, textContent: text?.replace(/<[^>]*>/g, "")})
+    section.heading = elements.get(named) ?? Object.assign(new Element("", "h1"), {section, textContent: text && [...text.matchAll(/(?:^|>)([^<]*)/g)].map(([, said]) => said).join("")})
     return section
   })
   const controls = [...html.matchAll(/<(?:button|input|select|textarea)\b[^>]*\bid="([^"]+)"/g)].map(([, id]) => elements.get(id))
