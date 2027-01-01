@@ -6,7 +6,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta name="build" content="7657c09ae0938754">
+<meta name="build" content="a75623ceb6cbeb55">
 <title>Open in the CYFR app</title>
 <link rel="stylesheet" href="/account/account.css">
 <script src="/account/open.js" defer></script>
@@ -19,17 +19,19 @@
 </section>
 <section id="link" hidden>
 <h1 id="link-title"></h1>
-<p>This link opens in the CYFR app, not in a browser. It stays on your computer: this page never sends it anywhere.</p>
+<p id="phone" hidden><strong>Open this link on your computer.</strong> CYFR has no app for phones yet.</p>
+<p>This link opens in the CYFR app, not in a browser. This page never sends it anywhere.</p>
 <div class="actions">
 <button type="button" class="primary" id="go">Open in the CYFR app</button>
 <button type="button" id="copy">Copy link</button>
 </div>
 <p id="copied" role="status" hidden></p>
 <p class="error" id="copy-error" role="alert" hidden></p>
-<p>On a phone? Open this link on your computer.</p>
-<p class="hint">If your browser asks to open CYFR, say yes. If it names anything else, such as “xdg-open”, press Cancel: the app is not on this computer.</p>
+<div id="computer">
+<p class="hint">If you have the app, let your browser open it. On Linux it may ask about “xdg-open” instead of CYFR.</p>
 <h2>Need the app?</h2>
 <p>It is for Mac, Windows and Linux. Install it, then come back here and press <strong>Open in the CYFR app</strong>. Or paste the copied link into <strong>Add a CYFR</strong>.</p>
+</div>
 </section>
 <section id="setup" hidden>
 <h1>This link opens in the CYFR app alone</h1>
@@ -43,7 +45,7 @@
 <h1>This link is incomplete</h1>
 <p>Ask whoever sent it to send the whole link again. It opens in the CYFR app.</p>
 </section>
-<div class="actions"><a class="button" href="https://github.com/cyfrworks/cyfr/releases" target="_blank" rel="noopener noreferrer">Get the CYFR app</a></div>
+<div class="actions" id="get"><a class="button" href="https://github.com/cyfrworks/cyfr/releases" target="_blank" rel="noopener noreferrer">Get the CYFR app</a></div>
 </main>
 <footer>
 <a href="/legal/terms" target="_blank" rel="noopener noreferrer">Terms</a>

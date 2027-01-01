@@ -67,6 +67,7 @@ use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqA
 use wasmtime::Engine;
 use wasmtime::component::types::{ComponentFunc, ComponentItem, Flags, OptionType, Tuple, Type};
 use wasmtime::component::{Component, ComponentExportIndex, Val};
+use zeroize::Zeroizing;
 
 /// The bytes a value's slot takes: `size_of::<Val>()`.
 pub const VAL_BYTES: u64 = 48;
@@ -1207,7 +1208,7 @@ impl<'c, 'a> Value<'_, 'c, 'a> {
 
     /// A `list<u8>` from its base64 text, of which only each byte string's
     /// canonical spelling reads: the decoded bytes are held while they become
-    /// values, and the values' `Vec` is made at their length.
+    /// values, and cleared then, and the values' `Vec` is made at their length.
     fn bytes<E: de::Error>(self, text: &str) -> Result<Val, E> {
         let (ty, cx) = (self.ty, self.cx);
         if !text.len().is_multiple_of(4) {
@@ -1217,7 +1218,7 @@ impl<'c, 'a> Value<'_, 'c, 'a> {
         let n = (text.len() / 4 * 3).saturating_sub(padding);
         let n_bytes = n as u64;
         cx.hold_temp(n_bytes)?;
-        let mut bytes = vec![0u8; n];
+        let mut bytes = Zeroizing::new(vec![0u8; n]);
         if b64::decode_slice(text, &mut bytes) != Some(n) {
             return Err(cx.refuse(rule(ty)));
         }
@@ -1648,18 +1649,18 @@ impl<'de> Visitor<'de> for FlagName<'_, '_, '_> {
     refuse_scalars!(FLAG);
 }
 
-/// The result's JSON text, at most `room` bytes: its form, or `null` when
-/// the function returns nothing. Refused `TooLarge` once the text would
-/// pass `room`, and `Invalid` for values that are not of the function's
-/// result type, which Wasmtime's lift never makes. The text grows to at
-/// most `room`.
-pub fn result(export: &Export, results: &[Val], room: usize) -> Result<String, Fault> {
+/// The result's JSON text, at most `room` bytes and cleared when it is
+/// dropped: its form, or `null` when the function returns nothing. Refused
+/// `TooLarge` once the text would pass `room`, and `Invalid` for values that
+/// are not of the function's result type, which Wasmtime's lift never makes.
+/// The text grows to at most `room`.
+pub fn result(export: &Export, results: &[Val], room: usize) -> Result<Zeroizing<String>, Fault> {
     let types: Vec<Type> = export.ty.results().collect();
     // Reserved at its room once, so the text never moves: a result may
     // carry what the reagent fetched with, and a move would leave its old
     // place unwiped.
     let mut out = Out {
-        text: String::with_capacity(room.min(MAX_BODY_BYTES)),
+        text: Zeroizing::new(String::with_capacity(room.min(MAX_BODY_BYTES))),
         room,
         scratch: String::new(),
         refusal: None,
@@ -1680,7 +1681,7 @@ pub fn result(export: &Export, results: &[Val], room: usize) -> Result<String, F
 struct Stop;
 
 struct Out {
-    text: String,
+    text: Zeroizing<String>,
     room: usize,
     scratch: String,
     refusal: Option<(FaultKind, String)>,
@@ -1726,7 +1727,8 @@ impl Out {
             let grown = need
                 .max(self.text.capacity().saturating_mul(2))
                 .min(self.room);
-            self.text.reserve_exact(grown - self.text.len());
+            let more = grown - self.text.len();
+            self.text.reserve_exact(more);
         }
         Ok(())
     }

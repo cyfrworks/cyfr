@@ -12,7 +12,11 @@
 // clipboard. The page says it nowhere, and both are buttons, over which no
 // browser shows where they lead. It asks nothing of any network, and what it is
 // served with lets it (`default-src 'none'`). The address stays as it was: whoever
-// installs the app first comes back to it.
+// installs the app first comes back to it. So it stands in the browser's history
+// too, which no page can help.
+//
+// There is no app for a phone. Whoever opens the link on one is told so first,
+// and has the copy alone, to take it to their computer.
 //
 // A link that makes somebody a CYFR's first administrator goes no such way: it
 // is pasted into the app where that CYFR was set up. The page takes none.
@@ -25,8 +29,13 @@ const TITLES = {
   reaches: "Open this CYFR in the app"
 }
 
+/** Whether `navigator` is a phone's or a tablet's. An iPad calls itself a Mac, which has no touch. */
+export const isPhone = ({userAgent, maxTouchPoints}) => /Android|iPhone|iPad|iPod/.test(userAgent) || (userAgent.includes("Macintosh") && maxTouchPoints > 1)
+
 /** Shows what the address's link is. Again with each that comes in its place. */
 export function shows(doc, env) {
+  $(doc, "phone").hidden = !env.isPhone
+  for (const id of ["go", "computer", "get"]) $(doc, id).hidden = env.isPhone
   const text = env.location.hash.slice(1)
   const kind = kindOf(text)
   for (const id of ["copied", "copy-error"]) say(doc, id, "")

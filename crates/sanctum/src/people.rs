@@ -53,8 +53,8 @@ use crate::ports::{ACCOUNT_UNKNOWN, DirectoryTransport, Logged};
 use crate::rates::{Client, Kind, Tried};
 use crate::readings::Began;
 use crate::rows::{
-    AthanorRow, AthanorState, DeviceState, Door, DoorRow, Kept, Paused, PersonRow, SessionRow,
-    SetupRow, StandingRow, StandingState,
+    AthanorRow, AthanorState, DeviceState, Door, DoorRow, EndedBy, Kept, Paused, PersonRow,
+    SessionRow, SetupRow, StandingRow, StandingState,
 };
 use crate::settings::Settings;
 use crate::shared_threads::rises_for;
@@ -177,11 +177,6 @@ const SPOILED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("account_spoiled"),
     "This account was changed by a device alone, so it cannot be used as it is. Use your recovery code and replace everything.",
-);
-const PASSKEY_ALONE: Refusal = Refusal::new(
-    Class::Forbidden,
-    Reason::new("passkey_needed"),
-    "This is confirmed with your passkey alone. A device's key does not do.",
 );
 const NOT_ADMITTED: Refusal = Refusal::new(
     Class::Forbidden,
@@ -790,7 +785,7 @@ pub(crate) fn keep(
                 || is_gone(&device.kid)
                 || signer.is_some_and(is_gone)
         },
-        devices::with_its_key,
+        Some(&EndedBy::Key),
     )?;
     devices::gone_for_good(&rows, person, state)?;
     Ok(state.clone())
@@ -806,7 +801,7 @@ pub(crate) fn keep(
 pub(crate) fn end_all(core: &Arc<Core>, tx: &WriteTx<'_>, person: PersonId) -> Result<(), Refusal> {
     let rows = core.rows_mut(tx);
     end_sessions(core, tx, person)?;
-    devices::end_where(core, tx, person, |_| true, |_, _| Ok(None))?;
+    devices::end_where(core, tx, person, |_| true, None)?;
     rows.drop_invitations_of(person)?;
     shares::revoke_with(core, tx, person)?;
     if let Some(athanor) = rows.athanor_of(person)? {
@@ -1061,30 +1056,35 @@ pub(crate) async fn follows(core: Arc<Core>, token: Token) -> Exit {
     }
 }
 
-/// Which of their account's keys a person may sign for something with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SignedWith {
-    AnyKey,
-    /// No device's key does.
-    Passkey,
+/// What a key of an account signed a request with.
+pub(crate) enum Signed {
+    /// A passkey, on the account's pages.
+    Passkey(PasskeyAnswer),
+    Device(DeviceAnswer),
 }
 
-/// The key of `person`'s account that signed `request` at `home`: a
-/// passkey's answer from the account's pages, or a device's own where `by`
-/// lets one. A device that waits here, or that its person removed, signs
-/// nothing.
+impl Signed {
+    /// Reads the fragment that carries one.
+    pub(crate) fn read(text: &str) -> Result<Self, Refusal> {
+        let answer = parse_fragment(text).map_err(|_| REFUSED)?;
+        let read = if answer.get("kid").is_some() {
+            DeviceAnswer::read(&answer).map(Self::Device)
+        } else {
+            PasskeyAnswer::read(&answer).map(Self::Passkey)
+        };
+        read.map_err(|_| REFUSED)
+    }
+}
+
+/// The key of `person`'s account that signed `request` at `home`. A device that
+/// waits here, or that its person removed, signs nothing.
 pub(crate) async fn signed_by(
     core: &Arc<Core>,
     person: PersonId,
     home: &Home,
     request: &Request,
-    (signed, by): (&str, SignedWith),
+    signed: &Signed,
 ) -> Result<Digest, Refusal> {
-    let answer = parse_fragment(signed).map_err(|_| REFUSED)?;
-    let is_devices = answer.get("kid").is_some();
-    if is_devices && by == SignedWith::Passkey {
-        return Err(PASSKEY_ALONE);
-    }
     let held = core.clone();
     let row = core
         .store
@@ -1093,13 +1093,10 @@ pub(crate) async fn signed_by(
     let reading = reading(core, &row.account, home).await?;
     let state = &reading.state;
     let now = core.store.now().0;
-    let key = if is_devices {
-        let answer = DeviceAnswer::read(&answer).map_err(|_| REFUSED)?;
-        answer.verify(request, state, home, now, &Curves)
-    } else {
-        // An answer that names another account is none of this one's.
-        let answer = PasskeyAnswer::read(&answer).map_err(|_| REFUSED)?;
-        answer.verify(request, state, home, now, &Curves)
+    // An answer that names another account is none of this one's.
+    let key = match signed {
+        Signed::Passkey(answer) => answer.verify(request, state, home, now, &Curves),
+        Signed::Device(answer) => answer.verify(request, state, home, now, &Curves),
     };
     let signer = key.map(|key| key.kid()).map_err(|_| REFUSED)?;
     // Whoever signed is the account's own: the reading that showed it is
@@ -1170,7 +1167,7 @@ struct Admission {
 
 /// Makes `person` their athanor, and owes whoever puts something in every
 /// one of them the record of it.
-fn make_athanor(
+pub(crate) fn make_athanor(
     rows: &RowsMut<'_, '_>,
     person: PersonId,
     now: u64,
@@ -1238,7 +1235,9 @@ impl Arrival {
     /// is used up here. A rule that denies it lets it in by none of these.
     /// Whoever begins here is made their athanor in the same commit. A device
     /// that waits for someone the home knows opens nothing meanwhile: the token
-    /// it brought is unspent, and good wherever they bring it next.
+    /// it brought is unspent, and good wherever they bring it next. Nor does
+    /// anybody begin again by one whose things here were erased: which devices
+    /// they had removed went with the rest.
     pub(crate) fn lets_in(
         mut self,
         core: &Arc<Core>,
@@ -1251,11 +1250,14 @@ impl Arrival {
         let (rows, now) = (core.rows_mut(tx), tx.now().0);
         let [person, athanor] = self.ids;
         let known = rows.person_of(&self.account)?;
-        if let Some(row) = &known
-            && rows.athanor_of(row.id)?.is_some()
-            && devices::key_of(&self.reading.state, &self.signer).is_some()
-            && !devices::stands(&rows, self.signer, row.id)?
-        {
+        let waits = match &known {
+            Some(row) => {
+                devices::key_of(&self.reading.state, &self.signer).is_some()
+                    && !devices::stands(&rows, self.signer, row.id)?
+            }
+            None => false,
+        };
+        if waits {
             self.setup = None;
         }
         if let Some(brought) = &self.setup {
@@ -1274,7 +1276,7 @@ impl Arrival {
                     return Err(REFUSED);
                 }
                 // What they kept here before was erased: they begin again.
-                let begins = rows.athanor_of(row.id)?.is_none();
+                let begins = !waits && rows.athanor_of(row.id)?.is_none();
                 if begins {
                     make_athanor(&rows, row.id, now, athanor)?;
                 }

@@ -334,7 +334,7 @@ export function aqua(ground: Ground, page: Page): void {
       const { name, brain, retired, offered, avatar } = member;
       // The list is what the home says each of them wears.
       if (name !== SOUL) wears(name, avatar);
-      const made = row(name, el("span", { class: "setting-meta" }, retired && pill("Retired"), offered && pill("New words", "good"), thinksWith(brain)), name !== SOUL && button("Change face", () => dress(name, again, made), { "aria-label": `Change the face of ${name}` }), button("Change", () => change(name, again)));
+      const made = row(name, el("div", { class: "setting-meta" }, retired && pill("Retired"), offered && pill("New words", "good"), thinksWith(brain)), name !== SOUL && button("Change face", () => dress(name, again, made), { "aria-label": `Change the face of ${name}` }), button("Change", () => change(name, again)));
       made.prepend(face(name, { large: true, retired }));
       made.append(later(member, again));
       return made;
@@ -343,7 +343,7 @@ export function aqua(ground: Ground, page: Page): void {
   );
   const rules = page.list(
     async () => ({ items: [await look(RULES)] }),
-    ({ text, offered }, again) => row("What they are all told", el("span", { class: "setting-meta" }, offered && pill("New words", "good"), text === undefined ? AS_IT_COMES : "Your own words"), button("Change the rules", () => change(RULES, again))),
+    ({ text, offered }, again) => row("What they are all told", el("div", { class: "setting-meta" }, offered && pill("New words", "good"), text === undefined ? AS_IT_COMES : "Your own words"), button("Change the rules", () => change(RULES, again))),
     "There are no rules.",
   );
   const add = page.form("crew.set", [{ name: "name", names: true }, { name: "text", kind: "long" }, ...thinking(ground, AS_IT_COMES), { name: "tools", optional: true }], (filled, over = 0) => ({ name: filled.name, seen: over, text: filled.text, ...chosen(filled), ...(filled.tools ? { tools: byWords.read(filled.tools) } : {}) }), () => crew.again(), "Add one to your crew", undefined, { of: ({ name }) => name ?? "", over: { there: ({ name }) => there(name) } });

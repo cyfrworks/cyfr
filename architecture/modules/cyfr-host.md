@@ -292,7 +292,7 @@ Structured logs write via `tracing` to standard error as JSON lines, with spans 
 | Case | Behavior |
 |---|---|
 | Teller is not up yet | Step 4 waits `10 s`, then exits `75` |
-| Locus is not up | Home opens normally and dials until it is; runs refuse meanwhile |
+| Locus is not up | Home opens normally and dials until it is; a run waits 10 s for it and is refused then |
 | Locus restarts | The home is on it again within seconds; what it no longer runs ends as `runner_exited` |
 | Account directory is unreachable | Home opens normally; Sign-in freshness rules apply |
 | Disk is full at opening | If migrations are due, exits `78` naming the space required; with none due, opens in `Depleted` state |

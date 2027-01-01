@@ -134,7 +134,10 @@ test("where the host has no bar of its own the name of the CYFR brings up its pe
 
   const app = await opened(1200, {}, undefined, undefined, { bar: null });
   assert.deepEqual(ways(app).map((made) => made.textContent), ["HHome"]);
-  assert.deepEqual([head(app), ways(app)[0]?.getAttribute("aria-label")], [["HHome", "Live"], "Home, your CYFRs"]);
+  // What tells an assistive program of another way is for its name alone.
+  const too = app.body.classed("brand")[0]?.children[2] as Page;
+  assert.deepEqual([head(app), ways(app)[0]?.getAttribute("aria-label")], [["HHome", "Live", "The app’s own menu leads to your CYFRs too."], "Home, your CYFRs"]);
+  assert.deepEqual([ways(app)[0]?.getAttribute("aria-describedby"), too.hidden], [too.id, true]);
   await app.press("HHome");
   assert.deepEqual(asked(app), [{ t: "host", act: "homes" }]);
   app.tells({ t: "sys_state", open: false, waiting: 1 });
@@ -3457,6 +3460,6 @@ test("a browser is offered for every home but one that only its private link lea
   const { names } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/link.json", import.meta.url), "utf8")) as { names: { address: string }[] };
   assert.ok(names.length > 0);
   for (const { address } of names) assert.equal(isBrowsed(address), false, address);
-  for (const origin of ["https://alice.example", "http://localhost:4000", "http://127.0.0.1:4000", "https://h-xeypbemm44chehc5.example", "http://h-short.localhost:4000"]) assert.equal(isBrowsed(origin), true, origin);
+  for (const origin of ["https://alice.example", "http://localhost:4000", "http://127.0.0.1:4000", "https://h-hm66mhqsq43xng7g77b4uinxcp.example", "http://h-short.localhost:4000"]) assert.equal(isBrowsed(origin), true, origin);
   assert.equal(isBrowsed(""), false, "before the host has said it");
 });

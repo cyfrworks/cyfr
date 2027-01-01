@@ -104,7 +104,6 @@ const BECAME: Record<string, string> = {
   revoked: "You are signed out there.",
   revoked_others: "You are signed out everywhere else.",
   promoted: "They are an administrator now.",
-  readmitted: "It was let back in.",
   broadened: "It is allowed for any reagent now.",
   reenabled: "It is in use again.",
   shared: "Who it is shared with was changed.",

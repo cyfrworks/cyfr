@@ -37,6 +37,7 @@ mod gate;
 mod grants;
 mod handlers;
 mod instead;
+mod letting;
 mod link;
 mod live;
 mod names;
@@ -95,7 +96,9 @@ pub use custody::{
     GrantStep, MacScheme, Masked, PresentedMac, Raw, Reader, Recipient, Relayed, Upgrade, Verified,
 };
 pub use deck::{CARD_SETTLED, CardAnswer, CardSettled, TURN_USE_MS, UNANSWERED, WAITS_MS};
-pub use devices::{Asking, Connection, DEVICES, Devices, Greeted, LetIn, Proving, Stands, Waits};
+pub use devices::{
+    Asking, Connection, DEVICES, Devices, Greeted, LetIn, Proving, Settled, Stands, Waits,
+};
 pub use events::{
     ATHANOR_FOLLOW, ATHANOR_PURGING, AUTHORITY_REDUCED, PERSON_RESUMED, SEAT_CHANGED,
     SHARED_THREAD_PURGING, STANDING_CHANGED, SeatChanged, StandingChange, StandingChanged,
@@ -190,6 +193,8 @@ struct Core {
     /// the devices' certificates are signed with.
     connections: Arc<devices::Connections>,
     unlocking: Arc<devices::Unlocking>,
+    /// What the devices that wait asked for.
+    letting: letting::Letting,
     installation: devices::Installation,
     /// What this opening shows devices that it is the home's by.
     answering: whose::Answering,
@@ -310,6 +315,7 @@ impl Sanctum {
             rights: Arc::default(),
             connections: Arc::default(),
             unlocking: Arc::default(),
+            letting: letting::Letting::default(),
             installation: devices::Installation::default(),
             answering: whose::Answering::default(),
             link: Arc::default(),

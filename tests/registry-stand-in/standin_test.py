@@ -353,7 +353,8 @@ def page_checks():
     status, sent, headers = pages.request("GET", "/open", raw=True)
     check(status == 200 and sent == open(os.path.join(PAGES, "open.html"), "rb").read() and "etag" not in headers
           and headers.get("content-type") == "text/html; charset=utf-8" and headers.get("referrer-policy") == "no-referrer"
-          and headers.get("cache-control") == "no-store" and headers.get("content-security-policy") ==
+          and headers.get("cache-control") == "no-store" and headers.get("cross-origin-opener-policy") == "same-origin"
+          and headers.get("content-security-policy") ==
           "default-src 'none'; script-src https://dir.test/account/open.js; style-src https://dir.test/account/account.css; "
           "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
           "the page of a private link answers its bytes, kept nowhere, and may load its script and the stylesheet alone", (status, headers))

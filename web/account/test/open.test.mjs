@@ -6,7 +6,7 @@ import {readFileSync} from "node:fs"
 import {test} from "node:test"
 
 import {kindOf} from "../src/open_link.js"
-import {shows} from "../src/pages/open.js"
+import {isPhone, shows} from "../src/pages/open.js"
 
 const vectors = JSON.parse(readFileSync(new URL("../../../contracts/vectors/link.json", import.meta.url), "utf8"))
 const html = readFileSync(new URL("../src/open.html", import.meta.url), "utf8")
@@ -17,13 +17,14 @@ const [REACHES, INVITES] = vectors.pages
 const SETUP = behind(vectors.page_refusals.find(({why}) => why.startsWith("a setup link")).text)
 
 /** The page of `directory` in memory, opened at /open#`text`: what it shows, where it went and what it copied. */
-function opened(text, {directory = "https://cyfr.run", copy = async () => {}} = {}) {
+function opened(text, {directory = "https://cyfr.run", isPhone = false, copy = async () => {}} = {}) {
   const made = (id, hidden) => ({id, hidden, textContent: ""})
   const elements = new Map([...html.matchAll(/<(\w+)[^>]*\bid="([^"]+)"[^>]*>/g)].map(([tag, name, id]) => [id, {...made(id, /\shidden[\s>]/.test(tag)), name}]))
   const sections = [...elements.values()].filter(({name}) => name === "section")
   const doc = {getElementById: (id) => elements.get(id), querySelectorAll: () => sections}
   const [went, copied] = [[], []]
   const env = {
+    isPhone,
     location: {origin: directory, hash: `#${text}`},
     navigate: (url) => went.push(url),
     copy: async (given) => (await copy(given), copied.push(given))
@@ -54,6 +55,22 @@ test("what the vectors refuse behind a page's # is taken by none, and a first ad
   }
   const first = vectors.links.find(({role}) => role === "setup").text
   for (const text of [first, first.slice("cyfr://link/".length), SETUP.slice(0, -1), "1/setup", "2/4000/setup/x"]) assert.equal(kindOf(text), "setup", text)
+})
+
+test("on a phone the page says first that the link is for a computer, and has the copy alone", async () => {
+  const ON_COMPUTER = {phone: true, go: false, computer: false, get: false}
+  for (const phone of [false, true]) {
+    const page = opened(behind(INVITES.page), {isPhone: phone})
+    for (const [id, hidden] of Object.entries(ON_COMPUTER)) assert.equal(page.at(id).hidden, hidden !== phone, id)
+    assert.equal(page.at("copy").hidden, false)
+    await page.at("copy").onclick()
+    assert.deepEqual(page.copied, [INVITES.page])
+  }
+  assert.ok(html.indexOf('id="phone"') < html.indexOf("This link opens in the CYFR app"))
+  const is = (userAgent, maxTouchPoints = 0) => isPhone({userAgent, maxTouchPoints})
+  const mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+  assert.deepEqual([is("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36", 5), is("Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)", 5), is(mac, 5)], [true, true, true])
+  assert.deepEqual([is(mac), is("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"), is("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36", 10)], [false, false, false])
 })
 
 test("a first administrator's link, a newer one and a broken one go nowhere", () => {

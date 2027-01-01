@@ -818,6 +818,7 @@ mod tests {
         let ranges = BLOCKED_V4.iter().map(|(net, _)| IpNet::V4(*net));
         let ranges = ranges.chain(BLOCKED_V6.iter().map(|(net, _)| IpNet::V6(*net)));
         let ranges = ranges.chain(PRIVATE_V4.map(IpNet::V4));
+        let ranges = ranges.chain(REACHED_V6.map(IpNet::V6));
         for range in ranges.chain([IpNet::V6(PRIVATE_V6)]) {
             assert!(named.contains(&range.network()), "{range} has no case");
         }

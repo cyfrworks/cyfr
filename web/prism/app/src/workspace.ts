@@ -70,7 +70,7 @@ const HELD_UP: Partial<Record<Home["state"], string>> = {
 export function workspace(transport: Transport): void {
   /** Empty, and there to be heard, for as long as nothing holds it up. */
   const heldUp = el("p", { class: "held-up", role: "status" });
-  const asking = el("p", { class: "asking", role: "status", hidden: "" });
+  const asking = el("div", { class: "asking", role: "status", hidden: "" });
   /** The CYFR that is open, by its tile and its name. */
   const homeTile = el("span", { class: "home-tile", "aria-hidden": "true" });
   const homeName = el("strong", { class: "home-name" }, "CYFR");
@@ -168,7 +168,7 @@ export function workspace(transport: Transport): void {
       ways();
       if (isDone) returns();
       const notice = waiting === 0 ? "CYFR has something open. Close it to go on here." : "Your CYFR is asking you something.";
-      asking.replaceChildren(notice, ...(waiting > 1 ? [el("span", { class: "waiting-count" }, ` ${waiting} cards waiting.`)] : []));
+      asking.replaceChildren(notice, ...(waiting > 1 ? [el("div", { class: "waiting-count" }, ` ${waiting} cards waiting.`)] : []));
     },
   });
   /** A browser forgets what had the keyboard on this page while the host asks. Whoever pressed a way to what is the host's own is back at that, or on the page where it is gone. */
@@ -245,7 +245,9 @@ export function workspace(transport: Transport): void {
   };
   const waits: HTMLElement = button("", () => opens(waits, kernel.cards()), { class: "host-waits", hidden: "" });
   // Where the host has no bar of its own, it has a menu of its person's CYFRs come up at the name of this one. What stands in it is the host's to know. It says of itself that it is a button and no more: WebKit calls one with a menu a list to choose from, on Linux.
-  const homes: HTMLElement = button("", () => leads(homes, "homes"), { class: "home-way" });
+  const homes: HTMLElement = button("", () => leads(homes, "homes"), { class: "home-way", "aria-describedby": "homes-too" });
+  // That menu comes for a press of the pointer or of a key alone, so an assistive program tells whoever presses by it of another way. WebKit hands on no `aria-description` on Linux.
+  const homesToo = el("p", { id: "homes-too", hidden: "" }, "The app’s own menu leads to your CYFRs too.");
   // The strip: whose CYFR it is, the threads, and the pages at its foot. In a hand its parts stand apart.
   const strip = el("div", { class: "strip" }, brand, listed, threads.element, waits, rail);
   heads();
@@ -303,7 +305,7 @@ export function workspace(transport: Transport): void {
   function heads(): void {
     const named = [homeTile, homeName];
     if (!hasBar) homes.replaceChildren(...named, symbol("down"));
-    brand.replaceChildren(hasBar ? el("div", { class: "home-way" }, ...named) : homes, status);
+    brand.replaceChildren(hasBar ? el("div", { class: "home-way" }, ...named) : homes, status, ...(hasBar ? [] : [homesToo]));
   }
 
   /** Shows the cards that wait, once it is known that the host does not show them itself. */

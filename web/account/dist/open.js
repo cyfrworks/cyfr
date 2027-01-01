@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: 7657c09ae0938754
+// Built from web/account/src by web/account/build.mjs: a75623ceb6cbeb55
 (() => {
   // build_mark.js
-  var BUILD = "7657c09ae0938754";
+  var BUILD = "a75623ceb6cbeb55";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -85,7 +85,10 @@
     invitation: "You've been invited to a CYFR",
     reaches: "Open this CYFR in the app"
   };
+  var isPhone = ({ userAgent, maxTouchPoints }) => /Android|iPhone|iPad|iPod/.test(userAgent) || userAgent.includes("Macintosh") && maxTouchPoints > 1;
   function shows(doc, env2) {
+    $(doc, "phone").hidden = !env2.isPhone;
+    for (const id of ["go", "computer", "get"]) $(doc, id).hidden = env2.isPhone;
     const text = env2.location.hash.slice(1);
     const kind = kindOf(text);
     for (const id of ["copied", "copy-error"]) say(doc, id, "");
@@ -106,6 +109,7 @@
 
   // open.js
   var env = {
+    isPhone: isPhone(navigator),
     location: window.location,
     navigate: (url) => window.location.assign(url),
     copy: (text) => navigator.clipboard.writeText(text)

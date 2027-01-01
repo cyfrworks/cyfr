@@ -13,19 +13,17 @@ use std::time::Duration;
 
 use arca::{Lane, ReserveState, StoreError, WriteTx};
 use prima::device::wire::is_name;
-use prima::digest::Digest;
 use prima::{CardId, RestoreId};
 
 use crate::authority::StandingKind;
 use crate::called::{Everybody, quoted};
 use crate::cards::FactKind;
 use crate::channels::CHANNELS;
-use crate::deck::{self, MAX_FACTS, MAX_VALUE_CHARS, Shown, ShownFact};
+use crate::deck::{self, MAX_FACTS, MAX_VALUE_CHARS, ShownFact};
 use crate::events::{self, StandingChange, StandingChanged};
 use crate::people::everyone;
 use crate::rows::{
-    AthanorRow, AthanorState, CardKind, CardRow, CardState, DeviceRow, EntryState, Kept, PersonRow,
-    StandingState,
+    AthanorRow, AthanorState, DeviceRow, EntryState, Kept, PersonRow, StandingState,
 };
 use crate::tables::RowsMut;
 use crate::{Foundation, RestoreError, Restored, entropy};
@@ -97,7 +95,8 @@ fn take_away(tx: &WriteTx<'_>, rows: &RowsMut<'_, '_>) -> Kept<u32> {
             continue;
         }
         let card = CardId::mint(tx.now().0, drawn()?);
-        deck::raise(rows, &mut checklist(card, &athanor, &groups)?)?;
+        let mut card = deck::news(card, &athanor, "restore", (TITLE, facts(&groups)))?;
+        deck::raise(rows, &mut card)?;
         checklists += 1;
     }
     Ok(checklists)
@@ -249,34 +248,6 @@ fn facts(groups: &[Group]) -> Vec<ShownFact> {
         }));
     }
     facts
-}
-
-fn checklist(id: CardId, athanor: &AthanorRow, groups: &[Group]) -> Kept<CardRow> {
-    let shown = Shown::of(TITLE.to_owned(), facts(groups));
-    let shown = serde_json::to_string(&shown).map_err(|_| StoreError::Internal)?;
-    Ok(CardRow {
-        id,
-        athanor: athanor.id,
-        kind: CardKind::RestoreChecklist,
-        asker: "restore".to_owned(),
-        number: None,
-        digest: Digest::of(shown.as_bytes()),
-        manifest: None,
-        tool: None,
-        line: None,
-        entry: None,
-        stood: None,
-        shown,
-        thread: None,
-        audience_rev: None,
-        revision: 0,
-        state: CardState::Open,
-        verdict: None,
-        deadline: None,
-        seq: 0,
-        asked_of: None,
-        answered_on: None,
-    })
 }
 
 #[cfg(test)]

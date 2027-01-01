@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: 7657c09ae0938754
+// Built from web/account/src by web/account/build.mjs: a75623ceb6cbeb55
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
@@ -9,7 +9,7 @@
   };
 
   // build_mark.js
-  var BUILD = "7657c09ae0938754";
+  var BUILD = "a75623ceb6cbeb55";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -686,6 +686,9 @@
   var KEY_BYTES2 = 32;
   var FIELDS = ["v", "attempt", "key", "expires_at"];
   var LONGEST_MS = native_sign_in_default.limits.attempt_ms + native_sign_in_default.limits.clock_ms;
+  function endsInTime(expiresAt, now) {
+    if (!(expiresAt - now <= LONGEST_MS)) refuse("ends_too_late");
+  }
   async function readRequest2(map, now) {
     if (!isObject(map)) invalid("request");
     fields(map, FIELDS, ["account", "known"]);
@@ -695,7 +698,7 @@
     check(map, "expires_at", isMs);
     if (Object.hasOwn(map, "account")) check(map, "account", isIdentifier);
     if (Object.hasOwn(map, "known")) check(map, "known", isDigest);
-    if (!(map.expires_at - now <= LONGEST_MS)) refuse("ends_too_late");
+    endsInTime(map.expires_at, now);
     return { attempt: map.attempt, device, expiresAt: map.expires_at, account: map.account, known: map.known };
   }
   var asked = ({ attempt: attempt2, device: { kid: kid2 } }) => sha256(utf8(jcs({ protocol: PROTOCOL3, attempt: attempt2, kid: kid2 })));
@@ -1776,6 +1779,7 @@
   var letInLink = (signed3) => `run.cyfr.app:/account/let-in?answer=${fragment(signed3)}`;
   var calledHome = (audience) => BY_LINK.test(audience) ? "A CYFR that you reach by its private link" : audience;
   async function letsIn(doc, env2, request) {
+    endsInTime(request.expires_at, env2.now());
     const none = noneLink({ attempt: request.challenge });
     const isOver2 = () => env2.now() >= request.expires_at;
     const ends = (section, link2) => endsAt(doc, env2, "sign", section, link2);

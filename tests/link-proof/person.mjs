@@ -12,15 +12,15 @@
 //   expect    has `who` say that they add a computer of theirs, for which the
 //             link then lets a hello of theirs through (pairing.expect).
 //   add       has `who`'s device say hello from there, and `who` let it in
-//             (pairing.settle).
+//             there, by their passkey.
 //   use       has the device say hello and ask the home something: it stands
 //             without anybody's answer.
 //   follow    has the device say hello and stay, until the home tells it of
 //             another link, which is said last.
 //   remove    has `who` remove their device (pairing.remove).
-//   told      has the device say hello, which is refused: it is told that it was
-//             removed, where, and how it comes back.
-//   readmit   has `who` let it back in (pairing.readmit).
+//   told      has the device say hello, which is told that it was removed,
+//             where, and how it comes back, and waits.
+//   back      has the device say hello and `who` let it back in there.
 //
 // Before a device says anything on its computer's way to the home, it has the
 // home show which one it is.
@@ -31,9 +31,9 @@ import { createPrivateKey } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:net";
 
-import { asksWhose, greetDevice, readmitDevice, settleDevice } from "../browser/device.mjs";
+import { asksWhose, greetDevice, letsIn } from "../browser/device.mjs";
 import { accountsIn, accountsOf, published } from "../lib/accounts.mjs";
-import { Home } from "../lib/home.mjs";
+import { Home, passkeyAnswers } from "../lib/home.mjs";
 
 const WITHIN_MS = 30_000;
 const cfg = JSON.parse(readFileSync(0, "utf8"));
@@ -93,27 +93,35 @@ async function asks(what, channel) {
 async function isTold(one) {
   const computer = await on(cfg.computer);
   try {
-    const { outcome } = greetDevice(one.device, { ...computer.options, identifier: one.account.identifier });
-    const { channel, refused } = await inTime("the removed device", outcome);
-    assert.ok(!channel, "the removed device is let in");
-    assert.match(refused?.message ?? "nothing", /This device was removed here, .*press “Let back in”/);
+    const { channel, outcome } = greetDevice(one.device, { ...computer.options, identifier: one.account.identifier });
+    const told = await inTime("the removed device", Promise.race([channel.waits, outcome.then((it) => `it does not wait: ${JSON.stringify(it.refused ?? it.code)}`)]));
+    assert.match(told, /^This device was removed here, .* Confirm with your passkey, on this device, to let it back in\.$/);
+    channel.close();
   } finally {
     computer.leaves();
   }
   return { device: one.device.kid };
 }
 
-/** Has the device say hello from its computer, `meanwhile` be done, and `then` with its channel once it stands. */
+/** Has the device say hello from its computer, `meanwhile` be done on its channel, and `then` once it stands. */
 async function saysHello(one, { meanwhile = async () => {}, then = (channel) => asks("the device", channel) } = {}) {
   const computer = await on(cfg.computer);
   try {
-    const { outcome } = greetDevice(one.device, { ...computer.options, identifier: one.account.identifier });
-    await meanwhile(one);
+    const { channel, outcome } = greetDevice(one.device, { ...computer.options, identifier: one.account.identifier });
+    await meanwhile(channel);
     return { device: one.device.kid, ...(await then(await stands("the device", outcome))) };
   } finally {
     computer.leaves();
   }
 }
+
+/** Has the device say hello and its person let it in there, where what they sign says whether they had `removed` it. */
+const comesIn = (one, removed) => saysHello(one, {
+  async meanwhile(channel) {
+    const { request } = await letsIn(channel, (request) => passkeyAnswers(one.account, request), { timeoutMs: WITHIN_MS });
+    assert.equal(request.removed ?? false, removed);
+  },
+});
 
 /** The link the home tells the device of over `channel` that `finds` holds for. */
 async function toldLink(channel, finds, within = WITHIN_MS) {
@@ -140,12 +148,7 @@ const acts = {
     assert.ok(expected?.links.app?.includes("/open#1/") && expected.links.app.endsWith(`/${cfg.computer.home_key}`), "the page is given no plain link of the home's");
     return { device: device.kid };
   },
-  add: (one) => saysHello(one, {
-    async meanwhile({ session, device }) {
-      const settled = await settleDevice(session, device, "admit", { timeoutMs: WITHIN_MS });
-      assert.equal(settled.admitted?.device, device.kid);
-    },
-  }),
+  add: (one) => comesIn(one, false),
   use: (one) => saysHello(one),
   follow: (one) => saysHello(one, {
     async then(channel) {
@@ -162,10 +165,7 @@ const acts = {
     return { device: device.kid };
   },
   told: (one) => isTold(one),
-  async readmit({ session, device }) {
-    await readmitDevice(session, device);
-    return { device: device.kid };
-  },
+  back: (one) => comesIn(one, true),
 };
 
 if (!Object.hasOwn(acts, cfg.action)) {

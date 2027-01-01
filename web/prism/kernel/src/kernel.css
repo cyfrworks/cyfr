@@ -164,7 +164,7 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 .trouble { padding: 12px 14px; border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--surface-raised); }
 .trouble .head { display: flex; align-items: center; gap: 10px; }
 .trouble .glyph { color: var(--status-bad); }
-.trouble .msg { flex: 1; min-width: 0; font-weight: var(--weight-medium); overflow-wrap: anywhere; }
+.trouble .msg { flex: 1; min-width: 0; margin: 0; font-weight: var(--weight-medium); overflow-wrap: anywhere; }
 .trouble > .code { display: block; margin-top: 6px; padding-left: 28px; font-size: 1em; }
 .trouble .goes-on { margin-top: 6px; padding-left: 28px; color: var(--ink-muted); font-size: 0.9rem; }
 .trouble details.more { margin-top: 8px; padding-left: 28px; }
@@ -240,7 +240,7 @@ details.more p { margin: 8px 0 0; overflow-wrap: anywhere; }
 .cyfr .now { flex: none; padding: 0 6px; color: var(--ink-muted); font-size: 0.87rem; font-weight: var(--weight-medium); white-space: nowrap; }
 .cyfr .stands { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; padding-left: 52px; color: var(--ink-secondary); font-size: 0.9rem; }
 /* What it says shares its line with its mark and wraps in itself, by words: what else stands there goes under it where there is no room. */
-.cyfr .stands > span:not([class]) { flex: 0 1 auto; max-width: calc(100% - 16px); }
+.cyfr .stands > :not([class]) { flex: 0 1 auto; max-width: calc(100% - 16px); }
 .cyfr .stands > .dot { margin-top: 0.42em; }
 .cyfr .stands > .spin { margin-top: 0.12em; }
 .cyfr .stands > .badge { margin-top: -1px; }

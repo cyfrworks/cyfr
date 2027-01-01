@@ -5,9 +5,10 @@
 // of theirs, and no service worker keeps it.
 
 import {isOfThisBuild, showChanged} from "./build_mark.js"
-import {shows} from "./pages/open.js"
+import {isPhone, shows} from "./pages/open.js"
 
 const env = {
+  isPhone: isPhone(navigator),
   location: window.location,
   navigate: (url) => window.location.assign(url),
   copy: (text) => navigator.clipboard.writeText(text)

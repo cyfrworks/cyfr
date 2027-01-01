@@ -65,13 +65,13 @@ use prima::locus::envelope::{MAX_ARGUMENT_VALUES, Retry};
 use prima::locus::host_api::{BoundaryRefusal, Callback};
 use prima::locus::worker::{Assignment, Token};
 use serde::ser::{Serialize, SerializeMap as _, Serializer};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use zeroize::Zeroizing;
 
 use crate::control::{Event, Meta, Writer};
 use crate::engine::{Engine, Failure};
 use crate::host::{self, Caller, Keyed, Outcome, Post, Reading, now_ms};
-use crate::imports::{Run, Ticket};
+use crate::imports::{Run, Ticket, args, object};
 use crate::recipient::Recipient;
 use crate::relay::{Relay, Unconnected};
 use crate::time::OwnTime;
@@ -258,7 +258,7 @@ impl Host {
     /// Make the host call `op` with `args`, whose strings (a token, a
     /// guest's output or content) are cleared once the call has ended: one
     /// of the runner's own, which takes none of its run's permits.
-    pub async fn call(&self, op: Callback, args: Map<String, Value>) -> Outcome {
+    pub async fn call(&self, op: Callback, args: Json) -> Outcome {
         self.record(op, &written(op, args)).await
     }
 
@@ -283,7 +283,7 @@ impl Host {
     pub async fn post(
         &self,
         op: Callback,
-        args: Map<String, Value>,
+        args: Json,
         ticket: &Ticket,
     ) -> (Outcome, crate::imports::Opening) {
         self.post_written(op, &written(op, args), ticket).await
@@ -304,7 +304,7 @@ impl Host {
     pub async fn post_batch(
         &self,
         op: Callback,
-        args: Map<String, Value>,
+        args: Json,
         tickets: Vec<Ticket>,
     ) -> (Outcome, crate::imports::Opening) {
         self.ticketed(op, &written(op, args), tickets).await
@@ -449,10 +449,10 @@ impl Host {
             .clone();
         let fetches = self.relay.in_doubt(self.attempt()).await;
         let post = |op: &str, key: String| {
-            Value::Object(args([
+            object([
                 ("key", Value::String(key)),
                 ("op", Value::String(op.to_owned())),
-            ]))
+            ])
         };
         Value::Array(
             calls
@@ -1054,14 +1054,14 @@ impl End {
             end => end,
         };
         let text = |text: &str| Value::String(text.to_owned());
-        let mut outcome = args([
+        let mut outcome = vec![
             ("attempt", text(attempt)),
             ("execution_id", text(execution_id)),
             ("fence", Value::from(fence)),
             ("uncertain", uncertain.clone()),
-        ]);
+        ];
         let mut output = None;
-        outcome.extend(args(match end {
+        outcome.extend(match end {
             End::Completed(document) => {
                 output = Some(document);
                 vec![("status", text("completed"))]
@@ -1079,15 +1079,18 @@ impl End {
                 ("error", Value::String(sentence)),
                 ("abandoned", Value::Bool(true)),
             ],
-        }));
-        Closing { outcome, output }
+        });
+        Closing {
+            outcome: args(outcome),
+            output,
+        }
     }
 }
 
 /// An attempt's outcome as its close says it, with the output it completed
 /// with.
 pub struct Closing {
-    outcome: Map<String, Value>,
+    outcome: Json,
     output: Option<Document>,
 }
 
@@ -1095,7 +1098,7 @@ impl Serialize for Closing {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let output = self.output.iter().map(|output| ("output", output));
         let mut members = serializer.serialize_map(None)?;
-        for (name, value) in &self.outcome {
+        for (name, value) in self.outcome.value().as_object().into_iter().flatten() {
             members.serialize_entry(name, value)?;
         }
         for (name, output) in output {
@@ -1105,11 +1108,10 @@ impl Serialize for Closing {
     }
 }
 
-/// The body of the call `op` with `args`, whose strings are cleared as they
-/// are let go of here: a call that waits holds its body alone.
-fn written(op: Callback, args: Map<String, Value>) -> Zeroizing<String> {
-    let args = Json::from_value(Value::Object(args));
-    request_body(op.name(), args.value())
+/// The body of the call `op` with `args`, which are let go of here, and
+/// cleared: a call that waits holds its body alone.
+pub(crate) fn written(op: Callback, args: Json) -> Zeroizing<String> {
+    request_body(op.name(), &args)
 }
 
 // Close the attempt with `end`, and what it cannot know the effect of.
@@ -1119,11 +1121,6 @@ async fn record(host: &Host, end: End, uncertain: &Value) -> Outcome {
     let body = request_body(op.name(), &BTreeMap::from([("outcome", &outcome)]));
     drop(outcome);
     host.record(op, &body).await
-}
-
-/// The JSON object `members` as host call args.
-fn args(members: impl IntoIterator<Item = (&'static str, Value)>) -> Map<String, Value> {
-    crate::imports::args(members)
 }
 
 /// What a renewal leaves of a lease held until `until`.

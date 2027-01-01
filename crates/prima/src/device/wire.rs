@@ -10,10 +10,10 @@
 //!
 //! A device the home does not know yet opens with `Hello`, is answered
 //! `SignInRequest`, answers that (`hello`), and is `Admitted` with its first
-//! certificate and the home's key, or `Refused`. One whose person has to answer
-//! for it `Waits` before either, and may ask there for what a passkey of theirs
-//! lets it in by (`LetIn`, `LetInRequest`, `LetInAnswer`). One that has a certificate opens with `Connect`
-//! and proves its key. Whatever it opens with says how far it reads, and it signs
+//! certificate and the home's key, or `Refused`. One whose person has to let
+//! it in `Waits` before either, and asks what a passkey of theirs signs for that
+//! (`LetIn`, `LetInRequest`, `LetInAnswer`). One that has a certificate opens
+//! with `Connect` and proves its key. Whatever it opens with says how far it reads, and it signs
 //! that too: a home that speaks nothing any more that it reads closes the
 //! channel (`Close::TooOld`).
 //!
@@ -477,9 +477,9 @@ pub enum FromHome {
     /// is another device's is not, and stays that one's: the device draws itself
     /// another and says that.
     Listed(bool),
-    /// The device proved its key and waits for its person, who lets it in from
-    /// another place of theirs, or here by a passkey (`FromDevice::LetIn`). The
-    /// message is what it shows them meanwhile: where else they answer for it.
+    /// The device proved its key and waits for its person, who lets it in there
+    /// by a passkey (`FromDevice::LetIn`). The message is what it shows them
+    /// meanwhile: why it is not in, and what lets it in.
     Waits(String),
     /// Why a hello or its answer let nobody in. The channel closes on it.
     Refused {

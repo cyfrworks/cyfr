@@ -15,6 +15,7 @@ use prima::device::whose::{Answer, Question};
 use prima::device::wire::{Admission, Close, FromDevice, FromHome, Intent, Ways, retry_after_s};
 use prima::digest::Digest;
 use prima::identity::grammar::Home as Address;
+use prima::identity::sign_in::Request;
 use prima::json::{self, Members};
 use prima::link::PeerKey;
 use prima::secret::Secret;
@@ -162,6 +163,30 @@ impl Device {
         assert_eq!(request.audience.as_str(), self.home);
         let answer = self.account.device_answers(&request, self.peer);
         self.says(FromDevice::SignInAnswer(Box::new(answer))).await;
+    }
+
+    /// What it is told that it waits for.
+    async fn waits(&mut self) -> String {
+        match self.hears().await {
+            FromHome::Waits(said) => said,
+            _ => panic!("it is told that it waits"),
+        }
+    }
+
+    /// What its person is to sign, that it is let in.
+    async fn asks_to_be_let_in(&mut self) -> Request {
+        self.says(FromDevice::LetIn).await;
+        match self.hears().await {
+            FromHome::LetInRequest(request) => *request,
+            _ => panic!("it is told what they sign"),
+        }
+    }
+
+    /// Its person signs that, with their passkey.
+    async fn confirmed(&mut self) {
+        let asked = self.asks_to_be_let_in().await;
+        let answer = Box::new(self.account.passkey_answers(&asked));
+        self.says(FromDevice::LetInAnswer(answer)).await;
     }
 
     /// The certificate it is let in with.
@@ -333,20 +358,16 @@ async fn a_first_device_sets_the_home_up_and_unlocks_the_browser_beside_it() {
 }
 
 #[tokio::test]
-async fn a_device_of_someone_the_home_knows_waits_on_its_channel_until_they_answer() {
+async fn a_device_of_someone_the_home_knows_waits_on_its_channel_until_they_sign_there() {
     let house = House::new();
     let cookie = house.alice().await;
     let mut device = Device::opens(&house, alice()).await;
     device.signs_in(None).await;
-    // It is told where they answer, and then nothing until they do.
-    let FromHome::Waits(said) = device.hears().await else {
-        panic!("it is told that it waits")
-    };
-    assert!(said.contains("under Security"));
+    // It is told what lets it in, and then nothing until it asks.
+    let said = device.waits().await;
+    assert!(said.starts_with("This device is new here. Confirm with your passkey"));
     device.socket.hears_nothing().await;
-    let admit = json!({ "device": alice().device_kid(), "verdict": "admit" });
-    let settled = house.calls(&cookie, "pairing.settle", &admit).await;
-    assert_eq!(settled.status, 200, "{settled:?}");
+    device.confirmed().await;
     let (client, certificate) = device.admitted().await;
 
     // On another channel it connects under that certificate. What it asks
@@ -412,13 +433,61 @@ async fn a_device_that_waits_through_the_link_waits_on_once_nobody_new_may_come(
     let code = house.invites(&cookie).await;
     let mut device = Device::opens_through(&house, alice(), peer(2)).await;
     device.signs_in(None).await;
-    assert!(matches!(device.hears().await, FromHome::Waits(_)));
+    device.waits().await;
     house.joins_by(&code, &carol()).await;
     device.socket.hears_nothing().await;
-    let admit = json!({ "device": alice().device_kid(), "verdict": "admit" });
-    let settled = house.calls(&cookie, "pairing.settle", &admit).await;
-    assert_eq!(settled.status, 200, "{settled:?}");
+    device.confirmed().await;
     device.admitted().await;
+}
+
+/// A device that waits says two things and nothing else. Its person may refuse it
+/// meanwhile from elsewhere: it is told that, and waits on. What was signed on one
+/// channel lets it in on the next, and an answer to what it asked before does not.
+#[tokio::test]
+async fn a_device_that_waits_is_told_as_it_is_refused_and_is_let_in_by_the_last_it_asked() {
+    let house = House::new();
+    let cookie = house.alice().await;
+    let renew = FromDevice::Renew {
+        client_id: client_of(&alice()),
+        certificate: None,
+        reads: READS,
+    };
+    for other in [FromDevice::Capabilities(Vec::new()), renew] {
+        let mut device = Device::opens(&house, alice()).await;
+        device.signs_in(None).await;
+        device.waits().await;
+        device.says(other).await;
+        assert_eq!(device.closes().await, Close::Unproven.code());
+    }
+
+    let mut device = Device::opens(&house, alice()).await;
+    device.signs_in(None).await;
+    device.waits().await;
+    let first = device.asks_to_be_let_in().await;
+    let refuse = json!({ "device": alice().device_kid() });
+    let refused = house.calls(&cookie, "pairing.refuse", &refuse).await;
+    assert_eq!(refused.status, 200, "{refused:?}");
+    let told = device.waits().await;
+    assert!(told.starts_with("This device was removed here"), "{told}");
+    let last = device.asks_to_be_let_in().await;
+    assert_ne!(first.challenge, last.challenge);
+    drop(device);
+
+    for (asked, is_last) in [(first, false), (last, true)] {
+        let mut device = Device::opens(&house, alice()).await;
+        device.signs_in(None).await;
+        assert_eq!(device.waits().await, told);
+        let answer = Box::new(alice().passkey_answers(&asked));
+        device.says(FromDevice::LetInAnswer(answer)).await;
+        if is_last {
+            device.admitted().await;
+        } else {
+            let FromHome::Refused { message, .. } = device.hears().await else {
+                panic!("it asked again since")
+            };
+            assert!(message.ends_with("Confirm with your passkey once more."));
+        }
+    }
 }
 
 #[tokio::test]
@@ -600,17 +669,15 @@ async fn a_first_device_connects_on_the_channel_that_let_it_in() {
 #[tokio::test]
 async fn a_device_with_a_new_key_is_a_new_device_whatever_it_was_called() {
     let house = House::new();
-    let cookie = house.alice().await;
-    let lets_in = async |account: &Account, device: &mut Device| {
-        assert!(matches!(device.hears().await, FromHome::Waits(_)));
-        let admit = json!({ "device": account.device_kid(), "verdict": "admit" });
-        let settled = house.calls(&cookie, "pairing.settle", &admit).await;
-        assert_eq!(settled.status, 200, "{settled:?}");
+    house.alice().await;
+    let lets_in = async |device: &mut Device| {
+        device.waits().await;
+        device.confirmed().await;
         device.admitted().await.0
     };
     let mut device = Device::opens(&house, alice()).await;
     device.signs_in(None).await;
-    let before = lets_in(&alice(), &mut device).await;
+    let before = lets_in(&mut device).await;
 
     // Its account lists both, as after its person signed in there anew.
     let anew = alice().at_device(2).with_its_device("alice-recovery");
@@ -631,7 +698,7 @@ async fn a_device_with_a_new_key_is_a_new_device_whatever_it_was_called() {
 
     let mut device = Device::opens(&house, anew.clone()).await;
     device.signs_in(None).await;
-    let now = lets_in(&anew, &mut device).await;
+    let now = lets_in(&mut device).await;
     assert_ne!(now, before);
     assert_eq!(now, client_of(&anew));
 }

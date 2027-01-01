@@ -272,7 +272,7 @@ impl Homes {
         let named = |which: &dyn Fn(Option<&Version>) -> bool| {
             let homes = self.homes.iter();
             let which = homes.filter(|it| which(it.sync.home_release()));
-            which.map(|it| it.name.clone()).collect()
+            which.map(|it| self.told_apart(it)).collect()
         };
         UpdatePage::Asks {
             this: self.release.to_string(),

@@ -81,7 +81,8 @@
 #   GET  /open                         with --pages DIR, the page that a
 #                                      CYFR's private link is sent as
 #                                      (open.html), under cyfr.run's headers
-#                                      for it: no referrer, kept nowhere, and
+#                                      for it: no referrer, kept nowhere, out of
+#                                      the hands of a page that opened it, and
 #                                      a CSP that lets it load its one script
 #                                      and the stylesheet and talk to nobody
 # A signed request carries no directory, so, as the real registry reads
@@ -312,6 +313,7 @@ class StandIn:
         return 200, body, content_type, {
             "Referrer-Policy": "no-referrer",
             "Cache-Control": "no-store",
+            "Cross-Origin-Opener-Policy": "same-origin",
             "Content-Security-Policy":
                 "default-src 'none'; script-src %s/account/open.js; style-src %s/account/account.css; "
                 "base-uri 'none'; form-action 'none'; frame-ancestors 'none'" % (self.origin, self.origin),

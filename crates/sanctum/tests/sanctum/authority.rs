@@ -362,8 +362,8 @@ fn legal(card: Card, surface: Surface, allows_once: bool) -> &'static [Verdict] 
         (Card::Line | Card::LineOnce | Card::LineSecret | Card::Ask, Surface::Channel) => &[Deny],
         (Card::FreshConfirmation, Surface::Kernel) => &[Cancel, Sign],
         (Card::FreshConfirmation, Surface::Channel) => &[Cancel],
-        (Card::RestoreChecklist, Surface::Kernel) => &[Dismiss],
-        (Card::RestoreChecklist, Surface::Channel) => &[],
+        (Card::News, Surface::Kernel) => &[Dismiss],
+        (Card::News, Surface::Channel) => &[],
     }
 }
 
@@ -604,7 +604,7 @@ fn a_line_is_asked_on_its_card() {
             Card::Line | Card::LineOnce | Card::LineSecret => CardKind::Line,
             Card::Ask => CardKind::Ask,
             Card::FreshConfirmation => CardKind::FreshConfirmation,
-            Card::RestoreChecklist => CardKind::RestoreChecklist,
+            Card::News => CardKind::News,
         };
         assert_eq!(shown_as(card), shown, "{card:?}");
         // Who raises each: a line is asked by whoever makes the guarded
@@ -614,7 +614,7 @@ fn a_line_is_asked_on_its_card() {
             Card::Line => &["aqua", "canvas", "compendium", "opus"],
             Card::LineOnce => &["compendium", "opus"],
             Card::LineSecret | Card::Ask => &["opus"],
-            Card::FreshConfirmation | Card::RestoreChecklist => &["sanctum"],
+            Card::FreshConfirmation | Card::News => &["sanctum"],
         };
         let rows = rows("cards");
         let row = rows.iter().find(|row| row["card"] == word_of(card));
@@ -665,7 +665,7 @@ fn reads_alone(name: &str) -> bool {
 /// whether the kernel alone sends it.
 #[test]
 fn what_is_signed_for_is_signed_for_under_its_row() {
-    let table: [(Fresh, &[(&str, bool)]); 14] = [
+    let table: [(Fresh, &[(&str, bool)]); 13] = [
         (
             Fresh::ChannelPairing,
             &[("channel.create", true), ("channel.pair", true)],
@@ -680,7 +680,6 @@ fn what_is_signed_for_is_signed_for_under_its_row() {
             &[("share.audience", true), ("share.create", true)],
         ),
         (Fresh::DiskRemoval, &[("athanor.erase", false)]),
-        (Fresh::PairingReadmission, &[("pairing.readmit", true)]),
         (Fresh::PairingRevocation, &[("pairing.remove", false)]),
         (Fresh::PlatformAdminMarking, &[("door.promote", false)]),
         (
@@ -754,14 +753,12 @@ fn what_is_signed_for_is_signed_for_under_its_row() {
         "share.create",
         "share.audience",
         "invitation.create",
-        "pairing.settle",
+        "pairing.refuse",
         "session.unlock",
         "channel.pair",
         "channel.update",
         "channel.create",
         "pairing.pair",
-        "pairing.readmit",
-        "pairing.readmit_device",
     ] {
         assert!(is_kernels(name), "{name}");
     }
@@ -898,7 +895,7 @@ fn a_state_moves_only_as_its_machine_says() {
 /// is made here as well.
 #[test]
 fn every_operation_of_sanctums_declares_who_may_call_it() {
-    let roster: [(&str, &str); 56] = [
+    let roster: [(&str, &str); 55] = [
         (
             "athanor.erase",
             "person home destructive external fresh reduces",
@@ -929,16 +926,12 @@ fn every_operation_of_sanctums_declares_who_may_call_it() {
         ("invitation.revoke", "person home write external reduces"),
         ("pairing.expect", "person athanor write external kernel"),
         (
-            "pairing.readmit",
-            "person athanor write external kernel fresh",
+            "pairing.refuse",
+            "person athanor write external kernel reduces",
         ),
         (
             "pairing.remove",
             "person athanor write external fresh reduces",
-        ),
-        (
-            "pairing.settle",
-            "person athanor write external kernel by_arguments",
         ),
         ("pairing.waiting", "person athanor read external"),
         (
@@ -1077,6 +1070,7 @@ fn a_card_of_nothing_but_control_characters_fits_a_frame() {
         asked_at: Some(9_007_199_254_740_991),
         card: prima::CardId::mint(u64::MAX >> 16, [0xff; 10]),
         deadline: Some(9_007_199_254_740_991),
+        device: Some(text(71)),
         facts: (0..32).map(|_| fact()).collect(),
         kind: CardKind::FreshConfirmation,
         line: Some(CardLine::Credential),
