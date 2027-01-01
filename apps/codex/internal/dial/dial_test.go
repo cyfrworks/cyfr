@@ -979,7 +979,10 @@ func TestWhichRelaysTheAppGoesTo(t *testing.T) {
 		"by its name alone":              {func(n *node) { n.IPv4, n.IPv6 = "", "" }, true},
 		"at another port":                {func(n *node) { n.DERPPort = 8443 }, true},
 		"on a network of one's own":      {func(n *node) { n.IPv4, n.IPv6 = "10.1.2.3", "none" }, true},
-		"there and elsewhere":            {func(n *node) { n.IPv4 = "10.1.2.3" }, false},
+		"there and elsewhere":            {func(n *node) { n.IPv4, n.IPv6 = "10.1.2.3", "2606:4700::1111" }, false},
+		"elsewhere at both":              {func(n *node) { n.IPv4, n.IPv6 = "1.1.1.1", "2606:4700::1111" }, true},
+		"there, mapped":                  {func(n *node) { n.IPv4, n.IPv6 = "10.1.2.3", "::ffff:10.1.2.3" }, false},
+		"by IPv6 where IPv4 goes":        {func(n *node) { n.IPv4, n.IPv6 = "fd00::5", "none" }, false},
 		"without a check":                {func(n *node) { n.InsecureForTests = true }, false},
 		"checked by another name":        {func(n *node) { n.CertName = "other.example" }, false},
 		"checked by a certificate alone": {func(n *node) { n.CertName = "sha256-raw:" + strings.Repeat("ab", 32) }, false},
@@ -1020,34 +1023,62 @@ func TestWhichRelaysTheAppGoesTo(t *testing.T) {
 	}
 }
 
-// A link that says a private address names that one relay and no other. Whoever
-// wrote one with a relay of their own beside it would learn by when that is
-// asked what there is in the reader's network.
+// A link that says an address which is not public names that one relay, and
+// nothing public beside it. Whoever wrote one with a relay of their own besides
+// would learn by when that is asked what there is in the reader's network, where
+// an address kept for documentation may be in use as well.
 func TestALinkIntoAPrivateNetworkNamesOneRelay(t *testing.T) {
-	first := &tailcfg.DERPNode{Name: "a", RegionID: 1, HostName: "printer.example", IPv4: "192.168.1.1", IPv6: "none", DERPPort: 22, STUNPort: 161}
-	for name, row := range map[string]struct {
-		second *tailcfg.DERPNode
-		goes   int
-	}{
-		"by itself":                  {nil, 1},
-		"and its writer's":           {&tailcfg.DERPNode{Name: "b", RegionID: 1, HostName: "relay.example"}, 0},
-		"and its writer's, by where": {&tailcfg.DERPNode{Name: "b", RegionID: 1, HostName: "relay.example", IPv4: "192.0.2.1", IPv6: "none"}, 0},
-		"and another there":          {&tailcfg.DERPNode{Name: "b", RegionID: 1, HostName: "other.example", IPv4: "192.168.1.2", IPv6: "none"}, 0},
-	} {
-		orders := [][]*tailcfg.DERPNode{{first}}
-		if row.second != nil {
-			orders = [][]*tailcfg.DERPNode{{first, row.second}, {row.second, first}}
+	type node = tailcfg.DERPNode
+	goes := func(nodes ...node) ([]relay, error) {
+		region := &tailcfg.DERPRegion{RegionID: 1}
+		for i, it := range nodes {
+			it.Name, it.RegionID = fmt.Sprint("1", i), 1
+			region.Nodes = append(region.Nodes, &it)
 		}
-		for _, nodes := range orders {
-			ci := tailcat.ConnInfo{ServerPublic: tailcat.NodePublic{NodePublic: key.NewNode().Public()}, PresharedKey: tailcat.NewPresharedKey(), Region: []*tailcfg.DERPRegion{{RegionID: 1, Nodes: nodes}}}
-			l, err := link.ParseLink(link.Link{Port: port, Tailcat: ci.Addr(), Home: link.HomeKey{7}}.String())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if relays, err := relaysOf(l); len(relays) != row.goes || (err == nil) != (row.goes > 0) || err != nil && !errors.Is(err, ErrRelay) {
-				t.Errorf("%s: the app goes to %+v, %v", name, relays, err)
+		ci := tailcat.ConnInfo{ServerPublic: tailcat.NodePublic{NodePublic: key.NewNode().Public()}, PresharedKey: tailcat.NewPresharedKey(), Region: []*tailcfg.DERPRegion{region}}
+		l, err := link.ParseLink(link.Link{Port: port, Tailcat: ci.Addr(), Home: link.HomeKey{7}}.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return relaysOf(l)
+	}
+	there := map[string]node{
+		"a private one":          {HostName: "printer.example", IPv4: "192.168.1.1", IPv6: "none", DERPPort: 22, STUNPort: 161},
+		"one of a provider's":    {HostName: "printer.example", IPv4: "100.64.1.5"},
+		"one by IPv6":            {HostName: "printer.example", IPv6: "fd00::1"},
+		"one in a NAT64 address": {HostName: "printer.example", IPv6: "64:ff9b::c0a8:101"},
+		"one in a 6to4 address":  {HostName: "printer.example", IPv6: "2002:c0a8:101::1"},
+		"one in an ISATAP one":   {HostName: "printer.example", IPv6: "2001:470:1:2:0:5efe:c0a8:101"},
+		"one for documentation":  {HostName: "printer.example", IPv4: "192.0.2.10", DERPPort: 22},
+		"one of those by IPv6":   {HostName: "printer.example", IPv6: "2001:db8::10"},
+		"two for documentation":  {HostName: "printer.example", IPv4: "192.0.2.10", IPv6: "2001:db8::10"},
+	}
+	for name, it := range there {
+		if relays, err := goes(it); err != nil || len(relays) != 1 {
+			t.Errorf("%s by itself: the app goes to %+v, %v", name, relays, err)
+		}
+		both := it
+		if both.IPv4 == "" {
+			both.IPv4 = "8.8.4.4"
+		} else {
+			both.IPv6 = "2606:4700::1111"
+		}
+		for what, nodes := range map[string][]node{
+			"its writer's relay":             {it, {HostName: "relay.example"}},
+			"its writer's first":             {{HostName: "relay.example"}, it},
+			"its writer's, by where that is": {it, {HostName: "relay.example", IPv4: "8.8.4.4", IPv6: "none"}},
+			"another there":                  {it, {HostName: "other.example", IPv4: "192.168.1.2", IPv6: "none"}},
+			"itself at another port":         {it, {HostName: it.HostName, IPv4: it.IPv4, IPv6: it.IPv6, DERPPort: 8443}},
+			"a public address of its own":    {both},
+		} {
+			if relays, err := goes(nodes...); !errors.Is(err, ErrRelay) {
+				t.Errorf("%s and %s: the app goes to %+v, %v", name, what, relays, err)
 			}
 		}
+	}
+	// Of Tailscale's each region may have several.
+	if relays, err := goes(node{HostName: "a.example", IPv4: "1.1.1.1", IPv6: "2606:4700::1111"}, node{HostName: "b.example", IPv4: "8.8.4.4"}); err != nil || len(relays) != 2 {
+		t.Errorf("two that are public: the app goes to %+v, %v", relays, err)
 	}
 }
 
