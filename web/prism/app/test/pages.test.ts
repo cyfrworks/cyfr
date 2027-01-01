@@ -1540,7 +1540,7 @@ test("a feed that brings nothing new says so in its row, since when and why, and
   const since = `Nothing new since ${when(1_000)}: `;
   for (const [came_to, pill, why] of [
     // Nobody watches a run of a feed: it ended as it asked, and an answer that comes later is in time for the next.
-    ["lapsed", "Waits for you", "its last run asked you something, and what you always allow holds for its next one."],
+    ["lapsed", "Asked you last time", "its last run asked you something, and what you always allow holds for its next one."],
     ["failed", "Not working", "its last run failed."],
     ["unfit", "Not working", "what it returned is not what “Holds to” takes."],
     ["gone", "Not working", "how its last run ended is not kept any more."],
@@ -1552,6 +1552,29 @@ test("a feed that brings nothing new says so in its row, since when and why, and
   assert.equal((await says({ last: { at: 2_000, came_to: "unstarted" }, kept_at: undefined })).why, "Nothing from it yet: its last run could not begin.");
   // One that is paused is that, whatever its last run came to.
   assert.deepEqual([(await says({ state: "paused", last: last("lapsed") })).pill, (await says({ state: "paused", last: last("lapsed") })).why], ["Paused", undefined]);
+});
+
+test("what a feed returned before it was changed on another screen is not shown any more, and all else stays", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const feed: Json = { feed: STD, name: "weather", revision: 7, state: "active", label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", every_minutes: 15, kept_at: 1_000, last: { at: 900, run: RUN, came_to: "kept" } };
+  const { made, kernel } = await automated({ feed });
+  const values = () => made.classed("feed-values")[0]?.textContent ?? "";
+  kernel.says("feed.values", { feed: STD, name: "weather", label: "Weather", revision: 1, at: 1_000, result: { value: "Oslo" } }, 1);
+  assert.match(values(), /Oslo/);
+  // Another page changes the city. No new value comes because the new run fails.
+  Object.assign(feed, { revision: 8, label: "London", last: { at: 2_000, run: RUN, came_to: "failed" } });
+  delete feed["kept_at"];
+  kernel.says("runs.changes", { item: { refresh: false } }, 1);
+  at.mock.timers.tick(1_000);
+  for (let turn = 0; turn < 5; turn++) await turns();
+  assert.match(rowOf(made, "London").textContent, /Nothing from it yet/);
+  assert.doesNotMatch(values(), /Oslo/);
+  // Of one that stands as it did nothing is read anew.
+  kernel.says("feed.values", { feed: STD, name: "weather", label: "London", revision: 2, at: 3_000, result: { value: "Fog" } }, 1);
+  kernel.says("runs.changes", { item: { refresh: false } }, 2);
+  at.mock.timers.tick(1_000);
+  for (let turn = 0; turn < 5; turn++) await turns();
+  assert.match(values(), /Fog/);
 });
 
 test("the row of a feed follows its runs while the page is open", async (at) => {

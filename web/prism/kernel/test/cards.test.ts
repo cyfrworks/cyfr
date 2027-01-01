@@ -106,7 +106,7 @@ function layered(...malformedCalls: string[]) {
     isAgain: ({ card }) => confirmations.isAgain(card),
     isFilled: ({ card }) => confirmations.isFilled(card),
     own: ({ card }) => confirmations.holds(card),
-    answered: ({ card }) => confirmations.answers(card),
+    signed: ({ card }) => confirmations.settles(card),
     over: (card) => void over.push(howEnded(card).join(" ")),
     shown() {},
     later: (count, until) => void asides.push([count, until]),
@@ -1690,5 +1690,53 @@ test("a deadline that is no time there is says none, in a card and of one that w
     button("Later").click();
     assert.deepEqual(asides.at(-1), [1, undefined]);
     layer.clear(true);
+  }
+});
+
+test("a card whose answer here the home refused is said to be too late once its time is over", async () => {
+  const { layer, over, button, home, wait, dialog } = layered();
+  layer.take(ask);
+  wait(GUARD_MS);
+  button("Deny").click();
+  const call = home.sent.at(-1) as Json;
+  assert.equal(call.op, "system.settle");
+  home.say({ t: "ret", id: call.id, refusal: { class: "unavailable", reason: "busy", message: "Not now.", stage: "handler" } });
+  await settle();
+  assert.equal(dialog.open, true);
+  assert.match(dialog.textContent, /Not now/);
+  layer.take({ ...ask, revision: 2, state: "expired", verdicts: [] });
+  assert.equal(dialog.open, false);
+  assert.match(over.join(" "), /Too late to answer/);
+});
+
+test("what a card came to is what the home recorded, said once it has answered the press that was made here", async () => {
+  const { layer, over, button, home, wait, dialog } = layered();
+  layer.take(ask);
+  wait(GUARD_MS);
+  button("Deny").click();
+  const call = home.sent.at(-1) as Json;
+  assert.equal(call.args.verdict, "deny");
+  layer.take({ ...ask, revision: 2, state: "settled", verdict: "allow_once", verdicts: [], answered_on: { kind: "device", name: "Kitchen" } });
+  home.say({ t: "ret", id: call.id, refusal: { class: "conflict", reason: "card_settled", message: "This card was already answered: Allow once.", stage: "handler" } });
+  await settle();
+  assert.equal(dialog.open, false);
+  assert.match(over.join(" "), /Kitchen/);
+});
+
+test("nothing is said of how a card ended that was ended by the answer here, in whatever order the home says so", async () => {
+  const taken = { ok: { settled: { card: ask.card } } };
+  const lost = { refusal: { class: "unavailable", reason: "out_of_reach", message: "Your CYFR is out of reach.", stage: "surface" } };
+  for (const [order, answer] of [["first", taken], ["last", taken], ["last", lost]] as const) {
+    const { layer, over, button, home, wait } = layered();
+    layer.take(ask);
+    wait(GUARD_MS);
+    button("Deny").click();
+    const { id } = home.sent.at(-1) as Json;
+    const ends = () => void layer.take({ ...ask, revision: 2, state: "settled", verdict: "deny", verdicts: [], answered_on: { kind: "browser", name: "home.example" } });
+    if (order === "last") ends();
+    home.say({ t: "ret", id, ...answer });
+    await settle();
+    if (order === "first") ends();
+    assert.deepEqual(over, [], `${order}, ${Object.keys(answer)}`);
   }
 });

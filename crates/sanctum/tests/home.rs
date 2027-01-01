@@ -2145,7 +2145,7 @@ async fn a_line_is_asked_once_and_answered_by_its_person() {
         (later.class, later.reason.as_str()),
         (Class::Conflict, "card_settled")
     );
-    assert!(later.message.contains("allow_once"), "{later}");
+    assert!(later.message.contains("Allow once"), "{later}");
     // Allowed, once.
     assert!(matches!(home.checks(line(1)).await, Checked::Allowed(_)));
     assert_eq!(refused(home.checks(line(1)).await), "line_denied");
