@@ -54,7 +54,14 @@ async fn a_home_tells_its_own_user_where_it_is_at_and_what_goes_on() {
         domains.effect("call", Box::pin(std::future::pending()));
     }
     let view = Arc::new(View::new(opening.store.clone(), root.clone()));
-    let sanctum = AllowGate::default().sanctum(Parts::default());
+    let ways = sanctum::Opened {
+        app: true,
+        ..sanctum::Opened::default()
+    };
+    let sanctum = AllowGate::default().sanctum(Parts {
+        ways,
+        ..Parts::default()
+    });
     let socket = Socket::bind(&at).ok().unwrap();
     let mode = std::fs::metadata(&at).unwrap();
     assert_eq!(mode.permissions().mode() & 0o777, 0o600);
@@ -79,6 +86,11 @@ async fn a_home_tells_its_own_user_where_it_is_at_and_what_goes_on() {
     // The link lets whoever has it reach the home: it is told by itself, for
     // as long as there is one, and in nothing else.
     assert_eq!(asked(&at, b"link-text\n").await, no_link);
+    let refused = json!({ "refused": "the home has no link that could lead there" });
+    assert_eq!(
+        asked(&at, b"link-moves tcGFwWp\n").await,
+        refused.to_string()
+    );
     let port = std::num::NonZeroU16::new(4000).unwrap();
     let channel = sanctum.link();
     let channel = channel.channel_open(port, "tcpGFwW").await.unwrap();
@@ -91,6 +103,13 @@ async fn a_home_tells_its_own_user_where_it_is_at_and_what_goes_on() {
     for what in [&b"roster\n"[..], b"dump\n"] {
         assert!(!asked(&at, what).await.contains("cyfr://"));
     }
+    // Whom a computer could be of is said where nobody is named, and how many
+    // were told where the link is about to lead.
+    let here = json!({ "here": [] }).to_string();
+    assert_eq!(asked(&at, b"expect \n").await, here);
+    assert_eq!(asked(&at, b"expect alice\n").await, here);
+    let moved = json!({ "told": 0, "later": 0, "by_hand": 0 }).to_string();
+    assert_eq!(asked(&at, b"link-moves tcGFwWp\n").await, moved);
     drop(channel);
     assert_eq!(asked(&at, b"link-text\n").await, no_link);
     // One that says nothing keeps the next waiting for so long, and no longer.

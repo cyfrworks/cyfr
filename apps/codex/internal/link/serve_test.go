@@ -134,6 +134,19 @@ func TestServiceAdmitsListedKeysAlone(t *testing.T) {
 	for _, m := range r.ep.raw {
 		strict(t, m)
 	}
+	// Whoever has the link of a CYFR reckons its next one by the key it is about
+	// to have, and that is the one it then gives.
+	other, err := Mint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := l.Moved(other)
+	if err != nil || string(before) == address {
+		t.Fatalf("with another key the tunnel is at %q, %v", before, err)
+	}
+	if now, err := (Link{Tailcat: before}).Moved(r.keyText); err != nil || string(now) != address {
+		t.Errorf("with this key it is reckoned at %q, %v, and is at %q", now, err, address)
+	}
 	private, psk, _ := ParseKey(r.keyText)
 	logs := r.logs.String()
 	if logs == "" {

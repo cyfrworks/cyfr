@@ -312,6 +312,11 @@ impl PlainLink {
         &self.home_key
     }
 
+    /// The same home's, once its tunnel is at `address`.
+    pub fn moved(&self, address: &str) -> Option<Self> {
+        Self::of(self.port, address, self.home_key)
+    }
+
     /// The address the home has by it.
     pub fn home(&self) -> String {
         private_address(&self.home_key, self.port)

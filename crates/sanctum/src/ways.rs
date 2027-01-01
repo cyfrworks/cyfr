@@ -71,8 +71,9 @@ impl Core {
             app,
         } = self.ways.opened();
         let link = || {
-            let brought = self.link.link();
-            brought.or_else(|| last.and_then(|last| last.link.clone()))
+            self.link
+                .to_tell()
+                .or_else(|| last.and_then(|last| last.link.clone()))
         };
         let addresses = [browser, network].into_iter().flatten().cloned();
         (addresses.collect(), app.then(link).flatten())

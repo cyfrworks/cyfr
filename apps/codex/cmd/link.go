@@ -6,12 +6,14 @@ package cmd
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -20,31 +22,44 @@ import (
 	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/qr"
 	"github.com/spf13/cobra"
+	"github.com/tailscale/tailcat"
 	"golang.org/x/term"
 )
 
 var accessLinkCmd = &cobra.Command{
-	Use:         "link <on|off|show|rotate>",
+	Use:         "link <on|off|show|rotate|expect [name]>",
 	Annotations: map[string]string{startsAnnotation: "yes"},
-	Short:       "Turn on or off CYFR's link, the way in through a relay, print it, or give it a new one",
-	Long: `The link is a way in to CYFR from any network, through a relay, with no browser address: cyfr://link/1/<port>/<address>. No browser opens it, and no release ships a program that does: 'cyfr access browser' gives CYFR an address that a browser on another device opens. So it is off until you turn it on. While it is on, the link service asks tailcat.dev for Tailscale's relays and keeps a connection to one of them. Only the installations on CYFR's device list get through; while no one is set up on it, an installation reaches its setup page alone.
+	Short:       "Turn on or off CYFR's link, the way in through a relay, print it, give it a new one, or expect somebody's computer by it",
+	Long: `The link is a way in to CYFR from any network, through a relay, with no browser address: cyfr://link/1/<port>/<address>/<CYFR's key>. The CYFR app opens it, and no browser does: 'cyfr access browser' gives CYFR an address that a browser on another device opens. So it is off until you turn it on. While it is on, the link service asks tailcat.dev for Tailscale's relays and keeps a connection to one of them. Only the installations on CYFR's device list get through; while no one is set up on it, an installation reaches its setup page alone.
 
   on      turns the link on (CYFR_LINK=on in .env): the link service starts beside cyfr, and once it serves, the link is printed, with its QR code at a terminal
   off     turns it off (CYFR_LINK leaves .env) and stops the link service: nothing reaches this CYFR through its link any more
-` + linkShowHow + linkRotateHow + `
+` + linkShowHow + linkRotateHow + linkExpectHow + `
 on, off and rotate show the change first and make it once confirmed, or with --yes; with no terminal to confirm on and no --yes they show it and change nothing. on and off change .env and restart what was running as 'cyfr access browser' does, and 'cyfr access --resume' finishes a change an interruption left. The link service keeps the relay region it first chose in a volume of its own, so the link stays the same across its restarts. show exits 1 when the link is off or not ready yet.`,
 	Example: `  cyfr access link show
   cyfr access link off
-  cyfr access link rotate --yes`,
+  cyfr access link rotate --yes
+  cyfr access link expect alice`,
 	// The word is refused before CYFR's folder is looked for (enterFolder):
 	// cobra checks Args first.
 	Args: func(cmd *cobra.Command, args []string) error {
-		return oneWord("cyfr access link", []string{access.LinkOn, access.LinkOff, "show", "rotate"}, args)
+		words := []string{access.LinkOn, access.LinkOff, "show", "rotate", linkExpect}
+		if len(args) == 2 && args[0] == linkExpect {
+			args = args[:1]
+		}
+		return oneWord("cyfr access link", words, args)
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 		if ctx == nil {
 			ctx = context.Background()
+		}
+		if args[0] == linkExpect {
+			named := ""
+			if len(args) == 2 {
+				named = args[1]
+			}
+			return runLinkExpect(ctx, named, cmd.OutOrStdout())
 		}
 		yes, _ := cmd.Flags().GetBool("yes")
 		return runLink(ctx, args[0], yes, continued(cmd, args).typed(), cmd.OutOrStdout())
@@ -194,6 +209,99 @@ func runLinkShow(ctx context.Context, out io.Writer) error {
 	return nil
 }
 
+// linkExpect is the word of `cyfr access link expect`.
+const linkExpect = "expect"
+
+// expectMarker begins the line that cyfrd admin expect answers on.
+const expectMarker = "CYFR_EXPECTED="
+
+// expected is that answer: whose computer may ask to come in, by which link and
+// until when, or, where nobody was named, who is here.
+type expected struct {
+	Whose string   `json:"whose"`
+	Link  string   `json:"link"`
+	Until string   `json:"until"`
+	Here  []string `json:"here"`
+}
+
+// runLinkExpect is `cyfr access link expect [name]`: under the lock, the running
+// CYFR has a computer of whoever is named ask to be let in by its link for a
+// while, and the link is printed. It lets nobody in.
+func runLinkExpect(ctx context.Context, named string, out io.Writer) error {
+	e, unlock, _, err := openLocked(ctx, "access link expect", out)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	head, err := e.Head()
+	if err != nil {
+		return engineFailure(err)
+	}
+	if !head.Link() {
+		return errors.New("CYFR's link is off, so no computer can ask to come in by it. `cyfr access link on` turns it on.")
+	}
+	ask := append([]string{"exec", "-T", endpointService, access.Cyfrd}, access.Ask(linkExpect)...)
+	if named != "" {
+		ask = append(ask, "--whose", named)
+	}
+	answer, err := composeRead(ctx, e, head, ask...)
+	if err != nil {
+		return fmt.Errorf("CYFR did not take it (%v). Nobody is expected. `cyfr up` starts CYFR if it is stopped.", err)
+	}
+	var is expected
+	text, err := markedLine(answer, expectMarker)
+	if err == nil {
+		err = json.Unmarshal([]byte(text), &is)
+	}
+	if err != nil {
+		return fmt.Errorf("what CYFR answered does not read: %v", err)
+	}
+	if is.Whose == "" {
+		if len(is.Here) == 0 {
+			return errors.New("Nobody is in this CYFR yet, so there is nobody whose computer it could be. `cyfr setup-link` makes the link that sets up its first person.")
+		}
+		says := "Say whose computer it is"
+		if named != "" {
+			says = "Nobody here is called " + strconv.Quote(named) + ". Say whose computer it is"
+		}
+		return fmt.Errorf("%s: `cyfr access link expect <name>`. Here are: %s. Nobody is expected.", says, strings.Join(is.Here, ", "))
+	}
+	l, err := link.ParseLink(is.Link)
+	if err != nil {
+		return fmt.Errorf("CYFR's link is not ready yet (%v). Run `cyfr access link expect` again in a minute.", err)
+	}
+	fmt.Fprintf(out, "For ten minutes a computer of %s's can ask to be let in by CYFR's link. Nobody is let in by this: %[1]s does that on that computer, with their passkey. Add CYFR in the app there by this link.\n", is.Whose)
+	sayLink(out, l, nil)
+	return nil
+}
+
+// toldMarker begins the line that cyfrd admin link-moves answers on.
+const toldMarker = "CYFR_LINK_TOLD="
+
+// tellMoved has the running CYFR at head tell its devices that its tunnel is
+// about to be at to, and answers how many heard it. The address goes by
+// standard input: it carries the pre-shared key, and a process list shows
+// arguments.
+func tellMoved(ctx context.Context, e stackEngine, head access.Head, to tailcat.Addr) (linkTold, error) {
+	var told linkTold
+	ctx, cancel := context.WithTimeout(ctx, composeRunTimeout)
+	defer cancel()
+	ask := append([]string{"exec", "-T", endpointService, access.Cyfrd}, access.Ask("link-moves")...)
+	args, err := e.ComposeArgs(ctx, head, ask...)
+	if err != nil {
+		return told, err
+	}
+	res, err := e.Docker().Run(ctx, access.Call{Args: args, Deadline: composeRunTimeout, Stdin: strings.NewReader(string(to) + "\n")})
+	if err := callFailure(e.Redactor(), res, err); err != nil {
+		return told, err
+	}
+	text, err := markedLine(string(res.Stdout), toldMarker)
+	if err != nil {
+		return told, err
+	}
+	return told, json.Unmarshal([]byte(text), &told)
+}
+
 // rotateCause names `cyfr access link rotate` in the hold it takes and the
 // receipt recovery writes for it.
 const rotateCause = "access link rotate"
@@ -261,8 +369,30 @@ func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) e
 		return engineFailure(err)
 	}
 	running := stackRuns(ctx, e, endpointService, "link")
+	// Whoever is connected hears of the new link before the old one ends. What
+	// keeps them from it keeps nobody from a new key: the old one may be in
+	// somebody else's hands.
+	var old link.Link
+	var says string
+	if running && head.Link() {
+		var told linkTold
+		old, err = endpointLink(ctx, e, head)
+		if err == nil {
+			var to tailcat.Addr
+			if to, err = old.Moved(key); err == nil {
+				told, err = tellMoved(ctx, e, head, to)
+			}
+		}
+		if says = told.says(head.PublicURL); err != nil {
+			says = fmt.Sprintf("No computer could be told the new link (%v): open it in the CYFR app on every one that comes by it.", err)
+		}
+	}
 	if running {
 		if err := e.Hold(rotateCause); err != nil {
+			// The old link goes on, and whoever was told otherwise hears so.
+			if old.Tailcat != "" {
+				_, _ = tellMoved(ctx, e, head, old.Tailcat)
+			}
 			return fmt.Errorf("cyfr access link rotate could not record that it starts CYFR again (%v). Nothing was changed.", engineFailure(err))
 		}
 	}
@@ -271,7 +401,7 @@ func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) e
 		if written != nil {
 			return fmt.Errorf("The new tunnel key could not be written to .env (%v). Nothing was changed.", written)
 		}
-		fmt.Fprintf(out, "Done. CYFR's link is new. CYFR is not running; `cyfr up` starts it and prints the link.\n")
+		fmt.Fprintf(out, "Done. CYFR's link is new. CYFR is not running, so no computer was told: open the new link in the CYFR app on every one that comes by it. `cyfr up` starts CYFR and prints the link.\n")
 		return nil
 	}
 	// The start closes the hold whatever it answers.
@@ -285,8 +415,9 @@ func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) e
 	case started != nil && !errors.As(started, &local):
 		return fmt.Errorf("CYFR has its new tunnel key in .env, but it did not start again (%v); `cyfr up` starts it with the new key.", started)
 	}
-	fmt.Fprintf(out, "Done. CYFR's link is new: give %s the new link.\n", linkTakers)
+	fmt.Fprintln(out, "Done. CYFR's link is new.")
 	if head.Link() {
+		fmt.Fprintln(out, says)
 		l, err := readyLink(ctx, e, head, linkWait, out)
 		sayLink(out, l, err)
 	}

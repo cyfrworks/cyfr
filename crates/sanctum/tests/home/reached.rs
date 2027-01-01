@@ -17,7 +17,7 @@ use sanctum::ops::{
     PairingHandlers, SettingsHandlers, SettingsWays,
 };
 use sanctum::testing::{carol, home_key, is_shown, linked, vouched};
-use sanctum::{Greeted, Opened, Reach};
+use sanctum::{Greeted, Knock, Moved, Opened, Reach};
 
 use super::door::{invites, takes_back};
 use super::sessions::{bob_and_device, device_of};
@@ -409,4 +409,98 @@ async fn an_administrator_has_a_computer_of_anybodys_here_knock_and_lets_none_in
     assert_eq!(refused, why(another));
     let nobody = why(expects(&me, &carol().identifier, true).await);
     assert_eq!(nobody.1, "person_not_found");
+}
+
+/// Whoever runs the home has a computer knock by the name of whoever it is of, and
+/// without one where there is one person. It lets nobody in either.
+#[tokio::test]
+async fn whoever_runs_the_home_has_a_computer_knock_by_a_persons_name() {
+    let home = home_with_ways(None);
+    home.directory.names(&alice().identifier, "alice");
+    let me = home.alice().await;
+    testing::reads_names(&home.sanctum).await;
+    let link = home.sanctum.link();
+    let _channel = opens(&link, "tc1").await;
+    let until = home.clock.now().0 + 10 * MINUTE_MS;
+    let expected = |whose: &str| Knock::Expected {
+        whose: whose.to_owned(),
+        link: Some(led("tc1")),
+        until,
+    };
+    assert_eq!(link.expect(None).await, Ok(expected("alice")));
+    waits(home.greets_through(peer(1), &alice(), None).await);
+
+    // Of two it asks which, and one it does not know is none.
+    home.bob_comes(&me).await;
+    let his = bob().identifier;
+    let here = Knock::Whose(vec!["alice".to_owned(), his.clone()]);
+    for named in [None, Some("carol".to_owned())] {
+        let Ok(Knock::Whose(mut whose)) = link.expect(named).await else {
+            panic!("nobody is expected")
+        };
+        whose.sort();
+        assert_eq!(Knock::Whose(whose), here);
+    }
+    assert_eq!(home.reach(&peer(2)).await, Reach::Refused);
+    assert_eq!(link.expect(Some(his.clone())).await, Ok(expected(&his)));
+    waits(home.greets_through(peer(2), &bob_and_device(), None).await);
+}
+
+/// Before the tunnel moves, whoever is connected is told where to, and the home
+/// says how many that is and who has to hear it otherwise. An installation stays
+/// its device's.
+#[tokio::test]
+async fn devices_are_told_a_new_link_before_the_old_one_ends() {
+    for has_address in [true, false] {
+        let directory = Directory::holding(&[&alice(), &bob_and_device()]);
+        let home = home_of_parts(None, directory, |parts| Parts {
+            ways: Opened {
+                browser: Address::parse(ORIGIN).filter(|_| has_address),
+                network: None,
+                app: true,
+            },
+            ..parts
+        });
+        let me = home.alice().await;
+        let him = home.bob_comes(&me).await;
+        let link = home.sanctum.link();
+        // There is no link yet that could lead anywhere.
+        assert_eq!(link.moves("tcnew").await, Ok(None));
+        let old = opens(&link, "tcold").await;
+        let hers = home.lets_device_in(&me, &alice()).await;
+        let his = home.lets_device_in(&him, &bob_and_device()).await;
+        home.sanctum.devices().closed(&his.caller).await.unwrap();
+        let another = home.adds_device(alice(), "alice-recovery");
+        drop(home.waits(&another).await);
+        let Caller::Person(device) = device_of(&hers) else {
+            panic!("it is hers")
+        };
+        let devices = home.sanctum.devices();
+        assert_eq!(devices.tunnel(&device, peer(1)).await, Ok(true));
+
+        let mut changed = home.sanctum.ways().changed();
+        changed.borrow_and_update();
+        let moved = Moved {
+            told: 1,
+            later: usize::from(has_address),
+            by_hand: usize::from(!has_address),
+        };
+        assert_eq!(link.moves("tcnew").await, Ok(Some(moved)));
+        assert!(changed.has_changed().unwrap());
+        let told = async || home.sanctum.ways().told().await.unwrap().link;
+        assert_eq!(told().await, Some(led("tcnew")));
+        // One that is none moves nothing.
+        assert_eq!(link.moves("no address").await, Ok(None));
+        // The service comes back at the new one, and nothing is news by that.
+        drop(old);
+        changed.borrow_and_update();
+        let _new = opens(&link, "tcnew").await;
+        assert_eq!(told().await, Some(led("tcnew")));
+        assert!(!changed.has_changed().unwrap());
+        let hers = Reach::Standing(person_of(&me));
+        assert_eq!(home.reach(&peer(1)).await, hers);
+        // Where it came back at the old one all the same, that is told again.
+        let _old = opens(&link, "tcold").await;
+        assert_eq!(told().await, Some(led("tcold")));
+    }
 }

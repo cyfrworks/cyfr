@@ -98,6 +98,28 @@ func (l Link) Public() Public {
 	return Public(ci.ServerPublic.Raw32())
 }
 
+// Moved is the tailcat address that the server at l has once its tunnel key is
+// keyText's (KeyVar's text) and its link service started again: it keeps its
+// relay.
+func (l Link) Moved(keyText string) (tailcat.Addr, error) {
+	ci, err := tailcat.ParseAddr(l.Tailcat)
+	if err != nil {
+		return "", refuse("its address does not read")
+	}
+	private, psk, err := ParseKey(keyText)
+	if err != nil {
+		return "", err
+	}
+	var node key.NodePrivate
+	if err := node.UnmarshalText([]byte("privkey:" + hex.EncodeToString(private[:]))); err != nil {
+		return "", errKeyText
+	}
+	ci.ServerPublic = tailcat.NodePublic{NodePublic: node.Public()}
+	ci.ServerDiscoPublic = tailcat.DiscoPublicForNode(node)
+	ci.PresharedKey = tailcat.PresharedKey(psk)
+	return ci.Addr(), nil
+}
+
 // ParseLink reads a link's text. A link of a higher version is refused
 // with ErrNewer whatever follows its version; every other refusal is
 // not a link.

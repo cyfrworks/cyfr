@@ -1191,6 +1191,19 @@ fn make_athanor(
     Ok(rows.emit(made.id, record)?)
 }
 
+/// Everyone the home knows, in the order of their accounts.
+pub(crate) fn everyone(rows: &Rows<'_, '_>) -> Kept<Vec<PersonRow>> {
+    let mut known: Vec<PersonRow> = Vec::new();
+    loop {
+        let after = known.last().map_or("", |person| person.account.as_str());
+        let page = rows.people_after(after)?;
+        if page.is_empty() {
+            return Ok(known);
+        }
+        known.extend(page);
+    }
+}
+
 /// What `person`, whom the home lets in no more, is told of that, whichever
 /// way they come: with what became of what they kept, and, where they `brought`
 /// an invitation, that it is no way back and what is.

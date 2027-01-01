@@ -3,7 +3,12 @@
 
 package cmd
 
-import "github.com/spf13/cobra"
+import (
+	"strconv"
+	"strings"
+
+	"github.com/spf13/cobra"
+)
 
 // What the commands say of themselves, `--help`'s long text.
 var (
@@ -97,17 +102,47 @@ const (
 const (
 	linkShowHow = `  show    prints the link, with its QR code at a terminal; cyfr setup-link makes the link that sets up a first person
 `
-	linkRotateHow = `  rotate  gives CYFR a new tunnel key (CYFR_LINK_KEY and CYFR_LINK_PUBLIC): its link changes, so every installation that reaches it by its link must be given the new link, and by it is a new installation, which somebody in CYFR has to let in again before it opens; the addresses a browser opens it at stay, on this computer and elsewhere, and so do the sign-ins there; a running CYFR (cyfrd) starts again with it
+	linkRotateHow = `  rotate  gives CYFR a new tunnel key (CYFR_LINK_KEY), and with it a new link: the old one leads nowhere any more. Every computer that is let in stays let in, and those that are connected are told the new link before the old one ends; it says how many that is, and how many need it by hand; the addresses a browser opens CYFR at stay, on this computer and elsewhere, and so do the sign-ins there; a running CYFR (cyfrd) starts again with it
+`
+	linkExpectHow = `  expect [name]  has a computer of somebody who is in this CYFR ask to be let in by the link, for ten minutes, and prints the link: for whoever has no other computer that could let it in. Nobody is let in by this: only they can do that, on that computer, with their passkey. Without a name it is of the one person there is
 `
 )
 
-// linkTakers are who is given a new link.
-const linkTakers = "every installation that reaches it by its link"
-
 // rotateShown is what a new tunnel key changes and leaves, private among it,
-// the address on this computer. The key an installation is on the device list
-// by is of the address its link names, so by a new link it has another, which
-// is on no list yet.
+// the address on this computer.
 func rotateShown(private string) string {
-	return "This gives CYFR a new tunnel key, and with it a new link, so " + linkTakers + " must be given the new link. By it each is a new installation to CYFR, which somebody there has to let in again before it opens. The addresses a browser opens CYFR at stay as they are, " + private + " on this computer among them."
+	return "This gives CYFR a new tunnel key, and with it a new link: the old one leads nowhere any more. Every computer that is let in stays let in. Those that are connected are told the new link first; one that is off needs another address of CYFR's, or the new link by hand. The addresses a browser opens CYFR at stay as they are, " + private + " on this computer among them."
+}
+
+// linkTold is how many of the computers that are let in have the new link, get
+// it later and need it by hand, as the home counts them (cyfrd admin
+// link-moves).
+type linkTold struct {
+	Told   int `json:"told"`
+	Later  int `json:"later"`
+	ByHand int `json:"by_hand"`
+}
+
+// says is that in words, at is where a browser opens CYFR, "" where none does.
+func (t linkTold) says(at string) string {
+	computers := func(n int, one, more string) string {
+		if n == 1 {
+			return "1 computer " + one
+		}
+		return strconv.Itoa(n) + " computers " + more
+	}
+	var lines []string
+	if t.Told > 0 {
+		lines = append(lines, computers(t.Told, "has the new link.", "have the new link."))
+	}
+	if t.Later > 0 {
+		lines = append(lines, computers(t.Later, "was off and gets it when it next comes by ", "were off and get it when they next come by ")+at+".")
+	}
+	if t.ByHand > 0 {
+		lines = append(lines, computers(t.ByHand, "was off and has no other way to CYFR: open the new link in the CYFR app there.", "were off and have no other way to CYFR: open the new link in the CYFR app on each."))
+	}
+	if len(lines) == 0 {
+		return "No computer is let in yet that would need it."
+	}
+	return strings.Join(lines, "\n")
 }

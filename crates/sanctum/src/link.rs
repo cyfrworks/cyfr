@@ -32,10 +32,11 @@ use prima::{Class, PersonId, Reason, Refusal, Stage};
 use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
 
-use crate::Core;
 use crate::devices::Waits;
+use crate::people::everyone;
 use crate::rows::{DeviceState, Kept, LinkPeerRow, PersonRow};
 use crate::tables::Rows;
+use crate::{Core, door};
 
 /// How long the home can be set up through the link from when its setup token
 /// was made. Whoever has the setup link is its first administrator, and through
@@ -148,6 +149,9 @@ struct State {
     asks: BTreeMap<PeerKey, (u64, u32)>,
     /// The accounts a computer of which is expected, and until when.
     expected: BTreeMap<String, u64>,
+    /// Where the home's link is about to lead, from when its devices were told of
+    /// that until a control channel opens.
+    moves_to: Option<PlainLink>,
 }
 
 impl State {
@@ -303,6 +307,13 @@ impl Roster {
     /// open: the link service is not connected.
     pub(crate) fn link(&self) -> Option<PlainLink> {
         self.state().channels.last().map(|open| open.link.clone())
+    }
+
+    /// The link that the home's devices are to have: that one, or the one that it
+    /// is about to be.
+    pub(crate) fn to_tell(&self) -> Option<PlainLink> {
+        let moves_to = self.state().moves_to.clone();
+        moves_to.or_else(|| self.link())
     }
 }
 
@@ -591,6 +602,8 @@ impl Link {
         let (drops, dropped) = mpsc::unbounded_channel();
         let mut state = self.state();
         let id = state.number();
+        // Wherever it leads now, this says it.
+        state.moves_to = None;
         state.channels.push(Open {
             id,
             link,
@@ -688,6 +701,105 @@ impl Link {
             }
             return Some(reaches);
         }
+    }
+}
+
+/// What an operator's asking for a computer of somebody's came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Knock {
+    /// It may knock until then, by this link, where there is one. It is of whoever
+    /// is called so, or whose account this is.
+    Expected {
+        whose: String,
+        link: Option<PlainLink>,
+        until: u64,
+    },
+    /// Nobody was named, and these are here.
+    Whose(Vec<String>),
+}
+
+/// How many of the computers that are let in have the home's new link, get it
+/// when they next come by another address of the home's, and need it by hand.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Moved {
+    pub told: usize,
+    pub later: usize,
+    pub by_hand: usize,
+}
+
+/// What an operator is told who somebody is: the name their account holds, or the
+/// account.
+fn called(rows: &Rows<'_, '_>, person: &PersonRow) -> Kept<String> {
+    let name = rows.name(person.id)?;
+    Ok(name.map_or_else(|| person.account.clone(), |name| name.to_string()))
+}
+
+impl Link {
+    /// Has a computer knock for a while that is of whoever is `named`, by their
+    /// name or their account, or of the one person who is here. It lets nobody in
+    /// (`door::expect`).
+    pub async fn expect(&self, named: Option<String>) -> Result<Knock, Refusal> {
+        let core = self.core.clone();
+        let expected = self.core.store.write(Lane::Normal, move |tx| {
+            let rows = core.rows(tx);
+            let mut here = Vec::new();
+            for person in everyone(&rows)? {
+                if person.admitted {
+                    here.push((called(&rows, &person)?, person.account));
+                }
+            }
+            let of = match &named {
+                Some(named) => here.iter().find(|(whose, of)| [whose, of].contains(&named)),
+                None => here.first().filter(|_| here.len() == 1),
+            };
+            let Some((whose, account)) = of.cloned() else {
+                let whose = here.into_iter().map(|(whose, _)| whose).collect();
+                return Ok(Knock::Whose(whose));
+            };
+            let (_, until) = door::expect(&core, tx, &account, true)?;
+            Ok::<_, Refusal>(Knock::Expected {
+                whose,
+                link: core.told_in(tx)?.link,
+                until: until.unwrap_or_default(),
+            })
+        });
+        expected.await
+    }
+
+    /// Tells the home's devices that its tunnel is about to be at `address`, before
+    /// the one there is ends, and says how many heard it. None where there is no
+    /// link yet, or none leads there.
+    pub async fn moves(&self, address: &str) -> Result<Option<Moved>, Refusal> {
+        let core = self.core.clone();
+        let address = address.to_owned();
+        let moved = self.core.store.write(Lane::Control, move |tx| {
+            let now = core.told_in(tx)?.link;
+            let Some(link) = now.and_then(|link| link.moved(&address)) else {
+                return Ok(None);
+            };
+            core.link.state().moves_to = Some(link);
+            let told = core.told_in(tx)?;
+            let (rows, mut moved) = (core.rows(tx), Moved::default());
+            for person in everyone(&rows)?.iter().filter(|person| person.admitted) {
+                for device in rows.devices_of(person.id)? {
+                    let of = match device.state {
+                        DeviceState::Admitted if core.connections.has(&device.kid) => {
+                            &mut moved.told
+                        }
+                        DeviceState::Admitted if !told.addresses.is_empty() => &mut moved.later,
+                        DeviceState::Admitted => &mut moved.by_hand,
+                        DeviceState::Waiting | DeviceState::Removed => continue,
+                    };
+                    *of += 1;
+                }
+            }
+            Ok::<_, Refusal>(Some(moved))
+        });
+        let moved = moved.await;
+        if moved.is_err() {
+            self.state().moves_to = None;
+        }
+        moved
     }
 }
 

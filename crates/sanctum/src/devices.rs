@@ -268,6 +268,13 @@ impl Connections {
         });
     }
 
+    /// Whether the device `kid` is connected.
+    pub(crate) fn has(&self, kid: &Digest) -> bool {
+        let held = lock(&self.0);
+        held.iter()
+            .any(|it| it.kid == *kid && !it.going.revoked.is_cancelled())
+    }
+
     /// Whether `connection` was the last of its device at its address, now
     /// that it is over.
     fn close(&self, connection: &Connection) -> bool {
