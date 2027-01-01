@@ -1168,15 +1168,16 @@ fn nothing_taken_as_it_comes_back(app: &AppHandle) {
     let nothing = on_screen(id());
     open(app, MAIN);
     types_elsewhere(app, MAIN, "key", |app| {
+        // The other program is this one's too, as Windows has it.
+        let main = app.get_webview_window(MAIN).expect("it is open");
         windows::hides(app);
-        until("it is out of sight", || since(&nothing).is_empty());
+        until("it is out of sight", || !main.is_visible().unwrap_or(true));
         windows::shows_again(app);
         there(app, |app| {
             windows::make(app, SYSTEM, u64::from(id()), Made).expect("it is made");
             windows::arrange(app);
         });
         sleep(NEVER);
-        let main = app.get_webview_window(MAIN).expect("it is open");
         let is_away = main.is_minimized().expect("it says how it is");
         assert_eq!(is_away, cfg!(windows), "X11 has it come without the front");
     });
