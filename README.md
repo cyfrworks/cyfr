@@ -399,7 +399,7 @@ Each asks before it makes the change; `--yes` does not ask. Without a terminal `
 
 `cyfr access link show` prints the link. It begins with `cyfr://`, and you paste it in the app under **Add a CYFR**. It stays the same when CYFR restarts, updates, or moves to another machine. `cyfr access link rotate` makes a new one, and the old one leads nowhere any more. Whoever is let in stays let in: the computers that are connected are told the new link, and it says how many need it by hand.
 
-By the private link, a new computer of somebody who is already in your CYFR can ask to be let in only during a ten-minute window. Open it under **Settings → Security**, with **Add another computer of yours** or, as an administrator, **Open the door for a new computer**. On the server, `cyfr access link expect <their name>` (for example `alice`) does the same. You get a link for that computer, where they confirm it with their passkey.
+By the private link, a new computer of somebody who is already in your CYFR can ask to be let in only during a ten-minute window. They open it themselves under **Settings → Security**, with **Add another computer of yours**. An administrator can do it for them there, under **People**. On the server, `cyfr access link expect <their name>` (for example `alice`) does the same. You get a link for that computer, where they confirm it with their passkey.
 
 Where the private link is the only way, no account at Google or GitHub can be connected under **Settings → Credentials**: those send your browser back to a web address, and CYFR then has none.
 
