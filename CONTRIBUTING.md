@@ -242,7 +242,7 @@ When a run stops, its log says why. Then:
 |---|---|
 | A service was away, a machine failed, or the run was cancelled | `gh run rerun <run> --failed`, for up to 30 days |
 | A test is red | Read its log, and run it again once with `gh run rerun <run> --failed`. If it is red a second time, the commit has a fault |
-| A key or a setting at GitHub was missing, or a package there is not public | Set it, then `gh run rerun <run> --failed` |
+| A key or a setting at GitHub was missing, a key or a certificate runs out soon, or a package there is not public | Put that right, then `gh run rerun <run> --failed` |
 | The commit has a fault, and the tag is there | If its run is still going, end it with `gh run cancel <run>`: the new one would wait for it. Fix the fault on `main`. Take the tag away with `git push origin :refs/tags/<version>` and `git tag -d <version>`, and tag the new commit. The old run changes nothing any more, even if it is run again |
 | Another release came between, the draft was deleted by hand, or the provenance is gone, which the run keeps for five days | `gh run rerun <run>`, all of its jobs |
 | The release is out, and a name of its images is missing or `:latest` is behind | `gh workflow run names.yml -f version=<version>`, at any time |

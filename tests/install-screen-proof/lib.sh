@@ -442,7 +442,8 @@ pane_wait() {
 # second until a line matches the extended regex DONE, within SECONDS cut
 # at the case's deadline (PANE_BUDGET holds what it waited). Whenever more
 # lines match a PATTERN than it has answered, it types that PATTERN's
-# ANSWER: a line, or for @password the test account's password.
+# ANSWER: a line, for @password the test account's password, or for @end the
+# end of the input, Ctrl-D.
 # PANE_ANSWERED[i] counts the answers to the i-th PATTERN, which is the
 # number of times what it matches was asked; PANE_SCREEN holds the last
 # read. Returns 1 at the deadline, or when a PATTERN is asked a fourth time.
@@ -468,6 +469,8 @@ pane_converse() {
       [ "${PANE_ANSWERED[i]}" -lt 3 ] || return 1
       if [ "${answers[i]}" = @password ]; then
         pane_password || return 1
+      elif [ "${answers[i]}" = @end ]; then
+        guest_ssh 'tmux send-keys -t proof C-d' || return 1
       else
         pane_type "${answers[i]}" || return 1
       fi
@@ -708,8 +711,8 @@ YAML
 # at every boot. Their counters say whether anything tried.
 #
 # Nor does anything learn an address of tailcat.dev, where a link service
-# fetches its relays at every start: a CYFR's link is off until somebody chooses
-# it, and nobody does here. The same unit drops every DNS question for that name sent to
+# fetches its relays at every start: a CYFR's link is off until its first
+# question is answered, and nobody does here. The same unit drops every DNS question for that name sent to
 # port 53, UDP or TCP, over IPv4 or IPv6, so neither family's address, nor
 # one the name answers with later, is ever learnt. Those rules count the
 # questions for the name, of which there are none.

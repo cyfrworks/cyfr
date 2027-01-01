@@ -63,7 +63,7 @@ func TestUninstallTakesTheInstallersLineFromTheShellFiles(t *testing.T) {
 	if left, _ := filepath.Glob(filepath.Join(s.home, "*", ".cyfr-*")); len(left) != 0 {
 		t.Errorf("left beside the files: %q", left)
 	}
-	if want := "Removed the line in " + filepath.Join(s.home, ".bashrc") + " that adds this program to your PATH.\n"; !strings.Contains(out, want) {
+	if want := "Removed the line in " + filepath.Join(s.home, ".bashrc") + " that adds the cyfr command to your PATH.\n"; !strings.Contains(out, want) {
 		t.Errorf("the uninstall does not say %q:\n%s", want, out)
 	}
 }

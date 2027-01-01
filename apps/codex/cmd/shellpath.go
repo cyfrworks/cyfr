@@ -100,5 +100,5 @@ func removePathLine(file string) error {
 
 // lineWords names the line in file, as a person reads it.
 func lineWords(file string) string {
-	return "the line in " + file + " that adds this program to your PATH"
+	return "the line in " + file + " that adds the cyfr command to your PATH"
 }

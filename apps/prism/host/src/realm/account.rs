@@ -68,6 +68,7 @@ fn page_of(step: Step, sign_in: &SignIn, (others, offered): (bool, bool)) -> Sig
                 Failure::NotListed => "not_listed",
                 Failure::UnknownPasskey => "unknown_passkey",
                 Failure::NotTrusted => "not_trusted",
+                Failure::AccountNewer => "account_newer",
                 Failure::Unreachable => "unreachable",
                 Failure::NoKey => "no_key",
                 Failure::OtherAccount => "other_account",

@@ -99,16 +99,16 @@ func TestKillAtEveryPhaseRecovers(t *testing.T) {
 
 // envEdited is access_env_edited's sentence, word for word.
 func envEdited(then, env string) string {
-	lead := "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR stopped the stack, checked it stopped, "
+	lead := "A change of how CYFR is reached was interrupted, and .env was edited before the change finished. CYFR was stopped"
 	switch then {
 	case "started":
-		return lead + "left .env as edited, and started CYFR as it says: " + env + ". If that is not how CYFR should be reached, run `cyfr access browser <kind>`."
+		return lead + ", .env stays as edited, and CYFR was started as it says: " + env + ". If that is not how CYFR should be reached, run `cyfr access browser <kind>`."
 	case "not_running":
-		return lead + "and left .env as edited, which says: " + env + ". The stack was not running, so nothing was started. Run `cyfr up` to start it as .env says, or `cyfr access browser <kind>` to choose again."
+		return lead + ", and .env stays as edited. It says: " + env + ". CYFR was not running before, so it was not started. Run `cyfr up` to start it as .env says, or `cyfr access browser <kind>` to choose again."
 	case "failed":
-		return lead + "and left .env as edited, but CYFR did not start as it says (" + env + "), and everything is stopped. Fix .env, then run `cyfr up`, or run `cyfr access browser <kind>` to choose again."
+		return lead + ", and .env stays as edited, but CYFR did not start as it says (" + env + "). Everything is stopped. Fix .env, then run `cyfr up`, or run `cyfr access browser <kind>` to choose again."
 	}
-	return lead + "and left .env as edited; nothing was started, because .env no longer says one coherent way CYFR is reached. Run `cyfr up` to see what is wrong with it, or `cyfr access browser <kind>` to choose again."
+	return lead + ", and .env stays as edited. CYFR was not started, because .env does not say clearly how CYFR is reached. Run `cyfr up` to see what is wrong with it, or `cyfr access browser <kind>` to choose again."
 }
 
 // .env edited during a switch to a head that is neither of the

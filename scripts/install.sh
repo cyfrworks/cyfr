@@ -248,14 +248,14 @@ resolve_version() {
         tags="$(printf '%s\n' "$listed" | tr -d '\n' | grep -oE '"tag_name":[[:space:]]*"[^"]*"' | wc -l | tr -d ' ')"
         if [ "$tags" -eq 0 ]; then
             [ "$(printf '%s' "$listed" | tr -d ' \t\r\n')" = "[]" ] && break
-            printf "Error: the release listing could not be read whole: page %s holds no release, so the newest release cannot be known; nothing was installed. Try again, or set CYFR_VERSION to the version to install (https://github.com/%s/releases lists them)\n" "$page" "$GITHUB_REPO" >&2
+            printf "Error: the list of releases could not be read completely: page %s has no release, so the newest release cannot be known; nothing was installed. Try again, or set CYFR_VERSION to the version to install (https://github.com/%s/releases lists them)\n" "$page" "$GITHUB_REPO" >&2
             exit 1
         fi
         response="$response
 $listed"
         [ "$tags" -ge 100 ] || break
         if [ "$page" -eq 10 ]; then
-            printf "Error: the release listing could not be read whole: it holds more than 1000 releases, so the newest release cannot be known; nothing was installed. Set CYFR_VERSION to the version to install (https://github.com/%s/releases lists them)\n" "$GITHUB_REPO" >&2
+            printf "Error: the list of releases could not be read completely: it has more than 1000 releases, so the newest release cannot be known; nothing was installed. Set CYFR_VERSION to the version to install (https://github.com/%s/releases lists them)\n" "$GITHUB_REPO" >&2
             exit 1
         fi
         page=$((page + 1))

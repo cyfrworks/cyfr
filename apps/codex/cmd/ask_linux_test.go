@@ -26,7 +26,7 @@ const askedChild = "CYFR_TEST_ASKED_CHILD"
 // that is shown too, and their answer is read. A pipe that shows it shows the
 // question a second time, before the terminal's own or after it.
 func TestAQuestionStandsAtTheTerminalWhereTheOutputGoesElsewhere(t *testing.T) {
-	const text, question = "What it changes.\n", "Update this CYFR? (yes/no)"
+	const text, question = "What it changes.\n", "Update your CYFR? (yes/no)"
 	if os.Getenv(askedChild) != "" {
 		if !personAtTerminal() {
 			t.Fatal("no person at the terminal")

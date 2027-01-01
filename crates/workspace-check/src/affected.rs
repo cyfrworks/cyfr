@@ -171,6 +171,8 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             "README.md",
             // The document it finds a home's account service in.
             "web/prism/kernel/static/index.html",
+            // What the desktop app is called, by which it finds its folders.
+            "apps/prism/shell/tauri.conf.json",
         ],
     ),
     // The account pages: their source and its build, the colours they have from
@@ -1286,6 +1288,10 @@ mod tests {
             (
                 "apps/prism/shell/capabilities/main.json",
                 "desktop prism-native",
+            ),
+            (
+                "apps/prism/shell/tauri.conf.json",
+                "codex desktop prism-native",
             ),
             ("apps/prism/Cargo.lock", "prism-native"),
             ("apps/prisma/src/lib.rs", ""),

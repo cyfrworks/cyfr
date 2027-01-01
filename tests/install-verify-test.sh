@@ -341,7 +341,7 @@ CURL
                 "PATH='$api_bin:$PATH'
                  unset CYFR_VERSION
                  resolve_version" \
-                "Error: the release listing could not be read whole: it holds more than 1000 releases"
+                "Error: the list of releases could not be read completely: it has more than 1000 releases"
         elif [ -n "$picks" ]; then
             run_case "selection: $name ($(basename "$listing"))" ok \
                 "PATH='$api_bin:$PATH'
@@ -379,7 +379,7 @@ CURL
         "PATH='$api_bin:$PATH'
          unset CYFR_VERSION
          resolve_version" \
-        "Error: the release listing could not be read whole: page 2 holds no release"
+        "Error: the list of releases could not be read completely: page 2 has no release"
 }
 later_page_case "[garbage]" '[garbage]'
 later_page_case "[{]" '[{]'

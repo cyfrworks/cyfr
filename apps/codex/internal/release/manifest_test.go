@@ -571,7 +571,7 @@ func TestFetchManifest(t *testing.T) {
 		t.Run("version "+version, func(t *testing.T) {
 			srv, requests := serveRelease(t, valid)
 			useFixtureRelease(t, srv, trusted)
-			if _, err := FetchManifest(context.Background(), version); err == nil || !strings.Contains(err.Error(), "not a release build") {
+			if _, err := FetchManifest(context.Background(), version); err == nil || !strings.Contains(err.Error(), "a development build") {
 				t.Errorf("FetchManifest(%q) = %v, want a refusal naming the build", version, err)
 			}
 			if n := requests.Load(); n != 0 {
