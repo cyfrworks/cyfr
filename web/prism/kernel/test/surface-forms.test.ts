@@ -686,7 +686,7 @@ test("the page with the link for another computer of one's own says that it is i
   const come = { at: 2, here_at: 2, device: "k2", name: "edda-pc", state: "admitted" };
   let devices: Json[] = [laptop];
   const page = await opened("security", { answers: { ...DOORS, "session.list": () => ({ ok: { listed: { more: false, sessions: [], devices } } }) } });
-  await page.press("Add another computer of yours");
+  await page.press("Add another computer");
   await page.press("Get a link");
   const title = () => page.form().querySelectorAll("h2")[0]?.textContent;
   const hears = async () => {
