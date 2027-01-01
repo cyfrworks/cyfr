@@ -25,6 +25,15 @@ impl Clock for Looks {
 /// What a desk of no screen was told, in its order.
 type Told = Arc<Mutex<Vec<String>>>;
 
+/// What a desk says whose window takes presses while it is asked over.
+const GIVEN_BACK: &str = "its window takes presses";
+
+#[expect(unsafe_code, reason = "a window has no safe way in")]
+fn is_enabled(window: HWND) -> bool {
+    // SAFETY: it only looks, and one that is none is not.
+    unsafe { IsWindowEnabled(window) }.as_bool()
+}
+
 /// A desk whose prompts are no windows. What its person does comes by `does`,
 /// and a prompt that is told to close does so at the `closes_at`th time.
 struct Tried {
@@ -35,6 +44,7 @@ struct Tried {
     on_close: Came,
     /// How long the computer sleeps as the first is told to close.
     sleeps: Duration,
+    /// The window that it asks over, or none.
     over: isize,
     closed: AtomicUsize,
     refuses: Option<PresenceError>,
@@ -86,6 +96,9 @@ impl Desk for Tried {
 
     fn closes(&self, said: &str) {
         self.says(&format!("closes {said}"));
+        if is_enabled(HWND(self.over as *mut _)) {
+            self.says(GIVEN_BACK);
+        }
         let before = self.closed.fetch_add(1, Ordering::SeqCst);
         if before == 0 {
             sleep(self.sleeps);
@@ -257,21 +270,27 @@ fn the_window_of_one_that_was_given_up_takes_presses() {
     let (line, told) = (line(), Told::default());
     let window = Window::new(None).unwrap();
     // SAFETY: it is this thread's own window.
-    let takes = || unsafe { IsWindowEnabled(window.0) }.as_bool();
-    // SAFETY: as above.
     let _ = unsafe { EnableWindow(window.0, false) };
     let mut desk = Tried::new(&told, usize::MAX);
     desk.over = window.0.0 as isize;
-    lets_go(line, desk, "a", "closes a");
-    assert!(!takes(), "it was given back while it was asked over");
-    // The window's own thread has to hear that it does.
+    let clock = Arc::new(Looks::default());
+    let mut waits = Box::pin(asked(line, desk, "a".to_owned(), clock));
+    let mut context = Context::from_waker(Waker::noop());
+    assert!(waits.as_mut().poll(&mut context).is_pending());
+    // What is done to the window waits until its own thread hears of it.
     let signal = Signal::new().unwrap();
-    let is_so = (0..100).any(|_| {
-        signal.rests(50).unwrap();
-        takes()
-    });
-    assert!(is_so, "nobody gave it back");
-    rests(line);
+    let hears = |is_so: &dyn Fn() -> bool| {
+        (0..400).any(|_| {
+            signal.rests(10).unwrap();
+            is_so()
+        })
+    };
+    assert!(hears(&|| held(&told).iter().any(|it| it == "asks a")));
+    drop(waits);
+    assert!(hears(&|| is_enabled(window.0)), "nobody gave it back");
+    assert!(hears(&|| line.one.try_lock().is_ok()), "it never ended");
+    let told = held(&told);
+    assert!(!told.iter().any(|it| it == GIVEN_BACK), "{told:?}");
 }
 
 #[test]
