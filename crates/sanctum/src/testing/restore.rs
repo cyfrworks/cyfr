@@ -462,8 +462,8 @@ fn things(
         at: 1,
     })?;
     // One a device said hello through, one a browser alone came through,
-    // one an earlier restore suspended, and one of a device that is let in
-    // no more.
+    // one an earlier restore suspended, and one of a device that its person
+    // removed.
     let peers = [
         (1, Some(2), false),
         (2, None, false),

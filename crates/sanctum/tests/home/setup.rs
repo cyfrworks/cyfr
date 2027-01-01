@@ -640,7 +640,7 @@ async fn a_removed_device_comes_back_through_its_installation_once_it_is_let_bac
         assert_eq!(home.reach(&peer(1)).await, Reach::Refused, "{restores}");
         let me = home.alice().await;
         home.readmits_device(&me, &alice()).await;
-        assert_eq!(home.sanctum.link().admit(peer(1)).await, Some(true));
+        assert_eq!(home.reach(&peer(1)).await, standing, "{restores}");
         let back = home.greets_through(peer(1), &alice(), None).await;
         assert!(matches!(back, Ok(Greeted::LetIn(_))), "{restores}");
         assert_eq!(home.reach(&peer(1)).await, standing, "{restores}");

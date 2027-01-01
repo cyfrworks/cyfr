@@ -167,15 +167,17 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
             }
             set(&mut row, "state", &state);
         }
-        // An installation is its device's way back. One of a device that was
-        // let in no more, and one that none came through, is listed no more.
+        // An installation is its device's way back. One of a device that its
+        // person removed before is out with that still, and one that none came
+        // through is listed no more.
         "sanctum_link_peers" => {
             let removed = prima::digest::Digest::of(b"device 3").to_string();
-            let is_out = row["state"] == "standing" && row["device_kid"] == removed;
-            if is_out || row["device_kid"] == "NULL" {
+            if row["device_kid"] == "NULL" {
                 return None;
             }
-            set(&mut row, "state", "suspended");
+            if row["device_kid"] != removed {
+                set(&mut row, "state", "suspended");
+            }
         }
         // A token nobody opened is spent, at the time of the restore.
         "sanctum_setup" if row["spent_at"] == "NULL" => {

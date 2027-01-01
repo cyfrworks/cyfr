@@ -257,7 +257,8 @@ arca::statements! { SanctumTables;
     // One that an earlier restore put out is of this one's snapshot, too.
     UNREAD_DEVICES = update sanctum_devices set "unread = 1" where "put_out = 1";
     READ_DEVICES = update sanctum_devices set "unread = 0" where "person_id = :person_id AND unread = 1";
-    SUSPEND_LINK_PEERS = update sanctum_link_peers set "state = 'suspended'" where "1";
+    // One whose device its person removed before is out with that, and stays so.
+    SUSPEND_LINK_PEERS = update sanctum_link_peers set "state = 'suspended'" where "device_kid IN (SELECT device_kid FROM sanctum_devices WHERE state = 'admitted')";
     // An installation that no device came through, and one of somebody the home
     // lets in no more.
     DROP_STALE_LINK_PEERS = delete sanctum_link_peers
@@ -2656,6 +2657,7 @@ impl RowsMut<'_, '_> {
             DROP_CODES,
             DROP_INVITATIONS,
             DROP_STALE_LINK_PEERS,
+            // While the devices are as they were.
             SUSPEND_LINK_PEERS,
             END_EVERY_SESSION,
         ] {
