@@ -97,23 +97,20 @@ async function slice() {
   await app.signsIn();
   const DEVICE = at("/account/device");
   const { page: signs } = await desk.signsIn(DEVICE, held);
-  await signs.waitFor(DEVICE, "the question", () => document.getElementById("match")?.checkVisibility());
-  const [called, code] = await signs.call(DEVICE, () => ["device-name", "device-code"].map((id) => document.getElementById(id).textContent.trim()));
-  const waiting = await desk.shows();
-  assert.ok(waiting.includes(called), `the app shows the name ${called}`);
-  assert.ok(waiting.includes(code), `the app shows the code ${code}`);
+  await signs.waitFor(DEVICE, "who it is for", (name) => document.getElementById("who-name")?.checkVisibility() && document.getElementById("who-name").textContent.startsWith(`@${name} `), NAME);
   await desk.picture("browser-asks");
-  said("the system's browser opens on the account's page, and both show one name and one code");
-  await pressed(signs, DEVICE, "match");
+  said("the system's browser opens on the account's page, which knows whose account was made here");
+  await pressed(signs, DEVICE, "use-passkey");
+  await signs.waitFor(DEVICE, "that it is signed", () => document.getElementById("signed")?.checkVisibility());
+  const written = await signs.call(DEVICE, () => document.documentElement.outerHTML + location.href + JSON.stringify({ ...localStorage }));
+  assert.doesNotMatch(written, /signature|client_data|run\.cyfr\.app/, "what was signed stands nowhere in the browser's page");
   await desk.comesBack(signs, DEVICE);
-  await desk.sees(SAYS.who);
-  assert.match(await desk.shows(), new RegExp(`@${NAME} \\(…[0-9a-f]{8}\\)`));
-  await desk.picture("is-this-you");
-  said("the browser hands its link to the app, which shows whose account it is and asks");
-  await app.isThem();
+  await desk.sees(SAYS.first);
+  assert.match(await desk.shows(), SAYS.signedIn(NAME));
+  await desk.picture("signed-in");
+  said("one touch later the browser hands what was signed to the app, which writes it and says whose account it is, over the page where the first home is added");
 
   // ── a home ──────────────────────────────────────────────────
-  await desk.picture("your-cyfrs");
   await app.addsFirst("home.test", home.setup);
   await desk.picture("the-application");
   said("the link of the home's operator is pasted, the home lets the device in, and its application is there");

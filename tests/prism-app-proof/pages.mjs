@@ -14,7 +14,8 @@ export const SAYS = {
   title: "CYFR",
   signIn: "Sign in to CYFR",
   browser: "Go on in your browser",
-  who: "Is this you?",
+  /** Whose account it is: by its name, and by the end of what it is known by. */
+  signedIn: (name) => new RegExp(`Signed in as @${name} \\(…[0-9a-f]{8}\\)`),
   first: "Add a CYFR",
   live: (host) => `Live · ${host}`,
   locked: (host) => `Locked · ${host}`,
@@ -53,10 +54,6 @@ export function pages(desk) {
     async signsIn() {
       await presses("Sign in");
       await desk.sees(SAYS.browser);
-    },
-    async isThem() {
-      await presses("This is me");
-      await desk.sees(SAYS.first);
     },
 
     looksAtHomes: () => presses("Your CYFRs"),
