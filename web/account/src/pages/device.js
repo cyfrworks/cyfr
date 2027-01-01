@@ -174,6 +174,7 @@ export async function run(doc, env) {
             memory.keep(account)
           }
         })
+        memory.keep(own)
         app.hands(doneLink(request, signed))
       } catch (error) {
         // Nobody is asked to try again once it is over, whatever became of the passkey.

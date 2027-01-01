@@ -251,6 +251,14 @@ export async function run(doc, env) {
     )
   const act = (button, action) => (retryFirst() ? undefined : submits(button, action))
 
+  // Whose code was typed is here, and nobody else that this browser remembers,
+  // one that another tab signed in to since among them: the device page would ask
+  // for that one's passkey.
+  const forgetsOthers = () => {
+    const memory = remembered(env.storage)
+    if (memory.account()?.identifier !== recovery.identifier) memory.drop()
+  }
+
   const enter = $(doc, "enter-code")
   enter.addEventListener("click", () =>
     attempt(doc, enter, "enter-error", async () => {
@@ -258,9 +266,7 @@ export async function run(doc, env) {
       // The app takes no other account's: nothing of that one is changed for it.
       if (app?.account && opened.identifier !== app.account) refuse("code_of_another", {name: await shownName(place, app.account).catch(() => null)})
       recovery = opened
-      // By their code this is somebody else than who was here last, whose passkey the device page would ask for.
-      const memory = remembered(env.storage)
-      if (memory.account()?.identifier !== recovery.identifier) memory.drop()
+      forgetsOthers()
       await goAhead()
       $(doc, "code-input").value = ""
     })
@@ -277,9 +283,10 @@ export async function run(doc, env) {
   // The page that asks for a passkey is told whose, where the account has one
   // alone. Of several nobody knows which is here, and the browser shows them all.
   $(doc, "have-link").addEventListener("click", () => {
+    forgetsOthers()
     const memory = remembered(env.storage)
     const passkeys = recovery.state.keys.filter(({kind}) => kind === "passkey")
-    if (memory.account() === null && passkeys.length === 1) memory.keep({identifier: recovery.identifier, key: passkeys[0]})
+    if (app && passkeys.length === 1 && memory.account() === null) memory.expects({identifier: recovery.identifier, key: passkeys[0]})
   })
 
   const go = $(doc, "continue")

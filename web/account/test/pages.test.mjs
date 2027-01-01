@@ -2455,6 +2455,44 @@ describe("the way back after a loss", () => {
     }
   })
 
+  // Bob's recovery code typed for an app, *Use it instead* pressed, and the pages that ask for a passkey after it, by `passkeys`.
+  const typedBob = async (meanwhile = () => {}) => {
+    const net = world({policy: null})
+    const alice = await accountWithPasskey(net)
+    const bob = await accountWithPasskey(net, "bob")
+    const storage = memoryStorage()
+    const env = {...bob.env, storage}
+    const hash = `#device=${asks(identity.keys.device_1)}`
+    const doc = documentFor("recover")
+    await recoveryRun(doc, {...env, location: {hash}})
+    doc.getElementById("code-input").value = bob.code
+    await doc.getElementById("enter-code").click()
+    meanwhile(storage, alice)
+    doc.getElementById("have-link").click()
+    const asking = async (passkeys) => {
+      const page = documentFor("device")
+      await deviceRun(page, {...env, passkeys, location: {hash: hash.replace("device=", "")}})
+      const whose = page.getElementById("who").hidden ? null : page.getElementById("who-name").textContent.split(" ")[0]
+      return {whose, press: () => page.getElementById("use-passkey").click()}
+    }
+    return {bob, storage, asking}
+  }
+
+  test("the code that was typed wins over whoever another tab signed in to meanwhile", async () => {
+    const {bob, asking} = await typedBob((storage, {identifier}) => remembered(storage).keep({identifier, key: identity.keys.passkey_1}))
+    assert.equal((await asking(bob.passkey)).whose, "@bob")
+  })
+
+  test("an account is remembered only once its passkey was used here: where that is elsewhere, the next page names nobody", async () => {
+    const {bob, storage, asking} = await typedBob()
+    const first = await asking({assert: async () => Promise.reject(Object.assign(new Error("no"), {name: "NotAllowedError"}))})
+    await first.press()
+    assert.deepEqual([first.whose, remembered(storage).account(), (await asking(bob.passkey)).whose], ["@bob", null, null])
+    const used = await typedBob()
+    await (await used.asking(used.bob.passkey)).press()
+    assert.deepEqual([(await used.asking(used.bob.passkey)).whose, (await used.asking(used.bob.passkey)).whose], ["@bob", "@bob"])
+  })
+
   test("the keyboard goes to what is said of the time where the link that had it goes with that, and stays anywhere else", async (t) => {
     t.mock.timers.enable({apis: ["setTimeout"]})
     for (const [on, then] of [["have-link", "over-note"], ["make-passkey", "make-passkey"]]) {
