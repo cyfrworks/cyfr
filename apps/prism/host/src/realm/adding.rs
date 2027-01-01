@@ -56,7 +56,7 @@ use crate::refusals::refused;
 use crate::routes::{Places, Route};
 use crate::signin::ATTEMPT_MS;
 use crate::sync::{Older, State};
-use crate::system::page::{Going, HomeRow, Note, Notice, Page, Passkey};
+use crate::system::page::{Going, HomeRow, MAX_NAME_CHARS, Note, Notice, Page, Passkey};
 use crate::way::{Astray, To, Way};
 
 /// A home that is gone to for the page of this number.
@@ -117,13 +117,18 @@ fn is_invitation(admission: Option<&Admission>) -> bool {
 pub(super) const QUIET_MS: Millis = 30_000;
 
 /// What a home is called before its person names it. The name that a home has
-/// in its tunnel says nothing to anybody.
+/// in its tunnel says nothing to anybody, and a host that is longer than a name
+/// may be is called by its end, which says whose it is.
 fn called(home: &Home) -> String {
     let host = home.host();
+    let over = host.chars().count().saturating_sub(MAX_NAME_CHARS);
     if is_this_computer(host) {
         "This computer".to_owned()
     } else if is_private_host(host) {
         "CYFR".to_owned()
+    } else if over > 0 {
+        let end: String = host.chars().skip(over + 1).collect();
+        format!("…{end}")
     } else {
         host.to_owned()
     }
@@ -222,13 +227,25 @@ impl Homes {
         self.key().as_ref().map(shown_code).unwrap_or_default()
     }
 
+    /// The person is signed in, to an account that `is_new` to this app or to the
+    /// one it is of. Whoever was new and opened no home yet is so still, also
+    /// after the program was started again.
+    pub(super) fn comes_in(&mut self, is_new: bool, now: Now, acts: &mut Vec<Act>) {
+        if is_new || self.kept.unopened {
+            self.arrives(now, acts);
+        } else {
+            self.come_back(now, acts);
+        }
+    }
+
     /// The person signed in to an account that this app was not of. The list
     /// says whose it is before anything else, and no home that is kept here of
     /// that account is gone to before its person opens one (`switch`).
-    pub(super) fn arrives(&mut self, now: Now, acts: &mut Vec<Act>) {
+    fn arrives(&mut self, now: Now, acts: &mut Vec<Act>) {
         self.enrolls(&mut Vec::new());
-        self.unopened = !self.homes.is_empty();
-        acts.extend(self.open_switcher(now));
+        let unopened = !self.homes.is_empty();
+        self.keeps(|kept| kept.unopened = unopened, acts);
+        self.lists_homes(now, acts);
     }
 
     /// The homes that were kept for the account are here, each once and no more
@@ -251,7 +268,7 @@ impl Homes {
 
     /// The person is signed in to the account this app is of: the homes that
     /// were kept for it are gone to, and the one they were at last is shown.
-    pub(super) fn come_back(&mut self, now: Now, acts: &mut Vec<Act>) {
+    fn come_back(&mut self, now: Now, acts: &mut Vec<Act>) {
         let mut here = Vec::new();
         self.enrolls(&mut here);
         for home in here {
@@ -262,11 +279,11 @@ impl Homes {
         match last.or(first) {
             Some(home) => self.switch(&home, now, acts),
             // There is no application to add one from.
-            None => acts.extend(self.open_switcher(now)),
+            None => self.lists_homes(now, acts),
         }
         // A link was pressed before its person was signed in.
-        if self.offered.is_some() && self.switcher_page().is_none() {
-            acts.extend(self.open_switcher(now));
+        if self.offered.is_some() {
+            self.lists_homes(now, acts);
         }
     }
 
@@ -405,10 +422,8 @@ impl Homes {
         // The page is not that of another home any more, whose person went on.
         if let Some(page) = self.switcher_page() {
             self.adds_no_more(page, now, acts);
-            self.show_rows(now, acts);
-        } else {
-            acts.extend(self.open_switcher(now));
         }
+        self.lists_homes(now, acts);
     }
 
     /// Goes to a home for the page that asked, by the way its person gave: to the
@@ -609,9 +624,12 @@ impl Homes {
                     self.keeps_home(home, |it| it.client = client, acts);
                 }
                 let home = twin.as_ref().unwrap_or(home);
-                let is_first = self.shown().is_none();
-                let first = || self.switcher_page().filter(|_| is_first);
-                if let Some(page) = adding.map(|it| it.page).or_else(first) {
+                // One that comes in by itself is shown where its person is at none
+                // and does nothing else with the list.
+                let is_first = self.goes_to_show().is_none();
+                let is_idle = is_first && self.offered.is_none() && self.adding.is_none();
+                let idle = || self.switcher_page().filter(|_| is_idle);
+                if let Some(page) = adding.map(|it| it.page).or_else(idle) {
                     self.close_page(page, FormEnd::Done, now, acts);
                     self.switch(home, now, acts);
                     self.calls_as_ready(acts);
@@ -846,7 +864,7 @@ impl Homes {
             name: it.name.clone(),
             origin: it.is_told_at().as_str().to_owned(),
             by_link: is_private_host(it.is_told_at().host()),
-            state: (!self.unopened).then(|| self.state_of(at)),
+            state: (!self.kept.unopened).then(|| self.state_of(at)),
             note: it.note.clone().or_else(|| {
                 let is_given_up = self.is_given_up(&it.home);
                 is_given_up.then_some(Note::Stopped {})
@@ -944,10 +962,11 @@ impl Homes {
         if let Some(account) = self.sign_in.account().map(|it| it.identifier) {
             self.keeps(|kept| kept.remove(&account, home), &mut acts);
         }
+        self.adding.take_if(|it| it.is_of(home));
         self.leave_home(home, now, &mut acts);
-        let shown = self.shown() == Some(home);
+        let is_before_them = self.goes_to_show() == Some(home);
         self.homes.retain(|it| it.home != *home);
-        if shown {
+        if is_before_them {
             let next = self.listed().next().map(|(_, it)| it.home.clone());
             self.keeps(|kept| kept.shown.clone_from(&next), &mut acts);
             self.leave(next, now, &mut acts);
@@ -956,7 +975,7 @@ impl Homes {
         self.tell(&mut acts);
         if self.listed().next().is_none() {
             // There is no application to add one from.
-            acts.extend(self.open_switcher(now));
+            self.lists_homes(now, &mut acts);
         }
         acts
     }
