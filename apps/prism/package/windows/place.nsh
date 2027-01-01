@@ -26,24 +26,51 @@ Var Beside
 Var Nth
 
 ; One installer, uninstaller or app that is starting changes what lies here at a time.
-; Windows has it free again once this one is done or has ended, however it did. Another
-; that comes meanwhile has changed nothing, and opens nothing either, in the way of the
-; one at work.
+; Windows has it free again once this one is done or has ended, however it did.
+;
+; An installer waits for the one at work, for half a minute: whoever removes CYFR and
+; installs it again has the uninstaller go on as a copy of itself, which waits up to ten
+; seconds for what WebView2 still holds, when Windows' list has let go of it already. An
+; uninstaller does not wait, since a silent one that came second would take away what was
+; installed after it was asked. Whoever gives up has changed nothing, and opens nothing
+; either, in the way of the one at work.
 !macro Alone
-  System::Call 'kernel32::CreateMutex(p 0, i 0, t "Local\cyfr-installs") p .r0'
-  System::Call 'kernel32::WaitForSingleObject(p r0, i 0) i .r0'
+  System::Call 'kernel32::CreateMutex(p 0, i 0, t "Local\cyfr-installs") p .r2'
+  System::Call 'kernel32::WaitForSingleObject(p r2, i 0) i .r0'
+  !ifndef __UNINSTALL__
+    ; 258 is that somebody has it.
+    ${If} $0 = 258
+      DetailPrint "Waiting for another installation or removal of ${PRODUCTNAME}..."
+      System::Call 'kernel32::WaitForSingleObject(p r2, i 30000) i .r0'
+    ${EndIf}
+  !endif
   ; 128 is that whoever had it ended without a word.
   ${If} $0 <> 0
   ${AndIf} $0 <> 128
-    !insertmacro Says "${PRODUCTNAME} is already being installed or removed. Nothing was changed. Wait until that is done, then try again."
-    ; Tauri's own first step has made the folder, if it was not there.
-    !ifndef __UNINSTALL__
-      SetOutPath "$TEMP"
-      RMDir "$INSTDIR"
-    !endif
-    SetErrorLevel 2
-    Quit
+    !insertmacro Leaves "${PRODUCTNAME} is already being installed or removed. Nothing was changed. Wait until that is done, then try again."
   ${EndIf}
+  !ifndef __UNINSTALL__
+    ; What its page or its start saw may be another by now: a newer one that came first
+    ; stays.
+    ReadRegStr $1 SHCTX "${UNINSTKEY}" "DisplayVersion"
+    nsis_tauri_utils::SemverCompare "${VERSION}" $1
+    Pop $0
+    ${If} $0 = -1
+      !insertmacro Leaves "${PRODUCTNAME} $1 is installed, and is newer than ${VERSION}. Nothing was changed."
+    ${EndIf}
+  !endif
+!macroend
+
+; Says why, and ends with nothing changed.
+!macro Leaves why
+  !insertmacro Says "${why}"
+  ; Tauri's own first step has made the folder, if it was not there.
+  !ifndef __UNINSTALL__
+    SetOutPath "$TEMP"
+    RMDir "$INSTDIR"
+  !endif
+  SetErrorLevel 2
+  Quit
 !macroend
 
 !macro TakesItsPlace

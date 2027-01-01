@@ -46,7 +46,7 @@ WHAT RUNS
 Exit status 3: CYFR started, but Tailscale does not serve it, because the tailnet machine is not ready. The message says what to do.
 Exit status 4: CYFR runs, but locus did not start completely, so programs, reagents or builds cannot run. The message says which, and why.`
 
-	backupLong = `Back up CYFR into backups/<UTC timestamp>/ in its folder: ~/cyfr, or the full path that CYFR_FOLDER names. 'cyfr restore' restores a backup. 'cyfr update' makes one before it changes anything.
+	backupLong = `Back up CYFR into backups/<UTC timestamp>/ in its folder: ~/cyfr, or the full path that CYFR_FOLDER names. 'cyfr restore' restores a backup, on the release it was made on: a backup leads back, not to a newer release. 'cyfr update' makes one before it changes anything.
 
 A backup holds everything in CYFR: its database, files and keys, the programs' folders with their sign-ins, the private link, .env, docker-compose.yml, Caddyfile, .env.locus, an override file of Docker Compose's, and a certificate file that CYFR_CERTIFICATE_ROOTS names. A file that only the override names is not in it.
 
@@ -86,7 +86,7 @@ It shows what changes and asks; --yes does not ask, and without a terminal and w
 
 The release's docker-compose.yml and Caddyfile replace yours. If you edited one of them, it shows which lines and asks, even with --yes; without a terminal the update is then refused. In .env, settings that the release no longer has are removed, and a setting you had not changed gets the release's new value. Your own files are in the backup.
 
-A release opens only a database of its own layout. If the new release has another one, the update is refused before anything stops.
+If the new release cannot use the database of your CYFR, the update is refused before anything stops. Your CYFR can then stay on its release. Starting over on the new one deletes everything in it, also what everyone you invited has there.
 
 If the update fails before the new release is in place, the old one is started again. If it fails later, CYFR stays stopped, and the command prints how to restore the backup.
 

@@ -498,7 +498,7 @@ func TestAnUpdateRefusedBeforeItsQuestionStillEmptiesADeviceThisMachineDoesNotHa
 			}
 			var out bytes.Buffer
 			err := runUpdate(context.Background(), &out, &out, updateOptions{yes: true})
-			if err == nil || !strings.Contains(err.Error(), "A database cannot be moved from one to the other, so nothing was stopped, and nothing else was changed.\n") {
+			if err == nil || !strings.Contains(err.Error(), "Release 0.10.0 cannot use the database of your CYFR, so nothing was stopped, and nothing else was changed.\n") {
 				t.Errorf("the update answered %v, having said:\n%s", err, out.String())
 			}
 			return err

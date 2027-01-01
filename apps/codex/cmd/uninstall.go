@@ -76,6 +76,8 @@ var usrLocalLink = "/usr/local/bin/cyfr"
 // anything is removed.
 type uninstallPlan struct {
 	dir string
+	// real is the folder itself where dir is a link to it, "" where it is none.
+	real string
 	// alone is whether dir holds no CYFR (holdsNothing), so that this program
 	// and its link onto PATH alone go, and nothing else is stopped or removed.
 	alone  bool
@@ -138,6 +140,9 @@ func readUninstallPlanOf(dir string, alone bool) (*uninstallPlan, error) {
 		return nil, err
 	}
 	p := &uninstallPlan{dir: dir, alone: alone}
+	if info, err := os.Lstat(dir); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+		p.real = realDir
+	}
 	// removable is the one rule every removal passes: what the project
 	// folder holds, or holds the target of, stays, and is named.
 	removable := func(path string) bool {
@@ -235,13 +240,18 @@ func (p *uninstallPlan) ownGoneWords() string {
 	return "the cyfr command's own folder, " + p.ownGone
 }
 
-// removal is the command, in this system's own shell, that removes path
-// and everything under it, as root through sudo where root says.
-func removal(path string, root bool) string {
+// removal is the command, in this system's own shell, that removes paths
+// and everything under each, as root through sudo where root says. Of a link it
+// removes the link alone.
+func removal(root bool, paths ...string) string {
 	if machine.system() == "windows" {
-		return "Remove-Item -LiteralPath " + powerShellQuote(path) + " -Recurse -Force"
+		words := make([]string, len(paths))
+		for i, path := range paths {
+			words[i] = powerShellQuote(path)
+		}
+		return "Remove-Item -LiteralPath " + strings.Join(words, ", ") + " -Recurse -Force"
 	}
-	command := "rm -rf -- " + shellQuote([]string{path})
+	command := "rm -rf -- " + shellQuote(paths)
 	if root {
 		command = "sudo " + command
 	}
@@ -275,10 +285,25 @@ func powerShellQuote(s string) string {
 	return b.String()
 }
 
-// folderRemoval is the command that removes CYFR's folder dir: on Linux
-// as root, since its data is the containers' user's, which this account
-// cannot remove.
-func folderRemoval(dir string) string { return removal(dir, machine.system() == "linux") }
+// folderRemoval is the command that removes CYFR's folder, with the link to it
+// before it where there is one: on Linux as root, since its data is the
+// containers' user's, which this account cannot remove.
+func (p *uninstallPlan) folderRemoval() string {
+	paths := []string{p.dir}
+	if p.real != "" {
+		paths = append(paths, p.real)
+	}
+	return removal(machine.system() == "linux", paths...)
+}
+
+// folderWords are what of CYFR's folder stays: its files, by where they are, and
+// the link to it where there is one.
+func (p *uninstallPlan) folderWords() string {
+	if p.real != "" {
+		return "every file in " + p.real + ", with CYFR's data, and " + p.dir + ", the link to that folder"
+	}
+	return "every file in " + p.dir + ", with CYFR's data"
+}
 
 // resolvesInto reports whether realDir, itself resolved, holds path (its
 // parent resolved, then its name) or what path resolves to through every
@@ -337,7 +362,7 @@ func (p *uninstallPlan) show(out io.Writer) {
 	if p.alone {
 		fmt.Fprintf(out, "  a CYFR in another folder: %s=<that folder> cyfr uninstall removes it\n", folderVar)
 	} else {
-		fmt.Fprintf(out, "  every file in %s, with CYFR's data\n", p.dir)
+		fmt.Fprintln(out, "  "+p.folderWords())
 	}
 	if len(p.inFolder) > 0 {
 		fmt.Fprintf(out, "  %s, which lead into that folder\n", strings.Join(p.inFolder, ", "))
@@ -415,7 +440,7 @@ func runUninstall(ctx context.Context, out io.Writer, yes bool) error {
 func (p *uninstallPlan) carryOut(ctx context.Context, out io.Writer, yes bool) error {
 	root := p.rootCommands()
 	if len(root) > 0 {
-		if err := mayAdminister(rootLine(root, false), out, "cyfr uninstall"); err != nil {
+		if err := mayAdminister(root, false, out, "cyfr uninstall"); err != nil {
 			return err
 		}
 	}
@@ -450,7 +475,7 @@ func (p *uninstallPlan) carryOut(ctx context.Context, out io.Writer, yes bool) e
 	}
 	fmt.Fprint(out, p.left(r.volumes))
 	if r.selfHeld {
-		fmt.Fprintf(out, "Windows cannot delete a program while it runs, so %s is still there. After this command has ended, delete it with:\n    %s\n", p.self, removal(p.self, false))
+		fmt.Fprintf(out, "Windows cannot delete a program while it runs, so %s is still there. After this command has ended, delete it with:\n    %s\n", p.self, removal(false, p.self))
 	}
 	return nil
 }
@@ -498,7 +523,7 @@ func (p *uninstallPlan) left(volumes []string) string {
 		fmt.Fprintf(&b, "  Docker, and any CYFR in another folder than %s\n", p.dir)
 	} else {
 		b.WriteString("CYFR is uninstalled. These stay as they were:\n")
-		fmt.Fprintf(&b, "  every file in %s, with CYFR's data. This command deletes it:\n    %s\n", p.dir, folderRemoval(p.dir))
+		fmt.Fprintf(&b, "  %s. This command deletes all of it:\n    %s\n", p.folderWords(), p.folderRemoval())
 	}
 	if len(p.inFolder) > 0 {
 		fmt.Fprintf(&b, "  %s, which lead into that folder\n", strings.Join(p.inFolder, ", "))

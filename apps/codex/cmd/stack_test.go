@@ -168,7 +168,7 @@ func TestAStackWithItsFoldersElsewhereIsRefused(t *testing.T) {
 func TestUpForceRefusesAStoppedCYFROfAnotherSchema(t *testing.T) {
 	s := olderFolder(t)
 	before := treeOf(t, s.project)
-	s.refusedUnchanged(upForced(t), otherSchemaBuilt+".\n"+filesFirst+"To start over on release 0.9.0", before)
+	s.refusedUnchanged(upForced(t), otherSchemaBuilt+".\n"+startsOver, before)
 	if s.count("--entrypoint /usr/local/bin/cyfrd ghcr.io/cyfrworks/cyfr:0.8.0@"+digestOld+" admin schema") != 1 {
 		t.Errorf("the stopped CYFR's own image was not asked:\n%s", strings.Join(s.log(), "\n"))
 	}
