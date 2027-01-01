@@ -170,3 +170,6 @@ func MayName(at netip.Addr) bool {
 // IsPrivate is whether at is in a network of somebody's own, where a link has to
 // name it: no name that leads there is followed.
 func IsPrivate(at netip.Addr) bool { return at.IsValid() && judge(at) == private }
+
+// IsPublic is whether at is reached from anywhere.
+func IsPublic(at netip.Addr) bool { return at.IsValid() && judge(at) == public }
