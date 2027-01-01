@@ -14,6 +14,7 @@ use std::sync::Arc;
 use hyper::header::{AUTHORIZATION, COOKIE, HOST, HeaderName, HeaderValue, ORIGIN};
 use hyper::{HeaderMap, Uri};
 use prima::link::{LinkSecret, PEER_HEADER, PeerKey, SECRET_HEADER};
+use prima::net::is_this_computer;
 use prima::secret::Secret;
 use prima::task::BoxFuture;
 use prima::{Class, Ingress, Peer, Reason, Refusal, Stage};
@@ -181,7 +182,10 @@ impl Reached {
     /// is where it came so, and never of this machine itself: what it was
     /// told there would hold for every port of it.
     pub(crate) fn keeps_to_tls(&self) -> bool {
-        self.scheme == Some("https") && !is_loopback(&self.host)
+        let end = self.host.rfind(']').map_or(0, |at| at + 1);
+        let port = self.host[end..].find(':').map(|at| end + at);
+        let name = &self.host[..port.unwrap_or(self.host.len())];
+        self.scheme == Some("https") && !is_this_computer(name)
     }
 
     /// The origin a request says it was made from: the home's own, none
@@ -201,16 +205,6 @@ impl Reached {
             Err(ANOTHER_ORIGIN)
         }
     }
-}
-
-/// Whether `host`, as a request names it in lower case, is this machine's own.
-fn is_loopback(host: &str) -> bool {
-    let name = match host.strip_prefix('[') {
-        Some(bracketed) => bracketed.split(']').next(),
-        None => host.split(':').next(),
-    };
-    let name = name.unwrap_or_default();
-    matches!(name, "localhost" | "127.0.0.1" | "::1") || name.ends_with(".localhost")
 }
 
 /// The session cookie at an address without TLS, and at one with it. The

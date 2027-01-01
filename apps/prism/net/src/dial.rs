@@ -13,8 +13,8 @@ use std::task::Poll;
 use std::time::Duration;
 
 use hyper::Uri;
-use prism_host::links::is_this_computer;
 use prism_host::prima::identity::grammar::Home;
+use prism_host::prima::net::is_this_computer;
 use prism_host::prima::task::BoxFuture;
 use rustls::ClientConfig;
 use rustls::client::danger::ServerCertVerifier;
