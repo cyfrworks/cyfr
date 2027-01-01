@@ -5317,10 +5317,10 @@ test("an open group that is titled as a pair is called never looks like the pair
   assert.deepEqual([says(pair), says(group)], [["@bob", "With @bob"], ["@bob", "Group with @bob and 1 more"]]);
 });
 
-test("an Aqua without a key says so to who reads it: whoever runs the CYFR adds one, and anybody else is told who can share one", async () => {
+test("an Aqua without a key says so to who reads it: it is led to where a program or a key is connected, and a guest is told who can share one too", async () => {
   for (const [runs, says] of [
-    [true, "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Add one from the model’s provider, then ask again."],
-    [false, "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Add your own key, or ask someone with a key for this model to share access in Settings → Shares. Then ask again."],
+    [true, "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Connect a program or a key, then ask again."],
+    [false, "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Connect a program or a key of your own, or ask someone with a key for this model to share access in Settings → Shares. Then ask again."],
   ] as const) {
     const { ground: on, kernel } = await ground({ "athanor.get": athanor(runs) });
     const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
@@ -5329,8 +5329,8 @@ test("an Aqua without a key says so to who reads it: whoever runs the CYFR adds 
     // Why is said once it is known what is shared with them: the words do not change under their eyes, and nothing says meanwhile that something failed.
     assert.equal(turn.textContent, "");
     await settle();
-    // Its one key is the same for both: either may add a key of their own.
-    assert.deepEqual([turn.textContent.replace("Add a credential", ""), turn.tagged("button").map(({ textContent }) => textContent)], [says, ["Add a credential"]]);
+    // The way on is the same for both: either may connect something of their own.
+    assert.deepEqual([turn.textContent.replace("Set up your Aqua", ""), turn.tagged("button").map(({ textContent }) => textContent)], [says, ["Set up your Aqua"]]);
   }
 });
 
@@ -5341,15 +5341,15 @@ test("whoever was lent a key that is for another address is told which, and wher
     "entry.inspect": { entry: { entry: "r:local.openai", active: "2.1.0", versions: [], described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } } }, ...(changes ? { changes } : {}) } },
   });
   const ELSE = " Choose a model at that address under Your Aqua, or get a key for api.openai.com. Then ask again.";
-  const NONE = "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Add your own key, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.";
+  const NONE = "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Connect a program or a key of your own, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.";
   for (const [offered, changes, says, way] of [
     // One, by whom, and where it goes.
     [[lent("Studio’s model", "models.studio.test")], undefined, `Your Aqua couldn’t answer. It has no key for api.openai.com, the address of its model. “Studio’s model”, which @bob shares with you, is for models.studio.test.${ELSE}`, "Open Your Aqua"],
     // Several are named together.
     [[lent("Studio", "models.studio.test"), lent("GitHub", "api.github.com", "models.studio.test")], undefined, `Your Aqua couldn’t answer. It has no key for api.openai.com, the address of its model. What is shared with you (“Studio”, “GitHub”) is for models.studio.test, api.github.com.${ELSE}`, "Open Your Aqua"],
     // One that goes where the model is asked was not what was missing there: nothing is said of it.
-    [[lent("Studio", "models.studio.test")], { base_url: "https://models.studio.test" }, NONE, "Add a credential"],
-    [[], undefined, NONE, "Add a credential"],
+    [[lent("Studio", "models.studio.test")], { base_url: "https://models.studio.test" }, NONE, "Set up your Aqua"],
+    [[], undefined, NONE, "Set up your Aqua"],
   ] as const) {
     // Whoever runs the CYFR may be lent one too, and reads the same of it.
     for (const runs of offered.length > 0 && !changes ? [false, true] : [false]) {
@@ -5366,7 +5366,7 @@ test("whoever was lent a key that is for another address is told which, and wher
   const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
   kernel.says(THREAD, { turn: { id: "t", state: "failed", why: "key_missing" } }, 1);
   await settle();
-  assert.equal((made.classed("turn")[0] as Page).textContent.replace("Add a credential", ""), NONE);
+  assert.equal((made.classed("turn")[0] as Page).textContent.replace("Set up your Aqua", ""), NONE);
 });
 
 test("once files are chosen, or their window is put away, the message box has the keyboard again", async () => {
@@ -5411,14 +5411,12 @@ test("an Aqua that could not answer says why, and leads to where its person puts
   const ends = (why: string, seq: number) => kernel.says(THREAD, { turn: { id: "t", state: "failed", why } }, seq);
   ends("key_missing", 1);
   await settle();
-  assert.match(told(), /^Your message is in the thread\. Your Aqua doesn’t have a key it can use for this model\. Add one from the model’s provider, then ask again\./);
-  made.button("Add a credential").click();
-  await settle();
-  assert.deepEqual(kernel.hosted.at(-1), ["secret_form"]);
+  assert.match(told(), /^Your message is in the thread\. Your Aqua doesn’t have a key it can use for this model\. Connect a program or a key, then ask again\./);
+  made.button("Set up your Aqua").click();
   ends("model_unknown", 2);
-  assert.ok(!told().includes("Add a credential"));
+  assert.ok(!told().includes("Set up your Aqua"));
   made.button("Open Your Aqua").click();
-  assert.deepEqual(gone, [{ page: "settings", section: "aqua" }]);
+  assert.deepEqual(gone, [{ page: "settings", section: "aqua" }, { page: "settings", section: "aqua" }]);
   // What passes by itself leads nowhere, and what goes on again says nothing of the last one.
   kernel.says(THREAD, { turn: { id: "t", state: "failed" } }, 2);
   assert.equal(told(), "Your Aqua couldn’t answer.");
@@ -5426,6 +5424,9 @@ test("an Aqua that could not answer says why, and leads to where its person puts
   assert.equal(told(), "Your Aqua couldn’t answer. The model’s provider didn’t answer. Ask again in a few minutes.");
   ends("key_elsewhere", 4);
   assert.match(told(), /No key fits the address you set for this model\. If someone shared a key with you, they may have stopped\./);
+  made.button("Add a credential").click();
+  await settle();
+  assert.deepEqual(kernel.hosted.at(-1), ["secret_form"]);
   kernel.says(THREAD, { turn: { id: "u", state: "working" } }, 5);
   assert.equal(told(), "Your Aqua is working…");
 });

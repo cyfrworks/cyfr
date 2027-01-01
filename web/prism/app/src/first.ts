@@ -15,7 +15,7 @@ import { KEYLESS, greeting, welcome } from "./welcome.ts";
 /** What today's thread is, for whoever asks at its title too. */
 export const TODAY = "Today is your thread with your Aqua, a new one each day.";
 
-/** What their Aqua is set up to think with, in words: by a key that goes where its model is asked, with one that is shared with them and goes elsewhere, or nothing where it has none at all. Only the first hides the way to add one. */
+/** What their Aqua is set up to think with, in words: by a key that goes where its model is asked, with one that is shared with them and goes elsewhere, or nothing where it has none at all. All but the first lead to where one is connected. */
 async function ready(ground: Ground): Promise<{ says: string; lacks: boolean } | undefined> {
   const is = await keyed(ground);
   if (!is) return undefined;
@@ -65,13 +65,12 @@ function others({ people, writes }: Ground): HTMLElement {
 
 /** `again` looks anew whether it is set up: something was done since. */
 export function first(ground: Ground): { element: HTMLElement; again(): void } {
-  const { kernel, people, go } = ground;
+  const { people, go } = ground;
   const runs = people.me?.administrator === true;
   // Said by who reads it: whoever runs this CYFR has the key to add, and anybody else may be given one.
-  let needed = runs ? KEYLESS : "Your Aqua needs an API key to reply. An administrator can share one with you, or you can add your own.";
+  let needed = runs ? KEYLESS : "Your Aqua needs an API key or a program to reply. An administrator can share a key with you, or you can connect your own.";
   const stands = el("p", {}, needed);
-  const add = button("Add a credential", () => kernel.form("secret_form").catch(() => undefined), { class: "primary" });
-  const opens = button("Open Your Aqua", () => go({ page: "settings", section: "aqua" }));
+  const sets = button("Set up your Aqua", () => go({ page: "settings", section: "aqua" }), { class: "primary" });
   const trouble = el("p", { class: "trouble", role: "alert" });
   let by: string | undefined;
   const asks = button("", () => {
@@ -84,15 +83,15 @@ export function first(ground: Ground): { element: HTMLElement; again(): void } {
     void ready(ground).catch(() => undefined).then((is) => {
       if (mine !== looks) return;
       stands.textContent = is?.says ?? needed;
-      add.hidden = is?.lacks === false;
+      const lacks = is?.lacks !== false;
+      sets.textContent = lacks ? "Set up your Aqua" : "Open Your Aqua";
       // Whoever has one that goes elsewhere is told that, and whoever has none has somebody to ask, and that is the one thing to do first.
       asks.hidden = by === undefined || is !== undefined;
-      opens.hidden = !asks.hidden;
-      add.classList.toggle("primary", asks.hidden);
+      sets.classList.toggle("primary", lacks && asks.hidden);
     });
   };
   again();
-  if (runs) return { again, element: welcome(people, stands, add, opens) };
+  if (runs) return { again, element: welcome(people, stands, sets) };
   // One that is reached by a private link has no address to go by, and is a CYFR until its person names it.
   const place = ground.called === "CYFR" ? "" : `This is ${ground.called}.`;
   const where = el("p", {}, place);
@@ -104,7 +103,7 @@ export function first(ground: Ground): { element: HTMLElement; again(): void } {
       const name = people.name(found);
       [where.textContent, asks.textContent] = [`${place} ${name} invited you.`.trim(), `Ask ${name} for one`];
       where.hidden = false;
-      needed = `Your Aqua needs an API key to reply. Ask ${name} for one, or add your own.`;
+      needed = `Your Aqua needs an API key or a program to reply. Ask ${name} for a key, or connect your own.`;
     });
     again();
   }, () => undefined);
@@ -113,7 +112,7 @@ export function first(ground: Ground): { element: HTMLElement; again(): void } {
     element: el("div", { class: "first" },
       el("header", {}, aquaFace(), greeting(people), where),
       others(ground),
-      el("section", { class: "its-aqua" }, el("p", {}, TODAY), stands, el("div", { class: "acts" }, asks, add, opens), trouble),
+      el("section", { class: "its-aqua" }, el("p", {}, TODAY), stands, el("div", { class: "acts" }, asks, sets), trouble),
     ),
   };
 }
