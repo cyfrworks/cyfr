@@ -6,6 +6,8 @@ package homes
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -359,6 +361,67 @@ func TestWhatProgramsKeepIsLookedAtOnceNothingKeepsMore(t *testing.T) {
 		}
 		b.did("look, closed true", "moving")
 	}, lives)
+}
+
+// What was sealed for a home to a key of this node is of use for as long as that key is here, and neither the
+// teller here has what opens the home by that opening nor the node that sent it says that it has.
+func TestWhatWasSealedIsOfUseWhileItMayBeTheLast(t *testing.T) {
+	stuck := errors.New("it is stuck")
+	for name, one := range map[string]struct {
+		state store.State
+		// keys is what the teller here says, which keeps what opening 7 had where it says nothing.
+		keys    error
+		had     Had
+		isSpent bool
+		fails   error
+	}{
+		"its key is here":                              {state: store.Barred, keys: ErrKeyless, had: Had{Opening: 3}},
+		"nothing is known of who has the home":         {state: store.Barred, keys: ErrKeyless},
+		"the other has it by an earlier opening":       {state: store.Barred, keys: ErrKeyless, had: Had{Opening: 3, Said: 2}},
+		"the other has it":                             {state: store.Barred, keys: ErrKeyless, had: Had{Opening: 3, Said: 3}, isSpent: true},
+		"it is to another key":                         {state: store.Barred, keys: ErrKeyless, had: Had{Opening: 3, Unsent: true}, isSpent: true},
+		"no teller is here":                            {state: store.Barred, keys: errNothing, had: Had{Opening: 3}, isSpent: true},
+		"its import was cut off":                       {state: store.Barred, keys: &CutOff{}, had: Had{Opening: 3}, isSpent: true},
+		"its teller says nothing":                      {state: store.Barred, keys: stuck, had: Had{Opening: 3}, fails: stuck},
+		"this node has it":                             {state: store.Barred, had: Had{Opening: 7}, isSpent: true},
+		"this node has an earlier opening":             {state: store.Barred, had: Had{Opening: 8}},
+		"it is on its way here by something else":      {state: store.Moving, keys: ErrKeyless, had: Had{Opening: 3}},
+		"it is stood by for, with an earlier opening":  {state: store.Standby, had: Had{Opening: 8}},
+		"it is stood by for, with what that has":       {state: store.Standby, had: Had{Opening: 7}, isSpent: true},
+		"it is being taken away, and its key is there": {state: store.Removed, keys: ErrKeyless, had: Had{Opening: 3}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				b := changed(t, []store.Home{{ID: "one", Host: host, Folder: "/srv/homes/one", State: one.state, Replicated: true}}, func(c *Config, _ bench) {
+					c.Has = func(context.Context, store.Home, Had) error { t.Error("another node is asked"); return nil }
+				}, lives)
+				b.machine.custody = func(_ context.Context, what string) error {
+					if what == "custody" {
+						return one.keys
+					}
+					return nil
+				}
+				if is, err := b.node.Spent(t.Context(), "one", one.had); is != one.isSpent || !errors.Is(err, one.fails) {
+					t.Errorf("it is spent: %t, %v", is, err)
+				}
+				b.is(one.state)
+			})
+		})
+	}
+	// hostd.db was put back to before the home came here, and its folder was not.
+	root := t.TempDir()
+	n := &Node{Config: Config{Root: root}}
+	if is, err := n.Spent(t.Context(), "two", Had{Opening: 3}); !is || err != nil {
+		t.Errorf("of a home that was never here it is spent: %t, %v", is, err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "homes", "two", "teller"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for said, want := range map[int64]bool{0: false, 3: true} {
+		if is, err := n.Spent(t.Context(), "two", Had{Opening: 3, Said: said}); is != want || err != nil {
+			t.Errorf("of a folder that nothing is known of, where the other has it by %d, it is spent: %t, %v", said, is, err)
+		}
+	}
 }
 
 // What opens a home goes from here by nothing but another node's word of now that it has the home, or
