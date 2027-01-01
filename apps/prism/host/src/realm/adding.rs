@@ -29,13 +29,13 @@ use super::{Act, Homes, Unenrolled};
 use crate::bridge::FormEnd;
 use crate::channel::Door;
 use crate::kept::{Client, Kept};
-use crate::links::is_this_computer;
 use crate::lock::DeviceState;
 use crate::outside::{Millis, Now};
 use crate::refusals::refused;
 use crate::sync::{Older, frame};
 use crate::system::page::{HomeRow, Note, Notice, Page};
 use crate::way::{Astray, Way};
+use prima::net::is_this_computer;
 
 /// A home that is gone to for the page of this number.
 pub(super) struct Adding {
