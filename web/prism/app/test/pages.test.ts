@@ -3615,6 +3615,27 @@ test("what is connected is there to choose in the second step, with the models t
   view.end?.();
 });
 
+test("the window of a program that was signed for opens, though its page comes to the front as it is read for that", async () => {
+  // Both readings are answered, the one for the window first or last.
+  for (const order of [[0, 1], [1, 0]]) {
+    const reads: (() => void)[] = [];
+    let isThere = false;
+    const list = (programs: Json[]) => ({ programs: { programs } });
+    const { made, view } = await aquaPage({ is: { "claude-code": { is: "missing" } }, more: { "program.list": () => (isThere ? new Promise((resolve) => reads.push(() => resolve(list([knownOne()])))) : list([])), "program.install": () => new Promise(() => {}) } });
+    isThere = true;
+    view.added?.("claude-code");
+    comesToFront(false);
+    comesToFront(true);
+    assert.equal(reads.length, 2);
+    for (const nth of order) {
+      reads[nth]?.();
+      await turnsOf();
+    }
+    assert.deepEqual([windowOn(made)?.tagged("h2")[0]?.textContent, stepsIn(made)[0]?.[1]], ["Set up Claude Code", "Installing…"], `${order}`);
+    view.end?.();
+  }
+});
+
 test("whoever says not now to a program is at the choice of the second step, which has it by then", async () => {
   const is: Record<string, Json> = { "claude-code": { is: "missing" } };
   const install = ({ program }: Json) => ((is[program] = { is: "available", account: { is: "signed_in" } }), { done: { program, did: "installed" } });

@@ -257,15 +257,21 @@ export function connects(ground: Ground, page: Page, { crew, changed, stands: te
   }
   const ordered = () => programs.filter(isAquas).sort((one, other) => Number(other.program === used()) - Number(one.program === used()));
   const latest = turns();
-  /** Reads how all of it is by now, and says where that could not be read. `quietly` leaves what the page says as it is: nobody asked. */
-  async function reads(quietly = false): Promise<void> {
+  let last: Promise<void> | undefined;
+  /**
+   * Reads how all of it is by now, and says where that could not be read. `quietly` leaves what the page says as it is:
+   * nobody asked. Resolves once the last reading there is was heard: what came of an earlier one is told to nobody.
+   */
+  const reads = (quietly = false): Promise<void> => (last = hears(quietly));
+  async function hears(quietly: boolean): Promise<void> {
     const isLast = latest();
     // What cannot be read of the keys keeps nobody from a program.
     const all = () => Promise.all([kernel.call("program.list", {}), keyed(ground).catch(() => undefined), keysOf(ground).catch(() => undefined)]);
     const found = await (quietly ? all().catch(() => undefined) : page.reads(all, "How your Aqua is set up couldn’t be read."));
+    if (!isLast()) return last;
     // Where it is not known, what was chosen is said as it was.
-    if (!found && isLast() && !isRead) tells(true);
-    if (!found || !isLast()) return;
+    if (!found && !isRead) tells(true);
+    if (!found) return;
     const [list, is, keys] = found;
     [programs, aqua, isRead] = [list.programs.programs, is, true];
     const goes = (held: Parameters<typeof goesThere>[0]) => new Set(SERVICES.filter(({ host }) => goesThere(held, host)));
