@@ -52,6 +52,22 @@ const waysAsked = `How do you want to open CYFR in a browser on your other devic
   4. Through your own proxy, such as nginx
 `
 
+// defaultLink is the private link of a way that is chosen for the CYFR in the
+// working directory, by the question or by `cyfr access browser`: on, where it has
+// never started, somebody is at a terminal and nobody has decided the link yet; ""
+// for any other, which keeps it as it is.
+func defaultLink() string {
+	values, err := access.ReadEnvValues(".env")
+	if err != nil || !askTerminal() || !neverBooted() || !access.LinkUndecided(values) {
+		return ""
+	}
+	return access.LinkOn
+}
+
+// linkStaysOff is said before CYFR is left to the CYFR app alone while its private
+// link is off.
+const linkStaysOff = "CYFR's private link is off, so the CYFR app reaches CYFR only on this computer. `cyfr access link on` turns it on."
+
 // askWay asks for one of the answers of waysAsked, asked already, until it is
 // given one: def for Enter, and 0 for none, as where the input ends or where
 // def is none.
@@ -108,8 +124,8 @@ func makeWay(ctx context.Context, in *bufio.Reader, out io.Writer, chosen int, w
 // askFirstWay asks, before the CYFR in the working directory starts for the
 // first time, where a browser on another device is to open it, and writes the
 // answer to .env, so that it starts that way: Enter is no browser. The private
-// link is on with every answer, and is said where it is printed (relaySaid). It
-// asks at a terminal alone, and nothing where a way is on already: what is on is
+// link comes with every answer (defaultLink), and is said where it is printed
+// (relaySaid). It asks at a terminal alone, and nothing where a way is on already: what is on is
 // never changed here, and with no terminal the link, which speaks to somebody
 // else's servers, stays off. A way that did not come to be is said, and it asks
 // again.
@@ -136,7 +152,16 @@ func askFirstWay(ctx context.Context, out io.Writer, pull bool) error {
 		if chosen == 0 {
 			return nil
 		}
-		if err := makeWay(ctx, in, out, chosen, was, accessOptions{link: access.LinkOn, pull: pull, again: "cyfr up", first: &was}); err != nil {
+		if chosen == appOnly && defaultLink() == "" {
+			// Nothing is left to change, unless another terminal chose meanwhile.
+			if err := stillUnchosen(e, was); err != nil {
+				fmt.Fprintln(out, err)
+			} else {
+				fmt.Fprintln(out, linkStaysOff)
+			}
+			return nil
+		}
+		if err := makeWay(ctx, in, out, chosen, was, accessOptions{pull: pull, again: "cyfr up", first: &was}); err != nil {
 			if ctx.Err() != nil {
 				return firstRunInterrupted()
 			}
@@ -228,7 +253,7 @@ func offerProxy(ctx context.Context, in *bufio.Reader, out io.Writer, o accessOp
 		fmt.Fprintf(out, "Nothing changed. Free ports %s and %s, then run `%s` again.\n", http, https, o.again)
 		return nil
 	}
-	return runAccess(ctx, access.BrowserProxy, accessOptions{domain: o.domain, proxyHops: "1", link: o.link, pull: o.pull, again: o.again, first: o.first}, false, out)
+	return runAccess(ctx, access.BrowserProxy, accessOptions{domain: o.domain, proxyHops: "1", pull: o.pull, again: o.again, first: o.first}, false, out)
 }
 
 // nginxSiteFile is where a proxy's change leaves nginx's site for CYFR, in

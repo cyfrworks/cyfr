@@ -695,7 +695,7 @@ func envRefused(path string) error {
 }
 
 // localHead is the head a new server's .env starts from, with no browser
-// address and the link off, its port the one values hold.
+// address and the link off, which nobody has decided yet, its port the one values hold.
 func localHead(values map[string]string) (access.Derivation, error) {
 	cur := access.Current{Port: 4000}
 	if text := values["CYFR_PORT"]; text != "" {
@@ -705,7 +705,7 @@ func localHead(values map[string]string) (access.Derivation, error) {
 		}
 		cur.Port = port
 	}
-	d, err := access.Derive(access.Target{Browser: access.BrowserNone, Link: access.LinkOff}, cur, nil)
+	d, err := access.Derive(access.Target{Browser: access.BrowserNone}, cur, nil)
 	return d, engineFailure(err)
 }
 

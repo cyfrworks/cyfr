@@ -229,11 +229,12 @@ func TestTheQuestionOfAccessEndsOnAnInterrupt(t *testing.T) {
 
 // cyfr access alone says how CYFR is reached and whom each way lets through,
 // then asks the first start's question, where Enter keeps what is. The answer is
-// the browser's way alone, shown and asked about first: a link that is off stays
+// the browser's way alone, shown and asked about first: of a CYFR that has started, a link that is off stays
 // off, which is said where the app is to be the only way, and one that is on
 // stays on.
 func TestAccessAloneSaysHowCYFRIsReachedAndAsks(t *testing.T) {
 	s := newAccessProject(t)
+	bootedHere(t)
 	askTerminal = func() bool { return true }
 	at := func(answers ...string) string {
 		t.Helper()
@@ -275,6 +276,59 @@ func TestAccessAloneSaysHowCYFRIsReachedAndAsks(t *testing.T) {
 	}
 }
 
+// The private link comes with a way that is chosen at a terminal before CYFR's first
+// start, by whichever command, where nobody has decided it yet. Turned off before that
+// start, also where it was off all along, it stays off whatever is chosen later.
+// Without a terminal nothing is turned on, and nor is it for a CYFR that has started.
+func TestTheLinkComesWithAWayChosenBeforeTheFirstStart(t *testing.T) {
+	browser := []string{"access", "browser", "domain", "--domain", "cyfr.example.com", "--yes"}
+	for name, c := range map[string]struct {
+		first    [][]string
+		command  []string
+		answers  []string
+		terminal bool
+		started  bool
+		link     string
+		browser  string
+	}{
+		"by the command":                     {nil, browser, nil, true, false, access.LinkOn, access.BrowserDomain},
+		"by cyfr access":                     {nil, []string{"access"}, []string{"3", "cyfr.example.com", "yes"}, true, false, access.LinkOn, access.BrowserDomain},
+		"by cyfr access, only the app":       {nil, []string{"access"}, []string{"1", "yes"}, true, false, access.LinkOn, access.BrowserNone},
+		"with no terminal":                   {nil, browser, nil, false, false, "", access.BrowserDomain},
+		"a CYFR that has started":            {nil, browser, nil, true, true, "", access.BrowserDomain},
+		"turned off before":                  {[][]string{{"access", "link", "off", "--yes"}}, browser, nil, true, false, access.LinkOff, access.BrowserDomain},
+		"turned on and off before":           {[][]string{{"access", "link", "on", "--yes"}, {"access", "link", "off", "--yes"}}, browser, nil, true, false, access.LinkOff, access.BrowserDomain},
+		"turned off before, then asked":      {[][]string{{"access", "link", "off", "--yes"}}, []string{"up", "--no-pull"}, []string{"1"}, true, false, access.LinkOff, access.BrowserNone},
+		"turned off before, then the domain": {[][]string{{"access", "link", "off", "--yes"}}, []string{"up", "--no-pull"}, []string{"3", "cyfr.example.com"}, true, false, access.LinkOff, access.BrowserDomain},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newAccessProject(t)
+			if err := access.EditEnvFile(".env", map[string]string{"CYFR_LINK_SECRET": linkSecret}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if c.started {
+				bootedHere(t)
+			}
+			askTerminal, askInput = func() bool { return c.terminal }, typed(t, c.answers...)
+			for _, args := range c.first {
+				if out, err := runCommand(t, t.Context(), args...); err != nil {
+					t.Fatalf("cyfr %q: %v\n%s", args, err, out)
+				}
+			}
+			out, err := runCommand(t, t.Context(), c.command...)
+			if got := envAssignments(".env")["CYFR_LINK"]; err != nil && c.command[0] != "up" || got != c.link || accessOf(t) != c.browser {
+				t.Errorf("it answered %v, the link is said %q and CYFR at %s, want %q and %s:\n%s", err, got, accessOf(t), c.link, c.browser, out)
+			}
+			if said := strings.Contains(out, "CYFR's private link: off → on\n"); said != (c.link == access.LinkOn) || len(s.switches) == 0 && c.browser != access.BrowserNone {
+				t.Errorf("it says that it turns the link on: %v; switched %+v\n%s", said, s.switches, out)
+			}
+			if said := strings.Contains(out, linkIsOff); said != (c.link == access.LinkOff && c.browser == access.BrowserNone) {
+				t.Errorf("it says that the link stays off: %v\n%s", said, out)
+			}
+		})
+	}
+}
+
 // linkIsOff is what cyfr access says before CYFR is left to the CYFR app alone
 // while its private link is off.
 const linkIsOff = "CYFR's private link is off, so the CYFR app reaches CYFR only on this computer. `cyfr access link on` turns it on.\n"
@@ -283,6 +337,7 @@ const linkIsOff = "CYFR's private link is off, so the CYFR app reaches CYFR only
 // with it, so that nothing is changed.
 func TestEnterKeepsTheDomainThatIs(t *testing.T) {
 	s := newAccessProject(t)
+	bootedHere(t)
 	if err := runAccess(t.Context(), access.BrowserDomain, accessOptions{domain: "cyfr.example.com", acmeEmail: "ops@example.com"}, true, io.Discard); err != nil {
 		t.Fatal(err)
 	}

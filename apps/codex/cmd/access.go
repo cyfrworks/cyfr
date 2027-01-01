@@ -339,10 +339,7 @@ var (
 type accessOptions struct {
 	domain, acmeEmail, publish, keyFile, hostname string
 	proxyHops                                     string
-	// link is the private link beside the address, access.LinkOn or LinkOff;
-	// "" keeps it as it is.
-	link            string
-	newNode, noOpen bool
+	newNode, noOpen                               bool
 	// first is the head that CYFR was at when the question of its first start
 	// was asked (askFirstWay), of a change that answers it, nil for any other.
 	// Choosing was the yes, for a CYFR still as it was then (stillUnchosen), and
@@ -765,7 +762,7 @@ var accessCmd = &cobra.Command{
 	GroupID:     "server",
 	Long: `See and change how CYFR is reached.
 
-At a terminal, cyfr access shows how your CYFR is reached and asks what the first 'cyfr up' asks: how you want to open it in a browser on your other devices. The change is shown before it is made, and Enter changes nothing. The private link stays as it is.
+At a terminal, cyfr access shows how your CYFR is reached and asks what the first 'cyfr up' asks: how you want to open it in a browser on your other devices. The change is shown before it is made, and Enter changes nothing. The private link stays as it is. Before CYFR first starts, a choice made at a terminal also turns it on, unless you ran 'cyfr access link off'.
 
   cyfr access browser <none|tailnet|domain|proxy>         chooses the address for a browser
   cyfr access link <on|off|show|rotate|relay|expect>      is for the private link
@@ -881,6 +878,7 @@ var accessStatusCmd = &cobra.Command{
 // offers the person's own proxy instead. With proxy it prints nginx's site
 // (settleSite), for one that CYFR has already too, and, at a terminal, offers to
 // check the address (askProxyCheck) once the lock is released.
+// Before the first start the private link comes with it (defaultLink).
 // The word and the tailnet options are its command line's (Args).
 func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, out io.Writer) error {
 	// This computer's own Docker, before anything is joined, recovered or
@@ -898,12 +896,7 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 			}
 		}
 	}
-	if o.link == access.LinkOn {
-		if err := linkable(o.again); err != nil {
-			return err
-		}
-	}
-	target := access.Target{Browser: browser, Domain: o.domain, ACMEEmail: o.acmeEmail, Publish: o.publish, Hops: o.proxyHops, Link: o.link}
+	target := access.Target{Browser: browser, Domain: o.domain, ACMEEmail: o.acmeEmail, Publish: o.publish, Hops: o.proxyHops}
 	key, err := readAuthKey(o.keyFile)
 	if err != nil {
 		return err
@@ -923,6 +916,11 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 	err = confirmedChange(ctx, "access browser "+browser, o.again, id, out, func(e stackEngine) (accessChange, error) {
 		if o.first != nil {
 			if err := stillUnchosen(e, *o.first); err != nil {
+				return accessChange{}, err
+			}
+		}
+		if target.Link = defaultLink(); target.Link == access.LinkOn {
+			if err := linkable(o.again); err != nil {
 				return accessChange{}, err
 			}
 		}
@@ -1296,8 +1294,8 @@ func runAccessAsk(ctx context.Context, out io.Writer) error {
 		return err
 	}
 	was, err := e.Head()
-	if err == nil && chosen == appOnly && !was.Link() {
-		fmt.Fprintln(out, "CYFR's private link is off, so the CYFR app reaches CYFR only on this computer. `cyfr access link on` turns it on.")
+	if err == nil && chosen == appOnly && !was.Link() && defaultLink() == "" {
+		fmt.Fprintln(out, linkStaysOff)
 	}
 	err = makeWay(ctx, in, out, chosen, was, accessOptions{pull: true, again: "cyfr access"})
 	var r *access.Refusal

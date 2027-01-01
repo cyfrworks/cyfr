@@ -36,7 +36,9 @@ type Current struct {
 	Publish  string
 	Trusted  bool
 	TrustErr error
-	Link     bool
+	// Link is what .env says of the link, as it says it: LinkOn, LinkOff, or ""
+	// where nobody has decided it yet (LinkUndecided).
+	Link string
 }
 
 // Join is a tailnet join's record: the machine's name and its stable node
@@ -67,7 +69,8 @@ var envKeys = []struct {
 	{"CYFR_HOST", func(h Head) string { return h.Host }},
 	{"CYFR_PORT", func(h Head) string { return strconv.Itoa(h.Port) }},
 	{"CYFR_BROWSER", func(h Head) string { return h.Browser }},
-	// The link is written while it is on; off is its absence.
+	// The link is written while it is on. Off is its absence, or LinkOff where
+	// it was decided (derivationOf).
 	{"CYFR_LINK", func(h Head) string {
 		if h.Link() {
 			return LinkOn
@@ -125,18 +128,18 @@ func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 	if cur.Port < 1 || cur.Port > 65535 {
 		return Derivation{}, refuse("access_setting_invalid", map[string]string{"key": "CYFR_PORT", "value": strconv.Itoa(cur.Port)})
 	}
-	on := cur.Link
+	says := cur.Link
 	switch t.Link {
 	case "":
 	case LinkOn, LinkOff:
-		on = t.Link == LinkOn
+		says = t.Link
 	default:
 		return Derivation{}, settingInvalid("CYFR_LINK", t.Link)
 	}
 	if t.isLinkAlone() {
 		h := cur.Head
-		h.Profiles = Profiles(h.Browser, on)
-		return derivationOf(h), nil
+		h.Profiles = Profiles(h.Browser, says == LinkOn)
+		return derivationOf(h, says), nil
 	}
 	// A trust every start would refuse is refused before .env is written,
 	// whether or not the stack runs, unless the target states the one
@@ -199,9 +202,9 @@ func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 			return Derivation{}, refuse("access_proxy_trust_missing", nil)
 		}
 	}
-	h.Profiles = Profiles(h.Browser, on)
+	h.Profiles = Profiles(h.Browser, says == LinkOn)
 
-	d := derivationOf(h)
+	d := derivationOf(h, says)
 	if stated {
 		if hops != "1" {
 			return Derivation{}, invalid(t.Hops, "proxy_hops", hopsRule)
@@ -213,11 +216,16 @@ func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 	return d, nil
 }
 
-// derivationOf is h with the .env change that writes it.
-func derivationOf(h Head) Derivation {
+// derivationOf is h with the .env change that writes it. link is what is said of
+// its link: LinkOff writes that down, so that it stays decided.
+func derivationOf(h Head, link string) Derivation {
 	d := Derivation{Head: h, Assignments: map[string]string{}, Removals: []string{}}
 	for _, k := range envKeys {
-		if v := k.value(h); v != "" {
+		v := k.value(h)
+		if k.name == "CYFR_LINK" && link == LinkOff {
+			v = LinkOff
+		}
+		if v != "" {
 			d.Assignments[k.name] = v
 		} else {
 			d.Removals = append(d.Removals, k.name)
@@ -270,6 +278,12 @@ const (
 	LinkOn  = "on"
 	LinkOff = "off"
 )
+
+// LinkUndecided is whether values, .env's settings, say nothing of the link, so that
+// it is off and nobody has decided that.
+func LinkUndecided(values map[string]string) bool {
+	return strings.TrimSpace(values["CYFR_LINK"]) == ""
+}
 
 // ReadHead is the head that .env's access settings, values, hold together, or
 // the first refusal of them (contracts/vectors/access.json, heads).

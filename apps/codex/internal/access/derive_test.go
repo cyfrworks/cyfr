@@ -86,7 +86,7 @@ func TestAChangeOfTheLinkAloneKeepsTheHead(t *testing.T) {
 			if !reflect.DeepEqual(d.Head, want) || d.Head.Link() != (link == LinkOn) {
 				t.Errorf("%s: the link %s derives\n %+v\nwant %+v", v.Name, link, d.Head, want)
 			}
-			if got := d.Assignments["CYFR_LINK"]; got != map[string]string{LinkOn: LinkOn, LinkOff: ""}[link] || (link == LinkOff) != slices.Contains(d.Removals, "CYFR_LINK") {
+			if got := d.Assignments["CYFR_LINK"]; got != link || slices.Contains(d.Removals, "CYFR_LINK") {
 				t.Errorf("%s: the link %s assigns CYFR_LINK=%q and removes %v", v.Name, link, got, d.Removals)
 			}
 			kept++
@@ -94,6 +94,20 @@ func TestAChangeOfTheLinkAloneKeepsTheHead(t *testing.T) {
 	}
 	if kept == 0 {
 		t.Error("no derive vector has a head")
+	}
+}
+
+// A change of the browser address keeps what .env says of the link: on, off where that
+// was decided, and nothing where nobody has.
+func TestAChangeOfTheAddressKeepsWhatIsSaidOfTheLink(t *testing.T) {
+	for _, says := range []string{LinkOn, LinkOff, ""} {
+		d, err := Derive(Target{Browser: BrowserDomain, Domain: "cyfr.example.com"}, Current{Port: 4000, Link: says}, nil)
+		if got := d.Assignments["CYFR_LINK"]; err != nil || got != says || d.Head.Link() != (says == LinkOn) || slices.Contains(d.Removals, "CYFR_LINK") != (says == "") {
+			t.Errorf("of a link said %q it writes %q and removes %v (%v)", says, got, d.Removals, err)
+		}
+		if undecided := LinkUndecided(map[string]string{"CYFR_LINK": " " + says}); undecided != (says == "") {
+			t.Errorf("a link said %q is undecided: %v", says, undecided)
+		}
 	}
 }
 

@@ -59,7 +59,7 @@ func (e *Engine) readState() (envState, error) {
 	}
 	st.cur.Trusted, st.cur.TrustErr = proxyTrust(func(key string) string { return strings.TrimSpace(values[key]) })
 	// A switch of the browser address keeps the link as .env holds it.
-	st.cur.Link = strings.TrimSpace(values["CYFR_LINK"]) == LinkOn
+	st.cur.Link = strings.TrimSpace(values["CYFR_LINK"])
 	switch port := strings.TrimSpace(values["CYFR_PORT"]); {
 	case st.headErr == nil:
 		st.cur.Port = st.head.Port

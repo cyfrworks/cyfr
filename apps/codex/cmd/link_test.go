@@ -467,8 +467,8 @@ func TestAccessLinkTurnsOffAndOn(t *testing.T) {
 	if out.String() != want {
 		t.Errorf("cyfr access link off printed\n%s\nwant\n%s", out.String(), want)
 	}
-	if _, on := envAssignments(".env")["CYFR_LINK"]; on {
-		t.Errorf("off left CYFR_LINK in .env:\n%s", read(t, ".env"))
+	if got := envAssignments(".env")["CYFR_LINK"]; got != access.LinkOff {
+		t.Errorf("off wrote CYFR_LINK=%s:\n%s", got, read(t, ".env"))
 	}
 	if len(s.engine.switches) != 1 || s.engine.switches[0].Target != access.LinkTarget(access.LinkOff) {
 		t.Errorf("off switched %+v, want one switch of the link alone", s.engine.switches)

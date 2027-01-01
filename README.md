@@ -364,7 +364,7 @@ A CYFR ships five: `r:local.http` reads the web, `r:local.files` finds, reads an
 
 ## Reaching it from other devices
 
-The [CYFR app](#the-cyfr-app) reaches your CYFR from anywhere by its **private link**, which the first `cyfr up` turns on when you run it at a terminal. There is nothing to set up. A browser on another device needs an address, so `cyfr up` asks:
+The [CYFR app](#the-cyfr-app) reaches your CYFR from anywhere by its **private link**. That is on by default: the first `cyfr up` turns it on when you run it at a terminal. There is nothing to set up. A browser on another device needs an address, so `cyfr up` asks:
 
 ```
 How do you want to open CYFR in a browser on your other devices?
@@ -383,7 +383,7 @@ Enter takes the first. On its own computer CYFR always answers, at `http://local
 | **3. A domain** | Anyone can open the page. Only members can sign in | A domain, and ports 80 and 443 open to the internet |
 | **4. Your own proxy** | Anyone your proxy lets through. Only members can sign in | A proxy that you set up and run |
 
-**Only on this computer?** Run `cyfr access link off`, and `cyfr access browser none` if you chose an address. Nothing on another device reaches your CYFR then.
+**Only on this computer?** Run `cyfr access link off`, and `cyfr access browser none` if you chose an address. Nothing on another device reaches your CYFR then. Turned off before the first start, the link stays off.
 
 **To change it,** run `cyfr access`. It shows what is on and whom each way lets through, and asks the same again. It shows the change before it makes it, and Enter keeps everything as it is. The private link stays on or off as it was. In a script:
 

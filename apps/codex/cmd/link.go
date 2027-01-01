@@ -139,6 +139,15 @@ func runLinkSwitch(ctx context.Context, value string, yes bool, again string, ou
 	}
 	in := bufio.NewReader(askInput)
 	err = confirmedChange(ctx, "access link "+value, again, id, out, func(e stackEngine) (accessChange, error) {
+		if value == access.LinkOff {
+			decided, err := decideLinkOff(out)
+			if err != nil {
+				return accessChange{}, err
+			}
+			if decided {
+				return accessChange{}, errNothingMore
+			}
+		}
 		c, err := linkChange(ctx, e, value)
 		if err != nil {
 			return accessChange{}, err
@@ -149,10 +158,29 @@ func runLinkSwitch(ctx context.Context, value string, yes bool, again string, ou
 		}
 		return c, askConfirmed(ctx, in, out)
 	}, linkSwitched(ctx, out))
-	if errors.Is(err, errDeclined) {
+	if errors.Is(err, errDeclined) || errors.Is(err, errNothingMore) {
 		return nil
 	}
 	return err
+}
+
+// errNothingMore ends a change that is made already, and whose head stays as it is.
+var errNothingMore = errors.New("nothing more to change")
+
+// decideLinkOff writes down that the private link of the CYFR in the working
+// directory, which has never started, stays off, where it is off because nobody has
+// decided it yet: a way chosen later would bring it (defaultLink). It answers whether
+// it did. The folder is held.
+func decideLinkOff(out io.Writer) (bool, error) {
+	env, values, err := readEnv()
+	if err != nil || !neverBooted() || !access.LinkUndecided(values) {
+		return false, err
+	}
+	if err := env.edit(map[string]string{"CYFR_LINK": access.LinkOff}, nil); err != nil {
+		return false, err
+	}
+	fmt.Fprintln(out, "Done. CYFR's private link stays off when CYFR starts. `cyfr access link on` turns it on.")
+	return true, nil
 }
 
 // linkSwitched is what a change of the link ends on once made, under its
