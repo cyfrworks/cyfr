@@ -5,11 +5,15 @@ package link
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -97,6 +101,97 @@ func TestRegionKeptThatTheMapLacksFailsTheStart(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(path); string(b) != "5\n" {
 		t.Errorf("the file now holds %q", b)
+	}
+}
+
+// A start that is given no relay map runs by the one the last start was given:
+// on the same region, with the same link, and it says so. A map that is given
+// takes that one's place, so that a region it no longer holds is gone also for
+// a start that is given none.
+func TestAStartWithoutAMapRunsByTheOneKept(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "region")
+	var gives atomic.Pointer[tailcfg.DERPMap]
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if dm := gives.Load(); dm != nil {
+			json.NewEncoder(w).Encode(dm)
+			return
+		}
+		http.Error(w, "away", http.StatusServiceUnavailable)
+	}))
+	defer site.Close()
+	fetches := func(cfg *Config) {
+		cfg.Region, cfg.RegionFile, cfg.DERPMap, cfg.mapURL = 0, path, nil, site.URL
+	}
+
+	var gave *tailcfg.DERPMap
+	first := startWith(t, realClock{}, func(r *rig) {
+		gave = r.cfg.DERPMap
+		gives.Store(gave)
+		fetches(&r.cfg)
+	})
+	const kept = "so the service runs by the one kept in "
+	if said := first.logs.String(); strings.Contains(said, kept) {
+		t.Errorf("a start that was given a map said %s", said)
+	}
+	first.svc.Close()
+
+	gives.Store(nil)
+	key, psk := first.cfg.Key, first.cfg.PSK
+	second := startWith(t, realClock{}, func(r *rig) {
+		r.cfg.Key, r.cfg.PSK = key, psk
+		fetches(&r.cfg)
+	})
+	if second.svc.Region() != 1 || second.svc.Link() != first.svc.Link() {
+		t.Errorf("given no map, the service runs on region %d, its link the same: %t", second.svc.Region(), second.svc.Link() == first.svc.Link())
+	}
+	if said := second.logs.String(); !strings.Contains(said, kept+filepath.Join(filepath.Dir(path), "relays.json")) {
+		t.Errorf("given no map, the start said %s", said)
+	}
+	second.svc.Close()
+
+	gives.Store(&tailcfg.DERPMap{Regions: map[tailcfg.DERPRegionID]*tailcfg.DERPRegion{2: {RegionID: 2, RegionCode: "other", Nodes: gave.Regions[1].Nodes}}})
+	for _, when := range []string{"given a map without the region", "given none after it"} {
+		cfg := second.cfg
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		svc, err := Start(ctx, cfg)
+		cancel()
+		if err == nil {
+			svc.Close()
+			t.Fatalf("%s, the service started on region %d", when, svc.Region())
+		}
+		if !strings.Contains(err.Error(), "choose the relay region") || !strings.Contains(err.Error(), "no such region exists") {
+			t.Errorf("%s, the start failed with %v", when, err)
+		}
+		gives.Store(nil)
+	}
+}
+
+// A first start that is given no map fails, and keeps neither.
+func TestAFirstStartNeedsAMap(t *testing.T) {
+	site := httptest.NewServer(http.NotFoundHandler())
+	defer site.Close()
+	folder := t.TempDir()
+	keyText, _, err := Mint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := ConfigFromEnv(env(map[string]string{KeyVar: keyText, SecretVar: strings.Repeat("5e", 32), SocketVar: "/run/cyfr-link/endpoint.sock", PortVar: fmt.Sprint(testPort)}, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.RegionFile, cfg.mapURL = filepath.Join(folder, "region"), site.URL
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	svc, err := Start(ctx, cfg)
+	if err == nil {
+		svc.Close()
+		t.Fatalf("the service started on region %d", svc.Region())
+	}
+	if !strings.Contains(err.Error(), "404") {
+		t.Errorf("the start failed with %v", err)
+	}
+	if held, err := os.ReadDir(folder); err != nil || len(held) != 0 {
+		t.Errorf("the folder holds %v, %v", held, err)
 	}
 }
 
