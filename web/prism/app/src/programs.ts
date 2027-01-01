@@ -174,7 +174,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   const turn = turns();
   // What was asked for and opens after that is shown nowhere.
   ends.push(() => (turn(), close()));
-  const ways: [string, string][] = [["terminal", "In its terminal"], ["mcp", "A tool server"], ["brain", "The program your Aqua uses"]];
+  const ways: [string, string][] = [["terminal", "A terminal you open"], ["mcp", "A tool server"], ["brain", "The program your Aqua uses"]];
   /** Ends a session of a program that is at no terminal, which was opened `at`. */
   const ending = (program: string, session: string, at: string, again: () => unknown) => sure(`End the one opened ${at}`, async () => {
     if (await page.does(() => kernel.call("program.session", { program, act: { close: { session } } }))) again();

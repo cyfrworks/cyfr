@@ -255,7 +255,7 @@ It sends no usage data and no crash reports, and it does not start with your com
 ### What only some need
 
 - **What stays after a removal** is what the app keeps for you, as in the table above, unless you tick **Delete the application data** on Windows. So does its cache, on a Mac in `~/Library/Caches/works.cyfr.prism` and on Linux in `~/.cache/works.cyfr.prism`. To delete all of it, delete these folders too, and remove the computer from [your devices](https://cyfr.run/account/devices).
-- **Giving the computer away?** First press **Sign out of this app** in **Settings → Security**. On the page that comes, press **Forget this account**. That deletes the app's key and the list of your CYFRs from it. Your passkey stays, in the browser or in the system. Sign the computer out of the Google or Apple account or the password manager that keeps it, or delete it there if it is only on this computer. Then remove the app, and remove the computer from [your devices](https://cyfr.run/account/devices).
+- **Giving the computer away?** First press **Sign out of this app** in **Settings → Security**. On the page that comes, press **Remove this account**. That deletes the app's key and the list of your CYFRs from it. Your passkey stays, in the browser or in the system. Sign the computer out of the Google or Apple account or the password manager that keeps it, or delete it there if it is only on this computer. Then remove the app, and remove the computer from [your devices](https://cyfr.run/account/devices).
 - **A lost or stolen computer:** [remove it](#if-a-computer-is-lost-or-stolen).
 - **The screen lockers `swaylock` and `hyprlock`** do not tell the app that the screen is locked: changes can be approved behind them.
 
@@ -347,7 +347,7 @@ A program is a command installed on the server, which Locus runs, each session i
 
 | Use | For |
 |---|---|
-| **In its terminal** | A program you type to |
+| **A terminal you open** | A program you type to |
 | **A tool server** | An MCP server that runs as a command, which you then add under **Settings → Tool servers** |
 | **The program your Aqua uses** | A coding program in place of a model. The command is its driver, then the program: `cyfr-claude-code claude` or `cyfr-codex codex`, say. The other drivers are `cyfr-antigravity`, `cyfr-opencode` and `cyfr-grok` |
 
