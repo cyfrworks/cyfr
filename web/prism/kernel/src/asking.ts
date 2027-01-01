@@ -6,9 +6,8 @@
 // anew where something of it moves, and what a press does nothing to yet
 // looks so.
 
+import { takesFocus } from "./dom.ts";
 import type { Guard } from "./guard.ts";
-
-type Control = HTMLElement & { disabled?: boolean };
 
 export class Asking {
   readonly #guard: Guard;
@@ -16,9 +15,9 @@ export class Asking {
   readonly #beside: () => HTMLElement | undefined;
   readonly #closed: () => void;
   /** What had the focus last in each of the dialogs. */
-  readonly #held = new Map<HTMLElement, EventTarget | null>();
+  readonly #held = new Map<HTMLElement, HTMLElement>();
   /** The control the focus was taken from for the dialog while it could not have it, and gets again once it can. */
-  #lent: Control | undefined;
+  #lent: HTMLElement | undefined;
   /** What its person is asked with, and where each of its controls stood when that was last looked at. */
   #stood: [on: HTMLElement | undefined, at: string] = [undefined, ""];
   /** Whether something of the dialog that is open had the focus when that was last looked at. */
@@ -36,7 +35,7 @@ export class Asking {
     this.#dialogs = [...this.#dialogs, dialog];
     dialog.addEventListener("focusin", ({ target }) => {
       if (target !== dialog) this.#lent = undefined;
-      this.#held.set(dialog, target);
+      this.#held.set(dialog, target as HTMLElement);
       this.within = true;
     });
     // What had the focus in a dialog is kept while the dialog is open, and no longer.
@@ -47,7 +46,7 @@ export class Asking {
       this.#closed();
     });
     // Whatever is changed in a dialog is looked at in the same step, before the page hears of anything else.
-    new MutationObserver(() => (this.#stays(), this.moves())).observe(dialog, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"] });
+    new MutationObserver(() => (this.#stays(), this.moves())).observe(dialog, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled", "hidden"] });
   }
 
   /** `dialog` is gone: nobody is asked in it any more. */
@@ -76,8 +75,8 @@ export class Asking {
   /** Gives the focus back to where it was in the dialog that is open, or to the dialog where that takes none any more. */
   back(): void {
     const { dialog } = this;
-    const was = dialog && (this.#held.get(dialog) as Control | null | undefined);
-    (was && dialog.contains(was) && !was.disabled ? was : dialog)?.focus();
+    const was = dialog && this.#held.get(dialog);
+    (was && dialog.contains(was) && takesFocus(was) ? was : dialog)?.focus();
   }
 
   /**
@@ -105,19 +104,21 @@ export class Asking {
 
   /**
    * While a dialog is open, something of it has the focus. Where the control
-   * that had it is disabled, taken away or drawn anew, the dialog itself has
-   * it from that step on, before anything else is heard: a browser would
-   * leave it with the page, which reads as a frame that took it once another
-   * window has had the focus for a moment. The control has it again as soon
-   * as it can. A frame that has the focus is left to be seen.
+   * that had it is disabled, hidden, taken away or drawn anew, the dialog
+   * itself has it from that step on, before anything else is heard: a browser
+   * would leave it with the page, which reads as a frame that took it once
+   * another window has had the focus for a moment. No other control has it by
+   * itself: Return would press what its person did not turn to. Tab goes on
+   * from where the one stood, and that has it again as soon as it can. A frame
+   * that has the focus is left to be seen.
    */
   #stays(): void {
     const { dialog } = this;
     if (!dialog) return;
     const at = document.activeElement;
-    if (this.#lent && at === dialog && dialog.contains(this.#lent) && !this.#lent.disabled) return void this.#lent.focus({ preventScroll: true });
-    const was = this.#held.get(dialog) as Control | null | undefined;
-    if (!was || was === dialog || (dialog.contains(was) && !was.disabled)) return;
+    if (this.#lent && at === dialog && dialog.contains(this.#lent) && takesFocus(this.#lent)) return void this.#lent.focus({ preventScroll: true });
+    const was = this.#held.get(dialog);
+    if (!was || was === dialog || (dialog.contains(was) && takesFocus(was))) return;
     if (at && at !== was && at !== document.body) return;
     this.#lent = was;
     dialog.focus({ preventScroll: true });

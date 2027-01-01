@@ -102,6 +102,8 @@ pub enum Type {
         min: u64,
         max: u64,
         rust: Option<String>,
+        /// Whether it is bytes, written in base64url.
+        is_base64url: bool,
         examples: Vec<String>,
     },
     Enum {
@@ -537,6 +539,7 @@ impl Type {
                 min: value["minLength"].as_u64().unwrap_or(0),
                 max: value["maxLength"].as_u64().unwrap_or(0),
                 rust: value["x-rust"].as_str().map(str::to_owned),
+                is_base64url: value["contentEncoding"] == "base64url",
                 examples: texts(&value["examples"]),
             },
             other => unreachable!("the schema has no type {other:?}"),

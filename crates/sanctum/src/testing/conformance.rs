@@ -26,8 +26,8 @@ pub struct Decision {
     pub stream: bool,
     /// The shared thread it reached, where it named one.
     pub scope: Option<String>,
-    pub digest: Digest,
-    pub bytes: u64,
+    /// Of its arguments, where the call holds its key.
+    pub digest: Option<Digest>,
     pub idem: Option<String>,
     pub admitted: bool,
     pub refusal: Option<Refusal>,
@@ -70,7 +70,6 @@ pub async fn decisions(sanctum: &Sanctum, after: u64) -> Vec<Decision> {
                 stream: row.stream,
                 scope: row.scope,
                 digest: row.digest,
-                bytes: row.bytes,
                 idem: row.idem,
                 admitted: row.admitted,
                 refusal: refusal.map(|refusal| refusal.expect("a refusal reads")),

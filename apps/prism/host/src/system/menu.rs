@@ -42,6 +42,14 @@ impl Entry {
         Self::Licences,
     ];
 
+    /// Whether it leads to something in a window of CYFR's own.
+    pub const fn opens(self) -> bool {
+        match self {
+            Self::Security | Self::Homes | Self::Cards | Self::Update | Self::SignOut => true,
+            Self::Tells | Self::Stays | Self::Licences => false,
+        }
+    }
+
     /// What a press of it is told by.
     pub const fn id(self) -> &'static str {
         match self {

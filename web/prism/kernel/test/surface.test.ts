@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
+import { BACK_ON_LINUX } from "../../test/pressed.ts";
 import { GUARD_MS, REST_MS } from "../src/guard.ts";
 import type { HostPage } from "../src/wire/surface.ts";
 import { type FakeElement, type Json } from "./fakes.ts";
@@ -1664,13 +1665,13 @@ test("whoever calls off a new name for a CYFR, or keeps it, has the link they we
 });
 
 test("from a page that is looked at first, Tab goes to the first of what can be pressed, and backwards to the last", () => {
-  for (const [shiftKey, at] of [[false, 0], [true, -1]] as const) {
+  for (const [pressed, at] of [[{ key: "Tab" }, 0], [{ key: "Tab", shiftKey: true }, -1], [BACK_ON_LINUX, -1]] as const) {
     const { form, document, wait } = listing();
     wait(GUARD_MS);
     assert.ok(document.activeElement === form());
     const keys = form().all.filter((made) => ["input", "button", "summary"].includes(made.tagName) && !made.disabled);
     const inSight = keys.filter((made) => made.tagName === "summary" || !made.parent?.parent || made.parent.parent.tagName !== "details");
-    form().dispatch("keydown", { key: "Tab", shiftKey });
+    form().dispatch("keydown", pressed);
     assert.ok(document.activeElement === inSight.at(at));
   }
 });

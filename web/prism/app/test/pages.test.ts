@@ -23,7 +23,7 @@ import { Choices, type Ground, Page as Lists, picker, when } from "../src/parts.
 import { People } from "../src/people.ts";
 import { type Place, SECTIONS } from "../src/places.ts";
 import type { PickedFile } from "../src/kernel.ts";
-import { ASKS, plain } from "../src/programs.ts";
+import { ASKS } from "../src/programs.ts";
 import { REFUSED } from "../src/refusals.ts";
 import { run } from "../src/runs.ts";
 import { settings } from "../src/settings.ts";
@@ -33,11 +33,14 @@ import { PROGRAM, WORLD } from "../src/starters.ts";
 import { LENSES, THEMES } from "../src/themes.ts";
 import { ME, OTHER_PERSON, RUN, reads } from "../../kernel/test/stub-roster.ts";
 import { fixtureDigest, fixtureId, idAt } from "../../test/fixture-names.ts";
+import { BACK_ON_LINUX } from "../../test/pressed.ts";
 import { type Choice, titled } from "../../shared/src/names.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { later } from "./canvas.ts";
 import { Page, comesToFront, happens, page, painted, scrolled, settle } from "./page.ts";
 
+/** What came for a terminal stands on its screen by now, which is fetched with the first. */
+const onScreen = () => new Promise((resolve) => setTimeout(resolve, 150));
 /** What a terminal that was opened at 1 is watched by. */
 const WATCH = `Watch the one opened ${when(1)}`;
 
@@ -65,7 +68,7 @@ async function ground(with_: Record<string, unknown> = {}, back?: { op: string; 
   await people.refresh();
   kernel.calls.length = 0;
   const gone: Place[] = [];
-  const made: Ground = { kernel: kernel.as, people, appearance: new Appearance(kernel.as, true), asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), called: "Home", writes: async () => undefined, secures: () => undefined, handed: (op) => (back?.op === op ? { args: back.args, why: "The home's own words.", taken: () => void (back = undefined) } : undefined), posture: () => "desk", bar, elsewhere: () => undefined };
+  const made: Ground = { kernel: kernel.as, people, answers() {}, appearance: new Appearance(kernel.as, true), asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), called: "Home", writes: async () => undefined, secures: () => undefined, handed: (op) => (back?.op === op ? { args: back.args, why: "The home's own words.", taken: () => void (back = undefined) } : undefined), posture: () => "desk", bar, elsewhere: () => undefined };
   return { ground: made, kernel, gone };
 }
 /** The kernel of `on`, whose answers a test may have be others. */
@@ -2359,8 +2362,8 @@ test("a terminal that ended, or that nothing comes of any more, takes no typing"
   made.button("Open a terminal").click();
   await settle();
   const terminal = made.classed("terminal")[0] as Page;
-  const typed = terminal.tagged("input")[0] as Page;
-  assert.equal(typed.disabled, false);
+  const typed = terminal.tagged("textarea")[0] as Page;
+  assert.deepEqual([typed.disabled, document.activeElement as unknown], [false, typed]);
   kernel.stops("program.output", "ended");
   assert.equal(typed.disabled, true);
   terminal.button("Try again").click();
@@ -2368,14 +2371,14 @@ test("a terminal that ended, or that nothing comes of any more, takes no typing"
 
   // Read again, the home says all it holds: that stands once, and what was cut off before runs into none of it.
   const says = (...bytes: number[]) => kernel.says("program.output", { base64: btoa(String.fromCharCode(...bytes)) }, 1);
-  const ran = [...new TextEncoder().encode("$ make\ndone\n")];
+  const ran = [...new TextEncoder().encode("$ make\r\ndone\r\n")];
   says(...ran, 0xc3);
   says(0x1b, 0x5b);
   kernel.stops("program.output", "revoked");
   terminal.button("Try again").click();
   says(...ran);
-  await settle();
-  assert.equal(terminal.classed("log")[0]?.textContent, "$ make\ndone\n");
+  await onScreen();
+  assert.equal(terminal.classed("screen")[0]?.textContent.trimEnd(), "$ make\ndone");
   kernel.says("program.output", { ended: { reason: "It ended with status 1." } }, 1);
   assert.equal(typed.disabled, true);
   kernel.stops("program.output", "ended");
@@ -2384,7 +2387,7 @@ test("a terminal that ended, or that nothing comes of any more, takes no typing"
 });
 
 test("what a program said last stays where it ended while nothing was read of it", async () => {
-  const said = btoa("$ make\nerror: no rule\n");
+  const said = btoa("$ make\r\nerror: no rule\r\n");
   // The home starts again under an open terminal, or its stream stops and is read again.
   for (const [again, ended] of [
     [(on: Page, kernel: FakeKernel) => kernel.reading.get("program.output")?.reread(), "It was closed."],
@@ -2399,143 +2402,11 @@ test("what a program said last stays where it ended while nothing was read of it
     kernel.says("program.output", { base64: said }, 1);
     again(terminal, kernel);
     kernel.says("program.output", { ended: { reason: ended } }, 1);
-    await settle();
-    assert.equal(terminal.classed("log")[0]?.textContent, `$ make\nerror: no rule\n\n[It ended: ${ended}]\n`);
+    await onScreen();
+    assert.equal(terminal.classed("screen")[0]?.textContent.trimEnd(), "$ make\nerror: no rule");
+    assert.ok(terminal.textContent.includes(ended) && !terminal.textContent.includes("It ended: "));
     view.end?.();
   }
-});
-
-test("a terminal draws what its program writes once a frame, however many pieces that comes in, and keeps the last of it", async (t) => {
-  const { ground: on, kernel } = await ground({ "program.session": { opened: { session: "s1" } } });
-  const view = automation(on);
-  const made = await shown(view);
-  made.button("Open a terminal").click();
-  await settle();
-  const log = made.classed("terminal")[0]?.classed("log")[0] as Page;
-  const frames: (() => void)[] = [];
-  t.mock.method(globalThis, "requestAnimationFrame", (run: () => void) => frames.push(run));
-  const frame = () => frames.splice(0).forEach((run) => run());
-  // Each drawing puts the last line in sight.
-  let drawn = 0;
-  Object.defineProperty(log, "scrollHeight", { get: () => 5_000 });
-  Object.defineProperty(log, "scrollTop", { get: () => top, set: (to: number) => (drawn++, (top = to)) });
-  let top = 0;
-  log.clientHeight = 300;
-  let whole = "";
-  const says = (text: string) => ((whole += text), kernel.says("program.output", { base64: btoa(text) }, 1));
-
-  for (let nth = 0; nth < 1_000; nth++) says(`${nth}\ny\ny\n`);
-  assert.equal(drawn, 0);
-  frame();
-  assert.deepEqual([drawn, log.textContent, log.scrollTop], [1, whole, 5_000]);
-
-  // What stands already is drawn no more: a piece that comes is put to the last of it.
-  const [first] = log.children as Page[];
-  const stood = first?.children[0];
-  says("z\n");
-  frame();
-  assert.deepEqual([drawn, log.textContent === whole, log.children[0] === first, first?.children[0] === stood], [2, true, true, true]);
-
-  // The last 200,000 letters are kept, to the letter, whatever the lines are.
-  for (const line of ["y\n", `${"0123456789".repeat(5)}\n`, "endless"]) {
-    for (let nth = 0; nth < 60; nth++) {
-      says(line.repeat(Math.ceil(9_000 / line.length)));
-      if (nth % 7 === 0) frame();
-    }
-    frame();
-    assert.equal(log.textContent, whole.slice(-200_000), line);
-  }
-
-  view.end?.();
-});
-
-test("whoever scrolls up in a terminal is left where they read, and follows its end again once they are back, however much was written meanwhile", async (t) => {
-  let now = 1_000;
-  t.mock.method(performance, "now", () => now);
-  const { ground: on, kernel } = await ground({ "program.session": { opened: { session: "s1" } } });
-  const view = automation(on);
-  const made = await shown(view);
-  made.button("Open a terminal").click();
-  await settle();
-  const log = made.classed("terminal")[0]?.classed("log")[0] as Page;
-  const back = made.classed("to-end")[0] as Page;
-  // Each line is as high as twenty, and a browser goes no further than the end.
-  let [high, top] = [5_000, 0];
-  log.clientHeight = 300;
-  Object.defineProperty(log, "scrollHeight", { get: () => high });
-  Object.defineProperty(log, "scrollTop", { get: () => top, set: (to: number) => (top = Math.min(to, high - 300)) });
-  const writes = async (lines = 1) => {
-    kernel.says("program.output", { base64: btoa("more\n".repeat(lines)) }, 1);
-    await settle();
-    high += 20 * lines;
-  };
-  const scrolls = (to: number) => ((log.scrollTop = to), scrolled(log));
-  /** Whether it follows: what is written next is in sight then. */
-  const follows = async () => {
-    await writes();
-    await writes();
-    return top >= high - 300 - 20;
-  };
-  assert.deepEqual([await follows(), back.hidden], [true, true]);
-
-  // One step up, and it stays: what is pressed stands there, and says so once more has come.
-  scrolls(top - 1);
-  assert.deepEqual([back.hidden, back.textContent], [false, "To the end"]);
-  const read = top;
-  await writes(10);
-  assert.deepEqual([top, await follows(), back.textContent], [read, false, "More below. To the end"]);
-  back.click();
-  assert.deepEqual([back.hidden, document.activeElement, await follows()], [true, log, true]);
-
-  // By End it is there at once. A wheel, a key and a drag go where the end was as they began, and it has moved on by then.
-  const goes = async (begins: () => void) => {
-    const end = high - 300;
-    begins();
-    for (const part of [0.5, 1]) {
-      now += 60;
-      await writes(10);
-      scrolls(read - 2_000 + (end - read + 2_000) * part);
-    }
-  };
-  for (const [how, begins] of [
-    ["End", () => log.dispatch("keydown", { key: "End" })],
-    ["a wheel", () => log.dispatch("wheel", { deltaY: 100 })],
-    ["a key", () => log.dispatch("keydown", { key: "PageDown" })],
-    ["a drag", () => log.dispatch("pointerdown")],
-  ] as const) {
-    for (const [type, up] of [["wheel", { deltaY: -100 }], ["keydown", { key: "Home" }]] as const) {
-      // What goes up has its way before anything of it is seen.
-      log.dispatch(type, up);
-      assert.equal(await follows(), false, type);
-      scrolls(read - 2_000);
-      now += 5_000;
-      await writes(50);
-      if (how === "End") begins();
-      else await goes(begins);
-      assert.deepEqual([await follows(), back.hidden], [true, true], how);
-    }
-  }
-
-  // A bar that is held at the end puts it back to one that was, and is there still. Drawn up from there, it leaves.
-  log.dispatch("pointerdown");
-  const held = top;
-  await writes(3);
-  await writes(3);
-  scrolls(held + 20);
-  assert.equal(await follows(), true);
-  scrolls(held - 10);
-  assert.equal(await follows(), false);
-  back.click();
-
-  // A wheel with Control held is the zoom, and scrolls nothing.
-  log.dispatch("wheel", { deltaY: -100, ctrlKey: true });
-  assert.deepEqual([await follows(), back.hidden], [true, true]);
-  // One that stops short of it does not follow.
-  scrolls(top - 1_000);
-  log.dispatch("wheel", { deltaY: 100 });
-  scrolls(top + 300);
-  assert.equal(await follows(), false);
-  view.end?.();
 });
 
 const KEYS = "Provider keys, which the program never sees";
@@ -2640,7 +2511,7 @@ test("below a program's terminal stand the hosts it did not reach, when and why,
   await waits(1);
   assert.equal(asksOf(kernel), before + 1);
   // Nobody asks while nobody looks: another page is in front, or the terminal is out of view.
-  const log = terminal.classed("log")[0] as Page;
+  const log = terminal.classed("screen")[0] as Page;
   for (const [hides, shows] of [
     [() => Object.assign(document, { visibilityState: "hidden" }), () => Object.assign(document, { visibilityState: "visible" })],
     [() => (log.rect = { x: 0, y: 2000, width: 10, height: 10 }), () => (log.rect = { x: 0, y: 10, width: 10, height: 10 })],
@@ -3278,7 +3149,7 @@ test("a program for thinking is installed from its row, and what came of it is s
     made.button(label).click();
     await settle();
   }
-  assert.deepEqual(kernel.asked("program.session").map(({ act }: Json) => act.open), [{ columns: 100, rows: 30, sign_in: 3 }, { columns: 100, rows: 30 }]);
+  assert.deepEqual(kernel.asked("program.session").map(({ act }: Json) => act.open), [{ columns: 80, rows: 24, sign_in: 3 }, { columns: 80, rows: 24 }]);
   end();
 });
 
@@ -3340,10 +3211,10 @@ test("a folder that is emptied late takes no terminal that is typed at meanwhile
   };
   await asks();
   made.button(WATCH).click();
-  (below().tagged("input")[0] as Page).value = "make al";
+  const field = below().tagged("textarea")[0];
   empties();
   await settle();
-  assert.equal(below().tagged("input")[0]?.value, "make al");
+  assert.equal(below().tagged("textarea")[0], field);
   assert.ok(kernel.reading.has("program.output"));
   // Closed meanwhile, it stays so.
   await asks();
@@ -3457,13 +3328,15 @@ test("of several readings of a folder the last one is what is said of it, whoeve
   view.end?.();
 });
 
-test("what runs of a program at no terminal is ended from its row, and what a tool said as it crashed is shown", async () => {
+test("what runs of a program is ended from its row, at a terminal too without anybody watching it, and what a tool said as it crashed is shown", async () => {
   const program = { program: "tools", way: "mcp", command: "serve", revision: 1, folder: { scratch: {} }, environment: [], keys: [], sessions: [{ session: "s1", way: "mcp", state: "open", opened_at: 1 }, { session: "s2", way: "terminal", state: "open", opened_at: 1 }], ended: [{ session: "s0", opened_at: 1, reason: "It ended with status 1." }] };
-  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program] } }, "program.session": { done: { session: "s1" } }, "program.errors": { said: { program: "tools", at: 1, text: "boom: no such file" } } });
+  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program] } }, "program.session": { closed: { session: "s1" } }, "program.errors": { said: { program: "tools", at: 1, text: "boom: no such file" } } });
   const view = automation(on);
   const made = await shown(view);
   await twice(made, `End the one opened ${when(1)} (1 of 2)`);
-  assert.deepEqual(kernel.asked("program.session"), [{ program: "tools", act: { close: { session: "s1" } } }]);
+  await twice(made, `End the one opened ${when(1)} (2 of 2)`);
+  assert.deepEqual(kernel.asked("program.session"), ["s1", "s2"].map((session) => ({ program: "tools", act: { close: { session } } })));
+  assert.equal(kernel.reading.has("program.output"), false);
   assert.ok(made.button(`${WATCH} (2 of 2)`));
   assert.throws(() => made.button(`${WATCH} (1 of 2)`));
   made.button("Its last errors").click();
@@ -3476,6 +3349,31 @@ test("what runs of a program at no terminal is ended from its row, and what a to
   await settle();
   assert.equal(made.classed("terminal")[0]?.classed("trouble")[0]?.textContent, "The session has ended.");
   view.end?.();
+});
+
+test("whoever ends a session in its program's row is at the next key there, and stays where they turned to since", async () => {
+  const sessions = [1, 2].map((nth) => ({ session: `s${nth}`, way: "terminal", state: "open", opened_at: nth * 86_400_000 }));
+  const program = (left: Json[]) => ({ program: "shell", way: "terminal", command: "sh", revision: 1, folder: { kept: { megabytes: 64 } }, environment: [], keys: [], sessions: left, ended: [] });
+  for (const isElsewhere of [false, true]) {
+    let left = sessions;
+    const { ground: on } = await ground({ "program.list": () => ({ programs: { programs: [program(left)] } }), "program.session": ({ act }: Json) => ((left = left.filter(({ session }) => session !== act.close.session)), { closed: act.close }) });
+    const view = automation(on);
+    const made = await shown(view);
+    const at = () => (document.activeElement as unknown as Page | null)?.textContent;
+    const ends = `End the one opened ${when(86_400_000)}`;
+    made.button(ends).click();
+    made.button(ends).click();
+    const other = made.tagged("summary")[0] as Page;
+    if (isElsewhere) other.focus();
+    await settle();
+    assert.throws(() => made.button(ends));
+    assert.equal(at(), isElsewhere ? other.textContent : `Watch the one opened ${when(2 * 86_400_000)}`);
+    if (!isElsewhere) {
+      await twice(made, `End the one opened ${when(2 * 86_400_000)}`);
+      assert.equal(at(), "Its folder");
+    }
+    view.end?.();
+  }
 });
 
 test("a terminal that takes a while to open says so at once, and is opened once however often it is pressed", async () => {
@@ -3533,11 +3431,11 @@ test("what is answered late of one program leaves alone what is looked at since"
   const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program, { ...program, program: "shell", way: "terminal", sessions: [], ended: [] }] } }, "program.session": later, "program.errors": later });
   const view = automation(on);
   const made = await shown(view);
-  const says = () => made.classed("terminal")[0]?.classed("log")[0]?.getAttribute("aria-label");
+  const says = () => made.classed("terminal")[0]?.classed("screen")[0]?.getAttribute("aria-label");
   made.button(`${WATCH} (1 of 2)`).click();
   made.button("Close this terminal").click();
   made.button(`${WATCH} (2 of 2)`).click();
-  answers({ done: { session: "s1" } });
+  answers({ closed: { session: "s1" } });
   await settle();
   assert.equal(says(), "What tools writes");
   assert.ok(kernel.reading.has("program.output"));
@@ -3594,7 +3492,7 @@ test("a second press counts on the button that was pressed first, and on no othe
 });
 
 test("a program's terminal is typed to and watched, and what moves its cursor is not shown", async () => {
-  const { ground: on, kernel } = await ground({ "program.session": ({ act }: Json) => ("open" in act ? { opened: { session: "s1" } } : { done: { session: "s1" } }) });
+  const { ground: on, kernel } = await ground({ "program.session": ({ act }: Json) => ("open" in act ? { opened: { session: "s1" } } : { closed: { session: "s1" } }), "program.input": { taken: {} } });
   const view = automation(on);
   const made = await shown(view);
   made.button("Open a terminal").click();
@@ -3604,17 +3502,14 @@ test("a program's terminal is typed to and watched, and what moves its cursor is
   const bytes = Buffer.from("\u001b[31mred\u001b[0m é\u001b]0;title\u0007!\r\nb");
   for (const [at, byte] of bytes.entries()) kernel.says("program.output", { base64: Buffer.from([byte]).toString("base64") }, at + 1);
   kernel.says("program.output", { missed: 5 }, 99);
-  const output = made.classed("terminal")[0]?.tagged("pre")[0] as Page;
-  await settle();
-  assert.match(output.textContent, /^red é!\nb\n\[/);
-  assert.match(output.textContent, /\[5 bytes were written too fast to show\]/);
-  const typed = made.classed("terminal")[0]?.tagged("input")[0] as Page;
-  typed.value = "ls";
-  typed.dispatch("keydown", { key: "Enter" });
-  assert.deepEqual(kernel.asked("program.session").at(-1), { program: "shell", act: { write: { session: "s1", base64: base64("ls\r") } } });
+  await onScreen();
+  assert.equal(made.classed("screen")[0]?.textContent.trimEnd(), "red é!\nb");
+  assert.ok(made.classed("terminal")[0]?.textContent.includes("5 bytes were written too fast to show."));
+  const typed = made.classed("terminal")[0]?.tagged("textarea")[0] as Page;
+  typed.types("ls");
+  assert.deepEqual(kernel.asked("program.input"), [{ program: "shell", session: "s1", input: { base64: base64("ls") } }]);
   view.end?.();
   assert.equal(kernel.reading.size, 0);
-  assert.equal(plain("\u001b]0;title\u0007a\r\nb\rc\u0008\u0000"), "a\nb\nc");
 });
 
 test("files are read, put here in pieces and downloaded by the kernel, and a picture's bytes are let go with its page", async (t) => {
@@ -5144,6 +5039,45 @@ test("who answers next in the thread of one of the crew is said by how they stan
   assert.deepEqual(reads, [THREAD]);
 });
 
+test("a turn that waits for its person says so, and is stopped only while it goes on", async () => {
+  const { ground: on, kernel } = await ground({ "thread.stop": { stopped: { turn: "t" } } });
+  const pressed: unknown[] = [];
+  const made = await shown(threadView({ ...on, answers: (way) => void pressed.push(way) }, { known() {}, changed() {}, update }, THREAD));
+  const turn = made.classed("turn")[0] as Page;
+  const stands = () => [turn.textContent, made.button("Stop").hidden, made.classed("answering")[0]?.hidden];
+  const WAITS = "Your Aqua is waiting for your answer.Answer";
+  kernel.says(THREAD, { turn: { id: "t", state: "working" } }, 2);
+  assert.deepEqual(stands(), ["Your Aqua is working…", false, false]);
+  kernel.says(THREAD, { turn: { id: "t", state: "waiting" } }, 3);
+  assert.deepEqual(stands(), [WAITS, false, false]);
+  // What was put off is asked again from here.
+  const way = turn.button("Answer");
+  way.click();
+  assert.deepEqual([pressed.length, pressed[0] === way], [1, true]);
+  made.button("Stop").click();
+  await settle();
+  assert.deepEqual(kernel.asked("thread.stop"), [{ thread: THREAD }]);
+  // Nothing of one that ended there runs, so there is nothing to stop.
+  kernel.says(THREAD, { turn: { id: "u", state: "paused" } }, 5);
+  assert.deepEqual(stands(), [WAITS, true, false]);
+  made.button("Hide messages").click();
+  assert.equal(made.classed("pane-toggle")[0]?.getAttribute("title"), "Your Aqua is waiting for your answer");
+  // Another is asked meanwhile, and answered or not: that one waits still, and only what goes on is stopped.
+  made.classed("pane-toggle")[0]?.click();
+  kernel.says(THREAD, { turn: { id: "v", state: "working" } }, 7);
+  assert.deepEqual(stands(), ["Your Aqua is working…", false, false]);
+  kernel.says(THREAD, { turn: { id: "v", state: "answered" } }, 9);
+  assert.deepEqual(stands(), [WAITS, true, false]);
+  kernel.says(THREAD, { turn: { id: "w", state: "failed", why: "told_to_wait" } }, 11);
+  assert.match(turn.textContent, /^Your Aqua couldn’t answer\. .*Your Aqua is waiting for your answer\.Answer$/);
+  assert.equal(made.button("Stop").hidden, true);
+  // The answer takes it up, and once it is over nothing waits.
+  kernel.says(THREAD, { turn: { id: "u", state: "working" } }, 12);
+  assert.deepEqual(stands(), ["Your Aqua is working…", false, false]);
+  kernel.says(THREAD, { turn: { id: "u", state: "answered" } }, 14);
+  assert.deepEqual(stands(), ["", true, true]);
+});
+
 test("each answer has the face of whoever gave it, and so has who is at work, with bubbles until they wait for their person", async () => {
   const { ground: on, kernel } = await ground();
   const listed = { id: THREAD, kind: "crew" as const, member: "scout", title: "Finds", archived: false, at: 1 };
@@ -5375,7 +5309,7 @@ test("what came of a turn is signed by whoever answered that, as it is said and 
     // Scout answers, is retired, their person's Aqua answers, and scout is back and still at work.
     ["one after another", [turn(1, "working", 1, "scout"), tile(2), says("m1", 3), turn(1, "answered", 4, "scout"), turn(5, "working", 5), tile(6), says("m2", 7), turn(5, "answered", 8), turn(9, "working", 9, "scout"), tile(10), says("m3", 11)], ["scout", "scout", "Your Aqua", "Your Aqua", "scout", "scout"]],
     // Scout waits for its person while their Aqua answers, and goes on after it. What scout placed is scout's: the other turn was not begun by then.
-    ["one waits while another is answered", [turn(1, "working", 1, "scout"), tile(2), turn(1, "waiting", 3, "scout"), turn(4, "working", 4), tile(5), says("m1", 6), says("m2", 7), turn(4, "answered", 8), turn(1, "working", 9, "scout"), tile(10), says("m3", 11), turn(1, "answered", 12, "scout")], ["scout", "", "Your Aqua", "Your Aqua", "scout", "scout"]],
+    ["one waits while another is answered", [turn(1, "working", 1, "scout"), tile(2), turn(1, "paused", 3, "scout"), turn(4, "working", 4), tile(5), says("m1", 6), says("m2", 7), turn(4, "answered", 8), turn(1, "working", 9, "scout"), tile(10), says("m3", 11), turn(1, "answered", 12, "scout")], ["scout", "", "Your Aqua", "Your Aqua", "scout", "scout"]],
     // Both wait, and the older goes on first: what it placed then may be the other's.
     ["two wait", [turn(1, "working", 1, "scout"), turn(1, "waiting", 2, "scout"), turn(3, "working", 3), turn(3, "waiting", 4), turn(1, "working", 5, "scout"), tile(6), says("m1", 7), turn(1, "answered", 8, "scout"), turn(3, "working", 9), says("m2", 10), turn(3, "answered", 11)], ["", "scout", "Your Aqua"]],
     // Where all that may have made it are scout's, it is scout's.
@@ -5792,6 +5726,7 @@ test("whoever goes up by their own hand is away at once, however little that is 
     ["a key, with the keyboard in the thread", ({ said }) => happens("keydown", { key: "PageUp", target: said })],
     ["Space with Shift", ({ said }) => happens("keydown", { key: " ", target: said, shiftKey: true })],
     ["Tab to something further up", ({ said }) => (happens("keydown", { key: "Tab", target: said }), said.dispatch("focusin"))],
+    ["Tab to that, as WebKit on Linux says it", ({ said }) => (happens("keydown", { ...BACK_ON_LINUX, target: said }), said.dispatch("focusin"))],
     ["the scroll bar", ({ said }) => said.dispatch("pointerdown")],
   ] as [string, (its: Awaited<ReturnType<typeof laidOut>>) => void][]) {
     const its = await laidOut();

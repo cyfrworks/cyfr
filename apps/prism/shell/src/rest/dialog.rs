@@ -46,8 +46,7 @@ pub(crate) fn choose<T: 'static>(
                 shell.with(|homes, _| homes.chosen(asker));
                 // On some systems the application's window takes presses again
                 // as this one closes, whatever the host asks by now.
-                let arranged = app.clone();
-                let _ = app.run_on_main_thread(move || windows::arrange(&arranged));
+                windows::then(&app, windows::arrange);
                 then(&shell, chosen);
             }),
         );

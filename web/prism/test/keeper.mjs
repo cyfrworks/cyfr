@@ -4,7 +4,8 @@
 // Keeps a browser for a proof: `node keeper.mjs FOLDER WINDOWS PROGRAM
 // FLAGS...`. It makes FOLDER, which is for everything the browser writes;
 // starts a display of its own for the browser's windows, where WINDOWS is
-// `windows` and this machine has Xvfb; and starts PROGRAM. All of it is
+// `windows` and this machine has Xvfb; and starts PROGRAM, on Linux as one that
+// hears nothing of the machine's network interfaces (unheard.pl). All of it is
 // gone again before this ends, which it does once the browser has ended or
 // its own input has closed. Whoever starts this holds the other end of that
 // input, and the system closes it with them however they end. So this is
@@ -12,9 +13,12 @@
 
 import { spawn } from "node:child_process";
 import { mkdir, rm } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 
 /** The most a program takes to end once it is asked to. */
 const END_MS = 5_000;
+/** What starts a program in its own place, one that hears nothing of this machine's network interfaces. */
+const UNHEARD = process.platform === "linux" ? ["perl", fileURLToPath(new URL("./unheard.pl", import.meta.url))] : [];
 
 /** Ends all of the group that `pid` leads. It is asked as the leader ends and not later: once none of them is left, the system gives the number to somebody else. */
 function killed(pid) {
@@ -46,7 +50,7 @@ async function ends({ child, ended }) {
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => {});
 const alone = new Promise((resolve) => process.stdin.on("error", () => {}).once("close", () => resolve(undefined)).resume());
 
-const [folder, windows, program, ...flags] = process.argv.slice(2);
+const [folder, windows, ...asked] = process.argv.slice(2);
 const started = [];
 await mkdir(folder, { mode: 0o700 });
 try {
@@ -58,6 +62,7 @@ try {
     const shown = await Promise.race([number, display.ended.then(() => undefined), alone]);
     if (shown !== undefined) env.DISPLAY = `:${shown}`;
   }
+  const [program, ...flags] = [...UNHEARD, ...asked];
   const browser = starts(program, flags, { stdio: ["ignore", "ignore", "inherit"], env });
   started.push(browser);
   const how = await Promise.race([browser.ended, alone]);

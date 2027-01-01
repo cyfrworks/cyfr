@@ -30,6 +30,7 @@ pub mod at;
 
 use crate::presses::{self, Press};
 use crate::shell::held;
+use crate::windows::By;
 use crate::{Shell, windows};
 
 pub(crate) const QUIT: &str = "quit";
@@ -56,10 +57,17 @@ fn instead(app: &AppHandle) -> Option<Choice> {
     (windows::is_at(app, MAIN) && !presses::was_one_lately()).then_some(Choice::All)
 }
 
-/// The person chose a line of the menu at the name, or it is gone.
+/// The person chose a line of the menu at the name, which is a press of theirs at the
+/// application, or it is gone.
 fn chose(app: &AppHandle, choice: Option<Choice>) {
-    if let Some(shell) = app.try_state::<Shell>() {
-        shell.with(|homes, now| homes.chose(choice, now));
+    let Some(shell) = app.try_state::<Shell>() else {
+        return;
+    };
+    match choice {
+        None => shell.with(|homes, now| homes.chose(None, now)),
+        Some(_) => {
+            shell.pressed(By::Window, |homes, now| (false, homes.chose(choice, now)));
+        }
     }
 }
 
@@ -167,10 +175,19 @@ pub(crate) fn pressed(app: &AppHandle, event: &MenuEvent) {
         return chose(app, Some(choice));
     }
     let shell = app.state::<Shell>();
+    // A Mac's bar is there whatever window is, and the picture beside the clock has
+    // some of these too.
+    let by = match cfg!(target_os = "linux") {
+        true => By::Window,
+        false => By::Desktop(None),
+    };
     match Entry::of(event.id().as_ref()) {
+        Some(entry) if entry.opens() => {
+            shell.pressed(by, |homes, now| (true, homes.pressed(entry, now)));
+        }
         Some(entry) => shell.with(|homes, now| homes.pressed(entry, now)),
         None if event.id().as_ref() == QUIT => {
-            windows::is_kept(app, &shell, None);
+            shell.quits(by);
         }
         None if event.id().as_ref() == OPEN => windows::comes(app, None),
         None => {}

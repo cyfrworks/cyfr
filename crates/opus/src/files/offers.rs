@@ -302,6 +302,7 @@ fn cleared<'x>(
         code: asking::aqua(own),
         read_scopes: drew_on,
         digest: said(args, files)?,
+        asked: None,
     };
     let widening: Widening = match sanctum.flow().clear(rows, &said)? {
         Clearance::Cleared(clear)
@@ -310,6 +311,7 @@ fn cleared<'x>(
             return Ok(None);
         }
         Clearance::Cleared(_) => return Err(CORRUPT.into()),
+        Clearance::Refused(why) => return Err(why),
         Clearance::Wider(widening) => widening,
     };
     let (question, cards) = (
