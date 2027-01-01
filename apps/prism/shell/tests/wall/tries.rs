@@ -45,6 +45,14 @@ const TRIES: &[Try] = &[
         no_menu_for_who_left,
     ),
     (
+        "each press has CYFR's menu come, wherever the one before was let go",
+        each_press_counts,
+    ),
+    (
+        "a key is one press for a page that is slow with it too",
+        one_press_on_a_slow_page,
+    ),
+    (
         "what CYFR asks waits for no menu that is open",
         nothing_waits_for_a_menu,
     ),
@@ -368,13 +376,6 @@ fn no_menu_but_for_a_press(app: &AppHandle) {
         assert_eq!(since(&before), [""; 0], "{after}");
     };
     let opens = || until("the menu", || !since(&before).is_empty());
-    // A person who has seen it closes it by a press beside it, which is for no
-    // other.
-    let closes = || {
-        sleep(NEVER / 2);
-        press(app, MAIN);
-        until("the menu is gone", || since(&before).is_empty());
-    };
     asks_for_the_menu(app);
     none_comes("nobody pressed");
     hand(&["key", "a"]);
@@ -389,24 +390,30 @@ fn no_menu_but_for_a_press(app: &AppHandle) {
             press(app, MAIN);
             opens();
         }
-        closes();
+        closes_the_menu(app, &before);
         none_comes("it had come for that press");
     }
     hand(&["down", "enter"]);
     opens();
-    closes();
-    // One that is going away still takes the keys.
-    sleep(NEVER / 2);
+    closes_the_menu(app, &before);
     hand(&["again", "enter"]);
     none_comes("the key was held down since");
+    open(app, SYSTEM);
+    close(app, SYSTEM);
+    comes_back(app);
+    hand(&["again", "enter"]);
+    none_comes("the key was held down while CYFR asked");
     hand(&["up", "enter"]);
-    types_elsewhere(app, |_| ());
-    none_comes("its person was at another program");
+    types_elsewhere(app, "down", |_| ());
+    comes_back(app);
+    hand(&["again", "enter"]);
+    none_comes("the key went down in another program");
+    hand(&["up", "enter"]);
     // Its window is made behind another program's, and its page is given the
     // keyboard: Windows takes it for the active one, and tells it what is typed in
     // the other. It comes before its person a moment after they pressed there.
     let mut before = BTreeSet::new();
-    types_elsewhere(app, |app| {
+    types_elsewhere(app, "key", |app| {
         close(app, MAIN);
         makes(app, MAIN, false, COMES);
         there(app, |app| {
@@ -418,10 +425,7 @@ fn no_menu_but_for_a_press(app: &AppHandle) {
         before = on_screen(id());
         asks_for_the_menu(app);
     });
-    there(app, |app| {
-        let main = app.get_webview_window(MAIN).expect("it is open");
-        main.set_focus().expect("it comes to the front");
-    });
+    comes_back(app);
     sleep(NEVER);
     assert_eq!(since(&before), [""; 0], "the press was another program's");
 }
@@ -431,11 +435,8 @@ fn no_menu_but_for_a_press(app: &AppHandle) {
 fn no_menu_for_who_left(app: &AppHandle) {
     open(app, MAIN);
     press(app, MAIN);
-    types_elsewhere(app, |_| ());
-    there(app, |app| {
-        let main = app.get_webview_window(MAIN).expect("it is open");
-        main.set_focus().expect("it comes to the front");
-    });
+    types_elsewhere(app, "key", |_| ());
+    comes_back(app);
     let before = on_screen(id());
     sleep(NEVER / 4);
     asks_for_the_menu(app);
@@ -445,9 +446,85 @@ fn no_menu_for_who_left(app: &AppHandle) {
     until("the menu", || !since(&before).is_empty());
 }
 
+/// A name in the page takes the keyboard's presses, as the home's does.
+fn each_press_counts(app: &AppHandle) {
+    open(app, MAIN);
+    says(
+        app,
+        MAIN,
+        "const named = globalThis.named = document.createElement('button');
+         named.onclick = () => __TAURI_INTERNALS__.invoke('bridge_post').catch(() => {});
+         document.body.append(named);",
+    );
+    let before = on_screen(id());
+    let comes_for_the_next = |after: &str| {
+        says(app, MAIN, "named.focus()");
+        hand(&["key", "enter"]);
+        until(after, || !since(&before).is_empty());
+        closes_the_menu(app, &before);
+    };
+    says(app, MAIN, "named.blur()");
+    hand(&["down", "enter"]);
+    // WebKit takes the next key for one that its page is done with, where CYFR's
+    // window comes before the page is done with this one.
+    sleep(NEVER / 4);
+    open(app, SYSTEM);
+    hand(&["up", "enter"]);
+    close(app, SYSTEM);
+    comes_back(app);
+    comes_for_the_next("the menu, after a key that was let go where CYFR asks");
+    // Down and up in one moment.
+    for _ in 0..8 {
+        comes_for_the_next("the menu, each time");
+    }
+}
+
+/// An engine hands out a key once more that a page made nothing of, whenever that
+/// page is done with it: here once the menu that it opened is gone.
+fn one_press_on_a_slow_page(app: &AppHandle) {
+    open(app, MAIN);
+    let before = on_screen(id());
+    let is_asked = || there(app, |app| bridge_post(app.clone()));
+    says(
+        app,
+        MAIN,
+        "addEventListener('keydown', () => {
+             const until = Date.now() + 6000;
+             while (Date.now() < until);
+         }, { once: true });",
+    );
+    hand(&["key", "enter"]);
+    sleep(NEVER / 4);
+    is_asked();
+    until("the menu", || !since(&before).is_empty());
+    closes_the_menu(app, &before);
+    assert!(heard(app, MAIN).contains("keydown"));
+    sleep(NEVER / 2);
+    is_asked();
+    sleep(NEVER);
+    assert_eq!(since(&before), [""; 0]);
+}
+
+/// A person who has seen the menu closes it by a press beside it, which is for no
+/// other. One that is going away still takes the keys.
+fn closes_the_menu(app: &AppHandle, before: &BTreeSet<String>) {
+    sleep(NEVER / 2);
+    press(app, MAIN);
+    until("the menu is gone", || since(before).is_empty());
+    sleep(NEVER / 2);
+}
+
+/// The person comes to the application's window by no press in it.
+fn comes_back(app: &AppHandle) {
+    there(app, |app| {
+        let main = app.get_webview_window(MAIN).expect("it is open");
+        main.set_focus().expect("it comes to the front");
+    });
+}
+
 /// The person goes to another program and types there, once this one `does`
-/// something. What they type comes to that one.
-fn types_elsewhere(app: &AppHandle, does: impl FnOnce(&AppHandle)) {
+/// something: a `key`, or one that goes `down` and is held. It comes to that one.
+fn types_elsewhere(app: &AppHandle, how: &str, does: impl FnOnce(&AppHandle)) {
     let mut another = Command::new(std::env::current_exe().expect("this program"))
         .env(TRY, ANOTHER)
         .stdout(Stdio::piped())
@@ -458,7 +535,7 @@ fn types_elsewhere(app: &AppHandle, does: impl FnOnce(&AppHandle)) {
     assert_eq!(said.expect("it says so").expect("it can be read"), ANOTHER);
     press(app, MAIN);
     does(app);
-    hand(&["key", "enter"]);
+    hand(&[how, "enter"]);
     assert_eq!(ends(another, COMES), Some(0), "nothing was typed there");
 }
 
@@ -482,7 +559,7 @@ fn nothing_taken_after_a_menu(app: &AppHandle) {
     close(app, MAIN);
     until("the menu is gone", || since(&nothing).is_empty());
     open(app, MAIN);
-    types_elsewhere(app, |app| open(app, SYSTEM));
+    types_elsewhere(app, "key", |app| open(app, SYSTEM));
     close(app, SYSTEM);
     press(app, MAIN);
     there(app, |_| has_pointer(true));
@@ -491,7 +568,7 @@ fn nothing_taken_after_a_menu(app: &AppHandle) {
     sleep(NEVER);
     assert_eq!(since(&before), [""; 0]);
     there(app, |_| has_pointer(false));
-    types_elsewhere(app, |app| open(app, SYSTEM));
+    types_elsewhere(app, "key", |app| open(app, SYSTEM));
 }
 
 /// Has the pointer to itself as another program may, or gives it back. To the X

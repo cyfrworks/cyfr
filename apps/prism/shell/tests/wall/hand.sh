@@ -27,7 +27,8 @@ case "$1" in
   windows) windows "$2" ;;
   press) xdotool mousemove "$2" "$3" sleep 0.05 mousedown 1 sleep 0.05 mouseup 1 ;;
   menu) xdotool mousemove "$2" "$3" sleep 0.05 mousedown 3 sleep 0.05 mouseup 3 ;;
-  key) xdotool key "$(named "$2")" ;;
+  # Down and up in one moment, as a program has it that types for its person.
+  key) xdotool key --delay 0 "$(named "$2")" ;;
   down) xdotool keydown "$(named "$2")" ;;
   # One that is held down: the server says so again and again by itself.
   again) sleep 1 ;;
