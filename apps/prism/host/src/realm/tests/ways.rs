@@ -216,6 +216,67 @@ fn a_home_hears_that_its_ways_were_taken_and_nothing_where_they_were_not() {
     assert_eq!(app.told_ways_of(ALICE).unwrap().at, now);
 }
 
+/// What cannot be written is gone with the program, which starts by the old link
+/// then: the home hears nothing of it, and counts this device as one that is off. It
+/// hears so once there is room again.
+#[test]
+fn a_home_hears_nothing_of_ways_that_could_not_be_written() {
+    let mut app = App::with_two_ways();
+    let (_, link) = app.doors[ALICE].also_by_link("tcA");
+    let now = app.now().wall;
+    let has = ["has_ways".to_owned(), now.to_string()];
+    app.heard_by("alice");
+    app.is_full = true;
+    for _ in 0..2 {
+        app.is_told(now, &[ALICE], Some(&link));
+        assert!(!app.heard_by("alice").contains(&has[0]));
+        assert_ne!(app.told_ways_of(ALICE).map(|it| it.at), Some(now));
+    }
+    // It is tried again, in vain and then not.
+    for is_full in [true, false] {
+        app.is_full = is_full;
+        app.pass(30_000);
+        assert_eq!(app.heard_by("alice").starts_with(&has), !is_full);
+    }
+    assert_eq!(app.told_ways_of(ALICE).unwrap().at, now);
+}
+
+/// One that is on its way already was of the ways before.
+#[test]
+fn a_home_hears_of_its_ways_by_the_write_that_has_them_and_by_none_before() {
+    let mut app = App::with_two_ways();
+    let (_, link) = app.doors[ALICE].also_by_link("tcA");
+    let now = app.now();
+    let told = |app: &mut App, at_ms| {
+        let ways = Ways {
+            at: at_ms,
+            addresses: vec![at(ALICE)],
+            link: Some(link.clone()),
+        };
+        let said = prima::json::write(&FromHome::Ways(ways).to_json());
+        let alice = origin("alice");
+        let socket = app.homes.homes[app.homes.at(&alice).unwrap()].socket(Line::Device);
+        app.homes.text(&alice, socket, &said, now)
+    };
+    let writes = |acts: &[Act]| acts.iter().filter(|it| matches!(it, Act::Keep(_))).count();
+    let says = |app: &mut App, acts: Vec<Act>| {
+        app.heard_by("alice");
+        app.done(acts);
+        let heard = app.heard_by("alice").into_iter();
+        heard.skip_while(|it| it != "has_ways").nth(1)
+    };
+    let (first, second) = (now.wall - 1, now.wall);
+    for at_ms in [first, second] {
+        let acts = told(&mut app, at_ms);
+        assert_eq!(writes(&acts), 1);
+    }
+    let after_the_first = app.homes.was_kept(true, now);
+    assert_eq!(says(&mut app, after_the_first), None);
+    let after_the_second = app.homes.was_kept(true, now);
+    let said = says(&mut app, after_the_second);
+    assert_eq!(said, Some(second.to_string()));
+}
+
 /// Who came by an address says by which key they would come by the link: once a
 /// link is told, and each time they come.
 #[test]
@@ -237,7 +298,7 @@ fn a_home_hears_by_which_key_its_link_would_be_gone_by() {
     assert!(app.leads.is_none());
     assert_eq!(app.kept_by(ALICE), Some(by.clone()));
     let own = peer().hex();
-    assert_eq!(app.heard_by("alice"), ["has_ways", "6", "tunnel", &own]);
+    assert_eq!(app.heard_by("alice"), ["tunnel", &own, "has_ways", "6"]);
     assert!(app.went().is_empty());
     app.is_cut();
     for _ in 0..2 {

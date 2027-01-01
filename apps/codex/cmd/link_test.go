@@ -638,9 +638,9 @@ func TestWhatARotateSaysOfTheComputers(t *testing.T) {
 	for want, told := range map[string]linkTold{
 		"No computer is let in yet that would need it.": {},
 		"1 computer has the new link.":                  {Told: 1},
-		"3 computers have the new link.\n2 computers were off and get it when they next come by https://cyfr.example.com.": {Told: 3, Later: 2},
-		"1 computer was off and gets it when it next comes by https://cyfr.example.com.":                                   {Later: 1},
-		"2 computers were off and have no other way to CYFR: open the new link in the CYFR app on each.":                   {ByHand: 2},
+		"3 computers have the new link.\n2 computers were off and get it when they next come by https://cyfr.example.com; where one cannot, open the new link there.": {Told: 3, Later: 2},
+		"1 computer was off and gets it when it next comes by https://cyfr.example.com; where it cannot, open the new link there.":                                    {Later: 1},
+		"2 computers were off and have no other way to CYFR: open the new link in the CYFR app on each.":                                                              {ByHand: 2},
 	} {
 		if says := told.says("https://cyfr.example.com"); says != want {
 			t.Errorf("%+v is said as %q, want %q", told, says, want)
