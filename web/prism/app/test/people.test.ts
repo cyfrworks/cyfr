@@ -43,7 +43,7 @@ async function people(answers: Record<string, unknown>) {
 test("everyone is called by the name they hold, and nobody by an id", async () => {
   const { people: here } = await people({ "shared_thread.everyone": everyone([mira, { person: BEN }, { person: ANA, name: "ana" }]) });
   assert.deepEqual([here.name(ME), here.name(ANA), here.name(BEN)], ["You", "@ana", someone(BEN)]);
-  assert.deepEqual([here.by(undefined), here.by({ person: ANA }), here.by({ aqua: ME }), here.by({ aqua: ANA }), here.by({ home: ME })], ["You", "@ana", "Your Aqua", "@ana’s Aqua", "Your CYFR"]);
+  assert.deepEqual([here.by(undefined), here.by({ person: ANA }), here.by({ aqua: ME }), here.by({ aqua: ANA }), here.by({ home: ME })], ["You", "@ana", "Your Aqua", "@ana’s Aqua", "This CYFR"]);
   // Who else sits somewhere is one line, which says how many it leaves out.
   assert.deepEqual([here.among([], 0), here.among([ANA], 1), here.among([ANA, BEN], 5)], [undefined, "@ana", `@ana, ${someone(BEN)} and 3 more`]);
   // It names three at the most, however many it is given.
@@ -59,7 +59,7 @@ test("every page of the home's people is read", async () => {
 
 test("who the person is has to be read: a failure is whoever asked's to show, and it is read when asked again", async () => {
   let reached = false;
-  const kernel = new FakeKernel({ "athanor.get": () => (reached ? me : refusal("home_out_of_reach", "Your CYFR is out of reach.", "unavailable")) });
+  const kernel = new FakeKernel({ "athanor.get": () => (reached ? me : refusal("home_out_of_reach", "This CYFR is out of reach.", "unavailable")) });
   const here = new People(kernel.as, () => () => {});
   await assert.rejects(here.know(), /out of reach/);
   assert.equal(here.me === undefined, true);

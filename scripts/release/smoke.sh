@@ -262,7 +262,7 @@ ok 'cyfr backup takes the home whole, its keys among it, and starts it again'
 
 docker exec "$(project_of)-locus-1" sh -c "rm -r $kept/smoke; mkdir $kept/later"
 does 'putting it back' restore "$snapshot"
-says 'Declared restore'
+says 'Restored ('
 answers || fail 'the restored home does not answer'
 [ "$(docker exec "$(project_of)-locus-1" sh -c "cat $kept/smoke/file; ls $kept")" = "kept
 smoke" ] || fail 'the folders programs keep are not the ones of the snapshot'
@@ -273,7 +273,7 @@ ok 'cyfr restore puts it back over a home that went on, declares it and opens it
 # What stands in the way of one start stands in the way of every one.
 echo "CYFR_RESTORE_INCOMPLETE=$snapshot" >"$home/.cyfr/restore.env"
 ! cyfr up >"$work/said" 2>&1 || fail 'a barred home starts'
-says 'has not been declared'
+says 'was cut short'
 rm "$home/.cyfr/restore.env"
 cp -p "$home/.env" "$work/env"
 echo 'CYFR_CRYPTO_KEYRING={}' >>"$home/.env"

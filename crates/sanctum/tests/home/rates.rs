@@ -139,7 +139,7 @@ async fn a_person_stores_as_much_as_the_home_lets_each() {
     let over = not_so(
         Class::Forbidden,
         "storage_quota_reached",
-        "There is no room left in this person's storage.",
+        "This person's storage is full. Delete what isn't needed, then try again.",
     );
     // A home that sets no ceiling has none.
     drop(blobs.charge(own, 1_000).await.unwrap());
@@ -438,7 +438,7 @@ async fn so_many_answers_are_handed_over_from_one_place_in_a_minute() {
     let not_believed = not_so(
         Class::Unauthenticated,
         "signature_refused",
-        "That did not sign you in. Try again.",
+        "That didn't sign you in. Try again.",
     );
     let hands = async |client| people(client).sign_in(forged()).await.map(drop);
     // The first is what was asked for, and every other is no answer.
@@ -468,7 +468,7 @@ async fn an_account_signs_in_so_often_and_nobody_is_told_whether_it_is_known() {
     let not_admitted = not_so(
         Class::Forbidden,
         "not_admitted",
-        "This CYFR does not let this account in.",
+        "This account isn't allowed on this CYFR.",
     );
     let mut refused = Vec::new();
     for (account, before) in [(alice(), None), (bob(), Some(not_admitted))] {
@@ -576,7 +576,7 @@ async fn so_many_codes_are_written_to_a_bot_by_one_writer_in_a_minute() {
     let not_paired = not_so(
         Class::Unauthenticated,
         "not_paired",
-        "This chat is not paired with anyone here.",
+        "This chat isn't connected to anyone on this CYFR.",
     );
     // No code waits, and trying is counted all the same.
     for _ in 0..CODES {
@@ -645,6 +645,48 @@ async fn a_caller_calls_so_often_and_each_effect_is_counted_by_itself() {
 
     home.clock.advance_ms(MINUTE_MS);
     answer(home.probe(&me, raw(json!({}))).await);
+}
+
+/// What is done and not recorded, as typing into a program, is none of its
+/// caller's calls: it is let in as often as it comes, uses up none of them, and
+/// leaves no row, under a key or without. One that its owner refuses is written
+/// down.
+#[tokio::test]
+async fn what_is_typed_is_neither_counted_nor_written_down() {
+    let home = home();
+    let me = home.alice().await;
+    let gate = home.sanctum.gate();
+    home.at_a_minute();
+    let written = async || testing::decided(&home.sanctum).await.len();
+    let before = written().await;
+    let keyed = || RawCall {
+        idem: Some("one".to_owned()),
+        ..raw(json!({}))
+    };
+    for _ in 0..CALLS {
+        answer(done::<Typing>(gate, &me, raw(json!({}))).await);
+        answer(done::<Typing>(gate, &me, keyed()).await);
+    }
+    assert_eq!(written().await, before);
+    // All of what its effect may be done is left.
+    for _ in 0..CALLS {
+        drop(gate.admit::<Start>(&me, raw(json!({}))).await.unwrap());
+    }
+    let started = gate.admit::<Start>(&me, raw(json!({}))).await;
+    assert_eq!(started.err().unwrap().class(), Class::RateLimited);
+    answer(done::<Typing>(gate, &me, raw(json!({}))).await);
+
+    let before = written().await;
+    let why = not_so(Class::Conflict, "session_ended", "It has ended.");
+    let refuses = |_| -> BoxFuture<'static, Result<(), Refusal>> { Box::pin(async { Err(why) }) };
+    let refused = gate.answer::<Typing>(&me, raw(json!({})), refuses, sanctum::unrepeatable);
+    assert_eq!(refused.await.unwrap_err().class(), Class::Conflict);
+    let last = testing::decided(&home.sanctum).await.pop().unwrap();
+    assert_eq!(
+        (last.named.as_str(), last.ended),
+        ("test.typing", Some(Err(Class::Conflict)))
+    );
+    assert_eq!(written().await, before + 1);
 }
 
 /// A call that waits for a card has had the home raise it, and is counted.

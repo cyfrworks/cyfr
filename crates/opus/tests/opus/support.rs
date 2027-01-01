@@ -28,6 +28,7 @@ pub use opus::testkit::locus::worker::*;
 use opus::testkit::{Hosts, Papers, Tools};
 use opus::{EgressPolicy, LocusEndpoint, Opus, RunView};
 use prima::json::Value;
+use prima::locus::host_api::Callback;
 use prima::task::BoxFuture;
 use prima::{CardId, Catalog, Ingress, PersonId, Refusal, RunId, ScopeId, ScopeSet, Seq, ThreadId};
 use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle, system};
@@ -237,7 +238,7 @@ impl Handlers for Servers {
 }
 
 /// Where a test's browser is.
-const ORIGIN: &str = "https://home.example";
+pub const ORIGIN: &str = "https://home.example";
 
 /// The first account that ever was, signed in to a home whose Gate decides by
 /// its own rows (`signs_in`). They administer it.
@@ -870,6 +871,16 @@ async fn answers(sanctum: &Arc<Sanctum>, who: &Caller, args: &serde_json::Value)
         sanctum::unrepeatable,
     );
     settled.await.map(|it| it.answer).unwrap();
+}
+
+/// Renews `runner`'s lease each minute for `minutes` of the home's `clock`.
+pub async fn passes(clock: &arca::testkit::Clock, runner: &mut Runner, minutes: u64) {
+    let renew = format!(r#"{{"attempts":["{}"]}}"#, runner.attempt.attempt);
+    for _ in 0..minutes {
+        clock.advance_ms(60_000);
+        let renewed = runner.call(Callback::Renew, &renew).await;
+        assert_eq!(renewed.kind(), "ok", "{renewed:?}");
+    }
 }
 
 /// What `work` comes to, unless it waits more than `waits` times: it is let

@@ -581,7 +581,7 @@ async fn a_place_in_use_is_asked_for_again_by_itself() {
                 () = tokio::time::sleep(Duration::from_secs(40)) => {}
             }
             assert_eq!(group.named(), [None, Some(ONE.to_owned())], "{how}");
-            let why = "What runs your programs started again.".to_owned();
+            let why = "The part of CYFR that runs programs was restarted.".to_owned();
             let ended = ("ended".to_owned(), Some(why));
             assert_eq!(home.stands().await, ended, "{how}, after {after}");
             let no = home.types("shell", lost, "typed").await.unwrap_err();

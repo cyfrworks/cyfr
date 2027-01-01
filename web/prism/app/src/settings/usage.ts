@@ -4,10 +4,13 @@
 // The memory a person used, day by day, and what everyone else did.
 
 import { type Child, el } from "../dom.ts";
+import type { Used } from "../gen/usage.ts";
 import { type Ground, type Page, empty, part } from "../parts.ts";
 import { nothingYet } from "../nothing.ts";
 
 const DAY_MS = 86_400_000;
+/** What held the memory, in words. */
+const KINDS = { run: "Run", build: "Build", program: "Program", terminal: "Terminal", computer: "Computer" } as const satisfies Record<Used["kind"], string>;
 
 export function usage(ground: Ground, page: Page): void {
   page.shows = true;
@@ -20,16 +23,16 @@ export function usage(ground: Ground, page: Page): void {
     const hours = amount / 1000 / 3600;
     return `${amount > 0 && hours < LEAST ? `less than ${format.format(LEAST)}` : format.format(hours)} GB hours`;
   };
-  const loading = el("p", { class: "loading", role: "status" }, "Reading usage…");
+  const loading = el("p", { class: "loading", role: "status" }, "Loading usage…");
   const shown = el("div", { class: "setting-panels" }, loading);
   const read = async () => {
-    const answer = await page.reads(() => kernel.call("usage.read", { days: 30 }), "Usage could not be read.");
+    const answer = await page.reads(() => kernel.call("usage.read", { days: 30 }), "Usage couldn’t be read.");
     loading.remove();
     if (!answer) return;
     const { yours, others, people: theirs = [] } = answer.usage;
-    if (yours.length + others.length + theirs.length === 0) return shown.replaceChildren(nothingYet("Nothing used in the last 30 days", "What runs for you is listed here, day by day, with the memory it held."));
+    if (yours.length + others.length + theirs.length === 0) return shown.replaceChildren(nothingYet("Nothing used in the last 30 days", "What you run is listed here, day by day."));
     const table = (heads: string[], rows: Child[][]) => {
-      if (rows.length === 0) return empty("No memory use in this period.");
+      if (rows.length === 0) return empty("Nothing used.");
       const columns = heads.length - 1;
       return el(
         "div",
@@ -43,8 +46,8 @@ export function usage(ground: Ground, page: Page): void {
       );
     };
     shown.replaceChildren(
-      part("Memory you used, day by day", table(["Day", "Source", "Memory use"], yours.map((used) => [day(used.day), used.program ?? used.kind, held(used.amount)]))),
-      part("Everyone else", theirs.length > 0 ? table(["Day", "Person", "Source", "Memory use"], theirs.map((used) => [day(used.day), people.shows(used.person), used.kind, held(used.amount)])) : table(["Day", "Memory use"], others.map((used) => [day(used.day), held(used.amount)]))),
+      part("Your memory use", table(["Day", "Source", "Memory use"], yours.map((used) => [day(used.day), used.program ?? KINDS[used.kind], held(used.amount)]))),
+      part("Everyone else", theirs.length > 0 ? table(["Day", "Person", "Source", "Memory use"], theirs.map((used) => [day(used.day), people.shows(used.person), KINDS[used.kind], held(used.amount)])) : table(["Day", "Memory use"], others.map((used) => [day(used.day), held(used.amount)]))),
     );
   };
   page.add(shown);

@@ -187,7 +187,7 @@ const NOT_OFFERED: (&str, &str, &str, &str) = (
     "not_found",
     "known",
     "not_offered_here",
-    "There is no such operation here.",
+    "This CYFR can't do that.",
 );
 
 fn refusal((class, stage, reason, message): (&str, &str, &str, &str)) -> Rejection {
@@ -564,7 +564,7 @@ impl StubHome {
                         "conflict",
                         "once",
                         "idempotency_key_reused",
-                        "This call's key was used for another.",
+                        "The request's ID was already used for another one.",
                     )),
                     () if answered.is_err() || op.is_keyed() => answered.clone(),
                     () => Err(Rejection::new(

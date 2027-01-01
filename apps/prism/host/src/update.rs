@@ -15,7 +15,6 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 use prima::b64;
 use semver::Version;
@@ -57,6 +56,21 @@ pub enum Installs {
     Apt,
     Dnf,
 }
+
+impl Installs {
+    /// What a package for Linux says of itself, in the file `SAYS` that it
+    /// brings: which one renews it, whatever else is on the system.
+    pub fn by_package(said: &str) -> Option<Self> {
+        match said.trim_end() {
+            "deb" => Some(Self::Apt),
+            "rpm" => Some(Self::Dnf),
+            _ => None,
+        }
+    }
+}
+
+/// Where a package for Linux says which one it is.
+pub const SAYS: &str = "/usr/share/cyfr/package";
 
 const SYSTEMS: [System; 5] = [
     System {
@@ -158,39 +172,44 @@ impl Listing {
         }
     }
 
-    fn first(&self) -> Option<(Version, &Listed)> {
-        let of = |it: &Listed| {
-            let version = Version::parse(&it.tag_name).ok();
-            version.filter(|version| is_one(version) && !it.draft)
-        };
-        let listed = self.listed.iter();
-        listed
-            .filter_map(|it| Some((of(it)?, it)))
-            .max_by(|(one, of_one), (two, of_two)| {
-                let is_whole =
-                    |version: &Version, it: &Listed| !it.prerelease && version.pre.is_empty();
-                let by_kind = is_whole(one, of_one).cmp(&is_whole(two, of_two));
-                by_kind.then_with(|| one.cmp_precedence(two))
-            })
+    /// Each release that is out, with whether it is no pre-release.
+    fn releases(&self) -> impl Iterator<Item = (bool, Version, &Listed)> {
+        self.listed.iter().filter_map(|it| {
+            let version = Version::parse(&it.tag_name).ok()?;
+            let is_whole = !it.prerelease && version.pre.is_empty();
+            (is_one(&version) && !it.draft).then_some((is_whole, version, it))
+        })
     }
 
     /// The newest release that is no pre-release and, while there is none,
     /// the newest pre-release.
     pub fn newest(&self) -> Option<Version> {
-        self.first().map(|(version, _)| version)
+        newest(self.releases()).map(|(_, version)| version)
     }
 
-    /// The same, where it has the app for this system. A release may have it
-    /// for some alone, and its files come after it.
+    /// The same of those that have the app for this system: a release may
+    /// have it for some alone, and its files come after it. Nobody is led to
+    /// a pre-release because the release itself has no app for them.
     pub fn offered(&self, by: Installs) -> Option<Version> {
-        let (version, listed) = self.first()?;
-        let has = |file: &str| {
-            let mut assets = listed.assets.iter();
-            assets.any(|it| it.name == file && it.state == "uploaded")
+        let (is_whole, _) = newest(self.releases())?;
+        let has = |(_, version, listed): &(bool, Version, &Listed)| {
+            let there = |file: &str| {
+                let mut assets = listed.assets.iter();
+                assets.any(|it| it.name == file && it.state == "uploaded")
+            };
+            let file = HERE.update(version, by);
+            file.is_some_and(|(file, _)| there(&file) && there(MANIFEST))
         };
-        let (file, _) = HERE.update(&version, by)?;
-        (has(&file) && has(MANIFEST)).then_some(version)
+        newest(self.releases().filter(has).filter(|it| it.0 == is_whole))
+            .map(|(_, version)| version)
     }
+}
+
+fn newest<'a>(of: impl Iterator<Item = (bool, Version, &'a Listed)>) -> Option<(bool, Version)> {
+    let newest = of.max_by(|(one_is, one, _), (two_is, two, _)| {
+        one_is.cmp(two_is).then_with(|| one.cmp_precedence(two))
+    });
+    newest.map(|(is_whole, version, _)| (is_whole, version))
 }
 
 /// Whether a program of `own` is older than `version`.
@@ -292,20 +311,21 @@ pub enum NotUpdated {
     NoRoom,
     /// The system did not let it be put in this one's place.
     NotInstalled,
-    /// Nor could this one be put back: it is there now.
-    Moved(PathBuf),
+    /// Where the app lies it cannot be replaced in one step, and cut off between
+    /// two it would be gone. Only a Mac has such places.
+    NotHere,
 }
 
 impl NotUpdated {
     pub fn why(&self) -> String {
         match self {
             Self::NotFetched => "Couldn’t download it. Nothing was changed.".to_owned(),
-            Self::NotOurs => "The download wasn’t CYFR’s: it was not signed as this version. Nothing was changed.".to_owned(),
+            Self::NotOurs => "The download wasn’t CYFR’s: it wasn’t signed as this version. Nothing was changed.".to_owned(),
+            Self::NotHere => "CYFR can’t be updated where it is now. Quit it, copy it to a folder of your own, such as Applications in your home folder, then open and update it there. Nothing was changed.".to_owned(),
             Self::NoRoom => "Not enough room on this disk. Nothing was changed.".to_owned(),
             Self::NotInstalled if cfg!(target_os = "macos") => "Your Mac didn’t allow the update. Open CYFR from Applications and allow it if asked. Nothing was changed.".to_owned(),
             Self::NotInstalled if cfg!(target_os = "linux") => "Couldn’t save the download. Nothing was changed.".to_owned(),
             Self::NotInstalled => "Windows didn’t start the installer. Nothing was changed.".to_owned(),
-            Self::Moved(to) => format!("Couldn’t install it. CYFR is at {} now: move it back.", to.display()),
         }
     }
 }
@@ -397,26 +417,84 @@ mod tests {
         assert!(!names("not base64", "a"));
     }
 
+    fn listing(releases: &[(&str, Vec<Value>)]) -> Listing {
+        let of = |(version, assets): &(&str, Vec<Value>)| {
+            let prerelease = version.contains('-');
+            json!({"tag_name": version, "draft": false, "prerelease": prerelease, "assets": assets})
+        };
+        let listed: Vec<_> = releases.iter().map(of).collect();
+        let mut listing = Listing::default();
+        listing.add(json!(listed).to_string().as_bytes()).unwrap();
+        listing
+    }
+
+    fn asset(name: &str, state: &str) -> Value {
+        json!({"name": name, "state": state})
+    }
+
+    /// What a release has that has the app for this system.
+    fn whole(version: &str) -> Vec<Value> {
+        let (by, ..) = HERE.updates[0];
+        let (file, _) = HERE.update(&Version::parse(version).unwrap(), by).unwrap();
+        vec![asset(MANIFEST, "uploaded"), asset(&file, "uploaded")]
+    }
+
     #[test]
     fn a_release_is_offered_once_it_has_the_app_for_this_system() {
         let (by, ..) = HERE.updates[0];
         let version = Version::new(1, 2, 3);
-        let (file, _) = HERE.update(&version, by).unwrap();
         let of = |assets: Vec<Value>| {
-            let newest =
-                json!({"tag_name": "1.2.3", "draft": false, "prerelease": false, "assets": assets});
-            let mut listing = Listing::default();
-            listing.add(json!([newest]).to_string().as_bytes()).unwrap();
+            let listing = listing(&[("1.2.3", assets)]);
             assert_eq!(listing.newest(), Some(version.clone()));
             listing.offered(by)
         };
-        let asset = |name: &str, state: &str| json!({"name": name, "state": state});
-        let manifest = asset(MANIFEST, "uploaded");
-        let whole = vec![manifest.clone(), asset(&file, "uploaded")];
-        assert_eq!(of(whole), Some(version.clone()));
+        let (manifest, app) = (whole("1.2.3")[0].clone(), whole("1.2.3")[1].clone());
+        assert_eq!(of(whole("1.2.3")), Some(version.clone()));
         assert_eq!(of(vec![manifest.clone()]), None);
-        assert_eq!(of(vec![manifest, asset(&file, "starter")]), None);
-        assert_eq!(of(vec![asset(&file, "uploaded")]), None);
+        let begun = asset(app["name"].as_str().unwrap(), "starter");
+        assert_eq!(of(vec![manifest, begun]), None);
+        assert_eq!(of(vec![app]), None);
+    }
+
+    #[test]
+    fn a_newer_release_without_the_app_for_this_system_hides_none_that_has_it() {
+        let (by, ..) = HERE.updates[0];
+        let without = || {
+            vec![
+                asset(MANIFEST, "uploaded"),
+                asset("cyfr_linux_amd64.tar.gz", "uploaded"),
+            ]
+        };
+        let of = |releases: &[(&str, Vec<Value>)]| {
+            let offered = listing(releases).offered(by);
+            offered.map(|version| version.to_string())
+        };
+        let older = [("0.5.0", whole("0.5.0")), ("0.5.1", whole("0.5.1"))];
+        let with = |more: &[(&'static str, Vec<Value>)]| of(&[more, &older].concat());
+        assert_eq!(with(&[("0.5.2", without())]).as_deref(), Some("0.5.1"));
+        // A pre-release is for whoever has no release to go to, and not for
+        // whom the release has nothing.
+        let pre = ("0.6.0-alpha.1", whole("0.6.0-alpha.1"));
+        assert_eq!(with(std::slice::from_ref(&pre)).as_deref(), Some("0.5.1"));
+        assert_eq!(of(&[("0.5.2", without()), pre.clone()]), None);
+        let later = ("0.6.0-alpha.2", without());
+        assert_eq!(of(&[later, pre]).as_deref(), Some("0.6.0-alpha.1"));
+    }
+
+    #[test]
+    fn the_package_says_what_renews_it() {
+        assert_eq!(Installs::by_package("deb\n"), Some(Installs::Apt));
+        assert_eq!(Installs::by_package("rpm\n"), Some(Installs::Dnf));
+        for other in ["", "apt", "deb rpm", "app"] {
+            assert_eq!(Installs::by_package(other), None, "{other}");
+        }
+        // Each package is made with the word of its own.
+        let made = include_str!("../../package/linux/package.sh");
+        for word in ["says rpm", "says deb"] {
+            let said = made.lines().filter(|line| *line == word);
+            assert_eq!(said.count(), 1, "{word}");
+        }
+        assert!(made.contains(SAYS));
     }
 
     #[test]

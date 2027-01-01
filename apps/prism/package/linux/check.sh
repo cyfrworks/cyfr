@@ -63,9 +63,6 @@ tree=$("$root/scripts/release/version.sh")
 called=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["identifier"])' "$root/apps/prism/shell/tauri.conf.json")
 [ "$version" = "${tree/-/\~}" ] || refuse "the package is of $version, and the tree of $tree"
 
-# What a name of the app's looks like, this one or another.
-names='(run|works)\.cyfr\.[a-z0-9-]+'
-
 # What the system has by the app's names where a package's scripts write, but
 # for its logs and the package manager's own books. What the package itself
 # brings is in its list.
@@ -90,17 +87,19 @@ programs=$(grep '/bin/' "$work/brought" | sort | paste -sd ' ')
 for of in 'three ' 'tauri ' "Rust's standard library " 'miniz_oxide ' 'tailscale.com '; do
   grep -q "^$of.*: " /usr/share/cyfr/licences.txt || refuse "its licences do not name $of"
 done
+# By this the app tells its person what renews it, whatever else is here.
+[ "$(cat /usr/share/cyfr/package)" = "${package##*.}" ] || refuse "it does not say that it is a ${package##*.}"
 # It reads a line, and goes nowhere by this one.
 ended=0
 says=$(echo '{}' | runuser -u "$person" -- /usr/bin/cyfr-dial 2>"$work/said") || ended=$?
 [ "$ended $says" = '2 {"refused":"link"}' ] || refuse "cyfr-dial ends with $ended and says: $says $(cat "$work/said")"
 
-# By no other name is it called to a system, in what it brings and where that lies.
-says=$({ cat "$work/brought"; xargs -d '\n' grep -ahoE "$names" <"$work/brought"; } | grep -oE "$names" | sort -u) || true
-grep -q "^$called" <<<"$says" || refuse "it does not say that it is called $called"
-! grep -v "^$called" <<<"$says" >&2 || refuse "it is called $called, and by that name too"
+xargs -d '\n' python3 -I "$root/scripts/ci/app-name.py" <"$work/brought" >&2 || refuse "what it brings is called by another name too"
 
-! ldd /usr/bin/prism | grep 'not found' || refuse "a library is missing"
+for program in $programs; do
+  needs=$(ldd "$program" 2>&1) || [ "${needs//[[:space:]]/}" = notadynamicexecutable ] || refuse "what $program needs could not be told: $needs"
+  ! grep 'not found' <<<"$needs" || refuse "$program lacks a library"
+done
 grep -qaF -- "$trusts" /usr/bin/prism || refuse "the app trusts another key for its updates"
 # What a software centre reads of it.
 told=/usr/share/metainfo/$called.metainfo.xml

@@ -28,7 +28,7 @@ import { KEYRING_LOCKED } from "../../shared/src/names.ts";
 import { tile } from "../../shared/src/tile.ts";
 
 const AUTOMATION: [place: Place, called: string] = [{ page: "automation" }, "Automation"];
-const SERVERS: [place: Place, called: string] = [{ page: "settings", section: "servers" }, "Settings, Tool servers"];
+const SERVERS: [place: Place, called: string] = [{ page: "settings", section: "servers" }, "Settings → Tool servers"];
 /** Where the form is that each call is sent from which a home may refuse once it was signed for, and what that page is called. */
 const FORMS: Record<string, [place: Place, called: string]> = {
   "program.create": AUTOMATION,
@@ -39,7 +39,7 @@ const FORMS: Record<string, [place: Place, called: string]> = {
 };
 /** The place that a page is by the name a host has of it. */
 /** What is said on another page of a change that waits on the one that is `called` so. */
-const keptAt = (called: string): string => `Your change was not made. It is kept at the top of ${called}.`;
+const keptAt = (called: string): string => `Your change wasn’t made. It is kept at the top of ${called}.`;
 const placeOf = (page: PageName): Place => {
   const section = SECTIONS.find((name) => page === `settings.${name}`);
   return section ? { page: "settings", section } : { page: page as "thread" | "entries" | "automation" | "files" };
@@ -53,20 +53,20 @@ const PAGES: [label: string, picture: SymbolName, place: Place][] = [
 ];
 
 const STANDING: Record<Home["state"], string> = {
-  live: "Live",
+  live: "Connected",
   lost: "Out of reach",
   locked: "Locked",
   key_locked: "Keyring locked",
-  mismatch: "Not compatible",
-  signed_out: "Not let in",
+  mismatch: "Another version",
+  signed_out: "Signed out",
 };
 
 /** Why nothing goes on: what the person at this computer does to end that, or what it means for what they see and send until it ends by itself. */
 const HELD_UP: Partial<Record<Home["state"], string>> = {
-  lost: "Your CYFR is out of reach. What you see is as it was. What is not here yet shows once it is back, and what you send waits until then.",
-  locked: "This computer is locked. Unlock it to go on.",
+  lost: "This CYFR is out of reach. You see what was here last, and what you send waits until it is back.",
+  locked: "This computer is locked. Unlock it to continue.",
   key_locked: KEYRING_LOCKED,
-  signed_out: "This CYFR does not let this computer in. Press its name at the top, then “Your CYFRs”, to see why.",
+  signed_out: "This computer is signed out of this CYFR. Press its name at the top, then “Your CYFRs”, to see why.",
 };
 
 export function workspace(transport: Transport): void {
@@ -76,7 +76,7 @@ export function workspace(transport: Transport): void {
   /** The CYFR that is open, by its tile and its name. */
   const homeTile = el("span", { class: "home-tile", "aria-hidden": "true" });
   const homeName = el("strong", { class: "home-name" }, "CYFR");
-  const status = el("span", { class: "home-status", role: "status", "data-standing": "connecting", title: "Connecting to your CYFR" }, "Connecting");
+  const status = el("span", { class: "home-status", role: "status", "data-standing": "connecting", title: "Connecting to this CYFR" }, "Connecting");
   const brand = el("header", { class: "brand" });
   let live = false;
   /** Whether the host has a bar of its own. Until it has said a word, nothing is shown that one might show too. */
@@ -185,7 +185,7 @@ export function workspace(transport: Transport): void {
       cardsWait = waiting;
       ways();
       if (isDone) returns();
-      const notice = waiting === 0 ? "CYFR has something open. Close it to go on here." : "Your CYFR is asking you something.";
+      const notice = waiting === 0 ? "CYFR has something open. Close it to continue here." : "A card from this CYFR is open.";
       asking.replaceChildren(notice, ...(waiting > 1 ? [el("div", { class: "waiting-count" }, ` ${waiting} cards waiting.`)] : []));
     },
   });
@@ -202,7 +202,7 @@ export function workspace(transport: Transport): void {
   // A press that led to another page is none on that one: what was pressed is gone with the page it was on.
   for (const used of ["input", "change", "click"]) main.addEventListener(used, ({ target }) => void (isUsed ||= main.contains(target as Node)));
   const people = new People(kernel);
-  const says = (error: unknown) => void (trouble.textContent = why(error, "That could not be done."));
+  const says = (error: unknown) => void (trouble.textContent = why(error, "That couldn’t be done."));
   const ground: Ground = {
     kernel,
     people,
@@ -226,6 +226,7 @@ export function workspace(transport: Transport): void {
       opens({ page: "thread", thread });
     },
     secures: (way) => leads(way, "security"),
+    answers: (way) => opens(way, kernel.cards()),
     handed(op) {
       const kept = handed;
       if (kept?.op !== op) return undefined;
@@ -265,7 +266,7 @@ export function workspace(transport: Transport): void {
     opens(way, asked);
     asked.then(returns, () => {});
   };
-  const waits: HTMLElement = button("", () => opens(waits, kernel.cards()), { class: "host-waits", hidden: "" });
+  const waits: HTMLElement = button("", () => ground.answers(waits), { class: "host-waits", hidden: "" });
   // Where the host has no bar of its own, it has a menu of its person's CYFRs come up at the name of this one. What stands in it is the host's to know. It says of itself that it is a button and no more: WebKit calls one with a menu a list to choose from, on Linux.
   const homes: HTMLElement = button("", () => leads(homes, "homes"), { class: "home-way" });
   // The strip: whose CYFR it is, the threads, and the pages at its foot. In a hand its parts stand apart.
@@ -324,7 +325,7 @@ export function workspace(transport: Transport): void {
     if (at.page === "thread") return void shown.anew?.();
     const [focused, top, tall] = [document.activeElement, main.scrollTop, shown.element.offsetHeight];
     if (isUsed || (focused !== main && main.contains(focused))) {
-      if (!shown.anew?.()) trouble.textContent = "This page may still show what was there before. Open it again to see what is there now.";
+      if (!shown.anew?.()) trouble.textContent = "This page may be out of date. Open it again to see it as it is now.";
       return;
     }
     go(at);
@@ -422,7 +423,7 @@ export function workspace(transport: Transport): void {
       "nav",
       { class: "tools", "aria-label": "Tools" },
       button("Add a credential", () => void kernel.form("secret_form").catch(says)),
-      button("Pair a chat", () => void kernel.form("pair_form").catch(says)),
+      button("Connect a chat", () => void kernel.form("pair_form").catch(says)),
     );
     made.element.append(tools);
     return made;
@@ -561,7 +562,7 @@ export function workspace(transport: Transport): void {
     try {
       await people.know();
     } catch (error) {
-      main.replaceChildren(el("p", { class: "trouble", role: "alert" }, why(error, "Your CYFR did not say who you are here, so nothing is shown yet.")), button("Try again", () => void begin()));
+      main.replaceChildren(el("p", { class: "trouble", role: "alert" }, why(error, "This CYFR didn’t say who you are here, so nothing is shown yet.")), button("Try again", () => void begin()));
       return;
     } finally {
       beginning = false;

@@ -28,6 +28,7 @@ import { extname, join, resolve } from "node:path";
 
 import { OPEN_MS } from "../../web/prism/test/browser.mjs";
 import { APP } from "./app.mjs";
+import { closed } from "./closed.mjs";
 import { lock } from "./lock.mjs";
 import { answered, asksElsewhere, openAgain, ready } from "./notices.mjs";
 import { pages, SAYS } from "./pages.mjs";
@@ -105,7 +106,7 @@ async function signsOut(host, held) {
   await app.signsOut();
   await until("the home's window gone", async () => !(await desk.shows()).includes(host));
   await desk.picture("signed-out");
-  await desk.opens("again");
+  await desk.opens();
   await signsIn(held, SAYS.live(host), SAYS.signedInAgain);
   if (desk.notices) await openAgain(desk);
   await desk.picture("signed-in-again");
@@ -165,6 +166,7 @@ async function slice() {
 
   if (!desk.isThere) {
     await sendsPicture(desk, said);
+    await closed(desk, home, HELD, said);
     await opensAgain("home.test");
     await readsPicture(desk, said);
     await signsOut("home.test", again);
@@ -273,6 +275,9 @@ async function slice() {
 
   // ── a picture ───────────────────────────────────────────────
   await sendsPicture(desk, said);
+
+  // ── closed, and there all the same ──────────────────────────
+  await closed(desk, home, HELD, said);
 
   // ── closed, and opened again ────────────────────────────────
   // At the home that is not the first of its list, where it opens by itself.

@@ -65,9 +65,10 @@ enum Told {
     Wrote(Option<Name>),
     /// Somebody's Aqua did.
     AquaWrote(Option<Name>),
-    /// Somebody put a tile on the canvas of one, or their Aqua did.
-    Put(Option<Name>),
-    AquaPut(Option<Name>),
+    /// Somebody added a tile to one, or their Aqua did. A tile stands among the
+    /// messages of its thread, which is where the notice leads.
+    Added(Option<Name>),
+    AquaAdded(Option<Name>),
     /// Something is there in a thread of their own: their Aqua, or one of their
     /// crew, has done what was asked.
     Answer,
@@ -81,9 +82,9 @@ impl Told {
             Self::Wrote(Some(name)) => format!("@{name} sent a message."),
             Self::AquaWrote(Some(name)) => format!("@{name}’s Aqua sent a message."),
             Self::Wrote(None) | Self::AquaWrote(None) | Self::Answer => "New message.".to_owned(),
-            Self::Put(Some(name)) => format!("@{name} put something on the canvas."),
-            Self::AquaPut(Some(name)) => format!("@{name}’s Aqua put something on the canvas."),
-            Self::Put(None) | Self::AquaPut(None) => "New on the canvas.".to_owned(),
+            Self::Added(Some(name)) => format!("@{name} added a tile."),
+            Self::AquaAdded(Some(name)) => format!("@{name}’s Aqua added a tile."),
+            Self::Added(None) | Self::AquaAdded(None) => "New tile in a thread.".to_owned(),
             Self::Several(threads) => format!("New in {threads} threads."),
         }
     }
@@ -104,9 +105,9 @@ impl Last {
         let [(whose, person)] = one_of(what.get("author")?)?;
         let told: fn(_) -> _ = match (kind, whose) {
             ("message", "person") => Told::Wrote,
-            ("tile", "person") => Told::Put,
+            ("tile", "person") => Told::Added,
             ("message", "aqua") => Told::AquaWrote,
-            ("tile", "aqua") => Told::AquaPut,
+            ("tile", "aqua") => Told::AquaAdded,
             _ => return None,
         };
         let person = PersonId::parse(person.as_text()?).ok()?;
@@ -258,8 +259,8 @@ impl Homes {
         !self.kept.hushed
     }
 
-    /// Whether the keyboard is with a window of this app's. It decides what its
-    /// person need not be told of: what they have before them.
+    /// Whether its person is here, or pressed their way here. It decides what they
+    /// need not be told of: what they have before them.
     pub fn attended(&mut self, is: bool) {
         self.is_attended = is;
         // Whoever comes has before them what asks. They are called anew for what
@@ -268,10 +269,22 @@ impl Homes {
             self.calls_later = false;
             self.callers.clear();
         } else {
+            self.is_at_surface = false;
+            self.went_untold();
             self.came = None;
             self.called
                 .take_if(|it| matches!(it, Calls::SignedIn | Calls::LetIn));
         }
+    }
+
+    /// The keyboard is with a window of this app's: with the surface's own, or not.
+    pub fn is_come(&mut self, is_at_surface: bool, now: Now) -> Vec<Act> {
+        self.attended(true);
+        self.is_at_surface = is_at_surface;
+        if is_at_surface {
+            self.is_told(now);
+        }
+        Vec::new()
     }
 
     /// Whether `it` is another home than the one that is shown and has something
@@ -713,6 +726,7 @@ impl Homes {
     pub fn came_not(&mut self, now: Now) -> Vec<Act> {
         let mut acts = Vec::new();
         self.is_attended = false;
+        self.went_untold();
         self.calls_later = self.called.is_some();
         self.calls(now, &mut acts);
         acts
@@ -733,6 +747,7 @@ impl Homes {
             return acts;
         };
         self.takes_back(at, &mut acts);
+        acts.extend(self.reopens(now));
         if self.surface.busy().is_none() {
             self.leads(at, thread, now, &mut acts);
         }

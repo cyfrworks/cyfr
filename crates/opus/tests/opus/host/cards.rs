@@ -23,7 +23,7 @@ use crate::support::{Folder, raised};
 use crate::teller::SECRET;
 
 /// Every file of the home in `folder` that has `text` anywhere in it.
-fn has(folder: &Path, text: &str) -> Vec<String> {
+pub(super) fn has(folder: &Path, text: &str) -> Vec<String> {
     let mut found = Vec::new();
     for file in std::fs::read_dir(folder).unwrap() {
         let path = file.unwrap().path();
@@ -157,14 +157,14 @@ async fn a_replace_whose_card_would_tell_has_read_what_its_file_drew_on() {
 /// that holds what the run was shown is asked about still, and says that.
 #[tokio::test]
 async fn the_card_of_a_request_says_which_page_it_is_for() {
-    let behind = "Page, without what stands behind its ?";
+    let behind = "Path (the part after ? is not shown)";
     let long = format!("/{}", "a".repeat(600));
     let hidden = "Not shown: it holds a credential.".to_owned();
     for (target, label, said) in [
-        ("/".to_owned(), "Page", vec!["/".to_owned()]),
-        (":443/a".to_owned(), "Page", vec!["/a".to_owned()]),
-        (":8443/a".to_owned(), "Page", vec!["/a".to_owned()]),
-        ("/a/b?".to_owned(), "Page", vec!["/a/b".to_owned()]),
+        ("/".to_owned(), "Path", vec!["/".to_owned()]),
+        (":443/a".to_owned(), "Path", vec!["/a".to_owned()]),
+        (":8443/a".to_owned(), "Path", vec!["/a".to_owned()]),
+        ("/a/b?".to_owned(), "Path", vec!["/a/b".to_owned()]),
         (
             "/a/b?city=Paris".to_owned(),
             behind,
@@ -173,10 +173,10 @@ async fn the_card_of_a_request_says_which_page_it_is_for() {
         ("?city=Paris".to_owned(), behind, vec!["/".to_owned()]),
         (
             long.clone(),
-            "Page",
+            "Path",
             vec![long[..512].to_owned(), long[512..].to_owned()],
         ),
-        (format!("/bot{SECRET}/send"), "Page", vec![hidden.clone()]),
+        (format!("/bot{SECRET}/send"), "Path", vec![hidden.clone()]),
         (format!("/bot{SECRET}/send?a=b"), behind, vec![hidden]),
     ] {
         let folder = Folder::new();
@@ -199,7 +199,7 @@ async fn the_card_of_a_request_says_which_page_it_is_for() {
         };
         assert_eq!(facts[host].value, named);
         let page = facts[host + 1..].iter();
-        let page = page.take_while(|it| it.label != "Always allows");
+        let page = page.take_while(|it| it.label != "Always allow covers");
         let page: Vec<_> = page
             .map(|it| (it.label.clone(), it.value.clone()))
             .collect();
@@ -230,9 +230,9 @@ async fn the_card_of_a_credential_says_the_page_and_the_kind_of_request() {
         let said = facts.iter().find(|it| it.label == label);
         said.map(|it| it.value.clone())
     };
-    let page = says("Page, without what stands behind its ?");
+    let page = says("Path (the part after ? is not shown)");
     assert_eq!(page.as_deref(), Some("/v1/me"));
-    assert_eq!(says("Kind of request").as_deref(), Some("GET"));
+    assert_eq!(says("Request method").as_deref(), Some("GET"));
 }
 
 /// What its person allowed for good is matched before anyone is asked: it

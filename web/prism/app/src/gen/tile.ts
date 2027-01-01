@@ -127,7 +127,7 @@ export const operations = {
     "replay": "safe",
     "words": {
       "labels": {
-        "acts": "What to do",
+        "acts": "Changes",
         "thread": "Thread"
       },
       "title": "Use these tiles"
@@ -150,7 +150,7 @@ export const operations = {
     "replay": "safe",
     "words": {
       "labels": {
-        "revision": "As read",
+        "revision": "Seen at revision",
         "thread": "Thread",
         "tile": "Tile",
         "url": "Address"

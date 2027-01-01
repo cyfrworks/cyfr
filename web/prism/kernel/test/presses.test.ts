@@ -25,7 +25,7 @@ function written(text: string, from: number): string[] {
     else if (")]}".includes(letter) && --depth === 0) return [...parts, text.slice(start, at).trim()].filter(Boolean);
     else if (letter === "," && depth === 1) [parts[parts.length], start] = [text.slice(start, at).trim(), at + 1];
   }
-  throw new Error(`a call that does not end, at ${from}`);
+  throw new Error(`a call that doesn’t end, at ${from}`);
 }
 
 /** Every control the kernel has its guard make or hear, with what it is said to wait for: `all` where nothing is said. */
@@ -48,15 +48,17 @@ test("whatever of the kernel's says yes, sends or changes something waits for wh
     ["card.ts", "words[verdict]", 'safe(verdict) ? "guard" : "all"'],
     // Has the device removed that a card tells of: it only takes something away, and is signed for next.
     ["card.ts", "`Remove ${quoted(card.device.name, MOST_ON_A_KEY)}`", '"guard"'],
+    // Shows all of what a file is written with, or its first lines again: it answers nothing, and what does waits anew as it is pressed.
+    ["card.ts", "closed", '"nothing"'],
     // Closes a form: one with nothing to send is the word of how something ended, and that is read first.
     ["form.ts", "closes", 'submit ? "nothing" : "guard"'],
     // What there is to do after a form is over: it opens another form, copies or leaves for a provider's page, and sends nothing itself. It has the focus as its page comes.
     ["form.ts", "...next", '"guard"'],
     // Changes what is typed in a form, and sends nothing.
-    ["forms.ts", '"Take away"', '"nothing"'],
+    ["forms.ts", '"Remove"', '"nothing"'],
     ["forms.ts", '"Add another"', '"nothing"'],
     // Closes the door that was opened for a new computer: it only takes something away.
-    ["forms.ts", '"Call it off"', '"guard"'],
+    ["forms.ts", '"Cancel"', '"guard"'],
     // What its person does about one thing on the Security page: what only takes something away waits as a no does.
     ["own.ts", "label", 'takes ? "guard" : "all"'],
     // Takes up again the cards that were set aside: it answers none of them.
@@ -66,7 +68,7 @@ test("whatever of the kernel's says yes, sends or changes something waits for wh
   ];
   assert.deepEqual(guarded.filter(([, , waits]) => waits !== '"all"'), less);
   // And there are controls that wait for everything: the bar's own key, a form's, what opens, asks, renames or removes a CYFR in the desktop app or has an account forgotten there, and no fewer.
-  assert.deepEqual(guarded.filter(([, , waits]) => waits === '"all"').map(([name, what]) => [name, what]), [["bar.ts", "act"], ["form.ts", "send"], ["signin.ts", '"Forget this account"'], ["signin.ts", '"Forget them"'], ["surface.ts", "label"], ["yours.ts", '"Rename"'], ["yours.ts", '"Remove"']]);
+  assert.deepEqual(guarded.filter(([, , waits]) => waits === '"all"').map(([name, what]) => [name, what]), [["bar.ts", "act"], ["form.ts", "send"], ["signin.ts", '"Remove this account"'], ["signin.ts", '"Remove them"'], ["surface.ts", "label"], ["yours.ts", '"Rename"'], ["yours.ts", '"Remove"']]);
 });
 
 test("the way on has the focus on a page that gives nothing away by it, each of which is named here with when it does", () => {
@@ -103,8 +105,7 @@ test("on the Security page only what takes something away is done before the lin
   assert.deepEqual(acts, [
     ["Pause", "channel.update", true],
     ["Use again", "system.reenable", false],
-    ["Go on", "channel.update", false],
-    ["Use again", "system.reenable", false],
+    ["Resume", "channel.update", false],
     ["Refuse", "pairing.refuse", true],
     ["Remove", "pairing.remove", true],
     ["Remove", "pairing.remove", true],
@@ -112,10 +113,11 @@ test("on the Security page only what takes something away is done before the lin
     ["Sign out", "session.end", true],
     ["Sign out", "session.revoke", true],
     ["Sign out everywhere else", "session.revoke_others", true],
+    ["Use again", "system.reenable", false],
     ["Allow for any reagent", "system.broaden", false],
-    ["Forget", "system.forget", true],
-    ["Stop it allowing once", "channel.update", true],
-    ["Let it allow once", "channel.update", false],
+    ["Remove", "system.forget", true],
+    ["Stop it allowing cards", "channel.update", true],
+    ["Let it allow cards once", "channel.update", false],
     ["Use again", "system.reenable", false],
   ]);
 });

@@ -72,15 +72,27 @@ fn object(family: &Family, object: &Object, for_test: bool) -> Value {
 fn schema(family: &Family, kind: &Type, for_test: bool) -> Value {
     match family.resolved(kind) {
         Type::Object(inner) => object(family, inner, for_test),
-        Type::Text { min, max, rust, .. } => {
+        Type::Text {
+            min,
+            max,
+            rust,
+            is_base64url,
+            ..
+        } => {
             let mut result = json!({ "type": "string", "minLength": min, "maxLength": max });
+            if *is_base64url {
+                result["contentEncoding"] = json!("base64url");
+            }
+            if *is_base64url && for_test {
+                result["pattern"] = json!(crate::written::BASE64URL);
+            }
             if for_test && let Some(pattern) = rust.as_deref().and_then(crate::written::id_pattern)
             {
                 result["pattern"] = json!(pattern);
             }
             result
         }
-        Type::Enum(words) => json!({ "type": "string", "enum": words }),
+        Type::Enum { values, .. } => json!({ "type": "string", "enum": values }),
         Type::Integer { min, max, .. } => {
             json!({ "type": "integer", "minimum": min, "maximum": max })
         }

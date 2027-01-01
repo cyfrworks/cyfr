@@ -141,7 +141,7 @@ One family, `contracts/catalog/canvas.yaml`, owned by `canvas`. Every entry has 
 
 - **`scoped` on `canvas.apply` asks about flow alone.** Drawing in a person's own thread asks nothing. Drawing in a shared thread raises an `aloud` line only when `sanctum::Flow` finds a wider audience (§4.6), exactly as `file.offer` does.
 - **No operation is on the `run` plane.** A reagent returns a result or a file; the turn that started it decides what to draw. The canvas has one path for a model's writes.
-- **`canvas.tell` is a `read`** because it stores nothing and changes nothing. That is the one effect the catalog lets go unrecorded. It still shows others something, which §5.1 states as an exception of its own.
+- **`canvas.tell` is a `read`** because it stores nothing and changes nothing. A read may go unrecorded ([contracts.md](contracts.md) §3.2). This one still shows others something, which §5.1 states as an exception of its own.
 - **`canvas.asset` declares `door: http`.** The generator writes that into both hosts' routing, and Emissary refuses the name on `/sync` (§4.11).
 - **Channels have no canvas.** A chat reaches Aqua, and Aqua draws.
 
@@ -537,7 +537,7 @@ A shared canvas has no owner. Every seated person draws on it, and each person's
 - **A turn** takes `Writer::Flow`. The committing transaction calls `sanctum::Flow::clear` with the turn's `read_scopes`, the scopes of every brought file, and the batch's digest. `commit_shared` accepts only the `Cleared<'x>` made in its own transaction, and compares its digest and thread before writing.
 - **One batch asks once.** When the audience is wider, nothing is written, and one `aloud` line is raised for the whole batch. The turn is answered `asked` and waits.
 
-**The card shows all of it, or the batch is refused.** `scene::disclosure` writes out, in the batch's own order, everything the batch would put in front of others: each operation with its node, kind, and name; every property it writes, in full, coordinates and points included; and, for each brought file, its path, kind, size in bytes, hash, picture size, and the name of every part and movement. Sanctum puts its own facts first (where, who reads there, what was drawn on). If the rest does not fit what is left of the card's 32 facts of 512 characters, no card is raised. The batch is refused as `disclosure_too_long`, in fixed words that name the card's limit, and the turn draws less at a time or leaves it to its person. Nothing is counted in place of being shown.
+**The card shows all of it, or the batch is refused.** `scene::disclosure` writes out, in the batch's own order, everything the batch would put in front of others, in words and not as JSON: each operation with its node, kind, and name; every property it writes, in full, coordinates and points included; and, for each brought file, its path, kind, size in bytes, hash, picture size, and the name of every part and movement. Sanctum puts its own facts first (where, who reads there, what was drawn on). If the rest does not fit what is left of the card's 32 facts of 512 characters, no card is raised. The batch is refused as `disclosure_too_long`, in fixed words that name the card's limit, and the turn draws less at a time or leaves it to its person. Nothing is counted in place of being shown.
 
 This binds only what widens. A batch that everyone seated could have been told already, or that a standing `aloud` answer covers, raises no card and has the bounds of §4.4 alone.
 

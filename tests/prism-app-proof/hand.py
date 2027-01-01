@@ -371,16 +371,16 @@ def acts(name, role, called):
         raise Never(f"a press of the {role} {called!r} of {name} by no hand")
 
 
-def chooses(name, called):
+def chooses(name, role, called):
     """
     Goes to a line of the menu that is open, and presses it. That is by the keys
     where the screen is a Wayland compositor's, which tells nobody where a menu is.
     """
     if isinstance(screen, X11):
-        return presses(name, "menu item", called)
+        return presses(name, role, called)
 
     def line():
-        return next((node for node, is_, text in lines(name) if (is_, text) == ("menu item", called)), None)
+        return next((node for node, is_, text in lines(name) if (is_, text) == (role, called)), None)
 
     until(f"the menu item {called!r} of {name}", lambda: line() is not None)
     for _ in range(20):
@@ -404,8 +404,8 @@ def does(what, *rest):
         return "\n".join(f"{role}: {text}" for _, role, text in lines(name) if text)
     if what == "sees":
         until(f"{rest[0]!r} in {name}", lambda: any(rest[0] in text for _, _, text in lines(name)))
-    elif what == "presses" and rest[0] == "menu item":
-        chooses(name, rest[1])
+    elif what == "presses" and rest[0] in ("menu item", "check menu item"):
+        chooses(name, *rest)
     elif what == "presses":
         presses(name, *rest)
     elif what == "acts":

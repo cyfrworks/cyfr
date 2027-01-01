@@ -69,7 +69,7 @@ COPY --from=platform start.sh seated.sh x11.sh /
 COPY browser.desktop /usr/share/applications/
 COPY mimeapps.list /etc/xdg/mimeapps.list
 COPY sway.conf /etc/
-COPY browser.sh hand.py notices.py wayland.sh /
+COPY browser.sh hand.py notices.py panel.py wayland.sh /
 
 STOPSIGNAL SIGRTMIN+3
 ENTRYPOINT ["/start.sh"]

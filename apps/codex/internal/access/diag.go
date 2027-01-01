@@ -64,7 +64,7 @@ var (
 
 const (
 	unreachableSaid = "the Docker daemon is not reachable"
-	deniedSaid      = "this user may not use the Docker daemon"
+	deniedSaid      = "this user has no permission to use the Docker daemon"
 )
 
 // DockerRefusal is the kind of refusal docker's stderr says a call met.

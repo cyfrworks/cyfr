@@ -827,9 +827,10 @@ async fn a_new_process_can_tell_two_results_of_one_id_apart_where_a_call_is_left
             .filter_map(|it| it["text"].as_str().map(str::to_owned))
             .collect()
     };
-    let [came, called] = &texts("context")[..] else {
-        panic!("what the first came to, and the second call")
+    let [left_out, came, called] = &texts("context")[..] else {
+        panic!("that there was more, what the first came to, and the second call")
     };
+    assert!(left_out.contains("What was said before this is left out here"));
     assert_eq!(came, "Your call note-list (c1) came to:\n{\"notes\":[]}");
     assert!(called.contains("You called file-look (c1)"), "{called}");
     let content = texts("content");

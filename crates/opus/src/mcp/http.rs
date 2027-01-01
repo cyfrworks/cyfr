@@ -33,38 +33,37 @@ const REASON_WITHIN: Duration = Duration::from_secs(5);
 const LATE: Refusal = Refusal::new(
     Class::Timeout,
     Reason::new("tool_server_late"),
-    "The server did not answer in time.",
+    "The server didn't respond in time.",
 );
 const BROKEN_OFF: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_answer_broken_off"),
-    "The server's answer broke off.",
+    "The server's response was cut off.",
 );
 const TROUBLED: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_troubled"),
-    "The server could not answer.",
+    "The server couldn't respond.",
 );
 const TURNED_AWAY: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("tool_server_turned_away"),
-    "The server turned CYFR's request away.",
+    "The server rejected CYFR's request.",
 );
 const SENT_ELSEWHERE: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("tool_server_sends_elsewhere"),
-    "The server sends whoever asks it to another address. If it is one you trust, connect \
-     that address.",
+    "The server redirects to another address. If you trust that address, connect it instead.",
 );
 const TOO_OFTEN: Refusal = Refusal::new(
     Class::RateLimited,
     Reason::new("tool_server_asked_too_often"),
-    "The server was asked too often. Try again later.",
+    "The server got too many requests. Try again later.",
 );
 const NOT_LET_IN: Refusal = Refusal::new(
     Class::SetupRequired,
     Reason::new("tool_server_not_let_in"),
-    "The server does not take the credential it is sent.",
+    "The server doesn't accept the credential.",
 );
 
 /// One request to a server, before a credential is attached.

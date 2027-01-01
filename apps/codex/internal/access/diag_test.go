@@ -27,8 +27,8 @@ func TestDiagnosesSayOnlyWhatTheEngineKnows(t *testing.T) {
 	for _, c := range []struct{ stderr, says string }{
 		{"Cannot connect to the Docker daemon at unix:///nonexistent. Is the docker daemon running?\n", "the Docker daemon is not reachable"},
 		{"failed to connect to the docker API at unix:///nonexistent; check if the path is correct and if the daemon is running: dial unix /nonexistent: connect: no such file or directory\n", "the Docker daemon is not reachable"},
-		{"permission denied while trying to connect to the docker API at unix:///run/docker.sock\n", "this user may not use the Docker daemon"},
-		{"permission denied while trying to connect to the Docker daemon socket at unix:///run/docker.sock: Get \"http://%2Frun%2Fdocker.sock/v1.51/containers/json\": dial unix /run/docker.sock: connect: permission denied\n", "this user may not use the Docker daemon"},
+		{"permission denied while trying to connect to the docker API at unix:///run/docker.sock\n", "this user has no permission to use the Docker daemon"},
+		{"permission denied while trying to connect to the Docker daemon socket at unix:///run/docker.sock: Get \"http://%2Frun%2Fdocker.sock/v1.51/containers/json\": dial unix /run/docker.sock: connect: permission denied\n", "this user has no permission to use the Docker daemon"},
 		{"failed to read " + env + ": line 7: unexpected character \"!\" in variable name \"" + secret + "! x\"\n", "it could not read .env at line 7"},
 		{"failed to read " + env + ": line 3: unterminated quoted value \"" + secret + "\n", "it could not read .env at line 3"},
 		{"failed to read " + env + ": required variable X is missing a value: " + secret + "\n", "it could not read .env"},
@@ -80,7 +80,7 @@ func TestAStartSaysWhyItsFoldersCouldNotBeWritten(t *testing.T) {
 		"chown: changing ownership of '.': Permission denied\n":                                                                        ": chown: changing ownership of '.': Permission denied",
 		"data/home is a link, and it is CYFR's own folder\n":                                                                           ": data/home is a link, and it is CYFR's own folder",
 		"docker: Error response from daemon: error while creating mount source path\n\nRun 'docker run --help' for more information\n": ": Error response from daemon: error while creating mount source path",
-		"permission denied while trying to connect to the docker API at unix:///run/docker.sock\n":                                     ": this user may not use the Docker daemon",
+		"permission denied while trying to connect to the docker API at unix:///run/docker.sock\n":                                     ": this user has no permission to use the Docker daemon",
 		"": "",
 	} {
 		h := newHome(t)

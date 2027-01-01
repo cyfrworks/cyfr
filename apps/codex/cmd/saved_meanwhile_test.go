@@ -4,8 +4,10 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -64,7 +66,7 @@ func theFile(t *testing.T, f folderFile) folderFile {
 func TestAFileSavedWhileItsSuccessorIsWrittenStays(t *testing.T) {
 	for _, linked := range []bool{true, false} {
 		name := map[bool]string{true: caddyfile, false: "roots.pem"}[linked]
-		snapshots := folderFile{name: name, data: []byte("the snapshot's"), mode: 0o600, linked: linked}
+		snapshots := folderFile{name: name, data: []byte("the backup's"), mode: 0o600, linked: linked}
 		none := folderFile{name: name, gone: true, linked: linked}
 		for what, c := range map[string]struct {
 			before string // "" for none
@@ -138,7 +140,7 @@ func TestAFileSavedWhileItsSuccessorIsWrittenStays(t *testing.T) {
 		// Where nothing was, no system lets a file made since be written over.
 		t.Run(name+", made after the last look", func(t *testing.T) {
 			t.Chdir(t.TempDir())
-			if err := errors.Join(os.WriteFile(".tmp", []byte("the snapshot's"), 0o600), os.WriteFile(name, []byte("mine"), 0o600)); err != nil {
+			if err := errors.Join(os.WriteFile(".tmp", []byte("the backup's"), 0o600), os.WriteFile(name, []byte("mine"), 0o600)); err != nil {
 				t.Fatal(err)
 			}
 			if err := snapshots.give(".tmp", name, true); !errors.Is(err, fs.ErrExist) || read(t, name) != "mine" {
@@ -155,7 +157,7 @@ func TestAFileChangedAsSoonAsItIsThereIsTheirs(t *testing.T) {
 		t.Skip("Windows has no such permissions")
 	}
 	t.Chdir(t.TempDir())
-	f := folderFile{name: "roots.pem", data: []byte("the snapshot's"), mode: 0o600, plain: true, saved: true}
+	f := folderFile{name: "roots.pem", data: []byte("the backup's"), mode: 0o600, plain: true, saved: true}
 	for range 12 {
 		changed := make(chan error, 1)
 		go func() {
@@ -192,7 +194,7 @@ func TestTheBarStandsInItsRecordWhereEnvIsSavedMeanwhile(t *testing.T) {
 	}
 	r := &restorer{snap: &snapshotFiles{dir: "/p/backups/x"}}
 	savedAsLooked(t, ".env", "A=2\n")
-	if said := r.barSaid(); !strings.Contains(said, "cyfr does not start it. The bar could not be put into .env as well (.env is another than it was a moment ago, and is left as it is)") {
+	if said := r.barSaid(); !strings.Contains(said, "cyfr does not start it. The block could not be written into .env too (.env was changed a moment ago by someone else, and stays as it is)") {
 		t.Errorf("it says %q", said)
 	}
 	if by, in := standingBar(".env"); by != "/p/backups/x" || in != access.RestoreRecord || read(t, ".env") != "A=2\n" {
@@ -234,7 +236,7 @@ func TestAnUpdateLeavesACaddyfileSavedMeanwhile(t *testing.T) {
 			var out strings.Builder
 			u.out = &out
 			savedAsLooked(t, caddyfile, "mine")
-			if err := u.putCaddyfileBack(); err != nil || read(t, caddyfile) != "mine" || !strings.Contains(out.String(), "Caddyfile is left as it is") {
+			if err := u.putCaddyfileBack(); err != nil || read(t, caddyfile) != "mine" || !strings.Contains(out.String(), "Caddyfile stays as it is") {
 				t.Errorf("going back answered %v, left %q and said %q", err, read(t, caddyfile), out.String())
 			}
 		})
@@ -251,6 +253,68 @@ func TestAnUpdateLeavesACaddyfileSavedMeanwhile(t *testing.T) {
 			syncDir = access.SyncDir
 			if err := u.putCaddyfileBack(); err != nil || read(t, caddyfile) != "the release's\n" {
 				t.Errorf("going back answered %v and left %q", err, read(t, caddyfile))
+			}
+		})
+	}
+}
+
+// A Caddyfile that may be the release's is seen to as one that is: while it does not
+// read, going back fails, and the snapshot has it for the update's, so that a restore
+// of that takes it away; once it reads, it is what it was, and nobody is said to
+// have changed it.
+func TestACaddyfileThatCannotBeToldIsPutBack(t *testing.T) {
+	for _, before := range []string{"", "before"} {
+		for _, done := range []bool{true, false} {
+			if done && before == "" {
+				continue
+			}
+			t.Run(fmt.Sprintf("%q, done: %t", before, done), func(t *testing.T) {
+				u := caddySwitch(t, before)
+				var out strings.Builder
+				u.out = &out
+				reads := untold(t, caddyfile, done)
+				if err := u.switchCaddyfile(); !errors.As(err, new(unclear)) {
+					t.Fatalf("the switch answered %v", err)
+				}
+				if err := u.putCaddyfileBack(); err == nil || fileExists(filepath.Join(u.snapshot, laidRecord)) != (before == "") {
+					t.Errorf("while it does not read, going back answered %v, and the record is there: %v", err, fileExists(filepath.Join(u.snapshot, laidRecord)))
+				}
+				reads()
+				if err := u.putCaddyfileBack(); err != nil || read(t, caddyfile) != cmp.Or(before, "<absent>") || fileExists(filepath.Join(u.snapshot, laidRecord)) || out.String() != "" {
+					t.Errorf("going back answered %v, left %q and said %q", err, read(t, caddyfile), out.String())
+				}
+			})
+		}
+	}
+}
+
+// The old stack does not start beside a file of the switch that may be the release's.
+func TestAnUpdateDoesNotStartBesideAFileItCannotTell(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the scenario's docker is a shell script")
+	}
+	for name, says := range map[string]string{
+		".env":    ".env could not be put back as it was (",
+		caddyfile: "The files of the release you had could not be put back from the backup (",
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			s.caddyfiles = map[string]string{"0.8.0": theCaddyfile, "0.9.0": theCaddyfile + "# new\n"}
+			askWith(t, false, strings.NewReader(""))
+			reads := func() { t.Error("nothing was written") }
+			s.onScaffold = func() { reads = untold(t, name, true) }
+			out, err := s.run(t.Context())
+			reads()
+			if err == nil {
+				t.Fatalf("it went through\n%s", out)
+			}
+			for _, want := range []string{"cyfr cannot tell whether " + name + " was changed (", says, "), so CYFR is left stopped. Restore the backup with:\n", "cyfr restore " + s.snapshotDir()} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("it does not say %q:\n%v", want, err)
+				}
+			}
+			if s.hasCall("ENGINE start") {
+				t.Errorf("CYFR was started:\n%s", strings.Join(s.log(), "\n"))
 			}
 		})
 	}
@@ -292,20 +356,20 @@ func TestAnEnvSavedBeforeTheSwitchRefusesIt(t *testing.T) {
 			}
 			askWith(t, false, strings.NewReader(""))
 			out, err := s.run(context.Background())
-			if err == nil || !strings.HasPrefix(err.Error(), ".env was saved while cyfr update ran, so nothing was switched: run 'cyfr update' again; the scaffold files were put back") {
+			if err == nil || !strings.HasPrefix(err.Error(), ".env was saved while cyfr update ran, so nothing was switched: run 'cyfr update' again; the files of the release you had were put back") {
 				t.Fatalf("the update answered %v\n%s", err, out)
 			}
 			want := scenarioEnv + c.mine
 			if c.mine == "" {
 				want = "<absent>"
-			} else if !strings.Contains(err.Error(), "The old stack was started again; docker-compose.yml is unchanged") {
+			} else if !strings.Contains(err.Error(), "CYFR was started again as it was; docker-compose.yml is unchanged") {
 				t.Errorf("the update answered %v", err)
 			}
 			if got := read(t, ".env"); got != want {
 				t.Errorf(".env holds\n%s\nwant\n%s", got, want)
 			}
 			if got := read(t, filepath.Join(s.snapshotDir(), ".env")); got != scenarioEnv+c.start {
-				t.Errorf("the snapshot's .env holds\n%s", got)
+				t.Errorf("the backup's .env holds\n%s", got)
 			}
 			s.composeUnchanged()
 			if !s.hasCall("ENGINE start") {
@@ -377,7 +441,7 @@ func TestAnUpdateTakenBackLeavesWhatWasSavedInEnv(t *testing.T) {
 		if strings.Contains(env, appArmorEnv) != strings.Contains(scenarioEnv, appArmorEnv) || strings.Contains(env, "=new") {
 			t.Errorf("a setting the update wrote stays:\n%s", env)
 		}
-		if said := ".env is left as somebody saved it after the update had changed it; the settings the update wrote in it are as they were before, but for LOCUS_LATER, which they set themselves.\n"; !strings.Contains(out, said) {
+		if said := ".env stays as someone saved it after the update had changed it. The settings that the update wrote there are back as they were, except for LOCUS_LATER, which they set themselves.\n"; !strings.Contains(out, said) {
 			t.Errorf("it does not say %q:\n%s", said, out)
 		}
 	})
@@ -396,7 +460,7 @@ func TestAnUpdateTakenBackLeavesWhatWasSavedInEnv(t *testing.T) {
 					t.Errorf(".env has no %q as it was saved", line)
 				}
 			}
-			if !strings.Contains(out, "are as they were before.\n") {
+			if !strings.Contains(out, "are back as they were.\n") {
 				t.Errorf("it says that a setting is somebody's:\n%s", out)
 			}
 		})
@@ -421,7 +485,11 @@ func TestAComposeFileThatDidNotReachTheDiskIsPutBack(t *testing.T) {
 	if err := os.WriteFile(composeName, []byte("before\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	u := &updater{out: io.Discard, version: testVersion, snapshot: "s", compose: &composePlan{path: composeName, original: []byte("before\n"), release: []byte("the release's\n")}}
+	u := &updater{out: io.Discard, version: testVersion, snapshot: "s", compose: &composePlan{release: []byte("the release's\n")}}
+	var err error
+	if u.compose.file, err = readCompose(); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { syncDir = access.SyncDir })
 	failed := errors.New("no such disk")
 	syncDir = func(string) error { return failed }

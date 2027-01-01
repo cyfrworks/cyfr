@@ -24,12 +24,15 @@ on:
       - 'apps/codex/**'
       - 'apps/locus/keeper/internal/stage/confinement_linux.go'
       - 'apps/locus/keeper/seccomp/container.json'
+      - 'apps/prism/shell/tauri.conf.json'
       - 'contracts/**'
       - 'crates/arca/src/**'
       - 'crates/prima/**'
       - 'docker-compose.yml'
+      - 'scripts/release/publish.py'
       - 'scripts/release/scaffold.sh'
       - 'tests/ci-release-rehearsal.sh'
+      - 'tests/lib/release_standin.py'
       - 'web/prism/kernel/static/index.html'
       - 'wit/**'
   workflow_call:
@@ -185,6 +188,18 @@ jobs:
           set -euo pipefail
           go test ./cmd/ -race -count=1 -v -run '^TestUpdateHandsOverForReal$' 2>&1 | tee "$RUNNER_TEMP/handover-test.log"
           grep -q -- "--- PASS: TestUpdateHandsOverForReal " "$RUNNER_TEMP/handover-test.log" || { echo "::error::the handover test did not run and pass"; exit 1; }
+
+      # cyfr update replaces the program that runs, which Windows lets happen in
+      # one step alone where that has a second name, and while nobody reads it:
+      # killed at any moment, one that starts is there. Both must run and pass here.
+      - name: go test (a program cut off as it replaces itself, and one that is read, ran and passed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test ./cmd/ -race -count=1 -v -run '^TestAProgramThatIs' 2>&1 | tee "$RUNNER_TEMP/replaced-test.log"
+          for one in TestAProgramThatIsCutOffAsItReplacesItselfStillStarts TestAProgramThatIsReadIsReplacedOnceItIsFree; do
+            grep -q -- "--- PASS: $one " "$RUNNER_TEMP/replaced-test.log" || { echo "::error::$one did not run and pass"; exit 1; }
+          done
 
       # A bounded step on Windows: its processes counted until none runs. It
       # must run and pass here.

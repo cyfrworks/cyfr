@@ -164,7 +164,7 @@ const dockerStoppedAtSudo = "Interrupted; Docker was not installed, so nothing w
 // goOn is an interrupted step's sentence ending on the command that goes
 // on, again, the one the person gave (interruptedStep).
 func goOn(sentence, again string) string {
-	return sentence + " Run `" + again + "` again to go on."
+	return sentence + " Run `" + again + "` again to continue."
 }
 
 // interruptAtSudo makes sudo's own prompt on the machine authenticate
@@ -224,6 +224,8 @@ const fakeRecord = "CYFR_CMD_TEST_FAKE_RECORD"
 // record; ok is false for any other run.
 func runStandIn() (status int, ok bool) {
 	switch name := filepath.Base(os.Args[0]); {
+	case os.Getenv(replacesItselfBy) != "":
+		return runReplacesItself(), true
 	case (name == "curl" || name == "sh") && os.Getenv(fakeRecord) != "":
 		f, err := os.OpenFile(os.Getenv(fakeRecord), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {

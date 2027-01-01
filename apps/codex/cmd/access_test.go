@@ -46,9 +46,7 @@ func TestAccessPublicSaysADomainThatDoesNotResolve(t *testing.T) {
 	if err := runAccess(context.Background(), access.BrowserDomain, accessOptions{domain: "cyfr.example.com"}, true, &out); err != nil {
 		t.Fatalf("cyfr access browser domain: %v\n%s", err, out.String())
 	}
-	want := "CYFR will be reached by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine.\n" +
-		"CYFR is set to be reached by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine, but cyfr.example.com does not resolve from this machine (lookup cyfr.example.com: no such host). No one reaches CYFR there, and no certificate is issued, until the domain's DNS names this machine's public address; CYFR takes its certificate once it does, and cyfr access status shows it.\n" +
-		addressShown(t, "https://cyfr.example.com") + "Next: cyfr up, which prints the link that sets up its first person.\n"
+	want := "CYFR will be reached by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine.\nCYFR is set to be reached by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine, but this machine cannot find cyfr.example.com (lookup cyfr.example.com: no such host). Nobody can reach CYFR there, and it gets no certificate, until the domain's DNS names this machine's public address. cyfr access status shows when it has its certificate.\n" + addressShown(t, "https://cyfr.example.com") + "Next: run cyfr up, which prints the link that sets up its first administrator.\n"
 	if out.String() != want {
 		t.Errorf("cyfr access printed:\n%s\nwant:\n%s", out.String(), want)
 	}
@@ -70,9 +68,7 @@ func TestAccessPublicSaysADomainThatDoesNotResolve(t *testing.T) {
 			t.Fatalf("cyfr access browser domain: %v\n%s", err, out.String())
 		}
 		reached := "by anyone on the internet, who still has to sign in, at https://" + domain + ", through ports 80 and 443 on this machine"
-		want := "CYFR will be reached " + reached + ".\n" +
-			"CYFR is set to be reached " + reached + ", but this machine could not check whether " + domain + " resolves (" + failed.Error() + "). CYFR takes its certificate once the domain's DNS names this machine's public address; cyfr access status shows whether it has one.\n" +
-			addressShown(t, "https://"+domain) + "Next: cyfr up, which prints the link that sets up its first person.\n"
+		want := "CYFR will be reached " + reached + ".\nCYFR is set to be reached " + reached + ", but this machine could not look up " + domain + " (" + failed.Error() + "). CYFR gets its certificate once the domain's DNS names this machine's public address. cyfr access status shows whether it has one.\n" + addressShown(t, "https://"+domain) + "Next: run cyfr up, which prints the link that sets up its first administrator.\n"
 		if out.String() != want {
 			t.Errorf("after %v cyfr access printed:\n%s\nwant:\n%s", failed, out.String(), want)
 		}
@@ -132,7 +128,7 @@ func TestAccessShowsTheChangeAndSwitchesOnceConfirmed(t *testing.T) {
 	preview := "CYFR will be reached by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine.\n" +
 		"  Certificate email: none → ops@example.com\n" +
 		"The address changes, so:\n  1. Every browser signs in again.\n  2. Update your OAuth apps.\n" +
-		"Accounts and their passkeys do not change: they live at the account service, not at CYFR's address.\n" +
+		"Accounts and their passkeys stay as they are.\n" +
 		"Make this change? (yes/no) [no]: "
 	// After the change nothing more is said but the address and its QR
 	// code: the preview listed what changes, and the setup link opens
@@ -160,7 +156,8 @@ func TestAccessShowsTheChangeAndSwitchesOnceConfirmed(t *testing.T) {
 
 // On a CYFR that never booted, no one is signed in or connected at the old
 // address: the preview lists nothing of it, and after the change the next
-// step is cyfr up and the setup link at the new address.
+// step is cyfr up and the setup link at the new address. The private link comes
+// with it, which the preview shows.
 func TestAccessListsNoConsequenceWhenNoOneIsSetUp(t *testing.T) {
 	s := newAccessProject(t)
 	s.addressChanges = []string{"Every browser signs in again.", "Update your OAuth apps."}
@@ -170,11 +167,13 @@ func TestAccessListsNoConsequenceWhenNoOneIsSetUp(t *testing.T) {
 	if err := runAccess(context.Background(), access.BrowserDomain, accessOptions{domain: "cyfr.example.com"}, false, &out); err != nil {
 		t.Fatalf("cyfr access browser domain: %v\n%s", err, out.String())
 	}
-	want := "CYFR will be reached by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine.\n" +
+	const reached = "by the CYFR app, through its private link, and by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine.\n"
+	want := "CYFR will be reached " + reached +
+		"  CYFR's private link: off → on\n" +
 		"Make this change? (yes/no) [no]: " +
-		"Done. CYFR is reached by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine.\n" +
+		"Done. CYFR is reached " + reached +
 		addressShown(t, "https://cyfr.example.com") +
-		"Next: cyfr up, which prints the link that sets up its first person.\n"
+		"Next: run cyfr up, which prints the link that sets up its first administrator.\n"
 	if out.String() != want {
 		t.Errorf("cyfr access printed:\n%s\nwant:\n%s", out.String(), want)
 	}
@@ -196,7 +195,7 @@ func TestAccessChangesNothingUnconfirmed(t *testing.T) {
 	askTerminal = func() bool { return false }
 	locks := s.locks
 	err = runAccess(context.Background(), access.BrowserDomain, accessOptions{domain: "cyfr.example.com"}, false, &bytes.Buffer{})
-	if err == nil || !strings.Contains(err.Error(), "Nothing changed: there is no terminal to confirm the change on. Run it again with --yes") || s.locks != locks {
+	if err == nil || !strings.Contains(err.Error(), "Nothing changed: there is no terminal to ask at. Run it again at a terminal, or with --yes") || s.locks != locks {
 		t.Errorf("a change with no terminal and no --yes answered %v (locks %d → %d)", err, locks, s.locks)
 	}
 	if len(s.switches) != 0 || read(t, ".env") != before {
@@ -231,7 +230,7 @@ func TestAccessWithoutAConfirmationShowsTheChangeAndMakesNone(t *testing.T) {
 	askInput = noInput{t}
 	var out bytes.Buffer
 	err := runAccess(context.Background(), access.BrowserDomain, accessOptions{domain: "cyfr.example.com"}, false, &out)
-	if err == nil || !strings.Contains(err.Error(), "Nothing changed: there is no terminal to confirm the change on. Run it again with --yes") || ExitStatus(err) != exitFailure {
+	if err == nil || !strings.Contains(err.Error(), "Nothing changed: there is no terminal to ask at. Run it again at a terminal, or with --yes") || ExitStatus(err) != exitFailure {
 		t.Errorf("an unconfirmed change answered %v", err)
 	}
 	if !strings.Contains(out.String(), "CYFR will be reached by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine.\n") {
@@ -321,7 +320,7 @@ func TestAccessRefusalsAreTheirSentences(t *testing.T) {
 		{"an option of another kind", nil, access.BrowserNone, accessOptions{domain: "cyfr.example.com"}, access.Refuse("access_option_outside_browser", map[string]string{"option": "--domain", "browser": "none"}).Message()},
 		{"a publication for a domain", nil, access.BrowserDomain, accessOptions{domain: "cyfr.example.com", publish: access.DefaultPublish}, access.Refuse("access_option_outside_browser", map[string]string{"option": "--publish", "browser": "domain"}).Message()},
 		{"proxy with no stated trust", nil, access.BrowserProxy, accessOptions{domain: "cyfr.example.com"}, access.Refuse("access_proxy_trust_missing", nil).Message()},
-		{"the lock held", func(s *fakeStack) { s.holder = "update" }, access.BrowserDomain, accessOptions{domain: "cyfr.example.com"}, "Another cyfr command holds CYFR's lock (`update`)"},
+		{"the lock held", func(s *fakeStack) { s.holder = "update" }, access.BrowserDomain, accessOptions{domain: "cyfr.example.com"}, "Another cyfr command is running (`update`)"},
 		{"COMPOSE_* in .env", func(*fakeStack) {
 			f, _ := os.OpenFile(".env", os.O_APPEND|os.O_WRONLY, 0)
 			f.WriteString("COMPOSE_PROFILES=domain,tailnet\n")
@@ -384,10 +383,10 @@ func TestAccessStatusTakesNoLock(t *testing.T) {
 		t.Errorf("status took the lock")
 	}
 
-	s.status = access.Status{Head: head, Words: access.Describe(head, testPrivate), Unobserved: errors.New("docker ps failed (docker exited with status 1: this user may not use the Docker daemon)")}
+	s.status = access.Status{Head: head, Words: access.Describe(head, testPrivate), Unobserved: errors.New("docker ps failed (docker exited with status 1: this user has no permission to use the Docker daemon)")}
 	out.Reset()
-	if err := runAccessStatus(context.Background(), &out); err != nil || strings.Contains(out.String(), "Nothing of the stack runs.") ||
-		!strings.Contains(out.String(), "\nDocker did not answer: docker ps failed (docker exited with status 1: this user may not use the Docker daemon)\n") {
+	if err := runAccessStatus(context.Background(), &out); err != nil || strings.Contains(out.String(), "CYFR is stopped.") ||
+		!strings.Contains(out.String(), "\nDocker did not answer: docker ps failed (docker exited with status 1: this user has no permission to use the Docker daemon)\n") {
 		t.Errorf("status with Docker not answering answered %v:\n%s", err, out.String())
 	}
 
@@ -439,7 +438,7 @@ func TestAccessResumeReportsRecovery(t *testing.T) {
 	if err == nil || err.Error() != want {
 		t.Errorf("a resume that leaves a change unfinished answered %v, want %q", err, want)
 	}
-	if !strings.Contains(out.String(), "Recovered: The change of how CYFR is reached (request "+strings.Repeat("c", 32)+") is not applied.") {
+	if !strings.Contains(out.String(), "Recovered: The change of how CYFR is reached (request "+strings.Repeat("c", 32)+") was not made.") {
 		t.Errorf("the resume does not report what recovery finished:\n%s", out.String())
 	}
 
@@ -487,7 +486,7 @@ func TestAccessResumeReportsRecovery(t *testing.T) {
 
 // removedOld is how a change declined after a new node's join that removed
 // old.tail1234.ts.net ends: what stands, and that identity to remove.
-const removedOld = "Make this change? (yes/no) [no]: This machine is on your tailnet as cyfr.tail1234.ts.net now, and its old tailnet identity old.tail1234.ts.net was removed: remove old.tail1234.ts.net in the Tailscale admin console too. Nothing else changed; run cyfr access browser tailnet again when you want CYFR reached there.\n"
+const removedOld = "Make this change? (yes/no) [no]: This machine is on your tailnet as cyfr.tail1234.ts.net now, and its old tailnet identity old.tail1234.ts.net was removed. Remove old.tail1234.ts.net in the Tailscale admin console too. Nothing else changed. Run cyfr access browser tailnet again when you want CYFR to be reached there.\n"
 
 // answers is a terminal's input of one answer per line.
 func answers(lines ...string) io.Reader { return strings.NewReader(strings.Join(lines, "\n") + "\n") }
@@ -519,7 +518,7 @@ func TestAccessConfirmsTheJoinBeforeItStarts(t *testing.T) {
 		askInput = answers("yes", "no")
 		var out bytes.Buffer
 		err := runAccess(context.Background(), access.BrowserTailnet, accessOptions{}, false, &out)
-		want := "Make this change? (yes/no) [no]: Nothing changed. This machine stays on your tailnet as cyfr.tail1234.ts.net; run cyfr access browser tailnet again when you want CYFR reached there.\n"
+		want := "Make this change? (yes/no) [no]: Nothing changed. This machine stays on your tailnet as cyfr.tail1234.ts.net. Run cyfr access browser tailnet again when you want CYFR to be reached there.\n"
 		if err != nil || !strings.HasSuffix(out.String(), want) || len(s.joins) != 1 || len(s.switches) != 0 {
 			t.Fatalf("a declined change after a join answered %v (joins %d, switches %d), want it to end %q:\n%s", err, len(s.joins), len(s.switches), want, out.String())
 		}
@@ -569,7 +568,7 @@ func TestAccessSaysAnIdentityWasRemovedOnlyForTheMachineTheJoinReplaced(t *testi
 		}
 	}
 	unknown := "This joins this machine to your tailnet as `cyfr`, after removing its current tailnet identity, if it has one.\n" + tailnetNamePublic + "\n"
-	joinedOnly := "Make this change? (yes/no) [no]: Nothing changed. This machine stays on your tailnet as cyfr.tail1234.ts.net; run cyfr access browser tailnet again when you want CYFR reached there.\n"
+	joinedOnly := "Make this change? (yes/no) [no]: Nothing changed. This machine stays on your tailnet as cyfr.tail1234.ts.net. Run cyfr access browser tailnet again when you want CYFR to be reached there.\n"
 	for name, c := range map[string]struct {
 		prepare        func(t *testing.T, s *fakeStack)
 		question, want string
@@ -679,7 +678,7 @@ func TestAccessPreviewShowsEveryChangedField(t *testing.T) {
 	// the list is what follows if the address changes, and says so.
 	out.Reset()
 	printPreview(&out, access.Preview{New: local, NewWords: access.Describe(local, testPrivate), AddressChanges: []string{"Every browser signs in again."}}, true)
-	if want := "CYFR will be reached from this computer at " + testPrivate + ".\ncyfr could not read the address .env had, so it cannot say whether the address changes. If it does:\n  1. Every browser signs in again.\n" + access.AccountsUnchanged + "\n"; out.String() != want {
+	if want := "CYFR will be reached from this computer at " + testPrivate + ".\ncyfr could not read the address that .env had, so it cannot tell whether the address changes. If it does:\n  1. Every browser signs in again.\n" + access.AccountsUnchanged + "\n"; out.String() != want {
 		t.Errorf("the preview from an unreadable .env is\n%s\nwant\n%s", out.String(), want)
 	}
 	// A proxy shows the trust it takes from .env when none is stated, even
@@ -708,7 +707,7 @@ func TestAccessPreviewShowsEveryChangedField(t *testing.T) {
 // forwards to.
 func TestAProxyIsReachedAtItsBrowserAddress(t *testing.T) {
 	proxy := access.Head{Browser: access.BrowserProxy, Host: "cyfr.example.com", PublicURL: "https://cyfr.example.com", Port: 4000, Publish: access.DefaultPublish, Profiles: []string{}}
-	if got := reachedBy(proxy, access.Describe(proxy, testPrivate)); got != "by whoever your own proxy lets through, who still has to sign in, at https://cyfr.example.com, through your proxy, which forwards to http://127.0.0.1:4001" {
+	if got := reachedBy(proxy, access.Describe(proxy, testPrivate)); got != "by anyone your own proxy lets through, who still has to sign in, at https://cyfr.example.com, through your proxy, which forwards to http://127.0.0.1:4001" {
 		t.Errorf("a proxy is reached %q", got)
 	}
 }
@@ -779,6 +778,7 @@ func TestAccessTailnetServesAClosedHomeAgain(t *testing.T) {
 		t.Fatal("tailnet_https_off no longer says to run `cyfr access browser tailnet` again")
 	}
 	s := newAccessProject(t)
+	bootedHere(t)
 	s.joined[""] = access.Join{Name: "cyfr.tail1234.ts.net", NodeID: "nTESTNODE1CNTRL"}
 	if err := runAccess(context.Background(), access.BrowserTailnet, accessOptions{}, true, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
@@ -791,7 +791,7 @@ func TestAccessTailnetServesAClosedHomeAgain(t *testing.T) {
 		t.Fatalf("cyfr access browser tailnet answered %v\n%s", err, out.String())
 	}
 	for _, want := range []string{
-		"CYFR answers on this computer only right now. Once the tailnet machine checks out, CYFR will be reached by your devices on Tailscale at https://cyfr.tail1234.ts.net.\n",
+		"Tailscale does not serve CYFR right now. Once the tailnet machine is ready, CYFR will be reached by your devices on Tailscale at https://cyfr.tail1234.ts.net.\n",
 		"Make this change? (yes/no)",
 		"Done. CYFR is reached by your devices on Tailscale at https://cyfr.tail1234.ts.net.\n",
 		"Tailscale now:\n  Serve: open\n",
@@ -806,10 +806,10 @@ func TestAccessTailnetServesAClosedHomeAgain(t *testing.T) {
 
 	// The machine still not ready: started_local's sentence, exit 3.
 	s.serveClosed = true
-	local := startedLocalFor("switch", "tailnet_https_off", httpsOff())
+	local := startedLocalFor("switch", "tailnet_https_off", unservedHTTPSOff())
 	s.reopenReceipt = &local
 	err := runAccess(context.Background(), access.BrowserTailnet, accessOptions{}, true, &bytes.Buffer{})
-	if want := access.Refuse("tailnet_https_off", httpsOff()).Message(); err == nil || err.Error() != want || ExitStatus(err) != exitStartedLocally {
+	if want := access.Refuse("tailnet_https_off", unservedHTTPSOff()).Message(); err == nil || err.Error() != want || ExitStatus(err) != exitStartedLocally {
 		t.Errorf("a reopen on a machine still not ready answered %v (exit %d), want %q and exit 3", err, ExitStatus(err), want)
 	}
 }
@@ -855,13 +855,13 @@ func TestAccessCommandsAreTheContractsSurface(t *testing.T) {
 // The help says what each exit status means, and what 3 means for each
 // command that starts the home.
 func TestHelpNamesTheExitStatuses(t *testing.T) {
-	for _, want := range []string{"Exit status: 0 on success; 1 on a failure; 3 when", "not ready to serve it (not the one .env names, not\njoined, or HTTPS off", "130 when interrupted at a prompt"} {
+	for _, want := range []string{"Exit status: 0 on success; 1 on a failure; 3 when", "Tailscale does not serve it, because the\ntailnet machine is not ready", "130 when interrupted at\na question"} {
 		if !strings.Contains(rootCmd.Long, want) {
 			t.Errorf("cyfr's help lacks %q", want)
 		}
 	}
 	for _, c := range []*cobra.Command{upCmd, updateCmd, restoreCmd, accessBrowserCmd} {
-		if !strings.Contains(c.Long, "Exit status 3: ") || !strings.Contains(c.Long, "on this machine only, because the tailnet machine is not ready to serve it") {
+		if !strings.Contains(c.Long, "Exit status 3: ") || !strings.Contains(c.Long, "Tailscale does not serve") {
 			t.Errorf("cyfr %s's help does not say what exit status 3 means for it", c.Name())
 		}
 	}
@@ -973,7 +973,7 @@ func TestAccessPreviewWithoutATerminalKeepsTheListUnlessNeverBooted(t *testing.T
 			askTerminal = func() bool { return false }
 			var out bytes.Buffer
 			err := runAccess(context.Background(), access.BrowserNone, accessOptions{}, false, &out)
-			if err == nil || !strings.Contains(err.Error(), "Nothing changed: there is no terminal to confirm the change on.") {
+			if err == nil || !strings.Contains(err.Error(), "Nothing changed: there is no terminal to ask at.") {
 				t.Fatalf("cyfr access browser none with no terminal answered %v\n%s", err, out.String())
 			}
 			if out.String() != c.want {
@@ -1036,7 +1036,7 @@ func TestAccessBrowserProxy(t *testing.T) {
 	if err := runAccess(context.Background(), access.BrowserProxy, o, true, &out); err != nil {
 		t.Fatalf("cyfr access browser proxy: %v\n%s", err, out.String())
 	}
-	reached := "by whoever your own proxy lets through, who still has to sign in, at https://cyfr.example.com, through your proxy, which forwards to http://127.0.0.1:4001"
+	reached := "by anyone your own proxy lets through, who still has to sign in, at https://cyfr.example.com, through your proxy, which forwards to http://127.0.0.1:4001"
 	want := "CYFR will be reached " + reached + ".\n" +
 		"Done. CYFR is reached " + reached + ".\n" +
 		addressShown(t, "https://cyfr.example.com") +
@@ -1119,7 +1119,7 @@ func TestAReceiptReadsAsItsOperationEnded(t *testing.T) {
 	for outcome, want := range map[string]string{
 		"failed":      "Joining the tailnet (request r1) failed.",
 		"ok":          "Joining the tailnet (request r1) is done.",
-		"rolled_back": "Joining the tailnet (request r1) is rolled back.",
+		"rolled_back": "Joining the tailnet (request r1) was undone.",
 		"unheard":     "Joining the tailnet (request r1) ended unheard.",
 	} {
 		if got := describeReceipt(access.Receipt{RequestID: "r1", Op: "join", State: "completed", Outcome: outcome}); got != want {

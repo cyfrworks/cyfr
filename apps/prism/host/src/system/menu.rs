@@ -22,6 +22,8 @@ pub enum Entry {
     /// Has them told of what is new by a notice, and by a number at the icon.
     /// It is ticked where they are.
     Tells,
+    /// Has the app go on once its window is closed. It is ticked where it does.
+    Stays,
     SignOut,
     /// Opens the list of everything of others in the package, with its
     /// licences.
@@ -29,15 +31,24 @@ pub enum Entry {
 }
 
 impl Entry {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Security,
         Self::Homes,
         Self::Cards,
         Self::Update,
         Self::Tells,
+        Self::Stays,
         Self::SignOut,
         Self::Licences,
     ];
+
+    /// Whether it leads to something in a window of CYFR's own.
+    pub const fn opens(self) -> bool {
+        match self {
+            Self::Security | Self::Homes | Self::Cards | Self::Update | Self::SignOut => true,
+            Self::Tells | Self::Stays | Self::Licences => false,
+        }
+    }
 
     /// What a press of it is told by.
     pub const fn id(self) -> &'static str {
@@ -47,6 +58,7 @@ impl Entry {
             Self::Cards => "cards",
             Self::Update => "update",
             Self::Tells => "tells",
+            Self::Stays => "stays",
             Self::SignOut => "sign_out",
             Self::Licences => "licences",
         }
@@ -72,6 +84,7 @@ impl Entry {
                 None => "No update waiting".to_owned(),
             },
             Self::Tells => "Show notifications".to_owned(),
+            Self::Stays => "Keep running when the window is closed".to_owned(),
             Self::SignOut => "Sign out".to_owned(),
             Self::Licences => "Licences".to_owned(),
         }
@@ -83,7 +96,12 @@ impl Entry {
         match self {
             Self::Cards => waits.aside > 0,
             Self::Update => waits.newer.is_some(),
-            Self::Security | Self::Homes | Self::Tells | Self::SignOut | Self::Licences => true,
+            Self::Security
+            | Self::Homes
+            | Self::Tells
+            | Self::Stays
+            | Self::SignOut
+            | Self::Licences => true,
         }
     }
 }
@@ -102,6 +120,12 @@ pub struct Waits {
     pub newer: Option<Version>,
     /// Whether its person is told of what is new, for which there is a tick.
     pub is_told: bool,
+    /// Whether the app goes on once its window is closed, for which there is
+    /// another.
+    pub stays: bool,
+    /// Whether its picture is to be wherever a desktop has a place for it. It is
+    /// where its person wants no app that goes on that it is not.
+    pub has_picture: bool,
 }
 
 impl Waits {
@@ -185,11 +209,15 @@ mod tests {
                 "No cards waiting",
                 "No update waiting",
                 "Show notifications",
+                "Keep running when the window is closed",
                 "Sign out",
                 "Licences"
             ]
         );
-        assert_eq!(live(&waits), [true, true, false, false, true, true, true]);
+        assert_eq!(
+            live(&waits),
+            [true, true, false, false, true, true, true, true]
+        );
         assert_eq!(waits.head(), "CYFR");
         waits = Waits {
             aside: 1,
@@ -197,9 +225,11 @@ mod tests {
             is_new_elsewhere: false,
             newer: Some(Version::new(2, 2, 0)),
             is_told: true,
+            stays: true,
+            has_picture: true,
         };
         assert_eq!(labels(&waits)[2..4], ["1 card waiting", "Update to 2.2.0…"]);
-        assert_eq!(live(&waits), [true; 7]);
+        assert_eq!(live(&waits), [true; 8]);
         assert_eq!(waits.head(), "CYFR · 1 card waiting in another CYFR");
         (waits.aside, waits.elsewhere) = (12, 11);
         assert_eq!(labels(&waits)[2], "12 cards waiting");

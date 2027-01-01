@@ -74,8 +74,8 @@ fn shows(app: &AppHandle, offers: Vec<Offer>, press: &Press) -> Option<()> {
         let (its, over) = (app.clone(), Rc::clone(&is_over));
         line.connect_activate(move |_| {
             over.set(true);
-            windows::has_menu(false);
             chose(&its, Some(choice.clone()));
+            windows::has_menu(&its, false);
         });
         menu.append(&line);
     }
@@ -87,7 +87,7 @@ fn shows(app: &AppHandle, offers: Vec<Offer>, press: &Press) -> Option<()> {
         let (its, over) = (its.clone(), Rc::clone(&over));
         gtk::glib::idle_add_local_once(move || {
             if !over.get() {
-                windows::left_menu(&its);
+                windows::has_menu(&its, false);
                 chose(&its, None);
             }
         });
@@ -99,12 +99,12 @@ fn shows(app: &AppHandle, offers: Vec<Offer>, press: &Press) -> Option<()> {
         is_over.set(true);
         before.popdown();
     }
-    windows::has_menu(true);
+    windows::has_menu(app, true);
     menu.popup_at_rect(&over, &place, corner, corner, Some(press));
     // GTK says nothing of one that does not come, as where another program has
     // the pointer and the keyboard for a menu of its own.
     if !menu.is_mapped() {
-        windows::has_menu(false);
+        windows::has_menu(app, false);
         return None;
     }
     OPEN.set(Some((menu, is_over)));
@@ -113,11 +113,11 @@ fn shows(app: &AppHandle, offers: Vec<Offer>, press: &Press) -> Option<()> {
 
 /// The window goes that the menu was opened from, and the menu with it. GTK lets
 /// go of it without a word.
-pub(crate) fn goes() {
+pub(crate) fn goes(app: &AppHandle) {
     if let Some((menu, is_over)) = OPEN.take() {
         is_over.set(true);
         menu.popdown();
-        windows::has_menu(false);
+        windows::has_menu(app, false);
     }
 }
 

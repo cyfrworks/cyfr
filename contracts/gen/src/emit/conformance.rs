@@ -209,6 +209,7 @@ fn edges_of<'f>(family: &'f Family, kind: &'f Type, told: &mut Told<'f>) -> Vec<
             max,
             examples,
             rust,
+            is_base64url,
         } => {
             let mut edges = vec![
                 Edge::new("empty", json!(""), *min == 0 && rust.is_none()),
@@ -229,10 +230,17 @@ fn edges_of<'f>(family: &'f Family, kind: &'f Type, told: &mut Told<'f>) -> Vec<
             } else {
                 edges.push(Edge::new("at its most", repeat("a", *max), true));
             }
+            if *is_base64url {
+                let other = format!("{}+", "a".repeat(to_usize(min.saturating_sub(1))));
+                edges.push(refused(
+                    "a character bytes are not written in",
+                    json!(other),
+                ));
+            }
             edges.push(refused("a number", json!(1)));
             edges
         }
-        Type::Enum(values) => vec![
+        Type::Enum { values, .. } => vec![
             refused("empty", json!("")),
             refused("none of its words", json!("x_other")),
             refused("an object of its word", json!({ &values[0]: null })),
@@ -358,8 +366,8 @@ fn sample(family: &Family, kind: &Type, size: Size) -> Value {
         (Type::Text { examples, .. }, _) if !examples.is_empty() => json!(examples[0]),
         (Type::Text { min, .. }, Size::Least) => repeat("a", *min),
         (Type::Text { max, .. }, Size::Most) => repeat("a", *max),
-        (Type::Enum(values), Size::Least) => json!(values.first()),
-        (Type::Enum(values), Size::Most) => json!(values.last()),
+        (Type::Enum { values, .. }, Size::Least) => json!(values.first()),
+        (Type::Enum { values, .. }, Size::Most) => json!(values.last()),
         (
             Type::Integer {
                 example: Some(example),

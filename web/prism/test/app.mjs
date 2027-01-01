@@ -203,8 +203,11 @@ await proof(async (keep) => {
         seen: note && [...note.querySelectorAll("strong, li")].every((one) => reaches(one.getBoundingClientRect())),
       };
     }, outer);
-    // Its key is there once it is read, which is the last that moves the thread.
-    await page.waitFor(APP, "the tile inside", () => document.querySelector(".said > li:last-child .tile-kind")?.textContent.startsWith("Note · T"));
+    // Its key is there once it is read, which is the last that changes the thread's height. The thread goes to its end for that in the next frame: whatever a script scrolls before then is taken back.
+    await page.waitFor(APP, "the tile inside, with the thread at its end", () => {
+      const said = document.querySelector(".said");
+      return said.querySelector("li:last-child .tile-kind")?.textContent.startsWith("Note · T") && said.scrollHeight - said.scrollTop - said.clientHeight < 2;
+    });
     // A key goes to the frame that its person last pressed in. The first press after a window became another size may not reach it.
     const head = await page.call(APP, (outer) => {
       const made = document.querySelector(`.said [data-tile="${outer}"] h3`);
@@ -470,7 +473,7 @@ await proof(async (keep) => {
     return workers[1] === 9 && notes.length === 1 && { workers, notes };
   });
   assert.deepEqual(lost.workers, [1, 9]);
-  assert.match(lost.notes[0], /could not be read/);
+  assert.match(lost.notes[0], /couldn’t be read/);
   await page.call(APP, () => void (globalThis.Worker = RealWorker));
   await page.call(APP, again, []);
   await textured("drawn after an answer was lost");
@@ -493,7 +496,7 @@ await proof(async (keep) => {
   step("the model is drawn in the sandboxed application from the kernel's fetched GLB bytes");
 
   await home.reload();
-  await page.waitFor(APP, "the canvas is read-only during home loss", () => document.querySelector(".cv-readonly .cv-standing")?.textContent === "Out of reach. What you see is as it was.");
+  await page.waitFor(APP, "the canvas is read-only during home loss", () => document.querySelector(".cv-readonly .cv-standing")?.textContent === "Out of reach. You see what was here last.");
   await page.waitFor(APP, "the canvas is live after reconnecting", () => document.querySelector(".cv:not(.cv-readonly) .cv-standing")?.textContent === "");
   assert.deepEqual(home.heard.map((text) => JSON.parse(text)).filter(({ op, stream, t }) => t === "frame" || /^(frame|layout)\./.test(op ?? stream ?? "")), []);
   step("the same canvas becomes read-only while the socket is down and becomes live again after reconnecting");
@@ -545,7 +548,7 @@ await proof(async (keep) => {
 
   // ── a limit that a browser cannot read ─────────────────
   const caps = () => home.heard.map((text) => JSON.parse(text)).filter(({ op }) => op === "settings.update").map(({ args }) => args.caps);
-  const LIMIT = "Gigabytes a person may keep";
+  const LIMIT = "Storage for each person, in GB";
   /** Has the keyboard in the field of `label`, with all of what stands there chosen. */
   const chooses = (label) => {
     const field = [...document.querySelectorAll(".form label")].find((made) => made.querySelector("span")?.textContent === label).querySelector("input");
@@ -563,7 +566,7 @@ await proof(async (keep) => {
     assert.equal(await page.call(APP, chooses, LIMIT), true);
     await page.type(typed);
     await page.call(APP, sends);
-    await page.waitFor(APP, `why "${typed}" is not sent`, (label) => document.querySelector(".form[open] .trouble").textContent === `${label} cannot be read. Write it in digits.`, LIMIT);
+    await page.waitFor(APP, `why "${typed}" isn’t sent`, (label) => document.querySelector(".form[open] .trouble").textContent === `${label} can’t be read. Write it in digits.`, LIMIT);
   }
   assert.deepEqual(caps(), []);
   assert.equal(await page.call(APP, chooses, LIMIT), true);
@@ -596,7 +599,7 @@ await proof(async (keep) => {
     await appearance();
     assert.equal(await page.call(APP, picks, name), "true");
     assert.equal(await page.call(APP, chosen), id);
-    await page.waitFor(APP, "that it was saved", () => document.querySelector(".look-kept").textContent === "Saved to your CYFR");
+    await page.waitFor(APP, "that it was saved", () => document.querySelector(".look-kept").textContent === "Saved to this CYFR");
     assert.deepEqual(written().at(-1), { version: 1, theme: id, lens: "studio" });
     assert.deepEqual([await page.call(APP, wide), await page.call(APP, unnamed)], [[], []], name);
     await today_();
@@ -674,7 +677,7 @@ await proof(async (keep) => {
     return { x: x + width / 2, y: y + height / 2 };
   });
   for (const type of ["mousePressed", "mouseReleased"]) await page.devtools("Input.dispatchMouseEvent", { type, x: middle.x, y: middle.y + top, button: "left", clickCount: 1 });
-  await page.waitFor(APP, "what is said of a world that is not there", () => !document.querySelector(".cv-world-failed").hidden);
+  await page.waitFor(APP, "what is said of a world that isn’t there", () => !document.querySelector(".cv-world-failed").hidden);
   assert.deepEqual(await page.call(APP, () => [document.activeElement.textContent, document.querySelector(".cv-world-ground").inert]), ["Back to Studio", true]);
   await page.call(APP, () => {
     webgl();
@@ -700,9 +703,9 @@ await proof(async (keep) => {
   await page.call(APP, () => document.querySelector(".cv-world-panel .cv-press").click());
   await until("the press reached the home", () => acts().length === 1);
   assert.deepEqual(acts(), [["book", { pressed: {} }]]);
-  await press("Point in chat", ".cv-world-panel button");
+  await press("Point in thread", ".cv-world-panel button");
   assert.match(await page.call(APP, () => document.querySelector(".composer .pointing").textContent), /^Pointing · 1 Canvas item/);
-  const goes = () => [...document.querySelectorAll(".cv-world-panel .acts button")].find((made) => made.textContent === "Point in chat").getAttribute("aria-pressed") + document.querySelector(".cv-world-pointed").textContent;
+  const goes = () => [...document.querySelectorAll(".cv-world-panel .acts button")].find((made) => made.textContent === "Point in thread").getAttribute("aria-pressed") + document.querySelector(".cv-world-pointed").textContent;
   assert.equal(await page.call(APP, goes), "trueIt goes with your next message.");
   await press("Leave it out", ".composer .pointing button");
   assert.equal(await page.call(APP, goes), "false", "and the panel says so too");
@@ -725,7 +728,7 @@ await proof(async (keep) => {
   await page.waitFor(APP, "the panel of what the pointer pressed", () => document.querySelector(".cv-world-panel:not([hidden]) h3") !== null);
   step("a control in the world's panel is the node's own and acts in the home, an item is pointed at in the chat, and a press of the pointer opens what it meets");
 
-  const tooSlow = "This computer draws it too slowly, so this is a still picture.";
+  const tooSlow = "This computer draws this too slowly, so you see a still picture.";
   /** What stands over the world, and whether anything still draws it. */
   const still = () => {
     const [failed, pictures] = [document.querySelector(".cv-world-failed"), [...document.querySelectorAll(".cv-world-ground canvas")]];
@@ -733,7 +736,7 @@ await proof(async (keep) => {
   };
   await page.call(APP, () => void (globalThis.took = () => 120));
   const before = await page.call(APP, surface);
-  assert.deepEqual(await page.waitFor(APP, "the world as a still picture", still), { says: `${tooSlow} Everything here is on the board in Studio too.`, keys: ["Try 3D again", "Back to Studio"], drawn: [false] });
+  assert.deepEqual(await page.waitFor(APP, "the world as a still picture", still), { says: `${tooSlow} Everything here is in Studio too.`, keys: ["Try 3D again", "Back to Studio"], drawn: [false] });
   assert.deepEqual(await page.call(APP, surface), before, "the picture has the place of the world");
   const from = await page.call(KERNEL, () => document.querySelector("iframe").getBoundingClientRect().y);
   assert.ok((await page.call(KERNEL, looksOf, (await page.screenshot()).toString("base64"), { ...before, y: Math.round(before.y + from) })).colours > 5_000, "and is what was last drawn");
@@ -762,7 +765,7 @@ await proof(async (keep) => {
   const connects = (called, address) => {
     const form = [...document.querySelectorAll("details")].find((made) => made.querySelector("summary")?.textContent === "Connect this server");
     form.open = true;
-    for (const [label, value] of [["Called", called], ["Its address", address]]) {
+    for (const [label, value] of [["Name", called], ["Address", address]]) {
       const field = [...form.querySelectorAll("label")].find((made) => made.querySelector("span")?.textContent === label).querySelector("input");
       field.value = value;
       for (const type of ["input", "change"]) field.dispatchEvent(new Event(type, { bubbles: true }));
@@ -776,7 +779,7 @@ await proof(async (keep) => {
   const connecting = (wanted) => {
     const form = [...document.querySelectorAll("details")].find((made) => made.querySelector("summary")?.textContent === "Connect this server");
     const typed = (label) => [...(form?.querySelectorAll("label") ?? [])].find((made) => made.querySelector("span")?.textContent === label)?.querySelector("input")?.value;
-    const stands = [Boolean(form?.open), typed("Called"), typed("Its address")].join(" ");
+    const stands = [Boolean(form?.open), typed("Name"), typed("Address")].join(" ");
     return wanted === undefined ? stands : stands === wanted;
   };
   /** What the page says at its top of a change that was not made, once all six servers of its list are there and it is all on the screen with nothing scrolled. */
@@ -798,7 +801,7 @@ await proof(async (keep) => {
     await page.waitFor(KERNEL, "the home's refusal", () => document.querySelector("dialog.form[open]")?.textContent.includes("You have a server called that already."));
     await page.call(KERNEL, shut, GUARD_MS);
     await page.waitFor(APP, `what the page says of it, in sight at ${width} wide over a list of six`, said);
-    assert.equal(await page.call(APP, said), "Your change to taken was not made: You have a server called that already.");
+    assert.equal(await page.call(APP, said), "Your change to taken wasn’t made: You have a server called that already.");
     // Nothing was opened or filled in for it.
     assert.equal(await page.call(APP, connecting), "false  ");
     await press("Open it again", ".sheet > .handed button");
@@ -821,7 +824,7 @@ await proof(async (keep) => {
   await page.type("half a thought");
   await page.waitFor(KERNEL, "the words in the tab", () => sessionStorage.getItem("cyfr.draft")?.includes("half a thought"));
   await reloads();
-  await page.waitFor(APP, "the words that were not sent", () => document.querySelector(".composer textarea").value === "half a thought");
+  await page.waitFor(APP, "the words that weren’t sent", () => document.querySelector(".composer textarea").value === "half a thought");
   await page.call(APP, () => {
     const box = document.querySelector(".composer textarea");
     box.value = "";

@@ -8,7 +8,7 @@ operations:
   # An administrator sees who is here and how much each keeps, and nothing
   # of what that is.
   door.list:
-    summary: Who may come into this CYFR, and who is in it.
+    summary: "Who can use this CYFR: its members, who is allowed or blocked, and invitations."
     effect: read
     planes: [external]
     caller: person
@@ -60,13 +60,13 @@ operations:
           more: { type: boolean }
     comes_to: { people: done, rules: done, invitations: done }
     words:
-      title: Looked at who is here
+      title: Members
 
   # One commit ends everything the person had here: sessions, devices,
   # seats, cards and shares, those that others made with them by name among
   # them, and suspends what acted for them.
   door.deny:
-    summary: Let an account into this CYFR no more.
+    summary: Remove an account from this CYFR, or block it.
     effect: write
     planes: [external]
     caller: person
@@ -94,7 +94,7 @@ operations:
     comes_to: { denied: done }
     words:
       title: Remove from this CYFR
-      sentence: They are signed out everywhere. What they share and schedule stops, and what others shared with them by name ends for good. They leave every shared thread. Your one-to-one threads with them close, for you too. What they kept stays sealed.
+      sentence: They are signed out everywhere. What they share and schedule stops, and what others shared with them by name ends for good. They leave every shared thread. One-to-one threads with them close, for you too. What they kept here stays, and nobody can open it.
       labels: { account: Account }
 
   # A rule of the door for an account: it comes in when it next signs in. One
@@ -103,7 +103,7 @@ operations:
   # letting back in whoever was removed then, or to an account nobody had
   # come in by.
   door.allow:
-    summary: Let an account into this CYFR.
+    summary: Allow an account to use this CYFR.
     effect: write
     planes: [external]
     caller: person
@@ -141,9 +141,9 @@ operations:
           revision: { $ref: "#/$defs/Revision" }
     comes_to: { allowed: done, changed: nothing }
     words:
-      title: Let into this CYFR
-      sentence: They can sign in here and have an athanor of their own.
-      labels: { account: Account, seen: As seen }
+      title: Allow this account
+      sentence: They can sign in to this CYFR, and have threads, files, memory and credentials of their own here.
+      labels: { account: Account, seen: Seen at revision }
 
   # `pairing.expect` for somebody else who is let in here, whose only computer
   # is gone, where the private link is the only way: they have nowhere to ask
@@ -158,7 +158,7 @@ operations:
   # it off touches that, and nothing is told of it. That person reads in `pairing.waiting` that an administrator opened it
   # and when, and not who: nobody but an administrator is told who is one.
   door.expect:
-    summary: Let a computer of someone's knock, or call that off.
+    summary: Let a new computer of someone's ask to be let in, or cancel that.
     effect: write
     planes: [external]
     caller: person
@@ -193,9 +193,9 @@ operations:
           account: { $ref: "#/$defs/Account" }
     comes_to: { expected: done, called_off: done }
     words:
-      title: Let a computer of theirs knock
-      sentence: For ten minutes it can ask to be let in as them. They alone let it in, with their passkey.
-      labels: { account: Account, open: Expect one }
+      title: Let someone add a computer
+      sentence: For ten minutes, one new computer can ask to be let in as them. Only they can let it in, with their passkey.
+      labels: { account: Account, open: Can ask }
 
   door.promote:
     summary: Make someone an administrator of this CYFR.
@@ -226,12 +226,12 @@ operations:
     comes_to: { promoted: done }
     words:
       title: Make an administrator
-      sentence: They can let people in and remove them, you among them, invite, and change this CYFR's settings. They cannot open anyone's athanor.
+      sentence: They can invite, allow and remove members, including you, and change this CYFR's settings. They can't open what anyone else keeps here.
       labels: { account: Account }
 
   # A home keeps one administrator at least.
   door.demote:
-    summary: Make someone an administrator of this CYFR no more.
+    summary: Make an administrator of this CYFR a member like any other.
     effect: write
     planes: [external]
     caller: person
@@ -258,7 +258,7 @@ operations:
     comes_to: { demoted: done }
     words:
       title: Remove as administrator
-      sentence: They let nobody in and remove nobody any more, and cannot change this CYFR's settings. Invitations of theirs that nobody used are taken back. What is their own stays.
+      sentence: They can no longer invite, allow or remove members, or change this CYFR's settings. Invitations they made that nobody has used are cancelled. They keep everything of their own.
       labels: { account: Account }
 
 $defs:

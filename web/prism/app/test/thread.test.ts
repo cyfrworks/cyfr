@@ -77,12 +77,12 @@ test("a reader that fell behind reads the thread anew, and one who lost their se
   kernel.says(SHARED, message("m2", "new", { person: "usr_2" }), 900);
   assert.deepEqual(bodies(thread.state), [[900, false, "new"]]);
   kernel.reading.get(SHARED)?.end("revoked");
-  assert.equal(thread.state.trouble, "You may read this thread no more. Ask someone who can to let you in again.");
+  assert.equal(thread.state.trouble, "You can no longer read this thread. Ask someone who can to give you access again.");
   // That one does not open is no word of whether they sit there.
   for (const one of [SHARED, OWN]) {
     const again = new Thread(kernel.as, () => {}, one, ME);
     kernel.reading.get(one)?.end("refused");
-    assert.deepEqual([again.state.trouble, again.state.isOver], ["This thread cannot be read just now. Open it again in a moment.", undefined]);
+    assert.deepEqual([again.state.trouble, again.state.isOver], ["This thread can’t be read just now. Open it again in a moment.", undefined]);
   }
 });
 
@@ -181,7 +181,7 @@ test("a message is said under the key its sender gives, and a refusal says with 
   // Its host took it no more: it never left, and is said in the next session.
   assert.deepEqual(await refused(refusal("epoch_over", "This session is over.", "stale")), { why: "This session is over.", later: true });
   // Its answer did not come: nobody here knows.
-  assert.deepEqual(await refused(refusal("uncertain", "Your CYFR's answer was lost: this may or may not have been done.", "uncertain")), { why: "Your CYFR's answer was lost: this may or may not have been done.", lost: true });
+  assert.deepEqual(await refused(refusal("uncertain", "This CYFR's answer was lost: this may or may not have been done.", "uncertain")), { why: "This CYFR's answer was lost: this may or may not have been done.", lost: true });
   // The home's own no is neither: it was not done, and why is said.
   assert.deepEqual(await refused(refusal("too_long", "That is too long.")), { why: "That is too long." });
   // Trouble of the home's own that met it before its owner had it, as that the first saying is still being answered, says nothing of it: it is asked again.

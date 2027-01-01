@@ -44,28 +44,28 @@ use crate::{Aqua, canvas, events, lists};
 const NOT_ASIDE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("aside_needs_a_shared_thread"),
-    "What is said to your Aqua alone is said beside a shared thread.",
+    "Only a message beside a shared thread can go to your Aqua alone.",
 );
 const NOT_BASE64: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("attachment_malformed"),
-    "An attached file does not read.",
+    "An attached file couldn't be read.",
 );
 const NO_PIECE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("piece_invalid"),
-    "Nothing is read from there. Read on from what the piece before named.",
+    "You can't read from there. Continue from the point the last piece gave.",
 );
 const NO_NOTE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("note_name_malformed"),
-    "A note is named by its number.",
+    "Name a note by its number.",
 );
 
 const NO_THREAD_NAMED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("thread_unnamed"),
-    "Say which thread's tiles to read.",
+    "Say which thread's tiles you want.",
 );
 
 /// The most bytes of an attached file one answer has.
@@ -1363,7 +1363,7 @@ mod tests {
                     let turns::Work::Brain(request) = &open.work else {
                         panic!("its brain is asked")
                     };
-                    let told = telling(request, open.unheard);
+                    let told = telling(request, open.unheard, &open.missed);
                     assert!(matches!(told.next, Next::Question(_)));
                     let texts = |blocks: Vec<opus::BrainBlock>| -> Vec<String> {
                         let texts = blocks.into_iter().map(|block| match block {
@@ -1372,7 +1372,7 @@ mod tests {
                         });
                         texts.collect()
                     };
-                    let before = |past| texts(told.context(past, 0, Sight::Older));
+                    let before = |past| texts(told.context(past, 0, Sight::Older).0);
                     let before = (before(Past::Unheard), before(Past::Whole));
                     let does: fn(&turns::Turns<'_, '_, '_>, &turns::Open) -> Result<(), Refusal> =
                         $does;
