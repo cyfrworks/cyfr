@@ -1165,6 +1165,9 @@ select + .filled { margin-block-start: var(--space-2); }
 /* What of the bar is used least, where the bar has no room for it in one line: a word as the one beside it, and what it opens floats under it in a line. */
 .cv-more { position: relative; }
 .cv-more > summary { display: flex; align-items: center; min-height: 32px; padding: 2px 8px; border-radius: var(--radius-pill); font-size: 13px; font-weight: var(--weight-medium); cursor: pointer; list-style: none; }
+.cv-more > summary { gap: 2px; }
+.cv-more > summary .glyph { width: 12px; height: 12px; }
+.cv-more > summary[data-followed]::after { content: ""; flex: none; width: 8px; height: 8px; margin-inline-start: 2px; border-radius: 50%; background: var(--accent); }
 .cv-more:is(:hover, [open]) > summary { background: var(--surface-subtle); }
 .cv-more > .form-panel { position: absolute; z-index: 4; inset-block-start: 100%; inset-inline-end: 0; display: flex; align-items: center; width: max-content; margin-top: var(--space-1); padding: var(--space-1); background: var(--surface-raised); box-shadow: var(--overlay-shadow); }
 .cv-add > summary { display: flex; align-items: center; min-height: 32px; padding: 2px 8px; border-radius: var(--radius-pill); font-size: 13px; font-weight: var(--weight-medium); cursor: pointer; list-style: none; }
