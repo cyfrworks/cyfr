@@ -16,7 +16,7 @@ use prima::testkit::{Vectors, integer, own_vectors, text};
 use prism_host::keys::{
     Attended, ConfirmRecord, Holder, HolderError, HolderKind, PublicKey, Signature, Unattended,
 };
-use prism_host::links::{AttemptId, Return};
+use prism_host::links::{AttemptId, Return, SCHEME};
 use prism_host::outside::Draw;
 use prism_host::signin::{
     ATTEMPT_MS, Account, Act, Attempt, CLOCK_MS, Called, Directory, Failure, Holdup, KEPT_MS,
@@ -197,6 +197,7 @@ fn a_code_is_the_first_of_its_keys_name() {
         "ends",
         "asked",
         "returns",
+        "scheme",
         "refused",
         "logs",
         "reconciliations",
@@ -204,6 +205,7 @@ fn a_code_is_the_first_of_its_keys_name() {
     ];
     vectors.assert_sections(&read, &[]);
     assert_eq!(vectors.section("protocol"), "cyfr-native-sign-in/v2");
+    assert_eq!(vectors.section("scheme"), SCHEME);
     let limits = vectors.section("limits");
     assert_eq!(limits["attempt_ms"], ATTEMPT_MS);
     assert_eq!(limits["clock_ms"], CLOCK_MS);

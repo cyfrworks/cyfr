@@ -8,6 +8,7 @@ use std::process::Command;
 use std::time::Duration;
 use std::{env, thread};
 
+use prism_host::app::NAME;
 use prism_host::keys::{HolderError, HolderKind};
 use prism_host::lock::DeviceState;
 
@@ -106,7 +107,7 @@ pub fn proof(computer: &Computer) {
     let signs = heard(|| assert_eq!(app.signs_by(&newest), Ok(true)));
     let named = prism_host::prima::b64::encode_url(&newest.0);
     // One name in 64 begins with a dash, and is no option.
-    let lookup = format!("secret-tool lookup -- application run.cyfr.app key {named}");
+    let lookup = format!("secret-tool lookup -- application {NAME} key {named}");
     let seed = Command::new("sh")
         .args(["-c", &lookup])
         .output()
@@ -154,7 +155,7 @@ pub fn proof(computer: &Computer) {
     step("and so is one that its person took from the keyring themselves");
     holder.create_pending(&attempt()).unwrap();
     holder.adopt().unwrap();
-    sh("secret-tool clear application run.cyfr.app");
+    sh(&format!("secret-tool clear application {NAME}"));
     assert_eq!(holder.destroy_device(), Err(HolderError::Absent));
     assert!(!computer.has_a_record());
 
@@ -162,7 +163,7 @@ pub fn proof(computer: &Computer) {
     holder.create_pending(&attempt()).unwrap();
     holder.adopt().unwrap();
     holder.create_pending(&attempt()).unwrap();
-    let another = "secret-tool store --label another application run.cyfr.app key another";
+    let another = format!("secret-tool store --label another application {NAME} key another");
     sh(&format!("printf another | {another}"));
     computer.locks_the_keyring();
     app.is(DeviceState::KeyLocked);
@@ -180,7 +181,7 @@ pub fn proof(computer: &Computer) {
         1,
         "one that no file names is not the app's to delete"
     );
-    sh("secret-tool clear application run.cyfr.app");
+    sh(&format!("secret-tool clear application {NAME}"));
 
     step("where there is no keyring yet, its window makes the first");
     // The next one is started as soon as this one is gone.

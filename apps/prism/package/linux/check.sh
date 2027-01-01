@@ -6,7 +6,8 @@
 # checked on: apps/prism/package/linux/check.sh PACKAGE TRUSTS
 #
 # The .deb or .rpm installs with what it asks for from the system's own
-# archive, is of this tree's version, and brings nothing that anybody but root
+# archive, is of this tree's version, calls itself by the one name of
+# tauri.conf.json, and brings nothing that anybody but root
 # may change. Its programs are the app's own and cyfr-dial, which starts and
 # refuses what is no link. A person who is not root then opens a link of the app's scheme,
 # as a browser does: the app opens a window, and the engine holds the page's
@@ -59,7 +60,11 @@ case $package in
 esac
 
 tree=$("$root/scripts/release/version.sh")
+called=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["identifier"])' "$root/apps/prism/shell/tauri.conf.json")
 [ "$version" = "${tree/-/\~}" ] || refuse "the package is of $version, and the tree of $tree"
+
+# What a name of the app's looks like, this one or another.
+names='(run|works)\.cyfr\.[a-z0-9-]+'
 
 # What the system has by the app's names where a package's scripts write, but
 # for its logs and the package manager's own books. What the package itself
@@ -90,20 +95,25 @@ ended=0
 says=$(echo '{}' | runuser -u "$person" -- /usr/bin/cyfr-dial 2>"$work/said") || ended=$?
 [ "$ended $says" = '2 {"refused":"link"}' ] || refuse "cyfr-dial ends with $ended and says: $says $(cat "$work/said")"
 
+# By no other name is it called to a system, in what it brings and where that lies.
+says=$({ cat "$work/brought"; xargs -d '\n' grep -ahoE "$names" <"$work/brought"; } | grep -oE "$names" | sort -u) || true
+grep -q "^$called" <<<"$says" || refuse "it does not say that it is called $called"
+! grep -v "^$called" <<<"$says" >&2 || refuse "it is called $called, and by that name too"
+
 ! ldd /usr/bin/prism | grep 'not found' || refuse "a library is missing"
 grep -qaF -- "$trusts" /usr/bin/prism || refuse "the app trusts another key for its updates"
 # What a software centre reads of it.
-told=/usr/share/metainfo/run.cyfr.app.metainfo.xml
+told=/usr/share/metainfo/$called.metainfo.xml
 quietly appstreamcli validate --no-net "$told" || refuse "what it tells a software centre is not well said"
 grep -qF "<release version=\"$version\"" "$told" || refuse "it tells a software centre of another version"
-quietly desktop-file-validate /usr/share/applications/run.cyfr.app.desktop || refuse "its desktop entry is not well formed"
+quietly desktop-file-validate "/usr/share/applications/$called.desktop" || refuse "its desktop entry is not well formed"
 # A container runs no polkit to ask.
 if [ -d /run/systemd/system ]; then
-  quietly pkaction --action-id run.cyfr.app.sign || refuse "polkit does not know what it is to ask the person"
+  quietly pkaction --action-id "$called.sign" || refuse "polkit does not know what it is to ask the person"
 fi
 
 # Opened by its link, on a display and a session bus of the person's own.
-link='run.cyfr.app:/account/none?attempt=package-check'
+link="$called:/account/none?attempt=package-check"
 cat >"$work/session" <<SESSION
 #!/bin/sh
 gio open '$link'
@@ -129,7 +139,7 @@ display=$(tr '\0' '\n' <"/proc/$app/environ" | sed -n 's/^DISPLAY=//p')
 authority=$(tr '\0' '\n' <"/proc/$app/environ" | sed -n 's/^XAUTHORITY=//p')
 DISPLAY=$display XAUTHORITY=$authority xwininfo -root -tree | grep -q '"CYFR"' || fails "the app has no window"
 
-grep -q '^MimeType=x-scheme-handler/run.cyfr.app;x-scheme-handler/cyfr;$' /usr/share/applications/run.cyfr.app.desktop ||
+grep -qxF "MimeType=x-scheme-handler/$called;x-scheme-handler/cyfr;" "/usr/share/applications/$called.desktop" ||
   refuse "the app is not what opens a CYFR's links"
 
 for space in user mnt pid net; do
@@ -152,6 +162,6 @@ while IFS= read -r path; do
 done <"$work/brought"
 traces >"$work/after"
 diff "$work/before" "$work/after" >&2 || refuse "it leaves that behind"
-! grep -qs '^run.cyfr.app ' /sys/kernel/security/apparmor/profiles || refuse "its AppArmor profile is still loaded"
+! grep -qsF "$called " /sys/kernel/security/apparmor/profiles || refuse "its AppArmor profile is still loaded"
 
 echo "checked ${package##*/}: $version, and in the person's folder $(cd "/home/$person" && find . -iname '*cyfr*' -prune | sort | paste -sd ' ')"
