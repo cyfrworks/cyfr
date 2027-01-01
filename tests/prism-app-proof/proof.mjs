@@ -401,9 +401,10 @@ try {
   process.exitCode = 1;
   console.error(why);
   await picture("failed").catch(() => {});
-  console.error(await shows().catch(String));
+  const runs = await text(run("docker", ["exec", desk, "pgrep", "-x", "prism"], { check: false }));
+  console.error(runs ? `the app shows:\n${await shows().catch(String)}` : "the app is not there any more");
   for (const each of [home, work]) console.error(await each.report("teller", {}).catch(String));
-  console.error(await text(run("docker", ["exec", desk, "journalctl", "--no-pager", "--lines", "40", "--output", "cat", "_SYSTEMD_USER_UNIT=prism.service"], { check: false })));
+  console.error(await text(run("docker", ["exec", desk, "journalctl", "--no-pager", "--lines", "40", "--output", "short-precise", "_SYSTEMD_USER_UNIT=prism.service", "+", "USER_UNIT=prism.service"], { check: false })));
 } finally {
   for (const page of open) await page.close();
   if (process.exitCode && keeps) for (const { name } of [home, work]) console.error(keeping(name));

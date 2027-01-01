@@ -2268,6 +2268,36 @@ test("whoever is brought back to a thread is in it, and at today's where they si
   assert.deepEqual([gone.heading(), gone.body.classed("trouble").map(({ textContent }) => textContent).filter(Boolean)], ["Today", []]);
 });
 
+test("a file that its person has open in a thread, or asked to see and waits for, is there also where the home has the thread read anew meanwhile, and one that is put away stays so", async () => {
+  const comes = [later<unknown>(), later<unknown>()];
+  const at = await opened(1200, { "message.attachment": ({ index }: Json) => comes[index]?.promise });
+  const files = [{ name: "a.csv", media_type: "text/csv", size: 5 }, { name: "b.txt", media_type: "text/plain", size: 5 }];
+  /** The home says the thread from its start, in the stream it was asked for last. */
+  const says = () => {
+    at.says({ t: "ev", id: at.reading().findLast(({ stream }) => stream === "thread.events")?.id, seq: "1", data: { message: { id: fixtureId("msg", 1), at: 1, author: { person: ME }, body: "Both.", attachments: files } } });
+    return at.turns();
+  };
+  /** The page fell behind: what it read is dropped, and read anew. */
+  const anew = async () => {
+    await ends(at, THREAD, "gap");
+    assert.deepEqual(at.body.tagged("figure"), []);
+    await says();
+  };
+  const shows = () => at.body.tagged("figure").map((made) => [made.tagged("pre")[0]?.textContent, ...made.tagged("button").map(({ textContent }) => textContent)]);
+  await says();
+  const [first, second] = at.body.tagged("figure") as [Page, Page];
+  await at.press("Show", first);
+  await at.press("Show", second);
+  await anew();
+  for (const [index, words] of ["a,b\n1", "hello"].entries()) comes[index]?.resolve({ piece: { ...files[index], base64: Buffer.from(words).toString("base64") } });
+  await at.turns();
+  assert.deepEqual(shows(), [["a,b\n1", "Save", "Hide"], ["hello", "Save", "Hide"]]);
+  await at.press("Hide", at.body.tagged("figure")[1]);
+  await anew();
+  assert.deepEqual(shows(), [["a,b\n1", "Save", "Hide"], [undefined, "Save", "Show"]]);
+  assert.equal(at.asked("message.attachment").length, 2, "and none is read twice");
+});
+
 test("a shared thread that is begun here stands in the one list, beside a person's own", async () => {
   const { body, press, heading, asked } = await opened();
   const list = body.classed("threads")[0] as Page;
