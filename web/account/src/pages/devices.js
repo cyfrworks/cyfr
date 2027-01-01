@@ -27,8 +27,7 @@ import {appendOnce, here, listing, namedByPasskey, newPasskey, removing, shownNa
 import {$, attempt, keyRow, only, say, tell, words} from "../view.js"
 
 /**
- * The `add_key` entry for a new passkey shown as the account's `name`
- * (`shownName`), signed by the session's passkey, for which the person is asked
+ * The `add_key` entry for a new passkey shown as the account's `name`, signed by the session's passkey, for which the person is asked
  * once the new one is `made()`. The new passkey may replace
  * none the account lists: an authenticator that holds one of them, the one
  * in use among them, refuses to make it. Once it is made, a confirmation
@@ -106,7 +105,9 @@ export async function run(doc, env) {
       if (!retry) {
         session = {...session, ...(await stillListed(place, session))}
         const confirms = () => say(doc, "add-note", "Now confirm with the passkey in use.")
-        kept = await addition(env, session, await shownName(place, session.identifier), confirms)
+        // Where the registry does not say the name, the passkey is made all the same.
+        const name = await shownName(place, session.identifier).catch(() => session.identifier)
+        kept = await addition(env, session, name, confirms)
       }
       const read = await appendOnce(place.directory, session.identifier, kept, retry, () => (kept = null))
       kept = null

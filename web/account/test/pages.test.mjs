@@ -1457,20 +1457,16 @@ describe("/account/devices adds a passkey", () => {
     }
   })
 
-  test("an account with no name has its passkey shown as its identifier, and a registry whose answer does not read makes none", async () => {
-    const net = world()
-    const {browser, env, press, error, identifier} = await opened(net)
-    net.handles.clear()
-    net.handles.set("Not A Name", identifier)
-    await press()
-    assert.notEqual(error(), "")
-    assert.deepEqual(browser.calls, [])
-    assert.deepEqual(env.wire.posts, [])
-
-    net.handles.clear()
-    await press()
-    assert.equal(error(), "")
-    assert.equal(browser.calls[0].create.name, identifier)
+  test("an account with no name has its passkey shown as its identifier, and so has one whose name does not read", async () => {
+    for (const held of [[], ["Not A Name"]]) {
+      const net = world()
+      const {browser, press, error, identifier} = await opened(net)
+      net.handles.clear()
+      for (const name of held) net.handles.set(name, identifier)
+      await press()
+      assert.equal(error(), "")
+      assert.equal(browser.calls[0].create.name, identifier)
+    }
   })
 
   test("a cancelled creation says the passkey was not used, a cancelled confirmation says a passkey was made and not added, and neither sends anything", async () => {
@@ -1718,6 +1714,54 @@ describe("/account/devices adds a passkey", () => {
       const html = readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8")
       assert.doesNotMatch(html, /<input/, page)
       assert.doesNotMatch(html, /on this device or another/, page)
+    }
+  })
+})
+
+describe("a passkey is added while the registry says no account's name", () => {
+  // Alice's account, a browser that makes one more passkey, and a registry that
+  // answers nothing, or that it was asked too often.
+  async function nameless(answers) {
+    const net = world({policy: null})
+    const account = await accountWithPasskey(net)
+    const passkeys = await holdingAndMaking(account.identifier)
+    const env = {...account.env, passkeys, fetch: (url, init) => (answers.down && url.includes("/v1/identities/") ? answers.down() : account.env.fetch(url, init))}
+    const named = () => passkeys.calls.flatMap(({create}) => (create ? [create.name] : []))
+    const listed = async () => (await walk(net.logs.get(account.identifier))).state.keys.some(({kid}) => kid === identity.keys.passkey_2.kid)
+    return {...account, env, named, listed}
+  }
+  const DOWN = [
+    () => Promise.reject(new TypeError("network")),
+    () => ({status: 429, headers: new Headers({"Retry-After": "60"}), text: async () => JSON.stringify({errors: [{code: "RATE_LIMITED", message: "refused"}]})})
+  ]
+
+  test("on Your devices", async () => {
+    for (const down of DOWN) {
+      const {env, identifier, named, listed} = await nameless({down})
+      const doc = documentFor("devices")
+      await devicesRun(doc, env)
+      await doc.getElementById("open").click()
+      await doc.getElementById("add-passkey").click()
+      assert.deepEqual([named(), await listed(), doc.getElementById("list-error").textContent], [[identifier], true, ""])
+    }
+  })
+
+  test("with a recovery code, by itself and for an app, by the name as soon as the registry says it", async () => {
+    for (const down of DOWN) {
+      for (const [hash, press] of [["", "add-passkey"], [`#device=${asks(identity.keys.device_1)}`, "make-passkey"]]) {
+        const answers = {down}
+        const {env, code, identifier, named, listed} = await nameless(answers)
+        const doc = documentFor("recover")
+        await recoveryRun(doc, {...env, location: {hash}})
+        doc.getElementById("code-input").value = code
+        await doc.getElementById("enter-code").click()
+        if (hash) {
+          assert.equal(doc.getElementById("make-name").textContent, identifier)
+          answers.down = null
+        }
+        await doc.getElementById(press).click()
+        assert.deepEqual([named(), await listed()], [[hash ? "@alice" : identifier], true])
+      }
     }
   })
 })

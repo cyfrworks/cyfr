@@ -61,9 +61,10 @@ export class Recovery {
     Object.assign(this, read)
   }
 
-  /** What a person calls the account (`shownName`), asked once. */
+  /** What a person calls the account (`shownName`), asked until the registry says it: it is its identifier meanwhile, which keeps nobody from their account. */
   async name() {
-    return (this.called ??= await shownName(this.place, this.identifier))
+    this.called ??= await shownName(this.place, this.identifier).catch(() => null)
+    return this.called ?? this.identifier
   }
 
   /**
