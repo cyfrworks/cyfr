@@ -956,9 +956,10 @@ fn a_turn_that_is_set_aside_goes_on_with_all_that_waited_for_its_person() {
     let (state, _) = after(asked(), calls.into_iter().chain([asked_all()]));
     // While it does anything itself there is nothing to be set aside.
     assert_eq!(step(&state, TurnEvent::SetAside), (state.clone(), vec![]));
-    let raised = [raised("c1", 1), raised("c2", 2), came("c3", scope(1))];
-    let (state, _) = after(state, raised);
-    assert_eq!(state.phase, Phase::AwaitCard);
+    let (state, _) = after(state, [raised("c1", 1), raised("c2", 2)]);
+    assert!(state.phase == Phase::AwaitCard && !state.only_waits());
+    let (state, _) = step(&state, came("c3", scope(1)));
+    assert!(state.phase == Phase::AwaitCard && state.only_waits());
     let (ended, decided) = step(&state, TurnEvent::SetAside);
     assert_eq!(decided, [Decision::EndTurn(EndReason::Waiting)]);
     assert_eq!(ended.phase, Phase::Ended(EndReason::Waiting));

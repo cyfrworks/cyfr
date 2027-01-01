@@ -574,7 +574,8 @@ async fn what_she_says_ends_no_run_of_a_turn_that_waits_and_is_answered_after_it
     asks(&home, thread, "k1", "Keep a note and look it up").await;
     let mut carried = home.carried().unwrap();
     assert_eq!(until_it_waits(&mut carried).await, None);
-    assert_eq!(said(&home, thread).await.last().unwrap(), "Waiting");
+    // It waits for her and for that run, so it works.
+    assert_eq!(said(&home, thread).await.last().unwrap(), "Working");
     asks(&home, thread, "k2", "When does it open?").await;
     assert!(home.begun().is_none());
     assert_eq!(until_it_waits(&mut carried).await, None);

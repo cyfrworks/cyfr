@@ -929,7 +929,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const noticeChanged = turnWords.textContent !== notice;
     if (noticeChanged) {
       turnWords.textContent = notice;
-      if (!asked) turnWay.replaceChildren(...(failed?.way ? [leads(failed.way)] : []));
+      if (!asked) turnWay.replaceChildren(...(failed?.way ? [leads(failed.way)] : thread.waits ? [answers()] : []));
       // It stays as it is while other words come to stand before it, and keeps the keyboard.
       else if (turnWay.children[0] !== opens) turnWay.replaceChildren(opens);
     }
@@ -967,6 +967,12 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       case "stopped": return `Your Aqua was stopped before it answered you in ${where}.`;
       default: return `Asked your Aqua alone. It answers in ${where}, where only you see it.`;
     }
+  }
+
+  /** The way to what their Aqua waits for an answer to, also once that was put off. */
+  function answers(): HTMLElement {
+    const way: HTMLElement = button("Answer", () => ground.answers(way));
+    return way;
   }
 
   /** A button to where something is put right. */

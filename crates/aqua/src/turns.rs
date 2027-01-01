@@ -330,11 +330,13 @@ fn is_unknown(event: &TurnEvent) -> bool {
     }
 }
 
-/// What is shown of a turn at `phase`.
-fn shown(phase: &Phase) -> &'static str {
-    match phase {
-        Phase::Idle | Phase::AwaitBrain | Phase::AwaitTool => "working",
-        Phase::AwaitCard | Phase::Ended(EndReason::Waiting) => "waiting",
+/// What is shown of a turn at `state`. One that waits at a card and does
+/// something else meanwhile works.
+fn shown(state: &TurnState) -> &'static str {
+    match &state.phase {
+        Phase::AwaitCard if state.only_waits() => "waiting",
+        Phase::Idle | Phase::AwaitBrain | Phase::AwaitTool | Phase::AwaitCard => "working",
+        Phase::Ended(EndReason::Waiting) => "waiting",
         Phase::Ended(EndReason::Answered) => "answered",
         Phase::Ended(EndReason::Stopped) => "stopped",
         Phase::Ended(EndReason::Budget | EndReason::Timeout | EndReason::Failed(_)) => "failed",
@@ -463,7 +465,7 @@ impl<'x> Turns<'_, '_, 'x> {
         let Some(turn) = self.live(thread)? else {
             return self.begin(thread);
         };
-        if self.only_waits(&turn)? {
+        if turn.state.only_waits() {
             self.sets_aside(turn)?;
         } else if self.hand.has(Doing::Carrying(turn.id)) {
             return Ok(None);
@@ -471,11 +473,6 @@ impl<'x> Turns<'_, '_, 'x> {
             self.ends(turn, StopReason::Abandoned)?;
         }
         self.begin(thread)
-    }
-
-    /// Whether all that `turn` does is wait for its person at a card.
-    fn only_waits(&self, turn: &TurnRow) -> Result<bool, Refusal> {
-        Ok(turn.state.phase == Phase::AwaitCard && self.undone(turn.id)?.is_empty())
     }
 
     /// Leaves `turn` at its cards, as one is left that nobody watches: it has
@@ -607,7 +604,7 @@ impl<'x> Turns<'_, '_, 'x> {
             asked_with: Some(Vec::new()),
             fence: Generation::FIRST,
             live: true,
-            shown: shown(&Phase::Idle).to_owned(),
+            shown: "working".to_owned(),
             state: TurnState {
                 phase: Phase::Idle,
                 thread,
@@ -1169,7 +1166,7 @@ impl<'x> Turns<'_, '_, 'x> {
     }
 
     fn landed(&self, mut turn: TurnRow) -> Result<Landed, Refusal> {
-        if turn.live && self.only_waits(&turn)? && self.is_due(turn.thread)? {
+        if turn.live && turn.state.only_waits() && self.is_due(turn.thread)? {
             turn = self.sets_aside(turn)?;
         }
         let landed = if turn.live {
@@ -1369,7 +1366,7 @@ impl<'x> Turns<'_, '_, 'x> {
             return self.carried_on(turn);
         }
         if let Some(other) = self.live(turn.thread)?
-            && self.only_waits(&other)?
+            && other.state.only_waits()
         {
             self.sets_aside(other)?;
         }
@@ -1830,7 +1827,7 @@ impl<'x> Turns<'_, '_, 'x> {
         if was_live && !turn.live {
             self.let_go(&turn)?;
         }
-        let shown = shown(&turn.state.phase);
+        let shown = shown(&turn.state);
         if turn.shown != shown {
             turn.seq = threads::next(self.rows, ThreadRef::Own(turn.thread))?;
             shown.clone_into(&mut turn.shown);

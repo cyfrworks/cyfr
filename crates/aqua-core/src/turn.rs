@@ -685,6 +685,13 @@ impl TurnState {
         out.any(|it| it.call.id == *call && it.card == Some(card) && it.settled.is_none())
     }
 
+    /// Whether all that it does is wait for its person: nothing else of it is
+    /// out, and its brain asks for nothing more.
+    pub fn only_waits(&self) -> bool {
+        let mut out = self.pending.iter();
+        self.phase == Phase::AwaitCard && !self.answering && out.all(|it| it.card.is_some())
+    }
+
     /// The calls of a turn that ended at its cards which were settled since,
     /// and how each was.
     pub fn settled(&self) -> impl Iterator<Item = (&ToolCall, Settlement)> {

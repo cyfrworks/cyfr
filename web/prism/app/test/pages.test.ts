@@ -65,7 +65,7 @@ async function ground(with_: Record<string, unknown> = {}, back?: { op: string; 
   await people.refresh();
   kernel.calls.length = 0;
   const gone: Place[] = [];
-  const made: Ground = { kernel: kernel.as, people, appearance: new Appearance(kernel.as, true), asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), called: "Home", writes: async () => undefined, secures: () => undefined, handed: (op) => (back?.op === op ? { args: back.args, why: "The home's own words.", taken: () => void (back = undefined) } : undefined), posture: () => "desk", bar, elsewhere: () => undefined };
+  const made: Ground = { kernel: kernel.as, people, answers() {}, appearance: new Appearance(kernel.as, true), asks: { open: (url) => void kernel.openLink(url), copy: (text) => void kernel.copy(text) }, go: (place) => void gone.push(place), called: "Home", writes: async () => undefined, secures: () => undefined, handed: (op) => (back?.op === op ? { args: back.args, why: "The home's own words.", taken: () => void (back = undefined) } : undefined), posture: () => "desk", bar, elsewhere: () => undefined };
   return { ground: made, kernel, gone };
 }
 /** The kernel of `on`, whose answers a test may have be others. */
@@ -5061,13 +5061,19 @@ test("who answers next in the thread of one of the crew is said by how they stan
 
 test("a turn that waits for its person says so, and is stopped only while it goes on", async () => {
   const { ground: on, kernel } = await ground({ "thread.stop": { stopped: { turn: "t" } } });
-  const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
-  const stands = () => [made.classed("turn")[0]?.textContent, made.button("Stop").hidden, made.classed("answering")[0]?.hidden];
-  const WAITS = "Your Aqua is waiting for your answer.";
+  const pressed: unknown[] = [];
+  const made = await shown(threadView({ ...on, answers: (way) => void pressed.push(way) }, { known() {}, changed() {}, update }, THREAD));
+  const turn = made.classed("turn")[0] as Page;
+  const stands = () => [turn.textContent, made.button("Stop").hidden, made.classed("answering")[0]?.hidden];
+  const WAITS = "Your Aqua is waiting for your answer.Answer";
   kernel.says(THREAD, { turn: { id: "t", state: "working" } }, 2);
   assert.deepEqual(stands(), ["Your Aqua is working…", false, false]);
   kernel.says(THREAD, { turn: { id: "t", state: "waiting" } }, 3);
   assert.deepEqual(stands(), [WAITS, false, false]);
+  // What was put off is asked again from here.
+  const way = turn.button("Answer");
+  way.click();
+  assert.deepEqual([pressed.length, pressed[0] === way], [1, true]);
   made.button("Stop").click();
   await settle();
   assert.deepEqual(kernel.asked("thread.stop"), [{ thread: THREAD }]);
