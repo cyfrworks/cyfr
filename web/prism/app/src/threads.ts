@@ -815,7 +815,7 @@ export class Threads {
       const open = (thread: string, fresh?: true) => {
         if (edits !== edited) return;
         empties();
-        opens({ page: "thread", thread, ...(fresh && { fresh }) });
+        opens({ page: "thread", thread, begun: true, ...(fresh && { fresh }) });
       };
       const [whom, member] = [one.read(), crew.read()];
       const chosen = kind.value === "pair" ? one : kind.value === "crew" ? crew : undefined;
@@ -847,6 +847,11 @@ export class Threads {
       }
     });
     begin.classList.add("primary");
+    title.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      if (!event.repeat) begin.click();
+    });
     const folded = floating(el("details", { class: "form new-thread" },
       el("summary", { title: "Begin a thread" }, symbol("plus"), "Begin a thread"),
       el("div", { class: "form-panel", tabindex: "-1" }, el("label", {}, el("span", {}, "Thread type"), kind), titleField, crewField, oneField, severalField, trouble, begin),
