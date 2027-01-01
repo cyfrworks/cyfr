@@ -144,7 +144,7 @@ export async function wardrobe({ kernel }: Ground, page: Page, name: string, don
         made.set(at, key);
         return key;
       };
-      return el("div", { class: "wardrobe-tones", role: "group", "aria-label": label }, el("span", { class: "quiet" }, label), swatch(undefined, undefined, `${label} as drawn`), ...parts.swatches.map(([called, title, colour]) => swatch(called, colour, `${label}: ${title}`)));
+      return el("div", { class: "wardrobe-tones", role: "group", "aria-label": label }, el("div", { class: "quiet" }, label), swatch(undefined, undefined, `${label} as drawn`), ...parts.swatches.map(([called, title, colour]) => swatch(called, colour, `${label}: ${title}`)));
     });
   }
 

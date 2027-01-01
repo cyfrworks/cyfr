@@ -50,7 +50,7 @@ pub use domain::{
     Shape, SourceColumn, Sourceless, Statement, Statements, Table, TableScope,
 };
 pub use engine::Watch;
-pub use error::StoreError;
+pub use error::{StoreError, ran_over};
 pub use event::{
     Consumer, ConsumerSpec, Delivered, Delivery, Head, MAX_FAILURES, OutboxRecord, RECORDS_KEPT,
     Reaction, RecordKind, Told, unheard,

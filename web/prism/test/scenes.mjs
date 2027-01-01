@@ -90,6 +90,9 @@ await proof(async (keep) => {
     await page.resize(1440, 900);
   };
 
+  // A thread with nothing on its canvas has the whole width, and its head the way to an empty one.
+  await page.waitFor(APP, "the way to an empty canvas", () => document.querySelector(".canvas-way")?.checkVisibility() === true && document.querySelector(".board")?.checkVisibility() === false);
+  await page.call(APP, click, ".thread-head button", "Canvas");
   await page.waitFor(APP, "the canvas with nothing on it", () => document.querySelector(".cv-bare")?.checkVisibility() === true);
   const canvas = await page.call(APP, stands);
   assert.deepEqual(canvas, { baths: 1, title: "Nothing on the canvas yet", clear: true, held: true, whole: true, wide: true });

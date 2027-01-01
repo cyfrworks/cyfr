@@ -70,11 +70,12 @@ fn is_theirs(act: &system::Act) -> bool {
 }
 
 impl Homes {
-    /// The homes something is written for and not sent, by their names.
+    /// The homes something is written for and not sent, by their names as they
+    /// are told apart.
     pub(super) fn unsent(&self) -> Vec<String> {
         let homes = self.homes.iter();
         let unsent = homes.filter(|it| it.draft.as_ref().is_some_and(|it| !it.is_empty()));
-        unsent.map(|it| it.name.clone()).collect()
+        unsent.map(|it| self.told_apart(it)).collect()
     }
 
     /// Whether anything is lost by leaving.

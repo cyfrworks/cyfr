@@ -129,11 +129,11 @@ export function entries(ground: Ground): View {
     ({ entry, description, active, origin }) =>
       row(
         el("span", { class: "mono" }, entry),
-        el("span", { class: "metadata" },
+        el("div", { class: "metadata" },
           pill(isScroll(entry) ? "Scroll" : isTincture(entry) ? "Tincture" : "Reagent"),
-          origin === undefined ? pill("Not built yet", "warn") : el("span", { class: "numeric" }, active ?? "No active version"),
-          origin && el("span", {}, CAME[origin]),
-          description && el("span", { class: "metadata-detail" }, description),
+          origin === undefined ? pill("Not built yet", "warn") : el("div", { class: "numeric" }, active ?? "No active version"),
+          origin && el("div", {}, CAME[origin]),
+          description && el("div", { class: "metadata-detail" }, description),
         ),
         button("Details", () => go({ page: "entries", entry })),
       ),
@@ -415,14 +415,14 @@ export function entry(ground: Ground, named: string, file?: string): View {
     const uses = (version: string, label?: string) => page.act("entry.activate", { entry: at(entry, version) }, again, label);
     const stored = versions.map(({ version, digest, origin, pulled, stored_at }) => row(
       version,
-      el("span", { class: "metadata" },
+      el("div", { class: "metadata" },
         version === active && pill("In use"),
-        el("span", {}, CAME[origin]),
-        el("span", { class: "numeric" }, when(stored_at)),
-        el("span", {}, "Stored here as ", el("code", { title: digest }, `${digest.slice(0, 19)}…`)),
+        el("div", {}, CAME[origin]),
+        el("div", { class: "numeric" }, when(stored_at)),
+        el("div", {}, "Stored here as ", el("code", { title: digest }, `${digest.slice(0, 19)}…`)),
         // Whole, since it is there to be compared with the one its publisher was shown.
-        pulled && el("span", { class: "metadata-detail" }, "The release’s digest: ", el("code", {}, pulled.digest)),
-        pulled && el("span", { class: "metadata-detail" }, pulled.signed ? "As it came, it was signed with the key its namespace was held to." : "As it came, its namespace was held to no key, so no signature was looked for."),
+        pulled && el("div", { class: "metadata-detail" }, "The release’s digest: ", el("code", {}, pulled.digest)),
+        pulled && el("div", { class: "metadata-detail" }, pulled.signed ? "As it came, it was signed with the key its namespace was held to." : "As it came, its namespace was held to no key, so no signature was looked for."),
       ),
       version !== active && button("What it says of itself", () => considersIt(inspected, version)),
       isScroll(entry) && button("Its files", () => reader.replaceChildren(held(at(entry, version)))),
