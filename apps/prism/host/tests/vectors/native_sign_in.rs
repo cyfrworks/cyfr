@@ -180,9 +180,7 @@ fn act_json(act: &Act) -> Json {
             json!({"append": {"account": account.to_string(), "entry": entry.hash().to_string()}})
         }
         Act::Show(step) => json!({"show": step_json(step)}),
-        Act::SignedIn { account, is_new } => {
-            json!({"signed_in": {"account": account.to_string(), "is_new": is_new}})
-        }
+        Act::SignedIn(account) => json!({"signed_in": account.to_string()}),
     }
 }
 

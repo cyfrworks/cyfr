@@ -228,24 +228,20 @@ impl Homes {
         self.key().as_ref().map(shown_code).unwrap_or_default()
     }
 
-    /// The person is signed in, to an account that `is_new` to this app or to the
-    /// one it is of. Whoever was new and opened no home yet is so still, also
-    /// after the program was started again.
-    pub(super) fn comes_in(&mut self, is_new: bool, now: Now, acts: &mut Vec<Act>) {
-        if is_new || self.kept.unopened {
+    /// The person is signed in, now or since before the program started.
+    pub(super) fn comes_in(&mut self, now: Now, acts: &mut Vec<Act>) {
+        if self.kept.unopened {
             self.arrives(now, acts);
         } else {
             self.come_back(now, acts);
         }
     }
 
-    /// The person signed in to an account that this app was not of. The list
-    /// says whose it is before anything else, and no home that is kept here of
-    /// that account is gone to before its person opens one (`switch`).
+    /// The app came to be of this account, and its person opened none of the
+    /// homes yet that are kept here for it. The list says whose it is before
+    /// anything else, and none is gone to before they open one (`switch`).
     fn arrives(&mut self, now: Now, acts: &mut Vec<Act>) {
         self.enrolls(&mut Vec::new());
-        let unopened = !self.homes.is_empty();
-        self.keeps(|kept| kept.unopened = unopened, acts);
         self.lists_homes(now, acts);
     }
 
@@ -267,8 +263,8 @@ impl Homes {
         }
     }
 
-    /// The person is signed in to the account this app is of: the homes that
-    /// were kept for it are gone to, and the one they were at last is shown.
+    /// The homes that are kept for the account are gone to, and the one its
+    /// person was at last is shown. Where there is none the list asks for one.
     fn come_back(&mut self, now: Now, acts: &mut Vec<Act>) {
         let mut here = Vec::new();
         self.enrolls(&mut here);

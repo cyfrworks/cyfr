@@ -419,6 +419,18 @@ impl Kept {
         self.retain(|it| !it.is_of(account, home));
     }
 
+    /// The app is of this account, as it stands now. One that it was not of
+    /// until here has its person choose first where there are homes kept for it:
+    /// that is kept with the account, for a start that finds no more than this.
+    pub fn take_account(&mut self, account: Account) {
+        let before = self.account.as_ref().map(|it| it.identifier);
+        if before != Some(account.identifier) {
+            let has_homes = self.homes_of(&account.identifier).next().is_some();
+            self.unopened = has_homes;
+        }
+        self.account = Some(account);
+    }
+
     /// The app has this account no more: nothing of it is kept.
     pub fn leave_account(&mut self) {
         if let Some(account) = self.account.take() {
@@ -644,5 +656,27 @@ mod tests {
         ] {
             assert!(!now.signs_out(before));
         }
+    }
+
+    /// Whoever is of another account from now on chooses among its homes, signed
+    /// in with that or later, and until they did.
+    #[test]
+    fn the_homes_of_another_account_wait_for_a_choice_from_its_first_record_on() {
+        let mut kept = read(&whole()).unwrap();
+        let alice = kept.account.clone().unwrap();
+        let of = |identifier: &str, signed_in| Account {
+            identifier: Identifier::parse(identifier).unwrap(),
+            signed_in,
+            ..alice.clone()
+        };
+        for signed_in in [false, true] {
+            kept.take_account(of(BOB, signed_in));
+            assert!(kept.unopened);
+        }
+        kept.unopened = false;
+        kept.take_account(of(BOB, true));
+        assert!(!kept.unopened, "they chose");
+        kept.take_account(of(&format!("per_{}", "0".repeat(64)), true));
+        assert!(!kept.unopened, "there is none to choose");
     }
 }

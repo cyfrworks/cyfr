@@ -7,7 +7,7 @@
 use prima::device::shown_code;
 use prima::identity::sign_in::{LIFETIME_MS, PasskeyAnswer, Purpose, Request};
 use sanctum::ops::{DecisionHandlers, DecisionList};
-use sanctum::{Greeted, Settled, Waits};
+use sanctum::{DEVICES, Greeted, Settled, Waits};
 
 use super::sessions::{bob_and_device, home_of_both};
 use super::*;
@@ -206,6 +206,47 @@ async fn an_answer_is_good_at_the_address_it_names_and_for_a_key_that_is_listed(
     assert_eq!(why.reason.as_str(), "device_not_let_in");
 }
 
+/// A device waits for as long as its person could let it in there, new or removed
+/// before. Once the home lets them in no more, or its own key is off their
+/// account, it is told at once what it hears as it says hello again.
+#[tokio::test]
+async fn a_device_that_nobody_can_let_in_any_more_waits_no_longer() {
+    for was_in in [false, true] {
+        for (of, ends_by) in [
+            (bob_and_device(), "removed"),
+            (alice(), "device_not_let_in"),
+        ] {
+            let home = home_of_both();
+            let me = home.alice().await;
+            let his = home.bob_comes(&me).await;
+            if was_in {
+                let person = if ends_by == "removed" { &his } else { &me };
+                drop(home.lets_device_in(&of).await);
+                home.removes_device(person, &of).await;
+            }
+            let mut waits = home.waits(&of).await;
+            let devices = home.sanctum.devices();
+            let stands = devices.settled(&mut waits).await;
+            assert!(matches!(stands, Ok(Settled::Waits)));
+            let mut heard = home.sanctum.store().signal(DEVICES);
+            heard.borrow_and_update();
+            if ends_by == "removed" {
+                super::door::keeps_out(&home, &me, &of).await;
+            } else {
+                let without = of.without_its_device("alice-recovery");
+                home.directory.serve(&of.identifier, without);
+                testing::follow_all(&home.sanctum).await;
+            }
+            assert!(heard.has_changed().unwrap(), "{ends_by}");
+            let told = devices.settled(&mut waits).await.err().unwrap();
+            assert_eq!(told.reason.as_str(), ends_by);
+            let asked = devices.asked(&waits).await.map(drop).unwrap_err();
+            let again = home.says_hello(&of, ORIGIN, None).await.err().unwrap();
+            assert_eq!([asked, again], [told.clone(), told]);
+        }
+    }
+}
+
 /// Whoever is signed in elsewhere is told that a device was let in, which it was
 /// and when. The device is not, by its connection or by a session it opened, and
 /// cannot put that away. It ends as the device is removed, as it is let in anew,
@@ -283,6 +324,44 @@ async fn a_persons_other_places_are_told_of_a_device_that_was_let_in() {
     assert_eq!(home.news(&me).await, []);
 }
 
+/// A device comes back by another name, or by its first one again. What tells of
+/// it says what it calls itself now, and so does the list, once it is let in and
+/// no sooner. Its person knows it by the first name still.
+#[tokio::test]
+async fn a_device_that_comes_back_is_told_of_by_what_it_calls_itself_now() {
+    let home = home();
+    let me = home.alice().await;
+    let alice = alice();
+    drop(home.lets_in_as(&alice, "First name").await);
+    let listed = async || {
+        let device = home.listed(&me).await["devices"][0].clone();
+        assert_eq!(device["name"], "First name");
+        device["calls_itself"].clone()
+    };
+    let mut before = Value::Null;
+    for name in ["New name", "First name"] {
+        home.removes_device(&me, &alice).await;
+        let hello = home.says_hello_as(&alice, name).await;
+        let Ok(Greeted::Waits(mut waits)) = hello else {
+            panic!("it waits")
+        };
+        assert_eq!(listed().await, before);
+        home.confirms(&waits, &alice).await.unwrap();
+        home.came_in(&mut waits).await;
+        before = match name {
+            "First name" => Value::Null,
+            new => json!(new),
+        };
+        assert_eq!(listed().await, before);
+        let [told] = &home.news(&me).await[..] else {
+            panic!("she is told of it once")
+        };
+        assert_eq!(told.device.as_ref().unwrap().name, "First name");
+        let says = told.facts.iter().find(|it| it.label == "Calls itself");
+        assert_eq!(says.unwrap().value, name);
+    }
+}
+
 /// Whoever has her passkey signs in beside the computer that they let in, before
 /// it or after, and puts away what tells of it: there it is away, and everywhere
 /// else she is told of it still, until she puts it away there or removes that
@@ -355,6 +434,24 @@ async fn what_tells_of_a_device_is_put_away_by_each_place_for_itself() {
         let all = home.news(place).await;
         assert!(all.iter().all(|it| it.card != told.card));
     }
+}
+
+/// A call that puts it away and is made again, since its answer was lost, is
+/// answered as it was: with the revision that stands everywhere else. So it is
+/// after the device was removed, which ended what told of it.
+#[tokio::test]
+async fn what_was_put_away_is_answered_alike_as_often_as_it_is_asked() {
+    let (home, alice) = (home(), alice());
+    let me = home.alice().await;
+    drop(home.lets_device_in(&alice).await);
+    let told = home.news(&me).await.pop().unwrap();
+    let args = json!({"card": told.card, "revision": told.revision, "verdict": "dismiss"});
+    let puts_away = async || answer(home.settle(&me, keyed("once", args.clone())).await);
+    let first = puts_away().await;
+    assert_eq!(first["settled"]["revision"], told.revision);
+    assert_eq!(puts_away().await, first);
+    home.removes_device(&me, &alice).await;
+    assert_eq!(puts_away().await, first);
 }
 
 /// It is written down as what its person did, by a name of its own, since nobody
