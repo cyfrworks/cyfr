@@ -74,8 +74,9 @@ pub struct CardSettled {
     pub card: CardId,
     /// Whether its person said yes.
     pub allowed: bool,
-    /// Whether it was withdrawn because the credential it asked about is no
-    /// more, which is said only where it is so: nobody said no.
+    /// Whether it was withdrawn because what it asked about is not so any more, a
+    /// credential that is gone or who reads what would be said, which is said only
+    /// where it is so: nobody said no.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub gone: bool,
     /// Whether its time ran out, which is said only where it is so: nobody
@@ -100,8 +101,8 @@ impl CardSettled {
 /// What became of a card, for whoever asked and waits for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CardAnswer {
-    /// It asks again, and is decided then: allowed, or told that there is no
-    /// such credential.
+    /// It asks again, and is decided then: allowed, told that there is no such
+    /// credential, or asked about those who read there now.
     AsksAgain,
     /// It was denied, cancelled, or withdrawn with what it was about.
     No,
@@ -786,8 +787,10 @@ pub(crate) fn settled(rows: &Rows<'_, '_>, id: CardId) -> Result<Option<CardSett
         return Ok(None);
     };
     let is_there = |entry| Ok::<_, Refusal>(rows.entry(entry)?.is_some_and(|it| it.live()));
-    let is_gone = !row.entry.map(is_there).transpose()?.unwrap_or(true);
-    Ok(Some(became(&row, is_gone)))
+    let is_there = row.entry.map(is_there).transpose()?.unwrap_or(true);
+    let there = row.thread.map(|id| rows.thread(id)).transpose()?.flatten();
+    let is_to_them = there.is_none_or(|it| Some(it.audience_rev) == row.audience_rev);
+    Ok(Some(became(&row, !(is_there && is_to_them))))
 }
 
 /// Ends what was allowed once on the card `id`, if nobody used it: the call it
@@ -2516,7 +2519,7 @@ fn close_covered(
             continue;
         };
         if asked_on(catalog, asked) == authority::Card::LineOnce
-            || !are_covered(&row, asked, given, now)?
+            || !are_covered(rows, &row, asked, given, now)?
             || !is_as_shown(rows, &row)?
         {
             continue;
@@ -2530,22 +2533,54 @@ fn close_covered(
     Ok(())
 }
 
-/// Whether `given` let on all that `row` asks by the lines it kept, `asked`.
-fn are_covered(row: &CardRow, asked: &str, given: &[AnswerRow], now: u64) -> Result<bool, Refusal> {
-    let to_it = given.iter();
-    let to_it = to_it.filter(|it| it.caller.is_none() || it.caller == row.tool);
-    if let Some(thread) = row.thread {
-        let of_it = |it: &&AnswerRow| {
-            (it.thread, it.audience_rev) == (Some(thread), row.audience_rev) && !it.is_over(now)
-        };
-        return flow::covers(to_it.filter(of_it).map(|it| &*it.line), asked);
+/// Whether what its person always allows lets on all that `row` asks by the lines it
+/// kept, `asked`, now that `given` is among it: each part by whichever answer there
+/// is, and one of them at least by one of `given`.
+fn are_covered(
+    rows: &Rows<'_, '_>,
+    row: &CardRow,
+    asked: &str,
+    given: &[AnswerRow],
+    now: u64,
+) -> Result<bool, Refusal> {
+    let mut to_it = given
+        .iter()
+        .filter(|it| it.caller.is_none() || it.caller == row.tool);
+    if let (Some(thread), Some(audience_rev)) = (row.thread, row.audience_rev) {
+        let there = (thread, audience_rev);
+        let is_touched =
+            to_it.any(|it| (it.thread, it.audience_rev) == (Some(thread), Some(audience_rev)));
+        return Ok(is_touched
+            && flow::always(rows, row.athanor, row.tool.as_ref(), there, now)?.covers(asked)?);
     }
-    Ok(asked.split(BESIDE).all(|asked| {
-        let lines = covering_lines(asked);
-        to_it
-            .clone()
-            .any(|it| lines.contains(&it.line) && it.lets(row.stood, now))
-    }))
+    let parts: Vec<_> = asked.split(BESIDE).collect();
+    let lines = parts.iter().flat_map(|part| covering_lines(part));
+    let lines: Vec<_> = lines.collect();
+    if !to_it.any(|it| lines.contains(&it.line)) {
+        return Ok(false);
+    }
+    for part in parts {
+        if !is_always_let(rows, row, part, now)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether a standing answer lets the tool that asked `row` do what the line `part`
+/// names, or any tool, with the credential as that card showed it (`standing`).
+fn is_always_let(rows: &Rows<'_, '_>, row: &CardRow, part: &str, now: u64) -> Kept<bool> {
+    let any = line_of::<LineName>(part)
+        .is_some_and(|line| authority::tables().any_caller(line).is_some());
+    for caller in row.tool.iter().map(Some).chain(any.then_some(None)) {
+        for line in covering_lines(part) {
+            let answer = rows.answer(row.athanor, caller, &line)?;
+            if answer.is_some_and(|it| it.lets(row.stood, now)) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// The standing answer `id` of `athanor`'s person that holds at `now`.
@@ -3374,8 +3409,26 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line, is_watched: bool) -> Resul
     if !is_watched && let Some(card) = waits_already(&rows, &row)? {
         return Ok(Checked::Asked(card));
     }
+    supersede(&rows, line.by, &row, now)?;
     raise(&rows, &mut row)?;
     Ok(Checked::Asked(row.id))
+}
+
+/// Withdraws what waits of the question that `by`, a turn, asks on `row` from now on,
+/// of the same words to those who read there by then: others do now, and what was
+/// said on that card would be the answer to nothing. What waits at it asks again, and
+/// has the card of `row`. A run asks of each step by itself, and waits at the card it
+/// has.
+fn supersede(rows: &RowsMut<'_, '_>, by: Actor, row: &CardRow, now: u64) -> Kept<()> {
+    if row.thread.is_none() || !matches!(by, Actor::Turn { .. }) {
+        return Ok(());
+    }
+    for old in rows.cards_about(row.athanor, &row.asker, row.digest)? {
+        if (old.manifest, old.thread) == (row.manifest, row.thread) {
+            gone(rows, old, now)?;
+        }
+    }
+    Ok(())
 }
 
 /// The card that a run which is over left for its person, and that is the same to
@@ -4330,21 +4383,22 @@ pub(crate) fn withdraw(
 }
 
 /// Ends the cards that wait for leave to use `entry`, whoever they ask. It is
-/// no more, and nobody said no: whoever asked asks again, and is told that. One
-/// whose time is over has expired instead.
+/// no more: whoever asked asks again, and is told that.
 pub(crate) fn withdraw_of(rows: &RowsMut<'_, '_>, entry: EntryId) -> Result<(), Refusal> {
     for row in rows.cards_waiting_for(entry)? {
-        let mut row = current(rows, row, rows.now())?;
-        if !waits(&row) {
-            continue;
-        }
+        gone(rows, row, rows.now())?;
+    }
+    Ok(())
+}
+
+/// Ends the waiting of `row` at `now`, since what it asked about is not so any more.
+/// Nobody said no: whoever asked asks again. One whose time is over has expired
+/// instead.
+fn gone(rows: &RowsMut<'_, '_>, row: CardRow, now: u64) -> Kept<()> {
+    let mut row = current(rows, row, now)?;
+    if waits(&row) {
         row.state = CardState::Withdrawn;
-        let settled = CardSettled {
-            card: row.id,
-            allowed: false,
-            gone: true,
-            expired: false,
-        };
+        let settled = became(&row, true);
         ends(rows, &mut row, settled)?;
     }
     Ok(())

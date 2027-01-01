@@ -172,6 +172,22 @@ impl Opus {
             digest: aloud.digest,
             asked,
         };
+        // What its person said no to, or nothing in time, comes before what they always
+        // allow. Asked already, it is to be waited for; or it was answered for an
+        // audience that is not this one any more.
+        let line = asked.map(|number| rows::line(&rows, id, number));
+        let line = line.transpose()?.flatten().map(|line| line.state);
+        match line {
+            Some(Asked::Denied | Asked::Answered { allowed: false }) => return Err(DENIED.into()),
+            Some(Asked::Unanswered) => return Err(UNANSWERED.into()),
+            Some(
+                Asked::Open(_)
+                | Asked::Answered { allowed: true }
+                | Asked::Allowed(_)
+                | Asked::Spent,
+            )
+            | None => {}
+        }
         let widening = match sanctum.flow().clear(&shared, &said)? {
             Clearance::Cleared(cleared) => return Ok(Stands::Said(write(&shared, cleared)?)),
             Clearance::Wider(widening) => widening,
@@ -180,19 +196,8 @@ impl Opus {
             }
             Clearance::Refused(_) => return Err(DENIED.into()),
         };
-        // Asked already, and to be waited for; or answered, for an audience
-        // that is not this one any more.
-        if let Some(number) = asked {
-            let line = rows::line(&rows, id, number)?;
-            match line.map(|line| line.state) {
-                Some(Asked::Open(_)) => return Ok(Stands::Asked(number)),
-                Some(Asked::Denied | Asked::Answered { allowed: false }) => {
-                    return Err(DENIED.into());
-                }
-                Some(Asked::Unanswered) => return Err(UNANSWERED.into()),
-                Some(Asked::Answered { allowed: true } | Asked::Allowed(_) | Asked::Spent)
-                | None => {}
-            }
+        if let (Some(Asked::Open(_)), Some(number)) = (&line, asked) {
+            return Ok(Stands::Asked(number));
         }
         let number = rows::own_line(&rows, id)?;
         let guarded = Guarded {
