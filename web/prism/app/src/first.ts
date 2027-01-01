@@ -32,7 +32,7 @@ const NAMED = 5;
 const ASKS = "Could you share a key for my Aqua with me?";
 
 /** Who invited this page's person, where that one is here still: whom a guest asks. Who runs the CYFR they are not told. */
-async function inviter({ people }: Ground): Promise<string | undefined> {
+export async function inviter({ people }: Pick<Ground, "people">): Promise<string | undefined> {
   const by = people.me?.invited_by;
   if (by === undefined) return undefined;
   await people.others();

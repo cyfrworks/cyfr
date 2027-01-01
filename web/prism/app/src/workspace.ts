@@ -23,6 +23,7 @@ import { run } from "./runs.ts";
 import { unversioned } from "./published.ts";
 import { settings } from "./settings.ts";
 import { forgets, why } from "./thread.ts";
+import { walkthrough } from "./walkthrough.ts";
 import { DAY_MS, Threads, day } from "./threads.ts";
 import { KEYRING_LOCKED } from "../../shared/src/names.ts";
 import { tile } from "../../shared/src/tile.ts";
@@ -235,6 +236,7 @@ export function workspace(transport: Transport): void {
     elsewhere: () => (hasBar || !isBrowsed(origin) ? undefined : () => ground.asks.open(origin)),
   };
   const threads = new Threads(ground, known);
+  const around = walkthrough(ground, { at: () => at, isCovered: () => isOut || !asking.hidden });
   const listed = button("All threads", () => drawer(!threads.element.classList.contains("open"), true), {
     class: "drawer",
     "aria-controls": "thread-list",
@@ -538,6 +540,7 @@ export function workspace(transport: Transport): void {
     for (const part of pressable) part.inert = false;
     brings(place, isLed);
     isLed = false;
+    around.offers();
   }
 
   let beginning = false;
@@ -574,7 +577,7 @@ export function workspace(transport: Transport): void {
 
   turns();
   for (const part of pressable) part.inert = true;
-  globalThis.document.body.append(strip, outside, el("div", { class: "notes" }, heldUp, asking, trouble), main);
+  globalThis.document.body.append(around.element, strip, outside, el("div", { class: "notes" }, heldUp, asking, trouble), main);
   void begin();
 }
 

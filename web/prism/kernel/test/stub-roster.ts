@@ -21,6 +21,8 @@ export const FILES: Record<string, Buffer> = {
   "data/notes.md": Buffer.from(`# Notes\n\nSee [the docs](https://docs.example/a) and ${HOSTILE}\n`),
   "data/pixel.png": Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"),
   "data/reports/long.txt": Buffer.from("0123456789".repeat(5000)),
+  // Whoever is here was shown around: what is new to a person is offered in a test of its own.
+  "data/prism-appearance.json": Buffer.from(`${JSON.stringify({ version: 1, theme: "system", lens: "studio", around: "done" })}\n`),
 };
 /** How much of a file one answer holds. */
 const PIECE = 32_768;

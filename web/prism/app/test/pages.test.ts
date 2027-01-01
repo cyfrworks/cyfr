@@ -233,8 +233,8 @@ test("each page says behind the mark at its title what to do there first, by nam
       assert.ok(says.startsWith(begins) && says.split(". ").length <= 2, `${name}: ${says}`);
       const labels = made.tagged("button", "summary", "h2").map(({ textContent }) => textContent);
       for (const label of names) assert.ok(says.includes(label) && labels.includes(label), `${name}: ${label}`);
-      // One way out, to the guide of the release that runs.
-      assert.deepEqual(mark.tagged("button").map(({ textContent }) => textContent), ["The whole guide"]);
+      // The way to be shown around again, and one way out, to the guide of the release that runs.
+      assert.deepEqual(mark.tagged("button").map(({ textContent }) => textContent), ["Show me around", "The whole guide"]);
       mark.button("The whole guide").click();
       await settle();
       assert.deepEqual(kernel.hosted.at(-1), ["open_link", "https://github.com/cyfrworks/cyfr/blob/1.2.3-rc.4/README.md"]);
@@ -3554,7 +3554,7 @@ test("a program's terminal is typed to and watched, and what moves its cursor is
 test("files are read, put here in pieces and downloaded by the kernel, and a picture's bytes are let go with its page", async (t) => {
   const { ground: on, kernel, gone } = await ground({ "file.write": ({ behind = 0, content }: Json) => ({ written: { revision: 9, size: behind + Buffer.from(content.base64 ?? "", "base64").length } }), "file.delete": { deleted: { files: 1 } } });
   const made = await shown(files(on));
-  assert.deepEqual(made.classed("row").map((row) => row.tagged("strong")[0]?.textContent), ["reports/", "notes.md", "pixel.png"]);
+  assert.deepEqual(made.classed("row").map((row) => row.tagged("strong")[0]?.textContent), ["reports/", "notes.md", "pixel.png", "prism-appearance.json"]);
   made.button("Download").click();
   await settle();
   assert.deepEqual(kernel.hosted, [["download", "data/notes.md"]]);
