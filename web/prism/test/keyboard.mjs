@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 
 import { stubHome } from "../kernel/test/stub-home.ts";
-import { click, proof } from "./browser.mjs";
+import { click, proof, until } from "./browser.mjs";
 import { engine } from "./engines.mjs";
 import { APP, FORM, GUARD_MS, person, shut } from "./person.mjs";
 
@@ -39,8 +39,11 @@ await proof(async (keep) => {
   const looksAtSecurity = async () => {
     await page.call(KERNEL, click, "header button", "Security");
     await page.waitFor(KERNEL, "Security", (selector) => document.querySelector(selector)?.textContent === "Security", FORM);
-    await page.call(KERNEL, shut, GUARD_MS);
-    await page.waitFor(KERNEL, "Security, closed", () => document.querySelector("dialog[open]") === null);
+    // What it reads comes while it stands, and each part that comes has it wait anew: Close is pressed until it is taken.
+    await until("Security, closed", async () => {
+      await page.call(KERNEL, shut, GUARD_MS).catch(() => undefined);
+      return page.call(KERNEL, () => document.querySelector("dialog[open]") === null);
+    });
   };
   /** Types two real keys, and says which page heard how many of them. */
   const typed = async () => {
