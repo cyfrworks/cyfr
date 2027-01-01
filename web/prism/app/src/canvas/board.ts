@@ -16,6 +16,7 @@ import type { Posture } from "../layout.ts";
 import { symbol } from "../icons.ts";
 import type { Asks } from "../markdown.ts";
 import { when } from "../parts.ts";
+import { nothingYet } from "../nothing.ts";
 import { LENSES } from "../themes.ts";
 import { Camera, Gestures, LEGIBLE, STILL, type Size, type Under, common, freePlace, holds, meets, onScreen } from "./camera.ts";
 import { Palette } from "./colours.ts";
@@ -178,7 +179,9 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const alone = el("div", { class: "cv-alone", hidden: "" });
   const acts = el("div", { class: "cv-acts", role: "dialog", "aria-label": "Everyone who used this", hidden: "" });
   const opened = el("div", { class: "cv-acts", role: "dialog", "aria-label": "What Aqua put in this thread", hidden: "" });
-  const body = el("div", { class: "cv-body" }, stage, stack, alone, acts, opened);
+  /** What stands there while there is nothing on it, not hidden either. The board beneath it is moved all the same. */
+  const bare = el("div", { class: "cv-bare", hidden: "" }, nothingYet("Nothing on the canvas yet", "Your Aqua can draw, write and build here. Ask it to, or press Add a note."));
+  const body = el("div", { class: "cv-body" }, stage, stack, alone, bare, acts, opened);
   /** Which way the canvas is walked: as the board, or as a world. */
   const lens = () => options.appearance?.get().lens ?? "studio";
   const follow = el("input", { type: "checkbox" });
@@ -850,6 +853,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     alone.hidden = inspected === undefined || walks;
     stage.hidden = column || walks || !alone.hidden;
     stack.hidden = !column || !alone.hidden;
+    bare.hidden = walks || store.standing !== "live" || store.inside().length > 0;
     zoomed.textContent = `${Math.round(camera.zoom * 100)}%`;
     plane.style.transform = `translate(${size.width / 2 - camera.x * camera.zoom}px, ${size.height / 2 - camera.y * camera.zoom}px) scale(${camera.zoom})`;
 
@@ -1100,6 +1104,27 @@ export function canvasView(options: CanvasOptions): CanvasView {
     return clientWidth > 0 && (event.offsetX > clientWidth || event.offsetY > clientHeight);
   };
   let pressed: { node: NodeId | undefined; add: boolean; from: Map<NodeId, { rect: Placed; made: number }> } | undefined;
+  /**
+   * What a hand lets go of lies over whatever on the board it was brought onto that is as large or larger, which would cover it.
+   * What is smaller stays on it: it goes no higher than the first of that which lies on it, whatever larger thing it reaches into. Several keep the order they had.
+   */
+  function overThese(held: ReadonlyMap<NodeId, unknown>): Op[] {
+    const board = store.inside();
+    const ops: Op[] = [];
+    let last: { node: NodeId; at: number } | undefined;
+    for (const [nth, { node, rect }] of board.entries()) {
+      if (!held.has(node) || !rect) continue;
+      const isNear = ({ node: other, rect: its, hidden }: NodeView, at: number): boolean => at > nth && !held.has(other) && !hidden && its !== undefined && meets(its, rect);
+      const isSmaller = ({ rect: its }: NodeView): boolean => its !== undefined && its.w * its.h < rect.w * rect.h;
+      const on = board.findIndex((of, at) => isNear(of, at) && isSmaller(of));
+      const at = Math.max(board.slice(0, on < 0 ? undefined : on).findLastIndex((of, at) => isNear(of, at) && !isSmaller(of)), last?.at ?? -1);
+      if (at <= nth) continue;
+      const after = last?.at === at ? last.node : (board[at] as NodeView).node;
+      ops.push({ place: { node, at: { after } } });
+      last = { node, at };
+    }
+    return ops;
+  }
   /** Puts back what a hand held: nothing of it is written. */
   const dropped = () => {
     for (const node of dragging?.keys() ?? []) store.hold(node, undefined);
@@ -1197,7 +1222,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     // A pointer let go of that the board never took is none of the board's.
     if (ended === "none" && !gestures.active) return;
     if (ended === "drag" && dragging) {
-      const ops: Op[] = [...dragging].map(([node, { rect }]) => ({ set: { node, rect } }));
+      const ops: Op[] = [...[...dragging].map(([node, { rect }]) => ({ set: { node, rect } })), ...overThese(dragging)];
       if (cancelled) for (const node of dragging.keys()) store.hold(node, undefined);
       // Each is written as the node it was when the hand took it.
       else if (ops.length > 0) void store.write(ops, new Map([...dragging].map(([node, { made }]) => [node, made])));

@@ -6,6 +6,7 @@
 // the answers it offers and no others. Which card is asked, and what becomes
 // of an answer, is for whoever shows it.
 
+import { quoted } from "../../shared/src/names.ts";
 import { el, trapFocus } from "./dom.ts";
 import { kinds } from "./gen/cards.ts";
 import type { Guard } from "./guard.ts";
@@ -22,6 +23,12 @@ export interface Fact {
   untrusted: boolean;
 }
 
+/** Where a card was answered: on a device or in a chat by its name, or in a browser by the address it was at. */
+export interface AnsweredOn {
+  kind: "device" | "browser" | "chat";
+  name: string;
+}
+
 /** One item of `system.cards`. A restore's checklist lists what was suspended as its facts. */
 export interface Card {
   card: string;
@@ -36,8 +43,11 @@ export interface Card {
   deadline?: number;
   /** When it was asked, of one that was left for its person: they were not there. */
   asked_at?: number;
-  /** What it was answered with, once it was. */
+  /** What it was answered with, once it was, and where. */
   verdict?: Verdict;
+  answered_on?: AnsweredOn;
+  /** What is so still, of a change that nobody signed for. */
+  undone?: string;
   /** What the account's pages sign, with `sign` among the verdicts. */
   signing?: string;
   /** Which of the lines a line is: one of `secret` asks to disclose one. */
@@ -59,9 +69,11 @@ export function lasts(deadline: number): string | undefined {
     const [day, at] = [new Date(deadline), new Date(deadline).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })];
     return `until ${day.toDateString() === new Date().toDateString() ? "" : `${day.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, `}${at}`;
   }
-  const seconds = Math.ceil(left / 1_000);
+  const seconds = secondsTo(deadline);
   return seconds > 0 ? `for ${seconds} more second${seconds === 1 ? "" : "s"}` : undefined;
 }
+/** How many seconds there are to `deadline`, by this browser's clock, with the one that has begun. */
+export const secondsTo = (deadline: number): number => Math.max(0, Math.ceil((deadline - Date.now()) / 1_000));
 /** Until when `card` may be answered, where it runs out at a time there is: what a home says may be any number. */
 export const runsOut = ({ deadline }: Card): number | undefined => (deadline === undefined || Number.isNaN(new Date(deadline).getTime()) ? undefined : deadline);
 /** The longest that `lasts` says of each kind. What it stands in keeps room for them, so that nothing moves as one takes the place of another. */
@@ -72,16 +84,24 @@ const OVER = "Its time is over. Waiting for this CYFR to say what came of it.";
 /** What a card longer than its window says until its person has had its end before them. */
 const MORE = "More below. Read to the end first.";
 
+/** What is said of a card that is over, which its person was looking at and did not answer here: what became of it and where, and what is so still. */
+export function howEnded({ state, verdict, answered_on: on, undone }: Pick<Card, "state" | "verdict" | "answered_on" | "undone">): [title: string, sentence: string] {
+  if (state === "expired") return ["Too late to answer", undone ?? "Nothing was allowed."];
+  if (state === "withdrawn") return ["No longer asked", undone ?? ""];
+  const where = on === undefined ? "somewhere else" : on.kind === "device" ? `on ${quoted(on.name)}` : on.kind === "browser" ? `in a browser at ${on.name}` : `in ${on.name}`;
+  if (verdict === "cancel" || verdict === "deny") return [`${verdict === "deny" ? "Denied" : "Called off"} ${where}`, undone ?? "It was not done."];
+  return [`${verdict === "sign" ? "Signed" : "Answered"} ${where}`, "Nothing more to do here."];
+}
 /** What is said once before a card is cancelled that goes with what its person filled in to a form. */
 const GOES = "Press Cancel again to throw away what you filled in.";
 
 /** What is said of a card that is asked in the place of one that was signed. */
-const CHANGED = "Nothing was done: something changed since you signed, or too long passed. This shows how it stands now.";
+const CHANGED = "Nothing was done: this request changed since you signed, or timed out. Here is how it stands now.";
 
 /** `value` as a card, or nothing when it is none. */
 export function readCard(value: unknown): Card | undefined {
   if (!isObject(value)) return undefined;
-  const { card, revision, kind, state, title, sentence, facts, verdicts: offered, deadline, signing, line, payload, asked_at } = value;
+  const { card, revision, kind, state, title, sentence, facts, verdicts: offered, deadline, signing, line, payload, asked_at, answered_on: on, undone } = value;
   const known = typeof kind === "string" && Object.hasOwn(kinds, kind);
   const may: readonly unknown[] = known ? kinds[kind as Kind] : [];
   const whole =
@@ -91,7 +111,8 @@ export function readCard(value: unknown): Card | undefined {
     ["open", "left", "settled", "expired", "withdrawn"].includes(state as string) &&
     said(title) &&
     (asked_at === undefined || (Number.isSafeInteger(asked_at) && (asked_at as number) >= 0)) &&
-    [sentence, line, payload].every((text) => text === undefined || typeof text === "string") &&
+    [sentence, line, payload, undone].every((text) => text === undefined || typeof text === "string") &&
+    (on === undefined || (isObject(on) && ["device", "browser", "chat"].includes(on.kind as string) && said(on.name))) &&
     (deadline === undefined || Number.isSafeInteger(deadline)) &&
     Array.isArray(offered) &&
     offered.every((verdict) => may.includes(verdict)) &&

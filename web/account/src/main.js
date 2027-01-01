@@ -16,9 +16,9 @@ import * as sign from "./pages/sign.js"
 
 const PAGES = {new: created, sign, device, recover, devices, publishing}
 
-function storage(kind) {
+function storage() {
   try {
-    return window[kind]
+    return window.localStorage
   } catch (_error) {
     return null
   }
@@ -29,8 +29,7 @@ const env = {
   location: window.location,
   passkeys: passkeys(navigator.credentials, window.location.hostname),
   fetch: (url, init) => window.fetch(url, init),
-  storage: storage("localStorage"),
-  tab: storage("sessionStorage"),
+  storage: storage(),
   now: () => Date.now(),
   random: (size) => crypto.getRandomValues(new Uint8Array(size)),
   navigate: (url) => window.location.replace(url),
@@ -43,8 +42,8 @@ const env = {
 }
 
 // A page reads its address once, as it loads, and what it shows and its
-// buttons act on is that address's alone: a device's code above all, which
-// a person compares. So when the address changes in place (another link
+// buttons act on is that address's alone: the key that is let in above all.
+// So when the address changes in place (another link
 // opened in this tab, or Back), the page shows nothing more, ends what it
 // was doing and loads again.
 window.addEventListener("hashchange", () => {

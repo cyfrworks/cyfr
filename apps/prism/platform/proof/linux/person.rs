@@ -102,7 +102,7 @@ fn sign_in_request() -> SignInRequest {
         audience: home.clone(),
         challenge: [7; 32],
         expires_at: 1,
-        return_to: Address::parse("https://alice.example/sign-in").unwrap(),
+        return_to: Address::parse("https://alice.example/sign-in"),
         purpose: Purpose::SignIn,
     };
     SignInRequest::of(request, &home).unwrap()
@@ -132,6 +132,10 @@ impl Computer {
         ));
         let folder = env::home_dir().unwrap().join("run.cyfr.app");
         Self { session, folder }
+    }
+
+    pub fn folder(&self) -> &std::path::Path {
+        &self.folder
     }
 
     pub fn starts(&self) -> Started {

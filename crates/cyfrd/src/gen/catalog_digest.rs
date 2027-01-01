@@ -6,4 +6,4 @@
 /// What a home and whoever connects to it compare: the digest of the wire catalog
 /// each was built of.
 pub(crate) const CATALOG_DIGEST: &str =
-    "sha256:bb082a0e1a966dae98cb111e986c85150536b2b08d7b6805b6335a7dde06645c";
+    "sha256:cb34b743abe966a7da74a96439cc30e858290f3bfe6fbe50f85029a492177cc7";

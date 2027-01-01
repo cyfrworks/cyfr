@@ -5,11 +5,13 @@
 
 import { words } from "../catalog.ts";
 import { button, el, focuses, sure } from "../dom.ts";
+import { face, wears } from "../faces.ts";
 import type { Brain, Member, Whole } from "../gen/crew.ts";
 import { Choices, type Control, type Field, type Ground, Missing, type Page, type There, facts, part, pill, row, untilCancelled, when } from "../parts.ts";
 import { programChoices } from "../programs.ts";
 import { reagentAt } from "../starting.ts";
 import { byWords } from "../../../shared/src/lists.ts";
+import { wardrobe } from "./wardrobe.ts";
 
 /** Where something remembered was learned. */
 const REMEMBERED = { person: "you said it", aqua: "your Aqua kept it", turn: "from what your Aqua did", run: "from a run" };
@@ -161,6 +163,8 @@ export function aqua(ground: Ground, page: Page): void {
           ...(thinks ? { brain: thinks } : {}),
           ...(uses ? { tools: uses } : {}),
           ...(retired ? { retired } : {}),
+          // Its face is chosen elsewhere on this page, and stays.
+          ...(now.avatar ? { avatar: now.avatar } : {}),
         };
       },
       done,
@@ -187,12 +191,12 @@ export function aqua(ground: Ground, page: Page): void {
       editor.inert = false;
     };
     /** What CYFR has for it, beside what its person chose as `now` has it, with the way back. */
-    const ships = ({ revision, release, text, tools, brain, offered }: Whole): Node[] => {
+    const ships = ({ revision, release, text, tools, brain, offered, avatar }: Whole): Node[] => {
       if (release.text === undefined || (text === undefined && tools === undefined && brain === undefined)) return [];
       /** Has the words that are shown here, and what is `kept` beside them. Where others came since, those are shown in their place and nothing is done. */
       const take = (kept: { tools?: string[]; brain?: Brain }) =>
         does(async () => {
-          const answer = await page.does(() => kernel.call("crew.set", { name, seen: revision, release: release.revision, ...kept }));
+          const answer = await page.does(() => kernel.call("crew.set", { name, seen: revision, release: release.revision, ...kept, ...(avatar ? { avatar } : {}) }));
           if (answer && !("changed" in answer)) return true;
           if (answer && (await shows())) page.say(`${name} or the words CYFR comes with changed since this was shown, and nothing was done.`);
           return false;
@@ -267,7 +271,7 @@ export function aqua(ground: Ground, page: Page): void {
       }
       const isThere = document.activeElement === pressed;
       const { goes, active } = of;
-      const { revision, release, text, tools, retired } = one;
+      const { revision, release, text, tools, retired, avatar } = one;
       /** What is shown is sent once, and never after it was left. */
       let isOpen = true;
       const does = async () => {
@@ -275,7 +279,7 @@ export function aqua(ground: Ground, page: Page): void {
         isOpen = false;
         // The rest is as its person chose it, and what nobody chose is left out.
         const answer = await page.does(() =>
-          kernel.call("crew.set", { name, seen: revision, ...(text === undefined ? { release: release.revision } : { text }), ...(tools ? { tools } : {}), ...(retired ? { retired } : {}), ...goes }),
+          kernel.call("crew.set", { name, seen: revision, ...(text === undefined ? { release: release.revision } : { text }), ...(tools ? { tools } : {}), ...(retired ? { retired } : {}), ...(avatar ? { avatar } : {}), ...goes }),
         );
         if (!answer) return void (isOpen = true);
         if ("changed" in answer) page.say(`${name} or the version in use was changed since this was shown, and nothing was done.`);
@@ -308,14 +312,30 @@ export function aqua(ground: Ground, page: Page): void {
     void draws().catch(() => {});
     return at;
   };
+  /** Opens the wardrobe of `name` in their own `row`, which is drawn anew once its person is done: the faces elsewhere on the page change as they choose. */
+  const dress = async (name: string, again: () => unknown, row: HTMLElement) => {
+    const made = await wardrobe(ground, page, name, async () => {
+      await again();
+      // The keyboard is back where the wardrobe was opened from, in the row as it is drawn anew.
+      focuses([...crew.element.querySelectorAll("button")].find((one) => one.getAttribute("aria-label") === `Change the face of ${name}`));
+    });
+    if (!made || !row.isConnected) return;
+    row.replaceChildren(made);
+    row.classList.add("dressing");
+    // Not at what saves a face: at the first of what there is to change, which changes nothing by itself.
+    focuses(made.querySelector(".wardrobe-things button"));
+  };
   const crew = page.list(
     async (after) => {
       const { crew } = await kernel.call("crew.list", after ? { after } : {});
       return { items: crew.members, next: crew.next };
     },
     (member, again) => {
-      const { name, brain, retired, offered } = member;
-      const made = row(name, el("span", { class: "setting-meta" }, retired && pill("Retired"), offered && pill("New words", "good"), thinksWith(brain)), button("Change", () => change(name, again)));
+      const { name, brain, retired, offered, avatar } = member;
+      // The list is what the home says each of them wears.
+      if (name !== SOUL) wears(name, avatar);
+      const made = row(name, el("span", { class: "setting-meta" }, retired && pill("Retired"), offered && pill("New words", "good"), thinksWith(brain)), name !== SOUL && button("Change face", () => dress(name, again, made), { "aria-label": `Change the face of ${name}` }), button("Change", () => change(name, again)));
+      made.prepend(face(name, { large: true, retired }));
       made.append(later(member, again));
       return made;
     },

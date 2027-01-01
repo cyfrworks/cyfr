@@ -124,6 +124,12 @@ pub mod athanor {
                 deserialize_with = "::prima::op::present",
                 skip_serializing_if = "Option::is_none"
             )]
+            invited_by: Option<::prima::PersonId>,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
             name: Option<String>,
             name_read: bool,
             person: ::prima::PersonId,

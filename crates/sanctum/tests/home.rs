@@ -85,6 +85,8 @@ mod older;
 mod places;
 #[path = "home/rates.rs"]
 mod rates;
+#[path = "home/removal.rs"]
+mod removal;
 #[path = "home/restore.rs"]
 mod restore;
 #[path = "home/sessions.rs"]
@@ -966,7 +968,7 @@ async fn a_sign_in_is_believed_only_as_asked_as_signed_and_once() {
     // Signed somewhere that is not the account's own pages.
     let asked = people.challenge(ORIGIN).await.unwrap();
     let returns = testing::request(&asked.request).return_to;
-    assert_eq!(returns.as_str(), "https://home.example/login");
+    assert_eq!(returns.unwrap().as_str(), "https://home.example/login");
     let elsewhere = alice().passkey_signs_at(&asked.request, "https://evil.test");
     assert_eq!(refused(elsewhere).await, no);
     // The request it answered waits no more, even for a true answer.
@@ -1607,7 +1609,8 @@ async fn a_credential_is_stored_once_its_person_signed_for_it() {
     );
     let request = testing::request(raised.signing.as_deref().unwrap());
     assert_eq!(request.audience.as_str(), ORIGIN);
-    assert_eq!(request.return_to.as_str(), "https://home.example/login");
+    let returns = request.return_to.expect("a browser comes back");
+    assert_eq!(returns.as_str(), "https://home.example/login");
     assert_eq!(raised.deadline, Some(request.expires_at));
 
     // Nothing is stored while nobody signed, even by naming the card.
@@ -3075,6 +3078,9 @@ impl std::task::Wake for Woken {
     }
 }
 
+/// How far apart the places are of what a person is told wherever they are.
+const APART: u64 = 1 << 20;
+
 #[tokio::test]
 async fn every_change_to_a_card_is_read_in_its_order_from_any_earlier_place() {
     let home = home();
@@ -3112,15 +3118,33 @@ async fn every_change_to_a_card_is_read_in_its_order_from_any_earlier_place() {
     // Each card was raised, then answered, and one was used: five changes,
     // none of them in the place of another.
     let all = [
-        (1, first, 0, CardState::Open, None),
-        (2, second, 0, CardState::Open, None),
-        (3, first, 1, CardState::Settled, Some(Verdict::AllowOnce)),
-        (4, second, 1, CardState::Settled, Some(Verdict::Cancel)),
-        (5, first, 2, CardState::Settled, Some(Verdict::AllowOnce)),
+        (APART, first, 0, CardState::Open, None),
+        (2 * APART, second, 0, CardState::Open, None),
+        (
+            3 * APART,
+            first,
+            1,
+            CardState::Settled,
+            Some(Verdict::AllowOnce),
+        ),
+        (
+            4 * APART,
+            second,
+            1,
+            CardState::Settled,
+            Some(Verdict::Cancel),
+        ),
+        (
+            5 * APART,
+            first,
+            2,
+            CardState::Settled,
+            Some(Verdict::AllowOnce),
+        ),
     ];
     assert_eq!(read(0).await, all);
-    assert_eq!(read(2).await, all[2..]);
-    assert_eq!(read(5).await, []);
+    assert_eq!(read(2 * APART).await, all[2..]);
+    assert_eq!(read(5 * APART).await, []);
     // Nothing waits any more for one who asks from no place.
     assert!(home.waiting(&me).await.is_empty());
 }
@@ -3156,7 +3180,7 @@ async fn a_card_that_waits_out_its_time_ends_for_whoever_watches_and_whoever_ask
         };
         assert_eq!(
             (expired.data.card, expired.data.state, expired.seq.0),
-            (card, CardState::Expired, raised.seq.0 + 1)
+            (card, CardState::Expired, raised.seq.0 + APART)
         );
         assert!(expired.data.verdicts.is_empty() && expired.data.signing.is_none());
     }
@@ -3171,7 +3195,7 @@ async fn a_card_that_waits_out_its_time_ends_for_whoever_watches_and_whoever_ask
     home.clock.advance_ms(5 * MINUTE_MS);
     assert!(home.waiting(&me).await.is_empty());
     assert_eq!(home.owed(), 2);
-    let mut history = home.cards_after(&me, Some(raised.seq.0 + 1)).await;
+    let mut history = home.cards_after(&me, Some(raised.seq.0 + APART)).await;
     let mut states = Vec::new();
     while let Some(Some(event)) = ready(history.next()) {
         states.push((event.data.card, event.data.state));
@@ -3212,7 +3236,7 @@ async fn two_waiting(home: &Home, me: &Caller) -> (CardId, CardId, Source<Event<
     let may = vec![Verdict::Cancel, Verdict::Sign];
     assert_eq!(
         told(ready(shown.next())),
-        (1, first, CardState::Open, may, true)
+        (APART, first, CardState::Open, may, true)
     );
     (first, second, shown)
 }
@@ -3230,17 +3254,17 @@ async fn a_card_whose_time_ran_out_before_it_was_handed_over_offers_nothing() {
     // and nothing to sign. Both ends were kept and owed before it was.
     assert_eq!(
         told(ready(shown.next())),
-        (2, second, CardState::Open, Vec::new(), false)
+        (2 * APART, second, CardState::Open, Vec::new(), false)
     );
     assert_eq!(home.owed(), 2);
     // Each end follows as a change of its own, in the order they were made.
     assert_eq!(
         told(ready(shown.next())),
-        (3, first, CardState::Expired, Vec::new(), false)
+        (3 * APART, first, CardState::Expired, Vec::new(), false)
     );
     assert_eq!(
         told(ready(shown.next())),
-        (4, second, CardState::Expired, Vec::new(), false)
+        (4 * APART, second, CardState::Expired, Vec::new(), false)
     );
     assert!(ready(shown.next()).is_none());
     assert_eq!(home.owed(), 2);
@@ -3256,11 +3280,11 @@ async fn a_card_that_was_answered_before_it_was_handed_over_offers_nothing() {
     answer(home.says(&me, second, "cancel").await);
     assert_eq!(
         told(ready(shown.next())),
-        (2, second, CardState::Open, Vec::new(), false)
+        (2 * APART, second, CardState::Open, Vec::new(), false)
     );
     assert_eq!(
         told(ready(shown.next())),
-        (3, second, CardState::Settled, Vec::new(), false)
+        (3 * APART, second, CardState::Settled, Vec::new(), false)
     );
     assert!(ready(shown.next()).is_none());
     // The first still waits, and whoever comes now is shown it alone.

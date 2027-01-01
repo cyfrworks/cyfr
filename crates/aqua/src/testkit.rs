@@ -81,6 +81,7 @@ pub const BEFORE_TILES: &str = "
     UPDATE aqua_turns SET state = replace(replace(replace(replace(replace(replace(state,
         'put_tiles', 'put_cards'), 'tile_kind', 'card_kind'), 'tile.list', 'card.list'),
         '\"tiles\"', '\"cards\"'), '\"tile\"', '\"card\"'), 'til_', 'tcd_');
+    ALTER TABLE aqua_crew_revisions DROP COLUMN avatar;
     DELETE FROM migrations WHERE domain = 'aqua_' AND number >= 12;
 ";
 
@@ -267,7 +268,7 @@ arca::statements! { Older;
 }
 
 /// The columns that later migrations give a table those leave.
-const ADDED_SINCE: [&str; 9] = [
+const ADDED_SINCE: [&str; 10] = [
     "stopped_at",
     "waits",
     "record",
@@ -277,6 +278,7 @@ const ADDED_SINCE: [&str; 9] = [
     "standing_rev",
     "began_after",
     "settled_as",
+    "avatar",
 ];
 
 /// A table that a later migration makes.

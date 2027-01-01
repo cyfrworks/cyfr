@@ -107,6 +107,7 @@
               "administrator": true,
               "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
               "bytes": 9007199254740991,
+              "invited_by": "usr_01a09fee-045b-770b-b745-a62792bb8798",
               "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "name_read": true,
               "person": "usr_01a09fee-045b-770b-b745-a62792bb8798",

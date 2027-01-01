@@ -54,7 +54,8 @@
 #                start that chooses its region takes and whose node the
 #                link would then name, the link service started again, and
 #                then made again with its volume kept, serves on its kept
-#                region, and cyfrd holds the link it held before
+#                region, and cyfrd holds the link it held before; and while
+#                tailcat.dev gives no map, by the one it was last given
 #   restored     cyfr backup's snapshot holds the kept region; with cyfrd, the
 #                teller and the link stopped, the link's container gone and its
 #                volume removed, as on another machine, cyfr restore puts
@@ -573,6 +574,15 @@ ok "made again with its volume kept, the link service serves on relay region $RE
 offered="$(compose logs --no-log-prefix standin | grep -c ' next$' || true)"
 [ "$offered" -ge $((maps + 2)) ] || fail "the stand-in served its second map to $((offered - maps)) start(s) of the link, not both"
 ok "both starts were served the map a start that chooses its region would have taken region $NEXT from"
+before="$(starts)"
+: >"$WORK/relay/away"
+compose restart link >"$WORK/away.log" 2>&1 || fail "the link service did not start again: $(tail -n 20 "$WORK/away.log")"
+await "the link service to serve while tailcat.dev gives no map" 90 started_again
+same_link "a start that was given no map"
+rm "$WORK/relay/away"
+compose logs --no-log-prefix standin | grep -qx away || fail "the stand-in was asked for no map while it gave none"
+LOGGED='the service runs by the one kept in /var/lib/cyfr-link/relays.json$' logged compose logs --no-log-prefix link || fail "the link service does not say that it runs by the map it kept"
+ok "given no map, the link service serves by the one it kept, on relay region $REGION, and cyfrd holds the link it held before"
 
 step "restored: a snapshot carries the region, and a restore where the link's volume is gone keeps the link"
 cyfr_cli backup </dev/null >"$WORK/backup.log" 2>&1 || fail "cyfr backup failed: $(tail -n 30 "$WORK/backup.log")"

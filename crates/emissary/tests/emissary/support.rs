@@ -901,6 +901,13 @@ impl House {
         json!({ "session": self.caller(cookie).await.session().unwrap().id() })
     }
 
+    /// Signs out of the session `cookie` is of, from nowhere that is open here.
+    pub async fn is_signed_out(&self, cookie: &str) {
+        let token = prima::Secret::new(cookie.split_once('=').unwrap().1.to_owned());
+        let people = self.sanctum.people();
+        people.sign_out(&token, ORIGIN).await.unwrap();
+    }
+
     /// Whoever `cookie` is of, as the Gate finds them.
     pub async fn caller(&self, cookie: &str) -> Caller {
         let token = prima::Secret::new(cookie.split_once('=').unwrap().1.to_owned());
