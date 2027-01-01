@@ -203,11 +203,11 @@ says_stop_before_sudo() {
 says_both_needed() {
   local said
   said=$(grep -A2 -xF "CYFR needs Docker on this machine." "$GUEST_DIR/transcript-$1.txt" | sed -n '2,3p')
-  sed -n 1p <<<"$said" | grep -qxE "The part of CYFR that runs reagents and programs needs the AppArmor profile cyfr-locus-[0-9a-f]{12}, which this machine has not loaded\." &&
+  sed -n 1p <<<"$said" | grep -qxE "The part of CYFR that runs reagents and programs needs the AppArmor profile cyfr-locus-[0-9a-f]{12}, which is not loaded on this machine\." &&
     [ "$(sed -n 2p <<<"$said")" = "These commands install what is missing, as root. The last two read the profile from the cyfr command:" ] &&
     grep -qx "  apt-get update" "$GUEST_DIR/transcript-$1.txt" &&
     grep -qxE "  apparmor_parser -r -W /etc/apparmor.d/cyfr-locus-[0-9a-f]{12}" "$GUEST_DIR/transcript-$1.txt" &&
-    [ "$(grep -c "which this machine has not loaded" "$GUEST_DIR/transcript-$1.txt")" = 1 ]
+    [ "$(grep -c "which is not loaded on this machine" "$GUEST_DIR/transcript-$1.txt")" = 1 ]
 }
 
 # The install script, in tty1's terminal, ending on its line that names cyfr up.
@@ -296,7 +296,7 @@ first_run() {
   check "sudo asks one password, for Docker and the AppArmor profile together (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 1
   check "cyfr says whose password, then that Ctrl-C stops, on the lines before sudo's first prompt" says_stop_before_sudo init
   check "its start is refused for an image that could not be pulled, saying what to do" transcript_has init \
-    '^Error: CYFR did not start: the image ghcr\.io/cyfrworks/cyfr(-locus)?:.* could not be pulled \(.*\), and this computer does not have it\. The registry answered, so this is not the network: check the image docker-compose\.yml names, then run cyfr up again$'
+    '^Error: CYFR did not start: the image ghcr\.io/cyfrworks/cyfr(-locus)?:.* could not be pulled \(.*\), and this computer does not have it\. The registry answered, so this is not the network. Check the image that docker-compose\.yml names, then run cyfr up again$'
   check "no setup link is made for a CYFR that did not start" gives_no_link init
   check "the profile it names in .env is loaded" profile_loaded
   check "Docker runs, and the account is in its group" guest_ssh 'systemctl is-active --quiet docker && id -nG proof | tr " " "\n" | grep -qx docker'

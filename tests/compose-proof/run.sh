@@ -2407,7 +2407,7 @@ update_interrupt_case() {
   wait "$job" || status=$?
   rm -f "$FAULTS/paused"
   [ "$status" -eq 0 ] || fail "update interrupted during start exited $status: $(tail -n 20 "$WORK/int-start.log")"
-  grep -qF "An interrupt arrived during the switch; the switch and the start ran to their end" "$WORK/int-start.log" ||
+  grep -qF "You interrupted the update while it switched releases. It finished first, so that CYFR is not left half updated." "$WORK/int-start.log" ||
     fail "missing interrupt-past-switch report"
   data_served "$NEW_VERSION" "$NEW_DIGEST"
 }
