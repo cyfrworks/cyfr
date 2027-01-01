@@ -163,10 +163,11 @@ fn the_key_that_answers_for_now_makes_no_statement() {
 #[test]
 fn what_asks_nothing_and_what_answers_nothing() {
     let vectors = vectors("home_proof");
+    let nonce = bytes(&vectors.section("questions")["domain"]["nonce"]);
     for case in vectors.cases("no_questions") {
         let at = Home::parse(text(&case["home"])).unwrap();
         let reads = integer(&case["reads"]);
-        let asked = Question::new(at, peer(case), [1; NONCE_BYTES], reads);
+        let asked = Question::new(at, peer(case), nonce, reads);
         assert_eq!(asked, None, "{case}");
     }
     for case in vectors.cases("no_queries") {
