@@ -7,20 +7,22 @@
 // its way: what closes then leaves the keyboard for the application that
 // comes, and what is typed once it is there is typed to it. A card comes over
 // what somebody writes: however it ends, they write on where they were, and
-// whoever had gone elsewhere stays there.
+// whoever had gone elsewhere stays there. Nobody is held in the application:
+// Tab leads from it to the kernel's line and back. Chrome's windows are real
+// ones, of which another takes the focus for a while: those of the other two
+// never take it from each other here.
 //
-//   node build.mjs && [ENGINE=firefox|webkit] node test/keyboard.mjs [windows]
+//   node build.mjs && [ENGINE=firefox|webkit] node test/keyboard.mjs
 
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 
 import { stubHome } from "../kernel/test/stub-home.ts";
 import { click, proof, until } from "./browser.mjs";
-import { engine } from "./engines.mjs";
+import { ENGINE, engine } from "./engines.mjs";
 import { APP, CARD, FORM, GUARD_MS, person, shut } from "./person.mjs";
 
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
-const windows = process.argv[2] === "windows";
 /** How long the application's files are on their way: longer than its person takes to open a page of the kernel's and close it. */
 const ON_ITS_WAY_MS = 4_000;
 let passed = 0;
@@ -35,7 +37,7 @@ const listens = () => {
 
 await proof(async (keep) => {
   const home = keep(await stubHome({ dist: fileURLToPath(new URL("../dist", import.meta.url)) }));
-  const page = keep(await engine({ flags: ["--enable-unsafe-swiftshader"], windows }));
+  const page = keep(await engine({ flags: ["--enable-unsafe-swiftshader"], windows: true }));
   const { sign } = person(page, KERNEL);
   /** Opens Security from the kernel's line and closes it again. */
   const looksAtSecurity = async () => {
@@ -74,9 +76,9 @@ await proof(async (keep) => {
 
   const BOX = ".composer textarea";
   /** Where the first `selector` that is called `name`, or any, is in the page's window. */
-  const spot = async (where, selector, name) => {
+  const spot = async (where, selector, name = "") => {
     const at = await page.call(where, (selector, name) => {
-      const { x, y, width, height } = [...document.querySelectorAll(selector)].find((made) => made.checkVisibility() && (name === undefined || made.textContent === name)).getBoundingClientRect();
+      const { x, y, width, height } = [...document.querySelectorAll(selector)].find((made) => made.checkVisibility() && (name === "" || made.textContent === name)).getBoundingClientRect();
       return [x + width / 2, y + height / 2];
     }, selector, name);
     const frame = where === KERNEL ? { x: 0, y: 0 } : await page.call(KERNEL, () => (({ x, y }) => ({ x, y }))(document.querySelector("iframe").getBoundingClientRect()));
@@ -119,13 +121,16 @@ await proof(async (keep) => {
   }
   step(`what is typed right after a card goes on where its person wrote, at the caret, and none of it reaches the application before: ${Object.keys(ways).join(", ")}`);
 
-  await writes();
-  await presses(APP, ".page h1");
-  await comes();
-  await presses(KERNEL, "dialog.system button", "Deny");
-  await isOver();
-  await page.type("XY");
-  assert.deepEqual([await wrote(), await has()], [["hello", 3], "MAIN"]);
+  // They pressed beside the box, on the page, and beside the page, where nothing has the keyboard by that.
+  for (const [beside, left] of [[".page h1", "MAIN"], [".home-name", "BODY"]]) {
+    await writes();
+    await presses(APP, beside);
+    await comes();
+    await presses(KERNEL, "dialog.system button", "Deny");
+    await isOver();
+    await page.type("XY");
+    assert.deepEqual([await wrote(), await has()], [["hello", 3], left]);
+  }
   // They went to the kernel's line, and a card came there.
   const security = () => page.call(KERNEL, () => [...document.querySelectorAll("header button")].find((made) => made.textContent === "Security").focus());
   await writes();
@@ -156,6 +161,48 @@ await proof(async (keep) => {
   await tabs((at) => at !== "nothing");
   assert.equal(await has(), "Today");
   step("whoever leaves the application by Tab comes in again at its first control");
+
+  /** What has the keyboard, in the kernel's line or in the application. */
+  const at = async () => ((await has()) === "nothing" ? page.call(KERNEL, () => document.activeElement.textContent) : has());
+  /** By Tab backwards from the message box to the last key of the kernel's line and the one before, and forwards again to the application's first. */
+  const goesRound = async (when) => {
+    // The frame is told that it has the focus a moment after it is given it.
+    await until(`the message box at the keyboard, ${when}`, async () => (await has()) === "TEXTAREA");
+    for (let nth = 0; nth < 20 && (await has()) !== "nothing"; nth++) await page.key("Shift+Tab");
+    const went = [await at()];
+    for (const key of ["Shift+Tab", "Tab", "Tab"]) {
+      await page.key(key);
+      went.push(await at());
+    }
+    assert.deepEqual(went, ["Sign out", "Security", "Sign out", "Today"], when);
+  };
+  await writes();
+  await goesRound("as they write");
+  await writes();
+  await comes();
+  await presses(KERNEL, "dialog.system button", "Deny");
+  await isOver();
+  await goesRound("after a card");
+  if (ENGINE === "chromium") {
+    /** Another window has the focus for a while. */
+    const away = async () => {
+      const { targetId } = await page.devtools("Target.createTarget", { url: "about:blank", newWindow: true, width: 300, height: 200 });
+      await page.devtools("Target.activateTarget", { targetId });
+      await page.waitFor(KERNEL, "the focus gone to another window", () => !document.hasFocus());
+      await page.devtools("Target.closeTarget", { targetId });
+      await page.devtools("Page.bringToFront");
+      await page.waitFor(KERNEL, "the focus back in the window", () => document.hasFocus());
+    };
+    await writes();
+    await away();
+    await page.type("XY");
+    assert.deepEqual(await wrote(), ["helXYlo", 5]);
+    await goesRound("after the window was away");
+    await security();
+    await away();
+    assert.equal(await at(), "Security");
+  }
+  step(`Tab leads from the application to each key of the kernel's line and back, also after a card${ENGINE === "chromium" ? " and after another window" : ""}`);
 
   console.log(`\n${passed} steps passed`);
 });
