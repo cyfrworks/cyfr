@@ -19,6 +19,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -644,7 +645,7 @@ func TestTheSiteIsOfTheProxyThatIs(t *testing.T) {
 	// A person's own, for the same address or another.
 	for i, name := range []string{"first.example.com", "second.example.com", "third.example.com", "second.example.com"} {
 		// A certificate of their own, or the name alone.
-		edited := strings.Replace(own, "second.example.com.pem", "mine.pem", 1)
+		edited := strings.Replace(own, "/path/to/your/certificate.pem", "/etc/ssl/mine.pem", 1)
 		if i > 1 {
 			edited = strings.ReplaceAll(own, "second.example.com", "mine.example.org")
 		}
@@ -707,6 +708,44 @@ func TestTheReadmesNginxSiteIsTheTemplates(t *testing.T) {
 	site := nginxSite(access.Head{Host: "cyfr.example.com:8443", Publish: access.DefaultPublish})
 	if strings.Count(readme, "```nginx\n") != 1 || !strings.Contains(readme, "```nginx\n"+site+"```\n") {
 		t.Errorf("README.md's nginx block is not the template's; it must be:\n%s", site)
+	}
+}
+
+// The site names no certificate that is there, and nginx loads nothing while it does
+// not: the file says so at its top and at the two lines, whoever copies it without
+// having read the terminal. The first start, before whose pulls the site was printed,
+// ends on what is left to do, by the site's own path; one with no proxy says none of it.
+func TestTheSiteSaysWhereTheCertificateGoes(t *testing.T) {
+	const lines = "    # Put the paths of your own certificate and its key here.\n    ssl_certificate     /path/to/your/certificate.pem;\n    ssl_certificate_key /path/to/your/certificate.key;\n"
+	for name, c := range map[string]struct {
+		answers []string
+		proxy   bool
+	}{
+		"their own proxy": {[]string{"4", "cyfr.example.com:8443"}, true},
+		"a domain":        {[]string{"3", "cyfr.example.com"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newFirstRunScenario(t)
+			s.answer("rpc.out", linkText(serverLink(t)))
+			out, err := firstUp(t, true, c.answers...)
+			if err != nil {
+				t.Fatalf("cyfr up: %v\n%s", err, out)
+			}
+			if !c.proxy {
+				if strings.Contains(out, "ssl_certificate") || strings.Contains(out, "Your proxy") {
+					t.Errorf("without a proxy it says\n%s", out)
+				}
+				return
+			}
+			top, rest, _ := strings.Cut(read(t, nginxSiteFile), "map ")
+			if !strings.Contains(top, "put the paths of your own") || !strings.Contains(top, "'nginx -t'") || !strings.Contains(rest, lines) {
+				t.Errorf("the file is\n%s", read(t, nginxSiteFile))
+			}
+			want := "\n  Open in a browser:     https://cyfr.example.com:8443/\n\nYour proxy still has to serve https://cyfr.example.com:8443 and forward to " + access.DefaultPublish + ". For nginx, the site is in " + filepath.Join(s.project, nginxSiteFile) + ": " + siteNext + "\n"
+			if !strings.HasSuffix(out, want) {
+				t.Errorf("cyfr up ends\n%s\nwant\n%s", out, want)
+			}
+		})
 	}
 }
 

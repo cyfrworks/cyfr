@@ -435,12 +435,12 @@ async function run(keep, pictures) {
   await arms("three");
   // The whole row opens its CYFR: a press on its name does, as one on its key.
   const name = await call(() => {
-    const { x, y, width, height } = [...document.querySelectorAll("dialog[open] button.opens strong")].find((made) => made.textContent === "Bob").getBoundingClientRect();
+    const { x, y, width, height } = [...document.querySelectorAll("dialog[open] button.opens strong")].find((made) => made.textContent === "Alice").getBoundingClientRect();
     return { x: x + width / 2, y: y + height / 2 };
   });
   await ready();
   await page.press(name.x, name.y);
-  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { show: { home: "https://bob.example" } } }, token: "three" }]);
+  assert.deepEqual((await asked()).at(-1), ["system_submit", { t: "submit", submit: { page: "homes", act: { show: { home: alice.origin } } }, token: "three" }]);
   await says({ t: "close", token: "three", why: "replaced" });
   await says({ t: "page", showing: { token: "three", seq: 3, home: null }, page: list });
   await arms("three");

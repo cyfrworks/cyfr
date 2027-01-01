@@ -466,29 +466,74 @@ func TestNothingOfAVMGoesOnOnceItsEndBegan(t *testing.T) {
 	}
 }
 
+// agree waits until the guest and the keeper carried the same of each stream: the
+// stand-in counts what it wrote after the keeper may have read it.
+func (k *sleepKeeper) agree(t *testing.T, f *fakeVM) {
+	t.Helper()
+	m := k.machineOfAthanor(mine)
+	vmEventually(t, "the streams' two sides", func() bool {
+		r := &rester{}
+		k.s.mu.Lock()
+		r.streams = map[string]*vm.Conn{"": m.link.ctl.Conn()}
+		for _, sp := range m.sessions {
+			r.streams[sp.token] = sp.stream
+		}
+		k.s.mu.Unlock()
+		var guest []vm.Stream
+		f.mu.Lock()
+		for token, c := range f.streams {
+			guest = append(guest, vm.Stream{Token: token, In: c.in.Load(), Out: c.out.Load()})
+		}
+		f.mu.Unlock()
+		return r.agrees(guest) == nil
+	})
+}
+
 // A VM whose home becomes unknown as it goes to sleep does not go on where its
 // sleep is called off, however far that had come and however late its VMM is
 // killed: neither its processors, nor the programs its guest holds. One whose
-// sleep is called off before its disk was synced beneath them ends in order.
+// disk was synced beneath them is killed, and one whose sleep is called off
+// before that ends in order.
 func TestAVMThatGoesToSleepDoesNotGoOnOnceItsHomeIsUnknown(t *testing.T) {
-	for at, unsynced := range map[string]error{
-		"rest hold": nil, "rest streams": errors.New("they do not agree"), "rest stand": nil, "snapshot": nil,
+	for _, c := range []struct {
+		name, at string
+		// unsynced is what its guest refuses with there, and underWay says that a
+		// byte of it is still on its way to the keeper: its disk is not synced then.
+		unsynced error
+		underWay bool
+	}{
+		{name: "rest hold", at: "rest hold"},
+		{name: "rest hold with a byte under way", at: "rest hold", underWay: true},
+		{name: "rest streams", at: "rest streams", unsynced: errors.New("they do not agree")},
+		{name: "rest stand", at: "rest stand"},
+		{name: "snapshot", at: "snapshot"},
 	} {
 		for how, change := range unknowns {
-			t.Run(at+", "+how, func(t *testing.T) {
+			t.Run(c.name+", "+how, func(t *testing.T) {
 				k, folder := homedSleepKeeper(t)
 				f, _ := k.waits(t, mine)
+				synced := c.unsynced == nil && !c.underWay
 				var once sync.Once
 				f.set(func(f *fakeVM) {
 					f.killGate = make(chan struct{})
+					if synced {
+						// Its kill waits for no end that it was asked for.
+						f.onEnd = func() { <-f.done }
+					}
 					f.on = func(what string) error {
-						if what == at {
+						if what == c.at {
 							once.Do(func() {
+								k.agree(t, f)
+								if c.underWay {
+									f.mu.Lock()
+									f.streams[""].out.Add(1)
+									f.mu.Unlock()
+								}
 								change(t, folder)
 								k.s.endUnknown()
 								time.AfterFunc(300*time.Millisecond, func() { close(f.killGate) })
 							})
-							return unsynced
+							return c.unsynced
 						}
 						return nil
 					}
@@ -502,7 +547,10 @@ func TestAVMThatGoesToSleepDoesNotGoOnOnceItsHomeIsUnknown(t *testing.T) {
 						break
 					}
 				}
-				if how := f.HowEnded(); (how == vm.EndAcknowledged) != (unsynced != nil) {
+				if stood := slices.Contains(f.steps(), "rest stand"); stood != synced {
+					t.Errorf("its disk was synced: %t, by %q", stood, f.steps())
+				}
+				if how := f.HowEnded(); (how == vm.EndAcknowledged) == synced {
 					t.Errorf("it ended %s", how)
 				}
 				if strings.Contains(k.log.String(), "a person's VM sleeps") {

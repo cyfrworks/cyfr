@@ -85,7 +85,7 @@ On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs Docker if it is missing an
 - **In the [CYFR app](#the-cyfr-app), on any computer,** unless the private link is off. It begins with `cyfr://`. Sign in to the app, and paste it under **Add a CYFR**. It works from anywhere, so it is good for an hour.
 - **In a browser on the computer CYFR runs on.** It begins with `http://localhost:4000/setup#`. Open it there and press **Set up this CYFR**.
 
-Each of them is a key, and it works once: the first person to use it becomes the administrator of this CYFR. Until then, CYFR's addresses without it let nobody in. Your browser goes to the account pages at [cyfr.run](https://cyfr.run), where you sign in with your `@name` or get one. Its [terms](https://cyfr.run/legal/terms) and [privacy policy](https://cyfr.run/legal/privacy) are there to read first. A new `@name` comes with a passkey and a recovery code: keep the code somewhere safe, since it is the way back if you lose your passkeys. Then you are back in your CYFR, signed in as its administrator.
+Each of them is a key, and it works once: the first person to use it becomes the administrator of this CYFR. Until then, CYFR's addresses without it let nobody in. Your browser goes to the account pages at [cyfr.run](https://cyfr.run), where you sign in with your `@name` or get one. Its [terms](https://cyfr.run/legal/terms) and [privacy policy](https://cyfr.run/legal/privacy) are there to read first. A new `@name` comes with a passkey and a recovery code: keep the code on paper, apart from your computer and not in its bag. It is the way back if you lose your passkeys, and anyone who has it can open your account. Then you are back in your CYFR, signed in as its administrator.
 
 The link is shown once and kept nowhere. If you lost it, make a new one:
 
@@ -263,7 +263,7 @@ It sends no usage data and no crash reports, and it does not start with your com
 
 - **What stays after a removal** is what the app keeps for you, as in the table above, unless you tick **Delete the application data** on Windows. So does its cache, on a Mac in `~/Library/Caches/works.cyfr.prism` and on Linux in `~/.cache/works.cyfr.prism`. To delete all of it, delete these folders too, and remove the computer from [your devices](https://cyfr.run/account/devices).
 - **Giving the computer away?** First press **Sign out of this app** in **Settings → Security**. On the page that comes, press **Remove this account**. That deletes the app's key and the list of your CYFRs from it. Your passkey stays, in the browser or in the system. Sign the computer out of the Google or Apple account or the password manager that keeps it, or delete it there if it is only on this computer. Then remove the app, and remove the computer from [your devices](https://cyfr.run/account/devices).
-- **A lost or stolen computer:** [remove it](#if-a-computer-is-lost-or-stolen).
+- **A computer that is lost, or that somebody else had:** [what to do](#if-a-computer-is-lost-or-stolen).
 - **The screen lockers `swaylock` and `hyprlock`** do not tell the app that the screen is locked: changes can be approved behind them.
 
 ## Using CYFR
@@ -427,7 +427,7 @@ Choose a browser address once. When CYFR starts without an address it had, every
 
 **A domain.** Point the domain's DNS at the server and open ports 80 and 443. Caddy gets the certificate. `CYFR_HTTP_PORT` and `CYFR_HTTPS_PORT` in `.env` move the ports on this machine. A public certificate is still issued only if the domain's own ports 80 and 443 lead to them.
 
-**Your own proxy.** It runs on the same machine and forwards to `127.0.0.1:4001`, or to the address you give with `--publish`. Do not forward to CYFR's own port, `4000`: CYFR can take anyone it brings there for someone at its own computer. It has to pass on `Host`, `X-Forwarded-For`, `X-Forwarded-Proto` and the WebSocket upgrade. Without `X-Forwarded-Proto`, or with `127.0.0.1:4001` as the `Host`, which is what nginx sends unless told otherwise, CYFR serves nobody who comes through the proxy, and says so there and in `docker compose logs cyfrd`. If the scheme or the port in `Host` differs from what the browser uses, nobody can sign in: the CYFR app then names both addresses, and the log names the one CYFR was told. `--proxy-hops 1` means that CYFR trusts this one proxy to say who is calling. For nginx, `cyfr` prints the site with your address filled in and writes it to `nginx-site.conf` in CYFR's folder. It does not change nginx itself, and leaves that file alone once you have changed it. This is the site for `cyfr access browser proxy --domain cyfr.example.com:8443 --proxy-hops 1`:
+**Your own proxy.** It runs on the same machine and forwards to `127.0.0.1:4001`, or to the address you give with `--publish`. Do not forward to CYFR's own port, `4000`: CYFR can take anyone it brings there for someone at its own computer. It has to pass on `Host`, `X-Forwarded-For`, `X-Forwarded-Proto` and the WebSocket upgrade. Without `X-Forwarded-Proto`, or with `127.0.0.1:4001` as the `Host`, which is what nginx sends unless told otherwise, CYFR serves nobody who comes through the proxy, and says so there and in `docker compose logs cyfrd`. If the scheme or the port in `Host` differs from what the browser uses, nobody can sign in: the CYFR app then names both addresses, and the log names the one CYFR was told. `--proxy-hops 1` means that CYFR trusts this one proxy to say who is calling. For nginx, `cyfr` prints the site with your address filled in and writes it to `nginx-site.conf` in CYFR's folder. It does not change nginx itself, and leaves that file alone once you have changed it. Copy it into nginx's own folder, and put the paths of your own certificate and its key on the two `ssl_certificate` lines of the copy: nginx loads none of its sites while one names a file that is not there. Check with `nginx -t`, then reload nginx. This is the site for `cyfr access browser proxy --domain cyfr.example.com:8443 --proxy-hops 1`:
 
 ```nginx
 map $http_upgrade $connection_upgrade {
@@ -438,8 +438,9 @@ map $http_upgrade $connection_upgrade {
 server {
     listen 8443 ssl;
     server_name cyfr.example.com;
-    ssl_certificate     /etc/ssl/certs/cyfr.example.com.pem;
-    ssl_certificate_key /etc/ssl/private/cyfr.example.com.key;
+    # Put the paths of your own certificate and its key here.
+    ssl_certificate     /path/to/your/certificate.pem;
+    ssl_certificate_key /path/to/your/certificate.key;
 
     location / {
         proxy_pass http://127.0.0.1:4001;
@@ -456,12 +457,12 @@ server {
 }
 ```
 
-HAProxy passes on `Host` and the WebSocket upgrade by itself, but neither `X-Forwarded` header until you tell it to. This is its part for the same CYFR, in `haproxy.cfg`:
+HAProxy passes on `Host` and the WebSocket upgrade by itself, but neither `X-Forwarded` header until you tell it to. This is its part for the same CYFR, in `haproxy.cfg`, with the path of your own certificate after `crt`:
 
 ```haproxy
 frontend cyfr_https
     mode http
-    bind :8443 ssl crt /etc/ssl/private/cyfr.example.com.pem
+    bind :8443 ssl crt /path/to/your/certificate-and-key.pem
     option forwardfor
     http-request set-header X-Forwarded-Proto https
     default_backend cyfr
@@ -490,7 +491,24 @@ A new member signs in with their own `@name` and has an athanor of their own. A 
 
 ## If a computer is lost or stolen
 
-From another computer or phone, in this order. Steps 1 and 2 take effect at once, 3 and 4 usually within five minutes. To **Sign** takes a passkey where you are, or the CYFR app. Without either, go to *Not sure what it had* below.
+**You have it back, but somebody may have looked?** Remove nothing first: not the computer in a CYFR, and not its **Device** at cyfr.run.
+
+1. [Use your recovery code](https://cyfr.run/account/recover), press **Replace everything**, and again where it asks. It ends every passkey, device, recovery code and publishing key of your account.
+2. Save the new code, and **Add a passkey**.
+3. Sign in again on each of your computers. In the CYFR app, each CYFR says **Waiting to be let in**: confirm there once, with the new passkey.
+
+Then see *Was it unlocked?* below.
+
+A computer that you did remove first, in a CYFR or at cyfr.run, can't come back by itself over the private link. If it is your only one, an administrator of that CYFR has to help you in.
+
+**All you have is a new computer and your recovery code?** Nothing here needs a CYFR you are signed in to.
+
+1. [Use your recovery code](https://cyfr.run/account/recover), and **Add a passkey**. If the lost computer is signed in to your Google or Apple account, or to your password manager, sign it out there first: the new passkey would reach it too.
+2. On the same page, press **Remove** beside the old passkey and beside the lost computer's **Device**. That signs it out of each CYFR, usually within five minutes. If the code was with the computer, press **Replace everything** instead, save the new code, and add a passkey again.
+3. Open your CYFR. If it has an address for a browser, sign in there. If it has only the private link, ask an administrator for a link to [add a computer](#reaching-it-from-other-devices), get [the CYFR app](#the-cyfr-app), sign in, and paste the link. If you run that CYFR yourself, `cyfr access link expect <your name>` on its computer prints one.
+4. If you pressed **Replace everything**, remove the lost computer in **Settings → Security** as soon as you are in.
+
+**It is gone, and you have another computer or phone.** In this order. Steps 1 and 2 take effect at once, 3 and 4 usually within five minutes. To **Sign** takes a passkey where you are, or the CYFR app. If you have neither, do as with a new computer, above.
 
 1. **If it ran the CYFR app:** in each of your CYFRs, open **Settings → Security**. Under **Devices**, press **Remove** beside it. On the card that comes, note the **Code**, and press **Sign**.
 2. In **Settings → Security**, under **Where you are signed in**, press **Sign out everywhere else**, and **Sign**. If it is not there, no other browser is signed in. It does not remove a computer with the CYFR app: step 1 does.
@@ -501,7 +519,7 @@ From another computer or phone, in this order. Steps 1 and 2 take effect at once
 
 Browsers that used the old passkey have to sign in again. If a computer that you still have was removed with it, the app on that one says **Waiting to be let in**: confirm there with a passkey you have left.
 
-**Not sure what it had, or was your recovery code with it?** Do steps 1 and 2, and sign it out of the account that keeps your passkeys, as in step 4. Then [use your recovery code](https://cyfr.run/account/recover) and press **Replace everything**, and again where it asks. It ends every passkey, device, recovery code and publishing key of your account. Save the new code, **Add a passkey**, and sign in again.
+**It is gone, and you are not sure what it had, or your recovery code was with it?** On another computer, do steps 1 and 2, and sign it out of the account that keeps your passkeys, as in step 4. Then [use your recovery code](https://cyfr.run/account/recover) and press **Replace everything**, and again where it asks. It ends every passkey, device, recovery code and publishing key of your account. Save the new code, **Add a passkey**, and sign in again.
 
 **Was it unlocked?** Some things keep running after all this. Look through **Always allowed** in **Settings → Security**, the chats and scripts in **Settings → Chats**, unused invitations in **Settings → People**, and the schedules in **Automation**.
 

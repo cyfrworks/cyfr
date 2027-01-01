@@ -1281,9 +1281,9 @@ test("an administrator reads on the page of this CYFR which ways lead to it, and
     return [...part.classed("row").map((row) => row.textContent), ...part.tagged("p").map((said) => said.textContent)];
   };
   const changed = "To change this, run cyfr access on the computer CYFR runs on.";
-  assert.deepEqual(await reached({ app: true, browser: "https://cyfr.example" }), ["The CYFR app, by a private linkOnOnly members and people who were invited get through.", "A browser, at cyfr.exampleOnAnyone can open the page. Only members can sign in.", changed]);
-  assert.deepEqual(await reached({ app: true, network: "https://cyfr.tail.ts.net" }), ["The CYFR app, by a private linkOnOnly members and people who were invited get through.", "A browser, at cyfr.tail.ts.netOnOnly people in this CYFR’s Tailscale network can open the page.", changed]);
-  assert.deepEqual(await reached({ app: false }), ["The CYFR app, by a private linkOff", "A browser on another deviceOff", changed]);
+  assert.deepEqual(await reached({ app: true, browser: "https://cyfr.example" }), ["The CYFR app, by a private linkTurned onOpen to members and people who were invited.", "A browser, at cyfr.exampleTurned onOpen to anyone. Only members can sign in.", changed]);
+  assert.deepEqual(await reached({ app: true, network: "https://cyfr.tail.ts.net" }), ["The CYFR app, by a private linkTurned onOpen to members and people who were invited.", "A browser, at cyfr.tail.ts.netTurned onOpen to people in this CYFR’s Tailscale network.", changed]);
+  assert.deepEqual(await reached({ app: false }), ["The CYFR app, by a private linkTurned off", "A browser on another deviceTurned off", changed]);
   assert.deepEqual(await reached(undefined), ["Try again in a moment.", changed]);
   // Nothing on it changes a way: it has no key.
   const { ground: on } = await ground();
