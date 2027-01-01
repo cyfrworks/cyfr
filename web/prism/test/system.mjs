@@ -462,7 +462,7 @@ async function run(keep, pictures) {
   await says({ t: "card", showing: { token: "lost", seq: 5, home: alice }, card: { ...card, deadline: Date.now() + 90_000 }, own: true, again: true });
   await arms("lost");
   assert.deepEqual(await call(() => [...document.querySelectorAll("dialog[open] button")].map((made) => made.textContent)), ["Deny", "Allow once"], "one this app waits for is not set aside");
-  assert.match(await call(() => document.querySelector("dialog[open]").textContent), /this request changed since you signed.*for \d+ more seconds/);
+  assert.match(await call(() => document.querySelector("dialog[open]").textContent), /this request changed after you signed.*for \d+ more seconds/);
   await picture("card-again");
   await says({ t: "close", token: "lost", why: "expired" });
   await says({ t: "page", showing: { token: "over", seq: 5, home: alice }, page: { page: "notice", notice: "card", title: card.title, why: "expired" } });
@@ -655,7 +655,7 @@ async function run(keep, pictures) {
   assert.deepEqual((await asked()).at(-1), ["system_closed", { t: "closed", token: "form-secret" }]);
   step("a form that holds what was typed is closed by a second press, which it says");
 
-  await opens("pair", "takes a Chat bot token", { "vault.list": { entries: { more: false, entries: [{ ...credential, name: "Bot", kind: "chat" }] } } });
+  await opens("pair", "needs a Chat bot token", { "vault.list": { entries: { more: false, entries: [{ ...credential, name: "Bot", kind: "chat" }] } } });
   await opens("share", "One person", { "vault.list": { entries: { more: false, entries: [credential] } } });
   await opens("security", "Sign out of this app");
   const numbers = (await asked()).filter(([, { t, token }]) => t === "call" && token === "form-security").map(([, { id }]) => id);
