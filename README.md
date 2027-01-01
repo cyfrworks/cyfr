@@ -35,7 +35,7 @@ When a task becomes routine, it can become a small program that runs at once, in
 | **Reagent** | A small program CYFR runs for you in a sealed sandbox. It reaches only what its manifest declares, and CYFR asks you at each guarded call |
 | **Program** | A command of your own, such as a coding program, that runs in the same sandbox |
 | **Card** | The question CYFR asks you before something happens that you have not allowed yet |
-| **Prism** | The screen, in your browser |
+| **Prism** | The screen, in your browser or in the [CYFR app](#the-cyfr-app) |
 | **Locus** | The part that runs reagents, builds and programs, apart from everything else |
 
 ## Quick start
@@ -86,7 +86,7 @@ On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs Docker where it is missing
 http://localhost:4000/setup#<64 letters and digits>
 ```
 
-Open it in a browser on that computer and press **Set up this CYFR**. Your browser goes to the account pages at [cyfr.run](https://cyfr.run), where you sign in with your `@name` or get one. Its [terms](https://cyfr.run/legal/terms) and [privacy policy](https://cyfr.run/legal/privacy) are there to read first. A new `@name` comes with a passkey and a recovery code: keep the code somewhere safe, since it is the way back if you lose your passkeys. Then you are back in your CYFR as its first person and its administrator.
+Open it in a browser on that computer and press **Set up this CYFR**. (Or install the [CYFR app](#the-cyfr-app), sign in there, and paste the link under **Add a CYFR**.) Your browser goes to the account pages at [cyfr.run](https://cyfr.run), where you sign in with your `@name` or get one. Its [terms](https://cyfr.run/legal/terms) and [privacy policy](https://cyfr.run/legal/privacy) are there to read first. A new `@name` comes with a passkey and a recovery code: keep the code somewhere safe, since it is the way back if you lose your passkeys. Then you are back in your CYFR as its first person and its administrator.
 
 The link is told once and kept nowhere. If you lost it, make a new one:
 
@@ -126,9 +126,124 @@ Now write to Aqua in **Today**. The first time, a card asks whether the key may 
 
 For another provider's models—paid or free—create an OpenRouter account and add your OpenRouter API key in **Settings → Credentials** for `openrouter.ai`. Then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add one to your crew**), set **Thinks with** to **A model**, choose `r:local.openrouter` as the **Reagent** under **For a model: the reagent that asks it**, and fill in **Which model** (leaving either out is refused): enter your chosen paid model ID, or for OpenRouter's free tier pick a full model ID ending in `:free` from [OpenRouter's free models](https://openrouter.ai/models?max_price=0). To talk to a crew member, press **Begin a thread** and choose **With one of your crew**.
 
+## The CYFR app
+
+The CYFR app opens your CYFRs in a window of its own, in place of a browser. It does not run one: [set one up](#quick-start), or join somebody else's by their invitation.
+
+### Download it
+
+From the [release's page](https://github.com/cyfrworks/cyfr/releases), whose note says which systems it has the app for:
+
+| System | File |
+|---|---|
+| macOS 14 or later, on Apple silicon, not Intel | `CYFR-<version>-macos-arm64.dmg` |
+| Windows 10 or later | `CYFR-<version>-windows-x64.exe` |
+| Ubuntu 24.04 or later, Debian 13 or later | `CYFR-<version>-linux-amd64.deb` |
+| Fedora 40 or later | `CYFR-<version>-linux-amd64.rpm` |
+
+Windows and Linux on an Arm processor take the one with `arm64`. Anywhere else, on a phone too, open your CYFR in a browser. It needs no app.
+
+Before you install it, you can read [what it talks to and what it puts on your computer](#what-it-talks-to-and-what-it-puts-on-your-computer).
+
+### Check it and install it
+
+**On a Mac,** open it and drag CYFR to **Applications**. It is signed and notarised, and macOS checks that as you open it.
+
+**On Windows and Linux** it is not signed, so check first that it is CYFR's own and nobody has changed it. Download two more files beside it:
+
+- `checksums.txt` shows whether your download is whole. By itself it does not show whose it is.
+- `checksums.txt.sigstore.json` is the signature of that list. It shows that CYFR's own release made the list.
+
+`cosign` checks the signature. Get it:
+
+| System | How |
+|---|---|
+| Windows | `winget install Sigstore.Cosign --rename cosign`, then open a new PowerShell |
+| Ubuntu 26.04, Debian 13 | `sudo apt install cosign` |
+| Any other | [Sigstore's page](https://docs.sigstore.dev/cosign/system_config/installation/) |
+
+Then run these lines, with your release in the second. On Windows, in PowerShell:
+
+```powershell
+cd ~\Downloads
+$Release = "0.5.0"
+cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json `
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com `
+  --certificate-identity "https://github.com/cyfrworks/cyfr/.github/workflows/release.yml@refs/tags/$Release"; `
+if ($?) { foreach ($File in Get-Item CYFR-$Release-windows-*.exe) {
+  $Known = Select-String checksums.txt -Pattern (Get-FileHash $File).Hash -Quiet
+  "$($File.Name): $(if ($Known) { 'OK' } else { 'NOT CYFR''S' })" } }
+```
+
+On Linux:
+
+```bash
+cd ~/Downloads
+RELEASE=0.5.0
+cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity "https://github.com/cyfrworks/cyfr/.github/workflows/release.yml@refs/tags/$RELEASE" &&
+sha256sum --check --ignore-missing checksums.txt
+```
+
+It is CYFR's if it says `Verified OK`, and then the name of your file and `OK`. Then install it:
+
+- **Ubuntu:** open it, and press **Install** twice. App Center says of every package from a file "Unknown publisher", "Potentially unsafe", and that it "may threaten your system and personal data".
+- **Debian,** or Ubuntu's terminal: `sudo apt install ~/Downloads/CYFR-*.deb`
+- **Fedora:** `sudo dnf install ~/Downloads/CYFR-*.rpm`
+- **Windows:** open it. It says "Windows protected your PC": press **More info** and **Run anyway**. Where there is no **Run anyway**, leave the protection on and use CYFR in your browser.
+
+### Sign in
+
+1. Open CYFR and press **Sign in**. Your browser opens at [cyfr.run](https://cyfr.run). If you have no account there yet, press **Get your @name** first.
+2. Press **They match** there only if the app shows the same name and code. Then use your passkey.
+3. Back in the app, press **This is me**.
+4. Under **Add a CYFR**, paste its address, its setup link or an invitation. A CYFR on this computer is at `http://localhost:4000`. One elsewhere needs [an address](#reaching-it-from-other-devices) that begins with `https://`.
+
+**On Linux** the app needs your desktop's keyring to sign you in, and polkit, by which the system asks for your password, to approve a change. Where one is missing it says so, and your browser is the way.
+
+### Update it
+
+The app asks when a newer release is there. Press **Update**. On macOS and Windows it starts again as the new one. On Linux it checks the new package and shows the command that installs it.
+
+Keep the app and your CYFR at the same release. If it cannot open your CYFR, it says which one to update.
+
+### Remove it
+
+- **macOS:** drag CYFR from **Applications** to the Trash.
+- **Windows:** **Settings → Apps → Installed apps**.
+- **Linux:** in a terminal, `sudo apt remove cyfr`, or `sudo dnf remove cyfr`. Ubuntu's App Center does not list the app under **Installed apps**.
+
+### What it talks to, and what it puts on your computer
+
+The app connects to three places:
+
+- **[cyfr.run](https://cyfr.run)**, as you sign in, each time it starts, and when a CYFR no longer lets it in, to see that this computer is still on your account.
+- **The CYFRs in your list**, each at its own address.
+- **GitHub**, as it starts and once a day, to see whether there is a newer release. It says only that it is CYFR, and nothing of you. An update comes from there too.
+
+It sends no usage data and no crash reports, and it does not start with your computer.
+
+| System | It installs | It keeps for you |
+|---|---|---|
+| macOS | `CYFR.app`, where you drag it | `~/Library/Application Support/run.cyfr.app`, with its key, which only this Mac can open |
+| Windows | `%LOCALAPPDATA%\CYFR`, shortcuts in the start menu and on the desktop, and its entries in your part of the registry. It needs no administrator. Where WebView2 is missing, it installs that from Microsoft | `%LOCALAPPDATA%\run.cyfr.app`, with its key, sealed by the computer's TPM chip if it has one |
+| Linux | `/usr/bin/prism`, an entry in the menu, and `/usr/share/polkit-1/actions/run.cyfr.app.policy`. On Ubuntu and Debian also `/etc/apparmor.d/run.cyfr.app` | `~/.local/share/run.cyfr.app`, and its key in your keyring, as "CYFR: the key of this device" |
+
+- **Links that begin with `run.cyfr.app:`** open the app. By them your browser brings you back to it, as after a sign-in.
+- **The rule for polkit** lets the app have the system ask for your password before a change is approved. It gives the app no rights over the computer.
+- **The AppArmor profile** lets the app put its pages in a sandbox, which Ubuntu does not allow without one.
+
+### What only some need
+
+- **What stays after a removal** is what the app keeps for you, as in the table above, unless you tick **Delete the application data** on Windows. So does its cache, on a Mac in `~/Library/Caches/run.cyfr.app` and on Linux in `~/.cache/run.cyfr.app`. To be rid of it all, delete it, and remove the computer from [your devices](https://cyfr.run/account/devices).
+- **Giving the computer away?** First press **Sign out of this app** under **Security**, then **Forget this account**. That takes the app's key and the list of your CYFRs off it. Your passkey stays, in the browser or in the system. Sign the computer out of the Google or Apple account or the password manager that keeps it, or delete it there if it is on this computer alone. Then remove the app, and remove the computer from [your devices](https://cyfr.run/account/devices).
+- **A lost or stolen computer:** [shut it out](#if-a-computer-is-lost-or-stolen).
+- **The screen lockers `swaylock` and `hyprlock`** do not tell the app that the screen is locked: changes can be approved behind them.
+
 ## In Prism
 
-Prism is one page at CYFR's address. The strip on its left holds your threads, and under them the pages.
+Prism is one page at CYFR's address, with your threads and the pages below.
 
 **Threads**
 
@@ -147,7 +262,7 @@ Prism is one page at CYFR's address. The strip on its left holds your threads, a
 - **Settings** holds how Prism looks, credentials, shares, paired chats, devices, your Aqua with its crew, memory and notes, tool servers, registries and usage. An administrator also has **People** and the limits of this CYFR.
 - **?** beside a page's title says what to do there first.
 
-**Cards.** CYFR asks on a card before a run reaches a new host, uses a credential, touches a file, or does what its reagent says needs a yes. You answer no, once, or always. Always is for that reagent and what the card names, in each version you choose that is from the same maker. What has the same name from another registry, or by another key, is another reagent, and asks anew. If you go back to an older version, a later one asks for everything again until you choose it once more. A card waits five minutes for you, and says until when. If you don't answer in time, that is no yes and no no: what it asked about isn't done, and whoever asked is told that nobody answered. Your Aqua then says what is left undone, and you can ask it again when you are back. A run's own time stands still while it waits for you. **Later** sets a card aside without answering it: the bar at the top counts what waits, and pressing the count asks again. Its five minutes go on. A card you sign for something you have just asked for in that tab has no Later: **Cancel** takes you back to where you asked. **Security**, in the bar at the top, lists what you answered for good, and takes it back. It also shows where you are signed in, and signs another browser or computer out. The passkey there can sign in again until you remove it at your account pages. A run that nobody watches, from a schedule or a webhook, stops at a question it has no answer for, and leaves its card for you, which waits until you look. That run is over as it leaves the card, so there is nothing to allow once: what you always allow there holds from the next one on.
+**Cards.** CYFR asks on a card before a run reaches a new host, uses a credential, touches a file, or does what its reagent says needs a yes. You answer no, once, or always. Always is for that reagent and what the card names, in each version you choose that is from the same maker. What has the same name from another registry, or by another key, is another reagent, and asks anew. If you go back to an older version, a later one asks for everything again until you choose it once more. A card waits five minutes for you, and says until when. If you don't answer in time, that is no yes and no no: what it asked about isn't done, and whoever asked is told that nobody answered. Your Aqua then says what is left undone, and you can ask it again when you are back. A run's own time stands still while it waits for you. **Later** sets a card aside without answering it. A count says how many cards are waiting, and pressing it asks again. Its five minutes go on. A card you sign for something you have just asked for in that tab has no Later: **Cancel** takes you back to where you asked. **Security** lists what you answered for good, and takes it back. It also shows where you are signed in, signs another browser out, and removes a paired computer. A passkey there can sign in again until you remove it at your account pages. A run that nobody watches, from a schedule or a webhook, stops at a question it has no answer for, and leaves its card for you, which waits until you look. That run is over as it leaves the card, so there is nothing to allow once: what you always allow there holds from the next one on.
 
 **Credentials.** You type a secret into CYFR's own form, with the hosts it may be sent to and the one place in a request where it goes. It is sealed in your browser and opened only by the part of CYFR that keeps the keys. Nobody can read it back. You can share the use of one with a person, a thread or everyone here. They can use it, and read that it is yours, what you call it, what kind it is and the hosts it goes to, also when you change them. They never see what it holds.
 
@@ -247,7 +362,7 @@ Choose the address once. Another address signs every browser out. Accounts and p
 
 **A domain.** Point the domain's DNS at the server and open ports 80 and 443. Caddy gets the certificate. `CYFR_HTTP_PORT` and `CYFR_HTTPS_PORT` in `.env` move the ports on this machine. A public certificate is still issued only where the domain's own 80 and 443 reach them.
 
-**Your own proxy.** It runs on the same machine and forwards to `127.0.0.1:4001`, or where `--publish` says. It passes on `Host`, `X-Forwarded-For`, `X-Forwarded-Proto` and the WebSocket upgrade. Without `X-Forwarded-Proto` the desktop app cannot sign in, and where that or the port in `Host` is another than the browser has, nobody can: the app then names both addresses, and `docker compose logs cyfrd` the one CYFR was told. `--proxy-hops 1` says that CYFR believes this one proxy about who is calling. For nginx, `cyfr` prints the site with your address filled in and writes it to `nginx-site.conf` in CYFR's folder. It changes nothing of nginx. This is the site for `cyfr access browser proxy --domain cyfr.example.com:8443 --proxy-hops 1`:
+**Your own proxy.** It runs on the same machine and forwards to `127.0.0.1:4001`, or where `--publish` says. It passes on `Host`, `X-Forwarded-For`, `X-Forwarded-Proto` and the WebSocket upgrade. Without `X-Forwarded-Proto` the CYFR app cannot sign in, and where that or the port in `Host` is another than the browser has, nobody can: the app then names both addresses, and `docker compose logs cyfrd` the one CYFR was told. `--proxy-hops 1` says that CYFR believes this one proxy about who is calling. For nginx, `cyfr` prints the site with your address filled in and writes it to `nginx-site.conf` in CYFR's folder. It changes nothing of nginx. This is the site for `cyfr access browser proxy --domain cyfr.example.com:8443 --proxy-hops 1`:
 
 ```nginx
 map $http_upgrade $connection_upgrade {
@@ -276,11 +391,11 @@ server {
 }
 ```
 
-**The link.** CYFR has a tunnel for an app of its own, which no release ships yet, and it is off. `cyfr access link on` turns it on and prints its link, which begins with `cyfr://` and which no browser opens. While it is on, its service asks `tailcat.dev` for Tailscale's relays and keeps a connection to one of them. `cyfr access link off` turns it off.
+**The link.** CYFR has a tunnel that nothing uses yet, the CYFR app included, and it is off. `cyfr access link on` turns it on and prints its link, which begins with `cyfr://` and which no browser opens. While it is on, its service asks `tailcat.dev` for Tailscale's relays and keeps a connection to one of them. `cyfr access link off` turns it off.
 
 ## Letting people in
 
-An administrator invites someone from **Security**, in the bar at the top: **Invite someone**, with a word for who it is for. It makes one link, shown once.
+An administrator invites someone from **Security**: **Invite someone**, with a word for who it is for. It makes one link, shown once.
 
 - One person can join with this link; someone already admitted or separately allowed signs in without using it up. The word you typed is a note for you and holds nobody to it, so send the link privately to that person alone.
 - It works once, and for 7 days.
@@ -288,6 +403,27 @@ An administrator invites someone from **Security**, in the bar at the top: **Inv
 - **Settings → People** lists the invitations nobody has used, and takes one back. When whoever gave it stops being an administrator, or CYFR is restored from a snapshot, it opens nothing.
 
 The newcomer signs in with their own `@name` and has an athanor of their own. A sign-in lasts 14 days. **Settings → People** also makes someone an administrator, removes them, and lets back in whoever was removed. Removing someone signs them out everywhere, takes them out of every shared thread, closes their one-to-one threads for both, stops their schedules and shares, and ends for good what others shared with them by name. What they kept stays sealed until they are let back in, and can be erased, unread, after 30 days. A CYFR always keeps one administrator.
+
+## If a computer is lost or stolen
+
+From another computer or phone, in this order. Steps 1 and 2 count at once, 3 and 4 usually within five minutes.
+
+1. **If it ran the CYFR app:** in each of your CYFRs, press **Security**. Under **Devices**, press **Remove** beside it. Note the first four characters after `sha256:`, and press **Sign**.
+2. In **Security**, under **Where you are signed in**, press **Sign out** wherever it is offered, but not beside *this browser*. A computer that is still paired has no **Sign out**: step 1 is what shuts it out.
+3. **If it ran the CYFR app:** at [cyfr.run/account/devices](https://cyfr.run/account/devices), press **Remove** beside the **Device** that begins with those four. If you missed them, go by the date it was added, or remove each **Device** you are unsure of.
+4. **If it had a passkey of yours:**
+   - Cut it off from your Google or Apple account, or whatever password manager keeps your passkeys. Otherwise your next one reaches it too. Leave the old passkey there until the end, or you may lock yourself out.
+   - Press **Remove** beside the old one at [cyfr.run/account/devices](https://cyfr.run/account/devices). The one you are using has no **Remove**: **Add a passkey** on another device or a security key and open the page with that, or [use your recovery code](https://cyfr.run/account/recover) to add one and remove the old one.
+
+Browsers that used the old passkey sign in again. If a computer of your own was shut out with it, press **Let back in** beside that one, under **Security**.
+
+**Not sure what it had, or was your recovery code with it?** Do steps 1 and 2, and cut it off as in step 4. Then [use your recovery code](https://cyfr.run/account/recover) and press **Replace everything**, and again where it asks. It ends every passkey, device, recovery code and publishing key of your account. Save the new code, **Add a passkey**, and sign in again.
+
+**Was it unlocked?** Some things go on after all this. Look through **Answered for good** in **Security**, the chats and scripts in **Settings → Chats**, unused invitations in **Settings → People**, and the schedules in **Automation**.
+
+**Can you do none of this now?** An administrator can shut you out of the CYFR at once, and the thief with you: **Settings → People → Remove from this CYFR**. That stops your schedules, ends your shares and what others shared with you by name, and takes you out of shared threads. What you kept stays sealed until they let you back in.
+
+**Did your CYFR itself run on it?** Then whoever has it may have all that is in it. End its credentials where you got them.
 
 ## Running it
 
@@ -494,25 +630,13 @@ To restore one CYFR while the others go on, run `cyfr-hostd node bar <id or name
 
 ## Verifying releases
 
-The install script and `cyfr update` verify the cosign signature over the release's `checksums.txt`, made by the release workflow at that version's tag, then the download's SHA-256 against it. They refuse on any mismatch.
+The install script and `cyfr update` verify the cosign signature over the release's `checksums.txt`, made by the release workflow at that version's tag, then the download's SHA-256 against it, and refuse on any mismatch.
 
-To verify a download by hand:
-
-```bash
-VERSION=<version>                          # the release you downloaded
-FILE=cyfr_${VERSION}_linux_amd64.tar.gz    # the file, beside checksums.txt
-
-cosign verify-blob \
-  --bundle checksums.txt.sigstore.json \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity "https://github.com/cyfrworks/cyfr/.github/workflows/release.yml@refs/tags/$VERSION" \
-  checksums.txt &&
-awk -v f="$FILE" '$2 == f' checksums.txt | sha256sum --check --strict
-```
+By hand, the lines for [the app on Linux](#check-it-and-install-it) check whatever file of the release lies beside `checksums.txt`. On a Mac `cosign` comes by `brew install cosign`, and the last line is `shasum -a 256 --check --ignore-missing checksums.txt`.
 
 ### Verifying the browser kernel a CYFR serves
 
-1. Download `checksums.txt` and `checksums.txt.sigstore.json` from the release your CYFR runs. Set `VERSION` to that release tag and run the `cosign verify-blob` command above, ending at `checksums.txt`. Continue only if the signature verifies.
+1. Download `checksums.txt` and `checksums.txt.sigstore.json` from the release your CYFR runs. Set `RELEASE` to that release and run the `cosign verify-blob` command [for Linux](#check-it-and-install-it), without its last line. Continue only if the signature verifies.
 2. Fetch the first page of your CYFR and read its HTML as text. Copy the script's `/_k/<hash>.js` path from the page, then fetch that path from the same CYFR and save it as `prism-kernel.js`.
 3. Check the SHA-256 of the downloaded script against the verified release entry.
 
