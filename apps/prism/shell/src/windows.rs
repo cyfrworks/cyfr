@@ -793,7 +793,7 @@ pub(crate) fn is_pressed(press: Option<&str>) -> bool {
 /// Brings the app before its person, who pressed for it elsewhere: what the
 /// host asks, where it asks, and the application otherwise. No system is made
 /// to where nobody did.
-pub(crate) fn front(app: &AppHandle, press: Option<String>) {
+pub fn front(app: &AppHandle, press: Option<String>) {
     let app = app.clone();
     let _ = app.clone().run_on_main_thread(move || {
         let is_there = |label: &&str| *label == MAIN || press.is_some() || !waits(&app);
@@ -879,6 +879,12 @@ fn stands_alone(asking: &tauri::WebviewWindow) {
     if let Ok(window) = asking.hwnd() {
         prism_platform::stands_alone(window);
         let _ = asking.set_skip_taskbar(false);
+    }
+    // It went out of sight with the application's as that was put away, and no
+    // start would bring it back. It is put away itself from now.
+    #[cfg(not(target_os = "linux"))]
+    if let (Ok(false), Ok(false)) = (asking.is_visible(), asking.is_minimized()) {
+        let _ = asking.minimize();
     }
 }
 

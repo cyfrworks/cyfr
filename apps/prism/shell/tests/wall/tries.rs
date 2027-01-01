@@ -86,6 +86,10 @@ const TRIES: &[Try] = &[
         "what CYFR asks stays as the application's window goes",
         what_is_asked_stays,
     ),
+    (
+        "a start brings what CYFR asked as its windows were put away",
+        what_was_put_away_comes_back,
+    ),
     #[cfg(not(target_os = "linux"))]
     ("no day of a page's lies over what CYFR asks", no_day),
     #[cfg(windows)]
@@ -979,6 +983,27 @@ fn what_is_asked_stays(app: &AppHandle) {
     until("what is asked", || since(&application).len() == 1);
     sleep(NEVER);
     assert_eq!(since(&nothing).len(), 1);
+}
+
+/// The application's window was put away with what CYFR asks over it, and goes.
+fn what_was_put_away_comes_back(app: &AppHandle) {
+    let nothing = on_screen(id());
+    open(app, MAIN);
+    let application = on_screen(id());
+    open(app, SYSTEM);
+    let asks = since(&application);
+    there(app, |app| {
+        let main = app.get_webview_window(MAIN).expect("it is open");
+        main.minimize().expect("it is put away");
+    });
+    until("an empty screen", || since(&nothing).is_empty());
+    close(app, MAIN);
+    sleep(NEVER);
+    assert_eq!(since(&nothing), [""; 0], "nobody pressed for it");
+    // On Linux a start says by what it was pressed for.
+    let press = cfg!(target_os = "linux").then(|| "try_TIME0".to_owned());
+    windows::front(app, press);
+    until("what is asked", || since(&nothing) == asks);
 }
 
 #[cfg(windows)]
