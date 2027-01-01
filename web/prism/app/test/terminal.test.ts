@@ -88,6 +88,21 @@ test("of a longer menu the row that stands out now is read out, and not the one 
   }
 });
 
+test("what turns or runs down by itself is not read out, and what its person pressed for is", async () => {
+  const { writes, draws } = screen();
+  const next = async (text: string) => (await writes(text), draws().rows);
+  const [waits, turned, counted] = [await next("⠋ Waiting\r\nExpires in 14:59"), await next("\u001b[1;1H⠙"), await next("\u001b[2;1HExpires in 14:58")] as const;
+  assert.deepEqual([heard(waits, turned, false), heard(turned, counted, false)], ["", ""]);
+  assert.equal(heard(waits, turned, true), "⠙ Waiting");
+  assert.equal(heard(counted, await next("\u001b[3;1H123-456"), false), "123-456", "a code is no count of anything");
+});
+
+test("a letter carries no more marks than can be told apart", async () => {
+  const { writes, draws } = screen();
+  await writes(`a${"\u0301".repeat(50_000)}b`);
+  assert.equal(textOf(draws().rows[0] as Row), `a${"\u0301".repeat(7)}b`);
+});
+
 test("a program is told where its cursor is and how large its screen is, and nothing else, whatever it asks", async () => {
   const { writes, answered, draws } = screen({ columns: 40, rows: 10 });
   await writes(`ab\u001b[6n\u001b[?6n\u001b[18t`);
@@ -311,7 +326,7 @@ async function terminalOf(isNew = true, answers: (typed: string) => Promise<unkn
 
 test("what is pressed goes to the program as it is pressed, Tab and Escape too, and there is one way out that is said", async () => {
   const { field, typed, key, log, element, made } = await terminalOf();
-  made.focus();
+  made.comes();
   assert.equal(document.activeElement as unknown, field);
   for (const one of ["ArrowDown", "Tab", "Escape", "Enter"]) assert.equal(key(one), true, one);
   field.types("a");
@@ -395,6 +410,10 @@ test("a program that was running is shown with what it wrote before, and only wh
   writes("\u001b[6n");
   await moment(150);
   assert.deepEqual(typed, ["\u001b[1;18R"]);
+  // One that asks on and on is answered a few times, and takes no call of its person's for the rest.
+  writes("\u001b[6n".repeat(1_000));
+  await moment(300);
+  assert.equal(typed.join("").length, "\u001b[1;18R".length * 10);
   // No room is laid out here, so there is no size to tell of.
   assert.deepEqual(asked, []);
   made.end();
@@ -417,6 +436,13 @@ test("what changed on the screen is read out once it is still, and what its pers
   writes("x");
   await moment(450);
   assert.equal(said.textContent, "Code:");
+  // One that is never still is read out all the same, and not for what only turns on it.
+  writes("\r\nSigned in\r\n");
+  for (let nth = 0; nth < 34; nth++) {
+    writes(`\r${"⠋⠙⠹⠸"[nth % 4]} Loading`);
+    await moment(100);
+  }
+  assert.match(said.textContent, /^Signed in\n. Loading$/);
   made.end();
 });
 
@@ -449,7 +475,7 @@ test("a row is drawn once it is another, however many pieces a program writes, a
 
 test("a terminal that ended says so beneath its screen, which stays, and takes nothing any more", async () => {
   const { element, log, field, writes, typed, key, stream, overs, made } = await terminalOf();
-  made.focus();
+  made.comes();
   writes("done\r\n[It ended: all is well]");
   stream().item({ ended: { reason: "It ended with status 1." } }, "2");
   await moment(100);

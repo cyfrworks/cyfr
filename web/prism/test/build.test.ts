@@ -50,9 +50,9 @@ test("the application leads to the guide of the very release it is built as", as
   assert.ok(release && code.includes(`https://github.com/cyfrworks/cyfr/blob/${release}/README.md`), release);
 });
 
-test("the application has exactly the one pinned runtime package", async () => {
+test("the application has exactly the two pinned runtime packages", async () => {
   const { dependencies } = JSON.parse(await readFile(at("../package.json"), "utf8"));
-  assert.deepEqual(dependencies, { three: "0.188.0" });
+  assert.deepEqual(dependencies, { "@xterm/headless": "6.0.0", three: "0.188.0" });
 });
 
 test("only the application's native adapter reaches the desktop app's host", async () => {
@@ -150,7 +150,10 @@ test("the application is served in pieces: what a page reads as it opens is smal
   assert.deepEqual((app.files as string[]).filter((name) => !/^[A-Za-z0-9][A-Za-z0-9._-]*\.(?:js|css|html|json|woff2)$/.test(name)), []);
 });
 
-test("app/ builds no more with what draws 3D read at the start", () => assert.rejects(planted("app/src/main.ts", 'import { REVISION } from "three"; (globalThis as any).three = REVISION;'), /app\/ reads node_modules\/three at the start, in [\w-]+\.js/));
+test("app/ builds no more with what draws 3D read at the start, or what keeps the screen of a terminal", async () => {
+  await assert.rejects(planted("app/src/main.ts", 'import { REVISION } from "three"; (globalThis as any).three = REVISION;'), /app\/ reads node_modules\/three at the start, in [\w-]+\.js/);
+  await assert.rejects(planted("app/src/main.ts", 'import { Screen } from "./screen.ts"; (globalThis as any).screens = Screen;'), /app\/ reads node_modules\/@xterm\/headless at the start, in [\w-]+\.js/);
+});
 
 for (const [name, code] of [
   ["fetch", 'void fetch("https://evil.example");'],
@@ -211,8 +214,8 @@ describe("an application that bundles no module and no worker", () => {
   });
   after(() => Promise.all([...was].map(([path, text]) => writeFile(path, text))));
 
-  // What waits is what draws 3D, without the transcoder, and what the faces are drawn from.
-  test("the control: it builds", async () => assert.ok((await planted("app/src/main.ts", "")).app.waiting_gzip_bytes < 230_000));
+  // What waits is what draws 3D, without the transcoder, what the faces are drawn from, and what keeps the screen of a terminal.
+  test("the control: it builds", async () => assert.ok((await planted("app/src/main.ts", "")).app.waiting_gzip_bytes < 270_000));
 
   for (const [code, says] of [
     ['void WebAssembly.instantiate(new Uint8Array());', /app\/ names WebAssembly in app\/src\/[\w\/.-]+\.ts, and its inventory lists no module/],

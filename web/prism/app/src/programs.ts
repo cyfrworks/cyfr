@@ -561,7 +561,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       void list.again();
     });
     terminal.replaceChildren(el("h3", {}, program), shown.element, trouble, refused.element, el("div", { class: "acts" }, button("Stop watching", () => close()), ends));
-    shown.focus();
+    shown.comes();
     owes();
   }
   return part("Programs", list.element, starts, changing, terminal, add);

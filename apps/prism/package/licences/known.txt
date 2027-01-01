@@ -28,6 +28,7 @@
 5259d5f8c5c7bbf54fd5f4a76815164387ac3c9e85f194722f921eea9183b747  MIT  github.com/tailscale/go-winio
 59297c9b5a94399711ac407f5e4933d9d67725f3376f07eb5a53845f504c73b2  MIT  github.com/gaissmai/bart
 599844b3964f68853c28afc39dd31a5fa6ca26e249ae23e580c0769a423b00f7  MIT  github.com/mdlayher/netlink
+5a5265b2604742d7e3a1a1e131e7040d8d50fbc7daa7e651930751c5a70473b1  MIT  @xterm/headless
 5ad7bab211d66a43e80068ea43c2f5748ba83e113dbf19a97108ef6baa5c9ba0  MIT  memchr
 5e1365690f99392dcac6f5e3d1400046877c468a7e0ee9e045e842032c01bda5  MIT  github.com/tailscale/certstore
 5e28e06b32d38615779147b509d636c1d109b17791682bc588e489f9dd3dfb3b  Apache-2.0  Rust's standard library
@@ -49,6 +50,7 @@
 a3f1dd74781714a10ef7ce1eb238142904a7a3cec0a84f9acba5aa29d3f14ecf  BSD-2-Clause  github.com/pkg/sftp
 a52116210c3fc96d41f4043db6803b89928eefd7fac9350413ea044e33db373f  Apache-2.0,MIT,BSD-3-Clause  gvisor.dev/gvisor
 a9e50e298716a417786e7a794ef6828cd544e2ea163b82000d8f60d55ed6abe7  OFL-1.1  Nunito
+ac71d3cd86b969b30d13328408a0f0d1e8fe7436c6912cf71f64f2c0797bb3a2  MIT  Visual Studio Code, in @xterm/headless
 ada143926c1c6f045de90c051d516ca955179dc69377803cf06e5e150f8413f7  BSD-3-Clause  Go
 b3d2af6c5049aa402bec57f764b67d510667ac0de02f8050d6868201af58b0f3  ISC  github.com/coder/websocket
 b97730586360142aaace5b2886045b6a20d920beb83e4f42eb44a42f1239822d  MIT  object

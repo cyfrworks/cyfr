@@ -26,8 +26,9 @@ const MOST = 1_000;
 const SETTLES_MS = 200;
 /** The least between one drawing and the next: a program that writes without an end leaves the page its turns. */
 const DRAWS_MS = 40;
-/** How long a screen has to keep still before what changed on it is read out, and the most of it that is. */
+/** How long a screen has to keep still before what changed on it is read out, after how long that is though it does not, and the most of it that is. */
 const HEARD_MS = 250;
+const HEARD_LATEST_MS = 3_000;
 const HEARD_MOST = 600;
 /** How long nothing comes before what a program writes is taken to be of now: a home says first what it holds of before. */
 const OF_NOW_MS = 300;
@@ -36,6 +37,8 @@ const OF_NOW_MS = 300;
  * it a few. What is typed while one is under way goes with the next, and the more of them went, the more waits for one.
  */
 const CALLS = { burst: 40, a_second: 1, apart_ms: 30, slower_ms: 1_000 };
+/** How often a program is answered: one that asks without an end takes nothing of its person's from them. */
+const ANSWERS = { burst: 10, a_second: 0.2 };
 /** The most letters that one call types, which are 65,536 bytes at most, and that wait to be typed. */
 const PIECE = 16_000;
 const MOST_TYPED = 1_000_000;
@@ -70,7 +73,7 @@ export interface Terminal {
   /** What is scrolled and looked at of it. */
   log: HTMLElement;
   /** Brings it into view, and gives it the keyboard. */
-  focus(): void;
+  comes(): void;
   /** Whether its session is over. */
   readonly isOver: boolean;
   end(): void;
@@ -101,8 +104,8 @@ export function sizeIn(place: HTMLElement): Size {
 /** Everything that tells one drawn row from another. */
 const keyOf = ({ pieces, joins }: Row): string => JSON.stringify([joins, pieces.map(({ text, as }) => [text, as])]);
 const wordsOf = ({ pieces }: Row): string => pieces.map(({ text }) => text).join("");
-/** What is said in a row, without what only marks it. */
-const saidIn = (row: Row): string => wordsOf(row).replace(/[^\p{L}\p{N}]/gu, "");
+/** The letters of a row, without what marks it or counts in it. */
+const lettersOf = (row: Row): string => wordsOf(row).replace(/\P{L}/gu, "");
 
 /** How much a row stands out: by how much of it is muted, as it is or a colour, and by the letters that are strong or on a ground of their own. */
 function standsOut({ pieces }: Row): number {
@@ -117,14 +120,17 @@ function standsOut({ pieces }: Row): number {
 
 /**
  * What is read out of a screen that `was` and `is` now: each row that says something new. Where a menu only marks another of
- * its rows, that is the one which stands out now, and not the one that did.
+ * its rows, that is the one which stands out now, and not the one that did. One row alone that is marked otherwise, or counts
+ * on, says something only where its person `pressed` a key for it: else it is something that turns or runs down.
  */
-export function heard(was: Row[], is: Row[]): string {
+export function heard(was: Row[], is: Row[], pressed = true): string {
   const changed = is.flatMap((row, nth) => {
     const before = was[nth];
-    return saidIn(row) === "" || (before && keyOf(before) === keyOf(row)) ? [] : [{ nth, row, isMark: before !== undefined && saidIn(before) === saidIn(row) }];
+    const isSame = before !== undefined && keyOf(before) === keyOf(row);
+    return isSame || !/[\p{L}\p{N}]/u.test(wordsOf(row)) ? [] : [{ nth, row, isMark: before !== undefined && lettersOf(row) !== "" && lettersOf(before) === lettersOf(row) }];
   });
-  const most = Math.max(...changed.filter(({ isMark }) => isMark).map(({ row }) => standsOut(row)));
+  const marks = changed.filter(({ isMark }) => isMark).map(({ row }) => standsOut(row));
+  const most = marks.length === 1 && !pressed ? Infinity : Math.max(...marks);
   let [text, last] = ["", -1];
   for (const { nth, row, isMark } of changed) {
     // Where nothing tells which of them is marked, each is said.
@@ -133,7 +139,7 @@ export function heard(was: Row[], is: Row[]): string {
     text += `${text === "" ? "" : row.joins && nth === last + 1 ? "" : "\n"}${wordsOf(row).replace(/\s+/g, " ").trim()}`;
     last = nth;
   }
-  return text.slice(0, HEARD_MOST);
+  return text.slice(-HEARD_MOST);
 }
 
 /** Lines that are pasted, as a terminal is typed them: nothing in them says anything to it but where one ends. */
@@ -242,16 +248,18 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
   let latest: Row[] = [];
   let hearing: ReturnType<typeof setTimeout> | undefined;
   let typedAt = -Infinity;
+  /** Since when something is there that was not read out. */
+  let unheard: number | undefined;
   /** Its rows are broken elsewhere since it has another size, and say nothing new. */
   let isResized = false;
   /** Reads out what changed since it did so last. */
   function speaks(): void {
     clearTimeout(hearing);
-    hearing = undefined;
+    [hearing, unheard] = [undefined, undefined];
     // What they type themselves is said by the program that reads the page to them.
     const isTyped = performance.now() - typedAt < 2 * HEARD_MS;
     const before = isTyped ? known.map((row, nth) => (wordsOf(row).trim() !== "" && wordsOf(latest[nth] ?? row).startsWith(wordsOf(row).trimEnd()) ? (latest[nth] ?? row) : row)) : known;
-    const text = isLive ? heard(before, latest) : "";
+    const text = isLive ? heard(before, latest, performance.now() - typedAt < HEARD_LATEST_MS) : "";
     known = latest;
     if (text !== "") said.replaceChildren(el("span", {}, text));
   }
@@ -262,7 +270,8 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
     if (isResized) known = latest;
     isResized = false;
     clearTimeout(hearing);
-    hearing = setTimeout(speaks, HEARD_MS);
+    unheard ??= performance.now();
+    hearing = setTimeout(speaks, Math.max(0, Math.min(HEARD_MS, unheard + HEARD_LATEST_MS - performance.now())));
   }
 
   // ── what is typed ───────────────────────────────────────────
@@ -272,6 +281,7 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
   let waits = "";
   let isSending = false;
   let calls = { left: CALLS.burst, at: performance.now() };
+  let answered = { left: ANSWERS.burst, at: performance.now() };
   /** How long the next call waits. */
   function rests(): number {
     const at = performance.now();
@@ -305,7 +315,10 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
   }
   /** What the program is answered. What it asked before anybody looked was answered then, or by nobody. */
   function answers(text: string): void {
-    if (!isLive || !isTheirs || isOver) return;
+    const at = performance.now();
+    answered = { left: Math.min(ANSWERS.burst, answered.left + ((at - answered.at) / 1_000) * ANSWERS.a_second), at };
+    if (!isLive || !isTheirs || isOver || answered.left < 1) return;
+    answered.left -= 1;
     waits += text;
     void sends();
   }
@@ -486,7 +499,7 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
   return {
     element,
     log,
-    focus() {
+    comes() {
       element.scrollIntoView({ block: "nearest" });
       focuses(field, { preventScroll: true });
     },

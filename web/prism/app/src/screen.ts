@@ -84,6 +84,9 @@ function isMarked(cell: IBufferCell): boolean {
 
 /** What turns the letters around it, which would show a row otherwise than the program wrote it. */
 const TURNS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+/** The most marks that one letter carries, as far as it is drawn: a program may put any number on it. */
+const MARKS = 8;
+const marked = (letter: string) => (letter.length > MARKS ? [...letter].slice(0, MARKS).join("") : letter);
 /** What every face for programs has as wide as any letter of it. Whatever else there is may be drawn by another face, and is held to its place. */
 const isEven = (text: string) => /^[\u0020-\u007e\u00a0-\u00ff\u2500-\u259f]$/.test(text);
 
@@ -115,7 +118,7 @@ function rowOf(line: IBufferLine, size: number, goesOn: boolean, caret: number |
     if (width === 0) continue;
     const isCaret = caret === at || (width === 2 && caret === at + 1);
     // What is there and not to be seen is no text here either: whoever copies the row has what they saw.
-    const text = (cell.isInvisible() ? "" : cell.getChars().replace(TURNS, "")) || " ".repeat(width);
+    const text = (cell.isInvisible() ? "" : marked(cell.getChars().replace(TURNS, ""))) || " ".repeat(width);
     const own = isEven(text) ? "" : width === 2 ? "wide" : "narrow";
     const as = [looks(cell, isCaret), own].filter(Boolean).join(" ");
     const last = pieces.at(-1);
