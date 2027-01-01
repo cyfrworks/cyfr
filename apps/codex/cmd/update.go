@@ -3003,8 +3003,9 @@ func (u *updater) releasesCaddyfile() folderFile {
 
 // switchCaddyfile puts the release's Caddyfile in the place of the person's, or
 // where there was none, whole or not at all: what is there must still be what the
-// plan read and the snapshot holds (replace). That it is in place is noted
-// (placed), and written down where there was none (writeLaid).
+// plan read and the snapshot holds (replace). That it is in place, or may be, is
+// noted (placed), and written down where there was none (writeLaid), so that a
+// restore of the snapshot knows it for the update's.
 func (u *updater) switchCaddyfile() error {
 	changed := fmt.Errorf("Caddyfile changed while cyfr update ran; the backup is %s", u.snapshot)
 	if now, err := u.caddy.read(); err != nil || !u.caddy.same(now) {
@@ -3014,8 +3015,8 @@ func (u *updater) switchCaddyfile() error {
 	if u.placed, err = u.releasesCaddyfile().replace(u.caddy); errors.Is(err, errAnother) {
 		return changed
 	}
-	if err == nil && u.placed != nil && u.caddy.gone {
-		err = writeLaid(u.snapshot, u.placed.left)
+	if u.placed != nil && u.caddy.gone {
+		err = errors.Join(err, writeLaid(u.snapshot, u.placed.left))
 	}
 	if err != nil || u.placed == nil {
 		return err
@@ -3029,15 +3030,15 @@ func (u *updater) switchCaddyfile() error {
 }
 
 // putCaddyfileBack puts back what the switch replaced, while what is there is as
-// the switch left it. One that somebody changed since stays, and is said; one that
-// cannot be checked stays too, and is the error.
+// the switch left it, or is that already. One that somebody changed since stays, and
+// is said; one that cannot be checked stays too, and is the error.
 func (u *updater) putCaddyfileBack() error {
 	if u.placed == nil {
 		return nil
 	}
 	undone := false
 	now, err := u.caddy.read()
-	if err == nil && u.placed.left.same(now) {
+	if err == nil && (u.placed.left.same(now) || u.caddy.same(now)) {
 		if u.caddy.gone {
 			err = dropLaid(u.snapshot)
 		}

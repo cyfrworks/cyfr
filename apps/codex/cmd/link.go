@@ -738,7 +738,10 @@ func editLink(ctx context.Context, edit linkEdit, yes bool, again string, out io
 	case started != nil && !errors.As(started, &local):
 		// The computers were told already, and no later command knows which.
 		if says != "" {
-			fmt.Fprintln(out, says+"\nThe new link leads to CYFR once CYFR runs."+unsure)
+			says += "\nThe new link leads to CYFR once CYFR runs."
+		}
+		if now := strings.TrimPrefix(says+unsure, "\n"); now != "" {
+			fmt.Fprintln(out, now)
 		}
 		return fmt.Errorf("CYFR has its new %s in .env, but it did not start again (%v). `cyfr up` starts it with the new one.", edit.what, started)
 	}
