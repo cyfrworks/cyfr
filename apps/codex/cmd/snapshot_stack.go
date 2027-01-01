@@ -482,7 +482,7 @@ func (u *updater) readFolder(dir, part, folder, what string) error {
 	case i < 0:
 		return nil
 	case near[i].kind != 'd':
-		return fmt.Errorf("%s %s is not a directory", what, folder)
+		return fmt.Errorf("%s %s is not a folder", what, folder)
 	}
 	root, err := os.OpenRoot(filepath.Join(dir, part))
 	if err != nil {

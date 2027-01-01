@@ -19,7 +19,7 @@ var (
 THE FIRST START
 It puts the release's files in the folder, each of them verified, and writes .env with new keys. At a terminal it turns on the private link, by which the CYFR app reaches your CYFR from anywhere, and asks how you want to open CYFR in a browser on your other devices. Without a terminal it asks nothing and turns nothing on: CYFR is reached from this computer only. 'cyfr access' asks again at any time.
 
-Then it pulls the images, starts CYFR and prints the setup link, which opens once in your browser and makes you the administrator. Over SSH it also prints the ssh command that brings the link to your own computer. With the private link on, it prints a second link, for the CYFR app on any computer, good for an hour. The links are shown once and not saved; 'cyfr setup-link' makes new ones.
+Then it pulls the images, starts CYFR and prints the setup link. Open it in your browser on this computer to become the administrator. It works until it is used. Over SSH it also prints the ssh command that brings the link to your own computer. With the private link on, it prints a second link, for the CYFR app on any computer, good for an hour. The links are shown once and not saved; 'cyfr setup-link' makes new ones.
 
 One computer holds one CYFR. If Docker already has one from another folder, cyfr up names that folder and writes nothing.
 
@@ -63,7 +63,7 @@ WHAT IT DOES
 It stops CYFR, restores every part and starts CYFR again; with --no-start, CYFR stays stopped. If it refuses, nothing in the folder has changed. If it fails or is interrupted after it began to replace, CYFR cannot start until you run the same 'cyfr restore <backup>' again, which starts from the beginning.
 
 AFTERWARDS
-The people of the backup are back with everything of theirs, and everyone is signed out. Shared items and Always allow answers are gone. Each device waits until its owner confirms it with their passkey. Credentials, connected chats, API keys, schedules, webhooks and feeds are suspended until each person presses Use again for their own, under Settings → Security. Someone you removed after the backup was made can sign in again until an administrator removes them again.
+The people of the backup are back with everything of theirs, and everyone is signed out. Shared credentials and Always allow answers are gone. Each device waits until its owner confirms it with their passkey. Credentials, connected chats, API keys, schedules, webhooks and feeds are suspended until each person presses Use again for their own, under Settings → Security. Someone you removed after the backup was made can sign in again until an administrator removes them again.
 
 The private link stays as it is now if you made a new one with 'cyfr access link rotate' after the backup.
 

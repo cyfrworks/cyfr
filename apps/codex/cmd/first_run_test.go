@@ -273,7 +273,7 @@ func TestAFirstRunWithoutDockerSaysCYFRNeedsIt(t *testing.T) {
 			"Run `cyfr up --no-pull` at a terminal, which runs this as root itself, or run it as root first:\n  sudo sh -c 'systemctl enable --now docker'"},
 		{"installed, outside the group, another Linux", []string{"up", "--no-pull"}, true, false, func(s *standIn) {
 			s.refused = "permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock"
-		}, "CYFR needs Docker on this machine: Docker does not answer this account: this user may not use the Docker daemon. Nothing was written"},
+		}, "CYFR needs Docker on this machine: Docker does not answer this account: this user has no permission to use the Docker daemon. Nothing was written"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			useFakeEngine(t)

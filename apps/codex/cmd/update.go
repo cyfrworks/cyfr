@@ -3292,7 +3292,7 @@ func (u *updater) restartOld(reason error) error {
 		if unreleased := u.leaveStopped(); unreleased != "" {
 			return fmt.Errorf("%v.\nCYFR is stopped: %s. %s", u.redactor().Text(reason.Error()), u.composeAsRead(), unreleased)
 		}
-		return fmt.Errorf("%v.\nCYFR is left stopped: %s, and cyfr update does not start CYFR with a file that nobody checked. Run 'cyfr up' once docker-compose.yml is as you want it", u.redactor().Text(reason.Error()), u.composeAsRead())
+		return fmt.Errorf("%v.\nCYFR is left stopped: %s, and cyfr update does not start CYFR with a docker-compose.yml that it has not checked. Run 'cyfr up' once docker-compose.yml is as you want it", u.redactor().Text(reason.Error()), u.composeAsRead())
 	}
 	fmt.Fprintln(u.out, "Starting CYFR again as it was...")
 	u.retiresNow()

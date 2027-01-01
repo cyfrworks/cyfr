@@ -344,7 +344,7 @@ func readRecord(dir string) (snapshotManifest, error) {
 		}
 		field, ok := fields[name.(string)]
 		if !ok {
-			return m, notARecord{fmt.Errorf("it has the field %q twice, or is not to have it", name)}
+			return m, notARecord{fmt.Errorf("the field %q is not allowed or appears twice", name)}
 		}
 		delete(fields, name.(string))
 		if err := decoder.Decode(field); err != nil {

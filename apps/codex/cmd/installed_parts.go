@@ -72,7 +72,7 @@ func installedParts(system string, there func(path string) bool) []installedPart
 	var data string
 	if local, err := machine.localData(); err == nil {
 		if data = filepath.Join(local, appData); there(data) {
-			const lost = "this computer is a new device for the account that is signed in to the app, and each CYFR that let it in asks for your passkey again"
+			const lost = "this computer is a new device for your account, and must be let in again at each CYFR (for one reached only by a private link, you need a link from another device or an administrator first)"
 			if system == "linux" {
 				own := installedPart{what: "the CYFR app's own data, in " + data, command: removal(data, false)}
 				// The key is in the desktop's keyring, and this file of the

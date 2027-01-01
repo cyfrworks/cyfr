@@ -423,7 +423,7 @@ func TestAnOverrideIsSavedByWhicheverNameItHas(t *testing.T) {
 		s.backupScaffold()
 		s.edit("compose.override.yml", savedOverride)
 		s.edit("docker-compose.override.yml", savedOverride)
-		if out, err := s.backup(); err == nil || !strings.Contains(err.Error(), "of which docker compose loads one; keep one") {
+		if out, err := s.backup(); err == nil || !strings.Contains(err.Error(), "of which docker compose reads one. Keep one") {
 			t.Fatalf("cyfr backup answered %v\n%s", err, out)
 		}
 		s.nothingStopped()

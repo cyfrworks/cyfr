@@ -1020,7 +1020,7 @@ func TestAccessStatusSaysTheLink(t *testing.T) {
 		profiles []string
 		says     string
 	}{
-		{[]string{access.ProfileLink}, "on. Only members get through."},
+		{[]string{access.ProfileLink}, "on. Only members and the people they invite get through."},
 		{[]string{}, "off."},
 	} {
 		head := access.Head{Browser: access.BrowserNone, Host: "localhost", Port: 4000, Profiles: c.profiles}
@@ -1295,10 +1295,10 @@ func TestRelayFault(t *testing.T) {
 		fault         string
 	}{
 		"a relay":              {426, asks, "", ""},
-		"a site without it":    {404, "", "", "it answered 404 Not Found, which a relay does not"},
-		"one that takes all":   {200, asks, "", "it answered 200 OK, which a relay does not"},
-		"one to sign in at":    {302, "", "/", "it answered 302 Found, which a relay does not"},
-		"one that wants HTTP2": {426, "Use HTTP/2", "", "it answered 426 Upgrade Required, which a relay does not"},
+		"a site without it":    {404, "", "", "it answered 404 Not Found, which is not a valid relay response"},
+		"one that takes all":   {200, asks, "", "it answered 200 OK, which is not a valid relay response"},
+		"one to sign in at":    {302, "", "/", "it answered 302 Found, which is not a valid relay response"},
+		"one that wants HTTP2": {426, "Use HTTP/2", "", "it answered 426 Upgrade Required, which is not a valid relay response"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var asked []string

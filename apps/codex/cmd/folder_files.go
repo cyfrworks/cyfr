@@ -460,7 +460,7 @@ func refuseFolder(snap *snapshotFiles) error {
 		places = append(places, filepath.Dir(at))
 	}
 	if err := firstUnwritable(places); err != nil {
-		return fmt.Errorf("cyfr restore cannot restore the backup, because this account may not write %v; nothing was changed", strings.TrimPrefix(err.Error(), "write "))
+		return fmt.Errorf("cyfr restore cannot restore the backup, because this account does not have permission to write %v; nothing was changed", strings.TrimPrefix(err.Error(), "write "))
 	}
 	return nil
 }

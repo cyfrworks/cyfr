@@ -465,7 +465,7 @@ func TestNothingSaysAValueThatNamesNoFile(t *testing.T) {
 				r.t.Fatal(err)
 			}
 			return restore(r, secret)
-		}, "this account may not write the place it names (CYFR_CERTIFICATE_ROOTS)"},
+		}, "this account does not have permission to write the place it names (CYFR_CERTIFICATE_ROOTS)"},
 		"another snapshot's bar": {func(r *restoreScenario) (string, error) {
 			r.edit(".env", string(r.live)+restoreBarrier+"="+secret+"\n")
 			return r.restore(true)

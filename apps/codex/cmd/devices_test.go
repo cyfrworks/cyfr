@@ -196,7 +196,7 @@ func TestInitStopsWhereDockerDoesNotSayWhoseTheStackIs(t *testing.T) {
 	}
 	var out bytes.Buffer
 	err := firstRunHere(context.Background(), initOptions{noPull: true}, &out, &out)
-	if err == nil || !strings.Contains(err.Error(), "Docker could not say whose the stack is (permission denied)") {
+	if err == nil || !strings.Contains(err.Error(), "Docker could not say which folder owns this CYFR (permission denied)") {
 		t.Errorf("the first run answered %v\n%s", err, out.String())
 	}
 	if exists(".env") {

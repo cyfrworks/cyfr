@@ -36,12 +36,12 @@ var uninstallCmd = &cobra.Command{
 
 It shows what it removes and what it leaves, then asks once; --yes does not ask, and without a terminal and without --yes nothing is removed. Then it removes:
 - CYFR's containers and networks, and its images if no other container uses them;
-- the cyfr command, with its link in /usr/local/bin and its note of the newest release in ~/.cyfr. A cyfr command that a system package installed stays: remove it with the system's package tool.
+- the cyfr command, with its link in /usr/local/bin and its note of the newest release in ~/.cyfr. A cyfr command that a system package installed stays: remove it with your system's package manager.
 If CYFR's folder holds the cyfr command, the command stays.
 
 If the folder holds no CYFR, only the cyfr command is removed. For a CYFR in another folder, name that folder in CYFR_FOLDER.
 
-To remove the link, sudo may ask for a password, in its own prompt. cyfr never asks for a password, reads it or saves it. If this account may not use sudo, nothing is removed, and cyfr prints the command for an administrator of the machine.
+To remove the link, sudo may ask for a password, in its own prompt. cyfr never asks for a password, reads it or saves it. If this account cannot use sudo, nothing is removed, and cyfr prints the command for an administrator of the machine.
 
 It leaves everything in CYFR's folder (` + folderKeeps + `), CYFR's Docker volumes, everything else in ~/.cyfr, and the AppArmor profile, which another CYFR on this machine may use. It also leaves the CYFR app and its data. For each thing it leaves it says where it is and how to remove it.
 

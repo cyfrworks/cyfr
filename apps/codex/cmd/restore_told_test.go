@@ -32,7 +32,7 @@ func ownerRefusals(t *testing.T) map[string]error {
 		"so one of the two is a copy of the other. To act on that CYFR": {access.ProjectVar + "=home\n", map[string]string{"volume": `["home_cyfr-folder","OTHER","home"]`}, false},
 		"is yours to say. If it was, run `cyfr up`":                     {"", map[string]string{"volume": `["home_cyfr-folder","OTHER","home"]`}, false},
 		"no other folder is given it while it does. If that CYFR":       {"", map[string]string{"volume": `["home_cyfr-folder","OTHER","home"]`, "ps": `["OTHER","running"]`}, false},
-		"which folder's CYFR made them. If it is this folder's":         {"", map[string]string{"network": `["home_default"]`}, false},
+		"which folder's CYFR made them. If it belongs to this folder":   {"", map[string]string{"network": `["home_default"]`}, false},
 		"the daemon is away": {"", nil, true},
 	} {
 		here, other := t.TempDir(), filepath.Join(t.TempDir(), "other")

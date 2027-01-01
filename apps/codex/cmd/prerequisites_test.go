@@ -1207,7 +1207,7 @@ func TestADockerThatNeverAnswersIsNotWaitedFor(t *testing.T) {
 		cyfrHere(t)
 		start := time.Now()
 		err := runCommandLine(t, "down")
-		if took := time.Since(start); took > 2*time.Second || err == nil || !strings.Contains(err.Error(), "Docker could not say whose the stack is (") {
+		if took := time.Since(start); took > 2*time.Second || err == nil || !strings.Contains(err.Error(), "Docker could not say which folder owns this CYFR (") {
 			t.Fatalf("down answered %v after %s", err, took)
 		}
 	})

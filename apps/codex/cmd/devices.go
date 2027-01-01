@@ -100,7 +100,7 @@ func newDevices(ctx context.Context, e stackEngine) map[string]string {
 // update or a restore takes them away, since the machine no longer has
 // them, which removes nothing.
 const (
-	devicesSignInAgain = "After this update, CYFR runs each person's programs in a virtual machine of their own, because this machine can. The first time it does, it deletes the folder that each program has now, with its sign-in and everything it saved there. Each person then signs in to their programs again."
+	devicesSignInAgain = "This machine can run virtual machines. After this update, CYFR runs each person's programs in a virtual machine of their own when it can. The first time it does, it deletes the folder that each program has now, with its sign-in and everything it saved there. Each person then signs in to their programs again."
 	devicesUpdateGives = "This machine can run each person's programs in a virtual machine of their own. `cyfr update` turns that on, and says first what it deletes."
 )
 

@@ -102,9 +102,9 @@ func (r *restorer) sayReached() {
 	}
 	switch is := head.Link(); {
 	case !is && r.link.wasOn:
-		fmt.Fprintln(r.out, "CYFR's private link is off, as in the snapshot, so nothing reaches CYFR through it. `cyfr access link on` turns it on.")
+		fmt.Fprintln(r.out, "CYFR's private link is off, as in the backup, so nothing reaches CYFR through it. `cyfr access link on` turns it on.")
 	case is && !r.link.wasOn:
-		fmt.Fprintln(r.out, "CYFR's private link is on, as in the snapshot. `cyfr access link off` turns it off.")
+		fmt.Fprintln(r.out, "CYFR's private link is on, as in the backup. `cyfr access link off` turns it off.")
 	}
 	switch {
 	case !head.Link():
@@ -251,7 +251,7 @@ func checkSnapshot(dir, at string, m snapshotManifest, retired ...string) (*snap
 		case err != nil:
 			return nil, fmt.Errorf("snapshot.json lists %s, which is not there", part)
 		case dir && !info.IsDir():
-			return nil, fmt.Errorf("%s is not a directory", part)
+			return nil, fmt.Errorf("%s is not a folder", part)
 		case !dir && !info.Mode().IsRegular():
 			return nil, fmt.Errorf("%s is not a regular file", part)
 		}
@@ -451,7 +451,7 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 	if err == nil {
 		var info os.FileInfo
 		if info, err = os.Stat(dir); err == nil && !info.IsDir() {
-			err = errors.New("not a directory")
+			err = errors.New("not a folder")
 		}
 	}
 	if err != nil {
@@ -1293,13 +1293,13 @@ func readDeclaration(output string) ([]declaredRestore, error) {
 			declared = append(declared, declaredRestore{instance, restore})
 		case isCount:
 			if strconv.Itoa(len(declared)) != n {
-				return nil, fmt.Errorf("it counts %q and printed %d", n, len(declared))
+				return nil, fmt.Errorf("it reported %q restored CYFRs, but printed %d", n, len(declared))
 			}
 			count = n
 		}
 	}
 	if count == "" {
-		return nil, fmt.Errorf("it printed %d and no %s line, so not every CYFR was told", len(declared), restoreCount)
+		return nil, fmt.Errorf("it printed %d restored CYFRs and no %s line, so the restore may not be complete", len(declared), restoreCount)
 	}
 	return declared, nil
 }

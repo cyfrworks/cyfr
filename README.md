@@ -69,7 +69,7 @@ At a terminal the script goes on to `cyfr up` by itself. Otherwise run it:
 cyfr up
 ```
 
-The first `cyfr up` sets CYFR up in its folder, `~/cyfr`, or the full path that `CYFR_FOLDER` names. It lays down the release's files, writes `.env` with new keys, asks [how you want to open CYFR in a browser on your other devices](#reaching-it-from-other-devices), pulls the images and starts CYFR. After that, `cyfr up` starts the CYFR that is there. Every `cyfr` command acts on that folder, whichever directory you type it in. One computer holds one CYFR.
+The first `cyfr up` sets CYFR up in its folder, `~/cyfr`, or the full path that `CYFR_FOLDER` names. It lays down the release's files, writes `.env` with new keys, asks [how you want to open CYFR in a browser on your other devices](#reaching-it-from-other-devices), pulls the images and starts CYFR. After that, `cyfr up` starts the CYFR that is there. Every `cyfr` command acts on that folder, whichever folder you type it in. One computer holds one CYFR.
 
 On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs Docker if it is missing and loads CYFR's AppArmor profile. It shows the commands and runs them through `sudo`. On another Linux that uses AppArmor, load the profile once yourself: `cyfr apparmor-profile --help` prints the command.
 
@@ -578,8 +578,8 @@ cyfr restore 20261016T120000Z      # restores one
 
 A restore replaces everything in your CYFR now, and goes back to the release the backup was made on. It needs free space on the disk holding CYFR's folder for the backup's size plus about 5%, and checks a copy of the backup before replacing anything. If CYFR's folder holds a `Caddyfile`, `.env.locus`, or Compose override that the backup lacks, move that file away first or the restore is refused (restoring the same folder from an update's backup removes an untouched release `Caddyfile` that the update added where there was none). At a terminal it asks you to type the name of CYFR's folder first. If `cyfr up` says a restore was cut short, run the same `cyfr restore` command again. Afterwards nothing acts for anyone by itself:
 
-- everyone signs in again, and shares and **Always allow** answers are gone. Each device waits until its person confirms it with their passkey;
-- credentials, paired chats, schedules, webhooks and feeds are suspended until each person presses **Use again** for their own under **Settings → Security**;
+- everyone signs in again, and shared credentials and **Always allow** answers are gone. Each device waits until its person confirms it with their passkey;
+- credentials, connected chats, API keys, schedules, webhooks and feeds are suspended until each person presses **Use again** for their own under **Settings → Security**;
 - someone you removed after the backup was made can sign in again. Remove them again;
 - a program is signed in as it was when the backup was made.
 

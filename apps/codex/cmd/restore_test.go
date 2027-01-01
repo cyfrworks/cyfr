@@ -346,7 +346,7 @@ func (r *restoreScenario) refusedAtTheStart(dir string) {
 	r.t.Helper()
 	before := read(r.t, filepath.Join(r.project, "docker-compose.yml"))
 	out, err := r.restore(true)
-	want := "cyfr restore cannot restore the backup, because this account may not write " + dir + ": permission denied; nothing was changed"
+	want := "cyfr restore cannot restore the backup, because this account does not have permission to write " + dir + ": permission denied; nothing was changed"
 	if err == nil || err.Error() != want || out != "" {
 		r.t.Fatalf("restore answered %v and printed %q, want %q and nothing printed", err, out, want)
 	}

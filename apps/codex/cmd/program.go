@@ -135,7 +135,7 @@ func updateProgram(ctx context.Context, out io.Writer, o updateOptions) (bool, e
 		return false, err
 	}
 	if err := replaceExecutable(self, binary); err != nil {
-		return false, fmt.Errorf("Release %s is genuine but could not be installed at %s (%v). The cyfr command there is unchanged, and your CYFR was not touched. If you may not write to that folder, run 'sudo cyfr update'", target, self, err)
+		return false, fmt.Errorf("Release %s is genuine but could not be installed at %s (%v). The cyfr command there is unchanged, and your CYFR was not touched. If you do not have permission to write to that folder, run 'sudo cyfr update'", target, self, err)
 	}
 	fmt.Fprintf(out, "The cyfr command %s is installed at %s.\n", target, self)
 	unlock()

@@ -833,7 +833,7 @@ func TestUninstallLeavesAndNamesTheInstalledParts(t *testing.T) {
 			}
 			if c.data {
 				data := s.appData()
-				const lost = "Without it, this computer is a new device for the account that is signed in to the app, and each CYFR that let it in asks for your passkey again."
+				const lost = "Without it, this computer is a new device for your account, and must be let in again at each CYFR (for one reached only by a private link, you need a link from another device or an administrator first)."
 				what := "the CYFR app's own data and its key, in " + data
 				if c.system == "linux" {
 					what = "the CYFR app's own data, in " + data
