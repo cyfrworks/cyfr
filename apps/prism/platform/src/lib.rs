@@ -35,6 +35,10 @@ compile_error!("the device key has no store on this system");
 pub use later::later;
 #[cfg(any(target_os = "macos", windows))]
 pub use system::hold;
+/// The system's own notices, and on a Mac the number at the icon. On Linux
+/// both go over the bus that the window toolkit has.
+#[cfg(not(target_os = "linux"))]
+pub use system::notices;
 #[cfg(not(target_os = "linux"))]
 pub use system::presses;
 #[cfg(target_os = "macos")]

@@ -81,8 +81,9 @@ pub(crate) const NOT_LET_IN: Refusal = Refusal::new(
     Reason::new("device_not_let_in"),
     "This CYFR does not let this device in.",
 );
-/// Said to a device that a restore put out until the home has read its person's
-/// account since: its key may have been taken away meanwhile.
+/// Said after a restore to any device of a person's until the home has read their
+/// account since: its key, or the passkey they would let it in by, may have been
+/// taken away meanwhile.
 pub(crate) const UNREAD_SINCE: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("account_unread_since"),
@@ -508,7 +509,7 @@ pub(crate) fn admit(
 ) -> Result<Certificate, Refusal> {
     device.signer = Some(signer);
     (device.state, device.at) = (DeviceState::Admitted, now);
-    (device.put_out, device.suspended, device.ended_by) = (false, false, None);
+    (device.suspended, device.ended_by) = (false, None);
     rows.signal(DEVICES);
     certify(core, rows, person, device, home, now)
 }
@@ -1100,11 +1101,11 @@ impl Devices {
     ///
     /// A device a declared restore suspended waits for its person, whichever way
     /// it comes and whatever it brings. Until the account was read since the
-    /// restore it does not even wait. The installation it said hello through
-    /// before is kept for it, and is theirs as it was once they let it back in.
-    /// Nobody else, and no other device of theirs, is let in through that key by
-    /// anything: what somebody new brought, as an invitation, is good at
-    /// another.
+    /// restore no device of that person's even waits. The installation a suspended
+    /// one said hello through before is kept for it, and is theirs as it was once
+    /// they let it back in. Nobody else, and no other device of theirs, is let in
+    /// through that key by anything: what somebody new brought, as an invitation,
+    /// is good at another.
     pub async fn answer(&self, asking: Asking, answer: &DeviceAnswer) -> Result<Greeted, Refusal> {
         let core = &self.core;
         let brought = match (&asking.invitation, &asking.setup) {
@@ -1162,11 +1163,7 @@ impl Devices {
             }
             let known = rows.device(&asking.kid)?;
             let its = known.as_ref().filter(|row| row.person == id);
-            let returning = its.filter(|row| row.suspended);
-            if returning.is_some_and(|row| row.unread) {
-                return Err(UNREAD_SINCE);
-            }
-            let returns = returning.is_some();
+            let returns = its.is_some_and(|row| row.suspended);
             let is_new = known.is_none();
             let mut device = known.unwrap_or(DeviceRow {
                 kid: asking.kid,
@@ -1176,9 +1173,7 @@ impl Devices {
                 certificate: None,
                 signer: None,
                 state: DeviceState::Waiting,
-                put_out: false,
                 suspended: false,
-                unread: false,
                 at: now.0,
                 ended_by: None,
             });
@@ -1192,6 +1187,9 @@ impl Devices {
                 && !link::hears(&held, &rows, peer, (&person.account, id), now.0)?
             {
                 return Err(NOT_LET_IN);
+            }
+            if person.unread {
+                return Err(UNREAD_SINCE);
             }
             // Its person knows it by the name they let it in by, and whatever it
             // calls itself later is told beside that.

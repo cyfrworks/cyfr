@@ -53,10 +53,18 @@ const TRIES: usize = 8;
 /// own, and with whatever goes with that. None where it says no number that a
 /// key follows from.
 pub fn agree<T, E>(
+    answers: impl FnMut(&[u8]) -> Result<(Vec<u8>, T), E>,
+) -> Result<Option<(T, Agreed)>, E> {
+    agree_by(Offer::drawn, answers)
+}
+
+/// The same, with each half of this program's `drawn` as it is told to be.
+fn agree_by<T, E>(
+    mut drawn: impl FnMut() -> Offer,
     mut answers: impl FnMut(&[u8]) -> Result<(Vec<u8>, T), E>,
 ) -> Result<Option<(T, Agreed)>, E> {
     for _ in 0..TRIES {
-        let offer = Offer::drawn();
+        let offer = drawn();
         let (theirs, with) = answers(&offer.public)?;
         if let Some(agreed) = offer.agreed(&theirs) {
             return Ok(Some((with, agreed)));
@@ -220,30 +228,59 @@ mod tests {
         assert!(one.agreed(&answers).is_none() && other.agreed(&says).is_none());
     }
 
+    /// Whether a key follows is told by the two numbers alone, so the halves
+    /// here are known ones: a drawn half has no key follow from a good answer
+    /// about once in 256 times, where what the two share begins with a zero.
     #[test]
     fn another_is_drawn_until_a_key_follows() {
+        // The keyring's half each time, and whether a key follows from it with
+        // this program's half of that time: a number of no group, one whose
+        // shared number begins with a zero, and one that a key follows from.
+        let theirs = [
+            vec![1],
+            half(2083).unwrap().public.to_vec(),
+            half(2002).unwrap().public.to_vec(),
+        ];
+        let mine = [2003, 2001, 2001];
         let mut told = Vec::new();
-        let agreed = agree(|mine| {
-            told.push(mine.to_vec());
-            // No key follows from the first two answers.
-            let theirs = if told.len() < 3 {
-                vec![1]
-            } else {
-                half(2002).unwrap().public.to_vec()
-            };
-            Ok::<_, ()>((theirs, told.len()))
-        });
-        assert_eq!(agreed.unwrap().unwrap().0, 3);
-        told.dedup();
-        assert_eq!(told.len(), 3, "each time another number");
+        let mut halves = mine.iter().map(|number| half(*number).unwrap());
+        let agreed = agree_by(
+            || halves.next().expect("no more is drawn once a key follows"),
+            |said| {
+                told.push(said.to_vec());
+                Ok::<_, ()>((theirs[told.len() - 1].clone(), told.len()))
+            },
+        );
+        // The key is the one of the answer it follows from, and what came with
+        // that answer comes with it.
+        let (with, key) = agreed.unwrap().unwrap();
+        assert_eq!(with, 3);
+        let seed = Seed::drawn(&SystemDraw);
+        let (iv, sealed) = key.seal(&seed);
+        let other = half(2002)
+            .unwrap()
+            .agreed(&half(2001).unwrap().public)
+            .unwrap();
+        assert_eq!(other.open(&iv, &sealed).unwrap().key(), seed.key());
+        // Each time the keyring was told the half that was drawn for that time.
+        let drawn: Vec<_> = mine
+            .iter()
+            .map(|number| half(*number).unwrap().public.to_vec())
+            .collect();
+        assert_eq!(told, drawn);
 
-        let mut asked = 0;
-        let never = agree(|_| {
-            asked += 1;
+        // A keyring that is told of itself draws anew each time, and is given
+        // up after as many tries as there are.
+        let mut numbers = Vec::new();
+        let never = agree(|mine| {
+            numbers.push(mine.to_vec());
             Ok::<_, ()>((vec![1], ()))
         });
         assert!(never.unwrap().is_none());
-        assert_eq!(asked, TRIES);
+        assert_eq!(numbers.len(), TRIES);
+        numbers.sort();
+        numbers.dedup();
+        assert_eq!(numbers.len(), TRIES, "each time another number");
         assert!(agree(|_| Err::<(Vec<u8>, ()), _>("gone")).is_err());
     }
 }

@@ -753,13 +753,11 @@ pub(crate) fn keep(
     // One that came slower and says the same was not the last to be read.
     row.read_at = row.read_at.max(reading.at);
     row.log = json::write(&state.to_json());
+    row.unread &= !reading.answered;
     if core.freshness.is_over(&row, tx.now().0) {
         rows.set_person(&row)?;
     } else {
         resume(&rows, row)?;
-    }
-    if reading.answered {
-        rows.read_since(person)?;
     }
     // What the home had read of the log by then ended what it was to end.
     let since = || reading.taken.iter().filter(|(seq, _)| *seq > held.seq);
@@ -1311,6 +1309,7 @@ impl Arrival {
                     read_at: self.reading.at,
                     paused: Paused::No,
                     closed_after: None,
+                    unread: false,
                 };
                 rows.add_person(&row)?;
                 if let Some(by) = invited_by {

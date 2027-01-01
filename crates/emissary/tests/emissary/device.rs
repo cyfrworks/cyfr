@@ -483,9 +483,9 @@ async fn a_device_that_waits_is_told_as_it_is_refused_and_is_let_in_by_the_last_
     let first = device.asks_to_be_let_in().await;
     let refuse = json!({ "device": alice().device_kid() });
     let refused = house.calls(&cookie, "pairing.refuse", &refuse).await;
-    assert_eq!(refused.status, 200);
+    assert_eq!(refused.status, 200, "{refused:?}");
     let told = device.waits().await;
-    assert!(told.starts_with("This device was removed here"), "{told}");
+    assert!(told.starts_with("This device was removed here"));
     let last = device.asks_to_be_let_in().await;
     assert_ne!(first.challenge, last.challenge);
     drop(device);

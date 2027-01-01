@@ -9,7 +9,8 @@
 # Gatekeeper accepts both. Every program in the app is for Apple silicon, is
 # held to the hardened runtime, is given no entitlement, and runs on the oldest
 # macOS that tauri.conf.json names; and none names a path of the machine it was
-# compiled on. The app has this tree's version, trusts the key that
+# compiled on. They are the app's own and cyfr-dial beside it, which starts and
+# refuses what is no link. The list of everything of others in it is there. The app has this tree's version, trusts the key that
 # scripts/release/app.py says for its updates, and opens. IMAGE.app.tar.gz
 # beside the image, which is what an update is, holds that very app.
 #
@@ -69,11 +70,11 @@ told() { plutil -extract "$1" raw -o - "$app/Contents/Info.plist"; }
 oldest=$(jq -r .bundle.macOS.minimumSystemVersion "$root/apps/prism/shell/tauri.conf.json")
 [ "$(told LSMinimumSystemVersion)" = "$oldest" ] || refuse "the app asks for macOS $(told LSMinimumSystemVersion), and not $oldest"
 
-programs=0
+programs=()
 while IFS= read -r -d '' file; do
   [[ $(file -b "$file") == Mach-O* ]] || continue
-  programs=$((programs + 1))
   name=${file#"$app/"}
+  programs+=("$name")
   [ "$(lipo -archs "$file")" = arm64 ] || refuse "$name is not for Apple silicon alone"
   codesign --verify --strict -R "$signer" "$file" || refuse "$name is not signed by the team"
   ! LC_ALL=C grep -qa /Users/ "$file" || refuse "$name names a path of the machine it was compiled on"
@@ -86,7 +87,15 @@ while IFS= read -r -d '' file; do
   given=$(codesign -d --entitlements - --xml "$file" 2>/dev/null)
   [ -z "$given" ] || refuse "$name is given entitlements: $given"
 done < <(find "$app" -type f -print0)
-[ "$programs" -ge 1 ] || refuse "the app holds no program"
+held=$(printf '%s\n' ${programs[@]+"${programs[@]}"} | sort | paste -sd ' ' -)
+[ "$held" = "Contents/MacOS/cyfr-dial Contents/MacOS/prism" ] || refuse "the app holds these programs: $held"
+for of in 'three ' 'tauri ' "Rust's standard library " 'miniz_oxide ' 'tailscale.com '; do
+  grep -q "^$of.*: " "$app/Contents/Resources/licences.txt" || refuse "its licences do not name $of"
+done
+# It reads a line, and goes nowhere by this one.
+ended=0
+says=$(echo '{}' | "$app/Contents/MacOS/cyfr-dial" 2>"$work/installed/said") || ended=$?
+[ "$ended $says" = '2 {"refused":"link"}' ] || refuse "cyfr-dial ends with $ended and says: $says $(cat "$work/installed/said")"
 
 version=$("$root/scripts/release/version.sh")
 [ "$(told CFBundleShortVersionString)" = "$version" ] || refuse "the app is of $(told CFBundleShortVersionString), and the tree of $version"
@@ -102,4 +111,4 @@ for _ in {1..10}; do
   pgrep -qf "$program" || refuse "the app ended as it opened"
 done
 pkill -f "$program"
-echo "checked ${image##*/}: $version, $programs program(s)"
+echo "checked ${image##*/}: $version, $held"
