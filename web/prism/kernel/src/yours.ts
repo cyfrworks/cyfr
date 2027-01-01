@@ -177,9 +177,9 @@ const ARROW = "M12 4.8V14.6M7.6 10.2L12 14.6L16.4 10.2M5.5 15.4V17.1C5.5 18.3 6.
 /** A round mark over a page's title, of what the page is about. */
 export const medal = (of: "lock" | "update") => el("div", { class: "mark", "aria-hidden": "true" }, el("div", { class: `medal ${of}` }, stroke(of === "lock" ? LOCK : ARROW)));
 
-/** What went wrong, in one shape wherever it is said: one sentence, something that turns while the app tries again by itself, and the rest under Details. */
+/** What went wrong, in one shape wherever it is said: one sentence, something that turns while the app tries again by itself, and the rest under Details. The sentence is a paragraph: WebKitGTK gives a screen reader nothing of a `span` that the style lays out in a row or a grid. */
 export function trouble({ says, tries, more: rest }: Said): HTMLElement {
-  return el("div", { class: "trouble", role: "status" }, el("div", { class: "head" }, stroke(ALERT), el("span", { class: "msg" }, says)), ...(tries ? [goesOn()] : []), ...(rest ? [more(rest)] : []));
+  return el("div", { class: "trouble", role: "status" }, el("div", { class: "head" }, stroke(ALERT), el("p", { class: "msg" }, says)), ...(tries ? [goesOn()] : []), ...(rest ? [more(rest)] : []));
 }
 
 /** The tile of the CYFR at `origin` that is called `name`. Where it stands in a line of words its letters are `drawn` and no text of that line. */
@@ -190,8 +190,8 @@ export function tile(name: string, origin: string, drawn = false): HTMLElement {
   return made;
 }
 
-/** What is called `name` and is at `origin`, as every page names a CYFR. The address of one that is reached `byLink` says nothing to anybody. */
-const named = (name: string, origin: string, byLink?: true) => [tile(name, origin), el("span", { class: "meta" }, el("strong", {}, name), ...(hostOf(origin) === name ? [] : [el("span", { class: "host" }, byLink ? "Private link" : hostOf(origin))]))];
+/** What is called `name` and is at `origin`, as every page names a CYFR. The address of one that is reached `byLink` says nothing to anybody. Where it is stands in no `span`, as with `trouble`. */
+const named = (name: string, origin: string, byLink?: true) => [tile(name, origin), el("span", { class: "meta" }, el("strong", {}, name), ...(hostOf(origin) === name ? [] : [el("small", { class: "host" }, byLink ? "Private link" : hostOf(origin))]))];
 
 /**
  * Draws the page of a person's CYFRs in `form`, for the presentation `mine`, and answers what is typed where a link

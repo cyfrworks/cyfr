@@ -604,7 +604,9 @@ test("the page that adds a CYFR says what came of the last try in one shape: a s
     shows({ t: "page", page: { page: "homes", homes: [], adding: { ...adding, note } } }, null);
     const [told] = form().all.filter((made) => made.getAttribute("class") === "trouble") as [FakeElement];
     assert.equal(told.getAttribute("role"), "status");
-    assert.equal(told.all.find((made) => made.getAttribute("class") === "msg")?.textContent, sees);
+    // A paragraph: a screen reader on Linux is given nothing of a `span` that is laid out in a row.
+    const sentence = told.all.find((made) => made.getAttribute("class") === "msg");
+    assert.deepEqual([sentence?.tagName, sentence?.textContent], ["p", sees]);
     assert.equal(told.all.some((made) => made.getAttribute("class") === "goes-on" && made.textContent === "Trying again…"), tries, sees);
     const details = told.all.filter((made) => made.tagName === "details");
     assert.equal(details.length, more ? 1 : 0, sees);
