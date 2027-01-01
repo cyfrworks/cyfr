@@ -34,7 +34,8 @@ mod sees;
 use sees::{App, Asks, Came, Happens, Sees, Stands, sees};
 
 /// Where the keyboard is, by what CYFR's own windows tell: each says when it
-/// has it and when it has it no more, and none says where it went then.
+/// has it and when it has it no more, and none says where it went then. On Windows
+/// the system is asked (`asks_windows`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Keyboard {
     /// With another program, or with nobody.
@@ -428,8 +429,10 @@ fn focused(app: &AppHandle, label: &'static str, has: bool) {
             && let Some(asking) = app.get_webview_window(SYSTEM)
         {
             shows(app, &asking);
+            // Windows gives it to no window while it is at the application's.
             let is_from_it = matches!(came, Keyboard::In(SYSTEM) | Keyboard::Left(SYSTEM));
-            let is_given_back = is_from_it && WAS_HANDED_ON.load(Ordering::Acquire);
+            let is_given_back =
+                !cfg!(windows) && is_from_it && WAS_HANDED_ON.load(Ordering::Acquire);
             if !is_given_back {
                 WAS_HANDED_ON.store(true, Ordering::Release);
                 to_the_front(&asking);
@@ -445,6 +448,31 @@ fn focused(app: &AppHandle, label: &'static str, has: bool) {
             presses::takes();
         }
         looks(app, label);
+    }
+}
+
+/// Windows is asked which of CYFR's windows is in front, each time that it may be
+/// another. What the framework says there is the engine's word for its page. That
+/// lets go of the keyboard for a moment while the window has it, as a screen reader
+/// presses, and does not always say that it took it back.
+#[cfg(windows)]
+fn asks_windows(app: &AppHandle) {
+    let now = [SYSTEM, MAIN].into_iter().find(|label| {
+        let window = app.get_webview_window(label).and_then(|it| it.hwnd().ok());
+        window.is_some_and(prism_platform::is_in_front)
+    });
+    let known = match *held(&KEYBOARD) {
+        Keyboard::In(label) => Some(label),
+        _ => None,
+    };
+    if now == known {
+        return;
+    }
+    if let Some(label) = known {
+        focused(app, label, false);
+    }
+    if let Some(label) = now {
+        focused(app, label, true);
     }
 }
 
@@ -582,23 +610,6 @@ fn shows(app: &AppHandle, asking: &tauri::WebviewWindow) {
         }
     }
     names(app);
-}
-
-/// Has the window that asks take the keyboard, as the application's is made the
-/// active one while it takes nothing. Windows gives it to none then. That is once
-/// the system is done with the one.
-#[cfg(windows)]
-pub(crate) fn hands_on(app: &AppHandle) {
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let _ = app.clone().run_on_main_thread(move || {
-            let main = staying(&app).filter(|main| !is_put_away(main));
-            if let (Some(_), Some(asking)) = (main, app.get_webview_window(SYSTEM)) {
-                shows(&app, &asking);
-                to_the_front(&asking);
-            }
-        });
-    });
 }
 
 /// The application's window goes that stood without its page. Its person may have
@@ -929,23 +940,34 @@ pub fn make<R: Resource>(
     let its = app.clone();
     window.on_window_event(move |event| {
         if let WindowEvent::Focused(has) = event {
+            #[cfg(windows)]
+            let _ = (has, asks_windows(&its));
+            #[cfg(not(windows))]
             focused(&its, label, *has);
         }
     });
+    #[cfg(windows)]
+    {
+        let (its, of) = (app.clone(), window.hwnd()?);
+        // Once the system is done with the one and the other.
+        let asks = move || {
+            let app = its.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = app.clone().run_on_main_thread(move || asks_windows(&app));
+            });
+        };
+        // It may be there already.
+        asks();
+        if let Err(why) = prism_platform::changes_front(of, asks) {
+            eprintln!("whether the {label} window comes to the front is not told: {why}");
+        }
+    }
     // Where none is seen, the list of homes comes in the place of the menu at the
     // name.
     if label == MAIN
         && let Err(why) = presses::sees(&window)
     {
         eprintln!("what is pressed in the application's window is not seen: {why}");
-    }
-    // Where that is not told, what asks has the keyboard by a press on it.
-    #[cfg(windows)]
-    if label == MAIN {
-        let (its, of) = (app.clone(), window.hwnd()?);
-        if let Err(why) = prism_platform::active_in_vain(of, move || hands_on(&its)) {
-            eprintln!("whether the application is made active in vain is not told: {why}");
-        }
     }
     let is_told = refuse::every_window(&window);
     #[cfg(not(target_os = "macos"))]
