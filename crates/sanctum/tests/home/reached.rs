@@ -618,6 +618,40 @@ async fn devices_are_told_a_new_link_before_the_old_one_ends() {
     }
 }
 
+/// Of two control channels that are open at once the newest leads. Where that one
+/// closes first it is the other's link again, for whoever is handed one and for the
+/// devices that were told.
+#[tokio::test]
+async fn devices_and_whoever_is_handed_a_link_have_the_same_one() {
+    let home = home_with_ways(None);
+    let me = home.alice().await;
+    let link = home.sanctum.link();
+    let told = async || home.sanctum.ways().told().await.unwrap().link;
+    let handed = async || {
+        let args = raw(json!({ "open": true }));
+        let expected = call!(home, &me, PairingExpect, PairingHandlers::expect, args);
+        answer(expected)["expected"]["links"]["app"].clone()
+    };
+    let mut changed = home.sanctum.ways().changed();
+    let first = opens(&link, "tcfirst").await;
+    let second = opens(&link, "tcsecond").await;
+    assert_eq!(told().await, Some(led("tcsecond")));
+    changed.borrow_and_update();
+    drop(second);
+    assert!(changed.has_changed().unwrap());
+    assert_eq!(told().await, Some(led("tcfirst")));
+    assert_eq!(handed().await, page("tcfirst"));
+    // One that closes behind another, and the last one, change nothing.
+    let second = opens(&link, "tcsecond").await;
+    assert_eq!(told().await, Some(led("tcsecond")));
+    changed.borrow_and_update();
+    drop(first);
+    drop(second);
+    assert!(!changed.has_changed().unwrap());
+    assert_eq!(told().await, Some(led("tcsecond")));
+    assert_eq!(handed().await, page("tcsecond"));
+}
+
 /// Has `him` expect another computer of his.
 async fn expects_his(home: &Home, him: &Caller) {
     let args = raw(json!({ "open": true }));

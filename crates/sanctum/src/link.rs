@@ -227,6 +227,16 @@ impl State {
         self.next
     }
 
+    /// The link the newest open control channel brought.
+    fn link(&self) -> Option<PlainLink> {
+        self.channels.last().map(|open| open.link.clone())
+    }
+
+    /// That one, or the one that it is about to be.
+    fn leads_to(&self) -> Option<PlainLink> {
+        self.moves_to.clone().or_else(|| self.link())
+    }
+
     /// Tells the link service to drop `peer` on every open channel, and
     /// ends every socket it holds. It is told once: what was dropped is
     /// held and reported no more, until it comes again.
@@ -452,14 +462,12 @@ impl Roster {
     /// The link the newest open control channel brought, or none while none is
     /// open: the link service is not connected.
     pub(crate) fn link(&self) -> Option<PlainLink> {
-        self.state().channels.last().map(|open| open.link.clone())
+        self.state().link()
     }
 
-    /// The link that the home's devices are to have: that one, or the one that it
-    /// is about to be.
+    /// The link that the home's devices are to have (`State::leads_to`).
     pub(crate) fn to_tell(&self) -> Option<PlainLink> {
-        let moves_to = self.state().moves_to.clone();
-        moves_to.or_else(|| self.link())
+        self.state().leads_to()
     }
 }
 
@@ -1137,7 +1145,16 @@ impl Channel {
 impl Drop for Channel {
     fn drop(&mut self) {
         let id = self.id;
-        self.link.state().channels.retain(|open| open.id != id);
+        let mut state = self.link.state();
+        let told = state.leads_to();
+        state.channels.retain(|open| open.id != id);
+        // While none is open the link stays. Where an older one is, it is that one's
+        // again, for the home's devices as for whoever is handed it from now on.
+        let is_another = state.leads_to().is_some_and(|now| Some(now) != told);
+        drop(state);
+        if is_another {
+            self.link.core.ways.rises();
+        }
     }
 }
 

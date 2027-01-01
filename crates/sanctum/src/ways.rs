@@ -50,6 +50,11 @@ impl Known {
     pub(crate) const fn opened(&self) -> &Opened {
         &self.opened
     }
+
+    /// Has whoever tells the home's devices read them again.
+    pub(crate) fn rises(&self) {
+        self.changed.send_modify(|times| *times += 1);
+    }
 }
 
 /// A link for each way that is on, for whoever is given one.
@@ -96,7 +101,7 @@ impl Core {
 
     /// What the home's devices are told, which is kept with when it last
     /// changed.
-    pub(crate) fn told_in(&self, tx: &WriteTx<'_>) -> Kept<Told> {
+    pub(crate) fn told_in(self: &Arc<Self>, tx: &WriteTx<'_>) -> Kept<Told> {
         let rows = self.rows_mut(tx);
         let last = rows.ways()?;
         let (addresses, link) = self.ways_now(last.as_ref());
@@ -112,8 +117,8 @@ impl Core {
             link,
         };
         rows.put_ways(&told)?;
-        let changed = self.ways.changed.clone();
-        tx.after_commit(move || changed.send_modify(|times| *times += 1));
+        let core = self.clone();
+        tx.after_commit(move || core.ways.rises());
         Ok(told)
     }
 
