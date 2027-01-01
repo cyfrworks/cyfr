@@ -25,7 +25,7 @@ use prima::{Actor, CardId, Class, PersonId, Reason, Refusal};
 use crate::Core;
 use crate::cards::FactKind;
 use crate::deck::{self, ShownFact};
-use crate::devices::{Devices, NOT_LET_IN, UNREAD_SINCE, Waits, admit, key_of};
+use crate::devices::{Devices, NOT_LET_IN, Waits, admit, key_of};
 use crate::entropy;
 use crate::people::{Signed, held_of, make_athanor, signed_by};
 use crate::rates::{Counted, Kind, Tried};
@@ -146,9 +146,6 @@ impl Devices {
         let let_in = core.store.write(Lane::Normal, move |tx| {
             let (rows, now) = (held.rows_mut(tx), tx.now().0);
             let (person, mut device) = still_theirs(&rows, of, &kid)?;
-            if person.unread {
-                return Err(UNREAD_SINCE);
-            }
             // It was asked as the device stood then. What lets in a new one says
             // nothing of one that its person sent away since.
             let removed = device.is_out();

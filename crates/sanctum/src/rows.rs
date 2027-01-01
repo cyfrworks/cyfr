@@ -47,7 +47,7 @@ pub(crate) struct PersonRow {
     /// since.
     pub(crate) closed_after: Option<Seq>,
     /// Whether the account was not read since a declared restore: what the
-    /// snapshot knew of it lets no device in.
+    /// snapshot knew of it lets nobody in from elsewhere.
     pub(crate) unread: bool,
 }
 

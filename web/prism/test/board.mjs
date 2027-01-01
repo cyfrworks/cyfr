@@ -150,12 +150,15 @@ await proof(async (keep) => {
   let at = await stands("todo", { x: 0, y: 0 }, { x: -30, y: 24 }, "by the line above it");
   assert.equal(await selected(), "");
   // The line is wider than the note: straight to its far end the mouse goes past the note's corner, and is on the line all the same.
-  await goes({ x: 1240, y: 830 }, undefined, 20);
-  await goes(await place(of("slim")), undefined, 20);
-  const end = await place(of("slim", " > .cv-strip"), 0.96);
-  assert.ok(end.x > (await place(of("slim"), 1)).x + 60, "the line ends beside the note");
-  await goes(end, undefined, 12);
-  assert.equal(await page.call(APP, () => document.querySelector('[data-node="slim"] > .cv-strip').matches(":hover")), true, "the mouse is on the line's end");
+  // It waits 0.4 s for whoever is beside both on the way. A busy machine may take longer over that, and goes it again.
+  await until("the mouse on the line's end", async () => {
+    await goes({ x: 1240, y: 830 }, undefined, 20);
+    await goes(await place(of("slim")), undefined, 20);
+    const end = await place(of("slim", " > .cv-strip"), 0.96);
+    assert.ok(end.x > (await place(of("slim"), 1)).x + 60, "the line ends beside the note");
+    await goes(end, undefined, 12);
+    return page.call(APP, () => document.querySelector('[data-node="slim"] > .cv-strip').matches(":hover"));
+  });
   step("the mouse goes from a note over the gap to the line above it, and drags the note by it");
 
   // By its words, twice in a row: it was moved, and not pressed, so its words still move it.

@@ -113,8 +113,9 @@ struct App {
     prompts: Vec<CardFace>,
     /// What a form was told of its calls, and of what it follows.
     heard: Vec<Json>,
-    /// What was last to be kept.
+    /// What was last to be kept, and whether the disk has no room for more.
     kept: Option<Kept>,
+    is_full: bool,
     /// What else there was to do, each in a word.
     did: Vec<String>,
     /// The words of what the surface was last told is refused.
@@ -189,6 +190,7 @@ impl App {
             prompts: Vec::new(),
             heard: Vec::new(),
             kept: None,
+            is_full: false,
             did: Vec::new(),
             said: String::new(),
             copies: None,
@@ -312,7 +314,13 @@ impl App {
                 }
                 Act::Unmade { webview } => format!("unmade {webview}"),
                 Act::Keep(kept) => {
-                    let before = self.kept.replace((*kept).clone()).unwrap_or_default();
+                    let before = self.kept.clone().unwrap_or_default();
+                    if !self.is_full {
+                        self.kept = Some((*kept).clone());
+                    }
+                    let now = self.now();
+                    let acts = self.homes.was_kept(!self.is_full, now);
+                    self.done(acts);
                     match of_the_account(&before, &kept) {
                         Some(word) => word,
                         None => continue,

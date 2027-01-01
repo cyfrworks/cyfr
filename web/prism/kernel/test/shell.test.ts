@@ -1746,6 +1746,7 @@ test("while a dialog of the kernel's is open something of it has the focus: wher
   const READS: Record<string, Json> = {
     "pairing.waiting": { waiting: { devices: [] } },
     "session.list": { listed: { more: false, devices: [], sessions: [] } },
+    "settings.ways": { ways: { app: false } },
     "vault.list": { entries: { entries: [], more: false } },
     "channel.list": { channels: { channels: [channel], more: false } },
     "schedule.list": { schedules: { schedules: [] } },
@@ -2794,6 +2795,7 @@ function keeps(kernel: Awaited<ReturnType<typeof document_>>) {
   const READS: Record<string, Json> = {
     "pairing.waiting": { waiting: { devices: [] } },
     "session.list": { listed: { more: false, devices: [], sessions: [] } },
+    "settings.ways": { ways: { app: false } },
     "vault.list": { entries: { entries: [], more: false } },
     "channel.list": { channels: { channels: [{ channel: fixtureId("std", 1), platform: "discord", state: "active", allow_once: false, chat: "general" }], more: false } },
     "schedule.list": { schedules: { schedules: [] } },

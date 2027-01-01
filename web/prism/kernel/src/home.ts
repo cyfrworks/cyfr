@@ -41,11 +41,11 @@ export async function readWays(home: Home): Promise<Ways | undefined> {
   return isObject(ways) && typeof ways.app === "boolean" ? (ways as unknown as Ways) : undefined;
 }
 
-/** Every page of the list `held` in what `op` answers as `name`, each asked for after the last `key` of the one before. Nothing when it cannot be read whole. */
-export async function readList(home: Home, op: string, name: string, key: string, held = name): Promise<Record<string, unknown>[] | undefined> {
+/** Every page of the list `held` in what `op` answers as `name`, each asked for after the last `key` of the one before, with what else is `asked` of each. Nothing when it cannot be read whole. */
+export async function readList(home: Home, op: string, name: string, key: string, held = name, asked: Record<string, unknown> = {}): Promise<Record<string, unknown>[] | undefined> {
   const all: Record<string, unknown>[] = [];
   for (let more = true; more; ) {
-    const outcome = await home.call(op, all.length > 0 ? { after: all.at(-1)?.[key] } : {});
+    const outcome = await home.call(op, all.length > 0 ? { ...asked, after: all.at(-1)?.[key] } : asked);
     const page = "ok" in outcome && isObject(outcome.ok) ? outcome.ok[name] : undefined;
     if (!isObject(page) || !Array.isArray(page[held])) return undefined;
     all.push(...page[held].filter(isObject));

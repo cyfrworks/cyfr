@@ -752,7 +752,7 @@ test("nobody is told that there is nothing here on a page that has something, wh
     const made = await shown(settings(on, "home"));
     return [made.tagged("h2").map(({ textContent }) => textContent), made.button("People").hidden, made.classed("trouble").map(({ textContent }) => textContent).filter(Boolean), kernel.calls.some(([op]) => op === "settings.get")];
   };
-  const [administers, stands] = [[["Your standing", "Limits", "Who else is here", "Decisions"], false, [], true], [["Your standing", "Who else is here", "Decisions"], true, [], false]];
+  const [administers, stands] = [[["Your standing", "How this CYFR is reached", "Limits", "Who else is here", "Decisions"], false, [], true], [["Your standing", "Who else is here", "Decisions"], true, [], false]];
   assert.deepEqual(await shows(), administers);
   // Another session of theirs, or another administrator, changed what they may do: the same Prism goes on.
   administrator = false;
@@ -775,7 +775,7 @@ test("what is an administrator's is shown on the home's own word alone, and goes
     for (let turn = 0; turn < 4; turn++) await settle();
     return parts(made);
   };
-  const [administers, stands] = [[["Your standing", "Limits", "Who else is here", "Decisions"], false, []], [["Your standing", "Who else is here", "Decisions"], true, []]];
+  const [administers, stands] = [[["Your standing", "How this CYFR is reached", "Limits", "Who else is here", "Decisions"], false, []], [["Your standing", "Who else is here", "Decisions"], true, []]];
   // Its person administered this CYFR as Prism opened. The home does not say now.
   says = "nothing";
   const made = await shown(settings(on, "home"));
@@ -793,7 +793,7 @@ test("what is an administrator's is shown on the home's own word alone, and goes
   kernel.calls.length = 0;
   const refused = await shown(settings(on, "home"));
   assert.deepEqual(parts(refused), [["Who else is here", "Decisions"], true, ["Your CYFR did not say what you may see here."]]);
-  assert.deepEqual(kernel.calls.filter(([op]) => !["decision.list", "shared_thread.everyone"].includes(op)).map(([op]) => op), ["athanor.get", "settings.get", "athanor.get", "settings.get"]);
+  assert.deepEqual(kernel.calls.filter(([op]) => !["decision.list", "shared_thread.everyone"].includes(op)).map(([op]) => op), ["athanor.get", "settings.ways", "settings.get", "athanor.get", "settings.ways", "settings.get"]);
   says = "administers";
   assert.deepEqual(await again(refused), administers);
 });
@@ -1247,6 +1247,28 @@ test("rules for accounts nobody has come in by are found behind those of people 
   assert.deepEqual(kernel.calls.filter(([op]) => op === "door.deny"), [["door.deny", { account: "per_0000beef" }]]);
 });
 
+test("an administrator reads on the page of this CYFR which ways lead to it, and that they are changed on its server", async () => {
+  const reached = async (ways: Json | undefined) => {
+    const { ground: on } = await ground({ "settings.ways": ways ? { ways } : refusal("busy", "Try again in a moment.") });
+    const made = await shown(settings(on, "home"));
+    const part = made.classed("part").find((one) => one.tagged("h2")[0]?.textContent === "How this CYFR is reached") as Page;
+    await settle();
+    return [...part.classed("row").map((row) => row.textContent), ...part.tagged("p").map((said) => said.textContent)];
+  };
+  const changed = "This is changed on the computer CYFR runs on, with cyfr access.";
+  assert.deepEqual(await reached({ app: true, browser: "https://cyfr.example" }), ["The CYFR app, by a private linkOnOnly people who are let in get through.", "A browser, at cyfr.exampleOnAnyone can open the page. Only people who are let in can sign in.", changed]);
+  assert.deepEqual(await reached({ app: true, network: "https://cyfr.tail.ts.net" }), ["The CYFR app, by a private linkOnOnly people who are let in get through.", "A browser, at cyfr.tail.ts.netOnOnly people in the Tailscale network this CYFR is in can open the page.", changed]);
+  assert.deepEqual(await reached({ app: false }), ["The CYFR app, by a private linkOff", "A browserOff", changed]);
+  assert.deepEqual(await reached(undefined), ["Try again in a moment.", changed]);
+  // Nothing on it changes a way: it has no key.
+  const { ground: on } = await ground();
+  const made = await shown(settings(on, "home"));
+  assert.deepEqual((made.classed("part").find((one) => one.tagged("h2")[0]?.textContent === "How this CYFR is reached") as Page).tagged("button"), []);
+});
+
+/** What is said of each decision on the page of this CYFR, which says other things in rows of the same kind. */
+const decided = (made: Page) => (made.classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Decisions") as Page).classed("setting-meta");
+
 test("a decision that stands for many says how many more there were, and until when", async () => {
   const at = Date.UTC(2026, 11, 30, 9, 0);
   const until = at + 20 * 60_000;
@@ -1254,7 +1276,7 @@ test("a decision that stands for many says how many more there were, and until w
   const decisions = [{ ...decision, decision: 2, ended_at: until, more: 5321 }, { ...decision, decision: 1, ended_at: at }];
   const { ground: on } = await ground({ "decision.list": { decisions: { decisions } } });
   const made = await shown(settings(on, "home"));
-  const said = made.classed("setting-meta").map((meta) => meta.textContent);
+  const said = decided(made).map((meta) => meta.textContent);
   assert.equal(said.length, 2);
   assert.ok(said[0]?.endsWith(` · and ${(5321).toLocaleString()} more until ${when(until)}`), said[0]);
   assert.ok(said[1]?.endsWith(when(at)), said[1]);
@@ -1267,7 +1289,7 @@ test("that something was read is no decision, and the list goes on to what is on
   const { ground: on, kernel } = await ground({ "decision.list": ({ before = 99 }: Json) => ({ decisions: { decisions: all.filter(({ decision }) => decision < before).slice(0, 50) } }) });
   const made = await shown(settings(on, "home"));
   await settle();
-  assert.deepEqual([made.classed("setting-meta").length, made.textContent.includes("Add this credential"), made.textContent.includes("Mark as seen")], [1, true, false]);
+  assert.deepEqual([decided(made).length, made.textContent.includes("Add this credential"), made.textContent.includes("Mark as seen")], [1, true, false]);
   assert.deepEqual(kernel.asked("decision.list"), [{ limit: 50 }, { limit: 50, before: 11 }]);
 });
 
@@ -1286,7 +1308,7 @@ test("a decision says what was asked, what came of it and why, in words a person
   ];
   const { ground: on } = await ground({ "decision.list": { decisions: { decisions } } });
   const made = await shown(settings(on, "home"));
-  const rows = made.classed("setting-meta").map((meta) => meta.textContent);
+  const rows = decided(made).map((meta) => meta.textContent);
   assert.deepEqual(rows, [
     `DoneYou · ${when(at)}`,
     `Asked you to signYou · ${when(at)}`,

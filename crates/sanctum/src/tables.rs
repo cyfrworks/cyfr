@@ -248,7 +248,7 @@ arca::statements! { SanctumTables;
 
 
     // What a declared restore takes away, of a whole table at once.
-    // What the snapshot knew of an account lets no device of its person's in.
+    // What the snapshot knew of an account lets nobody in from elsewhere.
     RAISE_PEOPLE = update sanctum_people set "security_rev = security_rev + 1, unread = 1" where "1";
     RAISE_ATHANORS = update sanctum_athanors set "security_rev = security_rev + 1" where "1";
     RAISE_THREADS = update sanctum_shared_threads set "security_rev = security_rev + 1" where "1";

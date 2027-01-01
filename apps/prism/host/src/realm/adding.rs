@@ -168,8 +168,25 @@ impl Homes {
         let before = self.kept.clone();
         change(&mut self.kept);
         if self.kept != before {
-            acts.push(Act::Keep(Box::new(self.kept.clone())));
+            self.writes(acts);
         }
+    }
+
+    fn writes(&mut self, acts: &mut Vec<Act>) {
+        self.writes.0 += 1;
+        acts.push(Act::Keep(Box::new(self.kept.clone())));
+    }
+
+    /// The write by which the next start finds what is kept now: one that is done,
+    /// one that is on its way, or the next where the last could not be done.
+    pub(super) fn is_written_by(&self) -> u64 {
+        let (handed, told) = self.writes;
+        handed + u64::from(handed == told && self.unkept.is_some())
+    }
+
+    /// Whether the next start finds what that `write` was to keep.
+    pub(super) fn is_written(&self, write: u64) -> bool {
+        self.unkept.is_none() && write <= self.writes.1
     }
 
     /// Whether what was last to be kept could be written. Where it could not
@@ -177,7 +194,11 @@ impl Homes {
     pub fn was_kept(&mut self, is_kept: bool, now: Now) -> Vec<Act> {
         let is_known = self.unkept.is_some();
         self.unkept = (!is_kept).then(|| now.steady + KEEP_AGAIN_MS);
-        if is_kept || is_known {
+        self.writes.1 = self.writes.0.min(self.writes.1 + 1);
+        if is_kept {
+            return self.says_what_it_has();
+        }
+        if is_known {
             return Vec::new();
         }
         self.says_first(Notice::NotKept, now)
@@ -187,7 +208,7 @@ impl Homes {
     pub(super) fn keeps_again(&mut self, now: Now, acts: &mut Vec<Act>) {
         if let Some(at) = self.unkept.as_mut().filter(|at| now.steady >= **at) {
             *at = now.steady + KEEP_AGAIN_MS;
-            acts.push(Act::Keep(Box::new(self.kept.clone())));
+            self.writes(acts);
         }
     }
 
