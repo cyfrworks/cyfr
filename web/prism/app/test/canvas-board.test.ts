@@ -1152,6 +1152,33 @@ test("a mouse on the words of a node moves it, again and again, also once it was
   }
 });
 
+test("what is let go of comes over what would cover it, and over nothing smaller; several keep their order", async () => {
+  const [note, box] = [{ note: { text: "Words" } }, { box: { title: "Box" } }] as NodeView["is"][];
+  const nodes = [
+    view("older", note as NodeView["is"], { ...at(0, 0, 100, 100), order: 1 }), view("other", note as NodeView["is"], { ...at(0, 120, 100, 100), order: 2 }), view("tray", box as NodeView["is"], { ...at(300, 0, 300, 300), order: 3 }),
+    view("small", note as NodeView["is"], { ...at(400, 100, 60, 60), order: 4 }), view("away", box as NodeView["is"], { ...at(300, 400, 300, 300), order: 5 }),
+  ];
+  const drag = async (id: string, from: [number, number], by: [number, number], first?: string) => {
+    const { home, stage, node } = await canvas(nodes, { answers: { "canvas.apply": { changed: { revision: 4, newer: [], more: 0 } } } });
+    const words = (of: string) => node(of).classed("cv-content")[0] as Page;
+    if (first !== undefined) drags(stage, words(first), from, from);
+    drags(stage, words(id), from, [from[0] + by[0], from[1] + by[1]], { shiftKey: first !== undefined });
+    await settle();
+    return home.asked("canvas.apply").at(-1)?.ops.flatMap((op: Record<string, { node: string; at: object }>) => (op.place ? [[op.place.node, op.place.at]] : []));
+  };
+  // Onto the box and what is smaller: over the box alone, which is the last that covers it.
+  assert.deepEqual(await drag("older", [50, 50], [320, 60]), [["older", { after: "tray" }]]);
+  // Where nothing covers it, it keeps its place.
+  assert.deepEqual(await drag("older", [50, 50], [100, 0]), []);
+  // A box that is moved stays under what is smaller, and comes over one as large.
+  assert.deepEqual(await drag("tray", [310, 290], [10, 10]), []);
+  assert.deepEqual(await drag("tray", [310, 290], [0, 200]), [["tray", { after: "away" }]]);
+  // With something smaller on it, it comes over nothing that lies behind that.
+  assert.deepEqual(await drag("tray", [310, 290], [0, 110]), []);
+  // Two at once, one after the other as before.
+  assert.deepEqual(await drag("other", [50, 150], [300, 0], "older"), [["older", { after: "tray" }], ["other", { after: "older" }]]);
+});
+
 test("a control, a scrollbar and a locked node keep the mouse, and a finger on words moves nothing", async () => {
   const [face, answers] = [fixtureDigest(1), { "canvas.apply": APPLIED }];
   const nodes = [lunch(face), view("wide", { slider: { label: "Wide", value: 4 } }, { ...at(500, 40, 200, 60), face }), view("on", { toggle: { label: "On" } }, { ...at(500, 140, 200, 60), face }), view("go", { button: { label: "Go" } }, { ...at(500, 240, 200, 60), face }), view("fixed", { note: { text: "Words" } }, { ...at(500, 340, 200, 100), locked: true }), view("long", { note: { text: "Words" } }, at(500, 480, 200, 100))];
@@ -3349,4 +3376,20 @@ test("what somebody called a node ends no sentence that it is said in", async ()
   assert.ok(node("ask").button(`Open what ${said} shows, to read all of it and answer it`));
   await made.store.write([{ remove: "yard" }]);
   assert.ok(root.classed("cv-notices")[0]?.textContent.startsWith(`${said}: Your change was not kept: `), root.classed("cv-notices")[0]?.textContent);
+});
+
+test("a canvas with nothing on it says so once it was read, and one with anything does not", async () => {
+  const bare = (root: Page) => (root.classed("cv-bare")[0] as Page).hidden === false;
+  const { root } = await canvas([]);
+  assert.deepEqual([bare(root), root.classed("cv-bare")[0]?.tagged("strong")[0]?.textContent], [true, "Nothing on the canvas yet"]);
+  const unread = await canvas([], { answers: { "canvas.read": () => new Promise(() => {}) } });
+  assert.equal(bare(unread.root), false);
+  const held = await canvas([view("plan", { box: {} }, at(0, 0, 200, 100))]);
+  assert.equal(bare(held.root), false);
+  // What is hidden is there, and is found in the outline.
+  const hidden = await canvas([view("plan", { box: {} }, { ...at(0, 0, 200, 100), hidden: true })]);
+  assert.equal(bare(hidden.root), false);
+  held.home.says("canvas.changes", batch(5, [], [{ node: "plan", at: 5 }]));
+  await settle();
+  assert.equal(bare(held.root), true);
 });

@@ -28,7 +28,7 @@ pub(crate) fn address(shell: &Shell, address: &str) {
             // The address says whose it is, and is for no log.
             eprintln!("no browser could be opened");
             let shell = app.state::<Shell>();
-            shell.with(|homes, now| homes.not_returned(now));
+            shell.with(|homes, now| homes.not_opened(now));
         }
     });
 }
@@ -67,7 +67,7 @@ fn opened(app: &AppHandle, address: &str) -> Result<Reply, GateRejection> {
     is_opened.then_some(Reply::Opened).ok_or_else(|| {
         undone(
             "not_opened",
-            "This computer has no browser that opens it. Nothing was opened.",
+            "No browser opened. Set a default browser, then try again.",
         )
     })
 }

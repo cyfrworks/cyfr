@@ -84,6 +84,16 @@ func (l Link) String() string {
 	return b.String()
 }
 
+// Public is the public key of the server l leads to, whose link ParseLink read
+// or the service made.
+func (l Link) Public() Public {
+	ci, err := tailcat.ParseAddr(l.Tailcat)
+	if err != nil {
+		return Public{}
+	}
+	return Public(ci.ServerPublic.Raw32())
+}
+
 // ParseLink reads a link's text. A link of a higher version is refused
 // with ErrNewer whatever follows its version; every other refusal is
 // not a link.

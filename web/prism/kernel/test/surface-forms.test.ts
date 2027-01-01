@@ -213,7 +213,7 @@ test("an account is connected by a page that brings its person back to the app, 
   assert.deepEqual([signed.answered.length, /Go on in/.test(signed.form().textContent)], [2, false]);
   signed.says({ t: "ret", token: signed.token, id: visit().id, ok: {} });
   await settle();
-  assert.match(signed.form().textContent, /Go on in your browser.*Your browser brings you back here after it\./);
+  assert.match(signed.form().textContent, /Go on in your browserAllow it at github\.com\. Your browser brings you back\./);
   signed.wait(GUARD_MS);
   await signed.press("Close");
   assert.deepEqual(signed.answered.at(-1), { t: "closed", token: signed.token });
@@ -286,7 +286,7 @@ test("a form says that it reads, is called off meanwhile, and says so where its 
   await reading.press("Cancel");
   assert.deepEqual([reading.answered.at(-1), reading.form().open], [{ t: "closed", token: reading.token }, true]);
   const none = await opened("pair", { answers: { "vault.list": () => refused("unavailable") } });
-  assert.match(none.form().textContent, /Your CYFR could not be read\./);
+  assert.match(none.form().textContent, /Couldn’t read your CYFR\. Close this and try again\./);
 });
 
 test("what a form began is asked under its own token, and of nobody once it is gone", async () => {
@@ -436,7 +436,7 @@ test("a card takes the place of the form whose call it is for, and what was sign
   await settle();
   assert.deepEqual([card.open, form().open, asked.open, asked.textContent], [true, false, false, ""]);
   shows({ t: "page", page: { page: "works" } });
-  assert.match(form().textContent, /Your CYFR is doing what you asked for.*How it ended is said once it is known\./);
+  assert.match(form().textContent, /Your CYFR is working on it….*You can close this\. You’ll see how it ended\./);
   shows({ t: "page", page: { page: "form", form: "secret", accounts: ACCOUNTS, done: { op: "vault.put", args: { name: "OpenAI" }, title: "Store this credential", ok: { stored: {} } } } });
   assert.match(form().textContent, /Stored.*OpenAI/);
   assert.equal(answered.some(({ t }) => t === "closed"), false);

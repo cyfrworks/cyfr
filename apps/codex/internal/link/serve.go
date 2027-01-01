@@ -104,19 +104,23 @@ type Config struct {
 	// RegionFile is where the relay region is kept (cyfr-link's is
 	// RegionFile): Start runs on the region it holds, and when it holds
 	// none, chooses one and keeps it there before the endpoint is sent
-	// the link. Empty keeps none.
+	// the link. The relay map is kept beside it (relayMap). Empty keeps
+	// neither.
 	RegionFile string
 	// Region is the relay region's number while RegionFile keeps none;
 	// zero picks the nearest.
 	Region tailcfg.DERPRegionID
 	// DERPMap is the relay regions to pick from; nil is tailcat's,
 	// fetched from tailcat.DefaultDERPMapURL (https://tailcat.dev/derpmap.json)
-	// at every start, the region set or not.
+	// at every start, the region set or not, and the one kept beside
+	// RegionFile where none is given.
 	DERPMap *tailcfg.DERPMap
 	// Logf is where the service says what it does; nil is log.Printf.
 	Logf logger.Logf
 
 	clock clock
+	// mapURL, a test's, is where the relay map is fetched from.
+	mapURL string
 }
 
 var secretText = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -136,13 +140,22 @@ func ValidSecret(text string) bool { return secretText.MatchString(text) }
 // quoted by the library, before any address or key exists.
 const debugAddrVar = "TS_DEBUG_ADDR"
 
+// Unprinted refuses an environment in which tailcat prints the link's address
+// (debugAddrVar).
+func Unprinted(getenv func(string) string) error {
+	if getenv(debugAddrVar) != "" {
+		return errors.New(debugAddrVar + " is set: with it tailcat prints the link's address, pre-shared key and all, so nothing starts")
+	}
+	return nil
+}
+
 // ConfigFromEnv reads the service's configuration from getenv. Every
 // value is required; a refusal names the variable and what it must be,
 // never its value.
 func ConfigFromEnv(getenv func(string) string) (Config, error) {
 	var c Config
-	if getenv(debugAddrVar) != "" {
-		return c, errors.New(debugAddrVar + " is set: with it tailcat prints the link's address, pre-shared key and all, so cyfr-link does not start")
+	if err := Unprinted(getenv); err != nil {
+		return c, err
 	}
 	private, psk, err := ParseKey(getenv(KeyVar))
 	if err != nil {
@@ -231,6 +244,10 @@ type Service struct {
 // another by itself, since that would change the link; it serves again
 // once the map holds the region, or once the file is removed, with a new
 // link to give out.
+//
+// The relay map is the one tailcat.dev gives, which is then kept beside the
+// region's file. A start that is given none, or one without a relay, runs by the
+// one kept, since its relays serve without tailcat.dev.
 func Start(ctx context.Context, cfg Config) (*Service, error) {
 	kept := tailcfg.DERPRegionID(0)
 	if cfg.RegionFile != "" {
@@ -266,11 +283,15 @@ func Start(ctx context.Context, cfg Config) (*Service, error) {
 	s.gate.now = s.clock.Now
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	ci := tailcat.ConnInfo{RegionID: cmp.Or(kept, cfg.Region, -1)}
-	opts := []any{tailcat.ExpandForServer}
-	if cfg.DERPMap != nil {
-		opts = append(opts, cfg.DERPMap)
+	relays := cfg.DERPMap
+	if relays == nil {
+		var err error
+		if relays, err = keptRelayMap(cfg.RegionFile, s.logf).now(ctx, cmp.Or(cfg.mapURL, tailcat.DefaultDERPMapURL)); err != nil {
+			s.cancel()
+			return nil, failed(fmt.Errorf("choose the relay region: %w", err))
+		}
 	}
-	if err := ci.Expand(ctx, opts...); err != nil {
+	if err := ci.Expand(ctx, tailcat.ExpandForServer, relays); err != nil {
 		s.cancel()
 		return nil, failed(fmt.Errorf("choose the relay region: %w", err))
 	}

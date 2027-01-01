@@ -49,6 +49,11 @@ pub enum Note {
     Later {
         says: String,
     },
+    /// Nobody answers there. It is tried again.
+    Unreached {},
+    /// Somebody answers there, and this time the device did not come in. It
+    /// is tried again.
+    NotThisTime {},
     /// Nobody the system trusts vouches for who answers there. It is tried
     /// again.
     Untrusted {},
@@ -80,10 +85,17 @@ pub enum Note {
 impl Note {
     /// Whether it goes with the try it is of.
     pub(crate) fn is_for_now(&self) -> bool {
-        matches!(
-            self,
-            Self::Later { .. } | Self::Untrusted {} | Self::Elsewhere { .. }
-        )
+        self.is_no_answer()
+            || matches!(
+                self,
+                Self::Later { .. } | Self::Untrusted {} | Self::Elsewhere { .. }
+            )
+    }
+
+    /// Whether it says that the home did not answer: a home that is known is
+    /// given a while before that is said of it.
+    pub(crate) fn is_no_answer(&self) -> bool {
+        matches!(self, Self::Unreached {} | Self::NotThisTime {})
     }
 }
 
@@ -101,6 +113,17 @@ pub struct HomeRow {
     pub waiting: usize,
     /// Whether it is the one the application shows.
     pub shown: bool,
+}
+
+/// The home that is gone to for the page that adds one: what it is called,
+/// and what came of the last try. Nothing of that while it is tried and
+/// there is nothing to say yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Going {
+    pub home: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<Note>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -159,6 +182,9 @@ pub enum Notice {
     NotFinished,
     /// What the next start is to find could not be written. It is tried again.
     NotKept,
+    /// The program is this release since this start, and was an older one
+    /// before.
+    Updated { version: String },
 }
 
 /// What the host says of a newer release of the app.
@@ -175,25 +201,37 @@ pub enum UpdatePage {
         unknown: Vec<String>,
         /// Why it came to nothing before.
         why: Option<String>,
+        /// Where it stands what the newer one brings.
+        notes: String,
     },
     /// Closing it leaves everything as it was.
     Fetching { newer: String },
     /// The program ends by itself, and starts as the newer one.
     Installing { newer: String },
     /// It is on this computer, and is what CYFR signed. The system installs
-    /// it, by this command of its person's.
-    Fetched { newer: String, command: String },
+    /// it, by this command of its person's, which is on the clipboard where
+    /// they had it `copied`.
+    Fetched {
+        newer: String,
+        command: String,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        copied: bool,
+    },
 }
 
 /// A page, from the host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "page", rename_all = "snake_case")]
 pub enum Page {
-    /// The homes of `account`, which is signed in.
+    /// The homes of `account`, which is signed in, and the one that is gone
+    /// to from this page, where there is one: the page is that home's then,
+    /// until it lets the device in or its person lets go of it.
     Homes {
         homes: Vec<HomeRow>,
         #[serde(skip_serializing_if = "Option::is_none")]
         account: Option<AccountFace>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        adding: Option<Going>,
     },
     SignIn(SignInPage),
     Form(Box<form::Shown>),
@@ -206,6 +244,21 @@ pub enum Page {
     },
     Notice(Notice),
     Update(UpdatePage),
+}
+
+impl Page {
+    /// Whether it says how something ended that its person had asked for, and
+    /// so is theirs to close (`system`).
+    pub(crate) fn says_an_end(&self) -> bool {
+        match self {
+            // What could not be written is this computer's, whoever is signed in.
+            // A card whose home is out of reach is not over: it is asked again,
+            // and says itself that nobody answered.
+            Self::Notice(notice) => !matches!(notice, Notice::NotKept | Notice::Lost { .. }),
+            Self::Form(form) => form.says_an_end(),
+            Self::Homes { .. } | Self::SignIn(_) | Self::Works { .. } | Self::Update(_) => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,9 +284,11 @@ pub enum HomesAct {
     /// Has what keeps this computer's key asked to open, where that alone is
     /// locked.
     Unlock,
+    /// Lets go of the home that is gone to from this page.
+    Stop,
     /// Opens the page that says how a CYFR of one's own is started
-    /// (`links::GUIDE`), in the system's browser. A list with nothing in it
-    /// offers it.
+    /// (`links::GUIDE`), in the system's browser. The page offers it where it
+    /// adds one: with nothing listed, or with one that is gone to.
     Guide,
     /// Signs its person out of their account, as the menu does. A list that
     /// says who is signed in offers it.
@@ -290,11 +345,16 @@ impl Submit {
             fields.need("page", |it| (it.as_text() == Some(name)).then_some(()))
         };
         match page {
-            Page::Homes { homes, account } => {
+            Page::Homes {
+                homes,
+                account,
+                adding,
+            } => {
                 of("homes")?;
                 fields.only("submit", &["page", "act"], &[])?;
                 let act = fields.need("act", case)?;
-                Ok(Self::Homes(homes_act(act, homes, account.is_some())?))
+                let (is_signed_in, adds) = (account.is_some(), adding.is_some());
+                Ok(Self::Homes(homes_act(act, homes, is_signed_in, adds)?))
             }
             Page::SignIn(step) => {
                 of("sign_in")?;
@@ -328,6 +388,7 @@ fn homes_act(
     (act, held): (&str, &Value),
     homes: &[HomeRow],
     is_signed_in: bool,
+    adds: bool,
 ) -> Result<HomesAct, Unfit> {
     let fields = Fields::of(held, "act")?;
     let listed = |it: &Value| {
@@ -375,7 +436,11 @@ fn homes_act(
             own(&[])?;
             HomesAct::Unlock
         }
-        "guide" if homes.is_empty() => {
+        "stop" if adds => {
+            own(&[])?;
+            HomesAct::Stop
+        }
+        "guide" if adds || homes.is_empty() => {
             own(&[])?;
             HomesAct::Guide
         }

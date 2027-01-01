@@ -50,12 +50,13 @@ const (
 // --next names, whose one node is the first name, and the first region is
 // no longer measured: a start that chooses its region then takes the
 // second, whose node the link's address names in place of the first's,
-// and one that keeps the first still finds it. The authority's
+// and one that keeps the first still finds it. While DIR/away exists it
+// serves no map, and the relay goes on. The authority's
 // certificate is written to DIR/ca.pem, which the link service and the
 // proof's client trust through SSL_CERT_FILE; its key never leaves this
 // process. It prints "serving" once both listen, and one line for each
 // map it serves: "map <method> <host> Tailcat-Mode=<header>", with " next"
-// after it for the second map.
+// after it for the second map, and "away" for each it does not.
 func relay(args []string) error {
 	fs := flag.NewFlagSet("relay", flag.ContinueOnError)
 	out := fs.String("out", "", "the folder the authority's certificate goes to")
@@ -95,6 +96,11 @@ func relay(args []string) error {
 	mux.HandleFunc("/derp/probe", derpserver.ProbeHandler)
 	mux.HandleFunc("/derp/latency-check", derpserver.ProbeHandler)
 	mux.HandleFunc("/derpmap.json", func(w http.ResponseWriter, r *http.Request) {
+		if _, err := os.Stat(filepath.Join(*out, "away")); err == nil {
+			fmt.Println("away")
+			http.Error(w, "away", http.StatusServiceUnavailable)
+			return
+		}
 		served, suffix := bodies[0], ""
 		if _, err := os.Stat(filepath.Join(*out, "next")); err == nil {
 			served, suffix = bodies[1], " next"

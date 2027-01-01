@@ -316,6 +316,8 @@ async function hostile() {
   /** In the kernel: where the card stands once its browser has done with it. */
   const stands = async (selector) => {
     await new Promise((resolve) => setTimeout(resolve, 150));
+    // A card is put where it belongs as it is first drawn, which takes an engine longer the first time.
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const dialog = document.querySelector(selector).closest("dialog");
     const { top, bottom } = dialog.querySelector("h2").getBoundingClientRect();
     const box = dialog.getBoundingClientRect();
@@ -330,8 +332,9 @@ async function hostile() {
     // Its reader goes down it, and its browser closes it: it is shown again where they were.
     await page.call(KERNEL, async (selector) => {
       const dialog = document.querySelector(selector).closest("dialog");
+      const scrolled = new Promise((resolve) => dialog.addEventListener("scroll", resolve, { once: true }));
       dialog.scrollTop = 120;
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      await scrolled;
       dialog.close();
     }, CARD);
     assert.deepEqual(await page.call(KERNEL, stands, CARD), { longer: true, at: 120, title: false, focus: "Deny" }, `a long card that is shown again keeps its reader's place, ${width} wide`);
@@ -428,10 +431,13 @@ async function hostile() {
   await page.waitFor(APP, "every payload shown", (count) => document.querySelectorAll(".said > li").length === count, PAYLOADS.length);
   await sleep(300);
   const drawn = await page.call(APP, () => {
-    const all = [...document.querySelectorAll(".said *")];
+    // The face at the head of each is the application's own: what is held to its letters is all the rest.
+    const faces = [...document.querySelectorAll(".said > li > .aqua-face:first-child")];
+    const all = [...document.querySelectorAll(".said *")].filter((made) => !faces.some((face) => face.contains(made)));
     const may = ["OL", "LI", "P", "BR", "BUTTON", "SPAN", "DIV", "PRE", "CODE"];
     return {
       ran: globalThis.ran ?? null,
+      faces: faces.length,
       tags: [...new Set(all.map(({ tagName }) => tagName))].filter((tag) => !may.includes(tag)),
       attributes: [...new Set(all.flatMap((made) => made.getAttributeNames()))].sort(),
       authors: all.filter((made) => made.hasAttribute("data-by")).map((made) => [made.matches(".said > li"), made.getAttribute("data-by")]),
@@ -443,7 +449,7 @@ async function hostile() {
   });
   const { day, time, ...of } = drawn;
   assert.deepEqual(of, {
-    ran: null, tags: [], attributes: ["aria-label", "class", "data-at", "data-by", "title", "type"],
+    ran: null, faces: PAYLOADS.length, tags: [], attributes: ["aria-label", "class", "data-at", "data-by", "title", "type"],
     authors: PAYLOADS.map(() => [true, "Your Aqua"]),
     times: PAYLOADS.map((_, nth) => [true, nth === 0 ? day : time]),
   });

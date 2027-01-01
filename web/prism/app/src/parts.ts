@@ -29,6 +29,8 @@ export interface Ground {
   go(place: Place): void;
   /** What its person filled in for `op` and signed for, where the home then refused it, and why: kept until it is `taken`, by being opened again or let go. */
   handed<Name extends Operation>(op: Name): { args: Args<Name>; why: string; taken(): void } | undefined;
+  /** Opens Security, which is the host's own. As that is done with, the keyboard is back at `way`. */
+  secures(way: HTMLElement): void;
   /** How the screen is held: a desk's, or one in a hand. */
   posture(): Posture;
   /** Whether the host has a bar of its own over this page, with the way to Security, as a browser's has. */
@@ -37,8 +39,8 @@ export interface Ground {
   elsewhere(): (() => void) | undefined;
 }
 
-/** What Security is called to whoever is sent there, with where it is where that is not this page. */
-export const security = ({ bar }: Pick<Ground, "bar">): string => (bar ? "Security in the CYFR bar" : "Security");
+/** What Security is called to whoever is sent there, with where it is. */
+export const security = ({ bar }: Pick<Ground, "bar">): string => (bar ? "Security in the CYFR bar" : "Security in Settings");
 
 /** What an operation does that is not undone: it is asked for twice. */
 const ENDS = /\.(?:delete|remove|revoke|deny|demote|erase|decline|withdraw|forget|deactivate|empty)$/;
@@ -694,11 +696,11 @@ export class Page implements View {
   /**
    * A list whose rows may ask for it to be read again. `load` reads a piece at a time, each from the `next` of the one before; one that is `anew` is of another list than the pieces before it, and stands in their place.
    * Where two of its things may have one name, `named` says the key and the name of each, and a row is made with what its thing is called among them (`Rows`).
-   * `none` is said where there is nothing of the list there is by then.
+   * `none` is said where there is nothing of the list there is by then: a sentence, or on a page that holds nothing yet what it says of that (`nothingYet`).
    * Whoever turned to a row since it was asked for keeps it until they leave it: only then what was read takes its place, which `shown` is told of.
    * What it `says` stands below the items, or for them where there are none, for as long as a look later may find it otherwise. Retry then does what it `asks` first. Where reading failed it reads that piece again, and does nothing else.
    */
-  list<Item>(load: (next?: string) => Promise<{ items: Item[]; next?: string | undefined; anew?: boolean; says?: string | undefined; asks?: (() => Promise<unknown>) | undefined; shown?: () => void }>, row: (item: Item, again: () => unknown, name: string) => HTMLElement, none: string | (() => string), named?: (item: Item) => Choice): Listing {
+  list<Item>(load: (next?: string) => Promise<{ items: Item[]; next?: string | undefined; anew?: boolean; says?: string | undefined; asks?: (() => Promise<unknown>) | undefined; shown?: () => void }>, row: (item: Item, again: () => unknown, name: string) => HTMLElement, none: string | (() => string | HTMLElement), named?: (item: Item) => Choice): Listing {
     const empty = (sentence: string, state = "empty") => el("p", { class: state, role: "status" }, sentence);
     const rows = el("div", { class: "rows" }, empty("Loading…", "loading"));
     const there = new Rows<Item>(rows, (item, name) => row(item, () => read(), name), named);
@@ -718,9 +720,13 @@ export class Page implements View {
       /** Has `draw` stand in the place of all the rows. */
       const replaces = (draw: () => void) => {
         waits = true;
-        onceFree(() => mine === reading && isAt(rows, at), () => {
+        // What a page says that holds nothing yet is no row that somebody turned to. Whoever pressed its button is on the page then, where the button is gone.
+        const isBare = () => rows.querySelector(".nothing-yet") !== null;
+        onceFree(() => mine === reading && !isBare() && isAt(rows, at), () => {
           if (mine !== reading) return;
+          const isGoing = isBare() && isAt(rows);
           draw();
+          if (isGoing) focuses(rows.closest<HTMLElement>(".page"), { preventScroll: true });
           waits = false;
           more.disabled = retry.disabled = false;
         });
@@ -741,7 +747,10 @@ export class Page implements View {
         const draw = () => {
           if (isAnew) there.set(page.items);
           else there.add(page.items);
-          if (rows.children.length === 0 && page.says === undefined) rows.append(empty(typeof none === "string" ? none : none()));
+          if (rows.children.length === 0 && page.says === undefined) {
+            const said = typeof none === "string" ? none : none();
+            rows.append(typeof said === "string" ? empty(said) : said);
+          }
           from = page.next;
           failed = undefined;
           asks = page.asks;
@@ -879,7 +888,7 @@ export class Rows<Item> {
 }
 
 /** A compact label for metadata or a state, in sentence case. */
-export const pill = (label: string, tone?: "good" | "warn" | "bad"): HTMLElement =>
+export const pill = (label: string, tone?: "good" | "warn" | "wait" | "bad"): HTMLElement =>
   el("span", { class: "pill", "data-tone": tone }, label.charAt(0).toUpperCase() + label.slice(1));
 
 /** How a run, or what starts one, stands. */
