@@ -64,6 +64,14 @@ export class Recovery {
     Object.assign(this, read)
   }
 
+  /** How many passkeys came to the account since everything was replaced last, or null where it never was. The log says it, so the page does too when it is loaded again in between. */
+  passkeysSinceReplaced() {
+    const last = this.entries.map(({kind}) => kind).lastIndexOf("recover")
+    if (last < 0) return null
+    const [{keys}, ...after] = this.entries.slice(last)
+    return [...keys, ...after.flatMap(({kind, key}) => (kind === "add_key" ? [key] : []))].filter(({kind}) => kind === "passkey").length
+  }
+
   /** What a person calls the account (`shownName`), asked once. */
   async name() {
     return (this.called ??= await shownName(this.place, this.identifier))
@@ -165,8 +173,6 @@ export async function run(doc, env) {
   let afterSaved = null
   // The change of a code the person saved, until it is on the account or refused.
   let unfinished = null
-  // Everything was replaced on this page, so what comes after it is still to be done.
-  let isReplaced = false
   const retry = $(doc, "retry")
 
   /** Asks, in place of the button, whether everything is to be replaced, or has the button there again. */
@@ -181,9 +187,9 @@ export async function run(doc, env) {
     $(doc, "no-keys").hidden = rows.length > 0
     const {kind} = recovery.landed ?? {}
     say(doc, "removed-note", kind === "remove_key" ? "Removed. Was your recovery code with it, on paper or in a file? Then whoever has it can still open your account: press Replace everything." : "")
-    isReplaced ||= kind === "recover"
-    const added = isReplaced ? `Your passkey is added. ${AGAIN}` : "Your passkey is added. Your recovery code still works."
-    say(doc, "added-note", kind === "add_key" ? added : kind === "recover" ? "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey." : "")
+    const since = recovery.passkeysSinceReplaced()
+    const added = since === 1 ? `Your passkey is added. ${AGAIN}` : "Your passkey is added. Your recovery code still works."
+    say(doc, "added-note", since === 0 ? "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey." : kind === "add_key" ? added : "")
     asksToReplace(false)
     for (const id of ["listed", "adding", "codes"]) $(doc, id).hidden = recovery.spoiled
     say(doc, "spoiled", recovery.spoiled ? "This account was changed by a device alone, so it cannot be used as it is. Replace everything, and it can be used again." : "")

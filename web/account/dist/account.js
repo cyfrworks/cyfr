@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: e1c2720f7c91e276
+// Built from web/account/src by web/account/build.mjs: 37ac76ab16fd85be
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
@@ -9,7 +9,7 @@
   };
 
   // build_mark.js
-  var BUILD = "e1c2720f7c91e276";
+  var BUILD = "37ac76ab16fd85be";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -2465,6 +2465,13 @@
       if (!read2.state.recovery.includes(this.key.pubText)) refuse("code_replaced");
       Object.assign(this, read2);
     }
+    /** How many passkeys came to the account since everything was replaced last, or null where it never was. The log says it, so the page does too when it is loaded again in between. */
+    passkeysSinceReplaced() {
+      const last = this.entries.map(({ kind }) => kind).lastIndexOf("recover");
+      if (last < 0) return null;
+      const [{ keys: keys2 }, ...after] = this.entries.slice(last);
+      return [...keys2, ...after.flatMap(({ kind, key }) => kind === "add_key" ? [key] : [])].filter(({ kind }) => kind === "passkey").length;
+    }
     /** What a person calls the account (`shownName`), asked once. */
     async name() {
       return this.called ?? (this.called = await shownName(this.place, this.identifier));
@@ -2556,7 +2563,6 @@
     let recovery2 = null;
     let afterSaved = null;
     let unfinished = null;
-    let isReplaced = false;
     const retry = $(doc, "retry");
     const asksToReplace = (is) => {
       $(doc, "replace").hidden = is;
@@ -2568,9 +2574,9 @@
       $(doc, "no-keys").hidden = rows.length > 0;
       const { kind } = recovery2.landed ?? {};
       say(doc, "removed-note", kind === "remove_key" ? "Removed. Was your recovery code with it, on paper or in a file? Then whoever has it can still open your account: press Replace everything." : "");
-      isReplaced || (isReplaced = kind === "recover");
-      const added = isReplaced ? `Your passkey is added. ${AGAIN}` : "Your passkey is added. Your recovery code still works.";
-      say(doc, "added-note", kind === "add_key" ? added : kind === "recover" ? "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey." : "");
+      const since = recovery2.passkeysSinceReplaced();
+      const added = since === 1 ? `Your passkey is added. ${AGAIN}` : "Your passkey is added. Your recovery code still works.";
+      say(doc, "added-note", since === 0 ? "Everything is replaced. Your old recovery code opens nothing any more: throw it away. Now add a passkey." : kind === "add_key" ? added : "");
       asksToReplace(false);
       for (const id of ["listed", "adding", "codes"]) $(doc, id).hidden = recovery2.spoiled;
       say(doc, "spoiled", recovery2.spoiled ? "This account was changed by a device alone, so it cannot be used as it is. Replace everything, and it can be used again." : "");

@@ -2047,6 +2047,26 @@ describe("the way back after a loss", () => {
     for (const then of ["Then add a passkey and sign in again. Each CYFR asks for your new passkey once on each computer.</p>", "<p><strong>If you lost a computer, remove it in your CYFR too:</strong> then it stays out.</p>"]) assert.ok(asks.includes(then), then)
   })
 
+  test("loaded again after everything was replaced, the page says what is left by the account's log, until there is a passkey", async () => {
+    const page = await opened()
+    await presses(page.at, "replace")
+    const code = page.code()
+    page.at("saved").click()
+    await until(() => page.at("added-note").textContent.startsWith("Everything is replaced."))
+    const again = async () => {
+      const doc = documentFor("recover")
+      await recoveryRun(doc, page.env)
+      doc.getElementById("code-input").value = code
+      await doc.getElementById("enter-code").click()
+      return (id) => doc.getElementById(id)
+    }
+    const at = await again()
+    assert.equal(at("added-note").textContent, page.at("added-note").textContent)
+    await at("add-passkey").click()
+    assert.match(at("added-note").textContent, /^Your passkey is added\. Now sign in again on each computer/)
+    assert.equal((await again())("added-note").hidden, true)
+  })
+
   test("a new code begins as every code of the account does, and its page says how to tell it from the old one, and what becomes of that", async () => {
     for (const [id, old] of [["add-code", "Your old code keeps working."], ["replace", "Keep your old code until this page says that everything is replaced."]]) {
       const page = await opened()
