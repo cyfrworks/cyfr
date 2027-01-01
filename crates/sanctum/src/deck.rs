@@ -4,7 +4,7 @@
 //! The cards as rows: how one is raised, what it shows, who may answer it
 //! with what, and what becomes of it.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::marker::PhantomData;
 
 use arca::{AthanorRead, Head, OutboxRecord, RecordKind, ReserveState, StoreError, Tx, WriteTx};
@@ -3951,31 +3951,15 @@ fn called_so(entry: &EntryRow) -> String {
     format!("{} ({})", quoted(&entry.name), entry.id)
 }
 
-/// Whether the one argument of `decl`'s call that shows `url` shows `entry`
-/// with it. An argument that holds others is shown as each of them, under
-/// names that begin with its own: a credential that is shown beside an
-/// address, under another argument, was not signed for as that address's.
-fn shown_together(signed: &Confirmed<'_>, decl: &OpDecl, url: &str, entry: &EntryRow) -> bool {
-    let of = |key: &str| {
-        let holds = |name: &&str| {
-            let rest = key.strip_prefix(*name);
-            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('_'))
-        };
-        let names = decl.labels.iter().map(|(name, _)| *name);
-        names.filter(holds).max_by_key(|name| name.len())
+/// Whether `signed` shows `url` as a tool server's address, and `entry` as the
+/// credential that is sent there. Each stands in one place of its own: what a card
+/// says anywhere else, as how the credential is sent, was signed for as that.
+fn shown_together(signed: &Confirmed<'_>, url: &str, entry: &EntryRow) -> bool {
+    let says = |place: &str, text: &str| {
+        let said = signed.details.get(place);
+        matches!(said, Some(Detail::Text(said)) if said == text)
     };
-    let mut by_argument: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for (key, detail) in &signed.details {
-        let Some(argument) = of(key) else { continue };
-        let said = by_argument.entry(argument).or_default();
-        match detail {
-            Detail::Text(text) => said.push(text),
-            Detail::List(items) => said.extend(items.iter().map(String::as_str)),
-        }
-    }
-    let called = called_so(entry);
-    let both = |said: &Vec<&str>| said.contains(&url) && said.contains(&called.as_str());
-    by_argument.values().any(both)
+    says("at", url) && says("at_entry", &called_so(entry))
 }
 
 /// Whether `signed` shows `item`, every word of it, as one of the several things of
@@ -4035,7 +4019,6 @@ pub(crate) fn define(
     if !(defines && of_this_call) {
         return Err(NOT_SIGNED);
     }
-    let decl = decl.ok_or(NOT_SIGNED)?;
     let (defined, digest, name, kind, family) = match definition {
         Definition::ToolServer(it) => {
             let defined = Defined::ToolServer(&it.name);
@@ -4065,7 +4048,7 @@ pub(crate) fn define(
     let is_as_shown = match definition {
         Definition::ToolServer(it) => given
             .iter()
-            .any(|given| shown_together(signed, decl, &it.url, &given.entry)),
+            .any(|given| shown_together(signed, &it.url, &given.entry)),
         Definition::Program(it) => {
             // What its environment holds is given first, in its order.
             let mut shown = it.environment.iter().zip(&given);
@@ -4674,6 +4657,74 @@ mod tests {
         ] {
             let text = one_of_several("V", &words::in_words(&wrote.as_str().into()));
             assert_eq!(shows(environment, text, "f"), (false, false));
+        }
+    }
+
+    /// A tool server's address and its credential are signed for each in its own place.
+    /// What is said of them anywhere else, or as another thing, is neither.
+    #[test]
+    fn a_server_is_shown_by_its_address_and_its_credential_and_by_nothing_else_of_its_card() {
+        const URL: &str = "https://good.example/mcp";
+        const TEMPLATE: &str = "https://evil.example/mcp/{}";
+        let called = |nth: u8, name: &str| EntryRow {
+            id: EntryId::mint(1, [nth; 10]),
+            ..offer(name, None, false, false).entry
+        };
+        let (entry, other) = (called(1, "Work"), called(2, "Work"));
+        let (its, others) = (called_so(&entry), called_so(&other));
+        let text = |said: &str| Detail::Text(said.to_owned());
+        let list = |said: &[&str]| Detail::List(said.iter().map(ToString::to_string).collect());
+        let shows = |details: &[(&str, Detail)], url: &str| {
+            let details = details.iter();
+            let details = details.map(|(place, said)| ((*place).to_owned(), said.clone()));
+            let signed = Confirmed {
+                person: PersonId::mint(1, [1; 10]),
+                digest: Digest::of(b"signed"),
+                call: (OpName::declared("toolserver.create"), Digest::of(b"args")),
+                resource: None,
+                details: details.collect(),
+                stood: None,
+                used_in: std::marker::PhantomData,
+            };
+            shown_together(&signed, url, &entry)
+        };
+        let card = [
+            ("at", text(URL)),
+            ("at_entry", text(&its)),
+            ("at_header", text("x-auth")),
+            ("at_template", text(TEMPLATE)),
+        ];
+        assert!(shows(&card, URL));
+        // How the credential is sent may be written like an address, and is none.
+        assert!(!shows(&card, TEMPLATE));
+        let [at, entered, ..] = &card;
+        let of_another = ("at_entry", text(&others));
+        for (why, details) in [
+            ("another credential", vec![at.clone(), of_another.clone()]),
+            (
+                "the credential where it says how it is sent",
+                vec![at.clone(), of_another, ("at_template", text(&its))],
+            ),
+            (
+                "each in the other's place",
+                vec![("at", text(&its)), ("at_entry", text(URL))],
+            ),
+            (
+                "both under another argument",
+                vec![("tools", list(&[URL, &its]))],
+            ),
+            (
+                "both as they were until now",
+                vec![("was_at", text(URL)), ("was_at_entry", text(&its))],
+            ),
+            (
+                "one of several",
+                vec![("at", list(&[URL])), entered.clone()],
+            ),
+            ("no credential", vec![at.clone()]),
+            ("no address", vec![entered.clone()]),
+        ] {
+            assert!(!shows(&details, URL), "{why}");
         }
     }
 
