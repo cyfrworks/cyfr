@@ -288,16 +288,21 @@ fn a_request_that_is_over_is_waited_for_no_more() {
         let mut app = App::waits_for_carol();
         app.presses_confirm();
         let request = app.page_opened();
+        let attempt = prima::b64::encode_url(&request.challenge);
+        let none = format!("run.cyfr.app:/account/none?attempt={attempt}");
+        let signed = link_of(&signed(&request));
+        let awaits = |app: &App| [&none, &signed].map(|it| app.homes.awaits(it, app.now()));
+        assert_eq!(awaits(&app), [true, true]);
         if is_closed {
             app.pass(LIFETIME_MS);
         } else {
-            let attempt = prima::b64::encode_url(&request.challenge);
-            app.comes_back(&format!("run.cyfr.app:/account/none?attempt={attempt}"));
+            app.comes_back(&none);
         }
         assert_eq!(app.passkey(), json!({"over": {}}), "{is_closed}");
+        assert_eq!(awaits(&app), [false, false], "{is_closed}");
         // What is handed over after that goes nowhere, and alarms nobody.
         let heard = app.carol().texts.len();
-        app.comes_back(&link_of(&signed(&request)));
+        app.comes_back(&signed);
         assert_eq!(app.passkey(), json!({"over": {}}));
         assert_eq!(app.carol().texts.len(), heard);
         app.presses_confirm();
