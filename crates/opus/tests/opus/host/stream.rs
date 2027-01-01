@@ -140,6 +140,98 @@ async fn a_stop_ends_the_wait_of_a_run_for_its_locus() {
     assert!(worker.started.try_recv().is_err());
 }
 
+/// The run that `home` starts under `key` while the one of its transactions
+/// after `others` runs past its time, and whether there was one. Where the Gate
+/// had no time to decide, it is asked for again.
+async fn starts_late(home: &Home, key: &str, others: usize) -> (prima::RunId, bool) {
+    let starts = || home.start_keyed(Some(key), HTTP, "api#fetch", json!({}));
+    arca::testkit::runs_over(home.sanctum.store(), others);
+    let run = match starts().await {
+        Ok(run) => run,
+        Err(why) => {
+            assert!(why.says_nothing(), "the one after {others}: {why:?}");
+            starts().await.unwrap()
+        }
+    };
+    (run, !arca::testkit::none_ran_over(home.sanctum.store()))
+}
+
+/// Whichever transaction of a run's beginning is undone since it ran past its
+/// time, the run is written down and given out once, and not refused.
+#[tokio::test]
+async fn a_run_is_started_once_whichever_of_its_transactions_runs_over() {
+    let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+    worker.runtime.has_welcomed(1).await;
+    for others in 0.. {
+        let (run, ran_over) = starts_late(&home, &format!("k{others}"), others).await;
+        assert_eq!(ended(&home, run).await, None, "the one after {others}");
+        let started = worker.started.recv().await.unwrap();
+        let id = &started.assignment.attempt.execution_id;
+        assert!(id.ends_with(&run.to_string()), "{id}");
+        assert!(worker.started.try_recv().is_err(), "the one after {others}");
+        if !ran_over {
+            assert!(others > 1, "{others}");
+            break;
+        }
+    }
+}
+
+/// A run that can be given to no Locus ends, and its end is written down though
+/// one of its transactions ran past its time.
+#[tokio::test(start_paused = true)]
+async fn a_run_that_is_not_given_out_ends_whichever_of_its_transactions_runs_over() {
+    let (home, worker) = home(vec![], FakeCustody::default()).await;
+    is_down(&worker).await;
+    for others in 0.. {
+        let (run, ran_over) = starts_late(&home, &format!("k{others}"), others).await;
+        let end = ended(&home, run).await;
+        let is_told = |why: &prima::Refusal| why.reason.as_str() == "locus_unavailable";
+        assert!(
+            matches!(&end, Some(RunEnd::Failed(why)) if is_told(why)),
+            "the one after {others}: {end:?}"
+        );
+        if !ran_over {
+            assert!(others > 1, "{others}");
+            break;
+        }
+    }
+}
+
+/// A run that is stopped just before it is given out is given to nobody: that is
+/// looked at again in the transaction that gives it out.
+#[tokio::test]
+async fn a_run_that_ended_before_it_is_given_out_is_not() {
+    let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+    worker.runtime.has_welcomed(1).await;
+    let mut kept_back = 0;
+    for others in 0.. {
+        let (key, me, athanor) = (format!("k{others}"), home.me, home.athanor);
+        let mut begun = home.sanctum.store().signal(opus::RUN_STARTED);
+        // What gives it out is done again a little later, and meanwhile the run
+        // is stopped.
+        let stops = async {
+            begun.changed().await.unwrap();
+            let (opus, key) = (home.opus.clone(), key.clone());
+            let ends = home.sanctum.store().write(arca::Lane::Normal, move |tx| {
+                let grant = arca::testkit::athanor(tx, athanor);
+                opus.runs().end_by_key(&tx.athanor(&grant), me, &key)
+            });
+            ends.await.is_ok()
+        };
+        let starts = starts_late(&home, &key, others);
+        let ((run, ran_over), is_stopped) = tokio::join!(starts, stops);
+        let was_given = worker.started.try_recv().is_ok();
+        if is_stopped {
+            assert_eq!(ended(&home, run).await, Some(RunEnd::Stopped));
+            kept_back += usize::from(!was_given);
+        }
+        if !ran_over {
+            break;
+        }
+    }
+    assert!(kept_back > 0);
+}
+
 /// Ready once the Locus is gone and a dial came to nothing.
 async fn is_down(worker: &Worker) {
     worker.runtime.goes_down();

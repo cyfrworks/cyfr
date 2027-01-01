@@ -850,6 +850,8 @@ impl Engine {
             let brain = match self.opus.programs().brain(&turn.claim(), start).await {
                 Ok(brain) => brain,
                 Err(why) if why.class == Class::Stale => return Ok(None),
+                // It was told nothing yet: it is opened again as it was.
+                Err(why) if arca::ran_over(&why) => return Err(why),
                 Err(why) => return failed(why).await,
             };
             let began = brain.began().clone();

@@ -18,7 +18,7 @@ use aqua::ops::{
 };
 use aqua::ports::Capture;
 use aqua_core::MessageKind;
-use arca::{AthanorRead, Lane, StoreError};
+use arca::{AthanorRead, Lane};
 use canvas::Canvas;
 use compendium::Compendium;
 use compendium::testkit::Shelf;
@@ -273,7 +273,7 @@ pub(crate) struct Steps {
     holds_up: Mutex<BTreeMap<usize, HeldUp>>,
     /// The one that asks after so many others is told that the home cannot
     /// do this just now.
-    refuses: Mutex<BTreeMap<usize, StoreError>>,
+    refuses: Mutex<Vec<usize>>,
     /// Each that asks is told so.
     is_busy: AtomicBool,
 }
@@ -290,14 +290,7 @@ impl Steps {
     /// Refuses the transaction that asks after `others`, as a store does
     /// that is busy.
     pub(crate) fn refuses(&self, others: usize) {
-        let mut refuses = self.refuses.lock().unwrap();
-        refuses.insert(others, StoreError::Unavailable);
-    }
-
-    /// Has the transaction that asks after `others` run past its time.
-    pub(crate) fn runs_over(&self, others: usize) {
-        let mut refuses = self.refuses.lock().unwrap();
-        refuses.insert(others, StoreError::Timeout);
+        self.refuses.lock().unwrap().push(others);
     }
 
     /// Whether each transaction that asks from here on is refused so, however
@@ -320,11 +313,9 @@ impl Steps {
 impl ExecutionFences for Steps {
     fn holds(&self, rows: &AthanorRead<'_, '_>, execution: Execution) -> Result<bool, Refusal> {
         let others = self.asked.fetch_add(1, Ordering::Relaxed);
-        if self.is_busy.load(Ordering::Relaxed) {
-            return Err(StoreError::Unavailable.into());
-        }
-        if let Some(why) = self.refuses.lock().unwrap().remove(&others) {
-            return Err(why.into());
+        let is_busy = self.is_busy.load(Ordering::Relaxed);
+        if is_busy || self.refuses.lock().unwrap().contains(&others) {
+            return Err(arca::StoreError::Unavailable.into());
         }
         let held_up = self.holds_up.lock().unwrap().remove(&others);
         if let Some((is_there, goes_on)) = held_up {
@@ -1927,25 +1918,26 @@ async fn why_a_turn_failed_is_named_where_its_person_is_told_no_more() {
 
 /// A home that stood still for a moment throws no message back: whichever of a
 /// turn's transactions runs past its time, the Gate's own among them, it is done
-/// again, and its person has their answer.
+/// again, its model is asked once, and its person has their answer.
 #[tokio::test(start_paused = true)]
 async fn a_message_is_answered_whichever_transaction_of_its_turn_runs_over() {
-    let mut others = 0;
-    loop {
+    for others in 0.. {
         let home = home(Scripted::default().then(ended(&says("Hello."))));
-        home.steps.runs_over(others);
         let thread = home.say("k1", "Hi").await;
+        let store = home.sanctum.store();
+        arca::testkit::runs_over(store, others);
         home.carry().await;
+        let is_last = arca::testkit::none_ran_over(store);
         let why = unanswered(&home, thread).await;
         assert_eq!(why, None, "the one after {others}");
         let read = lines([(1, "person: Hi"), (3, "aqua: Hello."), (4, "Answered")]);
         assert_eq!(home.read(me(), thread).await, read, "{others}");
-        if home.steps.asked() <= others {
+        assert_eq!(home.runs.started().len(), 1, "{others}");
+        if is_last {
+            assert!(others > 3, "{others}");
             break;
         }
-        others += 1;
     }
-    assert!(others > 3, "{others}");
 }
 
 /// A model that was not asked, since its person did not allow that, is told apart

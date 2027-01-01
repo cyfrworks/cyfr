@@ -410,6 +410,33 @@ async fn what_a_program_calls_goes_through_the_gate_and_it_is_told_what_came_of_
     assert_eq!(read[1..], lines(said));
 }
 
+/// A home that stood still for a moment throws no message back where a program
+/// thinks either: whichever transaction runs past its time, as the program is
+/// opened, as it is asked and as it is told what it called, its person has their
+/// answer, and it was asked and called once.
+#[tokio::test]
+async fn a_program_answers_whichever_transaction_of_its_turn_runs_over() {
+    for others in 0.. {
+        let (home, program, _service) = thinking(lists_notes()).await;
+        home.tool_says(&json!({ "notes": { "notes": [] } }), ScopeSet::new());
+        let thread = home.say("k1", "What do I know?").await;
+        let store = home.sanctum.store();
+        arca::testkit::runs_over(store, others);
+        let carried = tokio::time::timeout(Duration::from_secs(20), home.carry()).await;
+        let is_last = arca::testkit::none_ran_over(store);
+        carried.unwrap_or_else(|_| panic!("the one after {others}"));
+        let read = home.read(me(), thread).await;
+        let said = [(3, "aqua: You have no notes."), (4, "Answered")];
+        assert_eq!(read[1..], lines(said), "the one after {others}");
+        assert_eq!(home.tools_asked(), ["note.list"], "the one after {others}");
+        assert_eq!(program.heard("post").len(), 1, "the one after {others}");
+        if is_last {
+            assert!(others > 10, "{others}");
+            break;
+        }
+    }
+}
+
 /// How a test has the driver go on from here.
 #[derive(Default)]
 struct Driven {
