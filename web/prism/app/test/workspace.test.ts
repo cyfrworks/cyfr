@@ -2414,9 +2414,10 @@ test("groups that read alike in the list say when each was begun, and no other t
   const rows = () => (list.classed("thread-group").find((group) => group.tagged("h2")[0]?.textContent === "Shared threads") as Page).classed("thread-link");
   const beside = () => rows().map((row) => row.tagged("small").map(({ textContent }) => textContent).join(" · "));
   assert.deepEqual(beside(), [`With @bob and 3 more · Begun ${begun(at(1))}`, `With @bob and 3 more · Begun ${begun(at(2))}`, "With @bob and 2 more", `Begun ${begun(at(4))}`, `Begun ${begun(at(5))}`, "With @bob", `Begun ${begun(at(7))} (2 of 2)`, `Begun ${begun(at(7))} (1 of 2)`].map(asRead));
-  assert.equal(new Set(rows().map((row) => row.getAttribute("title"))).size, 8);
-  // It is heard as well as seen, and is the thread that its press opens.
-  assert.equal(rows()[1]?.described, beside()[1]);
+  assert.equal(new Set(rows().map((row) => row.textContent)).size, 8);
+  // A row is called by all that stands in it, so nothing says that once more: it has no title of its own, which would describe it, and is described by what it shows in no words alone. Its whole title is at the title, which is cut short.
+  assert.deepEqual(rows().map((row) => [row.getAttribute("title"), row.classed("thread-title")[0]?.getAttribute("title"), row.described]), [["Plans", null], ["Plans", null], ["Plans", null], ["Alone", null], ["Alone", null], ["Plans", "Between the two of you"], ["Same", null], ["Same", null]].map(([title, described]) => [null, title, described]));
+  // And it is the thread that its press opens.
   rows()[1]?.click();
   await settle();
   assert.deepEqual([heading(), reading().filter(({ stream }) => stream === "thread.events").at(-1)?.args], ["Plans", { thread: at(2) }]);

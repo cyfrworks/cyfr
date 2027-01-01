@@ -274,11 +274,12 @@ export class Threads {
     this.#ways.push(way);
   }
 
-  /** Marks `way`, a button to what is unread, or takes the mark away. Whoever does not see it is told in words, with what else is said `besides`. */
+  /** Marks `way`, a button to what is unread, or takes the mark away. Whoever does not see it is told in words, with what `besides` the button shows in no words of its own. */
   #marks(way: HTMLElement, is: boolean, besides?: string): void {
     way.querySelector(".news")?.remove();
     if (is) way.append(el("span", { class: "news" }));
-    this.#unseen.of(way, [is && "Unread", besides].filter(Boolean).join(", "));
+    const words = [is && "unread", besides].filter(Boolean).join(", ");
+    this.#unseen.of(way, words.charAt(0).toUpperCase() + words.slice(1));
   }
 
   /** Lists those that were put away, or those that are in use. */
@@ -663,14 +664,12 @@ export class Threads {
       // A group says who sits there whatever it is titled, a name among it: only a pair nobody titled, which is called by the other one, says them once.
       const beside = seat !== undefined && (!pair || seat !== label) && `With ${seat}`;
       const current = (place.thread ?? "today") === this.#here || (place.thread === undefined && today !== undefined && today === this.#here);
-      const made = button(label, () => go(place), {
-        class: pair ? "thread-link pair" : "thread-link",
-        title: [label, beside, since].filter(Boolean).join(" · "),
-        "aria-current": current ? "page" : undefined,
-      });
-      made.replaceChildren(typeof picture === "string" ? symbol(picture) : face(picture.member, picture), el("span", {}, el("span", { class: "thread-title" }, label), beside && el("small", {}, beside), since !== "" && el("small", { class: "begun" }, since)));
+      const made = button(label, () => go(place), { class: pair ? "thread-link pair" : "thread-link", "aria-current": current ? "page" : undefined });
+      // The row is called by all that stands in it. Its whole title is at the title, which alone is cut short: at the row it would be said once more, as what the row is described by.
+      made.replaceChildren(typeof picture === "string" ? symbol(picture) : face(picture.member, picture), el("span", {}, el("span", { class: "thread-title", title: label }, label), beside && el("small", {}, beside), since !== "" && el("small", { class: "begun" }, since)));
       const thread = place.thread ?? today;
-      this.#marks(made, thread !== undefined && this.#isNews(thread), [pair ? `With ${seat} alone` : beside, since].filter(Boolean).join(" · ") || undefined);
+      // Its picture alone shows that two people's is theirs.
+      this.#marks(made, thread !== undefined && this.#isNews(thread), pair ? "between the two of you" : undefined);
       if (current || this.#focused === undefined) this.#focused = made;
       this.#links.set(place.thread ?? "today", made);
       return made;

@@ -91,9 +91,16 @@ export class Page {
     this.dispatch("input", { inputType: back });
   }
 
+  /** The desktop app's engine on Linux hands these words on to nobody (`test/told.json`), so no page is given them: by the attribute, however it is spelt, or by the property a browser writes into it. */
+  get ariaDescription(): string | null {
+    return null;
+  }
+  set ariaDescription(words: string | null) {
+    throw new Error(`"${words}" as an aria-description is told to nobody on Linux: sayings (dom.ts) says it`);
+  }
+
   setAttribute(name: string, value: string): void {
-    // The desktop app's engine on Linux hands these words on to nobody (`test/told.json`), so no page is given them.
-    if (name === "aria-description") throw new Error(`"${value}" as an aria-description is told to nobody on Linux: sayings (dom.ts) says it`);
+    if (name.toLowerCase() === "aria-description") this.ariaDescription = value;
     const isOpened = name === "open" && !this.open;
     this.attributes.set(name, value);
     if (name === "value") this.value = value;

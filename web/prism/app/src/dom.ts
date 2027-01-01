@@ -69,7 +69,8 @@ let worded = 0;
 /**
  * Words that an assistive program says of something besides what it is called. They stand in `element`, which nobody sees and which belongs anywhere in
  * the page of what they are said of. `of` has `made` described by `words` (`aria-describedby`), or by nothing more where there are none. The same words
- * are kept once. No `aria-description` says them: the desktop app's engine on Linux hands that on to nobody (`test/told.json`).
+ * are kept once. No `aria-description` says them: the desktop app's engine on Linux hands that on to nobody (`test/told.json`). The same engine tells
+ * nobody of words that change while what they are said of has the focus: those are heard once its person comes back to it.
  */
 export function sayings(): { element: HTMLElement; of(made: HTMLElement, words?: string | false): void } {
   const element = el("div", { hidden: "" });
