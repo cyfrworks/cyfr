@@ -38,14 +38,15 @@ import { type Choice, titled } from "../../shared/src/names.ts";
 import { KNOWN } from "../../shared/src/setups.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { later } from "./canvas.ts";
+import { type Clock, clock } from "./clock.ts";
 import { Page, comesToFront, happens, page, painted, scrolled, settle } from "./page.ts";
 
 /** The form that adds a program of its person's own. */
 const OWN = "Run your own command";
 /** The page of a person's programs. */
 const programsPage = (on: Ground) => settings(on, "programs");
-/** What came for a terminal stands on its screen by now, which is fetched with the first. */
-const onScreen = () => new Promise((resolve) => setTimeout(resolve, 150));
+/** What came for a terminal stands on its screen by now, which is fetched with the first: as much time passed on the page as it takes to be drawn. */
+const onScreen = async ({ passes }: Clock) => (await import("../src/screen.ts"), passes(150));
 /** What a terminal that was opened at 1 is watched by. */
 const WATCH = `Watch the one opened ${when(1)}`;
 
@@ -2364,7 +2365,8 @@ test("what a feed returned is shown as it is, nothing and a thing that has nothi
   view.end?.();
 });
 
-test("a terminal that ended, or that nothing comes of any more, takes no typing", async () => {
+test("a terminal that ended, or that nothing comes of any more, takes no typing", async (t) => {
+  const time = clock(t);
   const { ground: on, kernel } = await ground({ "program.session": { opened: { session: "s1" } } });
   const view = programsPage(on);
   const made = await shown(view);
@@ -2386,7 +2388,7 @@ test("a terminal that ended, or that nothing comes of any more, takes no typing"
   kernel.stops("program.output", "revoked");
   terminal.button("Try again").click();
   says(...ran);
-  await onScreen();
+  await onScreen(time);
   assert.equal(terminal.classed("screen")[0]?.textContent.trimEnd(), "$ make\ndone");
   kernel.says("program.output", { ended: { reason: "It ended with status 1." } }, 1);
   assert.equal(typed.disabled, true);
@@ -2395,7 +2397,8 @@ test("a terminal that ended, or that nothing comes of any more, takes no typing"
   view.end?.();
 });
 
-test("what a program said last stays where it ended while nothing was read of it", async () => {
+test("what a program said last stays where it ended while nothing was read of it", async (t) => {
+  const time = clock(t);
   const said = btoa("$ make\r\nerror: no rule\r\n");
   // The home starts again under an open terminal, or its stream stops and is read again.
   for (const [again, ended] of [
@@ -2411,7 +2414,7 @@ test("what a program said last stays where it ended while nothing was read of it
     kernel.says("program.output", { base64: said }, 1);
     again(terminal, kernel);
     kernel.says("program.output", { ended: { reason: ended } }, 1);
-    await onScreen();
+    await onScreen(time);
     assert.equal(terminal.classed("screen")[0]?.textContent.trimEnd(), "$ make\nerror: no rule");
     assert.ok(terminal.textContent.includes(ended) && !terminal.textContent.includes("It ended: "));
     view.end?.();
@@ -4399,7 +4402,8 @@ test("a second press counts on the button that was pressed first, and on no othe
   assert.deepEqual([made.classed("asks").length, kernel.asked("vault.revoke")], [0, [{ entry: fixtureId("ent", 1) }]]);
 });
 
-test("a program's terminal is typed to and watched, and what moves its cursor is not shown", async () => {
+test("a program's terminal is typed to and watched, and what moves its cursor is not shown", async (t) => {
+  const time = clock(t);
   const { ground: on, kernel } = await ground({ "program.session": ({ act }: Json) => ("open" in act ? { opened: { session: "s1" } } : { closed: { session: "s1" } }), "program.input": { taken: {} } });
   const view = programsPage(on);
   const made = await shown(view);
@@ -4410,7 +4414,7 @@ test("a program's terminal is typed to and watched, and what moves its cursor is
   const bytes = Buffer.from("\u001b[31mred\u001b[0m é\u001b]0;title\u0007!\r\nb");
   for (const [at, byte] of bytes.entries()) kernel.says("program.output", { base64: Buffer.from([byte]).toString("base64") }, at + 1);
   kernel.says("program.output", { missed: 5 }, 99);
-  await onScreen();
+  await onScreen(time);
   assert.equal(made.classed("screen")[0]?.textContent.trimEnd(), "red é!\nb");
   assert.ok(made.classed("terminal")[0]?.textContent.includes("5 bytes were written too fast to show."));
   const typed = made.classed("terminal")[0]?.tagged("textarea")[0] as Page;

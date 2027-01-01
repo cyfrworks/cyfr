@@ -1430,7 +1430,9 @@ test("the share form says what is missing where there is nothing to choose, and 
   assert.match(dialog.textContent, /You aren’t in a shared thread\./);
 });
 
-test("a secret form that is cancelled sends no secret, whether its key was being asked for or it was being sealed", async () => {
+test("a secret form that is cancelled sends no secret, whether its key was being asked for or it was being sealed", async (t) => {
+  // A seal begins with reading the key it is made for, and its text is encrypted last.
+  const [begins, ends] = [t.mock.method(crypto.subtle, "importKey").mock, t.mock.method(crypto.subtle, "encrypt").mock];
   const { key: _, intake } = await teller();
   // Cancelled by its button, by Escape as the browser tells of it, or already closed by Escape before anything was told.
   const cancels: Record<string, (dialog: FakeElement, button: (label: string) => FakeElement) => void> = {
@@ -1448,12 +1450,18 @@ test("a secret form that is cancelled sends no secret, whether its key was being
     hosts.value = "api.openai.com";
     submit();
     const asked = home.sent.at(-1) as Json;
+    const [begun, ended] = [begins.callCount(), ends.callCount()];
     if (cancelAt === "intake") cancel(dialog, button);
     home.say({ t: "ret", id: asked.id, ok: { intake } });
-    // The answer is read and the seal begun in the same turn: the cancel comes while it is made.
-    await Promise.resolve();
-    if (cancelAt === "sealing") cancel(dialog, button);
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    // The cancel comes while the seal is made. That is made to its end, and then there is nobody to send it for.
+    if (cancelAt === "sealing") {
+      await until(() => begins.callCount() > begun);
+      cancel(dialog, button);
+      await until(() => ends.callCount() > ended);
+      await ends.calls[ended]?.result;
+    }
+    await settle();
+    assert.equal(begins.callCount() > begun, cancelAt === "sealing", "none is begun for a form that is over");
     assert.deepEqual(ops(), ["vault.intake"], `${cancelAt}, ${how}`);
     // The browser tells of the close in the end, where it had not yet: the form is ended, and its fields are empty.
     dialog.dispatch("close");

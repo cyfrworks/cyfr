@@ -272,7 +272,7 @@ test("a door that stands open is said on Security with the way to call it off, w
   const over = await opened("security", { answers: { ...DOORS, "pairing.expect": () => ({ ok: { expected: { links: { app: PLAIN }, expires_at: Date.now() - 1 } } }) } });
   await over.press("Add another computer");
   await over.press("Get a link");
-  await new Promise((resolve) => setTimeout(resolve, 5));
+  await until(() => over.form().textContent.includes("time is up"));
   const shown = over.form().all.filter((made) => made.getAttribute("class") === "row").at(-1)!;
   assert.deepEqual([shown.querySelectorAll("p")[0]?.textContent, shown.querySelectorAll("button")], ["This link’s time is up.", []]);
   // How to get the link there goes with it: it would open nothing.
