@@ -415,7 +415,7 @@ impl Channel {
     }
 
     /// The same, and of a home that has not let the device in, whoever waits
-    /// for that is told.
+    /// for that is told. What a home said of it is told of every home.
     fn lose(&mut self, least: Millis, now: Steady) -> Vec<Out> {
         let refused = self.refused.take();
         let door = match self.link {
@@ -427,8 +427,9 @@ impl Channel {
         };
         self.dial_later(least, now);
         let is_let_in = self.client.is_some();
-        let told = door.filter(|_| !is_let_in).map(Out::Door);
-        told.into_iter().collect()
+        let has_answered = |door: &Door| matches!(door, Door::Failed(Some(_)));
+        let told = door.filter(|door| !is_let_in || has_answered(door));
+        told.map(Out::Door).into_iter().collect()
     }
 
     /// Closes a channel that is of no use.
@@ -495,20 +496,18 @@ impl Channel {
         }
     }
 
-    /// Nobody is met there for this, so no page is read and no socket opens.
-    /// That nobody vouches for who answers is told of every home, and that the
-    /// relay is not reached of one that has not let the device in, as that
-    /// nobody answers is.
+    /// Nobody is met there for this, so no page is read and no socket opens,
+    /// which is told of every home, also of one that has let the device in:
+    /// that its relay is not reached is nothing that is wrong with it.
     pub fn unmet(&mut self, why: Unmet, now: Steady) -> Vec<Out> {
         if !matches!(self.link, Link::Looking { .. } | Link::Proving { .. }) {
             return Vec::new();
         }
         self.dial_later(0, now);
-        let door = match why {
-            Unmet::Untrusted => Some(Door::Untrusted),
-            Unmet::Unrelayed => self.client.is_none().then_some(Door::Unrelayed),
-        };
-        door.map(Out::Door).into_iter().collect()
+        vec![Out::Door(match why {
+            Unmet::Untrusted => Door::Untrusted,
+            Unmet::Unrelayed => Door::Unrelayed,
+        })]
     }
 
     /// The socket is open.

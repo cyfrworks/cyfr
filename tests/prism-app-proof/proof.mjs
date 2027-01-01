@@ -115,10 +115,22 @@ async function answers(label) {
   await hand("prism", "scrolls");
   await presses("button", label);
 }
+/** What the window is called that its person is at. */
+const front = () => text(ada("--pipe", "--wait", "xdotool", "getactivewindow", "getwindowname"));
+/** Has the menu come up at the name of the home at `host`, which is the one that is shown. */
+async function menu(host) {
+  await presses("button", `${host}, your CYFRs`);
+  await sees("Add a CYFR…");
+}
+/** Chooses `line` of it. */
+async function chooses(host, line) {
+  await menu(host);
+  await picture(`menu-of-${host}`);
+  await presses("menu item", line);
+}
 /** Has the app show the home at `host`, which is the one of the two that it does not. */
 async function goes(host) {
-  await presses("button", "Your CYFRs");
-  await presses("button", "Open");
+  await chooses(host === "home.test" ? "work.test" : "home.test", host);
   await sees(`Live · ${host}`);
 }
 const shows = () => text(hand("prism", "shows"));
@@ -203,16 +215,16 @@ async function slice() {
   const written = await signs.call(DEVICE, () => document.documentElement.outerHTML + location.href + JSON.stringify({ ...localStorage }));
   assert.doesNotMatch(written, /signature|client_data|run\.cyfr\.app/, "what was signed stands nowhere in the browser's page");
   await hand("Google Chrome", "presses", "button", "Open CYFR");
-  await sees("Your CYFRs");
+  await sees("Add a CYFR");
   // Chrome hands on no press where the desktop is X11's, so the app is not in
   // front: its person goes there, as by a desktop's list of windows.
   await ada("--pipe", "--wait", "xdotool", "search", "--onlyvisible", "--name", "^CYFR$", "windowactivate", "--sync");
   assert.match(await shows(), new RegExp(`Signed in as @${NAME} \\(…[0-9a-f]{8}\\)`));
-  await picture("your-cyfrs");
-  said("one touch later the browser hands what was signed to the app, which writes it and shows whose account it is over the list of its homes");
+  await picture("add-a-cyfr");
+  said("one touch later the browser hands what was signed to the app, which writes it and shows whose account it is, over the page that adds a home");
 
   // ── a home ──────────────────────────────────────────────────
-  await types("entry", "A link to it, or its address", home.setup);
+  await types("entry", "Link", home.setup);
   await presses("button", "Add");
   await sees("Live · home.test");
   await sees("Add a model key so your Aqua can reply");
@@ -247,16 +259,24 @@ async function slice() {
   await sees("You said: Hello there");
   await picture("the-run-goes-on");
   // The application has the keyboard back as the card's window goes: what comes is before its person, and the title says of nothing that it is new.
-  const front = await text(ada("--pipe", "--wait", "xdotool", "getactivewindow", "getwindowname"));
-  assert.equal(front, "CYFR", "what its person reads counts as read");
+  assert.equal(await front(), "home.test · CYFR", "what its person reads counts as read, and the window says at which home they are");
   const asked = (await home.asked()).filter(({ host }) => host === "api.openai.com");
   assert.equal(asked.length, 1);
   said("allowed once, the run goes on: the model was asked once, and its answer is in the thread, where it counts as read");
 
   // ── another home, and what is of each ───────────────────────
   await types("entry", "Message", HELD);
-  await presses("button", "Your CYFRs");
-  await types("entry", "A link to it, or its address", work.setup);
+  // By the keys alone: once the menu is closed, its person is back at the name.
+  const key = (name) => ada("--pipe", "--wait", "xdotool", "key", name);
+  await menu("home.test");
+  await key("Escape");
+  await until("the menu's end", async () => !(await shows()).includes("Add a CYFR…"));
+  await key("Return");
+  await sees("Add a CYFR…");
+  await key("Escape");
+  await until("the menu's end", async () => !(await shows()).includes("Add a CYFR…"));
+  await chooses("home.test", "Add a CYFR…");
+  await types("entry", "Link", work.setup);
   await presses("button", "Add");
   await sees("Live · work.test");
   await sees("Add a model key so your Aqua can reply");
@@ -274,17 +294,28 @@ async function slice() {
   await answers("Always allow");
   await until("the model holding its answer", async () => (await home.asked()).at(-1)?.held);
   await goes("work.test");
+  await menu("work.test");
   await home.release();
   await sees("Send a request");
   assert.match(await shows(), /Live · work\.test/);
+  assert.doesNotMatch(await shows(), /Add a CYFR…/, "the card waits for no menu, and comes in its place");
   await sees("https://home.test");
   await picture("a-card-of-the-other-home");
+  // Set aside, it is said where the program is named, and by no application.
+  await answers("Later");
+  const elsewhere = "CYFR · 1 card waiting elsewhere";
+  await until("the title saying that it waits", async () => (await front()) === `work.test · ${elsewhere}`);
+  await picture("a-card-waits-elsewhere");
+  assert.doesNotMatch(await shows(), /^button: 1 card waiting$/m);
+  await presses("menu", elsewhere);
+  await presses("menu item", "1 card waiting");
+  await sees("https://home.test");
   await answers("Allow once");
   await until("the model holding its answer again", async () => (await home.asked()).at(-1)?.held);
   await home.release();
   assert.deepEqual((await home.asked()).filter(({ host }) => host === "wttr.in").length, 1);
   assert.deepEqual(await work.asked(), [], "the other home asked nobody anything");
-  said("a card of the home that is not shown says whose it is, and its answer goes there");
+  said("a card of the home that is not shown comes in the place of the menu that is open, says whose it is, is counted in the window's title while it is set aside, and its answer goes there");
   // What its Aqua answered there is told by the desktop, and of no home but that.
   const [notice] = await until("a notice of the answer", async () => ((all) => all.length > 0 && all)(await notices()));
   const [number, ...says] = notice;
@@ -301,6 +332,21 @@ async function slice() {
     assert.ok(!folder.includes(other), `no home is told of ${other}`);
   }
   said("neither home holds a word of the other");
+
+  // ── back where one was ──────────────────────────────────────
+  const heads = (title) => until(`the thread ${title}`, async () => new RegExp(`^heading: ${title}$`, "m").test(await shows()));
+  await presses("unknown", "Begin a thread");
+  await types("entry", "Title", "Errands");
+  await presses("button", "New thread");
+  await heads("Errands");
+  await goes("work.test");
+  await heads("Today");
+  await goes("home.test");
+  await heads("Errands");
+  await picture("back-in-the-thread");
+  await presses("button", "Today");
+  await heads("Today");
+  said("whoever goes to the other home and comes back is in the thread they left");
 
   // ── a picture ───────────────────────────────────────────────
   // It is picked in the desktop's own window for files, which takes an address
@@ -351,6 +397,7 @@ try {
   process.exitCode = 1;
   console.error(why);
   await picture("failed").catch(() => {});
+  console.error(await shows().catch(String));
   for (const each of [home, work]) console.error(await each.report("teller", {}).catch(String));
   console.error(await text(run("docker", ["exec", desk, "journalctl", "--no-pager", "--lines", "40", "--output", "cat", "_SYSTEMD_USER_UNIT=prism.service"], { check: false })));
 } finally {

@@ -22,7 +22,7 @@ use prima::op::Lane;
 use prima::{PersonId, ThreadRef};
 
 use super::{Act, Errands, Homes};
-use crate::bridge::Beside;
+use crate::bridge::{Beside, Whereabouts};
 use crate::outside::{Millis, Now, Steady};
 use crate::sync::frame::Answer;
 use crate::sync::{self, Owner, Reading};
@@ -496,7 +496,7 @@ impl Homes {
         now: Now,
         acts: &mut Vec<Act>,
     ) {
-        let (place, title) = (self.homes[at].nth, self.homes[at].name.clone());
+        let (place, title) = (self.homes[at].nth, self.told_apart(&self.homes[at]));
         let news = &mut self.homes[at].news;
         match thread {
             Some(thread) => {
@@ -605,19 +605,21 @@ impl Homes {
         let Some(at) = self.at(&home) else {
             return;
         };
-        self.homes[at].leads = thread;
+        // Its application is told as it comes, as it is of where its person was,
+        // or at once where it is there.
+        let place = thread.map(Whereabouts::in_thread);
+        if place.is_some() {
+            self.homes[at].place.clone_from(&place);
+        }
         self.switch(&home, now, acts);
-        // Its page is told as it comes, or at once where it is there.
         let realm = self.realm().filter(|it| it.home == home && it.listens);
-        if let Some(realm) = realm.filter(|_| thread.is_some()) {
+        if let (Some(realm), Some(place)) = (realm, &place) {
             let says = super::says(&self.homes[at], self.state_of(at));
-            let thread = self.homes[at].leads;
             let beside = Beside {
-                thread,
+                place: Some(place),
                 ..Beside::default()
             };
             realm.says([realm.bridge.home(&says, beside)], acts);
-            self.homes[at].leads = None;
         }
     }
 }

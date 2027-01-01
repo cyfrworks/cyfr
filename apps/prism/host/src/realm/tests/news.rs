@@ -423,6 +423,30 @@ fn nothing_is_told_while_the_device_is_locked_and_what_came_is_told_after() {
 }
 
 #[test]
+fn what_waits_to_be_told_as_the_device_is_locked_waits_until_it_is_not() {
+    let mut app = App::elsewhere();
+    app.mira_writes("bob", 7);
+    // In a thread of their own, of which nothing is asked first.
+    let rows = [row(SHARED, 7), row(THREAD, 1)];
+    app.is_new("bob", &rows);
+    assert_eq!(app.given, 1, "the half minute is not over");
+    app.watch.set(DeviceState::Locked);
+    let now = app.now();
+    let acts = app.homes.device(DeviceState::Locked, now);
+    app.done(acts);
+    app.pass(60_000);
+    assert_eq!(app.given, 1);
+    app.watch.set(DeviceState::Unlocked);
+    let now = app.now();
+    let acts = app.homes.device(DeviceState::Unlocked, now);
+    app.done(acts);
+    app.sent.get_mut("bob").unwrap().clear();
+    app.connects("bob", ACT, 2);
+    app.is_new("bob", &rows);
+    assert_eq!((app.given, app.notice()), (2, ["bob", "New message."]));
+}
+
+#[test]
 fn whoever_signs_out_is_told_nothing_more_and_their_icon_is_bare() {
     let mut app = App::elsewhere();
     app.mira_writes("bob", 7);
@@ -458,10 +482,8 @@ fn a_press_leads_to_that_home_and_that_thread() {
     app.told.clear();
     app.listens();
     let told = app.told();
-    assert_eq!(told[0]["thread"], SHARED);
-    // It is said once: a page that is loaded anew is where its person is.
-    app.listens();
-    assert!(app.told().iter().all(|it| it.get("thread").is_none()));
+    let there = |it: &Json| (it["page"].clone(), it["thread"].clone());
+    assert_eq!(there(&told[0]), (json!("thread"), json!(SHARED)));
     // There already, its page is told at once.
     app.waits(30_000);
     app.is_new("bob", &[row(SHARED, 7), row(OTHER, 1)]);
@@ -470,7 +492,8 @@ fn a_press_leads_to_that_home_and_that_thread() {
     app.told.clear();
     app.presses_notice("bob");
     let told = app.told();
-    assert_eq!((told.len(), &told[0]["thread"]), (1, &json!(OTHER)));
+    assert_eq!(told.len(), 1);
+    assert_eq!(there(&told[0]), (json!("thread"), json!(OTHER)));
     assert!(matches!(app.homes.main, Main::Shown(_)));
     // One that is gone leads nowhere.
     app.presses_notice("bob");

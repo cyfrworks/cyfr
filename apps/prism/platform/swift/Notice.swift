@@ -7,7 +7,8 @@ import os
 
 // The Mac's own notices, and the number at the program's icon in the Dock. What
 // either says is the host's. The Mac asks its person once whether CYFR may give
-// any, as the first is due, and where they say no none is given.
+// any, as the first is due. Until they say yes it gives none, and shows no number
+// either.
 
 /// Who is told that the notice of a place was pressed.
 typealias NoticePressed = @Sendable @convention(c) (UInt64) -> Void
@@ -86,6 +87,7 @@ func noticeGive(
       let why = (why as NSError?).map { "\($0.domain) \($0.code)" } ?? "its person said no"
       return log.info("No notice may be given: \(why, privacy: .public)")
     }
+    DispatchQueue.main.async { showCount() }
     guard standing.withLock({ $0.contains(place) }) else { return }
     let content = UNMutableNotificationContent()
     (content.title, content.body) = (title, says)
@@ -110,11 +112,20 @@ func noticesClear() {
   UNUserNotificationCenter.current().removeAllDeliveredNotifications()
 }
 
-/// Has the icon in the Dock say `count`, and nothing where it is none. It is
+@MainActor private var count: UInt64 = 0
+
+/// What was said of the icon before its person said yes is said again after.
+@MainActor private func showCount() {
+  NSApplication.shared.dockTile.badgeLabel = nil
+  if count > 0 { NSApplication.shared.dockTile.badgeLabel = "\(count)" }
+}
+
+/// Has the icon in the Dock say `waits`, and nothing where it is none. It is
 /// called on the main thread.
 @_cdecl("prism_icon_count")
-func iconCount(_ count: UInt64) {
+func iconCount(_ waits: UInt64) {
   MainActor.assumeIsolated {
-    NSApplication.shared.dockTile.badgeLabel = count == 0 ? nil : "\(count)"
+    count = waits
+    showCount()
   }
 }
