@@ -354,6 +354,7 @@ impl Shell {
                 self.send(SYSTEM, instance, InvokeResponseBody::Json(told.write()));
             }
             Act::Unread(unread) => windows::marks(&self.app, unread),
+            Act::Calls(what) => windows::calls(&self.app, what),
             Act::Prompt(face) => {
                 let app = self.app.clone();
                 let presence = self.presence.clone();
@@ -446,7 +447,7 @@ impl Shell {
             if its.is_some() {
                 windows::lets_go(&app, label);
             }
-            if its.is_some_and(|window| window.destroy().is_ok()) {
+            if its.is_some_and(|window| windows::goes(&window.as_ref().window()).is_ok()) {
                 // It is there until the platform says otherwise.
                 return;
             }
