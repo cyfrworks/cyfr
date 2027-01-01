@@ -437,7 +437,7 @@ func TestAQuestionThatWasTakenBackIsNotAnswered(t *testing.T) {
 			config.Rows = homesRead{config.Rows, func() {
 				read = true
 				if back {
-					if err := test.by.box.Delete(t.Context(), id, kinds...); err != nil {
+					if err := test.by.box.Kept.Delete(t.Context(), id, kinds...); err != nil {
 						t.Error(err)
 					}
 				}

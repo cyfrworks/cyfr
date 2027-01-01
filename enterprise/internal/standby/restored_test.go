@@ -529,7 +529,7 @@ func TestAStandbyThatIsTakenAwayWhileItIsListedIsNotRefused(t *testing.T) {
 			<-there
 			pages.Add(1)
 		} else if torn.CompareAndSwap(0, 1) {
-			if err := b.box.Delete(t.Context(), id, kinds...); err != nil {
+			if err := b.box.Kept.Delete(t.Context(), id, kinds...); err != nil {
 				t.Error(err)
 			}
 		}
@@ -631,7 +631,7 @@ func TestACopyThatIsGoneIsNotSaidToBeThere(t *testing.T) {
 		// Whoever had it cleared waits no longer, and it goes as they are to be told how far it is.
 		looks.Answers = -1
 		takesAway := sync.OnceFunc(func() {
-			if err := looks.box.Delete(t.Context(), row.ID, kinds...); err != nil {
+			if err := looks.box.Kept.Delete(t.Context(), row.ID, kinds...); err != nil {
 				t.Error(err)
 			}
 		})

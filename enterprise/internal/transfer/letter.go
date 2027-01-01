@@ -5,6 +5,8 @@ package transfer
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/letters"
@@ -44,6 +46,9 @@ const (
 // nobody looks for once that is gone, and the one that ends it goes last: what asks
 // for a place is never there without it, once it was.
 var kinds = []string{refused, prepare, confirm, missing, importKey, bundle, handedOff, claimed, routed, abandon}
+
+// answers are those of a question, in the order in which they are taken away (confirm).
+var answers = []string{refused, confirm, routed}
 
 // said is the body of each. Which members one has is of its kind.
 type said struct {
@@ -130,6 +135,39 @@ func (e *Transfers) other(t store.Transfer) string {
 		return t.To
 	}
 	return t.From
+}
+
+// clear takes away all that was said of a transfer that is over, and answers whether it did. Where what opens
+// the home was sent, the node that it was sealed to has it stay for as long as it may be the last
+// (homes.Node.Spent). The one that sent it leaves that to the other, unless the home is open there.
+func (e *Transfers) clear(ctx context.Context, row store.Transfer) (gone bool, err error) {
+	stays := fmt.Sprintf("What was sent of it to the node %s stays in the object storage until that one has heard of this: it may be the last that opens the home. Nothing waits for that", row.To)
+	gone, err = e.box.Clear(ctx, row.ID, kinds, func() (bool, error) {
+		if row.From == e.self {
+			return row.State == store.TransferDone, nil
+		}
+		stays = fmt.Sprintf("What was sent of it may be the last that opens the home, with the key that is here, and stays in the object storage until the node %s says that it has the home, or until `cyfr-hostd home remove %s`, typed here, which deletes that key", row.From, row.Home)
+		had, err := e.had(ctx, row)
+		if err != nil {
+			return false, err
+		}
+		if over, err := e.hears(ctx, row, abandon); err != nil {
+			return false, err
+		} else if over != nil && row.Restored == 0 {
+			had.Said = over.Generation
+		}
+		return e.Homes.Spent(ctx, row.Home, had)
+	})
+	if errors.Is(err, homes.ErrAwake) {
+		return false, nil // It is looked at again.
+	}
+	if err != nil || gone {
+		return gone, err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.kept[row.ID] = stays
+	return false, nil
 }
 
 // hears is what the other node of the transfer said of that kind, or nil where

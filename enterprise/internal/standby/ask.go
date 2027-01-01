@@ -95,7 +95,12 @@ func (e *Standbys) clears(row store.Stand, there []string) error {
 			_, err := e.reads(row, there)
 			return err
 		}
-		if row.Primary == e.self && !has(refused) {
+		if row.Primary == e.self && has(refused) {
+			if gone, err := e.clear(e.ctx, row); err != nil || gone {
+				return err
+			}
+		}
+		if row.Primary == e.self {
 			// Of a home that is this node's no more there is nothing to say but that.
 			opening, err := e.keyed(e.ctx, row)
 			if err != nil {
@@ -120,7 +125,8 @@ func (e *Standbys) clears(row store.Stand, there []string) error {
 			}
 		}
 	}
-	return e.box.Delete(e.ctx, row.ID, kinds...)
+	_, err := e.clear(e.ctx, row)
+	return err
 }
 
 // reads has it be known what the other node has yet of a home that it stands by for no more, by what
@@ -249,7 +255,8 @@ func (e *Standbys) begins(id string, there []string) error {
 		if err := e.Rows.AddStand(row); err != nil {
 			return err
 		}
-		return e.box.Delete(e.ctx, id, kinds...)
+		_, err = e.clear(e.ctx, row)
+		return err
 	}
 	if !slices.Contains(there, appoint) || slices.Contains(there, refused) {
 		return nil

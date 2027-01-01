@@ -74,6 +74,8 @@ type Homes interface {
 	// declared here. Keys fails unless its teller has here what opens it.
 	Renews(ctx context.Context, id string) error
 	Keys(ctx context.Context, id string) error
+	// Spent is whether what was sealed for the home to a key of this node is of no use any more.
+	Spent(ctx context.Context, id string, had homes.Had) (bool, error)
 	// Withdraw is of a home that does not come here after all, and Depart of one that has
 	// gone from here, with what its programs kept where disks says so.
 	// Either is *homes.Unanswered where no other node has just said that it has the home (Has).
@@ -173,6 +175,8 @@ type Transfers struct {
 	// were given up since this process began were.
 	under  map[string]*under
 	lately map[string]string
+	// kept is why what was said of one that is over stays, by its id.
+	kept map[string]string
 	// wondered is what this node asks of a home that no transfer of its asks (Has), by its id.
 	wondered map[string]*question
 
@@ -232,8 +236,8 @@ func Start(config Config) (*Transfers, error) {
 
 // still is a node of which no transfer goes on yet.
 func still(config Config) *Transfers {
-	e := &Transfers{Config: config, self: config.Key.ID(), under: map[string]*under{}, lately: map[string]string{}, wondered: map[string]*question{}, looked: map[string]bool{}}
-	e.box = &letters.Box{Key: e.Key, Trusted: e.Rows.Trusted, Kept: e.Group.Letters(replica.Transfers), Of: "transfer", Log: e.Log}
+	e := &Transfers{Config: config, self: config.Key.ID(), under: map[string]*under{}, lately: map[string]string{}, kept: map[string]string{}, wondered: map[string]*question{}, looked: map[string]bool{}}
+	e.box = &letters.Box{Key: e.Key, Trusted: e.Rows.Trusted, Kept: e.Group.Letters(replica.Transfers), Of: "transfer", Sealed: bundle, Log: e.Log}
 	if e.Listens == 0 {
 		e.Listens = listensEach
 	}
@@ -633,7 +637,9 @@ func (e *Transfers) gives(ctx context.Context, t *under, why string, heard bool)
 	}
 	e.Log.Warn("a home does not go to another node", "transfer", next.ID, "home", next.Home, "why", why)
 	if heard {
-		return e.box.Delete(ctx, next.ID, kinds...)
+		if gone, err := e.clear(ctx, next); err != nil || gone {
+			return err
+		}
 	}
 	return e.says(ctx, t, abandon, e.has(ctx, next))
 }
@@ -901,7 +907,8 @@ func (e *Transfers) leaves(ctx context.Context, t *under, row store.Transfer, ov
 	if err := e.withdraws(ctx, t, row, over); err != nil {
 		return err
 	}
-	return e.box.Delete(ctx, row.ID, kinds...)
+	_, err = e.clear(ctx, row)
+	return err
 }
 
 // withdraws takes away what was made here of a home that does not come. over is what the other node
@@ -1019,6 +1026,9 @@ func (e *Transfers) looks() error {
 	for _, row := range rows {
 		known[row.ID] = row
 	}
+	e.mu.Lock()
+	maps.DeleteFunc(e.kept, func(id, _ string) bool { return there[id] == nil })
+	e.mu.Unlock()
 	var failed error
 	ids := slices.Collect(maps.Keys(there))
 	// What this node has said itself of a home comes before another's word that it lacks it: that
@@ -1067,9 +1077,13 @@ func (e *Transfers) clears(row store.Transfer, there []string) error {
 			return e.answers(row, routed, said{Generation: row.Claimed}, routed, handedOff)
 		}
 		return nil // The node the home left takes it away once it has heard.
-	case sent && has(refused) && !has(bundle):
+	case sent && has(refused):
 		// The other node said no itself, and has nothing more to hear. One that was sent what opens the home
-		// has to hear who has that before its own key goes (had): all stays until then.
+		// has to hear who has that before its own key goes (had).
+		if gone, err := e.clear(e.ctx, row); err != nil || gone {
+			return err
+		}
+		return e.answers(row, abandon, e.has(e.ctx, row), abandon, prepare, importKey, bundle)
 	case has(abandon):
 		if sent {
 			return nil // The other node does once it has heard.
@@ -1082,7 +1096,8 @@ func (e *Transfers) clears(row store.Transfer, there []string) error {
 		// It was not told, or that did not arrive, or it asks late.
 		return e.refuses(row)
 	}
-	return e.box.Delete(e.ctx, row.ID, kinds...)
+	_, err := e.clear(e.ctx, row)
+	return err
 }
 
 // begins is of a transfer that this node knows nothing of: a home is to come to
@@ -1104,10 +1119,12 @@ func (e *Transfers) begins(id string, there []string) error {
 		if err != nil || over == nil {
 			return err
 		}
-		if err := e.ended(store.Transfer{ID: id, Home: over.Home, Host: over.Host, From: from, To: e.self}); err != nil {
+		row := store.Transfer{ID: id, Home: over.Home, Host: over.Host, From: from, To: e.self}
+		if err := e.ended(row); err != nil {
 			return err
 		}
-		return e.box.Delete(e.ctx, id, kinds...)
+		_, err = e.clear(e.ctx, row)
+		return err
 	}
 	if !slices.Contains(there, prepare) && !slices.Contains(there, confirm) {
 		if err := e.late(id, there); err != nil {
@@ -1218,7 +1235,7 @@ func (e *Transfers) asked(id string) (own bool, err error) {
 	if err != nil || to == "" {
 		return false, err
 	}
-	return true, e.box.Delete(e.ctx, id, kinds...)
+	return true, e.box.Delete(e.ctx, id, answers...)
 }
 
 func (e *Transfers) declines(row store.Transfer, why error) error {
@@ -1591,6 +1608,11 @@ func (e *Transfers) List() ([]Listed, error) {
 		// By the state that was read, which may be another by now.
 		if one.State == store.TransferAbandoned || one.State == store.TransferDone && barred[one.Home] {
 			all[i].Why = e.lately[one.ID]
+			if kept := e.kept[one.ID]; kept != "" && all[i].Why != "" {
+				all[i].Why += ". " + kept
+			} else if kept != "" {
+				all[i].Why = kept
+			}
 		} else if one.State == store.TransferDone {
 			continue
 		} else if t := e.under[one.ID]; t != nil {

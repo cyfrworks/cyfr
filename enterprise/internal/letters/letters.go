@@ -41,7 +41,10 @@ type Box struct {
 	// one of another box is none of this one.
 	Kept replica.Letters
 	Of   string
-	Log  *slog.Logger
+	// Sealed is the kind that has what opens a home, for the one node that has the key to it. It may be the
+	// last there is of that, and goes by Clear alone.
+	Sealed string
+	Log    *slog.Logger
 
 	mu sync.Mutex
 	// doubted are the kinds of what is there about each and is not heeded, so that
@@ -206,7 +209,26 @@ func (b *Box) Answer(ctx context.Context, to, about, kind string, body Body, ove
 
 // Delete takes what is there about it away, of those kinds in their order.
 func (b *Box) Delete(ctx context.Context, about string, kinds ...string) error {
+	if slices.Contains(kinds, b.Sealed) {
+		return fmt.Errorf("a message %q is not deleted so", b.Sealed)
+	}
 	return b.Kept.Delete(ctx, about, kinds...)
+}
+
+// Clear takes away all that is there about it, of those kinds in their order, and answers whether it did.
+// Where something sealed is there, by a look just then, all stays unless spent says that nobody needs it.
+func (b *Box) Clear(ctx context.Context, about string, kinds []string, spent func() (bool, error)) (gone bool, err error) {
+	sealed, err := b.Kept.Read(ctx, about, b.Sealed)
+	if err != nil {
+		return false, err
+	}
+	if sealed != nil {
+		if is, err := spent(); err != nil || !is {
+			return false, err
+		}
+	}
+	err = b.Kept.Delete(ctx, about, kinds...)
+	return err == nil, err
 }
 
 // Same is whether the two bodies say the same: of one that has what its kind has
