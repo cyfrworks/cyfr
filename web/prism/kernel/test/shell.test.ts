@@ -170,16 +170,16 @@ test("every card and form says above it which CYFR asks and who is signed in, an
   kernel.clock.advance(GUARD_MS);
   assert.deepEqual([asks().length, whose()[0]?.[1]], [4, WHOSE]);
   // An account that holds no name, or whose name the home has not read, is said by the end of its id alone.
-  answers({ name: undefined, person: SAM.person.replace(/..$/, "a9") });
+  answers({ name: undefined, account: SAM.account.replace(/..$/, "a9") });
   await settle();
-  assert.equal(whose()[0]?.[1], "https://home.example (…92bb87a9)");
+  assert.equal(whose()[0]?.[1], "https://home.example (…5a3d00a9)");
   press("Allow once");
   assert.deepEqual(settled(), ["allow_once"]);
   // Of somebody who has only just come in the home has not read the name yet. That is said, and not that they have none; it is asked again in a while, sooner at first; and the end of the account is enough for a yes.
   kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 31, data: { ...next, revision: 5 } });
   answers({ name: undefined, name_read: false });
   await settle();
-  assert.deepEqual([whose()[0]?.[1], asks().length], ["https://home.example (…92bb87f3), name not known yet", 5]);
+  assert.deepEqual([whose()[0]?.[1], asks().length], ["https://home.example (…5a3d00f3), name not known yet", 5]);
   kernel.clock.advance(1_999);
   assert.equal(asks().length, 5);
   kernel.clock.advance(1);

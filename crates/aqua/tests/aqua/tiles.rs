@@ -1006,7 +1006,7 @@ async fn an_older_homes_thread_has_its_tiles_and_a_canvas_that_shows_them() {
     let sets = home.sanctum.store().write(Lane::Normal, move |tx| {
         let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me())));
         let args: CrewSetArgs = serde_json::from_value(args).unwrap();
-        Crew::set(&rows, &args, |_| Ok(None)).map(drop)
+        Crew::set(&rows, &args, None, |_| Ok(None)).map(drop)
     });
     sets.await.unwrap();
     let shows = async |home: &Home| {

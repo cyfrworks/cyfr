@@ -105,6 +105,11 @@ operations:
         # The release whose words were seen, where a text of your own is given
         # up for them. Another has come since: this is answered `changed`.
         release: { $ref: "#/$defs/Revision" }
+        # The face its person chose for it, of the parts and colours this
+        # release ships and no others: each is judged as this is written.
+        # Left out, the face is by its name. Your Aqua has its own, and the
+        # rules have none.
+        avatar: { $ref: "#/$defs/Avatar" }
         # One that is retired begins no turn more, and keeps what it was. A
         # turn that is under way goes on as it began, also from a card that is
         # settled later. What is said in its threads from then on your Aqua
@@ -129,7 +134,7 @@ operations:
     comes_to: { set: done, changed: nothing }
     words:
       title: Change your crew
-      labels: { name: Who, seen: Changed from, text: Told, tools: May use, brain: Thinks with, in_use: While in use, release: In the words of, retired: Retired }
+      labels: { name: Who, seen: Changed from, text: Told, tools: May use, brain: Thinks with, in_use: While in use, release: In the words of, avatar: Face, retired: Retired }
 
 $defs:
   Name: { type: string, minLength: 1, maxLength: 64 }
@@ -168,6 +173,36 @@ $defs:
       model: { type: string, minLength: 1, maxLength: 120 }
       effort: { type: string, minLength: 1, maxLength: 32 }
       access: { type: string, minLength: 1, maxLength: 64 }
+  # A face, by what the set a release ships calls its parts and colours
+  # (`skills/avatars/set.json` of the scroll every athanor begins with). It
+  # holds names and colours and no drawing. A part that a later release has
+  # no more is not drawn.
+  Avatar:
+    type: object
+    additionalProperties: false
+    properties:
+      # The colours of the character, by their name among the set's.
+      fur: { $ref: "#/$defs/Part" }
+      # The light of everything that is lit: one of the set's.
+      glow: { $ref: "#/$defs/Colour" }
+      # What each slot holds, a slot once. One that is not named is empty, or
+      # as the name has it where the set never leaves it empty.
+      worn:
+        type: array
+        maxItems: 12
+        items: { $ref: "#/$defs/Worn" }
+  Worn:
+    type: object
+    additionalProperties: false
+    required: [slot, part]
+    properties:
+      slot: { $ref: "#/$defs/Part" }
+      part: { $ref: "#/$defs/Part" }
+      # The part's own two colours, each one of the set's.
+      main: { $ref: "#/$defs/Colour" }
+      accent: { $ref: "#/$defs/Colour" }
+  Part: { type: string, minLength: 1, maxLength: 64 }
+  Colour: { type: string, minLength: 7, maxLength: 7 }
   Member:
     type: object
     additionalProperties: false
@@ -184,6 +219,8 @@ $defs:
       # There where a release since you changed its text has another for it,
       # which `crew.inspect` says.
       offered: { type: boolean }
+      # There where its person chose its face.
+      avatar: { $ref: "#/$defs/Avatar" }
   # One of the crew or the rules, as its person has chosen it. A text, tools
   # or a brain that is not here was chosen by nobody.
   Whole:
@@ -196,6 +233,7 @@ $defs:
       text: { $ref: "#/$defs/Text" }
       tools: { $ref: "#/$defs/Tools" }
       brain: { $ref: "#/$defs/Brain" }
+      avatar: { $ref: "#/$defs/Avatar" }
       retired: { type: boolean }
       # Whether a release has brought another text since this one was chosen.
       offered: { type: boolean }
