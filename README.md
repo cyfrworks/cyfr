@@ -79,12 +79,13 @@ On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs Docker if it is missing an
 
 ### 3. Set up its first administrator
 
-`cyfr up` ends on a **setup link**. At a terminal it prints two, for the same thing, unless the private link is off:
+`cyfr up` ends on a **setup link**. It prints the link for the way you chose first, and below it the other ways to use it:
 
-- **For the [CYFR app](#the-cyfr-app), on any computer.** It begins with `cyfr://`. Sign in to the app, and paste it under **Add a CYFR**. It works from anywhere, so it is good for an hour.
-- **For a browser on the computer CYFR runs on.** It begins with `http://localhost:4000/setup#`. Open it there and press **Set up this CYFR**. It is good until it is used.
+- **In a browser at your address,** if you chose one. It begins with that address, such as `https://cyfr.example.com/setup#`. Open it once that address answers, and press **Set up this CYFR**.
+- **In the [CYFR app](#the-cyfr-app), on any computer,** unless the private link is off. It begins with `cyfr://`. Sign in to the app, and paste it under **Add a CYFR**. It works from anywhere, so it is good for an hour.
+- **In a browser on the computer CYFR runs on.** It begins with `http://localhost:4000/setup#`. Open it there and press **Set up this CYFR**.
 
-Either one is a key: the first person to use it becomes the administrator of this CYFR. Your browser goes to the account pages at [cyfr.run](https://cyfr.run), where you sign in with your `@name` or get one. Its [terms](https://cyfr.run/legal/terms) and [privacy policy](https://cyfr.run/legal/privacy) are there to read first. A new `@name` comes with a passkey and a recovery code: keep the code somewhere safe, since it is the way back if you lose your passkeys. Then you are back in your CYFR, signed in as its administrator.
+Each of them is a key, and it works once: the first person to use it becomes the administrator of this CYFR. Until then, CYFR's addresses without it let nobody in. Your browser goes to the account pages at [cyfr.run](https://cyfr.run), where you sign in with your `@name` or get one. Its [terms](https://cyfr.run/legal/terms) and [privacy policy](https://cyfr.run/legal/privacy) are there to read first. A new `@name` comes with a passkey and a recovery code: keep the code somewhere safe, since it is the way back if you lose your passkeys. Then you are back in your CYFR, signed in as its administrator.
 
 The link is shown once and kept nowhere. If you lost it, make a new one:
 
@@ -102,8 +103,6 @@ ssh -L 4000:127.0.0.1:4000 you@your-server
 
 Run that on your own computer, leave it open, and open the link in your browser there. With the private link you need none of this.
 
-If you chose an address for a browser, `cyfr up` prints the setup link at it too, for once that address answers.
-
 ### 4. Give Aqua a model
 
 CYFR does not bundle a free model; Aqua calls a model provider or coding program of your choice:
@@ -114,7 +113,7 @@ CYFR does not bundle a free model; Aqua calls a model provider or coding program
 
 **Settings → Your Aqua** leads you in two steps until your Aqua has something to answer with:
 
-1. **Connect a program or a key.** One is enough. Press **Set up** beside a program: you sign once to add it, CYFR installs it, and you sign in on its maker's own page. Or press **Add key** beside a service: give the key a name, choose **API key**, paste it, and name the host it may be sent to, `api.openai.com` or `openrouter.ai`.
+1. **Connect a program or a key.** One is enough. Press **Set up** beside a program: you sign once to add it, CYFR installs it, and you sign in on its maker's own page. Or press **Add key** beside a service: give the key a name, choose **API key**, paste it, and name the host it may be sent to, `api.openai.com` or `openrouter.ai`. For another service that works like OpenAI's, read on below first.
 2. **Choose what your Aqua uses:** what you connected, and which of its models.
 
 CYFR asks you to sign for what you add: in a browser with your passkey, and you come back to the same page; in the app as you unlock your computer.
@@ -286,7 +285,7 @@ Open CYFR's address in a browser, or open it in the app. Your threads and the pa
 - **Automation** shows every run and what it returned. Below it are schedules, feeds and webhooks. A schedule starts a reagent, or writes your Aqua a note: in one thread, or in that day's **Today**.
 - **Files** holds your files. You can offer a copy to someone you share a thread with.
 - **Settings** is a list of pages. The first is **Security**, which in a browser is also in the bar at the top. Then come how CYFR looks, credentials, shares, connected chats, devices, your Aqua with its crew, their faces, memory and notes, programs, tool servers, registries and usage; and **This CYFR**, with who you are here and what was decided. An administrator also has its limits there, and **People**.
-- **?** beside a page's title says what to do there first.
+- Some pages have a **?** beside the title. It says what to do there first.
 
 **Cards.** CYFR asks on a card before a run reaches a new host, uses a credential, touches a file, or does what its reagent says needs a yes. When it asks about writing a file, the card shows what would be written, or what would change in the file that is already there. You answer no, once, or always. Always applies to that reagent and what the card names, in each version you choose from the same maker. A reagent of the same name from another registry, or signed with another key, is a different reagent, and CYFR asks again. If you go back to an older version, a later one asks for everything again until you choose it again. A card waits five minutes for you, and says until when. If you don't answer in time, what it asked about isn't done, but nothing is refused permanently: your Aqua says what was not done, and you can ask it again when you are back. A run's own time limit is paused while it waits for you.
 
@@ -422,9 +421,9 @@ Over the private link, a new computer of someone who is already a member can ask
 
 If the private link is the only way, no account at Google or GitHub can be connected under **Settings → Credentials**: those send your browser back to a web address, and CYFR then has none.
 
-Choose a browser address once. A change of address signs out every browser. Accounts and passkeys stay.
+Choose a browser address once. When CYFR starts without an address it had, every browser that signed in there is signed out for good, even if the address comes back later. That goes for a browser on CYFR's own computer too, unless it signed in at `localhost`. Another port is another address. Turning an address off and on again while CYFR is stopped signs out nobody. Accounts, passkeys and devices stay.
 
-**Tailscale.** Turn on HTTPS certificates on the DNS page of the Tailscale admin console. `cyfr` prints a link where you approve the machine; with `--tailscale-auth-key-file` it joins without one. The machine is called `cyfr` there unless you give another name with `--hostname`. That name becomes public, since the certificate is listed in logs anyone can search.
+**Tailscale.** Turn on HTTPS certificates on the DNS page of the Tailscale admin console. `cyfr` prints a link where you approve the machine; with `--tailscale-auth-key-file` it joins without one. While the first `cyfr up` waits for you there, Ctrl-C starts CYFR without Tailscale, and `cyfr access` adds it any time later. The machine is called `cyfr` there unless you give another name with `--hostname`. That name becomes public, since the certificate is listed in logs anyone can search.
 
 **A domain.** Point the domain's DNS at the server and open ports 80 and 443. Caddy gets the certificate. `CYFR_HTTP_PORT` and `CYFR_HTTPS_PORT` in `.env` move the ports on this machine. A public certificate is still issued only if the domain's own ports 80 and 443 lead to them.
 

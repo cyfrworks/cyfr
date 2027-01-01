@@ -317,6 +317,8 @@ fn too_many_read(all: usize) -> Refusal {
 
 /// The one fact of a line that every chat of its person is told.
 const ASKED_FROM: &str = "Asked from";
+/// That of what its person began in CYFR.
+const IN_CYFR: &str = "CYFR";
 
 /// What a card of a line shows.
 #[derive(Default, Serialize, Deserialize)]
@@ -1257,6 +1259,11 @@ pub(crate) fn item(
         // It waits, and is answered in CYFR. What it is about stays there.
         facts.retain(|fact| fact.label == ASKED_FROM && !fact.untrusted);
         (payload, writes) = (None, None);
+    }
+    if surface.chat.is_none() {
+        // There it is no news that they asked there: what came from elsewhere says so.
+        let is_here = |fact: &system::Fact| fact.label == ASKED_FROM && fact.value == IN_CYFR;
+        facts.retain(|fact| fact.untrusted || !is_here(fact));
     }
     let of_line = row.line.as_deref().filter(|_| row.kind == CardKind::Line);
     // News of a device is kept from it, and is of no other.
@@ -3334,7 +3341,7 @@ fn asked_from(
     let from = |what, called| Some(AskedFrom { what, called });
     let id = match begun_by {
         None => return Ok(None),
-        Some(BegunBy::Person) => return Ok(from("CYFR", None)),
+        Some(BegunBy::Person) => return Ok(from(IN_CYFR, None)),
         Some(BegunBy::Standing(id)) => id,
     };
     let Some(row) = home.standing(id)? else {

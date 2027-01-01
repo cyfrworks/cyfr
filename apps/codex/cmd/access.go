@@ -415,8 +415,13 @@ func readAuthKey(path string) ([]byte, error) {
 // approval link while it waits for one, and answers the join id of the
 // joined machine; choice's hook is told the link as it is printed. An
 // interrupt cancels the waiting join, whose container outlives this
-// command otherwise, and answers tailnet_join_cancelled.
+// command otherwise, and answers tailnet_join_cancelled. Before CYFR's first
+// start (o.first) a Ctrl-C at the wait is the answer that leaves Tailscale out
+// (errTailscaleLeftOut), and the line that waits says so.
 func joinTailnet(ctx context.Context, e stackEngine, id string, o accessOptions, key []byte, out io.Writer, choice joinChoice) (string, error) {
+	waits, leave := context.WithCancel(ctx)
+	defer leave()
+	waiting, done := "Waiting for the approval (Ctrl-C cancels the join)...", func() {}
 	req := access.JoinRequest{
 		ID:       id,
 		Hostname: o.hostname,
@@ -427,7 +432,11 @@ func joinTailnet(ctx context.Context, e stackEngine, id string, o accessOptions,
 			if choice.onAuthURL != nil {
 				choice.onAuthURL(url)
 			}
-			fmt.Fprintln(out, "Waiting for the approval (Ctrl-C cancels the join)...")
+			if o.first != nil {
+				waiting = "Waiting for the approval. Ctrl-C leaves Tailscale out: CYFR then starts without it, and `cyfr access` adds it any time later."
+				done = untilCtrlC(leave)
+			}
+			fmt.Fprintln(out, waiting)
 		},
 	}
 	if key != nil {
@@ -441,7 +450,17 @@ func joinTailnet(ctx context.Context, e stackEngine, id string, o accessOptions,
 		// waits does.
 		req.OnImage = func(image string) { _ = pullWarned(warmPull(ctx, imageRefs([]string{image}), true, out, out), out) }
 	}
-	rec, err := e.Join(ctx, req)
+	rec, err := e.Join(waits, req)
+	done()
+	if waits.Err() != nil && ctx.Err() == nil {
+		fmt.Fprintln(out)
+		if err == nil && receiptFailure(rec) == nil {
+			fmt.Fprintf(out, "This machine had joined your tailnet as %s just before.\n", rec.Payload["name"])
+		} else if cerr := e.CancelWaitingJoin(ctx); cerr != nil {
+			fmt.Fprintf(out, "The join could not be cancelled (%v), so its container may keep waiting for the approval for a while.\n", engineFailure(cerr))
+		}
+		return "", errTailscaleLeftOut
+	}
 	if ctx.Err() != nil {
 		if err == nil && receiptFailure(rec) == nil {
 			return "", fmt.Errorf("the join was interrupted after the machine joined your tailnet as %s. How CYFR is reached was not changed. `cyfr access browser tailnet` uses the machine as it is", rec.Payload["name"])
@@ -464,14 +483,19 @@ func joinTailnet(ctx context.Context, e stackEngine, id string, o accessOptions,
 	return joinID, nil
 }
 
+// errTailscaleLeftOut is the join before CYFR's first start left at its wait for the
+// approval (joinTailnet): CYFR goes on to that start without it (askFirstWay).
+var errTailscaleLeftOut = errors.New("Tailscale is left out, and CYFR starts without it. `cyfr access` adds it any time later.")
+
 // joinChoice is how a command meets the join its preview needs. confirm,
 // when set, is asked before the join starts, with the name of the machine
-// --new-node replaces ("" when previewTarget names none), and its error
+// --new-node replaces ("" when previewTarget names none) and what the change after
+// it means (tailnetMeans), and its error
 // refuses the join; optionsGiven says --hostname or
 // --tailscale-auth-key-file was given, which apply to a new join alone.
 // onAuthURL, when set, is told the approval link.
 type joinChoice struct {
-	confirm      func(current string) error
+	confirm      func(current, means string) error
 	optionsGiven bool
 	onAuthURL    func(url string)
 }
@@ -533,7 +557,7 @@ func previewTarget(ctx context.Context, e stackEngine, target access.Target, id 
 		}
 	}
 	if choice.confirm != nil {
-		if err := choice.confirm(known.Host); err != nil {
+		if err := choice.confirm(known.Host, tailnetMeans(ctx, e)); err != nil {
 			return access.Preview{}, joined{}, err
 		}
 	}
@@ -586,10 +610,12 @@ func openJoinLink(noOpen bool, out io.Writer) func(url string) {
 
 // askJoin asks on the terminal whether to make the join a change needs,
 // naming what it does (with --new-node, the tailnet identity it removes
-// first) and that the name it joins as becomes public (tailnetNamePublic).
+// first), that the name it joins as becomes public (tailnetNamePublic), what
+// Tailscale has to have on for it (tailnetNeeds) and what the change after it means
+// (tailnetMeans).
 // The question ends with ctx, before anything joined.
-func askJoin(ctx context.Context, in *bufio.Reader, out io.Writer, o accessOptions) func(current string) error {
-	return func(current string) error {
+func askJoin(ctx context.Context, in *bufio.Reader, out io.Writer, o accessOptions) func(current, means string) error {
+	return func(current, means string) error {
 		what := fmt.Sprintf("This joins this machine to your tailnet as `%s`", joinName(o))
 		if o.newNode {
 			removed := "if it has one"
@@ -600,6 +626,10 @@ func askJoin(ctx context.Context, in *bufio.Reader, out io.Writer, o accessOptio
 		}
 		fmt.Fprintln(out, what+".")
 		fmt.Fprintln(out, tailnetNamePublic)
+		fmt.Fprintln(out, tailnetNeeds)
+		if means != "" {
+			fmt.Fprintln(out, means)
+		}
 		a, err := ask(ctx, in, out, "Join it? (yes/no)", "no")
 		if err != nil {
 			return interruption{errQuestionInterrupted}
@@ -616,6 +646,35 @@ func askJoin(ctx context.Context, in *bufio.Reader, out io.Writer, o accessOptio
 // Tailscale issues for the name is published in Certificate Transparency
 // logs.
 const tailnetNamePublic = "This computer's name on Tailscale becomes public: its HTTPS certificate is listed in logs that anyone can search."
+
+// tailnetNeeds is what has to be on at Tailscale before it serves CYFR.
+const tailnetNeeds = "HTTPS certificates have to be on at Tailscale: turn them on first, on the DNS page of its admin console."
+
+// tailnetMeans is what the change after a join means for the CYFR in the working
+// directory, each part where it is so: that it stops and starts, where it runs; and
+// what becomes of the browsers and the CYFR apps that have its address, where it has
+// one. It is "" for a CYFR that never started, which nobody uses yet.
+func tailnetMeans(ctx context.Context, e stackEngine) string {
+	if neverBooted() {
+		return ""
+	}
+	var means []string
+	if runs, err := stackRuns(ctx, e, access.CyfrService); err == nil && runs {
+		means = append(means, "For the change, CYFR stops and starts again.")
+	}
+	h, err := e.Head()
+	if err != nil {
+		return strings.Join(means, " ")
+	}
+	app := "The CYFR app stays as it is."
+	if h.Browser != access.BrowserNone {
+		means = append(means, "Browsers sign in again at the new address.")
+		if !h.Link() {
+			app = "A CYFR app that uses the old address needs the new one."
+		}
+	}
+	return strings.Join(append(means, app), " ")
+}
 
 // errDeclined is a question answered no: what stands is said already, and
 // the command ends there, as no failure (exit 0).
@@ -643,7 +702,7 @@ func printPreview(out io.Writer, p access.Preview, consequences bool) {
 		fmt.Fprintln(out, "  "+line)
 	}
 	if len(p.AddressChanges) > 0 && consequences {
-		printAddressChanges(out, p.AddressChanges, p.Old.Browser != "")
+		printAddressChanges(out, p)
 	}
 }
 
@@ -656,17 +715,23 @@ func besideLink(p access.Preview) access.Preview {
 	return p
 }
 
-// printAddressChanges prints what changes with an address, changes, the
-// engine's list, and that accounts do not. known is false when the address
-// .env had could not be read: whether it changes is not known, and the
-// list is what follows if it does.
-func printAddressChanges(out io.Writer, changes []string, known bool) {
-	if known {
+// printAddressChanges prints what changes with the address in p, the engine's
+// list, and that accounts do not: with another address, or no longer one for
+// a browser on another device. Where the address .env had could not be read,
+// whether it changes is not known, and the list is what follows if it does.
+func printAddressChanges(out io.Writer, p access.Preview) {
+	known, closes := p.Old.Browser != "", p.New.Browser == access.BrowserNone
+	switch {
+	case known && closes:
+		fmt.Fprintf(out, "CYFR will no longer be at %s, so:\n", p.OldWords.Browser)
+	case known:
 		fmt.Fprintln(out, "The address changes, so:")
-	} else {
+	case closes:
+		fmt.Fprintln(out, "cyfr could not read the address that .env had. If there was one for browsers on other devices, it goes, so:")
+	default:
 		fmt.Fprintln(out, "cyfr could not read the address that .env had, so it cannot tell whether the address changes. If it does:")
 	}
-	for i, change := range changes {
+	for i, change := range p.AddressChanges {
 		fmt.Fprintf(out, "  %d. %s\n", i+1, change)
 	}
 	fmt.Fprintln(out, access.AccountsUnchanged)
@@ -1294,8 +1359,9 @@ func runAccessAsk(ctx context.Context, out io.Writer) error {
 		return err
 	}
 	was, err := e.Head()
-	if err == nil && chosen == appOnly && !was.Link() && defaultLink() == "" {
-		fmt.Fprintln(out, linkStaysOff)
+	if err == nil && chosen == appOnly && !was.Link() && defaultLink() == "" && (was.Browser == access.BrowserNone || neverBooted()) {
+		// Where an address goes, the preview's list says it.
+		fmt.Fprintln(out, access.LinkStaysOff)
 	}
 	err = makeWay(ctx, in, out, chosen, was, accessOptions{pull: true, again: "cyfr access"})
 	var r *access.Refusal

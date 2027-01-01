@@ -274,6 +274,11 @@ func ProxyHost(host string) bool {
 	return PublicDomain(name) && err == nil && portDigits.MatchString(port) && n <= 65535 && n != 443
 }
 
+// dropsAddress is whether CYFR at next no longer has the browser address it has
+// at h. Whoever signed in there is signed out as it starts without it
+// (crates/sanctum/src/ways.rs).
+func (h Head) dropsAddress(next Head) bool { return h.PublicURL != "" && h.PublicURL != next.PublicURL }
+
 // shared is the address a server with head h gives out, in a copied address,
 // a webhook's, an invitation and the setup link: its browser address when it
 // has one, otherwise its private address.

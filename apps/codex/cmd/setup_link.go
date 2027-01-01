@@ -41,11 +41,11 @@ var setupLinkCmd = &cobra.Command{
 // runSetupLink is `cyfr setup-link` in the working directory: under the
 // stack's lock and after recovery, CYFR stopped where it runs, the link made
 // (mintSetupToken), CYFR started again, whatever became of the link, and the
-// link printed last, for the CYFR app too where the private link is on
-// (setupInApp). Where that is on, what it goes through is said of a stopped CYFR
+// link printed last, for the CYFR app too where the private link is on, the way
+// that was chosen first (setupWays). Where that is on, what it goes through is said of a stopped CYFR
 // too (relaySaid). A CYFR that runs is stopped only once a person said yes.
 // One that started again on this machine alone has its link at the address it
-// has here, and that start's sentence and exit status are the command's.
+// has here (setupHereAlone), and that start's sentence and exit status are the command's.
 func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 	if err := refuseUndeclaredRestore(); err != nil {
 		return err
@@ -100,15 +100,14 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 		}
 	}
 	token, minted := mintSetupToken(ctx, e)
-	// The address the link opens at: the one CYFR gives out, or the one it has
-	// on this computer where it started on this computer alone.
-	address, where := words.Shared(), ""
+	// Where CYFR started on this computer alone, its link opens here alone.
+	onlyHere := false
 	var started error
 	if running {
 		fmt.Fprintln(out, "Starting CYFR...")
 		started = answerFailure(e.Start(context.WithoutCancel(ctx), "setup-link"))
 		if local := (startedLocally{}); errors.As(started, &local) {
-			address, where = words.Private, " on this computer"
+			onlyHere = true
 		} else if started != nil {
 			started = withBootFatal(ctx, e, head, started)
 			if minted == nil {
@@ -124,23 +123,19 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 		return errors.Join(fmt.Errorf("No link was made: %w", minted), started)
 	}
 	setupMinted = token
+	var app appWay
 	if running && head.Link() {
 		l, err := readyLink(ctx, e, head, linkWait, out)
-		fmt.Fprint(out, beforeBrowser(setupInApp(l, err, "become an administrator of this CYFR")))
+		app = setupInApp(l, err, nextPerson)
 	}
-	link, _ := setupLink(address)
-	if address == words.Private && machine.remote() {
-		fmt.Fprintln(out, tunnelled(address))
-		where = " in a browser there"
-		if running {
-			fmt.Fprint(out, "Then open ")
-		} else {
-			fmt.Fprint(out, "Open ")
-		}
-	} else {
-		fmt.Fprint(out, "Open ")
+	browser := setupInBrowser(out, head, words, nextPerson)
+	switch {
+	case onlyHere:
+		browser = setupHereAlone(out, words, nextPerson)
+	case !running && words.Browser != "":
+		browser = openThere(out, head, words, nextPerson)
 	}
-	fmt.Fprintln(out, hyperlink(out, link)+where+" to become an administrator of this CYFR.")
+	fmt.Fprintln(out, setupWays(head, app, browser))
 	if !running {
 		fmt.Fprintln(out, "It opens once CYFR runs. Start it with cyfr up.")
 		if head.Link() {

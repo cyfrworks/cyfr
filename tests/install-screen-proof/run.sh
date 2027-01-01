@@ -334,6 +334,7 @@ starts() {
   check "it says CYFR is running, and where" sh -c 'grep -qxF "CYFR is running." "$1" && grep -qxF "  Open on this computer: $2/" "$1"' sh "$GUEST_DIR/transcript-up.txt" "$HOME_AT"
   SETUP_TOKEN=$(printf '%s\n' "$PANE_SCREEN" | setup_token "$HOME_AT") || SETUP_TOKEN=""
   check "it gives one setup link, at $HOME_AT" test -n "$SETUP_TOKEN"
+  check "and nothing that opens there comes before that link" link_first "$HOME_AT" <<<"$PANE_SCREEN"
   check "once it starts it speaks of no app and of no link but that one" says_none "$CANDIDATE_BIN" <(sed '1,/^Choose /d' "$GUEST_DIR/transcript-up.txt") 'CYFR app' 'cyfr://'
   pane_step_end up || fail "the terminal was not cleared"
   LINK_SHOWN=""

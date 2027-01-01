@@ -732,6 +732,8 @@ pub fn make<R: Resource>(
     made: R,
 ) -> tauri::Result<()> {
     let app = turn.app();
+    #[cfg(target_os = "macos")]
+    prism_platform::hears_of_the_dock();
     // Before there is anything to lie over: it takes the engine a while to make
     // a window, and `arrange` comes after that.
     #[cfg(windows)]
@@ -1143,9 +1145,10 @@ pub fn brings(turn: &Turn<'_>, by: By) {
     // A window on its way has the keyboard only where the program is in front.
     #[cfg(target_os = "macos")]
     prism_platform::comes_forward();
-    // To Windows the start that was pressed for handed on its right to the front.
+    // To Windows the start that was pressed for handed on its right to the front. What
+    // waits has it once the application is there.
     #[cfg(not(target_os = "linux"))]
-    if let Some(window) = asking.or(main) {
+    if let Some(window) = asking.or(main).filter(|_| !(is_on_its_way && waits(app))) {
         to_the_front(&window);
     }
     #[cfg(not(target_os = "linux"))]

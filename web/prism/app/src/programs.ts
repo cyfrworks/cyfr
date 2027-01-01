@@ -101,7 +101,7 @@ const keys = (stored: Stored, runs: Runs): Column[] => [
         fits: (one) => ["api_key", "oauth"].includes(one.kind) && one.placement === placement() && (host() === undefined || goesTo(one.hosts, host() ?? "")),
         stood: () => (row().provider === was.provider && urlOf(row()) === urlOf(was) ? (was.entry ?? "") : ""),
         // Nothing is to be stored for a program that is given no key.
-        lacks: () => (askedBy(runs).none ? undefined : `You have no credential that is sent to ${host() ?? "that address"} as ${placement()}.`),
+        lacks: () => (askedBy(runs).none ? undefined : `You have no credential that may be sent to ${host() ?? "that address"} as ${placement()}.`),
       });
       return { ...its, lacks: () => its.lacks() ?? (stored.isUnread(row().entry ?? "") ? [UNREAD] : undefined) };
     },

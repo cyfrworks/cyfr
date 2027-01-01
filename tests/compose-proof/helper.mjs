@@ -55,6 +55,25 @@ async function cmdSignIn(cfg) {
   }));
 }
 
+/** What a browser that has `cookie` of that origin is answered: who it is there, or nothing where it lets nobody in. */
+async function cmdLetsIn(cfg) {
+  const home = makeHome(cfg);
+  const { status, body } = await home.send("POST", "/api/v2/call/athanor.get", {
+    headers: { "content-type": "application/json", ...home.session(cfg.cookie).headers },
+    body: "{}",
+  });
+  const said = JSON.parse(body.toString());
+  assert.ok(status === 200 || (status === 401 && said.class === "unauthenticated"), `athanor.get answered ${status} ${said.reason}`);
+  console.log(JSON.stringify({ athanor: said.athanor?.athanor ?? "" }));
+}
+
+/** Where the person of a session is signed in, as it lists it: each address once. */
+async function cmdSignedInAt(cfg) {
+  const session = await openSession(cfg);
+  const { listed } = await session.call("session.list", {});
+  console.log(JSON.stringify({ addresses: [...new Set(listed.sessions.map(({ address }) => address))].sort().join(" ") }));
+}
+
 async function openSession(cfg) {
   const account = accountsIn(cfg.accounts_file)[cfg.name];
   if (!account) throw new Error(`unknown account ${cfg.name}`);
@@ -246,6 +265,12 @@ try {
       break;
     case "sign-in":
       await cmdSignIn(cfg);
+      break;
+    case "lets-in":
+      await cmdLetsIn(cfg);
+      break;
+    case "signed-in-at":
+      await cmdSignedInAt(cfg);
       break;
     case "note-add":
       await cmdNoteAdd(cfg);
