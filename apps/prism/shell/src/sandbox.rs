@@ -122,9 +122,16 @@ struct Process {
     name: String,
     parent: u32,
     is_filtered: bool,
+    /// Whether it runs no more. Of one that ends, its memory goes first, and its
+    /// name last, once whoever started it has looked after it.
+    is_over: bool,
 }
 
 impl Process {
+    fn of(id: u32) -> Option<Self> {
+        Self::read(&fs::read_to_string(format!("/proc/{id}/status")).ok()?)
+    }
+
     fn read(status: &str) -> Option<Self> {
         let of = |field: &str| {
             let line = status.lines().find_map(|line| line.strip_prefix(field));
@@ -134,6 +141,7 @@ impl Process {
             name: of("Name:")?.to_owned(),
             parent: of("PPid:")?.parse().ok()?,
             is_filtered: of("Seccomp:")? == "2",
+            is_over: of("VmSize:").is_none(),
         })
     }
 }
@@ -148,20 +156,22 @@ fn open_pages() -> io::Result<Vec<u32>> {
             continue;
         };
         // One that ended meanwhile is nobody's.
-        let status = fs::read_to_string(entry.path().join("status"));
-        if let Some(process) = status.ok().as_deref().and_then(Process::read) {
+        if let Some(process) = Process::of(id) {
             all.insert(id, process);
         }
     }
-    let pages = pages_of(process::id(), &all);
-    if pages.is_empty() {
-        return Err(io::ErrorKind::NotFound.into());
-    }
-    let mut open = Vec::new();
-    for id in pages {
-        if !all[&id].is_filtered || !is_apart(id)? {
-            open.push(id);
+    let (mut shut, mut open) = (0, Vec::new());
+    for id in pages_of(process::id(), &all) {
+        match is_apart(id) {
+            Ok(true) if all[&id].is_filtered => shut += 1,
+            Ok(_) => open.push(id),
+            // A page goes as the next one comes, also while this looks at it.
+            Err(_) if Process::of(id).is_none_or(|it| it.is_over) => {}
+            Err(why) => return Err(why),
         }
+    }
+    if shut == 0 && open.is_empty() {
+        return Err(io::ErrorKind::NotFound.into());
     }
     Ok(open)
 }
@@ -174,7 +184,8 @@ fn pages_of(program: u32, all: &HashMap<u32, Process>) -> Vec<u32> {
         let mut parents = std::iter::successors(Some(*id), |id| Some(all.get(id)?.parent));
         parents.any(|id| id == program)
     };
-    let pages = all.iter().filter(|(_, process)| process.name == PAGE);
+    let pages = all.iter();
+    let pages = pages.filter(|(_, process)| process.name == PAGE && !process.is_over);
     pages.map(|(id, _)| *id).filter(is_its).collect()
 }
 
@@ -267,10 +278,12 @@ fn kept_from() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use super::*;
 
     fn process(name: &str, parent: u32) -> Process {
-        let status = format!("Name:\t{name}\nState:\tS\nPPid:\t{parent}\nSeccomp:\t2\n");
+        let status = format!("Name:\t{name}\nVmSize:\t9 kB\nPPid:\t{parent}\nSeccomp:\t2\n");
         Process::read(&status).unwrap()
     }
 
@@ -299,5 +312,33 @@ mod tests {
         assert!(!is_apart(process::id()).unwrap());
         // No page is a fault, and not all of them shut in.
         assert!(open_pages().is_err());
+
+        // What goes by a page's name and is not shut in is found while it runs.
+        // One that ended is no page, though nobody has looked after it yet.
+        let folder = env::temp_dir().join(format!("prism-pages-{}", process::id()));
+        fs::create_dir(&folder).unwrap();
+        let program = folder.join("WebKitWebProcess");
+        std::os::unix::fs::symlink("/bin/sh", &program).unwrap();
+        let starts = || {
+            let mut page = Command::new(&program);
+            let page = page.args(["-c", "read word"]).stdin(Stdio::piped());
+            page.spawn().unwrap()
+        };
+        let (mut stays, mut goes) = (starts(), starts());
+        let mut open = open_pages().unwrap();
+        open.sort_unstable();
+        let mut both = [stays.id(), goes.id()];
+        both.sort_unstable();
+        assert_eq!(open, both);
+        drop(goes.stdin.take());
+        let until = Instant::now() + Duration::from_secs(10);
+        while open_pages().unwrap() != [stays.id()] {
+            assert!(Instant::now() < until, "one that ended is taken for a page");
+        }
+        drop(stays.stdin.take());
+        for mut page in [stays, goes] {
+            page.wait().unwrap();
+        }
+        fs::remove_dir_all(folder).unwrap();
     }
 }
