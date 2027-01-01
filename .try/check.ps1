@@ -151,11 +151,12 @@ Add-Type -Namespace Of -Name Windows -UsingNamespace System.Text, System.Collect
   }
   public static void Press(IntPtr window, int button) { PostMessage(window, 0x111, (IntPtr)button, GetDlgItem(window, button)); }
 "@
+$pressed = [IntPtr]::Zero
 function Presses($run, $says, $button) {
-  Until "the installer did not say: $says" 30 { [Of.Windows]::That($run.Id, $says) -ne [IntPtr]::Zero }
-  $box = [Of.Windows]::That($run.Id, $says)
-  [Of.Windows]::Press($box, $button)
-  Until "the installer still says: $says" 10 { $run.HasExited -or [Of.Windows]::That($run.Id, $says) -ne $box }
+  # The one that was pressed last may still be there.
+  Until "the installer did not say: $says" 30 { [Of.Windows]::That($run.Id, $says) -notin [IntPtr]::Zero, $script:pressed }
+  $script:pressed = [Of.Windows]::That($run.Id, $says)
+  [Of.Windows]::Press($pressed, $button)
 }
 
 # This very program reads a file, and lets nobody take it away.
