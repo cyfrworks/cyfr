@@ -728,7 +728,7 @@ fn typed_into_beside(app: &AppHandle) {
     stands_aside(app, true);
     let [x, y] = place_in(app, MAIN, 340.0);
     println!("{x} {y}");
-    hears(app, r#"["pointerdown","keydown"]"#);
+    until("the key", || heard(app, MAIN).contains("keydown"));
 }
 
 /// Has the window stand as small as it can be, where the one in the middle covers
@@ -767,25 +767,21 @@ fn typed_into(app: &AppHandle) {
 /// It takes the engine a while to make a window, and the shell hears of nothing
 /// meanwhile. They have what was asked as they come back.
 fn gone_while_it_is_made(app: &AppHandle) {
-    const LONG: Duration = Duration::from_secs(1);
     let (another, [x, y]) = side_by_side(app);
-    press(app, MAIN);
-    hears(app, r#"["pointerdown"]"#);
-    windows::then(app, |turn| {
-        // Elsewhere one that is made with the keyboard has it as it begins.
-        if cfg!(windows) {
-            sleep(LONG);
-        }
+    is_at(app, MAIN);
+    let (tells, told) = mpsc::channel();
+    windows::then(app, move |turn| {
         windows::make(turn, SYSTEM, u64::from(id()), Made).expect("it is made");
-        sleep(LONG);
+        let _ = tells.send(());
+        sleep(NEVER);
         windows::arrange(turn);
     });
-    sleep(LONG / 3);
+    told.recv_timeout(COMES).expect("it is made");
     press_at("press", x, y);
-    hears_presses(app, SYSTEM);
-    sleep(NEVER / 2);
+    sleep(NEVER + NEVER / 2);
     hand(&["key", "enter"]);
     assert_eq!(ends(another, COMES), Some(0), "nothing was typed there");
+    hears_presses(app, SYSTEM);
     press(app, MAIN);
     asks_in_front(app);
 }
@@ -795,10 +791,8 @@ fn by_a_press_from_behind(app: &AppHandle) {
     let (mut another, [x, y]) = side_by_side(app);
     press_at("press", x, y);
     sleep(NEVER / 2);
-    turn(app, |turn| {
-        goes(turn, MAIN);
-        made(turn, MAIN);
-    });
+    close(app, MAIN);
+    turn(app, |turn| made(turn, MAIN));
     hears_presses(app, MAIN);
     turn(app, |turn| made(turn, SYSTEM));
     hears_presses(app, SYSTEM);
@@ -808,6 +802,16 @@ fn by_a_press_from_behind(app: &AppHandle) {
     press(app, MAIN);
     asks_in_front(app);
     let _ = (another.kill(), another.wait());
+}
+
+/// Its person presses in the window of `label`, and is at it by that. On a Mac the
+/// first press on another program's window is not its page's.
+fn is_at(app: &AppHandle, label: &'static str) {
+    press(app, label);
+    let window = app.get_webview_window(label).expect("it is open");
+    until("the keyboard there", || {
+        window.is_focused().unwrap_or(false)
+    });
 }
 
 /// Whoever waits to be let in goes to another program, and the application's window
