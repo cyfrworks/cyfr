@@ -17,10 +17,14 @@ import (
 // vectors is contracts/vectors/link.json, by the package's one reader of it
 // (readVectors), which the grammar's and the service's tests read through.
 type vectors struct {
+	Keys []struct {
+		Why    string `json:"why"`
+		Key    string `json:"key"`
+		Public string `json:"public"`
+	} `json:"keys"`
 	Names []struct {
 		Why     string `json:"why"`
-		Key     string `json:"key"`
-		Public  string `json:"public"`
+		HomeKey string `json:"home_key"`
 		Name    string `json:"name"`
 		Port    int    `json:"port"`
 		Address string `json:"address"`
@@ -34,6 +38,8 @@ type vectors struct {
 		Text    string `json:"text"`
 		Port    int    `json:"port"`
 		Tailcat string `json:"tailcat"`
+		HomeKey string `json:"home_key"`
+		Home    string `json:"home"`
 		Role    string `json:"role"`
 		Secret  string `json:"secret"`
 		Public  string `json:"public"`
@@ -47,6 +53,7 @@ type vectors struct {
 	} `json:"link_refusals"`
 	Control struct {
 		Path         string `json:"path"`
+		Host         string `json:"host"`
 		Protocol     string `json:"protocol"`
 		SecretHeader string `json:"secret_header"`
 		PeerHeader   string `json:"peer_header"`
@@ -98,7 +105,7 @@ func readVectors(t *testing.T) vectors {
 	if err := json.Unmarshal(raw, &v); err != nil {
 		t.Fatal(err)
 	}
-	if len(v.Names) == 0 || len(v.Refused) == 0 || len(v.Links) == 0 || len(v.LinkRefusals) == 0 ||
+	if len(v.Keys) == 0 || len(v.Names) == 0 || len(v.Refused) == 0 || len(v.Links) == 0 || len(v.LinkRefusals) == 0 ||
 		v.Control.Path == "" || len(v.Messages) == 0 || len(v.MessageRefusals) == 0 {
 		t.Fatal("link.json has an empty or missing section")
 	}
@@ -121,11 +128,28 @@ func publicOf(t *testing.T, key string) string {
 	return hex.EncodeToString(k.PublicKey().Bytes())
 }
 
-// Each row's public half is its private key's, and gives its name and
-// address; every refused value is no public key.
+// Each row's home key gives its name and address.
 func TestNameVectors(t *testing.T) {
+	for _, row := range readVectors(t).Names {
+		k, ok := ParseHomeKey(row.HomeKey)
+		if !ok || k.String() != row.HomeKey {
+			t.Errorf("%s: %s reads back as %s, %t", row.Why, row.HomeKey, k, ok)
+			continue
+		}
+		if got := k.Name(); got != row.Name {
+			t.Errorf("%s: name %s, want %s", row.Why, got, row.Name)
+		}
+		if got := k.Address(row.Port); got != row.Address {
+			t.Errorf("%s: address %s, want %s", row.Why, got, row.Address)
+		}
+	}
+}
+
+// Each row's public half is its private key's; every refused value is no
+// public key.
+func TestKeyVectors(t *testing.T) {
 	v := readVectors(t)
-	for _, row := range v.Names {
+	for _, row := range v.Keys {
 		if got := publicOf(t, row.Key); got != row.Public {
 			t.Errorf("%s: the key's public half is %s, want %s", row.Why, got, row.Public)
 		}
@@ -136,12 +160,6 @@ func TestNameVectors(t *testing.T) {
 		}
 		if p.String() != row.Public {
 			t.Errorf("%s: reads back as %s", row.Why, p.String())
-		}
-		if got := p.Name(); got != row.Name {
-			t.Errorf("%s: name %s, want %s", row.Why, got, row.Name)
-		}
-		if got := p.Address(row.Port); got != row.Address {
-			t.Errorf("%s: address %s, want %s", row.Why, got, row.Address)
 		}
 	}
 	for _, row := range v.Refused {

@@ -162,8 +162,8 @@ func TestAStartWithoutAMapRunsByTheOneKept(t *testing.T) {
 			r.cfg.Key, r.cfg.PSK = key, psk
 			fetches(&r.cfg)
 		})
-		if r.svc.Region() != 1 || r.svc.Link() != first.svc.Link() {
-			t.Errorf("given %s, the service runs on region %d, its link the same: %t", name, r.svc.Region(), r.svc.Link() == first.svc.Link())
+		if r.svc.Region() != 1 || r.svc.Address() != first.svc.Address() {
+			t.Errorf("given %s, the service runs on region %d, its address the same: %t", name, r.svc.Region(), r.svc.Address() == first.svc.Address())
 		}
 		if said := r.logs.String(); !strings.Contains(said, "it was last given 3 days ago, "+kept+relays+"\n") {
 			t.Errorf("given %s, the start said %s", name, said)

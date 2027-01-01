@@ -452,7 +452,7 @@
                   2048
                 ]
               },
-              "tailnet": {
+              "network": {
                 "$repeat": [
                   "a",
                   2048

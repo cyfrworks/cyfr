@@ -51,9 +51,9 @@ operations:
           # tell.
           app: { type: boolean }
           # Its address, where a browser opens it: from anywhere, or from the
-          # operator's Tailscale network alone.
+          # operator's own network alone.
           browser: { type: string, minLength: 1, maxLength: 2048 }
-          tailnet: { type: string, minLength: 1, maxLength: 2048 }
+          network: { type: string, minLength: 1, maxLength: 2048 }
     words:
       title: How this CYFR is reached
 

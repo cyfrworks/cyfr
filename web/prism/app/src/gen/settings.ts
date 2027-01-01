@@ -16,7 +16,7 @@ export type SettingsUpdateAnswer = { updated: { revision: number } };
 
 /** How this CYFR is reached. */
 export type SettingsWaysArgs = Record<string, never>;
-export type SettingsWaysAnswer = { ways: { app: boolean; browser?: string; tailnet?: string } };
+export type SettingsWaysAnswer = { ways: { app: boolean; browser?: string; network?: string } };
 
 export interface Caps {
   athanor_bytes?: number;

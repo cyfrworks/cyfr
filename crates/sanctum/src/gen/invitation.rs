@@ -159,7 +159,7 @@ pub mod invitation {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
-        pub tailnet: Option<String>,
+        pub network: Option<String>,
     }
     ::prima::object_only!(Links);
     impl ::std::fmt::Debug for Links {
@@ -170,13 +170,13 @@ pub mod invitation {
     impl ::prima::op::Bounded for Links {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.app {
-                ::prima::op::check_text("app", value, 1, 2304)?;
+                ::prima::op::check_text("app", value, 1, 2048)?;
             }
             if let Some(value) = &self.browser {
                 ::prima::op::check_text("browser", value, 1, 2048)?;
             }
-            if let Some(value) = &self.tailnet {
-                ::prima::op::check_text("tailnet", value, 1, 2048)?;
+            if let Some(value) = &self.network {
+                ::prima::op::check_text("network", value, 1, 2048)?;
             }
             Ok(())
         }

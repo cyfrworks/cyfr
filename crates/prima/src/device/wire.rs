@@ -10,34 +10,36 @@
 //!
 //! A device the home does not know yet opens with `Hello`, is answered
 //! `SignInRequest`, answers that, and is `Admitted` with its first
-//! certificate and the home's key, or `Refused`. One whose person has to
-//! answer for it `Waits` before either. One that has a certificate opens with
-//! `Connect` and proves its key. Once it stands it is told the `Ways` to the
-//! home, and again whenever they change.
-
-use std::net::IpAddr;
+//! certificate, or `Refused`. One whose person has to answer for it `Waits`
+//! before either. One that has a certificate opens with `Connect` and proves
+//! its key.
+//!
+//! Once it stands it is told the `Ways` to the home first of all, and again
+//! whenever they change. It says by which `Tunnel` it would come by the home's
+//! link, where it came another way.
 
 use crate::digest::Digest;
 use crate::identity::Identifier;
 use crate::identity::grammar::{Home, Invalid};
 use crate::identity::sign_in::{DeviceAnswer, Request};
 use crate::json::{self, Members, Value, object};
-use crate::link::{PeerKey, PlainLink, is_private_host, sign_in_challenge};
+use crate::link::{PeerKey, PlainLink};
+use crate::net::{Leads, leads};
 use crate::secret::{Secret, from_wire};
 use crate::{Class, OpName, StreamName, b64};
 
 use super::cert::Certificate;
 use super::fields::{
-    Fields, Id, bytes, digest, encoded, home, id, identifier, invalid, is_line, line, number, text,
-    time,
+    Fields, Id, digest, home, id, identifier, invalid, is_line, line, number, text, time,
 };
 use super::proof::{Challenge, Proof};
+use super::whose::HomeKey;
 
 /// The protocol every message names.
 pub const PROTOCOL: &str = "cyfr-device/v1";
 
 /// Every type a device sends.
-pub const DEVICE_TYPES: [&str; 7] = [
+pub const DEVICE_TYPES: [&str; 8] = [
     "capabilities",
     "connect",
     "hello",
@@ -45,6 +47,7 @@ pub const DEVICE_TYPES: [&str; 7] = [
     "proof",
     "renew",
     "sign_in_answer",
+    "tunnel",
 ];
 
 /// Every type a home sends.
@@ -308,6 +311,11 @@ pub enum FromDevice {
     /// What the device can do, by name.
     Capabilities(Vec<String>),
     Intent(Box<Intent>),
+    /// The one tunnel key this device goes to the home's link by, in the place
+    /// of the one it said before. Without this a device that said hello another
+    /// way could not come by the link: nobody knocks there whose key the home
+    /// does not know.
+    Tunnel(PeerKey),
 }
 
 /// How a device stands with the home.
@@ -330,34 +338,21 @@ pub struct StreamGrant {
     pub expires_at: u64,
 }
 
-/// What a device that said hello is asked to sign.
+/// How far ahead of a device's clock the time of its home's `Ways` may be.
+const AHEAD_MS: u64 = 24 * 60 * 60 * 1_000;
+
+/// How a home is reached from anywhere, as it tells the devices it lets in.
+///
+/// It says where to look, and nothing of who is there: a way, and a key, is the
+/// home's once whoever is there has shown it (`whose`). A device goes to another
+/// way once it has lost the one it uses, and no sooner for being told of one.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Asks {
-    pub request: Box<Request>,
-    /// At a link's address alone: with the tunnel key the device came by it
-    /// gives the request's challenge (`link::sign_in_challenge`).
-    pub link_nonce: Option<[u8; 32]>,
-}
-
-impl Asks {
-    /// Whether a device that came by the tunnel key `own`, or by no tunnel, is
-    /// the one that is asked. A request that somebody else passes on was made
-    /// for the key they came by themselves, and is not signed.
-    pub fn is_for(&self, own: Option<&PeerKey>) -> bool {
-        match (own, &self.link_nonce) {
-            (Some(own), Some(nonce)) => self.request.challenge == sign_in_challenge(own, nonce),
-            (None, None) => true,
-            (_, _) => false,
-        }
-    }
-}
-
-/// The ways to a home from anywhere, as it tells them to the devices it lets
-/// in. They say where to look, and nothing of who is there: a way is the home's
-/// once whoever is there has shown it (`whose`). A home names no address of the
-/// device's own computer.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Ways {
+    /// When any of this last changed (`next_at`).
+    pub at: u64,
+    /// The key the home is known by. Where it is another than the device knew,
+    /// the device holds the home to either until the new one was shown.
+    pub home_key: HomeKey,
     /// Where a browser opens it too, the one to take first at the front.
     pub addresses: Vec<Home>,
     /// Its link, where that is on.
@@ -365,21 +360,42 @@ pub struct Ways {
 }
 
 impl Ways {
+    /// The time a home gives a change it makes at `now`, `last` being the one it
+    /// gave before: later than that in every case, though its clock was put
+    /// back. That a home was restored is a change.
+    pub fn next_at(last: Option<u64>, now: u64) -> u64 {
+        last.map_or(now, |last| now.max(last.saturating_add(1)))
+    }
+
+    /// Whether a device takes these for the home's, `last` being the time of the
+    /// ones it has: later ones, or the same again. Older ones are of a home that
+    /// was put back, and ones from far ahead would silence every later word.
+    pub fn is_news(&self, last: Option<u64>, now: u64) -> bool {
+        last.is_none_or(|last| self.at >= last) && self.at <= now.saturating_add(AHEAD_MS)
+    }
+
+    /// The addresses a device goes to, `first` being where its person added the
+    /// home: one in a private network only where that was one.
+    pub fn open_to(&self, first: &Home) -> impl Iterator<Item = &Home> {
+        let is_private = leads(first.host()) == Leads::Private;
+        let goes = move |it: &&Home| is_private || leads(it.host()) != Leads::Private;
+        self.addresses.iter().filter(goes)
+    }
+
     fn read(fields: Fields<'_>) -> Result<Self, Invalid> {
         let abroad = |value: &Value| {
             let address = home(value)?;
-            let host = address.host();
-            let is_here = host == "localhost"
-                || host.ends_with(".localhost")
-                || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
-            (address.as_str().starts_with("https://") && !is_here).then_some(address)
+            let is_way = address.as_str().starts_with("https://");
+            (is_way && leads(address.host()) != Leads::Nowhere).then_some(address)
         };
         Ok(Self {
+            at: fields.need("at", time)?,
+            home_key: fields.need("home_key", |value| HomeKey::parse(value.as_text()?))?,
             addresses: fields.need("addresses", |value| {
                 let given = value.as_list().filter(|all| all.len() <= MAX_ADDRESSES)?;
                 let all: Vec<Home> = given.iter().map(abroad).collect::<Option<_>>()?;
-                let once = all.iter().enumerate();
-                let once = once.into_iter().all(|(at, it)| !all[..at].contains(it));
+                let mut each = all.iter().enumerate();
+                let once = each.all(|(at, it)| !all[..at].contains(it));
                 once.then_some(all)
             })?,
             link: fields.may("link", |value| PlainLink::parse(value.as_text()?).ok())?,
@@ -388,7 +404,12 @@ impl Ways {
 
     fn members(&self) -> Members {
         let addresses = self.addresses.iter().map(|it| it.as_str().into());
-        let mut members = message("ways", [("addresses", Value::List(addresses.collect()))]);
+        let own = [
+            ("at", number(self.at)),
+            ("home_key", text(self.home_key)),
+            ("addresses", Value::List(addresses.collect())),
+        ];
+        let mut members = message("ways", own);
         if let Some(link) = &self.link {
             members.insert("link".to_owned(), link.as_str().into());
         }
@@ -399,14 +420,11 @@ impl Ways {
 /// A message a home sends.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FromHome {
-    SignInRequest(Asks),
+    SignInRequest(Box<Request>),
     Admitted {
         client_id: Id,
         certificate: Box<Certificate>,
         standing: Standing,
-        /// The public half of the key this home shows itself by from now on,
-        /// at every address (`whose`).
-        home_key: [u8; 32],
     },
     /// The device proved its key and waits for its person. The message is what
     /// it shows them meanwhile: where they answer for it.
@@ -584,6 +602,10 @@ impl FromDevice {
                     certificate: fields.may("certificate", certificate)?,
                 }
             }
+            "tunnel" => {
+                holds(fields, &["key"], &[])?;
+                Self::Tunnel(fields.need("key", |value| PeerKey::parse(value.as_text()?))?)
+            }
             _ => {
                 holds(fields, &["answer"], &[])?;
                 Self::SignInAnswer(fields.need("answer", |value| {
@@ -603,6 +625,7 @@ impl FromDevice {
             Self::Proof(_) => "proof",
             Self::Capabilities(_) => "capabilities",
             Self::Intent(_) => "intent",
+            Self::Tunnel(_) => "tunnel",
         }
     }
 
@@ -625,6 +648,7 @@ impl FromDevice {
                 members
             }
             Self::SignInAnswer(answer) => message(kind, [("answer", answer.to_json())]),
+            Self::Tunnel(key) => message(kind, [("key", text(key))]),
             Self::Connect {
                 client_id,
                 certificate,
@@ -706,13 +730,11 @@ impl FromHome {
         let (kind, fields) = opened(value, &HOME_TYPES, &DEVICE_TYPES)?;
         Ok(match kind {
             "admitted" => {
-                let own = ["client_id", "certificate", "standing", "home_key"];
-                holds(fields, &own, &[])?;
+                holds(fields, &["client_id", "certificate", "standing"], &[])?;
                 Self::Admitted {
                     client_id: fields.need("client_id", id)?,
                     certificate: fields.need("certificate", certificate)?,
                     standing: fields.need("standing", Standing::read)?,
-                    home_key: fields.need("home_key", bytes)?,
                 }
             }
             "answer" => {
@@ -769,16 +791,10 @@ impl FromHome {
                 }
             }
             "sign_in_request" => {
-                holds(fields, &["request"], &["link_nonce"])?;
-                let asks = Asks {
-                    request: fields
-                        .need("request", |value| Request::read(value).ok().map(Box::new))?,
-                    link_nonce: fields.may("link_nonce", bytes)?,
-                };
-                if is_private_host(asks.request.audience.host()) != asks.link_nonce.is_some() {
-                    return Err(invalid("link_nonce").into());
-                }
-                Self::SignInRequest(asks)
+                holds(fields, &["request"], &[])?;
+                Self::SignInRequest(
+                    fields.need("request", |value| Request::read(value).ok().map(Box::new))?,
+                )
             }
             "waits" => {
                 holds(fields, &["message"], &[])?;
@@ -789,7 +805,7 @@ impl FromHome {
                 Self::Waits(said.to_owned())
             }
             "ways" => {
-                holds(fields, &["addresses"], &["link"])?;
+                holds(fields, &["at", "home_key", "addresses"], &["link"])?;
                 Self::Ways(Ways::read(fields)?)
             }
             _ => {
@@ -820,25 +836,17 @@ impl FromHome {
     pub fn to_json(&self) -> Value {
         let kind = self.kind();
         Value::Object(match self {
-            Self::SignInRequest(asks) => {
-                let mut members = message(kind, [("request", asks.request.to_json())]);
-                if let Some(nonce) = &asks.link_nonce {
-                    members.insert("link_nonce".to_owned(), encoded(nonce));
-                }
-                members
-            }
+            Self::SignInRequest(request) => message(kind, [("request", request.to_json())]),
             Self::Admitted {
                 client_id,
                 certificate,
                 standing,
-                home_key,
             } => message(
                 kind,
                 [
                     ("client_id", text(client_id)),
                     ("certificate", certificate.to_json()),
                     ("standing", object(standing.members())),
-                    ("home_key", encoded(home_key)),
                 ],
             ),
             Self::Waits(said) => message(kind, [("message", said.as_str().into())]),

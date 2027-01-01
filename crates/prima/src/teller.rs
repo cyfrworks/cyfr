@@ -513,6 +513,14 @@ pub enum Job {
         /// The MAC's own bytes, unpadded base64url.
         signature: String,
     },
+    /// Says, by the home's lasting key, that `key` answers for it for now: the
+    /// public half of one that the home drew for this opening, in unpadded
+    /// base64url (`device::whose`). Nothing else is ever signed by that key.
+    Vouch {
+        generation: Generation,
+        home: HomeId,
+        key: String,
+    },
     /// Opens a WebSocket and passes its bytes both ways. The token goes in
     /// `message` and nowhere in the request: a JSON text with `{}` as the
     /// member that the binding's place names, written as a text frame when
@@ -597,6 +605,13 @@ pub enum Answer {
     Verified {
         valid: bool,
     },
+    /// The home's lasting key, and its signature over the key that was named
+    /// and the time until which that answers (`device::whose::Statement`).
+    Vouched {
+        home_key: String,
+        until: u64,
+        sig: String,
+    },
     /// The job is not done, by the rule `why` names.
     Refused {
         why: TellerRefusal,
@@ -627,6 +642,11 @@ impl std::fmt::Debug for Answer {
             Self::Disclosed(disclosed) => write!(f, "{disclosed:?}"),
             Self::Masking => f.write_str("a mask is ready"),
             Self::Verified { valid } => write!(f, "a signature that is valid: {valid}"),
+            Self::Vouched {
+                home_key, until, ..
+            } => {
+                write!(f, "{home_key} vouches until {until}")
+            }
             Self::Refused { why, sent: false } => write!(f, "refused: {why:?}"),
             Self::Refused { why, sent: true } => write!(f, "refused once it was sent: {why:?}"),
         }
@@ -939,6 +959,7 @@ enum Asked {
     Disclose,
     Mask,
     Verify,
+    Vouch,
     Socket,
     /// A `send` or a `socket` whose head is out.
     Answering,
@@ -1044,6 +1065,7 @@ impl Exchange {
             Job::Disclose { .. } => Asked::Disclose,
             Job::Mask { .. } => Asked::Mask,
             Job::Verify { .. } => Asked::Verify,
+            Job::Vouch { .. } => Asked::Vouch,
             Job::Socket { .. } => Asked::Socket,
         };
         self.home.open = matches!(self.asked, Asked::Send | Asked::Verify);
@@ -1062,7 +1084,8 @@ impl Exchange {
             | (Asked::Seal, Answer::Sealed { .. })
             | (Asked::Begin, Answer::Begun { .. })
             | (Asked::Tokens, Answer::Granted { .. })
-            | (Asked::Disclose, Answer::Disclosed(_)) => Asked::Done,
+            | (Asked::Disclose, Answer::Disclosed(_))
+            | (Asked::Vouch, Answer::Vouched { .. }) => Asked::Done,
             // What is signed is whole before anything is said of it.
             (Asked::Verify, Answer::Verified { .. }) if !self.home.open => Asked::Done,
             (Asked::Send, Answer::Head { .. }) => {

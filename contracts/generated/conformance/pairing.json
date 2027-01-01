@@ -4,6 +4,14 @@
   "operations": {
     "pairing.expect": {
       "answers": {
+        "called_off": {
+          "least": {
+            "called_off": {}
+          },
+          "most": {
+            "called_off": {}
+          }
+        },
         "expected": {
           "least": {
             "expected": {
@@ -18,7 +26,7 @@
                 "app": {
                   "$repeat": [
                     "a",
-                    2304
+                    2048
                   ]
                 },
                 "browser": {
@@ -27,7 +35,7 @@
                     2048
                   ]
                 },
-                "tailnet": {
+                "network": {
                   "$repeat": [
                     "a",
                     2048
@@ -40,26 +48,52 @@
       },
       "calls": [
         {
-          "args": {},
+          "args": {
+            "open": false
+          },
           "expect": "accepted",
           "why": "well formed"
         },
         {
-          "args": {},
+          "args": {
+            "open": true
+          },
           "expect": "accepted",
           "why": "every argument at its most"
         },
         {
           "args": {
+            "open": false,
             "x_unknown": 1
           },
           "expect": "refused",
           "why": "with a member it does not have"
         },
         {
-          "args": [],
+          "args": [
+            true
+          ],
           "expect": "refused",
           "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "refused",
+          "why": "open left out"
+        },
+        {
+          "args": {
+            "open": null
+          },
+          "expect": "refused",
+          "why": "open null"
+        },
+        {
+          "args": {
+            "open": "true"
+          },
+          "expect": "refused",
+          "why": "open a text"
         }
       ]
     },

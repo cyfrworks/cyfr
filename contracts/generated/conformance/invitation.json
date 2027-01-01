@@ -22,7 +22,7 @@
                 "app": {
                   "$repeat": [
                     "a",
-                    2304
+                    2048
                   ]
                 },
                 "browser": {
@@ -31,7 +31,7 @@
                     2048
                   ]
                 },
-                "tailnet": {
+                "network": {
                   "$repeat": [
                     "a",
                     2048

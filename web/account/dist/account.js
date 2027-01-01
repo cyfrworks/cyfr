@@ -1197,7 +1197,7 @@
     element2.textContent = text;
     element2.hidden = text === "";
   }
-  var PRIVATE = /^http:\/\/h-[a-z2-7]{16}\.localhost(?::[0-9]+)?$/;
+  var PRIVATE = /^http:\/\/h-[a-z2-7]{26}\.localhost(?::[0-9]+)?$/;
   var cyfrAt = (audience) => PRIVATE.test(audience) ? "your CYFR" : audience;
   function tell(doc, id, error) {
     say(doc, id, words(error));

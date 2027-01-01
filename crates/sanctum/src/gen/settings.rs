@@ -169,7 +169,7 @@ pub mod settings {
                 deserialize_with = "::prima::op::present",
                 skip_serializing_if = "Option::is_none"
             )]
-            tailnet: Option<String>,
+            network: Option<String>,
         },
     }
     ::prima::object_only!(SettingsWaysAnswer);

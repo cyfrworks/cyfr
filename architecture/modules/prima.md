@@ -243,7 +243,7 @@ Each submodule in `crates/prima` owns a focused pure domain and pins its wire gr
 | `device::whose` | How a home shows a device which one it is, asked at the start of each connection | `home_proof.json` |
 | `websocket` | By the feature of its name. The client's half of a WebSocket, as bytes: a home's to a chat platform, and the native host's to a home | — |
 | `canvas` | `Pointing` and the shapes inside it (§3.5) | `canvas_pointing.json` (shape and bounds; [Canvas](canvas.md) reads the outcomes) |
-| `link` | The link's text, `cyfr-link-control/v1`, and what a device signs that comes by the link | `link.json` |
+| `link` | The link's text, `cyfr-link-control/v1`, and the name a home's lasting key gives it | `link.json` |
 | `mcp` | Message shapes and error codes | `mcp_wire.json` |
 | `entry` | `EntryRef`, version ordering, and path safety | `entry_refs.json` |
 | `form` | JSON representation of a reagent's typed functions | `json_form.json` |

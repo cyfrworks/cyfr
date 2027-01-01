@@ -9,14 +9,14 @@ use crate::Secret;
 use crate::identity::Key;
 use crate::identity::sign_in::{DeviceAnswer, Purpose};
 use crate::json::Value;
-use crate::link::PeerKey;
 use crate::testkit::{integer, text, vectors};
 
-use super::{Json, Said, key, refusal, said, value};
+use super::{Json, Said, home, key, refusal, said, value};
 use crate::device::Signer as _;
+use crate::device::whose::HomeKey;
 use crate::device::wire::{
-    Admission, Asks, CONTINUOUS_FIELDS, Close, DEVICE_TYPES, FromDevice, FromHome, HOME_TYPES,
-    MAX_ARGS_BYTES, PROTOCOL, Unread, rate_limited, retry_after_s,
+    Admission, CONTINUOUS_FIELDS, Close, DEVICE_TYPES, FromDevice, FromHome, HOME_TYPES,
+    MAX_ARGS_BYTES, PROTOCOL, Unread, Ways, rate_limited, retry_after_s,
 };
 
 /// Reads what `sender` sent, and answers its type and what it writes back to.
@@ -70,6 +70,7 @@ fn the_protocol_its_types_and_its_closes() {
             "keys",
             "messages",
             "refusals",
+            "ways_cases",
         ],
         &[],
     );
@@ -221,9 +222,7 @@ fn a_first_connection_is_one_devices() {
     let Ok(FromDevice::Hello(hello)) = FromDevice::read(&first("hello")) else {
         panic!("a hello");
     };
-    let Ok(FromHome::SignInRequest(Asks { request, .. })) =
-        FromHome::read(&first("sign_in_request"))
-    else {
+    let Ok(FromHome::SignInRequest(request)) = FromHome::read(&first("sign_in_request")) else {
         panic!("a request");
     };
     let Ok(FromDevice::SignInAnswer(answer)) = FromDevice::read(&first("sign_in_answer")) else {
@@ -245,15 +244,10 @@ fn a_first_connection_is_one_devices() {
         client_id,
         certificate,
         standing,
-        home_key,
     }) = FromHome::read(&first("admitted"))
     else {
         panic!("an admission");
     };
-    // It is the key that home_proof.json's home shows itself by.
-    let proof = crate::testkit::vectors("home_proof");
-    let home = key(&proof.section("keys")["home_1"]);
-    assert_eq!(home_key, home.verifying_key().to_bytes());
     // The certificate is device_cert.json's own.
     let issued = crate::testkit::vectors("device_cert").section("certificates");
     assert_eq!(
@@ -272,29 +266,56 @@ fn a_first_connection_is_one_devices() {
     );
 }
 
+/// The ways a home tells at `at`, by these addresses.
+fn ways(at: u64, addresses: &Json) -> Ways {
+    Ways {
+        at,
+        home_key: HomeKey::of([7; 32]),
+        addresses: addresses.as_array().unwrap().iter().map(home).collect(),
+        link: None,
+    }
+}
+
 #[test]
-fn a_device_signs_in_by_a_link_for_its_own_tunnel_key_alone() {
-    let link = vectors("link");
-    let peers = link.cases("sign_ins").iter();
-    let peers: Vec<PeerKey> = peers
-        .map(|case| PeerKey::parse(text(&case["peer"])).unwrap())
-        .collect();
-    let asked = vectors("device");
-    let asked = asked.cases("messages").iter();
-    let asked = asked.filter(|case| case["message"]["type"] == "sign_in_request");
-    let asked: Vec<Asks> = asked
-        .map(|case| match FromHome::read(&value(&case["message"])) {
-            Ok(FromHome::SignInRequest(asks)) => asks,
-            other => panic!("{other:?}"),
-        })
-        .collect();
-    let [at_a_domain, by_the_link] = &asked[..] else {
-        panic!("{asked:?}");
+fn the_ways_to_a_home_lead_where_its_key_does() {
+    let Ok(FromHome::Ways(ways)) = FromHome::read(&first("ways")) else {
+        panic!("ways");
     };
-    assert!(at_a_domain.is_for(None) && !at_a_domain.is_for(Some(&peers[0])));
-    assert!(by_the_link.is_for(Some(&peers[0])));
-    // It was made for whoever passes it on.
-    assert!(!by_the_link.is_for(Some(&peers[1])) && !by_the_link.is_for(None));
+    // It is the key that home_proof.json's home shows itself by, and the link's.
+    let proof = vectors("home_proof");
+    let home = key(&proof.section("keys")["home_1"]);
+    assert_eq!(ways.home_key.as_bytes(), &home.verifying_key().to_bytes());
+    assert_eq!(ways.link.unwrap().home_key(), &ways.home_key);
+}
+
+#[test]
+fn a_device_takes_no_older_ways_and_none_from_far_ahead() {
+    let vectors = vectors("device");
+    let cases = vectors.section("ways_cases");
+    assert_eq!(cases.as_object().unwrap().len(), 3);
+    let last = |case: &Json| case["last"].as_u64();
+    for case in cases["next_at"].as_array().unwrap() {
+        let at = Ways::next_at(last(case), integer(&case["now"]));
+        assert_eq!(at, integer(&case["at"]), "{case}");
+    }
+    for case in cases["is_news"].as_array().unwrap() {
+        let told = ways(integer(&case["at"]), &Json::Array(Vec::new()));
+        let is_news = told.is_news(last(case), integer(&case["now"]));
+        assert_eq!(Some(is_news), case["is_news"].as_bool(), "{case}");
+    }
+}
+
+#[test]
+fn a_device_goes_into_a_private_network_where_its_person_went_there() {
+    let vectors = vectors("device");
+    for case in vectors.section("ways_cases")["open_to"].as_array().unwrap() {
+        let told = ways(0, &case["addresses"]);
+        let goes: Vec<&str> = told
+            .open_to(&home(&case["first"]))
+            .map(|it| it.as_str())
+            .collect();
+        assert_eq!(Json::from(goes), case["goes"], "{case}");
+    }
 }
 
 #[test]

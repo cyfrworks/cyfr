@@ -60,7 +60,7 @@
     "note.add": {"additionalProperties":false,"properties":{"body":{"maxLength":8192,"minLength":1,"type":"string"}},"required":["body"],"type":"object"},
     "note.list": {"additionalProperties":false,"properties":{"before":{"maxLength":16,"minLength":1,"type":"string"}},"required":[],"type":"object"},
     "note.remove": {"additionalProperties":false,"properties":{"note":{"maxLength":16,"minLength":1,"type":"string"}},"required":["note"],"type":"object"},
-    "pairing.expect": {"additionalProperties":false,"properties":{},"required":[],"type":"object"},
+    "pairing.expect": {"additionalProperties":false,"properties":{"open":{"type":"boolean"}},"required":["open"],"type":"object"},
     "pairing.readmit": {"additionalProperties":false,"properties":{"device":{"maxLength":71,"minLength":1,"type":"string"}},"required":["device"],"type":"object"},
     "pairing.remove": {"additionalProperties":false,"properties":{"device":{"maxLength":71,"minLength":1,"type":"string"}},"required":["device"],"type":"object"},
     "pairing.settle": {"additionalProperties":false,"properties":{"device":{"maxLength":71,"minLength":1,"type":"string"},"verdict":{"enum":["admit","refuse"],"type":"string"}},"required":["device","verdict"],"type":"object"},

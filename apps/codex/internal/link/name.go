@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// Package link owns a server's tunnel key as cyfr keeps it: the key pair
-// the first run (`cyfr up`) mints, and the private name and address its public half
-// gives the server, which contracts/vectors/link.json holds. It also holds the link service, cyfr-link
-// (Serve), and the grammar of the link and of an installation's request.
+// Package link owns a server's tunnel key as cyfr keeps it, which the first
+// run (`cyfr up`) mints, and the private name and address a server has by the
+// key that lasts, which contracts/vectors/link.json holds. It also holds the
+// link service, cyfr-link (Serve), and the grammar of the link and of an
+// installation's request.
 //
 // The link service's outbound calls, the whole of the pinned tailcat
 // library's network use, are its own inventory:
@@ -41,6 +42,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base32"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"regexp"
@@ -49,8 +51,7 @@ import (
 )
 
 // The .env names of the tunnel key: its private half and pre-shared key,
-// read by the link service alone, and its public half, which names the
-// server's private address.
+// read by the link service alone, and its public half.
 const (
 	KeyVar    = "CYFR_LINK_KEY"
 	PublicVar = "CYFR_LINK_PUBLIC"
@@ -79,23 +80,44 @@ func ParsePublic(text string) (Public, bool) {
 // String is p as CYFR_LINK_PUBLIC holds it.
 func (p Public) String() string { return hex.EncodeToString(p[:]) }
 
-// Name is the server's private name: `h-` and the first 16 characters of
+// HomeKey is the public half of the key a server lasts by, which every device
+// of it knows it by and which its teller alone uses.
+type HomeKey [32]byte
+
+// ParseHomeKey reads a key as String spells it: 32 bytes in unpadded
+// base64url, in their one spelling.
+func ParseHomeKey(text string) (HomeKey, bool) {
+	var k HomeKey
+	b, err := base64.RawURLEncoding.Strict().DecodeString(text)
+	// The decoder passes over line ends.
+	if err != nil || len(b) != len(k) || len(text) != base64.RawURLEncoding.EncodedLen(len(k)) {
+		return k, false
+	}
+	copy(k[:], b)
+	return k, true
+}
+
+// String is k as a link has it.
+func (k HomeKey) String() string { return base64.RawURLEncoding.EncodeToString(k[:]) }
+
+// Name is the server's private name: `h-` and the first 26 characters of
 // the lowercase, unpadded base32 (RFC 4648) of the SHA-256 of the key's
-// 32 bytes, 80 bits in 18 characters.
-func (p Public) Name() string {
-	sum := sha256.Sum256(p[:])
-	return "h-" + base32Lower.EncodeToString(sum[:])[:16]
+// 32 bytes, 130 bits in 28 characters. It stays when the tunnel's key is
+// another.
+func (k HomeKey) Name() string {
+	sum := sha256.Sum256(k[:])
+	return "h-" + base32Lower.EncodeToString(sum[:])[:26]
 }
 
 // Address is the server's private address on port:
 // http://<private name>.localhost:<port>, the address its own machine
 // reaches it at whatever browser address it has. It is the origin as a
 // browser serialises it, so on port 80, http's default, it has no port.
-func (p Public) Address(port int) string {
+func (k HomeKey) Address(port int) string {
 	if port == 80 {
-		return "http://" + p.Name() + ".localhost"
+		return "http://" + k.Name() + ".localhost"
 	}
-	return "http://" + p.Name() + ".localhost:" + strconv.Itoa(port)
+	return "http://" + k.Name() + ".localhost:" + strconv.Itoa(port)
 }
 
 // Mint is a new tunnel key: CYFR_LINK_KEY's text, the private key and the

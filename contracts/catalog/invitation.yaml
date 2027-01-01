@@ -73,13 +73,14 @@ operations:
 $defs:
   InvitationId: { type: string, minLength: 1, maxLength: 64 }
   # How others reach this CYFR, each where that way is on: a browser and the
-  # app at its address, the same for who is in the operator's Tailscale
-  # network alone, and the app by the private link. None where it is reached
-  # from its own computer alone.
+  # app at its address, the same for who is in the operator's own network
+  # alone, and the app by the private link. None where it is reached from its
+  # own computer alone.
   Links:
     type: object
     additionalProperties: false
     properties:
       browser: { type: string, minLength: 1, maxLength: 2048 }
-      tailnet: { type: string, minLength: 1, maxLength: 2048 }
-      app: { type: string, minLength: 1, maxLength: 2304 }
+      network: { type: string, minLength: 1, maxLength: 2048 }
+      # At most 1,024 bytes of link, and what it brings.
+      app: { type: string, minLength: 1, maxLength: 2048 }
