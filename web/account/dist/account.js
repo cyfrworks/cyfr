@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: 0f925afbe5b4dc14
+// Built from web/account/src by web/account/build.mjs: 3dfd1090e568a7cb
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
@@ -9,7 +9,7 @@
   };
 
   // build_mark.js
-  var BUILD = "0f925afbe5b4dc14";
+  var BUILD = "3dfd1090e568a7cb";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -722,6 +722,12 @@
       } catch (_error) {
       }
     };
+    const drop = () => {
+      try {
+        storage2.removeItem(KEY);
+      } catch (_error) {
+      }
+    };
     return {
       /** The account `identifier` was signed in to with its passkey `key`. */
       keep(account) {
@@ -747,12 +753,13 @@
           return null;
         }
       },
-      drop() {
-        try {
-          storage2.removeItem(KEY);
-        } catch (_error) {
-        }
-      }
+      /** The account `identifier` lists `keys` by now, and `added` just came to them, or null: that is the one to ask for where none is remembered any more. */
+      follows(identifier2, keys2, added) {
+        const held = read2();
+        if (held.identifier === identifier2 && !keys2.some(({ credential_id }) => credential_id === held.key?.credential_id)) drop();
+        if (added && read2().identifier === void 0) writes({ identifier: identifier2, key: added });
+      },
+      drop
     };
   }
 
@@ -1594,13 +1601,19 @@
   }
   async function signedFor(env2, place, request, own, { asks: asks2 = () => {
   }, named: named2 = () => {
+  }, forgets = () => {
   } } = {}) {
     const inTime = () => {
       if (isOver(request, env2.now())) refuse("sign_in_over");
     };
     const lists = ({ state }) => state.keys.some(({ kind, kid: kid2 }) => kind === "device" && [request.device.kid, request.known].includes(kid2));
     inTime();
-    let session = own && await sessionOf(place, own);
+    let session = own && await sessionOf(place, own).catch(async (error) => {
+      if (error.reason !== "unknown_passkey") throw error;
+      await forgets();
+      own = null;
+      return null;
+    });
     if (session === null || lists(session)) {
       if (session === null) asks2(FIRST);
       session = await namedByPasskey(env2, place.directory, own, await asked(request));
@@ -1668,7 +1681,8 @@
             named(account) {
               own = account;
               memory.keep(account);
-            }
+            },
+            forgets
           });
           memory.keep(own);
           app.hands(doneLink(request, signed3));
@@ -2780,6 +2794,8 @@
       $(doc, "replacing").hidden = !is;
     };
     const draw = () => {
+      const { landed } = recovery2;
+      remembered(env2.storage).follows(recovery2.identifier, recovery2.state.keys, landed?.kind === "add_key" ? landed.key : null);
       const rows = listing(recovery2).map((key) => keyRow(doc, key, (button) => act(button, () => recovery2.removeKey(key.kid))));
       $(doc, "no-keys").hidden = rows.length > 0;
       showRows(doc, rows);

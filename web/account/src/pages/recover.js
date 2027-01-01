@@ -225,6 +225,8 @@ export async function run(doc, env) {
   }
 
   const draw = () => {
+    const {landed} = recovery
+    remembered(env.storage).follows(recovery.identifier, recovery.state.keys, landed?.kind === "add_key" ? landed.key : null)
     const rows = listing(recovery).map((key) => keyRow(doc, key, (button) => act(button, () => recovery.removeKey(key.kid))))
     $(doc, "no-keys").hidden = rows.length > 0
     showRows(doc, rows)

@@ -11,6 +11,9 @@
 // the next page to ask reads that once. It is a memory only once the passkey was
 // used here, since it may be on another computer.
 //
+// Who changes the account with its recovery code has what is remembered of it
+// follow (`follows`): a passkey it lists no more is forgotten.
+//
 // With the account it keeps that its person answered whether they still have
 // their recovery code (`devices.js`), and not what: so that goes as the account
 // does.
@@ -33,6 +36,13 @@ export function remembered(storage) {
       storage.setItem(KEY, JSON.stringify({identifier, key: {credential_id}, ...more}))
     } catch (_error) {
       // Forgotten, the device page asks for any passkey.
+    }
+  }
+  const drop = () => {
+    try {
+      storage.removeItem(KEY)
+    } catch (_error) {
+      // A storage that refuses holds nothing.
     }
   }
   return {
@@ -65,12 +75,13 @@ export function remembered(storage) {
       }
     },
 
-    drop() {
-      try {
-        storage.removeItem(KEY)
-      } catch (_error) {
-        // A storage that refuses holds nothing.
-      }
-    }
+    /** The account `identifier` lists `keys` by now, and `added` just came to them, or null: that is the one to ask for where none is remembered any more. */
+    follows(identifier, keys, added) {
+      const held = read()
+      if (held.identifier === identifier && !keys.some(({credential_id}) => credential_id === held.key?.credential_id)) drop()
+      if (added && read().identifier === undefined) writes({identifier, key: added})
+    },
+
+    drop
   }
 }

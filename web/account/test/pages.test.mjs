@@ -1005,17 +1005,26 @@ describe("/account/device and /account/devices", () => {
     }
   })
 
-  test("a passkey that the account lists no more is forgotten here, and any other may answer then", async () => {
-    const other = `per_${"1".repeat(64)}`
-    for (const [what, prepare, said] of [
-      ["removed", ({identifier, env}) => remembered(env.storage).keep({identifier, key: identity.keys.passkey_2}), "unknown_passkey"],
-      ["of an account that is not known", ({env}) => remembered(env.storage).keep({identifier: other, key: own}), "not_found"]
-    ]) {
-      const page = await openedByApp(asks(offered), {prepare})
-      assert.deepEqual(await page.press(), [["ask"], words(new Refusal(said)), 0], what)
-      assert.deepEqual([page.prompts, page.env.storage.length, offers(page)], [[], 0, ["new-way", "phone-way"]], what)
-      assert.deepEqual((await page.press())[0], ["signed"], what)
-    }
+  test("a passkey that the account lists no more is forgotten here, and any other answers in the same press", async () => {
+    const page = await openedByApp(asks(offered), {prepare: ({identifier, env}) => remembered(env.storage).keep({identifier, key: identity.keys.passkey_2})})
+    assert.deepEqual(offers(page), ["who", "other-way"])
+    assert.deepEqual(await page.press(), [["signed"], "", 1])
+    assert.deepEqual(allowed(page), [undefined, [own.credential_id]], "whoever is there is asked who they are first")
+    assert.equal(remembered(page.env.storage).account().key.credential_id, own.credential_id, "and is remembered from then on")
+    // Where nobody answers, the page is as it is for anybody.
+    const left = await openedByApp(asks(offered), {prepare: ({identifier, env, passkey}) => {
+      remembered(env.storage).keep({identifier, key: identity.keys.passkey_2})
+      passkey.assert = refuses
+    }})
+    assert.deepEqual(await left.press(), [["ask"], NONE_YET, 0])
+    assert.deepEqual([left.env.storage.length, offers(left)], [0, ["new-way", "phone-way"]])
+  })
+
+  test("an account that is not known is forgotten here, and any other may answer then", async () => {
+    const page = await openedByApp(asks(offered), {prepare: ({env}) => remembered(env.storage).keep({identifier: `per_${"1".repeat(64)}`, key: own})})
+    assert.deepEqual(await page.press(), [["ask"], words(new Refusal("not_found")), 0])
+    assert.deepEqual([page.prompts, page.env.storage.length, offers(page)], [[], 0, ["new-way", "phone-way"]])
+    assert.deepEqual((await page.press())[0], ["signed"])
   })
 
   test("whoever is somebody else says so, and the page is as it is for anybody", async () => {
@@ -2375,6 +2384,58 @@ describe("the way back after a loss", () => {
     const [, asks] = readFileSync(new URL("../src/recover.html", import.meta.url), "utf8").match(/<div id="replacing-text">([\s\S]*?)<\/div>/)
     for (const ends of ["passkey", "device", "recovery code", "publishing key", "CYFR app", "usually within five minutes"]) assert.ok(asks.includes(ends), ends)
     for (const then of ["Then add a passkey and sign in again. Each CYFR asks for your new passkey once on each computer.</p>", "<p><strong>If you lost a computer, remove it in your CYFR too:</strong> then it stays out.</p>"]) assert.ok(asks.includes(then), then)
+  })
+
+  test("whoever replaced everything here signs in to the app with the new passkey at the first press, and one that is kept stays the one asked for", async () => {
+    const own = identity.keys.passkey_1
+    const made = identity.keys.passkey_2
+    const app = async (page) => {
+      const doc = documentFor("device")
+      const went = []
+      await deviceRun(doc, {...page.env, location: {hash: `#${asks(identity.keys.device_1)}`}, navigate: (url) => went.push(url)})
+      const who = doc.getElementById("who").hidden
+      await doc.getElementById("use-passkey").click()
+      return [who, doc.getElementById("ask-error").textContent, went.length]
+    }
+    const page = await opened()
+    const memory = remembered(page.env.storage)
+    const first = {identifier: page.identifier, key: {credential_id: own.credential_id}}
+    memory.keep(first)
+    await presses(page.at, "replace")
+    page.at("saved").click()
+    await until(() => page.at("added-note").textContent.startsWith("Everything is replaced."))
+    assert.equal(memory.account(), null, "the old one opens nothing")
+    page.env.passkeys = await authenticator(made, page.identifier)
+    await presses(page.at, "add-passkey")
+    await until(() => page.at("added-note").textContent.startsWith("Your passkey is added."))
+    assert.equal(memory.account().key.credential_id, made.credential_id)
+    assert.deepEqual(await app(page), [false, "", 1])
+    assert.deepEqual(page.env.passkeys.calls.filter(({assert}) => assert).map(({assert: {allow}}) => allow?.map(b64)), [[made.credential_id]], "once, and that one")
+
+    // A second passkey beside one that works changes nothing of whose turn it is.
+    const beside = await opened()
+    const held = remembered(beside.env.storage)
+    held.keep({identifier: beside.identifier, key: {credential_id: own.credential_id}})
+    beside.env.passkeys = await authenticator(made, beside.identifier)
+    await presses(beside.at, "add-passkey")
+    await until(() => beside.at("added-note").textContent.startsWith("Your passkey is added."))
+    assert.equal(held.account().key.credential_id, own.credential_id)
+  })
+
+  test("what is remembered of an account follows its keys: nobody else's goes, and one that is only expected is still expected", () => {
+    const storage = memoryStorage()
+    const memory = remembered(storage)
+    const [alice, bob] = ["a", "b"].map((digit) => `per_${digit.repeat(64)}`)
+    const [one, two] = [identity.keys.passkey_1, identity.keys.passkey_2].map(({credential_id}) => ({credential_id}))
+    memory.keep({identifier: bob, key: one})
+    memory.follows(alice, [], null)
+    memory.follows(alice, [two], two)
+    assert.deepEqual(memory.account(), {identifier: bob, key: one})
+    memory.expects({identifier: bob, key: one})
+    memory.follows(bob, [one, two], two)
+    assert.deepEqual([memory.account(), memory.account()], [{identifier: bob, key: one}, null], "it is answered once")
+    memory.follows(bob, [one, two], null)
+    assert.equal(memory.account(), null, "nobody is remembered who did not use one here")
   })
 
   test("loaded again after everything was replaced, the page says what is left by the account's log, until there is a passkey", async () => {
@@ -4557,10 +4618,10 @@ describe("ways on", () => {
     assert.deepEqual(["sign", "new", "recover"].map(inPlace), [["new-link", "recover-link", "start-again"], ["start-again"], ["have-link", "start-again"]])
   })
 
-  test("where a recovery code is shown it is said where to keep it, and as it is made first that nobody can give another", () => {
+  test("where a recovery code is shown it is said what it opens and where to keep it, and as it is made first that nobody can give another", () => {
     const shown = (page) => readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8").match(/<section id="show-code"[\s\S]*?<p class="code"/)[0]
-    assert.ok(shown("new").includes("Keep it somewhere that is not this computer. If you lose it, nobody can give you another.</p>"))
-    assert.ok(shown("recover").includes("Keep it somewhere that is not this computer.</p>"))
+    assert.ok(shown("new").includes("Anyone who has it can open your account, so keep it apart from this computer, at home for example. If you lose it, nobody can give you another.</p>"))
+    assert.ok(shown("recover").includes("Anyone who has it can open your account, so keep it apart from this computer, at home for example.</p>"))
   })
 
   test("the finished and recovery-code pages link on, and promise no code that cannot be had", () => {

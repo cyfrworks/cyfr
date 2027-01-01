@@ -94,15 +94,22 @@ async function sessionOf(place, {identifier, key}) {
  * What the passkey signs for `request`, as the app takes it back (`doneLink`).
  * `own` is the account and the passkey that are known beforehand, or null: then
  * `asks` is told before each signature what it is for, and `named` whose
- * account it is once that is known.
+ * account it is once that is known. Where the account lists that passkey no
+ * more, as after everything was replaced, `forgets` is told, and any is asked
+ * for in its place.
  */
-export async function signedFor(env, place, request, own, {asks = () => {}, named = () => {}} = {}) {
+export async function signedFor(env, place, request, own, {asks = () => {}, named = () => {}, forgets = () => {}} = {}) {
   const inTime = () => {
     if (isOver(request, env.now())) refuse("sign_in_over")
   }
   const lists = ({state}) => state.keys.some(({kind, kid}) => kind === "device" && [request.device.kid, request.known].includes(kid))
   inTime()
-  let session = own && (await sessionOf(place, own))
+  let session = own && (await sessionOf(place, own).catch(async (error) => {
+    if (error.reason !== "unknown_passkey") throw error
+    await forgets()
+    own = null
+    return null
+  }))
   if (session === null || lists(session)) {
     if (session === null) asks(FIRST)
     session = await namedByPasskey(env, place.directory, own, await asked(request))
@@ -174,7 +181,8 @@ export async function run(doc, env) {
           named(account) {
             own = account
             memory.keep(account)
-          }
+          },
+          forgets
         })
         memory.keep(own)
         app.hands(doneLink(request, signed))
