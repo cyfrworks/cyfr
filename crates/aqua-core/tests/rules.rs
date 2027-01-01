@@ -57,7 +57,8 @@ fn asks(name: &str, operation: &str, args: &str) -> ToolCall {
 }
 
 fn call(name: &str) -> ToolCall {
-    asks(name, "run.start", r#"{"entry":"r:local.http"}"#)
+    let args = format!(r#"{{"entry":"r:local.{name}"}}"#);
+    asks(name, "run.start", &args)
 }
 
 fn says(name: &str) -> ToolCall {
@@ -948,8 +949,8 @@ fn a_turn_nobody_watches_ends_at_a_card_and_goes_on_from_it_when_it_is_settled()
 }
 
 /// Something else goes on in its thread while a turn waits at two cards: it
-/// ends there, and goes on once one of them is settled. What waited at the
-/// other is asked about again, and is not told as undone.
+/// ends there, and goes on once one of them is settled. What waits at the
+/// other waits there still: it is neither asked about again nor told as undone.
 #[test]
 fn a_turn_that_is_set_aside_goes_on_with_all_that_waited_for_its_person() {
     let calls = [call("c1"), call("c2"), call("c3")].map(TurnEvent::BrainToolCall);
@@ -965,9 +966,9 @@ fn a_turn_that_is_set_aside_goes_on_with_all_that_waited_for_its_person() {
     assert_eq!(ended.phase, Phase::Ended(EndReason::Waiting));
 
     for (outcome, again) in [
-        (Settlement::Allowed, vec!["c1", "c2"]),
-        (Settlement::Denied, vec!["c2"]),
-        (Settlement::Unanswered, vec!["c2"]),
+        (Settlement::Allowed, &["c1"][..]),
+        (Settlement::Denied, &[]),
+        (Settlement::Unanswered, &[]),
     ] {
         let (kept, _) = step(&ended, settled("c1", outcome));
         let (state, decided) = step(&idle_again(kept), TurnEvent::TakenUp);
@@ -975,9 +976,41 @@ fn a_turn_that_is_set_aside_goes_on_with_all_that_waited_for_its_person() {
             .iter()
             .map(|it| Decision::CallTool(call(it)))
             .collect();
-        assert_eq!((decided, &state.phase), (made, &Phase::AwaitTool));
-        assert!(state.pending.iter().all(|it| it.card.is_none()));
+        assert_eq!((decided, &state.phase), (made, &Phase::AwaitCard));
+        let card = |call: &str| state.pending.iter().find(|it| it.call.id == id(call));
+        assert!(card("c2").is_some_and(|it| it.card.is_some()));
+        assert_eq!(state.only_waits(), again.is_empty());
     }
+}
+
+/// An answer that asks for the same twice is one question and one answer. The
+/// first waits for it, and the other is told that it is done once at most,
+/// whether its step was still to be made or came to the same card.
+#[test]
+fn the_same_asked_twice_at_once_is_one_question() {
+    let twice = |second: ToolCall| {
+        let calls = [call("c1"), second].map(TurnEvent::BrainToolCall);
+        after(asked(), calls.into_iter().chain([asked_all()])).0
+    };
+    let same = ToolCall {
+        id: id("c2"),
+        ..call("c1")
+    };
+    let (by_its_words, _) = step(&twice(same), raised("c1", 1));
+    let (by_its_card, _) = after(twice(call("c2")), [raised("c1", 1), raised("c2", 1)]);
+    for state in [by_its_words, by_its_card] {
+        assert_eq!(refusals(&state), [("c2", "asked_twice")]);
+        assert!(state.only_waits() && state.pending.len() == 1);
+        let (_, decided) = step(&state, settled("c1", Settlement::Allowed));
+        assert_eq!(decided, [Decision::CallTool(call("c1"))]);
+        let (state, decided) = step(&state, settled("c1", Settlement::Denied));
+        assert!(matches!(decided[..], [Decision::CallBrain(_)]));
+        let both = [("c2", "asked_twice"), ("c1", "denied_by_person")];
+        assert_eq!(refusals(&state), both);
+    }
+    // Two that ask for different things are two questions.
+    let (state, _) = step(&twice(call("c2")), raised("c1", 1));
+    assert_eq!((refusals(&state), state.pending.len()), (vec![], 2));
 }
 
 /// `ended`, as it is taken up again.

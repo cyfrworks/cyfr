@@ -34,7 +34,7 @@ use prima::{
 use serde::{Deserialize, Serialize};
 
 use crate::custody::Reader;
-use crate::deck::{self, Settlement};
+use crate::deck::{self, CardSettled, Settlement};
 use crate::gate::Admission;
 use crate::live::Live;
 use crate::ops::system::Verdict;
@@ -1244,6 +1244,17 @@ impl Cards {
     /// is for no later call, though that asks the same.
     pub fn made(&self, tx: &WriteTx<'_>, card: CardId) -> Result<(), Refusal> {
         deck::made(&self.core.rows_mut(tx), card)
+    }
+
+    /// What became of `card`, as whoever asked on it is told (`CARD_SETTLED`).
+    /// None while it waits, or is still to be found over, and of one that is not
+    /// there.
+    pub fn settled<'x>(
+        &self,
+        tx: &impl Tx<'x>,
+        card: CardId,
+    ) -> Result<Option<CardSettled>, Refusal> {
+        deck::settled(&self.core.rows(tx), card)
     }
 
     /// Fails where what `allowed` attaches may be attached no more. The

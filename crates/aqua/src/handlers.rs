@@ -1363,7 +1363,7 @@ mod tests {
                     let turns::Work::Brain(request) = &open.work else {
                         panic!("its brain is asked")
                     };
-                    let told = telling(request, open.unheard);
+                    let told = telling(request, open.unheard, &open.missed);
                     assert!(matches!(told.next, Next::Question(_)));
                     let texts = |blocks: Vec<opus::BrainBlock>| -> Vec<String> {
                         let texts = blocks.into_iter().map(|block| match block {
@@ -1372,7 +1372,7 @@ mod tests {
                         });
                         texts.collect()
                     };
-                    let before = |past| texts(told.context(past, 0, Sight::Older));
+                    let before = |past| texts(told.context(past, 0, Sight::Older).0);
                     let before = (before(Past::Unheard), before(Past::Whole));
                     let does: fn(&turns::Turns<'_, '_, '_>, &turns::Open) -> Result<(), Refusal> =
                         $does;

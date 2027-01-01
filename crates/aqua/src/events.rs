@@ -31,7 +31,7 @@ use crate::ops::thread::{
 };
 use crate::tables::{
     ATTACHED_AFTER, AttachmentRow, CHANGES_AFTER, CHANGES_OF, ChangeRow, EVENTS, MESSAGES_AFTER,
-    MESSAGES_OF, MessageRow, TILES_BY, TURN, TileRow, TurnRow, integer,
+    MESSAGES_OF, MessageRow, PAUSED, TILES_BY, TURN, TileRow, TurnRow, integer,
 };
 use crate::threads::{self, Threads};
 use crate::tiles::Tiles;
@@ -248,8 +248,8 @@ fn tile(row: TileRow) -> Event<ThreadEvent> {
 fn change(rows: &EitherRead<'_, '_>, row: &ChangeRow) -> Result<Event<ThreadEvent>, StoreError> {
     let state = match row.shown.as_str() {
         "working" => TurnChangeState::Working,
-        "waiting" if row.live => TurnChangeState::Waiting,
-        "waiting" => TurnChangeState::Paused,
+        "waiting" => TurnChangeState::Waiting,
+        PAUSED => TurnChangeState::Paused,
         "answered" => TurnChangeState::Answered,
         "stopped" => TurnChangeState::Stopped,
         "failed" => TurnChangeState::Failed,

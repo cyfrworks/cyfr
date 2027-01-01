@@ -39,6 +39,11 @@ pub struct Said {
     pub read_scopes: ScopeSet,
     /// Of exactly what is written.
     pub digest: Digest,
+    /// The number this step of a run was asked about under, where it is known.
+    /// Another that says the same is a step of its own, and what its person refused
+    /// of one is held against no other. What a turn says again is the same question
+    /// for as long as the turn goes on, and has none.
+    pub asked: Option<u64>,
 }
 
 /// This may be said here, in this transaction. What writes into a shared
@@ -67,6 +72,9 @@ pub enum Clearance<'x> {
     /// Someone seated there could not have read it. Nothing is written, and
     /// the person is asked.
     Wider(Widening),
+    /// Its person said no to this on its card, or nothing in its time. Nothing is
+    /// written, and nobody is asked.
+    Refused(Refusal),
 }
 
 pub struct Flow {
@@ -85,7 +93,8 @@ impl Flow {
     /// since. An answer given for once is to the code and the attempt or the
     /// turn that asked, lapses as a signature does, and is used up by the
     /// clearance. One given for good stands for that caller and that
-    /// audience until it is taken back.
+    /// audience until it is taken back. What they said on the card of this very
+    /// step comes before that, as it does for any step (`deck::refused_by`).
     ///
     /// What is wider is asked about with a line of `LineKind::Aloud` that
     /// has the same digest (`Cards::check`), under a number of its own: words
@@ -115,8 +124,9 @@ impl Flow {
             now: tx.now().0,
         };
         Ok(match self.core.judge.wider(&rows, &spoken)? {
-            Some(widening) => Clearance::Wider(widening),
-            None => Clearance::Cleared(Cleared {
+            Heard::Wider(widening) => Clearance::Wider(widening),
+            Heard::Refused(why) => Clearance::Refused(why),
+            Heard::Clear => Clearance::Cleared(Cleared {
                 thread,
                 digest: said.digest,
                 _brand: PhantomData,
@@ -133,24 +143,24 @@ pub(crate) struct Spoken<'a> {
     pub(crate) now: u64,
 }
 
+/// What is decided of something that would be said where others read.
+pub(crate) enum Heard {
+    /// It may be said, and an answer that was for once is used up.
+    Clear,
+    /// What it would tell someone seated there that they could not have read and
+    /// that its person did not allow.
+    Wider(Widening),
+    /// Why it is not said, where its person was asked about this very step.
+    Refused(Refusal),
+}
+
 /// What is decided of what is said where others read.
 pub(crate) trait Speaking: Send + Sync {
-    /// What it would tell someone seated there that they could not have read
-    /// and that its person did not allow. None when it may be said, and an
-    /// answer that was for once is used up then.
-    fn wider(
-        &self,
-        rows: &RowsMut<'_, '_>,
-        spoken: &Spoken<'_>,
-    ) -> Result<Option<Widening>, Refusal>;
+    fn wider(&self, rows: &RowsMut<'_, '_>, spoken: &Spoken<'_>) -> Result<Heard, Refusal>;
 }
 
 impl Speaking for Live {
-    fn wider(
-        &self,
-        rows: &RowsMut<'_, '_>,
-        spoken: &Spoken<'_>,
-    ) -> Result<Option<Widening>, Refusal> {
+    fn wider(&self, rows: &RowsMut<'_, '_>, spoken: &Spoken<'_>) -> Result<Heard, Refusal> {
         let Spoken {
             person,
             thread,
@@ -158,12 +168,16 @@ impl Speaking for Live {
             now,
         } = *spoken;
         let audience_rev = open(rows, thread)?.ok_or(NOWHERE)?.audience_rev;
+        let athanor = rows.athanor_of(person)?.ok_or(NOWHERE)?.id;
+        let card = card_of(rows, athanor, (thread, audience_rev), (said, now))?;
+        if let Some(why) = card.as_ref().and_then(|card| deck::refused_by(card, now)) {
+            return Ok(Heard::Refused(why));
+        }
         let readers = readers(rows, thread, &said.read_scopes)?;
         let sources = wider(&said.read_scopes, thread, &readers);
         if sources.is_empty() {
-            return Ok(None);
+            return Ok(Heard::Clear);
         }
-        let athanor = rows.athanor_of(person)?.ok_or(NOWHERE)?.id;
 
         let answers = match &said.code.tool {
             Some(tool) => rows.answers_aloud(athanor, tool, thread)?,
@@ -173,37 +187,67 @@ impl Speaking for Live {
             answer.audience_rev == Some(audience_rev)
                 && answer.until.is_none_or(|until| now < until)
         };
-        let mut allowed = ScopeSet::new();
-        for answer in answers.iter().filter(|answer| stands(answer)) {
-            allowed.absorb(&drawn_on(&answer.line)?);
+        let always = answers.iter().filter(|answer| stands(answer));
+        if holds(&all_drawn_on(always.map(|answer| &*answer.line))?, &sources) {
+            card.map(|card| deck::done_by_always(rows, card))
+                .transpose()?;
+            return Ok(Heard::Clear);
         }
-        if holds(&allowed, &sources) {
-            return Ok(None);
-        }
-
-        let asker = deck::asker(said.by, said.fence).ok_or(NOT_A_LINE)?;
-        let given = |card: &CardRow| {
-            deck::allows_once(card, now)
-                && card.asker == asker
-                && card.manifest == Some(said.code.manifest)
-                && card.digest == said.digest
-                && card.thread == Some(thread)
-                && card.audience_rev == Some(audience_rev)
-        };
-        for mut card in rows.cards_allowed(athanor)?.into_iter().filter(given) {
+        if let Some(mut card) = card.filter(|card| deck::allows_once(card, now)) {
             let shown = drawn_on(card.line.as_deref().unwrap_or_default())?;
             if holds(&shown, &sources) {
                 card.state = CardState::Spent;
                 deck::keep(rows, &mut card)?;
-                return Ok(None);
+                return Ok(Heard::Clear);
             }
         }
-        Ok(Some(Widening {
+        Ok(Heard::Wider(Widening {
             thread,
             sources,
             audience_rev: Revision(audience_rev),
         }))
     }
+}
+
+/// The card its person was asked on about the step that says `said` there, to the
+/// audience there is: the last, where they were asked about it more than once.
+fn card_of(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    (thread, audience_rev): (SharedThreadId, u64),
+    (said, now): (&Said, u64),
+) -> Result<Option<CardRow>, Refusal> {
+    let asker = deck::asker(said.by, said.fence).ok_or(NOT_A_LINE)?;
+    let asked = match said.asked {
+        Some(number) => Vec::from_iter(rows.card_asked(athanor, &asker, number)?),
+        None => rows.cards_about(athanor, &asker, said.digest)?,
+    };
+    // Whose no it was is not known of a run that says no number.
+    let may_be_anothers = said.asked.is_none() && matches!(said.by, Actor::Run { .. });
+    let is_it = |card: &CardRow| {
+        !(may_be_anothers && deck::refused_by(card, now).is_some())
+            && card.manifest == Some(said.code.manifest)
+            && card.digest == said.digest
+            && (card.thread, card.audience_rev) == (Some(thread), Some(audience_rev))
+    };
+    Ok(asked.into_iter().find(is_it))
+}
+
+/// Whether answers for good of the lines `given` let on what a card of the line
+/// `asked` is about, to the audience they all are of.
+pub(crate) fn covers<'a>(
+    given: impl Iterator<Item = &'a str>,
+    asked: &str,
+) -> Result<bool, Refusal> {
+    Ok(holds(&all_drawn_on(given)?, &drawn_on(asked)?))
+}
+
+fn all_drawn_on<'a>(lines: impl Iterator<Item = &'a str>) -> Result<ScopeSet, Refusal> {
+    let mut all = ScopeSet::new();
+    for line in lines {
+        all.absorb(&drawn_on(line)?);
+    }
+    Ok(all)
 }
 
 /// The shared thread `id`, if anyone may read there.
