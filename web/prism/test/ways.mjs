@@ -11,8 +11,7 @@
 //   node build.mjs && node test/ways.mjs [folder for pictures]
 
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -98,8 +97,7 @@ await proof(async (keep) => {
   step("Security opens the host's own page");
 
   // ── a file is attached, and its person types on ───────────
-  const folder = keep({ close: () => rm(folder.at, { recursive: true, force: true }), at: await mkdtemp(join(tmpdir(), "prism-ways-")) });
-  const file = join(folder.at, "expenses december.txt");
+  const file = join(page.folder, "expenses december.txt");
   await writeFile(file, "rent 900\n");
   /** The message box: what is in it, where its caret is, and whether what is typed goes to it. */
   const box = () => page.call(APP, () => {

@@ -178,10 +178,14 @@ func (f *fake) write(v object) {
 
 func (f *fake) message(m object) { f.write(object{"t": "message", "message": m}) }
 
-// untilClosed reads nothing and ends once its input is closed.
-func untilClosed() int {
-	_, _ = unix.Poll([]unix.PollFd{{Fd: int32(os.Stdin.Fd())}}, 60_000)
-	return 0
+// untilClosed reads nothing and ends once its input is closed. A signal ends a
+// wait too, and Go's runtime sends its own process some: it waits again.
+func untilClosed() {
+	for {
+		if _, err := unix.Poll([]unix.PollFd{{Fd: int32(os.Stdin.Fd())}}, 60_000); err != unix.EINTR {
+			return
+		}
+	}
 }
 
 func fakeBridge() int {
@@ -200,7 +204,8 @@ func fakeBridge() int {
 	fmt.Fprintln(os.Stderr, stderrCanary)
 	keep("env", []byte(strings.Join(os.Environ(), "\n")))
 	if os.Getenv("FAKE_START") == "deaf" {
-		return untilClosed()
+		untilClosed()
+		return 0
 	}
 	work := read()
 	models := []any{

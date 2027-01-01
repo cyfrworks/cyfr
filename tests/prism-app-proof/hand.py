@@ -11,6 +11,7 @@
 #   hand.py sees PROGRAM TEXT                   waits until it shows TEXT
 #   hand.py presses PROGRAM ROLE NAME           presses what is called NAME
 #   hand.py types PROGRAM ROLE NAME TEXT        presses it and types TEXT
+#   hand.py measures PROGRAM ROLE NAME          where what is called NAME begins, and how wide and high it is
 #   hand.py scrolls PROGRAM                     turns the wheel over its dialog, to its end
 import subprocess
 import sys
@@ -125,6 +126,15 @@ def main(does, name, *rest):
         until(f"{rest[0]!r} in {name}", lambda: any(rest[0] in text for _, _, text in lines(name)))
     elif does == "presses":
         presses(name, *rest)
+    elif does == "measures":
+        role, called = rest
+
+        def look():
+            of = next((it for it, is_, text in lines(name) if (is_, text) == (role, called)), None)
+            box = of and of.get_extents(Atspi.CoordType.SCREEN)
+            return box and (box.x, box.y, box.width, box.height)
+
+        print(*until(f"the {role} {called!r} of {name}", look))
     elif does == "scrolls":
         x, y = until(f"a dialog of {name}", lambda: next((place(it) for it, is_, _ in lines(name) if is_ == "dialog"), None))
         subprocess.run(["xdotool", "mousemove", str(x), str(y), "click", "--repeat", "20", "--delay", "20", "5"], check=True)

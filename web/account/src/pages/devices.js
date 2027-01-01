@@ -78,11 +78,15 @@ export async function run(doc, env) {
       if (!removals.has(kid)) removals.set(kid, removing(env, place, session, kid))
       session = {...session, ...(await removals.get(kid)())}
       draw()
+      say(doc, "removed-note", "Removed. Was your recovery code with it, on paper or in a file? Then whoever has it can still open your account. If you have it too, use it and press Replace everything.")
+      $(doc, "removed-way").hidden = false
     }).then(note)
 
   const draw = () => {
     const rows = listing(session, deviceNames(env.storage), session.passkey.kid).map((key) => keyRow(doc, key, (button) => remove(button, key.kid)))
     $(doc, "keys").replaceChildren(...rows)
+    say(doc, "removed-note", "")
+    $(doc, "removed-way").hidden = true
     only(doc, "list")
   }
 

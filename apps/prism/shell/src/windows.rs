@@ -17,6 +17,8 @@ use tauri::{
     WindowEvent,
 };
 
+#[cfg(target_os = "linux")]
+use crate::popups;
 use crate::shell::held;
 use crate::{Shell, refuse};
 
@@ -160,6 +162,12 @@ pub fn make<R: Resource>(
     generation: u64,
     made: R,
 ) -> tauri::Result<()> {
+    // Before there is anything to lie over: it takes the engine a while to make
+    // a window, and `arrange` comes after that.
+    #[cfg(windows)]
+    if label == SYSTEM {
+        hold(app, true)?;
+    }
     let document = document_of(label).unwrap_or_default();
     let mut window = WebviewWindowBuilder::new(app, label, WebviewUrl::App(document.into()))
         .title(TITLE)
@@ -250,8 +258,7 @@ pub fn make<R: Resource>(
         _ => Ok(()),
     });
     if is_told.is_err() {
-        // WebView2 alone can refuse. None stays open whose engine does as a
-        // page says.
+        // None stays open whose engine does as a page says.
         let _ = window.destroy();
     } else if is_away {
         let _ = window.minimize();
@@ -268,6 +275,11 @@ pub(crate) fn happened(app: &AppHandle, label: &str, event: &WindowEvent) {
     match event {
         // By now the window's label is free for the next.
         WindowEvent::Destroyed => shell.destroyed(label),
+        // What its person typed goes with the host's window, and they were not
+        // told so: it stays, and says that first.
+        WindowEvent::CloseRequested { api, .. } if label == SYSTEM && shell.leaves(label) => {
+            api.prevent_close();
+        }
         // Closing the application's window quits. So does closing the host's
         // where there is no other; over the application it only puts off what
         // is asked.
@@ -278,7 +290,10 @@ pub(crate) fn happened(app: &AppHandle, label: &str, event: &WindowEvent) {
         }
         // The host is told of that: a window that goes by itself puts off
         // nothing.
-        WindowEvent::CloseRequested { .. } => shell.dismissed(label),
+        WindowEvent::CloseRequested { .. } => {
+            lets_go(app, label);
+            shell.dismissed(label);
+        }
         WindowEvent::Focused(true) if label == MAIN && shell.has(MAIN) => {
             shell.with(|homes, now| homes.wake(now));
         }
@@ -326,6 +341,18 @@ fn dying(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     })
 }
 
+/// Has the application's page given no leave for a menu, for as long as the host
+/// `asks`.
+#[cfg(windows)]
+fn hold(app: &AppHandle, asks: bool) -> tauri::Result<()> {
+    match app.get_webview_window(MAIN).filter(|_| asks) {
+        Some(main) => tell(&main, |webview| {
+            prism_platform::hold(Some(&webview.controller()))
+        }),
+        None => Ok(prism_platform::hold(None)?),
+    }
+}
+
 /// Has `does` done to the engine of a window, and says how it went. Here, on
 /// the thread that made it, that is before this returns.
 #[cfg(windows)]
@@ -364,6 +391,7 @@ fn covering(app: &AppHandle, window: &tauri::WebviewWindow) -> tauri::Result<()>
             Some(false.to_value())
         });
     }
+    popups::keeps_closed(&window);
     Ok(())
 }
 
@@ -409,6 +437,21 @@ pub(crate) fn front(app: &AppHandle, press: Option<String>) {
     });
 }
 
+/// The window of `label` is about to go. Where it is the one that asks, the
+/// application takes presses again before that: Windows puts another program's
+/// window in front as one goes that was over a disabled window, and the next
+/// press would be that program's.
+pub fn lets_go(app: &AppHandle, label: &str) {
+    #[cfg(windows)]
+    if label == SYSTEM
+        && let Some(main) = app.get_webview_window(MAIN)
+    {
+        let _ = main.set_enabled(true);
+    }
+    #[cfg(not(windows))]
+    let _ = (app, label);
+}
+
 /// While the host asks, the application takes no pointer and no key, for just as
 /// long as there is a system window, whichever of the two was made first.
 ///
@@ -416,15 +459,19 @@ pub(crate) fn front(app: &AppHandle, press: Option<String>) {
 /// window is modal to the program: GTK ends the program where a window is
 /// disabled while its page has one open to choose a day in. On macOS the
 /// framework disables a window by a sheet, which lies over the system window
-/// too and takes its presses, so every window but the system's is held.
+/// too and takes its presses, so every window but the system's is held. What
+/// the application has open beside its window, a list or a menu, goes on each.
 pub fn arrange(app: &AppHandle) {
     let system = app.get_webview_window(SYSTEM);
     let main = app.get_webview_window(MAIN);
+    #[cfg(windows)]
+    let _ = hold(app, system.is_some());
     #[cfg(target_os = "macos")]
     prism_platform::hold(system.as_ref().and_then(|it| it.ns_window().ok()));
     #[cfg(target_os = "linux")]
     if let Some(asking) = system.as_ref().and_then(|it| it.gtk_window().ok()) {
         use gtk::prelude::GtkWindowExt as _;
+        popups::close(&asking);
         asking.set_modal(true);
     }
     let Some(main) = main else {

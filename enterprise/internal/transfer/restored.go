@@ -69,14 +69,12 @@ func (e *Transfers) settles(ctx context.Context, t *under, row store.Transfer, w
 	}
 	next := row
 	next.Restored = store.Known
-	if back, err := e.cameBack(ctx, row); err != nil {
+	if back, none, err := e.cameBack(ctx, row); err != nil {
 		return "", err
 	} else if back {
 		// It was being taken away as the backup was made, and has come back since. Nobody takes it
 		// away by the word from before, and it opens by a restore, as any home that was put back.
-		e.since(row, "hostd.db was put back to when what was here of the home was being taken away, and the home is this node's by its claim")
-		next.State = store.TransferDone
-		return IsBarred, e.barred(ctx, t, next)
+		return e.owns(ctx, t, next, "hostd.db was put back to when what was here of the home was being taken away", none)
 	}
 	switch is.What {
 	case restored.Ours:
@@ -146,7 +144,11 @@ func (e *Transfers) settles(ctx context.Context, t *under, row store.Transfer, w
 		if is.Node == "" || is.Node == e.self {
 			return "", fmt.Errorf("hostd.db was put back, and %s: `cyfr-hostd transfer abandon %s` takes away what was made here for the home", is.Why, row.ID)
 		}
-		says, why, err := e.wonders(ctx, t, is.Node, max(row.Predecessor, 1))
+		had, err := e.had(ctx, row)
+		if err != nil {
+			return "", err
+		}
+		says, why, err := e.wonders(ctx, t, is.Node, had.Opening)
 		if err != nil {
 			return "", err
 		}
@@ -174,20 +176,31 @@ func (e *Transfers) settles(ctx context.Context, t *under, row store.Transfer, w
 }
 
 // cameBack is whether the home was being taken away here, is this node's by its claim all the same, and
-// what opens it is here.
-func (e *Transfers) cameBack(ctx context.Context, row store.Transfer) (bool, error) {
+// what opens it is here. none is why no teller serves by that, where its import was cut off, or nil.
+func (e *Transfers) cameBack(ctx context.Context, row store.Transfer) (back bool, none, err error) {
 	if left, err := e.isLeft(row.Home); err != nil || !left {
-		return false, err
+		return false, nil, err
 	}
 	claim, _, err := e.Group.Claim(ctx, row.Home)
 	if err != nil || claim == nil || claim.Retired || claim.Owner != e.self || claim.OfferedTo != "" {
-		return false, err
+		return false, nil, err
 	}
-	err = e.Homes.Keys(ctx, row.Home)
-	if errors.Is(err, homes.ErrKeyless) {
-		return false, nil
+	none = e.Homes.Keys(ctx, row.Home)
+	switch {
+	case none == nil, errors.As(none, new(*homes.CutOff)):
+		return true, none, nil
+	case errors.Is(none, homes.ErrKeyless):
+		return false, nil, nil
 	}
-	return err == nil, err
+	return false, nil, none
+}
+
+// owns has the home of a transfer from before hostd.db was put back be this node's, and barred, and the
+// transfer be over. none is as owned has it. It is what the operator is told of the home.
+func (e *Transfers) owns(ctx context.Context, t *under, next store.Transfer, why string, none error) (told string, err error) {
+	next.State, told = store.TransferDone, owned(none)
+	e.since(next, why+". The home "+told)
+	return told, e.barred(ctx, t, next)
 }
 
 // comes is of a home that its claim offers to this node, or names it for: the transfer goes on
@@ -199,52 +212,90 @@ func (e *Transfers) comes(ctx context.Context, t *under, row store.Transfer, is 
 	if err != nil {
 		return "", err
 	}
+	moving := here == store.Moving
+	if sent != nil && row.KID == "" && moving {
+		// The backup may be from right before the key was written down that the teller had made. It says
+		// the same one again.
+		if key, err := e.Homes.Prepare(ctx, row.Home, row.ID, nil); err == nil {
+			row.KID = key.KID
+		}
+	}
+	opens := sent != nil && row.KID != "" && sent.KID == row.KID
+	if mine && !has && !opens && moving {
+		// What came may be here whole, or once its import is over that was cut off, without a word of that.
+		err := e.Homes.Keys(ctx, row.Home)
+		if err != nil && !errors.Is(err, homes.ErrKeyless) && !word {
+			return "", fmt.Errorf("hostd.db was put back, and %s. Whether what is here opens the home is not known, and is asked again: %w", is.Why, err)
+		}
+		if has = err == nil; !has && sent == nil {
+			had, err := e.had(ctx, row)
+			if err != nil {
+				return "", err
+			}
+			if !had.Unsent {
+				return "", fmt.Errorf("hostd.db was put back, and %s. What was sent of it is there still, and may be the last that opens it, by the key that is here. The node %s, which sent it, is not heard here: `cyfr-hostd node trust` has it be heard, and the home goes on by itself then", is.Why, row.From)
+			}
+		}
+	}
 	next := row
 	next.Restored = store.Known
 	switch {
 	case word && !mine:
 		// The node that sent it has it back.
 		return NotHere, e.stops(ctx, t, next, true, "its operator has it not come")
-	case !word && (has || sent != nil && row.KID != "" && sent.KID == row.KID):
+	case !word && (has || opens):
 		// The next step finds what is left to do, by the claim.
+		if has && row.State == store.TransferPreparing {
+			// The home was never open here by then: what is known of it is what it had come with.
+			kept, err := e.Witness.Kept(row.Home)
+			if err != nil {
+				return "", err
+			}
+			next.Predecessor = kept.Generation
+		}
 		if has {
 			next.State = store.TransferHandedOff
 		}
 		return "", e.is(t, next, e.Rows.MoveTransfer)
 	case mine && !has && sent != nil:
-		// The other node has all that opens it still, and is to know that nothing of that is
-		// here: its operator has the home open there again.
-		e.since(row, "hostd.db of that node was put back to before it had the home, and nothing there opens it")
+		// The other node may have all that opens it still, and is to know that the home is not open
+		// here: its operator has it open there again.
+		why := "hostd.db of that node was put back to before it had the home, and "
+		if opens {
+			why += "its operator has it not come"
+		} else {
+			why += "nothing there opens it"
+		}
+		e.since(row, why)
 		if err := errors.Join(e.refuses(ctx, row), e.lacks(ctx, row.Home, row.From)); err != nil {
 			return "", err
 		}
-		if sent.KID != row.KID {
-			next.KID = "" // It opens nothing that was sent.
-		}
-		err := e.withdraws(ctx, t, next, nil)
-		if !errors.As(err, new(*homes.Unanswered)) {
+		if opens {
+			// What was sent and the key to it are the last that is known to open the home, and neither is of
+			// any use without the other: so they are taken in, whoever has the home then.
+			if err := e.takesKeys(ctx, row, sent); err != nil {
+				return "", err
+			}
+		} else if err := e.withdraws(ctx, t, next, nil); !errors.As(err, new(*homes.Unanswered)) {
 			return NotHere, err
 		}
-		next.State = store.TransferDone
-		return Keyless, e.barred(ctx, t, next)
+		return e.owns(ctx, t, next, "hostd.db was put back since", e.Homes.Keys(ctx, row.Home))
 	case mine:
 		// It has been open here since the backup.
-		next.State = store.TransferDone
-		why, told := "hostd.db was put back since, and the home is this node's by its claim", IsBarred
-		if here != store.Moving {
-			e.since(row, why)
+		if !moving {
+			next.State = store.TransferDone
+			e.since(row, "hostd.db was put back since, and the home is this node's by its claim")
 			return Stays, e.is(t, next, e.Rows.MoveTransfer)
 		}
-		if err := e.Homes.Keys(ctx, row.Home); errors.Is(err, homes.ErrKeyless) {
-			// Its teller had what is not here any more. The node that had it may have been put back
-			// too, and have what opens it by that.
-			why, told = why+". A backup from before it came has nothing that opens it", Keyless
+		none := e.Homes.Keys(ctx, row.Home)
+		if errors.Is(none, homes.ErrKeyless) {
+			// Its teller had what is not here any more, or not whole. The node that had it may have been put
+			// back too, and have what opens it by that.
 			if err := e.lacks(ctx, row.Home, row.From); err != nil {
 				return "", err
 			}
 		}
-		e.since(row, why)
-		return told, e.barred(ctx, t, next)
+		return e.owns(ctx, t, next, "hostd.db was put back since", none)
 	}
 	return "", fmt.Errorf("hostd.db was put back, and %s: what is here does not open it, since the key to what the node %s sent was made after the backup, or that node is not heard here. `cyfr-hostd node trust` has it be heard, and `cyfr-hostd transfer abandon %s` gives the home back to it", is.Why, row.From, row.ID)
 }
@@ -444,6 +495,9 @@ func (e *Transfers) confirms(id, from string, asked *said, there []string) error
 			}
 			if yes = home.Generation; err != nil {
 				yes, why = 0, "nothing that opens the home is there"
+				if errors.As(err, new(*homes.CutOff)) {
+					why = "what may open the home is there, and no teller serves by it: its import was cut off"
+				}
 			}
 		case home.State == store.Moving || home.State == store.Standby:
 			return nil
@@ -525,10 +579,7 @@ func (e *Transfers) ends(ctx context.Context, t *under, row store.Transfer, here
 		if as == homes.Barred {
 			return NotOurs, nil
 		}
-		if err := e.Homes.Keys(ctx, row.Home); errors.Is(err, homes.ErrKeyless) {
-			return Keyless, nil
-		}
-		return IsBarred, nil
+		return owned(e.Homes.Keys(ctx, row.Home)), nil
 	}
 	was := row
 	row.State = store.TransferAbandoned

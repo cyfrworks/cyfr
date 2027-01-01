@@ -146,7 +146,11 @@ func (e *Standbys) stood(ctx context.Context, t *under, row store.Stand, is rest
 			// is left is this node's own once the standby is over, and to remove it would be to delete
 			// what object storage has of it. Nor is it to open by keys that a teller makes where it
 			// finds none.
-			err := e.Homes.Withdraw(ctx, row.Home, homes.Had{Node: row.Primary, Opening: max(row.Covers, 1)})
+			had, err := e.had(ctx, row)
+			if err != nil {
+				return err
+			}
+			err = e.Homes.Withdraw(ctx, row.Home, had)
 			if err == nil {
 				row.State, row.Pinned = store.StandbyCleared, ""
 				return e.ends(t, row, why+". Nothing was here that opens the home, and what there was of it is gone")

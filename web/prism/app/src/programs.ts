@@ -507,7 +507,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     turn();
     close();
     const shown = el("pre", { class: "log", "aria-label": `What ${program} writes`, tabindex: "0" });
-    const typed = el("input", { "aria-label": `Type to ${program}`, autocomplete: "off", placeholder: "Type a line, and press Enter" });
+    const typed = el("input", { "aria-label": `Type to ${program}`, autocomplete: "off", autocorrect: "off", autocapitalize: "none", spellcheck: "false", placeholder: "Type a line, and press Enter" });
     let reads = new TextDecoder();
     // Said here, beside what was pressed: the head of the page may be out of view.
     const trouble = el("p", { class: "trouble", role: "alert" });

@@ -381,6 +381,11 @@ impl App {
         assert_eq!(self.shown["own"], true, "{}", self.shown);
         self.shown["again"] == true
     }
+
+    /// The card that is presented goes with what was filled in to a form.
+    fn is_filled_in(&self) -> bool {
+        self.shown["filled"] == true
+    }
 }
 
 /// The find: a card that comes back after a lock took its signature, and
@@ -398,6 +403,7 @@ fn what_waits_for_a_signature_is_signed_after_a_lock() {
         }
         assert_ne!(app.shown, before, "it is asked anew");
         assert!(!app.is_own(), "and is this app's own still");
+        assert!(app.is_filled_in(), "and goes with what was typed for it");
         app.signs_it();
         home.serves(&mut app);
         assert!(app.is_stored(), "{}", app.shown);
@@ -814,18 +820,21 @@ fn what_is_made_once_is_made_once_whatever_the_lock_took_with_it() {
 
 /// Trouble of the home's own, and that it is still at it, say nothing of what
 /// became of a call. It is asked again, and the card it has is this app's own
-/// meanwhile: signed, it is made at once.
+/// meanwhile: signed, it is made at once. It goes with what was filled in for
+/// it as before.
 #[test]
 fn an_answer_that_says_nothing_of_a_call_does_not_end_it() {
-    let begins: [fn(&mut Signing) -> App; 2] = [App::stores, App::creates];
+    type Begins = fn(&mut Signing) -> App;
+    let begins: [(Begins, bool); 2] = [(App::stores, true), (App::creates, false)];
     let troubles = Class::ALL.into_iter().filter(|it| it.is_trouble());
-    for (class, begins) in troubles.flat_map(|class| begins.map(|begins| (class, begins))) {
+    for (class, (begins, fills)) in troubles.flat_map(|class| begins.map(|it| (class, it))) {
         let mut home = Signing::new();
         let mut app = begins(&mut home);
         home.trouble = Some(class);
         app.locks_for(1_000, 2);
         home.serves(&mut app);
         assert!(!app.is_own(), "{class:?}");
+        assert_eq!(app.is_filled_in(), fills, "{class:?}");
         home.trouble = None;
         app.signs_for(&mut home);
         home.trouble = Some(class);

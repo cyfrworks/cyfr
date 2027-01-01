@@ -87,6 +87,14 @@ impl Form {
         }
     }
 
+    /// Whether what it sends is what its person filled in there.
+    pub(crate) const fn is_filled_in(self) -> bool {
+        match self {
+            Self::Secret | Self::Pair | Self::Share => true,
+            Self::Security => false,
+        }
+    }
+
     /// The operation `named`, where it is in this form's row.
     pub(crate) fn operation(self, named: &str) -> Option<&'static Operation> {
         let named = self.operations().iter().find(|it| **it == named)?;
