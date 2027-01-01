@@ -115,17 +115,35 @@ func TestAProgramThatIsCutOffAsItReplacesItselfStillStarts(t *testing.T) {
 	}
 	seen := [2]int{}
 	const cuts = 30
+	// Every second cut is somewhere in all of that. The others look for the moment
+	// when it takes its place, however slow this machine is: later after one that
+	// was too early and earlier after one that was too late, by half as much where
+	// the last two fell on both sides of it, and by more where they did not.
+	seeks, by, last := took/2, took/4, 0
 	for cut := range cuts {
 		was := which()
 		run := begin(next[1-was])
-		// Most of them early, where it writes and takes its place.
-		time.Sleep(took * time.Duration(cut*cut) / (cuts * cuts))
+		wait := took * time.Duration(cut) / cuts
+		if cut%2 == 1 {
+			wait = seeks
+		}
+		time.Sleep(wait)
 		run.Process.Kill()
 		run.Wait()
+		side := 1
 		if which() == was {
-			seen[0]++
-		} else {
-			seen[1]++
+			side = 0
+		}
+		seen[side]++
+		if cut%2 == 1 {
+			if by /= 2; side == last {
+				by *= 3
+			}
+			if last = side; side == 0 {
+				seeks += by
+			} else {
+				seeks = max(0, seeks-by)
+			}
 		}
 		if out, err := replaces("says").CombinedOutput(); err != nil {
 			t.Fatalf("after cut %d it does not start: %v\n%s", cut, err, out)
