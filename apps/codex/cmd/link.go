@@ -76,7 +76,7 @@ on, off, rotate and relay show the change first and make it once confirmed, or w
 		}
 		yes, _ := cmd.Flags().GetBool("yes")
 		again := continued(cmd, args).typed()
-		if args[0] == "relay" {
+		if args[0] == linkRelay {
 			return runLinkRelay(ctx, args[1], yes, again, cmd.OutOrStdout())
 		}
 		return runLink(ctx, args[0], yes, again, cmd.OutOrStdout())
@@ -568,8 +568,8 @@ func tellEdit(ctx context.Context, e stackEngine, head access.Head, edit linkEdi
 // under the lock through the engine's editor, in one write. A stack that runs
 // what reads it is held before the write (Hold), tells its devices the new link
 // after it and is started again, which recreates that; a change interrupted
-// between the two leaves that start to the next command's recovery. It ends on the new link once the link is on
-// and CYFR runs.
+// between the two leaves that start to the next command's recovery. It ends on
+// the new link once the link is on and CYFR runs.
 func editLink(ctx context.Context, edit linkEdit, yes bool, again string, out io.Writer) error {
 	change := func(e stackEngine) (access.Head, error) {
 		head, err := e.Head()
