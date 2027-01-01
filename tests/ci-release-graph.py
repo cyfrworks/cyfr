@@ -854,7 +854,7 @@ def check_tokens(wf):
 # long what a later job reads is there, and what the name of one that is no
 # release's ends in.
 DESKTOP_ENV = {"CARGO_INCREMENTAL": 0, "CARGO_TERM_COLOR": "never",
-               "FOR_RELEASE": "${{ inputs.release || false }}", "KEPT_DAYS": "${{ inputs.release && 30 || 1 }}",
+               "FOR_RELEASE": "${{ inputs.release || false }}", "KEPT_DAYS": "${{ inputs.release && github.event_name == 'push' && 30 || 1 }}",
                "A_TEST": "${{ !inputs.release && '-test' || '' }}"}
 KEPT = "${{ env.KEPT_DAYS }}"
 DESKTOP = {

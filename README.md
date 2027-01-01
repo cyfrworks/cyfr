@@ -227,6 +227,8 @@ The name of your CYFR is at the top left. Press it to go to another of your CYFR
 
 When it starts, the app tells you if there is a newer release. Press **Update**. On macOS and Windows it restarts as the new one. On Linux it checks the new package and shows the command that installs it. Run that, then quit CYFR and open it again.
 
+On a Mac, CYFR updates itself if you put it in **Applications** yourself, or in a folder of your own. Anywhere else, it says so and what to do instead, and changes nothing.
+
 If you pressed **Not now**, or the release came while the app was open, press the name of your CYFR at the top left and choose **Update to \<version\>…**.
 
 Keep the app and your CYFR at the same release. If it cannot open your CYFR, it says which one to update.
