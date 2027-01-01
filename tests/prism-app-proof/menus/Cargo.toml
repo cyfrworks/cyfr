@@ -1,0 +1,10 @@
+[package]
+name = "menus"
+version = "0.0.0"
+edition = "2024"
+[workspace]
+[dependencies]
+muda = { version = "=0.22.3", default-features = false }
+tao = { version = "=0.38.0", default-features = false, features = ["rwh_06"] }
+wry = { version = "=0.58.2", default-features = false, features = ["os-webview"] }
+windows = { version = "0.62.2", default-features = false, features = ["std", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading", "Win32_UI_Input"] }

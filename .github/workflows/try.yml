@@ -5,7 +5,7 @@ concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 defaults: { run: { shell: bash } }
 jobs:
   hello:
-    strategy: { fail-fast: false, matrix: { on: [windows-11-arm] } }
+    strategy: { fail-fast: false, matrix: { on: [windows-11-arm, windows-2025], n: [1, 2] } }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 25
     steps:
@@ -14,8 +14,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with: { node-version: 26 }
       - run: npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
-      - run: cargo build --release --manifest-path tests/prism-app-proof/over/Cargo.toml --target-dir over-target && cp over-target/release/over.exe .
-      - run: node tests/prism-app-proof/hello-5.mjs
+      - run: cargo build --release --manifest-path tests/prism-app-proof/menus/Cargo.toml --target-dir menus-target && cp menus-target/release/menus.exe .
+      - run: node tests/prism-app-proof/hello-6.mjs
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with: { name: "pictures-${{ matrix.on }}", path: pictures }
+        with: { name: "pictures-${{ matrix.on }}-${{ matrix.n }}", path: pictures }
