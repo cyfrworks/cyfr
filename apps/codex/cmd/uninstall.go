@@ -543,6 +543,14 @@ func (r *uninstallRun) done(what string) {
 	fmt.Fprintf(r.out, "Removed %s.\n", what)
 }
 
+// doneImages is done for the images that Docker removed, by their names: the folder
+// may be of other images by now than the ones the plan showed, and those stay.
+func (r *uninstallRun) doneImages(removed []string) {
+	if len(removed) > 0 {
+		r.done(plural(removed, "the image ", "the images ") + joinNames(removed))
+	}
+}
+
 // failed is a step's failure as the person reads it: what failed, what is
 // already gone, and what is still here.
 func (r *uninstallRun) failed(step string, err error) error {
@@ -638,18 +646,22 @@ func (r *uninstallRun) stack(ctx context.Context, e stackEngine) error {
 		return r.failed("removing CYFR's networks", err)
 	}
 	r.done("CYFR's networks")
+	var removed []string
 	for _, image := range p.images {
 		res, err := docker("image", "rm", image)
 		stderr := string(res.Stderr)
 		switch {
-		case err == nil, strings.Contains(stderr, "No such image"):
+		case err == nil:
+			removed = append(removed, image)
+		case strings.Contains(stderr, "No such image"):
 		case strings.Contains(stderr, "conflict"), strings.Contains(stderr, "is being used by"):
 			r.keptImages = append(r.keptImages, image)
 		default:
+			r.doneImages(removed)
 			return r.failed("removing the image "+image, err)
 		}
 	}
-	r.done("CYFR's images")
+	r.doneImages(removed)
 	if r.volumes, err = listed("volume"); err != nil {
 		return r.failed("listing CYFR's volumes", err)
 	}

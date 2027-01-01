@@ -299,11 +299,12 @@ var deployFiles = append([]string{composeName, caddyfile}, scaffold.SeccompProfi
 
 // forceDeployFiles is cyfr up --force on a CYFR that is set up: its deploy files
 // (deployFiles) are this cyfr's release's again, in the folder that is held. The
-// release's are fetched and verified, and each that is there is read, before the first
-// is changed, and where one cannot be put in place the ones before it are put back: so
-// whatever fails, the files a running CYFR was started from are there. A development
-// build has none to lay down.
-func forceDeployFiles() (err error) {
+// release's are fetched and verified, each that is there is read, and pull has the
+// images that the release's compose file, its argument, names here, before the first
+// is changed; and where one cannot be put in place the ones before it are put back. So
+// whatever fails, the files a running CYFR was started from are there, and its images
+// with them. A development build has none to lay down.
+func forceDeployFiles(pull func(compose []byte) error) (err error) {
 	if version.Version == "dev" || version.Version == "" {
 		return nil
 	}
@@ -333,6 +334,10 @@ func forceDeployFiles() (err error) {
 			f.gone, f.mode, f.list = false, 0o644, access.ListFor(0o644)
 		}
 		held, laid = append(held, now), append(laid, f)
+	}
+	compose, _ := rel.File(composeName)
+	if err := pull(compose); err != nil {
+		return err
 	}
 	var changes []*fileChange
 	defer func() {
@@ -824,6 +829,30 @@ func warmPull(ctx context.Context, images []access.StartImage, missing bool, out
 	return nil
 }
 
+// startEndedByPull is the pull of a start that ended in err (warmPull), nil for one
+// that did not, as the command again that wanted the start says it: whether CYFR runs,
+// which a pull leaves as it was, and what to check. unchanged is the file the command
+// would have changed next, "" for none. A recovery under the lock may have started
+// part of the stack, so what runs is asked of Docker.
+func startEndedByPull(ctx context.Context, e stackEngine, err error, unchanged, again string) error {
+	var failed pullFailed
+	if !errors.As(err, &failed) {
+		return err
+	}
+	said := fmt.Sprintf("CYFR did not start: %v.", failed)
+	if runs, err := stackRuns(ctx, e, access.CyfrService); err == nil && runs {
+		said = fmt.Sprintf("CYFR still runs as it was: %v.", failed)
+	}
+	if unchanged != "" {
+		said += " " + unchanged + " is unchanged."
+	}
+	check := "Check that this computer is online"
+	if failed.refused() {
+		check = "The registry answered, so this is not the network. Check the image that docker-compose.yml names"
+	}
+	return fmt.Errorf("%s %s, then run %s again", said, check, again)
+}
+
 // imageRefs are references as warmPull takes them, none of them built.
 func imageRefs(refs []string) []access.StartImage {
 	images := make([]access.StartImage, len(refs))
@@ -862,18 +891,24 @@ func pullWarned(err error, out io.Writer) error {
 	return nil
 }
 
-// imagesFromCompose returns every `image:` value referenced by the services
-// of the compose file at path that start with the given profiles active: a
-// service with no `profiles:`, or one naming any of them. Images are in the
-// order the services first name them, each once (locus and locus-guard
-// run one image). A service with only `build:` is skipped.
-// Returns nil if the file can't be read or parsed — callers should fall
-// back to a sensible default.
+// imagesFromCompose is imagesIn of the compose file at path, nil where it can't be
+// read.
 func imagesFromCompose(path string, profiles []string) []string {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil
 	}
+	return imagesIn(data, profiles)
+}
+
+// imagesIn returns every `image:` value referenced by the services of the
+// compose file data that start with the given profiles active: a
+// service with no `profiles:`, or one naming any of them. Images are in the
+// order the services first name them, each once (locus and locus-guard
+// run one image). A service with only `build:` is skipped.
+// Returns nil if the file can't be parsed — callers should fall back to a
+// sensible default.
+func imagesIn(data []byte, profiles []string) []string {
 	var root yaml.Node
 	if err := yaml.Unmarshal(data, &root); err != nil || root.Kind != yaml.DocumentNode || len(root.Content) == 0 {
 		return nil
@@ -1021,11 +1056,11 @@ func upSetUp(ctx context.Context, o initOptions, out io.Writer) error {
 		if err := ensureAppArmor(ctx, out, "cyfr up"); err != nil {
 			return err
 		}
-		_, unlock, _, err := openLockedBy(ctx, "up", out, wayIn{first: notBarred})
+		e, unlock, _, err := openLockedBy(ctx, "up", out, wayIn{first: notBarred})
 		if err != nil {
 			return err
 		}
-		err = makeReady(ctx, o, out)
+		err = makeReady(ctx, e, o, out)
 		unlock()
 		if err != nil {
 			return err
@@ -1046,9 +1081,11 @@ func notBarred(stackEngine) error { return refuseUndeclaredRestore() }
 // makeReady brings the files of the CYFR in the folder that is held to what its start
 // needs: a .env every start refuses refused (envRefused), with --force a CYFR another
 // schema built refused as cyfr update refuses it (updater.readSchema) and the deploy
-// files laid down again (forceDeployFiles), the keys .env lacks added (ensureEnvKeys),
-// and the .gitignore laid down where a person removed it (layGitignore).
-func makeReady(ctx context.Context, o initOptions, out io.Writer) error {
+// files laid down again (forceDeployFiles), once the images they start are here, which
+// --no-pull leaves to the start; the keys .env lacks added (ensureEnvKeys), and the
+// .gitignore laid down where a person removed it (layGitignore). e is the engine that
+// holds the folder.
+func makeReady(ctx context.Context, e stackEngine, o initOptions, out io.Writer) error {
 	if err := envRefused(".env"); err != nil {
 		return err
 	}
@@ -1062,7 +1099,14 @@ func makeReady(ctx context.Context, o initOptions, out io.Writer) error {
 				return err
 			}
 		}
-		if err := forceDeployFiles(); err != nil {
+		err := forceDeployFiles(func(compose []byte) error {
+			if o.noPull {
+				return nil
+			}
+			images := imageRefs(imagesIn(compose, selectedProfiles()))
+			return startEndedByPull(ctx, e, warmPull(ctx, images, true, out, out), composeName, "cyfr up --force")
+		})
+		if err != nil {
 			return err
 		}
 	}
@@ -1148,7 +1192,7 @@ func startUp(ctx context.Context, o initOptions, out io.Writer) error {
 		unlock()
 	})
 	defer release()
-	if err := makeReady(ctx, o, out); err != nil {
+	if err := makeReady(ctx, e, o, out); err != nil {
 		return err
 	}
 	// .env's own coherence first, the boot's sentence for what it
@@ -1170,18 +1214,8 @@ func startUp(ctx context.Context, o initOptions, out io.Writer) error {
 		if err != nil {
 			return engineFailure(err)
 		}
-		// A recovery under the lock may have started part of the stack, so
-		// the refusal says what is true on every path.
-		if err := warmPull(ctx, images, true, out, out); err != nil {
-			var failed pullFailed
-			if !errors.As(err, &failed) {
-				return err
-			}
-			check := "Check that this computer is online"
-			if failed.refused() {
-				check = "The registry answered, so this is not the network. Check the image that docker-compose.yml names"
-			}
-			return fmt.Errorf("CYFR did not start: %v. %s, then run cyfr up again", failed, check)
+		if err := startEndedByPull(ctx, e, warmPull(ctx, images, true, out, out), "", "cyfr up"); err != nil {
+			return err
 		}
 	}
 	// A home started on this machine alone runs, and its sentence is the

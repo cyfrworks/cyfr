@@ -884,7 +884,7 @@ func TestUpStartsOnThisMachineOnlyThroughTheRealEngine(t *testing.T) {
 
 // A start whose pull of an image this machine lacks fails cannot start:
 // it ends there, before the start, naming the image in Docker's words,
-// said once, and the next step, where it went on to a start that failed with nothing to do next. An
+// said once, whether CYFR runs, and the next step. An
 // image a service builds is warned of instead, and the start goes on to
 // build it.
 func TestAStartWhosePullFailsStartsNothing(t *testing.T) {
@@ -894,11 +894,13 @@ func TestAStartWhosePullFailsStartsNothing(t *testing.T) {
 		buildable bool
 		said      string
 		again     string
+		runs      bool
 	}{
-		{"cyfr up", false, "manifest unknown", answered + "run cyfr up again"},
-		{"no such image", false, `failed to resolve reference "ghcr.io/x": ghcr.io/x: not found`, answered + "run cyfr up again"},
-		{"no network", false, "Get https://ghcr.io/v2/: dial tcp: lookup ghcr.io: no such host", "Check that this computer is online, then run cyfr up again"},
-		{"an image a service builds", true, "manifest unknown", ""},
+		{"cyfr up", false, "manifest unknown", answered + "run cyfr up again", false},
+		{"a CYFR that runs", false, "manifest unknown", answered + "run cyfr up again", true},
+		{"no such image", false, `failed to resolve reference "ghcr.io/x": ghcr.io/x: not found`, answered + "run cyfr up again", false},
+		{"no network", false, "Get https://ghcr.io/v2/: dial tcp: lookup ghcr.io: no such host", "Check that this computer is online, then run cyfr up again", false},
+		{"an image a service builds", true, "manifest unknown", "", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
@@ -908,6 +910,9 @@ func TestAStartWhosePullFailsStartsNothing(t *testing.T) {
 			if c.buildable {
 				s.buildsLocus()
 				image = pulledImage(t, "ghcr.io/cyfrworks/cyfr-locus:")
+			}
+			if c.runs {
+				s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfrd-1", State: "running"}}}
 			}
 			s.answer("image.absent", image+"\n")
 			s.answer("pull.err", "Error response from daemon:\n  "+c.said+"\n")
@@ -922,7 +927,11 @@ func TestAStartWhosePullFailsStartsNothing(t *testing.T) {
 				}
 				return
 			}
-			want := "CYFR did not start: the image " + shortDigest(image) + " could not be pulled (Error response from daemon: " + c.said + "), and this computer does not have it. " + c.again
+			stands := "CYFR did not start"
+			if c.runs {
+				stands = "CYFR still runs as it was"
+			}
+			want := stands + ": the image " + shortDigest(image) + " could not be pulled (Error response from daemon: " + c.said + "), and this computer does not have it. " + c.again
 			if err == nil || err.Error() != want {
 				t.Fatalf("the start answered %v, want %q:\n%s", err, want, out.String())
 			}

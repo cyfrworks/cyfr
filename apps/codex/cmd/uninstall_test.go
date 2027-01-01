@@ -652,7 +652,7 @@ func (s *uninstallScenario) plan() (shown, removed string) {
 	p.volumes = []string{"cyfr_homes", "cyfr_tailscale"}
 	var b strings.Builder
 	p.show(&b)
-	removed = "Stopping CYFR...\nRemoved CYFR's containers.\nRemoved the link " + s.link + ".\nRemoved CYFR's networks.\nRemoved CYFR's images.\nRemoved the cyfr command.\nRemoved the cyfr command's note of the newest release.\n" + p.left(p.volumes)
+	removed = "Stopping CYFR...\nRemoved CYFR's containers.\nRemoved the link " + s.link + ".\nRemoved CYFR's networks.\nRemoved the images " + joinNames(s.images()) + ".\nRemoved the cyfr command.\nRemoved the cyfr command's note of the newest release.\n" + p.left(p.volumes)
 	return b.String(), removed
 }
 
@@ -755,8 +755,9 @@ func TestUninstallNamesNoVolumesWhereTheStackHasNone(t *testing.T) {
 	}
 }
 
-// An image another container uses stays and is said, and one that is not on
-// the machine is no failure.
+// An image another container uses stays and is said, one that is not on the
+// machine is no failure, and what is said to be removed is what Docker removed: where
+// none was, as where a restore brought another release meanwhile, nothing.
 func TestUninstallKeepsAnImageInUse(t *testing.T) {
 	s := newUninstallScenario(t)
 	images := s.images()
@@ -768,6 +769,17 @@ func TestUninstallKeepsAnImageInUse(t *testing.T) {
 	}
 	if line := "The image " + images[0] + " stays: another container uses it.\n"; !strings.Contains(out, line) {
 		t.Errorf("the output lacks %q:\n%s", line, out)
+	}
+	if line := "\nRemoved " + plural(images[2:], "the image ", "the images ") + joinNames(images[2:]) + ".\n"; len(images) < 3 || !strings.Contains(out, line) {
+		t.Errorf("the output lacks %q:\n%s", line, out)
+	}
+
+	s = newUninstallScenario(t)
+	for _, image := range images {
+		s.docker.absent[image] = true
+	}
+	if out, err := s.run(true); err != nil || strings.Contains(out, "Removed the image") {
+		t.Errorf("with none of them here cyfr uninstall answered %v\n%s", err, out)
 	}
 }
 

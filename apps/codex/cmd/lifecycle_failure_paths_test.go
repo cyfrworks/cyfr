@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -176,6 +177,33 @@ func TestPreStopExitsReportTheComposeFileAsItIs(t *testing.T) {
 				t.Errorf("the refusal does not report the edited compose file as it is: %v", err)
 			}
 		})
+	}
+}
+
+// cyfr up --force has the release's images here before it changes a file: where one
+// cannot be pulled, the folder is as it was, and the CYFR of the release before, which
+// runs, is said to. Once the registry answers, the files are laid and CYFR starts.
+func TestUpForcePullsTheImagesBeforeItLaysTheFiles(t *testing.T) {
+	s := olderFolder(t)
+	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfrd-1", State: "running"}}}
+	s.answer("schema.out", "CYFR_SCHEMA="+schemaRelease+"\nCYFR_RELEASE=0.8.0\n")
+	image := "ghcr.io/cyfrworks/cyfr:" + testVersion + "@" + digestCyfr
+	s.answer("image.absent", image+"\n")
+	s.answer("pull.err", "dial tcp: lookup ghcr.io: no such host\n")
+	s.answer("pull.exit", "1")
+	t.Cleanup(upAsTyped)
+	before := folderText(t)
+	_, err := runCommand(t, t.Context(), "up", "--force")
+	if want := "CYFR still runs as it was: the image " + shortDigest(image) + " could not be pulled (dial tcp: lookup ghcr.io: no such host), and this computer does not have it. docker-compose.yml is unchanged. Check that this computer is online, then run cyfr up --force again"; err == nil || err.Error() != want {
+		t.Fatalf("up --force answered %v, want %q", err, want)
+	}
+	if after := folderText(t); !maps.Equal(before, after) || s.engine.starts != 0 {
+		t.Errorf("it started CYFR %d times and left\n%v\nwhich held\n%v", s.engine.starts, after, before)
+	}
+
+	s.answer("pull.exit", "0")
+	if _, err := runCommand(t, t.Context(), "up", "--force"); err != nil || s.engine.starts != 1 || !strings.Contains(read(t, composeName), image) {
+		t.Errorf("with the registry back it answered %v after %d starts, and docker-compose.yml holds\n%s", err, s.engine.starts, read(t, composeName))
 	}
 }
 

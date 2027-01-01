@@ -340,7 +340,7 @@ func TestUpForceLaysTheReleasesFilesDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	version.Version = "dev"
-	if err := forceDeployFiles(); err != nil || read(t, scaffold.KeeperProfile) != "older\n" {
+	if err := forceDeployFiles(func([]byte) error { return errors.New("a development build has no images to pull") }); err != nil || read(t, scaffold.KeeperProfile) != "older\n" {
 		t.Errorf("a dev build answered %v, and left %q", err, read(t, scaffold.KeeperProfile))
 	}
 	version.Version = testVersion
