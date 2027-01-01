@@ -8,6 +8,8 @@
 //! The system hands one over as the one argument the program is started with.
 //! Where the program runs already, the second start hands its argument to the
 //! first and ends. A Mac starts no second program: it tells the one there is.
+//!
+//! On Windows a press on one of the app's notices comes by such a link too.
 
 use std::ffi::OsString;
 use std::sync::{Mutex, PoisonError};
@@ -97,6 +99,13 @@ pub(crate) fn one_program() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 /// Its person is on their way back here by a press, and is met there before
 /// anything is done about it. What no press is behind stays where it is.
 pub(crate) fn came(app: &AppHandle, link: Option<String>, press: Option<String>) {
+    #[cfg(windows)]
+    if link
+        .as_deref()
+        .is_some_and(|it| crate::notice::is_pressed(app, it))
+    {
+        return;
+    }
     let told = app.clone();
     app.state::<Early>().tells(link, move |link| {
         if let Some(shell) = told.try_state::<Shell>() {

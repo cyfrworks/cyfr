@@ -39,11 +39,28 @@ const fn says(what: Calls) -> &'static str {
 pub(crate) fn begin(app: &AppHandle) {
     #[cfg(target_os = "linux")]
     desktop::begin(app);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     {
         let app = app.clone();
         prism_platform::notices::hears(move |place| pressed(&app, place, None));
     }
+    // What a program before this one gave leads nowhere.
+    #[cfg(windows)]
+    {
+        let _ = app;
+        prism_platform::notices::clears();
+    }
+}
+
+/// Whether the program was started again with `link` by a press on a notice, which
+/// is told then.
+#[cfg(windows)]
+pub(crate) fn is_pressed(app: &AppHandle, link: &str) -> bool {
+    let place = prism_platform::notices::pressed(link);
+    if let Some(place) = place {
+        pressed(app, place, None);
+    }
+    place.is_some()
 }
 
 /// Gives the notice of `place`.

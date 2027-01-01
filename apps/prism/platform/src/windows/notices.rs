@@ -4,12 +4,18 @@
 //! Windows' own notices. They come under the name and the picture of the
 //! shortcut that the installer makes, which Windows knows by the app's id: an
 //! app that was not installed gives none.
+//!
+//! Windows tells a program of a press in its list of notices by a class of COM
+//! that is registered, or by starting it with a link. It is the link here, whose
+//! scheme the installer registers: the second start hands it to the program that
+//! runs, with the right to the front. Anybody may open a link, so that of a
+//! notice has a secret.
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use prism_host::outside::{Draw as _, SystemDraw};
 use windows::Data::Xml::Dom::XmlDocument;
-use windows::Foundation::TypedEventHandler;
 use windows::UI::Notifications::{ToastNotification, ToastNotificationManager, ToastTemplateType};
 use windows::core::{HSTRING, Result};
 
@@ -17,61 +23,80 @@ use windows::core::{HSTRING, Result};
 const APP: &str = "run.cyfr.app";
 const GROUP: &str = "cyfr";
 
-static TELLS: OnceLock<Box<dyn Fn(u64) + Send + Sync>> = OnceLock::new();
+/// What the link of a notice begins with. Its secret is the rest.
+const LINK: &str = "run.cyfr.app:/notice/";
 
-/// Those that were given. Windows tells of a press for as long as the program
-/// holds on to the one that is pressed.
-static GIVEN: Mutex<BTreeMap<u64, ToastNotification>> = Mutex::new(BTreeMap::new());
+/// The secret of each notice that was given, by its place.
+struct Given(BTreeMap<u64, String>);
 
-/// Has `tells` told the place of each notice that is pressed. What a program
-/// before this one gave leads nowhere, and goes.
-pub fn hears(tells: impl Fn(u64) + Send + Sync + 'static) {
-    if TELLS.set(Box::new(tells)).is_ok() {
-        clears();
+static GIVEN: Mutex<Given> = Mutex::new(Given(BTreeMap::new()));
+
+/// Nobody asks Windows for anything with it in hand: a thread that waits for
+/// Windows may be told of a link meanwhile.
+fn given() -> MutexGuard<'static, Given> {
+    GIVEN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Given {
+    /// A link for the notice of `place`. That of the one before leads nowhere.
+    fn links(&mut self, place: u64) -> String {
+        let mut secret = [0; 16];
+        SystemDraw.fill(&mut secret);
+        let secret = format!("{:032x}", u128::from_be_bytes(secret));
+        let link = format!("{LINK}{secret}");
+        self.0.insert(place, secret);
+        link
     }
+
+    /// The place of the notice whose link `link` is.
+    fn place(&self, link: &str) -> Option<u64> {
+        let secret = link.strip_prefix(LINK)?;
+        let mut given = self.0.iter();
+        given.find_map(|(place, its)| (its == secret).then_some(*place))
+    }
+}
+
+/// The place of the notice that was pressed, where the program was started again
+/// by that with `link`.
+pub fn pressed(link: &str) -> Option<u64> {
+    given().place(link)
 }
 
 /// Gives the notice of `place`, in the place of the one before that had it.
 /// Where Windows gives none, as its person may have it, there is none.
 pub fn gives(place: u64, title: &str, says: &str) {
-    match given(place, title, says) {
-        Ok(notice) => {
-            let mut given = GIVEN.lock().unwrap_or_else(PoisonError::into_inner);
-            given.insert(place, notice);
-        }
-        Err(why) => eprintln!("Windows shows no notice: {why}"),
+    let link = given().links(place);
+    if let Err(why) = shows(place, title, says, &link) {
+        eprintln!("Windows shows no notice: {why}");
     }
 }
 
 /// What is said is put in as text, and is no markup whatever it is.
-fn written(title: &str, says: &str) -> Result<XmlDocument> {
+fn written(title: &str, says: &str, link: &str) -> Result<XmlDocument> {
     let document = ToastNotificationManager::GetTemplateContent(ToastTemplateType::ToastText02)?;
     let lines = document.GetElementsByTagName(&HSTRING::from("text"))?;
     for (nth, line) in [(0, title), (1, says)] {
         let text = document.CreateTextNode(&HSTRING::from(line))?;
         lines.Item(nth)?.AppendChild(&text)?;
     }
+    let notice = document.DocumentElement()?;
+    for (name, value) in [("activationType", "protocol"), ("launch", link)] {
+        notice.SetAttribute(&HSTRING::from(name), &HSTRING::from(value))?;
+    }
     Ok(document)
 }
 
-fn given(place: u64, title: &str, says: &str) -> Result<ToastNotification> {
-    let notice = ToastNotification::CreateToastNotification(&written(title, says)?)?;
+fn shows(place: u64, title: &str, says: &str, link: &str) -> Result<()> {
+    let notice = ToastNotification::CreateToastNotification(&written(title, says, link)?)?;
     notice.SetTag(&HSTRING::from(place.to_string()))?;
     notice.SetGroup(&HSTRING::from(GROUP))?;
-    notice.Activated(&TypedEventHandler::new(move |_, _| {
-        if let Some(tells) = TELLS.get() {
-            tells(place);
-        }
-        Ok(())
-    }))?;
     let app = HSTRING::from(APP);
-    ToastNotificationManager::CreateToastNotifierWithId(&app)?.Show(&notice)?;
-    Ok(notice)
+    ToastNotificationManager::CreateToastNotifierWithId(&app)?.Show(&notice)
 }
 
 pub fn takes_back(place: u64) {
-    let mut given = GIVEN.lock().unwrap_or_else(PoisonError::into_inner);
-    if given.remove(&place).is_some() {
+    let stood = given().0.remove(&place).is_some();
+    if stood {
         let (tag, group) = (HSTRING::from(place.to_string()), HSTRING::from(GROUP));
         // One that its person put away is not there any more.
         let _ = ToastNotificationManager::History()
@@ -79,9 +104,10 @@ pub fn takes_back(place: u64) {
     }
 }
 
-/// Takes every one back, as the program ends.
+/// Takes every one back, as the program ends, and as it begins what one before it
+/// gave.
 pub fn clears() {
-    GIVEN.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    given().0.clear();
     let _ =
         ToastNotificationManager::History().and_then(|all| all.ClearWithId(&HSTRING::from(APP)));
 }
@@ -92,7 +118,8 @@ mod tests {
 
     #[test]
     fn what_a_notice_says_is_text_and_no_markup() {
-        let document = written("<b>Alice & Bob</b>", "@mira sent a message.").unwrap();
+        let link = Given(BTreeMap::new()).links(7);
+        let document = written("<b>Alice & Bob</b>", "@mira sent a message.", &link).unwrap();
         let lines = document
             .GetElementsByTagName(&HSTRING::from("text"))
             .unwrap();
@@ -104,6 +131,24 @@ mod tests {
         );
         let bold = document.GetElementsByTagName(&HSTRING::from("b")).unwrap();
         assert_eq!(bold.Length().unwrap(), 0);
+        let notice = document.DocumentElement().unwrap();
+        let its = |name| notice.GetAttribute(&HSTRING::from(name)).unwrap();
+        assert_eq!(its("activationType").to_string(), "protocol");
+        assert_eq!(its("launch").to_string(), link);
+    }
+
+    /// Anybody may open a link of the app's: a page, and a program.
+    #[test]
+    fn a_link_is_of_the_one_notice_that_stands() {
+        let mut given = Given(BTreeMap::new());
+        let (first, other) = (given.links(7), given.links(8));
+        assert_eq!(given.place(&first), Some(7));
+        assert_eq!(given.place(&other), Some(8));
+        let next = given.links(7);
+        assert_eq!(given.place(&next), Some(7));
+        for none in [&first, LINK, "run.cyfr.app:/notice/7", &next[LINK.len()..]] {
+            assert_eq!(given.place(none), None, "{none}");
+        }
     }
 
     /// An app that Windows knows no shortcut of is refused or passed over, and
