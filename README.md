@@ -248,7 +248,7 @@ It sends no usage data and no crash reports, and it does not start with your com
 | Windows | `%LOCALAPPDATA%\CYFR`, shortcuts in the start menu and on the desktop, and its entries in your part of the registry. It needs no administrator | `%LOCALAPPDATA%\works.cyfr.prism`, with its key, sealed by the computer's TPM chip if it has one |
 | Linux | `/usr/bin/prism`, an entry in the menu, and `/usr/share/polkit-1/actions/works.cyfr.prism.policy`. On Ubuntu and Debian also `/etc/apparmor.d/works.cyfr.prism` | `~/.local/share/works.cyfr.prism`, and its key in your keyring, as "CYFR: the key of this device" |
 
-- **Links that begin with `works.cyfr.prism:`** open the app. By them your browser brings you back to it, as after a sign-in.
+- **Links that begin with `cyfr:`** open the app: a private link that you press is put into its field, and you add it. On Windows and Linux, links that begin with `works.cyfr.prism:` do so too. By them your browser brings you back to the app, as after a sign-in. A Mac does that itself, without such a link.
 - **The rule for polkit** lets the app have the system ask for your password before a change is approved. It gives the app no rights over the computer.
 - **The AppArmor profile** lets the app put its pages in a sandbox, which Ubuntu does not allow without one.
 
