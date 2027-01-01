@@ -56,7 +56,7 @@ const FAILING: Record<FailingFor, string> = {
   too_many: "It has more tools than one server may offer. Press Change to choose the ones it may.",
   too_long: "Its list of tools is too long for your CYFR to read, whichever you choose. Ask its maker for an address, or a command, that offers fewer.",
   starting: "Its program is still starting. A first start can take minutes, and CYFR tries again automatically.",
-  program: "Its program didn’t start, stopped, or gave no answer. See how it ended under Automation, at Programs.",
+  program: "Its program didn’t start, stopped, or gave no answer. See how it ended under Programs.",
 };
 
 /** How a server stands: said once, wherever it is shown. */

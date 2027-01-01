@@ -104,7 +104,7 @@ CYFR does not bundle a free model; Aqua calls a model provider or coding program
 
 - **OpenAI (`r:local.openai`, paid):** billed per token by OpenAI through your API key for `api.openai.com`.
 - **OpenRouter (`r:local.openrouter`, paid and free-tier models):** one API key for the models of many providers, [free ones](https://openrouter.ai/docs/guides/routing/model-variants/free) among them, within OpenRouter's limits and terms.
-- **A coding program you already have a subscription or account for:** add it under **Automation → Programs**, as [Programs](#programs) says. Then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add a crew member**) set **Thinks with** to **A program of yours** and choose it under **For a program: its name**.
+- **A coding program you already have a subscription or account for:** add it under **Settings → Programs**, as [Programs](#programs) says. Then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add a crew member**) set **Thinks with** to **A program of yours** and choose it under **For a program: its name**.
 
 Aqua begins on an OpenAI model, through the reagent `r:local.openai`, and needs your key for it:
 
@@ -270,7 +270,7 @@ Prism is one page at CYFR's address, or a window of the app. Your threads and th
 **Pages**
 
 - **Entries** holds your reagents and scrolls. You look one up, choose the version you use or switch it off, get one from a registry, or write and build your own. A reagent's functions are read and run there, and each file of a scroll is read there.
-- **Automation** shows every run and what it returned. Below it are schedules, feeds, webhooks and programs. A schedule starts a reagent, or writes your Aqua a note: in one thread, or under **Today**, whichever day that is.
+- **Automation** shows every run and what it returned. Below it are schedules, feeds and webhooks. A schedule starts a reagent, or writes your Aqua a note: in one thread, or under **Today**, whichever day that is.
 - **Files** holds your files. You can offer a copy to someone you share a thread with.
 - **Settings** holds **Security**, which in a browser also stands in the bar at the top; how Prism looks, credentials, shares, paired chats, devices, your Aqua with its crew, their faces, memory and notes, tool servers, registries and usage; and **This CYFR**, with who you are here and what was decided. An administrator also has its limits there, and **People**.
 - **?** beside a page's title says what to do there first.
@@ -338,7 +338,7 @@ CYFR=https://your-cyfr.example TOKEN=the-token node ask.mjs "What is on my list 
 
 ### Programs
 
-A program is a command of yours that Locus runs, each session in a sandbox of its own. Where the machine can run virtual machines, each person's programs run in a small computer of their own. A program is held to a bound of memory, whatever it asks for. In such a computer, all the programs of one person share at most 8 GiB by default, or less where the machine has less. Without one, each session may have half of the memory Locus has for its work, or 384 MiB where half is less. The memory a program sees is no promise. Add one under **Automation → Programs**, with a name, the command, and one of three uses:
+A program is a command of yours that Locus runs, each session in a sandbox of its own. Where the machine can run virtual machines, each person's programs run in a small computer of their own. A program is held to a bound of memory, whatever it asks for. In such a computer, all the programs of one person share at most 8 GiB by default, or less where the machine has less. Without one, each session may have half of the memory Locus has for its work, or 384 MiB where half is less. The memory a program sees is no promise. Add one under **Settings → Programs**, with a name, the command, and one of three uses:
 
 | Use | For |
 |---|---|
@@ -350,7 +350,7 @@ Set **Folder size in megabytes, or 0 for none** for how much its folder keeps (0
 
 Claude Code, Codex, OpenCode, and Grok can use either an existing subscription or account sign-in in their kept folder, or a pay-as-you-go API key from your vault; Antigravity takes no vault key and uses **Sign in** alone. For those four, keep the key in your vault, where it need never be shown to code, then press **Add a key** under **Provider keys, which the program never sees**, pick the **Provider**, set **Its address** first if you ask that provider through a custom gateway (leave it empty for the provider's own address), and choose the key by its name: `anthropic` for Claude Code, `openai` for Codex, `xai` for Grok, and any of the three for OpenCode. CYFR attaches the key as each request leaves, so the program never has it.
 
-On the program's row under **Automation → Programs**, end a terminal session by pressing **Watch the one opened \<time\>** and then **Close this terminal** (**Stop watching** leaves the session open). End a brain or a tool server with **End the one opened \<time\>**. A program that Aqua thinks with also has its own tools. CYFR's cards do not cover those: the sandbox is what bounds them.
+On the program's row under **Settings → Programs**, end a terminal session by pressing **Watch the one opened \<time\>** and then **Close this terminal** (**Stop watching** leaves the session open). End a brain or a tool server with **End the one opened \<time\>**. A program that Aqua thinks with also has its own tools. CYFR's cards do not cover those: the sandbox is what bounds them.
 
 ### Reagents
 
@@ -358,7 +358,7 @@ A CYFR ships five: `r:local.http` reads the web, `r:local.files` finds, reads an
 
 ### Tool servers
 
-**Settings → Tool servers** adds an MCP server at an address, or a program of yours that is one. Disconnecting the last server that is such a program stops what runs of it as one, and leaves it and its folder under **Automation → Programs**. Where it ended by itself, **Its last errors** shows the end of its errors there, unless it keeps a folder or its errors could not be checked for your credentials. A server at a private address is refused, unless `CYFR_PRIVATE_EGRESS_TARGETS` in `.env` names it.
+**Settings → Tool servers** adds an MCP server at an address, or a program of yours that is one. Disconnecting the last server that is such a program stops what runs of it as one, and leaves it and its folder under **Settings → Programs**. Where it ended by itself, **Its last errors** shows the end of its errors there, unless it keeps a folder or its errors could not be checked for your credentials. A server at a private address is refused, unless `CYFR_PRIVATE_EGRESS_TARGETS` in `.env` names it.
 
 ## Reaching it from other devices
 

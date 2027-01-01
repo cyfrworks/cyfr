@@ -23,7 +23,8 @@ import { Choices, type Ground, Page as Lists, picker, when } from "../src/parts.
 import { People } from "../src/people.ts";
 import { type Place, SECTIONS } from "../src/places.ts";
 import type { PickedFile } from "../src/kernel.ts";
-import { ASKS, plain } from "../src/programs.ts";
+import { KNOWN, SERVICES } from "../src/known.ts";
+import { plain } from "../src/session.ts";
 import { REFUSED } from "../src/refusals.ts";
 import { run } from "../src/runs.ts";
 import { settings } from "../src/settings.ts";
@@ -38,6 +39,10 @@ import { FakeKernel, refusal } from "./home.ts";
 import { later } from "./canvas.ts";
 import { Page, comesToFront, happens, page, painted, settle } from "./page.ts";
 
+/** The form that adds a program of its person's own. */
+const OWN = "Run your own command";
+/** The page of a person's programs. */
+const programsPage = (on: Ground) => settings(on, "programs");
 /** What a terminal that was opened at 1 is watched by. */
 const WATCH = `Watch the one opened ${when(1)}`;
 
@@ -94,7 +99,7 @@ async function fill(on: Page, title: string, values: Record<string, string | boo
     for (let turn = 0; turn < 3; turn++) await settle();
   }
   made.open = true;
-  made.button(title).click();
+  made.button(title === OWN ? words("program.create").title : title).click();
   for (let turn = 0; turn < 5; turn++) await settle();
 }
 /** Chooses between every one there is and only those named, in the field `legend` of a form. */
@@ -215,6 +220,7 @@ test("each page says behind the mark at its title what to do there first, by nam
     ["chats", () => settings(on, "chats"), ["Connect a chat"]],
     ["devices", () => settings(on, "devices"), []],
     ["aqua", () => settings(on, "aqua"), ["Change"]],
+    ["programs", () => settings(on, "programs"), ["Set up"]],
     ["servers", () => settings(on, "servers"), ["Connect this server", "Its tools"]],
     ["registries", () => settings(on, "registries"), []],
     ["usage", () => settings(on, "usage"), []],
@@ -821,8 +827,8 @@ test("what the page of decisions leaves out, and what a program is held to, is s
   const home = await shown(settings(on, "home"));
   const decisions = home.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Decisions") as Page;
   assert.ok(decisions.textContent.includes("Which file, person or page it was about isn’t kept here."));
-  const made = await shown(automation(on));
-  assert.ok(form(made, words("program.create").title).textContent.includes("Its memory is limited, whatever it asks for."));
+  const made = await shown(programsPage(on));
+  assert.ok(form(made, OWN).textContent.includes("Its memory is limited, whatever it asks for."));
 });
 
 test("where there is a limit on what a person keeps, the page says what goes once they are over it", async () => {
@@ -1326,7 +1332,7 @@ test("a decision says what was asked, what came of it and why, in words a person
   for (const unread of ["vault.put", "invalid_argument", "confirmation_required"]) assert.ok(!text.includes(unread), unread);
 });
 
-test("a schedule, a webhook, a feed and a program are asked for as they were filled in", async () => {
+test("a schedule, a webhook and a feed are asked for as they were filled in, and so is a program on its own page", async () => {
   const { ground: on, kernel } = await ground({ "thread.list": { threads: { threads: [{ id: THREAD, kind: "workspace", title: "Workshop", archived: false, at: 1 }] } }, "vault.list": { entries: { entries: [{ entry: fixtureId("ent", 1), name: "github", kind: "signing", state: "live", hosts: ["a.example"] }, { entry: ENTRY, name: "weather", kind: "api_key", state: "live", hosts: ["a.example"], placement: "authorization: Bearer {}", disclosable: true }], more: false } }, "schedule.set": { set: { schedule: STD } }, "webhook.create": { created: { path: "/h", webhook: "std" } }, "feed.set": { set: { feed: STD, name: "w" } }, "program.create": { created: { program: "p", revision: 1 } } });
   const view = automation(on);
   const made = await shown(view);
@@ -1342,12 +1348,15 @@ test("a schedule, a webhook, a feed and a program are asked for as they were fil
 
   await fill(made, "New webhook", { Called: "Pushes", "Signed with": fixtureId("ent", 1), "Or a note in this thread": THREAD, Note: "Look at it" });
   assert.deepEqual(kernel.asked("webhook.create"), [{ title: "Pushes", signed_with: fixtureId("ent", 1), sent: { header: "x-hub-signature-256", delivery: "x-github-delivery", prefix: "sha256=" }, starts: { thread: { thread: THREAD, note: "Look at it" } } }]);
-  const adding = form(made, "Add this program");
+  view.end?.();
+  const other = programsPage(on);
+  const beside = await shown(other);
+  const adding = form(beside, OWN);
   chooses(adding, "Can connect to", "only", ["a.example", "b.example"]);
   await rowsOf(adding, "Environment", "Add a variable", [{ Variable: "A", Text: "b=c" }, { Variable: "KEY", "What it is": "A credential", Credential: "“weather”, sent to a.example" }, {}]);
-  await fill(made, "Add this program", { Called: "shell", Command: "bash", "Folder size in megabytes, or 0 for none": "50" });
+  await fill(beside, OWN, { Called: "shell", Command: "bash", "Folder size in megabytes, or 0 for none": "50" });
   assert.deepEqual(kernel.asked("program.create"), [{ program: "shell", way: "terminal", command: "bash", folder: { kept: { megabytes: 50 } }, hosts: ["a.example", "b.example"], keys: [], environment: [{ name: "A", is: { text: "b=c" } }, { name: "KEY", is: { credential: { entry: ENTRY } } }] }]);
-  view.end?.();
+  other.end?.();
   assert.equal(kernel.reading.size, 0);
 });
 
@@ -1733,7 +1742,7 @@ const SHELL = { program: "shell", way: "terminal", command: "bash", folder: { ke
 
 test("a call that the home refused once it was signed for is said at the very top of its page, opens nothing by itself, and opened again where nothing moved stands in its form as it was sent", async () => {
   const cases: [op: string, title: string, name: string, args: Json, opens: (on: Ground) => View, answers: Json][] = [
-    ["program.create", "Add this program", "shell", SHELL, automation, { "program.create": { created: { program: "shell", revision: 1 } } }],
+    ["program.create", OWN, "shell", SHELL, programsPage, { "program.create": { created: { program: "shell", revision: 1 } } }],
     ["webhook.create", "New webhook", "Pushes", { title: "Pushes", signed_with: fixtureId("ent", 1), sent: { header: "x-sig", delivery: "x-id" }, starts: { thread: { thread: THREAD, note: "Look at it" } } }, automation, { "webhook.create": { created: { path: "/h", webhook: "std" } } }],
     ["toolserver.create", "Connect this server", "search", { server: "search", at: { url: { url: MCP } }, tools: ["find *"] }, (on) => settings(on, "servers"), { "toolserver.create": { created: { server: "search", revision: 1 } } }],
     [
@@ -1741,7 +1750,7 @@ test("a call that the home refused once it was signed for is said at the very to
       "Change shell",
       "shell",
       { ...SHELL, way: undefined, program: "shell", seen: 7, command: "bash -l" },
-      automation,
+      programsPage,
       { "program.list": { programs: { programs: [{ program: "shell", way: "terminal", command: "sh", sessions: [], ended: [], folder: { scratch: {} }, revision: 7 }] } }, "program.inspect": { program: { program: "shell", way: "terminal", revision: 7, command: "sh", environment: [], keys: [], folder: { scratch: {} } } }, "program.update": { updated: { program: "shell", revision: 8 } } },
     ],
     [
@@ -1776,7 +1785,7 @@ test("a call that the home refused once it was signed for is said at the very to
   }
   // Let go, it is taken too, and nothing was read or sent for it.
   const { ground: on, kernel } = await ground(HELD, { op: "program.create", args: SHELL });
-  const view = automation(on);
+  const view = programsPage(on);
   const made = await shown(view);
   handed(made)?.button("Discard").click();
   assert.deepEqual([handed(made), on.handed("program.create"), kernel.asked("program.create")], [undefined, undefined, []]);
@@ -1799,7 +1808,7 @@ for (const isProgram of [true, false]) {
 
   test(`a ${isProgram ? "program's" : "tool server's"} change that was handed back opens on what is there now, unfilled, where that moved since: what was sent stands above as text, and nothing of it goes out by itself`, async () => {
     const { ground: on, kernel } = await ground({ ...HELD, ...lists, [inspect]: now, [op]: { updated: { [isProgram ? "program" : "server"]: name, revision: 9 } } }, { op, args });
-    const view = isProgram ? automation(on) : settings(on, "servers");
+    const view = isProgram ? programsPage(on) : settings(on, "servers");
     const made = await shown(view);
     await opensAgain(made);
     assert.equal(sentAbove(form(made, title)), `${name} ${isProgram ? "changed" : "was changed"} since you sent this, so the form shows it as it is now. The form is empty. This is what you sent:${sent}`);
@@ -1814,7 +1823,7 @@ for (const isProgram of [true, false]) {
 
   test(`a ${isProgram ? "program's" : "tool server's"} change that was handed back stays at the top of its page over a reading that fails, and opens once it is read`, async () => {
     const { ground: on, kernel } = await ground({ ...HELD, ...lists, [inspect]: refusal("busy", "Try again in a moment.") }, { op, args });
-    const view = isProgram ? automation(on) : settings(on, "servers");
+    const view = isProgram ? programsPage(on) : settings(on, "servers");
     const made = await shown(view);
     // Nothing is read before its person asks.
     assert.equal(kernel.asked(inspect).length, 0);
@@ -1829,10 +1838,10 @@ for (const isProgram of [true, false]) {
 
   test(`a ${isProgram ? "program" : "tool server"} that is gone by the time its change is opened again is offered as a new one, unfilled, with what was sent above it`, async () => {
     const { ground: on, kernel } = await ground({ ...HELD, ...lists, [inspect]: refusal("not_found", "You have none of this name.", "not_found") }, { op, args });
-    const view = isProgram ? automation(on) : settings(on, "servers");
+    const view = isProgram ? programsPage(on) : settings(on, "servers");
     const made = await shown(view);
     await opensAgain(made);
-    const anew = form(made, isProgram ? "Add this program" : "Connect this server");
+    const anew = form(made, isProgram ? OWN : "Connect this server");
     assert.equal(anew.getAttribute("open"), "");
     assert.equal(sentAbove(anew), `${name} is gone, so this is the form for a new ${isProgram ? "program" : "server"}. The form is empty. This is what you sent:${isProgram ? "program" : "server"}${name}${sent}`);
     assert.equal(anew.tagged("input", "textarea").some(({ value }) => value === name || value === "bash -l" || value === "https://other.example/mcp"), false);
@@ -1844,10 +1853,10 @@ for (const isProgram of [true, false]) {
     const create = isProgram ? "program.create" : "toolserver.create";
     const { seen: _, ...unmade } = args as Json;
     const { ground: on } = await ground({ ...lists, "vault.list": { entries: { entries: [HELD["vault.list"].entries.entries[0]], more: false } } }, { op: create, args: unmade });
-    const view = isProgram ? automation(on) : settings(on, "servers");
+    const view = isProgram ? programsPage(on) : settings(on, "servers");
     const made = await shown(view);
     await opensAgain(made);
-    const anew = form(made, isProgram ? "Add this program" : "Connect this server");
+    const anew = form(made, isProgram ? OWN : "Connect this server");
     assert.match(sentAbove(anew), isProgram ? /^A credential you gave it has changed\. The form is empty\..*KEY = a credential that is no longer there/ : /^The credential you gave it has changed\. The form is empty\..*credentiala credential that is no longer there, in x-key as Key \{\}/);
     assert.equal(anew.tagged("input", "textarea").some(({ value }) => value === name), false);
     view.end?.();
@@ -1905,7 +1914,7 @@ test("what was handed back takes the place of no form that stands open: one that
   // A program's page holds to the same.
   const shell = { program: "shell", way: "terminal", revision: 7, command: "sh", keys: [], environment: [], folder: { scratch: {} }, sessions: [], ended: [] };
   const programs = await ground({ ...HELD, "schedule.list": { schedules: { schedules: [] } }, "feed.list": { feeds: { feeds: [] } }, "program.list": { programs: { programs: [shell, { ...shell, program: "other" }] } }, "program.inspect": ({ program }: Json) => ({ program: { ...shell, program } }) }, { op: "program.update", args: { program: "shell", seen: 7, command: "bash -l", keys: [], environment: [], folder: { scratch: {} } } });
-  const view = automation(programs.ground);
+  const view = programsPage(programs.ground);
   const made = await shown(view);
   made.tagged("button").filter(({ textContent }) => textContent === "Change").at(-1)?.click();
   for (let turn = 0; turn < 5; turn++) await settle();
@@ -1987,7 +1996,7 @@ test("a webhook that was handed back is filled in only while its function is the
 
 for (const [op, title, reads, args, answer, opens] of [
   ["toolserver.update", "Change search", "toolserver.inspect", { server: "search", seen: 3, at: { url: { url: "https://other.example/mcp" } } }, { server: { server: "search", revision: 3, at: { url: { url: MCP } } } }, (on: Ground) => settings(on, "servers")],
-  ["program.update", "Change shell", "program.inspect", { program: "shell", seen: 3, command: "bash -l", keys: [], environment: [], folder: { scratch: {} } }, { program: { program: "shell", way: "terminal", revision: 3, command: "sh", keys: [], environment: [], folder: { scratch: {} } } }, automation],
+  ["program.update", "Change shell", "program.inspect", { program: "shell", seen: 3, command: "bash -l", keys: [], environment: [], folder: { scratch: {} } }, { program: { program: "shell", way: "terminal", revision: 3, command: "sh", keys: [], environment: [], folder: { scratch: {} } } }, programsPage],
   ["webhook.create", "New webhook", "thread.list", { title: "Pushes", signed_with: fixtureId("ent", 1), sent: { header: "x-sig", delivery: "x-id" }, starts: { thread: { thread: THREAD, note: "Look at it" } } }, HELD["thread.list"], automation],
 ] as const) {
   test(`letting go of a call of ${op}, or leaving its page, ends an opening that still reads: nothing opens after, and only whoever left finds it there again`, async () => {
@@ -2308,9 +2317,9 @@ test("what a feed returned is shown as it is, nothing and a thing that has nothi
 
 test("a terminal that ended, or that nothing comes of any more, takes no typing", async () => {
   const { ground: on, kernel } = await ground({ "program.session": { opened: { session: "s1" } } });
-  const view = automation(on);
+  const view = programsPage(on);
   const made = await shown(view);
-  made.button("Open a terminal").click();
+  made.button("Open terminal").click();
   await settle();
   const terminal = made.classed("terminal")[0] as Page;
   const typed = terminal.tagged("input")[0] as Page;
@@ -2345,9 +2354,9 @@ test("what a program said last stays where it ended while nothing was read of it
     [(on: Page, kernel: FakeKernel) => (kernel.stops("program.output", "ended"), on.button("Try again").click()), "It ended with status 2."],
   ] as [(on: Page, kernel: FakeKernel) => void, string][]) {
     const { ground: on, kernel } = await ground({ "program.session": { opened: { session: "s1" } } });
-    const view = automation(on);
+    const view = programsPage(on);
     const made = await shown(view);
-    made.button("Open a terminal").click();
+    made.button("Open terminal").click();
     await settle();
     const terminal = made.classed("terminal")[0] as Page;
     kernel.says("program.output", { base64: said }, 1);
@@ -2361,9 +2370,9 @@ test("what a program said last stays where it ended while nothing was read of it
 
 test("a terminal draws what its program writes once a frame, however many pieces that comes in, and keeps the last of it", async (t) => {
   const { ground: on, kernel } = await ground({ "program.session": { opened: { session: "s1" } } });
-  const view = automation(on);
+  const view = programsPage(on);
   const made = await shown(view);
-  made.button("Open a terminal").click();
+  made.button("Open terminal").click();
   await settle();
   const log = made.classed("terminal")[0]?.classed("log")[0] as Page;
   const frames: (() => void)[] = [];
@@ -2407,9 +2416,9 @@ test("whoever scrolls up in a terminal is left where they read, and follows its 
   let now = 1_000;
   t.mock.method(performance, "now", () => now);
   const { ground: on, kernel } = await ground({ "program.session": { opened: { session: "s1" } } });
-  const view = automation(on);
+  const view = programsPage(on);
   const made = await shown(view);
-  made.button("Open a terminal").click();
+  made.button("Open terminal").click();
   await settle();
   const log = made.classed("terminal")[0]?.classed("log")[0] as Page;
   const back = made.classed("to-end")[0] as Page;
@@ -2493,12 +2502,14 @@ test("whoever scrolls up in a terminal is left where they read, and follows its 
 });
 
 const KEYS = "Provider keys, which the program never sees";
+/** What a program answers that is asked how it stands. */
+const stood = (is: Json) => ({ program }: Json): Json => ({ status: { program, revision: 3, installs: is.is === "missing", updates: is.is !== "missing", ...is } });
 /** The page of programs over one that `is` so, which is the one there is. */
 async function programming(is: () => Json = () => ({}), folder: Json = { scratch: {} }) {
   const program = { program: "shell", way: "brain", command: "bash", revision: 3, folder, environment: [], keys: [], sessions: [], ended: [] };
   // Nothing else there is can be changed.
-  const { ground: on, kernel } = await ground({ "schedule.list": { schedules: { schedules: [] } }, "feed.list": { feeds: { feeds: [] } }, "program.list": { programs: { programs: [program] } }, "program.inspect": async () => ({ program: { program: "shell", way: "brain", revision: 7, ...(await is()) } }), "program.create": { created: { program: "p", revision: 1 } }, "program.update": { updated: { program: "shell", revision: 8 } } });
-  const view = automation(on);
+  const { ground: on, kernel } = await ground({ "schedule.list": { schedules: { schedules: [] } }, "feed.list": { feeds: { feeds: [] } }, "program.list": { programs: { programs: [program] } }, "program.inspect": async () => ({ program: { program: "shell", way: "brain", revision: 7, ...(await is()) } }), "program.create": { created: { program: "p", revision: 1 } }, "program.update": { updated: { program: "shell", revision: 8 } }, "program.status": stood({ is: "available", account: { is: "signed_in" } }) });
+  const view = programsPage(on);
   return { made: await shown(view), kernel, end: () => view.end?.() };
 }
 
@@ -2523,7 +2534,7 @@ const vault = (entries: Json[], to: Record<string, Json> = {}) => ({ entry }: Js
 };
 /** A program for thinking that is being added, with `command`. */
 const thinks = async (made: Page, command: string): Promise<Page> => {
-  const adding = form(made, "Add this program");
+  const adding = form(made, OWN);
   chooses(adding, "Can connect to", "all");
   await sets(adding, "Used as", "brain");
   await sets(adding, "Command", command);
@@ -2553,7 +2564,7 @@ async function bounded(refused: Json[], more: Json = {}, other?: Json) {
     "program.refusals": () => ({ refusals: { revision: held.program.revision, refusals: held.refused } }),
     "program.update": { updated: { program: "shell", revision: 4 } },
   });
-  const view = automation(on);
+  const view = programsPage(on);
   const made = await shown(view);
   return { made, kernel, held, terminal: made.classed("terminal")[0] as Page, end: () => view.end?.() };
 }
@@ -2718,7 +2729,7 @@ test("what a program was refused at its end is read though it ended at once, and
     const { made, kernel, held, terminal, end } = await bounded([], { sessions: [] });
     // No list says the session: it was over by the time one was read.
     kernel.answers["program.session"] = { opened: { session: "s7", revision: 3 } };
-    made.button("Open a terminal").click();
+    made.button("Open terminal").click();
     await turns();
     if (isHidden) Object.assign(document, { visibilityState: "hidden" });
     held.refused = [CRATES];
@@ -2799,7 +2810,7 @@ test("a terminal that was opened of a program that is another by now asks nothin
   for (const hosts of [["a.example"], undefined]) {
     const { made, kernel, end } = await bounded([CRATES], { sessions: [], hosts });
     kernel.answers["program.session"] = { opened: { session: "s7" } };
-    made.button("Open a terminal").click();
+    made.button("Open terminal").click();
     await turns();
     at.mock.timers.tick(20_000);
     await turns();
@@ -2858,7 +2869,7 @@ test("a program's key is chosen of those that go to its provider, or to the addr
   const [first, second] = (await rowsOf(adding, KEYS, "Add a key", [{ Provider: "anthropic", Credential: "“claude”, sent to api.anthropic.com" }, { Provider: "openai", "Its address": "https://gateway.example/v1", Credential: "“gateway”, sent to *.example" }])) as [Page, Page];
   assert.deepEqual(offeredIn(first, "Credential"), ["Choose one", "“claude”, sent to api.anthropic.com"]);
   assert.deepEqual(offeredIn(second, "Credential"), ["Choose one", "“gateway”, sent to *.example"]);
-  await fill(made, "Add this program", { Called: "claude", "Folder size in megabytes, or 0 for none": "50" });
+  await fill(made, OWN, { Called: "claude", "Folder size in megabytes, or 0 for none": "50" });
   assert.deepEqual(kernel.asked("program.create")[0]?.keys, [
     { provider: "anthropic", entry: fixtureId("ent", 1), url: "https://api.anthropic.com" },
     { provider: "openai", entry: fixtureId("ent", 3), url: "https://gateway.example/v1" },
@@ -2870,7 +2881,7 @@ test("a program's key is chosen of those that go to its provider, or to the addr
 test("a key is offered for the providers that the program's driver asks, and for none where it takes none", async () => {
   const { made, kernel, end } = await programming();
   kernel.answers["vault.list"] = vault(VAULT);
-  const adding = form(made, "Add this program");
+  const adding = form(made, OWN);
   const adds = () => [adding.button("Add a key").disabled, adding.textContent.match(/Only a program your Aqua uses[^.]*\.|A key is given to[^.]*\.|cyfr-antigravity takes no key\./)?.[0]];
   // It is at its terminal until its person says otherwise.
   assert.deepEqual(adds(), [true, "Only a program your Aqua uses gets a provider’s key."]);
@@ -2886,12 +2897,12 @@ test("a key is offered for the providers that the program's driver asks, and for
     ["bash", "A key goes to a program whose command starts with one of these, and bash isn’t one: cyfr-claude-code, cyfr-codex, cyfr-opencode, cyfr-grok. Remove this key."],
   ] as const) {
     await sets(adding, "Command", command);
-    assert.deepEqual([wrongIn(row), await sendsOf(made, "Add this program"), partIn(row, "Provider").value], [says, says, "anthropic"]);
+    assert.deepEqual([wrongIn(row), await sendsOf(made, OWN), partIn(row, "Provider").value], [says, says, "anthropic"]);
   }
   await sets(adding, "Command", "cyfr-codex codex");
   await says(row, "Provider", "openai");
   assert.deepEqual([offeredIn(row, "Provider"), offeredIn(row, "Credential"), partIn(row, "Credential").value], [["openai"], ["Choose one", "“openai”, sent to api.openai.com"], ""]);
-  assert.match(await sendsOf(made, "Add this program"), /^Choose the credential for openai, or remove the key/);
+  assert.match(await sendsOf(made, OWN), /^Choose the credential for openai, or remove the key/);
   assert.deepEqual(kernel.asked("program.create"), []);
   end();
 });
@@ -2912,7 +2923,7 @@ test("a key that is not sent as its provider is asked is said to be, as it is ch
     await sets(adding, "Called", "codex");
     const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ "Its address": url, Credential: "“openai”, sent to api.openai.com" }])) as [Page];
     await turns();
-    const said = [wrongIn(row), await sendsOf(made, "Add this program")];
+    const said = [wrongIn(row), await sendsOf(made, OWN)];
     if (why) {
       for (const says of said) assert.match(says, why);
       assert.deepEqual(kernel.asked("program.create"), []);
@@ -2921,10 +2932,16 @@ test("a key that is not sent as its provider is asked is said to be, as it is ch
   }
 });
 
-/** The drivers Locus ships, each with the providers it asks with a key. */
-const DRIVERS = JSON.parse(readFileSync(new URL("../../../../apps/locus/keeper/internal/drivers/drivers.json", import.meta.url), "utf8")).drivers as { driver: string; keys: { providers: string[] } }[];
-test("the providers a key is offered for are those of the drivers Locus ships", () => {
-  assert.deepEqual(ASKS, Object.fromEntries(DRIVERS.map(({ driver, keys }) => [driver, keys.providers])));
+/** The drivers Locus ships. */
+const DRIVERS = JSON.parse(readFileSync(new URL("../../../../apps/locus/keeper/internal/drivers/drivers.json", import.meta.url), "utf8")).drivers as { driver: string; name: string; title: string; program: string; sign_in: string; keys: { providers: string[] } }[];
+test("the programs that CYFR knows are those of the drivers Locus ships, and the services it has a key for are those of its reagents", () => {
+  assert.deepEqual(KNOWN, DRIVERS.map(({ driver, name, title, program, sign_in, keys }) => ({ driver, name, title, command: `${driver} ${program}`, isFree: sign_in === "optional", asks: keys.providers })));
+  for (const { reagent, host, model } of SERVICES) {
+    const folder = new URL(`../../../../seed/entries/local/r/${reagent.split(".")[1]}/`, import.meta.url);
+    const [version = ""] = readdirSync(folder);
+    const { defaults, examples } = JSON.parse(readFileSync(new URL(`${version}/cyfr-manifest.json`, folder), "utf8"));
+    assert.deepEqual([new URL(defaults.base_url).hostname, examples["model:chat/chat@1.0.0#chat"][0].args.request.model], [host, model]);
+  }
 });
 
 test("where no credential fits, what is missing is said, and one that is stored then is there to be chosen", async () => {
@@ -2988,11 +3005,11 @@ test("a credential that was replaced under a form that stands is looked into as 
     // And one that is good no more is let through by nothing it was.
     kernel.answers["vault.list"] = vault(VAULT, GETS);
     await again();
-    assert.match(await sendsOf(made, "Add this program"), BY_GET);
+    assert.match(await sendsOf(made, OWN), BY_GET);
     assert.match(wrongIn(row), BY_GET);
     assert.deepEqual(kernel.asked("program.create"), []);
     kernel.answers["vault.list"] = vault(VAULT);
-    assert.equal(await sendsOf(made, "Add this program"), "");
+    assert.equal(await sendsOf(made, OWN), "");
     assert.equal(kernel.asked("program.create").length, 1);
     end();
   }
@@ -3007,7 +3024,7 @@ test("what is said under a key is of the credential as it is once the form is se
   await turns();
   assert.equal(wrongIn(row), "");
   kernel.answers["vault.list"] = vault(VAULT, { openai: { methods: ["GET"] } });
-  const says = await sendsOf(made, "Add this program");
+  const says = await sendsOf(made, OWN);
   assert.match(says, /^“openai” is sent with GET/);
   assert.deepEqual([wrongIn(row), kernel.asked("program.create")], [says, []]);
   end();
@@ -3022,7 +3039,7 @@ test("one that could not be looked into is said to be, and is its home's to judg
   const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ Credential: "“openai”, sent to api.openai.com" }])) as [Page];
   await turns();
   assert.match(row.textContent, /couldn’t be read\. Your CYFR checks it when you send this\./);
-  await sendsOf(made, "Add this program");
+  await sendsOf(made, OWN);
   assert.equal(kernel.asked("program.create").length, 1);
   end();
 });
@@ -3065,15 +3082,15 @@ test("a page that was left reads no credential any more", async () => {
 test("a variable is a text or a credential that code may see, and a bundle's says which of it", async () => {
   const { made, kernel, end } = await programming();
   kernel.answers["vault.list"] = vault([...VAULT, stored(10, "logins", { kind: "bundle", disclosable: true, placement: undefined })]);
-  const adding = form(made, "Add this program");
+  const adding = form(made, OWN);
   chooses(adding, "Can connect to", "all");
   await sets(adding, "Called", "shell");
   await sets(adding, "Command", "bash");
   const [row] = (await rowsOf(adding, "Environment", "Add a variable", [{ Variable: "TOKEN", Text: "typed first", "What it is": "A credential" }])) as [Page];
   // A credential that nobody chose is asked for, and no text is sent in its place.
-  assert.match(await sendsOf(made, "Add this program"), /^Choose the credential for TOKEN\./);
+  assert.match(await sendsOf(made, OWN), /^Choose the credential for TOKEN\./);
   await says(row, "Credential", "“passwords”");
-  assert.match(await sendsOf(made, "Add this program"), /^TOKEN is one secret of a bundle\. Choose which\./);
+  assert.match(await sendsOf(made, OWN), /^TOKEN is one secret of a bundle\. Choose which\./);
   // What was typed of one bundle is of that one alone.
   await says(row, "Which secret of the bundle", "db");
   await says(row, "Credential", "“logins”");
@@ -3082,7 +3099,7 @@ test("a variable is a text or a credential that code may see, and a bundle's say
   await says(row, "Credential", "“weather”, sent to api.weather.example");
   assert.throws(() => partIn(row, "Which secret of the bundle"));
   assert.deepEqual(kernel.asked("program.create"), []);
-  await sendsOf(made, "Add this program");
+  await sendsOf(made, OWN);
   assert.deepEqual(kernel.asked("program.create").at(-1)?.environment, [{ name: "TOKEN", is: { credential: { entry: fixtureId("ent", 7) } } }]);
   end();
 });
@@ -3128,9 +3145,9 @@ test("a credential that a program was given stays as its form is opened, also wh
 test("where a program may reach is chosen, and every public host is never what an empty field says", async () => {
   const { made, kernel, end } = await programming();
   const adds = async (which: "all" | "only" | "", names: string[] = []) => {
-    chooses(form(made, "Add this program"), "Can connect to", which, names);
-    await fill(made, "Add this program", { Called: "shell", Command: "bash" });
-    return form(made, "Add this program").classed("trouble")[0]?.textContent ?? "";
+    chooses(form(made, OWN), "Can connect to", which, names);
+    await fill(made, OWN, { Called: "shell", Command: "bash" });
+    return form(made, OWN).classed("trouble")[0]?.textContent ?? "";
   };
   assert.match(await adds(""), /^Can connect to is missing/);
   assert.match(await adds("only", [""]), /name at least one/);
@@ -3170,7 +3187,7 @@ test("a program is changed from how it is, and what was read of it goes back to 
   // A field of one line would lose the second.
   assert.equal(changing.tagged("textarea").at(-1)?.value, "two\nlines");
   chooses(changing, "Can connect to", "all");
-  changing.tagged("fieldset")[0]?.tagged("button").find(({ textContent }) => textContent === "Remove")?.click();
+  changing.tagged("fieldset").find((one) => one.tagged("legend")[0]?.textContent === "Environment")?.button("Remove").click();
   await fill(made, "Change shell", {});
   const { hosts: _, ...rest } = is;
   assert.deepEqual(kernel.asked("program.update").at(-1), { program: "shell", seen: 7, ...rest, environment: is.environment.slice(1) });
@@ -3183,7 +3200,7 @@ test("a provider's address is read without what was pasted around it, and a text
   const adding = await thinks(made, "cyfr-codex codex");
   await rowsOf(adding, "Environment", "Add a variable", [{ Variable: "TZ", Text: " UTC " }]);
   await rowsOf(adding, KEYS, "Add a key", [{ Provider: "openai", "Its address": " https://gateway.example/v1 ", Credential: "“gateway”, sent to *.example" }, { Provider: "openai", "Its address": " ", Credential: "“openai”, sent to api.openai.com" }]);
-  await fill(made, "Add this program", { Called: "codex" });
+  await fill(made, OWN, { Called: "codex" });
   await turns();
   const [asked] = kernel.asked("program.create") as Json[];
   assert.deepEqual(asked?.environment, [{ name: "TZ", is: { text: " UTC " } }]);
@@ -3195,40 +3212,176 @@ test("a program that can no longer be used says so, and is there to be removed",
   const unused = { program: "web", revision: 1, command: "run", folder: { scratch: {} }, environment: [], keys: [], hosts: [], sessions: [], ended: [] };
   // Nothing else there is can be changed.
   const { ground: on, kernel } = await ground({ "schedule.list": { schedules: { schedules: [] } }, "feed.list": { feeds: { feeds: [] } }, "program.list": { programs: { programs: [unused] } }, "program.delete": { deleted: { program: "web" } } });
-  const view = automation(on);
+  const view = programsPage(on);
   const made = await shown(view);
   assert.match(made.says, /Can no longer be used\. You can remove it\./);
-  for (const act of ["Open a terminal", "Change"]) assert.throws(() => made.button(act), act);
+  for (const act of ["Open terminal", "Change"]) assert.throws(() => made.button(act), act);
   await twice(made, "Remove this program");
   assert.deepEqual(kernel.asked("program.delete"), [{ program: "web" }]);
   view.end?.();
 });
 
+/** One of the programs that CYFR knows, as a person has it. */
+const knownOne = (more: Json = {}): Json => ({ program: "claude-code", way: "brain", command: "cyfr-claude-code claude", revision: 3, folder: { kept: { megabytes: 5120 } }, environment: [], keys: [], sessions: [], ended: [], ...more });
+/** What the row of a program says of how it stands, and its one button for what is next, where it has one. */
+const standsIn = (on: Page, title: string) => {
+  const row = rowOf(on, title);
+  return [row.classed("pill")[0]?.textContent, row.classed("next-step")[0]?.tagged("button")[0]?.textContent, row.classed("row-says")[0]?.textContent ?? ""];
+};
+/** The page of `programs`, each asked how it stands as `status` says. */
+async function standing(programs: Json[], status: unknown, more: Json = {}, administrator = false) {
+  const { ground: on, kernel, gone } = await ground({ "athanor.get": athanor(administrator), "program.list": () => ({ programs: { programs } }), "program.status": status, ...more });
+  const view = programsPage(on);
+  return { on, made: await shown(view), kernel, gone, view };
+}
+
+test("a row says how its program stands by its own word, and has what is next as its one button", async () => {
+  const ROWS: [is: Json, word: string, next?: string | undefined, says?: RegExp][] = [
+    [{ is: "missing" }, "Not installed", "Install"],
+    [{ is: "missing", installs: false }, "Not installed", undefined, /^It can’t be installed or updated from here\./],
+    [{ is: "blocked" }, "Can’t run", undefined, /^Empty its folder, then install it again\.$/],
+    [{ is: "outdated", version: "1.0.0" }, "Needs an update", "Update"],
+    [{ is: "unknown" }, "Can’t tell its version", "Refresh"],
+    [{ is: "available" }, "Not known yet", "Refresh"],
+    [{ is: "available", account: { is: "signed_out" } }, "Needs sign-in", "Sign in"],
+    [{ is: "available", account: { is: "signed_in" } }, "Ready"],
+    [{ is: "available", account: { is: "signed_in", plan: "Max" } }, "Ready · Max"],
+    [{ is: "available", account: { is: "key" } }, "Ready · your API key"],
+    [{ is: "available", account: { is: "unknown" } }, "Sign-in unconfirmed", "Sign in"],
+  ];
+  for (const [is, word, next, says = /^$/] of ROWS) {
+    const { made, kernel, view } = await standing([knownOne()], stood(is));
+    const [said, button, why] = standsIn(made, "Claude Code");
+    assert.deepEqual([said, button], [word, next], JSON.stringify(is));
+    assert.match(why ?? "", says);
+    assert.deepEqual(kernel.asked("program.status"), [{ program: "claude-code" }]);
+    view.end?.();
+  }
+  // One that did not answer says why, in its own words or its home's.
+  for (const [answer, says] of [[{ unanswered: { program: "claude-code", says: "no such option" } }, "It said: “no such option”"], [refusal("program_no_room", "There is no room to run it just now.", "unavailable"), "There is no room to run it just now."]] as const) {
+    const { made, view } = await standing([knownOne()], answer);
+    assert.deepEqual(standsIn(made, "Claude Code"), ["No answer", "Refresh", says]);
+    view.end?.();
+  }
+  // One whose models answer without a sign-in is ready where it cannot say that it has one.
+  const free = await standing([knownOne({ program: "opencode", command: "cyfr-opencode ~/.opencode/bin/opencode" })], stood({ is: "available", account: { is: "unknown" } }));
+  assert.deepEqual(standsIn(free.made, "OpenCode"), ["Ready", undefined, ""]);
+  free.view.end?.();
+});
+
+test("the program that an Aqua uses is asked first, one at a time, and one whose sign-in is not confirmed leads to asking that Aqua", async () => {
+  const waits: Json[] = [];
+  const { on, made, kernel, gone, view } = await standing(
+    [knownOne(), knownOne({ program: "openai-codex", command: "cyfr-codex codex" }), knownOne({ program: "antigravity", command: "cyfr-antigravity agy" })],
+    ({ program }: Json) => new Promise((resolve) => waits.push({ program, says: (is: Json) => resolve(stood(is)({ program })) })),
+    { "crew.inspect": { crew: { crew: { name: "aqua", revision: 1, retired: false, release: { revision: 1 }, brain: { program: { name: "antigravity" } } } } } },
+  );
+  const turn = async (is: Json) => {
+    waits.at(-1)?.says(is);
+    for (let turn = 0; turn < 5; turn++) await settle();
+  };
+  assert.deepEqual(waits.map(({ program }) => program), ["antigravity"]);
+  assert.deepEqual(["Claude Code", "OpenAI Codex", "Antigravity"].map((title) => standsIn(made, title)[0]), ["Checking…", "Checking…", "Checking…"]);
+  await turn({ is: "available", account: { is: "unknown" } });
+  assert.deepEqual(standsIn(made, "Antigravity"), ["Sign-in unconfirmed", "Ask Aqua", ""]);
+  rowOf(made, "Antigravity").button("Ask Aqua").click();
+  assert.deepEqual(gone, [{ page: "thread" }]);
+  assert.deepEqual(waits.map(({ program }) => program), ["antigravity", "claude-code"]);
+  await turn({ is: "available", account: { is: "signed_in" } });
+  await turn({ is: "missing" });
+  assert.deepEqual(["Claude Code", "OpenAI Codex"].map((title) => standsIn(made, title)[0]), ["Ready", "Not installed"]);
+  view.end?.();
+  // What they said is kept: whoever comes back to the page starts none of them.
+  const again = programsPage(on);
+  const back = await shown(again);
+  assert.deepEqual([["Claude Code", "OpenAI Codex", "Antigravity"].map((title) => standsIn(back, title)[0]), kernel.asked("program.status").length], [["Ready", "Not installed", "Sign-in unconfirmed"], 3]);
+  again.end?.();
+});
+
+test("an installation that goes on is the home's to say: whoever comes back finds it, begins no second one, and is told once it is done", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let is: Json = { is: "installing", version: "2.1.357" };
+  const { made, kernel, view } = await standing([knownOne()], (args: Json) => stood(is)(args));
+  assert.deepEqual(standsIn(made, "Claude Code"), ["Installing…", undefined, ""]);
+  // It is asked about again and again, and shown as it goes on meanwhile.
+  t.mock.timers.tick(3_000);
+  assert.equal(standsIn(made, "Claude Code")[0], "Installing…");
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.equal(kernel.asked("program.status").length, 2);
+  is = { is: "available", version: "2.1.358", account: { is: "signed_out" } };
+  t.mock.timers.tick(3_000);
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.deepEqual(standsIn(made, "Claude Code"), ["Needs sign-in", "Sign in", ""]);
+  t.mock.timers.tick(60_000);
+  await settle();
+  assert.equal(kernel.asked("program.status").length, 3);
+  // One that was begun elsewhere just before is no failure of this press: how it stands is asked.
+  is = { is: "missing" };
+  made.button("Refresh").click();
+  for (let turn = 0; turn < 8; turn++) await settle();
+  kernel.answers["program.install"] = refusal("program_being_installed", "It is being installed already.", "conflict");
+  is = { is: "installing" };
+  made.classed("next-step")[0]?.button("Install").click();
+  for (let turn = 0; turn < 8; turn++) await settle();
+  // What was pressed stays where it was, and takes no second press.
+  assert.deepEqual([standsIn(made, "Claude Code"), made.classed("next-step")[0]?.button("Install").disabled], [["Installing…", "Install", ""], true]);
+  view.end?.();
+  // Nobody asks for a page that is left.
+  const before = kernel.asked("program.status").length;
+  t.mock.timers.tick(60_000);
+  await settle();
+  assert.equal(kernel.asked("program.status").length, before);
+});
+
+test("where nothing runs programs the page says so once, at its top, and not in each row", async () => {
+  const nowhere = refusal("locus_unavailable", "Nothing can run just now.", "unavailable");
+  for (const [administrator, tells] of [[true, "run cyfr status on its server"], [false, "tell an administrator"]] as const) {
+    const { made, kernel, view } = await standing([knownOne(), knownOne({ program: "openai-codex", command: "cyfr-codex codex" })], nowhere, {}, administrator);
+    const said = () => made.classed("handed").map(({ textContent }) => textContent).filter(Boolean);
+    assert.deepEqual(said(), [`This CYFR can’t run programs right now. Try again in a few minutes. If that doesn’t help, ${tells}.Refresh`]);
+    // The one that was asked spoke for the others, and no row says anything of itself.
+    assert.equal(kernel.asked("program.status").length, 1);
+    assert.deepEqual(["Claude Code", "OpenAI Codex"].map((title) => standsIn(made, title)), [[undefined, undefined, ""], [undefined, undefined, ""]]);
+    kernel.answers["program.status"] = stood({ is: "available", account: { is: "signed_in" } });
+    made.classed("handed").find(({ textContent }) => textContent)?.button("Refresh").click();
+    for (let turn = 0; turn < 12; turn++) await settle();
+    assert.deepEqual([said(), ["Claude Code", "OpenAI Codex"].map((title) => standsIn(made, title)[0])], [[], ["Ready", "Ready"]]);
+    view.end?.();
+  }
+});
+
 test("a program for thinking is installed from its row, and what came of it is said", async () => {
   const { made, kernel, end } = await programming(undefined, { kept: { megabytes: 64 } });
+  kernel.answers["program.status"] = stood({ is: "missing" });
+  const refresh = async () => {
+    made.button("Refresh").click();
+    for (let turn = 0; turn < 8; turn++) await settle();
+  };
+  await refresh();
   const install = async (answer: unknown) => {
     kernel.answers["program.install"] = answer;
-    made.button("Install or update").click();
-    for (let turn = 0; turn < 5; turn++) await settle();
-    return ["feedback", "trouble"].map((name) => made.classed(name).map(({ textContent }) => textContent).join(""));
+    (made.classed("next-step")[0] as Page).tagged("button")[0]?.click();
+    for (let turn = 0; turn < 8; turn++) await settle();
+    return made.classed("row-says")[0]?.textContent;
   };
-  assert.deepEqual(await install({ done: { program: "shell", did: "installed", version: "1.3.0" } }), ["Installed: 1.3.0.", ""]);
+  assert.match((await install({ not_done: { program: "shell", why: "failed", says: "Failed to fetch package information" } })) ?? "", /^Check that it can connect to its maker’s hosts .* then try again\. It said: “Failed to fetch package information”$/);
   assert.deepEqual(kernel.asked("program.install"), [{ program: "shell", seen: 3 }]);
-  const [, why] = await install({ not_done: { program: "shell", why: "failed", says: "Failed to fetch package information" } });
-  assert.match(why ?? "", /^The install or update failed\. .* then try again\. It said: “Failed to fetch package information”$/);
-  // What failed may have left another version.
-  const [, left] = await install({ not_done: { program: "shell", why: "failed", says: "Its updater didn’t finish.", version: "2.1.337" } });
-  assert.match(left ?? "", /^The install or update failed\. .* Version 2\.1\.337 is installed\. It said: “Its updater didn’t finish\.”$/);
+  assert.deepEqual([standsIn(made, "shell")[0], standsIn(made, "shell")[1]], ["Install failed", "Install again"]);
   // Its last word ends no sentence of the page's, and is said whole.
-  const [, ends] = await install({ not_done: { program: "shell", why: "failed", says: ENDS } });
+  const ends = await install({ not_done: { program: "shell", why: "failed", says: ENDS } });
   assert.ok(ends?.endsWith(` It said: ${SAID}`), ends);
   const long = "no room left on the disk; ".repeat(39).trim();
-  assert.ok((await install({ not_done: { program: "shell", why: "failed", says: long } }))[1]?.endsWith(` It said: “${long}”`));
+  assert.ok((await install({ not_done: { program: "shell", why: "failed", says: long } }))?.endsWith(` It said: “${long}”`));
+  // Once it is done the program says by itself how it stands.
+  kernel.answers["program.status"] = stood({ is: "available", version: "1.3.0", account: { is: "signed_out" } });
+  assert.equal(await install({ done: { program: "shell", did: "installed", version: "1.3.0" } }), "");
+  assert.deepEqual(standsIn(made, "shell"), ["Needs sign-in", "Sign in", ""]);
+  assert.match(rowOf(made, "shell").textContent, /Version 1\.3\.0/);
   // It is signed in to by its maker's own way, and has a terminal beside that.
   kernel.answers["program.session"] = { opened: { session: "s1" } };
-  for (const label of ["Sign in", "Open a terminal"]) {
+  for (const label of ["Sign in", "Open terminal"]) {
     made.button(label).click();
-    await settle();
+    for (let turn = 0; turn < 5; turn++) await settle();
   }
   assert.deepEqual(kernel.asked("program.session").map(({ act }: Json) => act.open), [{ columns: 100, rows: 30, sign_in: 3 }, { columns: 100, rows: 30 }]);
   end();
@@ -3236,9 +3389,9 @@ test("a program for thinking is installed from its row, and what came of it is s
 
 test("a program for thinking that keeps no folder is not installed, and says why", async () => {
   const { made, end } = await programming();
-  for (const label of ["Install or update", "Sign in"]) assert.throws(() => made.button(label));
-  assert.match(made.says, /It keeps no folder, so nothing can be installed and no sign-in is kept\./);
-  assert.ok(made.button("Open a terminal"));
+  for (const label of ["Install", "Update", "Sign in"]) assert.throws(() => made.button(label));
+  assert.deepEqual(standsIn(made, "shell"), ["Keeps no folder", undefined, "Nothing can be installed and no sign-in is kept. Press Change to give it a folder."]);
+  assert.ok(made.button("Open terminal"));
   end();
 });
 
@@ -3246,7 +3399,7 @@ const [FOLDER, ANOTHER] = ["fld_00112233445566778899aabbccddeeff", "fld_01234567
 test("the folder a program keeps is looked at and emptied from its row", async () => {
   const program = (name: string, folder: object) => ({ program: name, way: "terminal", command: "bash", revision: 1, folder, environment: [], keys: [], sessions: [], ended: [] });
   const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program("bare", { scratch: {} }), program("shell", { kept: { megabytes: 64 } })] } }, "program.folder": { folder: { program: "shell", folder: FOLDER, megabytes: 64, bytes: 66_000_000 } }, "program.empty": { emptied: { program: "shell" } } });
-  const view = automation(on);
+  const view = programsPage(on);
   const made = await shown(view);
   assert.equal(made.tagged("button").filter((it) => it.textContent === "Its folder").length, 1);
   const panel = () => made.classed("terminal")[0]?.tagged("p")[0]?.textContent;
@@ -3282,7 +3435,7 @@ test("a folder that is emptied late takes no terminal that is typed at meanwhile
     "program.folder": { folder: { program: "shell", folder: FOLDER, megabytes: 64 } },
     "program.empty": () => new Promise((resolve) => void (empties = () => resolve({ emptied: { program: "shell" } }))),
   });
-  const view = automation(on);
+  const view = programsPage(on);
   const made = await shown(view);
   const below = () => made.classed("terminal")[0] as Page;
   const asks = async () => {
@@ -3316,12 +3469,12 @@ test("a folder that is emptied says so where it is shown, also after a terminal 
       "program.session": refusal(reason, "It can’t run now."),
       "program.empty": { emptied: { program: "shell" } },
     });
-    const view = automation(on);
+    const view = programsPage(on);
     const made = await shown(view);
     const panel = () => made.classed("terminal")[0]?.tagged("p")[0]?.textContent;
     made.button("Its folder").click();
     await settle();
-    made.button("Open a terminal").click();
+    made.button("Open terminal").click();
     await settle();
     // Nothing that is still to come of the folder that was: it is gone at once, and its button with it.
     let looks = (_: unknown) => {};
@@ -3365,7 +3518,7 @@ test("of several readings of a folder the last one is what is said of it, whoeve
     "program.folder": ({ program }: Json) => new Promise((resolve) => void looks.push({ program, answers: async (folder, holds) => (resolve({ folder: { program, folder, megabytes: 64, bytes: holds * 2 ** 20 } }), settle()) })),
     "program.empty": () => new Promise((resolve) => void (empties = async () => (resolve({ emptied: { program: "shell" } }), settle()))),
   });
-  const view = automation(on);
+  const view = programsPage(on);
   const made = await shown(view);
   const below = () => made.classed("terminal")[0] as Page;
   const says = () => [below().tagged("h3")[0]?.textContent, below().tagged("p")[0]?.textContent];
@@ -3412,7 +3565,7 @@ test("of several readings of a folder the last one is what is said of it, whoeve
 test("what runs of a program at no terminal is ended from its row, and what a tool said as it crashed is shown", async () => {
   const program = { program: "tools", way: "mcp", command: "serve", revision: 1, folder: { scratch: {} }, environment: [], keys: [], sessions: [{ session: "s1", way: "mcp", state: "open", opened_at: 1 }, { session: "s2", way: "terminal", state: "open", opened_at: 1 }], ended: [{ session: "s0", opened_at: 1, reason: "It ended with status 1." }] };
   const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program] } }, "program.session": { done: { session: "s1" } }, "program.errors": { said: { program: "tools", at: 1, text: "boom: no such file" } } });
-  const view = automation(on);
+  const view = programsPage(on);
   const made = await shown(view);
   await twice(made, `End the one opened ${when(1)} (1 of 2)`);
   assert.deepEqual(kernel.asked("program.session"), [{ program: "tools", act: { close: { session: "s1" } } }]);
@@ -3433,33 +3586,33 @@ test("what runs of a program at no terminal is ended from its row, and what a to
 test("a terminal that takes a while to open says so at once, and is opened once however often it is pressed", async () => {
   const program = { program: "shell", way: "brain", command: "sh", revision: 3, folder: { kept: { megabytes: 64 } }, environment: [], keys: [], sessions: [], ended: [] };
   let opens!: (answer: unknown) => void;
-  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program] } }, "program.session": () => new Promise((resolve) => (opens = resolve)) });
-  const view = automation(on);
+  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program] } }, "program.status": stood({ is: "available", account: { is: "signed_out" } }), "program.session": () => new Promise((resolve) => (opens = resolve)) });
+  const view = programsPage(on);
   const made = await shown(view);
   const says = (what = "Opening a terminal") => made.tagged("p").some(({ textContent }) => textContent === `${what}. The first one takes a few seconds.`);
   const isOff = (label: string) => made.button(label).disabled;
-  const pressed = made.button("Open a terminal");
+  const pressed = made.button("Open terminal");
   assert.equal(says(), false);
   pressed.click();
   assert.deepEqual([says(), pressed.disabled, pressed.textContent], [true, true, "Opening…"]);
   pressed.click();
   // Its row is read again meanwhile, and opens none beside it.
   await settle();
-  assert.deepEqual([says(), isOff("Opening…"), isOff("Sign in")], [true, true, true]);
+  assert.deepEqual([says(), isOff("Opening…")], [true, true]);
   made.button("Opening…").click();
   made.button("Sign in").click();
   assert.equal(kernel.asked("program.session").length, 1);
   opens({ opened: { session: "s1" } });
   for (let turn = 0; turn < 3; turn++) await settle();
-  assert.deepEqual([says(), isOff("Open a terminal"), isOff("Sign in")], [false, false, false]);
+  assert.deepEqual([says(), isOff("Open terminal")], [false, false]);
   assert.ok(kernel.reading.has("program.output"));
 
   // One that does not open is asked for again.
-  made.button("Open a terminal").click();
+  made.button("Open terminal").click();
   await settle();
   opens(Promise.reject(new Error("It can’t run now.")));
   for (let turn = 0; turn < 3; turn++) await settle();
-  assert.deepEqual([says(), isOff("Open a terminal")], [false, false]);
+  assert.deepEqual([says(), isOff("Open terminal")], [false, false]);
   made.button("Sign in").click();
   assert.deepEqual([says(), says("Opening a terminal to sign in at")], [false, true]);
   view.end?.();
@@ -3468,9 +3621,9 @@ test("a terminal that takes a while to open says so at once, and is opened once 
 test("a terminal that opens once its page was left is read by nobody", async () => {
   let opens!: (answer: unknown) => void;
   const { ground: on, kernel } = await ground({ "program.session": () => new Promise((resolve) => (opens = resolve)) });
-  const view = automation(on);
+  const view = programsPage(on);
   const made = await shown(view);
-  made.button("Open a terminal").click();
+  made.button("Open terminal").click();
   await settle();
   view.end?.();
   opens({ opened: { session: "s1" } });
@@ -3483,7 +3636,7 @@ test("what is answered late of one program leaves alone what is looked at since"
   let answers = (_: unknown) => {};
   const later = () => new Promise((resolve) => void (answers = resolve));
   const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program, { ...program, program: "shell", way: "terminal", sessions: [], ended: [] }] } }, "program.session": later, "program.errors": later });
-  const view = automation(on);
+  const view = programsPage(on);
   const made = await shown(view);
   const says = () => made.classed("terminal")[0]?.classed("log")[0]?.getAttribute("aria-label");
   made.button(`${WATCH} (1 of 2)`).click();
@@ -3494,7 +3647,7 @@ test("what is answered late of one program leaves alone what is looked at since"
   assert.equal(says(), "What tools writes");
   assert.ok(kernel.reading.has("program.output"));
   // One that opens late is watched by whoever still wants to.
-  made.button("Open a terminal").click();
+  made.button("Open terminal").click();
   const opens = answers;
   made.button("Its last errors").click();
   answers({ unshown: { program: "tools", at: 1 } });
@@ -3547,9 +3700,9 @@ test("a second press counts on the button that was pressed first, and on no othe
 
 test("a program's terminal is typed to and watched, and what moves its cursor is not shown", async () => {
   const { ground: on, kernel } = await ground({ "program.session": ({ act }: Json) => ("open" in act ? { opened: { session: "s1" } } : { done: { session: "s1" } }) });
-  const view = automation(on);
+  const view = programsPage(on);
   const made = await shown(view);
-  made.button("Open a terminal").click();
+  made.button("Open terminal").click();
   await settle();
   const base64 = (text: string) => Buffer.from(text).toString("base64");
   // Its bytes come in pieces, which part a letter and what moves the cursor alike.
@@ -6987,7 +7140,7 @@ test("what is shown of a server and of its tools is read anew where it stands", 
   Object.assign(stands, { state: "failing", reason: "program" });
   assert.equal(says().pill, "Connected");
   assert.equal(await comes(), "Failing");
-  assert.match(says().notice ?? "", /Its program didn’t start, stopped, or gave no answer\. See how it ended under Automation/);
+  assert.match(says().notice ?? "", /Its program didn’t start, stopped, or gave no answer\. See how it ended under Programs/);
   Object.assign(stands, { state: "connected", reason: undefined });
   assert.equal(await comes(), "Connected");
   assert.equal(says().retry, false);

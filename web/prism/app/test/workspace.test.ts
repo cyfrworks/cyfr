@@ -270,7 +270,7 @@ const asks = (on: Awaited<ReturnType<typeof opened>>, from = 0) => new Set(on.po
 const LOST = "This page may be out of date. Open it again to see it as it is now.";
 
 test("once the home is back that was out of reach, or began again, every page reads anew all it had read, and where something was typed or pressed it keeps that and reads its lists", async () => {
-  const pages = ["entries", "automation", "files", "settings.appearance", "settings.credentials", "settings.shares", "settings.chats", "settings.devices", "settings.aqua", "settings.servers", "settings.registries", "settings.usage", "settings.people", "settings.home"];
+  const pages = ["entries", "automation", "files", "settings.appearance", "settings.credentials", "settings.shares", "settings.chats", "settings.devices", "settings.aqua", "settings.programs", "settings.servers", "settings.registries", "settings.usage", "settings.people", "settings.home"];
   /** Those that show more of the home than they list, and say so where they are not read anew whole. */
   const shows = ["settings.appearance", "settings.registries", "settings.usage", "settings.home"];
   for (const page of pages) {
@@ -456,7 +456,7 @@ test("a call that is handed back while its page is open is said there in place: 
   const line = (body: Page) => body.classed("page")[0]?.classed("handed").find((made) => !made.hidden)?.textContent;
   const SAID = "Your change to Pushes wasn’t made: Your CYFR is busy.Open it againDiscard";
   const types = (body: Page): Page => {
-    const typed = body.classed("page")[0]?.tagged("details").find((made) => made.tagged("summary")[0]?.textContent === "Add this program")?.tagged("input")[0] as Page;
+    const typed = body.classed("page")[0]?.tagged("details").find((made) => made.tagged("summary")[0]?.textContent === "New feed")?.tagged("input")[0] as Page;
     typed.value = "my-draft";
     typed.dispatch("input");
     return typed;

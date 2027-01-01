@@ -28,11 +28,12 @@ import { KEYRING_LOCKED } from "../../shared/src/names.ts";
 import { tile } from "../../shared/src/tile.ts";
 
 const AUTOMATION: [place: Place, called: string] = [{ page: "automation" }, "Automation"];
+const PROGRAMS: [place: Place, called: string] = [{ page: "settings", section: "programs" }, "Settings, Programs"];
 const SERVERS: [place: Place, called: string] = [{ page: "settings", section: "servers" }, "Settings, Tool servers"];
 /** Where the form is that each call is sent from which a home may refuse once it was signed for, and what that page is called. */
 const FORMS: Record<string, [place: Place, called: string]> = {
-  "program.create": AUTOMATION,
-  "program.update": AUTOMATION,
+  "program.create": PROGRAMS,
+  "program.update": PROGRAMS,
   "webhook.create": AUTOMATION,
   "toolserver.create": SERVERS,
   "toolserver.update": SERVERS,

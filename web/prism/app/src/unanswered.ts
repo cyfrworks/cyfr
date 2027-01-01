@@ -24,7 +24,7 @@ interface Told {
 const KEPT = (who: string) => `Your message is in the thread. ${who} doesn’t have a key it can use for this model.`;
 
 const THE_CREW: Way = ["Open Your Aqua", { page: "settings", section: "aqua" }];
-const PROGRAMS: Way = ["Open your programs", { page: "automation" }];
+const PROGRAMS: Way = ["Open Programs", { page: "settings", section: "programs" }];
 
 const UNANSWERED: Record<Unanswered, Told> = {
   key_missing: { says: (who) => `${KEPT(who)} Add one from the model’s provider, then ask again.`, guest: (who) => `${KEPT(who)} Add your own key, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.`, way: ["Add a credential", "credential"] },

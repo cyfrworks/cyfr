@@ -2,15 +2,13 @@
 // Copyright 2026 CYFR Works Inc.
 
 // What runs for a person while they do something else: their runs, what
-// starts them and when, what is kept fresh for their pages, and the
-// programs they added.
+// starts them and when, and what is kept fresh for their pages.
 
 import { type View, button, el } from "./dom.ts";
 import type { CameTo, Feed, Value } from "./gen/feed.ts";
 import type { Reagent, Starts } from "./gen/schedule.ts";
 import type { WebhookCreateArgs } from "./gen/webhook.ts";
 import { Choices, type Field, type Ground, type Listing, Missing, Page, Rows, facts, metadata, part, pill, row, security, statePill, suspended, when } from "./parts.ts";
-import { programs } from "./programs.ts";
 import { reading } from "./reading.ts";
 import { runs } from "./runs.ts";
 import { credentialChoices, listed } from "./settings/credentials.ts";
@@ -286,7 +284,6 @@ export function automation(ground: Ground): View {
       part("Schedules", schedules.element, changing.element),
       part("Feeds", feeds.element, refreshing.element, values, results.element, feed),
       part("Webhooks", webhooks.element, receiver),
-      programs(ground, page, ends),
     ),
   );
   return {

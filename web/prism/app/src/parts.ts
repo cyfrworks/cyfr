@@ -81,6 +81,8 @@ export interface Field {
   optional?: boolean;
   /** It names the thing that the form writes. */
   names?: true;
+  /** Few need it: it is folded away under *Advanced*, unless something stands there. */
+  advanced?: "folded" | "open";
   /** What it does, for whoever does not know the word. */
   about?: string;
   /** What such a thing looks like. */
@@ -560,6 +562,8 @@ export class Page implements View {
         for (const { field, label, read, wants } of made) {
           const value = read();
           const wanted = wants?.();
+          // What is said of it is of something that is in sight.
+          if (field.advanced) more.open ||= wanted !== undefined || (value === undefined && !field.optional);
           if (wanted !== undefined) throw new Missing(wanted);
           if (value === undefined && !field.optional) throw new Missing(`${label} is missing or can’t be read.`);
           if (value !== undefined) filled[field.name] = value;
@@ -630,10 +634,13 @@ export class Page implements View {
       itself.cancelled?.();
     };
     // No form element: a sandboxed page submits none.
-    const filling = el("div", { class: "filling" }, ...made.map(({ field, label, element }) => {
+    const shows = ({ field, label, element }: (typeof made)[number]) => {
       const about = field.about !== undefined && el("small", {}, field.about);
       return field.make ? el("fieldset", {}, el("legend", {}, label), about, element) : el("label", {}, el("span", {}, label), about, element);
-    }));
+    };
+    const [few, most] = [true, false].map((isFew) => made.filter(({ field }) => (field.advanced !== undefined) === isFew)) as [typeof made, typeof made];
+    const more = el("details", { class: "advanced", ...(few.some(({ field }) => field.advanced === "open") && { open: "" }) }, el("summary", {}, "Advanced"), ...few.map(shows));
+    const filling = el("div", { class: "filling" }, ...most.map(shows), few.length > 0 && more);
     const folded = el(
       "details",
       { class: "form" },
