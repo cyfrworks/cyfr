@@ -343,7 +343,7 @@ fn a_way_by_a_link_says_nothing_of_it() {
     for case in vectors("device").cases("messages") {
         if let Some(link) = case["message"]["link"].as_str() {
             let read = FromHome::read(&value(&case["message"])).unwrap();
-            assert!(!format!("{read:?}").contains(&link[20..]), "{read:?}");
+            assert!(!format!("{read:?}").contains(&link[20..]), "{case}");
         }
     }
 }

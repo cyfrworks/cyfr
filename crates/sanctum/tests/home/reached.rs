@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use prima::device::came::READS;
-use prima::device::whose::{MOST_MS, NotIts, Question};
+use prima::device::whose::{MOST_MS, NONCE_BYTES, NotIts, Question};
 use prima::device::wire::{Admission, Ways};
 use prima::identity::grammar::Home as Address;
 use prima::link::PeerKey;
@@ -17,7 +17,7 @@ use sanctum::ops::{
     DoorDeny, DoorExpect, DoorHandlers, InvitationCreate, InvitationHandlers, PairingExpect,
     PairingHandlers, PairingWaiting, SettingsHandlers, SettingsWays,
 };
-use sanctum::testing::{carol, home_key, is_shown, linked, vouched};
+use sanctum::testing::{carol, home_key, is_shown, linked, nonce, vouched};
 use sanctum::{ANSWERS_WITHIN, Greeted, Knock, Moved, Opened, Reach};
 
 use super::door::{invites, takes_back};
@@ -43,8 +43,8 @@ macro_rules! call {
 const HOUR_MS: u64 = 60 * 60 * 1_000;
 
 /// A device's question at `home`, through the installation `by` or none.
-fn question(home: &str, by: Option<PeerKey>, word: u8) -> Question {
-    Question::new(Address::parse(home).unwrap(), by, [word; 32], READS).unwrap()
+fn question(home: &str, by: Option<PeerKey>, nonce: [u8; NONCE_BYTES]) -> Question {
+    Question::new(Address::parse(home).unwrap(), by, nonce, READS).unwrap()
 }
 
 /// A home that is reached by a browser from anywhere and in its operator's own
@@ -84,12 +84,13 @@ async fn a_home_shows_every_device_which_one_it_is_on_that_connection_alone() {
     let whose = home.sanctum.home_proof();
     assert_eq!(whose.home_key().await, Ok(home_key()));
     let now = home.clock.now().0;
+    let (first, second) = (nonce(), nonce());
     let asked = [
-        question(ORIGIN, None, 1),
-        question("http://localhost:4000", None, 1),
-        question(&linked(), Some(peer(1)), 1),
-        question(&linked(), Some(peer(2)), 1),
-        question(ORIGIN, None, 2),
+        question(ORIGIN, None, first),
+        question("http://localhost:4000", None, first),
+        question(&linked(), Some(peer(1)), first),
+        question(&linked(), Some(peer(2)), first),
+        question(ORIGIN, None, second),
     ];
     for (nth, one) in asked.iter().enumerate() {
         let answer = whose.answer(one).await.unwrap();
@@ -126,7 +127,7 @@ async fn a_home_has_its_tellers_word_made_anew_long_before_the_last_is_over() {
         }
         Ok(vouched(job, said.now().0).unwrap())
     });
-    let one = question(ORIGIN, None, 1);
+    let one = question(ORIGIN, None, nonce());
     let shows = async || {
         let answer = home.sanctum.home_proof().answer(&one).await?;
         Ok::<_, Refusal>(is_shown(&answer, &one, clock.now().0))
