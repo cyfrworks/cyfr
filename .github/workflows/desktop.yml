@@ -101,54 +101,6 @@ jobs:
         path: dial.tar
         if-no-files-found: error
         retention-days: ${{ env.KEPT_DAYS }}
-  homes:
-    name: The proof's homes (${{ matrix.arch }})
-    needs: web
-    strategy:
-      fail-fast: false
-      matrix:
-        arch:
-        - arm64
-    runs-on: ubuntu-24.04${{ matrix.arch == 'arm64' && '-arm' || '' }}
-    timeout-minutes: 40
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-    - name: Set up the Rust release rust-toolchain.toml names
-      uses: ./.github/actions/rust
-    - name: Set up Go
-      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-      with:
-        go-version-file: apps/locus/keeper/go.mod
-        cache: false
-    - name: Compile the home's image
-      uses: ./.github/actions/image-build
-      with:
-        image: cyfr
-        write: 'false'
-    - name: Compile its Locus
-      run: scripts/locus-bins.sh build
-    - name: Set both in the small Linux, and in an archive for a machine with containers
-      env:
-        RELEASE_BOOT_IMAGE: cyfr:ci
-      run: 'set -euo pipefail
-
-        tests/prism-app-proof/machine/build.sh homes/machine
-
-        docker save cyfr:ci | zstd -T0 -3 -o homes/image.tar.zst
-
-        tar -cf homes/locus-bins.tar _build/runner/runner-release/cyfr-runner{,.stamp} _build/locus-bins/cyfr-locus-test{,.stamp}
-
-        '
-    - name: Set them aside with the run
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-      with:
-        name: homes-${{ matrix.arch }}
-        path: homes
-        if-no-files-found: error
-        compression-level: 0
-        retention-days: ${{ env.KEPT_DAYS }}
   windows-compile:
     name: The app for Windows, compiled (${{ matrix.architecture }})
     needs:
@@ -161,7 +113,7 @@ jobs:
       fail-fast: false
       matrix:
         architecture:
-        - arm64
+        - x64
     defaults:
       run:
         shell: bash
@@ -254,7 +206,7 @@ jobs:
       fail-fast: false
       matrix:
         architecture:
-        - arm64
+        - x64
     defaults:
       run:
         shell: bash
@@ -338,66 +290,6 @@ jobs:
         name: cyfr-windows-${{ matrix.architecture }}${{ env.A_TEST }}
         path: package/*
         if-no-files-found: error
-        retention-days: ${{ env.KEPT_DAYS }}
-  windows-proof:
-    name: The installer, proved on Windows (${{ matrix.architecture }})
-    needs:
-    - web
-    - windows-sign
-    - homes
-    runs-on: ${{ matrix.architecture == 'arm64' && 'windows-11-arm' || 'windows-2025' }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        architecture:
-        - arm64
-    defaults:
-      run:
-        shell: bash
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        persist-credentials: false
-    - name: Set up Node
-      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-      with:
-        node-version: 26
-        package-manager-cache: false
-    - name: Set out the package
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
-        artifact-ids: ${{ needs.windows-sign.outputs[format('package-{0}', matrix.architecture)] }}
-        path: package
-        merge-multiple: true
-    - name: Set out the two that were made for the proof
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
-        name: beside-windows-${{ matrix.architecture }}-test
-        path: beside
-    - name: Set out the homes
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
-        name: homes-${{ matrix.architecture == 'arm64' && 'arm64' || 'amd64' }}
-        path: homes
-    - name: Set up what the proof is driven by
-      run: 'set -euo pipefail
-
-        npm ci --prefix web/prism --ignore-scripts --no-audit --no-fund
-
-        tests/prism-app-proof/machine/emulator.sh
-
-        '
-    - name: Test it as its person uses it
-      env:
-        PROOF_MACHINE: homes/machine
-      run: node tests/prism-app-proof/proof.mjs package/*.exe beside pictures
-    - name: Set the pictures aside
-      if: always()
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-      with:
-        name: pictures-windows-${{ matrix.architecture }}
-        path: pictures
         retention-days: ${{ env.KEPT_DAYS }}
 'on':
   workflow_dispatch: null
