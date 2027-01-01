@@ -153,13 +153,17 @@ export async function run(doc, env) {
     $(doc, "key").textContent = ""
     copiesCode($(doc, "copy"))
   }
+  // How often the page was left: a key that is made meanwhile is shown to nobody who comes back to it.
+  let left = 0
   const make = async () => {
     const name = label.value.trim()
     if (!name) refuse("label_empty")
     if (!isLabel(name)) refuse("label_invalid")
+    const before = left
     const key = await keys.make(name, namespace.value)
     label.value = ""
     draw()
+    if (left !== before) return say(doc, "list-error", `You left this page before “${name}” was made, so it was never shown. End it, and make another.`)
     $(doc, "key").textContent = key
     copiesCode($(doc, "copy"), key)
     only(doc, "made")
@@ -172,6 +176,7 @@ export async function run(doc, env) {
     draw()
   })
   env.leaving(() => {
+    left++
     forget()
     if (!$(doc, "made").hidden) draw()
   })

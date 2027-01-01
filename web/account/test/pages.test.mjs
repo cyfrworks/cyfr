@@ -2311,6 +2311,31 @@ describe("/account/publishing", () => {
     assert.match(page.lines()[0], /^laptop, for @alice, /)
   })
 
+  test("a key that is made as the page is left is shown to nobody who comes back to it, and is listed to be ended", async () => {
+    const {net, env, opened} = await publishing()
+    let answers
+    const held = new Promise((resolve) => (answers = resolve))
+    env.fetch = async (url, init) => {
+      const answer = await net.fetch(url, init)
+      if (new URL(url).pathname === ROUTES["tokens.mint"]) await held
+      return answer
+    }
+    const page = await opened()
+    await page.at("open").click()
+    const made = page.make("laptop")
+    await until(() => net.tokens.length === 1)
+    page.env.leaves()
+    await settled()
+    assert.deepEqual(page.lines(), [], "nothing came yet")
+    answers()
+    await made
+    assert.deepEqual([shown(page.doc), page.at("copy").onclick, everything(page.doc).includes(net.tokens[0].token)], [["list"], null, false])
+    assert.match(page.lines()[0], /^laptop, for @alice, /)
+    assert.equal(page.at("list-error").textContent, "You left this page before “laptop” was made, so it was never shown. End it, and make another.")
+    await page.make("another")
+    assert.deepEqual(shown(page.doc), ["made"])
+  })
+
   test("a key is ended after a question, and one that has ended already is gone as well", async () => {
     const {net, prompts, page} = await publishing()
     const {at, lines, make} = page
