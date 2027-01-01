@@ -511,10 +511,19 @@ test("what was not signed says so, and what is refused says why", async () => {
 });
 
 test("what a paired device calls itself now is said between marks, and one that nobody sees is not said", async () => {
-  const device = (nth: number, calls_itself?: string) => ({ device: `k${nth}`, name: `Laptop ${nth}`, state: "admitted", at: 1, ...(calls_itself === undefined ? {} : { calls_itself }) });
+  const device = (nth: number, calls_itself?: string) => ({ device: `k${nth}`, name: `Laptop ${nth}`, state: "admitted", at: 1, here_at: 1, ...(calls_itself === undefined ? {} : { calls_itself }) });
   const { ground: on } = await ground({ "session.list": { listed: { more: false, sessions: [], devices: [device(1, ENDS), device(2, "\u200b"), device(3)] } } });
   const rows = (await shown(settings(on, "devices"))).classed("row").map(({ textContent }) => textContent);
   assert.deepEqual(rows.slice(0, 3).map((row) => /Calls itself .* now/.exec(row)?.[0]), [`Calls itself ${SAID} now`, undefined, undefined]);
+});
+
+test("of two paired devices of one name one is said to be this computer, and each when it came and was last here", async () => {
+  const device = (nth: number) => ({ device: `k${nth}`, name: "mira-laptop", state: "admitted", at: nth * 86_400_000, here_at: nth * 86_400_000 + 60_000 });
+  const session = { session: "s1", address: "https://home.example", here: true, opened_at: 1, expires_at: 2, device: "k2" };
+  const { ground: on } = await ground({ "session.list": { listed: { more: false, sessions: [session], devices: [device(2), device(1)] } } });
+  const rows = (await shown(settings(on, "devices"))).classed("row").slice(0, 2).map(({ textContent }) => textContent);
+  const says = (nth: number, here?: string) => `Code k${nth} · Let in ${when(device(nth).at)} · ${here ?? `Last here ${when(device(nth).here_at)}`}`;
+  assert.deepEqual(rows.map((row) => [row.includes("This computer"), row.includes(says(2, "Here now")), row.includes(says(1))]), [[true, true, false], [false, false, true]]);
 });
 
 test("a search of what is remembered that finds nothing says that, and not that nothing is remembered", async () => {

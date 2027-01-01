@@ -398,6 +398,22 @@ test("an account is connected by a page that brings its person back to the app, 
   assert.deepEqual(signed.answered.at(-1), { t: "closed", token: signed.token });
 });
 
+test("whoever removed a device hears where else one that is lost has to be shut out, and is led to their account's devices, whose address the host alone has", async () => {
+  const device = "sha256:4985612640f088a1ffffffffffffffffffffffffffffffffffffffffffffffff";
+  const done = { op: "pairing.remove", args: { device }, title: "Remove this device", ok: { removed: { device } } };
+  const { form, press, answered, says, token } = await opened("security", { more: { done } });
+  const words = /That device can’t open this CYFR anymoreIs it lost, or in other hands\? Then shut it out everywhere:At accounts\.example, under “Your devices”, remove 4985 6126 40f0 88a1 too\. Then it can’t open any of your CYFRs, usually within five minutes\.Sign it out of your Google or Apple account or password manager\. Your passkey may be in there, and would let it in again\./;
+  assert.match(form().textContent, words);
+  await press("Open “Your devices”");
+  const visit = answered.at(-1)!;
+  assert.deepEqual({ ...visit, id: 0 }, { t: "visit", id: 0, token });
+  says({ t: "ret", token, id: visit.id, ok: {} });
+  await settle();
+  // The steps stand there still: the second is for after it.
+  assert.match(form().textContent, words);
+  assert.match(form().textContent, /It is open in your browser\./);
+});
+
 test("what a signed call came to is said in the browser's words, at the home's own address, and copied by the host", async () => {
   const done = { op: "invitation.create", args: { label: "Sam" }, title: "Invite Sam", ok: { invited: { code: "K7Q2M", expires_at: Date.UTC(2027, 0, 7) } } };
   const { form, press, answered, says, token } = await opened("security", { more: { done } });

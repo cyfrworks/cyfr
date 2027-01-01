@@ -98,11 +98,13 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
         accounts: "account.example".into(),
         account,
         others: false,
+        offered: false,
     };
     let beside = SignInPage::Start {
         accounts: "account.example".into(),
         account: None,
         others: true,
+        offered: false,
     };
     let failed = |account| SignInPage::Failed {
         why: "expired".into(),
