@@ -17,6 +17,8 @@ use tauri::{
     WindowEvent,
 };
 
+#[cfg(target_os = "linux")]
+use crate::popups;
 use crate::shell::held;
 use crate::{Shell, refuse};
 
@@ -250,8 +252,7 @@ pub fn make<R: Resource>(
         _ => Ok(()),
     });
     if is_told.is_err() {
-        // WebView2 alone can refuse. None stays open whose engine does as a
-        // page says.
+        // None stays open whose engine does as a page says.
         let _ = window.destroy();
     } else if is_away {
         let _ = window.minimize();
@@ -283,7 +284,10 @@ pub(crate) fn happened(app: &AppHandle, label: &str, event: &WindowEvent) {
         }
         // The host is told of that: a window that goes by itself puts off
         // nothing.
-        WindowEvent::CloseRequested { .. } => shell.dismissed(label),
+        WindowEvent::CloseRequested { .. } => {
+            lets_go(app, label);
+            shell.dismissed(label);
+        }
         WindowEvent::Focused(true) if label == MAIN && shell.has(MAIN) => {
             shell.with(|homes, now| homes.wake(now));
         }
@@ -369,6 +373,7 @@ fn covering(app: &AppHandle, window: &tauri::WebviewWindow) -> tauri::Result<()>
             Some(false.to_value())
         });
     }
+    popups::keeps_closed(&window);
     Ok(())
 }
 
@@ -414,6 +419,21 @@ pub(crate) fn front(app: &AppHandle, press: Option<String>) {
     });
 }
 
+/// The window of `label` is about to go. Where it is the one that asks, the
+/// application takes presses again before that: Windows puts another program's
+/// window in front as one goes that was over a disabled window, and the next
+/// press would be that program's.
+pub fn lets_go(app: &AppHandle, label: &str) {
+    #[cfg(windows)]
+    if label == SYSTEM
+        && let Some(main) = app.get_webview_window(MAIN)
+    {
+        let _ = main.set_enabled(true);
+    }
+    #[cfg(not(windows))]
+    let _ = (app, label);
+}
+
 /// While the host asks, the application takes no pointer and no key, for just as
 /// long as there is a system window, whichever of the two was made first.
 ///
@@ -421,7 +441,8 @@ pub(crate) fn front(app: &AppHandle, press: Option<String>) {
 /// window is modal to the program: GTK ends the program where a window is
 /// disabled while its page has one open to choose a day in. On macOS the
 /// framework disables a window by a sheet, which lies over the system window
-/// too and takes its presses, so every window but the system's is held.
+/// too and takes its presses, so every window but the system's is held. What
+/// the application has open beside its window, a list or a menu, goes on each.
 pub fn arrange(app: &AppHandle) {
     let system = app.get_webview_window(SYSTEM);
     let main = app.get_webview_window(MAIN);
@@ -430,6 +451,7 @@ pub fn arrange(app: &AppHandle) {
     #[cfg(target_os = "linux")]
     if let Some(asking) = system.as_ref().and_then(|it| it.gtk_window().ok()) {
         use gtk::prelude::GtkWindowExt as _;
+        popups::close(&asking);
         asking.set_modal(true);
     }
     let Some(main) = main else {

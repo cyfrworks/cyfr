@@ -90,6 +90,7 @@ fn note(json: &Json) -> Note {
         "waits" => Note::Waits { says: says() },
         "later" => Note::Later { says: says() },
         "untrusted" => Note::Untrusted {},
+        "elsewhere" => Note::Elsewhere { says: says() },
         "refused" => Note::Refused { says: says() },
         "ended" => Note::Ended {},
         "no_home" => Note::NoHome {},
@@ -705,7 +706,9 @@ impl Desk {
             ("locks", _) => {
                 self.watch.enter(DeviceState::Locked);
                 assert!(!self.keys.is_unlocked());
-                self.surface.locked(true, now)
+                let mut acts = self.surface.locked(true, now);
+                acts.extend(self.surface.undecided(now));
+                acts
             }
             ("leaves", stays) => {
                 let told = self.surface.leaves(self.instance, now);

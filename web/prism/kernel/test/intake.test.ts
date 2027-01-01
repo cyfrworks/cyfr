@@ -530,6 +530,23 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   assert.match(dialog.textContent, /That was done.*Backup script may stand in Settings → Chats already, with a token that nobody was shown\./);
   assert.doesNotMatch(dialog.textContent, /not done/);
   assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close", "Start again"]);
+  // What is shown once stands over no lock of the desktop app's: that it was made is said in its place, and where to end it.
+  const message = "It was taken away when this computer locked.";
+  const locked = { refusal: { class: "conflict", reason: "shown_no_more", message, stage: "surface" } } as const;
+  for (const [op, args, title, says, keys] of [
+    ["channel.create", { label: "Backup script" }, "A token for “Backup script” was made", `${message} It is shown no more. End it in Settings, under Chats, and make another.`, ["Close", "Make another"]],
+    ["channel.pair", {}, "The pairing code was taken away", `${message} Start again to get another.`, ["Close", "Start again"]],
+    ["invitation.create", { label: "Sam" }, "A link for “Sam” was made", `${message} Take it back in Settings, under People, then make another.`, ["Close"]],
+  ] as const) {
+    forms.done({ op, args, idem: "k" }, locked);
+    assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, title);
+    assert.ok(dialog.textContent.includes(says), dialog.textContent);
+    assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), keys);
+  }
+  // A code that is there says how long it works.
+  const until = new Date(2027, 0, 1, 14, 32).getTime();
+  forms.done({ op: "channel.pair", args: {}, idem: "k" }, { ok: { unpaired: { channel: "std_1", code: "PAIR-4729", expires_at: until } } });
+  assert.match(dialog.textContent, /Send this code to your bot.*PAIR-4729.*It works for ten minutes, until 14:32\./);
   // Nor is an account's sign-in.
   forms.done({ op: "vault.authorize", args: { revision: 1 }, idem: "k" }, lost);
   dialog.querySelectorAll("button")[1]?.click();
