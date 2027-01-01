@@ -72,7 +72,7 @@ func (u *updater) placeDatabase() error {
 		files  map[string]string
 	}{
 		{access.HomeFolder, map[string]string{path.Base(u.config.dbPath): "database", path.Base(access.HomeDescription): "description"}},
-		{access.TellerFolder, map[string]string{keyringFile: "keyring", floorFile: "keyring's floor"}},
+		{access.TellerFolder, map[string]string{keyringFile: "keyring", floorFile: "record of the keys' version"}},
 	} {
 		var in []stackEntry
 		if slices.ContainsFunc(folders, func(e stackEntry) bool { return e.path == at.folder && e.kind == 'd' }) {
@@ -82,7 +82,7 @@ func (u *updater) placeDatabase() error {
 		}
 		for _, name := range slices.Sorted(maps.Keys(at.files)) {
 			if !slices.ContainsFunc(in, func(e stackEntry) bool { return e.path == path.Join(at.folder, name) && e.kind == 'f' && e.size > 0 }) {
-				return fmt.Errorf("CYFR's %s is not at data/%s/%s, or there is nothing in it, so cyfr %s cannot snapshot it (it is there once CYFR has started); %s", at.files[name], path.Base(at.folder), name, u.command, u.unchanged(nothingWasChanged))
+				return fmt.Errorf("CYFR's %s is missing or empty at data/%s/%s, so cyfr %s cannot back it up (it is there once CYFR has started); %s", at.files[name], path.Base(at.folder), name, u.command, u.unchanged(nothingWasChanged))
 			}
 		}
 	}
@@ -94,7 +94,7 @@ func (u *updater) placeDatabase() error {
 
 // unplaced is the refusal of a home whose folders did not read.
 func (u *updater) unplaced(err error) error {
-	return fmt.Errorf("What is in data/ could not be read through the stack (%v), so cyfr %s cannot snapshot it; %s", err, u.command, u.unchanged(nothingWasChanged))
+	return fmt.Errorf("What is in data/ could not be read (%v), so cyfr %s cannot back it up; %s", err, u.command, u.unchanged(nothingWasChanged))
 }
 
 // fileThroughStack is the regular file name directly in the container folder
@@ -152,15 +152,15 @@ var folderParts = []string{homePart, tellerPart, "scaffold"}
 // are optional, and the file of certificates is required when .env names it.
 func checkParts(s *snapshotFiles, values map[string]string) error {
 	if s.manifest.StorageAdapter != storageAdapter {
-		return fmt.Errorf("snapshot.json's storage adapter is %s, and this release keeps no home there", s.manifest.StorageAdapter)
+		return fmt.Errorf("snapshot.json says that the data is kept in %s, which this release does not use", s.manifest.StorageAdapter)
 	}
 	for _, part := range snapshotParts {
 		if part != linkRegionPart && part != rootsPart && !slices.Contains(ownerFiles, part) && !s.parts[part] {
-			return fmt.Errorf("snapshot.json does not list the part %s", part)
+			return fmt.Errorf("snapshot.json does not list %s", part)
 		}
 	}
 	if s.manifest.HomesSize == nil || !sha256Hex.MatchString(s.manifest.HomesSHA256) {
-		return errors.New("snapshot.json does not record the size and the digest of its archive of the folders programs keep (homes_size, homes_sha256), so what it holds of them cannot be checked")
+		return errors.New("snapshot.json does not record the size and the digest of its archive of the programs' folders (homes_size, homes_sha256), so they cannot be checked")
 	}
 	if err := checkModes(s); err != nil {
 		return err
@@ -173,11 +173,11 @@ func checkParts(s *snapshotFiles, values map[string]string) error {
 	s.rootsPlain = access.SaysRoots(s.at, s.rootsNamed)
 	switch {
 	case s.roots != "" && !s.parts[rootsPart]:
-		return fmt.Errorf("its .env names a file of certificates (%s), and snapshot.json does not list the part %s that holds it", access.RootsVar, rootsPart)
+		return fmt.Errorf("its .env names a file of certificates (%s), and snapshot.json does not list %s, which holds it", access.RootsVar, rootsPart)
 	case s.roots != "" && s.rootsHere() != "" && ownPlace(s.rootsHere()):
-		return fmt.Errorf("its .env names a file of certificates (%s) that is a place of CYFR's own in its folder", access.RootsVar)
+		return fmt.Errorf("its .env names a file of certificates (%s) at a place that CYFR uses itself", access.RootsVar)
 	case s.roots == "" && s.parts[rootsPart]:
-		return fmt.Errorf("snapshot.json lists the part %s, and its .env names no file of certificates (%s)", rootsPart, access.RootsVar)
+		return fmt.Errorf("snapshot.json lists %s, and its .env names no file of certificates (%s)", rootsPart, access.RootsVar)
 	}
 	return nil
 }
@@ -192,20 +192,20 @@ func checkContents(s *snapshotFiles) error {
 			err = usableRoots(data)
 		}
 		if err != nil {
-			return fmt.Errorf("its %s is no file of certificates: %v", rootsPart, err)
+			return fmt.Errorf("its %s is not a file of certificates: %v", rootsPart, err)
 		}
 	}
 	home := s.path(homePart)
 	dbPath := filepath.Join(home, "home.db")
 	if info, err := os.Lstat(dbPath); err != nil {
-		return fmt.Errorf("the database does not read (%v)", err)
+		return fmt.Errorf("the database could not be read (%v)", err)
 	} else if !info.Mode().IsRegular() {
 		return errors.New("the database is not a regular file")
 	}
 	head := make([]byte, len(sqliteMagic))
 	f, err := os.Open(dbPath)
 	if err != nil {
-		return fmt.Errorf("the database does not read (%v)", err)
+		return fmt.Errorf("the database could not be read (%v)", err)
 	}
 	n, _ := io.ReadFull(f, head)
 	f.Close()
@@ -214,9 +214,9 @@ func checkContents(s *snapshotFiles) error {
 	}
 	descPath := filepath.Join(home, path.Base(access.HomeDescription))
 	if info, err := os.Lstat(descPath); err != nil {
-		return fmt.Errorf("its home's description does not read (%v)", err)
+		return fmt.Errorf("its description of CYFR could not be read (%v)", err)
 	} else if !info.Mode().IsRegular() {
-		return errors.New("its home's description is not a regular file")
+		return errors.New("its description of CYFR is not a regular file")
 	}
 	var described struct {
 		HomeID string `json:"home_id"`
@@ -226,14 +226,14 @@ func checkContents(s *snapshotFiles) error {
 		err = json.Unmarshal(data, &described)
 	}
 	if err != nil {
-		return fmt.Errorf("its home's description does not read (%v)", err)
+		return fmt.Errorf("its description of CYFR could not be read (%v)", err)
 	}
 	values, err := access.ReadEnvValues(s.path(".env"))
 	if err != nil {
-		return fmt.Errorf("its .env does not read (%v)", err)
+		return fmt.Errorf("its .env could not be read (%v)", err)
 	}
 	if described.HomeID == "" || described.HomeID != values[access.InstanceVar] {
-		return fmt.Errorf("its home is CYFR %q, and its .env names CYFR %q (%s)", described.HomeID, values[access.InstanceVar], access.InstanceVar)
+		return fmt.Errorf("its data is of the CYFR %q, and its .env names the CYFR %q (%s)", described.HomeID, values[access.InstanceVar], access.InstanceVar)
 	}
 	return checkTeller(s.path(tellerPart), described.HomeID)
 }
@@ -244,22 +244,22 @@ func checkContents(s *snapshotFiles) error {
 // restore's record, or from .env.
 func (r *restorer) readRestoredConfig() error {
 	refuse := func(format string, args ...any) error {
-		return fmt.Errorf("The snapshot does not fit the configuration its docker-compose.yml and .env give CYFR: %s", fmt.Sprintf(format, args...))
+		return fmt.Errorf("The backup does not fit its own docker-compose.yml and .env: %s", fmt.Sprintf(format, args...))
 	}
 	ctx, cancel := r.detached(composeRunTimeout)
 	defer cancel()
 	raw, err := r.dockerOutput(ctx, r.stagedComposeArgs("config", "--format", "json")...)
 	if err != nil {
-		return fmt.Errorf("docker compose could not read the snapshot's configuration (%v)", err)
+		return fmt.Errorf("docker compose could not read the backup's configuration (%v)", err)
 	}
 	c, barredBy, err := readStack(raw)
 	switch {
 	case err != nil:
 		return refuse("%v", err)
 	case barredBy != r.snap.dir:
-		return refuse("the %s service takes %s neither from %s nor from .env, so nothing would bar it from starting before the restore is declared", access.CyfrService, restoreBarrier, access.RestoreRecord)
+		return refuse("the %s service reads %s neither from %s nor from .env, so nothing would block it from starting before the restore is done", access.CyfrService, restoreBarrier, access.RestoreRecord)
 	case c.kept == nil:
-		return refuse("it holds the folders programs keep, but its configuration runs no Locus service that mounts them")
+		return refuse("it holds the programs' folders, but its configuration has no service that uses them")
 	}
 	r.config = c
 	return nil
@@ -273,18 +273,18 @@ func (r *restorer) checkLayout() error {
 		project, err = filepath.EvalSymlinks(project)
 	}
 	if err != nil {
-		return fmt.Errorf("CYFR's folder does not read (%v)", err)
+		return fmt.Errorf("CYFR's folder could not be read (%v)", err)
 	}
 	snapshot := resolvedOr(r.snap.dir)
 	if data := resolvedOr(r.config.mounts[0].Source); within(snapshot, data) || within(data, snapshot) {
-		return fmt.Errorf("The snapshot is on the host in %s, whose folders are emptied before it is written back. Move it out of there", data)
+		return fmt.Errorf("The backup is inside %s, which is emptied before the backup is restored. Move it out of there", data)
 	}
 	// The folders programs keep are emptied whole before they are written
 	// back: a bind that holds the project or the snapshot, or lies inside
 	// the snapshot, would lose them.
 	if k := r.config.kept; k.mount.Type == "bind" {
 		if host := resolvedOr(k.mount.Source); within(project, host) || within(snapshot, host) || within(host, snapshot) {
-			return fmt.Errorf("The snapshot does not fit the configuration its docker-compose.yml and .env give CYFR: the folders programs keep are on the host %s, which holds the project or the snapshot, so they cannot be emptied and written back", host)
+			return fmt.Errorf("The backup does not fit its own docker-compose.yml and .env: the programs' folders are in %s, which also holds CYFR's folder or the backup, so they cannot be emptied and restored", host)
 		}
 	}
 	return nil
@@ -317,32 +317,57 @@ func (r *restorer) placeRestoredDatabase() error {
 	r.keptPresent = there
 	db, err := r.fileThroughStack(free, access.HomeFolder, path.Base(r.config.dbPath))
 	if err != nil {
-		return fmt.Errorf("cyfr restore could not read what is in data/ through the stack: %v", err)
+		return fmt.Errorf("cyfr restore could not read what is in data/: %v", err)
 	}
 	r.sqliteLive = db != nil
 	return nil
 }
 
 // putParts puts the home's folder and its teller's back, then the folders
-// programs keep, then the link's relay region when the snapshot holds one.
+// programs keep, then the link's relay region when the snapshot holds one and
+// the link that stays has none of its own here.
 // Each part is replaced whole, so a restore run again after a failure puts
 // every part back from the start.
 func (r *restorer) putParts() error {
 	for _, f := range ownedFolders {
-		fmt.Fprintf(r.out, "Putting %s back...\n", f.what)
+		fmt.Fprintf(r.out, "Restoring %s...\n", f.what)
 		if err := r.writeOwned(f); err != nil {
 			return err
 		}
 	}
-	fmt.Fprintln(r.out, "Putting the folders programs keep back...")
+	fmt.Fprintln(r.out, "Restoring the programs' folders...")
 	if err := r.writeHomes(); err != nil {
 		return err
+	}
+	if r.link.stays {
+		has, err := r.hasLinkRegion()
+		if err != nil {
+			return err
+		}
+		if has {
+			r.link.leads = true
+			return nil
+		}
 	}
 	if r.snap.region == 0 {
 		return nil
 	}
-	fmt.Fprintln(r.out, "Putting the link's relay region back...")
+	fmt.Fprintln(r.out, "Restoring the private link's relay region...")
 	return r.writeLinkRegion()
+}
+
+// hasLinkRegion is whether this machine keeps a relay region that the link
+// service starts on.
+func (r *restorer) hasLinkRegion() (bool, error) {
+	dir, err := os.MkdirTemp("", "cyfr-link-region-")
+	if err != nil {
+		return false, err
+	}
+	defer os.RemoveAll(dir)
+	// What a backup says of one that does not read is of its snapshot.
+	quiet := r.updater
+	quiet.out = io.Discard
+	return quiet.readLinkRegion(dir)
 }
 
 // ownedWrites are what a write of a home's folder holds: it writes past
@@ -413,7 +438,7 @@ func ownedArchive(out io.Writer, root *os.Root, f owned) error {
 				h.Mode = 0o400
 			}
 		default:
-			return fmt.Errorf("the snapshot's %s is neither a file, a folder nor a link", path.Join(f.part, rel))
+			return fmt.Errorf("the backup's %s is not a file, a folder or a link", path.Join(f.part, rel))
 		}
 		if err := tw.WriteHeader(h); err != nil || h.Typeflag != tar.TypeReg {
 			return err
@@ -425,7 +450,7 @@ func ownedArchive(out io.Writer, root *os.Root, f owned) error {
 		defer file.Close()
 		n, err := io.Copy(tw, file)
 		if err == nil && n != h.Size {
-			err = fmt.Errorf("the snapshot's %s/%s changed while it was read", f.part, rel)
+			err = fmt.Errorf("the backup's %s/%s changed while it was read", f.part, rel)
 		}
 		return err
 	})
@@ -457,14 +482,14 @@ func (r *restorer) writeLinkRegion() error {
 	if _, err := r.dockerOutput(ctx, "volume", "create",
 		"--label", "com.docker.compose.project="+project,
 		"--label", "com.docker.compose.volume="+linkStateVolume, volume); err != nil {
-		return fmt.Errorf("docker could not make the volume %s, where the link keeps its relay region (%v)", volume, err)
+		return fmt.Errorf("docker could not make the volume %s, which holds the private link's relay region (%v)", volume, err)
 	}
 	folder := path.Dir(link.RegionFile)
 	err := r.runStack(context.WithoutCancel(r.ctx), stackCall{
 		mounts: []composeMount{{Type: "volume", Source: volume, Target: folder}}, writable: []string{folder}, capabilities: ownedWrites,
 	}, "sh", "-c", linkRegionScript, "sh", link.RegionFile, strconv.Itoa(r.snap.region))
 	if err != nil {
-		return fmt.Errorf("the link's relay region could not be written (%v)", err)
+		return fmt.Errorf("the private link's relay region could not be written (%v)", err)
 	}
 	return nil
 }
@@ -485,7 +510,7 @@ func checkTaken(dir string, record snapshotManifest, retired []string) error {
 		}
 	}
 	if err != nil {
-		return keptRefused{fmt.Errorf("a restore would refuse what was copied, since %w", err)}
+		return keptRefused{fmt.Errorf("the copy could not be restored, because %w", err)}
 	}
 	return nil
 }
@@ -496,13 +521,13 @@ func checkTaken(dir string, record snapshotManifest, retired []string) error {
 func (r *restorer) checkDeclared() error {
 	values, err := access.ReadEnvValues(r.snap.path(".env"))
 	if err != nil {
-		return fmt.Errorf("the snapshot's .env does not read (%v)", err)
+		return fmt.Errorf("the backup's .env could not be read (%v)", err)
 	}
 	own := values[access.InstanceVar]
 	if len(r.declared) != 1 || r.declared[0].instance != own {
 		said := r.declaredWords()
 		r.declared = nil
-		return fmt.Errorf("%s declared the restore %s, and it is to be declared in the one CYFR of the snapshot, and no other", declareWords, said)
+		return fmt.Errorf("%s took the restore as %s, and it was for the one CYFR in the backup alone", declareWords, said)
 	}
 	return nil
 }

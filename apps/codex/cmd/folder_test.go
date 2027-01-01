@@ -97,7 +97,7 @@ func TestACommandRefusesWhereTheFolderHoldsNoCYFR(t *testing.T) {
 	t.Setenv(folderVar, absent)
 	for _, args := range [][]string{{"access", "status"}, {"down"}, {"backup"}, {"access", "browser", "none", "--yes"}} {
 		_, err := runCommand(t, t.Context(), args...)
-		if want := "No CYFR is set up in the folder " + absent + ": run 'cyfr up' to set one up"; err == nil || err.Error() != want {
+		if want := "No CYFR is set up in the folder " + absent + ". Run 'cyfr up' to set one up"; err == nil || err.Error() != want {
 			t.Errorf("%s answered %v, want %q", strings.Join(args, " "), err, want)
 		}
 	}
@@ -127,7 +127,7 @@ func TestACommandLineIsRefusedBeforeTheFolderIsLookedFor(t *testing.T) {
 	absent := filepath.Join(t.TempDir(), "absent")
 	t.Setenv(folderVar, absent)
 	for _, c := range append([]refusedLine{
-		{[]string{"access"}, "name what to do: cyfr access browser none, tailnet, domain or proxy"},
+		{[]string{"access"}, "say what to do: cyfr access browser none, tailnet, domain or proxy"},
 		{[]string{"access", "browser", "tls"}, `cyfr access browser takes none, tailnet, domain or proxy; "tls" is none of them`},
 		{[]string{"access", "browser", "domain", "--domain", "cyfr.example.com", "--new-node"}, "`--new-node` is for joining a tailnet, and this command chooses `domain`"},
 		{[]string{"access", "browser", "domain", "--tailscale-auth-key-file", "key"}, "`--tailscale-auth-key-file` is for joining a tailnet, and this command chooses `domain`"},
@@ -196,7 +196,7 @@ func TestARelativePathNamesWhatItNamedWhereItWasTyped(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := runCommandLine(t, "restore", "snap")
-	want := filepath.Join(started, "snap") + " cannot be restored: it has no snapshot.json, so it is an incomplete snapshot (update writes snapshot.json last); nothing was changed"
+	want := filepath.Join(started, "snap") + " cannot be restored: it has no snapshot.json, so the backup is not complete; nothing was changed"
 	if err == nil || err.Error() != want {
 		t.Errorf("restore snap answered %v, want %q", err, want)
 	}
@@ -212,7 +212,7 @@ func TestARelativePathNamesWhatItNamedWhereItWasTyped(t *testing.T) {
 	// The restore entered CYFR's folder, as a process does once.
 	t.Chdir(started)
 	err = runCommandLine(t, "access", "browser", "tailnet", "--tailscale-auth-key-file", "key", "--yes")
-	want = filepath.Join(started, "key") + " holds no Tailscale auth key: it must hold one key on one line. Nothing was changed"
+	want = filepath.Join(started, "key") + " has no Tailscale auth key in it. It must have one key on one line. Nothing was changed"
 	if err == nil || err.Error() != want {
 		t.Errorf("access browser tailnet --tailscale-auth-key-file key answered %v, want %q", err, want)
 	}

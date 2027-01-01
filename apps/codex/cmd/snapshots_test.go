@@ -5,10 +5,12 @@ package cmd
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // layRecord makes the folder name in backups/ of dir, with record as its
@@ -38,7 +40,7 @@ func taken(release, at string) string {
 func TestTheSnapshotsAreSaidNewestFirst(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
-	if got, want := snapshotsSaid(true), "There is no whole snapshot in backups/ in CYFR's folder."; got != want {
+	if got, want := snapshotsSaid(true), "There is no complete backup in backups/ in CYFR's folder."; got != want {
 		t.Errorf("with none it says %q, want %q", got, want)
 	}
 	layRecord(t, dir, "z-moved-here", taken("0.7.0", "2026-12-24T00:00:00Z"))
@@ -87,15 +89,38 @@ func TestASnapshotIsNamedByItsName(t *testing.T) {
 	}
 }
 
-// Bare, `cyfr restore` changes nothing and says how it is used and which
-// snapshots there are.
+// cyfr restore with no snapshot named answers with the ones there are, the newest
+// first, and how one is restored; with none, how one is made. It is an answer and no
+// failure, at a terminal and with none, and it stops and changes nothing.
 func TestABareRestoreListsTheSnapshots(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	t.Setenv(folderVar, s.project)
-	layRecord(t, s.project, "20261227T225658Z", taken("0.9.0", "2026-12-27T22:56:58Z"))
-	err := runCommandLine(t, "restore")
-	if err == nil || !strings.HasPrefix(err.Error(), "Name the snapshot to put back: cyfr restore <snapshot>. Nothing was changed.\nThe snapshots in backups/, newest first:\n  20261227T225658Z  release 0.9.0, taken at ") {
-		t.Fatalf("cyfr restore answered %v", err)
+	for _, terminal := range []bool{true, false} {
+		askWith(t, terminal, noInput{t})
+		if err := os.RemoveAll(filepath.Join(s.project, snapshotsFolder)); err != nil {
+			t.Fatal(err)
+		}
+		bare := func() string {
+			t.Helper()
+			before := treeOf(t, s.project)
+			out, err := runCommand(t, t.Context(), "restore")
+			if err != nil || !maps.Equal(treeOf(t, s.project), before) {
+				t.Fatalf("terminal %v: cyfr restore answered %v, or changed CYFR's folder\n%s", terminal, err, out)
+			}
+			return out
+		}
+		if out, want := bare(), "There is no complete backup in backups/ in CYFR's folder. 'cyfr backup' makes one. To restore one that is elsewhere, run cyfr restore with its path.\n"; out != want {
+			t.Errorf("with no backup it says %q, want %q", out, want)
+		}
+		layRecord(t, s.project, "20261227T225658Z", taken("0.9.0", "2026-12-27T22:56:58Z"))
+		layRecord(t, s.project, "20261226T080000Z", taken("0.8.0", "2026-12-26T08:00:00Z"))
+		want := "The backups in backups/, newest first:\n" +
+			"  20261227T225658Z  release 0.9.0, made " + localTime(time.Date(2026, 12, 27, 22, 56, 58, 0, time.UTC)) + "\n" +
+			"  20261226T080000Z  release 0.8.0, made " + localTime(time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)) + "\n" +
+			"To restore one, run cyfr restore with its name, such as:\n  " + restoreCommand("20261227T225658Z") + "\n"
+		if out := bare(); out != want {
+			t.Errorf("it says\n%s\nwant\n%s", out, want)
+		}
 	}
 	s.nothingStopped()
 }

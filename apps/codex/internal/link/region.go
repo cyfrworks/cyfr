@@ -58,12 +58,12 @@ func ReadRegion(path string) (tailcfg.DERPRegionID, error) {
 		if errors.As(err, &pe) {
 			err = pe.Err
 		}
-		return 0, RegionRefusal{fmt.Errorf("%s, where the link keeps its relay region, could not be read (%v); removing it chooses a region anew, which gives the link a new address to send every installation", path, err)}
+		return 0, RegionRefusal{fmt.Errorf("%s, where the link keeps its relay region, could not be read (%v). If you delete it, a region is chosen again, and every computer needs the new link", path, err)}
 	}
 	text := strings.TrimSuffix(string(b), "\n")
 	n, err := strconv.Atoi(text)
 	if err != nil || n < 1 || strconv.Itoa(n) != text {
-		return 0, RegionRefusal{fmt.Errorf("%s, where the link keeps its relay region, does not hold a region's number; removing it chooses a region anew, which gives the link a new address to send every installation", path)}
+		return 0, RegionRefusal{fmt.Errorf("%s, where the link keeps its relay region, is not a region's number. If you delete it, a region is chosen again, and every computer needs the new link", path)}
 	}
 	return tailcfg.DERPRegionID(n), nil
 }

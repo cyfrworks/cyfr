@@ -35,7 +35,7 @@ const (
 	stagesFolder = ".cyfr"
 	stageNames   = "restore-"
 	stageMark    = "restore.lock"
-	stageSays    = "cyfr restore works from the copy of a snapshot beside this file, and cyfr removes the folder once no restore does.\n"
+	stageSays    = "cyfr restore works from the copy of a backup beside this file. cyfr removes the folder when the restore is done.\n"
 )
 
 var stageName = regexp.MustCompile(`^` + stageNames + `[0-9a-f]{16}$`)
@@ -102,7 +102,7 @@ func (o *ownCopy) take(ctx context.Context, dir string, out io.Writer) (*snapsho
 	}
 	m, err := readRecord(at)
 	if err != nil {
-		return nil, fmt.Errorf("snapshot.json does not read (%w)", err)
+		return nil, fmt.Errorf("snapshot.json could not be read (%w)", err)
 	}
 	staged, err := checkSnapshot(dir, at, m)
 	if err != nil {
@@ -125,7 +125,7 @@ func roomForStage(dir string) error {
 		return fmt.Errorf("cyfr restore could not read how much room the disk that holds CYFR's folder has (%v); nothing was changed", err)
 	}
 	if need > free {
-		return fmt.Errorf("cyfr restore checks and works from a copy of the snapshot of its own, about %s, which it removes when it ends, and the disk that holds CYFR's folder has %s free. Nothing was changed. Free at least %s there and run 'cyfr restore %s' again", sizeWords(need), sizeWords(free), sizeWords(need-free), dir)
+		return fmt.Errorf("cyfr restore needs about %s for a copy of the backup, which it removes when it ends, and the disk that holds CYFR's folder has %s free. Nothing was changed. Free at least %s there and run `%s` again", sizeWords(need), sizeWords(free), sizeWords(need-free), restoreCommand(dir))
 	}
 	return nil
 }
@@ -142,7 +142,7 @@ func (o *ownCopy) drop(errOut io.Writer) {
 	folder := o.folder
 	if o.folder = ""; folder != "" {
 		if err := os.RemoveAll(folder); err != nil {
-			fmt.Fprintf(errOut, "Warning: The restore's own copy of the snapshot could not be removed (%v). It holds every key of CYFR: remove %s.\n", err, folder)
+			fmt.Fprintf(errOut, "Warning: the copy of the backup that the restore worked from could not be removed (%v). It holds every key of CYFR: delete %s.\n", err, folder)
 		}
 	}
 	for _, dir := range slices.Backward(o.made) {
@@ -198,7 +198,7 @@ func copySnapshot(ctx context.Context, from, to string, out io.Writer) error {
 	defer target.Close()
 	return fs.WalkDir(source.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return fmt.Errorf("its %s does not read (%w)", rel, err)
+			return fmt.Errorf("its %s could not be read (%w)", rel, err)
 		}
 		if err := ctx.Err(); err != nil {
 			return err
@@ -211,13 +211,13 @@ func copySnapshot(ctx context.Context, from, to string, out io.Writer) error {
 		case d.Type()&fs.ModeSymlink != 0:
 			link, err := source.Readlink(name)
 			if err != nil {
-				return fmt.Errorf("its %s does not read (%w)", rel, err)
+				return fmt.Errorf("its %s could not be read (%w)", rel, err)
 			}
 			return target.Symlink(link, name)
 		case d.Type().IsRegular():
 			return copyWhole(ctx, source, target, name)
 		default:
-			fmt.Fprintf(out, "Skipped %s, neither a file, a directory nor a link.\n", path.Clean(rel))
+			fmt.Fprintf(out, "Skipped %s, which is not a file, a folder or a link.\n", path.Clean(rel))
 		}
 		return nil
 	})
@@ -230,7 +230,7 @@ const copyPiece = 64 << 20
 // copyWhole copies the file name from source to a new file in target, and
 // refuses one whose size was another at the end than when it was opened.
 func copyWhole(ctx context.Context, source, target *os.Root, name string) error {
-	unread := func(err error) error { return fmt.Errorf("its %s does not read (%w)", filepath.ToSlash(name), err) }
+	unread := func(err error) error { return fmt.Errorf("its %s could not be read (%w)", filepath.ToSlash(name), err) }
 	in, err := source.Open(name)
 	if err != nil {
 		return unread(err)

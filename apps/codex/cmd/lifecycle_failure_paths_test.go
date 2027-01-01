@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -21,6 +21,7 @@ import (
 	"github.com/cyfr/codex/internal/access"
 
 	"github.com/cyfr/codex/internal/release"
+	"github.com/cyfr/codex/internal/scaffold"
 )
 
 // A start and an update never overlap: while cyfr up is inside its
@@ -66,7 +67,7 @@ func TestUpAndUpdateCannotOverlapTheirDockerOperations(t *testing.T) {
 	for !strings.Contains(strings.Join(s.log(), "\n"), "label=com.docker.compose.volume=") {
 		select {
 		case err := <-updateResult:
-			if err == nil || !strings.Contains(err.Error(), "Another cyfr command holds CYFR's lock (`up`)") {
+			if err == nil || !strings.Contains(err.Error(), "Another cyfr command is running (`up`)") {
 				t.Fatalf("the competing update did not refuse the start's lock: %v", err)
 			}
 			if s.hasCall(profiles + "stop") {
@@ -128,65 +129,6 @@ func TestUpdateRefusesRestartUnderAnUnreadComposeFile(t *testing.T) {
 	}
 }
 
-// up --force that cannot remove one of the files it re-fetches names
-// what is on disk after the download: the files it removed and the download
-// laid down again, or the ones it removed and the download did not.
-func TestUpForceDescribesFilesMissingAfterDownloadFailure(t *testing.T) {
-	for _, c := range []struct {
-		name     string
-		download func(string) error
-		want     string
-		missing  bool
-	}{
-		{"the download fails", nil, "docker-compose.yml and keeper.seccomp.json were removed and are missing: the download did not lay them down again", true},
-		{"the download lays them down", func(string) error {
-			for _, name := range []string{"docker-compose.yml", "keeper.seccomp.json"} {
-				if err := os.WriteFile(name, []byte("fetched\n"), 0644); err != nil {
-					return err
-				}
-			}
-			return nil
-		}, "docker-compose.yml and keeper.seccomp.json were laid down again", false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			s := newUpdateScenario(t, shippedCompose(t), nil)
-			if err := os.WriteFile(filepath.Join(s.project, "keeper.seccomp.json"), []byte("{}\n"), 0644); err != nil {
-				t.Fatal(err)
-			}
-			s.lose("Caddyfile")
-			if err := os.MkdirAll(filepath.Join(s.project, "Caddyfile", "kept"), 0755); err != nil {
-				t.Fatal(err)
-			}
-			savedTransport, savedFetch := http.DefaultTransport, fetchScaffold
-			t.Cleanup(func() { http.DefaultTransport, fetchScaffold = savedTransport, savedFetch })
-			fetchScaffold = fetchVerifiedScaffold
-			http.DefaultTransport = roundTripper(func(*http.Request) (*http.Response, error) {
-				return nil, fmt.Errorf("the scaffold download is offline")
-			})
-			if c.download != nil {
-				fetchScaffold = func(v string) (scaffoldRelease, error) {
-					if err := c.download(v); err != nil {
-						return nil, err
-					}
-					return releaseFiles{}, nil
-				}
-			}
-			err := upForced(t)
-			if err == nil || !strings.Contains(err.Error(), "could not remove Caddyfile") || !strings.Contains(err.Error(), c.want) {
-				t.Fatalf("up --force answered %v, want it to say %q", err, c.want)
-			}
-			for _, name := range []string{"docker-compose.yml", "keeper.seccomp.json"} {
-				if _, statErr := os.Stat(filepath.Join(s.project, name)); errors.Is(statErr, fs.ErrNotExist) != c.missing {
-					t.Errorf("%s: %v, want missing %v", name, statErr, c.missing)
-				}
-			}
-			if c.missing && strings.Contains(err.Error(), "laid down again") {
-				t.Errorf("init claims a missing file was laid down again: %v", err)
-			}
-		})
-	}
-}
-
 // An update that ends before the stop, by an interrupt, a failed pull or a
 // failed scaffold fetch, reports the compose file as it is: an edit made
 // while it fetched the scaffold is kept and named, never reported as
@@ -238,51 +180,90 @@ func TestPreStopExitsReportTheComposeFileAsItIs(t *testing.T) {
 	}
 }
 
-// up --force whose download fails verification still names what its
-// removals left: the file it could not remove and the ones it removed,
-// missing since the refusal extracts nothing.
-func TestUpForceReportsItsRemovalsWhenVerificationFails(t *testing.T) {
-	for _, c := range []struct {
-		name       string
-		obstructed bool
-		want       []string
+// cyfr up --force has the release's images here before it changes a file: where one
+// cannot be pulled, the folder is as it was, and the CYFR of the release before, which
+// runs, is said to. Once the registry answers, the files are laid and CYFR starts.
+func TestUpForcePullsTheImagesBeforeItLaysTheFiles(t *testing.T) {
+	s := olderFolder(t)
+	s.engine.status = access.Status{Containers: []access.Container{{Service: access.CyfrService, Name: "p-cyfrd-1", State: "running"}}}
+	s.answer("schema.out", "CYFR_SCHEMA="+schemaRelease+"\nCYFR_RELEASE=0.8.0\n")
+	image := "ghcr.io/cyfrworks/cyfr:" + testVersion + "@" + digestCyfr
+	s.answer("image.absent", image+"\n")
+	s.answer("pull.err", "dial tcp: lookup ghcr.io: no such host\n")
+	s.answer("pull.exit", "1")
+	t.Cleanup(upAsTyped)
+	before := folderText(t)
+	_, err := runCommand(t, t.Context(), "up", "--force")
+	if want := "CYFR still runs as it was: the image " + shortDigest(image) + " could not be pulled (dial tcp: lookup ghcr.io: no such host), and this computer does not have it. docker-compose.yml is unchanged. Check that this computer is online, then run cyfr up --force again"; err == nil || err.Error() != want {
+		t.Fatalf("up --force answered %v, want %q", err, want)
+	}
+	if after := folderText(t); !maps.Equal(before, after) || s.engine.starts != 0 {
+		t.Errorf("it started CYFR %d times and left\n%v\nwhich held\n%v", s.engine.starts, after, before)
+	}
+
+	s.answer("pull.exit", "0")
+	if _, err := runCommand(t, t.Context(), "up", "--force"); err != nil || s.engine.starts != 1 || !strings.Contains(read(t, composeName), image) {
+		t.Errorf("with the registry back it answered %v after %d starts, and docker-compose.yml holds\n%s", err, s.engine.starts, read(t, composeName))
+	}
+}
+
+// Whatever keeps up --force from laying the deploy files down again, the ones a running
+// CYFR was started from are there as they were, each of them, so cyfr down finds it.
+func TestUpForceThatFailsLeavesEveryFileAsItWas(t *testing.T) {
+	refused := func(err error) func(*testing.T, *updateScenario) {
+		return func(*testing.T, *updateScenario) {
+			fetchScaffold = func(string) (scaffoldRelease, error) { return nil, err }
+		}
+	}
+	for name, c := range map[string]struct {
+		when func(*testing.T, *updateScenario)
+		says string
 	}{
-		{"a removal failed", true, []string{"could not remove Caddyfile", "docker-compose.yml and keeper.seccomp.json were removed and are missing"}},
-		{"every removal held", false, []string{"docker-compose.yml, Caddyfile and keeper.seccomp.json were removed and are missing"}},
+		"offline":                     {refused(errors.New("offline")), "could not be downloaded (offline), so nothing was started"},
+		"a signature that is refused": {refused(fmt.Errorf("signature refused: %w", release.ErrUnverified)), "could not be verified"},
+		"a file that is a folder": {func(t *testing.T, s *updateScenario) {
+			s.lose("Caddyfile")
+			if err := os.MkdirAll(filepath.Join("Caddyfile", "kept"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, "Caddyfile is not a file"},
+		"one that somebody saves at that moment": {func(t *testing.T, s *updateScenario) {
+			savedAsLooked(t, scaffold.KeeperProfile, "mine\n")
+		}, scaffold.KeeperProfile + " was changed a moment ago by someone else"},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
-			if err := os.WriteFile(filepath.Join(s.project, "keeper.seccomp.json"), []byte("{}\n"), 0644); err != nil {
-				t.Fatal(err)
-			}
-			caddyfile := filepath.Join(s.project, "Caddyfile")
-			if c.obstructed {
-				s.lose("Caddyfile")
-				if err := os.MkdirAll(filepath.Join(caddyfile, "kept"), 0755); err != nil {
-					t.Fatal(err)
-				}
-			} else if err := os.WriteFile(caddyfile, []byte(":80\n"), 0644); err != nil {
-				t.Fatal(err)
-			}
-			savedFetch := fetchScaffold
-			t.Cleanup(func() { fetchScaffold = savedFetch })
-			fetchScaffold = func(string) (scaffoldRelease, error) {
-				return nil, fmt.Errorf("signature refused: %w", release.ErrUnverified)
-			}
+			s.edit(scaffold.KeeperProfile, "older\n")
+			s.edit(composeName, string(s.compose)+"# mine\n")
+			c.when(t, s)
+			before := folderText(t)
 			err := upForced(t)
-			if err == nil || !errors.Is(err, release.ErrUnverified) || !strings.Contains(err.Error(), "failed verification") {
-				t.Fatalf("up --force answered %v, want the verification refusal", err)
+			if err == nil || !strings.Contains(err.Error(), c.says) || s.engine.starts != 0 {
+				t.Fatalf("up --force answered %v with %d start(s), want none and %q", err, s.engine.starts, c.says)
 			}
-			for _, want := range append(c.want, "run 'cyfr up --force' again") {
-				if !strings.Contains(err.Error(), want) {
-					t.Errorf("the refusal does not say %q: %v", want, err)
+			after := folderText(t)
+			if name == "one that somebody saves at that moment" {
+				before[scaffold.KeeperProfile] = "mine\n"
+			}
+			for _, file := range append(slices.Clone(deployFiles), ".env") {
+				if before[file] != after[file] {
+					t.Errorf("%s holds %q, and held %q", file, after[file], before[file])
 				}
 			}
-			for _, name := range []string{"docker-compose.yml", "keeper.seccomp.json"} {
-				if _, statErr := os.Stat(filepath.Join(s.project, name)); !errors.Is(statErr, fs.ErrNotExist) {
-					t.Errorf("%s: %v, want it removed as the refusal says", name, statErr)
-				}
+			if _, err := runCommand(t, t.Context(), "down"); err != nil {
+				t.Errorf("down: %v", err)
 			}
 		})
 	}
+}
+
+// folderText is what each of CYFR's files holds, "" for one that is not there or no file.
+func folderText(t *testing.T) map[string]string {
+	t.Helper()
+	text := map[string]string{}
+	for _, name := range append(slices.Clone(deployFiles), ".env") {
+		data, _ := os.ReadFile(name)
+		text[name] = string(data)
+	}
+	return text
 }

@@ -210,7 +210,7 @@ func whoseIs(t *testing.T, original, copySays, copyNamed, project string, linked
 		if says := strings.Contains(err.Error(), "has the same name for Docker"); says != has {
 			t.Errorf("the refusal says that the original has the name: %v, want %v:\n%v", says, has, err)
 		}
-		if !has && (!strings.Contains(err.Error(), "It cannot be told whose a stack is") || !strings.Contains(err.Error(), "put the line "+ProjectVar+"=")) {
+		if !has && (!strings.Contains(err.Error(), "cyfr cannot tell which folder owns this CYFR in Docker") || !strings.Contains(err.Error(), "put the line "+ProjectVar+"=")) {
 			t.Errorf("the refusal does not say what to do:\n%v", err)
 		}
 	case stop:
@@ -731,7 +731,7 @@ func TestAHandoverThatFailsLeavesOneOwner(t *testing.T) {
 				}
 				return nil
 			}
-		}, false, "Docker did not say whether it has home as of the CYFR in "},
+		}, false, "Docker did not say whether home belongs to the CYFR in "},
 		{"the mark is made, and the answer lost", func(_ *Engine, d *fakeDocker) {
 			d.hook = func(_ context.Context, c *fakeCall) *fakeAnswer {
 				if c.Args[0] == "volume" && c.Args[1] == "create" {
@@ -844,13 +844,13 @@ func TestTheLineForAnUntoldStackSettlesIt(t *testing.T) {
 			return line
 		}
 		if of == "the copy" {
-			line := line("If it is this folder's")
+			line := line("If it belongs to this folder")
 			if !strings.Contains(err.Error(), line+" into the .env of "+original) {
 				t.Fatalf("it says %v", err)
 			}
 			writeFile(t, filepath.Join(original, ".env"), []byte(line+"\n"))
 		} else {
-			line := line("If it is not")
+			line := line("If not")
 			if !strings.Contains(err.Error(), line+" into the .env of "+dir) {
 				t.Fatalf("it says %v", err)
 			}

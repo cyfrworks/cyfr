@@ -298,7 +298,7 @@ func VerifyManifest(data, bundleJSON []byte, version string, trusted root.Truste
 		return nil, err
 	}
 	if m.Version != version {
-		return nil, fmt.Errorf("%w: the manifest is release %s, this CLI is release %s", ErrUnverified, m.Version, version)
+		return nil, fmt.Errorf("%w: the manifest is release %s, and this cyfr command is release %s", ErrUnverified, m.Version, version)
 	}
 	return m, nil
 }
@@ -320,7 +320,7 @@ var manifestURLTemplate = ManifestURLTemplate
 // bytes themselves refuses with ErrUnverified.
 func FetchManifest(ctx context.Context, version string) (*Manifest, error) {
 	if !IsVersion(version) {
-		return nil, fmt.Errorf("this CLI is version %q, not a release build, so it has no signed release manifest to update from", version)
+		return nil, fmt.Errorf("this cyfr command is a development build (%q), so it has no signed release to update from", version)
 	}
 	client := &http.Client{Timeout: fetchTimeout}
 	url := fmt.Sprintf(manifestURLTemplate, version)

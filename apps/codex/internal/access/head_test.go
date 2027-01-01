@@ -85,7 +85,10 @@ func (c *Current) UnmarshalJSON(b []byte) error {
 		Link    bool   `json:"link"`
 	}
 	err := json.Unmarshal(b, &raw)
-	c.Port, c.Publish, c.Trusted, c.Link = raw.Port, raw.Publish, raw.Trusted, raw.Link
+	c.Port, c.Publish, c.Trusted = raw.Port, raw.Publish, raw.Trusted
+	if raw.Link {
+		c.Link = LinkOn
+	}
 	return err
 }
 
