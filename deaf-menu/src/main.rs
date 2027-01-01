@@ -39,6 +39,16 @@ const ROUNDS: usize = 40;
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
+    if let [drive, x, y, scale, twitch] = &args[..]
+        && drive == "drive"
+    {
+        clicks(
+            x.parse().unwrap(),
+            y.parse().unwrap(),
+            scale.parse().unwrap(),
+            twitch == "true",
+        );
+    }
     let has = |arg: &str| args.iter().any(|it| it == arg);
     let (twitch, disabled, by_itself) = (has("twitch"), has("disabled"), !args.is_empty());
     // How long after the click the menu is shown.
@@ -71,7 +81,21 @@ fn main() {
     let menu = Menu::with_items(&[&one, &two]).unwrap();
     let at = window.inner_position().unwrap();
     let scale = window.scale_factor();
-    if by_itself {
+    let mut driver = None;
+    if by_itself && has("outside") {
+        let of = [
+            at.x.to_string(),
+            at.y.to_string(),
+            scale.to_string(),
+            twitch.to_string(),
+        ];
+        let this = env::current_exe().unwrap();
+        driver = process::Command::new(this)
+            .arg("drive")
+            .args(of)
+            .spawn()
+            .ok();
+    } else if by_itself {
         std::thread::spawn(move || clicks(at.x, at.y, scale, twitch));
     }
 
@@ -104,6 +128,9 @@ fn main() {
                 );
                 if by_itself && rounds == ROUNDS {
                     println!("{deaf} of {rounds} clicks on a line of the menu chose nothing");
+                    if let Some(driver) = &mut driver {
+                        let _ = driver.kill();
+                    }
                     process::exit(0);
                 }
             }
@@ -120,7 +147,7 @@ fn main() {
 
 /// Clicks the button and then the first line of the menu, as somebody does who
 /// reads the menu before they go on.
-fn clicks(x: i32, y: i32, scale: f64, twitch: bool) {
+fn clicks(x: i32, y: i32, scale: f64, twitch: bool) -> ! {
     let on = |dx: f64, dy: f64| (x + (dx * scale) as i32, y + (dy * scale) as i32);
     sleep(Duration::from_secs(4));
     loop {
