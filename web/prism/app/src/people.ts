@@ -210,7 +210,7 @@ export class People {
   /** Who said something: `member` is the one of this person's crew who answered, where it was not their Aqua itself. */
   by(author: Author | undefined, member?: string): string {
     if (!author || "person" in author) return author ? this.name(author.person) : "You";
-    if ("home" in author) return "Your CYFR";
+    if ("home" in author) return "This CYFR";
     return author.aqua === this.me?.person ? (member ?? "Your Aqua") : `${this.name(author.aqua)}’s Aqua`;
   }
 

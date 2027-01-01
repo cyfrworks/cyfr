@@ -320,11 +320,11 @@ async fn a_call_of_a_tool_it_was_not_offered_is_the_end_of_it() {
     let mut brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
     brain.post(saying("p", "Go.")).await.unwrap();
     let (reason, left) = over(&mut brain).await;
-    assert_eq!(reason, "The program stopped before it was done.");
+    assert_eq!(reason, "The program stopped before it was finished.");
     assert_eq!(left.uncertain, ["p"]);
     assert_eq!(
         home.stands().await.1.unwrap(),
-        "The program stopped before it was done."
+        "The program stopped before it was finished."
     );
 }
 
@@ -464,7 +464,10 @@ async fn an_answer_that_was_lost_is_asked_for_or_told_as_not_known() {
     let no = brain.post(saying("p", "Once.")).await.unwrap_err();
     assert_eq!(no.class, Class::Uncertain);
     let (reason, left) = over(&mut brain).await;
-    assert_eq!(reason, "What runs your programs stopped answering.");
+    assert_eq!(
+        reason,
+        "The part of CYFR that runs programs stopped responding."
+    );
     assert_eq!(left.uncertain, ["p"]);
     // Nobody says it again by itself, and it says nothing after.
     let no = brain.post(saying("p2", "Twice.")).await.unwrap_err();
@@ -472,7 +475,7 @@ async fn an_answer_that_was_lost_is_asked_for_or_told_as_not_known() {
     assert_eq!(program.heard("post").len(), 1);
     assert_eq!(
         home.stands().await.1.unwrap(),
-        "What runs your programs stopped answering."
+        "The part of CYFR that runs programs stopped responding."
     );
 }
 
@@ -516,7 +519,7 @@ async fn the_services_next_start_ends_a_brain_at_its_work() {
     brain.post(saying("p1", "One.")).await.unwrap();
     home.backends.starts_again();
     let (reason, left) = over(&mut brain).await;
-    assert_eq!(reason, "What runs your programs started again.");
+    assert_eq!(reason, "The part of CYFR that runs programs was restarted.");
     assert_eq!(left.uncertain, ["p1"]);
     // A new one goes on with the program's own session, on the new start.
     let brain = home.thinks(&turn, going_on("session-1", &["p1"])).await;
@@ -651,7 +654,7 @@ async fn a_brain_at_rest_is_ended_in_its_time() {
         );
         assert_eq!(
             home.stands().await.1.unwrap(),
-            "Nobody used it for a long time."
+            "It wasn't used for a long time."
         );
     }
 }
@@ -1165,7 +1168,6 @@ async fn a_brain_whose_program_changed_while_it_worked_does_not_rest() {
         ("nothing", true, 0),
         ("typing", false, 1),
         ("forgetting", false, 1),
-        ("updating", false, 1),
         ("nothing", true, 0),
         // What was typed before it began can do its work only now.
         ("showing", false, 1),
@@ -1181,7 +1183,6 @@ async fn a_brain_whose_program_changed_while_it_worked_does_not_rest() {
                     let forgot = programs.forgets(&by, "thinker", "session-1").await;
                     assert_eq!(forgot, Ok(BrainAnswer::Answered(())));
                 }
-                "updating" => assert!(programs.updates(&by, "thinker", 1).await.is_ok()),
                 "showing" => {
                     let mut shown = home.watches("thinker", terminal, None).await.unwrap();
                     assert!(shows(&mut shown).await.contains("hello"));

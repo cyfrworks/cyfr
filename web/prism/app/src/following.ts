@@ -102,7 +102,7 @@ export function following(log: HTMLElement): Following {
     grows() {
       looks();
       if (follows) ends();
-      else back.textContent = "There is more. To the end";
+      else back.textContent = "More below. To the end";
     },
     shortens(run) {
       // Whoever has just left the end is not taken back to it.

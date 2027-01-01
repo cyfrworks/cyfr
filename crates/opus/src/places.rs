@@ -48,7 +48,7 @@ pub(crate) const SESSION_WAITS: Duration = Duration::from_secs(10);
 pub(crate) const BUSY: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("teller_busy"),
-    "Too much is asked at once. Try again when some of it is done.",
+    "Too much is going on at once. Try again when some of it is finished.",
 );
 
 /// What a place is for.

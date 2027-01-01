@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 
 	"github.com/cyfr/codex/internal/access"
@@ -24,7 +23,7 @@ func init() {
 var setupLinkCmd = &cobra.Command{
 	Use:         "setup-link",
 	Annotations: map[string]string{dockerAnnotation: "yes", startsAnnotation: "yes", folderAnnotation: folderNeeded},
-	Short:       "Make a new link that sets CYFR up, or lets an operator back in",
+	Short:       "Make a new setup link, which makes whoever opens it an administrator",
 	GroupID:     "server",
 	Long:        setupLinkLong,
 	Example:     "  cyfr setup-link",
@@ -43,7 +42,8 @@ var setupLinkCmd = &cobra.Command{
 // stack's lock and after recovery, CYFR stopped where it runs, the link made
 // (mintSetupToken), CYFR started again, whatever became of the link, and the
 // link printed last, for the CYFR app too where the private link is on
-// (setupInApp). A CYFR that runs is stopped only once a person said yes.
+// (setupInApp). Where that is on, what it goes through is said of a stopped CYFR
+// too (relaySaid). A CYFR that runs is stopped only once a person said yes.
 // One that started again on this machine alone has its link at the address it
 // has here, and that start's sentence and exit status are the command's.
 func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
@@ -51,7 +51,7 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 		return err
 	}
 	if neverBooted() {
-		return errors.New("CYFR has never started here, so nothing was done: run `cyfr up`, which prints its setup link")
+		return errors.New("CYFR has never started here, so nothing was done. Run `cyfr up`, which prints its setup link")
 	}
 	e, unlock, receipts, err := openLocked(ctx, "setup-link", out)
 	if err != nil {
@@ -69,19 +69,15 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 	if err != nil {
 		return engineFailure(err)
 	}
-	st, err := e.Status(ctx)
-	if err == nil {
-		err = st.Unobserved
-	}
+	running, err := stackRuns(ctx, e, access.CyfrService)
 	if err != nil {
-		return fmt.Errorf("Docker could not say whether CYFR runs (%v), so nothing was done", engineFailure(err))
+		return fmt.Errorf("%w, so nothing was done. Once `docker ps` answers, run `cyfr setup-link` again", err)
 	}
-	running := slices.ContainsFunc(st.Containers, func(c access.Container) bool { return c.Service == access.CyfrService && c.Running() })
 	if running && !yes {
 		if !askTerminal() {
-			return errors.New("CYFR runs, and is stopped for some seconds to make the link. Nothing was done: run it again with --yes, or at a terminal")
+			return errors.New("To make the link, CYFR is stopped for a few seconds, and there is no terminal to ask at. Nothing was done. Run it again at a terminal, or with --yes")
 		}
-		fmt.Fprintln(out, "This stops CYFR for some seconds. Whoever opens the new link administers it, and the one before opens nothing any more.")
+		fmt.Fprintln(out, "This stops CYFR for a few seconds. Whoever opens the new link becomes an administrator, and the old link stops working.")
 		if err := askConfirmed(ctx, bufio.NewReader(askInput), out); err != nil {
 			if errors.Is(err, errDeclined) {
 				return nil
@@ -96,7 +92,7 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 		// Recorded first, so a command killed from here on leaves the next
 		// one the start it owes.
 		if err := e.Hold("setup-link"); err != nil {
-			return fmt.Errorf("cyfr setup-link could not record that it stops CYFR (%v). Nothing was done", engineFailure(err))
+			return fmt.Errorf("cyfr setup-link could not note that it stops CYFR (%v). Nothing was done", engineFailure(err))
 		}
 		fmt.Fprintln(out, "Stopping CYFR...")
 		if err := stopCyfrd(ctx, e, head); err != nil {
@@ -116,21 +112,21 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 		} else if started != nil {
 			started = withBootFatal(ctx, e, head, started)
 			if minted == nil {
-				fmt.Fprintf(out, "The link is made, for once CYFR runs: %s\n", words.Shared()+"/setup#"+token)
+				fmt.Fprintf(out, "The link is made, and it opens once CYFR runs: %s\n", words.Shared()+"/setup#"+token)
 			}
 			return started
 		}
 	}
 	if minted != nil {
 		if strings.Contains(minted.Error(), restoreAwaited) {
-			minted = errors.New("CYFR takes in the snapshot that was put back when it next starts, and that takes away every setup link made before. Run `cyfr up`, then `cyfr setup-link` again")
+			minted = errors.New("CYFR was restored and has not started since. Its first start ends every setup link made before. Run `cyfr up`, then `cyfr setup-link` again")
 		}
 		return errors.Join(fmt.Errorf("No link was made: %w", minted), started)
 	}
 	setupMinted = token
 	if running && head.Link() {
 		l, err := readyLink(ctx, e, head, linkWait, out)
-		fmt.Fprint(out, beforeBrowser(setupInApp(l, err, "administer this CYFR")))
+		fmt.Fprint(out, beforeBrowser(setupInApp(l, err, "become an administrator of this CYFR")))
 	}
 	link, _ := setupLink(address)
 	if address == words.Private && machine.remote() {
@@ -144,9 +140,13 @@ func runSetupLink(ctx context.Context, yes bool, out io.Writer) error {
 	} else {
 		fmt.Fprint(out, "Open ")
 	}
-	fmt.Fprintln(out, hyperlink(out, link)+where+" to administer this CYFR.")
+	fmt.Fprintln(out, hyperlink(out, link)+where+" to become an administrator of this CYFR.")
 	if !running {
-		fmt.Fprintln(out, "It opens once CYFR runs: cyfr up.")
+		fmt.Fprintln(out, "It opens once CYFR runs. Start it with cyfr up.")
+		if head.Link() {
+			fmt.Fprintln(out, "For a link for the CYFR app, on any computer, run `cyfr setup-link` again once CYFR runs. This one then stops working.")
+			fmt.Fprintln(out, relaySaid())
+		}
 	}
 	return started
 }

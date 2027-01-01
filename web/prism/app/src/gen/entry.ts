@@ -178,7 +178,7 @@ export const operations = {
         "changes": "Changed defaults",
         "entry": "Entry"
       },
-      "sentence": "What you always allowed it goes on with another version from the same maker. Where that version asks for something else, it asks you.",
+      "sentence": "What you always allowed it still counts for another version from the same maker. If that version needs anything else, it asks you.",
       "title": "Use this version"
     }
   },
@@ -188,7 +188,7 @@ export const operations = {
       "labels": {
         "entry": "Entry"
       },
-      "sentence": "It is not used until you choose a version again, unless something names one of its versions exactly. What you always allowed it is forgotten. Every version stays.",
+      "sentence": "It isn't used until you choose a version again, except where something names an exact version. What you always allowed it is cleared. Every version stays.",
       "title": "Switch this off"
     }
   },
@@ -197,9 +197,9 @@ export const operations = {
     "words": {
       "labels": {
         "entry": "From",
-        "into": "Yours"
+        "into": "Your copy"
       },
-      "title": "Make your own"
+      "title": "Make your own copy"
     }
   },
   "entry.inspect": {
@@ -227,7 +227,7 @@ export const operations = {
         "entry": "Entry",
         "registry": "Registry"
       },
-      "sentence": "Anyone can get it from the registry, and what they got cannot be taken back.",
+      "sentence": "Anyone can get it from the registry, and copies they got can't be taken back.",
       "title": "Publish this"
     }
   },
@@ -238,7 +238,7 @@ export const operations = {
         "entry": "Entry",
         "registry": "Registry"
       },
-      "sentence": "It is stored and does not run until you choose it.",
+      "sentence": "It is stored. It isn't used until you choose it.",
       "title": "Get this"
     }
   },
@@ -248,7 +248,7 @@ export const operations = {
       "labels": {
         "entry": "Entry"
       },
-      "sentence": "Its versions, its source and what it kept are gone for good.",
+      "sentence": "Its versions, its source and everything it kept are deleted for good.",
       "title": "Remove this"
     }
   },
@@ -281,7 +281,7 @@ export const turns = {
     "card": "scoped",
     "effect": "write",
     "summary": "Make a reagent, a tincture or a scroll of your own from one you have.",
-    "title": "Make your own"
+    "title": "Make your own copy"
   },
   "entry.inspect": {
     "card": "none",

@@ -45,7 +45,7 @@ pub(super) const TYPED: Amount = Amount {
 const NOT_TYPED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("program_input_invalid"),
-    "Nothing can be typed there so: it is base64 of 1 to 65,536 bytes.",
+    "That can't be typed there: it has to be base64 of 1 to 65,536 bytes.",
 );
 
 /// What came of one act at a terminal.

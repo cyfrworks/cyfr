@@ -51,17 +51,23 @@ const MAX_HELD_BYTES: usize = 16 * 1_048_576;
 const RETRIES: u32 = 60;
 const RETRY_EVERY: Duration = Duration::from_secs(1);
 
-const TOO_LARGE: Refusal = invalid("brain_line_too_large", "This is more than a program reads.");
-const NOT_TAKEN: Refusal = invalid("brain_answer_unfit", "The question takes no such answer.");
+const TOO_LARGE: Refusal = invalid(
+    "brain_line_too_large",
+    "This is too much for a program to read.",
+);
+const NOT_TAKEN: Refusal = invalid(
+    "brain_answer_unfit",
+    "That answer doesn't fit the question.",
+);
 const NOT_OPEN: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("brain_not_waiting"),
-    "The program does not wait for this any more.",
+    "The program is no longer waiting for this.",
 );
 const BUSY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("brain_busy"),
-    "The program is given this once it is done with what it was given before.",
+    "The program gets this once it has finished what it is working on.",
 );
 
 pub(super) const fn invalid(reason: &'static str, sentence: &'static str) -> Refusal {

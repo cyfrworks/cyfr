@@ -50,7 +50,7 @@ type Link struct {
 
 // ErrNewer is the refusal of a link of a higher version than this
 // build reads: the CYFR application that made it is newer.
-var ErrNewer = errors.New("the link is for a newer CYFR application")
+var ErrNewer = errors.New("the link is for a newer CYFR app")
 
 // errNotALink is every other refusal; its text names what is wrong and
 // never quotes the link, which carries the server's pre-shared key and
@@ -105,7 +105,7 @@ func (l Link) Public() Public {
 func (l Link) Moved(keyText string) (tailcat.Addr, error) {
 	ci, err := tailcat.ParseAddr(l.Tailcat)
 	if err != nil {
-		return "", refuse("its address does not read")
+		return "", refuse("its address could not be read")
 	}
 	private, psk, err := ParseKey(keyText)
 	if err != nil {
@@ -126,7 +126,7 @@ func (l Link) Moved(keyText string) (tailcat.Addr, error) {
 func (l Link) Through(region *tailcfg.DERPRegion) (tailcat.Addr, error) {
 	ci, err := tailcat.ParseAddr(l.Tailcat)
 	if err != nil {
-		return "", refuse("its address does not read")
+		return "", refuse("its address could not be read")
 	}
 	ci.Region = []*tailcfg.DERPRegion{region.Clone()}
 	return ci.Addr(), nil

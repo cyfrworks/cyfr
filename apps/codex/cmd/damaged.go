@@ -20,7 +20,7 @@ import (
 )
 
 func init() {
-	restoreCmd.Flags().BoolVar(&restoreForce, "force", false, "Where CYFR's database is damaged, go on though it cannot be read from it whether another server has it open. No other refusal gives way to it")
+	restoreCmd.Flags().BoolVar(&restoreForce, "force", false, "If CYFR's database is damaged, restore over it without asking whether another server still uses it. Nothing else is skipped")
 }
 
 // The statuses cyfrd ends with that a restore reads (contracts/vectors/host_control.json).
@@ -119,19 +119,19 @@ func (r *restorer) checkHome() (damage string, err error) {
 		case err != nil && r.ctx.Err() != nil:
 			return "", errors.New("cyfr restore was interrupted")
 		case err != nil:
-			return "", fmt.Errorf("The database that is there could not be checked (%v), and nothing is put back over it unchecked", err)
+			return "", fmt.Errorf("The current database could not be checked (%v), so nothing was restored over it", err)
 		case status == 0, status == exitRefused && otherSchema(said):
 			return "", nil
 		case held && status != exitHeld:
-			return "", fmt.Errorf("After the stop another process still had CYFR's database, and it does not read now (cyfrd ended with status %d: %s), so nothing is put back over it. Once nothing has it, run 'cyfr restore %s' again", status, cmp.Or(said, "it said nothing"), r.snap.dir)
+			return "", fmt.Errorf("After the stop another process still used CYFR's database, and it cannot be read now (cyfrd ended with status %d: %s), so nothing was restored over it. Once nothing uses it, run `%s` again", status, cmp.Or(said, "it said nothing"), restoreCommand(r.snap.dir))
 		case status == exitFaulted && access.SaysUnread(said), status == exitRefused && said == noHome:
 			return said, nil
 		case status == exitRefused && r.barredBy != "" && halfWritten(said):
 			return said, nil
 		case status != exitHeld:
-			return "", fmt.Errorf("The database that is there could not be checked (cyfrd ended with status %d: %s), and nothing is put back over it unchecked", status, cmp.Or(said, "it said nothing"))
+			return "", fmt.Errorf("The current database could not be checked (cyfrd ended with status %d: %s), so nothing was restored over it", status, cmp.Or(said, "it said nothing"))
 		case !time.Now().Add(liveSlotsPoll).Before(deadline):
-			return "", fmt.Errorf("Another process still has CYFR's database %s after the stop (cyfrd: %s), and nothing is put back under it. Stop it where it runs, then run 'cyfr restore %s' again", liveSlotsWindow, said, r.snap.dir)
+			return "", fmt.Errorf("Another process still uses CYFR's database %s after the stop (cyfrd: %s), so nothing was restored. Stop that process, then run `%s` again", liveSlotsWindow, said, restoreCommand(r.snap.dir))
 		}
 		held = true
 	}
@@ -176,23 +176,23 @@ func (r *restorer) saysNoHolder(said string) bool {
 // acceptUnread has a person at a terminal, or --force, take it on themselves
 // that no other server has the home whose database is damaged as damage says.
 func (r *restorer) acceptUnread(damage string) error {
-	fmt.Fprintf(r.errOut, `CYFR's database, %s, is damaged (cyfrd: %s).
-It says who has it open, and that cannot be read from it now. CYFR is stopped, and no other process on this machine has it. A server on another machine that shares this folder would not be seen, and would write over what is put back.
-The damaged files are not deleted: they are moved to %s.
+	fmt.Fprintf(r.errOut, `CYFR's database, %s, is damaged (cyfrd: %s), so cyfr cannot see whether another server still uses it.
+CYFR is stopped, and nothing else on this computer uses the database. If a server on another computer shares this folder, stop it first: it would write over what is restored.
+The damaged files are not deleted. They are moved to %s.
 `, databaseFile, damage, r.asideSaid())
 	if r.force {
-		fmt.Fprintln(r.errOut, "Going on, as --force says.")
+		fmt.Fprintln(r.errOut, "Continuing, because you gave --force.")
 		return nil
 	}
 	if !personAtTerminal() {
-		return errors.New("Whether another server has the damaged database cannot be told, and there is no terminal to ask at. Where none has, run it again with --force")
+		return errors.New("cyfr cannot tell whether another server uses the damaged database, and there is no terminal to ask at. If none does, run it again with --force")
 	}
-	typed, err := ask(r.ctx, bufio.NewReader(askInput), r.errOut, "Go on, though it cannot be told whether another server has it? (yes/no)", "no")
+	typed, err := ask(r.ctx, bufio.NewReader(askInput), r.errOut, "Restore over it? Say yes only if no other computer uses this folder. (yes/no)", "no")
 	if err != nil {
 		return errors.New("cyfr restore was interrupted")
 	}
 	if typed = strings.ToLower(typed); typed != "yes" && typed != "y" {
-		return errors.New("Whether another server has the damaged database cannot be told, and the restore was not to go on without that")
+		return errors.New("You did not confirm that no other server uses the damaged database")
 	}
 	return nil
 }
@@ -217,21 +217,21 @@ func (r *restorer) saySetAside() {
 	if r.aside == "" {
 		return
 	}
-	fmt.Fprintf(r.out, "The damaged database, and all that was beside it, is in %s. Once you need it no more, remove it with:\n  %s\n", r.asideSaid(), removal(r.asideSaid(), true))
+	fmt.Fprintf(r.out, "The damaged database and the files beside it are in %s. Delete them once you no longer need them:\n  %s\n", r.asideSaid(), removal(r.asideSaid(), true))
 }
 
 // startsAgain is what a person does after a restore that put nothing back.
 func (r *restorer) startsAgain() string {
 	if r.aside != "" {
-		return "CYFR does not start on its damaged database: run 'cyfr restore " + r.snap.dir + "' again to put the snapshot back"
+		return "CYFR does not start on its damaged database: run `" + restoreCommand(r.snap.dir) + "` again to restore the backup"
 	}
 	if r.headless && neverBooted() {
-		return "This folder holds no CYFR, as before"
+		return "There is no CYFR in this folder, as before"
 	}
 	if r.headless {
-		return "This folder holds no CYFR that starts, as before"
+		return "The CYFR in this folder does not start, as before"
 	}
-	return "Start the stack again with 'cyfr up'"
+	return "Start CYFR again with 'cyfr up'"
 }
 
 // databaseReads is whether the database of the CYFR in the working directory

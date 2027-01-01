@@ -381,6 +381,10 @@ async fn a_key_is_for_what_a_model_is_asked_alone() {
         paths: vec![prima::dest::PathPrefix::parse("/llm/v1/messages").unwrap()],
         ..destination()
     };
+    let for_posts = Destination {
+        methods: vec![prima::dest::Method::Post],
+        ..destination()
+    };
     let get = |path: &str| {
         let mut asks = request("r1", path, 0);
         asks["method"] = json!("GET");
@@ -411,8 +415,8 @@ async fn a_key_is_for_what_a_model_is_asked_alone() {
         (anywhere(), get("/v1/models/../../other"), "refused"),
         (anywhere(), get("/v1/models/%2e%2e/files"), "refused"),
         (anywhere(), others, "unfit"),
-        // Its credential is for posts, and for one path.
-        (destination(), get("/v1/models"), "refused"),
+        // Its credential is for posts, or for one path.
+        (for_posts, get("/v1/models"), "refused"),
         (
             narrow(),
             request("r1", "/v1/messages/count_tokens?a=b", 0),
@@ -801,7 +805,7 @@ async fn a_driver_that_does_not_keep_to_the_wire_is_ended() {
         .await;
         let mut brain = of.asks().await;
         let (reason, _) = over(&mut brain).await;
-        assert_eq!(reason, "The program stopped before it was done.");
+        assert_eq!(reason, "The program stopped before it was finished.");
         assert!(of.custody.asked().is_empty());
     }
 }
@@ -817,7 +821,7 @@ async fn a_program_with_no_key_has_no_request_passed_on() {
     assert!(program.heard("start")[0].get("keys").is_none());
     let _ = brain.post(saying("p1", "Hello.")).await;
     let (reason, _) = over(&mut brain).await;
-    assert_eq!(reason, "The program stopped before it was done.");
+    assert_eq!(reason, "The program stopped before it was finished.");
 }
 
 /// The program's own words come in their order and whole, whatever goes on

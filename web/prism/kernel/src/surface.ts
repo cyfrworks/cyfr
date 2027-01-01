@@ -15,7 +15,7 @@ import { AT_WORK, FormDialog } from "./form.ts";
 import { Forms, SHARE } from "./forms.ts";
 import type { Guard } from "./guard.ts";
 import type { Home } from "./home.ts";
-import { type Outcome, undone } from "./outcome.ts";
+import { NOT_CONFIRMED, type Outcome, undone } from "./outcome.ts";
 import { showOwn } from "./own.ts";
 import { type Draws, signIn } from "./signin.ts";
 import { refused } from "./wire/rejection.ts";
@@ -23,9 +23,9 @@ import type { FormName, FromSurface, HomeFace, HostPage, Notice, Request, Showin
 import { goesOn, medal, menuOpen, more, moving, nothingPasted, tiled, trouble, yours } from "./yours.ts";
 
 /** What is said while the system asks whether its person is there, for as long as the card may be answered. Closing this window ends that, and the card is asked again. */
-const PRESENCE = "Your computer asks whether it is you. If you see no such window, close this one and sign again.";
+const PRESENCE = "Your computer is asking if it’s you. Don’t see its window? Close this one and sign again.";
 /** What is said once they were there: the computer asks no more, and the card is signed. */
-const SIGNED = "Signed. Waiting for your CYFR.";
+const SIGNED = "Signed. Waiting for this CYFR.";
 /** What is said of an answer the host did not take: something moved or came between as it was given. */
 const NOT_TAKEN = "The window moved as you pressed. Press again.";
 /** What a page comes to that the host shows again as it was, and says nothing of. */
@@ -34,15 +34,15 @@ const AS_IT_WAS = () => refused("conflict", "shown_again", "");
 const GONE = () => refused("cancelled", "form_closed", "");
 
 /** What is said where a card went because its CYFR did, while the system asked for it, and whether it is asked again. */
-const lost = (again: boolean): [title: string, sentence: string] => ["Your CYFR is out of reach", `It went out of reach while your computer asked whether it is you. Nothing was signed.${again ? " You are asked again once it is back, if there is still time." : ""}`];
+const lost = (again: boolean): [title: string, sentence: string] => ["This CYFR is out of reach", `It went out of reach while your computer asked if it’s you. Nothing was signed.${again ? " You’ll be asked again once it is back, if there is still time." : ""}`];
 /** What stands over the home's own words for an answer that came to a card that was over. */
 const LATE = "Your answer came too late";
 /** What is said of a provider's page that led back to nothing that is open here. */
-const NOT_FINISHED = ["Account not connected", "Connect it again under Settings, Credentials."] as const;
+const NOT_FINISHED = ["Account not connected", "Connect it again under Settings → Credentials."] as const;
 /** What is said once where what changed could not be written on the computer. */
-const NOT_KEPT = { title: "Couldn’t save your last change", says: "This computer’s disk may be full.", more: "If it is not saved before you close CYFR, that change is gone the next time you open it." } as const;
+const NOT_KEPT = { title: "Couldn’t save your last change", says: "This computer’s disk may be full.", more: "If it isn’t saved before you close CYFR, that change will be gone next time." } as const;
 /** What is said of a sign-in that came back and that nobody here began: a link of somebody else's may have had this app's person sign it. The page that lists the devices is the account service's. */
-const unasked = (accounts: string) => ({ title: "This app did not ask for that sign-in", says: `Nothing was changed here. If somebody sent you to that page, look through your devices at ${accounts}/account/devices.`, more: "They may have wanted to get into your account. Remove any device there that is not yours." });
+const unasked = (accounts: string) => ({ title: "This app didn’t ask for that sign-in", says: `Nothing was changed here. If someone sent you to that page, look through your devices at ${accounts}/account/devices.`, more: "They may have wanted to get into your account. Remove any device there that isn’t yours." });
 
 
 /** Every one of `names`, as they are said one after another. */
@@ -50,7 +50,7 @@ const all = (names: string[]): string => (names.length > 1 ? `${names.slice(0, -
 
 /** That what its person wrote in threads of `homes` is not sent, and is gone `once` that is so. */
 function notSent(homes: string[], once: string): string {
-  return `You wrote something in ${all(homes.map((name) => quoted(name)))} that is not sent yet. It is gone once ${once}.`;
+  return `You wrote something in ${all(homes.map((name) => quoted(name)))} that isn’t sent yet. It is lost once ${once}.`;
 }
 
 /** What is asked of whoever leaves with something not sent, when that is gone, and the yes. */
@@ -60,7 +60,7 @@ const LEAVING = { quit: ["Quit CYFR?", "CYFR quits", "Quit"], sign_out: ["Sign o
 const QUESTIONS = { open_link: ["Open this in your browser?", "", "Open"], download: ["Save this file?", "You choose where it goes next.", "Save"] } as const;
 
 /** What stands there while a form reads its home. */
-const READING: Record<FormName, string> = { secret: "Credential", pair: "Pair a chat", share: SHARE, security: "Security" };
+const READING: Record<FormName, string> = { secret: "Credential", pair: "Connect a chat", share: SHARE, security: "Security" };
 
 /** What is presented now. */
 interface Presented {
@@ -260,13 +260,14 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
 
   /** Says that what was asked for is being done, or that the home cannot just now. Closed, it is asked again all the same, unless its person lets go of it. */
   function works(mine: Presented, form: FormDialog, later: boolean): void {
-    if (later) return void form.ask("Your CYFR can’t do this right now", "", [goesOn(), goes(mine, form, "Stop asking", { page: "works", act: { let_go: {} } })]);
+    if (later) return void form.ask("This CYFR can’t do this right now", "", [goesOn(), goes(mine, form, "Stop asking", { page: "works", act: { let_go: {} } })]);
     void form.ask(AT_WORK, "You can close this. You’ll see how it ended.", [moving()]);
   }
 
   /** Says what is over. It is only read, and its one key says that its person has. */
   function says(form: FormDialog, notice: Notice): void {
     if (notice.notice === "not_finished") return void form.ask(...NOT_FINISHED, []);
+    if (notice.notice === "not_confirmed") return void form.ask(...NOT_CONFIRMED, []);
     if (notice.notice === "updated") return void form.ask(`CYFR is now ${notice.version}`, "The update is done.", [], undefined, { face: "update", above: [medal("update")] });
     if (notice.notice === "not_kept") return void form.ask(NOT_KEPT.title, "", [trouble({ says: NOT_KEPT.says, tries: true, more: NOT_KEPT.more })]);
     if (notice.notice === "unasked") {
@@ -304,13 +305,13 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
         const [older, unknown] = [page.older, page.unknown];
         const wont = older.length > 0 ? `${all(older)} won’t open in it until ${older.length > 1 ? "they are" : "it is"} updated too.` : "";
         const unsent = page.unsent.length > 0 ? [el("p", { class: "lead" }, notSent(page.unsent, "CYFR starts again"))] : [];
-        const rest = [`You have ${page.this}.`, ...(unknown.length > 0 ? [`${all(unknown)} ${unknown.length > 1 ? "have not said their version" : "has not said its version"} yet.`] : []), `See what’s new at ${page.notes}.`];
+        const rest = [`You have ${page.this}.`, ...(unknown.length > 0 ? [`${all(unknown)} ${unknown.length > 1 ? "haven’t said their version" : "hasn’t said its version"} yet.`] : []), `See what’s new at ${page.notes}.`];
         return void form.ask(`Update to CYFR ${page.newer}?`, wont, [...unsent, ...(page.why ? [trouble({ says: page.why })] : []), more(rest.join(" "))], begins, { sends: "Update", closes: "Not now", onward: page.unsent.length === 0, face: "update", above });
       }
       case "fetching":
         return void form.ask(`Downloading CYFR ${page.newer}…`, "", [moving()], undefined, { closes: "Cancel", face: "update", above });
       case "installing":
-        return form.standsAs({ face: "update", above: () => above, below: () => [moving()] }, `Installing CYFR ${page.newer}…`, "CYFR restarts by itself.");
+        return form.standsAs({ face: "update", above: () => above, below: () => [moving()] }, `Installing CYFR ${page.newer}…`, "CYFR restarts automatically.");
       case "fetched":
         void form.ask(`Install CYFR ${page.newer}`, "Run this in a terminal. Then quit CYFR and open it again.", [el("p", { class: "link" }, page.command), more("The download was checked: it is what CYFR signed. The command asks for your password, since it installs CYFR for this whole computer.")], begins, { sends: "Copy", closes: "Close", onward: true, face: "update", above });
         // The page stands after it, since it says what to do with the command.
@@ -346,7 +347,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       // Whatever waits for a card is kept by the host.
       holds: () => true,
       async visit(url) {
-        if (await goes()) void forms.ask("Go on in your browser", `Allow it at ${new URL(url).host}. Your browser brings you back.`, []);
+        if (await goes()) void forms.ask("Continue in your browser", `Allow it at ${new URL(url).host}. Your browser brings you back.`, []);
       },
       async devices() {
         if (await goes()) forms.status.textContent = "It is open in your browser.";
@@ -379,7 +380,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
     const opened = { secret: () => forms.secret(undefined, entry), pair: () => forms.pair(), share: () => forms.share(), security: () => showOwn(forms, () => forms.open === reading) }[form]();
     void opened.then(() => {
       // It opened nothing, since not all of what it asks from was there to be read.
-      if (mine === now && reading !== undefined && forms.open === reading) void forms.ask(READING[form], "Couldn’t read your CYFR. Close this and try again.", []);
+      if (mine === now && reading !== undefined && forms.open === reading) void forms.ask(READING[form], "Couldn’t read this CYFR. Close this and try again.", []);
     });
   }
 

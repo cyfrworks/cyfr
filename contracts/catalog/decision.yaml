@@ -37,7 +37,7 @@ operations:
             maxItems: 200
             items: { $ref: "#/$defs/Decision" }
     words:
-      title: Decisions
+      title: Activity
 
 $defs:
   Decision:

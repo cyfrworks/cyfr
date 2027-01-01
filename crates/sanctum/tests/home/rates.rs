@@ -139,7 +139,7 @@ async fn a_person_stores_as_much_as_the_home_lets_each() {
     let over = not_so(
         Class::Forbidden,
         "storage_quota_reached",
-        "There is no room left in this person's storage.",
+        "This person's storage is full. Delete what isn't needed, then try again.",
     );
     // A home that sets no ceiling has none.
     drop(blobs.charge(own, 1_000).await.unwrap());
@@ -438,7 +438,7 @@ async fn so_many_answers_are_handed_over_from_one_place_in_a_minute() {
     let not_believed = not_so(
         Class::Unauthenticated,
         "signature_refused",
-        "That did not sign you in. Try again.",
+        "That didn't sign you in. Try again.",
     );
     let hands = async |client| people(client).sign_in(forged()).await.map(drop);
     // The first is what was asked for, and every other is no answer.
@@ -468,7 +468,7 @@ async fn an_account_signs_in_so_often_and_nobody_is_told_whether_it_is_known() {
     let not_admitted = not_so(
         Class::Forbidden,
         "not_admitted",
-        "This CYFR does not let this account in.",
+        "This account isn't allowed on this CYFR.",
     );
     let mut refused = Vec::new();
     for (account, before) in [(alice(), None), (bob(), Some(not_admitted))] {
@@ -576,7 +576,7 @@ async fn so_many_codes_are_written_to_a_bot_by_one_writer_in_a_minute() {
     let not_paired = not_so(
         Class::Unauthenticated,
         "not_paired",
-        "This chat is not paired with anyone here.",
+        "This chat isn't connected to anyone on this CYFR.",
     );
     // No code waits, and trying is counted all the same.
     for _ in 0..CODES {

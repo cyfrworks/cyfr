@@ -5,8 +5,8 @@
 //! stands, to update itself, and to forget a session of its own. Each is a
 //! process of its own beside whatever else runs of it.
 //!
-//! The first two change nothing by the home's word, so their person may ask them at any
-//! time. What holds them back is that one process answers all who ask a program the
+//! The first two run the program for some seconds as any session of it does, and ask no
+//! model, so their person may ask them at any time. What holds them back is that one process answers all who ask a program the
 //! same at once (`Shared`), and that it is one of the few sessions a program may have
 //! open.
 
@@ -60,7 +60,7 @@ const MAX_MODELS: usize = 512;
 const SILENT: Refusal = Refusal::new(
     Class::Timeout,
     Reason::new("brain_silent"),
-    "The program did not answer in time.",
+    "The program didn't respond in time.",
 );
 
 /// The program's own refusal as its person is told it. What kind it is its driver says
@@ -87,7 +87,7 @@ fn unanswered(program: String, refused: BrainRefused) -> Unanswered {
     }
 }
 
-/// What a program is asked that changes nothing of it, by what it answers.
+/// A question to a program, by what it answers.
 trait Answers: Clone + Send + Sync + Sized {
     fn question(query: Query) -> Command;
     fn of(event: Event) -> Option<Self>;
@@ -436,9 +436,11 @@ impl Programs<'_> {
 
     /// Runs the program's own updater, or its vendor's installer where it is
     /// missing, for the program as it was at the revision `seen`: in the folder
-    /// it keeps, and with nothing else of its person's. Those of it that rest are
-    /// ended, so that the next turn has what is there now. It is over once its process
-    /// is gone. One of class `uncertain` may have been done.
+    /// it keeps, and with nothing else of its person's. What rests of it and whoever
+    /// asks it something are done with first, and nothing runs before their processes
+    /// are gone: the next turn has what is there then. It is refused while somebody is
+    /// at its terminal or a turn has it, and over once its process is gone. One of class
+    /// `uncertain` may have been done.
     pub async fn updates(
         &self,
         by: &ProgramUser,
@@ -447,12 +449,9 @@ impl Programs<'_> {
     ) -> Result<BrainAnswer<BrainUpdated>, Refusal> {
         let program = self.opus.thinks(name, &by.enter).await?;
         program.is_kept_as(seen)?;
-        let server = program.server;
         let until = Instant::now() + within(&Command::Update(first()?));
         let event = self.does(by, name, Does::Install(seen), Command::Update, until);
-        let event = event.await;
-        self.opus.held.rests.clears(self.opus, &server, None).await;
-        answered(answer(event?, |event| match event {
+        answered(answer(event.await?, |event| match event {
             Event::Updated { did, .. } => Some(BrainUpdated::from(did)),
             _ => None,
         }))
@@ -469,7 +468,7 @@ impl Programs<'_> {
     ) -> Result<BrainAnswer<()>, Refusal> {
         let server = self.opus.thinks(name, &by.enter).await?.server;
         let rests = &self.opus.held.rests;
-        rests.clears(self.opus, &server, Some(session)).await;
+        rests.clears(self.opus, &server, session).await;
         let session = words::id(session).ok_or(UNFIT)?;
         let forget = |id| Command::Forget(Forget { id, session });
         let until = Instant::now() + Duration::from_millis(BEYOND_MS);
@@ -596,7 +595,9 @@ impl Programs<'_> {
     /// there cannot say so, and what it did was heard all the same.
     async fn is_done(&self, live: &Holds, over: Over) {
         self.opus.ends(live, over).await;
-        drop(timeout(GONE_WITHIN, self.opus.held.until_gone(live.id)).await);
+        if live.apart {
+            drop(timeout(GONE_WITHIN, self.opus.held.until_gone(live.id)).await);
+        }
     }
 
     async fn tells(&self, live: &Holds, line: String, enter: &Enter) -> Result<(), Refusal> {

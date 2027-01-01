@@ -44,7 +44,7 @@ pub const SHIPPED: [&str; 6] = [
     "r:local.http:2.0.4",
     "r:local.openai:2.1.0",
     "r:local.openrouter:2.1.0",
-    "s:local.cyfr:1.2.6",
+    "s:local.cyfr:1.2.7",
 ];
 
 const MAX_DEPTH: usize = 8;
@@ -54,7 +54,7 @@ pub(crate) const FETCHED: &str = "node_modules";
 const MISSING: Refusal = Refusal::new(
     Class::Corrupt,
     Reason::new("seed_unreadable"),
-    "A shipped entry could not be read.",
+    "An entry that comes with CYFR couldn't be read.",
 );
 const TOO_LARGE: Refusal = crate::bundle::TOO_LARGE;
 /// A row was to take bytes that nobody had staged for it.
@@ -499,7 +499,7 @@ impl Consumer for Fill {
         subscribes: &[ATHANOR_MADE, ATHANOR_FOLLOW],
         cursors: "compendium_outbox_cursors",
         parked: "compendium_parked",
-        undone: "An athanor may lack entries that this release brings until the home is next opened.",
+        undone: "An athanor may lack entries that this release brings until CYFR is started again.",
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {

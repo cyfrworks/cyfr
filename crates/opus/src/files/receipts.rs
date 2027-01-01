@@ -47,25 +47,25 @@ pub(super) const CLAIM_MS: u64 = 30_000;
 const PATH_TOO_LONG: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("file_path_too_long"),
-    "One of these files would have too long a path there. Take them into another folder.",
+    "The path of one of these files would be too long there. Choose another folder.",
 );
 /// Whoever says it has no claim, or one that has run out. Someone else may be
 /// putting the file in its place, or has.
 pub(super) const NOT_YOURS: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("receipt_claimed"),
-    "This file is being put in its place.",
+    "This file is still being saved.",
 );
 const NO_PLACE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("no_place_left"),
-    "There is something in every folder these files could go to. Take them into another one.",
+    "Every folder these files could go to already has something in it. Choose another one.",
 );
 /// What whoever accepts is told, who may have room for some of the files.
 const TOO_MANY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("files_at_cap"),
-    "With these you would have more files than this CYFR keeps for one person. Delete some first.",
+    "You would have more files than this CYFR allows for one person. Delete some first.",
 );
 
 /// One accepted file, as its row has it.

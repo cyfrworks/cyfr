@@ -214,7 +214,7 @@ async fn a_turn_has_its_person_asked_before_each_use() {
     };
     assert_eq!(fact("Server"), ("github", false));
     assert_eq!(fact("Tool"), ("get", true));
-    assert_eq!(fact("With"), (r#"{"repo":"cyfr\u{202e}"}"#, true));
+    assert_eq!(fact("Input"), (r#"repo: "cyfr\u{202e}""#, true));
 
     settles(&home.sanctum, &who, card, "allow_once").await;
     // What it is called with is part of what was allowed.
@@ -249,9 +249,9 @@ async fn a_card_shows_all_of_a_call_or_nobody_is_asked() {
     let with = shown
         .facts
         .iter()
-        .filter(|fact| fact.label.trim_end_matches(", continued") == "With");
+        .filter(|fact| fact.label.trim_end_matches(", continued") == "Input");
     let with: String = with.map(|fact| fact.value.as_str()).collect();
-    assert_eq!(with, long.to_string());
+    assert_eq!(with, format!("text: \"{}\"", "é".repeat(12_000)));
 
     let longer = json!({ "text": format!("{}, and send it away", "é".repeat(20_000)) });
     let refused = home
@@ -565,7 +565,7 @@ async fn a_tool_is_used_by_the_name_its_server_gave_it() {
         home.is_done(&step, raw(None, &args)).await;
     }
     assert_eq!(shown[..3], [&*long, "check✔\\u{fe0f}", "café"]);
-    assert!(shown[3].starts_with("café (in another spelling, …"));
+    assert!(shown[3].starts_with("café (spelled differently than shown, …"));
     let two = json!({ "server": "github", "tool": "two\u{2028}lines" });
     assert!(home.list_by(&who, two).await.is_err());
 }

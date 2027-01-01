@@ -50,40 +50,40 @@ export const isKtx2 = (bytes: Uint8Array): boolean => bytes.length >= IDENTIFIER
 
 /** Reads a KTX2 header. Throws `Unfit` where it is not a texture this renderer draws. */
 export function readKtx2(bytes: Uint8Array, edge: number): Ktx2 {
-  if (!isKtx2(bytes) || bytes.length < HEADER_BYTES) unfit("It is not a KTX2 texture.");
+  if (!isKtx2(bytes) || bytes.length < HEADER_BYTES) unfit("It isn’t a KTX2 texture.");
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const u32 = (at: number) => view.getUint32(at, true);
   const u64 = (at: number) => {
     const value = view.getBigUint64(at, true);
-    return value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : unfit("Its texture names a place past any file.");
+    return value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : unfit("Its texture points past the end of any file.");
   };
   /** A stretch of the file, which lies inside it. */
   const within = (offset: number, length: number) => (plus(offset, length) <= bytes.length ? offset : unfit("Its texture reaches past the end of its file."));
 
   const [vkFormat, width, height, depth, layers, faces, levels, scheme] = [u32(12), u32(20), u32(24), u32(28), u32(32), u32(36), u32(40), u32(44)];
-  if (vkFormat !== 0) unfit("Its texture is in a format that is not drawn here.");
-  if (depth !== 0 || layers !== 0 || faces !== 1) unfit("Its texture is not a flat picture.");
-  if (width < 4 || height < 4 || width % 4 !== 0 || height % 4 !== 0) unfit("Its texture's edges are not multiples of four.");
+  if (vkFormat !== 0) unfit("Its texture is in a format that isn’t drawn here.");
+  if (depth !== 0 || layers !== 0 || faces !== 1) unfit("Its texture isn’t a flat picture.");
+  if (width < 4 || height < 4 || width % 4 !== 0 || height % 4 !== 0) unfit("Its texture's edges aren’t multiples of four.");
   if (width > edge || height > edge) unfit(`Its texture is larger than ${edge} pixels an edge.`);
   if (levels < 1 || levels > KTX2_LEVELS || levels > Math.floor(Math.log2(Math.max(width, height))) + 1) unfit("Its texture has more levels than its size can have.");
   if (bytes.length < plus(HEADER_BYTES, times(levels, LEVEL_BYTES))) unfit("Its texture's levels are cut short.");
 
   const [dfdAt, dfdLength, kvdAt, kvdLength] = [u32(48), u32(52), u32(56), u32(60)];
   within(dfdAt, dfdLength);
-  if ((dfdLength !== ONE_SAMPLE && dfdLength !== TWO_SAMPLES) || u32(dfdAt) !== dfdLength || u32(dfdAt + 4) !== 0 || u32(dfdAt + 8) >>> 16 !== dfdLength - 4) unfit("Its texture does not say how it is encoded.");
+  if ((dfdLength !== ONE_SAMPLE && dfdLength !== TWO_SAMPLES) || u32(dfdAt) !== dfdLength || u32(dfdAt + 4) !== 0 || u32(dfdAt + 8) >>> 16 !== dfdLength - 4) unfit("Its texture doesn’t say how it is encoded.");
   const [model, transfer] = [bytes[dfdAt + 12], bytes[dfdAt + 14]];
   held(bytes.subarray(within(kvdAt, kvdLength), kvdAt + kvdLength), view, kvdAt);
 
   let encoding: Ktx2Encoding;
   if (scheme === 1 && model === ETC1S) {
     const [sgdAt, sgdLength] = [u64(64), u64(72)];
-    if (sgdLength === 0) unfit("Its texture lacks what unpacks it.");
+    if (sgdLength === 0) unfit("Its texture lacks the data to unpack it.");
     within(sgdAt, sgdLength);
     encoding = "etc1s";
   } else if (scheme === 0 && model === UASTC) encoding = "uastc";
   else if (scheme === 2 && model === UASTC) encoding = "uastc_zstd";
-  else unfit("Its texture is encoded in a way that is not drawn here.");
-  if (encoding !== "etc1s" && dfdLength !== ONE_SAMPLE) unfit("Its texture does not say how it is encoded.");
+  else unfit("Its texture is encoded in a way that isn’t drawn here.");
+  if (encoding !== "etc1s" && dfdLength !== ONE_SAMPLE) unfit("Its texture doesn’t say how it is encoded.");
 
   const blocks: number[] = [];
   for (let level = 0; level < levels; level++) {
@@ -92,8 +92,8 @@ export function readKtx2(bytes: Uint8Array, edge: number): Ktx2 {
     within(offset, length);
     const count = blocksAt(width, height, level);
     // What BasisLZ unpacks to comes from the dimensions alone, as KTX2 requires of it.
-    if (encoding === "etc1s" ? unpacked !== 0 : unpacked !== times(count, 16)) unfit("Its texture's levels are not the size its dimensions give.");
-    if (encoding === "uastc" && length !== unpacked) unfit("Its texture's levels are not the size its dimensions give.");
+    if (encoding === "etc1s" ? unpacked !== 0 : unpacked !== times(count, 16)) unfit("Its texture's levels aren’t the size its dimensions give.");
+    if (encoding === "uastc" && length !== unpacked) unfit("Its texture's levels aren’t the size its dimensions give.");
     blocks.push(count);
   }
   return { width, height, encoding, srgb: transfer === SRGB, blocks };
@@ -110,7 +110,7 @@ function held(data: Uint8Array, view: DataView, from: number): void {
     if (end < 0 || entry.length < length) unfit("Its texture's notes are cut short.");
     const key = text.decode(entry.subarray(0, end));
     const value = text.decode(entry.subarray(end + 1)).replace(/\0$/, "");
-    if (key === "KTXorientation" && value !== "rd") unfit("Its texture is the other way up.");
+    if (key === "KTXorientation" && value !== "rd") unfit("Its texture is upside down.");
     if (key === "KTXswizzle" && value !== "rgba") unfit("Its texture swaps its channels.");
     at += 4 + Math.ceil(length / 4) * 4;
   }

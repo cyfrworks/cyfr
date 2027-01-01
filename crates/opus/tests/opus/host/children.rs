@@ -321,7 +321,7 @@ async fn a_ninth_level_is_not_reached() {
     let (error, told) = deeper.refused();
     assert_eq!(error, "guest_error");
     assert!(
-        told.contains("resource_limit") && told.contains("so deep"),
+        told.contains("resource_limit") && told.contains("any deeper than this"),
         "{told}"
     );
 

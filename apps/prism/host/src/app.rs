@@ -51,6 +51,7 @@ mod tests {
         assert_eq!(conf["identifier"], NAME);
         let parts: Vec<&str> = NAME.split('.').collect();
         assert!((3..=4).contains(&parts.len()) && NAME.len() <= 64, "{NAME}");
+        assert_ne!(parts.last(), Some(&"app"), "{NAME}");
         for part in parts {
             assert!(part.starts_with(|it: char| it.is_ascii_lowercase()));
             assert!(

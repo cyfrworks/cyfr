@@ -352,7 +352,7 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
     isTheirs = true;
     typedAt = performance.now();
     follow.comes();
-    if (waits.length + text.length > MOST_TYPED) return void (notes.textContent = "That is too much to paste here.");
+    if (waits.length + text.length > MOST_TYPED) return void (notes.textContent = "That’s too much to paste here.");
     waits += text;
     void sends();
   }
@@ -378,7 +378,7 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
     const more = pasted.length - PREVIEW;
     const yes = button(`Paste ${pasted.length} lines`, done(goes));
     asks.replaceChildren(
-      el("p", {}, `Paste these ${pasted.length} lines? ${program} may act on each as it comes.`),
+      el("p", {}, `Paste these ${pasted.length} lines? ${program} may act on each one as it arrives.`),
       el("pre", {}, [...pasted.slice(0, PREVIEW), ...(more > 0 ? [`… and ${more} more`] : [])].join("\n")),
       el("div", { class: "acts" }, yes, button("Don’t paste", done())),
     );
@@ -464,7 +464,7 @@ export function terminal(kernel: Pick<Kernel, "call" | "follow">, { program, ses
   function misses(from: { missed: number }): void {
     missed += from.missed;
     from.missed = 0;
-    notes.textContent = `${missed.toLocaleString("en")} bytes were written too fast to show.`;
+    notes.textContent = `${missed === 1 ? "1 byte was" : `${missed.toLocaleString("en")} bytes were`} written too fast to show.`;
   }
   let nowIs: ReturnType<typeof setTimeout> | undefined;
   /** What is read from its beginning is first of before. */

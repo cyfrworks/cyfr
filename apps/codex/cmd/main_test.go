@@ -195,7 +195,7 @@ func TestMain(m *testing.M) {
 			local := startedLocalReceipt("switch")
 			s.startReceipt, s.switchReceipt = startedLocalReceipt("start"), &local
 		case "https-off":
-			s.startReceipt = startedLocalFor("start", "tailnet_https_off", httpsOff())
+			s.startReceipt = startedLocalFor("start", "tailnet_https_off", unservedHTTPSOff())
 		case "resumed-local":
 			s.resume = []access.Receipt{startedLocalReceipt("switch")}
 		case "waiting-join":

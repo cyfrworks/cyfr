@@ -43,7 +43,7 @@ const MOST_USERS: usize = 1_000;
 const ENDED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("share_ended"),
-    "This is shared no more. Share it again instead.",
+    "This is no longer shared. Share it again instead.",
 );
 
 pub(crate) const fn audience_of(named: &Named) -> Audience {
@@ -161,7 +161,7 @@ impl Lending<'_> {
             said.push(Also::says("caps", "Uses a day", &*limits));
         }
         if is_group {
-            said.push(Also::says("joins", "Whoever joins later", JOINS));
+            said.push(Also::says("joins", "People who join later", JOINS));
         }
         said.extend(goes(&row.destination));
         let [now, before] = [Some(self.audience), self.by.map(|it| it.audience)].map(|of| {
@@ -194,7 +194,7 @@ fn sits(rows: &Rows<'_, '_>, thread: SharedThreadId) -> Kept<(Option<String>, Ve
 /// What a confirmation names whom something is shared with by, and whom it was.
 const AUDIENCE: &str = "audience";
 const UNTIL_NOW: &str = "until_now";
-const JOINS: &str = "Can use it too, and reads the same of it then";
+const JOINS: &str = "Can use it too, and see the same about it";
 
 /// Whether the detail `name` of a confirmation of `operation` says whom
 /// something is shared with.
@@ -208,9 +208,9 @@ pub(crate) fn says_whom(operation: &OpName, name: &str) -> bool {
 fn limits(each: Option<u64>, all: Option<u64>) -> String {
     let most = |most: Option<u64>| most.map_or("no limit".to_owned(), |most| most.to_string());
     match (each, all) {
-        (None, None) => "No limit, for each person and in all".to_owned(),
-        (None, Some(all)) => format!("No limit for each person, {all} in all"),
-        (Some(each), _) => format!("{each} for each person, {} in all", most(all)),
+        (None, None) => "No limit".to_owned(),
+        (None, Some(all)) => format!("{all} in total, with no limit for each person"),
+        (Some(each), _) => format!("{each} for each person, {} in total", most(all)),
     }
 }
 
@@ -228,8 +228,8 @@ fn goes(to: &Destination) -> [Also; 3] {
     let paths = to.paths.iter().map(ToString::to_string);
     [
         list("hosts", "Sent to", hosts.collect()),
-        list("methods", "With the methods", methods.collect()),
-        list("paths", "Under the paths", paths.collect()),
+        list("methods", "Request methods", methods.collect()),
+        list("paths", "Paths, and everything below them", paths.collect()),
     ]
 }
 
@@ -273,7 +273,7 @@ fn whom(rows: &Rows<'_, '_>, audience: Audience, whose: PersonId) -> Kept<String
     match audience {
         Audience::Person(person) => called::person(rows, person, whose),
         Audience::Thread(thread) => called::thread(rows, thread, whose),
-        Audience::Everyone => Ok("Everyone in this CYFR".to_owned()),
+        Audience::Everyone => Ok("Everyone on this CYFR".to_owned()),
     }
 }
 

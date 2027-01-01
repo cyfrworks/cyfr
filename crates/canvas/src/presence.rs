@@ -51,12 +51,12 @@ const SECOND: Duration = Duration::from_secs(1);
 const TOO_LONG: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("place_too_long"),
-    "Where a screen is takes at most 8 KiB.",
+    "A screen's position can have at most 8 KiB.",
 );
 const TOO_MANY: Refusal = Refusal::new(
     Class::RateLimited,
     Reason::new("too_many_screens"),
-    "A person has at most 8 screens on a canvas, and a canvas at most 64.",
+    "You can have at most 8 screens on a canvas, and a canvas at most 64.",
 );
 
 /// How many of something there were in the second that goes on.

@@ -9,26 +9,29 @@ import { type View, button, el } from "./dom.ts";
 import type { CameTo, Feed, Value } from "./gen/feed.ts";
 import type { Reagent, Starts } from "./gen/schedule.ts";
 import type { WebhookCreateArgs } from "./gen/webhook.ts";
-import { Choices, type Field, type Ground, type Listing, Missing, Page, Rows, facts, metadata, part, pill, row, security, statePill, when } from "./parts.ts";
+import { words } from "./catalog.ts";
+import { Choices, type Field, type Ground, type Listing, Missing, Page, Rows, facts, metadata, part, pill, row, security, statePill, suspended, when } from "./parts.ts";
 import { programs } from "./programs.ts";
 import { reading } from "./reading.ts";
+import { Results } from "./results.ts";
 import { runs } from "./runs.ts";
 import { credentialChoices, listed } from "./settings/credentials.ts";
 import { MINUTES, type Starting, often, target, timed, usedReagents } from "./starting.ts";
 import { TODAY, ownChoices } from "./threads.ts";
+import { quoted } from "../../shared/src/names.ts";
 
 /** What a feed's result has to be, for whoever writes that down. */
-const SHAPES = 'What a result has to be, or it is not kept. {"type": "json", "nullable": true} takes anything. {"type": "object", "fields": {"n": {"type": "integer"}}} takes {"n": 1} and no other field. There are string, number, integer, boolean, time, enum, list, object and json.';
+const SHAPES = 'The shape a result must have to be kept. {"type": "json", "nullable": true} accepts anything. {"type": "object", "fields": {"n": {"type": "integer"}}} accepts {"n": 1} and no other field. Types: string, number, integer, boolean, time, enum, list, object, json.';
 
 /** Why the last run of a feed brought nothing new, by what it came to. */
 const BROUGHT_NOTHING: Record<Exclude<CameTo, "running" | "kept">, string> = {
-  unfit: "what it returned is not what “Holds to” takes",
+  unfit: `its result didn’t fit ${quoted(words("feed.set").labels.shape ?? "")}`,
   failed: "its last run failed",
   stopped: "its last run was stopped",
-  lapsed: "its last run asked you something, and what you always allow holds for its next one",
-  uncertain: "how its last run ended is not known",
-  unstarted: "its last run could not begin",
-  gone: "how its last run ended is not kept any more",
+  lapsed: "its last run asked you something, and Always allow lets the next one through",
+  uncertain: "it’s not known how its last run ended",
+  unstarted: "its last run couldn’t start",
+  gone: "its last run is no longer kept",
 };
 /** How a feed stands: one that goes on and brings nothing new says since when, and why. */
 function brings({ state, last, kept_at }: Feed): [stands: HTMLElement, why?: string] {
@@ -42,17 +45,17 @@ async function hears(kernel: Ground["kernel"], { entry, function: called, input 
   const answer = await kernel.call("entry.inspect", { entry, webhook: called });
   if (!("webhook" in answer)) return {};
   const { is, digest, fills, others } = answer.webhook;
-  const instead = others.length > 0 ? `Choose one that does: ${others.slice(0, 8).join(", ")}.` : `No function of ${entry} takes a webhook's delivery: one that does has a parameter called ${fills}, of the type webhook-request. Choose another reagent, or a note to your Aqua.`;
+  const instead = others.length > 0 ? `Choose one that can: ${others.slice(0, 8).join(", ")}.` : `No function of ${entry} can receive a webhook. Choose another reagent, or a note to your Aqua.`;
   if (is === "unused") throw new Missing(`No version of ${entry} is in use. Choose one first.`);
-  if (is === "unknown") throw new Missing(`${entry} has no function called ${called} to start. ${instead}`);
-  if (is === "takes_none") throw new Missing(`${called} takes no webhook's delivery. ${instead}`);
-  if (Object.hasOwn(input, fills)) throw new Missing(`The function is given the delivery itself as ${fills}. Leave that out of what it is started with.`);
+  if (is === "unknown") throw new Missing(`${entry} has no function called ${called}. ${instead}`);
+  if (is === "takes_none") throw new Missing(`${called} can’t receive a webhook. ${instead}`);
+  if (Object.hasOwn(input, fills)) throw new Missing(`The webhook itself fills in ${quoted(fills)}. Leave it out.`);
   return digest === undefined ? {} : { digest };
 }
 
 export function automation(ground: Ground): View {
   const { kernel, go } = ground;
-  const page = new Page(ground, "Automation", "See what ran and manage what starts it.", "Press New schedule to have a reagent, or your Aqua, start at times you choose. A feed asks a reagent again and again, and a webhook starts something when another service calls.");
+  const page = new Page(ground, "Automation", "See what ran and manage what starts it.", "Press New schedule to start a reagent or your Aqua at times you choose. A feed runs a reagent again and again, and a webhook starts something when another service calls.");
   const ends: (() => void)[] = [];
 
   // What a schedule or a feed last started is a run of this list: they are read again together.
@@ -63,31 +66,31 @@ export function automation(ground: Ground): View {
     void feeds?.again();
   }, ends);
 
-  const starts = (of: { reagent: string } | { thread: string } | { today: object }) => ("reagent" in of ? of.reagent : "today" in of ? "a note to your Aqua, under Today" : "a note to your Aqua");
+  const starts = (of: { reagent: string } | { thread: string } | { today: object }) => ("reagent" in of ? of.reagent : "today" in of ? "a note to your Aqua in Today" : "a note to your Aqua");
   /** The threads a note may be said in, with the one that `stood` there as what it was. */
   const places = (stood?: string) => {
     const choices = new Choices("There is no thread to choose.");
     return { choices, read: choices.offer(() => ownChoices(ground, stood)) };
   };
   const threads = places().choices;
-  const secrets = new Choices("You stored no signing secret. Add one under Settings, Credentials.");
+  const secrets = new Choices("No signing secret yet. Add one in Settings → Credentials.");
   void secrets.offer(() => credentialChoices(ground, "signing"));
   const used = usedReagents(ground);
   /** What a schedule or a webhook starts, as a person fills it in: a reagent's function, or a note in one of the threads there `are`. A webhook's function is given what was sent. */
   const starting = (is?: Reagent, more: Partial<Starting> = {}, are = threads): Field[] => [
     target(ground, { used, optional: true, ...more }, is),
-    { name: "thread", label: "Or a note in this thread of yours", optional: true, kind: "pick", choices: are },
-    { name: "note", label: "Which says", optional: true, kind: "long" },
+    { name: "thread", label: "Or a note in this thread", optional: true, kind: "pick", choices: are },
+    { name: "note", label: "Note", optional: true, kind: "long" },
   ];
   /** A note as the form has it: one that names no thread is for Today. */
   const noted = ({ thread = TODAY, note }: { thread?: string | undefined; note: string }) => ({ thread, note });
   /** What it is to start, which is one of the two and all of it. */
   const started = ({ reagent, thread, note }: Record<string, any>): Starts => {
-    if (reagent && (thread || note)) throw new Missing("It starts a reagent's function, or a note in a thread: clear the other.");
+    if (reagent && (thread || note)) throw new Missing("Choose a reagent or a note, not both.");
     if (reagent) return { reagent };
     if (thread && note) return { thread: thread === TODAY ? { note } : { thread, note } };
-    if (thread || note) throw new Missing(thread ? "What the note says is missing." : "Which thread the note goes to is missing.");
-    throw new Missing("What it starts is missing: a reagent and its function, or a thread and what the note says.");
+    if (thread || note) throw new Missing(thread ? "Write the note." : "Choose a thread for the note.");
+    throw new Missing("Choose what it starts: a reagent, or a thread and a note.");
   };
   /** The fields of what is changed, each filled in as it `is`. What nobody touches goes back as it was read. */
   const filledIn = (fields: Field[], is: Record<string, unknown>): Field[] => fields.map((field) => {
@@ -98,7 +101,7 @@ export function automation(ground: Ground): View {
   /** What there is to change, read as its person opens it. It is not changed from here where a browser keeps a number of it otherwise than it is. */
   const whole = async <Is extends { exact: boolean }>(reads: Promise<Is>): Promise<Is> => {
     const is = await reads;
-    if (!is.exact) throw new Missing("It is given a number that this page cannot keep as it is written, so it is not changed from here. Ask your Aqua, or whoever set it.");
+    if (!is.exact) throw new Missing("It has a number this page can’t show exactly, so it can’t be changed here. Ask your Aqua.");
     return is;
   };
 
@@ -113,7 +116,7 @@ export function automation(ground: Ground): View {
         const { shows, says } = changing.chooses(schedule);
         const is = await page.does(() => whole(kernel.call("schedule.inspect", { schedule }).then(({ schedule }) => schedule)), undefined, says);
         if (!is) return;
-        const form = page.form("schedule.set", [...filledIn([{ name: "title" }], { title: is.title }), timed(is.when), ...("reagent" in is.starts ? starting(is.starts.reagent) : filledIn(starting(undefined, {}, places(is.starts.thread.thread).choices), noted(is.starts.thread)))], ({ title, when, ...rest }) => ({ schedule, seen: is.revision, seen_paused: is.state === "paused", title, when, starts: started(rest) }), () => (shows(), again()), `Change ${called}`, is.state === "paused" ? "It is paused, and starts nothing until you resume it." : undefined, { of: () => schedule });
+        const form = page.form("schedule.set", [...filledIn([{ name: "title" }], { title: is.title }), timed(is.when), ...("reagent" in is.starts ? starting(is.starts.reagent) : filledIn(starting(undefined, {}, places(is.starts.thread.thread).choices), noted(is.starts.thread)))], ({ title, when, ...rest }) => ({ schedule, seen: is.revision, seen_paused: is.state === "paused", title, when, starts: started(rest) }), () => (shows(), again()), `Change ${called}`, is.state === "paused" ? "It’s paused and starts nothing until you resume it." : undefined, { of: () => schedule });
         form.setAttribute("open", "");
         shows(form);
       };
@@ -127,7 +130,7 @@ export function automation(ground: Ground): View {
         page.act("schedule.delete", { schedule }, () => (changing.ended(schedule), again())),
       );
     },
-    "Nothing is scheduled.",
+    "No schedules yet.",
     ({ schedule, title }) => [schedule, title],
   );
   const schedule = page.form(
@@ -142,20 +145,41 @@ export function automation(ground: Ground): View {
   /** What was filled in of a feed, as the home takes it: a control's choice is a text. */
   const fed = ({ every_minutes, reagent, ...filled }: Record<string, any>) => ({ ...filled, ...reagent, every_minutes: Number(every_minutes) }) as never;
   const refreshing = page.detail();
-  /**
-   * Lays what is held of the feeds' results beside a piece of their list, from `after` on, as that comes to stand there:
-   * where one is of another time than the list says, or of a feed that is not there any more, all of them are read anew.
-   * Which of the two is the newer one need not be known for that.
-   */
-  const lays = ({ feeds, next }: { feeds: readonly Feed[]; next?: string | undefined }, after = ""): void => {
-    const kept = new Map(feeds.map(({ name, kept_at }) => [name, kept_at]));
-    const isOfThese = (name: string) => name > after && (next === undefined || name <= next);
-    if ([...held.values()].some(({ name, at }) => (kept.has(name) || isOfThese(name)) && kept.get(name) !== at)) results.again();
+  const values = el("div", { class: "feed-values rows", hidden: "" });
+  const drawn = new Rows<Value>(values, ({ at, result }, called) => row(called, when(at), el("code", {}, JSON.stringify(result.value))), ({ name, label }) => [name, label]);
+  const both = new Results();
+  let shown: readonly Value[] = [];
+  /** How many feeds the list is to have: read anew, it goes as far as it was shown or asked for. */
+  let far = 0;
+  /** Which reading of the list is the newest, and whether that is on its way: as it ends it is known whether the list is behind. What an older one brings counts for nothing. */
+  let [newest, isGoing] = [0, false];
+  const draws = () => {
+    const { shown: now, isBehind } = both.now;
+    if (now.length !== shown.length || now.some((one, nth) => one !== shown[nth])) {
+      shown = now;
+      drawn.set(now);
+      values.hidden = now.length === 0;
+    }
+    if (isBehind && !isGoing) void feeds?.again();
   };
   feeds = page.list(
     async (after) => {
-      const { feeds } = await kernel.call("feed.list", after ? { after } : {});
-      return { items: feeds.feeds, next: feeds.next, shown: () => lays(feeds, after) };
+      const items: Feed[] = [];
+      let next = after;
+      both.asks(after === undefined);
+      if (after !== undefined) far++;
+      const mine = ++newest;
+      isGoing = true;
+      try {
+        do {
+          const { feeds } = await kernel.call("feed.list", next ? { after: next } : {});
+          items.push(...feeds.feeds);
+          next = feeds.next;
+        } while (next !== undefined && after === undefined && items.length < far);
+      } finally {
+        if (mine === newest) isGoing = false;
+      }
+      return { items, next };
     },
     (is, again, called) => {
       const { name, revision, label, state, entry, function: starts, every_minutes, last } = is;
@@ -164,8 +188,8 @@ export function automation(ground: Ground): View {
         const { shows, says } = refreshing.chooses(name);
         const is = await page.does(() => whole(kernel.call("feed.inspect", { name }).then(({ feed }) => feed)), undefined, says);
         if (!is) return;
-        const runs = is.state === "paused" ? "It is paused, and runs again once you resume it." : "It then runs at once.";
-        const form = page.form("feed.set", filledIn(kept({ entry: is.entry, function: is.function, input: is.input }), { ...is }), (filled) => fed({ ...filled, name, seen: is.revision, seen_paused: is.state === "paused" }), () => (shows(), again()), `Change ${called}`, `Any change clears what it last returned. ${runs}`, { of: () => name });
+        const runs = is.state === "paused" ? "It’s paused and runs again once you resume it." : "It then runs right away.";
+        const form = page.form("feed.set", filledIn(kept({ entry: is.entry, function: is.function, input: is.input }), { ...is }), (filled) => fed({ ...filled, name, seen: is.revision, seen_paused: is.state === "paused" }), () => (shows(), again()), `Change ${called}`, `Any change clears its last result. ${runs}`, { of: () => name });
         form.setAttribute("open", "");
         shows(form);
       };
@@ -178,28 +202,30 @@ export function automation(ground: Ground): View {
         page.act("feed.delete", { name, seen: revision }, () => (refreshing.ended(name), again())),
       );
     },
-    "There are no feeds.",
+    "No feeds yet.",
     ({ name, label }) => [name, label],
+    (items) => {
+      far = items.length;
+      both.lists(items);
+      draws();
+    },
   );
-  const values = el("div", { class: "feed-values rows", hidden: "" });
-  const held = new Map<string, Value>();
-  const drawn = new Rows<Value>(values, ({ at, result }, called) => row(called, when(at), el("code", {}, JSON.stringify(result.value))), ({ name, label }) => [name, label]);
   const results = reading(kernel, "your feeds", "feed.values", {}, {
     item(value) {
-      held.set(value.name, value);
-      drawn.set([...held.values()]);
-      values.hidden = false;
+      both.brings(value);
+      draws();
     },
     reread() {
-      held.clear();
-      drawn.set([]);
-      values.hidden = true;
+      both.clear();
+      draws();
     },
+    // A feed that was deleted meanwhile sends nothing more: what it brought goes with the list.
+    retried: () => void feeds?.again(),
   });
-  ends.push(() => results.end());
+  ends.push(() => (results.end(), both.clear()));
   const feed = page.form(
     "feed.set",
-    [{ name: "name", like: "weather", names: true, about: "What a page reads it by: small letters, digits and hyphens." }, ...kept()],
+    [{ name: "name", like: "weather", names: true, about: "Lowercase letters, digits and hyphens." }, ...kept()],
     fed,
     () => feeds?.again(),
     "New feed",
@@ -214,14 +240,14 @@ export function automation(ground: Ground): View {
     },
     ({ webhook, state, path, starts: what, last }, again, called) => row(
       called,
-      metadata(statePill(state), starts(what), el("code", {}, path), last && `Last ${when(last.at)}`, state === "paused" && `Open ${security(ground)} and press Use again.${"reagent" in what ? ` ${what.reagent} has to be in use.` : ""}`),
-      button("Copy its path", () => ground.asks.copy(path)),
+      metadata(state === "paused" ? suspended() : statePill(state), starts(what), el("code", {}, path), last && `Last ${when(last.at)}`, state === "paused" && `Open ${security(ground)} and press Use again.${"reagent" in what ? ` ${what.reagent} has to be in use.` : ""}`),
+      button("Copy path", () => ground.asks.copy(path)),
       page.act("webhook.delete", { webhook }, again),
     ),
-    "There are no webhooks.",
+    "No webhooks yet.",
     ({ webhook, title }) => [webhook, title],
   );
-  const signed: Field[] = [{ name: "title" }, { name: "signed_with", kind: "pick", choices: secrets }, { name: "header", label: "Header with the signature", value: "x-hub-signature-256" }, { name: "prefix", label: "What stands before it", optional: true, value: "sha256=" }, { name: "delivery", label: "Header that tells deliveries apart", value: "x-github-delivery" }];
+  const signed: Field[] = [{ name: "title" }, { name: "signed_with", kind: "pick", choices: secrets }, { name: "header", label: "Signature header", value: "x-hub-signature-256" }, { name: "prefix", label: "Text before the signature", optional: true, value: "sha256=" }, { name: "delivery", label: "Delivery ID header", value: "x-github-delivery" }];
   /** The form of a new webhook, begun empty or filled in with what was `sent` before and handed back, for a note in one of the threads there `are`. */
   const receiving = (sent?: WebhookCreateArgs, are = threads) => {
     /** The reagent the form shows, by the digest of what was read of it for that. */
@@ -236,7 +262,7 @@ export function automation(ground: Ground): View {
         const starts = started(rest);
         const looked = "reagent" in starts ? await hears(kernel, starts.reagent) : {};
         // The digest that goes along is of what the form showed, and of nothing the home made of the reagent since.
-        if (looked.digest !== undefined && shownAs !== undefined && looked.digest !== shownAs) throw new Missing(`${"reagent" in starts ? starts.reagent.entry : "It"} is another by now than what is shown here. Choose it again, and look at what its function is given.`);
+        if (looked.digest !== undefined && shownAs !== undefined && looked.digest !== shownAs) throw new Missing(`${"reagent" in starts ? starts.reagent.entry : "It"} changed since you chose it. Choose it again and check its input.`);
         return { ...looked, title, signed_with, sent: { header, delivery, ...(prefix ? { prefix } : {}) }, starts };
       },
       () => webhooks.again(),
@@ -264,9 +290,9 @@ export function automation(ground: Ground): View {
       own?.read,
     ]);
     if (!isWanted()) return undefined;
-    if (secrets.state !== "whole" || (own && own.choices.state !== "whole")) return "What there is to choose from could not be read just now.";
+    if (secrets.state !== "whole" || (own && own.choices.state !== "whole")) return "The lists couldn’t be read. Try again.";
     // What was typed while that was read stays as it is.
-    if (webhook.hasAttribute("open")) return "New webhook is open, and what you filled in there is still there. Send or close it, and then open this again.";
+    if (webhook.hasAttribute("open")) return "New webhook is already open with what you filled in. Send or close it first.";
     const secret = all.find((one) => one.entry === sent.signed_with)?.name;
     const thread = "thread" in starts ? own?.choices.now.find(([id]) => id === noted(starts.thread).thread)?.[1] : undefined;
     const isAsSent = secret !== undefined && ("thread" in starts ? thread !== undefined : looked !== undefined && looked.digest === sent.digest);
@@ -274,13 +300,13 @@ export function automation(ground: Ground): View {
     receiver.replaceChildren(webhook);
     const was = facts({
       title: sent.title,
-      signed_with: secret ?? "a credential that cannot be read any more",
+      signed_with: secret ?? "a credential that is no longer there",
       header: sent.sent.header,
       ...(sent.sent.prefix ? { prefix: sent.sent.prefix } : {}),
       delivery: sent.sent.delivery,
-      ...("thread" in starts ? { thread: thread ?? "a thread that cannot be read any more", note: starts.thread.note } : { reagent: starts.reagent.entry, function: starts.reagent.function, given: starts.reagent.input }),
+      ...("thread" in starts ? { thread: thread ?? "a thread that is no longer there", note: starts.thread.note } : { reagent: starts.reagent.entry, function: starts.reagent.function, given: starts.reagent.input }),
     });
-    page.again(webhook, isAsSent ? undefined : { why: secret === undefined ? "Its signing secret is not the same any more." : "thread" in starts ? "Its thread is not there any more." : `${starts.reagent.entry} is another by now than when you sent this.`, was });
+    page.again(webhook, isAsSent ? undefined : { why: secret === undefined ? "Its signing secret changed." : "thread" in starts ? "Its thread is gone." : `${starts.reagent.entry} changed since you sent this.`, was });
     return undefined;
   }
   page.hands("webhook.create", ({ title }) => title, reopens);

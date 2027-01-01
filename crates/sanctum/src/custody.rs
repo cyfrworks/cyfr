@@ -1448,6 +1448,7 @@ fn held(allowed: Allowed) -> Result<(Generation, Held), Refusal> {
         binding,
         envelope,
         bound: _,
+        ends_by: _,
     } = *allowed.credential.ok_or(NOTHING_TO_ATTACH)?;
     let binding = Box::new(binding);
     Ok((generation, Held { binding, envelope }))
@@ -1457,19 +1458,19 @@ fn held(allowed: Allowed) -> Result<(Generation, Held), Refusal> {
 pub(crate) const NOT_SIGNED: Refusal = Refusal::new(
     Class::Unauthenticated,
     Reason::new("signature_refused"),
-    "This was not signed by whoever it says it is from.",
+    "The signature on this doesn't match who it says it is from.",
 );
 pub(crate) const NOT_ITS_ANSWER: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("teller_answer_unknown"),
-    "Credentials cannot be used just now.",
+    "Credentials can't be used right now. Try again in a moment.",
 );
 /// The teller is not at its socket, or went away in the middle of a job
 /// that does nothing outside it.
 pub(crate) const UNAVAILABLE: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("credentials_unavailable"),
-    "Credentials cannot be used just now.",
+    "Credentials can't be used right now. Try again in a moment.",
 );
 /// The teller went away or fell silent with a job that asks somebody else,
 /// before its answer or with a response's body unfinished, or it gave a
@@ -1477,7 +1478,7 @@ pub(crate) const UNAVAILABLE: Refusal = Refusal::new(
 const UNCERTAIN: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("send_uncertain"),
-    "The request may or may not have been sent.",
+    "The request may or may not have been sent. Check before you send it again.",
 );
 /// The other side answered more than the request's limits let anybody read.
 /// What it did with the request is not known. A body that goes past them ends
@@ -1485,7 +1486,7 @@ const UNCERTAIN: Refusal = Refusal::new(
 pub const ANSWER_TOO_LARGE: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("send_answer_too_large"),
-    "The request may have been carried out: its answer is more than CYFR reads.",
+    "The request may have gone through, but the response was too large to read.",
 );
 /// The other side answered with a part, or compressed, in which no credential
 /// would be found: it is not passed on. What it did with the request is not
@@ -1493,13 +1494,13 @@ pub const ANSWER_TOO_LARGE: Refusal = Refusal::new(
 pub const ANSWER_UNMASKABLE: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("send_answer_unmaskable"),
-    "The answer came in part or compressed, and is not passed on.",
+    "The response came in parts or compressed, which CYFR can't check, so it isn't passed on.",
 );
 /// A leave is used for the request it was given for.
 const NOT_THIS_REQUEST: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("allowed_for_another"),
-    "This request is not the one that was allowed.",
+    "This isn't the request that was allowed.",
 );
 const NOTHING_TO_ATTACH: Refusal = Refusal::new(
     Class::Internal,
@@ -1516,13 +1517,13 @@ const NOTHING_TO_DISCLOSE: Refusal = Refusal::new(
 const NOTHING_KEPT: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("credentials_not_kept"),
-    "Credentials cannot be used just now.",
+    "Credentials can't be used right now. Try again in a moment.",
 );
 /// A mask is asked for whoever was disclosed something, and for no other.
 const NOTHING_DISCLOSED: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("nothing_disclosed"),
-    "Nothing was shown that has to be hidden.",
+    "No secret was shown that has to be hidden.",
 );
 /// Something was said over a socket that never opened, or has ended.
 pub(crate) const SOCKET_OVER: Refusal = Refusal::new(
@@ -1565,32 +1566,32 @@ pub(crate) fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
         Why::Malformed => (
             Class::Internal,
             "teller_job_malformed",
-            "Credentials cannot be used just now.",
+            "Credentials can't be used right now. Try again in a moment.",
         ),
         Why::UnknownVersion => (
             Class::Internal,
             "teller_version_unknown",
-            "Part of CYFR was not updated with the rest. Update it again.",
+            "Part of CYFR wasn't updated with the rest. Update CYFR again.",
         ),
         Why::OtherHome => (
             Class::Internal,
             "teller_of_another_home",
-            "The credentials kept here are another home's.",
+            "The credentials stored here belong to another CYFR.",
         ),
         Why::AnotherKey => (
             Class::Internal,
             "home_key_taken",
-            "Something else answers for this CYFR already. Start it again.",
+            "Something else is already running as this CYFR. Restart CYFR.",
         ),
         Why::Internal => (
             Class::Internal,
             "teller_failed",
-            "Credentials cannot be used just now.",
+            "Credentials can't be used right now. Try again in a moment.",
         ),
         Why::StaleGeneration => (
             Class::NotOwner,
             "stale_generation",
-            "This home was opened again. Try once more.",
+            "This CYFR was restarted. Try again.",
         ),
         Why::BindingMismatch => (
             Class::InvalidArgument,
@@ -1605,27 +1606,27 @@ pub(crate) fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
         Why::KindRefused => (
             Class::Forbidden,
             "kind_refused",
-            "This kind of credential is not used that way.",
+            "This kind of credential can't be used that way.",
         ),
         Why::NotDisclosable => (
             Class::Forbidden,
             "not_disclosable",
-            "This credential is never shown to code.",
+            "This credential can't be read by reagents or programs.",
         ),
         Why::FieldAbsent => (
             Class::InvalidArgument,
             "field_absent",
-            "The credential has no such part, or needs one named.",
+            "This credential has no such field, or a field has to be named.",
         ),
         Why::RecipientRefused => (
             Class::Forbidden,
             "recipient_refused",
-            "The credential is not shown to whoever asked for it.",
+            "What asked for this credential isn't allowed to read it.",
         ),
         Why::TemplateRefused => (
             Class::InvalidArgument,
             "template_refused",
-            "The message has the credential anywhere but as its token.",
+            "The message has the credential in another place than its token.",
         ),
         Why::DestinationMismatch => (
             Class::Forbidden,
@@ -1635,17 +1636,18 @@ pub(crate) fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
         Why::AddressRefused => (
             Class::Forbidden,
             "address_refused",
-            "That address is not one CYFR sends to.",
+            "CYFR doesn't send anything to that address.",
         ),
         Why::HeaderRefused => (
             Class::InvalidArgument,
             "header_refused",
-            "The request says something only its credential may, or a header it may not set.",
+            "The request sets something that only its credential may, or a header that isn't \
+             allowed.",
         ),
         Why::TooLarge => (
             Class::InvalidArgument,
             "too_large",
-            "The request or its answer is too large.",
+            "The request or its response is too large.",
         ),
         Why::Timeout => (
             Class::Timeout,
@@ -1655,17 +1657,17 @@ pub(crate) fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
         Why::ConnectFailed => (
             Class::Unavailable,
             "connect_failed",
-            "The other side could not be reached.",
+            "The other side couldn't be reached.",
         ),
         Why::TlsFailed => (
             Class::Unavailable,
             "tls_failed",
-            "The other side could not show that it is who it should be.",
+            "The other side couldn't prove who it is.",
         ),
         Why::Unmaskable => (
             Class::Internal,
             "unmaskable",
-            "The answer came back in a form a credential could hide in.",
+            "The response came in a form that could hide a credential, so it isn't passed on.",
         ),
         Why::CredentialEchoed => (
             Class::Internal,
@@ -1682,12 +1684,12 @@ pub(crate) fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
         Why::GrantFailed => (
             Class::Unavailable,
             "grant_failed",
-            "The account's provider did not answer as it should. Try again later.",
+            "The account's provider gave an unexpected response. Try again later.",
         ),
         Why::Busy => (
             Class::RateLimited,
             "teller_busy",
-            "Too many connections are open. Try again when one has ended.",
+            "Too many connections are open. Try again when one has closed.",
         ),
     };
     Refusal::new(class, Reason::new(reason), message)

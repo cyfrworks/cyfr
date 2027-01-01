@@ -53,22 +53,22 @@ pub(super) const NO_USE: Refusal = Refusal::new(
 const OTHER_WAY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_other_way"),
-    "The program is not used so. Its terminal is the one way every program has.",
+    "The program can't be used this way. Open its terminal instead.",
 );
 pub(super) const TOO_MANY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_sessions_limit"),
-    "The program has as many sessions open as it may. Close one first.",
+    "The program has as many sessions open as it can have. Close one first.",
 );
 const HELD_BACK: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("program_held_back"),
-    "The program ended badly too often.",
+    "The program crashed too often.",
 );
 const SUPERSEDED: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("session_superseded"),
-    "Another goes on with this session since.",
+    "This session is being used somewhere else now.",
 );
 pub(super) const SESSION_OVER: Refusal = Refusal::new(
     Class::Conflict,
@@ -80,8 +80,8 @@ pub(super) const SESSION_OVER: Refusal = Refusal::new(
 /// so long yet.
 fn held_back(faults: Faults, wait_ms: u64) -> Refusal {
     let message = format!(
-        "The program ended badly {} times in a row. It can be started again in {}. Its terminal \
-         opens at any time.",
+        "The program crashed {} times in a row. It can be started again in {}. You can open its \
+         terminal at any time.",
         faults.count,
         in_words(wait_ms),
     );
@@ -115,17 +115,28 @@ where
 pub(super) const CHANGED_SINCE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_changed"),
-    "The program was changed meanwhile. Look at it again.",
+    "The program was changed in the meantime. Look at it again.",
 );
 pub(super) const BEING_INSTALLED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_being_installed"),
     "The program is being installed.",
 );
+const TERMINAL_IS_OPEN: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("program_in_use"),
+    "Its terminal is open. End it first.",
+);
+const IT_ANSWERS: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("program_in_use"),
+    "An Aqua is answering with it. Try again when it’s done.",
+);
 pub(super) const KEEPS_NOTHING: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_keeps_no_folder"),
-    "The program keeps no folder: what it writes is gone as each session ends. Change it to keep one first.",
+    "The program has no folder of its own: what it writes is deleted as each session ends. Give \
+     it a folder first.",
 );
 
 /// Whose the session is, and what it goes on as.
@@ -429,7 +440,7 @@ impl Opus {
                     settle(&opus.held, tx, &rows, live.id, ended)?;
                 }
             }
-            let program = rows::program(&rows, &wants.program)?.ok_or(NO_PROGRAM)?;
+            let mut program = rows::program(&rows, &wants.program)?.ok_or(NO_PROGRAM)?;
             if let Does::Install(seen) | Does::SignIn(seen) = wants.does {
                 program.is_kept_as(seen)?;
             }
@@ -437,6 +448,11 @@ impl Opus {
             // else ran would be half of what was there and half of what comes.
             if opus.held.installs(&program.server) {
                 return Err(BEING_INSTALLED);
+            }
+            let apart = matches!(wants.does, Does::Install(_));
+            if apart {
+                opus.is_cleared(tx, &rows, &program.server)?;
+                program = rows::program_of(&rows, &program.server)?.ok_or(NO_PROGRAM)?;
             }
             has_room(&rows, &program, &wants)?;
             // Whoever looks after a program that ended badly is not held back.
@@ -466,7 +482,6 @@ impl Opus {
             if !once {
                 rows.signal(PROGRAMS_CHANGED);
             }
-            let apart = matches!(wants.does, Does::Install(_));
             let live = Arc::new(Live::new(New {
                 id,
                 athanor: owner.athanor(),
@@ -497,6 +512,14 @@ impl Opus {
             Ok::<_, Refusal>(live)
         });
         let live = Holds::new(live.await?, wanted);
+        if live.apart {
+            // Nothing of it runs before they are gone, and it may be closed meanwhile.
+            tokio::select! {
+                biased;
+                () = live.ended.cancelled() => {}
+                () = self.held.until_alone(&live.server) => {}
+            }
+        }
         match self.process(&live).await {
             Ok(_) => Ok(live),
             Err(why) if live.over().is_some() => {
@@ -509,6 +532,36 @@ impl Opus {
                 Err(why.into())
             }
         }
+    }
+
+    /// Ends whatever of the program `server` would be in the way of what is installed
+    /// in its folder: what rests, and each question to it, which may renew its sign-in
+    /// there. It is refused, and ends nothing, while somebody is at its terminal or a
+    /// turn has it, also where either is only being opened. None begins after this,
+    /// which `Held::installs` says from this commit on.
+    fn is_cleared(
+        &self,
+        tx: &WriteTx<'_>,
+        rows: &AthanorTx<'_, '_>,
+        server: &str,
+    ) -> Result<(), Refusal> {
+        let its = |live: &Arc<Live>| live.server == server && live.over().is_none();
+        let open: Vec<_> = self.held.all().into_iter().filter(its).collect();
+        self.held.rests.lets_all_go(server, |rest| {
+            let works = |live: &&Arc<Live>| !live.once && !rest.contains(&live.id);
+            let way = open.iter().find(works).map(|live| live.way)?;
+            Some(match way {
+                Way::Terminal => TERMINAL_IS_OPEN,
+                Way::Brain | Way::Mcp => IT_ANSWERS,
+            })
+        })?;
+        for live in open {
+            live.finds(Over::CLOSED);
+            if let Some(ended) = live.over() {
+                settle(&self.held, tx, rows, live.id, ended)?;
+            }
+        }
+        Ok(())
     }
 
     /// What the service calls the session's process. It is asked for until
@@ -687,13 +740,19 @@ impl Opus {
     pub(super) async fn ends(&self, live: &Live, over: Over) {
         live.finds(over.clone());
         let over = live.over().cloned().unwrap_or(over);
+        if !self.writes_end(live, over).await {
+            self.held.owes.notify_one();
+        }
+    }
+
+    /// Has the rows say that the session ended so. False where that could not be
+    /// written down: whoever pays what is owed tries it again in their next round.
+    pub(super) async fn writes_end(&self, live: &Live, over: Over) -> bool {
         let (opus, id) = (self.clone(), live.id);
         let ended = self.sanctum.store().write(Lane::Control, move |tx| {
             settle_anywhere(&opus, tx, id, &over)
         });
-        if ended.await.is_err() {
-            self.held.owes.notify_one();
-        }
+        ended.await.is_ok()
     }
 
     /// What becomes of the session when the service said `undone` to

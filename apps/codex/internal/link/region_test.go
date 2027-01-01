@@ -96,7 +96,7 @@ func TestRegionKeptThatTheMapLacksFailsTheStart(t *testing.T) {
 		svc.Close()
 		t.Fatalf("the service started on region %d", svc.Region())
 	}
-	said := "(on relay region 5, kept in " + path + "; removing that file chooses a region anew, which is a new link to give every installation)"
+	said := "(on relay region 5, kept in " + path + "; if you delete that file, a region is chosen again, and every computer needs the new link)"
 	if errors.As(err, new(RegionRefusal)) || !strings.Contains(err.Error(), "choose the relay region") || !strings.HasSuffix(err.Error(), said) {
 		t.Errorf("the start failed with %v", err)
 	}

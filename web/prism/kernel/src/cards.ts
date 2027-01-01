@@ -7,7 +7,7 @@
 // set aside, and waits.
 
 import { type Card, CardDialog, type Verdict, readCard, runsOut } from "./card.ts";
-import { type Course, type Step, after, begun, cameOf, isThrough, lineOf, wordsOf } from "./course.ts";
+import { type Course, type Step, after, answerOf, begun, cameOf, isThrough, lineOf, wordsOf } from "./course.ts";
 import type { Guard } from "./guard.ts";
 import type { Outcome } from "./outcome.ts";
 
@@ -31,7 +31,7 @@ export interface Answers {
   own(card: Card): boolean;
   /** Whether `card` is signed by what its person brought here for it. */
   signed(card: Card): boolean;
-  /** A card that its person was looking at is over, and not by their answer here: `line` says what it asked, and how it ended. */
+  /** A card that its person was looking at is over, and not by their answer here, or what they answered did not settle it and it stands there no more to say so: `line` says what it asked, and what came of it. */
   over(line: string): void;
   /** How many cards its person set aside, and the soonest any of them runs out, where one does. */
   later(count: number, until: number | undefined): void;
@@ -97,12 +97,12 @@ export class SystemLayer {
   #goes(card: string, step: Step, title = ""): void {
     const was = this.#courses.get(card) ?? begun(title);
     const is = after(was, step);
-    const line = lineOf(is);
-    const now = line === undefined ? is : { ...is, isSaid: true };
+    const says = lineOf(is);
+    const now = says ? { ...is, said: says.said } : is;
     // One that waits again, as after the stream began anew, has its place by when it is told.
     if (isThrough(now) || (!was.card && now.card)) this.#courses.delete(card);
     if (!isThrough(now)) this.#courses.set(card, now);
-    if (line !== undefined) this.#answers.over(line);
+    if (says) this.#answers.over(says.line);
   }
 
   /** Takes up again every card that was set aside, the first of them first. */
@@ -171,11 +171,16 @@ export class SystemLayer {
     this.#asked.show(first, { again: this.#answers.isAgain(first), aside: !this.#answers.own(first), filled: this.#answers.isFilled(first) });
   }
 
+  /** Whether the question of `card` stands there, as it was asked: the stream may have told it anew since. */
+  #isShown({ card, revision }: Card): boolean {
+    const { card: shown } = this.#asked;
+    return shown?.card === card && shown.revision === revision;
+  }
+
   /** Asks for the device that `card` tells of to be removed. The card to sign comes before it, and it goes once the device is gone. */
   async #removes(card: Card): Promise<void> {
     const outcome = await this.#answers.removes(card);
-    if (this.#asked.card !== card) return;
-    this.#asked.says("refusal" in outcome && outcome.refusal.class !== "confirmation_required" ? outcome.refusal.message : "");
+    if (this.#isShown(card)) this.#asked.says("refusal" in outcome && outcome.refusal.class !== "confirmation_required" ? outcome.refusal.message : "");
   }
 
   async #answer(card: Card, verdict: Verdict): Promise<void> {
@@ -185,14 +190,19 @@ export class SystemLayer {
       return this.#asked.says(this.#answers.sign(card) ?? "");
     }
     const sent = ++this.#sent;
-    this.#goes(card.card, { sent, verdict });
+    this.#goes(card.card, { sent, revision: card.revision, verdict });
     const outcome = await this.#answers.settle(card, verdict);
     const as = cameOf(outcome);
     // A session that is over since has nothing of it.
     if (!this.#courses.has(card.card)) return;
     this.#goes(card.card, { came: sent, as });
-    // It may be answered again, and says why it was not: the one that was answered, and none that came in its place.
-    if (this.#courses.get(card.card)?.card && this.#asked.card === card) this.#asked.says("refusal" in outcome ? outcome.refusal.message : "");
+    const course = this.#courses.get(card.card);
+    const what = answerOf(course, card.revision, as);
     this.#draw();
+    if (what === undefined) return;
+    // The question that was answered says so where it stands, drawn anew since or not, and waits on for an answer that is on its way still. Anywhere else it is said by its name.
+    if (!course?.card || !this.#isShown(card)) this.#answers.over(`${card.title}: ${what}`);
+    else if ([...course.sent.values()].some(({ revision }) => revision === card.revision)) this.#asked.waits(what);
+    else this.#asked.says(what);
   }
 }

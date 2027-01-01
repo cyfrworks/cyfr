@@ -63,40 +63,51 @@ func TestDeriveVectors(t *testing.T) {
 	}
 }
 
-// Kept derives every vector's head again, browser address and all, with
-// only its link changed: on selects the link's profile and writes
-// CYFR_LINK=on, off selects none and removes the line. It reads the head
-// as .env holds it after the vector's change, whose stated trust .env then
-// states.
-func TestKeptChangesTheLinkAlone(t *testing.T) {
+// A change of the link alone derives every vector's head again, browser address
+// and all, with only its link changed, and with no tailnet machine to ask: on
+// selects the link's profile and writes CYFR_LINK=on, off selects none and
+// removes the line.
+func TestAChangeOfTheLinkAloneKeepsTheHead(t *testing.T) {
 	kept := 0
 	for _, v := range readVectors(t).Derive {
 		if v.Head == nil {
 			continue
 		}
 		cur := v.Current
-		if v.Target["hops"] != "" {
-			cur.Trusted = true
-		}
+		cur.Head = *v.Head
 		for _, link := range []string{LinkOn, LinkOff} {
-			d, err := Derive(Kept(*v.Head, link), cur, v.Join)
+			d, err := Derive(LinkTarget(link), cur, nil)
 			if err != nil {
-				t.Errorf("%s: Kept(%s) does not derive: %v", v.Name, link, err)
+				t.Errorf("%s: the link %s does not derive: %v", v.Name, link, err)
 				continue
 			}
 			want := *v.Head
 			want.Profiles = Profiles(want.Browser, link == LinkOn)
 			if !reflect.DeepEqual(d.Head, want) || d.Head.Link() != (link == LinkOn) {
-				t.Errorf("%s: Kept(%s) derives\n %+v\nwant %+v", v.Name, link, d.Head, want)
+				t.Errorf("%s: the link %s derives\n %+v\nwant %+v", v.Name, link, d.Head, want)
 			}
-			if got := d.Assignments["CYFR_LINK"]; got != map[string]string{LinkOn: LinkOn, LinkOff: ""}[link] || (link == LinkOff) != slices.Contains(d.Removals, "CYFR_LINK") {
-				t.Errorf("%s: Kept(%s) assigns CYFR_LINK=%q and removes %v", v.Name, link, got, d.Removals)
+			if got := d.Assignments["CYFR_LINK"]; got != link || slices.Contains(d.Removals, "CYFR_LINK") {
+				t.Errorf("%s: the link %s assigns CYFR_LINK=%q and removes %v", v.Name, link, got, d.Removals)
 			}
 			kept++
 		}
 	}
 	if kept == 0 {
 		t.Error("no derive vector has a head")
+	}
+}
+
+// A change of the browser address keeps what .env says of the link: on, off where that
+// was decided, and nothing where nobody has.
+func TestAChangeOfTheAddressKeepsWhatIsSaidOfTheLink(t *testing.T) {
+	for _, says := range []string{LinkOn, LinkOff, ""} {
+		d, err := Derive(Target{Browser: BrowserDomain, Domain: "cyfr.example.com"}, Current{Port: 4000, Link: says}, nil)
+		if got := d.Assignments["CYFR_LINK"]; err != nil || got != says || d.Head.Link() != (says == LinkOn) || slices.Contains(d.Removals, "CYFR_LINK") != (says == "") {
+			t.Errorf("of a link said %q it writes %q and removes %v (%v)", says, got, d.Removals, err)
+		}
+		if undecided := LinkUndecided(map[string]string{"CYFR_LINK": " " + says}); undecided != (says == "") {
+			t.Errorf("a link said %q is undecided: %v", says, undecided)
+		}
 	}
 }
 
@@ -165,7 +176,7 @@ func TestDeriveRefusesInputThatIsNotUTF8(t *testing.T) {
 		if r.Code != "access_setting_invalid" || r.Class != "invalid_argument" || !reflect.DeepEqual(r.Payload, map[string]string{"key": c.key}) {
 			t.Errorf("%s: refusal %s %s %#v", c.key, r.Code, r.Class, r.Payload)
 		}
-		want := "`" + c.key + "` is not valid UTF-8 text. Nothing started. Correct it, or remove it."
+		want := "`" + c.key + "` is not valid UTF-8 text. Nothing was started. Correct it, or remove it."
 		if s := r.Sentence(); s != want || !utf8.ValidString(s) {
 			t.Errorf("%s: sentence %q", c.key, s)
 		}
@@ -283,7 +294,7 @@ func TestDeriveProxyRefusals(t *testing.T) {
 	if !errors.As(err, &r) || r.Class != "setup_required" {
 		t.Fatalf("no stated trust: %v", err)
 	}
-	want := "Your own proxy's forwarded headers are trusted only as you state, and .env states no trust: CYFR_TRUSTED_PROXY_HOPS is not set. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`: CYFR believes your own proxy about who is calling, and no other."
+	want := "CYFR trusts your own proxy to say who is calling only if .env says so, and CYFR_TRUSTED_PROXY_HOPS is not set there. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`, which sets it."
 	if got := r.Sentence(); got != want {
 		t.Errorf("sentence\n got %s\nwant %s", got, want)
 	}

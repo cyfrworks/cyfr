@@ -88,6 +88,7 @@ pub mod message {
                 ("thread", "Thread"),
             ],
             whether: &[],
+            worded: &[],
             as_written: &[],
             summary: "A file attached to a message, a piece at a time.",
             args_schema: None,
@@ -100,7 +101,7 @@ pub mod message {
             Some(args.thread)
         }
     }
-    /// Send words, attachments, or both to a thread. In your own, your Aqua answers.
+    /// Send a message, attachments, or both to a thread. In your own, your Aqua answers.
     pub struct MessageSend;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -242,16 +243,17 @@ pub mod message {
             recorded: true,
             resource: None,
             labels: &[
-                ("aside", "To your Aqua alone"),
-                ("attachments", "Attached"),
+                ("aside", "Only to your Aqua"),
+                ("attachments", "Attachments"),
                 ("body", "Message"),
                 ("pointing", "Pointing at"),
                 ("thread", "Thread"),
-                ("zone", "Your clock"),
+                ("zone", "Time zone"),
             ],
             whether: &[],
+            worded: &[],
             as_written: &["body"],
-            summary: "Send words, attachments, or both to a thread. In your own, your Aqua answers.",
+            summary: "Send a message, attachments, or both to a thread. In your own, your Aqua answers.",
             args_schema: None,
             title: "Send a message",
             sentence: Some("Write a message, attach a file, or do both."),
@@ -298,7 +300,7 @@ pub mod message {
             '_,
             Result<MessageAttachmentAnswer, ::prima::Refusal>,
         >;
-        /// Send words, attachments, or both to a thread. In your own, your Aqua answers.
+        /// Send a message, attachments, or both to a thread. In your own, your Aqua answers.
         fn send(
             &self,
             call: ::sanctum::Admitted<MessageSend>,

@@ -304,7 +304,7 @@ test("whoever scrolls up in a log is left where they read, and follows its end a
   assert.deepEqual([back.hidden, back.textContent], [false, "To the end"]);
   const read = top;
   writes(10);
-  assert.deepEqual([top, follows(), back.textContent], [read, false, "There is more. To the end"]);
+  assert.deepEqual([top, follows(), back.textContent], [read, false, "More below. To the end"]);
   back.click();
   assert.deepEqual([back.hidden, document.activeElement, follows()], [true, log, true]);
 
@@ -567,7 +567,7 @@ test("one line that is pasted goes as it is, and more than one only once its per
   await moment(100);
   assert.deepEqual(typed.splice(0), ["code-123"], "the end of its line is pressed and not pasted");
   pastes("one\r\ntwo\u001b[201~\nthree\n");
-  assert.ok(element.textContent.includes("Paste these 3 lines? claude may act on each as it comes.one\ntwo[201~\nthree"));
+  assert.ok(element.textContent.includes("Paste these 3 lines? claude may act on each one as it arrives.one\ntwo[201~\nthree"));
   element.button("Don’t paste").click();
   await moment(100);
   assert.deepEqual([typed, (element.classed("pasting")[0] as Page).children], [[], []]);

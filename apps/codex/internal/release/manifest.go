@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sigstore/sigstore-go/pkg/bundle"
+	"github.com/sigstore/sigstore-go/pkg/fulcio/certificate"
 	"github.com/sigstore/sigstore-go/pkg/root"
 	"github.com/sigstore/sigstore-go/pkg/tuf"
 	"github.com/sigstore/sigstore-go/pkg/verify"
@@ -253,6 +254,13 @@ func (t contextTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 // observed (an integrated or RFC 3161 timestamp) while the certificate was
 // valid. Trust comes from trusted alone, never from the bundle.
 func VerifyBlob(artifact, bundleJSON []byte, version string, trusted root.TrustedMaterial) error {
+	return verifyBlobOf(artifact, bundleJSON, version, "", trusted)
+}
+
+// verifyBlobOf is VerifyBlob, and where commit is not "" the certificate says
+// too that the workflow ran at that commit: a tag may be given to another one
+// before its release is out, and then names the run of neither.
+func verifyBlobOf(artifact, bundleJSON []byte, version, commit string, trusted root.TrustedMaterial) error {
 	if !IsVersion(version) {
 		return fmt.Errorf("%w: %q is not a release version (MAJOR.MINOR.PATCH, or with a pre-release)", ErrUnverified, version)
 	}
@@ -265,7 +273,15 @@ func VerifyBlob(artifact, bundleJSON []byte, version string, trusted root.Truste
 		return fmt.Errorf("%w: the signature bundle: %w", ErrUnverified, err)
 	}
 
-	identity, err := verify.NewShortCertificateIdentity(Issuer, "", Identity(version), "")
+	subject, err := verify.NewSANMatcher(Identity(version), "")
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrUnverified, err)
+	}
+	issuer, err := verify.NewIssuerMatcher(Issuer, "")
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrUnverified, err)
+	}
+	identity, err := verify.NewCertificateIdentity(subject, issuer, certificate.Extensions{SourceRepositoryDigest: commit})
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUnverified, err)
 	}
@@ -298,7 +314,7 @@ func VerifyManifest(data, bundleJSON []byte, version string, trusted root.Truste
 		return nil, err
 	}
 	if m.Version != version {
-		return nil, fmt.Errorf("%w: the manifest is release %s, this CLI is release %s", ErrUnverified, m.Version, version)
+		return nil, fmt.Errorf("%w: the manifest is release %s, and this cyfr command is release %s", ErrUnverified, m.Version, version)
 	}
 	return m, nil
 }
@@ -320,7 +336,7 @@ var manifestURLTemplate = ManifestURLTemplate
 // bytes themselves refuses with ErrUnverified.
 func FetchManifest(ctx context.Context, version string) (*Manifest, error) {
 	if !IsVersion(version) {
-		return nil, fmt.Errorf("this CLI is version %q, not a release build, so it has no signed release manifest to update from", version)
+		return nil, fmt.Errorf("this cyfr command is a development build (%q), so it has no signed release to update from", version)
 	}
 	client := &http.Client{Timeout: fetchTimeout}
 	url := fmt.Sprintf(manifestURLTemplate, version)

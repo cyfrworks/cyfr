@@ -5,22 +5,24 @@
 # GoReleaser's release, run on .goreleaser.yml as the tag's run runs it
 # and publishing nothing: a snapshot at a version of its own, with
 # stand-ins for the scaffold and for the signed manifest, and no signature
-# made. Each check prints one PASS or FAIL line, and one FAIL fails the
+# made. And then a release, at a stand-in for GitHub (tests/lib/
+# release_standin.py), signed by one for cosign. Each check prints one PASS or FAIL line, and one FAIL fails the
 # run:
 #
 #   summed   checksums.txt names exactly the CLI's five archives (none for
-#            an Intel Mac), the scaffold, the browser kernel, the archive of
-#            the schema and each file of the desktop app by digest
+#            an Intel Mac), the scaffold, the installer, the browser kernel, the
+#            archive of the schema and each file of the desktop app by digest
 #   version  the cyfr in this machine's own archive says that it is of the
 #            release's version
 #   missing  without the scaffold, GoReleaser fails naming it, and writes no
 #            checksums.txt: the release stops before any upload
 #   noapp    nor does it without what the desktop app updates by
 #   nocask   GoReleaser writes nothing for Homebrew
+#   draft    it leaves a draft, in the place of the one an earlier run left, with
+#            every file but the attestation and the provenance, which
+#            scripts/release/publish.py adds: and nobody sees any of it
 #
-# What a release attaches beside its archives GoReleaser reads only when it
-# publishes; tests/ci-release-graph.py holds it. Needs goreleaser (the
-# version release.yml pins) and go on PATH. It writes
+# Needs goreleaser (the version release.yml pins), go, curl and jq on PATH. It writes
 # apps/codex/cyfr-scaffold.tar.gz and apps/codex/dist, which git ignores, and
 # removes them. APP is a folder of the desktop app's packages as
 # scripts/release/app.py sets them out, and without it a stand-in's.
@@ -36,7 +38,7 @@ command -v goreleaser >/dev/null || { echo "rehearsal: goreleaser is not on PATH
 [ ! -e "$CODEX/cyfr-scaffold.tar.gz" ] && [ ! -e "$CODEX/dist" ] || {
   echo "rehearsal: refused: apps/codex already holds cyfr-scaffold.tar.gz or dist" >&2; exit 64; }
 RUN=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cyfr-release-rehearsal.XXXXXX") || exit 1
-trap 'rm -rf "$RUN" "$CODEX/cyfr-scaffold.tar.gz" "$CODEX/dist"' EXIT
+trap 'rm -rf "$RUN" "$CODEX/cyfr-scaffold.tar.gz" "$CODEX/dist"; kill "${SITE_PID:-}" 2>/dev/null' EXIT
 VERSION=0.0.0-rehearsal
 failed=0
 pass() { echo "PASS $*"; }
@@ -72,7 +74,7 @@ archives=("${archives[@]/#/cyfr_${VERSION}_}")
 if ! out=$(release); then
   fail "summed: GoReleaser failed: ${out: -2000}"
 else
-  want=$(printf '%s\n' "${archives[@]}" cyfr-scaffold.tar.gz prism-kernel.js cyfr-schema.tar.gz "${app[@]}" | sort)
+  want=$(printf '%s\n' "${archives[@]}" cyfr-scaffold.tar.gz install.sh prism-kernel.js cyfr-schema.tar.gz "${app[@]}" | sort)
   got=$(awk '{print $2}' "$CODEX/dist/checksums.txt" | sort)
   if [ "$got" != "$want" ]; then
     fail "summed: checksums.txt names [$(echo $got)], not [$(echo $want)]"
@@ -81,13 +83,14 @@ else
     for name in $want; do
       file=$CODEX/dist/$name
       [ "$name" != cyfr-scaffold.tar.gz ] || file=$CODEX/$name
+      [ "$name" != install.sh ] || file=$ROOT/scripts/$name
       [ ! -e "$RUN/manifest/$name" ] || file=$RUN/manifest/$name
       [ ! -e "$RUN/manifest/app/$name" ] || file=$RUN/manifest/app/$name
       grep -qx "$(sha256sum "$file" | cut -d' ' -f1)  $name" "$CODEX/dist/checksums.txt" || wrong="$wrong $name"
     done
     if [ -n "$wrong" ]; then fail "summed: checksums.txt's digests are not the files' for:$wrong"
     else
-      pass "summed: checksums.txt names the five archives, the scaffold, the browser kernel, the schema and the desktop app by their digests:"
+      pass "summed: checksums.txt names the five archives, the scaffold, the installer, the browser kernel, the schema and the desktop app by their digests:"
       sed 's/^/    /' "$CODEX/dist/checksums.txt"
     fi
   fi
@@ -101,6 +104,49 @@ else
 
   if find "$CODEX/dist" -name '*.rb' | grep -q .; then fail "nocask: GoReleaser wrote $(find "$CODEX/dist" -name '*.rb')"
   else pass "nocask: GoReleaser writes nothing for Homebrew"; fi
+fi
+
+# A release, and not a snapshot: at the stand-in, whose draft of an earlier run
+# it takes the place of.
+coproc SITE { exec python3 -I "$ROOT/tests/lib/release_standin.py"; }
+read -r site <&"${SITE[0]}"
+mkdir "$RUN/bin"
+cat > "$RUN/bin/cosign" <<'COSIGN'
+#!/usr/bin/env bash
+[ "$1 $2 $5" = "sign-blob --new-bundle-format --yes" ] && echo "signed by nobody" > "${3#--bundle=}"
+COSIGN
+chmod +x "$RUN/bin/cosign"
+cp "$CODEX/.goreleaser.yml" "$RUN/release.yml"
+printf '\ngithub_urls:\n  api: %s/api/v3/\n  upload: %s/api/uploads/\n' "$site" "$site" >> "$RUN/release.yml"
+echo "what it changes" > "$RUN/notes.md"
+# listed [HEADER]: each release and its files, as whoever brings that is told.
+listed() { curl -fsS ${1:+-H "$1"} "$site/repos/cyfrworks/cyfr/releases"; }
+# The tag is at an origin of this run's own, which stands in for the checkout's.
+git init -q --bare "$RUN/origin"
+commit=$(git -C "$RUN/origin" -c user.name=a -c user.email=a@b commit-tree -m one "$(git -C "$RUN/origin" mktree </dev/null)")
+git -C "$RUN/origin" update-ref "refs/tags/$VERSION" "$commit"
+theirs=$(git -C "$ROOT" remote get-url origin)
+publish() {
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$RUN/origin.insteadOf" GIT_CONFIG_VALUE_0=$theirs \
+    GITHUB_API_URL=$site GH_TOKEN=may-write RETRY_PAUSE=0.1 python3 -I "$ROOT/scripts/release/publish.py" "$@"
+}
+may='Authorization: Bearer may-write'
+drafted() {
+  publish clear "$VERSION" "$commit" && (cd "$CODEX" && PATH="$RUN/bin:$PATH" RELEASE_MANIFEST_DIR="$RUN/manifest" GITHUB_TOKEN=may-write GORELEASER_CURRENT_TAG=$VERSION \
+    goreleaser release --config "$RUN/release.yml" --clean --skip=validate --release-notes "$RUN/notes.md")
+}
+if ! out=$(drafted 2>&1 && drafted 2>&1); then
+  fail "draft: GoReleaser failed: $(tail -c 2000 <<<"$out")"
+else
+  printf '{}' | tee "$RUN/checksums.txt.attestation.json" > "$RUN/multiple.intoto.jsonl"
+  out=$(publish add "$VERSION" "$commit" "$RUN/checksums.txt.attestation.json" "$RUN/multiple.intoto.jsonl" 2>&1) || fail "draft: nothing is added: $out"
+  said=$(listed "$may" | jq -r '.[] | "\(.tag_name) \(.draft) \(.prerelease) \(.body)"')
+  has=$(curl -fsS -H "$may" "$(listed "$may" | jq -r '.[0].url')/assets?per_page=100" | jq -r '.[].name' | sort)
+  want=$(printf '%s\n' $want checksums.txt checksums.txt.sigstore.json checksums.txt.attestation.json multiple.intoto.jsonl release.json release.json.sigstore.json | sort)
+  if [ "$said" != "$VERSION true true what it changes" ]; then fail "draft: there is [$said], and not one draft"
+  elif [ "$has" != "$want" ]; then fail "draft: it has [$(echo $has)], not [$(echo $want)]"
+  elif [ "$(listed | jq -c .)" != '[]' ]; then fail "draft: somebody outside sees $(listed)"
+  else pass "draft: GoReleaser leaves one draft, with every file of a release, and nobody outside sees it"; fi
 fi
 
 # without WHAT NAME SAID: GoReleaser fails, and says SAID
