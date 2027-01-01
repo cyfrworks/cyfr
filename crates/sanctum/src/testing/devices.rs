@@ -86,7 +86,7 @@ pub fn connected(person: PersonId, account: &Account) -> PersonCaller {
         person,
         ingress: Ingress::Loopback,
         session: None,
-        device: Some(Connection::of(key, (home, 0), until)),
+        device: Some(Connection::of(key, home, until)),
     }
 }
 

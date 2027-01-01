@@ -9,11 +9,9 @@ use prism_host::system::menu::{Choice, Offer};
 use tauri::menu::{
     CheckMenuItem, ContextMenu as _, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu,
 };
-#[cfg(windows)]
-use tauri::webview::PlatformWebview;
 use tauri::{AppHandle, LogicalPosition, Manager as _, Position, WebviewWindow, Wry};
 
-use super::{UNDER_THE_NAME, Waiting, chose, instead, pressed_for};
+use super::{UNDER_THE_NAME, Waiting, chose, pressed_for};
 use crate::presses;
 use crate::shell::held;
 
@@ -28,15 +26,11 @@ pub fn opens(app: &AppHandle, offers: Vec<Offer>) {
     let its = app.clone();
     let _ = app.run_on_main_thread(move || {
         prism_platform::later(move || {
-            let comes_instead = match pressed_for(&its) {
-                Some(()) => {
-                    let _ = shows(&its, offers);
-                    presses::closed_a_menu();
-                    None
-                }
-                None => instead(&its),
-            };
-            chose(&its, comes_instead);
+            if pressed_for(&its).is_some() {
+                let _ = shows(&its, offers);
+                presses::closed_a_menu();
+            }
+            chose(&its, None);
         });
     });
 }
@@ -71,8 +65,6 @@ fn shows(app: &AppHandle, offers: Vec<Offer>) -> tauri::Result<()> {
     }
     *held(&app.state::<Waiting>().choices) = choices;
     let lines: Vec<&dyn IsMenuItem<Wry>> = lines.iter().map(AsRef::as_ref).collect();
-    #[cfg(windows)]
-    let _still = still(&main)?;
     Menu::with_items(app, &lines)?.popup_at(main.as_ref().window(), place(&main)?)
 }
 
@@ -85,31 +77,14 @@ fn place(_: &WebviewWindow) -> tauri::Result<Position> {
 /// Where the menu has its corner in the window, as large as its page is drawn.
 #[cfg(windows)]
 fn place(main: &WebviewWindow) -> tauri::Result<Position> {
-    let large = asks(main, |webview| prism_platform::drawn(&webview.controller()))?;
-    let place = LogicalPosition::<f64>::from(UNDER_THE_NAME);
-    Ok(place.to_physical::<i32>(large).into())
-}
-
-/// Has the page take no press while the menu is open. Windows 11 may have that
-/// menu hear nothing of the pointer, where it rests a moment after the press that
-/// the menu came by, and a press on a line goes through to the page then.
-#[cfg(windows)]
-fn still(main: &WebviewWindow) -> tauri::Result<prism_platform::Still> {
-    asks(main, |webview| prism_platform::still(&webview.controller()))
-}
-
-/// What the engine of `main` answers.
-#[cfg(windows)]
-fn asks<T: Send + 'static>(
-    main: &WebviewWindow,
-    what: impl FnOnce(PlatformWebview) -> std::io::Result<T> + Send + 'static,
-) -> tauri::Result<T> {
     let (tells, told) = std::sync::mpsc::channel();
     crate::windows::tell(main, move |webview| {
-        let _ = tells.send(what(webview)?);
+        let _ = tells.send(prism_platform::drawn(&webview.controller())?);
         Ok(())
     })?;
-    Ok(told.try_recv().map_err(std::io::Error::other)?)
+    let large = told.try_recv().map_err(std::io::Error::other)?;
+    let place = LogicalPosition::<f64>::from(UNDER_THE_NAME);
+    Ok(place.to_physical::<i32>(large).into())
 }
 
 /// What the line told by `id` leads to, where it is one of this menu's.

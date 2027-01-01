@@ -89,21 +89,8 @@ pub(crate) fn now() -> Option<String> {
     (!is_wayland()).then(|| format!("cyfr_TIME{}", at & i64::from(u32::MAX)))
 }
 
-/// Whether a button is held down that was pressed in a window of this program's.
-pub(crate) fn is_held(window: &tauri::WebviewWindow) -> bool {
-    use gtk::gdk::{ModifierType, prelude::SeatExt as _};
-    use gtk::prelude::WidgetExt as _;
-    let window = window.gtk_window().ok().and_then(|it| it.window());
-    let pointer = |it: &gtk::gdk::Window| it.display().default_seat()?.pointer();
-    let held = window.and_then(|it| Some(it.device_position(&pointer(&it)?).3));
-    let any = ModifierType::BUTTON1_MASK | ModifierType::BUTTON2_MASK | ModifierType::BUTTON3_MASK;
-    held.is_some_and(|it| it.intersects(any))
-}
-
 /// Brings `window` to the front by `press`. Without one its person stays where
-/// they are, and on X11 the desktop tells them that it is there. On Wayland it
-/// has no way to: a window asks for the front or for nothing, and where the last
-/// press was CYFR's, as by the button that put it away, KDE gives it that.
+/// they are, and the desktop tells them that it is there.
 pub(crate) fn front(window: &gtk::ApplicationWindow, press: Option<&str>) {
     let is_wayland = is_wayland();
     if let Some(press) = press {
@@ -112,7 +99,10 @@ pub(crate) fn front(window: &gtk::ApplicationWindow, press: Option<&str>) {
         if !is_wayland {
             window.present();
         }
-    } else if !is_wayland {
+    } else if is_wayland {
+        // Asked for without a token, the desktop does not bring it.
+        window.present();
+    } else {
         // Told once more, where it was told before.
         window.set_urgency_hint(false);
         window.set_urgency_hint(true);
@@ -136,8 +126,6 @@ mod tests {
     use std::fs;
     use std::time::{Duration, Instant};
 
-    use prism_host::links::SCHEME;
-
     use super::*;
 
     #[test]
@@ -150,7 +138,7 @@ mod tests {
             "--press=",
             "--press=a b",
             "--press=\n",
-            &format!("{SCHEME}:/oauth?state=--press=a"),
+            "run.cyfr.app:/oauth?state=--press=a",
             &format!("--press={}", "a".repeat(MAX_BYTES + 1)),
         ] {
             assert_eq!(of(none), None, "{none:?}");

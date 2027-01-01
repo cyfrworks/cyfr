@@ -5,12 +5,10 @@
 //! what, and none of it while they have it before them.
 
 use super::*;
-use crate::realm::news::GIVES_UP;
 
 const SHARED: &str = "sth_01a09fee-045b-770b-b745-a62792bb8798";
 const OTHER: &str = "sth_01a09fee-045b-770b-b745-a62792bb8799";
 const MIRA: &str = "usr_01a09fee-045b-770b-b745-a62792bb8790";
-const BEN: &str = "usr_01a09fee-045b-770b-b745-a62792bb8791";
 /// Her id less one: the page after it begins with her.
 const BEFORE_MIRA: &str = "usr_01a09fee-045b-770b-b745-a62792bb878f";
 
@@ -18,12 +16,6 @@ const BEFORE_MIRA: &str = "usr_01a09fee-045b-770b-b745-a62792bb878f";
 fn message(author: &str, whose: &str) -> Json {
     json!({"message": {"id": "msg_01a09fee-045b-770b-b745-a62792bb8798",
         "author": {author: whose}, "body": "the words", "at": 1}})
-}
-
-/// A tile of Mira's, or of her Aqua's, as it has that.
-fn tile(author: &str) -> Json {
-    json!({"tile": {"id": "til_01a09fee-045b-770b-b745-a62792bb8798",
-        "author": {author: MIRA}, "tile_kind": "note", "title": "the words", "at": 1}})
 }
 
 fn row(thread: &str, seq: u64) -> Json {
@@ -165,6 +157,10 @@ fn a_person_is_told_who_wrote_and_never_what() {
 
 #[test]
 fn each_author_has_a_sentence_of_the_apps_own() {
+    let tile = |author: &str| {
+        json!({"tile": {"id": "til_01a09fee-045b-770b-b745-a62792bb8798",
+        "author": {author: MIRA}, "tile_kind": "note", "title": "the words", "at": 1}})
+    };
     let named = json!({"person": MIRA, "name": "mira"});
     let nameless = json!({"person": MIRA});
     for (item, person, says) in [
@@ -494,9 +490,8 @@ fn a_press_leads_to_that_home_and_that_thread() {
     app.told.clear();
     app.listens();
     let told = app.told();
-    let there = |it: &Json| ["page", "thread", "led"].map(|of| it[of].clone());
-    let led = |thread: &str| [json!("thread"), json!(thread), json!(true)];
-    assert_eq!(there(&told[0]), led(SHARED));
+    let there = |it: &Json| (it["page"].clone(), it["thread"].clone());
+    assert_eq!(there(&told[0]), (json!("thread"), json!(SHARED)));
     // There already, its page is told at once.
     app.waits(30_000);
     app.is_new("bob", &[row(SHARED, 7), row(OTHER, 1)]);
@@ -506,58 +501,11 @@ fn a_press_leads_to_that_home_and_that_thread() {
     app.presses_notice("bob");
     let told = app.told();
     assert_eq!(told.len(), 1);
-    assert_eq!(there(&told[0]), led(OTHER));
+    assert_eq!(there(&told[0]), (json!("thread"), json!(OTHER)));
     assert!(matches!(app.homes.main, Main::Shown(_)));
-    // Whoever comes back there by themselves comes to no answer of theirs.
-    app.shows("alice");
-    app.told.clear();
-    app.shows("bob");
-    let told = app.told();
-    assert_eq!(there(&told[0]), [json!("thread"), json!(OTHER), Json::Null]);
     // One that is gone leads nowhere.
     app.presses_notice("bob");
     assert!(app.told().is_empty());
-}
-
-/// The notice of it may be gone, or its person wants none: that another home has
-/// something new is said wherever it is said that a card waits there.
-#[test]
-fn what_is_new_at_another_home_is_marked_wherever_a_card_of_it_is() {
-    let mut app = App::elsewhere();
-    app.turns_telling();
-    let mut asked = 0;
-    let mut menu = |app: &mut App| {
-        asked += 1;
-        app.app(&host(asked, "homes"));
-        let offers = app.offers();
-        app.chooses(None);
-        offers[..2].to_vec()
-    };
-    assert_eq!(menu(&mut app), ["* alice", "bob"]);
-    app.is_new("bob", &[row(SHARED, 7)]);
-    assert_eq!(app.homes.title(), "alice · CYFR · New in another CYFR");
-    assert_eq!(menu(&mut app), ["* alice", "bob · New"]);
-    // Its row in the list of them, which follows as that is before them.
-    app.lists();
-    let rows = |app: &App| {
-        let rows = app.shown["page"]["homes"].as_array().unwrap();
-        rows.iter()
-            .map(|it| it.get("new").cloned())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(rows(&app), [None, Some(true.into())]);
-    app.is_new("bob", &[]);
-    assert_eq!(rows(&app), [None, None]);
-    app.closes();
-    app.is_new("bob", &[row(SHARED, 8)]);
-    app.card("bob", &line(1));
-    app.closes();
-    let both = "alice · CYFR · 1 card waiting · New in another CYFR";
-    assert_eq!(app.homes.title(), both);
-    // Of the home that is shown its own page says what is new.
-    app.shows("bob");
-    assert_eq!(app.homes.title(), "bob · CYFR");
-    assert!(menu(&mut app).contains(&"* bob · 1 waiting".to_owned()));
 }
 
 /// What is asked is before them instead. However it is over, and whoever ends
@@ -706,182 +654,5 @@ fn a_person_turns_it_off_and_it_stays_so() {
     app.turns_telling();
     assert_eq!((app.icon, app.given), (1, 1));
     app.mira_writes("bob", 9);
-    assert_eq!(app.notice(), ["bob", "@mira sent a message."]);
-}
-
-#[test]
-fn nobody_is_told_of_a_home_as_they_leave_it() {
-    for removed in [false, true] {
-        let mut app = App::elsewhere();
-        app.is_new("bob", &[row(SHARED, 7)]);
-        assert_eq!(app.given, 0, "who it was is not known yet");
-        let now = app.now();
-        let acts = if removed {
-            app.homes.remove(&origin("bob"), now)
-        } else {
-            app.homes.sign_out(now)
-        };
-        app.done(acts);
-        assert_eq!(app.given, 0, "removed: {removed}");
-    }
-}
-
-#[test]
-fn what_a_session_did_not_say_is_told_in_the_next() {
-    let mut app = App::elsewhere();
-    app.is_new("bob", &[row(SHARED, 7)]);
-    app.reconnects("bob", ACT, 2);
-    assert_eq!(app.given, 0);
-    app.mira_writes("bob", 7);
-    assert_eq!(app.notice(), ["bob", "@mira sent a message."]);
-    // Nor does it wait for what was being read there.
-    let mut app = App::elsewhere();
-    app.waits(1_000);
-    app.changes("bob");
-    assert!(app.has_asked("bob", "thread.unread"));
-    app.reconnects("bob", ACT, 2);
-    app.mira_writes("bob", 7);
-    assert_eq!(app.notice(), ["bob", "@mira sent a message."]);
-}
-
-#[test]
-fn whoever_is_named_did_the_last_of_it() {
-    let mut app = App::elsewhere();
-    app.is_new("bob", &[row(SHARED, 7)]);
-    app.says_last("bob", 7, &message("person", MIRA));
-    // That is seen elsewhere, and another writes before her name is known.
-    app.is_new("bob", &[]);
-    app.is_new("bob", &[row(SHARED, 8)]);
-    app.says_name("bob", &json!({"person": MIRA, "name": "mira"}));
-    assert_eq!(app.given, 0, "the last is not hers");
-    assert_eq!(app.stream("bob", "thread.events")["cursor"], json!(7));
-    app.says_last("bob", 8, &message("person", BEN));
-    app.says_name("bob", &json!({"person": BEN, "name": "ben"}));
-    assert_eq!(app.notice(), ["bob", "@ben sent a message."]);
-    app.waits(60_000);
-    assert_eq!(app.given, 1);
-}
-
-#[test]
-fn whoever_writes_on_and_on_holds_nothing_up() {
-    let mut app = App::elsewhere();
-    app.is_new("bob", &[row(SHARED, 7)]);
-    for seq in 8..11 {
-        app.says_last("bob", seq - 1, &message("person", MIRA));
-        app.waits(1_000);
-        app.is_new("bob", &[row(SHARED, seq)]);
-        app.says_name("bob", &json!({"person": MIRA, "name": "mira"}));
-        assert_eq!(app.given, 0, "{seq}");
-    }
-    // What is known of the one before says nothing of the last.
-    app.says_last("bob", 10, &tile("person"));
-    app.waits(1_000);
-    app.is_new("bob", &[row(SHARED, 11)]);
-    app.waits(1_000);
-    assert_eq!(app.notice(), ["bob", "New message."]);
-}
-
-#[test]
-fn a_home_tells_again_once_its_catalog_fits() {
-    let mut app = App::elsewhere();
-    app.loses("bob");
-    let acts = app.homes.wake(app.now());
-    app.done(acts);
-    app.says(
-        "bob",
-        &json!({"t": "ready", "activation": ACT, "session_id": session(1),
-            "session_expires": 1, "app": "", "catalog": Digest::of(b"other").to_string(),
-            "release": "1.0.0"}),
-    );
-    assert_eq!(app.homes.homes[1].sync.state(), State::Mismatch);
-    app.sent.get_mut("bob").unwrap().clear();
-    // Opened again by the release that fits, in the session that there was.
-    app.finds("bob", OTHER_ACT, 1);
-    assert_eq!(app.homes.homes[1].sync.state(), State::Live);
-    app.mira_writes("bob", 7);
-    assert_eq!(app.notice(), ["bob", "@mira sent a message."]);
-}
-
-#[test]
-fn what_is_new_is_read_again_after_a_gap() {
-    let mut app = App::elsewhere();
-    app.waits(1_000);
-    app.changes("bob");
-    let id = app.stream("bob", "thread.changes")["id"].clone();
-    app.says("bob", &json!({"t": "end", "id": id, "reason": "gap"}));
-    app.waits(1_000);
-    app.changes("bob");
-    // What is on its way still is of before that, and is answered first.
-    let unread = |rows: &[Json]| json!({"ok": {"unread": {"threads": rows, "more": false}}});
-    app.answers("bob", "thread.unread", &unread(&[]));
-    app.answers("bob", "thread.unread", &unread(&[row(THREAD, 1)]));
-    assert_eq!((app.icon, app.given), (1, 1));
-    assert!(!app.has_asked("bob", "thread.unread"));
-}
-
-/// They came by a notice to a home whose page never came up, and went elsewhere.
-#[test]
-fn whoever_went_elsewhere_is_not_led_any_more() {
-    let mut app = App::elsewhere();
-    app.mira_writes("bob", 7);
-    app.presses_notice("bob");
-    let Main::Going { generation, .. } = app.homes.main else {
-        panic!("the other home is shown next");
-    };
-    let acts = app.homes.main_gone(generation, app.now());
-    app.done(acts);
-    assert_eq!(app.homes.shown(), Some(&origin("bob")));
-    app.shows("alice");
-    app.told.clear();
-    app.shows("bob");
-    let first = &app.told()[0];
-    assert_eq!(
-        (&first["thread"], &first["led"]),
-        (&json!(SHARED), &Json::Null)
-    );
-}
-
-#[test]
-fn a_reading_that_is_never_answered_is_given_up() {
-    let unread = |rows: &[Json]| json!({"ok": {"unread": {"threads": rows, "more": false}}});
-    let mut app = App::elsewhere();
-    app.waits(1_000);
-    app.changes("bob");
-    let never = app.frame("bob", "call");
-    app.waits(20_000);
-    app.changes("bob");
-    app.waits(9_999);
-    assert!(!app.has_asked("bob", "thread.unread"), "it may come yet");
-    app.waits(1);
-    assert!(app.has_asked("bob", "thread.unread"));
-    // It comes after all, before the next one's answer, and is of before.
-    let mut late = unread(&[]);
-    (late["t"], late["id"]) = ("ret".into(), never["id"].clone());
-    app.says("bob", &late);
-    app.answers("bob", "thread.unread", &unread(&[row(THREAD, 1)]));
-    assert_eq!((app.icon, app.given), (1, 1));
-}
-
-/// Each that was sent has a place on the line until it is answered.
-#[test]
-fn a_home_that_answers_no_reading_is_left_room_for_all_else() {
-    let mut app = App::elsewhere();
-    let mut readings = 0;
-    for _ in 0..20 {
-        app.waits(31_000);
-        app.changes("bob");
-        let sent = app.sent.get_mut("bob").unwrap();
-        readings += sent.iter().filter(|it| it["op"] == "thread.unread").count();
-        sent.retain(|it| it["t"] != "call");
-    }
-    assert_eq!(readings, 1 + GIVES_UP);
-    let due = app.homes.due(app.now()).unwrap();
-    assert!(due > app.now().steady, "nothing is done again and again");
-    // The next session has places of its own.
-    app.reconnects("bob", ACT, 2);
-    app.changes("bob");
-    app.frame("bob", "call");
-    app.waits(31_000);
-    app.mira_writes("bob", 7);
     assert_eq!(app.notice(), ["bob", "@mira sent a message."]);
 }

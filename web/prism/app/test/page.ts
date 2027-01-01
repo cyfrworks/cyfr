@@ -254,22 +254,22 @@ export class Page {
   querySelector(selector: string): Page | null {
     return this.querySelectorAll(selector)[0] ?? null;
   }
-  /** This one, or the next it is in, that has any of the classes in `selector`, or is called by any of its tags. */
+  /** Whether this one, or one it is in, has any of the classes in `selector`. */
   closest(selector: string): Page | null {
-    const names = selector.split(",").map((one) => one.trim());
-    return names.some((name) => (name.startsWith(".") ? this.classList.contains(name.slice(1)) : this.tagName === name)) ? this : (this.parentElement?.closest(selector) ?? null);
+    const names = selector.split(",").map((one) => one.trim().slice(1));
+    return names.some((name) => this.classList.contains(name)) ? this : (this.parentElement?.closest(selector) ?? null);
   }
   classed(name: string): Page[] {
     return this.all.filter((element) => element.classList.contains(name));
   }
-  /** What a button says that it does: what it asks, for as long as it does. One that is a picture, with no label and no words, is called by its title. */
+  /** What a button says that it does: what it asks, for as long as it does. */
   get says(): string {
-    return this.getAttribute("aria-label") ?? (this.textContent || (this.getAttribute("title") ?? ""));
+    return this.getAttribute("aria-label") ?? this.textContent;
   }
   /** The first button whose words or name are `label`. */
   button(label: string): Page {
-    const found = this.tagged("button").find((made) => made.textContent === label || made.says === label);
-    if (!found) throw new Error(`no button "${label}" among ${this.tagged("button").map((made) => made.textContent || made.says).join(" | ")}`);
+    const found = this.tagged("button").find((made) => made.textContent === label || made.getAttribute("aria-label") === label);
+    if (!found) throw new Error(`no button "${label}" among ${this.tagged("button").map((made) => made.textContent || made.getAttribute("aria-label")).join(" | ")}`);
     return found;
   }
 
@@ -280,8 +280,8 @@ export class Page {
     this.#listeners.set(type, (this.#listeners.get(type) ?? []).filter((held) => held !== run));
   }
   dispatch(type: string, more: object = {}): void {
-    // What is filled in or pressed, or has the keyboard, is heard of by all it is in.
-    const heard = ["input", "change", "click", "focusin", "focusout"].includes(type);
+    // What is filled in or pressed is heard of by all it is in.
+    const heard = type === "input" || type === "change" || type === "click";
     for (let one: Page | undefined = this; one; one = heard ? one.parentElement : undefined) for (const run of one.#listeners.get(type) ?? []) run({ type, target: this, preventDefault() {}, stopPropagation() {}, ...more });
   }
   click(): void {
@@ -295,14 +295,7 @@ export class Page {
     this.dispatch(event.type);
   }
   focus(): void {
-    const had = document.activeElement as unknown as Page | null;
-    if (had === this) return;
-    had?.dispatch?.("focusout", { relatedTarget: this });
     Object.assign(document, { activeElement: this });
-    this.dispatch("focusin");
-  }
-  checkVisibility(): boolean {
-    return this.isConnected && !this.hidden && (this.parentElement?.checkVisibility() ?? true);
   }
   scrollIntoView(): void {}
   showPopover(): void {}

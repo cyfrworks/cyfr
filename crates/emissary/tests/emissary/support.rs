@@ -721,7 +721,6 @@ pub fn unreached() -> Site {
     Site {
         of_a_peer: 512,
         hosts: Vec::new(),
-        own_port: None,
         link_secret: None,
         directory: String::new(),
         shell: None,
@@ -815,7 +814,6 @@ impl House {
         let (prism, pinned, dialed) = (prism(), Pinned::default(), Dialed::default());
         let site = Site {
             of_a_peer,
-            own_port: Some(4000),
             hosts: vec![
                 (Ingress::Loopback, vec!["localhost".to_owned()]),
                 (Ingress::HomeSocket, vec!["home.example".to_owned()]),

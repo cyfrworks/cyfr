@@ -26,7 +26,6 @@ const WORDS = {
   unknown_passkey: "That passkey was removed. Use another one, or your recovery code.",
   not_proven: "That passkey could not be checked. Try again.",
   name_taken: "That name is taken. Choose another.",
-  name_reserved: "That name is reserved. Choose another.",
   name_empty: "Type your @name.",
   name_invalid: "Use lowercase letters, digits and single hyphens, 39 at most.",
   policy_changed: "The terms changed. Accept them to finish.",
@@ -35,7 +34,6 @@ const WORDS = {
   typo: "That recovery code has a typo. Check each group.",
   code_replaced: "That recovery code no longer works.",
   other_code: "That recovery code is for another account.",
-  codes_full: "Your account has 8 recovery codes, the most it can have. To start again with one, press Replace everything.",
   stale_head: "Your account changed meanwhile. Start again.",
   duplicate_key: "That is already on your account.",
   cancelled: "The passkey was not used. Try again.",
@@ -43,8 +41,7 @@ const WORDS = {
   none_picked: "No passkey was used. Try again. If yours was removed, use another one, or your recovery code.",
   made_not_added:
     "A new passkey was made on your device but was not added to your account, so it signs in nowhere. Press Add a passkey to try again, or delete that passkey from your device.",
-  already_held: "You have a passkey there already. Choose another password manager, device or security key. If you have none, use your recovery code.",
-  held_here: "This account has a passkey there already. Try to use that one, or choose another device or a security key.",
+  already_held: "You have a passkey there already. If a computer of yours is lost or stolen, first sign it out of your Google or Apple account or password manager, or remove it there. Then press Add a passkey again and choose another device or a security key, or use your recovery code.",
   timed_out: "That took too long. Try again.",
   label_empty: "Give the key a name.",
   label_invalid: "Use plain letters, digits and signs for the name, 64 at most.",
@@ -68,7 +65,6 @@ export function words(error, request) {
   if (error instanceof Refusal && error.reason === "rate_limited" && error.detail.wait) return tooMany(error.detail.wait)
   if (error instanceof Refusal && error.detail.field === "purpose") return WORDS.bad_link
   if (error instanceof Refusal && error.reason === "other_account") return `The CYFR app belongs to ${error.detail.name ?? "another account"}. Use a passkey of that account, or choose “Use another account” in the app.`
-  if (error instanceof Refusal && error.reason === "code_of_another") return `That recovery code is for another account than the CYFR app’s. Type the code of ${error.detail.name ?? "the app’s account"}, or choose “Use another account” in the app.`
   if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again."
   if (refusedPasskey(error)) return WORDS.cancelled
   if (error?.name === "InvalidStateError") return WORDS.already_held
@@ -92,20 +88,9 @@ export const $ = (doc, id) => doc.getElementById(id)
 const waiting = new WeakMap()
 const waitSaid = new WeakMap()
 
-/**
- * Show the section `id` of `doc` and hide its siblings in `main`. From one
- * section to another the tab takes the new one's heading as its title and the
- * keyboard's focus goes there, since what had it is gone. The page's first
- * section, and one that is only drawn anew, leave both as they are.
- */
+/** Show the section `id` of `doc` and hide its siblings in `main`. */
 export function only(doc, id) {
-  const sections = [...doc.querySelectorAll("main > section")]
-  const from = sections.find((section) => !section.hidden)
-  for (const section of sections) section.hidden = section.id !== id
-  if (!from || ["opening", id].includes(from.id)) return
-  const heading = sections.find((section) => section.id === id).querySelector("h1")
-  doc.title = heading.textContent
-  focusOn(heading)
+  for (const section of doc.querySelectorAll("main > section")) section.hidden = section.id !== id
 }
 
 export function say(doc, id, text) {
@@ -165,30 +150,19 @@ export function holdFor(doc, buttons, errorId, error) {
   }, wait * 1000)
 }
 
-/**
- * Whether `button` is held for a server's wait: a press says in the element
- * `errorId` how much of it is left. One whose wait is over is free at the
- * press: a browser runs no timer while the computer sleeps.
- */
+/** Whether `button` is held for a server's wait: a press says in the element `errorId` how much of it is left. */
 export function stillWaits(doc, button, errorId) {
   const held = waiting.get(button)
   if (!held) return false
-  const left = held.until - Date.now()
-  if (left <= 0) {
-    waiting.delete(button)
-    button.removeAttribute("aria-disabled")
-    return false
-  }
-  say(doc, errorId, tooMany(Math.ceil(left / 1000)))
+  say(doc, errorId, tooMany(Math.max(1, Math.ceil((held.until - Date.now()) / 1000))))
   waitSaid.set($(doc, errorId), held)
   return true
 }
 
 /**
  * Run the `action` of `button`, showing what went wrong in the element
- * `errorId`. One runs at a time: until it is over the page's other buttons and
- * its fields are disabled, so that what is shown stays what was asked with, and
- * `button` does nothing more. It says so and is not
+ * `errorId`. One runs at a time: until it is over the page's other buttons
+ * are disabled, and `button` does nothing more. It says so and is not
  * disabled, which would take the keyboard's focus from it. A request past
  * its time takes no answer, so its button goes; where the button is not on
  * screen any more, the focus goes to what is said. Where the server said to
@@ -196,7 +170,7 @@ export function stillWaits(doc, button, errorId) {
  */
 export async function attempt(doc, button, errorId, action, holds = () => [button]) {
   if (stillWaits(doc, button, errorId) || button.getAttribute("aria-disabled") === "true") return
-  const others = [...doc.querySelectorAll("main :is(button, input, select, textarea)")].filter((other) => other !== button && !other.disabled)
+  const others = [...doc.querySelectorAll("main button")].filter((other) => other !== button && !other.disabled)
   for (const other of others) other.disabled = true
   button.setAttribute("aria-disabled", "true")
   say(doc, errorId, "")
@@ -234,52 +208,35 @@ export function focusOn(element) {
 /**
  * A key's row (`listing`), named by its kid: its label and a Remove button
  * that asks first, then calls `remove(button)` from its own Remove; the
- * passkey in use gets no button. Each button says to who hears it alone which
- * key it is for, and the keyboard's focus goes to the question, which is only
- * read, and with Keep back to the button that asked. `says` has the button's word and the question
+ * passkey in use gets no button. `says` has the button's word and the question
  * for a key of another kind.
  */
 export function keyRow(doc, {kid, label, current}, remove, says = {press: "Remove", question: `Remove ${label}? It stops working at every CYFR, usually within five minutes. So does every browser it signed in and every device it let in. In a browser of your own, sign in again. On a device of your own, confirm with a passkey again in the CYFR app.`}) {
-  const made = (word, press) => {
-    const button = doc.createElement("button")
-    button.type = "button"
-    button.textContent = word
-    button.setAttribute("aria-label", `${word} ${label}`)
-    button.addEventListener("click", press)
-    return button
-  }
   const row = doc.createElement("li")
   row.setAttribute("data-kid", kid)
   const text = doc.createElement("span")
   text.textContent = label
   row.append(text)
   if (current) return row
-  const ask = made(says.press, () => {
+  const ask = doc.createElement("button")
+  ask.type = "button"
+  ask.textContent = says.press
+  ask.addEventListener("click", () => {
     const question = doc.createElement("span")
     question.textContent = says.question
-    const yes = made(says.press, () => remove(yes))
+    const yes = doc.createElement("button")
+    yes.type = "button"
     yes.className = "danger"
-    const keep = made("Keep", () => {
-      row.replaceChildren(text, ask)
-      ask.focus()
-    })
+    yes.textContent = says.press
+    yes.addEventListener("click", () => remove(yes))
+    const keep = doc.createElement("button")
+    keep.type = "button"
+    keep.textContent = "Keep"
+    keep.addEventListener("click", () => row.replaceChildren(text, ask))
     row.replaceChildren(text, question, yes, keep)
-    focusOn(question)
   })
   row.append(ask)
   return row
-}
-
-/**
- * Draw `rows` as the list of keys. Where the keyboard's focus was in a row, it
- * goes to the one in that row's place, or to the words that there is none,
- * which the page shows before, or to the list where it has none.
- */
-export function showRows(doc, rows) {
-  const list = $(doc, "keys")
-  const at = [...list.children].findIndex((row) => row.contains(doc.activeElement))
-  list.replaceChildren(...rows)
-  if (at >= 0) focusOn(rows[Math.min(at, rows.length - 1)] ?? $(doc, "no-keys") ?? list)
 }
 
 /**
@@ -308,28 +265,12 @@ export function drawCode(doc, slot, code) {
   )
 }
 
-// What each button copies that is on the page.
-const copies = new Map()
-
-/**
- * Have `button` copy `code`, or nothing. It says "Copied" while that is what was
- * written to the clipboard last. A write may end long after its press, when the
- * button is for another code already: the clipboard has the old one then, and
- * the button says so of none. A refused write leaves it as it was.
- */
-export function copiesCode(button, code, clipboard = globalThis.navigator?.clipboard) {
-  button.textContent = "Copy"
-  button.onclick = null
-  copies.delete(button)
-  if (code === undefined) return
-  copies.set(button, code)
-  button.onclick = async () => {
-    try {
-      await clipboard.writeText(code)
-    } catch (_error) {
-      // The code stays on screen to copy by hand or print.
-      return
-    }
-    for (const [one, its] of copies) one.textContent = its === code ? "Copied" : "Copy"
+/** Write `code` to the clipboard and say so on `button`; a refused write leaves the button as it was. */
+export async function copyCode(button, code, clipboard = globalThis.navigator?.clipboard) {
+  try {
+    await clipboard.writeText(code)
+    button.textContent = "Copied"
+  } catch (_error) {
+    // The code stays on screen to copy by hand or print.
   }
 }

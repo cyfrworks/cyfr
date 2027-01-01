@@ -20,7 +20,7 @@
 // stand-in at `stand_in` if one is given, and answers one line, each name with
 // its identifier.
 
-import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
@@ -47,29 +47,22 @@ function passkey() {
   return { kid: kidOf(point), credential_id: b64(randomBytes(32)), private: d, public: point };
 }
 
-/** `log` with `changes` after it, each signed by the recovery key `signer`. */
-function grown(log, signer, changes) {
-  const all = [...log];
-  for (const change of changes) {
-    const entry = { protocol: "cyfr-identity/v2", seq: all.length, at: MADE_AT, signer: `recovery:${signer.held.kid}`, ...change };
-    if (all.length > 0) entry.prev = `sha256:${sha256(all.at(-1))}`;
-    entry.sig = b64(sign(null, Buffer.from(canonical(entry)), signer.key));
-    all.push(canonical(entry));
-  }
-  return all;
-}
-
-const listsPasskey = (it) => ({ kid: it.kid, alg: "es256", kind: "passkey", pub: it.public, credential_id: it.credential_id });
-const listsDevice = ({ held }) => ({ kid: held.kid, alg: "ed25519", kind: "device", pub: held.public });
-
 /** A new account at `directory`, with its log as the directory is to serve it. */
 export function draw(directory) {
   const [recovery, device, browser] = [seeded(), seeded(), passkey()];
-  const log = grown([], recovery, [
+  const listed = { kid: browser.kid, alg: "es256", kind: "passkey", pub: browser.public, credential_id: browser.credential_id };
+  const changes = [
     { kind: "genesis", directory, recovery: [recovery.held.public] },
-    { kind: "add_key", key: listsPasskey(browser) },
-    { kind: "add_key", key: listsDevice(device) },
-  ]);
+    { kind: "add_key", key: listed },
+    { kind: "add_key", key: { kid: device.held.kid, alg: "ed25519", kind: "device", pub: device.held.public } },
+  ];
+  const log = [];
+  for (const [seq, change] of changes.entries()) {
+    const entry = { protocol: "cyfr-identity/v2", seq, at: MADE_AT, signer: `recovery:${recovery.held.kid}`, ...change };
+    if (seq > 0) entry.prev = `sha256:${sha256(log[seq - 1])}`;
+    entry.sig = b64(sign(null, Buffer.from(canonical(entry)), recovery.key));
+    log.push(canonical(entry));
+  }
   return { identifier: `per_${sha256(log[0])}`, recovery: recovery.held, passkey: browser, device: device.held, log };
 }
 
@@ -88,32 +81,15 @@ export function accountsOf(file, directory, names) {
   if (wrong !== undefined) throw new Error(`${JSON.stringify(wrong)} is no name of an account`);
   const missing = names.filter((name) => !Object.hasOwn(held.accounts, name));
   for (const name of missing) held.accounts[name] = draw(directory);
-  if (missing.length > 0) keep(file, held);
+  if (missing.length > 0) {
+    // Whole or not at all, and before anybody hears of them: a log whose keys
+    // are lost is nobody's.
+    const part = `${file}.part-${process.pid}`;
+    writeFileSync(part, JSON.stringify(held), { mode: 0o600, flag: "wx" });
+    renameSync(part, file);
+  }
   const all = accountsIn(file);
   return names.map((name) => all[name]);
-}
-
-/** Writes `held` to `file`: whole or not at all, and before anybody hears of the accounts in it, for a log whose keys are lost is nobody's. */
-function keep(file, held) {
-  const part = `${file}.part-${process.pid}`;
-  writeFileSync(part, JSON.stringify(held), { mode: 0o600, flag: "wx" });
-  renameSync(part, file);
-}
-
-/** The account `name` of `file` once its person replaced everything of it, by its recovery key: with another of that, another passkey and another device's key, and with none of those before. */
-export function replaced(file, name) {
-  const held = JSON.parse(readFileSync(file, "utf8"));
-  const before = held.accounts[name];
-  const signer = { held: before.recovery, key: createPrivateKey({ key: { kty: "OKP", crv: "Ed25519", d: before.recovery.seed, x: before.recovery.public }, format: "jwk" }) };
-  const [recovery, device, browser] = [seeded(), seeded(), passkey()];
-  const anew = grown(before.log, signer, [{ kind: "recover", keys: [], recovery: [recovery.held.public] }]);
-  const log = grown(anew, recovery, [
-    { kind: "add_key", key: listsPasskey(browser) },
-    { kind: "add_key", key: listsDevice(device) },
-  ]);
-  held.accounts[name] = { ...before, recovery: recovery.held, passkey: browser, device: device.held, log };
-  keep(file, held);
-  return accountsIn(file)[name];
 }
 
 /** Has the stand-in at `url` hold the whole log of `account`. What it holds already it answers as it did before. */

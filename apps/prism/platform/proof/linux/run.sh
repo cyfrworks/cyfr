@@ -41,9 +41,6 @@ name="cyfr-prism-$1-$$"
 work="$(mktemp -d)"
 trap 'docker rm --force "$name" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 
-app=$(jq -er .identifier "$prism/shell/tauri.conf.json")
-sed "s/@APP@/$app/g" "$prism/platform/src/linux/sign.policy" >"$work/policy"
-chmod 0644 "$work/policy"
 cargo build --manifest-path "$prism/Cargo.toml" --locked "${build[@]}"
 install -m 0755 "${CARGO_TARGET_DIR:-$prism/target}/debug/$built" "$work/program"
 # By its own id: a name would be another checkout's too.
@@ -58,7 +55,7 @@ docker run --detach --name "$name" --user root --memory 4g --pids-limit 1500 --s
   --volume "$work/sleeps:/sys/power/state" \
   --volume "$work/no-terminals:/sys/devices/virtual/tty:ro" \
   --volume "$work/program:$program:ro" \
-  --volume "$work/policy:/usr/share/polkit-1/actions/$app.policy:ro" \
+  --volume "$prism/platform/src/linux/run.cyfr.app.policy:/usr/share/polkit-1/actions/run.cyfr.app.policy:ro" \
   "$image" >/dev/null
 docker exec "$name" timeout 30 sh -c \
   'until systemctl is-system-running --wait 2>/dev/null; do sleep 0.1; done' >/dev/null

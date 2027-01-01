@@ -414,10 +414,9 @@ func TestWhatAHomeKeepsIsSureOnceItsLocusHasEndedIt(t *testing.T) {
 	if err := l.Forget(soon, one); err == nil || !there(l.kept(one)) {
 		t.Errorf("it went while its Locus may have it: %v", err)
 	}
-	// It counts from the end of the credential, and no longer than that takes. A disk may take a while
-	// to have the folder say so: what is left is counted from before that.
-	began := time.Now()
+	// It counts from the end of the credential, and no longer than that takes.
 	l.ago(t, GoneWithin-200*time.Millisecond)
+	began := time.Now()
 	if kept, err := l.Kept(t.Context(), one); err != nil || kept != l.kept(one) || time.Since(began) < 100*time.Millisecond {
 		t.Errorf("%q, %v, after %s", kept, err, time.Since(began))
 	}

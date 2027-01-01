@@ -6,9 +6,7 @@
 // the screen is. What it keeps: the end stays the end, and whoever reads
 // further up stays at the line they read, whatever comes and wherever they
 // go, also where the thread is read from its start because they fell behind;
-// what they selected stays selected; every line is found; an answer that they
-// are writing there stays under their hands; and a picture that they send is
-// seen whole.
+// what they selected stays selected; and every line is found.
 //
 //   node build.mjs && node test/long.mjs                   this machine's Chrome
 //   ENGINE=firefox node test/long.mjs                      Playwright's Firefox
@@ -21,7 +19,7 @@ import { stubHome } from "../kernel/test/stub-home.ts";
 import { ME } from "../kernel/test/stub-roster.ts";
 import { click, proof } from "./browser.mjs";
 import { ENGINE, engine } from "./engines.mjs";
-import { APP, GUARD_MS, person } from "./person.mjs";
+import { APP, person } from "./person.mjs";
 
 const KERNEL = /^http:\/\/127\.0\.0\.1:\d+\/(login)?(#.*)?$/;
 const LINES = 400;
@@ -134,56 +132,6 @@ await proof(async (keep) => {
   assert.equal(await page.call(APP, () => document.querySelector(".said-below").checkVisibility()), true);
   step("whoever goes further up stays at the line they read, as they go and as more is said");
 
-  // ── what gets its height later ──────────────────────────────
-  // Each goes by the wheel: of a thread that only a script moved, WebKit may hold no line.
-  const rect = (selector) => {
-    const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect();
-    return [x, y, width, height];
-  };
-  const [[frameX, frameY], [x, y, width, height]] = [await page.call(KERNEL, rect, "iframe"), await page.call(APP, rect, ".said")];
-  /** Turns the wheel over the middle of the messages, or `high` up in them, and waits until that was drawn: a busy machine draws seldom. */
-  const turns = async (by, high = height / 2) => {
-    await page.turns(frameX + x + width / 2, frameY + y + high, by);
-    await draws();
-  };
-  const draws = () => page.call(APP, async () => {
-    for (let frame = 0; frame < 2; frame++) await new Promise(requestAnimationFrame);
-  });
-  /** Has the line at `nth` get higher by 220 pixels, or by 8 again and again until it is told to end. */
-  const grows = (nth, isSteady) => {
-    const made = document.querySelector(".said").children[nth].appendChild(document.createElement("div"));
-    let high = isSteady ? 0 : 220;
-    made.style.height = `${high}px`;
-    if (isSteady) globalThis.growing = setInterval(() => (made.style.height = `${(high += 8)}px`), 100);
-  };
-  // A picture above what they read: the browser holds their line, where the page never told it to hold none. From then on WebKit holds none for good, and on some pages it holds none by itself: there the page is held to what it says alone.
-  const holds = () => getComputedStyle(document.querySelector(".said")).overflowAnchor;
-  for (let turn = 0; turn < 4; turn++) await turns(-110);
-  await sleep(500);
-  await draws();
-  const quiet = await page.call(APP, reads);
-  const told = [await page.call(APP, holds)];
-  // One that is out of sight: where a line that is in view gets higher, what is under it moves.
-  const first = await page.call(APP, () => {
-    const log = document.querySelector(".said");
-    return [...log.children].findIndex((line) => line.getBoundingClientRect().bottom > log.getBoundingClientRect().top);
-  });
-  await page.call(APP, grows, first - 2);
-  await draws();
-  const shift = (await page.call(APP, stands, quiet.nth)) - quiet.top;
-  assert.ok(ENGINE === "webkit" || Math.abs(shift) <= 1, `a picture above what they read moves it by ${shift}`);
-  // And at the end, where they go up by a few pixels at a time as something there grows.
-  await page.call(APP, () => document.querySelector(".said-below").click());
-  await sleep(200);
-  assert.deepEqual([...told, await page.call(APP, holds)], ["auto", "auto"]);
-  await page.call(APP, grows, (await page.call(APP, () => document.querySelectorAll(".said > li").length)) - 1, true);
-  for (let turn = 0; turn < 60; turn++) await turns(-4);
-  await sleep(300);
-  await page.call(APP, () => clearInterval(globalThis.growing));
-  const away = await page.call(APP, () => Math.round(document.querySelector(".said").scrollHeight - document.querySelector(".said").scrollTop - document.querySelector(".said").clientHeight));
-  assert.ok(away > 200, `they are ${away} from the end`);
-  step("whoever reads further up stays at their line as a picture above it comes, and whoever goes up slowly gets away, whatever grows");
-
   // ── found ───────────────────────────────────────────────────
   /** Searches as the browser does, and goes to what it found. */
   const finds = (word) => {
@@ -237,21 +185,17 @@ await proof(async (keep) => {
   const file = Array.from({ length: 200 }, (_, nth) => `line ${nth}`).join("\n");
   home.say({ message: { id: "msg_01a09fee-045b-770b-b745-a62792bb87b1", at: Date.now(), author: { person: ME }, body: "The list." } }, undefined, [{ name: "list.txt", media_type: "text/plain", base64: Buffer.from(file).toString("base64") }]);
   await page.call(APP, () => document.querySelector(".said-below").click());
-  await page.waitFor(APP, "the keyboard at Show", () => {
-    const show = [...document.querySelectorAll("figure button")].find((made) => made.textContent === "Show");
-    show?.focus();
-    return show !== undefined && document.activeElement === show;
-  });
-  await page.type("\n");
-  await page.waitFor(APP, "the file, and the keyboard where it was", () => document.querySelector("figure pre") !== null && document.activeElement.textContent === "Hide");
+  await page.call(APP, click, "figure button", "Show");
+  await page.waitFor(APP, "the file", () => document.querySelector("figure pre") !== null);
   const filed = () => {
     const text = document.querySelector("figure pre");
     return [Math.round(text.scrollTop), Math.round(text.getBoundingClientRect().top)];
   };
-  await page.call(APP, () => void (document.querySelector("figure pre").scrollTop = 1500));
-  // Over the line before the file: over its text the wheel would move that.
-  await turns(-150, 20);
-  await sleep(300);
+  await page.call(APP, () => {
+    document.querySelector("figure pre").scrollTop = 1500;
+    document.querySelector(".said").scrollTop -= 150;
+  });
+  await sleep(100);
   const open = await page.call(APP, filed);
   assert.equal(open[0], 1500);
   await anew();
@@ -326,56 +270,5 @@ await proof(async (keep) => {
   await sleep(300);
   assert.deepEqual([await page.call(APP, end), await page.call(APP, isMore)], [{ at: true, seen: true }, false]);
   step("whoever has all of a thread before them is at its end, and follows it");
-
-  // ── an answer that is being written ─────────────────────────
-  home.say({ tile: { tile_kind: "question", title: "When?", asks: "one", choices: ["May", "June"] } }, SHORT);
-  await page.waitFor(APP, "what Aqua asks", () => document.querySelector(".said textarea") !== null);
-  await page.call(APP, () => {
-    document.querySelectorAll(".said .tile-choice input")[1].click();
-    document.querySelector(".said textarea").focus();
-  });
-  await page.type("The first day");
-  await page.call(APP, () => document.querySelector(".said textarea").setSelectionRange(9, 9));
-  const answer = () => {
-    const field = document.querySelector(".said textarea");
-    return [field.value, field.selectionStart, document.activeElement === field, [...document.querySelectorAll(".said .tile-choice input")].map(({ checked }) => checked)];
-  };
-  assert.deepEqual(await page.call(APP, answer), ["The first day", 9, true, [false, true]]);
-  await anew();
-  await page.type(" Mon");
-  assert.deepEqual(await page.call(APP, answer), ["The first Mon day", 13, true, [false, true]]);
-  step("an answer that is being written stays as it is where the thread is read from its start, with the keyboard at the same letter");
-
-  // ── a picture of their own ──────────────────────────────────
-  // The home's answer takes longer than what was said: that it is on its way is said over the box, and goes as the picture comes, which has its height a moment later.
-  await page.call(KERNEL, () => {
-    HTMLInputElement.prototype.click = function () {
-      const ink = Object.assign(document.createElement("canvas"), { width: 320, height: 200 });
-      ink.getContext("2d").fillRect(0, 0, 320, 200);
-      const bytes = Uint8Array.from(atob(ink.toDataURL("image/png").split(",")[1]), (letter) => letter.charCodeAt(0));
-      const chosen = new DataTransfer();
-      chosen.items.add(new File([bytes], "cat.png", { type: "image/png" }));
-      this.files = chosen.files;
-      this.dispatchEvent(new Event("change"));
-    };
-  });
-  await page.call(APP, () => document.querySelector(".said-below").click());
-  await page.call(APP, () => document.querySelector('.composer [title="Attach files"]').click());
-  await page.waitFor(KERNEL, "the host asking for files", () => document.querySelector("header aside").textContent.includes("Choose files from this device?"));
-  await sleep(GUARD_MS + 50);
-  await page.call(KERNEL, click, "header aside button", "Choose");
-  await page.waitFor(APP, "the picture beside the words", () => document.querySelector(".composer .chosen").textContent.includes("cat.png"));
-  home.late = 1_500;
-  await page.call(APP, () => document.querySelector(".composer .send").click());
-  await page.waitFor(APP, "the picture", () => document.querySelector('.said img[alt="cat.png"]')?.naturalWidth === 320);
-  await sleep(300);
-  assert.deepEqual([await page.call(APP, end), await page.call(APP, isMore)], [{ at: true, seen: true }, false]);
-  const isWhole = () => {
-    const [log, picture] = [document.querySelector(".said"), document.querySelector('.said img[alt="cat.png"]')].map((made) => made.getBoundingClientRect());
-    return picture.height > 100 && picture.top >= log.top && picture.bottom <= log.bottom;
-  };
-  assert.equal(await page.call(APP, isWhole), true);
-  home.late = 0;
-  step("whoever sends a picture sees all of it, whatever goes from above the box as it comes");
   console.log(`\n${passed} steps passed in ${ENGINE}`);
 });

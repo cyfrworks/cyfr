@@ -416,14 +416,14 @@ impl SystemHandlers for Sanctum {
                     && row.verdict == Some(args.verdict);
                 prima::ScopeId::Athanor(row.athanor) == scope && (is_settled || is_put_away)
             });
-            let row = row.ok_or_else(Repeat::<SystemSettle>::unanswerable)?;
-            // One that each place puts away for itself stands as it did.
-            let is_settled = row.kept_from.is_none();
-            Ok(SystemSettleAnswer::Settled {
-                card: args.card,
-                revision: args.revision + u64::from(is_settled),
-                verdict: args.verdict,
-            })
+            match row {
+                Some(_) => Ok(SystemSettleAnswer::Settled {
+                    card: args.card,
+                    revision: args.revision + 1,
+                    verdict: args.verdict,
+                }),
+                None => Err(Repeat::<SystemSettle>::unanswerable()),
+            }
         }))
     }
 

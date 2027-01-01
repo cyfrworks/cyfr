@@ -265,9 +265,8 @@ export async function addDevice(page, keys, { directory, device, account, known,
 // after `way`, and `meanwhile` is given while the page stands.
 async function signsForTheApp(page, keys, way, { timeoutMs }, meanwhile = async () => {}) {
   const { parseFragment } = await import("../../web/account/src/sign_in.js");
-  const { back: leads } = await import("../../web/account/src/native_sign_in.js");
   // The page shows the link nowhere: it is seen as the browser goes to it.
-  const back = leads(way);
+  const back = `run.cyfr.app:/account/${way}`;
   let link = null;
   const goes = (request) => { if (request.url().startsWith(back)) link = request.url(); };
   page.on("request", goes);

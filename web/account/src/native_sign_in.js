@@ -10,7 +10,7 @@
 import {binary, check, fields, invalid, isDigest, isIdentifier, isMs, isObject, jcs, refuse, sha256, utf8} from "./encoding.js"
 import {keyOf} from "./identity.js"
 import {fragment} from "./sign_in.js"
-// The contract itself, of which the build takes the limits and the scheme along (build.mjs).
+// The contract itself, of which the build takes the limits along (build.mjs).
 import CONTRACT from "../../../contracts/vectors/native_sign_in.json" with {type: "json"}
 
 const PROTOCOL = "cyfr-native-sign-in/v2"
@@ -51,11 +51,8 @@ export async function readRequest(map, now) {
 /** The 32 bytes a passkey signs to say that it was used for this request, and for its key alone. */
 export const asked = ({attempt, device: {kid}}) => sha256(utf8(jcs({protocol: PROTOCOL, attempt, kid})))
 
-/** A link back to the app, whose own name is its scheme: to one of the places it reads under `account`. */
-export const back = (place) => `${CONTRACT.scheme}:/account/${place}`
-
 /** The link back to the app with what a passkey signed: `{account, entry}`, the entry that lists the request's key, or `{proof}`, an answer over `asked`. */
-export const doneLink = ({attempt}, signed) => back(`done?attempt=${attempt}&signed=${fragment(signed)}`)
+export const doneLink = ({attempt}, signed) => `run.cyfr.app:/account/done?attempt=${attempt}&signed=${fragment(signed)}`
 
 /** The link back to the app for a person who went back without signing in. */
-export const noneLink = ({attempt}) => back(`none?attempt=${attempt}`)
+export const noneLink = ({attempt}) => `run.cyfr.app:/account/none?attempt=${attempt}`

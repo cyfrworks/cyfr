@@ -1830,9 +1830,8 @@ const ENDS: [fn() -> Told; 10] = [
 ];
 
 /// What a provider's page leads back to that nobody asked for here.
-fn to_nothing() -> String {
-    format!("{SCHEME}:/oauth?state=n.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&code=c0de")
-}
+const TO_NOTHING: &str =
+    "run.cyfr.app:/oauth?state=n.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&code=c0de";
 
 impl App {
     /// Alice's credential was sent and signed for, and that came to `answer`.
@@ -1847,7 +1846,7 @@ impl App {
     }
 
     fn comes_back_to_nothing(&mut self) {
-        let acts = self.homes.returned(&to_nothing(), self.now());
+        let acts = self.homes.returned(TO_NOTHING, self.now());
         self.done(acts);
     }
 
@@ -2046,7 +2045,7 @@ fn what_ends_behind_a_lock_is_said_after_it() {
     let mut app = App::behind_a_lock();
     let acts = app
         .homes
-        .begin(Ok(Kept::default()), Some(&to_nothing()), app.now());
+        .begin(Ok(Kept::default()), Some(TO_NOTHING), app.now());
     app.done(acts);
     assert!(app.is_dark(), "{}", app.shown);
     app.enters(DeviceState::Unlocked);

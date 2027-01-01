@@ -51,7 +51,6 @@ RUN dnf install --quiet -y --setopt=install_weak_deps=False \
     xev \
     xfce4-screensaver \
     xorg-x11-server-Xvfb \
-    xprop \
     xterm \
     xwininfo \
   && dnf clean all \

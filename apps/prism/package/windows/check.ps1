@@ -3,12 +3,11 @@
 #
 # Checks the installer a person installs CYFR with, as that person, who is no
 # administrator (as-person.ps1):
-#   check.ps1 INSTALLER SIGNER VERSION ARCHITECTURE OLDER NAMED
+#   check.ps1 INSTALLER SIGNER VERSION ARCHITECTURE OLDER TRUSTS
 #
 # INSTALLER, the app, cyfr-dial and the uninstaller are signed by the certificate SIGNER
 # names, which this Windows trusts, and timestamped, or none is signed where
-# SIGNER is nobody. The file NAMED says in its first line by which one name the app
-# goes (tauri.conf.json), and in its second which key it trusts for its updates
+# SIGNER is nobody. The app trusts the key in the file TRUSTS for its updates
 # (scripts/release/app.py). This Windows is one without WebView2, by what an
 # installer looks at: nothing is installed until it is there, and its person is
 # led to Microsoft's page for it. Then CYFR installs, opens,
@@ -27,7 +26,7 @@ param(
   [Parameter(Mandatory)][string]$Version,
   [Parameter(Mandatory)][ValidateSet("X64", "Arm64")][string]$Architecture,
   [Parameter(Mandatory)][string]$Older,
-  [Parameter(Mandatory)][string]$Named
+  [Parameter(Mandatory)][string]$Trusts
 )
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
@@ -44,18 +43,17 @@ $env:TEMP = $env:TMP = (New-Item -ItemType Directory -Force (Join-Path $local "T
 $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
 if ($me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw "this is run by an administrator" }
 
-$called, $trusts = Get-Content -LiteralPath $Named
 $folder = Join-Path $local "CYFR"
 $app = Join-Path $folder "prism.exe"
 $dial = Join-Path $folder "cyfr-dial.exe"
 $uninstaller = Join-Path $folder "uninstall.exe"
-$data = Join-Path $local $called
+$data = Join-Path $local "run.cyfr.app"
 # As the app has its key and its homes there.
 $written = Join-Path $data "written"
 # And what the app itself writes as it starts: which release it is.
 $keeps = Join-Path $data "kept.json"
 $entry = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CYFR"
-$schemes = $called, "cyfr" | ForEach-Object { "HKCU:\Software\Classes\$_" }
+$schemes = "run.cyfr.app", "cyfr" | ForEach-Object { "HKCU:\Software\Classes\$_" }
 $shortcuts = @("Programs", "DesktopDirectory" | ForEach-Object { Join-Path ([Environment]::GetFolderPath($_)) "CYFR.lnk" })
 
 function Signed($file) {
@@ -100,7 +98,7 @@ function Installed($version) {
     if (-not (Test-Path -LiteralPath $one)) { throw "there is no $one" }
     $item = (New-Object -ComObject Shell.Application).NameSpace((Split-Path $one)).ParseName((Split-Path -Leaf $one))
     $leads = "$($item.GetLink.Path) as $($item.ExtendedProperty("System.AppUserModel.ID"))"
-    if ($leads -ne "$app as $called") { throw "$one leads to $leads" }
+    if ($leads -ne "$app as run.cyfr.app") { throw "$one leads to $leads" }
   }
   foreach ($one in @($entry) + $schemes) {
     $everybody = $one.Replace("HKCU:", "HKLM:")
@@ -292,7 +290,7 @@ $policy = "HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\BrowserExecutableFold
 $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = "C:\of a company"
 GoesOn
 $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = $null
-foreach ($name in $called, "prism.exe", "*") {
+foreach ($name in "run.cyfr.app", "prism.exe", "*") {
   New-ItemProperty -LiteralPath $policy -Name $name -Value "C:\of a company" | Out-Null
   GoesOn
   [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($policy.Substring(6), $true).DeleteValue($name)
@@ -323,10 +321,7 @@ if ($machine -ne @{ X64 = 0x8664; Arm64 = 0xaa64 }[$Architecture]) { throw ("the
 $text = [Text.Encoding]::Latin1.GetString($bytes)
 if ($text -match "(?i)(vcruntime|msvcp)\d+[a-z0-9_]*\.dll") { throw "the app needs $($Matches[0])" }
 if ($text -match "[A-Z]:\\(a|Users)\\[ -~]{0,60}") { throw "the app names a path of the machine it was compiled on: $($Matches[0])" }
-if (-not $text.Contains($trusts)) { throw "the app trusts another key for its updates" }
-$says = [regex]::Matches($text, "(run|works)\.cyfr\.[a-z0-9-]+").Value | Sort-Object -Unique
-if (-not ($says -clike "$called*")) { throw "the app does not say that it is called $called" }
-foreach ($one in $says) { if ($one -cnotlike "$called*") { throw "the app is called $called, and $one too" } }
+if (-not $text.Contains((Get-Content -LiteralPath $Trusts -Raw).Trim())) { throw "the app trusts another key for its updates" }
 $says = (Get-Item -LiteralPath $app).VersionInfo.ProductVersion
 if ($says -ne $Version) { throw "the app says it is $says" }
 foreach ($scheme in $schemes) {
@@ -343,7 +338,7 @@ New-Item "HKCU:\SOFTWARE\$webview" -Force | New-ItemProperty -Name pv -Value "1.
 "opens"
 Opens $app | Out-Null
 "opens by a link"
-$link = "${called}:/account/none?attempt=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+$link = "run.cyfr.app:/account/none?attempt=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 $line = Opens $link
 if ($line -notlike "*$link*") { throw "the link did not reach the app: $line" }
 

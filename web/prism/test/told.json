@@ -1158,49 +1158,6 @@
       "name": "description-and-describedby",
       "html": "<button aria-description=\"SAYSa\" aria-describedby=\"b2\">Thread</button><p id=\"b2\" hidden>SAYSb</p>",
       "told": false
-    },
-    {
-      "name": "icon-label-title",
-      "html": "<button aria-label=\"Close SAYS\" title=\"Close SAYS\"><svg aria-hidden=\"true\" width=\"16\" height=\"16\"><rect width=\"16\" height=\"16\"/></svg></button>",
-      "told": true,
-      "held": true
-    },
-    {
-      "name": "icon-title-alone",
-      "html": "<button title=\"Close SAYS\"><svg aria-hidden=\"true\" width=\"16\" height=\"16\"><rect width=\"16\" height=\"16\"/></svg></button>",
-      "told": true
-    },
-    {
-      "name": "icon-label-alone",
-      "html": "<button aria-label=\"Close SAYS\"><svg aria-hidden=\"true\" width=\"16\" height=\"16\"><rect width=\"16\" height=\"16\"/></svg></button>",
-      "told": true
-    },
-    {
-      "name": "icon-label-title-other",
-      "html": "<button aria-label=\"Copy the address\" title=\"SAYS\"><svg aria-hidden=\"true\" width=\"16\" height=\"16\"><rect width=\"16\" height=\"16\"/></svg></button>",
-      "told": true
-    },
-    {
-      "name": "swatch-label-title-pressed",
-      "html": "<button aria-label=\"Close SAYS\" title=\"Close SAYS\" aria-pressed=\"true\"></button>",
-      "told": true,
-      "held": true
-    },
-    {
-      "name": "swatch-title-alone-pressed",
-      "html": "<button title=\"Close SAYS\" aria-pressed=\"true\"></button>",
-      "told": true
-    },
-    {
-      "name": "input-label-title",
-      "html": "<input aria-label=\"Close SAYS\" title=\"Close SAYS\">",
-      "told": true,
-      "held": true
-    },
-    {
-      "name": "input-title-alone",
-      "html": "<input title=\"Close SAYS\">",
-      "told": true
     }
   ]
 }

@@ -431,7 +431,7 @@ async function hostile() {
   });
   const { day, time, ...of } = drawn;
   assert.deepEqual(of, {
-    ran: null, faces: PAYLOADS.length, tags: [], attributes: ["class", "data-at", "data-by", "title", "type"],
+    ran: null, faces: PAYLOADS.length, tags: [], attributes: ["aria-label", "class", "data-at", "data-by", "title", "type"],
     authors: PAYLOADS.map(() => [true, "Your Aqua"]),
     times: PAYLOADS.map((_, nth) => [true, nth === 0 ? day : time]),
   });

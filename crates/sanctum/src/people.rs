@@ -384,11 +384,6 @@ impl Sessions {
         (!going.is_over(now)).then(|| going.clone())
     }
 
-    /// Whether the session of `row` goes on.
-    pub(crate) fn goes_on(&self, row: &SessionRow) -> bool {
-        self.of(row.id, WallTime(row.expires_at)).is_some()
-    }
-
     /// Has `session`, which would have ended at `expires_at`, go on until
     /// `later` for whoever holds it, by the commit of `tx`, which says so in
     /// its row. One that is over by then stays over, and is kept as such for
@@ -789,10 +784,6 @@ pub(crate) fn keep(
         rows.reduces()?;
     }
     end_sessions_where(core, tx, person, |session| is_gone(&session.signer))?;
-    let is_named =
-        |kid: &Digest| since().any(|(_, taken)| matches!(taken, Taken::Key(key) if key == kid));
-    let is_anew = since().any(|(_, taken)| matches!(taken, Taken::All));
-    devices::end_places(&rows, person, is_named, is_anew)?;
     devices::end_where(
         core,
         tx,
@@ -805,6 +796,7 @@ pub(crate) fn keep(
         },
         Some(&EndedBy::Key),
     )?;
+    devices::gone_for_good(&rows, person, state)?;
     Ok(state.clone())
 }
 
@@ -1224,7 +1216,7 @@ pub(crate) fn everyone(rows: &Rows<'_, '_>) -> Kept<Vec<PersonRow>> {
 /// What `person`, whom the home lets in no more, is told of that, whichever
 /// way they come: with what became of what they kept, and, where they `brought`
 /// an invitation, that it is no way back and what is.
-pub(crate) fn removed(rows: &Rows<'_, '_>, person: &PersonRow, brought: bool) -> Kept<Refusal> {
+fn removed(rows: &Rows<'_, '_>, person: &PersonRow, brought: bool) -> Kept<Refusal> {
     let athanor = rows.athanor_of(person.id)?;
     let why = match athanor.map(|it| it.state) {
         Some(AthanorState::Live | AthanorState::Archived) => REMOVED,

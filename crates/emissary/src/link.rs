@@ -50,7 +50,8 @@ const NO_PEER: Refusal = surface(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Through {
     pub(crate) peer: PeerKey,
-    pub(crate) reach: Reach,
+    /// It reaches only what someone who is joining does.
+    pub(crate) joining: bool,
 }
 
 /// Whether the peer a request names may have what it asks for: the route
@@ -72,9 +73,8 @@ pub(crate) async fn admits(
             |route| matches!(route.admission, Admission::Entry(entry) if entries.contains(&entry)),
         )
     };
-    let reach = link.reach(&peer).await?;
-    let reaches = match reach {
-        Reach::Standing(_) => true,
+    let (reaches, joining) = match link.reach(&peer).await? {
+        Reach::Standing(_) => (true, false),
         // What sets the home up, and nothing a person of it would see.
         Reach::Provisional => {
             let setup = [
@@ -83,19 +83,19 @@ pub(crate) async fn admits(
                 AdmissionEntry::HomeProof,
                 AdmissionEntry::DeviceChannel,
             ];
-            is_of(&setup)
+            (is_of(&setup), false)
         }
         // Which home this is, where accounts live, and a device's hello.
-        Reach::Kept | Reach::Joining => {
+        Reach::Joining => {
             link.asks(&peer)?;
             let discovery = route.is_some_and(|route| route.path == "/login");
             let hello = [AdmissionEntry::HomeProof, AdmissionEntry::DeviceChannel];
-            discovery || is_of(&hello)
+            (discovery || is_of(&hello), true)
         }
-        Reach::Refused => false,
+        Reach::Refused => (false, false),
     };
     if reaches {
-        Ok(Through { peer, reach })
+        Ok(Through { peer, joining })
     } else {
         Err(LINK_REFUSED.into())
     }

@@ -46,15 +46,6 @@ export interface Ground {
 /** What Security is called to whoever is sent there, with where it is. */
 export const security = ({ bar }: Pick<Ground, "bar">): string => (bar ? "Security in the CYFR bar" : "Security in Settings");
 
-/**
- * What is said once a host took a file to save. The desktop app answers once
- * the file is written where its person said, so it is saved. A browser host,
- * which has a bar of its own, answers as it hands the file to the browser:
- * what becomes of it there, in the browser's own window or on a full disk, no
- * page learns.
- */
-export const SAVED = (bar: boolean): string => (bar ? "Check your browser’s downloads." : "Saved.");
-
 /** What an operation does that is not undone: it is asked for twice. */
 const ENDS = /\.(?:delete|remove|revoke|deny|demote|erase|decline|withdraw|forget|deactivate|empty)$/;
 

@@ -72,7 +72,7 @@ for which in "$@"; do
       "$package/linux/package.sh" "$work/prism" "$DIAL" "$LICENCES" "$folder/$which.deb" "$folder/$which.rpm"
       ;;
     Darwin)
-      "$package/tauri.sh" build ${debug[@]+"${debug[@]}"} --bundles app --no-sign --config ../package/links.json -- --locked
+      "$package/tauri.sh" build ${debug[@]+"${debug[@]}"} --bundles app --no-sign --config ../package/mac/links.json -- --locked
       mkdir "$work/$which"
       ditto "$made/bundle/macos/CYFR.app" "$work/$which/CYFR.app"
       hdiutil create -quiet -volname CYFR -srcfolder "$work/$which" -format UDZO "$folder/$which.dmg"
@@ -81,7 +81,7 @@ for which in "$@"; do
     *)
       "$package/tauri.sh" build ${debug[@]+"${debug[@]}"} --no-bundle -- --locked
       rm -rf "$made/bundle/nsis"
-      "$package/tauri.sh" bundle ${debug[@]+"${debug[@]}"} --bundles nsis --config "$("$package/links.sh")" --no-sign
+      "$package/tauri.sh" bundle ${debug[@]+"${debug[@]}"} --bundles nsis --config ../package/links.json --no-sign
       mv "$made"/bundle/nsis/*.exe "$folder/$which.exe"
       ;;
   esac

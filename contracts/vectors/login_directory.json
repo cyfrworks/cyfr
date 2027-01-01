@@ -1,5 +1,5 @@
 {
-  "description": "The account directory a CYFR names on its public sign-in page: the attribute on the page's root, read before any sign-in starts. The page has each of rendered's directories there once. Every reader (crates/prima's device::login, and cyfr's apps/codex/internal/loginpage) reads each of pages, counting attributes as HTML reads them, not occurrences of the name, and answers the directory, or refuses. unsaid is what a home answers here, and everywhere, to whoever comes through a proxy that leaves out by which scheme they came, or for which host: the command tells its operator by it what is missing.",
+  "description": "The account directory a CYFR names on its public sign-in page: the attribute on the page's root, read before any sign-in starts. The page has each of rendered's directories there once. Every reader (crates/prima's device::login, and cyfr's apps/codex/internal/loginpage) reads each of pages, counting attributes as HTML reads them, not occurrences of the name, and answers the directory, or refuses.",
   "path": "/login",
   "attribute": "data-account-directory",
   "rendered": [
@@ -8,11 +8,6 @@
     "https://accounts.example.com:8443",
     "https://accounts.example.com/data-account-directory"
   ],
-  "unsaid": {
-    "status": 503,
-    "scheme": "scheme_unsaid",
-    "host": "host_unsaid"
-  },
   "pages": [
     {
       "name": "the default directory",

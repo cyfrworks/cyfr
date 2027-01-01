@@ -16,7 +16,6 @@
 #   ["sees", PROGRAM, TEXT]                  waits until it shows TEXT
 #   ["presses", PROGRAM, ROLE, NAME]         presses what is called NAME, or with … at its
 #                                            end what is called so and goes on
-#   ["acts", PROGRAM, ROLE, NAME]            has it pressed by no hand, as a screen reader has it
 #   ["types", PROGRAM, ROLE, NAME, TEXT]     presses it and types TEXT
 #   ["measures", PROGRAM, ROLE, NAME]        where what is called NAME begins, and how wide and how high it is
 #   ["scrolls", PROGRAM]                     turns the wheel over its dialog, to its end
@@ -68,13 +67,7 @@ def nodes(node, depth=0):
         yield from nodes(child, depth + 1)
 
 
-# What the app's windows say whose they are. Its person's hands know it by its
-# program's name, as on every system.
-APP = "works.cyfr.prism"
-
-
 def program(name):
-    name = APP if name == "prism" else name
     desktop = Atspi.get_desktop(0)
     for at in range(desktop.get_child_count()):
         of = desktop.get_child_at_index(at)
@@ -332,7 +325,7 @@ class Wayland:
         all_there = [self.asked("get_tree")]
         for it in all_there:
             all_there += it["nodes"] + it["floating_nodes"]
-        front = next((f"{'prism' if it['app_id'] == APP else it['app_id']}: {it['name']}" for it in all_there if it.get("focused") and it.get("pid")), "nobody: nothing")
+        front = next((f"{it['app_id']}: {it['name']}" for it in all_there if it.get("focused") and it.get("pid")), "nobody: nothing")
         return {"front": front, "under": front}
 
 
@@ -360,15 +353,6 @@ def presses(name, role, called):
         return None
 
     screen.presses(*until(f"the {role} {called!r} of {name}", look))
-
-
-def acts(name, role, called):
-    def those():
-        return [node for node, is_, text in lines(name) if (is_, text) == (role, called)]
-
-    until(f"the {role} {called!r} of {name}", lambda: len(those()))
-    if not Atspi.Action.do_action(those()[0], 0):
-        raise Never(f"a press of the {role} {called!r} of {name} by no hand")
 
 
 def chooses(name, called):
@@ -408,8 +392,6 @@ def does(what, *rest):
         chooses(name, rest[1])
     elif what == "presses":
         presses(name, *rest)
-    elif what == "acts":
-        acts(name, *rest)
     elif what == "measures":
         role, called = rest
 

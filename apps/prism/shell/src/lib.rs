@@ -35,8 +35,6 @@ pub mod windows;
 
 use std::sync::Arc;
 
-#[cfg(target_os = "linux")]
-use prism_host::app::NAME;
 use prism_host::outside::{Clock, SystemClock};
 use tauri::{Manager as _, RunEvent};
 
@@ -51,8 +49,6 @@ pub fn run() {
         // The witness is started as this program is, and goes no further.
         sandbox::begin();
         press::begin();
-        // Each window says whose it is by this, and has the entry's picture so.
-        gtk::glib::set_prgname(Some(NAME));
         if !press::is_given() {
             windows::starts_unasked();
         }

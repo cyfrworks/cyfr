@@ -9,9 +9,7 @@
 set -euo pipefail
 
 # None of its waits is for ever: after ten minutes it says where it stands.
-# HUP ends what it ends by default, also where whoever started this ignores it,
-# as under nohup: a shell cannot take that back.
-[ -n "${GITHUB_CHECK_TEST_BOUND:-}" ] || GITHUB_CHECK_TEST_BOUND=yes exec env --default-signal=HUP timeout --foreground 600 bash "${BASH_SOURCE[0]}"
+[ -n "${GITHUB_CHECK_TEST_BOUND:-}" ] || GITHUB_CHECK_TEST_BOUND=yes exec timeout --foreground 600 bash "${BASH_SOURCE[0]}"
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 S=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-github-check-test.XXXXXX")

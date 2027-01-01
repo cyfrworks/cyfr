@@ -183,16 +183,6 @@ hr {
   font-size: 0.92rem;
 }
 
-/* What few need, closed until somebody looks for it. */
-details {
-  margin-top: 16px;
-}
-
-summary {
-  width: fit-content;
-  cursor: pointer;
-}
-
 .code {
   font-family: var(--font-mono);
   font-size: 1.05rem;
@@ -241,7 +231,7 @@ summary {
    than another. One alone is the page's own. */
 .ways {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
   gap: 12px;
   margin-top: 16px;
 }
@@ -321,7 +311,7 @@ button.danger {
   color: var(--status-bad);
 }
 
-:disabled,
+button:disabled,
 button[aria-disabled="true"] {
   opacity: 0.55;
   cursor: default;

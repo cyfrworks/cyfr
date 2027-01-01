@@ -1155,7 +1155,7 @@ proxy_trust_refused() {
 }
 
 bind_checks() {
-  local kind="$1" port publish publication bound answer gateway hostip why front service id path said
+  local kind="$1" port publish publication bound answer gateway hostip why front service id
   port="$(env_value CYFR_PORT)"
   publish="$(env_value CYFR_PROXY_PUBLISH)"
 
@@ -1188,27 +1188,6 @@ bind_checks() {
   fi
   why="$(proxy_publication_holds "$kind" "$publish" "$(docker inspect "$cyfr_id" --format '{{json .NetworkSettings.Ports}}')" \
     "$port" "$publication" "$(proxy_publish)")" || fail "in $kind: $why"
-  if [ "$kind" = proxy ]; then
-    # nginx writes where it goes to as the Host until it is told otherwise.
-    for path in /login /api/health; do
-      answer="$(curl -sS -m 10 -H 'host: proof-home.example' -w ' %{http_code}' "http://$publish$path")"
-      [[ "$answer" == *'"reason":"scheme_unsaid"'*' 503' ]] || fail "a proxy that says no scheme is answered '$answer' at $path"
-      for said in 'x-forwarded-proto: https' 'accept: */*'; do
-        answer="$(curl -sS -m 10 -H "$said" -w ' %{http_code}' "http://$publish$path")"
-        [[ "$answer" == *'"reason":"host_unsaid"'*' 503' ]] || fail "a proxy that says $publish as the Host is answered '$answer' at $path ($said)"
-      done
-      curl -fsS -m 10 -o /dev/null "http://localhost:$port$path" || fail "$path is not answered at http://localhost:$port"
-    done
-    for said in 'does not say once in X-Forwarded-Proto' 'writes where it goes to as the Host'; do
-      for _ in {1..20}; do
-        answer="$(docker logs "$cyfr_id" 2>&1 | grep -c "$said" || true)"
-        [ "$answer" = 0 ] || break
-        sleep 0.5
-      done
-      [ "$answer" = 1 ] || fail "cyfrd's log says $answer times, not once, that a proxy $said"
-    done
-    ok "a proxy that leaves out the scheme or the host serves nobody, and the log says each once"
-  fi
   for id in $(docker ps -q --no-trunc --filter "label=com.docker.compose.project=$RUN"); do
     [ "$id" = "$cyfr_id" ] && continue
     service="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$id")"

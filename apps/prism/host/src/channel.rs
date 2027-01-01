@@ -849,20 +849,13 @@ impl Channel {
     /// Its person lets the device in themselves: the home is asked what they sign
     /// for that, now or as soon as it has the device wait again.
     pub fn asks_to_confirm(&mut self, device: &Device<'_>, now: Steady) -> Vec<Out> {
-        // What was asked on this channel would be void by that.
-        if !self.is_to_wait() || self.asks {
+        if !self.is_to_wait() {
             return Vec::new();
         }
         (self.asks, self.confirmed) = (true, None);
         let mut out: Vec<Out> = self.confirms().into_iter().collect();
         out.extend(self.wake(device, now));
         out
-    }
-
-    /// Nothing is waited for from the home any more, nor brought to it: the next
-    /// press asks anew.
-    pub fn waits_for_nothing(&mut self) {
-        (self.asks, self.confirmed) = (false, None);
     }
 
     /// They signed it. The home hears it now or as soon as it has the device wait
@@ -873,9 +866,7 @@ impl Channel {
         device: &Device<'_>,
         now: Steady,
     ) -> Vec<Out> {
-        // A device that is locked brings it once it is open again.
-        let rests = self.client.is_none() && matches!(self.link, Link::Rests);
-        if !rests && !self.is_to_wait() {
+        if !self.is_to_wait() {
             return Vec::new();
         }
         (self.asks, self.confirmed) = (false, Some(Box::new(answer)));

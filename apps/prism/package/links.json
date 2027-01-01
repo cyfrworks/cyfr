@@ -2,7 +2,7 @@
   "plugins": {
     "deep-link": {
       "desktop": {
-        "schemes": ["cyfr"]
+        "schemes": ["run.cyfr.app", "cyfr"]
       }
     }
   }

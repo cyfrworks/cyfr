@@ -283,9 +283,8 @@ pub(crate) struct DeviceRow {
     /// until they let it back in, with their passkey alone, or remove it.
     pub(crate) suspended: bool,
     pub(crate) at: u64,
-    /// When it was last here, as far as the home wrote that down: as it was let
-    /// in, connected, got another certificate, opened a window or was last
-    /// connected. A device that is connected is here now, whatever this says.
+    /// When it last connected, or was last connected. A device that is connected
+    /// is here now, whatever this says.
     pub(crate) here_at: u64,
     /// What it ended by, where that is known and it is let in no more.
     pub(crate) ended_by: Option<EndedBy>,
@@ -337,10 +336,6 @@ pub(crate) struct LinkPeerRow {
     pub(crate) device: Option<Digest>,
     /// Whether a declared restore suspended it, with its device.
     pub(crate) suspended: bool,
-    /// Whether the computer whose installation it is was let in here, under this key
-    /// of its or another, and its person has not sent it away since
-    /// (`devices::end_places`).
-    pub(crate) was_let_in: bool,
     pub(crate) at: u64,
 }
 

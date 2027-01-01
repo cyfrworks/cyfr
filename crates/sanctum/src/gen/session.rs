@@ -583,12 +583,10 @@ pub mod session {
     pub enum DeviceState {
         #[serde(rename = "admitted")]
         Admitted,
-        #[serde(rename = "key_gone")]
-        KeyGone,
-        #[serde(rename = "removed")]
-        Removed,
         #[serde(rename = "suspended")]
         Suspended,
+        #[serde(rename = "removed")]
+        Removed,
     }
     ::prima::name_only!(DeviceState);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]

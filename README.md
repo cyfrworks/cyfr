@@ -239,17 +239,17 @@ It sends no usage data and no crash reports, and it does not start with your com
 
 | System | It installs | It keeps for you |
 |---|---|---|
-| macOS | `CYFR.app`, where you drag it | `~/Library/Application Support/works.cyfr.prism`, with its key, which only this Mac can open |
-| Windows | `%LOCALAPPDATA%\CYFR`, shortcuts in the start menu and on the desktop, and its entries in your part of the registry. It needs no administrator | `%LOCALAPPDATA%\works.cyfr.prism`, with its key, sealed by the computer's TPM chip if it has one |
-| Linux | `/usr/bin/prism`, an entry in the menu, and `/usr/share/polkit-1/actions/works.cyfr.prism.policy`. On Ubuntu and Debian also `/etc/apparmor.d/works.cyfr.prism` | `~/.local/share/works.cyfr.prism`, and its key in your keyring, as "CYFR: the key of this device" |
+| macOS | `CYFR.app`, where you drag it | `~/Library/Application Support/run.cyfr.app`, with its key, which only this Mac can open |
+| Windows | `%LOCALAPPDATA%\CYFR`, shortcuts in the start menu and on the desktop, and its entries in your part of the registry. It needs no administrator | `%LOCALAPPDATA%\run.cyfr.app`, with its key, sealed by the computer's TPM chip if it has one |
+| Linux | `/usr/bin/prism`, an entry in the menu, and `/usr/share/polkit-1/actions/run.cyfr.app.policy`. On Ubuntu and Debian also `/etc/apparmor.d/run.cyfr.app` | `~/.local/share/run.cyfr.app`, and its key in your keyring, as "CYFR: the key of this device" |
 
-- **Links that begin with `works.cyfr.prism:`** open the app. By them your browser brings you back to it, as after a sign-in.
+- **Links that begin with `run.cyfr.app:`** open the app. By them your browser brings you back to it, as after a sign-in.
 - **The rule for polkit** lets the app have the system ask for your password before a change is approved. It gives the app no rights over the computer.
 - **The AppArmor profile** lets the app put its pages in a sandbox, which Ubuntu does not allow without one.
 
 ### What only some need
 
-- **What stays after a removal** is what the app keeps for you, as in the table above, unless you tick **Delete the application data** on Windows. So does its cache, on a Mac in `~/Library/Caches/works.cyfr.prism` and on Linux in `~/.cache/works.cyfr.prism`. To be rid of it all, delete it, and remove the computer from [your devices](https://cyfr.run/account/devices).
+- **What stays after a removal** is what the app keeps for you, as in the table above, unless you tick **Delete the application data** on Windows. So does its cache, on a Mac in `~/Library/Caches/run.cyfr.app` and on Linux in `~/.cache/run.cyfr.app`. To be rid of it all, delete it, and remove the computer from [your devices](https://cyfr.run/account/devices).
 - **Giving the computer away?** First press **Sign out of this app** under **Settings → Security**, or **Sign out** under **Your CYFRs**, then **Forget this account**. That takes the app's key and the list of your CYFRs off it. Your passkey stays, in the browser or in the system. Sign the computer out of the Google or Apple account or the password manager that keeps it, or delete it there if it is on this computer alone. Then remove the app, and remove the computer from [your devices](https://cyfr.run/account/devices).
 - **A lost or stolen computer:** [shut it out](#if-a-computer-is-lost-or-stolen).
 - **The screen lockers `swaylock` and `hyprlock`** do not tell the app that the screen is locked: changes can be approved behind them.
@@ -411,7 +411,7 @@ Choose a browser address once. Another one signs every browser out. Accounts and
 
 **A domain.** Point the domain's DNS at the server and open ports 80 and 443. Caddy gets the certificate. `CYFR_HTTP_PORT` and `CYFR_HTTPS_PORT` in `.env` move the ports on this machine. A public certificate is still issued only where the domain's own 80 and 443 reach them.
 
-**Your own proxy.** It runs on the same machine and forwards to `127.0.0.1:4001`, or where `--publish` says. Do not forward to CYFR's own port, `4000`: whoever it brings there can count as somebody at CYFR's own computer. It passes on `Host`, `X-Forwarded-For`, `X-Forwarded-Proto` and the WebSocket upgrade. Without `X-Forwarded-Proto`, or with `127.0.0.1:4001` as the `Host`, as nginx has it by itself, CYFR answers nobody who comes through it, and says so there and in `docker compose logs cyfrd`. Where the scheme or the port in `Host` is another than the browser has, nobody can sign in: the CYFR app then names both addresses, and the log the one CYFR was told. `--proxy-hops 1` says that CYFR believes this one proxy about who is calling. For nginx, `cyfr` prints the site with your address filled in and writes it to `nginx-site.conf` in CYFR's folder. It changes nothing of nginx. This is the site for `cyfr access browser proxy --domain cyfr.example.com:8443 --proxy-hops 1`:
+**Your own proxy.** It runs on the same machine and forwards to `127.0.0.1:4001`, or where `--publish` says. It passes on `Host`, `X-Forwarded-For`, `X-Forwarded-Proto` and the WebSocket upgrade. Without `X-Forwarded-Proto` the CYFR app cannot sign in, and where that or the port in `Host` is another than the browser has, nobody can: the app then names both addresses, and `docker compose logs cyfrd` the one CYFR was told. `--proxy-hops 1` says that CYFR believes this one proxy about who is calling. For nginx, `cyfr` prints the site with your address filled in and writes it to `nginx-site.conf` in CYFR's folder. It changes nothing of nginx. This is the site for `cyfr access browser proxy --domain cyfr.example.com:8443 --proxy-hops 1`:
 
 ```nginx
 map $http_upgrade $connection_upgrade {
@@ -439,27 +439,6 @@ server {
     }
 }
 ```
-
-HAProxy passes on `Host` and the WebSocket upgrade by itself, and neither `X-Forwarded` header until it is told to. This is its part for the same CYFR, in `haproxy.cfg`:
-
-```haproxy
-frontend cyfr_https
-    mode http
-    bind :8443 ssl crt /etc/ssl/private/cyfr.example.com.pem
-    option forwardfor
-    http-request set-header X-Forwarded-Proto https
-    default_backend cyfr
-
-backend cyfr
-    mode http
-    server cyfr 127.0.0.1:4001
-```
-
-Apache passes on the address and no scheme. Beside `ProxyPass / http://127.0.0.1:4001/ upgrade=websocket` it needs `ProxyPreserveHost On` and, by `mod_headers`, `RequestHeader set X-Forwarded-Proto https`. Traefik passes on all of it by itself.
-
-A health check that the proxy makes has to send your domain as the `Host`, and `X-Forwarded-Proto`. Without them CYFR answers `503`, and the proxy takes it for down.
-
-A proxy that passes on TCP alone, and not HTTP, can say none of this. CYFR serves nobody at your domain through it. Do not leave it there all the same: whoever comes through it can pose as somebody at CYFR's own computer.
 
 ## Letting people in
 

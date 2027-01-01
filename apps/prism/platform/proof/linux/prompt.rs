@@ -11,7 +11,6 @@ use std::thread;
 use std::time::Duration;
 
 use ed25519_dalek::{Verifier as _, VerifyingKey};
-use prism_host::app::NAME;
 use prism_host::commands::Command;
 use prism_host::keys::{Attended, CardFace, ConfirmRecord, Presence, PresenceError, PresenceKind};
 use prism_host::lock::Keys;
@@ -27,12 +26,8 @@ use zeroize::Zeroizing;
 use crate::person::{Computer, PASSWORD, Window, attempt, sh, step, until};
 
 /// Lets everybody do what the app has polkit ask for, and asks nobody.
-fn lets_all() -> String {
-    format!(
-        "polkit.addRule(function(action) {{ \
-        if (action.id == \\\"{NAME}.sign\\\") return polkit.Result.YES; }});"
-    )
-}
+const RULE: &str = "polkit.addRule(function(action) { \
+    if (action.id == \\\"run.cyfr.app.sign\\\") return polkit.Result.YES; });";
 
 pub fn proof(computer: &Computer) {
     println!("The person's presence");
@@ -94,7 +89,7 @@ pub fn proof(computer: &Computer) {
 
     step("where a rule lets everybody through, nobody is there");
     let rule = "/etc/polkit-1/rules.d/00-everybody.rules";
-    sh(&format!("echo \"{}\" | sudo tee {rule}", lets_all()));
+    sh(&format!("echo \"{RULE}\" | sudo tee {rule}"));
     until("the rule is in force", || {
         presence.available() == PresenceKind::None
     });

@@ -2803,7 +2803,7 @@ function keeps(kernel: Awaited<ReturnType<typeof document_>>) {
     "webhook.list": { webhooks: { webhooks: [] } },
     "system.answers": { answers: { answers: [], more: false } },
     "channel.update": { done: {} },
-    "invitation.create": { invited: { invitation: "i", code: "A".repeat(43), expires_at: Date.now() + 7 * 86_400_000 } },
+    "invitation.create": { invited: { invitation: "i", code: "A".repeat(43), expires_at: 1 } },
   };
   let read = kernel.home.sent.length;
   const answers = async () => {

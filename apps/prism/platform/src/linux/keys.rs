@@ -9,16 +9,9 @@ use std::cell::Cell;
 use std::ffi::{c_int, c_uint, c_ulong, c_void};
 use std::ptr;
 
-/// A key that went down, by when and by its place.
-type Down = (u32, u16);
-
-/// How many are known that were not asked for yet: an input method may have a key
-/// wait for its word, while others go down.
-const MAY_WAIT: usize = 16;
-
 thread_local! {
-    /// The ones that went down last, each until it is asked for.
-    static WENT_DOWN: Cell<[Option<Down>; MAY_WAIT]> = const { Cell::new([None; MAY_WAIT]) };
+    /// The key that went down last, by when and by its place, until it is asked for.
+    static WENT_DOWN: Cell<Option<(u32, u16)>> = const { Cell::new(None) };
 }
 
 /// The beginning of a `GdkEventAny` (`gdkevents.h`).
@@ -85,11 +78,11 @@ pub fn sees_keys() {
 /// Whether the key at `place` went down at `time`, and is asked for the first
 /// time since.
 pub fn went_down(time: u32, place: u16) -> bool {
-    let mut all = WENT_DOWN.get();
-    let it = all.iter_mut().find(|it| **it == Some((time, place)));
-    let is_known = it.is_some_and(|it| it.take().is_some());
-    WENT_DOWN.set(all);
-    is_known
+    let is_it = WENT_DOWN.get() == Some((time, place));
+    if is_it {
+        WENT_DOWN.take();
+    }
+    is_it
 }
 
 #[expect(unsafe_code, reason = "GDK is C, and calls it by its own rules")]
@@ -107,14 +100,10 @@ unsafe extern "C" fn sees(event: *const Cookie, its: *const Its, _: *mut c_void)
     if event == KEY_PRESS {
         // SAFETY: GDK fetched it before it asked, and this is what a key has.
         let key = unsafe { ptr::read(data) };
-        if key.flags & IS_HELD == 0
-            && let Ok(place) = u16::try_from(key.key)
-        {
-            let mut all = WENT_DOWN.get();
-            all.rotate_right(1);
+        if key.flags & IS_HELD == 0 {
             // A server counts its milliseconds in 32 bits.
-            all[0] = Some((key.time as u32, place));
-            WENT_DOWN.set(all);
+            let went_down = u16::try_from(key.key).map(|place| (key.time as u32, place));
+            WENT_DOWN.set(went_down.ok());
         }
     }
     GOES_ON

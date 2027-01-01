@@ -26,13 +26,12 @@ func (i installedPart) ending() string {
 	return "  " + i.what + how + "\n"
 }
 
-// Where the CYFR app is installed and keeps what is its own: appData is the
-// app's name to every system (apps/prism/shell/tauri.conf.json).
+// Where the CYFR app is installed and keeps what is its own.
 const (
 	appPackage    = "cyfr"
 	appBundle     = "/Applications/CYFR.app"
 	appExecutable = "CYFR/prism.exe"
-	appData       = "works.cyfr.prism"
+	appData       = "run.cyfr.app"
 	keyringItem   = "CYFR: the key of this device"
 )
 

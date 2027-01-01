@@ -246,7 +246,7 @@ func (s *uninstallScenario) appData() string {
 	if err != nil || !strings.HasPrefix(local, s.home+string(filepath.Separator)) {
 		s.t.Fatalf("this account's data is in %q (%v), not the test's own %s", local, err, s.home)
 	}
-	data := filepath.Join(local, appData)
+	data := filepath.Join(local, "run.cyfr.app")
 	s.write(filepath.Join(data, "device.pub"), "a key")
 	return data
 }
@@ -836,7 +836,7 @@ func TestUninstallLeavesAndNamesTheInstalledParts(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					cache = filepath.Join(cache, appData)
+					cache = filepath.Join(cache, "run.cyfr.app")
 					s.write(filepath.Join(cache, "contexts", "salt"), "salt")
 					c.parts = append(c.parts, [2]string{"the CYFR app's cache, in " + cache, removes(removal(cache, false))})
 				}

@@ -30,8 +30,6 @@ const fn says(what: Calls) -> &'static str {
     match what {
         Calls::Card => "Waiting for your answer.",
         Calls::Word => "CYFR has something to tell you.",
-        Calls::SignedIn => "You’re signed in.",
-        Calls::LetIn => "You’re in.",
         Calls::SignedOut => "You were signed out.",
     }
 }
@@ -152,8 +150,6 @@ mod tests {
         for (what, text) in [
             (Calls::Card, "Waiting for your answer."),
             (Calls::Word, "CYFR has something to tell you."),
-            (Calls::SignedIn, "You’re signed in."),
-            (Calls::LetIn, "You’re in."),
             (Calls::SignedOut, "You were signed out."),
         ] {
             assert_eq!(says(what), text);

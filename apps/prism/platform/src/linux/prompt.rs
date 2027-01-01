@@ -3,7 +3,7 @@
 
 //! Whether the person is there, as polkit asks them: by their own password or
 //! their finger, in the system's window. What it asks is an action that lets
-//! nobody do anything, and that `sign.policy` has asked each time.
+//! nobody do anything, and that `run.cyfr.app.policy` has asked each time.
 //!
 //! polkit shows the one sentence of that file. It takes no words from a program
 //! that is not root, so what is signed is on the system surface alone.
@@ -11,7 +11,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use prism_host::app::NAME;
 use prism_host::keys::{Attended, CardFace, Presence, PresenceError, PresenceKind};
 use prism_host::outside::Clock;
 use prism_host::prima::task::BoxFuture;
@@ -27,10 +26,7 @@ const ROOT: &str = "/org/freedesktop/PolicyKit1/Authority";
 const AUTHORITY: &str = "org.freedesktop.PolicyKit1.Authority";
 const CHECK: &str = "CheckAuthorization";
 
-/// What the app asks polkit for, as `sign.policy` has it with the app's name.
-fn action() -> String {
-    format!("{NAME}.sign")
-}
+const ACTION: &str = "run.cyfr.app.sign";
 
 /// Whether polkit may ask the person.
 #[derive(Clone, Copy)]
@@ -108,14 +104,14 @@ async fn asks(bus: &Connection, may: May) -> zbus::Result<Answer> {
 /// cancel it by.
 type Question = (
     (&'static str, HashMap<&'static str, Value<'static>>),
-    String,
+    &'static str,
     HashMap<&'static str, &'static str>,
     u32,
     &'static str,
 );
 
 /// What polkit is asked: whether the program with this connection may do
-/// that.
+/// `ACTION`.
 fn question(who: Option<&OwnedUniqueName>, may: May) -> Question {
     let name = who.map(|name| name.as_str()).unwrap_or_default().to_owned();
     let subject = (
@@ -123,7 +119,7 @@ fn question(who: Option<&OwnedUniqueName>, may: May) -> Question {
         HashMap::from([("name", Value::from(name))]),
     );
     let details: HashMap<&str, &str> = HashMap::new();
-    (subject, action(), details, may as u32, "")
+    (subject, ACTION, details, may as u32, "")
 }
 
 fn read(answer: &Message) -> zbus::Result<Answer> {
@@ -138,13 +134,15 @@ fn read(answer: &Message) -> zbus::Result<Answer> {
 
 #[cfg(test)]
 mod tests {
+    use super::ACTION;
+
     /// Whoever is at another screen, or at none, is no proof of a person here.
     #[test]
     fn the_file_has_the_person_asked_each_time() {
-        let policy = include_str!("sign.policy");
+        let policy = include_str!("run.cyfr.app.policy");
         let actions: Vec<&str> = policy.split("<action id=\"").skip(1).collect();
         assert_eq!(actions.len(), 1);
-        assert!(actions[0].starts_with("@APP@.sign\""));
+        assert!(actions[0].starts_with(&format!("{ACTION}\"")));
         for (who, may) in [("any", "no"), ("inactive", "no"), ("active", "auth_self")] {
             let line = format!("<allow_{who}>{may}</allow_{who}>");
             assert_eq!(policy.matches(&line).count(), 1, "{line}");

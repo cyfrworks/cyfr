@@ -8,7 +8,6 @@ package loginpage
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -31,32 +30,6 @@ var (
 )
 
 const directoryAttribute = "data-account-directory"
-
-// What a CYFR answers whoever comes through a proxy that leaves out by which
-// scheme they came, or for which host (contracts/vectors/login_directory.json,
-// unsaid).
-var (
-	ErrSchemeUnsaid = errors.New("its proxy does not pass X-Forwarded-Proto")
-	ErrHostUnsaid   = errors.New("its proxy does not pass the Host")
-)
-
-// unsaid is which of them answer, a CYFR's refusal, is, or nil.
-func unsaid(answer *http.Response) error {
-	var refusal struct {
-		Reason string `json:"reason"`
-	}
-	body, err := io.ReadAll(io.LimitReader(answer.Body, maxLoginPage))
-	if err != nil || answer.StatusCode != http.StatusServiceUnavailable || json.Unmarshal(body, &refusal) != nil {
-		return nil
-	}
-	switch refusal.Reason {
-	case "scheme_unsaid":
-		return ErrSchemeUnsaid
-	case "host_unsaid":
-		return ErrHostUnsaid
-	}
-	return nil
-}
 
 // maxLoginPage bounds the sign-in page read: it is one server-rendered
 // page.
@@ -133,9 +106,6 @@ func Read(ctx context.Context, client *http.Client, home string) (string, error)
 	case http.StatusTooManyRequests:
 		return "", errors.New(busy)
 	default:
-		if err := unsaid(resp); err != nil {
-			return "", err
-		}
 		return "", fmt.Errorf("the sign-in page at %s answered HTTP %d", home, resp.StatusCode)
 	}
 	page, err := io.ReadAll(io.LimitReader(resp.Body, maxLoginPage+1))

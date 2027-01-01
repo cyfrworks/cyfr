@@ -19,7 +19,6 @@ static class Hand {
   [DllImport("user32")] static extern bool SetProcessDPIAware();
   [DllImport("user32")] static extern bool EnumWindows(Each each, IntPtr with);
   [DllImport("user32")] static extern bool IsWindowVisible(IntPtr window);
-  [DllImport("user32")] static extern bool IsIconic(IntPtr window);
   [DllImport("user32")] static extern bool GetWindowRect(IntPtr window, out Box box);
   [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
   [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int most);
@@ -32,14 +31,13 @@ static class Hand {
   [DllImport("user32")] static extern void mouse_event(uint what, int x, int y, uint data, UIntPtr extra);
   [DllImport("user32")] static extern void keybd_event(byte key, byte scan, uint what, UIntPtr extra);
 
-  /// The windows on the screen of the processes `of`, and what each is called. One
-  /// that is put away is visible to Windows, and to nobody else.
+  /// The windows on the screen of the processes `of`, and what each is called.
   static IEnumerable<KeyValuePair<IntPtr, string>> Windows(ICollection<uint> of) {
     var all = new List<KeyValuePair<IntPtr, string>>();
     EnumWindows((window, _) => {
       Box box; uint process;
       GetWindowThreadProcessId(window, out process);
-      if (!of.Contains(process) || !IsWindowVisible(window) || IsIconic(window) || !GetWindowRect(window, out box)) return true;
+      if (!of.Contains(process) || !IsWindowVisible(window) || !GetWindowRect(window, out box)) return true;
       if (box.right <= box.left || box.bottom <= box.top) return true;
       all.Add(new KeyValuePair<IntPtr, string>(window, Title(window)));
       return true;

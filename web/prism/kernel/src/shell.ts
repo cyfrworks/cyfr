@@ -118,8 +118,6 @@ const SILENT_MS = 3_000;
 const MOST_SILENT_MS = 60_000;
 const UNREACHED = "Your CYFR could not be reached.";
 const isLink = (left: Handoff | undefined): left is Link => left?.kind === "setup" || left?.kind === "invite";
-/** By which scheme the app is come back to: its own name, as its package has it (`apps/prism/shell/tauri.conf.json`), which a home's image is not built with. */
-const APP = "works.cyfr.prism";
 /** This page's own release, which the build gives it. */
 declare const CYFR_RELEASE: string;
 const VERSION = /^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}(-(0|[1-9]\d*|\d*[a-z-][\da-z-]*)(\.(0|[1-9]\d*|\d*[a-z-][\da-z-]*))*)?$/i;
@@ -722,7 +720,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     if (asked === "n." && code) {
       // The app asked, and only it can finish: a browser opens it once this is pressed, and nobody need be signed in here.
       status.textContent = "Go back to the CYFR app to finish.";
-      stage.append(el("a", { href: `${APP}:/oauth?state=${state}&code=${encodeURIComponent(code)}` }, "Return to the CYFR app"));
+      stage.append(el("a", { href: `run.cyfr.app:/oauth?state=${state}&code=${encodeURIComponent(code)}` }, "Return to the CYFR app"));
       return layer;
     }
     if (asked !== "b." || !(await post(page, { state, code }))?.ok) notice = "That account was not connected.";

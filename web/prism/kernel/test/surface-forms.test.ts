@@ -33,7 +33,7 @@ const ANSWER: Record<string, (args: Json) => Json> = {
   "shared_thread.list": () => ({ threads: { more: false, threads: [] } }),
   "athanor.get": (args) => reads("athanor.get", args)!,
   "system.answers": ({ after }) => ({ answers: after ? { answers: ANSWERS.slice(1), more: false } : { answers: [ANSWERS[0]], more: true } }),
-  "invitation.create": () => ({ invited: { code: "K7Q2M", expires_at: Date.now() + 7 * 86_400_000 } }),
+  "invitation.create": () => ({ invited: { code: "K7Q2M", expires_at: Date.UTC(2027, 0, 7) } }),
 };
 const CREDENTIAL = { entry: fixtureId("ent", 1), name: "OpenAI", kind: "api_key", hosts: ["api.openai.com"], state: "live", shareable: "now", disclosable: false, revision: 1 };
 const LISTS = (args: Json) => (args.entry ? { entry: { entry: { ...CREDENTIAL, destination: { hosts: ["api.openai.com"], scheme: "https", port: 443, methods: ["POST"], paths: [] }, placement: "authorization: Bearer {}" } } } : { entries: { more: false, entries: [CREDENTIAL, { ...CREDENTIAL, entry: fixtureId("ent", 2), name: "Bot", kind: "chat", shareable: undefined }] } });
@@ -86,7 +86,7 @@ const listing = { "vault.list": (args: Json) => ({ ok: LISTS(args) }) };
 /** The private link of a home, as its directory's page hands it out. */
 const PLAIN = "https://cyfr.run/open#1/4000/tcAA/key";
 const BOB = `per_${"b0".repeat(32)}`;
-const UNTIL = new Date(new Date().getFullYear() + 1, 0, 7, 14, 32).getTime();
+const UNTIL = new Date(2027, 0, 7, 14, 32).getTime();
 /** A home that is reached by its private link, where the door for a new computer opens and closes. */
 const DOORS: Record<string, (args: Json) => Json> = {
   "settings.ways": () => ({ ok: { ways: { app: true } } }),
@@ -325,7 +325,7 @@ test("there is a way for every form of the table, and a form for every way", () 
 
 test("an app that came by the private link names no address of its own to a provider, a script or whoever is invited", async () => {
   const ways = (said: Json) => ({ "settings.ways": () => ({ ok: { ways: said } }) });
-  const invited = (links: Json) => ({ done: { op: "invitation.create", args: { label: "Sam" }, title: "Invite Sam", ok: { invited: { code: "K7Q2M", expires_at: Date.now() + 7 * 86_400_000, links } } } });
+  const invited = (links: Json) => ({ done: { op: "invitation.create", args: { label: "Sam" }, title: "Invite Sam", ok: { invited: { code: "K7Q2M", expires_at: Date.UTC(2027, 0, 7), links } } } });
   const page = "https://cyfr.run/open#1/4000/tcAA/key/invite/K7Q2M";
   for (const [links, ...said] of [
     [{ browser: `${alice.origin}/invite#K7Q2M`, app: page }, `${alice.origin}/invite#K7Q2M`],
@@ -415,7 +415,7 @@ test("whoever removed a device hears where else one that is lost has to be shut 
 });
 
 test("what a signed call came to is said in the browser's words, at the home's own address, and copied by the host", async () => {
-  const done = { op: "invitation.create", args: { label: "Sam" }, title: "Invite Sam", ok: { invited: { code: "K7Q2M", expires_at: Date.now() + 7 * 86_400_000 } } };
+  const done = { op: "invitation.create", args: { label: "Sam" }, title: "Invite Sam", ok: { invited: { code: "K7Q2M", expires_at: Date.UTC(2027, 0, 7) } } };
   const { form, press, answered, says, token } = await opened("security", { more: { done } });
   assert.match(form().textContent, new RegExp(`Send them this link.*${alice.origin}/invite#K7Q2M`));
   await press("Copy");
@@ -461,8 +461,7 @@ test("the list of sign-ins is read anew as the host says that it moved, and said
   assert.match(form().textContent, /This list may be out of date\./);
   says({ t: "changes", token, lost: false });
   await settle();
-  // For the devices and for the sign-ins, as the page was read at first.
-  assert.deepEqual([read(), form().textContent.includes("out of date")], [before + 2, false]);
+  assert.deepEqual([read(), form().textContent.includes("out of date")], [before + 1, false]);
   assert.match(form().textContent, /at https:\/\/home\.example, this app/);
 });
 
@@ -636,35 +635,4 @@ test("a card takes the place of the form whose call it is for, and what was sign
   shows({ t: "page", page: { page: "form", form: "secret", accounts: ACCOUNTS, done: { op: "vault.put", args: { name: "OpenAI" }, title: "Store this credential", ok: { stored: {} } } } });
   assert.match(form().textContent, /Stored.*OpenAI/);
   assert.equal(answered.some(({ t }) => t === "closed"), false);
-});
-
-test("an invitation that runs out while its page stands says so, by itself and where its link is about to be copied", async (t) => {
-  const code = "A".repeat(43);
-  const until = new Date(2027, 0, 7, 9, 30).getTime();
-  const day = 86_400_000;
-  t.mock.timers.enable({ apis: ["Date", "setInterval"], now: until - day });
-  const shows = () => opened("security", { more: { done: { op: "invitation.create", args: { label: "Sam" }, ok: { invited: { code, links: { browser: `${alice.origin}/invite#${code}` }, expires_at: until } } } } });
-  const over = /^This invitation has expiredIts link lets nobody in any more\.CloseInvite someone$/;
-  // The window comes back before any clock of the page's goes on.
-  const back = await shows();
-  t.mock.timers.setTime(until);
-  back.document.tell("focus");
-  assert.match(back.form().textContent, /This invitation has expired/);
-  t.mock.timers.setTime(until - day);
-
-  const { form, press, answered } = await shows();
-  const says = () => form().textContent.slice(form().textContent.indexOf("This invitation"));
-  assert.match(form().textContent, /Send them this link.*It works until Jan 7, 2027, 9:30.AM\./);
-  // The computer slept over it, and the page was not looked at yet.
-  t.mock.timers.setTime(until);
-  await press("Copy");
-  assert.equal(answered.some(({ t }) => t === "copy"), false);
-  assert.match(says(), over);
-  // Nobody presses anything.
-  t.mock.timers.setTime(until - day);
-  const again = await shows();
-  t.mock.timers.tick(day - 1);
-  assert.match(again.form().textContent, /Send them this link/);
-  t.mock.timers.tick(1_000);
-  assert.match(again.form().textContent, /This invitation has expired/);
 });

@@ -75,7 +75,7 @@ impl Rig {
                     out.extend(self.channel.opened(met, &device, self.now));
                 }
                 Out::Send(Text(text)) => {
-                    for said in self.home.hears(&text, self.now) {
+                    for said in self.home.hears(&text) {
                         out.extend(self.channel.text(&said, &device, self.now));
                     }
                 }

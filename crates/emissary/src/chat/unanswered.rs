@@ -7,26 +7,11 @@
 //! guest, a chat has words of its own that hold for both: it cannot tell
 //! which of them reads it, nor what is shared with them.
 
-/// What a chat is told of a turn that gave no answer, for the reason `why`
-/// where one is known. Where nothing is at fault, as Prism has it of a
-/// missing key, it is not said that the Aqua could not answer.
-pub(super) fn told(why: Option<&str>) -> String {
-    let failed = "Your Aqua could not answer.";
-    match why.and_then(says) {
-        None => failed.to_owned(),
-        Some(says) if why == Some(NO_FAULT) => says.to_owned(),
-        Some(says) => format!("{failed} {says}"),
-    }
-}
-
-/// The reason at which nothing failed and nothing was lost.
-const NO_FAULT: &str = "key_missing";
-
 /// What a chat is told of the reason `why`, if it is one there is.
-fn says(why: &str) -> Option<&'static str> {
+pub(super) fn says(why: &str) -> Option<&'static str> {
     Some(match why {
         "key_missing" => {
-            "Your message is kept. Your Aqua doesn’t have a key it can use for this model. Add one in CYFR, or ask someone there with a key for this model to share it with you. One that is shared with you works once the model’s address is the one it is for. Then ask again."
+            "It has no key for its model yet. Add one in CYFR, or ask whoever runs your CYFR to share one. One that is shared with you works once the model’s address is the one it is for. Then ask again."
         }
         "key_elsewhere" => {
             "No key fitted where this model was asked, at the address you set for it. If somebody shared a key with you, they may have ended that. Add one for that address, or undo the change on the reagent’s page under Entries."
@@ -106,18 +91,6 @@ fn says(why: &str) -> Option<&'static str> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_missing_key_is_no_failure_and_every_other_reason_is_one() {
-        let key = told(Some("key_missing"));
-        assert!(key.starts_with("Your message is kept. "), "{key}");
-        assert!(!key.contains("could not answer"), "{key}");
-        let refused = told(Some("key_refused"));
-        assert!(refused.starts_with("Your Aqua could not answer. The model’s provider"));
-        // A reason that is none of the catalog's, and none at all.
-        assert_eq!(told(Some("no_such")), "Your Aqua could not answer.");
-        assert_eq!(told(None), "Your Aqua could not answer.");
-    }
-
     /// A chat and a screen say the same, of every reason there is but those
     /// the screen says by who reads it: there a chat says neither, and what
     /// it says is its own.
@@ -134,23 +107,19 @@ mod tests {
         let mut own = Vec::new();
         for why in reasons {
             let says = says(why).unwrap_or_else(|| panic!("{why} is said nowhere"));
-            let begins = format!("  {why}: {{ says: ");
+            let begins = format!("  {why}: {{ says: \"");
             let entry = prism.lines().find(|line| line.starts_with(&begins));
             let entry = entry.unwrap_or_else(|| panic!("{why} has no entry"));
             let said = &entry[begins.len()..];
-            // One sentence for whoever reads it is the chat's too. What Prism
-            // says by who reads it, or of who would have answered, is not.
-            if let Some(said) = said
-                .strip_prefix('"')
-                .filter(|_| !said.contains(", guest: "))
-            {
+            let Some((runs, guest)) = said.split_once("\", guest: \"") else {
                 assert!(said.starts_with(&format!("{says}\"")), "{why}: {says}");
                 continue;
-            }
-            assert!(!entry.contains(says), "{why}: {says}");
+            };
+            let (guest, _) = guest.split_once("\", ").unwrap();
+            assert!(says != runs && says != guest, "{why}: {says}");
             own.push((why, says));
         }
-        let key = "Your message is kept. Your Aqua doesn’t have a key it can use for this model. Add one in CYFR, or ask someone there with a key for this model to share it with you. One that is shared with you works once the model’s address is the one it is for. Then ask again.";
+        let key = "It has no key for its model yet. Add one in CYFR, or ask whoever runs your CYFR to share one. One that is shared with you works once the model’s address is the one it is for. Then ask again.";
         assert_eq!(own, [("key_missing", key)]);
     }
 }

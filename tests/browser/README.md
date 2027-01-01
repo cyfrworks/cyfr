@@ -26,9 +26,8 @@ is fetched while a proof runs.
 which `harness.sh` pins by digest. The container is on the host's network, and
 has 1 GB of shared memory: Chromium and Firefox keep theirs in `/dev/shm`, and
 Docker's 64 MB is too little for them. The script finds `tests/browser/`,
-`tests/lib/`, the account pages (`web/account/`) and the vectors these read
-(`contracts/vectors/`) where they are in the checkout, and what it writes to
-`/out` is in the proof's output folder.
+`tests/lib/` and the account pages (`web/account/`) where they are in the
+checkout, and what it writes to `/out` is in the proof's output folder.
 
 | Browser | Version in `mcr.microsoft.com/playwright:v1.66.1-noble` |
 |---|---|

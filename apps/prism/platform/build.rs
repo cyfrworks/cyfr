@@ -11,8 +11,7 @@ use std::process::Command;
 
 const SOURCES: &str = "swift";
 
-/// What the package says of itself: what the app is called, and the oldest macOS
-/// it is for.
+/// What the package says of itself, the oldest macOS it is for among it.
 const PACKAGE: &str = "../shell/tauri.conf.json";
 
 /// What `command` prints. A build without it is none.
@@ -35,22 +34,15 @@ fn main() {
         .collect();
     sources.sort();
     println!("cargo:rerun-if-changed={PACKAGE}");
-    let says = |what| {
-        let mut asked = Command::new("plutil");
-        asked.args(["-extract", what, "raw", "-o", "-", PACKAGE]);
-        run(&mut asked).trim().to_owned()
-    };
-    let oldest = says("bundle.macOS.minimumSystemVersion");
+    let oldest = run(Command::new("plutil")
+        .args(["-extract", "bundle.macOS.minimumSystemVersion", "raw"])
+        .args(["-o", "-", PACKAGE]));
+    let oldest = oldest.trim();
     // Rust links a program for an older one, where not all of Swift's own
     // library is a part of the system. What links this is told too.
     println!("cargo:rustc-env=MACOSX_DEPLOYMENT_TARGET={oldest}");
     println!("cargo:oldest_macos={oldest}");
     let out = std::env::var("OUT_DIR").expect("a build script has a folder");
-    // `prism_host::app::NAME`, for what is Swift's.
-    let name = Path::new(&out).join("Name.swift");
-    let line = format!("let appName = \"{}\"\n", says("identifier"));
-    std::fs::write(&name, line).expect("the folder can be written");
-    sources.push(name);
     run(Command::new("xcrun")
         .args(["--sdk", "macosx", "swiftc", "-emit-library", "-static"])
         .args(["-parse-as-library", "-whole-module-optimization", "-O"])

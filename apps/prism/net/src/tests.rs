@@ -314,8 +314,7 @@ impl House {
             }
             let text = String::from_utf8(payload).unwrap();
             let answers = if asked.line == "GET /device/websocket" {
-                let now = SystemClock::start().now().wall;
-                held(&self.device).hears(&text, now)
+                held(&self.device).hears(&text)
             } else {
                 self.synced(&text)
             };

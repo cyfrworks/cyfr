@@ -11,7 +11,6 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use ed25519_dalek::{Verifier as _, VerifyingKey};
-use prism_host::app::NAME;
 use prism_host::keys::{HolderError, PublicKey, SignInRequest, Unattended};
 use prism_host::links::AttemptId;
 use prism_host::lock::DeviceState;
@@ -133,7 +132,7 @@ impl Computer {
         let session = sh(&format!(
             "busctl call {manager} GetSession s auto | cut -d'\"' -f2"
         ));
-        let folder = env::home_dir().unwrap().join(NAME);
+        let folder = env::home_dir().unwrap().join("run.cyfr.app");
         Self { session, folder }
     }
 
@@ -160,7 +159,7 @@ impl Computer {
 
     /// Everything of the app's that the keyring has.
     pub fn kept(&self) -> usize {
-        let items = format!("secret-tool search --all application {NAME} 2>/dev/null");
+        let items = "secret-tool search --all application run.cyfr.app 2>/dev/null";
         sh(&format!("{items} | grep -c '^secret = ' || true"))
             .parse()
             .unwrap()

@@ -107,7 +107,10 @@ export function home(ground: Ground, page: Page, viewer: Viewer): void {
   page.shows = true;
   const { kernel, people } = ground;
   const stands = viewed(page, viewer, (me) => standing(ground, page, me));
-  const others = page.list(async () => ({ items: (await people.others())() }), ([person], __, called) => row(called, false, button("Begin a thread", () => page.does(() => ground.writes(person), "That thread could not be begun."))), "Nobody else is here.", (one) => one);
+  const others = page.list(async () => ({ items: (await people.others())() }), ([person], __, called) => row(called, false, button("Begin a thread", async () => {
+    const answer = await page.does(() => kernel.call("shared_thread.pair", { person }), "That thread could not be begun.");
+    if (answer) ground.go({ page: "thread", thread: answer.paired.thread });
+  })), "Nobody else is here.", (one) => one);
   // Whoever comes, goes or is called something else is so in the list too.
   people.says(others.element, () => void others.again());
   const decisions = page.list(

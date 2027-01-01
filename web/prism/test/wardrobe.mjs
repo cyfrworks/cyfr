@@ -27,7 +27,7 @@ const step = (what) => console.log(`ok  ${++passed}  ${what}`);
 const stands = () => {
   const made = document.querySelector(".wardrobe");
   if (!made) return undefined;
-  const pressed = (within) => [...made.querySelectorAll(`${within} button[aria-pressed="true"]`)].map((one) => one.getAttribute("aria-label") ?? (one.textContent || one.title));
+  const pressed = (within) => [...made.querySelectorAll(`${within} button[aria-pressed="true"]`)].map((one) => one.getAttribute("aria-label") ?? one.textContent);
   const { right, bottom } = made.getBoundingClientRect();
   return {
     face: made.querySelector(".wardrobe-face").src,
@@ -57,7 +57,7 @@ await proof(async (keep) => {
     await page.devtools("Emulation.setEmulatedMedia", { features: [] });
   };
   const press = async (selector, label) => assert.equal(await page.call(APP, (selector, label) => {
-    const found = [...document.querySelectorAll(selector)].find((one) => (one.getAttribute("aria-label") ?? (one.textContent || one.title)) === label);
+    const found = [...document.querySelectorAll(selector)].find((one) => (one.getAttribute("aria-label") ?? one.textContent) === label);
     // A press has the keyboard at what it pressed.
     found?.focus();
     found?.click();
@@ -88,7 +88,7 @@ await proof(async (keep) => {
   step("the wardrobe opens in the row of whose face it is, on the face their name has");
 
   // The keyboard is at what is open, and a key that is held there, or on Shuffle, chooses nothing.
-  const focused = () => page.call(APP, () => document.activeElement?.getAttribute("aria-label") ?? (document.activeElement?.textContent || document.activeElement?.title));
+  const focused = () => page.call(APP, () => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent);
   assert.equal(await focused(), "Fur");
   const enter = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" };
   const hold = async () => {
@@ -110,7 +110,7 @@ await proof(async (keep) => {
   step("a key that is held chooses nothing, and one press of it does");
 
   // A home far away answers late. Whoever has gone on by then keeps the keyboard: in a field of the page, and at another key of the wardrobe.
-  const at = (selector, label) => page.call(APP, (selector, label) => [...document.querySelectorAll(selector)].find((one) => (one.getAttribute("aria-label") ?? (one.textContent || one.title)) === label).focus(), selector, label);
+  const at = (selector, label) => page.call(APP, (selector, label) => [...document.querySelectorAll(selector)].find((one) => (one.getAttribute("aria-label") ?? one.textContent) === label).focus(), selector, label);
   const key = async () => {
     await page.devtools("Input.dispatchKeyEvent", { type: "keyDown", ...enter });
     await page.devtools("Input.dispatchKeyEvent", { type: "keyUp", ...enter });
@@ -147,7 +147,7 @@ await proof(async (keep) => {
   await press(".wardrobe-choices button", "Rune halo");
   const worn = await settled("the hat worn", ({ chosen, says }) => chosen.join() === "Rune halo" && says === "Avatar, as you chose it");
   assert.notEqual(worn.face, first.face);
-  assert.equal(await page.call(APP, () => document.activeElement?.title), "Rune halo", "the keyboard stays at what was chosen");
+  assert.equal(await page.call(APP, () => document.activeElement?.getAttribute("aria-label")), "Rune halo", "the keyboard stays at what was chosen");
   await press(".wardrobe-tones button", "Colour: Wine");
   const toned = await settled("its colour", ({ face }) => face !== worn.face);
   await shoot("2-wardrobe-hat");

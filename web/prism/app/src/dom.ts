@@ -29,16 +29,16 @@ export function button(label: string, run: () => unknown, attributes: Record<str
   return made;
 }
 
-/** A button that is a picture: what it does is its name, and no text of the page's. It is called by its title alone: a label besides would have it said twice, since a title is handed on as what a key is described by wherever it is not its name. */
+/** A button that is a picture: what it does is its name, and no text of the page's. */
 export function icon(name: string, picture: SymbolName, run: () => unknown): HTMLButtonElement {
-  const made = button("", run, { class: "icon", title: name });
+  const made = button("", run, { class: "icon", "aria-label": name, title: name });
   made.append(symbol(picture));
   return made;
 }
 
 /** A copy affordance whose icon is drawn by the application stylesheet. */
 export const copyButton = (name: string, run: () => unknown): HTMLButtonElement =>
-  button("", run, { class: "icon copy", title: name });
+  button("", run, { class: "icon copy", "aria-label": name, title: "Copy" });
 
 /** What gets the focus once the page has it, and what had it on the page as that was asked for. */
 let next: { element: HTMLElement; from: Element | null } | undefined;

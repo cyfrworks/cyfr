@@ -121,19 +121,13 @@ _contain_now() {
   _contain_t=$((SECONDS * 10))
 }
 
-# Whether a process exists and has not exited; a zombie has exited. Linux
-# says the state of its first thread, which may have ended while others run
-# on, or are ending still, with all that the process holds: it has exited
-# once that one is the last.
+# Whether a process exists and has not exited; a zombie has exited.
 _contain_alive() {
-  local s IFS=$' \t\n'
+  local s
   if [ -r /proc/self/stat ]; then
     read -r s 2>/dev/null <"/proc/$1/stat" || return 1
     s=${s##*) }
-    case $s in
-      Z*) set -- $s; [ "${18:-1}" -gt 1 ]; return ;;
-      X*|x*) return 1 ;;
-    esac
+    case $s in Z*|X*|x*) return 1 ;; esac
     return 0
   fi
   s=$(ps -o stat= -p "$1" 2>/dev/null) || return 1

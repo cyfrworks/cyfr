@@ -14,17 +14,13 @@
 // A request with no answer may have been carried out. A key made so has a text
 // that nobody saw, so no other is made until the list was read again, where the
 // first can be ended.
-//
-// A passkey that something else removed meanwhile signs nothing more: the
-// browser, where it is gone there too, or the registry refuses it, the
-// account's log says why, and the page asks for a passkey again.
 
 import {isLabel} from "../registry.js"
 import {Refusal, refuse} from "../encoding.js"
 import {Unreachable} from "../network.js"
-import {here, namedByPasskey, requestByPasskey, stillListed, toldApart} from "./common.js"
+import {here, namedByPasskey, requestByPasskey, toldApart} from "./common.js"
 import {shownTime} from "../local_time.js"
-import {$, attempt, copiesCode, keyRow, only, refusedPasskey, say, showRows, tell} from "../view.js"
+import {$, attempt, copyCode, keyRow, only, say, tell} from "../view.js"
 
 /** What a person calls a namespace: an @name, or a publisher's domain. */
 const called = (namespace) => (namespace.includes(".") ? namespace : `@${namespace}`)
@@ -80,15 +76,12 @@ export class Keys {
 
   async ask(operation, body) {
     const {registry} = this.place
+    const bytes = await requestByPasskey(this.env, registry, this.session, operation, body)
     try {
-      return await registry.tokens(operation, await requestByPasskey(this.env, registry, this.session, operation, body))
+      return await registry.tokens(operation, bytes)
     } catch (error) {
       // The clocks differ, or the answer to the prompt was slow.
       if (error instanceof Refusal && error.reason === "expired") refuse("timed_out")
-      if (refusedPasskey(error) || error.reason === "bad_signature") {
-        const removed = await stillListed(this.place, this.session).then(() => false, ({reason}) => reason === "unknown_passkey")
-        if (removed) refuse("unknown_passkey")
-      }
       throw error
     }
   }
@@ -123,8 +116,8 @@ export async function run(doc, env) {
         question: `End ${shown[at]}? Nothing can be published with it any more. What is published stays.`
       })
     )
+    $(doc, "keys").replaceChildren(...rows)
     $(doc, "no-keys").hidden = rows.length > 0
-    showRows(doc, rows)
     $(doc, "make").hidden = keys.namespaces.length === 0
     $(doc, "no-name").hidden = keys.namespaces.length > 0
     const chosen = namespace.value
@@ -143,7 +136,7 @@ export async function run(doc, env) {
   // `action` of `button` on the list. While the list is not known, that stays
   // said beside "Look again", and no key is made.
   const act = async (button, action) => {
-    await attempt(doc, button, "list-error", () => action().catch(anew))
+    await attempt(doc, button, "list-error", action)
     look.hidden = !keys.unsure
     makeKey.disabled = Boolean(keys.unsure)
     if (!keys.unsure) return
@@ -151,35 +144,25 @@ export async function run(doc, env) {
     if (button === makeKey) look.focus()
   }
 
-  // The passkey in use was removed: another is asked for.
-  const anew = (error) => {
-    if (error.reason !== "unknown_passkey") throw error
-    keys = new Keys(env, keys.place)
-    only(doc, "ask")
-    tell(doc, "ask-error", error)
-  }
   const open = $(doc, "open")
-  open.addEventListener("click", () => attempt(doc, open, "ask-error", () => keys.open().then(draw).catch(anew)))
+  open.addEventListener("click", () => attempt(doc, open, "ask-error", () => keys.open().then(draw)))
   look.addEventListener("click", () => act(look, () => keys.open().then(draw)))
 
   // The key's text is on the page from here until it is saved or the page left.
   const forget = () => {
     $(doc, "key").textContent = ""
-    copiesCode($(doc, "copy"))
+    $(doc, "copy").onclick = null
   }
-  // How often the page was left: a key that is made meanwhile is shown to nobody who comes back to it.
-  let left = 0
   const make = async () => {
     const name = label.value.trim()
     if (!name) refuse("label_empty")
     if (!isLabel(name)) refuse("label_invalid")
-    const before = left
     const key = await keys.make(name, namespace.value)
     label.value = ""
     draw()
-    if (left !== before) return say(doc, "list-error", `You left this page before your new key could be shown. Make another, and end this one: ${name}`)
     $(doc, "key").textContent = key
-    copiesCode($(doc, "copy"), key)
+    $(doc, "copy").textContent = "Copy"
+    $(doc, "copy").onclick = () => copyCode($(doc, "copy"), key)
     only(doc, "made")
   }
   makeKey.addEventListener("click", () => act(makeKey, make))
@@ -190,7 +173,6 @@ export async function run(doc, env) {
     draw()
   })
   env.leaving(() => {
-    left++
     forget()
     if (!$(doc, "made").hidden) draw()
   })

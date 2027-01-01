@@ -765,15 +765,14 @@ test("the token of a script is copied by a key, and a pairing's code has none", 
 test("an invitation's link is shown once with what limits it, is copied by a key, and says so where nobody else can open it", async () => {
   const { forms, dialog, clipboard, button, answer } = forms_();
   const code = "c".repeat(43);
-  // It works until a time that is said as its reader's own clock has it, wherever they are.
-  const until = Date.now() + 7 * 86_400_000;
-  const ends = new Date(until).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  // It works until a day that is said as its reader's own calendar has it, wherever they are.
+  const until = new Date(2027, 0, 6, 12).getTime();
   const invited = { ok: { invited: { invitation: "inv_1", code, expires_at: until } } };
   const says = () => dialog.querySelectorAll("h2, p").filter((made) => !made.hidden).map((made) => made.textContent).filter(Boolean);
   const one = "It lets in one person: whoever signs in with it first. Anyone who has the link can use it, so send it to them privately.";
   forms.done({ op: "invitation.create", args: {}, idem: "" }, invited);
   const link = `https://home.example/invite#${code}`;
-  assert.deepEqual(says(), ["Send them this link", "It is shown once.", link, `${one} It works until ${ends}.`]);
+  assert.deepEqual(says(), ["Send them this link", "It is shown once.", link, `${one} It works until 6 January 2027.`]);
   assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close", "Copy"]);
   // It is shown this once: Return copies it, and does not close it.
   assert.equal((globalThis.document as unknown as { activeElement: unknown }).activeElement, button("Copy"));
@@ -793,7 +792,7 @@ test("an invitation's link is shown once with what limits it, is copied by a key
   forms.done({ op: "invitation.create", args: {}, idem: "" }, { ok: { invited: { invitation: "inv_2", code: "d".repeat(43), expires_at: until } } });
   done();
   await settle();
-  assert.deepEqual([clipboard.copied.length, says().at(-1)], [2, `${one} It works until ${ends}.`]);
+  assert.deepEqual([clipboard.copied.length, says().at(-1)], [2, `${one} It works until 6 January 2027.`]);
   clipboard.holds = undefined;
   forms.end();
 

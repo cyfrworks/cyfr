@@ -303,10 +303,6 @@ async function driven(address, isOurs, finds, ends) {
     async press(x, y) {
       for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }, page);
     },
-    /** A turn of the wheel by `by` pixels, down or up, over a place of the page's window. */
-    async turns(x, y, by) {
-      await send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: by }, page);
-    },
     /** Types `text` as its person would, a letter at a time, to whatever has the keyboard. */
     async type(text) {
       for (const letter of text) {

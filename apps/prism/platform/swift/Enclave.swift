@@ -12,7 +12,7 @@ import Foundation
 private typealias EnclaveKey = SecureEnclave.P256.KeyAgreement.PrivateKey
 
 private let suite = HPKE.Ciphersuite.P256_SHA256_AES_GCM_256
-private let purpose = Data("\(appName) device seed".utf8)
+private let purpose = Data("run.cyfr.app device seed".utf8)
 
 private let seedBytes = 32
 /// The seed, and the tag that AES-GCM puts after it.

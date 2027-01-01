@@ -481,7 +481,6 @@ fn things(
             person: me,
             device: device.map(|at: u8| digest(&format!("device {at}"))),
             suspended,
-            was_let_in: matches!(device, Some(2 | 4)),
             at: 2,
         })?;
     }

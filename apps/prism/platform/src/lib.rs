@@ -17,7 +17,6 @@ use prism_host::keys::{Holder, Presence};
 use prism_host::links::Sessions;
 use prism_host::lock::LockWatch;
 use prism_host::outside::Clock;
-use prism_host::passkeys::Passkeys;
 
 #[cfg(not(target_os = "linux"))]
 mod later;
@@ -34,6 +33,8 @@ compile_error!("the device key has no store on this system");
 
 #[cfg(not(target_os = "linux"))]
 pub use later::later;
+#[cfg(any(target_os = "macos", windows))]
+pub use system::hold;
 /// The system's own notices, and on a Mac the number at the icon. On Linux
 /// both go over the bus that the window toolkit has.
 #[cfg(not(target_os = "linux"))]
@@ -46,9 +47,7 @@ pub use system::refuse;
 #[cfg(target_os = "linux")]
 pub use system::{Shown, sees_keys, session_ends, shown, went_down};
 #[cfg(windows)]
-pub use system::{Still, drawn, page_ends, still};
-#[cfg(any(target_os = "macos", windows))]
-pub use system::{hold, stands_alone};
+pub use system::{drawn, page_ends};
 
 /// What the program is given of the device it runs on.
 pub struct Platform {
@@ -66,19 +65,6 @@ pub struct Platform {
 pub fn open(folder: &Path, clock: Arc<dyn Clock>) -> Platform {
     own::all_in(folder);
     system::open(folder, clock)
-}
-
-/// The system's own window for a passkey of `site`, where it gives this program
-/// those. A Mac does to one that was signed for the site (`package/mac`), and
-/// asks that in its time: where it then gives none, the browser opens.
-pub fn passkeys(site: &str) -> Option<Arc<dyn Passkeys>> {
-    #[cfg(target_os = "macos")]
-    return system::passkeys(site);
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = site;
-        None
-    }
 }
 
 /// Whether the person's session at the computer is ending. A Mac and Windows

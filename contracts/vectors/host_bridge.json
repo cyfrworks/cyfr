@@ -130,7 +130,7 @@
     {"why": "a port with a sign", "msg": {"t": "host", "id": 1, "act": "open_link", "arg": "https://example.com:+80/"}},
     {"why": "a number that is no address", "msg": {"t": "host", "id": 1, "act": "open_link", "arg": "https://256.1.1.1/"}},
     {"why": "a number longer than an address", "msg": {"t": "host", "id": 1, "act": "open_link", "arg": "https://4294967296/"}},
-    {"why": "the app's own scheme", "msg": {"t": "host", "id": 1, "act": "open_link", "arg": "works.cyfr.prism:/oauth?state=x&code=y"}},
+    {"why": "the app's own scheme", "msg": {"t": "host", "id": 1, "act": "open_link", "arg": "run.cyfr.app:/oauth?state=x&code=y"}},
     {"why": "nothing to copy", "msg": {"t": "host", "id": 1, "act": "copy", "arg": ""}},
     {"why": "a text to copy with a zero in it", "msg": {"t": "host", "id": 1, "act": "copy", "arg": "a\u0000b"}},
     {"why": "markup to copy", "msg": {"t": "host", "id": 1, "act": "copy", "arg": {"html": "<b>"}}},

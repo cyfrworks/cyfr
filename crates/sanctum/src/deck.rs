@@ -1488,7 +1488,7 @@ fn is_confirmed(
     standings::may_be_signed(&rows, found.athanor, decl, asked)?;
     crate::handlers::may_be_entered(&rows, found.athanor, decl, asked)?;
     let broadening = broadening(&rows, now, found, decl, asked)?;
-    let at = (change.session, &*core.sessions);
+    let at = (change.session, now);
     let mut naming = crate::devices::confirming(&rows, found.person, at, decl, asked)?;
     naming.extend(crate::handlers::ended(
         &rows,

@@ -360,18 +360,13 @@ mod tests {
             page.spawn().unwrap()
         };
         let (mut stays, mut goes) = (starts(), starts());
+        let mut open = open_pages().unwrap();
+        open.sort_unstable();
         let mut both = [stays.id(), goes.id()];
         both.sort_unstable();
-        let until = Instant::now() + Duration::from_secs(10);
-        // Each goes by its name a moment after it began.
-        while {
-            let mut open = open_pages().unwrap_or_default();
-            open.sort_unstable();
-            open != both
-        } {
-            assert!(Instant::now() < until, "a page that runs is not found");
-        }
+        assert_eq!(open, both);
         drop(goes.stdin.take());
+        let until = Instant::now() + Duration::from_secs(10);
         while open_pages().unwrap() != [stays.id()] {
             assert!(Instant::now() < until, "one that ended is taken for a page");
         }

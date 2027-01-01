@@ -12,10 +12,10 @@
 <policyconfig>
   <vendor>CYFR</vendor>
   <vendor_url>https://cyfr.run</vendor_url>
-  <action id="@APP@.sign">
+  <action id="run.cyfr.app.sign">
     <description>Sign what the CYFR app shows</description>
     <message>To sign what CYFR shows you, confirm that it is you</message>
-    <icon_name>@APP@</icon_name>
+    <icon_name>run.cyfr.app</icon_name>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>

@@ -8,5 +8,5 @@ set -e
 
 if [ "$1" = configure ] && aa-enabled --quiet 2>/dev/null; then
   # The parser says itself what it cannot load, and the app what it then lacks.
-  apparmor_parser --replace --write-cache --skip-read-cache /etc/apparmor.d/@APP@ || true
+  apparmor_parser --replace --write-cache --skip-read-cache /etc/apparmor.d/run.cyfr.app || true
 fi

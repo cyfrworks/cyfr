@@ -24,19 +24,17 @@ mod presses;
 mod publish;
 mod refuse;
 mod seal;
-mod still;
 mod tie;
 mod zone;
 
 pub use clipboard::copy;
 pub use drawn::drawn;
 pub use ended::page_ends;
-pub use front::{front, stands_alone};
+pub use front::front;
 pub(crate) use later::calls_back;
 pub use presses::presses;
 pub use publish::{NO_LINKS, move_new};
 pub use refuse::{hold, refuse};
-pub use still::{Still, still};
 pub use tie::ends_with_this;
 pub use zone::came_from_elsewhere;
 

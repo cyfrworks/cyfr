@@ -51,7 +51,9 @@ fn told(item: &RawValue) -> Option<String> {
         } => Some(body),
         Happened::Turn { state, .. } if state == "stopped" => Some("Stopped.".to_owned()),
         Happened::Turn { state, why } if state == "failed" => {
-            Some(unanswered::told(why.as_deref()))
+            let says = why.as_deref().and_then(unanswered::says);
+            let failed = "Your Aqua could not answer.";
+            Some(says.map_or_else(|| failed.to_owned(), |says| format!("{failed} {says}")))
         }
         Happened::Message { .. } | Happened::Turn { .. } => None,
     }

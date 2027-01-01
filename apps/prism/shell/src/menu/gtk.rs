@@ -20,7 +20,7 @@ use prism_host::system::menu::{Choice, Offer};
 use tauri::menu::Submenu;
 use tauri::{AppHandle, Manager as _, Wry};
 
-use super::{UNDER_THE_NAME, chose, instead, pressed_for};
+use super::{UNDER_THE_NAME, chose, pressed_for};
 use crate::presses::Press;
 use crate::windows;
 
@@ -34,10 +34,11 @@ thread_local! {
 /// its person pressed for it. Where it does not come up, it is gone at once.
 pub fn opens(app: &AppHandle, offers: Vec<Offer>) {
     let its = app.clone();
-    let _ = app.run_on_main_thread(move || match pressed_for(&its) {
-        Some(press) if shows(&its, offers, &press).is_some() => {}
-        Some(_) => chose(&its, None),
-        None => chose(&its, instead(&its)),
+    let _ = app.run_on_main_thread(move || {
+        let comes = pressed_for(&its).and_then(|press| shows(&its, offers, &press));
+        if comes.is_none() {
+            chose(&its, None);
+        }
     });
 }
 

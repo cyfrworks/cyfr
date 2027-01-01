@@ -139,7 +139,7 @@ export async function wardrobe({ kernel }: Ground, page: Page, name: string, don
       };
       const swatch = (called: string | undefined, colour: string | undefined, says: string) => {
         const at = `${tone} ${called ?? ""}`;
-        const key = button(colour ? "" : "As drawn", () => keeps(toned(called), at), { class: colour ? "swatch" : "", ...(colour ? {} : { "aria-label": says }), title: says, "aria-pressed": String(one[tone] === called) });
+        const key = button(colour ? "" : "As drawn", () => keeps(toned(called), at), { class: colour ? "swatch" : "", "aria-label": says, title: says, "aria-pressed": String(one[tone] === called) });
         if (colour) key.style.setProperty("--swatch", colour);
         made.set(at, key);
         return key;
@@ -188,8 +188,7 @@ export async function wardrobe({ kernel }: Ground, page: Page, name: string, don
         const shown = choice.part ? partOf(parts, name, choice.with.worn?.find((it) => it.slot === open) ?? choice.part, choice.with) : choice.title === "None" ? undefined : faceOf(parts, name, true, choice.with);
         if (shown) one.replaceChildren(pictured(shown));
         else one.textContent = choice.title;
-        // One that is a picture is called by its title alone: a label besides would have it said twice.
-        if (!shown) one.setAttribute("aria-label", choice.title);
+        one.setAttribute("aria-label", choice.title);
         one.setAttribute("title", choice.title);
         return one;
       })),

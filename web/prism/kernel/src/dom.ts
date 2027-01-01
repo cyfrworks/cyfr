@@ -15,13 +15,13 @@ export function el<Tag extends keyof HTMLElementTagNameMap>(
   return made;
 }
 
-/** Keeps Tab inside `within`, going round its controls: from none of them to the first, and backwards to the last. */
+/** Keeps Tab inside `within`, going round its controls. */
 export function trapFocus(within: HTMLElement, controls: () => HTMLElement[]): void {
   within.addEventListener("keydown", (event) => {
     if (event.key !== "Tab") return;
     const held = controls();
     const at = held.indexOf(document.activeElement as HTMLElement);
     event.preventDefault();
-    held[(event.shiftKey ? Math.max(at, 0) + held.length - 1 : at + 1) % held.length]?.focus();
+    held[(at + (event.shiftKey ? held.length - 1 : 1)) % held.length]?.focus();
   });
 }

@@ -124,13 +124,7 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
         }
         "sanctum_athanors" | "sanctum_shared_threads" => raised(&mut row, "security_rev"),
         "sanctum_door" if row["kind"] == "invitation" => return None,
-        "sanctum_answers" => return None,
-        // It leads nowhere, and that is later than what it said before.
-        "sanctum_ways" => {
-            raised(&mut row, "at");
-            set(&mut row, "addresses", "[]");
-            set(&mut row, "link", "NULL");
-        }
+        "sanctum_answers" | "sanctum_ways" => return None,
         "sanctum_sessions" => set(&mut row, "ended", "1"),
         "sanctum_devices" => {
             // One that was let in waits to be let back in, and one that only

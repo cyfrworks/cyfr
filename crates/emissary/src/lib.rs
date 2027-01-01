@@ -32,7 +32,6 @@ mod telemetry;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 
-use std::collections::BTreeSet;
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -46,14 +45,14 @@ use prima::identity::grammar::Home as Address;
 use prima::link::{CONTROL_HOST, private_host};
 use prima::op::{Door, Reduces};
 use prima::task::{Canceller, Tasks, Token};
-use prima::{AcceptedIngress, Ingress, OpName, Refusal};
+use prima::{AcceptedIngress, Ingress, OpName};
 use sanctum::Sanctum;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::watch;
 
 pub use places::{Place, Places};
 pub use shell::{InvalidBundle, ShellBundle};
-use site::{ANOTHER_HOST, HOST_UNSAID, Reached, SCHEME_UNSAID};
+use site::Reached;
 pub use site::{Dials, Site};
 pub use socket::MAX_SYNC_FRAME_BYTES;
 
@@ -103,18 +102,6 @@ struct Home {
     /// without an answer, one for each name and scheme: the port of one is
     /// whoever asks to say.
     unsigned: watch::Sender<Vec<Address>>,
-    /// What the proxy in front left out of a request, so that it was answered
-    /// nothing.
-    unsaid: watch::Sender<BTreeSet<Unsaid>>,
-}
-
-/// What an operator's proxy has to pass on, and did not.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Unsaid {
-    /// The host that a browser asked for.
-    Host,
-    /// Whether it came by `http` or by `https`.
-    Scheme,
 }
 
 /// One connection, socket or chat, for as long as this is kept.
@@ -158,9 +145,8 @@ impl Home {
         });
     }
 
-    /// Where a request that came in by `ingress` was made to, and why it is
-    /// answered nothing where that is no name of this home's there or a proxy does
-    /// not say by which scheme. What comes through the link is for the
+    /// Where a request that came in by `ingress` was made to, or none when that
+    /// is not a name of this home there. What comes through the link is for the
     /// name the home has by its own key, and the link service's own channel,
     /// which `is_control`, for the one it calls any home by: it does not know
     /// this one's.
@@ -170,25 +156,16 @@ impl Home {
         is_control: bool,
         target: &Uri,
         headers: &HeaderMap,
-    ) -> Result<Reached, Refusal> {
+    ) -> Option<Reached> {
         let own = match ingress {
             Ingress::Tunnel if is_control => Some(CONTROL_HOST.to_owned()),
             Ingress::Tunnel => {
-                let home_key = self.sanctum.home_proof().home_key().await;
-                Some(private_host(&home_key.map_err(|_| ANOTHER_HOST)?))
+                let home_key = self.sanctum.home_proof().home_key().await.ok()?;
+                Some(private_host(&home_key))
             }
             Ingress::Loopback | Ingress::Proxy | Ingress::HomeSocket => None,
         };
-        let reached = self.site.reached(ingress, own.as_deref(), target, headers);
-        let unsaid = match &reached {
-            Err(why) if *why == HOST_UNSAID => Some(Unsaid::Host),
-            Err(why) if *why == SCHEME_UNSAID => Some(Unsaid::Scheme),
-            Ok(_) | Err(_) => None,
-        };
-        if let Some(unsaid) = unsaid {
-            self.unsaid.send_if_modified(|known| known.insert(unsaid));
-        }
-        reached
+        self.site.reached(ingress, own.as_deref(), target, headers)
     }
 
     fn closing(&self) -> Token {
@@ -228,7 +205,6 @@ impl Emissary {
             strangers: places::Strangers::of(of_a_peer),
             counts: telemetry::Counts::default(),
             unsigned: watch::Sender::default(),
-            unsaid: watch::Sender::default(),
         });
         let chat = Arc::new(chat::Gateway::new(home.clone(), bridges));
         Self { home, chat }
@@ -276,12 +252,6 @@ impl Emissary {
     /// stands in front of the home may be telling it another.
     pub fn unsigned(&self) -> watch::Receiver<Vec<Address>> {
         self.home.unsigned.subscribe()
-    }
-
-    /// What the proxy in front left out of whatever it brought since this opening
-    /// began, for which nobody was answered.
-    pub fn unsaid(&self) -> watch::Receiver<BTreeSet<Unsaid>> {
-        self.home.unsaid.subscribe()
     }
 
     /// Carries every paired chat, until the home takes nothing new. `cyfrd`

@@ -187,8 +187,6 @@ const ONE = "It lets in one person: whoever signs in with it first. Anyone who h
 const NOT_BACK = "Whoever was removed does not come back by it: press “Let back in” at their name, under People.";
 /** Whether `host` leads whoever opens it to their own computer: `localhost` and every name under it, that of a private link too, and the loopback addresses. */
 export const isOwn = (host: string): boolean => host === "localhost" || host.endsWith(".localhost") || /^127(\.\d+){3}$/.test(host) || host === "[::1]";
-/** A time, as its reader's clock has it. */
-export const timed = (at: unknown): string => new Date(Number(at)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 /** That, where an invitation is made or shown whose link leads there. */
 const LEADS_HOME = (): HTMLElement => el("p", { class: "warning" }, LOCAL);
 /** Where the link of an invitation opens that is no address of everybody's. */
@@ -699,50 +697,27 @@ export class Forms extends FormDialog {
     void this.ask("That device can’t open this CYFR anymore", "Is it lost, or in other hands? Then shut it out everywhere:", [el("ol", {}, ...steps.map((step) => el("li", {}, step)))], undefined, { next: accounts ? ["Open “Your devices”", () => this.home.devices()] : undefined });
   }
 
-  /** Has `over` happen once `ends` has come, where the page that stands there now does still, and gives what looks whether it has. It is looked at again and again, and as the window comes back: no clock of a page's goes on while the computer sleeps. */
-  #lasts(ends: number, over: () => void): () => boolean {
-    const form = this.open;
-    const done = new AbortController();
-    const looks = () => {
-      const is = Date.now() >= ends;
-      if (!is && this.open === form) return false;
-      clearInterval(every);
-      done.abort();
-      if (is && this.open === form) over();
-      return is;
-    };
-    const every = setInterval(looks, 1_000);
-    // A page that nobody closes holds nothing up by waiting.
-    (every as { unref?(): void }).unref?.();
-    for (const back of ["focus", "visibilitychange", "pageshow"]) addEventListener(back, looks, { signal: done.signal });
-    looks();
-    return looks;
-  }
-
-  /** The key that copies `text`, which its page shows this once, as what there is to do after that, unless it `isOver`. What was copied is said of the page it was pressed on: another that is open by then is told nothing of it. */
-  #copies(text: string, isOver = () => false): [label: string, go: () => void] {
+  /** The key that copies `text`, which its page shows this once, as what there is to do after that. What was copied is said of the page it was pressed on: another that is open by then is told nothing of it. */
+  #copies(text: string): [label: string, go: () => void] {
     return ["Copy", () => {
-      if (isOver()) return;
       const form = this.open;
       const says = (said: string) => void (form !== undefined && this.open === form && (this.status.textContent = said));
       void this.#host.copy(text).then((came) => says(!("refusal" in came) ? "Copied." : came.refusal.reason === NOT_COPIED ? `${came.refusal.message} Select it and copy it.` : came.refusal.message));
     }];
   }
 
-  /** Shows a link under `title`, whole and by itself, with what `says` of it and a key that copies it, unless it `isOver`. Every link a form gives is shown so. */
-  #link(title: string, sentence: string, link: string, says: readonly (HTMLElement | string)[], isOver?: () => boolean): Promise<Filled> {
-    return this.ask(title, sentence, [el("p", { class: "link" }, link), ...says.map((one) => (typeof one === "string" ? el("p", {}, one) : one))], undefined, { next: this.#copies(link, isOver) });
+  /** Shows a link under `title`, whole and by itself, with what `says` of it and a key that copies it. Every link a form gives is shown so. */
+  #link(title: string, sentence: string, link: string, says: readonly (HTMLElement | string)[]): Promise<Filled> {
+    return this.ask(title, sentence, [el("p", { class: "link" }, link), ...says.map((one) => (typeof one === "string" ? el("p", {}, one) : one))], undefined, { next: this.#copies(link) });
   }
 
-  /** Shows an invitation's link, once: with what limits it, for as long as it opens anything. Of the `links` the home has for it, it is the one that most people open: an address of everybody's, then the private link, then an address in its operator's own network. A home that has none is reached from its own computer alone. */
+  /** Shows an invitation's link, once: with what limits it. Of the `links` the home has for it, it is the one that most people open: an address of everybody's, then the private link, then an address in its operator's own network. A home that has none is reached from its own computer alone. */
   #invited(code: string, until: unknown, links: Record<string, unknown>): void {
     const { browser, app, network } = links;
     const [given, where] = browser ? [browser, []] : app ? [app, [BY_APP]] : network ? [network, [BY_NETWORK]] : [undefined, isOwn(new URL(this.home.origin).hostname) ? [LEADS_HOME()] : []];
     const link = String(given ?? `${this.home.origin}/invite#${code}`);
-    const ends = Number.isSafeInteger(until) ? (until as number) : undefined;
-    let isOver = () => false;
-    void this.#link("Send them this link", "It is shown once.", link, [ends === undefined ? ONE : `${ONE} It works until ${timed(ends)}.`, ...where], () => isOver());
-    if (ends !== undefined) isOver = this.#lasts(ends, () => void this.ask("This invitation has expired", "Its link lets nobody in any more.", [], undefined, { next: ["Invite someone", () => void this.invite()] }));
+    const day = Number.isSafeInteger(until) ? ` It works until ${new Date(until as number).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}.` : "";
+    void this.#link("Send them this link", "It is shown once.", link, [`${ONE}${day}`, ...where]);
   }
 
   /**
@@ -768,14 +743,18 @@ export class Forms extends FormDialog {
     }, {}, "guard");
     const stands = el("p", {}, `A new computer of ${whose ?? "yours"} can ask to come in by this link ${until}, or until one has come.`);
     const row = el("div", { class: "row" }, stands, closes);
-    void (whose === undefined
+    const shown = whose === undefined
       ? this.#link("Open this link on the new computer", "It opens in the CYFR app there.", app, [row, "You confirm it there with your passkey."])
-      : this.#link("Send them this link", "They open it in the CYFR app on their new computer.", app, [row, LETS_NOBODY_IN]));
-    // The page has the time: once that is up it says so by itself, and there is nothing left to call off.
-    if (ends !== undefined) this.#lasts(ends, () => {
+      : this.#link("Send them this link", "They open it in the CYFR app on their new computer.", app, [row, LETS_NOBODY_IN]);
+    if (ends === undefined) return;
+    // The page has the time: once that is up it says so by itself, and there is nothing left to call off. It is waited for no longer than the page stands.
+    const up = setTimeout(() => {
       stands.textContent = "The time you allowed for this is up.";
       closes.hidden = true;
-    });
+    }, Math.min(Math.max(0, ends - Date.now()), 2 ** 31 - 1));
+    // A page that nobody closes holds nothing up by waiting.
+    (up as { unref?(): void }).unref?.();
+    void shown.finally(() => clearTimeout(up));
   }
 
   /**

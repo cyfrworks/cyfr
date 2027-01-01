@@ -431,8 +431,7 @@ playwright_run() {
     --network host --shm-size=1g \
     --cap-drop ALL --security-opt no-new-privileges --security-opt "seccomp=$BROWSER_HOME/seccomp.json" \
     -u "$(id -u):$(id -g)" -e HOME=/tmp \
-    -v "$ROOT/tests:/tests:ro" -v "$ROOT/web/account:/tmp/web/account:ro" \
-    -v "$ROOT/contracts/vectors:/tmp/contracts/vectors:ro" -v "$OUT:/out" \
+    -v "$ROOT/tests:/tests:ro" -v "$ROOT/web/account:/tmp/web/account:ro" -v "$OUT:/out" \
     -v "$modules/node_modules:/node_modules:ro" \
     ${trust[@]+"${trust[@]}"} \
     "$PLAYWRIGHT_IMAGE" \
