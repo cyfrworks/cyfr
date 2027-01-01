@@ -1008,6 +1008,30 @@ async fn a_computer_keeps_its_place_as_an_older_key_of_it_is_removed() {
     }
 }
 
+/// Nor does it lose its place without a word of hers. A second key waited there while
+/// the first was let in still, and everything is replaced but for that one: it has
+/// the place as it comes, and with it that the computer was let in.
+#[tokio::test]
+async fn a_key_that_waited_beside_another_has_the_place_of_both() {
+    let home = home_with_a_device(true).await;
+    let newer = home.adds_device(alice(), "alice-recovery");
+    let come = home.greets_through(peer(1), &newer, None).await;
+    assert!(matches!(come, Ok(Greeted::Waits(_))));
+    let mut last = newer.clone();
+    for is_listed in [true, false] {
+        last.log = last.replaced(is_listed);
+        home.directory.serve(&last.identifier, last.log.clone());
+        let me = home.alice().await;
+        assert_eq!(home.reach(&peer(1)).await, Reach::Kept, "{is_listed}");
+        if is_listed {
+            is_out(home.greets_through(peer(1), &last, None).await, KEY_GONE);
+        }
+        let states = home.device_states(&me).await;
+        assert!(states.contains(&(kid_of(&newer), json!("key_gone"))));
+        assert!(states.contains(&(kid_of(&alice()), json!("removed"))));
+    }
+}
+
 /// It is the computer's whichever key comes by it: also one from before, which is out
 /// and is listed again. She sees it under that one then, and ends it there.
 #[tokio::test]
