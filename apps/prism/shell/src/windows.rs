@@ -6,6 +6,8 @@
 //! made with it and goes with it.
 
 use std::sync::Mutex;
+#[cfg(target_os = "macos")]
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use prism_host::commands::{DOCUMENT_START, MAIN, SYSTEM, document_of, is_embedded};
@@ -107,10 +109,10 @@ pub(crate) fn is_at(app: &AppHandle, label: &'static str) -> bool {
     keyboard(app) == Keyboard::In(label)
 }
 
-/// Its person presses to quit by the close of a window, wherever they are: a
-/// desktop's list of windows has that too. Answers whether that is held back.
-/// What says so comes before them by that press, and waits for them no more
-/// than they wait for it.
+/// Its person presses to quit by the close of a window, or in a Mac's Dock,
+/// wherever they are: a desktop's list of windows has that too. Answers whether
+/// that is held back. What says so comes before them by that press, and waits
+/// for them no more than they wait for it.
 fn is_kept(app: &AppHandle, shell: &Shell) -> bool {
     {
         let mut keyboard = held(&KEYBOARD);
@@ -125,6 +127,19 @@ fn is_kept(app: &AppHandle, shell: &Shell) -> bool {
         let _ = asking.set_focus();
     }
     is_kept
+}
+
+/// Has whoever quits in a Mac's Dock told first what goes with that, as whoever
+/// closes the window is.
+#[cfg(target_os = "macos")]
+pub(crate) fn hears_the_dock(app: &AppHandle) {
+    static APP: OnceLock<AppHandle> = OnceLock::new();
+    extern "C" fn ends() -> bool {
+        let app = APP.get().expect("it is asked once it is there");
+        !is_kept(app, &app.state::<Shell>())
+    }
+    let _ = APP.set(app.clone());
+    prism_platform::quits(ends);
 }
 
 /// The window of `label` says that it has the keyboard, or has it no more.

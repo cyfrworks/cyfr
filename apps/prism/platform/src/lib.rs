@@ -43,6 +43,8 @@ pub use system::notices;
 pub use system::page_ends;
 #[cfg(not(target_os = "linux"))]
 pub use system::presses;
+#[cfg(target_os = "macos")]
+pub use system::quits;
 pub use system::refuse;
 #[cfg(target_os = "linux")]
 pub use system::{Shown, session_ends, shown};
