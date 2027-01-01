@@ -111,7 +111,13 @@ fn what_was_signed_is_brought_over_the_next_channel() {
     assert_eq!(app.passkey(), json!({"opened": {}}));
     assert!(app.pages.is_empty(), "no page is opened by itself");
     app.hangs_up("carol", Close::TryAgain);
+    // It is brought, and the channel is cut before anything comes of it.
+    app.carol().is_mute = true;
     app.comes_back(&link_of(&signed(request.challenge)));
+    app.hangs_up("carol", Close::TryAgain);
+    assert!(app.keeps().contains(&("carol.example".to_owned(), false)));
+    app.carol().is_mute = false;
+    app.pass(10_000);
     assert!(app.keeps().contains(&("carol.example".to_owned(), true)));
 }
 

@@ -83,7 +83,7 @@ pub struct FakeHome {
     pub lists: bool,
     /// Whether whoever has it answer says what became of a ticket.
     pub is_slow: bool,
-    /// Whether it says nothing of what its device's person would sign.
+    /// Whether it says nothing of what its device's person signs.
     pub is_mute: bool,
     /// What the device called itself last.
     pub device_name: String,
@@ -409,7 +409,7 @@ impl FakeHome {
                 let outcome = Ok(self.called(&intent));
                 vec![FromHome::Answer { id, outcome }]
             }
-            FromDevice::LetIn if self.is_mute => Vec::new(),
+            FromDevice::LetIn | FromDevice::LetInAnswer(_) if self.is_mute => Vec::new(),
             FromDevice::LetIn => {
                 let request = Request {
                     audience: self.goes_by.clone(),
