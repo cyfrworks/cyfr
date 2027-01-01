@@ -170,6 +170,11 @@ fn what_lets_a_device_in_is_good_on_no_other_connection() {
         let asks = |by| Challenge::issue(binding.clone(), purpose(seen(by)), nonce, now);
         let held = asks(it.thief);
         assert!(!held.is_for(asked.home(), asked.came()));
+        // Nor is one that another home asks, though the device came so.
+        let mut others = binding.clone();
+        others.home = by_link(&it.vectors, "home_2");
+        let others = Challenge::issue(others, purpose(seen(it.alice)), nonce, now);
+        assert!(!others.is_for(asked.home(), asked.came()));
         // The thief asks the device as the CYFR would that it came to.
         let forged = asks(it.alice);
         assert!(forged.is_for(asked.home(), asked.came()));
