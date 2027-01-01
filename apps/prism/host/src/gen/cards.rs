@@ -39,7 +39,7 @@ pub enum Kind {
     Line,
     Ask,
     FreshConfirmation,
-    RestoreChecklist,
+    News,
 }
 
 impl Kind {
@@ -48,7 +48,7 @@ impl Kind {
             "line" => Self::Line,
             "ask" => Self::Ask,
             "fresh_confirmation" => Self::FreshConfirmation,
-            "restore_checklist" => Self::RestoreChecklist,
+            "news" => Self::News,
             _ => return None,
         })
     }
@@ -59,7 +59,7 @@ impl Kind {
             Self::Line => &[Verdict::AllowAlways, Verdict::AllowOnce, Verdict::Deny],
             Self::Ask => &[Verdict::AllowAlways, Verdict::AllowOnce, Verdict::Deny],
             Self::FreshConfirmation => &[Verdict::Cancel, Verdict::Sign],
-            Self::RestoreChecklist => &[Verdict::Dismiss],
+            Self::News => &[Verdict::Dismiss],
         }
     }
 }

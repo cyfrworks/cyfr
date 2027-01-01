@@ -21,8 +21,8 @@ import (
 
 // The teller's files without which nothing its home keeps is read again, as
 // crates/teller writes them (keyring.rs, floor.rs): the home's keys, and which
-// home it serves with the last opening of it and how often authority was taken
-// away in it.
+// home it serves with the last opening of it, how often authority was taken away
+// in it and which key answered for the home.
 const (
 	keyringFile = "keyring.json"
 	floorFile   = "floor"
@@ -63,10 +63,11 @@ var errNoKeyring = errors.New("is no keyring the teller reads, and nothing in it
 
 // checkKeyring refuses a text that is no keyring: the label of the master key
 // in use, the master keys by their labels, the one intake key and the one
-// before it by their names, and since when.
+// before it by their names, since when, and the key the home is known by, which
+// is left out until it was first asked for.
 func checkKeyring(text []byte, _ string) error {
 	stored, ok := members(text)
-	if !ok || !only(stored, "primary", "keys", "intake", "since", "previous") {
+	if !ok || !only(stored, "primary", "keys", "intake", "since", "previous", "home_key") {
 		return errNoKeyring
 	}
 	primary, ok := said(stored["primary"])
@@ -89,6 +90,11 @@ func checkKeyring(text []byte, _ string) error {
 	}
 	if previous, there := stored["previous"]; there && string(previous) != "null" && !isIntake(previous) {
 		return errNoKeyring
+	}
+	if home, there := stored["home_key"]; there && string(home) != "null" {
+		if _, ok := key32(home); !ok {
+			return errNoKeyring
+		}
 	}
 	return nil
 }
@@ -121,14 +127,20 @@ func isIntake(text json.RawMessage) bool {
 var homeIDPattern = regexp.MustCompile(`^[a-z2-7]{16}$`)
 
 // checkFloor refuses a text that is no floor, and the floor of another home
-// than home. How often authority was taken away is left out while it never was.
+// than home. How often authority was taken away is left out while it never was,
+// and the key that answers for the home until one was vouched for.
 func checkFloor(text []byte, home string) error {
 	served, ok := members(text)
-	if !ok || !only(served, "home", "generation", "authority_rev") {
+	if !ok || !only(served, "home", "generation", "authority_rev", "vouched") {
 		return errNoFloor
 	}
 	if reduced, there := served["authority_rev"]; there {
 		if _, err := strconv.ParseUint(string(reduced), 10, 64); err != nil {
+			return errNoFloor
+		}
+	}
+	if vouched, there := served["vouched"]; there && string(vouched) != "null" {
+		if _, ok := said(vouched); !ok {
 			return errNoFloor
 		}
 	}

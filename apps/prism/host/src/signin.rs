@@ -690,7 +690,7 @@ impl SignIn {
             Return::None { attempt } if is_open(attempt) => {
                 self.ends(Step::Failed(Failure::NotAnswered), now)
             }
-            Return::None { .. } | Return::Grant { .. } => Vec::new(),
+            Return::None { .. } | Return::LetIn(_) | Return::Grant { .. } => Vec::new(),
         }
     }
 

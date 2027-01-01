@@ -114,6 +114,7 @@ const STANDS: Duration = Duration::from_secs(3);
 fn place(home: &Home) -> Place {
     Place {
         home: home.clone(),
+        at: home.clone(),
         epoch: 1,
         face: HomeFace {
             name: "Alice".to_owned(),

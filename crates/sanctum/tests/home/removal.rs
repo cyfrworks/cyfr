@@ -12,6 +12,7 @@ use sanctum::Greeted;
 use sanctum::ops::system::AnsweredOnKind;
 use sanctum::ops::{DecisionHandlers, DecisionList, SystemCard};
 
+use super::door::comes_at;
 use super::sessions::{bob_and_device, device_of};
 use super::*;
 
@@ -38,10 +39,12 @@ impl Theft {
         let home = home();
         let browser = home.alice().await;
         let stolen = alice();
-        let there = home.lets_in_as(&browser, &stolen, STOLEN).await;
+        let there = home.lets_in_as(&stolen, STOLEN).await;
         let at_home = home.adds_device(alice(), "alice-recovery");
-        let here = home.lets_in_as(&browser, &at_home, AT_HOME).await;
+        let here = home.lets_in_as(&at_home, AT_HOME).await;
         let there_browser = home.alice().await;
+        // Nothing but what is asked below is among their cards.
+        home.has_read(&browser).await;
         Self {
             home,
             browser,
@@ -59,14 +62,13 @@ impl Theft {
 }
 
 impl Home {
-    async fn lets_in_as(&self, me: &Caller, account: &Account, name: &str) -> Caller {
+    pub(super) async fn lets_in_as(&self, account: &Account, name: &str) -> Caller {
         let greeted = self.says_hello_as(account, name).await.unwrap();
-        let Greeted::Waits(waits) = greeted else {
+        let Greeted::Waits(mut waits) = greeted else {
             panic!("nobody was asked");
         };
-        answer(self.settles(me, account, "admit").await);
-        let settled = self.sanctum.devices().settled(&waits).await;
-        device_of(&settled.unwrap().expect("it was let in"))
+        self.confirms(&waits, account).await.unwrap();
+        device_of(&self.came_in(&mut waits).await)
     }
 
     async fn reads_card(&self, caller: &Caller, card: CardId) -> Outcome {
@@ -273,9 +275,12 @@ async fn another_place_is_signed_out_under_a_signature() {
     }
     assert_eq!(home.waiting(&it.browser).await, []);
 
+    let by_link = comes_at(home, &it.stolen, &testing::linked(), None).await;
     let since = prima::words::time(home.clock.now().0);
     for (other, place) in [
         (&theirs, format!("\u{201c}{STOLEN}\u{201d} at {ORIGIN}")),
+        // The name that the home has by its link says nothing to anybody.
+        (&by_link, "A browser by the private link".to_owned()),
         (&it.there_browser, format!("A browser at {ORIGIN}")),
     ] {
         let args = named(id(other));
@@ -358,18 +363,20 @@ async fn everywhere_else_is_signed_out_by_one_signature() {
 async fn a_card_that_was_called_off_says_where_and_what_is_so_still() {
     let it = Theft::new().await;
     let home = &it.home;
-    home.removes_device(&it.browser, &it.stolen).await;
     home.stores(&it.browser, a_key("Telegram bot", "chat", BOT, 1))
         .await;
     let (_, code) = home.pairs(&it.browser).await;
     let chat = home.redeems(&code).await.unwrap();
-    let still = format!("\u{201c}{STOLEN}\u{201d} is still not let in here.");
+    let stores = async || {
+        let args = raw(a_key("A", "api_key", OTHER, 1));
+        asked(home.put(&it.browser, args).await)
+    };
     for (by, kind, name) in [
         (&it.here, AnsweredOnKind::Device, AT_HOME),
         (&it.there_browser, AnsweredOnKind::Browser, ORIGIN),
         (&chat, AnsweredOnKind::Chat, "Telegram"),
     ] {
-        let card = asked(home.asks_return(&it.browser, raw(it.named())).await);
+        let card = stores().await;
         let open = home.card(&it.browser, card).await;
         assert_eq!((&open.answered_on, &open.undone), (&None, &None));
         answer(home.says(by, card, "cancel").await);
@@ -382,17 +389,16 @@ async fn a_card_that_was_called_off_says_where_and_what_is_so_still() {
         let on = over.answered_on.as_ref().unwrap();
         assert_eq!(on.kind, kind);
         assert!(on.name.starts_with(name), "{}", on.name);
-        assert_eq!(over.undone.as_deref(), Some(&*still));
+        assert_eq!(over.undone.as_deref(), Some("Nothing was changed."));
     }
 
     // One that was signed for says where, and nothing that is so still.
-    let card = asked(home.asks_return(&it.browser, raw(it.named())).await);
+    let card = stores().await;
     answer(home.signs_by_device(&it.here, &it.at_home, card).await);
     let told = home.told_of(&it.browser, card).await;
     let over = told.last().unwrap();
     assert_eq!(over.answered_on.as_ref().unwrap().name, AT_HOME);
     assert_eq!(over.undone, None);
-    answer(home.asks_return(&it.browser, with(card, it.named())).await);
 
     // Nobody answered this one in time, and of most there is nothing more to
     // say than that.
@@ -463,6 +469,8 @@ async fn nobody_else_is_told_of_a_removal_that_waits() {
     let home = &it.home;
     let theirs = home.unlocks(&it.there, &it.stolen).await.caller;
     let others = [&theirs, &it.there_browser, &it.browser];
+    // That their own computer was let in is told to the others, and was put away.
+    let began = places_of(home, &it.browser).await.pop().unwrap();
     // Something that everyone is told stands before each of what is done here,
     // and after it.
     let count = Cell::new(0);
@@ -489,7 +497,8 @@ async fn nobody_else_is_told_of_a_removal_that_waits() {
             let all = reads_decisions(home, other).await;
             let is_common = all[since..].iter().all(|it| it.0 % APART == 0);
             assert!(is_common, "{all:?}");
-            let places = places_of(home, other).await;
+            let mut places = places_of(home, other).await;
+            places.retain(|place| *place > began);
             assert_eq!(apart(&places), BTreeSet::from([APART]), "{places:?}");
             read.push(common(&all[since..]));
         }
@@ -703,164 +712,87 @@ async fn a_removal_says_which_browsers_stay_signed_in() {
     }
     let (home, stolen) = (super::home(), alice());
     let alone = home.alice().await;
-    drop(home.lets_in_as(&alone, &stolen, STOLEN).await);
+    drop(home.lets_in_as(&stolen, STOLEN).await);
     let named = raw(json!({ "device": stolen.device_kid() }));
     let card = asked(home.asks_removal(&alone, named).await);
     assert_eq!(fact_of(&home, &alone, card, "Stays signed in").await, None);
 }
 
-/// The card that removes a device, or lets one back in, begins with the code by
-/// which its person has just compared it, and has the whole key under that.
+/// The card that removes a device begins with the code by which its person finds
+/// it, and has the whole key under that.
 #[tokio::test]
 async fn a_card_of_a_device_begins_with_its_code() {
     let it = Theft::new().await;
     let home = &it.home;
-    let says = async |card: CardId| {
-        let facts = home.card(&it.browser, card).await.facts;
-        answer(home.says(&it.browser, card, "cancel").await);
-        let at = facts.iter().position(|it| it.label == "Code").unwrap();
-        let of = |nth: usize| (facts[nth].label.clone(), facts[nth].value.clone());
-        assert!(facts[..at].iter().all(|it| it.label == "In"), "{facts:?}");
-        [of(at), of(at + 1)]
-    };
+    let card = asked(home.asks_removal(&it.browser, raw(it.named())).await);
+    let facts = home.card(&it.browser, card).await.facts;
+    let at = facts.iter().position(|it| it.label == "Code").unwrap();
+    assert!(facts[..at].iter().all(|it| it.label == "In"), "{facts:?}");
+    let of = |nth: usize| (facts[nth].label.clone(), facts[nth].value.clone());
     let kid = it.stolen.device_kid();
     let named = |label: &str, value: String| (label.to_owned(), value);
     let expected = [
         named("Code", prima::device::shown_code(&kid)),
         named("Device", kid.to_string()),
     ];
-    let card = asked(home.asks_removal(&it.browser, raw(it.named())).await);
-    assert_eq!(says(card).await, expected);
-    home.removes_device(&it.browser, &it.stolen).await;
-    let card = asked(home.asks_return(&it.browser, raw(it.named())).await);
-    assert_eq!(says(card).await, expected);
+    assert_eq!([of(at), of(at + 1)], expected);
 }
 
-/// Whoever is asked to let a device back in is told when it was removed, and
-/// where: it may be the one that was, which asks.
-#[tokio::test]
-async fn whoever_lets_a_device_back_in_is_told_when_and_where_it_was_removed() {
-    let it = Theft::new().await;
-    let home = &it.home;
-    home.removes_device(&it.here, &it.stolen).await;
-    for (more, since) in [
-        (0, "less than a minute"),
-        (1, "1 minute"),
-        (1, "2 minutes"),
-        (58, "1 hour"),
-        (60, "2 hours"),
-        (22 * 60, "1 day"),
-    ] {
-        home.clock.advance_ms(more * MINUTE_MS);
-        let card = asked(home.asks_return(&it.there_browser, raw(it.named())).await);
-        let said = fact_of(home, &it.browser, card, "Removed").await.unwrap();
-        let on = format!("on \u{201c}{AT_HOME}\u{201d}");
-        assert_eq!(
-            said,
-            format!("You removed it {on}, {since} before this was asked.")
-        );
-        answer(home.says(&it.browser, card, "cancel").await);
+/// What a device is told that says hello and is not let in.
+async fn told(home: &Home, account: &Account) -> String {
+    match home.says_hello_as(account, "any name").await {
+        Ok(Greeted::Waits(waits)) => waits.message,
+        Ok(Greeted::LetIn(_)) => panic!("it is let in"),
+        Err(why) => {
+            assert_eq!(why.reason.as_str(), "device_not_let_in");
+            why.message.into_owned()
+        }
     }
 }
 
-/// The words of the refusal a device is told that says hello.
-async fn turned_away(home: &Home, account: &Account) -> String {
-    let refused = home.says_hello_as(account, "any name").await;
-    let why = refused.map(drop).unwrap_err();
-    assert_eq!(why.reason.as_str(), "device_not_let_in");
-    why.message.into_owned()
-}
-
 /// Whoever comes with the key of a device that was shut out is told by what that
-/// was, and how it comes back. Nobody else is.
+/// was, and what lets it back in. Nobody else is.
 #[tokio::test]
 async fn a_device_that_was_shut_out_is_told_why_and_how_it_comes_back() {
     let it = Theft::new().await;
     let home = &it.home;
-    let back =
-        "Open Security in a browser or on another device, and press \u{201c}Let back in\u{201d}.";
-    let nothing = turned_away(home, &bob_and_device()).await;
+    let back = "Confirm with your passkey, on this device, to let it back in.";
+    let nothing = told(home, &bob_and_device()).await;
     assert_eq!(nothing, "This CYFR does not let this device in.");
 
     // Removed, by whoever was quicker: at the other computer, and in a browser.
     home.removes_device(&it.here, &it.stolen).await;
-    let told = turned_away(home, &it.stolen).await;
-    let on = format!("This device was removed here, on \u{201c}{AT_HOME}\u{201d}.");
-    assert!(told.starts_with(&on) && told.ends_with(back), "{told}");
+    let on = format!("This device was removed here, on \u{201c}{AT_HOME}\u{201d}. {back}");
+    assert_eq!(told(home, &it.stolen).await, on);
     home.removes_device(&it.browser, &it.at_home).await;
-    let told = turned_away(home, &it.at_home).await;
-    let on = format!("This device was removed here, in a browser at {ORIGIN}.");
-    assert!(told.starts_with(&on), "{told}");
+    let on = format!("This device was removed here, in a browser at {ORIGIN}. {back}");
+    assert_eq!(told(home, &it.at_home).await, on);
+    // In the app on a computer, which is that computer, whichever way it came.
+    let there = home.lets_in_as(&it.at_home, AT_HOME).await;
+    let app = home.unlocks(&there, &it.at_home).await.caller;
+    home.lets_in_as(&it.stolen, STOLEN).await;
+    home.removes_device(&app, &it.stolen).await;
+    let on = format!("This device was removed here, on \u{201c}{AT_HOME}\u{201d}. {back}");
+    assert_eq!(told(home, &it.stolen).await, on);
+    home.removes_device(&it.browser, &it.at_home).await;
     // Let back in it is told nothing of that any more.
-    home.readmits_device(&it.browser, &it.at_home).await;
+    drop(home.lets_device_in(&it.at_home).await);
     let greeted = home.says_hello_as(&it.at_home, AT_HOME).await.unwrap();
     assert!(matches!(greeted, Greeted::LetIn(_)));
-
-    // One that the stolen computer had let in goes with it, once that is taken
-    // from the account, and is told that.
-    home.readmits_device(&it.browser, &it.stolen).await;
-    home.removes_device(&it.browser, &it.at_home).await;
-    let greeted = home.says_hello_as(&it.stolen, STOLEN).await.unwrap();
-    let Greeted::LetIn(there) = greeted else {
-        panic!("it is let in");
-    };
-    home.readmits_device(&device_of(&there), &it.at_home).await;
-    let mut gone = it.stolen.clone();
-    gone.log = home.directory.log_of(&gone.identifier);
-    let without = gone.without_its_device("alice-recovery");
-    home.directory.serve(&gone.identifier, without);
-    let told = turned_away(home, &it.at_home).await;
-    let with = format!(
-        "\u{201c}{STOLEN}\u{201d} let this device in, and its key is gone from your account."
-    );
-    assert!(told.starts_with(&with) && told.ends_with(back), "{told}");
 }
 
-/// Of a device that it does not know why it is out, the home says how it comes
-/// back all the same.
+/// Of a device that it does not know why it is out, the home says what lets it
+/// back in all the same.
 #[tokio::test]
 async fn a_device_that_is_out_for_no_known_reason_is_told_how_it_comes_back() {
     let home = home_in_a_file();
     let (me, alice) = (home.alice().await, alice());
-    home.lets_device_in(&me, &alice).await;
+    home.lets_device_in(&alice).await;
     home.removes_device(&me, &alice).await;
     let (folder, _) = home.file.as_ref().unwrap();
     arca::testkit::by_hand(&folder.0, "UPDATE sanctum_devices SET ended_by = NULL");
-    let told = turned_away(&home, &alice).await;
     assert_eq!(
-        told,
-        "This device is let in here no more. Open Security in a browser or on another device, and press \u{201c}Let back in\u{201d}."
-    );
-}
-
-/// The card says which devices the one that is to go had let in, since they stay,
-/// however many somebody let in to have it say more than it has room for.
-#[tokio::test]
-async fn a_removal_names_what_the_device_had_let_in() {
-    let it = Theft::new().await;
-    let home = &it.home;
-    let says = async || {
-        let card = asked(home.asks_removal(&it.browser, raw(it.named())).await);
-        let shown = home.card(&it.browser, card).await;
-        answer(home.says(&it.browser, card, "cancel").await);
-        let said = shown
-            .facts
-            .into_iter()
-            .find(|it| it.label == "Let in from it");
-        said.map(|it| it.value)
-    };
-    assert_eq!(says().await, None);
-    let mut names = Vec::new();
-    for nth in 0..7 {
-        let name = format!("theirs {nth}");
-        let other = home.adds_device(alice(), "alice-recovery");
-        home.lets_in_as(&it.there, &other, &name).await;
-        names.push(name);
-    }
-    let said = says().await.unwrap();
-    assert!(said.ends_with(" and 2 more. They stay let in. Remove what is not yours too."));
-    assert_eq!(
-        names.iter().filter(|name| said.contains(&**name)).count(),
-        5
+        told(&home, &alice).await,
+        "This device is let in here no more. Confirm with your passkey, on this device, to let it back in."
     );
 }

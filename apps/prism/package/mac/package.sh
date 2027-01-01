@@ -3,7 +3,8 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # Makes the disk image a person installs CYFR from on a Mac, of the app that
-# `tauri.sh build --bundles app --no-sign` made, with cyfr-dial in it:
+# `tauri.sh build --bundles app --no-sign --config ../package/mac/links.json` made,
+# with cyfr-dial in it:
 #   apps/prism/package/mac/package.sh CYFR.app.tar IMAGE.dmg
 #
 # Beside IMAGE.dmg it writes IMAGE.app.tar.gz, the same app as an update has it.

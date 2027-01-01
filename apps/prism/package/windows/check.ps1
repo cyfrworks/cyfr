@@ -53,7 +53,7 @@ $written = Join-Path $data "written"
 # And what the app itself writes as it starts: which release it is.
 $keeps = Join-Path $data "kept.json"
 $entry = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CYFR"
-$scheme = "HKCU:\Software\Classes\run.cyfr.app"
+$schemes = "run.cyfr.app", "cyfr" | ForEach-Object { "HKCU:\Software\Classes\$_" }
 $shortcuts = @("Programs", "DesktopDirectory" | ForEach-Object { Join-Path ([Environment]::GetFolderPath($_)) "CYFR.lnk" })
 
 function Signed($file) {
@@ -100,7 +100,7 @@ function Installed($version) {
     $leads = "$($item.GetLink.Path) as $($item.ExtendedProperty("System.AppUserModel.ID"))"
     if ($leads -ne "$app as run.cyfr.app") { throw "$one leads to $leads" }
   }
-  foreach ($one in $entry, $scheme) {
+  foreach ($one in @($entry) + $schemes) {
     $everybody = $one.Replace("HKCU:", "HKLM:")
     if (Test-Path $everybody) { throw "$everybody is everybody's" }
   }
@@ -240,7 +240,7 @@ if ($has) { throw "this Windows has WebView2: $has" }
 function Without($how, $arguments, [scriptblock]$meanwhile) {
   $code = Run $Installer $arguments $meanwhile
   if ($code -ne 3) { throw "${how}: the installer ended with $code" }
-  foreach ($one in @($folder, $entry, $scheme) + $shortcuts) { if (Test-Path $one) { throw "${how}: there is $one" } }
+  foreach ($one in @($folder, $entry) + $schemes + $shortcuts) { if (Test-Path $one) { throw "${how}: there is $one" } }
 }
 $first, $missing, $waits = "Welcome to CYFR Setup", "CYFR needs Microsoft Edge WebView2", "then press Retry"
 Without "silent" "/S"
@@ -324,8 +324,10 @@ if ($text -match "[A-Z]:\\(a|Users)\\[ -~]{0,60}") { throw "the app names a path
 if (-not $text.Contains((Get-Content -LiteralPath $Trusts -Raw).Trim())) { throw "the app trusts another key for its updates" }
 $says = (Get-Item -LiteralPath $app).VersionInfo.ProductVersion
 if ($says -ne $Version) { throw "the app says it is $says" }
-$command = (Get-Item "$scheme\shell\open\command").GetValue("")
-if ($command -ne "`"$app`" `"%1`"") { throw "a link is opened by $command" }
+foreach ($scheme in $schemes) {
+  $command = (Get-Item "$scheme\shell\open\command").GetValue("")
+  if ($command -ne "`"$app`" `"%1`"") { throw "a link is opened by $command" }
+}
 
 "takes away nothing of what is installed before it asks for WebView2, without pages too"
 $code = Run $Installer "/P" { param($run) Presses $run $missing 2 }

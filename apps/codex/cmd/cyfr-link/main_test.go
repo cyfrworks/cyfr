@@ -17,7 +17,7 @@ import (
 // goodEnv is an environment ConfigFromEnv takes.
 func goodEnv(t *testing.T) map[string]string {
 	t.Helper()
-	keyText, _, err := link.Mint()
+	keyText, err := link.Mint()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -231,6 +231,11 @@ pub enum FromSystem {
         token: String,
         id: u64,
     },
+    /// Its person sets a card aside that tells of a device of theirs, to have
+    /// that removed.
+    Removes {
+        token: String,
+    },
     /// Whether something is typed that goes with what is presented, of which
     /// its person was not told. It is answered by nothing.
     Typed {
@@ -258,6 +263,7 @@ impl FromSystem {
             | Self::Copy { .. }
             | Self::Visit { .. }
             | Self::SignOut { .. }
+            | Self::Removes { .. }
             | Self::Typed { .. } => Command::SystemCall,
         }
     }
@@ -268,7 +274,8 @@ impl FromSystem {
             Self::Verdict { .. }
             | Self::Submit { .. }
             | Self::Answer { .. }
-            | Self::Closed { .. } => true,
+            | Self::Closed { .. }
+            | Self::Removes { .. } => true,
             Self::Call { .. }
             | Self::Copy { .. }
             | Self::Visit { .. }
@@ -284,6 +291,7 @@ impl FromSystem {
             | Self::Submit { token, .. }
             | Self::Answer { token, .. }
             | Self::Closed { token }
+            | Self::Removes { token }
             | Self::Call { token, .. }
             | Self::Copy { token, .. }
             | Self::Visit { token, .. }
@@ -310,7 +318,7 @@ impl FromSystem {
             "verdict" => &["t", "token", "verdict"],
             "submit" => &["t", "token", "submit"],
             "answer" => &["t", "token", "yes"],
-            "closed" => &["t", "token"],
+            "closed" | "removes" => &["t", "token"],
             "visit" | "sign_out" => &["t", "token", "id"],
             "call" => &["t", "token", "id", "op", "args"],
             "copy" => &["t", "token", "id", "text"],
@@ -352,6 +360,7 @@ impl FromSystem {
             },
             "visit" => Self::Visit { token, id: id()? },
             "sign_out" => Self::SignOut { token, id: id()? },
+            "removes" => Self::Removes { token },
             "typed" => Self::Typed {
                 token,
                 is: fields.need("is", Value::as_bool)?,
@@ -396,6 +405,7 @@ mod tests {
             account: None,
             adds: false,
             adding: None,
+            offered: None,
         };
         let told = [
             ToSystem::Page {

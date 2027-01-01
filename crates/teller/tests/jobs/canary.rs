@@ -21,7 +21,7 @@ use prima::teller::{
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-use crate::support::{Authority, Reads, binding_of, opening, send_job};
+use crate::support::{Authority, Reads, binding_of, home, opening, send_job};
 use crate::{Rig, Upstream, request, run, upstream, with};
 
 const HOST: &str = "canary.example.com";
@@ -385,6 +385,19 @@ fn no_secret_leaves_by_any_job() {
         drop(verify);
         jobs.insert("verify");
 
+        // Vouched for, by a key that nobody is given either.
+        let vouched = Job::Vouch {
+            generation: opening(1),
+            home: home(),
+            key: b64::encode_url(&[7; 32]),
+        };
+        let answer = rig.ask(vouched).await;
+        assert!(matches!(answer, Answer::Vouched { .. }), "{answer:?}");
+        let keyring = std::fs::read(rig.scratch.path().join("keyring.json")).unwrap();
+        let keyring: serde_json::Value = serde_json::from_slice(&keyring).unwrap();
+        secrets.push(keyring["home_key"].as_str().unwrap().to_owned());
+        jobs.insert("vouch");
+
         // Said over a socket, and said back.
         let mut binding = (*bot.binding).clone();
         binding.placement = Some(Placement::declared(
@@ -424,12 +437,12 @@ fn no_secret_leaves_by_any_job() {
         assert_eq!(jobs, every, "every kind of job there is");
 
         // No upstream was sent the tokens a provider granted, the signing
-        // secret, or either field of the bundle.
+        // secret, either field of the bundle, or the home's own key.
         let seen = seen.lock().unwrap();
         let sent = secrets.iter().filter(|secret| holds(&seen, secret)).count();
         assert_eq!(
             sent,
-            secrets.len() - tokens.len() - 3,
+            secrets.len() - tokens.len() - 4,
             "the search finds what is there"
         );
         let logged = teller::testkit::logged();
