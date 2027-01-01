@@ -1530,12 +1530,13 @@ jobs:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
 
   # The app is built here as a checkout builds it: a home's image and Locus's
-  # programs are a release's, where it is one that is proved.
+  # programs are a release's, where it is one that is proved. It is packed on the
+  # oldest Ubuntu that it is for, as a release's is (desktop.yml).
   desktop:
     name: The desktop app, whole
     needs: [home-image, locus-bins, prism-native-documents]
     if: contains(format(' {0} ', inputs.suites), ' desktop ')
-    runs-on: ${{ inputs.runner }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - *checkout
