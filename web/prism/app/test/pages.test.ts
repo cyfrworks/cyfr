@@ -3453,6 +3453,21 @@ test("what stands in the way of a step is said at that step, and one that cannot
   view.end?.();
 });
 
+test("an install that was not done offers what helps, by why it was not and not by the program's words", async () => {
+  for (const [why, word, next] of [["failed", "Install failed", "Install again"], ["signed_out", "Needs sign-in", "Sign in"], ["unsupported", "Install failed", undefined]] as const) {
+    const { made, kernel, view } = await standing([knownOne()], stood({ is: "outdated", updates: true, version: "1.0.0" }));
+    kernel.answers["program.install"] = { not_done: { program: "claude-code", why, version: "1.0.0", says: "please log in" } };
+    rowOf(made, "Claude Code").button("Update").click();
+    await turnsOf();
+    windowOn(made).close();
+    await turnsOf();
+    const [said, button, says] = standsIn(made, "Claude Code");
+    assert.deepEqual([said, button], [word, next], why);
+    assert.match(says ?? "", /It said: “please log in”$/);
+    view.end?.();
+  }
+});
+
 test("a program whose models are free is ready without a sign-in, and its window says so", async () => {
   const { made, kernel, held, sets, press, view } = await setting();
   kernel.answers["program.install"] = ({ program }: Json) => ((held.is = { is: "available", version: "2.6.6", account: { is: "unknown" } }), { done: { program, did: "installed" } });

@@ -51,6 +51,8 @@ export interface Standing {
   why?: string | undefined;
   /** It can be brought up to date from here. */
   updates?: boolean;
+  /** Nothing is installed or brought up to date from here: its person does that at its terminal. */
+  isByHand?: boolean;
 }
 
 const NOT_DONE: Record<Extract<ProgramInstallAnswer, { not_done: unknown }>["not_done"]["why"], string> = {
@@ -58,6 +60,7 @@ const NOT_DONE: Record<Extract<ProgramInstallAnswer, { not_done: unknown }>["not
   signed_out: "Sign in to it first, then try again.",
   unsupported: "It can’t be installed or updated from here. Do it in its terminal, following its maker’s instructions.",
 };
+const BY_HAND = { why: NOT_DONE.unsupported, isByHand: true };
 /** What a program said, between marks as its own. */
 const itSaid = (says: string) => says && `It said: ${quoted(says, says.length)}`;
 const ALL = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).join(" ");
@@ -192,12 +195,13 @@ export class Standings {
     this.#going.set(name, "installing");
     this.isAway = false;
     this.#tells();
-    const failed = (why: string, version?: string) => ({ state: "install_failed", why, version }) as const;
+    const failed = (why: string, of: Partial<Standing> = {}): Standing => ({ state: "install_failed", why, ...of });
     const is = await this.#kernel.call("program.install", { program: name, seen: revision }).then(
       (answer): Standing | undefined => {
         if ("done" in answer) return undefined;
         const { why, says, version } = answer.not_done;
-        return failed(ALL(NOT_DONE[why], itSaid(says)), version);
+        // What helps is offered then: its sign-in, and nothing where it is its person's to do.
+        return failed(ALL(NOT_DONE[why], itSaid(says)), { version, isByHand: why === "unsupported", ...(why === "signed_out" && { state: "signed_out" }) });
       },
       // Where nobody knows what came of it, the program does, and the home where another goes on.
       (error) => (!this.#isNowhere(error) && error instanceof Refused && error.refusal.class !== "uncertain" && error.refusal.reason !== GOES_ON ? failed(why(error, "")) : undefined),
@@ -295,11 +299,11 @@ function standing({ is, version, account, installs, updates }: Extract<ProgramSt
     case "installing":
       return { ...of, state: "installing" };
     case "missing":
-      return { ...of, state: "missing", why: installs ? undefined : NOT_DONE.unsupported };
+      return { ...of, state: "missing", ...(!installs && BY_HAND) };
     case "blocked":
       return { ...of, state: "blocked", why: "Empty its folder, then install it again." };
     case "outdated":
-      return { ...of, state: "outdated", why: updates ? undefined : NOT_DONE.unsupported };
+      return { ...of, state: "outdated", ...(!updates && BY_HAND) };
     case "unknown":
       return { ...of, state: "unversioned" };
     case "available":
@@ -330,11 +334,11 @@ export function stepOf(standing: Standing, program: Pick<Program, "command">, is
   const next = (step: Step, says = STEPS[step]) => ({ step, says });
   switch (standing.state) {
     case "missing":
-      return standing.why ? undefined : next("install");
+      return standing.isByHand ? undefined : next("install");
     case "install_failed":
-      return next("install", "Install again");
+      return standing.isByHand ? undefined : next("install", "Install again");
     case "outdated":
-      return standing.why ? undefined : next("update");
+      return standing.isByHand ? undefined : next("update");
     case "signed_out":
       return next("sign_in");
     case "unknown":

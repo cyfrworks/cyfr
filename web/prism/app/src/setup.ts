@@ -226,7 +226,7 @@ export function setsUp(ground: Ground, page: Page, of: Sets, { begins, changed, 
     // Nobody signs for what could not run, or presses for it.
     const nowhere = standings.isAway ? "This CYFR can’t run programs right now. Try again in a few minutes." : "";
     const canInstall = !program || ["asking", "installing", "missing", "install_failed", "outdated"].includes(state ?? "");
-    first.draws(isThere ? "done" : "now", word, isThere ? "" : trouble || nowhere || (is?.why ?? ""), isThere ? undefined : asksAgain || standings.isAway ? again : canInstall && !(state === "missing" && is?.why) ? install : undefined);
+    first.draws(isThere ? "done" : "now", word, isThere ? "" : trouble || nowhere || (is?.why ?? ""), isThere ? undefined : asksAgain || standings.isAway ? again : canInstall && !is?.isByHand ? install : undefined);
 
     sign.disabled = doing === "opening";
     sign.textContent = doing === "opening" ? "Opening…" : "Sign in";
