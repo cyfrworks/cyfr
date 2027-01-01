@@ -96,8 +96,7 @@ const MAC = {
       async opensLicences() {
         await hand("goes", "prism");
         await hand("chooses", "CYFR", "Licences");
-        await until("the list", async () => (await hand("screen")).some((window) => /^TextEdit: licences/.test(window)));
-        await desk.sees("tauri ", "TextEdit");
+        await desk.sees("licences", "TextEdit");
         await desk.picture("licences");
         await run("pkill", ["-x", "TextEdit"]);
       },

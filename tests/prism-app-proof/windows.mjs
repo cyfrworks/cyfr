@@ -107,8 +107,7 @@ const WINDOWS = {
       async opensLicences() {
         await desk.presses("menu item", "CYFR");
         await desk.presses("menu item", "Licences");
-        await until("the list", async () => (await desk.windows()).some((window) => /^notepad: .*licences/i.test(window)));
-        await wait(1000);
+        await desk.sees("licences.txt", "notepad");
         await desk.picture("licences");
         await run("taskkill", ["/f", "/im", "notepad.exe"]);
       },
