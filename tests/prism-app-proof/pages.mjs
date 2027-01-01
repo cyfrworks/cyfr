@@ -120,9 +120,9 @@ export function pages(desk) {
     },
 
     looksAtSettings: () => presses("Settings"),
-    /** Fills in the form for the credential `name`, and sends it. */
-    async asksToStore(name, secret) {
-      await presses("Add a credential");
+    /** Fills in the form for the credential `name`, and sends it. What leads there is called `by`. */
+    async asksToStore(name, secret, by = "Add a credential") {
+      await presses(by);
       await desk.types("entry", "Name", name);
       await desk.types("password text", "Secret", secret);
       await desk.types("entry", "Hosts it may be sent to", "api.openai.com");
