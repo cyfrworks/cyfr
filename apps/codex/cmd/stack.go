@@ -57,7 +57,7 @@ const (
 // do then.
 const (
 	restoreTakesAway = "its next start signs everyone out and takes away every device, share, answer given for good and paired chat the snapshot holds"
-	restoreNext      = "Once CYFR runs, everyone signs in again. Their pages say what there is to set up anew, and an administrator's lists who is admitted: someone removed since the snapshot is admitted again until removed anew."
+	restoreNext      = "Once CYFR runs, everyone signs in again. While it cannot reach the account service, nobody can from another computer. Their pages say what there is to set up anew, and an administrator's lists who is admitted: someone removed since the snapshot is admitted again until removed anew."
 )
 
 // raisedMessage is the last line cyfrd ended with in streams, "cyfrd: " and

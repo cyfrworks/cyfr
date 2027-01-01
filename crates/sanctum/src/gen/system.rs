@@ -668,7 +668,7 @@ pub mod system {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
-        pub device: Option<String>,
+        pub device: Option<NewsDevice>,
         pub facts: Vec<Fact>,
         pub kind: CardKind,
         #[serde(
@@ -747,7 +747,7 @@ pub mod system {
                 )?;
             }
             if let Some(value) = &self.device {
-                ::prima::op::check_text("device", value, 1, 71)?;
+                ::prima::op::check_within("device", value)?;
             }
             ::prima::op::check_len("facts", self.facts.len(), 0, 32)?;
             ::prima::op::check_each(
@@ -801,6 +801,25 @@ pub mod system {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("label", &self.label, 1, 80)?;
             ::prima::op::check_text("value", &self.value, 0, 512)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct NewsDevice {
+        pub key: String,
+        pub name: String,
+    }
+    ::prima::object_only!(NewsDevice);
+    impl ::std::fmt::Debug for NewsDevice {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("NewsDevice")
+        }
+    }
+    impl ::prima::op::Bounded for NewsDevice {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("key", &self.key, 1, 71)?;
+            ::prima::op::check_text("name", &self.name, 1, 64)?;
             Ok(())
         }
     }

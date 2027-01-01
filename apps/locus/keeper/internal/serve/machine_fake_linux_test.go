@@ -1098,17 +1098,31 @@ func (k *vmKeeper) next(t *testing.T) map[string]any {
 	return nil
 }
 
-// expect reads the keeper's lines until one of type typ, by 20 s.
+// expect reads the keeper's lines until one of type typ, by 20 s, and passes
+// over the others.
 func (k *vmKeeper) expect(t *testing.T, typ string) map[string]any {
 	t.Helper()
+	return k.expectEach(t, typ)[typ]
+}
+
+// expectEach reads the keeper's lines until one of each type came, in whatever
+// order: of two that the keeper says each by itself either may be the first.
+func (k *vmKeeper) expectEach(t *testing.T, types ...string) map[string]map[string]any {
+	t.Helper()
+	came := map[string]map[string]any{}
 	for i := 0; i < 32; i++ {
-		if m := k.next(t); m["type"] == typ {
-			return m
-		} else if m["type"] == "error" && typ != "error" {
+		m := k.next(t)
+		typ, _ := m["type"].(string)
+		if slices.Contains(types, typ) && came[typ] == nil {
+			came[typ] = m
+		} else if typ == "error" {
 			t.Fatalf("the keeper refused: %v", m)
 		}
+		if len(came) == len(types) {
+			return came
+		}
 	}
-	t.Fatalf("no %s among the keeper's lines", typ)
+	t.Fatalf("no %s among the keeper's lines", strings.Join(types, " and "))
 	return nil
 }
 
