@@ -650,14 +650,13 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /**
    * Whether its person has their hands in the messages: something typed in
-   * the box, an answer half written in a question's own field, or words
-   * that are selected or being selected. None of that is moved under them.
+   * the box, an answer half written in a question's own field, wherever the
+   * keyboard is by now, or words that are selected or being selected. None of
+   * that is moved under them.
    */
   function isBusy(): boolean {
-    const at = document.activeElement as (Element & { value?: unknown; type?: unknown }) | null;
-    const isField = at !== null && (at.tagName.toLowerCase() === "textarea" || (at.tagName.toLowerCase() === "input" && !["checkbox", "radio", "button", "submit", "file"].includes(String(at.type))));
-    const writes = isField && at !== body && talk.contains(at) && typeof at.value === "string" && at.value !== "";
-    return hasMessage(body.value, desk.draft.files) || writes || selects() || isHeld;
+    const writes = () => [...laid.values()].some(({ view }) => view.isBegun());
+    return hasMessage(body.value, desk.draft.files) || writes() || selects() || isHeld;
   }
 
   /** Whether words of the messages are selected. */

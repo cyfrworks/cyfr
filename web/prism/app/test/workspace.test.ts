@@ -13,7 +13,6 @@ import { fixtureId, idAt } from "../../test/fixture-names.ts";
 import { type Home, isBrowsed, portTransport } from "../src/bridge.ts";
 import type { Ground } from "../src/parts.ts";
 import { People } from "../src/people.ts";
-import { el } from "../src/dom.ts";
 import { forgetsCanvases, threadView } from "../src/thread-view.ts";
 import { Threads } from "../src/threads.ts";
 import { workspace } from "../src/workspace.ts";
@@ -3465,16 +3464,18 @@ test("a thread has the whole width until something lies on its canvas, and the c
   await early.turns();
   assert.deepEqual([stands(early.body), early.body.classed("canvas-way")[0]?.getAttribute("aria-pressed")], [{ open: true, way: true, waits: false }, "true"]);
 
-  // An answer half written in a field of the messages counts as typed.
-  forgetsCanvases();
+  // An answer half written in a question's own field counts as typed, also as they go on from it to what sends it.
   revision = 0;
-  const answering = await opened(1200);
-  const field = el("input", { type: "text" }) as unknown as Page;
-  (answering.body.classed("talk")[0] as Page).append(field as never);
-  field.value = "half an answer";
-  (document as unknown as { activeElement: unknown }).activeElement = field;
+  const { at: answering, answer: begun } = await begunToAnswer();
+  answering.body.button("Answer").focus();
   await puts(answering);
-  assert.deepEqual(stands(answering.body), { open: false, way: true, waits: true });
+  assert.deepEqual([stands(answering.body), begun().words], [{ open: false, way: true, waits: true }, "The first Monday"]);
+  // With nothing written there it comes, as with an empty box.
+  revision = 0;
+  const { at: blank, field } = await begunToAnswer();
+  field.value = "";
+  await puts(blank);
+  assert.deepEqual(stands(blank.body), { open: true, way: false, waits: false });
 
   // Opened again on this page it stands as it last stood, before its home has said, and is put away where the home says that nothing lies there now.
   const emptied = await opened(1200);
