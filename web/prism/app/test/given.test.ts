@@ -56,7 +56,7 @@ test("what has to be there and is plain has a field, and the rest begins with wh
   fails(/^all is missing/);
   all.value = "false";
   state.value = "failed";
-  for (const [typed, why] of [['{"follow": {"branch": 1}}', /^follow, branch, has to be text/], ['{"follow": {"tag": "x"}}', /^follow has to be \{"pull-request"/], ["{}", /^follow is missing/], ['{"follow": {"branch": "x"}, "of": 1}', /^of is not something it takes/], ["{", /cannot be read/]] as const) {
+  for (const [typed, why] of [['{"follow": {"branch": 1}}', /^follow, branch, has to be text/], ['{"follow": {"tag": "x"}}', /^follow has to be \{"pull-request"/], ["{}", /^follow is missing/], ['{"follow": {"branch": "x"}, "of": 1}', /^of is not something it takes/], ["{", /can’t be read/]] as const) {
     more.value = typed;
     fails(why);
   }
@@ -107,7 +107,7 @@ test("what was typed goes along to another version by its name, from a field int
   const kept = givenOn(needs, half.typed());
   assert.deepEqual(controls(kept).map(({ value }) => value), ["", '{"text": "a",\n{\n  "times": "-1"\n}']);
   (controls(kept)[0] as Page).value = "a";
-  fails(kept, /cannot be read/);
+  fails(kept, /can’t be read/);
   // What the other has no place for is there and is said, and what was only begun is not taken along.
   const follows: Described = { name: "api#tell", params: [{ name: "follow", type: { list: "string" } }] };
   const lost = givenOn(follows, given(needs, { text: "hello" }).typed());

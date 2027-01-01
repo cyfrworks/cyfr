@@ -402,7 +402,7 @@ test("the page a person is on is read anew once what they signed for was answere
 test("a call that is handed back takes its person to the page of its form, which says so at its top and fills nothing in by itself, until it is let go, and what is no call is handed to nobody", async () => {
   const server = { op: "toolserver.create", args: { server: "search", at: { url: { url: "https://mcp.example/mcp" } } }, why: "You have a server called that already." };
   const said = (body: Page) => body.classed("page")[0]?.classed("handed").find((made) => !made.hidden)?.textContent;
-  const SAID = "Your change to search was not made: You have a server called that already.Open it againLet it go";
+  const SAID = "Your change to search wasn’t made: You have a server called that already.Open it againDiscard";
   const typed = (body: Page) => body.classed("page")[0]?.tagged("input").map(({ value }) => value) ?? [];
   // With the first word of the home, as an application that was loaded anew is told it: it opens there.
   const first = await opened(1200, {}, undefined, server);
@@ -420,7 +420,7 @@ test("a call that is handed back takes its person to the page of its form, which
   await later.press("Tool servers");
   assert.equal(said(later.body), SAID);
   // Let go, it is gone for good.
-  await later.press("Let it go", later.body.classed("page")[0] as Page);
+  await later.press("Discard", later.body.classed("page")[0] as Page);
   await later.press("Automation");
   await later.press("Settings");
   await later.press("Tool servers");
@@ -454,7 +454,7 @@ test("a call that was handed back and that nobody took up goes with its session:
 test("a call that is handed back while its page is open is said there in place: what its person typed in another form of the page stays, and so does whoever typed on another page", async () => {
   const back = { op: "webhook.create", args: { title: "Pushes", signed_with: "ent_1", sent: { header: "x-sig", delivery: "x-id" }, starts: { thread: { thread: THREAD, note: "Look at it" } } }, why: "Your CYFR is busy." };
   const line = (body: Page) => body.classed("page")[0]?.classed("handed").find((made) => !made.hidden)?.textContent;
-  const SAID = "Your change to Pushes was not made: Your CYFR is busy.Open it againLet it go";
+  const SAID = "Your change to Pushes wasn’t made: Your CYFR is busy.Open it againDiscard";
   const types = (body: Page): Page => {
     const typed = body.classed("page")[0]?.tagged("details").find((made) => made.tagged("summary")[0]?.textContent === "Add this program")?.tagged("input")[0] as Page;
     typed.value = "my-draft";
@@ -486,7 +486,7 @@ test("a call that is handed back while its page is open is said there in place: 
 test("a call that was handed back stays over a lost connection and a home that began again in the same session, on its page and off it, and goes with the session wherever it is said", async () => {
   const server = { op: "toolserver.create", args: { server: "search", at: { url: { url: "https://mcp.example/mcp" } } }, why: "Your CYFR is busy." };
   const line = (body: Page) => body.classed("page")[0]?.classed("handed").find((made) => !made.hidden)?.textContent;
-  const SAID = "Your change to search was not made: Your CYFR is busy.Open it againLet it go";
+  const SAID = "Your change to search wasn’t made: Your CYFR is busy.Open it againDiscard";
   const on = await opened(1200, {}, undefined, server);
   const again = async (activation: string, epoch = 1) => {
     on.home("lost");
@@ -2529,8 +2529,8 @@ test("a thread is begun with whoever is chosen by name: several who are seated a
   folded.dispatch("toggle");
   await turns();
   await press("New thread", folded);
-  assert.deepEqual([asked("shared_thread.create").length, taken(), folded.classed("trouble")[0]?.textContent], [1, ["@bob ×", "Not in this list any more ×"], "Take off whoever says “Not in this list any more”, or choose again."]);
-  folded.button("Not in this list any more ×").click();
+  assert.deepEqual([asked("shared_thread.create").length, taken(), folded.classed("trouble")[0]?.textContent], [1, ["@bob ×", "No longer in this list ×"], "Remove anyone marked “No longer in this list”, or choose again."]);
+  folded.button("No longer in this list ×").click();
   await press("New thread", folded);
   assert.deepEqual(asked("shared_thread.create").at(-1), { title: "Garden", people: [bob] });
 
@@ -2567,9 +2567,9 @@ test("a list of people that was opened while the home was away is read once it i
   const held = answers["shared_thread.everyone"];
   answers["shared_thread.everyone"] = undefined;
   await opens();
-  assert.equal(who.tagged("option")[0]?.textContent, "This list could not be read.");
+  assert.equal(who.tagged("option")[0]?.textContent, "This list couldn’t be read.");
   await press("New thread", folded);
-  assert.deepEqual([asked("shared_thread.pair"), folded.classed("trouble")[0]?.textContent], [[], "Who there is to choose from could not be read. Have it read again first."]);
+  assert.deepEqual([asked("shared_thread.pair"), folded.classed("trouble")[0]?.textContent], [[], "The list of people couldn’t be read. Press Try again first."]);
   answers["shared_thread.everyone"] = held;
   home("live");
   await turns();

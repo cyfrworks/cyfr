@@ -563,7 +563,7 @@ await proof(async (keep) => {
     assert.equal(await page.call(APP, chooses, LIMIT), true);
     await page.type(typed);
     await page.call(APP, sends);
-    await page.waitFor(APP, `why "${typed}" is not sent`, (label) => document.querySelector(".form[open] .trouble").textContent === `${label} cannot be read. Write it in digits.`, LIMIT);
+    await page.waitFor(APP, `why "${typed}" is not sent`, (label) => document.querySelector(".form[open] .trouble").textContent === `${label} can’t be read. Write it in digits.`, LIMIT);
   }
   assert.deepEqual(caps(), []);
   assert.equal(await page.call(APP, chooses, LIMIT), true);
@@ -798,7 +798,7 @@ await proof(async (keep) => {
     await page.waitFor(KERNEL, "the home's refusal", () => document.querySelector("dialog.form[open]")?.textContent.includes("You have a server called that already."));
     await page.call(KERNEL, shut, GUARD_MS);
     await page.waitFor(APP, `what the page says of it, in sight at ${width} wide over a list of six`, said);
-    assert.equal(await page.call(APP, said), "Your change to taken was not made: You have a server called that already.");
+    assert.equal(await page.call(APP, said), "Your change to taken wasn’t made: You have a server called that already.");
     // Nothing was opened or filled in for it.
     assert.equal(await page.call(APP, connecting), "false  ");
     await press("Open it again", ".sheet > .handed button");

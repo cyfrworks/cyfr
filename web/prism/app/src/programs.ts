@@ -32,11 +32,11 @@ interface Runs {
 const driverOf = (command: string) => (command.trim().split(/\s+/)[0] ?? "").replace(/^\/opt\/cyfr\/bin\//, "");
 /** The providers a key can be given for: the driver's own, and every one until there is a command. With none, why there is none. */
 function askedBy({ way, command }: Runs): { providers: string[]; none?: string } {
-  if (way !== "brain") return { providers: [], none: "Only a program your Aqua thinks with is given a provider's key." };
+  if (way !== "brain") return { providers: [], none: "Only a program your Aqua thinks with gets a provider’s key." };
   const driver = driverOf(command);
   if (driver === "") return { providers: Object.keys(PROVIDERS) };
   const its = ASKS[driver];
-  if (!its) return { providers: [], none: `A key is given to a program that begins with its driver, and ${driver} is none of ${Object.keys(ASKS).filter((one) => ASKS[one]?.length).join(", ")}.` };
+  if (!its) return { providers: [], none: `A key goes to a program whose command starts with one of these, and ${driver} isn’t one: ${Object.keys(ASKS).filter((one) => ASKS[one]?.length).join(", ")}.` };
   return its.length > 0 ? { providers: its } : { providers: [], none: `${driver} takes no key. Sign in to it instead.` };
 }
 
@@ -46,7 +46,7 @@ type Written = Pick<ProgramCreateArgs, "command" | "environment" | "folder" | "h
 
 const HOSTS: NamedWords = { all: "Every public host", only: "Only these hosts", one: "A host", like: "api.example.com" };
 /** Said before one is stored from here. */
-const LEAVES = " You sign for a new one, and what you filled in here is gone afterwards. ";
+const LEAVES = " You’ll sign for the new one, and what you filled in here is lost. ";
 /** What a row chooses of `stored`: what `fits` it, beside the one that `stood` there for as long as that is asked for the same. */
 function picks(stored: Stored, isThere: () => boolean, { fits, stood = () => "", lacks }: { fits: (one: Listed) => boolean; stood?: () => string; lacks: () => string | undefined }): Picks {
   const choices = stored.choices("None fits", (all) => fitting(all, fits, stood()), isThere);
@@ -67,12 +67,12 @@ const variables = (stored: Stored): Column[] => [
   {
     name: "entry",
     label: "Credential",
-    pick: (_, { entry = "" }, isThere) => picks(stored, isThere, { fits: isShown, stood: () => entry, lacks: () => "You have no credential that code may see. Allow that as you store one." }),
+    pick: (_, { entry = "" }, isThere) => picks(stored, isThere, { fits: isShown, stood: () => entry, lacks: () => "No credential of yours may be shown to code. Allow that when you add one." }),
     has: ({ kind }) => kind === "entry",
   },
   {
     name: "field",
-    label: "Which of a bundle's",
+    label: "Which secret of the bundle",
     like: "a bundle's field",
     of: "entry",
     // What was there already stays what it is.
@@ -107,25 +107,25 @@ const posted = (key: Row) => ({ url: urlOf(key), methods: ["POST"], as: PROVIDER
 function untaken({ provider = "" }: Row, runs: Runs): string | undefined {
   const { providers, none } = askedBy(runs);
   if (providers.includes(provider)) return undefined;
-  return none ? `${none} Remove this key.` : `${driverOf(runs.command)} asks ${providers.join(" or ")} with a key, and not ${provider}. Choose another provider, or remove this key.`;
+  return none ? `${none} Remove this key.` : `${driverOf(runs.command)} uses a key for ${providers.join(" or ")}, not ${provider}. Choose another provider, or remove this key.`;
 }
 
 /** The environment that was filled in, beside the one that `is`. */
 const environmentOf = (filled: Row[], stored: Stored, is: Environment = []) =>
   filled.map(({ name = "", kind, text = "", entry, field }) => {
     if (kind === "text") return { name, is: { text } };
-    if (!entry) throw new Missing(`Which credential ${name || "a variable"} is has to be chosen.`);
+    if (!entry) throw new Missing(`Choose the credential for ${name || "the variable"}.`);
     const isThere = is.some((one) => "credential" in one.is && one.is.credential.entry === entry && one.is.credential.field === (field || undefined));
-    if (!field && !isThere && stored.kindOf(entry) === "bundle") throw new Missing(`${name || "A variable"} is one of the secrets of a bundle. Say which.`);
+    if (!field && !isThere && stored.kindOf(entry) === "bundle") throw new Missing(`${name || "A variable"} is one secret of a bundle. Choose which.`);
     return { name, is: { credential: { entry, ...(field && { field }) } } };
   });
 const environmentIs = (environment: Environment) => environment.map(({ name, is }) => ("text" in is ? { name, kind: "text", text: is.text } : { name, kind: "entry", entry: is.credential.entry, field: is.credential.field ?? "" }));
 
-const DID = { installed: "It is installed", updated: "It is up to date now", unchanged: "It was up to date", unknown: "It was done, and the program does not say which version it is" };
+const DID = { installed: "Installed", updated: "Updated", unchanged: "Already up to date", unknown: "Done. The program doesn’t say its version" };
 const NOT_DONE = {
-  failed: "The installation or update failed. See that it may reach its maker's hosts and that its folder has room, and try again.",
-  signed_out: "It wants to be signed in to first. Press “Sign in”, and try again.",
-  unsupported: "It cannot be installed or updated from here. Do it at its terminal, by its maker's own instructions.",
+  failed: "The install or update failed. Check that it may reach its maker’s hosts and that its folder has room, then try again.",
+  signed_out: "Sign in to it first. Press “Sign in”, then try again.",
+  unsupported: "It can’t be installed or updated from here. Do it in its terminal, following its maker’s instructions.",
 };
 
 /** How much of its folder a program fills, in the megabytes its limit is said in: something is never said to be nothing. */
@@ -135,7 +135,7 @@ function filled(count: number): string {
 }
 
 /** What a program may take of the machine: what it sees there says nothing of it. */
-const MEMORY = "It is held to a bound of memory, whatever it asks for.";
+const MEMORY = "Its memory is limited, whatever it asks for.";
 
 /** What is said of a folder once it was emptied. */
 const GONE = "What was in it is gone.";
@@ -148,8 +148,8 @@ export async function programChoices({ kernel }: Ground, way: "mcp" | "brain"): 
 
 /** Why a program did not reach a host it asked for by name, and what to do about it. */
 const REFUSED: Record<RefusalReason, string> = {
-  not_named: "It is none of the hosts it may reach.",
-  no_ipv4: "It may reach this host, but the host had no IPv4 address when the program started, and a program reaches nothing else. Use another host that has one, or start the program again once this one does.",
+  not_named: "It isn’t one of the hosts it may reach.",
+  no_ipv4: "It may reach this host, but the host had no IPv4 address when the program started. Use a host that has one, or restart the program once this one does.",
 };
 /** How long after its last answer a terminal that is looked at asks again what its program was refused: a program need not write anything of it. */
 const EVERY = 4000;
@@ -168,7 +168,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   const turn = turns();
   // What was asked for and opens after that is shown nowhere.
   ends.push(() => (turn(), close()));
-  const ways: [string, string][] = [["terminal", "At its terminal"], ["mcp", "A server of tools"], ["brain", "What your Aqua thinks with"]];
+  const ways: [string, string][] = [["terminal", "In its terminal"], ["mcp", "A tool server"], ["brain", "What your Aqua thinks with"]];
   /** Ends a session of a program that is at no terminal, which was opened `at`. */
   const ending = (program: string, session: string, at: string, again: () => unknown) => sure(`End the one opened ${at}`, async () => {
     if (await page.does(() => kernel.call("program.session", { program, act: { close: { session } } }))) again();
@@ -180,10 +180,10 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     if (!answer || !isMine()) return;
     close();
     const says =
-      "said" in answer ? [el("p", { class: "quiet" }, `The end of its errors, ${when(answer.said.at)}:`), el("pre", { class: "log", tabindex: "0" }, answer.said.text)]
-      : "withheld" in answer ? [el("p", {}, `It wrote ${bytes(answer.withheld.bytes)} of errors, ${when(answer.withheld.at)}. They are not shown and not kept: it has a folder of its own, and they may be of what you signed in with there.`)]
-      : "unshown" in answer ? [el("p", {}, `It wrote errors, ${when(answer.unshown.at)}, that could not be looked through for what your vault gives it. They are shown to nobody.`)]
-      : [el("p", {}, "It wrote no errors, or none that are still known. They are known until this CYFR stops.")];
+      "said" in answer ? [el("p", { class: "quiet" }, `Its last errors, ${when(answer.said.at)}:`), el("pre", { class: "log", tabindex: "0" }, answer.said.text)]
+      : "withheld" in answer ? [el("p", {}, `It wrote ${bytes(answer.withheld.bytes)} of errors, ${when(answer.withheld.at)}. They aren’t shown or kept, because they may hold what you signed in with in its folder.`)]
+      : "unshown" in answer ? [el("p", {}, `It wrote errors, ${when(answer.unshown.at)}, that couldn’t be checked for your credentials, so they aren’t shown.`)]
+      : [el("p", {}, "No errors, or none still kept. They’re kept until this CYFR stops.")];
     terminal.replaceChildren(el("h3", {}, program), ...says, el("div", { class: "acts" }, button("Close", () => terminal.replaceChildren())));
   }
   /** The programs that may reach every public host, each at the revision it may: as it is there it is refused none. */
@@ -213,12 +213,12 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
         shown = now;
         element.hidden = refusals.length === 0 && none === undefined;
         element.replaceChildren(
-          el("h4", {}, "Hosts it did not reach"),
+          el("h4", {}, "Hosts it couldn’t reach"),
           ...(refusals.length === 0 ? [el("p", { class: "quiet" }, none)] : [el("div", { class: "rows" }, ...refusals.flatMap(({ host, reason, at }) => {
             /** Why it is in no form, beside it. */
             const why = el("p", { class: "row-trouble", role: "alert" });
             const lets = async () => void (why.textContent = (await change(program, { host, of: revision })) ?? "");
-            return [row(el("code", {}, host), `${when(at)} · ${REFUSED[reason]}`, reason === "not_named" && button("Let it reach this", lets, { "aria-label": `Let ${program} reach ${host}` })), why];
+            return [row(el("code", {}, host), `${when(at)} · ${REFUSED[reason]}`, reason === "not_named" && button("Allow this host", lets, { "aria-label": `Let ${program} reach ${host}` })), why];
           }))]),
         );
         return true;
@@ -230,7 +230,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   /** The same of a program that is at no terminal, in the place of what is shown. */
   async function missed(program: string): Promise<void> {
     const isMine = turn();
-    const { element, read } = refusals(program, { none: "None that is still known. They are known until it is changed, or this CYFR stops." });
+    const { element, read } = refusals(program, { none: "None still kept. They’re kept until the program is changed or this CYFR stops." });
     if (!(await read((sentence) => void (isMine() && page.say(sentence)))) || !isMine()) return;
     close();
     told = { program, read };
@@ -255,7 +255,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     const answer = await page.does(() => kernel.call("program.folder", { program }), undefined, (sentence) => void (isWanted() && page.say(sentence)));
     if (!answer || !isWanted()) return;
     const { megabytes, folder, bytes: count } = answer.folder;
-    const held = count === undefined ? "How much is in it is measured while the program runs, and is not known now." : `It holds ${filled(count)} of them.`;
+    const held = count === undefined ? "Its size is measured only while the program runs." : `It holds ${filled(count)} of them.`;
     const closes = button("Close", () => (turn(), terminal.replaceChildren()));
     /** What was read of it until now is of before, and is said no more. */
     const emptied = () => {
@@ -273,7 +273,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     const label = "Install or update";
     const made = button(label, async () => {
       made.disabled = true;
-      made.textContent = "Installing, which may take minutes…";
+      made.textContent = "Installing. This may take a few minutes…";
       const answer = await page.does(() => kernel.call("program.install", { program, seen }));
       made.disabled = false;
       made.textContent = label;
@@ -282,7 +282,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       if ("done" in answer) page.feedback(`${DID[answer.done.did]}${answer.done.version ? `: ${answer.done.version}` : ""}.`);
       else {
         const { why, says, version } = answer.not_done;
-        page.say([NOT_DONE[why], version && `Version ${version} is there now.`, says && `It said: ${quoted(says, says.length)}`].filter(Boolean).join(" "));
+        page.say([NOT_DONE[why], version && `Version ${version} is installed.`, says && `It said: ${quoted(says, says.length)}`].filter(Boolean).join(" "));
       }
     });
     return made;
@@ -298,7 +298,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       opening.set(program, label);
       made.disabled = true;
       made.textContent = "Opening…";
-      starts.textContent = `Opening a terminal${as ? " to sign in at" : ""}. The first one takes some seconds.`;
+      starts.textContent = `Opening a terminal${as ? " to sign in at" : ""}. The first one takes a few seconds.`;
       // Its row is made anew, with everything there that opens one.
       void list.again();
       await open(program, as);
@@ -316,7 +316,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       const openedAt = new Map(apart(sessions.map(({ session, opened_at }) => [session, when(opened_at)]), [], (at) => at));
       return row(
         name,
-        metadata(way ? ways.find(([of]) => of === way)?.[1] : "Can no longer be used. You can remove it.", el("code", {}, command), `${sessions.length} open`, ended[0] && `Last ended: ${ended[0].reason}`, thinks && !kept && "It keeps no folder, so nothing can be installed in it and no sign-in stays. Change it to keep one."),
+        metadata(way ? ways.find(([of]) => of === way)?.[1] : "Can no longer be used. You can remove it.", el("code", {}, command), `${sessions.length} open`, ended[0] && `Last ended: ${ended[0].reason}`, thinks && !kept && "It keeps no folder, so nothing can be installed and no sign-in is kept. Change it to keep one."),
         thinks && kept && installs(name, revision, again),
         thinks && kept && opens(name, "Sign in", { sign_in: revision }),
         way && way !== "mcp" && opens(name, "Open a terminal"),
@@ -324,14 +324,14 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
           const at = openedAt.get(session) ?? "";
           return used === "terminal" ? button(`Watch the one opened ${at}`, () => watch(name, session, revision)) : ending(name, session, at, again);
         }),
-        way === "mcp" && ended.length > 0 && button("What it wrote as it ended", () => wrote(name)),
+        way === "mcp" && ended.length > 0 && button("Its last errors", () => wrote(name)),
         way && kept && button("Its folder", () => keeps(name)),
-        way && hosts && button("Hosts it did not reach", () => missed(name)),
+        way && hosts && button("Hosts it couldn’t reach", () => missed(name)),
         way && button("Change", () => change(name)),
         page.act("program.delete", { program: name }, again),
       );
     },
-    "You have no programs.",
+    "No programs yet.",
   );
   const size = { columns: 100, rows: 30 };
   const stored = new Stored(ground, page);
@@ -364,7 +364,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       { name: "command", exact: true, kind: /[\r\n]/.test(runs.command) ? "long" : "text", value: runs.command, about: MEMORY, typed: tells("command") },
       { name: "environment", make: () => rows(variables(stored), environmentIs(filled?.environment ?? []), { adds: "Add a variable" }) },
       { name: "keys", label: "Provider keys, which the program never sees", make: () => given },
-      { name: "kept", kind: "number", label: "Megabytes of a folder it keeps, or 0", value: filled && "kept" in filled.folder ? filled.folder.kept.megabytes : 0 },
+      { name: "kept", kind: "number", label: "Folder size in megabytes, or 0 for none", value: filled && "kept" in filled.folder ? filled.folder.kept.megabytes : 0 },
       named("hosts", "May reach", HOSTS, filled && (filled.hosts ?? "all"), (names) => (reaches = names)),
     ];
     const sent = async ({ command, environment, keys, kept, hosts, way = runs.way }: Record<string, any>) => {
@@ -375,7 +375,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
         // What is said under it is of now, too.
         given.follows();
         if (says !== undefined) throw new Missing(says);
-        if (!entry) throw new Missing(`Which credential is the key for ${provider} has to be chosen, or the key removed.`);
+        if (!entry) throw new Missing(`Choose the credential for ${provider}, or remove the key.`);
         asked.push({ provider, entry, url: urlOf(key) } as Keys[number]);
       }
       return {
@@ -389,7 +389,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     return { fields, sent, tells, reaches: (host: string) => reaches(host) };
   };
   /** How a program that was made or changed is spoken of later: with what its home warns of. */
-  const made = ({ warnings = [] }: Made) => ["It is done.", ...warnings].join(" ");
+  const made = ({ warnings = [] }: Made) => ["Done.", ...warnings].join(" ");
   const changing = el("div", {});
   const chosen = turns();
   /** The form that is open, and what has the program reach one more host once it is sent. */
@@ -406,16 +406,16 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
    */
   async function change(program: string, to?: { host: string; of: number }): Promise<string | undefined> {
     const open = changes?.form.isConnected && changes.form.hasAttribute("open") ? changes : undefined;
-    if (to && open && open.program !== program) return `Change is open for ${open.program}, and what you filled in there is still there. Send or cancel it, and then add this host.`;
+    if (to && open && open.program !== program) return `Change is open for ${open.program} with what you filled in. Send or cancel it, then add this host.`;
     if (to && open?.revision === to.of) return void adds(to.host);
-    if (to && open && open.revision < to.of) return `${program} was changed since you opened Change, and was refused this as it is now. What you filled in is still there. Cancel it and press Change again to add this host.`;
+    if (to && open && open.revision < to.of) return `${program} changed since you opened Change. What you filled in is still there. Cancel it and press Change again to add this host.`;
     const isMine = chosen();
     const from = document.activeElement;
     const inspected = await page.does(() => kernel.call("program.inspect", { program }), undefined, (sentence) => void (isMine() && page.say(sentence)));
     if (!inspected || !isMine()) return;
     const is = inspected.program;
     if (to && is.revision !== to.of) {
-      page.say(`${program} was changed since it was refused ${to.host}, so that was not added.`);
+      page.say(`${program} changed since it couldn’t reach ${to.host}, so the host wasn’t added.`);
       void told?.read();
       void list.again();
       return;
@@ -437,7 +437,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   let adding = makes();
   const add = el("div", {}, adding);
   /** What a credential is called, of those `all` there are: one that is not among them cannot be read any more. */
-  const calls = (all: readonly Listed[]) => (entry: string) => all.find((one) => one.entry === entry)?.name ?? "a credential that cannot be read any more";
+  const calls = (all: readonly Listed[]) => (entry: string) => all.find((one) => one.entry === entry)?.name ?? "a credential that is no longer there";
   /** What was sent of a program, as text to take over by hand: every credential by what it is called. */
   const sentOf = ({ way, command, environment = [], keys = [], folder, hosts }: Written, called: (entry: string) => string, program?: string) =>
     facts({
@@ -452,7 +452,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   /** Why nothing is opened over a form that stands open: what its person filled in there is theirs to send or to leave first. */
   const unleft = (): string | undefined => {
     const open = changes?.form.isConnected && changes.form.hasAttribute("open") ? `Change is open for ${changes.program}` : adding.hasAttribute("open") ? "Add this program is open" : undefined;
-    return open && `${open}, and what you filled in there is still there. Send or close it, and then open this again.`;
+    return open && `${open} with what you filled in. Send or close it first.`;
   };
   /**
    * Opens what was handed back, once its person asks for it. It is filled in as it was sent only where nothing moved: the
@@ -475,20 +475,20 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     const called = calls(all);
     const isHeld = names.every((entry) => all.some((one) => one.entry === entry));
     const is = inspected && "program" in inspected ? inspected.program : undefined;
-    if (seen !== undefined && inspected && !is) return "It could not be read just now.";
+    if (seen !== undefined && inspected && !is) return "It couldn’t be read just now.";
     if (is) {
       const isAsSent = is.revision === seen && isHeld;
       const { fields, sent: sends, reaches } = isAsSent ? asks(is, { ...filled, way: is.way }) : asks(is);
       const form = page.form("program.update", fields, async (filled) => ({ ...(await sends(filled)), program, seen: is.revision }), () => (changing.replaceChildren(), told?.program === program && told.read(), list.again()), `Change ${program}`, undefined, { of: () => program, ended: ({ updated }) => made(updated) });
       changing.replaceChildren(form);
       changes = { program, revision: is.revision, form, reaches };
-      page.again(form, isAsSent ? undefined : { why: is.revision === seen ? `A credential you gave ${program} is not the same any more.` : `${program} was changed since you sent this, so the form shows it as it is now.`, was: sentOf(filled, called) });
+      page.again(form, isAsSent ? undefined : { why: is.revision === seen ? `A credential you gave ${program} has changed.` : `${program} changed since you sent this, so the form shows it as it is now.`, was: sentOf(filled, called) });
       return undefined;
     }
     const isAsSent = seen === undefined && isHeld;
     adding = isAsSent ? makes({ ...filled, program }) : makes();
     add.replaceChildren(adding);
-    page.again(adding, isAsSent ? undefined : { why: seen === undefined ? "A credential you gave it is not the same any more." : `${program} is gone, so this is the form for a new program.`, was: sentOf(filled, called, program) });
+    page.again(adding, isAsSent ? undefined : { why: seen === undefined ? "A credential you gave it has changed." : `${program} is gone, so this is the form for a new program.`, was: sentOf(filled, called, program) });
     return undefined;
   }
   for (const op of ["program.create", "program.update"] as const) page.hands(op, ({ program }) => program, reopens);
