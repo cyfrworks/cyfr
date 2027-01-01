@@ -2508,8 +2508,12 @@ impl Homes {
     }
 
     /// Ends the realm there is, and has its WebView destroyed. The next is
-    /// made only when that is done.
+    /// made only when that is done. Whoever goes elsewhere did not come to answer
+    /// at a home that a notice led them to, however long its page took.
     fn leave(&mut self, next: Option<Home>, now: Now, acts: &mut Vec<Act>) {
+        for it in &mut self.homes {
+            it.is_led &= next.as_ref() == Some(&it.home);
+        }
         match std::mem::replace(&mut self.main, Main::None) {
             Main::None => {
                 if let Some(home) = next {

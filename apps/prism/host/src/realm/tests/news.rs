@@ -5,6 +5,7 @@
 //! what, and none of it while they have it before them.
 
 use super::*;
+use crate::realm::news::GIVES_UP;
 
 const SHARED: &str = "sth_01a09fee-045b-770b-b745-a62792bb8798";
 const OTHER: &str = "sth_01a09fee-045b-770b-b745-a62792bb8799";
@@ -816,4 +817,71 @@ fn what_is_new_is_read_again_after_a_gap() {
     app.answers("bob", "thread.unread", &unread(&[row(THREAD, 1)]));
     assert_eq!((app.icon, app.given), (1, 1));
     assert!(!app.has_asked("bob", "thread.unread"));
+}
+
+/// They came by a notice to a home whose page never came up, and went elsewhere.
+#[test]
+fn whoever_went_elsewhere_is_not_led_any_more() {
+    let mut app = App::elsewhere();
+    app.mira_writes("bob", 7);
+    app.presses_notice("bob");
+    let Main::Going { generation, .. } = app.homes.main else {
+        panic!("the other home is shown next");
+    };
+    let acts = app.homes.main_gone(generation, app.now());
+    app.done(acts);
+    assert_eq!(app.homes.shown(), Some(&origin("bob")));
+    app.shows("alice");
+    app.told.clear();
+    app.shows("bob");
+    let first = &app.told()[0];
+    assert_eq!(
+        (&first["thread"], &first["led"]),
+        (&json!(SHARED), &Json::Null)
+    );
+}
+
+#[test]
+fn a_reading_that_is_never_answered_is_given_up() {
+    let unread = |rows: &[Json]| json!({"ok": {"unread": {"threads": rows, "more": false}}});
+    let mut app = App::elsewhere();
+    app.waits(1_000);
+    app.changes("bob");
+    let never = app.frame("bob", "call");
+    app.waits(20_000);
+    app.changes("bob");
+    app.waits(9_999);
+    assert!(!app.has_asked("bob", "thread.unread"), "it may come yet");
+    app.waits(1);
+    assert!(app.has_asked("bob", "thread.unread"));
+    // It comes after all, before the next one's answer, and is of before.
+    let mut late = unread(&[]);
+    (late["t"], late["id"]) = ("ret".into(), never["id"].clone());
+    app.says("bob", &late);
+    app.answers("bob", "thread.unread", &unread(&[row(THREAD, 1)]));
+    assert_eq!((app.icon, app.given), (1, 1));
+}
+
+/// Each that was sent has a place on the line until it is answered.
+#[test]
+fn a_home_that_answers_no_reading_is_left_room_for_all_else() {
+    let mut app = App::elsewhere();
+    let mut readings = 0;
+    for _ in 0..20 {
+        app.waits(31_000);
+        app.changes("bob");
+        let sent = app.sent.get_mut("bob").unwrap();
+        readings += sent.iter().filter(|it| it["op"] == "thread.unread").count();
+        sent.retain(|it| it["t"] != "call");
+    }
+    assert_eq!(readings, 1 + GIVES_UP);
+    let due = app.homes.due(app.now()).unwrap();
+    assert!(due > app.now().steady, "nothing is done again and again");
+    // The next session has places of its own.
+    app.reconnects("bob", ACT, 2);
+    app.changes("bob");
+    app.frame("bob", "call");
+    app.waits(31_000);
+    app.mira_writes("bob", 7);
+    assert_eq!(app.notice(), ["bob", "@mira sent a message."]);
 }

@@ -49,6 +49,10 @@ const LATER_MS: Millis = 30_000;
 const QUIET_MS: Millis = 30_000;
 /// How long a notice waits for the name of who wrote.
 const WHO_MS: Millis = 5_000;
+/// How many readings are given up in a session that had no answer for that long.
+/// The next are waited for: each of them has one of the places for a call that a
+/// home has on its line (`sync::MAX_CALLS`), until it is answered after all.
+pub(super) const GIVES_UP: usize = 3;
 /// How many pages of what is new are read, each of 500 threads at the most.
 const MAX_PAGES: usize = 4;
 /// The most that the icon says.
@@ -133,6 +137,9 @@ struct Asks {
 struct Pages {
     threads: BTreeMap<ThreadRef, u64>,
     count: usize,
+    /// Until when the next page is waited for, where there is a reason to read
+    /// it all again.
+    until: Steady,
 }
 
 /// What the host has of what is new at one home.
@@ -151,6 +158,8 @@ pub(super) struct News {
     /// Before when it is not read again.
     reads_at: Steady,
     reading: Option<Pages>,
+    /// How many readings of this session were given up.
+    given_up: usize,
     asks: Option<Asks>,
     /// Something is to be told once that is due.
     waits: bool,
@@ -165,7 +174,17 @@ impl News {
     /// The session is over, and what was asked in it with that: nobody is told
     /// of what is not known yet.
     pub(super) fn session_over(&mut self) {
-        (self.reading, self.asks) = (None, None);
+        (self.reading, self.asks, self.given_up) = (None, None, 0);
+    }
+
+    /// When it is read again, where it may be another than what was read.
+    fn reads_next(&self) -> Option<Steady> {
+        let at = match &self.reading {
+            None => self.reads_at,
+            Some(_) if self.given_up == GIVES_UP => return None,
+            Some(reading) => self.reads_at.max(reading.until),
+        };
+        self.is_heard.then_some(at)
     }
 
     /// The threads with something that their person was not told of.
@@ -179,7 +198,7 @@ impl News {
 
     /// When something is to be done, if nothing happens before.
     pub(super) fn due(&self) -> impl Iterator<Item = Steady> {
-        let reads = (self.is_heard && self.reading.is_none()).then_some(self.reads_at);
+        let reads = self.reads_next();
         let asks = self.asks.as_ref().map(|it| it.until);
         let tells = self.waits.then_some(self.tells_at);
         [reads, asks, tells].into_iter().flatten()
@@ -312,18 +331,42 @@ impl Homes {
         }
     }
 
-    /// Reads what is new, where it may be another and is read no more.
+    /// Reads what is new, where it may be another and is read no more, or was not
+    /// answered for a while: nobody hears what that one comes to.
     fn reads_news(&mut self, home: &Home, now: Now, acts: &mut Vec<Act>) {
         let Some(at) = self.at(home) else {
             return;
         };
-        let news = &mut self.homes[at].news;
-        if !news.is_heard || news.reading.is_some() || now.steady < news.reads_at {
+        let enrolled = &mut self.homes[at];
+        let news = &mut enrolled.news;
+        if news.reads_next().is_none_or(|at| now.steady < at) {
             return;
         }
+        if news.reading.is_some() {
+            news.given_up += 1;
+            let is_it = |(errand, _): &mut (Errands, _)| matches!(errand, Errands::Unread);
+            for (number, _) in enrolled.errands.extract_if(.., |_, it| is_it(it)) {
+                enrolled.sync.take_back(Owner::Host(number));
+            }
+        }
         (news.is_heard, news.reads_at) = (false, now.steady + AGAIN_MS);
-        news.reading = Some(Pages::default());
-        let call = self.fresh(UNREAD, Raw::of(&object([])));
+        self.reads_page(home, Pages::default(), object([]), now, acts);
+    }
+
+    /// Reads the next page after those of `pages`.
+    fn reads_page(
+        &mut self,
+        home: &Home,
+        pages: Pages,
+        args: Value,
+        now: Now,
+        acts: &mut Vec<Act>,
+    ) {
+        if let Some(at) = self.at(home) {
+            let until = now.steady + LATER_MS;
+            self.homes[at].news.reading = Some(Pages { until, ..pages });
+        }
+        let call = self.fresh(UNREAD, Raw::of(&args));
         self.run(home, Errands::Unread, call, now, acts);
     }
 
@@ -349,10 +392,8 @@ impl Homes {
         pages.threads.extend(new);
         pages.count += 1;
         if let Some(last) = more.filter(|_| pages.count < MAX_PAGES) {
-            news.reading = Some(pages);
             let after = object([("after", last.to_string().as_str().into())]);
-            let call = self.fresh(UNREAD, Raw::of(&after));
-            return self.run(home, Errands::Unread, call, now, acts);
+            return self.reads_page(home, pages, after, now, acts);
         }
         news.threads = pages.threads;
         news.told
