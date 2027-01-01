@@ -1,5 +1,5 @@
 {
-  "comment": "The vectors pinning Prima.Device, the device protocol: every side reads each message as its sender sent it and writes it back to the same map, and refuses each refusal with the named reason. A refusal that names a field carries it as field, as each side's typed result does; an unknown type and a type the other side sends name the message's type. Certificates, challenges and proofs are contracts/vectors/device_cert.json's, and sign-in requests and device answers contracts/vectors/sign_in.json's. A device's first connection is hello, sign_in_request, sign_in_answer and admitted: the hello names device_1's kid and the certificate's account, the request is sign_in.json's sign_in request, the answer is device_1's Ed25519 signature over that request's digest, which every side re-signs from keys.device_1's seed, and admitted carries the certificate issued for that kid and the standing message's fields. A hello's admission is {\"setup\": the setup token, 64 lowercase hexadecimal characters}, or {\"invitation\": an invitation's code, 32 bytes of unpadded base64url in its one spelling}, never both, or absent; its holder_kind is chip or software, and its display_name non-empty UTF-8 of at most 64 bytes with no control character. A hello or a sign_in_answer the home refuses is answered refused right before the close: its error is exactly class and message, the refusal's class and its sentence (Prima.Refusal), as an answer's error carries one; the vectors are a hello refused for a setup token that is not this CYFR's, and a sign_in_answer refused for a device its person removed from this CYFR, which stays out there until they allow it again. A device whose person has to answer for it first hears waits after its sign_in_answer, and admitted or the close later: its message is what the device shows meanwhile, which says where they answer, and is never empty. An intent is one discrete operation; one carrying a stream, frames, chunks, samples or a continuous field is refused by its shape. The too_large case is the valid intent with args {\"blob\": args_filler_length 'a' characters}. close_codes are every WebSocket close code the home closes the channel with (Prima.Device.close_code/1), each by its name and what the glass does after it: refused (its proof or frame refused), revoked (its pairing ended), renew (it renews its certificate), retry_later (it tries again later, after the retry_after_s the close reason names when it names one) or connect_again (its CYFR's opening closed: it connects again as after a broken connection, and that CYFR's gate admits or refuses it); a glass reads any other close as retry_later. Prima's device test reads them as its table, and the channel's test (crates/emissary) closes with closing's code on its opening's close.",
+  "comment": "The vectors pinning Prima.Device, the device protocol: every side reads each message as its sender sent it and writes it back to the same map, and refuses each refusal with the named reason. A refusal that names a field carries it as field, as each side's typed result does; an unknown type and a type the other side sends name the message's type. Certificates, challenges and proofs are contracts/vectors/device_cert.json's, and sign-in requests and device answers contracts/vectors/sign_in.json's. A device's first connection is hello, sign_in_request, sign_in_answer and admitted: the hello names device_1's kid and the certificate's account, the request is sign_in.json's sign_in request, the answer is device_1's Ed25519 signature over the bytes that signed of hellos shows, with that request's digest in them, which every side re-signs from keys.device_1's seed, and admitted carries the certificate issued for that kid, the standing message's fields and home_key, the public half of the key the home is known by, at every address and for life (home_proof.json): where the device knew it already, it is that. Before its first word on a channel, as on every connection, a device asks whose the home is. hello, connect and renew say reads, how far the device reads, and what the device signs to be let in names that again and how it came, which the home holds to what it sees itself: in the challenge to connect and to renew (device_cert.json), and as it says hello in signed of hellos, the JCS bytes of protocol (cyfr-device-hello/v1), request, the digest of the request it was asked to sign (sign_in.json), device_reads and, at a link's address and nowhere else, peer, its tunnel public key. So what is signed on one connection lets nobody in on another, though whoever passes it on has the home's own word to show. A device signs no request whose audience is another address than the one it went to. Each hello is made anew by device_1 of sign_in.json, and each of hello_cases is held to the request of asked, the peer and the reads that the home has of it, and the account there. A home that speaks nothing any more that a device reads closes with too_old. A device that stands is told ways first of all, and again whenever they change: at, when they last did; up to four addresses, each https and each once, the one to take first at the front; and the home's plain link where that is on (link.json). They say where to look and prove nothing. No address leads to the device's own computer, to a cloud's own machine or to what its cable alone leads to, in any spelling; one in a private network may be told, and a device goes there only where its person's own first way was one. A device takes no ways older than the ones it has, no others of the same time, none from more than a day ahead of its clock, and none whose link names another key than the home's. It goes to another way once it has lost the one it uses, and no sooner for being told. A device that stands and came another way than by the home's link says tunnel, the one tunnel public key it would come by, and is answered listed: the home lists that as the device's, in the place of its own before, unless it is another device's, removed or not, and then the device draws itself another. tunnel_cases have what is listed before and then, by key the device it is of. ways_cases pin Ways::next_at, by which a home gives a change its time, Ways::is_news, to a device that knows the home by key, and Ways::open_to. A hello's admission is {\"setup\": the setup token, 64 lowercase hexadecimal characters}, or {\"invitation\": an invitation's code, 32 bytes of unpadded base64url in its one spelling}, never both, or absent; its holder_kind is chip or software, and its display_name non-empty UTF-8 of at most 64 bytes with no control character. A hello, a sign_in_answer or a let_in_answer the home refuses is answered refused right before the close: its error is exactly class and message, the refusal's class and its sentence (Prima.Refusal), as an answer's error carries one; the vectors are a hello refused for a setup token that is not this CYFR's, and a sign_in_answer refused for a device its person removed from this CYFR, which stays out there until they allow it again. A device whose person has to answer for it first hears waits after its sign_in_answer, and admitted or the close later: its message is what the device shows meanwhile, which says where else they answer, and is never empty. Its person can answer there, or on that device with a passkey, and by nothing else there: the device says let_in, is answered let_in_request, whose request is a let_in of sign_in.json, holds that to the address it went to, its account and its own kid, and opens the account's pages with it. What was signed comes back to it by the link that only its app opens, and it says it in let_in_answer over the same channel. The home holds it to the one request it made last on that channel, which is good once and for lifetime_ms of sign_in.json, and answers admitted, or refused as it does a hello: the device says hello again then, and waits again. So what is signed lets in the one key that the channel has proven, and no other comes in by it, whoever passes it on. let_in on a channel where no device waits is out of order, as any message before its turn. Which devices wait and which are refused is the home's to say, and nothing else of this hangs on it. An intent is one discrete operation; one carrying a stream, frames, chunks, samples or a continuous field is refused by its shape. The too_large case is the valid intent with args {\"blob\": args_filler_length 'a' characters}. close_codes are every WebSocket close code the home closes the channel with (Prima.Device.close_code/1), each by its name and what the glass does after it: refused (its proof or frame refused), revoked (its pairing ended), renew (it renews its certificate), retry_later (it tries again later, after the retry_after_s the close reason names when it names one), connect_again (its CYFR's opening closed: it connects again as after a broken connection, and that CYFR's gate admits or refuses it) or too_old (the home speaks nothing any more that it reads: it tells its person that the CYFR has to be updated); a glass reads any other close as retry_later. Prima's device test reads them as its table, and the channel's test (crates/emissary) closes with closing's code on its opening's close.",
   "close_codes": [
     {
       "name": "malformed",
@@ -30,6 +30,11 @@
       "name": "closing",
       "code": 1001,
       "glass": "connect_again"
+    },
+    {
+      "name": "too_old",
+      "code": 4426,
+      "glass": "too_old"
     }
   ],
   "continuous_fields": [
@@ -62,6 +67,7 @@
         },
         "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "connect"
       },
       "name": "a connect",
@@ -73,6 +79,7 @@
           "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
           "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
           "device_key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
+          "device_reads": 1,
           "expires_at": 1790000060000,
           "home": "https://alice.example",
           "nonce": "g9tdrYsvfV_XpNBoC88FOGIfg7Zo6sCk5uBMlQwW7a0",
@@ -91,12 +98,13 @@
           "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
           "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
           "device_key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
+          "device_reads": 1,
           "expires_at": 1790000060000,
           "home": "https://alice.example",
           "nonce": "g9tdrYsvfV_XpNBoC88FOGIfg7Zo6sCk5uBMlQwW7a0",
           "protocol": "cyfr-device-proof/v1",
           "purpose": "connect",
-          "sig": "g3lBIhGJx_7PvDD00JFehPPYrvu9bv7z5mryErWr-qkf7nlkf4WX0n7zcGqeED5KB3sa1J3QbYe1as3TMCfFCg"
+          "sig": "GKmgwyKG8Lu4fHAwsVxJL5U5O62ZxlLouu-De7_WsMWMPo-AvsdWgBhx68xfilR4_Jd7VvqHqHTmbEobWOynBg"
         },
         "protocol": "cyfr-device/v1",
         "type": "proof"
@@ -132,6 +140,7 @@
       "message": {
         "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "renew"
       },
       "name": "a renewal, locating by client",
@@ -153,6 +162,7 @@
         },
         "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "renew"
       },
       "name": "a renewal carrying the old certificate as a locator",
@@ -339,6 +349,7 @@
         "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
         "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "hello"
       },
       "name": "a first hello under the setup token",
@@ -354,6 +365,7 @@
         "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
         "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "hello"
       },
       "name": "a first hello under an invitation's code, which a device given an invitation's link brings",
@@ -366,6 +378,7 @@
         "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
         "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "hello"
       },
       "name": "a first hello bringing no admission, which the door decides",
@@ -392,7 +405,7 @@
         "answer": {
           "challenge": "40TnzdwVxRFZO0oh7YFmRxqqM5UVi8LTSsSROIVTJ2k",
           "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
-          "sig": "1-pxLfD6kP1ahimj32T3aOi10GEiVtE_1Je7krLEpG0cbOWcEc1F5rQdEbdRBLhT7-KVFSgIsBGacnbiZs2kDQ"
+          "sig": "slezQzzfeo_CLIY-sNuLGYeBmOa7qRjnQvYzV3NJwwJpjqi5CdCT_Z_ZfX0I4hjPJupYOQbAV83bkbXfUZv7DQ"
         },
         "protocol": "cyfr-device/v1",
         "type": "sign_in_answer"
@@ -415,6 +428,7 @@
           "sig": "70wC5n4ICJ1W6iI-sJ4NLdhmbE1NMWQ9Xo7toV1DY7ElqSlrY5TKV3YxnKDHIz72Yh1A_Uv53iPhxQ_NhVbyCw"
         },
         "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
+        "home_key": "1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ",
         "protocol": "cyfr-device/v1",
         "standing": {
           "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
@@ -458,6 +472,135 @@
       },
       "name": "a sign_in_answer of a device that waits for its person, told where they answer",
       "sender": "home"
+    },
+    {
+      "name": "the ways to a home at a domain and by its link, told to a device that stands",
+      "sender": "home",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000,
+        "addresses": [
+          "https://alice.example"
+        ],
+        "link": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ"
+      }
+    },
+    {
+      "name": "the way to a home by its link alone",
+      "sender": "home",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000,
+        "addresses": [],
+        "link": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ"
+      }
+    },
+    {
+      "name": "the ways to a home at two addresses, the first to take first",
+      "sender": "home",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000,
+        "addresses": [
+          "https://alice.example",
+          "https://cyfr.tail1a2b3c.ts.net"
+        ]
+      }
+    },
+    {
+      "name": "the way to a home in a private network, which a device goes to where its person did first",
+      "sender": "home",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000,
+        "addresses": [
+          "https://192.168.1.10:8443"
+        ]
+      }
+    },
+    {
+      "name": "a home that is reached from its own computer alone",
+      "sender": "home",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000,
+        "addresses": []
+      }
+    },
+    {
+      "name": "the tunnel key a device would come by the home's link by",
+      "sender": "glass",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "tunnel",
+        "key": "a69cd5bdebcac48fcc429cf19d2145ce925065ec26a0c7678584ddf4cd1d1e2a"
+      }
+    },
+    {
+      "name": "it is listed as its own",
+      "sender": "home",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "listed",
+        "is": true
+      }
+    },
+    {
+      "name": "it is another device's and stays that one's",
+      "sender": "home",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "listed",
+        "is": false
+      }
+    },
+    {
+      "name": "a device that waits asks for what its person signs",
+      "sender": "glass",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "let_in"
+      }
+    },
+    {
+      "name": "what they sign with a passkey, sign_in.json's let_in",
+      "sender": "home",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "let_in_request",
+        "request": {
+          "account": "per_606daec668ee4c29dea1488f00880757b4724753e7b90fa1505e5d9a70548690",
+          "athanor": "Home",
+          "audience": "https://alice.example",
+          "challenge": "DRga-x9GARJ9eMn7cm4GqwCaeCQEDNZojiW8dunnLJ4",
+          "expires_at": 1790000300000,
+          "kid": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4",
+          "name": "laptop",
+          "protocol": "cyfr-sign-in/v1",
+          "purpose": "let_in"
+        }
+      }
+    },
+    {
+      "name": "what they signed, sign_in.json's passkey_let_in",
+      "sender": "glass",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "let_in_answer",
+        "answer": {
+          "authenticator_data": "cr0BRLycqhPLv6JGRP8PRvJ0j-V-YG4yP73noXLM-kcFAAAABw",
+          "challenge": "DRga-x9GARJ9eMn7cm4GqwCaeCQEDNZojiW8dunnLJ4",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiaVZtTkRxd29FM0VTQWZCZFF2amYwU3dXN2R5enN2QnpFZ08tYXRnb1BCYyIsIm9yaWdpbiI6Imh0dHBzOi8vY3lmci5ydW4iLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "credential_id": "j89I16RLpc_eG-4YqTI4Lw",
+          "identifier": "per_606daec668ee4c29dea1488f00880757b4724753e7b90fa1505e5d9a70548690",
+          "signature": "MEMCIGcUfEOhG6ScCs4USpwmNfVbiUjVe7Y49PJD-ueCjaSvAh9c-jr8XiidTg4vMd17QFOXhoNcS-CMwao75N9h7P-x"
+        }
+      }
     }
   ],
   "protocol": "cyfr-device/v1",
@@ -663,6 +806,7 @@
           "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
           "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
           "device_key": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
+          "device_reads": 1,
           "expires_at": 1790000060000,
           "home": "https://alice.example",
           "nonce": "g9tdrYsvfV_XpNBoC88FOGIfg7Zo6sCk5uBMlQwW7a0",
@@ -733,6 +877,7 @@
         },
         "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "connect"
       },
       "name": "a connect with a malformed certificate",
@@ -785,6 +930,7 @@
         "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
         "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "hello"
       },
       "name": "a hello sent by a home",
@@ -803,6 +949,7 @@
         "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
         "name": "laptop",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "hello"
       },
       "name": "a hello with a field it does not carry",
@@ -820,6 +967,7 @@
         "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
         "name": "laptop",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "hello"
       },
       "name": "a hello with a field it does not carry and without one it does",
@@ -836,6 +984,7 @@
         "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
         "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "hello"
       },
       "name": "a hello naming no display name",
@@ -852,6 +1001,7 @@
         "holder_kind": "chip",
         "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "hello"
       },
       "name": "a hello naming no account",
@@ -869,6 +1019,7 @@
         "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
         "kid": "VuvwnjcI5bKkUvYLeH7B7Y-xHIrpKvaDLettMxKZg2c",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "hello"
       },
       "name": "a hello whose kid is the raw key",
@@ -886,6 +1037,7 @@
         "identifier": "usr_01a09fee-045b-770b-b745-a62792bb8798",
         "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "hello"
       },
       "name": "a hello naming a local person id",
@@ -903,6 +1055,7 @@
         "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
         "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "hello"
       },
       "name": "a hello whose key a passkey's platform holds",
@@ -920,6 +1073,7 @@
         "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
         "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "hello"
       },
       "name": "a display name of 65 bytes",
@@ -937,6 +1091,7 @@
         "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
         "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "hello"
       },
       "name": "a display name with a control character",
@@ -954,6 +1109,7 @@
         "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
         "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "hello"
       },
       "name": "an empty display name",
@@ -972,6 +1128,7 @@
         "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
         "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "hello"
       },
       "name": "an admission naming the setup token and another capability",
@@ -989,6 +1146,7 @@
         "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
         "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "hello"
       },
       "name": "an admission naming the open door",
@@ -1004,6 +1162,7 @@
         "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
         "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "hello"
       },
       "name": "an empty admission",
@@ -1019,6 +1178,7 @@
         "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
         "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "hello"
       },
       "name": "a bare setup token for an admission",
@@ -1036,6 +1196,7 @@
         "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
         "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "hello"
       },
       "name": "a setup token in capitals",
@@ -1053,6 +1214,7 @@
         "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
         "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "hello"
       },
       "name": "an invitation's code of 31 bytes",
@@ -1070,6 +1232,7 @@
         "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
         "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "hello"
       },
       "name": "an invitation's code with its padding",
@@ -1087,6 +1250,7 @@
         "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
         "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "hello"
       },
       "name": "an invitation's code in another spelling of the same bytes",
@@ -1104,6 +1268,7 @@
         "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
         "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
         "protocol": "cyfr-device/v1",
+        "reads": 1,
         "type": "hello"
       },
       "name": "an invitation's code in base64 with + and /",
@@ -1205,6 +1370,7 @@
           "sig": "70wC5n4ICJ1W6iI-sJ4NLdhmbE1NMWQ9Xo7toV1DY7ElqSlrY5TKV3YxnKDHIz72Yh1A_Uv53iPhxQ_NhVbyCw"
         },
         "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
+        "home_key": "1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ",
         "protocol": "cyfr-device/v1",
         "standing": {
           "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
@@ -1233,6 +1399,7 @@
           "sig": "70wC5n4ICJ1W6iI-sJ4NLdhmbE1NMWQ9Xo7toV1DY7ElqSlrY5TKV3YxnKDHIz72Yh1A_Uv53iPhxQ_NhVbyCw"
         },
         "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
+        "home_key": "1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ",
         "protocol": "cyfr-device/v1",
         "type": "admitted"
       },
@@ -1256,6 +1423,7 @@
           "sig": "70wC5n4ICJ1W6iI-sJ4NLdhmbE1NMWQ9Xo7toV1DY7ElqSlrY5TKV3YxnKDHIz72Yh1A_Uv53iPhxQ_NhVbyCw"
         },
         "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
+        "home_key": "1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ",
         "protocol": "cyfr-device/v1",
         "standing": {
           "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
@@ -1283,6 +1451,7 @@
           "sig": "70wC5n4ICJ1W6iI-sJ4NLdhmbE1NMWQ9Xo7toV1DY7ElqSlrY5TKV3YxnKDHIz72Yh1A_Uv53iPhxQ_NhVbyCw"
         },
         "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
+        "home_key": "1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ",
         "protocol": "cyfr-device/v1",
         "standing": {
           "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
@@ -1387,6 +1556,590 @@
       },
       "name": "a wait whose message is empty",
       "sender": "home"
+    },
+    {
+      "error": "missing_field",
+      "field": "reads",
+      "message": {
+        "admission": {
+          "setup": "cecbed951b80a5b68527d15648e29589d35b499fa5e03874774b848fa44c5f47"
+        },
+        "display_name": "CYFR screen",
+        "holder_kind": "chip",
+        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
+        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "protocol": "cyfr-device/v1",
+        "type": "hello"
+      },
+      "name": "a hello that says not how far the device reads",
+      "sender": "glass"
+    },
+    {
+      "error": "invalid_field",
+      "field": "reads",
+      "message": {
+        "admission": {
+          "setup": "cecbed951b80a5b68527d15648e29589d35b499fa5e03874774b848fa44c5f47"
+        },
+        "display_name": "CYFR screen",
+        "holder_kind": "chip",
+        "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
+        "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+        "protocol": "cyfr-device/v1",
+        "reads": 0,
+        "type": "hello"
+      },
+      "name": "a hello of a device that reads nothing",
+      "sender": "glass"
+    },
+    {
+      "error": "missing_field",
+      "field": "reads",
+      "message": {
+        "certificate": {
+          "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+          "audience": "https://alice.example",
+          "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
+          "expires_at": 1790003600000,
+          "head": "sha256:96c5c6362a2676602c0597ab14a97d169d69ba92831b66a1c81e02d2c9df33e1",
+          "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
+          "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+          "not_before": 1790000000000,
+          "protocol": "cyfr-device-cert/v2",
+          "sig": "70wC5n4ICJ1W6iI-sJ4NLdhmbE1NMWQ9Xo7toV1DY7ElqSlrY5TKV3YxnKDHIz72Yh1A_Uv53iPhxQ_NhVbyCw"
+        },
+        "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
+        "protocol": "cyfr-device/v1",
+        "type": "connect"
+      },
+      "name": "a connect that says not how far the device reads",
+      "sender": "glass"
+    },
+    {
+      "error": "invalid_field",
+      "field": "reads",
+      "message": {
+        "certificate": {
+          "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+          "audience": "https://alice.example",
+          "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
+          "expires_at": 1790003600000,
+          "head": "sha256:96c5c6362a2676602c0597ab14a97d169d69ba92831b66a1c81e02d2c9df33e1",
+          "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
+          "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+          "not_before": 1790000000000,
+          "protocol": "cyfr-device-cert/v2",
+          "sig": "70wC5n4ICJ1W6iI-sJ4NLdhmbE1NMWQ9Xo7toV1DY7ElqSlrY5TKV3YxnKDHIz72Yh1A_Uv53iPhxQ_NhVbyCw"
+        },
+        "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
+        "protocol": "cyfr-device/v1",
+        "reads": 0,
+        "type": "connect"
+      },
+      "name": "a connect of a device that reads nothing",
+      "sender": "glass"
+    },
+    {
+      "error": "missing_field",
+      "field": "reads",
+      "message": {
+        "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
+        "protocol": "cyfr-device/v1",
+        "type": "renew"
+      },
+      "name": "a renew that says not how far the device reads",
+      "sender": "glass"
+    },
+    {
+      "error": "invalid_field",
+      "field": "reads",
+      "message": {
+        "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
+        "protocol": "cyfr-device/v1",
+        "reads": 0,
+        "type": "renew"
+      },
+      "name": "a renew of a device that reads nothing",
+      "sender": "glass"
+    },
+    {
+      "error": "missing_field",
+      "field": "home_key",
+      "message": {
+        "certificate": {
+          "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+          "audience": "https://alice.example",
+          "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
+          "expires_at": 1790003600000,
+          "head": "sha256:96c5c6362a2676602c0597ab14a97d169d69ba92831b66a1c81e02d2c9df33e1",
+          "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
+          "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+          "not_before": 1790000000000,
+          "protocol": "cyfr-device-cert/v2",
+          "sig": "70wC5n4ICJ1W6iI-sJ4NLdhmbE1NMWQ9Xo7toV1DY7ElqSlrY5TKV3YxnKDHIz72Yh1A_Uv53iPhxQ_NhVbyCw"
+        },
+        "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
+        "protocol": "cyfr-device/v1",
+        "standing": {
+          "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+          "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
+          "expires_at": 1790003600000
+        },
+        "type": "admitted"
+      },
+      "name": "an admission that names no key of the home",
+      "sender": "home"
+    },
+    {
+      "error": "invalid_field",
+      "field": "home_key",
+      "message": {
+        "certificate": {
+          "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+          "audience": "https://alice.example",
+          "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
+          "expires_at": 1790003600000,
+          "head": "sha256:96c5c6362a2676602c0597ab14a97d169d69ba92831b66a1c81e02d2c9df33e1",
+          "identifier": "per_4ee91ba73aee72e286aefcf58355ac22f64778aadfb55108293a65a9593fabb5",
+          "kid": "sha256:b2fe501dbcb6a282eb0562ecfc93ab8e4f20a118b0616aeb0836c4d91ba2134a",
+          "not_before": 1790000000000,
+          "protocol": "cyfr-device-cert/v2",
+          "sig": "70wC5n4ICJ1W6iI-sJ4NLdhmbE1NMWQ9Xo7toV1DY7ElqSlrY5TKV3YxnKDHIz72Yh1A_Uv53iPhxQ_NhVbyCw"
+        },
+        "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
+        "home_key": "LXEWQrcmsEQBYnyp-6wy9chTD7GQPMTbAiWHF5IaSA",
+        "protocol": "cyfr-device/v1",
+        "standing": {
+          "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+          "client_id": "pcl_01a09fee-7c1d-7e2f-8a3b-4c5d6e7f8091",
+          "expires_at": 1790003600000
+        },
+        "type": "admitted"
+      },
+      "name": "one whose home key is 31 bytes",
+      "sender": "home"
+    },
+    {
+      "error": "wrong_sender",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000,
+        "addresses": [
+          "https://alice.example"
+        ]
+      },
+      "name": "ways sent by a glass",
+      "sender": "glass"
+    },
+    {
+      "error": "missing_field",
+      "field": "addresses",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000
+      },
+      "name": "ways naming no addresses",
+      "sender": "home"
+    },
+    {
+      "error": "missing_field",
+      "field": "at",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "addresses": [
+          "https://alice.example"
+        ]
+      },
+      "name": "ways naming no at",
+      "sender": "home"
+    },
+    {
+      "error": "unknown_field",
+      "field": "home_key",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000,
+        "addresses": [
+          "https://alice.example"
+        ],
+        "home_key": "5WjSlp3AC_X9aEIf1BWe5x1YhMA0UiRLH0aH0QeJcvI"
+      },
+      "name": "ways that name a key of the home's, which is for life",
+      "sender": "home"
+    },
+    {
+      "error": "invalid_field",
+      "field": "addresses",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000,
+        "addresses": [
+          "http://localhost:4000"
+        ]
+      },
+      "name": "a way on the device's own computer",
+      "sender": "home"
+    },
+    {
+      "error": "invalid_field",
+      "field": "addresses",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000,
+        "addresses": [
+          "https://localhost:8443"
+        ]
+      },
+      "name": "a way on the device's own computer over TLS",
+      "sender": "home"
+    },
+    {
+      "error": "invalid_field",
+      "field": "addresses",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000,
+        "addresses": [
+          "https://127.0.0.1:8443"
+        ]
+      },
+      "name": "a way at the device's own address",
+      "sender": "home"
+    },
+    {
+      "error": "invalid_field",
+      "field": "addresses",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000,
+        "addresses": [
+          "https://127.1:8443"
+        ]
+      },
+      "name": "the same in a short spelling",
+      "sender": "home"
+    },
+    {
+      "error": "invalid_field",
+      "field": "addresses",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000,
+        "addresses": [
+          "https://2130706433:8443"
+        ]
+      },
+      "name": "the same as one number",
+      "sender": "home"
+    },
+    {
+      "error": "invalid_field",
+      "field": "addresses",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000,
+        "addresses": [
+          "https://0x7f000001:8443"
+        ]
+      },
+      "name": "the same in hexadecimal digits",
+      "sender": "home"
+    },
+    {
+      "error": "invalid_field",
+      "field": "addresses",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000,
+        "addresses": [
+          "https://0177.0.0.1:8443"
+        ]
+      },
+      "name": "the same with an octal part",
+      "sender": "home"
+    },
+    {
+      "error": "invalid_field",
+      "field": "addresses",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000,
+        "addresses": [
+          "https://0.0.0.0:8443"
+        ]
+      },
+      "name": "a way at no address",
+      "sender": "home"
+    },
+    {
+      "error": "invalid_field",
+      "field": "addresses",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000,
+        "addresses": [
+          "https://169.254.169.254"
+        ]
+      },
+      "name": "a way at a cloud's own machine",
+      "sender": "home"
+    },
+    {
+      "error": "invalid_field",
+      "field": "addresses",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000,
+        "addresses": [
+          "http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000"
+        ]
+      },
+      "name": "a way by a link's name",
+      "sender": "home"
+    },
+    {
+      "error": "invalid_field",
+      "field": "addresses",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000,
+        "addresses": [
+          "https://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000"
+        ]
+      },
+      "name": "a way by a link's name over TLS",
+      "sender": "home"
+    },
+    {
+      "error": "invalid_field",
+      "field": "addresses",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000,
+        "addresses": [
+          "http://alice.example"
+        ]
+      },
+      "name": "a way in the clear",
+      "sender": "home"
+    },
+    {
+      "error": "invalid_field",
+      "field": "addresses",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000,
+        "addresses": [
+          "https://alice.example:0"
+        ]
+      },
+      "name": "a way at port 0",
+      "sender": "home"
+    },
+    {
+      "error": "invalid_field",
+      "field": "addresses",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000,
+        "addresses": [
+          "https://alice.example",
+          "https://alice.example"
+        ]
+      },
+      "name": "a way named twice",
+      "sender": "home"
+    },
+    {
+      "error": "invalid_field",
+      "field": "addresses",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000,
+        "addresses": [
+          "https://alice.example/login"
+        ]
+      },
+      "name": "a way with a path",
+      "sender": "home"
+    },
+    {
+      "error": "invalid_field",
+      "field": "addresses",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000,
+        "addresses": [
+          "https://a.example",
+          "https://b.example",
+          "https://c.example",
+          "https://d.example",
+          "https://e.example"
+        ]
+      },
+      "name": "five ways",
+      "sender": "home"
+    },
+    {
+      "error": "invalid_field",
+      "field": "link",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000,
+        "addresses": [],
+        "link": "cyfr://link/1/4030/tcpGFwWCBSe-MFXZGAOsyaTIzRZSFlT8Q6_6PIkyLtuqIPnlztCmFrWCB3jYZ1i5j0uPO9fcNkPAvsAODV7DLx-xx0DnLhICdGUWFxWCBSmaTXPEWVhDTx-qC5vQIXhvK-HDYhvrnTgfwCTbFnpWFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/5WjSlp3AC_X9aEIf1BWe5x1YhMA0UiRLH0aH0QeJcvI/invite#ERLG3SlV6B15nuMvUVF4AoIyZsTSq6JI9Kbdae8H9A0"
+      },
+      "name": "a way by an invitation",
+      "sender": "home"
+    },
+    {
+      "error": "invalid_field",
+      "field": "link",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "ways",
+        "at": 1790000000000,
+        "addresses": [],
+        "link": "cyfr://link/2/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ"
+      },
+      "name": "a way by a link of a later version",
+      "sender": "home"
+    },
+    {
+      "error": "wrong_sender",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "tunnel",
+        "key": "a69cd5bdebcac48fcc429cf19d2145ce925065ec26a0c7678584ddf4cd1d1e2a"
+      },
+      "name": "a tunnel key sent by a home",
+      "sender": "home"
+    },
+    {
+      "error": "missing_field",
+      "field": "key",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "tunnel"
+      },
+      "name": "no tunnel key",
+      "sender": "glass"
+    },
+    {
+      "error": "invalid_field",
+      "field": "key",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "tunnel",
+        "key": "A69CD5BDEBCAC48FCC429CF19D2145CE925065EC26A0C7678584DDF4CD1D1E2A"
+      },
+      "name": "a tunnel key in capitals",
+      "sender": "glass"
+    },
+    {
+      "error": "wrong_sender",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "listed",
+        "is": true
+      },
+      "name": "a listing sent by a glass",
+      "sender": "glass"
+    },
+    {
+      "error": "missing_field",
+      "field": "is",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "listed"
+      },
+      "name": "a listing that says nothing",
+      "sender": "home"
+    },
+    {
+      "error": "invalid_field",
+      "field": "request",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "let_in_request",
+        "request": {
+          "audience": "https://alice.example",
+          "challenge": "40TnzdwVxRFZO0oh7YFmRxqqM5UVi8LTSsSROIVTJ2k",
+          "expires_at": 1790000300000,
+          "protocol": "cyfr-sign-in/v1",
+          "purpose": "sign_in",
+          "return": "https://alice.example/sign-in/return"
+        }
+      },
+      "name": "a sign-in for a device that is to be let in",
+      "sender": "home"
+    },
+    {
+      "error": "invalid_field",
+      "field": "answer",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "let_in_answer",
+        "answer": {
+          "challenge": "40TnzdwVxRFZO0oh7YFmRxqqM5UVi8LTSsSROIVTJ2k",
+          "kid": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4",
+          "sig": "zajc6p7WjiryxyneTHl7rKQPM5MUDzo9zC_Sjls0xguxFOpfIsGyX5s88MWNuqO0hWM5mAw_hZjsoR69CjjoBw"
+        }
+      },
+      "name": "a device's own answer that it is let in",
+      "sender": "glass"
+    },
+    {
+      "error": "unknown_field",
+      "field": "identifier",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "let_in",
+        "identifier": "per_606daec668ee4c29dea1488f00880757b4724753e7b90fa1505e5d9a70548690"
+      },
+      "name": "a device that asks to be let in and says whose it is",
+      "sender": "glass"
+    },
+    {
+      "error": "wrong_sender",
+      "message": {
+        "protocol": "cyfr-device/v1",
+        "type": "let_in_request",
+        "request": {
+          "account": "per_606daec668ee4c29dea1488f00880757b4724753e7b90fa1505e5d9a70548690",
+          "athanor": "Home",
+          "audience": "https://alice.example",
+          "challenge": "DRga-x9GARJ9eMn7cm4GqwCaeCQEDNZojiW8dunnLJ4",
+          "expires_at": 1790000300000,
+          "kid": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4",
+          "name": "laptop",
+          "protocol": "cyfr-sign-in/v1",
+          "purpose": "let_in"
+        }
+      },
+      "name": "a request to let a device in sent by a glass",
+      "sender": "glass"
     }
   ],
   "types": {
@@ -1395,9 +2148,12 @@
       "connect",
       "hello",
       "intent",
+      "let_in",
+      "let_in_answer",
       "proof",
       "renew",
-      "sign_in_answer"
+      "sign_in_answer",
+      "tunnel"
     ],
     "home": [
       "admitted",
@@ -1406,11 +2162,478 @@
       "challenge",
       "event",
       "grant",
+      "let_in_request",
+      "listed",
       "refused",
       "revoke",
       "sign_in_request",
       "standing",
-      "waits"
+      "waits",
+      "ways"
     ]
-  }
+  },
+  "hellos": {
+    "domain": {
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "40TnzdwVxRFZO0oh7YFmRxqqM5UVi8LTSsSROIVTJ2k",
+        "expires_at": 1790000300000,
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "sign_in",
+        "return": "https://alice.example/sign-in/return"
+      },
+      "reads": 1,
+      "signed": "{\"device_reads\":1,\"protocol\":\"cyfr-device-hello/v1\",\"request\":\"sha256:b839d6b930bde304e5c5eece3085e66f3bddecfb25da12c6431792b5a65ed372\"}",
+      "answer": {
+        "challenge": "40TnzdwVxRFZO0oh7YFmRxqqM5UVi8LTSsSROIVTJ2k",
+        "kid": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4",
+        "sig": "zajc6p7WjiryxyneTHl7rKQPM5MUDzo9zC_Sjls0xguxFOpfIsGyX5s88MWNuqO0hWM5mAw_hZjsoR69CjjoBw"
+      }
+    },
+    "link": {
+      "request": {
+        "audience": "http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000",
+        "challenge": "40TnzdwVxRFZO0oh7YFmRxqqM5UVi8LTSsSROIVTJ2k",
+        "expires_at": 1790000300000,
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "sign_in",
+        "return": "http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000/login"
+      },
+      "peer": "a69cd5bdebcac48fcc429cf19d2145ce925065ec26a0c7678584ddf4cd1d1e2a",
+      "reads": 1,
+      "signed": "{\"device_reads\":1,\"peer\":\"a69cd5bdebcac48fcc429cf19d2145ce925065ec26a0c7678584ddf4cd1d1e2a\",\"protocol\":\"cyfr-device-hello/v1\",\"request\":\"sha256:c67f10a4eb7553824daf64b3404307d46f4717ffd148c6ec4b71d40c0ac25e67\"}",
+      "answer": {
+        "challenge": "40TnzdwVxRFZO0oh7YFmRxqqM5UVi8LTSsSROIVTJ2k",
+        "kid": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4",
+        "sig": "O48CtpnOXyxd9q7wY8Cly8Aac43fD-q2NwPl4R_Q2s0bbjRP5zKOYGIpgocF-uJ05sQN-ZewFR5dscCYVpobDw"
+      }
+    },
+    "a_later_device": {
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "40TnzdwVxRFZO0oh7YFmRxqqM5UVi8LTSsSROIVTJ2k",
+        "expires_at": 1790000300000,
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "sign_in",
+        "return": "https://alice.example/sign-in/return"
+      },
+      "reads": 3,
+      "signed": "{\"device_reads\":3,\"protocol\":\"cyfr-device-hello/v1\",\"request\":\"sha256:b839d6b930bde304e5c5eece3085e66f3bddecfb25da12c6431792b5a65ed372\"}",
+      "answer": {
+        "challenge": "40TnzdwVxRFZO0oh7YFmRxqqM5UVi8LTSsSROIVTJ2k",
+        "kid": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4",
+        "sig": "Uz4h_ZTAceFazd-PZVWyI4AjH4sba-ZOL16OD2iNamiUOfbhEC9pGBQobrE4flRp8glDnN8K49VHl1lMx2W4Cw"
+      }
+    },
+    "as_a_browser_signs": {
+      "request": {
+        "audience": "https://alice.example",
+        "challenge": "40TnzdwVxRFZO0oh7YFmRxqqM5UVi8LTSsSROIVTJ2k",
+        "expires_at": 1790000300000,
+        "protocol": "cyfr-sign-in/v1",
+        "purpose": "sign_in",
+        "return": "https://alice.example/sign-in/return"
+      },
+      "reads": 1,
+      "answer": {
+        "challenge": "40TnzdwVxRFZO0oh7YFmRxqqM5UVi8LTSsSROIVTJ2k",
+        "kid": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4",
+        "sig": "kEGBtjPVQQxrYoT2qFwSkBqTsYQUrt6-c4lnejZRP8VdvnbKXCM5QFTesLNoSjat_wVFdyw29WCORfx9iGcLCw"
+      }
+    }
+  },
+  "hello_cases": [
+    {
+      "name": "a device at a domain",
+      "hello": "domain",
+      "asked": "domain",
+      "reads": 1,
+      "now_ms": 1790000299999,
+      "result": "ok"
+    },
+    {
+      "name": "a device at a link's address, by the tunnel key the home sees",
+      "hello": "link",
+      "asked": "link",
+      "peer": "a69cd5bdebcac48fcc429cf19d2145ce925065ec26a0c7678584ddf4cd1d1e2a",
+      "reads": 1,
+      "now_ms": 1790000299999,
+      "result": "ok"
+    },
+    {
+      "name": "a device that reads more than the home",
+      "hello": "a_later_device",
+      "asked": "a_later_device",
+      "reads": 3,
+      "now_ms": 1790000299999,
+      "result": "ok"
+    },
+    {
+      "name": "an answer that somebody passes on by a tunnel key of their own",
+      "hello": "link",
+      "asked": "link",
+      "peer": "bad13092db2f9169243eeff0f8a2ef18ea760aecf190f8115d95a34e284a5934",
+      "reads": 1,
+      "now_ms": 1790000299999,
+      "error": "bad_signature"
+    },
+    {
+      "name": "an answer of a device that reads another number than it said",
+      "hello": "a_later_device",
+      "asked": "a_later_device",
+      "reads": 1,
+      "now_ms": 1790000299999,
+      "error": "bad_signature"
+    },
+    {
+      "name": "the request alone, as a person signs it in a browser",
+      "hello": "as_a_browser_signs",
+      "asked": "domain",
+      "reads": 1,
+      "now_ms": 1790000299999,
+      "error": "bad_signature"
+    },
+    {
+      "name": "an answer that comes too late",
+      "hello": "domain",
+      "asked": "domain",
+      "reads": 1,
+      "now_ms": 1790000300000,
+      "error": "expired"
+    }
+  ],
+  "ways_cases": {
+    "next_at": [
+      {
+        "why": "the first there is",
+        "last": null,
+        "now": 1790000000000,
+        "at": 1790000000000
+      },
+      {
+        "why": "a change later on",
+        "last": 1790000000000,
+        "now": 1790003600000,
+        "at": 1790003600000
+      },
+      {
+        "why": "two in one moment",
+        "last": 1790000000000,
+        "now": 1790000000000,
+        "at": 1790000000001
+      },
+      {
+        "why": "a clock that was put back",
+        "last": 1790000000000,
+        "now": 1789996400000,
+        "at": 1790000000001
+      },
+      {
+        "why": "one that was put back by a day",
+        "last": 1790000000000,
+        "now": 1789913600000,
+        "at": 1790000000001
+      },
+      {
+        "why": "one that had been further ahead than any device takes",
+        "last": 1790000000000,
+        "now": 1789913599999,
+        "at": 1789913599999
+      }
+    ],
+    "key": "home_1",
+    "is_news": [
+      {
+        "why": "the first a device hears",
+        "had": null,
+        "ways": {
+          "protocol": "cyfr-device/v1",
+          "type": "ways",
+          "at": 1790000000000,
+          "addresses": [
+            "https://alice.example"
+          ],
+          "link": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ"
+        },
+        "now": 1790000000000,
+        "is_news": true
+      },
+      {
+        "why": "later ones",
+        "had": {
+          "protocol": "cyfr-device/v1",
+          "type": "ways",
+          "at": 1790000000000,
+          "addresses": [
+            "https://alice.example"
+          ],
+          "link": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ"
+        },
+        "ways": {
+          "protocol": "cyfr-device/v1",
+          "type": "ways",
+          "at": 1790000000001,
+          "addresses": [],
+          "link": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ"
+        },
+        "now": 1790003600000,
+        "is_news": true
+      },
+      {
+        "why": "the very same again",
+        "had": {
+          "protocol": "cyfr-device/v1",
+          "type": "ways",
+          "at": 1790000000000,
+          "addresses": [
+            "https://alice.example"
+          ],
+          "link": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ"
+        },
+        "ways": {
+          "protocol": "cyfr-device/v1",
+          "type": "ways",
+          "at": 1790000000000,
+          "addresses": [
+            "https://alice.example"
+          ],
+          "link": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ"
+        },
+        "now": 1790003600000,
+        "is_news": true
+      },
+      {
+        "why": "others of the same time",
+        "had": {
+          "protocol": "cyfr-device/v1",
+          "type": "ways",
+          "at": 1790000000000,
+          "addresses": [
+            "https://alice.example"
+          ],
+          "link": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ"
+        },
+        "ways": {
+          "protocol": "cyfr-device/v1",
+          "type": "ways",
+          "at": 1790000000000,
+          "addresses": [],
+          "link": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ"
+        },
+        "now": 1790003600000,
+        "is_news": false
+      },
+      {
+        "why": "older ones, of a home that was put back",
+        "had": {
+          "protocol": "cyfr-device/v1",
+          "type": "ways",
+          "at": 1790000000000,
+          "addresses": [
+            "https://alice.example"
+          ],
+          "link": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ"
+        },
+        "ways": {
+          "protocol": "cyfr-device/v1",
+          "type": "ways",
+          "at": 1789999999999,
+          "addresses": [
+            "https://alice.example"
+          ],
+          "link": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ"
+        },
+        "now": 1790003600000,
+        "is_news": false
+      },
+      {
+        "why": "ones from a day ahead of the device's clock",
+        "had": {
+          "protocol": "cyfr-device/v1",
+          "type": "ways",
+          "at": 1790000000000,
+          "addresses": [
+            "https://alice.example"
+          ],
+          "link": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ"
+        },
+        "ways": {
+          "protocol": "cyfr-device/v1",
+          "type": "ways",
+          "at": 1790086400000,
+          "addresses": [
+            "https://alice.example"
+          ],
+          "link": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ"
+        },
+        "now": 1790000000000,
+        "is_news": true
+      },
+      {
+        "why": "ones from further ahead",
+        "had": {
+          "protocol": "cyfr-device/v1",
+          "type": "ways",
+          "at": 1790000000000,
+          "addresses": [
+            "https://alice.example"
+          ],
+          "link": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ"
+        },
+        "ways": {
+          "protocol": "cyfr-device/v1",
+          "type": "ways",
+          "at": 1790086400001,
+          "addresses": [
+            "https://alice.example"
+          ],
+          "link": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ"
+        },
+        "now": 1790000000000,
+        "is_news": false
+      },
+      {
+        "why": "ones whose link names the key of another home",
+        "had": {
+          "protocol": "cyfr-device/v1",
+          "type": "ways",
+          "at": 1790000000000,
+          "addresses": [
+            "https://alice.example"
+          ],
+          "link": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ"
+        },
+        "ways": {
+          "protocol": "cyfr-device/v1",
+          "type": "ways",
+          "at": 1790000000001,
+          "addresses": [
+            "https://alice.example"
+          ],
+          "link": "cyfr://link/1/4030/tcpGFwWCBSe-MFXZGAOsyaTIzRZSFlT8Q6_6PIkyLtuqIPnlztCmFrWCB3jYZ1i5j0uPO9fcNkPAvsAODV7DLx-xx0DnLhICdGUWFxWCBSmaTXPEWVhDTx-qC5vQIXhvK-HDYhvrnTgfwCTbFnpWFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/5WjSlp3AC_X9aEIf1BWe5x1YhMA0UiRLH0aH0QeJcvI"
+        },
+        "now": 1790003600000,
+        "is_news": false
+      },
+      {
+        "why": "the first, whose link does",
+        "had": null,
+        "ways": {
+          "protocol": "cyfr-device/v1",
+          "type": "ways",
+          "at": 1790000000000,
+          "addresses": [],
+          "link": "cyfr://link/1/4030/tcpGFwWCBSe-MFXZGAOsyaTIzRZSFlT8Q6_6PIkyLtuqIPnlztCmFrWCB3jYZ1i5j0uPO9fcNkPAvsAODV7DLx-xx0DnLhICdGUWFxWCBSmaTXPEWVhDTx-qC5vQIXhvK-HDYhvrnTgfwCTbFnpWFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/5WjSlp3AC_X9aEIf1BWe5x1YhMA0UiRLH0aH0QeJcvI"
+        },
+        "now": 1790000000000,
+        "is_news": false
+      }
+    ],
+    "open_to": [
+      {
+        "why": "a home added at a domain",
+        "first": "https://alice.example",
+        "addresses": [
+          "https://alice.example",
+          "https://192.168.1.10:8443",
+          "https://100.64.0.1"
+        ],
+        "goes": [
+          "https://alice.example"
+        ]
+      },
+      {
+        "why": "one added in a private network",
+        "first": "https://192.168.1.2",
+        "addresses": [
+          "https://alice.example",
+          "https://192.168.1.10:8443"
+        ],
+        "goes": [
+          "https://alice.example",
+          "https://192.168.1.10:8443"
+        ]
+      },
+      {
+        "why": "one added by its link",
+        "first": "http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000",
+        "addresses": [
+          "https://10.0.0.1",
+          "https://alice.example"
+        ],
+        "goes": [
+          "https://alice.example"
+        ]
+      }
+    ]
+  },
+  "tunnel_cases": [
+    {
+      "why": "a device that said none before",
+      "listed": {
+        "bad13092db2f9169243eeff0f8a2ef18ea760aecf190f8115d95a34e284a5934": "b"
+      },
+      "device": "a",
+      "key": "a69cd5bdebcac48fcc429cf19d2145ce925065ec26a0c7678584ddf4cd1d1e2a",
+      "then": {
+        "a69cd5bdebcac48fcc429cf19d2145ce925065ec26a0c7678584ddf4cd1d1e2a": "a",
+        "bad13092db2f9169243eeff0f8a2ef18ea760aecf190f8115d95a34e284a5934": "b"
+      },
+      "is": true
+    },
+    {
+      "why": "the same again",
+      "listed": {
+        "a69cd5bdebcac48fcc429cf19d2145ce925065ec26a0c7678584ddf4cd1d1e2a": "a",
+        "bad13092db2f9169243eeff0f8a2ef18ea760aecf190f8115d95a34e284a5934": "b"
+      },
+      "device": "a",
+      "key": "a69cd5bdebcac48fcc429cf19d2145ce925065ec26a0c7678584ddf4cd1d1e2a",
+      "then": {
+        "a69cd5bdebcac48fcc429cf19d2145ce925065ec26a0c7678584ddf4cd1d1e2a": "a",
+        "bad13092db2f9169243eeff0f8a2ef18ea760aecf190f8115d95a34e284a5934": "b"
+      },
+      "is": true
+    },
+    {
+      "why": "another, in the place of the one before",
+      "listed": {
+        "a69cd5bdebcac48fcc429cf19d2145ce925065ec26a0c7678584ddf4cd1d1e2a": "a",
+        "bad13092db2f9169243eeff0f8a2ef18ea760aecf190f8115d95a34e284a5934": "b"
+      },
+      "device": "a",
+      "key": "1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f",
+      "then": {
+        "bad13092db2f9169243eeff0f8a2ef18ea760aecf190f8115d95a34e284a5934": "b",
+        "1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f": "a"
+      },
+      "is": true
+    },
+    {
+      "why": "another device's, which stays that one's",
+      "listed": {
+        "a69cd5bdebcac48fcc429cf19d2145ce925065ec26a0c7678584ddf4cd1d1e2a": "a",
+        "bad13092db2f9169243eeff0f8a2ef18ea760aecf190f8115d95a34e284a5934": "b"
+      },
+      "device": "a",
+      "key": "bad13092db2f9169243eeff0f8a2ef18ea760aecf190f8115d95a34e284a5934",
+      "then": {
+        "a69cd5bdebcac48fcc429cf19d2145ce925065ec26a0c7678584ddf4cd1d1e2a": "a",
+        "bad13092db2f9169243eeff0f8a2ef18ea760aecf190f8115d95a34e284a5934": "b"
+      },
+      "is": false
+    },
+    {
+      "why": "the same of a device that its person removed",
+      "listed": {
+        "bad13092db2f9169243eeff0f8a2ef18ea760aecf190f8115d95a34e284a5934": "b, removed"
+      },
+      "device": "a",
+      "key": "bad13092db2f9169243eeff0f8a2ef18ea760aecf190f8115d95a34e284a5934",
+      "then": {
+        "bad13092db2f9169243eeff0f8a2ef18ea760aecf190f8115d95a34e284a5934": "b, removed"
+      },
+      "is": false
+    }
+  ]
 }

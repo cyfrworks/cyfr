@@ -22,6 +22,43 @@ pub fn is_this_computer(host: &str) -> bool {
     is_loopback || is_named
 }
 
+/// Where the host of an address leads that somebody else named.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leads {
+    /// To wherever the name leads. What holds there is the name's certificate:
+    /// many have a name lead into their own house.
+    Name,
+    Abroad,
+    /// Into a network that not everybody reaches.
+    Private,
+    /// To the computer that goes there itself, or to where no address may: a
+    /// cloud's own machine, what its cable alone leads to, a home that only its
+    /// link leads to, or an address in another spelling than its one.
+    Nowhere,
+}
+
+/// Where `host` leads, as an address has it in lower case and without its port.
+/// One whose last part begins with a digit is an address, or is none at all: a
+/// browser and the system read `127.1`, `0x7f000001` and `2130706433` as one.
+pub fn leads(host: &str) -> Leads {
+    let last = host.rsplit('.').next().unwrap_or_default();
+    if is_this_computer(host) || is_private_host(host) {
+        return Leads::Nowhere;
+    }
+    if last.starts_with(|c: char| c.is_ascii_lowercase()) {
+        return Leads::Name;
+    }
+    let reach = Reach {
+        own: &[],
+        private_host: true,
+    };
+    match host.parse().map(|at: Ipv4Addr| judge(at.into(), reach)) {
+        Ok(Verdict::Public) => Leads::Abroad,
+        Ok(Verdict::Private) => Leads::Private,
+        Ok(Verdict::Refused(_)) | Err(_) => Leads::Nowhere,
+    }
+}
+
 /// What is asked of `judge` besides the address.
 #[derive(Debug, Clone, Copy)]
 pub struct Reach<'a> {
@@ -394,6 +431,54 @@ mod tests {
                 private_host,
             },
         )
+    }
+
+    #[test]
+    fn a_host_that_somebody_named_leads_where_it_says() {
+        for (hosts, where_to) in [
+            (
+                &["alice.example", "cyfr.tail1a2b3c.ts.net", "a", "x1", "1.x"][..],
+                Leads::Name,
+            ),
+            (&["1.1.1.1", "8.8.8.8"], Leads::Abroad),
+            (
+                &["10.0.0.1", "172.16.0.1", "192.168.1.1", "100.64.0.1"],
+                Leads::Private,
+            ),
+            (
+                &[
+                    "localhost",
+                    "alice.localhost",
+                    "127.0.0.1",
+                    "127.1",
+                    "2130706433",
+                    "0x7f000001",
+                    "0177.0.0.1",
+                    "0.0.0.0",
+                    "0.1.2.3",
+                    "169.254.169.254",
+                    "168.63.129.16",
+                    "100.100.100.200",
+                    "224.0.0.1",
+                    "255.255.255.255",
+                    "1.1.1",
+                    "1.1.1.1.1",
+                    "alice.1",
+                    "",
+                ],
+                Leads::Nowhere,
+            ),
+        ] {
+            for host in hosts {
+                assert_eq!(leads(host), where_to, "{host}");
+            }
+        }
+        // It is a name, and its home's: a link leads there and no address.
+        let links = vectors("link");
+        for case in links.cases("names") {
+            let host = format!("{}.localhost", text(&case["name"]));
+            assert_eq!(leads(&host), Leads::Nowhere);
+        }
     }
 
     #[test]

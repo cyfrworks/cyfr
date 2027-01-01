@@ -1461,10 +1461,10 @@
         "port": 4000,
         "profiles": []
       },
-      "private": "http://h-xeypbemm44chehc5.localhost:4000",
+      "private": "http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000",
       "sentences": [
         "Who can reach CYFR: only this computer",
-        "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
+        "Address on this computer: http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000",
         "CYFR's link: off",
         "Ports opened on this machine: none"
       ]
@@ -1476,10 +1476,10 @@
         "port": 8080,
         "profiles": []
       },
-      "private": "http://h-xeypbemm44chehc5.localhost:8080",
+      "private": "http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:8080",
       "sentences": [
         "Who can reach CYFR: only this computer",
-        "Address on this computer: http://h-xeypbemm44chehc5.localhost:8080",
+        "Address on this computer: http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:8080",
         "CYFR's link: off",
         "Ports opened on this machine: none"
       ]
@@ -1495,10 +1495,10 @@
           "tailnet"
         ]
       },
-      "private": "http://h-xeypbemm44chehc5.localhost:4000",
+      "private": "http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000",
       "sentences": [
         "Who can reach CYFR: your devices on Tailscale, and people you share this machine with",
-        "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
+        "Address on this computer: http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000",
         "Browser address: https://cyfr.tail1a2b3c.ts.net",
         "CYFR's link: off",
         "Ports opened on this machine: none"
@@ -1515,10 +1515,10 @@
           "domain"
         ]
       },
-      "private": "http://h-xeypbemm44chehc5.localhost:4000",
+      "private": "http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000",
       "sentences": [
         "Who can reach CYFR: anyone on the internet, who still has to sign in",
-        "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
+        "Address on this computer: http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000",
         "Browser address: https://cyfr.example.com",
         "CYFR's link: off",
         "Certificate email: ops@example.com",
@@ -1535,10 +1535,10 @@
           "domain"
         ]
       },
-      "private": "http://h-xeypbemm44chehc5.localhost:4000",
+      "private": "http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000",
       "sentences": [
         "Who can reach CYFR: anyone on the internet, who still has to sign in",
-        "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
+        "Address on this computer: http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000",
         "Browser address: https://cyfr.example.com",
         "CYFR's link: off",
         "Ports opened on this machine: 80 and 443"
@@ -1553,10 +1553,10 @@
         "publish": "127.0.0.1:4001",
         "profiles": []
       },
-      "private": "http://h-xeypbemm44chehc5.localhost:4000",
+      "private": "http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000",
       "sentences": [
         "Who can reach CYFR: whoever your own proxy lets through, who still has to sign in",
-        "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
+        "Address on this computer: http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000",
         "Browser address: https://cyfr.example.com",
         "CYFR's link: off",
         "Ports opened on this machine: none",
@@ -1572,10 +1572,10 @@
           "link"
         ]
       },
-      "private": "http://h-xeypbemm44chehc5.localhost:4000",
+      "private": "http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000",
       "sentences": [
         "Who can reach CYFR: this computer, and the devices you approve through CYFR's link",
-        "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
+        "Address on this computer: http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000",
         "CYFR's link: on",
         "Ports opened on this machine: none"
       ]
@@ -1591,10 +1591,10 @@
           "link"
         ]
       },
-      "private": "http://h-xeypbemm44chehc5.localhost:4000",
+      "private": "http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000",
       "sentences": [
         "Who can reach CYFR: anyone on the internet, who still has to sign in",
-        "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
+        "Address on this computer: http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000",
         "Browser address: https://cyfr.example.com",
         "CYFR's link: on",
         "Ports opened on this machine: 80 and 443"

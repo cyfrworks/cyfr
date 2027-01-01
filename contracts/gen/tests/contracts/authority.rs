@@ -225,7 +225,7 @@ fn what_the_kernel_alone_sends_is_declared_so_in_the_catalog_and_nothing_else_is
     assert_eq!(words(families), ["channel", "invitation", "pairing"]);
     assert_eq!(
         words(&kernels["admitting"]["verbs"]),
-        ["create", "pair", "readmit"]
+        ["create", "expect", "pair", "readmit"]
     );
     for (_, op, _) in suite.operations() {
         if op.replay == "never" {

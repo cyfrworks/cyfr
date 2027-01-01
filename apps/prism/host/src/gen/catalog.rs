@@ -11,7 +11,7 @@ use prima::op::{Lane, Replay};
 use crate::catalog::{Operation, Stream};
 
 pub const CATALOG_DIGEST: &str =
-    "sha256:2c7580417bd7cd26eb665f91db0ca7701c3924e21382668c1d6e596adb814859";
+    "sha256:e698cb620df0a67cb574f028eab94b8ed082ec4934421d9f59eba88859d6baa6";
 
 pub const OPERATIONS: &[Operation] = &[
     Operation {
@@ -184,6 +184,14 @@ pub const OPERATIONS: &[Operation] = &[
     },
     Operation {
         name: "door.deny",
+        reads: false,
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+        signed: false,
+    },
+    Operation {
+        name: "door.expect",
         reads: false,
         kernel_only: false,
         http: false,
@@ -474,6 +482,14 @@ pub const OPERATIONS: &[Operation] = &[
         name: "note.remove",
         reads: false,
         kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+        signed: false,
+    },
+    Operation {
+        name: "pairing.expect",
+        reads: false,
+        kernel_only: true,
         http: false,
         replay: Replay::Safe,
         signed: false,
@@ -785,6 +801,14 @@ pub const OPERATIONS: &[Operation] = &[
     Operation {
         name: "settings.update",
         reads: false,
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+        signed: false,
+    },
+    Operation {
+        name: "settings.ways",
+        reads: true,
         kernel_only: false,
         http: false,
         replay: Replay::Safe,

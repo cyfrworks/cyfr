@@ -620,10 +620,10 @@
   var PROTOCOL2 = "cyfr-sign-in/v1";
   var CHALLENGE_BYTES = 32;
   var MAX_FRAGMENT_BYTES = 32768;
-  var REQUIRED = ["protocol", "purpose", "audience", "challenge", "expires_at", "return"];
-  var BY_PURPOSE = { sign_in: [], confirm: ["subject"] };
-  var OPTIONAL = { sign_in: [], confirm: ["record", "title"] };
-  var MAX_TITLE_BYTES = 255;
+  var REQUIRED = ["protocol", "purpose", "audience", "challenge", "expires_at"];
+  var BY_PURPOSE = { sign_in: ["return"], confirm: ["return", "subject"], let_in: ["account", "kid", "name", "athanor"] };
+  var OPTIONAL = { sign_in: [], confirm: ["record", "title"], let_in: [] };
+  var MAX_NAME_BYTES2 = 255;
   function readRequest2(map) {
     if (!isObject(map)) refuse("invalid_field", { field: "request" });
     protocol(map, PROTOCOL2);
@@ -633,14 +633,21 @@
     check(map, "audience", isHome);
     binary(map, "challenge", CHALLENGE_BYTES);
     check(map, "expires_at", isMs);
+    if (map.purpose === "let_in") {
+      check(map, "account", isIdentifier);
+      check(map, "kid", isDigest);
+      for (const name of ["name", "athanor"]) check(map, name, isName2);
+      return map;
+    }
     check(map, "return", (value) => isDirectoryUrl(value) && directoryOrigin(value).origin === map.audience);
     if (Object.hasOwn(map, "subject")) check(map, "subject", isDigest);
     if (Object.hasOwn(map, "record")) check(map, "record", isObject);
-    if (Object.hasOwn(map, "title")) check(map, "title", isTitle);
+    if (Object.hasOwn(map, "title")) check(map, "title", isName2);
     else if (Object.hasOwn(map, "record")) refuse("missing_field", { field: "title" });
     return map;
   }
-  var isTitle = (value) => isText(value) && utf8(value).length <= MAX_TITLE_BYTES;
+  var HIDES = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
+  var isName2 = (value) => isText(value) && !HIDES.test(value) && utf8(value).length <= MAX_NAME_BYTES2;
   function isText(value) {
     return typeof value === "string" && value !== "" && ![...value].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127);
   }
