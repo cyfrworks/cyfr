@@ -88,6 +88,8 @@ fn passkey(json: &Json) -> Passkey {
     match name.as_str() {
         "opened" => Passkey::Opened {},
         "no_browser" => Passkey::NoBrowser {},
+        "over" => Passkey::Over {},
+        "other_account" => Passkey::OtherAccount {},
         "refused" => Passkey::Refused {
             says: string(&of["says"]),
         },

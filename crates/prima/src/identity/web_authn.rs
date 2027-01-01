@@ -90,6 +90,14 @@ impl Assertion {
         ])
     }
 
+    /// Whether it says that it was made over `challenge`. That a passkey made it
+    /// at all is not said by that.
+    pub(crate) fn is_over(&self, challenge: &Digest) -> bool {
+        let client = json::read(&self.client_data).ok();
+        let said = client.as_ref().and_then(|it| it.get("challenge")?.as_text());
+        said == Some(&crate::b64::encode_url(challenge.as_bytes()))
+    }
+
     /// Whether `point`'s passkey made this at `origin`, over `challenge`,
     /// with its person present and verified.
     pub fn verify(

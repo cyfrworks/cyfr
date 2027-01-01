@@ -16,8 +16,8 @@ export type HomeFace = { name: string; origin: string; account: AccountFace };
 /** One presentation, answered by its token once. It is of no home where it is the app's own. `rests` where its person may be typing for a prompt of the system's that is gone. */
 export type Showing = { token: string; seq: number; home: HomeFace | null; rests?: true };
 
-/** What came of it that a person was to let this device in by their passkey: their account's page is open for that, the system opened no browser, or the home did not take what they signed and says why. */
-export type Passkey = { opened: object } | { no_browser: object } | { refused: { says: string } };
+/** What came of it that a person was to let this device in by their passkey: their account's page is open for that, the system opened no browser, they did not in time, they used a passkey of another account, or the home did not take what they signed and says why. */
+export type Passkey = { opened: object } | { no_browser: object } | { over: object } | { other_account: object } | { refused: { says: string } };
 
 /** What there is to say of a home beside how it is connected: by its name, with the home's own words where it has any, and with the code of this device's key where its person finds the device by it there. */
 export type Note = { waits: { says: string; code: string; passkey?: Passkey } } | { refused: { says: string; code: string } } | { ended: { code: string } } | { [name in "later" | "elsewhere"]?: { says: string } } | { [name in "unreached" | "unrelayed" | "not_this_time" | "untrusted" | "another" | "no_home" | "other_directory" | "app_older" | "home_older" | "unlike" | "stopped"]?: object };

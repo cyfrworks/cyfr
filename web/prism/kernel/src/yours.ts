@@ -86,6 +86,8 @@ function passkeyOf(note: Note, waiting: string): Pick<Said, "says" | "more"> {
   const { says: why, passkey } = "waits" in note ? note.waits : { says: undefined, passkey: undefined };
   if (passkey && "opened" in passkey) return { says: "Confirm in your browser. It opens here by itself." };
   if (passkey && "no_browser" in passkey) return { says: NO_BROWSER };
+  if (passkey && "over" in passkey) return { says: "That took too long. Try again." };
+  if (passkey && "other_account" in passkey) return { says: "That passkey is for another account. Use one of the account you’re signed in to here." };
   if (passkey && "refused" in passkey) return { says: "It wasn’t confirmed. Try again.", more: own(passkey.refused.says) };
   return { says: waiting, more: own(why) };
 }

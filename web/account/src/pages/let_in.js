@@ -17,7 +17,7 @@
 // the page says who alone is to go on.
 
 import {refuse} from "../encoding.js"
-import {noneLink} from "../native_sign_in.js"
+import {endsInTime, noneLink} from "../native_sign_in.js"
 import {answer, digest, fragment} from "../sign_in.js"
 import {answeredBy, endsAt, shortCode} from "./common.js"
 import {$, attempt, factRow, only, showWays} from "../view.js"
@@ -31,8 +31,9 @@ const letInLink = (signed) => `run.cyfr.app:/account/let-in?answer=${fragment(si
 /** What a person is told the CYFR at `audience` is. */
 const calledHome = (audience) => (BY_LINK.test(audience) ? "A CYFR that you reach by its private link" : audience)
 
-/** The page for `request`, until the app has its answer. */
+/** The page for `request`, until the app has its answer. Throws `ends_too_late` for one that the app did not just open it with. */
 export async function letsIn(doc, env, request) {
+  endsInTime(request.expires_at, env.now())
   const none = noneLink({attempt: request.challenge})
   const isOver = () => env.now() >= request.expires_at
   const ends = (section, link) => endsAt(doc, env, "sign", section, link)

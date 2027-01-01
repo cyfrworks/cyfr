@@ -49,6 +49,11 @@ pub enum Passkey {
     Opened {},
     /// The system opened no browser.
     NoBrowser {},
+    /// They did not in time.
+    Over {},
+    /// They used a passkey of another account than this app's, which the home was
+    /// told nothing of.
+    OtherAccount {},
     /// The home did not take what they signed, and says why.
     Refused { says: String },
 }

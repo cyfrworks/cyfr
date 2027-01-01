@@ -16,7 +16,7 @@
 //! It is rules, as all of this crate is: the caller does each `Act` in order
 //! and tells what came of it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use prima::identity::grammar::Home;
@@ -32,6 +32,7 @@ use zeroize::Zeroizing;
 
 use self::account::Trial;
 use self::adding::Adding;
+use self::confirming::Confirming;
 use self::ways::Drawn;
 use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
@@ -396,8 +397,9 @@ struct Enrolled {
     name: String,
     /// What there is to say of it beside how it is connected.
     note: Option<Note>,
-    /// What its person was to sign last to let this device in, by its challenge.
-    confirms: Option<[u8; 32]>,
+    /// What its person is to sign to let this device in, until it came back or is
+    /// over.
+    confirms: Option<Confirming>,
     channel: Channel,
     sync: Sync,
     /// Which of all enrollments of the process it is.
@@ -608,6 +610,9 @@ pub struct Homes {
     /// A link to a home that was pressed elsewhere, until its person sends it or
     /// something else: nobody is gone to by it before.
     offered: Option<String>,
+    /// What homes had signed to let this device in, and is waited for no more: a
+    /// page that is still open may hand it over once more.
+    confirmed: VecDeque<Request>,
     /// Whether its person asked for the page that adds one, and not the list.
     adds: bool,
     /// Whoever asked for the menu at the name of the home, while that is open.
@@ -708,6 +713,7 @@ impl Homes {
             unkept: None,
             adding: None,
             offered: None,
+            confirmed: VecDeque::new(),
             adds: false,
             offering: None,
             step: Step::Start,
@@ -3028,6 +3034,7 @@ impl Homes {
             .chain(self.newer_is_due().then_some(now.steady))
             .chain(self.unkept)
             .chain(self.unanswered_is_due())
+            .chain(self.confirming_is_due())
             .min()
     }
 
@@ -3043,6 +3050,7 @@ impl Homes {
             self.tries_key(now, &mut acts);
         }
         self.keeps_again(now, &mut acts);
+        self.confirming_is_over(now, &mut acts);
         self.leaves_unanswered(now, &mut acts);
         for home in self.origins() {
             acts.extend(self.at_the_door(&home, now, |channel, device| {
@@ -3190,6 +3198,7 @@ impl Realm {
 mod account;
 mod adding;
 mod choosing;
+mod confirming;
 mod door;
 mod leaving;
 #[cfg(test)]

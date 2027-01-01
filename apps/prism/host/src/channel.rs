@@ -746,7 +746,7 @@ impl Channel {
             FromHome::Waits(message) if matches!(self.link, Link::Held) => {
                 vec![Out::Door(Door::Waits(message))]
             }
-            FromHome::LetInRequest(request) if self.asks => {
+            FromHome::LetInRequest(request) if self.asks && matches!(self.link, Link::Held) => {
                 self.asks = false;
                 let key = device.keys.key().map(|key| key.kid());
                 let is_its =
