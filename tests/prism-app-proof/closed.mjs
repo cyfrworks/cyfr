@@ -15,6 +15,8 @@ import { pages, SAYS } from "./pages.mjs";
 import { until } from "./waits.mjs";
 
 const WORDS = "half a";
+/** The thread that it is all in, so that the one of today stays as it was. */
+const THREAD = "While it is closed";
 /** A link of the app's that it never sent anybody for. */
 const NOBODYS = `run.cyfr.app:/oauth?state=n.${"A".repeat(43)}&code=for-it`;
 /** The app looks every five seconds whether it is seen still, and its window comes back after ten. */
@@ -38,6 +40,7 @@ export async function closed(desk, home, held, said) {
     await desk.sees(SAYS.live("home.test"));
   }
 
+  await app.begins(THREAD);
   let plain;
   if (panel) {
     await panel.begins();
@@ -140,5 +143,6 @@ export async function closed(desk, home, held, said) {
   await until("the app's end", async () => !(await desk.isRunning()));
   await panel?.ends();
   await opens();
+  await app.goesToToday();
   said("whoever turns that off closes the app for good, and is asked first about what is not sent");
 }
