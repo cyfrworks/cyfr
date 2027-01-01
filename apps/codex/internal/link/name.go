@@ -25,9 +25,8 @@
 // upload: the image builds it with tailcat's build tags, which leave out
 // captive portal detection, log upload, client metrics and the port
 // mapper. An admitted peer is told the public address and port the relay's
-// STUN sees and never this container's own interface addresses: the
-// compose file runs the service with TS_DEBUG_OMIT_LOCAL_ADDRS=true, which
-// drops magicsock's EndpointLocal kind alone. The service still answers
+// STUN sees and never this container's own interface addresses
+// (tellsNoOwnAddress). The service still answers
 // the endpoints a peer advertises, so whether a peer on the server's
 // network forms a direct path depends on the peer's end. The library
 // registers /debug/pprof and /debug/vars on Go's default mux, which the
