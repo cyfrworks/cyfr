@@ -367,6 +367,22 @@ test("each step of a sign-in says what to do and sends what the host takes of it
   assert.match(waits, /The page is in your browser, at cyfr\.run, perhaps in front of this window\.Finish there within ten minutes\. No page there\? Press Cancel and sign in again\./);
   assert.match((await step({ step: "failed", why: "expired" }, "Try again"))[0], /That took longer than ten minutes\. Try again\./);
   assert.deepEqual([only, off], [["Cancel"], of("waiting").get("cancel")]);
+  // Whoever is back is sent to no browser again: it goes on, and where it does not they hear what it waits for and that it is not for them to do anything.
+  const moves = () => form().querySelectorAll("div").filter((made) => made.getAttribute("class") === "moving").length;
+  const back = { step: "signing_in", accounts: "cyfr.run" };
+  for (const [page, says] of [
+    [back, /^Signing you in…You are done in your browser\.Cancel$/],
+    [{ ...back, waits: "unread" }, /^Signing you in…You are done in your browser\.Your account’s record cannot be read yet\.Trying again…DetailsIt is kept at cyfr\.run\..*Cancel$/],
+    [{ ...back, waits: "untaken" }, /^Signing you in…You are done in your browser\.Your account does not list this computer yet\.Trying again…Detailscyfr\.run has not taken it in.*Cancel$/],
+  ] as [Json, RegExp][]) {
+    shows({ t: "page", page: { page: "sign_in", ...page } }, null);
+    assert.equal(moves(), page.waits ? 0 : 1);
+    const [said, keys, calls] = await step(page, "Cancel");
+    assert.match(said, says);
+    assert.doesNotMatch(said, /The page is in your browser/);
+    assert.deepEqual([keys, calls], [["Cancel"], of("signing_in").get("cancel")]);
+  }
+  assert.match((await step({ step: "failed", why: "held_up" }, "Close"))[0], /did not take this computer in within the time, though you did your part\. Try again in a while\./);
   const [why, all, anew] = await step({ step: "failed", why: "not_listed" }, "Try again");
   assert.match(why, /does not list this computer/);
   assert.deepEqual(all, ["Close", "Try again"]);
@@ -389,6 +405,7 @@ test("the way on has the focus where it gives nothing away, a field where there 
     [signIn({ step: "start", accounts: "cyfr.run", account: alice.account }), `Sign in as @${alice.account.name}`],
     // Return does not call the sign-in off.
     [signIn({ step: "waiting", accounts: "cyfr.run" }), "the dialog"],
+    [signIn({ step: "signing_in", accounts: "cyfr.run" }), "the dialog"],
     [page({ page: "homes", homes: [] }), "a field"],
     // What is only read.
     [page({ page: "notice", notice: "not_finished" }), "Close"],

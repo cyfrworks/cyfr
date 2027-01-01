@@ -192,6 +192,15 @@ main a:not(.button) {
 footer a {
   color: var(--ink-muted);
 }
+#opening {
+  color: var(--ink-muted);
+  animation: opening 0s 0.6s backwards;
+}
+@keyframes opening {
+  from {
+    visibility: hidden;
+  }
+}
 .care {
   padding: 12px 14px;
   border: 1px solid color-mix(in srgb, var(--status-warn) 24%, transparent);

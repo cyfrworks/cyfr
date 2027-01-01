@@ -1442,6 +1442,7 @@
   }
 
   // pages/device.js
+  var NAME_MS = 1e3;
   var FIRST = "First: who you are.";
   var SECOND = "Once more: this lets the app on this computer into your account.";
   async function readDevice(text, now) {
@@ -1516,7 +1517,10 @@
     const shows = async () => {
       if (own) {
         const { identifier: identifier2 } = own;
-        $(doc, "who-name").textContent = accountSaid({ identifier: identifier2, called: await shownName(place, identifier2).catch(() => identifier2) });
+        const says = (called2) => own?.identifier === identifier2 && ($(doc, "who-name").textContent = accountSaid({ identifier: identifier2, called: called2 }));
+        const name = shownName(place, identifier2).catch(() => identifier2);
+        says(await Promise.race([name, new Promise((over) => setTimeout(over, NAME_MS, identifier2))]));
+        name.then(says);
       }
       for (const id of ["who", "other-way"]) $(doc, id).hidden = own === null;
       $(doc, "new-way").hidden = own !== null || request.account !== void 0;

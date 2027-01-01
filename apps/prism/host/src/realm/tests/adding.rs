@@ -840,6 +840,12 @@ fn a_sign_in_that_nobody_here_asked_for_is_dropped_and_told() {
     let acts = app.homes.returned(&late, now);
     app.done(acts);
     assert_eq!(app.shown["page"]["page"], "sign_in");
+    // Nor by another process of the app, which the link may have started.
+    let kept = Kept::read(app.homes.kept.write().as_bytes()).unwrap();
+    let mut again = App::signed_out();
+    let acts = again.homes.begin(Ok(kept), Some(&late), now);
+    again.done(acts);
+    assert_eq!(again.shown["page"]["page"], "sign_in");
     // Nor does a start by such a link sign anybody in.
     let mut app = App::signed_out();
     let acts = app.homes.begin(Ok(Kept::default()), Some(&link), now);

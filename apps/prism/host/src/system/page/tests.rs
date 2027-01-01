@@ -108,6 +108,10 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
     let waiting = SignInPage::Waiting {
         accounts: "account.example".into(),
     };
+    let back = |waits: Option<&str>| SignInPage::SigningIn {
+        accounts: "account.example".into(),
+        waits: waits.map(str::to_owned),
+    };
     let acts = [
         json!({"start": {}}),
         json!({"another": {}}),
@@ -122,6 +126,8 @@ fn a_step_of_a_sign_in_is_one_its_page_offers() {
         (failed(None), &["start"]),
         (failed(Some(alice)), &["start", "another", "forget"]),
         (waiting, &["cancel"]),
+        (back(None), &["cancel"]),
+        (back(Some("untaken")), &["cancel"]),
     ] {
         let page = Page::SignIn(step.clone());
         for act in &acts {

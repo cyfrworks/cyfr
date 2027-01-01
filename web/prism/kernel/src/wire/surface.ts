@@ -22,8 +22,11 @@ export type Note = { waits: { says: string } } | { later: { says: string } } | {
 /** One home in the list of a person's own. It has no `state` before it is gone to: whoever signs in to an account that this app was not of sees the list first. */
 export type HomeRow = { home: string; name: string; origin: string; state?: "live" | "lost" | "locked" | "key_locked" | "mismatch" | "signed_out"; note?: Note; waiting: number; shown: boolean };
 
+/** What holds up the sign-in of whoever has done their part: the account's log cannot be read, or does not list this computer yet though its entry was sent. */
+export type Holdup = "unread" | "untaken";
+
 /** Why a sign-in ended without one. */
-export type Failure = "not_answered" | "expired" | "not_listed" | "not_trusted" | "unreachable" | "no_key" | "key_locked" | "lock_unwatched" | "other_account" | "key_unopened" | "unread" | "no_browser";
+export type Failure = "not_answered" | "expired" | "not_listed" | "held_up" | "not_trusted" | "unreachable" | "no_key" | "key_locked" | "lock_unwatched" | "other_account" | "key_unopened" | "unread" | "no_browser";
 
 /** The kernel's own forms, by the names the host has for them. */
 export type FormName = "secret" | "pair" | "share" | "security";
@@ -64,6 +67,7 @@ export type HostPage =
   /** `account` is the one this app has, where it has one, and `others` that CYFRs of any other are kept. */
   | { page: "sign_in"; step: "start"; accounts: string; account?: AccountFace; others?: true }
   | { page: "sign_in"; step: "waiting"; accounts: string }
+  | { page: "sign_in"; step: "signing_in"; accounts: string; waits?: Holdup }
   | { page: "sign_in"; step: "failed"; why: Failure; account?: AccountFace; others?: true };
 
 /** What the host asks before it does what the application asked for. */

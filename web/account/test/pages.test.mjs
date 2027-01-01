@@ -706,6 +706,35 @@ describe("/account/device and /account/devices", () => {
     assert.deepEqual([account, entry.key.kid], [page.identifier, offered.kid])
   })
 
+  test("a name that does not come holds the page up for a second and no longer, and is put in once it is there, where its account still is", async (t) => {
+    const account = await accountWithPasskey(world())
+    for (const left of [false, true]) {
+      const storage = memoryStorage()
+      remembers({identifier: account.identifier, env: {storage}})
+      const doc = documentFor("device")
+      const shown = () => doc.querySelectorAll().filter((section) => !section.hidden).map(({id}) => id)
+      const who = () => doc.getElementById("who-name").textContent
+      let comes = null
+      const fetch = (url, init) => (url.includes("/v1/identities/") ? new Promise((answer) => (comes = () => answer(account.env.fetch(url, init)))) : account.env.fetch(url, init))
+      t.mock.timers.enable({apis: ["setTimeout"]})
+      const opened = deviceRun(doc, {...account.env, storage, fetch, location: {hash: `#${asks(offered)}`}})
+      while (!comes) await settled()
+      t.mock.timers.tick(999)
+      await settled()
+      assert.deepEqual(shown(), ["opening"])
+      t.mock.timers.tick(1)
+      await opened
+      t.mock.timers.reset()
+      const nameless = `(…${account.identifier.slice(-8)})`
+      assert.deepEqual([shown(), who()], [["ask"], nameless])
+      if (left) await doc.getElementById("other").click()
+      comes()
+      if (!left) await until(() => who() !== nameless)
+      for (let i = 0; i < 20; i++) await settled()
+      assert.equal(who(), left ? nameless : called(account.identifier, "alice"))
+    }
+  })
+
   test("a sign-in is remembered for the next one, in this browser and by what the account's log has anyway", async () => {
     const storage = memoryStorage()
     const page = await openedByApp(asks(offered), {storage})
@@ -3201,14 +3230,21 @@ describe("ways on", () => {
     assert.equal(doc.getElementById("new-way").hidden, true)
   })
 
-  // Every section starts hidden, so a page shows nothing before it has read its
-  // configuration.
-  test("every page whose configuration never comes, or comes in part, says so itself in time", async (t) => {
+  test("every page says that it opens before its script has anything to show, and that alone", () => {
+    for (const page of ["new", "sign", "device", "recover", "devices", "publishing"]) {
+      const doc = documentFor(page)
+      assert.deepEqual(doc.querySelectorAll().filter((section) => !section.hidden).map(({id}) => id), ["opening"], page)
+      assert.match(readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8"), /<main>\n<section id="opening">\n<p>Opening…<\/p>\n<\/section>/, page)
+    }
+  })
+
+  test("every page whose configuration never comes, or comes in part, says that it opens, and what is wrong in time", async (t) => {
     const now = signIn.verify.find((c) => c.name === "a passkey signs in").now_ms
     const pages = {
       device: [deviceRun, `#${asks(identity.keys.device_1)}`],
       recover: [recoveryRun, "#"],
       devices: [devicesRun, "#"],
+      publishing: [publishingRun, "#"],
       new: [createdRun, "#"]
     }
     const never = new Promise(() => {})
@@ -3217,6 +3253,7 @@ describe("ways on", () => {
       for (const [how, stalled] of Object.entries(stalls)) {
         t.mock.timers.enable({apis: ["setTimeout"]})
         const doc = documentFor(page)
+        const shown = () => doc.querySelectorAll().filter((section) => !section.hidden).map(({id}) => id)
         let signal
         const env = {...environment(null, world()), now: () => now, location: {hash}, storage: null}
         const ended = run(doc, {...env, fetch: (_url, init) => ((signal = init.signal), stalled())})
@@ -3225,10 +3262,10 @@ describe("ways on", () => {
         await settled()
         t.mock.timers.tick(ANSWER_MS - 1)
         await settled()
-        assert.equal(doc.getElementById("refused").hidden, true, `${page}, ${how}: waits`)
+        assert.deepEqual(shown(), ["opening"], `${page}, ${how}: waits`)
         t.mock.timers.tick(1)
         await ended
-        assert.equal(doc.getElementById("refused").hidden, false, `${page}, ${how}`)
+        assert.deepEqual(shown(), ["refused"], `${page}, ${how}`)
         assert.match(doc.getElementById("refused-text").textContent, /^CYFR could not be reached\./, `${page}, ${how}`)
         assert.equal(signal.aborted, true, `${page}, ${how}: the request ends too`)
         t.mock.timers.reset()

@@ -20,7 +20,7 @@ use crate::links::{GrantState, Page as Address, Return};
 use crate::oauth::{Authorizing, Returned};
 use crate::outside::{Now, Steady, Tries};
 use crate::refusals::refused;
-use crate::signin::{self, Account, Directory, Failure, Step};
+use crate::signin::{self, Account, Directory, Failure, Holdup, Step};
 use crate::system::page::{Notice, Page, SignInAct, SignInPage};
 use crate::system::port::AccountFace;
 use crate::update::is_newer;
@@ -37,10 +37,18 @@ fn page_of(step: Step, accounts: String, account: Option<&Account>, others: bool
             others,
         },
         Step::Waiting => SignInPage::Waiting { accounts },
+        Step::SigningIn(holdup) => SignInPage::SigningIn {
+            accounts,
+            waits: holdup.map(|it| match it {
+                Holdup::Unread => "unread".to_owned(),
+                Holdup::Untaken => "untaken".to_owned(),
+            }),
+        },
         Step::Failed(why) => SignInPage::Failed {
             why: match why {
                 Failure::NotAnswered => "not_answered",
                 Failure::Expired => "expired",
+                Failure::HeldUp => "held_up",
                 Failure::NotListed => "not_listed",
                 Failure::NotTrusted => "not_trusted",
                 Failure::Unreachable => "unreachable",
@@ -93,7 +101,7 @@ impl Homes {
         }
         let is_read = kept.is_ok();
         self.kept = kept.unwrap_or_default();
-        let pending = self.kept.pending.clone();
+        let (pending, begun) = (self.kept.pending.clone(), self.kept.begun.clone());
         let mut acts = self.follow_lock(now);
         // The program is another release than it last ran as. A newer one is
         // said once, below. What could not be read is not written over for it.
@@ -102,7 +110,7 @@ impl Homes {
             let release = self.release.clone();
             self.keeps(|kept| kept.release = Some(release), &mut acts);
         }
-        let done = self.sign_in.started(pending, link, now.wall);
+        let done = self.sign_in.started(pending, begun, link, now.wall);
         self.signed(done, now, &mut acts);
         self.tries_key(now, &mut acts);
         self.check_account(now, &mut acts);
@@ -213,7 +221,13 @@ impl Homes {
                         self.come_back(now, acts);
                     }
                 }
-                signin::Act::Keep(pending) => self.keeps(|kept| kept.pending = Some(pending), acts),
+                signin::Act::Keep(pending) => {
+                    let begun = self.sign_in.begun().to_vec();
+                    self.keeps(
+                        |kept| (kept.pending, kept.begun) = (Some(pending), begun),
+                        acts,
+                    );
+                }
                 signin::Act::Forget => self.keeps(|kept| kept.pending = None, acts),
                 signin::Act::Remember(account) => {
                     self.keeps(|kept| kept.account = Some(account), acts);

@@ -19,8 +19,8 @@ use prism_host::keys::{
 use prism_host::links::{AttemptId, Return};
 use prism_host::outside::Draw;
 use prism_host::signin::{
-    ATTEMPT_MS, Account, Act, Attempt, Called, Directory, Failure, KEPT_MS, Pending, Reconciled,
-    SignIn, Signed, Step, reconcile,
+    ATTEMPT_MS, Account, Act, Attempt, Called, Directory, Failure, Holdup, KEPT_MS, Pending,
+    Reconciled, SignIn, Signed, Step, reconcile,
 };
 use prism_host::testkit;
 use serde_json::{Value as Json, json};
@@ -140,9 +140,15 @@ fn step_json(step: &Step) -> Json {
     match step {
         Step::Start => json!("start"),
         Step::Waiting => json!("waiting"),
+        Step::SigningIn(None) => json!("signing_in"),
+        Step::SigningIn(Some(why)) => json!({"signing_in": match why {
+            Holdup::Unread => "unread",
+            Holdup::Untaken => "untaken",
+        }}),
         Step::Failed(why) => json!({"failed": match why {
             Failure::NotAnswered => "not_answered",
             Failure::Expired => "expired",
+            Failure::HeldUp => "held_up",
             Failure::NotListed => "not_listed",
             Failure::NotTrusted => "not_trusted",
             Failure::Unreachable => "unreachable",
@@ -391,8 +397,9 @@ impl Device {
     /// Another process of the app, started with `link`.
     fn restarted(&mut self, link: Option<&str>, at: u64) -> Vec<Act> {
         let account = self.sign_in.account().cloned();
+        let begun = self.sign_in.begun().to_vec();
         self.sign_in = SignIn::new(self.holder.clone(), testkit::directory(), account);
-        self.sign_in.started(self.kept.clone(), link, at)
+        self.sign_in.started(self.kept.clone(), begun, link, at)
     }
 
     /// How the device is left.

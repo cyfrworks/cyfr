@@ -146,6 +146,13 @@ pub enum SignInPage {
     },
     /// The page is open at `accounts`.
     Waiting { accounts: String },
+    /// Its person is back from there, and what they signed is on its way.
+    /// `waits` says what of `accounts` is waited for, where it does not come.
+    SigningIn {
+        accounts: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        waits: Option<String>,
+    },
     Failed {
         why: String,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -462,7 +469,7 @@ fn sign_in_act(value: &Value, step: &SignInPage) -> Option<SignInAct> {
         | SignInPage::Failed {
             account, others, ..
         } => (true, account.is_some(), *others),
-        SignInPage::Waiting { .. } => (false, false, false),
+        SignInPage::Waiting { .. } | SignInPage::SigningIn { .. } => (false, false, false),
     };
     Some(match act {
         "start" if begins && is_nothing(held) => SignInAct::Start,

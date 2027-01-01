@@ -156,6 +156,10 @@ fn page_of(json: &Json) -> Page {
             "waiting" => SignInPage::Waiting {
                 accounts: string(&json["accounts"]),
             },
+            "signing_in" => SignInPage::SigningIn {
+                accounts: string(&json["accounts"]),
+                waits: json.get("waits").map(string),
+            },
             "failed" => SignInPage::Failed {
                 why: string(&json["why"]),
                 account: json.get("account").map(account),

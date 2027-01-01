@@ -49,6 +49,8 @@ import {remembered} from "../remembered.js"
 import {accountSaid, deviceAdded, here, namedByPasskey, shownName} from "./common.js"
 import {$, attempt, focusOn, only, say, saidOnWays, words} from "../view.js"
 
+/** How long the page waits for an account's name. From then on it shows the end of its identifier alone, and the name once that is there. */
+const NAME_MS = 1000
 /** What each signature is for, where the passkey is asked twice. */
 const FIRST = "First: who you are."
 const SECOND = "Once more: this lets the app on this computer into your account."
@@ -142,7 +144,10 @@ export async function run(doc, env) {
   const shows = async () => {
     if (own) {
       const {identifier} = own
-      $(doc, "who-name").textContent = accountSaid({identifier, called: await shownName(place, identifier).catch(() => identifier)})
+      const says = (called) => own?.identifier === identifier && ($(doc, "who-name").textContent = accountSaid({identifier, called}))
+      const name = shownName(place, identifier).catch(() => identifier)
+      says(await Promise.race([name, new Promise((over) => setTimeout(over, NAME_MS, identifier))]))
+      name.then(says)
     }
     for (const id of ["who", "other-way"]) $(doc, id).hidden = own === null
     $(doc, "new-way").hidden = own !== null || request.account !== undefined

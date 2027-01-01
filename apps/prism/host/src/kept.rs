@@ -20,7 +20,7 @@ use prima::identity::grammar::Home;
 use prima::json::{self, Members, Value};
 use semver::Version;
 
-use crate::signin::{Account, Pending};
+use crate::signin::{Account, Attempt, Pending};
 use crate::system::page::MAX_NAME_CHARS;
 use crate::wire::{Fields, Unfit, text};
 
@@ -104,6 +104,9 @@ impl KeptHome {
 pub struct Kept {
     pub account: Option<Account>,
     pub pending: Option<Pending>,
+    /// The attempts to sign in that the app began of late: one that comes back
+    /// once it is over is known for its own.
+    pub begun: Vec<Attempt>,
     /// The home its person was at last.
     pub shown: Option<Home>,
     /// The release the program ran as last: one that starts as a newer one
@@ -124,12 +127,18 @@ impl Kept {
         fields.only(
             "kept",
             &["v", "homes"],
-            &["account", "pending", "shown", "release"],
+            &["account", "pending", "begun", "shown", "release"],
         )?;
         fields.need("v", |it| (it.as_integer()? == VERSION).then_some(()))?;
         let mut kept = Self {
             account: fields.may("account", |it| Account::read(it).ok())?,
             pending: fields.may("pending", |it| Pending::read(it).ok())?,
+            begun: fields
+                .may("begun", |it| {
+                    let all = it.as_list()?.iter();
+                    all.map(|it| Attempt::read(it).ok()).collect()
+                })?
+                .unwrap_or_default(),
             shown: fields.may("shown", |it| Home::parse(it.as_text()?))?,
             release: fields.may("release", |it| Version::parse(it.as_text()?).ok())?,
             homes: Vec::new(),
@@ -156,6 +165,10 @@ impl Kept {
         }
         if let Some(pending) = &self.pending {
             members.insert("pending".to_owned(), pending.to_json());
+        }
+        if !self.begun.is_empty() {
+            let begun = self.begun.iter().map(Attempt::to_json).collect();
+            members.insert("begun".to_owned(), Value::List(begun));
         }
         if let Some(shown) = &self.shown {
             members.insert("shown".to_owned(), shown.as_str().into());
@@ -222,6 +235,7 @@ impl Kept {
     /// The app has this account no more: nothing of it is kept.
     pub fn leave_account(&mut self) {
         if let Some(account) = self.account.take() {
+            self.begun.clear();
             self.retain(|it| it.account != account.identifier);
         }
     }
@@ -267,6 +281,10 @@ mod tests {
             "pending": {
                 "attempt": "A".repeat(43), "kid": digest, "expires_at": 9, "account": ALICE,
             },
+            "begun": [
+                {"attempt": format!("{}Q", "A".repeat(42)), "expires_at": 3},
+                {"attempt": "A".repeat(43), "expires_at": 9},
+            ],
             "shown": "https://alice.example",
             "release": "2.1.0",
             "homes": [
@@ -316,6 +334,10 @@ mod tests {
             (
                 "a sign-in of no attempt",
                 changed(&|it| it["pending"]["attempt"] = "".into()),
+            ),
+            (
+                "one begun of no attempt",
+                changed(&|it| it["begun"][1]["attempt"] = "".into()),
             ),
             (
                 "a home of no address",
