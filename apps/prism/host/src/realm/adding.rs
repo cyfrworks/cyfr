@@ -917,6 +917,7 @@ impl Homes {
         if let Some(account) = self.sign_in.account().map(|it| it.identifier) {
             self.keeps(|kept| kept.remove(&account, home), &mut acts);
         }
+        self.adding.take_if(|it| it.is_of(home));
         self.leave_home(home, now, &mut acts);
         let is_before_them = self.goes_to_show() == Some(home);
         self.homes.retain(|it| it.home != *home);

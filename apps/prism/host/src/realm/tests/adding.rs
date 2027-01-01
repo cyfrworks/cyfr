@@ -1753,3 +1753,17 @@ fn a_home_that_is_removed_as_the_window_goes_there_is_not_shown() {
     app.done(acts);
     assert_eq!(app.goes_on(), "https://alice.example");
 }
+
+/// One that waits is removed while the page goes to it: that page is of no home
+/// any more, and the same address is gone to as a new one.
+#[test]
+fn a_home_that_is_removed_as_it_waits_is_added_again() {
+    let mut app = App::asks_to_add(Lets::Wait);
+    app.adds(CAROL);
+    app.submits(&json!({"page": "homes", "act": {"remove": {"home": CAROL}}}));
+    assert!(app.row(CAROL).is_null());
+    assert!(app.shown["page"]["adding"].is_null());
+    app.carol().heard.clear();
+    app.adds(CAROL);
+    assert!(app.carol().heard.contains(&"hello".to_owned()));
+}
