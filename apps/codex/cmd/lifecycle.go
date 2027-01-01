@@ -651,9 +651,6 @@ func initProject(ctx context.Context, o initOptions, out, errOut io.Writer) (err
 
 	if !o.noPull {
 		images := imagesFromCompose("docker-compose.yml", sel.profiles)
-		if len(images) == 0 {
-			images = []string{release.RepoCyfr + ":latest"}
-		}
 		if err := warmPull(ctx, imageRefs(images), false, out, errOut); err != nil {
 			// The one error a pull answers is an interrupt.
 			return firstRunInterrupted()

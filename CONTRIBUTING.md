@@ -212,6 +212,12 @@ A version is the root `Cargo.toml`'s. It changes by a pull request, as anything 
 scripts/release/bump.sh <version>          # writes it there and in each lockfile that records it
 ```
 
+A candidate goes first. It makes and checks all that a release has, and finds what a tag would find only after every suite: a key that is missing, or an image that nobody can pull yet.
+
+```bash
+gh workflow run release.yml                # a candidate of main, as its head is now
+```
+
 A maintainer then checks out the commit of `main` that is to be released, and tags it with the version and a written note:
 
 ```bash
@@ -221,10 +227,22 @@ scripts/release.sh <version> --notes <file> --push
 - It checks and tags, and changes nothing else. The commit has to be on `main` and declare that version, and everything GitHub ran for it has to be green, `full.yml` first of all. `main` may have moved on since.
 - The note says what the release changes for a CYFR that runs, and what a person does before they update. It goes into the tag's message and is published as the release's notes. It may have 64 KiB.
 - `--push` pushes the tag, which only an administrator of the repository may. The tag starts `release.yml`, which refuses a commit that is not on `main`, or whose push there started a run of `full.yml` that is not green. It builds each image once for each architecture, runs every suite on those very images, and publishes nothing when anything is red.
-- Nobody sees any of a release before all of it is there. It is made as a draft, with its attestation and its provenance among its files, and its images get their version's name. Then one job looks whether everything is there and signed, and whether anybody can pull the images, and shows it; `:latest` follows. A run that ends before that leaves a draft that nobody sees, and the next one clears it away.
-- A job of it that failed can be run again for 30 days, with `gh run rerun --failed`, the one that shows the release too: where it is public already, whole and of the same commit, that is a success.
-- `gh workflow run release.yml` writes to the registry: it makes a candidate of `main`, and pushes each image there by its digest, where it stays. No name leads to one, and nothing else of what publishes is done. The checks are a release's, and the run's summary names the images.
+- Nobody is shown any of a release before all of it is there. It is made as a draft, with its attestation and its provenance among its files. Then one job checks that everything is there, that each signature and each proof is this workflow's at this tag and commit, and that anybody can pull the images, and shows it. Only then do its images get their names: the version, and `:latest`.
+- A candidate writes to the registry: each image is pushed there by its digest, where it stays. No name leads to one, and nothing is published. The run's summary names the images.
 - The workflow signs `checksums.txt` and `release.json`, which names each image by its digest, at that tag. `cyfr` and `scripts/install.sh` accept no other signature. The workflow's file name is part of what they check, so it does not change.
-- A pre-release leaves the images' `:latest` tag where it was, and no release moves it back from a later one.
+- `:latest` is the highest version that is out and no pre-release. Nobody waits for a name: `cyfr` pulls by the digests in `release.json`.
+
+**What was shown once is never made again:** the next release has the next number. Until it is shown, the same version may be made again, also by another commit, and also if its run had signed something.
+
+When a run stops, its log says why. Then:
+
+| It stopped because | What to do |
+|---|---|
+| A service was away, or a machine failed | `gh run rerun <run> --failed`, for up to 30 days |
+| A key or a setting at GitHub was missing, or a package there is not public | Set it, then `gh run rerun <run> --failed` |
+| The commit has a fault, and the tag is there | Fix it on `main`. Take the tag away with `git push origin :refs/tags/<version>` and `git tag -d <version>`, and tag the new commit. The old run changes nothing any more, even if it is run again |
+| Another release came between, the draft was deleted by hand, or the provenance is gone, which the run keeps for five days | `gh run rerun <run>`, all of its jobs |
+| The release is out, and a name of its images is missing or `:latest` is behind | `gh workflow run names.yml -f version=<version>`, at any time |
+| The release is out, and bad, or is not what was checked | Make the next version. Nothing of one that is out is changed or taken away |
 
 Before a release that changes what a person meets, somebody who does not know the change uses the product as a stranger would, and what they find is mended first.

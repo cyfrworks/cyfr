@@ -221,7 +221,10 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             "tests/browser/harness.sh",
             "tests/ci-guards-test.sh",
             "tests/ci-publish-test.sh",
+            "tests/ci-release-cut-test.py",
             "tests/ci-release-graph.py",
+            "tests/ci-release-proofs-test.py",
+            "tests/release-proofs/",
             "tests/compose-proof/run.sh",
             "tests/compose-proof/tailscale-standin/proof.sh",
             "tests/contain-test.sh",
@@ -536,7 +539,6 @@ const SUITES: [(&str, bool, &[&str]); 28] = [
             // Which release is the last one, and its schema.
             "scripts/ci/last-schema.sh",
             "scripts/ci/proved-against.sh",
-            "scripts/ci/published-checksums.sh",
             "scripts/ci/published-releases.sh",
             "scripts/image.sh",
             "scripts/lib/run-names.sh",
@@ -1238,7 +1240,6 @@ mod tests {
             ("scripts/ci/retry.sh", "compose link stack tooling"),
             ("scripts/ci/last-schema.sh", "tooling update"),
             ("scripts/ci/proved-against.sh", "tooling update"),
-            ("scripts/ci/published-checksums.sh", "tooling update"),
             ("scripts/ci/published-releases.sh", "tooling update"),
             (
                 "apps/locus/keeper/seccomp/keeper.json",

@@ -6,13 +6,18 @@ registry, as much of them as a release's run asks, on this computer alone.
 It keeps to what the release goes by. A draft is listed for whoever may write,
 and is there for nobody else. A file is uploaded to another address, is had from
 a third that takes no token, and is there by its name from when its upload
-begins. An image is pulled by whoever brings a token, which anybody is given,
-where it is not private.
+begins. An image is an index, which names a manifest for each system, which names
+a configuration and layers. Each is had by whoever brings a token, which anybody
+is given where the image is not private.
 
 `cut` ends the run that writes at one of its writes: either once it is done,
 where the answer alone is lost, or half way, where a file is there without its
 bytes and anything else was not done. From then on that run is answered nothing,
-as when its machine is gone, until `mend`.
+as when its machine is gone, until `mend`. `trouble` has each write from
+one on answered otherwise the first time, and the run go on: `lost`, where it is
+done and no answer comes, `502`, where it is done half way, and `429`, where it is
+not done and is to come later.
+With `busy` each thing that publish.py reads is refused the first time it is asked.
 
     python3 -I tests/lib/release_standin.py
         Is one by itself: prints where it is, and goes with who started it.
@@ -27,7 +32,10 @@ REPO = "/repos/cyfrworks/cyfr"
 class Standin:
     def __init__(self, looks=lambda it, what: None):
         """`looks` is told after each write what was done, as the one outside."""
-        self.releases, self.images, self.private = {}, {}, set()
+        self.releases, self.private = {}, set()
+        # Of each image its names, its manifests and the size of each part.
+        self.images = {}
+        self.troubled, self.busy, self.before_shown = None, None, None
         self.writes, self.at, self.half, self.gone = [], None, False, False
         self.looks, self.lock, self.last = looks, threading.RLock(), 0
         handler = type("Handler", (Handler,), {"its": self})
@@ -47,6 +55,26 @@ class Standin:
     def mend(self):
         self.at, self.gone = None, False
 
+    def trouble(self, kind, begins):
+        self.troubled = (kind, begins, set())
+
+    def push(self, image, of, systems=("linux/amd64", "linux/arm64")):
+        """An image that is another for each `of`, by its digest alone."""
+        held = self.images.setdefault(image, {"names": {}, "manifests": {}, "parts": {}})
+
+        def put(it):
+            data = json.dumps(it).encode()
+            digest = f"sha256:{hashlib.sha256(data).hexdigest()}"
+            held["manifests"][digest] = data
+            return {"digest": digest, "size": len(data)}
+
+        def part(what):
+            digest = f"sha256:{hashlib.sha256(f'{image} {of} {what}'.encode()).hexdigest()}"
+            held["parts"][digest] = len(what)
+            return {"digest": digest, "size": len(what)}
+        return put({"manifests": [{**put({"config": part(f"{system} config"), "layers": [part("shared"), part(f"{system} layer")]}),
+                                   "platform": dict(zip(("os", "architecture"), system.split("/")))} for system in systems]})["digest"]
+
     def number(self):
         self.last += 1
         return self.last
@@ -59,6 +87,19 @@ class Standin:
         """One write: what it answers, or nothing where the run ends at it."""
         with self.lock:
             nth = len(self.writes)
+            kind, first, had = self.troubled or ("", nth + 1, None)
+            if nth >= first and what not in had:
+                had.add(what)
+                if kind == "429":
+                    raise Later(429)
+                if kind == "502":
+                    if begins:
+                        begins()
+                    raise Later(502)
+                does()
+                self.writes.append(what)
+                self.looks(self, what)
+                raise Gone
             ends = nth == self.at
             if ends and self.half:
                 if begins:
@@ -75,6 +116,10 @@ class Standin:
 
 
 class Gone(Exception):
+    pass
+
+
+class Later(Exception):
     pass
 
 
@@ -102,9 +147,16 @@ class Handler(BaseHTTPRequestHandler):
             if self.may_write and self.its.gone:
                 raise Gone
             with self.its.lock:
+                # What publish.py reads: of GitHub by its name, of the registry as nobody.
+                reads = self.command in ("GET", "HEAD") and (self.headers.get("User-Agent") == "cyfr-release" or where.path.startswith("/v2/") and not self.may_write)
+                if self.its.busy is not None and reads and (self.command, self.path) not in self.its.busy:
+                    self.its.busy.add((self.command, self.path))
+                    raise Later(503)
                 self.route(re.sub("^/(api/v3|api/uploads|uploads)(?=/)", "", where.path), asked, body)
         except Gone:
             self.close_connection = True
+        except Later as why:
+            self.say(why.args[0], {"message": "later"}, Retry_After="0")
         except KeyError:
             self.say(404, {"message": "Not Found"})
 
@@ -175,6 +227,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.say(204)
             given = json.loads(body)
             shows = release["draft"] and given.get("draft") is False
+            if shows and its.before_shown:
+                its.before_shown(release)
 
             def changed():
                 release.update({key: given[key] for key in ("draft", "prerelease", "name", "body", "tag_name") if key in given})
@@ -190,18 +244,24 @@ class Handler(BaseHTTPRequestHandler):
 
         # ── the registry ─────────────────────────────────────────
         if path == "/token":
+            # GitHub's refuses it already for an image that is private.
+            if asked["scope"].split(":")[1].removeprefix("cyfrworks/") in its.private:
+                return self.say(403, {"errors": [{"code": "DENIED"}]})
             return self.say(200, {"token": "anybody"})
-        if of := re.fullmatch(r"/v2/cyfrworks/([a-z-]+)/manifests/(.+)", path):
-            image, name = of[1], of[2]
-            held = its.images.setdefault(image, {})
+        if of := re.fullmatch(r"/v2/cyfrworks/([a-z-]+)/(manifests|blobs)/(.+)", path):
+            image, kind, name = of.groups()
+            held = its.images[image]
             if does == "PUT":
                 digest = body.decode()
-                its.write(f"{image}:{name} is named", lambda: held.update({name: digest}))
+                held["manifests"][digest]
+                its.write(f"{image}:{name} is named", lambda: held["names"].update({name: digest}))
                 return self.say(201)
-            if not self.may_write and ("Authorization" not in self.headers or image in its.private):
+            if "Authorization" not in self.headers:
                 return self.say(401, WWW_Authenticate=f'Bearer realm="{its.url}/token",service="it",scope="repository:cyfrworks/{image}:pull"')
-            digest = name if name.startswith("sha256:") else held[name]
-            return self.say(200, {"digest": digest}, Docker_Content_Digest=digest)
+            if kind == "blobs":
+                return self.say(200, b"x" * held["parts"][name])
+            digest = name if name.startswith("sha256:") else held["names"][name]
+            return self.say(200, held["manifests"][digest], Docker_Content_Digest=digest)
         raise KeyError
 
 

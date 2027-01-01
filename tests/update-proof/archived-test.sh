@@ -206,7 +206,7 @@ check 'and once it is published it is not made again, though another record woul
 reads "$record"
 check 'its suites, run again, are proved against itself' "$?" 0 'a home of 98.0.0 opens on this tree'
 signs
-check 'and it is no less published for that' "$?" 1 'run the failed jobs of its run alone (gh run rerun --failed)'
+check 'and it is no less published for that' "$?" 1 'gh workflow run names.yml -f version=98.0.0'
 published 98.0.0 "$version" 99.0.0
 reads "$record" && ! signs
 check 'nor once a later one is the last, and its suites opened a home of that' "$?" 0 '98.0.0 is published already and is not made again'

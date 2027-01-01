@@ -121,17 +121,24 @@ printf '\ngithub_urls:\n  api: %s/api/v3/\n  upload: %s/api/uploads/\n' "$site" 
 echo "what it changes" > "$RUN/notes.md"
 # listed [HEADER]: each release and its files, as whoever brings that is told.
 listed() { curl -fsS ${1:+-H "$1"} "$site/repos/cyfrworks/cyfr/releases"; }
-publish() { GITHUB_API_URL=$site GH_TOKEN=may-write python3 -I "$ROOT/scripts/release/publish.py" "$@"; }
+# The tag is at an origin of this run's own, which stands in for the checkout's.
+git init -q --bare "$RUN/origin"
+commit=$(git -C "$RUN/origin" -c user.name=a -c user.email=a@b commit-tree -m one "$(git -C "$RUN/origin" mktree </dev/null)")
+git -C "$RUN/origin" update-ref "refs/tags/$VERSION" "$commit"
+publish() {
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$RUN/origin.insteadOf" GIT_CONFIG_VALUE_0=$(git -C "$ROOT" remote get-url origin) \
+    GITHUB_API_URL=$site GH_TOKEN=may-write python3 -I "$ROOT/scripts/release/publish.py" "$@"
+}
 may='Authorization: Bearer may-write'
 drafted() {
-  publish clear "$VERSION" && (cd "$CODEX" && PATH="$RUN/bin:$PATH" RELEASE_MANIFEST_DIR="$RUN/manifest" GITHUB_TOKEN=may-write GORELEASER_CURRENT_TAG=$VERSION \
+  publish clear "$VERSION" "$commit" && (cd "$CODEX" && PATH="$RUN/bin:$PATH" RELEASE_MANIFEST_DIR="$RUN/manifest" GITHUB_TOKEN=may-write GORELEASER_CURRENT_TAG=$VERSION \
     goreleaser release --config "$RUN/release.yml" --clean --skip=validate --release-notes "$RUN/notes.md")
 }
 if ! out=$(drafted 2>&1 && drafted 2>&1); then
   fail "draft: GoReleaser failed: ${out: -2000}"
 else
   printf '{}' | tee "$RUN/checksums.txt.attestation.json" > "$RUN/multiple.intoto.jsonl"
-  out=$(publish add "$VERSION" "$RUN/checksums.txt.attestation.json" "$RUN/multiple.intoto.jsonl" 2>&1) || fail "draft: nothing is added: $out"
+  out=$(publish add "$VERSION" "$commit" "$RUN/checksums.txt.attestation.json" "$RUN/multiple.intoto.jsonl" 2>&1) || fail "draft: nothing is added: $out"
   said=$(listed "$may" | jq -r '.[] | "\(.tag_name) \(.draft) \(.prerelease) \(.body)"')
   has=$(curl -fsS -H "$may" "$(listed "$may" | jq -r '.[0].url')/assets?per_page=100" | jq -r '.[].name' | sort)
   want=$(printf '%s\n' $want checksums.txt checksums.txt.sigstore.json checksums.txt.attestation.json multiple.intoto.jsonl release.json release.json.sigstore.json | sort)
