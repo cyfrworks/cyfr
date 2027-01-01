@@ -114,6 +114,8 @@ struct App {
     /// away.
     windows: [u32; 2],
     /// Each presentation there was, by what it is: a card, or which page.
+    /// And each time the document was told that nothing stands there any
+    /// more, by `closed`: what takes another's place does so without that.
     seen: Vec<String>,
     /// What the person was called for.
     called: Vec<Option<Calls>>,
@@ -245,6 +247,8 @@ impl App {
                         let page = told["page"]["page"].as_str().or(told["t"].as_str());
                         self.seen.extend(page.map(str::to_owned));
                         self.shown = told;
+                    } else if told["t"] == "close" && told["why"] != "replaced" {
+                        self.seen.push("closed".to_owned());
                     } else if told["t"] == "say" {
                         self.did.push(format!("say {}", told["refusal"]["reason"]));
                         self.said = told["refusal"]["message"].as_str().unwrap().to_owned();
