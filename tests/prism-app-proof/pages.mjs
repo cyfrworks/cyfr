@@ -35,10 +35,8 @@ export const SAYS = {
   store: "Store this credential",
   stored: "Stored",
   notDone: "That was not done",
-  // What a home says that did not do in time what was asked of it, and what one
-  // says in the thread that did not begin to answer in time.
+  // What a home says that did not do in time what was asked of it.
   tooSlow: "That took too long.",
-  nothingRuns: "This CYFR cannot run anything just now.",
   // An update.
   update: "Update to CYFR ",
   notTaken: "The download wasn’t CYFR’s: it was not signed as this version. Nothing was changed.",
