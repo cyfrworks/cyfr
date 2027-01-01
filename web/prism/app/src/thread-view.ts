@@ -108,6 +108,8 @@ const zoneNow = () => new Intl.DateTimeFormat().resolvedOptions().timeZone;
 /** A thread's view. Today's is shown before it is known which thread it is, and is told once it is. */
 export interface ThreadView extends View {
   adopt(thread: string): void;
+  /** Its person came to answer: what they type goes into their message. */
+  answers(): void;
   reach(live: boolean, restarted: boolean): void;
   /** The home said how it stands, or a change of it is on its way. */
   stands(now: Stands): void;
@@ -1199,6 +1201,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       begins?.again();
       return true;
     },
+    answers: () => focuses(body, { preventScroll: true }),
     reach(reached, restarted) {
       if (restarted) empty = false;
       live = reached;

@@ -1591,6 +1591,7 @@ fn a_submission_spends_the_token_only_when_it_is_taken() {
         state: Some(State::Live),
         note: None,
         waiting: 0,
+        is_new: false,
         shown: false,
     }];
     let mut desk = Desk::new();

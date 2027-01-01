@@ -67,7 +67,13 @@ def nodes(node, depth=0):
         yield from nodes(child, depth + 1)
 
 
+# What the app's windows say whose they are. Its person's hands know it by its
+# program's name, as on every system.
+APP = "run.cyfr.app"
+
+
 def program(name):
+    name = APP if name == "prism" else name
     desktop = Atspi.get_desktop(0)
     for at in range(desktop.get_child_count()):
         of = desktop.get_child_at_index(at)
@@ -325,7 +331,7 @@ class Wayland:
         all_there = [self.asked("get_tree")]
         for it in all_there:
             all_there += it["nodes"] + it["floating_nodes"]
-        front = next((f"{it['app_id']}: {it['name']}" for it in all_there if it.get("focused") and it.get("pid")), "nobody: nothing")
+        front = next((f"{'prism' if it['app_id'] == APP else it['app_id']}: {it['name']}" for it in all_there if it.get("focused") and it.get("pid")), "nobody: nothing")
         return {"front": front, "under": front}
 
 
