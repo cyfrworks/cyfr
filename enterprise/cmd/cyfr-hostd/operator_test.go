@@ -500,7 +500,7 @@ func TestItSaysWhatThereIsToType(t *testing.T) {
 	}
 	for _, args := range [][]string{{"help", "home", "remove"}, {"home", "remove", "--help"}, {"home", "remove", "abcdefghijklmnop", "-h"}} {
 		out, err := hostd(t, args...).Output()
-		if err != nil || !strings.HasPrefix(string(out), "usage: cyfr-hostd home remove HOME [--yes] [--root FOLDER]\n\nDeletes the home with all it has") {
+		if err != nil || !strings.HasPrefix(string(out), "usage: cyfr-hostd home remove HOME [--yes [--last-keyring]] [--root FOLDER]\n\nDeletes the home with all it has") {
 			t.Errorf("%q printed %q, %v", args, out, err)
 		}
 	}

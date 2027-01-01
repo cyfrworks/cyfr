@@ -1187,3 +1187,33 @@ func TestAHomeIsNotKeptByANodeThatCannotOpenIt(t *testing.T) {
 		})
 	}
 }
+
+// A node that a home left, and whose keyring may be the last that opens it by an import that was cut off, tells
+// its operator so wherever it tells of a home that nothing there opens: that nothing does is nowhere said, nor
+// that the home may be removed.
+func TestAKeyringThatWasCutOffIsNeverToldAsNone(t *testing.T) {
+	row := store.Transfer{ID: "t1"}
+	for _, cutOff := range []bool{true, false} {
+		keys := keyed{none: true, cutOff: cutOff}
+		e := &Transfers{}
+		var none error = homes.ErrKeyless
+		if cutOff {
+			none = &homes.CutOff{Why: "it is lost"}
+		}
+		for where, said := range map[string]string{
+			"it waits for the other node":     e.gone(row, "x", store.Moving, keys),
+			"the other node has it not":       e.lacking(row, "x", "why", store.Moving, keys).Error(),
+			"it is kept from the other":       (&Unmeant{Node: "x", Keyless: true, CutOff: cutOff}).Error(),
+			"it is barred by its own node":    owned(none),
+			"nothing more is to be done with": keys.lacks() + keys.bars(row),
+		} {
+			said = strings.ToLower(said)
+			if is := strings.Contains(said, "keyring"); is != cutOff {
+				t.Errorf("%s: it tells of a keyring: %t, by %q", where, is, said)
+			}
+			if cutOff && (strings.Contains(said, "nothing is here that opens") || strings.Contains(said, "nothing opens the home") || strings.Contains(said, "takes away what is here")) {
+				t.Errorf("%s: %q", where, said)
+			}
+		}
+	}
+}

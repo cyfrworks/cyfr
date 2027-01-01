@@ -193,7 +193,7 @@ server {
     location / {
         proxy_pass http://@PUBLISH@;
         proxy_http_version 1.1;
-        proxy_set_header Host $host;
+        proxy_set_header Host $http_host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header Upgrade $http_upgrade;
@@ -270,10 +270,11 @@ func askProxyCheck(ctx context.Context, in *bufio.Reader, out io.Writer, home st
 // stand in a person's proxy with it.
 var proxyClient *http.Client
 
-// proxyFault is what keeps a browser at home, the address the person's
-// proxy serves, from a CYFR: "" when its sign-in page (loginpage.Read)
-// and the live connection of its pages both come through, by a certificate
-// with a public log's receipt (publicly). It cannot tell which CYFR answers.
+// proxyFault is what keeps a browser or the desktop app at home, the address
+// the person's proxy serves, from a CYFR: "" when its sign-in page
+// (loginpage.Read) and the live connection of its pages both come through,
+// told by which scheme, by a certificate with a public log's receipt
+// (publicly). It cannot tell which CYFR answers.
 // No connection to home proves nothing, since a machine may not reach its own
 // domain from inside its network.
 func proxyFault(ctx context.Context, home string) string {
@@ -291,12 +292,22 @@ func proxyFault(ctx context.Context, home string) string {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	ws, answer, err := websocket.Dial(ctx, "wss"+strings.TrimPrefix(home, "https")+livePath,
-		&websocket.DialOptions{HTTPClient: proxyClient, HTTPHeader: http.Header{"Origin": {home}}})
+	from := func(origin string) (*websocket.Conn, *http.Response, error) {
+		return websocket.Dial(ctx, "wss"+strings.TrimPrefix(home, "https")+livePath,
+			&websocket.DialOptions{HTTPClient: proxyClient, HTTPHeader: http.Header{"Origin": {origin}}})
+	}
+	ws, answer, err := from(home)
 	if err != nil {
 		return fmt.Sprintf("%s brings CYFR's sign-in page, and the live connection its pages need does not come through (%v). Your proxy must pass the WebSocket upgrade and the Host, as the site above does.", home, err)
 	}
 	_ = ws.CloseNow()
+	// A CYFR that is told the scheme takes no page of the same name by the
+	// other one. The app signs for the address with its scheme, and so in vain
+	// where the CYFR does not know it.
+	if ws, _, err := from("http" + strings.TrimPrefix(home, "https")); err == nil {
+		_ = ws.CloseNow()
+		return fmt.Sprintf("%s brings CYFR to a browser, and the CYFR app cannot sign in there. Your proxy must pass X-Forwarded-Proto, as the site above does.", home)
+	}
 	if !publicly(answer.TLS) {
 		return fmt.Sprintf("%s brings CYFR, by a certificate this computer trusts and no public authority issued. A browser on another computer warns and stops, until that computer trusts it too. A public authority, such as Let's Encrypt, issues one that browsers know.", home)
 	}

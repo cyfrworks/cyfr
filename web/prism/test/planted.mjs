@@ -14,9 +14,9 @@ import { build } from "../build.mjs";
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 
-/** A copy with `packages`, each its one module's source by its name. Its `build` plants code at the end of a file, or at its start, for one build. */
-export async function planting(packages = {}) {
-  const root = await mkdtemp(join(tmpdir(), "prism-planted-"));
+/** A copy in the folder `where`, with `packages`, each its one module's source by its name. Its `build` plants code at the end of a file, or at its start, for one build. */
+export async function planting(packages = {}, where = tmpdir()) {
+  const root = await mkdtemp(join(where, "prism-planted-"));
   for (const part of ["tsconfig.json", "shared/src", "kernel/src", "kernel/static", "app/src", "app/static", "app/inventory.json"]) await cp(at(`../${part}`), join(root, part), { recursive: true });
   for (const part of ["three/package.json", "three/build", "three/examples/jsm/libs/basis"]) await cp(at(`../node_modules/${part}`), join(root, "node_modules", part), { recursive: true });
   for (const [name, source] of Object.entries(packages)) {

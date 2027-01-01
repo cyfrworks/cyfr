@@ -165,6 +165,17 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const turnWay = el("span");
   const turn = el("p", { class: "turn", role: "status", hidden: "" }, flask, turnWords, turnWay);
   const trouble = el("p", { class: "trouble", role: "alert" });
+  /** Where what is too large for a message goes instead. */
+  const larger = el("div", { class: "acts", hidden: "" });
+  let putting: readonly PickedFile[] | undefined;
+  function puts(files: readonly PickedFile[] | undefined): void {
+    if (files === putting) return;
+    putting = files;
+    larger.hidden = files === undefined;
+    const it = files?.length === 1 ? "it" : "them";
+    const thread = isShared(named) ? named : undefined;
+    larger.replaceChildren(...(files ? [button(`Put ${it} in Files${thread ? ` and offer ${it} here` : ""}`, () => ground.go({ page: "files", puts: { files, ...(thread !== undefined && { thread }) } }))] : []));
+  }
   /** Why nothing can be sent just now, though it can be written. */
   const waits = el("p", { class: "waits quiet", role: "status", hidden: "" });
   const body = el("textarea", { rows: "2", "aria-label": "Message" });
@@ -275,20 +286,41 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     (setTimeout(sees, UNCOVERED_MS) as { unref?(): void }).unref?.();
   });
 
+  const isAtEnd = () => said.scrollHeight - said.scrollTop - said.clientHeight < 48;
+  /** Whether its person is at the end of the thread, and stays there whatever comes or gets its height later: a picture, a text, an answer that is still written. */
+  let follows = true;
+  /** Where the thread stood when that was last looked at. */
+  let top = 0;
+  function toEnd(): void {
+    said.scrollTop = said.scrollHeight;
+    [follows, top] = [true, said.scrollTop];
+  }
+  /** They leave the end by going up alone. A line may grow between a scroll and the word of it, and is then what moved the end. */
+  function scrolled(): void {
+    [follows, top] = [isAtEnd() || (follows && said.scrollTop >= top), said.scrollTop];
+    sees();
+    tellBelow();
+  }
+  /** Hears of each line, and of the thread itself, that it has another size, before that is on the screen. */
+  const sizes = new ResizeObserver(() => {
+    if (follows) toEnd();
+  });
+  sizes.observe(said);
+
   /** The last of what was said when the end of the thread was last in view. */
   let ended = 0;
   /** The way to what was said since, while its person reads further up: it stays where they are, and says so at the foot. */
-  const below = button("New ↓", () => void (said.scrollTop = said.scrollHeight), { class: "said-below", "aria-label": "New messages further down", hidden: "" });
+  const below = button("New ↓", toEnd, { class: "said-below", "aria-label": "New messages further down", hidden: "" });
   function tellBelow(): void {
     const last = thread.state.items.at(-1)?.place ?? 0;
-    if (said.scrollHeight - said.scrollTop - said.clientHeight < 48) ended = last;
+    if (isAtEnd()) ended = last;
     below.hidden = last <= ended;
   }
 
   /** Tells how far its person has seen it: to its end, where that is in their view and they are at this window. */
   function sees(): void {
     if (over || isAway() || isCovered(said) || Date.now() < seesFrom || thread.last === 0 || document.visibilityState === "hidden" || !document.hasFocus()) return;
-    if (said.scrollHeight - said.scrollTop - said.clientHeight < 48) kept.sees?.(thread.last);
+    if (isAtEnd()) kept.sees?.(thread.last);
   }
 
   /** Says at the way back to the messages what goes on there while they are out of sight. */
@@ -360,6 +392,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     // Those that wait for one that was given back stand right below it.
     unsent.replaceChildren(...(holds ? [...others, drawUnsent(holds), ...waiting] : [...waiting, ...others]));
     trouble.textContent = (isOut && thread.state.isUnopened ? UNSEATED : thread.state.trouble) ?? last?.why ?? "";
+    puts(last?.tooLarge);
     send.disabled = picking !== undefined || isOver || !isKnown() || !hasMessage(text, carried);
   }
 
@@ -511,15 +544,18 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       kept.known((known = state.thread));
       draws(known);
     }
-    // Read while it is at its end, a thread stays there. One that was scrolled back stays where it is.
-    const follows = said.scrollHeight - said.scrollTop - said.clientHeight < 48;
     const now = new Map(state.items.map((item) => [item.place, shown.get(item.place)?.item === item ? (shown.get(item.place) as Shown) : drawItem(item)]));
     const isNew = now.size !== shown.size || [...now].some(([place, held]) => shown.get(place) !== held);
     // What its person sent from here is shown to them as it comes, wherever they had scrolled to: what others say meanwhile leaves the view where it is.
     const own = [...now].filter(([place, { item }]) => !shown.has(place) && "said" in item && item.said.mine).length;
     const isSent = sending > 0 && own > 0;
     if (isSent) sending = Math.max(0, sending - own);
-    for (const [place, held] of shown) if (now.get(place) !== held) held.end?.();
+    for (const [place, held] of shown) {
+      if (now.get(place) === held) continue;
+      sizes.unobserve(held.element);
+      held.end?.();
+    }
+    for (const [place, { element }] of now) if (shown.get(place)?.element !== element) sizes.observe(element);
     shown = now;
     const here = zoneNow();
     if (zone !== here) for (const { dated } of now.values()) dated();
@@ -563,8 +599,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     composes();
     stop.hidden = !thread.working;
     tellNews();
-    // The newest line stays visible when the turn notice takes up room.
-    if (isSent || (follows && (isNew || noticeChanged))) said.scrollTop = said.scrollHeight;
+    // Read while it is at its end, a thread stays there, also as the turn notice takes up room. One that was scrolled back stays where it is.
+    if (isSent || (follows && (isNew || noticeChanged))) toEnd();
     tellBelow();
     sees();
   }
@@ -754,10 +790,11 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       }
       const empty = picked.find(({ size, bytes }) => size === 0 || bytes.byteLength === 0);
       const withBytes = empty ? picked.filter(({ size, bytes }) => size > 0 && bytes.byteLength > 0) : picked;
-      const tooBig = withBytes.find(({ size }) => size > FILE_BYTES);
-      if (tooBig) return { files: [], why: `${tooBig.name} is over ${bytes(FILE_BYTES)}, the most a message carries. Put it among your files instead.` };
-      if (desk.draft.files.length + withBytes.length > FILES) return { files: [], why: `A message carries ${FILES} files at most.` };
-      const read = withBytes.map(({ name, media, bytes }) => ({ name, media_type: media || UNTYPED, base64: toBase64(new Uint8Array(bytes)) }));
+      const [tooLarge, fits] = [withBytes.filter(({ size }) => size > FILE_BYTES), withBytes.filter(({ size }) => size <= FILE_BYTES)];
+      if (desk.draft.files.length + fits.length > FILES) return { files: [], why: `A message carries ${FILES} files at most.` };
+      const read = fits.map(({ name, media, bytes }) => ({ name, media_type: media || UNTYPED, base64: toBase64(new Uint8Array(bytes)) }));
+      const [first] = tooLarge;
+      if (first) return { files: read, why: `${tooLarge.length === 1 ? `${quoted(first.name)} is` : `${tooLarge.length} files are`} over ${bytes(FILE_BYTES)}, the most a message carries.`, tooLarge };
       return { files: read, ...(empty && { why: `${empty.name} is empty. Choose a file with content.` }) };
     });
   }
@@ -821,6 +858,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     el("div", { class: "message-log" }, said, blank, history, below),
     turn,
     trouble,
+    larger,
     el("div", { class: "composer" },
       unsent, shared && readers, points, chosen, body, waits,
       el("div", { class: "compose-actions" },
@@ -843,8 +881,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   addEventListener("resize", looked);
   addEventListener("focus", sees);
   document.addEventListener("visibilitychange", sees);
-  said.addEventListener("scroll", sees);
-  said.addEventListener("scroll", tellBelow);
+  said.addEventListener("scroll", scrolled);
   for (const seen of SEEN) addEventListener(seen, moved);
   // What the canvas says of who drew, used or spoke is said anew with their names.
   people.says(element, () => canvas?.named());
@@ -891,6 +928,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       document.removeEventListener("visibilitychange", sees);
       for (const seen of SEEN) removeEventListener(seen, moved);
       tools?.reach(false, false);
+      sizes.disconnect();
       thread.end();
       elsewhere?.thread.end();
       tiles?.end();

@@ -455,6 +455,21 @@ impl Shell {
         held(&self.made).contains_key(label)
     }
 
+    /// The person is about to close the window of `label`. Answers whether it
+    /// stays, and says first what goes with it.
+    pub(crate) fn leaves(&self, label: &str) -> bool {
+        let made = held(&self.made).get(label).copied();
+        let mut stays = false;
+        if let Some(generation) = made {
+            self.with(|homes, now| {
+                let told = homes.system_leaves(generation, now);
+                stays = told.is_some();
+                told.unwrap_or_default()
+            });
+        }
+        stays
+    }
+
     /// The person closed the window of `label`, which goes now.
     pub(crate) fn dismissed(&self, label: &str) {
         let made = held(&self.made).get(label).copied();

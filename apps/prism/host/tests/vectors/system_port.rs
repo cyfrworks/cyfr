@@ -22,7 +22,7 @@ use prism_host::system::page::{
     Page, SignInAct, SignInPage, Submit, UpdatePage,
 };
 use prism_host::system::port::{AccountFace, Asks, FromSystem, HomeFace, Showing, ToSystem, Why};
-use prism_host::system::{Act, Asked, DECISION_MS, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES};
+use prism_host::system::{Act, Asked, GUARD_MS, Place, Settle, Surface, TOKEN_BYTES, Waits};
 use prism_host::testkit::{
     FakeClock, FakeDraw, FakeHolder, FakeLockWatch, FakePresence, signed_in, wait_for,
 };
@@ -90,6 +90,7 @@ fn note(json: &Json) -> Note {
         "waits" => Note::Waits { says: says() },
         "later" => Note::Later { says: says() },
         "untrusted" => Note::Untrusted {},
+        "elsewhere" => Note::Elsewhere { says: says() },
         "refused" => Note::Refused { says: says() },
         "ended" => Note::Ended {},
         "no_home" => Note::NoHome {},
@@ -179,6 +180,10 @@ fn page_of(json: &Json) -> Page {
             "late" => Notice::Late {
                 title: string(&json["title"]),
                 says: string(&json["says"]),
+            },
+            "lost" => Notice::Lost {
+                title: string(&json["title"]),
+                again: json["again"].as_bool().unwrap(),
             },
             "undone" => Notice::Undone {
                 title: string(&json["title"]),
@@ -306,7 +311,6 @@ fn a_host_counts_as_the_vector_says() {
     let limits = vectors.section("limits");
     let counts = json!({
         "guard_ms": GUARD_MS,
-        "decision_ms": DECISION_MS,
         "token_bytes": TOKEN_BYTES,
         "name_chars": MAX_NAME_CHARS,
         "address_chars": MAX_ADDRESS_CHARS,
@@ -376,6 +380,7 @@ fn what_was_typed_and_a_token_are_never_printed() {
         let showing = Showing {
             token: TOKEN.to_owned(),
             seq: 1,
+            rests: false,
             home: None,
         };
         let mut desk = Desk::new(&vectors());
@@ -620,7 +625,7 @@ impl Desk {
     }
 
     fn happens(&mut self, step: &'static Json) -> Vec<Act> {
-        const HAPPENS: [&str; 16] = [
+        const HAPPENS: [&str; 18] = [
             "card",
             "page",
             "ask",
@@ -632,7 +637,9 @@ impl Desk {
             "resumes",
             "own",
             "presence",
+            "reaches",
             "locks",
+            "leaves",
             "over",
             "answers",
             "changes",
@@ -693,18 +700,32 @@ impl Desk {
             ("own", card) => {
                 let home = Home::parse(text(&step["home"])).unwrap();
                 let card = CardId::parse(text(card)).unwrap();
-                let again = step.get("again").is_some();
-                self.surface.own(&home, card, again, now)
+                let waits = Waits {
+                    again: step.get("again").is_some(),
+                    filled: step.get("filled").is_some(),
+                };
+                self.surface.own(&home, card, waits, now)
             }
             ("presence", presence) => self.decided(presence),
+            ("reaches", is) => {
+                let home = Home::parse(text(&step["home"])).unwrap();
+                self.surface.reaches(&home, is.as_bool().unwrap(), now)
+            }
             ("locks", _) => {
                 self.watch.enter(DeviceState::Locked);
                 assert!(!self.keys.is_unlocked());
-                self.surface.locked(now)
+                let mut acts = self.surface.locked(true, now);
+                acts.extend(self.surface.undecided(now));
+                acts
+            }
+            ("leaves", stays) => {
+                let told = self.surface.leaves(self.instance, now);
+                assert_eq!(told.is_some(), stays.as_bool().unwrap());
+                told.unwrap_or_default()
             }
             ("over", home) => {
                 let home = Home::parse(text(home)).unwrap();
-                self.surface.over(&home, now)
+                self.surface.over(&home, step.get("ends").is_none(), now)
             }
             (_, _) => self.surface.withdraw(self.number, now),
         }

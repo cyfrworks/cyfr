@@ -42,6 +42,9 @@ export type Door = { kind: "sign_in" } | Link;
 /** A door that a link opens, with the link's word. */
 export type Link = { kind: "setup"; token: string } | { kind: "invite"; code: string };
 
+/** The changes a form of the kernel's asks for by what its person filled in there, which is kept nowhere else. Any other is one press beside what it changes. */
+export const FILLED: ReadonlySet<string> = new Set(["channel.create", "channel.pair", "share.create", "vault.authorize", "vault.put"]);
+
 /** The operations the home answers once only (`replay: never`): never sent twice. */
 export const ONCE: ReadonlySet<string> = new Set(["channel.create", "channel.pair", "invitation.create", "session.unlock", "vault.authorize"]);
 
@@ -308,6 +311,12 @@ export class Confirmations implements Home {
   /** Whether `card` is asked in the place of one that was signed for the same call. */
   isAgain(card: string): boolean {
     return this.holds(card) && this.#waiting()[card]?.again === true;
+  }
+
+  /** Whether what its person filled in to a form here goes with `card`. */
+  isFilled(card: string): boolean {
+    const { op, from } = this.#asked(card) ?? {};
+    return op !== undefined && from === undefined && FILLED.has(op);
   }
 
   /** The session is over: no call it held is made in another. */

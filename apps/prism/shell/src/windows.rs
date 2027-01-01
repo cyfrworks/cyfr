@@ -273,6 +273,11 @@ pub(crate) fn happened(app: &AppHandle, label: &str, event: &WindowEvent) {
     match event {
         // By now the window's label is free for the next.
         WindowEvent::Destroyed => shell.destroyed(label),
+        // What its person typed goes with the host's window, and they were not
+        // told so: it stays, and says that first.
+        WindowEvent::CloseRequested { api, .. } if label == SYSTEM && shell.leaves(label) => {
+            api.prevent_close();
+        }
         // Closing the application's window quits. So does closing the host's
         // where there is no other; over the application it only puts off what
         // is asked.

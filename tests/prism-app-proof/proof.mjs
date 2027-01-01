@@ -113,9 +113,11 @@ async function goes(host) {
   await sees(`Live · ${host}`);
 }
 const shows = () => text(hand("prism", "shows"));
+/** Where something of the app is on the screen, and how wide and high it is. */
+const measures = async (role, name) => (await text(hand("prism", "measures", role, name))).split(" ").map(Number);
 /** Sees the picture that its person sends, 320 by 200, drawn in the width of a message: one that is not drawn has a name too, and not its shape. */
 async function seesPicture() {
-  const [wide, high] = (await text(hand("prism", "measures", "image", "cat.png"))).split(" ").map(Number);
+  const [, , wide, high] = await measures("image", "cat.png");
   assert.ok(wide > 160 && Math.abs(wide / high - 1.6) < 0.05, `the picture is drawn ${wide} by ${high}`);
 }
 /** Starts the app as a menu does that its person pressed in: with when that was, by the X server's clock. A start that nobody pressed for takes the keyboard from nobody. */
@@ -239,9 +241,12 @@ async function slice() {
   await answers("Allow once");
   await sees("You said: Hello there");
   await picture("the-run-goes-on");
+  // The application has the keyboard back as the card's window goes: what comes is before its person, and the title says of nothing that it is new.
+  const front = await text(ada("--pipe", "--wait", "xdotool", "getactivewindow", "getwindowname"));
+  assert.equal(front, "CYFR", "what its person reads counts as read");
   const asked = (await home.asked()).filter(({ host }) => host === "api.openai.com");
   assert.equal(asked.length, 1);
-  said("allowed once, the run goes on: the model was asked once, and its answer is in the thread");
+  said("allowed once, the run goes on: the model was asked once, and its answer is in the thread, where it counts as read");
 
   // ── another home, and what is of each ───────────────────────
   await types("entry", "Message", HELD);
@@ -296,8 +301,13 @@ async function slice() {
   await sees("Take cat.png off");
   await presses("button", "Send");
   await seesPicture();
+  await sees('You said: Attached file: "cat.png".');
+  // It has its height after the thread went to its end, and is not left half behind the box that is written in, nor is what is said to it.
+  const [[, above, , high], [, foot]] = [await measures("image", "cat.png"), await measures("entry", "Message")];
   await picture("the-picture-that-is-sent");
-  said("a picture is picked in the desktop's own window, sent, and shown at once");
+  assert.ok(above + high < foot, `the picture ends at ${above + high}, and the box begins at ${foot}`);
+  assert.doesNotMatch(await shows(), /New messages further down/);
+  said("a picture is picked in the desktop's own window, sent, and shown at once, with what is said to it");
 
   // ── closed, and opened again ────────────────────────────────
   // At the home that is not the first of its list, where it opens by itself.
