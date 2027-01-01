@@ -4589,7 +4589,7 @@ describe("ways on", () => {
     for (const page of ["sign", "devices", "device", "publishing"]) {
       const ask = readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8").match(/<section id="ask" hidden>([\s\S]*?)<\/section>/)[1]
       assert.equal(ask.match(/recovery code/g).length, 1, page)
-      const at = ask.search(/<p[^>]*>Is your passkey on your phone\? Press <strong>Use your passkey<\/strong> and choose your phone, if your browser offers it\. It shows a square code to scan, and Bluetooth has to be on at both\.<\/p>\n<p[^>]*>Can't use your passkey\? <a href="recover"[^>]*>Use your recovery code<\/a>, but only on a computer or phone of your own\.<\/p>/)
+      const at = ask.search(/<p[^>]*>Is your passkey on your phone or tablet\? Press <strong>Use your passkey<\/strong> and choose it, if your browser offers that\. You scan a QR code, and both need Bluetooth on\.<\/p>\n<p[^>]*>No passkey you can use here\? <a href="recover"[^>]*>Use your recovery code<\/a>, but only on a computer or phone of your own\. If this one isn't yours, wait with the code\.<\/p>/)
       assert.ok(at > 0, page)
       const before = ask.slice(0, at)
       assert.match(before, /class="primary(?: wide)?"/, page)
@@ -4601,7 +4601,7 @@ describe("ways on", () => {
   test("the recovery page says what the code does before it is typed, and what replacing everything ends", () => {
     const read = readFileSync(new URL("../src/recover.html", import.meta.url), "utf8")
     const section = (id) => read.match(new RegExp(`<section id="${id}"[\\s\\S]*?</section>`))[0]
-    assert.ok(section("enter").indexOf("Type it only on a computer or phone of your own. Anywhere else, use a passkey instead.</p>") < section("enter").indexOf("<textarea"), "before the code is typed")
+    assert.ok(section("enter").indexOf("Type it only on a computer or phone of your own. If this one isn't yours, use a passkey, or wait until you are at one that is.</p>") < section("enter").indexOf("<textarea"), "before the code is typed")
     assert.match(section("enter"), /Type it only on[^]*With it you can add a passkey or remove one you lost, and it keeps working\. Replace everything ends it, with every passkey, device and publishing key\. If you lose the code and every passkey, nobody can bring your account back\./)
     assert.match(section("account"), /This ends every passkey, device, recovery code and publishing key of your account\./)
   })
@@ -4639,7 +4639,7 @@ describe("ways on", () => {
     assert.deepEqual([...ways.matchAll(/<h2[^>]*>([^<]+)</g)].map(([, title]) => title), ["I have an @name", "I am new to CYFR"])
     assert.deepEqual([...ways.matchAll(/class="(?:button )?primary" id="([^"]+)"/g)].map(([, id]) => id), ["use-passkey", "new-link"])
     assert.ok(ways.includes("<p>Your @name is your account for every CYFR. A passkey opens it: your fingerprint, face or PIN, no password.</p>\n<p>Get it first, then go on to this CYFR. It lets in its members, and anyone who came with its setup link or an invitation.</p>"))
-    assert.ok(html.indexOf(ways) < html.indexOf("Can't use your passkey?"))
+    assert.ok(html.indexOf(ways) < html.indexOf("No passkey you can use here?"))
     assert.ok(html.indexOf('id="ask-error"') < html.indexOf(ways), "what went wrong is said where both ways are in sight")
   })
 
