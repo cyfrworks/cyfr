@@ -827,7 +827,10 @@ async fn a_computer_that_is_out_by_its_key_is_removed_like_any_other() {
         home.directory.serve(&alice().identifier, log);
         let me = home.alice().await;
         assert_eq!(home.reach(&peer(1)).await, Reach::Kept);
+        let stands = async || home.listed(&me).await["devices"][0]["state"].clone();
+        assert_eq!(stands().await, "key_gone");
         home.removes_device(&me, &alice()).await;
+        assert_eq!(stands().await, "removed");
         assert_eq!(home.reach(&peer(1)).await, reach);
         let args = json!({ "device": alice().device_kid() });
         let gone = home.asks_removal(&me, raw(args)).await;
