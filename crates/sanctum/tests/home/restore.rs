@@ -124,20 +124,20 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
         "sanctum_answers" | "sanctum_ways" => return None,
         "sanctum_sessions" => set(&mut row, "ended", "1"),
         "sanctum_devices" => {
-            // One that was let in or waited then is let back in with a passkey,
-            // and one that was let in waits for that.
-            if row["state"] != "removed" {
-                let suspended = if row["state"] == "admitted" { "1" } else { "0" };
-                set(&mut row, "suspended", suspended);
+            // One that was let in waits to be let back in, and one that only
+            // waited waits on.
+            if row["state"] == "admitted" {
+                set(&mut row, "suspended", "1");
                 set(&mut row, "put_out", "1");
                 let now = arca::testkit::clock().now().0;
                 set(&mut row, "at", &now.to_string());
+                set(&mut row, "state", "removed");
+                set(&mut row, "certificate", "NULL");
             }
             // It is let in by nothing until its person's account was read again.
-            let unread = row["put_out"].clone();
-            set(&mut row, "unread", &unread);
-            set(&mut row, "state", "removed");
-            set(&mut row, "certificate", "NULL");
+            if row["put_out"] == "1" || row["state"] == "waiting" {
+                set(&mut row, "unread", "1");
+            }
         }
         "sanctum_standings" => {
             raised(&mut row, "security_rev");
