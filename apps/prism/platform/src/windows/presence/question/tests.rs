@@ -31,6 +31,7 @@ struct Tried {
     person: Mutex<Option<Receiver<Came>>>,
     does: Sender<Came>,
     closes_at: usize,
+    on_close: Came,
     closed: AtomicUsize,
     refuses: Option<PresenceError>,
 }
@@ -43,6 +44,7 @@ impl Tried {
             person: Mutex::new(Some(person)),
             does,
             closes_at,
+            on_close: Came::Canceled,
             closed: AtomicUsize::new(0),
             refuses: None,
         }
@@ -79,7 +81,7 @@ impl Desk for Tried {
     fn closes(&self, said: &str) {
         self.says(&format!("closes {said}"));
         if self.closed.fetch_add(1, Ordering::SeqCst) + 1 == self.closes_at {
-            self.does.send(Came::Canceled).unwrap();
+            self.does.send(self.on_close).unwrap();
         }
     }
 }
@@ -272,4 +274,38 @@ fn a_signal_is_there_for_who_waits_next() {
     signal.rests(100).unwrap();
     assert!(began.elapsed() < Duration::from_secs(5));
     assert!(began.elapsed() >= Duration::from_millis(90), "once each");
+}
+
+/// Hello can recognise a face after the program has taken back the question,
+/// before the word to close reaches its window. The caller still waits for it.
+#[test]
+fn a_yes_that_comes_as_the_program_ends_is_none() {
+    let (line, told) = (line(), Told::default());
+    let mut desk = Tried::new(&told, 1);
+    desk.on_close = Came::Verified;
+    let clock = Arc::new(Looks::default());
+    let mut waits = Box::pin(asked(line, desk, "a".to_owned(), clock));
+    let mut context = Context::from_waker(Waker::noop());
+    assert!(waits.as_mut().poll(&mut context).is_pending());
+    until(&told, "asks a");
+    line.ends();
+    assert!(held(&told).iter().any(|it| it == "closes a"));
+    assert_eq!(comes(waits), Some(Err(PresenceError::Cancelled)));
+}
+
+/// It was there already, and its caller had not come round to it.
+#[test]
+fn a_yes_that_nobody_has_heard_of_goes_with_the_end() {
+    let (line, told) = (line(), Told::default());
+    let one = held(&line.one);
+    let desk = Tried::done(&told, Came::Verified);
+    let clock = Arc::new(Looks::default());
+    let mut waits = Box::pin(asked(line, desk, "a".to_owned(), clock));
+    let mut context = Context::from_waker(Waker::noop());
+    assert!(waits.as_mut().poll(&mut context).is_pending());
+    drop(one);
+    until(&told, "asks a");
+    rests(line);
+    line.ends();
+    assert_eq!(comes(waits), Some(Err(PresenceError::Cancelled)));
 }
