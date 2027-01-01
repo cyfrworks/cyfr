@@ -795,6 +795,9 @@ pub struct ProgramKey {
 pub struct ProviderAsk {
     pub method: Method,
     pub path: &'static str,
+    /// Whether it asks a model. Whatever else a program asks is beside that, and a key
+    /// for nothing but it is of no use.
+    pub is_of_model: bool,
 }
 
 impl ProviderAsk {
@@ -880,11 +883,11 @@ impl Defined<'_> {
         }
     }
 
-    /// What a program is known as that an answer names by `word`, or none for another
-    /// thing.
-    pub(crate) fn program_of(word: &str) -> Option<&str> {
-        let (family, server) = word.split_once(':')?;
-        (family == Defined::Program("").family()).then_some(server)
+    /// What an answer names by `word`, if that is one of these.
+    pub(crate) fn of(word: &str) -> Option<Defined<'_>> {
+        let (family, its) = word.split_once(':')?;
+        let each = [Defined::ToolServer(its), Defined::Program(its)];
+        each.into_iter().find(|it| it.family() == family)
     }
 
     /// Who asks by such an answer: this at the definition `digest`, and no

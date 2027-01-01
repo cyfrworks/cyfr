@@ -68,14 +68,12 @@ function placeOf(address: string): { scheme: string; host: string; port: number;
 }
 export const hostOf = (address: string): string | undefined => placeOf(address)?.host;
 
-/** One kind of request: its method, and its path past the address it is asked at. */
-export type Request = readonly [method: string, past: string];
-/** What is asked with a credential: at `url`, by each of `methods`, and all of it below `path` of that address, where it has to go there for certain. Of `oneOf` it has to go to one at least. */
+/** What is asked with a credential: at `url`, by each of `methods`, and all of it below `path` of that address, where it has to go there for certain. Of `oneOf`, paths past that address, it has to go to one at least. */
 export interface Asked {
   url: string;
   methods: readonly string[];
   path?: string;
-  oneOf?: readonly Request[];
+  oneOf?: readonly string[];
   /** Where in a request it is read. */
   as: string;
 }
@@ -96,11 +94,8 @@ export function misfit({ name: named, destination, placement }: Entry, { url, me
   if (paths.length === 0) return undefined;
   const base = to.path.replace(/\/$/, "");
   if (oneOf) {
-    const there = oneOf.filter(([, past]) => paths.some((of) => `${base}${past}/`.startsWith(`${of.replace(/\/$/, "")}/`)));
-    if (there.some(([method]) => (destination.methods as string[]).includes(method))) return undefined;
-    // What is asked along its paths is asked by other methods than it goes with.
-    if (there.length > 0) return `${name} goes with ${destination.methods.join(", ")}, and this is asked with ${[...new Set(there.map(([method]) => method))].join(" and ")}. ${instead}`;
-    return `${name} goes to ${paths.join(", ")} alone, and a program asks ${to.host} at ${oneOf.map(([, past]) => `${base}${past}`).join(", ")}. ${instead}`;
+    const goes = oneOf.some((past) => paths.some((of) => `${base}${past}/`.startsWith(`${of.replace(/\/$/, "")}/`)));
+    return goes ? undefined : `${name} goes to ${paths.join(", ")} alone, and a program asks a model of ${to.host} at ${oneOf.map((past) => `${base}${past}`).join(" or ")}. ${instead}`;
   }
   if (path === undefined) return undefined;
   const below = `${base}${path}`;

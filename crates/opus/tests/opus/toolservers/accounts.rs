@@ -197,6 +197,30 @@ impl Home {
     }
 }
 
+/// Whoever connects an account again is told that a server goes on with it, and that it
+/// stops where the account may not be sent to it any more.
+#[tokio::test]
+async fn the_card_of_an_account_says_whether_a_server_goes_on_with_it() {
+    let (home, who) = Home::with_an_account().await;
+    for (host, label) in [
+        (HOST, "Goes on with the new one"),
+        ("elsewhere.example", "Stops until you set it up again"),
+    ] {
+        let args = json!({
+            "entry": ACCOUNT, "revision": 2, "name": "Tools", "provider": "example",
+            "destination": only_there(&[host]), "placement": "authorization: Bearer {}",
+            "returns": "browser",
+        });
+        let waits = home.authorizes(&who, raw(None, &args)).await;
+        let card = waits.unwrap_err().card().expect("it is signed for");
+        let facts = raised(&home.sanctum, &who, card).await.facts;
+        let its = facts
+            .iter()
+            .find(|it| it.value.contains("Tool server github: "));
+        assert_eq!(its.map(|it| &*it.label), Some(label), "{facts:?}");
+    }
+}
+
 /// An account's token that is about to run out is renewed before the request
 /// it would go with: a use of a tool, and an asking with nobody there. The
 /// request goes with what it was renewed to.

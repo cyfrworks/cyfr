@@ -8,8 +8,9 @@ use opus::testkit::locus::backends::Operation;
 use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
 use prima::placement::Placement;
 use prima::teller::CredentialKind;
-use sanctum::VaultEntry;
+use sanctum::ops::{VaultHandlers, VaultPut};
 use sanctum::testing::{answers_kept, enters_anew, neighbour, revokes, store};
+use sanctum::{VaultEntry, unrepeatable};
 
 use super::*;
 use crate::support::Folder;
@@ -460,8 +461,11 @@ async fn a_program_s_card_says_what_a_key_is_only_good_for() {
     for (paths, says) in [
         (vec![], None),
         (
-            vec!["/v1/messages/count_tokens", "/v1/files"],
-            Some("Use “Key 7” at api.example, only for requests to /v1/messages/count_tokens"),
+            vec!["/v1/messages", "/v1/files"],
+            Some(
+                "Use “Key 7” at api.example, only for requests to \
+                 /v1/messages and /v1/messages/count_tokens",
+            ),
         ),
     ] {
         let home = Home::live().await;
@@ -480,8 +484,40 @@ async fn a_program_s_card_says_what_a_key_is_only_good_for() {
         assert_eq!(said.map(|(_, value)| &**value), says);
         // What its person signed for is what is kept of it.
         home.signs_for(&args, false).await;
+        // Another key in its place is for what the program asks by then.
+        for (paths, label) in [
+            (json!([]), "Goes on with the new one"),
+            (json!(["/v1/messages/count_tokens", "/v1/models"]), STOPS),
+        ] {
+            let put = json!({
+                "entry": entry, "revision": 2, "name": "Key 7", "kind": "api_key",
+                "disclosable": true, "placement": "x-api-key: {}",
+                "destination": {
+                    "hosts": ["api.example"], "scheme": "https", "port": 443,
+                    "methods": ["GET", "POST"], "paths": paths,
+                },
+                "sealed": {
+                    "kid": "intake-1", "enc": "e".repeat(87), "ciphertext": "c".repeat(40)
+                },
+            });
+            let vault = home.sanctum.clone();
+            let asked = home.sanctum.gate().answer::<VaultPut>(
+                &home.who,
+                raw(&put),
+                move |call| Box::pin(async move { VaultHandlers::put(&*vault, call).await }),
+                unrepeatable,
+            );
+            let card = asked.await.unwrap_err().card().unwrap();
+            let facts = raised(&home.sanctum, &home.who, card).await.facts;
+            let its = facts
+                .iter()
+                .find(|it| it.value.contains("Program claude: "));
+            assert_eq!(its.map(|it| &*it.label), Some(label), "{facts:?}");
+        }
     }
 }
+
+const STOPS: &str = "Stops until you set it up again";
 
 /// Whoever signs for a program is told what it runs and where it may reach,
 /// also where they named no host, and of a change what is new, before all that

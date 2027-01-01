@@ -18,7 +18,7 @@ use prima::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::cards::{Code, Defining, Definition, Program};
+use crate::cards::{Code, Defined, Defining, Definition};
 use crate::custody::Custody;
 use crate::gate::{Caller, Execution, Outcome, RawCall, RawSubject, Subscription};
 use crate::people::Freshness;
@@ -219,13 +219,13 @@ pub trait Definitions: Send + Sync {
         fits: &dyn Fn(&Definition) -> Result<Vec<String>, Refusal>,
     ) -> Result<Defining, Refusal>;
 
-    /// The program that is known as `server`, as it stands in `rows` and as its
-    /// person signed for it. None for one that is gone or that is given no credential.
-    fn program(
+    /// What `_named` is, as it stands in `_rows` and as its person signed for it. None for
+    /// one that is gone or that is given no credential.
+    fn signed(
         &self,
         _rows: &AthanorRead<'_, '_>,
-        _server: &str,
-    ) -> Result<Option<Program>, Refusal> {
+        _named: Defined<'_>,
+    ) -> Result<Option<Definition>, Refusal> {
         Ok(None)
     }
 

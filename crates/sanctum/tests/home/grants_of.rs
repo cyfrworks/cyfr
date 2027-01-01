@@ -200,6 +200,7 @@ fn key(entry: &str, url: &str) -> ProgramKey {
         asks: &[ProviderAsk {
             method: Method::Post,
             path: "/v1/messages",
+            is_of_model: true,
         }],
     }
 }
@@ -316,10 +317,12 @@ impl Two {
             cards.define(tx, &call, signed, &its)
         });
         defined.await?;
-        if let Definition::Program(program) = definition {
-            let mut programs = self.home.open.programs.lock().unwrap();
-            programs.insert(program.server.clone(), program.clone());
-        }
+        let named = match definition {
+            Definition::ToolServer(it) => (false, it.name.clone()),
+            Definition::Program(it) => (true, it.server.clone()),
+        };
+        let mut signed = self.home.open.signed.lock().unwrap();
+        signed.insert(named, definition.clone());
         Ok(())
     }
 
@@ -802,7 +805,11 @@ const RESPONSES: &[ProviderAsk] = &[
 ];
 
 const fn asks(method: Method, path: &'static str) -> ProviderAsk {
-    ProviderAsk { method, path }
+    ProviderAsk {
+        method,
+        path,
+        is_of_model: matches!(method, Method::Post),
+    }
 }
 
 /// A program is given no key that may go to nothing it asks its provider, and is told
@@ -850,7 +857,7 @@ async fn a_key_is_of_use_to_something_that_its_program_asks() {
         let defined = two.defines(&program).await;
         let Some(about) = about else {
             let why = defined.unwrap_err();
-            assert_eq!(why.reason.as_str(), "credential_asks_nothing", "{paths:?}");
+            assert_eq!(why.reason.as_str(), "credential_asks_no_model", "{paths:?}");
             continue;
         };
         assert_eq!(defined, Ok(()));
@@ -1154,8 +1161,7 @@ enum End {
 }
 
 /// Whoever replaces a credential is shown each tool server and program that
-/// has it, and what becomes of it: it goes on with the new one, does so where
-/// that may be sent, or stops. The one signature is for just those.
+/// has it, and what becomes of it: it goes on with the new one, or stops. The one signature is for just those.
 #[tokio::test]
 async fn a_replacement_names_whatever_has_it_and_gives_it_the_new_one() {
     let mut wider = a_key("OpenAI", "api_key", KEY, 2);
@@ -1163,6 +1169,7 @@ async fn a_replacement_names_whatever_has_it_and_gives_it_the_new_one() {
     let mut elsewhere = wider.clone();
     elsewhere["destination"]["hosts"] = json!(["elsewhere.example"]);
     let mut narrower = wider.clone();
+    // It is asked there alone.
     narrower["destination"]["paths"] = json!(["/mcp"]);
     let mut placed = wider.clone();
     placed["placement"] = json!("x-api-key: {}");
@@ -1178,14 +1185,10 @@ async fn a_replacement_names_whatever_has_it_and_gives_it_the_new_one() {
     for (put, says, stands) in [
         // The program that has it for its environment is shown it anywhere.
         (wider, vec![(on, vec![coder_, server])], [true, true]),
-        (
-            narrower,
-            vec![(on, vec![coder_]), (at, vec![server])],
-            [true, true],
-        ),
+        (narrower, vec![(on, vec![coder_, server])], [true, true]),
         (
             elsewhere,
-            vec![(on, vec![coder_]), (at, vec![server])],
+            vec![(on, vec![coder_]), (stops, vec![server])],
             [false, true],
         ),
         // What it is attached for reads it in another place of a request.
@@ -1306,7 +1309,7 @@ async fn a_key_of_two_providers_is_for_what_both_are_asked() {
 }
 
 /// A key as a person stores it: where it goes, by which methods and along which paths,
-/// and which of `RESPONSES` a program can ask with it.
+/// and which of `EVERY` a program can ask with it.
 struct Kind {
     host: &'static str,
     methods: &'static [&'static str],
@@ -1317,6 +1320,12 @@ struct Kind {
 const ANSWERS: ProviderAsk = asks(Method::Post, "/responses");
 const CHATS: ProviderAsk = asks(Method::Post, "/chat/completions");
 const READS: ProviderAsk = asks(Method::Get, "/models");
+/// What is posted too, and asks no model.
+const SHORTENS: ProviderAsk = ProviderAsk {
+    is_of_model: false,
+    ..asks(Method::Post, "/responses/compact")
+};
+const EVERY: &[ProviderAsk] = &[ANSWERS, SHORTENS, CHATS, READS];
 
 const fn kind(
     methods: &'static [&'static str],
@@ -1333,9 +1342,9 @@ const fn kind(
 
 /// The keys that a program is given.
 const GIVEN: &[Kind] = &[
-    kind(&["GET", "POST"], &[], &[ANSWERS, CHATS, READS]),
-    kind(&["POST"], &[], &[ANSWERS, CHATS]),
-    kind(&["POST"], &["/llm/responses"], &[ANSWERS]),
+    kind(&["GET", "POST"], &[], &[ANSWERS, SHORTENS, CHATS, READS]),
+    kind(&["POST"], &[], &[ANSWERS, SHORTENS, CHATS]),
+    kind(&["POST"], &["/llm/responses"], &[ANSWERS, SHORTENS]),
     kind(&["POST"], &["/llm/chat"], &[CHATS]),
     // It goes to more, which no program asks.
     kind(&["POST"], &["/llm/chat", "/llm/files"], &[CHATS]),
@@ -1345,14 +1354,15 @@ const GIVEN: &[Kind] = &[
         &["/llm/chat", "/llm/models/one"],
         &[CHATS],
     ),
-    kind(&["GET", "POST"], &["/llm/models"], &[READS]),
 ];
 
-/// The keys that a program is not given: one that posts nothing where its provider is, or
-/// that goes along no path which the program asks.
+/// The keys that a program is not given, as it can ask no model with one: it posts nothing
+/// where the provider is, or goes along no path there by which a model is asked.
 const REFUSED: &[Kind] = &[
     kind(&["GET"], &[], &[]),
     kind(&["GET"], &["/llm/models"], &[]),
+    kind(&["GET", "POST"], &["/llm/models"], &[]),
+    kind(&["POST"], &["/llm/responses/compact"], &[]),
     kind(&["POST"], &["/llm/files"], &[]),
     Kind {
         host: "other.example.com",
@@ -1372,7 +1382,7 @@ impl Kind {
     /// What it is given for, as its person reads it.
     fn about(&self) -> String {
         let about = "Use “Files” at api.example.com";
-        if self.asks.len() == RESPONSES.len() {
+        if self.asks.len() == EVERY.len() {
             return about.to_owned();
         }
         format!("{about}, only for requests to {}", listed(self.asks))
@@ -1385,14 +1395,17 @@ impl Kind {
     }
 }
 
-/// Two at the most, as a sentence has them.
+/// As a sentence has them.
 fn listed(asks: &[ProviderAsk]) -> String {
     let paths: Vec<_> = asks.iter().map(|ask| format!("/llm{}", ask.path)).collect();
-    paths.join(" and ")
+    match &*paths {
+        [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+        paths => paths.concat(),
+    }
 }
 
 /// Whoever replaces a program's key is told what the program can ask with the new one,
-/// and what of that is new. One that is left nothing to ask stops, and its yes is gone.
+/// and what of that is new. One that is left no model to ask stops, and its yes is gone.
 /// What is kept of it says the same as the card, and that and nothing else leaves.
 #[tokio::test]
 async fn a_replaced_key_is_for_what_its_program_can_ask_with_it() {
@@ -1417,7 +1430,7 @@ async fn each_replaces_each(in_use: bool) {
     ];
     let program = Program {
         keys: vec![ProgramKey {
-            asks: RESPONSES,
+            asks: EVERY,
             ..key(FILES, PROVIDER)
         }],
         ..thinker()
@@ -1467,7 +1480,7 @@ async fn each_replaces_each(in_use: bool) {
             let asked = two.asks(two.him(), (&program, &program.keys[0]), to);
             asked.await.is_ok()
         };
-        for ask in RESPONSES {
+        for ask in EVERY {
             let may = now.asks.contains(ask);
             assert_eq!(leaves(ask.method, ask.path).await, may, "{case}: {ask:?}");
         }
@@ -1482,6 +1495,54 @@ async fn each_replaces_each(in_use: bool) {
         assert_eq!(opens.await.is_ok(), goes_on, "{case}");
         let again = two.defines(&definition).await;
         assert_eq!(again.is_ok(), goes_on, "{case}");
+    }
+}
+
+/// A tool server is asked at its own address alone: it goes on with each key that is sent
+/// there, whatever else that one is for, and with any other it stops, its card says so,
+/// and its yes is gone.
+#[tokio::test]
+async fn a_replaced_key_goes_on_with_a_tool_server_that_it_is_sent_to() {
+    const FILES: &str = "ent_01a09fee-045b-770b-b745-a62792bb8790";
+    let server = ToolServer {
+        entry: id(FILES),
+        url: format!("{PROVIDER}{}", CHATS.path),
+        ..docs()
+    };
+    let definition = Definition::ToolServer(server.clone());
+    for was in &[
+        kind(&["GET", "POST"], &[], EVERY),
+        kind(&["POST"], &["/llm/chat"], &[CHATS]),
+    ] {
+        for now in GIVEN.iter().chain(REFUSED) {
+            let case = format!("{} {:?} {:?}", now.host, now.methods, now.paths);
+            let two = Two::new().await;
+            two.stores(was.stored(FILES, 1)).await;
+            assert_eq!(two.defines(&definition).await, Ok(()), "{case}");
+            let card = two.stores(now.stored(FILES, 2)).await;
+            let goes_on = now.asks.contains(&CHATS);
+            let label = if goes_on {
+                "Goes on with the new one"
+            } else {
+                "Stops until you set it up again"
+            };
+            let about = "Use “Files” at api.example.com";
+            let is = format!("Tool server docs: {about}");
+            let facts = card.facts.iter().filter(|fact| fact.value.contains(&is));
+            let facts: Vec<_> = facts.map(|it| (&*it.label, &*it.value)).collect();
+            assert_eq!(facts, [(label, &*is)], "{case}");
+            let kept = two.answers().await;
+            let kept: Vec<_> = kept.iter().map(|it| it["about"].as_str()).collect();
+            assert_eq!(
+                kept,
+                Vec::from_iter(goes_on.then_some(Some(about))),
+                "{case}"
+            );
+            let leaves = two.attaches(two.him(), &server, Method::Post).await;
+            assert_eq!(leaves.is_ok(), goes_on, "{case}");
+            let again = two.defines(&definition).await;
+            assert_eq!(again.is_ok(), goes_on, "{case}");
+        }
     }
 }
 
@@ -1585,8 +1646,12 @@ async fn a_program_goes_on_in_each_way_its_card_said() {
 #[tokio::test]
 async fn a_card_names_no_more_than_64_that_have_a_credential() {
     let two = Two::new().await;
-    let put = || a_key("OpenAI", "api_key", KEY, 2);
-    // Half of them stop, and half go on.
+    let put = || {
+        let mut put = a_key("OpenAI", "api_key", KEY, 2);
+        put["disclosable"] = json!(true);
+        put
+    };
+    // Half of them are sent it, and stop as what has them is gone. Half are shown it.
     gives_to(&two.home.sanctum, id(KEY), 64, "Use it").await;
     let card = asked(two.home.put(&two.bob, raw(put())).await);
     let facts = two.home.card(&two.bob, card).await.facts;

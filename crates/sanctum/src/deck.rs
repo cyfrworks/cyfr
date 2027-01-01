@@ -3686,10 +3686,10 @@ pub(crate) const NOT_CONFIRMED: Refusal = Refusal::new(
 
 /// A provider's key whose paths hold nothing that a program asks there. Code may be
 /// what is told, so nothing is said of where it goes.
-const ASKS_NOTHING: Refusal = Refusal::new(
+const ASKS_NO_MODEL: Refusal = Refusal::new(
     Class::InvalidArgument,
-    Reason::new("credential_asks_nothing"),
-    "This credential's paths allow nothing that a program asks this provider. Choose another, or add one that does under Credentials in Settings.",
+    Reason::new("credential_asks_no_model"),
+    "This credential's methods and paths let a program ask this provider for no model. Choose another, or add one that does under Credentials in Settings.",
 );
 
 /// Something a definition is given: the line its answer is to, the
@@ -3772,8 +3772,8 @@ pub(crate) fn given_to(
                 let may = |entry: &EntryRow| reaches(entry, &key.url);
                 let entry = own_entry(rows, athanor, key.entry, may)?.ok_or(NO_CREDENTIAL)?;
                 placed(&entry, &key.placement)?;
-                if !asks_with(&entry, [key]).is_any() {
-                    return Err(ASKS_NOTHING);
+                if !is_of_use(&entry, key) {
+                    return Err(ASKS_NO_MODEL);
                 }
                 let line = attached_line(key.entry, &key.url);
                 if given.iter().all(|it| it.line != line) {
@@ -3803,6 +3803,8 @@ struct Asks {
     /// Each kind of request, by its method and its whole path.
     all: Vec<(Method, String)>,
     may: Vec<(Method, String)>,
+    /// Whether any that it may go with asks a model.
+    is_of_model: bool,
 }
 
 /// What a program can ask with `entry` as the credential of `keys`, which is asked of
@@ -3810,7 +3812,11 @@ struct Asks {
 /// says and what is kept of it, whether it is given one at all, and what leaves with it
 /// (`program_key`) are all this.
 fn asks_with<'k>(entry: &EntryRow, keys: impl IntoIterator<Item = &'k ProgramKey>) -> Asks {
-    let (mut all, mut may) = (Vec::new(), Vec::new());
+    let mut asks = Asks {
+        all: Vec::new(),
+        may: Vec::new(),
+        is_of_model: false,
+    };
     for key in keys {
         for ask in key.asks {
             let url = format!("{}{}", key.url, ask.path);
@@ -3818,33 +3824,29 @@ fn asks_with<'k>(entry: &EntryRow, keys: impl IntoIterator<Item = &'k ProgramKey
                 continue;
             };
             let it = (ask.method, target.path.to_owned());
-            if goes_in(entry, &key.placement)
-                && goes_with(entry, &url, ask.method)
-                && !may.contains(&it)
-            {
-                may.push(it.clone());
+            if goes_in(entry, &key.placement) && goes_with(entry, &url, ask.method) {
+                asks.is_of_model |= ask.is_of_model;
+                if !asks.may.contains(&it) {
+                    asks.may.push(it.clone());
+                }
             }
-            if !all.contains(&it) {
-                all.push(it);
+            if !asks.all.contains(&it) {
+                asks.all.push(it);
             }
         }
     }
-    Asks { all, may }
+    asks
 }
 
-/// Whether `entry` is one that a program can ask anything with as `key`, in use or not.
+/// Whether `entry` is one that a program can ask a model with as `key`, in use or not.
 /// That it goes elsewhere in a request than it is read is another reason, which is said
 /// first (`placed`).
 fn is_of_use(entry: &EntryRow, key: &ProgramKey) -> bool {
     reaches(entry, &key.url)
-        && (!goes_in(entry, &key.placement) || asks_with(entry, [key]).is_any())
+        && (!goes_in(entry, &key.placement) || asks_with(entry, [key]).is_of_model)
 }
 
 impl Asks {
-    fn is_any(&self) -> bool {
-        !self.may.is_empty()
-    }
-
     fn is_part(&self) -> bool {
         self.may.len() < self.all.len()
     }
@@ -4158,8 +4160,8 @@ fn given(
 pub(crate) enum Goes {
     /// It goes on with the new one.
     On,
-    /// It does where the new one may be sent, which is not everywhere the
-    /// one before was.
+    /// It does where the new one may be sent, which is not everywhere that a
+    /// program asked with the one before.
     Where,
     /// The new one is of no use to it.
     No,
@@ -4174,12 +4176,32 @@ pub(crate) struct Instead {
     about: String,
     /// What a program can ask from then on that it could not before.
     new: Option<String>,
-    /// Whether it ends: a program is left nothing to ask. Of what stops because the
-    /// new one goes elsewhere in a request, that is said as it is used (`placed`).
+    /// Whether it ends: a program is left no model to ask, and a tool server is sent
+    /// nothing. Of what stops because the new one goes elsewhere in a request, that is
+    /// said as it is used (`placed`).
     is_over: bool,
 }
 
 impl Instead {
+    /// It goes on as it was.
+    fn on(answer: AnswerRow) -> Self {
+        Self {
+            about: answer.about.clone(),
+            answer,
+            goes: Goes::On,
+            new: None,
+            is_over: false,
+        }
+    }
+
+    fn stops(answer: AnswerRow, is_over: bool) -> Self {
+        Self {
+            goes: Goes::No,
+            is_over,
+            ..Self::on(answer)
+        }
+    }
+
     /// What the card of the change says of it.
     pub(crate) fn says(&self) -> impl Iterator<Item = String> {
         let named = &self.answer.named;
@@ -4190,8 +4212,8 @@ impl Instead {
 }
 
 /// Each answer by which a tool server or a program was given `held`, as that
-/// stands, and what becomes of it once `now` takes its place. What a program asks with
-/// a key is its owner's to say, as it is in `own`.
+/// stands, and what becomes of it once `now` takes its place. What either asks with it,
+/// and where, is its owner's to say, as it is in `own`.
 pub(crate) fn given_of(
     (core, own): (&Core, &AthanorRead<'_, '_>),
     rows: &Rows<'_, '_>,
@@ -4201,60 +4223,49 @@ pub(crate) fn given_of(
     let stood = Some(bound(held)?);
     let mut given = rows.answers_signed_with(held.id)?;
     given.retain(|answer| answer.bound == stood);
-    let everywhere = held.destination.is_within(&now.destination);
-    // Each reads what is attached for it where `held` goes in a request.
-    let is_attached = is_sent(now) && now.placement == held.placement;
     let mut instead = Vec::new();
     for answer in given {
-        let is_shown = answer.line.starts_with("secret:");
-        let server = answer.definition.as_deref().and_then(Defined::program_of);
-        if let (false, Some(server)) = (is_shown, server) {
-            let program = core.definitions.program(own, server)?;
-            instead.push(asks_instead(program.as_ref(), answer, held, now));
+        if answer.line.starts_with("secret:") {
+            instead.push(if is_read(now) {
+                Instead::on(answer)
+            } else {
+                Instead::stops(answer, false)
+            });
             continue;
         }
-        let goes = match (is_shown, everywhere) {
-            (true, _) if is_read(now) => Goes::On,
-            (false, true) if is_attached => Goes::On,
-            (false, false) if is_attached => Goes::Where,
-            _ => Goes::No,
-        };
-        instead.push(Instead {
-            about: answer.about.clone(),
-            answer,
-            goes,
-            new: None,
-            is_over: false,
+        let named = answer.definition.as_deref().and_then(Defined::of);
+        let signed = named.map(|it| core.definitions.signed(own, it));
+        instead.push(match signed.transpose()?.flatten() {
+            Some(Definition::ToolServer(it)) => sent_instead(&it, answer, now),
+            Some(Definition::Program(it)) => asks_instead(&it, answer, held, now),
+            None => Instead::stops(answer, true),
         });
     }
     Ok(instead)
 }
 
+/// What becomes of the `answer` by which `server` has a credential sent to it. It is
+/// asked at one address, by one method.
+fn sent_instead(server: &ToolServer, answer: AnswerRow, now: &EntryRow) -> Instead {
+    let is_there = answer.line == attached_line(server.entry, &server.url);
+    let is_over = !is_there || !goes_with(now, &server.url, Method::Post);
+    if is_over || !goes_in(now, &server.placement) {
+        return Instead::stops(answer, is_over);
+    }
+    Instead::on(answer)
+}
+
 /// What becomes of the `answer` by which `program` asks a provider with `held`.
-fn asks_instead(
-    program: Option<&Program>,
-    answer: AnswerRow,
-    held: &EntryRow,
-    now: &EntryRow,
-) -> Instead {
-    let keys: Vec<_> = program
-        .into_iter()
-        .flat_map(|it| keys_of(it, &answer.line))
-        .collect();
+fn asks_instead(program: &Program, answer: AnswerRow, held: &EntryRow, now: &EntryRow) -> Instead {
+    let keys: Vec<_> = keys_of(program, &answer.line).collect();
     let asks = |entry| asks_with(entry, keys.iter().copied());
     let (was, will) = (asks(held), asks(now));
     let url = keys.first().map_or("", |key| &key.url);
     let host = grants::target(url, Method::Post).map_or("", |target| target.host);
-    // It is opened with a key for each provider that it can ask something with.
+    // It is opened with a key for each provider that it can ask a model with.
     let is_over = keys.is_empty() || keys.iter().any(|key| !is_of_use(now, key));
     if is_over || keys.iter().any(|key| !goes_in(now, &key.placement)) {
-        return Instead {
-            about: answer.about.clone(),
-            answer,
-            goes: Goes::No,
-            new: None,
-            is_over,
-        };
+        return Instead::stops(answer, is_over);
     }
     let new = will.beyond(&was);
     Instead {
@@ -4272,8 +4283,8 @@ fn asks_instead(
 
 /// Gives `now` to each tool server and program that had `held`, the credential
 /// whose place it takes, and that it is of use to: its person signed for that
-/// with a card that named each. One that it is of no use to is given nothing, and the
-/// yes of a program that is left nothing to ask ends.
+/// with a card that named each. One that it is of no use to is given nothing, and its
+/// yes ends (`Instead::is_over`).
 pub(crate) fn gives_instead(
     by: (&Core, &AthanorRead<'_, '_>),
     rows: &RowsMut<'_, '_>,
