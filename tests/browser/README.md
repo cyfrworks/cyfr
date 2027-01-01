@@ -185,6 +185,9 @@ knows of them.
 scripts/heavy-check.sh -- tests/browser/run.sh
 ```
 
+The `consent` suite of `.github/workflows/suites.yml` runs it, on the image's
+programs, with the proofs of accounts and devices.
+
 It starts two homes that ask one directory: `https://cyfr.test`, which nobody
 was put in, and `https://other.test`, which `cyfr-fixture` wrote.
 
