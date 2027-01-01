@@ -32,8 +32,7 @@ pub const CHALLENGE_BYTES: usize = 32;
 /// The most characters a fragment spans.
 pub const MAX_FRAGMENT_BYTES: usize = 32_768;
 
-/// The most bytes that a title or a name on a request spans.
-const MAX_NAME_BYTES: usize = 255;
+const MAX_TITLE_BYTES: usize = 255;
 
 /// What an account is asked to sign.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,24 +61,13 @@ pub enum Purpose {
         /// What the pages call it. A record always has one.
         title: Option<String>,
     },
-    /// That one device is let in, which waits for its person at the home. A
-    /// passkey alone signs it: no device lets itself in, nor another by this.
-    LetIn(Box<LetIn>),
-}
-
-/// A device that waits, as its person is asked about it. Whoever signs sees all
-/// of it, and by the key's code which device it is.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LetIn {
-    /// Whose it is, and whose passkey is asked for.
-    pub account: Identifier,
-    /// The device's key, which the home heard it sign with.
-    pub kid: Digest,
-    /// What the device calls itself.
-    pub name: String,
-    /// What the person calls their athanor there, by which they know the home:
-    /// its address may be a link's, which nobody reads.
-    pub athanor: String,
+    /// That the device of this key is let in, which waits for its person at the
+    /// home. A passkey alone signs it: no device lets itself in, nor another.
+    /// Nothing else is said of the device or the home, so no home has words of
+    /// its own on the account's pages.
+    LetIn {
+        kid: Digest,
+    },
 }
 
 impl std::fmt::Debug for Purpose {
@@ -87,7 +75,7 @@ impl std::fmt::Debug for Purpose {
         match self {
             Self::SignIn => f.write_str("a sign-in"),
             Self::Confirm { subject, .. } => write!(f, "a confirmation of {subject}"),
-            Self::LetIn(it) => write!(f, "that the device {} is let in", it.kid),
+            Self::LetIn { kid } => write!(f, "that the device {kid} is let in"),
         }
     }
 }
@@ -97,7 +85,7 @@ impl Purpose {
         match self {
             Self::SignIn => "sign_in",
             Self::Confirm { .. } => "confirm",
-            Self::LetIn(_) => "let_in",
+            Self::LetIn { .. } => "let_in",
         }
     }
 }
@@ -113,7 +101,7 @@ impl Request {
         let (own, optional): (&[&'static str], &[&'static str]) = match purpose {
             Some("sign_in") => (&["return"], &[]),
             Some("confirm") => (&["return", "subject"], &["record", "title"]),
-            Some("let_in") => (&["account", "kid", "name", "athanor"], &[]),
+            Some("let_in") => (&["kid"], &[]),
             // A signature for a registry is no home's to ask for: the
             // account's own pages alone do.
             _ => return Err(Invalid::field("purpose")),
@@ -125,18 +113,14 @@ impl Request {
         let expires_at = fields.need("expires_at", time)?;
         let digest = |value: &Value| Digest::parse(value.as_text()?).ok();
         if purpose == Some("let_in") {
-            let name = |value: &Value| text(value, MAX_NAME_BYTES);
             return Ok(Self {
                 audience,
                 challenge,
                 expires_at,
                 return_to: None,
-                purpose: Purpose::LetIn(Box::new(LetIn {
-                    account: fields.need("account", Identifier::read)?,
+                purpose: Purpose::LetIn {
                     kid: fields.need("kid", digest)?,
-                    name: fields.need("name", name)?,
-                    athanor: fields.need("athanor", name)?,
-                })),
+                },
             });
         }
         let return_to = fields.need("return", |value| {
@@ -150,7 +134,7 @@ impl Request {
                 let record = Record::read(value).ok()?;
                 (record.digest() == subject).then(|| Box::new(record))
             })?;
-            let title = fields.may("title", |value| text(value, MAX_NAME_BYTES))?;
+            let title = fields.may("title", |value| text(value, MAX_TITLE_BYTES))?;
             if record.is_some() && title.is_none() {
                 return Err(Invalid::MissingField("title"));
             }
@@ -177,7 +161,9 @@ impl Request {
             ("challenge".to_owned(), encoded(&self.challenge)),
             ("expires_at".to_owned(), number(self.expires_at)),
         ]);
-        let mut says = |name: &str, text: &str| members.insert(name.to_owned(), text.into());
+        let mut says = |name: &str, text: &str| {
+            members.insert(name.to_owned(), text.into());
+        };
         if let Some(return_to) = &self.return_to {
             says("return", return_to.as_str());
         }
@@ -196,12 +182,7 @@ impl Request {
                     members.insert("record".to_owned(), record.to_json());
                 }
             }
-            Purpose::LetIn(it) => {
-                says("account", &it.account.to_string());
-                says("kid", &it.kid.to_string());
-                says("name", &it.name);
-                says("athanor", &it.athanor);
-            }
+            Purpose::LetIn { kid } => says("kid", &kid.to_string()),
         }
         Value::Object(members)
     }
