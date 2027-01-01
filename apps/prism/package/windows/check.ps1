@@ -11,7 +11,9 @@
 # (scripts/release/app.py). CYFR installs, opens,
 # opens by a link of its own, and is removed; over OLDER, an installer of an
 # older version, it updates and keeps what the app wrote, and OLDER does not
-# go over it. Each time a cyfr-dial runs meanwhile that no app ends. Nothing of it is anybody else's, and what is left behind after
+# go over it. Each time a cyfr-dial runs meanwhile that no app ends. This
+# script has that file open too, which nothing may end it for: it is waited for,
+# and while it does not let go, nothing is changed. Nothing of it is anybody else's, and what is left behind after
 # each removal is listed: it is what was to be left and no more.
 #
 # Exit 0, or 1 when any of it is not so.
@@ -68,8 +70,9 @@ function Until($what, $seconds, [scriptblock]$so) {
   }
 }
 
-function Run($file, $arguments) {
+function Run($file, $arguments, [scriptblock]$meanwhile) {
   $run = Start-Process $file -ArgumentList $arguments -PassThru
+  if ($meanwhile) { & $meanwhile $run }
   if (-not $run.WaitForExit(180000)) { $run.Kill($true); throw "$(Split-Path -Leaf $file) $arguments did not end" }
   $run.ExitCode
 }
@@ -86,7 +89,12 @@ function Installed($version) {
   if (($there -join " ") -ne "cyfr-dial.exe licences.txt prism.exe uninstall.exe") { throw "installed was: $there" }
   $says = (Get-ItemProperty $entry).DisplayVersion
   if ($says -ne $version) { throw "installed is $says, not $version" }
-  foreach ($one in $shortcuts) { if (-not (Test-Path -LiteralPath $one)) { throw "there is no $one" } }
+  foreach ($one in $shortcuts) {
+    if (-not (Test-Path -LiteralPath $one)) { throw "there is no $one" }
+    $item = (New-Object -ComObject Shell.Application).NameSpace((Split-Path $one)).ParseName((Split-Path -Leaf $one))
+    $leads = "$($item.GetLink.Path) as $($item.ExtendedProperty("System.AppUserModel.ID"))"
+    if ($leads -ne "$app as run.cyfr.app") { throw "$one leads to $leads" }
+  }
   foreach ($one in $entry, $scheme) {
     $everybody = $one.Replace("HKCU:", "HKLM:")
     if (Test-Path $everybody) { throw "$everybody is everybody's" }
@@ -115,6 +123,9 @@ function Refuses {
 function Ended($running) {
   if (-not $running.WaitForExit(1000)) { $running.Kill(); throw "a cyfr-dial of before still runs" }
 }
+
+# This very program reads the file of cyfr-dial, and lets nobody take it away.
+function Reads { [IO.File]::Open($dial, "Open", "Read", "Read") }
 
 # It shows a page, stays for ten seconds, and ends when its window is closed.
 function Opens($file, $arguments) {
@@ -150,9 +161,18 @@ function Left {
 $always = "\\AppData\\Local\\Temp\\~nsu\d*\.tmp(\\Un\.exe)?$|\\Windows\\Shell\\MuiCache( : |$)|\\CurrentVersion\\ApplicationAssociationToasts( : |$)"
 if ($Architecture -eq "Arm64") { $always += "|\\AppData\\Local\\Temp\\ns\w+\.tmp(\\(System|nsis_tauri_utils)\.dll)?$" }
 
+# Something else has the shortcuts open, as Windows has files it takes note of,
+# and lets others do with the first and with the second what it says.
+function Held($first, $second) {
+  [IO.File]::Open($shortcuts[0], "OpenOrCreate", "Read", $first)
+  [IO.File]::Open($shortcuts[1], "OpenOrCreate", "Read", $second)
+}
+
 function Removed($arguments, $kept) {
+  $held = Held "None" "ReadWrite"
   Run $uninstaller $arguments | Out-Null
   Until "the app was not removed" 60 { -not (Test-Path $entry) -and -not (Test-Path -LiteralPath $folder) }
+  $held | ForEach-Object Dispose
   # It goes on as a copy of itself by this name.
   Until "the uninstaller did not end" 60 { -not (Get-Process Un -ErrorAction Ignore) }
   $left = Left
@@ -167,8 +187,15 @@ Signed $Installer
 $before = Left
 if ($before) { "before anything:"; $before | ForEach-Object { "  $_" } }
 
-"installs on a computer without it"
-$code = Run $Installer "/S"
+"installs on a computer without it, while its shortcuts cannot be written yet"
+$held = Held "Read" "Read"
+$code = Run $Installer "/S" {
+  param($run)
+  Until "nothing was installed" 60 { Test-Path $entry }
+  # It waits for them, or has ended without them.
+  $run.WaitForExit(5000) | Out-Null
+  $held | ForEach-Object Dispose
+}
 if ($code) { throw "the installer ended with $code" }
 Installed $Version
 foreach ($file in $app, $dial, $uninstaller) { Signed $file }
@@ -196,6 +223,30 @@ $link = "run.cyfr.app:/account/none?attempt=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBka
 $line = Opens $link
 if ($line -notlike "*$link*") { throw "the link did not reach the app: $line" }
 
+"is installed over by hand, and leaves its shortcuts what their person gave them"
+$shell = New-Object -ComObject WScript.Shell
+foreach ($one in $shortcuts) {
+  $link = $shell.CreateShortcut($one)
+  ($link.Hotkey, $link.WindowStyle, $link.Description) = ("Alt+Ctrl+K", 3, "mine")
+  $link.Save()
+}
+$code = Run $Installer "/S"
+if ($code) { throw "the installer ended with $code" }
+Installed $Version
+foreach ($one in $shortcuts) {
+  $link = $shell.CreateShortcut($one)
+  $has = "$($link.Hotkey) $($link.WindowStyle) $($link.Description)"
+  if ($has -ne "Alt+Ctrl+K 3 mine") { throw "$one has only this of its person's: $has" }
+}
+
+"is left as it is while another program has a file of it open"
+$reads = Reads
+$code = Run $Installer "/S"
+$reads.Dispose()
+if (-not $code) { throw "the installer went over a file that is open" }
+Installed $Version
+Refuses
+
 "is removed while it is open, with all it wrote"
 Set-Content $written "by this one"
 Start-Process $app
@@ -211,7 +262,8 @@ Installed "0.0.1"
 Opens $app | Out-Null
 Set-Content $written "by the older one"
 $running = Dials
-$code = Run $Installer "/P /UPDATE /R"
+$reads = Reads
+$code = Run $Installer "/P /UPDATE /R" { Start-Sleep -Seconds 5; $reads.Dispose() }
 if ($code) { throw "the update ended with $code" }
 Ended $running
 Installed $Version

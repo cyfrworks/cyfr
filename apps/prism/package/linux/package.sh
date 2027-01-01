@@ -15,9 +15,10 @@
 # Neither package is signed: whoever fetches one holds it to the release's
 # checksums.txt.
 #
-# It needs dpkg-dev, jq, rpm and what apps/prism/webview-packages.txt names, on
-# the oldest Ubuntu the app is for: what the program is linked with is asked for
-# in the versions that are there. It compiles nothing.
+# It needs appstream, desktop-file-utils, dpkg-dev, jq, rpm and what
+# apps/prism/webview-packages.txt names, on the oldest Ubuntu the app is for:
+# what the program is linked with is asked for in the versions that are there.
+# It compiles nothing, and packs no file that a desktop would not read.
 set -euo pipefail
 
 [ "$#" -eq 5 ] || { echo "usage: $0 PROGRAM DIAL LICENCES DEB RPM" >&2; exit 64; }
@@ -92,6 +93,9 @@ $(sed -n 's/^Categories=//p' "$here/run.cyfr.app.desktop" | tr ';' '\n' | sed '/
   </releases>
 </component>
 METAINFO
+desktop-file-validate "$tree/usr/share/applications/run.cyfr.app.desktop" >&2
+appstreamcli validate --no-net "$tree/usr/share/metainfo/run.cyfr.app.metainfo.xml" >&2
+for script in "$here/postinst" "$here/prerm"; do sh -n "$script"; done
 
 cat >"$work/cyfr.spec" <<SPEC
 Name: cyfr

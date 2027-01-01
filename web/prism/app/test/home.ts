@@ -34,6 +34,13 @@ export class FakeKernel {
   /** What a link, a copy and a form come to. */
   comes: Json = { state: "done" };
   picked: PickedFile[] = [];
+  /** Whether the host asks its person something, and who hears that it is over. */
+  asking = false;
+  readonly over: (() => void)[] = [];
+  asksNow(over: () => void): boolean {
+    if (this.asking) this.over.push(over);
+    return this.asking;
+  }
   readonly picks: { accept: string[]; many: boolean }[] = [];
   /** What calls the last pick off. */
   picking: AbortSignal | undefined;

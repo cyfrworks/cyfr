@@ -370,13 +370,17 @@ func (h *hosting) Replicate(ctx context.Context, id string) error {
 
 // Remove takes the certificate of a home that is gone away with it. Of a home that went to
 // another node what is here is all that goes, and at is that node.
-func (h *hosting) Remove(ctx context.Context, id string) (at string, err error) {
+func (h *hosting) Remove(ctx context.Context, id string, last bool) (at string, err error) {
 	if h.going() == nil {
 		if at, err = h.transfers.Removes(ctx, id); at != "" || err != nil {
 			return at, err
 		}
 	}
-	if err := h.Node.Remove(ctx, id); err != nil {
+	removes := h.Node.Remove
+	if last {
+		removes = h.Node.RemoveLast
+	}
+	if err := removes(ctx, id); err != nil {
 		return "", err
 	}
 	return "", h.made.Forget()

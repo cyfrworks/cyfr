@@ -2,19 +2,25 @@
 // Copyright 2026 CYFR Works Inc.
 
 // What the proofs drive a browser by, against one that fails as it opens:
-// whoever asked for it is told, and nothing of it is left.
+// whoever asked for it is told, and nothing of it is left. Nor is anything
+// left of one whose proof is killed.
 
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+const DRIVER = String(new URL("./browser.mjs", import.meta.url));
+const { until } = await import(DRIVER);
+
 // A browser as far as its first request, which it answers in the way of `END`.
 const FAKE = `#!${process.execPath}
 const { createHash } = require("node:crypto");
-const { writeFileSync } = require("node:fs");
+const { mkdirSync, writeFileSync } = require("node:fs");
 const profile = process.argv.find((flag) => flag.startsWith("--user-data-dir=")).split("=")[1];
+mkdirSync(profile);
 const server = require("node:http").createServer((_, response) => {
   response.end(JSON.stringify({ webSocketDebuggerUrl: "ws://127.0.0.1:" + server.address().port + "/devtools" }));
 });
@@ -40,8 +46,7 @@ for (const [how, end, why] of [
       process.env.CHROME = join(folder, "chrome");
       await writeFile(process.env.CHROME, FAKE.replace("END", end), { mode: 0o755 });
       // Read anew, with the browser it is to start.
-      const driver = `${new URL("./browser.mjs", import.meta.url)}?${end}`;
-      const { browser } = await import(driver);
+      const { browser } = await import(`${DRIVER}?${end}`);
       await assert.rejects(browser(), why);
       assert.deepEqual(await readdir(process.env.TMPDIR), []);
     } finally {
@@ -52,3 +57,85 @@ for (const [how, end, why] of [
     }
   });
 }
+
+// A display, as far as the browser on it knows.
+const DISPLAY = `#!${process.execPath}
+require("node:fs").writeFileSync(3, "77\\n");
+setInterval(() => {}, 1_000);
+`;
+/** Makes a program say in `file` which process it is, and on which display. */
+const telling = (program: string, file: string) => `${program}require("node:fs").writeFileSync(${JSON.stringify(file)}, process.pid + " " + process.env.DISPLAY);\n`;
+
+/** Whether the process `id` runs. */
+function runs(id: number) {
+  try {
+    return process.kill(id, 0);
+  } catch {
+    return false;
+  }
+}
+
+/** A proof with a browser on a display, both of them stand-ins whose files are in `folder`: the process of each, the proof's first. What the proof leaves would be in `own`. */
+async function opened(folder: string, own: string, display = DISPLAY): Promise<number[]> {
+  await mkdir(own);
+  for (const [name, program] of [["chrome", FAKE.replace("END", "0")], ["Xvfb", display]] as const) {
+    await writeFile(join(folder, name), telling(program, join(folder, `${name}.runs`)), { mode: 0o755 });
+  }
+  const opens = `import(${JSON.stringify(DRIVER)}).then(({ browser }) => browser({ windows: true }))`;
+  const proof = spawn(process.execPath, ["--eval", opens], {
+    stdio: ["ignore", "ignore", "inherit"],
+    detached: true,
+    env: { ...process.env, TMPDIR: own, CHROME: join(folder, "chrome"), PATH: `${folder}:${process.env.PATH}` },
+  });
+  const started = [proof.pid!];
+  for (const name of ["Xvfb", "chrome"]) {
+    const [id, on] = (await until(`the ${name} that is started`, () => readFile(join(folder, `${name}.runs`), "utf8").catch(() => ""))).split(" ");
+    started.push(Number(id));
+    if (name === "chrome") assert.equal(on, ":77");
+  }
+  return started;
+}
+
+for (const [what, all] of [
+  ["alone", false],
+  ["with all of its group", true],
+] as const) {
+  test(`a browser, its display and its folder are gone once their proof is killed ${what}`, { timeout: 20_000 }, async () => {
+    const folder = await mkdtemp(join(tmpdir(), "prism-fake-browser-"));
+    const own = join(folder, "own");
+    let started: number[] = [];
+    try {
+      started = await opened(folder, own);
+      assert.equal((await readdir(own)).length, 1);
+      assert.deepEqual(started.map(runs), [true, true, true]);
+      const [proof] = started as [number];
+      process.kill(all ? -proof : proof, "SIGKILL");
+      await until("the end of all that was started", () => !started.some(runs), 5_000);
+      await until("the end of the folder", async () => (await readdir(own)).length === 0, 5_000);
+    } finally {
+      for (const id of started) if (runs(id)) process.kill(id, "SIGKILL");
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+}
+
+test("what a display started goes as the display ends, while its number is its own, and the browser stays", { timeout: 20_000 }, async () => {
+  const folder = await mkdtemp(join(tmpdir(), "prism-fake-browser-"));
+  let started: number[] = [];
+  try {
+    const helper = `const { pid } = require("node:child_process").spawn(process.execPath, ["--eval", "setInterval(() => {}, 1_000)"], { stdio: "ignore" });
+require("node:fs").writeFileSync(${JSON.stringify(join(folder, "helper"))}, String(pid));
+`;
+    started = await opened(folder, join(folder, "own"), DISPLAY + helper);
+    const [, display, browser] = started as [number, number, number];
+    const left = Number(await readFile(join(folder, "helper"), "utf8"));
+    started.push(left);
+    assert.ok(runs(left));
+    process.kill(display, "SIGKILL");
+    await until("the end of what it started", () => !runs(left), 5_000);
+    assert.ok(runs(browser));
+  } finally {
+    for (const id of started) if (runs(id)) process.kill(id, "SIGKILL");
+    await rm(folder, { recursive: true, force: true });
+  }
+});

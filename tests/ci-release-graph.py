@@ -802,8 +802,8 @@ def handed_on(step, name, path):
 
 # Every check says itself that it passed, but one of a system that was not made:
 # a check that is cut off by its bound is cancelled, and has not failed.
-CHECKED = [f"(needs.web.outputs.{kind} == '[]' || needs.{check}.result == 'success')" for kind, check in (
-    ("macos", "mac-check"), ("windows", "windows-check"), ("linux", "linux-check"))]
+CHECKED = [f"(needs.web.outputs.{kind} == '[]' || needs.{its}-check.result == 'success' && needs.{its}-proof.result == 'success')" for kind, its in (
+    ("macos", "mac"), ("windows", "windows"), ("linux", "linux"))]
 # The job that signs for macOS, the one that checks what it signed, and the one
 # that takes every system's packages: exactly these and what is in each.
 DESKTOP_JOBS = {
@@ -823,7 +823,7 @@ DESKTOP_JOBS = {
              "run": 'set -euo pipefail\napps/prism/package/mac/check.sh package/*.dmg "$APPLE_TEAM_ID"\n'
                     'shasum -a 256 package/*.dmg | tee -a "$GITHUB_STEP_SUMMARY"\n'}]},
     "packages": {
-        "needs": ["web", "mac-sign", "mac-check", "windows-sign", "windows-check", "linux-package", "linux-check"],
+        "needs": ["web", "mac-sign", "mac-check", "mac-proof", "windows-sign", "windows-check", "windows-proof", "linux-package", "linux-check", "linux-proof"],
         "if": " && ".join(["!cancelled()", *CHECKED, f"({REVIEWED})"]), "runs-on": "ubuntu-24.04",
         "outputs": {"packages": "${{ steps.packages.outputs.artifact-id }}"}, "steps": [
             BARE_CHECKOUT, by_number(", ".join("${{ needs." + one + " }}" for one in (
@@ -839,6 +839,7 @@ FOR_WINDOWS, FOR_LINUX = "${{ fromJSON(needs.web.outputs.windows) }}", "${{ from
 LISTED = "python3 -I apps/prism/package/licences.py licences.txt web/prism/licences.json dial"
 OTHERS = {
     "web": ([], None, None, ["python3 -I scripts/release/app.py systems | tee -a \"$GITHUB_OUTPUT\""]),
+    "homes": (["web"], None, ["amd64", "arm64"], ["machine/build.sh"]),
     "dial": ([], None, None, ['python3 -I apps/prism/package/dial.py dial "$KIND"']),
     "mac-compile": (["web", "dial"], "needs.web.outputs.macos != '[]'", None, ["tauri.sh build", LISTED]),
     "windows-compile": (["web", "dial"], "needs.web.outputs.windows != '[]'", FOR_WINDOWS, ["tauri.sh build", LISTED]),
@@ -850,7 +851,51 @@ OTHERS = {
     "linux-compile": (["web", "dial"], "needs.web.outputs.linux != '[]'", FOR_LINUX, ["tauri.sh build", LISTED]),
     "linux-package": (["web", "dial", "linux-compile"], None, FOR_LINUX, ["sha256sum -c", "linux/package.sh"]),
     "linux-check": (["web", "linux-package"], None, FOR_LINUX, ["linux/check.sh"]),
+    # Each takes the very package its system's check does.
+    "mac-proof": (["mac-sign", "homes"], None, None, ["proof.mjs package/*.dmg beside pictures"]),
+    "windows-proof": (["web", "windows-sign", "homes"], None, FOR_WINDOWS, ["proof.mjs package/*.exe beside pictures"]),
+    "linux-proof": (["web", "linux-package", "linux-compile", "homes"], None, FOR_LINUX, ["proof.mjs package/*.deb beside pictures"]),
 }
+# What one job of desktop.yml compiles and another puts in the app goes from hand
+# to hand by its digest: each action refuses an archive that is of another than
+# it was given, and each job gives it the one that the job which made it says.
+def by_digest(artifact, archive, *unpacks):
+    return [{"uses": "actions/download-artifact", "with": {"name": artifact}},
+            {"shell": "bash", "env": {"SHA256": "${{ inputs.sha256 }}"}, "run": "\n".join([
+                "set -euo pipefail", "# Every system's machine has this one.", f"read -r sha256 _ < <(openssl dgst -sha256 -r {archive})",
+                f'[ "$sha256" = "$SHA256" ] || {{ echo "{archive} is of $sha256, and not of $SHA256" >&2; exit 1; }}', *unpacks, f"rm {archive}"])}]
+
+
+BY_DIGEST = {
+    "prism-web": by_digest("web", "web.tar", "rm -rf web/prism/native web/prism/licences.json", "tar -xf web.tar -C web/prism"),
+    "cyfr-dial": by_digest("dial-${{ inputs.kind }}", "dial.tar", "rm -rf dial", "tar -xf dial.tar"),
+}
+THE_WEB = {"prism-web": {"sha256": "${{ needs.web.outputs.sha256 }}"}}
+DIALS = {kind: {"cyfr-dial": {"kind": kind, "sha256": "${{ needs.dial.outputs.%s }}" % kind}} for kind in ("macos", "windows", "linux")}
+TAKES = {
+    "mac-compile": {**THE_WEB, **DIALS["macos"]}, "windows-compile": {**THE_WEB, **DIALS["windows"]}, "linux-compile": {**THE_WEB, **DIALS["linux"]},
+    "windows-sign": DIALS["windows"], "linux-package": DIALS["linux"],
+}
+DIALED = ('set -euo pipefail\npython3 -I apps/prism/package/dial.py dial "$KIND" | tee -a "$GITHUB_STEP_SUMMARY"\n'
+          'tar -cf dial.tar dial\nsha256=$(shasum -a 256 dial.tar)\necho "$KIND=${sha256%% *}" >>"$GITHUB_OUTPUT"')
+
+
+def check_handed(desktop, actions):
+    """What goes from one job of desktop.yml to another by its digest."""
+    for name, want in BY_DIGEST.items():
+        steps = actions[name]["runs"]["steps"]
+        reason = next(filter(None, map(step_differs, steps, want)), None) if len(steps) == len(want) else f"has {len(steps)} steps"
+        if reason:
+            return f"the action {name}: {reason}"
+    for name, job in desktop["jobs"].items():
+        took = {step["uses"].removeprefix("./.github/actions/"): step.get("with") for step in job["steps"]
+                if str(step.get("uses", "")).removeprefix("./.github/actions/") in BY_DIGEST}
+        if took != TAKES.get(name, {}):
+            return f"desktop.yml's {name} takes {took} by a digest, not {TAKES.get(name, {})}"
+    compiles = next(step for step in desktop["jobs"]["dial"]["steps"] if "dial.py" in str(step.get("run")))
+    return step_differs(compiles, {"id": "dial", "env": {"KIND": "${{ matrix.kind }}"}, "run": DIALED})
+
+
 # What an expression reads of the secrets: any of them, by whatever spelling,
 # since GitHub reads names in any case, and all of them at once.
 EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
@@ -902,6 +947,9 @@ def check_desktop(desktop, workflows):
         for key in ("environment", "permissions", "env", "container", "services"):
             if key in job:
                 return f"desktop.yml's {name} has {key} of its own"
+    screens = desktop["jobs"]["linux-proof"]["strategy"]["matrix"].get("screen")
+    if screens != ["x11", "wayland"]:
+        return f"desktop.yml's linux-proof is at {screens}, not at both kinds of a Linux screen"
     for name, job in desktop["jobs"].items():
         if "timeout-minutes" not in job or "continue-on-error" in job:
             return f"desktop.yml's {name} has no bound, or may fail"
@@ -3114,6 +3162,22 @@ def in_desktop(change):
     return lambda desktop, _: change(desktop)
 
 
+def desktop_takes(job, action, change):
+    return desktop_step(job, f"actions/{action}", lambda step, steps: change(step, steps))
+
+
+HANDED_MUTANTS = [
+    *[(f"{job} takes cyfr-dial whatever its digest", desktop_takes(job, "cyfr-dial", lambda s, _: s["with"].pop("sha256"))) for job in ("mac-compile", "windows-sign", "linux-package")],
+    ("cyfr-dial by its name alone", desktop_takes("linux-package", "cyfr-dial", lambda s, _: s.update({"uses": "actions/download-artifact@" + "0" * 40, "with": {"name": "dial-linux"}}))),
+    ("a package without cyfr-dial", desktop_takes("windows-sign", "cyfr-dial", lambda s, steps: steps.remove(s))),
+    ("the digest of another system's", desktop_takes("mac-compile", "cyfr-dial", lambda s, _: s["with"].update(sha256="${{ needs.dial.outputs.linux }}"))),
+    ("the digest of something else", desktop_step("dial", "dial.py", lambda s, _: s.update(run=s["run"].replace("256 dial.tar", "256 README.md")))),
+    ("what the app shows whatever its digest", desktop_takes("linux-compile", "prism-web", lambda s, _: s["with"].pop("sha256"))),
+    *[(f"{name} that looks at no digest", lambda _, actions, name=name: actions[name]["runs"]["steps"][1].update(
+        run="\n".join(line for line in actions[name]["runs"]["steps"][1]["run"].splitlines() if "exit 1" not in line))) for name in BY_DIGEST],
+]
+
+
 def in_workflow(name, job, value):
     """Another workflow given a job more, or a job's changed."""
     return lambda _, workflows: workflows[name]["jobs"].update({job: value})
@@ -3173,14 +3237,23 @@ DESKTOP_MUTANTS = [
     ("a package taken that another job put there", desktop_step("packages", "download-artifact", lambda s, _: s.update({"with": {"pattern": "cyfr-*", "path": "app", "merge-multiple": True}}))),
     ("packages of another run", desktop_step("packages", "download-artifact", lambda s, _: s["with"].update({"run-id": "1"}))),
     ("a system that is not checked", in_desktop(lambda d: d["jobs"]["packages"]["needs"].remove("windows-check"))),
+    # Nor does one go on that was not held to its wall and its lock.
+    ("a proof of Linux at one kind of screen alone", in_desktop(lambda d: d["jobs"]["linux-proof"]["strategy"]["matrix"].update(screen=["x11"]))),
+    *[mutant for system in ("mac", "windows", "linux") for mutant in (
+        (f"a proof of {system}'s that nobody waits for", in_desktop(lambda d, job=f"{system}-proof": d["jobs"]["packages"]["needs"].remove(job))),
+        (f"packages whatever {system}'s proof said", in_desktop(lambda d, word=f" && needs.{system}-proof.result == 'success'": d["jobs"]["packages"].update(
+            {"if": " ".join(d["jobs"]["packages"]["if"].split()).replace(word, "")}))),
+        (f"a proof of {system}'s that does nothing", desktop_step(f"{system}-proof", "proof.mjs", lambda s, _: s.update(run="true"))),
+        (f"a proof of {system}'s that is passed over", desktop_step(f"{system}-proof", "proof.mjs", lambda s, _: s.update({"if": False}))),
+        (f"a proof of {system}'s with no app beside it", desktop_step(f"{system}-proof", "proof.mjs", lambda s, _: s.update(run=s["run"].replace("beside pictures", "package pictures")))))],
     ("packages whatever the checks said", in_desktop(lambda d: d["jobs"]["packages"].update({"if": f"always() && ({REVIEWED})"}))),
     ("packages of a check that was cut off by its bound", in_desktop(lambda d: d["jobs"]["packages"].update({"if": f"!failure() && !cancelled() && ({REVIEWED})"}))),
     *[(f"packages of what {check} was cut off from", in_desktop(lambda d, one=one: d["jobs"]["packages"].update(
         {"if": " ".join(d["jobs"]["packages"]["if"].split()).replace(one, one.replace("== 'success'", "!= 'failure'"))})))
-      for check, one in zip(("mac-check", "windows-check", "linux-check"), CHECKED)],
+      for check, one in zip(("the Mac's checks", "Windows' checks", "Linux's checks"), CHECKED)],
     *[(f"packages without {check}'s own word", in_desktop(lambda d, one=one: d["jobs"]["packages"].update(
         {"if": " ".join(d["jobs"]["packages"]["if"].split()).replace(one + " && ", "")})))
-      for check, one in zip(("mac-check", "windows-check", "linux-check"), CHECKED)],
+      for check, one in zip(("the Mac's checks", "Windows' checks", "Linux's checks"), CHECKED)],
     ("packages that nothing holds to what a release has", desktop_step("packages", "app.py packed", lambda s, steps: steps.remove(s))),
     ("something else handed on", desktop_step("packages", "upload-artifact", lambda s, _: s["with"].update(path="other/*"))),
     ("the number of something else handed on", in_desktop(lambda d: d["jobs"]["packages"]["outputs"].update(packages="${{ needs.mac-sign.outputs.package }}"))),
@@ -3472,6 +3545,7 @@ def graph_mode():
         ("the images the suites run on", check_candidate(*candidate)),
         ("security.yml", check_advisories(security)),
         ("desktop.yml", check_desktop(desktop, ci[0])),
+        ("what desktop.yml hands on", check_handed(desktop, ci[1])),
         ("the Dockerfiles", check_apt_layers(files)),
         ("CI's image builds", check_ci_builds(*ci)),
         (".goreleaser.yml", check_goreleaser(goreleaser) or check_ignored(CHECKOUT_WRITES)),
@@ -3491,6 +3565,7 @@ def graph_mode():
     failures += documents_accepted("the images the suites run on", candidate, CANDIDATE_MUTANTS, lambda mutant: check_candidate(*mutant))
     failures += documents_accepted("security.yml", security, ADVISORIES_MUTANTS, check_advisories)
     failures += documents_accepted("desktop.yml", (desktop, ci[0]), DESKTOP_MUTANTS, lambda mutant: check_desktop(*mutant))
+    failures += documents_accepted("what desktop.yml hands on", (desktop, ci[1]), HANDED_MUTANTS, lambda mutant: check_handed(*mutant))
     failures += documents_accepted("codex-ci.yml", codex_ci, REHEARSAL_MUTANTS, lambda wf: check_rehearsal(wf, real))
     failures += documents_accepted("CI's image builds", ci, CI_BUILD_MUTANTS, lambda mutant: check_ci_builds(*mutant))
     failures += documents_accepted(".goreleaser.yml", goreleaser, GORELEASER_MUTANTS, check_goreleaser)
