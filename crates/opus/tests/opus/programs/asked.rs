@@ -838,6 +838,57 @@ async fn a_question_has_one_time_for_all_it_waits_for() {
     }
 }
 
+/// Nor does one who is asked anew with whoever asked long after them, and may wait
+/// longer.
+#[tokio::test]
+async fn who_is_asked_anew_has_the_time_they_began_with() {
+    let stands = Stands {
+        account: Arc::new(Mutex::new("signed_in")),
+        is_silent: Arc::new(AtomicBool::new(true)),
+    };
+    let (home, program) = Home::thinking(stands.script()).await;
+    let _speaks = home.speaks();
+    let home = Arc::new(home);
+    let asks = || {
+        let home = home.clone();
+        tokio::spawn(async move { home.asks_how("thinker").await })
+    };
+    // The time goes by in steps that the leases of what runs are renewed between.
+    let passes = async |seconds: u64| {
+        for _ in 0..seconds / 5 {
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(5)).await;
+            tokio::time::resume();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let first = asks();
+    program.until_heard("status").await;
+    passes(90).await;
+    let session = home.opens("thinker").await.unwrap();
+    home.closes("thinker", session).await.unwrap();
+    let later = asks();
+    let is_asked = async {
+        while program.heard("status").len() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let is_asked = tokio::time::timeout(Duration::from_secs(20), is_asked).await;
+    is_asked.expect("the second is asked");
+    // The first is answered now, of the program as it was before.
+    Stands::says_late(&home, &program, 0);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    passes(30).await;
+    let silent = (Class::Timeout, "brain_silent");
+    let over = tokio::time::timeout(Duration::from_secs(10), first).await;
+    let over = over.expect("its time is over").unwrap();
+    assert_eq!(refused(&over.unwrap_err()), silent);
+    assert!(!later.is_finished(), "the other may wait on");
+    passes(90).await;
+    assert_eq!(refused(&later.await.unwrap().unwrap_err()), silent);
+    assert_eq!(program.heard("status").len(), 2);
+}
+
 /// A CYFR whose Locus is not there says so, and asks it once it is.
 #[tokio::test]
 async fn nobody_is_asked_while_locus_is_away() {

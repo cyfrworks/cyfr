@@ -121,13 +121,14 @@ export type Title = string;
 export interface TurnChange {
   id: TurnId;
   member?: Name;
+  program?: Name;
   state: "working" | "waiting" | "paused" | "answered" | "stopped" | "failed";
   why?: Unanswered;
 }
 
 export type TurnId = string;
 
-export type Unanswered = "key_missing" | "key_elsewhere" | "key_refused" | "model_unknown" | "not_taken" | "too_much" | "model_unsure" | "told_to_wait" | "provider_silent" | "nothing_said" | "reagent_missing" | "reagent_off" | "program_missing" | "program_not_ready" | "program_signed_out" | "program_denied" | "folder_full" | "program_failed" | "program_unsure" | "nobody_allowed" | "said_no" | "run_stopped" | "no_room" | "nothing_runs" | "spent" | "too_long" | "fault";
+export type Unanswered = "key_missing" | "key_elsewhere" | "key_refused" | "model_unknown" | "not_taken" | "too_much" | "model_unsure" | "told_to_wait" | "provider_silent" | "nothing_said" | "reagent_missing" | "reagent_off" | "program_missing" | "program_not_ready" | "program_installing" | "program_signed_out" | "program_denied" | "folder_full" | "program_failed" | "program_unsure" | "nobody_allowed" | "said_no" | "run_stopped" | "no_room" | "nothing_runs" | "spent" | "too_long" | "fault";
 
 export interface Unread {
   archived: boolean;

@@ -436,6 +436,9 @@ $defs:
       member: { $ref: "#/$defs/Name" }
       # Of one that failed, and of no other.
       why: { $ref: "#/$defs/Unanswered" }
+      # What its person calls the program that is being installed, where that is
+      # why, and nowhere else.
+      program: { $ref: "#/$defs/Name" }
   # Why somebody's Aqua gave no answer. It thinks with a model, asked through
   # a reagent that sends a provider its key, or with a program.
   Unanswered:
@@ -469,6 +472,8 @@ $defs:
       - program_missing
       # The program is not installed, or not in a version that works.
       - program_not_ready
+      # It is being installed or brought up to date, and answers once it is.
+      - program_installing
       - program_signed_out
       # The program asked for something that nobody can allow in a turn.
       - program_denied

@@ -831,6 +831,12 @@ pub mod thread {
             skip_serializing_if = "Option::is_none"
         )]
         pub member: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub program: Option<String>,
         pub state: TurnChangeState,
         #[serde(
             default,
@@ -850,6 +856,9 @@ pub mod thread {
             ::prima::op::check_written("id", &self.id, 41, 41)?;
             if let Some(value) = &self.member {
                 ::prima::op::check_text("member", value, 1, 64)?;
+            }
+            if let Some(value) = &self.program {
+                ::prima::op::check_text("program", value, 1, 64)?;
             }
             Ok(())
         }
@@ -893,6 +902,8 @@ pub mod thread {
         ProgramMissing,
         #[serde(rename = "program_not_ready")]
         ProgramNotReady,
+        #[serde(rename = "program_installing")]
+        ProgramInstalling,
         #[serde(rename = "program_signed_out")]
         ProgramSignedOut,
         #[serde(rename = "program_denied")]

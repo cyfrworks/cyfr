@@ -694,13 +694,19 @@ impl Opus {
     pub(super) async fn ends(&self, live: &Live, over: Over) {
         live.finds(over.clone());
         let over = live.over().cloned().unwrap_or(over);
+        if !self.writes_end(live, over).await {
+            self.held.owes.notify_one();
+        }
+    }
+
+    /// Has the rows say that the session ended so. False where that could not be
+    /// written down: whoever pays what is owed tries it again in their next round.
+    pub(super) async fn writes_end(&self, live: &Live, over: Over) -> bool {
         let (opus, id) = (self.clone(), live.id);
         let ended = self.sanctum.store().write(Lane::Control, move |tx| {
             settle_anywhere(&opus, tx, id, &over)
         });
-        if ended.await.is_err() {
-            self.held.owes.notify_one();
-        }
+        ended.await.is_ok()
     }
 
     /// What becomes of the session when the service said `undone` to

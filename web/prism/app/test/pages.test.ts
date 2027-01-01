@@ -4929,6 +4929,16 @@ test("an Aqua without a key says so to who reads it: whoever runs the CYFR adds 
   }
 });
 
+test("who writes while the program of their Aqua is being installed is told so by its name, and that they can write again once it is there", async () => {
+  const { ground: on, kernel } = await ground({ "athanor.get": athanor(true) });
+  const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
+  kernel.says(THREAD, { turn: { id: "t", state: "failed", why: "program_installing", program: "claude-code" } }, 1);
+  await settle();
+  const turn = made.classed("turn")[0] as Page;
+  const way = "Open your programs";
+  assert.deepEqual([turn.textContent.replace(way, ""), turn.tagged("button").map(({ textContent }) => textContent)], ["Your message is in the thread. “claude-code” is being installed or updated. Write again once that’s done.", [way]]);
+});
+
 test("whoever was lent a key that is for another address is told which, and where their Aqua's model is asked", async () => {
   const lent = (name: string, ...hosts: string[]) => ({ share: fixtureId("shr", name.length), name, kind: "api_key", hosts, owner: OTHER_PERSON });
   const model = (changes?: Json) => ({

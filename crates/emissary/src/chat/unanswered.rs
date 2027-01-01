@@ -7,20 +7,30 @@
 //! guest, a chat has words of its own that hold for both: it cannot tell
 //! which of them reads it, nor what is shared with them.
 
+use prima::words::quoted;
+
 /// What a chat is told of a turn that gave no answer, for the reason `why`
-/// where one is known. Where nothing is at fault, as Prism has it of a
-/// missing key, it is not said that the Aqua could not answer.
-pub(super) fn told(why: Option<&str>) -> String {
+/// where one is known, and of `program` where it is of one that is named.
+/// Where nothing is at fault, as Prism has it of a missing key, it is not said
+/// that the Aqua could not answer.
+pub(super) fn told(why: Option<&str>, program: Option<&str>) -> String {
     let failed = "Your Aqua could not answer.";
-    match why.and_then(says) {
+    let says = why.and_then(says).map(|says| {
+        let program = program.map(quoted);
+        says.replace(PROGRAM, program.as_deref().unwrap_or("The program it uses"))
+    });
+    match says {
         None => failed.to_owned(),
-        Some(says) if why == Some(NO_FAULT) => says.to_owned(),
+        Some(says) if why.is_some_and(|why| NO_FAULT.contains(&why)) => says,
         Some(says) => format!("{failed} {says}"),
     }
 }
 
-/// The reason at which nothing failed and nothing was lost.
-const NO_FAULT: &str = "key_missing";
+/// The reasons at which nothing failed and nothing was lost.
+const NO_FAULT: [&str; 2] = ["key_missing", "program_installing"];
+
+/// Where a sentence has the name of the program.
+const PROGRAM: &str = "{program}";
 
 /// What a chat is told of the reason `why`, if it is one there is.
 fn says(why: &str) -> Option<&'static str> {
@@ -65,6 +75,9 @@ fn says(why: &str) -> Option<&'static str> {
         "program_not_ready" => {
             "The program it thinks with is not installed, does not start, or is too old to be used here. Install it or bring it up to date, or have it think with something else until then."
         }
+        "program_installing" => {
+            "Your message is kept. {program} is being installed or updated. Write again once that’s done."
+        }
         "program_signed_out" => {
             "The program it thinks with is not signed in. Give it a key of its provider under Programs, or have it think with something else."
         }
@@ -108,14 +121,30 @@ mod tests {
 
     #[test]
     fn a_missing_key_is_no_failure_and_every_other_reason_is_one() {
-        let key = told(Some("key_missing"));
+        let key = told(Some("key_missing"), None);
         assert!(key.starts_with("Your message is kept. "), "{key}");
         assert!(!key.contains("could not answer"), "{key}");
-        let refused = told(Some("key_refused"));
+        let refused = told(Some("key_refused"), None);
         assert!(refused.starts_with("Your Aqua could not answer. The model’s provider"));
         // A reason that is none of the catalog's, and none at all.
-        assert_eq!(told(Some("no_such")), "Your Aqua could not answer.");
-        assert_eq!(told(None), "Your Aqua could not answer.");
+        assert_eq!(told(Some("no_such"), None), "Your Aqua could not answer.");
+        assert_eq!(told(None, None), "Your Aqua could not answer.");
+    }
+
+    /// A program that is being installed is named, and nothing failed.
+    #[test]
+    fn who_writes_while_a_program_is_installed_is_told_when_to_write_again() {
+        let is = " is being installed or updated. Write again once that’s done.";
+        for (program, named) in [
+            (Some("claude-code"), "“claude-code”"),
+            (None, "The program it uses"),
+        ] {
+            let said = told(Some("program_installing"), program);
+            assert_eq!(said, format!("Your message is kept. {named}{is}"));
+        }
+        // A screen says the same after words of its own.
+        let prism = include_str!("../../../../web/prism/app/src/unanswered.ts");
+        assert!(prism.contains(&format!("${{named(program)}}{is}`")));
     }
 
     /// A chat and a screen say the same, of every reason there is but those
@@ -151,6 +180,10 @@ mod tests {
             own.push((why, says));
         }
         let key = "Your message is kept. Your Aqua doesn’t have a key it can use for this model. Add one in CYFR, or ask someone there with a key for this model to share it with you. One that is shared with you works once the model’s address is the one it is for. Then ask again.";
-        assert_eq!(own, [("key_missing", key)]);
+        let installing = "Your message is kept. {program} is being installed or updated. Write again once that’s done.";
+        assert_eq!(
+            own,
+            [("key_missing", key), ("program_installing", installing)]
+        );
     }
 }
