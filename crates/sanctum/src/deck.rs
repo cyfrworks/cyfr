@@ -1665,7 +1665,7 @@ pub(crate) fn defining<'x>(
     }
     let mut credentials = Vec::new();
     for id in given {
-        let entry = own_entry(&rows, athanor, id, |_| true)?;
+        let entry = rows.entry(id)?.filter(|row| row.athanor == athanor);
         credentials.push((id, entry.as_ref().map(bound).transpose()?));
     }
     Stands::of(first, &(credentials, kept.map(|kept| kept.to_string())))
@@ -1694,7 +1694,7 @@ pub(crate) fn lost(
         Definition::ToolServer(it) => {
             let caller = Defined::ToolServer(&it.name).caller(&it.definition);
             let asked = (&caller, &*attached_line(it.entry, &it.url));
-            let may = |entry: &EntryRow| attaches(entry, &it.url, Method::Post);
+            let may = |entry: &EntryRow| goes_with(entry, &it.url, Method::Post);
             let its = (it.entry, None);
             found(it.entry, given(core, rows, athanor, asked, its, may))?;
         }
@@ -1703,12 +1703,12 @@ pub(crate) fn lost(
             for shown in &it.environment {
                 let asked = (&caller, &*secret_line(shown.entry, shown.field(), &[]));
                 let its = (shown.entry, None);
-                found(shown.entry, given(core, rows, athanor, asked, its, read))?;
+                found(shown.entry, given(core, rows, athanor, asked, its, is_read))?;
             }
             for key in &it.keys {
                 let asked = (&caller, &*attached_line(key.entry, &key.url));
                 let its = (key.entry, None);
-                let may = |entry: &EntryRow| entry.live() && is_of_use(entry, key);
+                let may = |entry: &EntryRow| is_of_use(entry, key);
                 found(key.entry, given(core, rows, athanor, asked, its, may))?;
             }
         }
@@ -2040,16 +2040,6 @@ pub(crate) const fn is_read(entry: &EntryRow) -> bool {
     entry.disclosable && kind
 }
 
-/// Whether `entry` is in use, and attached to what is asked for its person.
-fn attached(entry: &EntryRow) -> bool {
-    entry.live() && is_sent(entry)
-}
-
-/// Whether `entry` is in use, and code may read it.
-fn read(entry: &EntryRow) -> bool {
-    entry.live() && is_read(entry)
-}
-
 fn storage_line(action: StorageAction, prefix: &str) -> String {
     format!("storage:{}:{prefix}", acts(action).0)
 }
@@ -2157,7 +2147,10 @@ fn named(
             };
             let fits = |offer: &Offer| {
                 let entry = &offer.entry;
-                attached(entry) && goes_in(entry, placement) && entry.destination.covers(&target)
+                entry.live()
+                    && is_sent(entry)
+                    && goes_in(entry, placement)
+                    && entry.destination.covers(&target)
             };
             // However its manifest orders them, and however often.
             let mut destination = destination.clone();
@@ -2218,7 +2211,7 @@ fn named(
             let fits = |offer: &Offer| {
                 let entry = &offer.entry;
                 let wanted = offer.is_at(need) || entry.is_called(need);
-                read(entry) && offer.share.is_none() && wanted
+                entry.live() && is_read(entry) && offer.share.is_none() && wanted
             };
             let way = |offer: Offer| Way {
                 line: secret_line(offer.entry.id, field, addresses),
@@ -3716,7 +3709,9 @@ impl Given {
     }
 }
 
-/// The credential `entry` of `athanor`'s own, if it `may` be given.
+/// The credential `entry` of `athanor`'s own, if that is in use now and is one that `may`
+/// be given. What a credential is for is asked of what it is, here and of one that takes
+/// another's place (`given_of`); whether it is in use, for all that is given one, here.
 fn own_entry(
     rows: &Rows<'_, '_>,
     athanor: AthanorId,
@@ -3724,7 +3719,7 @@ fn own_entry(
     may: impl Fn(&EntryRow) -> bool,
 ) -> Result<Option<EntryRow>, Refusal> {
     let row = rows.entry(entry)?;
-    Ok(row.filter(|row| row.athanor == athanor && may(row)))
+    Ok(row.filter(|row| row.athanor == athanor && row.live() && may(row)))
 }
 
 /// What `definition` is given of `athanor`'s vault, or why it is not. Each
@@ -3746,7 +3741,7 @@ pub(crate) fn given_to(
     match definition {
         Definition::ToolServer(it) => {
             // What is asked of a server is posted to it.
-            let may = |entry: &EntryRow| attaches(entry, &it.url, Method::Post);
+            let may = |entry: &EntryRow| goes_with(entry, &it.url, Method::Post);
             let entry = own_entry(rows, athanor, it.entry, may)?.ok_or(NOT_FOR_SERVER)?;
             placed(&entry, &it.placement)?;
             given.push(Given {
@@ -3762,7 +3757,7 @@ pub(crate) fn given_to(
                 if !is_shown(field, MAX_NAME_CHARS) {
                     return Err(UNSHOWN);
                 }
-                let entry = own_entry(rows, athanor, shown.entry, read)?.ok_or(NO_CREDENTIAL)?;
+                let entry = own_entry(rows, athanor, shown.entry, is_read)?.ok_or(NO_CREDENTIAL)?;
                 if shown.named.is_none() && entry.kind == CredentialKind::Bundle {
                     return Err(FIELD_UNSAID);
                 }
@@ -3774,7 +3769,7 @@ pub(crate) fn given_to(
                 });
             }
             for key in &it.keys {
-                let may = |entry: &EntryRow| entry.live() && reaches(entry, &key.url);
+                let may = |entry: &EntryRow| reaches(entry, &key.url);
                 let entry = own_entry(rows, athanor, key.entry, may)?.ok_or(NO_CREDENTIAL)?;
                 placed(&entry, &key.placement)?;
                 if !asks_with(&entry, [key]).is_any() {
@@ -3811,9 +3806,9 @@ struct Asks {
 }
 
 /// What a program can ask with `entry` as the credential of `keys`, which is asked of
-/// what that is: whether it is in use now is the caller's to ask beside it. What its
-/// card says and what is kept of it, whether it is given one at all, and what leaves
-/// with it (`program_key`) are all this.
+/// what that is: whether it is in use now is asked beside it (`own_entry`). What its card
+/// says and what is kept of it, whether it is given one at all, and what leaves with it
+/// (`program_key`) are all this.
 fn asks_with<'k>(entry: &EntryRow, keys: impl IntoIterator<Item = &'k ProgramKey>) -> Asks {
     let (mut all, mut may) = (Vec::new(), Vec::new());
     for key in keys {
@@ -3881,12 +3876,6 @@ fn paths_of(asks: &[(Method, String)]) -> String {
 fn attached_line(entry: EntryId, url: &str) -> String {
     let where_to = Digest::of(url.as_bytes());
     credential_line(&entry.to_string(), &where_to)
-}
-
-/// Whether the credential of `entry` may be attached to a request with
-/// `method` to `url` now.
-fn attaches(entry: &EntryRow, url: &str, method: Method) -> bool {
-    entry.live() && goes_with(entry, url, method)
 }
 
 /// Whether the credential of `entry` is one that goes with a request with `method` to
@@ -4137,7 +4126,7 @@ pub(crate) fn define(
 
 /// The credential that `caller` was given for `line`, if everything that
 /// stood on stands in `rows`: its person is let in, they have not taken it
-/// back, and the credential is as it was when they signed and `may` be used.
+/// back, and the credential is in use, as it was when they signed, and `may` be used.
 /// One that is read in a `placement` and goes elsewhere is refused for that
 /// first: to confirm anything again would not mend it.
 fn given(
@@ -4321,7 +4310,7 @@ pub(crate) fn tool_server(
 ) -> Result<Allowed, Refusal> {
     let caller = Defined::ToolServer(&server.name).caller(&server.definition);
     let asked = (&caller, &*attached_line(server.entry, &server.url));
-    let may = |entry: &EntryRow| attaches(entry, &server.url, method);
+    let may = |entry: &EntryRow| goes_with(entry, &server.url, method);
     let its = (server.entry, Some(&server.placement));
     let entry = given(core, rows, athanor, asked, its, may)?;
     attaching(core, rows, line, &entry)
@@ -4339,7 +4328,7 @@ fn environment<'p>(
     let each = program.environment.iter().map(|shown| {
         let line = secret_line(shown.entry, shown.field(), &[]);
         let its = (shown.entry, None);
-        let entry = given(core, rows, athanor, (&caller, &line), its, read)?;
+        let entry = given(core, rows, athanor, (&caller, &line), its, is_read)?;
         Ok((line, entry, shown.field()))
     });
     each.collect()
@@ -4363,7 +4352,7 @@ pub(crate) fn program_key(
     let ask = asks.find(|ask| ask.is(method, past)).ok_or(NOT_CONFIRMED)?;
     // One that is read by itself goes as the kind does that it is of.
     let of = format!("{}{}", key.url, ask.path);
-    let may = |entry: &EntryRow| attaches(entry, url, method) && attaches(entry, &of, method);
+    let may = |entry: &EntryRow| goes_with(entry, url, method) && goes_with(entry, &of, method);
     let entry = given_key(core, rows, athanor, program, key, may)?;
     attaching(core, rows, line, &entry)
 }
@@ -4392,7 +4381,7 @@ pub(crate) fn program_may(
     program: &Program,
 ) -> Result<Vec<VaultEntry>, Refusal> {
     for key in &program.keys {
-        let may = |entry: &EntryRow| entry.live() && is_of_use(entry, key);
+        let may = |entry: &EntryRow| is_of_use(entry, key);
         given_key(core, rows, athanor, program, key, may)?;
     }
     let each = environment(core, rows, athanor, program)?.into_iter();

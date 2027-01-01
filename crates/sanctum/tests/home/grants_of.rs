@@ -1393,12 +1393,22 @@ fn listed(asks: &[ProviderAsk]) -> String {
 
 /// Whoever replaces a program's key is told what the program can ask with the new one,
 /// and what of that is new. One that is left nothing to ask stops, and its yes is gone.
-/// What is kept of it says the same as the card, and that and nothing else leaves. It is
-/// so of every key there and every one in its place, whether the one there is in use or
-/// not. A restore takes each yes with the use of its key, so that one has the one without
-/// the other is so in this test alone.
+/// What is kept of it says the same as the card, and that and nothing else leaves.
 #[tokio::test]
 async fn a_replaced_key_is_for_what_its_program_can_ask_with_it() {
+    each_replaces_each(true).await;
+}
+
+/// The same of one that is not in use as it is replaced: what it was for is what it is,
+/// however that stands. A restore takes each yes with the use of its key, so that one is
+/// left without the other is so in this test alone.
+#[tokio::test]
+async fn a_replaced_key_was_for_the_same_before_it_was_suspended() {
+    each_replaces_each(false).await;
+}
+
+/// Each key that a program is given, and each one in its place.
+async fn each_replaces_each(in_use: bool) {
     const FILES: &str = "ent_01a09fee-045b-770b-b745-a62792bb8790";
     const WAYS: [&str; 3] = [
         "Goes on with the new one",
@@ -1415,9 +1425,9 @@ async fn a_replaced_key_is_for_what_its_program_can_ask_with_it() {
     let definition = Definition::Program(program.clone());
     let replaced = GIVEN.iter().flat_map(|was| {
         let new = GIVEN.iter().chain(REFUSED);
-        new.flat_map(move |now| [(was, now, true), (was, now, false)])
+        new.map(move |now| (was, now))
     });
-    for (was, now, in_use) in replaced {
+    for (was, now) in replaced {
         let of = |it: &Kind| format!("{} {:?} {:?}", it.host, it.methods, it.paths);
         let case = format!("{} -> {}, in use: {in_use}", of(was), of(now));
         let two = Two::new().await;
@@ -1472,6 +1482,66 @@ async fn a_replaced_key_is_for_what_its_program_can_ask_with_it() {
         assert_eq!(opens.await.is_ok(), goes_on, "{case}");
         let again = two.defines(&definition).await;
         assert_eq!(again.is_ok(), goes_on, "{case}");
+    }
+}
+
+/// A key that goes elsewhere in a request stops its program, which is told of that where
+/// it is opened: its yes is there, as it is the key that has to be another.
+#[tokio::test]
+async fn a_replaced_key_that_goes_elsewhere_in_a_request_says_so() {
+    let two = Two::new().await;
+    let program = thinker();
+    let defined = two.defines(&Definition::Program(program.clone())).await;
+    assert_eq!(defined, Ok(()));
+    let mut elsewhere = a_key("OpenAI", "api_key", KEY, 2);
+    elsewhere["placement"] = json!("x-api-key: {}");
+    let card = two.stores(elsewhere).await;
+    let about = "Use “OpenAI” at api.example.com";
+    let says = |label: &str| {
+        let said = card.facts.iter().find(|fact| fact.label == label);
+        said.map(|fact| fact.value.clone())
+    };
+    let stops = says("Stops until you set it up again");
+    assert_eq!(stops, Some(format!("Program thinker: {about}")));
+    assert_eq!(says("Goes on only where the new one may be sent"), None);
+    assert_eq!(two.answers().await[0]["about"], json!(about));
+    let opens = two.within(two.him(), move |tx, cards, me| {
+        cards.program_may(tx, me, &program)
+    });
+    let why = opens.await.map(drop).unwrap_err();
+    let says = "This needs a credential that is sent as authorization: Bearer {}";
+    assert!(why.message.starts_with(says), "{why:?}");
+}
+
+/// Nothing is given a credential that is not in use, whatever was signed for with it and
+/// however it is used, until its person gives it back.
+#[tokio::test]
+async fn a_credential_that_is_not_in_use_is_given_to_nothing() {
+    let two = Two::with_both().await;
+    for definition in both() {
+        assert_eq!(two.stands(&definition).await, Ok(()), "{definition:?}");
+    }
+    for entry in [KEY, OTHER] {
+        suspends(&two.home.sanctum, id(entry)).await;
+    }
+    for definition in both() {
+        let stands = two.stands(&definition).await;
+        assert_eq!(stands, Err(not_confirmed()), "{definition:?}");
+        let (him, asked) = (two.him(), (Method::Post, MESSAGES));
+        if let Definition::Program(it) = &definition {
+            for key in &it.keys {
+                let leaves = two.asks(him, (it, key), asked).await;
+                assert_eq!(leaves, Err(not_confirmed()));
+            }
+            let its = it.clone();
+            let opens = two.within(him, move |tx, cards, me| cards.program_may(tx, me, &its));
+            assert_eq!(opens.await.map(drop), Err(not_confirmed()));
+        }
+        let none = match definition {
+            Definition::ToolServer(_) => not_for_server(),
+            Definition::Program(_) => no_credential(),
+        };
+        assert_eq!(two.defines(&definition).await, Err(none));
     }
 }
 
