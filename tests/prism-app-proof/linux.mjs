@@ -189,6 +189,7 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
     /** What it shows of the app now: its picture, and the lines of its menu. */
     now: async () => (await text(root(`cat ${PANEL}`))).split("\n").filter(Boolean).map((line) => JSON.parse(line)).at(-1),
     presses: () => ada("--pipe", "--wait", "busctl", "--user", "call", "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "test.Panel", "Press"),
+    chooses: (line) => ada("--pipe", "--wait", "busctl", "--user", "call", "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "test.Panel", "Choose", "s", line),
   };
   const process = () => text(run("docker", ["exec", name, "pgrep", "-x", "prism"], { check: false }));
   /** By which unit the app is started. One that runs has its own, in which whatever it starts in its place goes on, as in a desktop's scope. */
@@ -346,6 +347,11 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
     },
     isHandedOn: screen.isHandedOn,
     putsAway: screen.putsAway,
+    /** They put the app away, and quit it by its picture's menu. */
+    async quitsFromAway() {
+      await screen.goesAway();
+      await panel.chooses("Quit CYFR");
+    },
     notices,
     /** They go to a program's window, as by a desktop's list of windows. */
     goesToApp: () => screen.activates(),

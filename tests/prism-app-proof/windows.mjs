@@ -93,6 +93,12 @@ const WINDOWS = {
       /** Whatever starts it hands it what it writes to, and would wait for the app's end. */
       opens: () => run("cmd", ["/c", "start", "", app], { stdio: "ignore" }),
       closesWindow: () => desk.presses("button", "Close"),
+      /** They put its window away, and close it in the taskbar. */
+      async quitsFromAway() {
+        await desk.presses("button", "Minimize");
+        await wait(1000);
+        await hand("closes", "prism");
+      },
       async ticks(entry) {
         await desk.presses("menu item", "CYFR");
         await desk.presses("menu item", entry);

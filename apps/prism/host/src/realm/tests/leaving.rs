@@ -131,15 +131,30 @@ fn whoever_quits_with_something_not_sent_is_told_first_and_leaves_at_the_next_pr
 fn a_newer_app_is_held_back_by_what_is_not_sent_and_says_so() {
     let starts = |app: &mut App| {
         let now = app.now();
-        let acts = app.homes.gives_way(now);
+        let acts = app.homes.gives_way(true, now);
         app.done(acts);
         app.did()
     };
     let mut app = App::live();
     assert_eq!(starts(&mut app), ["give way"]);
 
+    // Started by nobody's press it gives way as well, but for what is not sent: there
+    // is nobody to be asked, however often that is.
+    let by_itself = |app: &mut App| {
+        let now = app.now();
+        let acts = app.homes.gives_way(false, now);
+        app.done(acts);
+        app.did()
+    };
+    assert_eq!(by_itself(&mut App::live()), ["give way"]);
+
     let mut app = App::live();
     app.writes("half a");
+    for _ in 0..3 {
+        assert!(by_itself(&mut app).is_empty());
+        app.pass(10_000);
+        assert!(app.homes.is_unsent());
+    }
     assert!(starts(&mut app).is_empty());
     assert_eq!(app.unsent(), says("newer", &["alice"]));
     app.closes();

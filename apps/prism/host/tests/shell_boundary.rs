@@ -526,6 +526,29 @@ fn one_library_speaks_tls() {
     assert!(run.trim_start().starts_with("prism_net::provide();"));
 }
 
+/// To take the front where Windows refuses it, the framework presses a key in the
+/// program that has it. So on Windows no window is given the focus by it, neither as
+/// it is made nor later: `prism_platform::front` asks the system alone.
+#[test]
+fn the_framework_gives_no_window_the_focus_on_windows() {
+    let mut found = 0;
+    for (name, source) in sources() {
+        let lines: Vec<&str> = source.lines().map(str::trim).collect();
+        for (before, line) in lines.iter().zip(&lines[1..]) {
+            if line.contains("set_focus(") {
+                assert_eq!(*before, "#[cfg(not(windows))]", "{name}: {line}");
+                found += 1;
+            }
+            if line.contains(".focused(") {
+                assert!(line.contains("&& !cfg!(windows)"), "{name}: {line}");
+                found += 1;
+            }
+        }
+    }
+    // A window as it is made, its page then, and a window that is to have it.
+    assert_eq!(found, 3);
+}
+
 /// Unsafe code is denied in the one crate that may have some, so each place
 /// says so for itself: no file lets all that is in it have some.
 #[test]

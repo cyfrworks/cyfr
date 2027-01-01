@@ -393,6 +393,12 @@ static class Hand
                 for (var n = 0; n < 20; n++) { mouse_event(0x800, 0, 0, -120, 0); Thread.Sleep(20); }
                 break;
             case "keys": Keys(rest); break;
+            // As the taskbar does, whose own menu no hand finds by its name.
+            case "closes":
+                foreach (AutomationElement window in AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition))
+                    if (Programs(rest[0]).Contains(window.Current.ProcessId) && window.Current.Name != "" && window.TryGetCurrentPattern(WindowPattern.Pattern, out var its))
+                        ((WindowPattern)its).Close();
+                break;
             case "windows": lock (Came) return Came.ToArray();
             case "unheld": return Unheld();
             case "before": return Before();

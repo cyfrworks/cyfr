@@ -121,6 +121,18 @@ const TRIES: &[Try] = &[
         what_is_asked_late_comes_with_it,
     ),
     (
+        "whoever quits an app that is put away is asked before it",
+        asked_as_they_quit,
+    ),
+    (
+        "whoever quits while something waits has that before them",
+        asked_already_as_they_quit,
+    ),
+    (
+        "what CYFR asks by itself waits while they are elsewhere",
+        asked_while_they_are_elsewhere,
+    ),
+    (
         "what CYFR asked while the application was put away is put away as that goes",
         what_waited_outlives_it,
     ),
@@ -1141,9 +1153,7 @@ fn what_was_put_away_comes_back(app: &AppHandle) {
     close(app, MAIN);
     sleep(NEVER);
     assert_eq!(since(&nothing), [""; 0], "nobody pressed for it");
-    // On Linux a start says by what it was pressed for.
-    let press = cfg!(target_os = "linux").then(|| "try_TIME0".to_owned());
-    windows::front(app, press);
+    opens_again(app);
     until("what is asked", || since(&nothing) == asks);
 }
 
@@ -1225,6 +1235,63 @@ fn what_is_asked_late_comes_with_it(app: &AppHandle) {
         until("both", || since(&nothing).len() == 2);
         asks_in_front(app);
     }
+}
+
+/// Their press, by which the host asks first: of what is not sent, or that the app
+/// keeps running. They quit by the picture or the Dock, or close it in the taskbar.
+fn asked_as_they_quit(app: &AppHandle) {
+    let nothing = on_screen(id());
+    open(app, MAIN);
+    for _ in 0..2 {
+        puts_away(app);
+        until("an empty screen", || since(&nothing).is_empty());
+        sleep(NEVER / 2);
+        there(app, |app| {
+            windows::leads_before_them(app, || {
+                windows::make(app, SYSTEM, u64::from(id()), Made).expect("it is made");
+                windows::arrange(app);
+                true
+            })
+        });
+        until("both", || since(&nothing).len() == 2);
+        until("its page", || is_loaded(app, SYSTEM));
+        says(
+            app,
+            SYSTEM,
+            "globalThis.heard = [];
+             addEventListener('pointerdown', () => heard.push('pointerdown'), true)",
+        );
+        asks_in_front(app);
+        close(app, SYSTEM);
+        until("the application's alone", || since(&nothing).len() == 1);
+    }
+}
+
+fn asked_already_as_they_quit(app: &AppHandle) {
+    let nothing = on_screen(id());
+    open(app, MAIN);
+    puts_away(app);
+    until("an empty screen", || since(&nothing).is_empty());
+    open(app, SYSTEM);
+    sleep(NEVER);
+    there(app, |app| windows::leads_before_them(app, || true));
+    until("both", || since(&nothing).len() == 2);
+    asks_in_front(app);
+}
+
+/// The app is open, and another program lies over it.
+fn asked_while_they_are_elsewhere(app: &AppHandle) {
+    open(app, MAIN);
+    types_elsewhere(app, MAIN, "key", |app| {
+        sleep(NEVER / 2);
+        open(app, SYSTEM);
+        sleep(NEVER);
+        let asking = app.get_webview_window(SYSTEM).expect("it is open");
+        let is_seen = asking.is_visible().expect("it says how it is");
+        assert!(!is_seen, "it waits for its person");
+    });
+    opens_again(app);
+    asks_in_front(app);
 }
 
 fn what_waited_outlives_it(app: &AppHandle) {
@@ -1383,7 +1450,7 @@ fn nothing_taken_as_it_comes_back(app: &AppHandle) {
         assert_eq!(is_away, cfg!(windows), "X11 has it come without the front");
         let asks = app.get_webview_window(SYSTEM).expect("it is open");
         let is_seen = asks.is_visible().expect("it says how it is");
-        assert_eq!(is_seen, !cfg!(windows), "and what asks with it");
+        assert!(!is_seen, "what asks waits for its person");
     });
     opens_again(app);
     until("both, as they come", || since(&nothing).len() == 2);
@@ -1573,9 +1640,7 @@ fn makes(app: &AppHandle, label: &'static str, comes: bool, most: Duration) {
             main.set_focus().expect("it comes to the front");
         }
     });
-    until("its page", || {
-        asks(app, label, "document.readyState").as_deref() == Some(r#""complete""#)
-    });
+    until("its page", || is_loaded(app, label));
     // An engine drops a press on a page that it has not painted yet, and may be
     // later with that than with the document. CYFR's own is empty here, and has
     // nothing to paint.
@@ -1591,6 +1656,10 @@ fn makes(app: &AppHandle, label: &'static str, comes: bool, most: Duration) {
         "globalThis.heard = [];
          for (const kind of ['pointerdown', 'keydown']) addEventListener(kind, () => heard.push(kind), true)",
     );
+}
+
+fn is_loaded(app: &AppHandle, label: &str) -> bool {
+    asks(app, label, "document.readyState").as_deref() == Some(r#""complete""#)
 }
 
 /// Takes it away as the shell does, which arranges the windows as it is told

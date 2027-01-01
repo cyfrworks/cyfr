@@ -15,7 +15,6 @@ use std::ffi::OsString;
 use std::sync::{Mutex, PoisonError};
 
 #[cfg(target_os = "linux")]
-use prism_host::realm::Homes;
 use tauri::{AppHandle, Manager as _};
 
 use crate::{Shell, windows};
@@ -117,7 +116,8 @@ pub(crate) fn came(app: &AppHandle, link: Option<String>, press: Option<String>)
             let is_theirs = link.as_deref().map_or(is_start, |link| shell.awaits(link));
             // Whoever starts the app again means it, and so does whoever comes back
             // from where it sent them.
-            if is_theirs && windows::is_pressed(press.as_deref()) {
+            let is_pressed = windows::is_pressed(press.as_deref());
+            if is_theirs && is_pressed {
                 windows::comes_here(&told);
             }
             // By a start they mean the newer app that lies in this one's place, where
@@ -125,7 +125,7 @@ pub(crate) fn came(app: &AppHandle, link: Option<String>, press: Option<String>)
             #[cfg(target_os = "linux")]
             if is_start && crate::replaced::is() {
                 crate::replaced::pressed(press.clone());
-                shell.with(Homes::gives_way);
+                shell.with(|homes, now| homes.gives_way(is_pressed, now));
                 if shell.is_quit() {
                     return;
                 }
@@ -133,7 +133,7 @@ pub(crate) fn came(app: &AppHandle, link: Option<String>, press: Option<String>)
                 crate::replaced::pressed(None);
             }
             if is_theirs || !windows::is_closed() {
-                windows::front(&told, press);
+                windows::front(&told, press, is_pressed);
             }
             if let Some(link) = link {
                 shell.with(|homes, now| homes.returned(&link, now));

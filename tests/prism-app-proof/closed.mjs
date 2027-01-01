@@ -142,8 +142,19 @@ export async function closed(desk, home, held, said) {
   }
 
   // ── closed for good ─────────────────────────────────────────
+  /** They quit it from where it is put away, with something not sent: it comes before them and asks, and they stay. */
+  async function quitsFromAway() {
+    await desk.quitsFromAway();
+    await desk.sees(SAYS.quits);
+    await desk.picture("asked-from-where-it-was-put-away");
+    await desk.presses("button", "Cancel");
+    await desk.sees(WORDS);
+  }
+  // By the menu of its picture, where there is one.
+  if (panel) await quitsFromAway();
   await desk.ticks(SAYS.keeps);
   if (panel) await until("no picture in the panel", async () => (await panel.now()).picture === null);
+  else await quitsFromAway();
   await desk.closesWindow();
   await desk.sees(SAYS.quits);
   await app.quits();
@@ -152,5 +163,5 @@ export async function closed(desk, home, held, said) {
   await opens();
   if (notices) assert.deepEqual(await notices.news(), [], "nothing more was told of");
   await app.goesToToday();
-  said("whoever turns that off closes the app for good, and is asked first about what is not sent");
+  said("whoever turns that off closes the app for good, and is asked first about what is not sent, also where it was put away as they quit");
 }

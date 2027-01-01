@@ -10,6 +10,7 @@ use std::ffi::c_void;
 unsafe extern "C" {
     safe fn prism_window_hide(window: usize);
     safe fn prism_window_hide_no_more();
+    safe fn prism_program_comes_forward();
 }
 
 /// Puts the program's own `window` out of sight, once it has left the whole
@@ -21,4 +22,10 @@ pub fn hides(window: *const c_void) {
 /// It is to be seen again, whether it is out of sight by now or on its way.
 pub fn hides_no_more() {
     prism_window_hide_no_more();
+}
+
+/// Has the program be the one in front, as its person presses for it. It is called
+/// on the main thread.
+pub fn comes_forward() {
+    prism_program_comes_forward();
 }

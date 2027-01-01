@@ -100,8 +100,12 @@ impl Homes {
         self.asks_to_leave(Leaving::Quit, now)
     }
 
-    /// The person starts the app, and a newer one lies in this one's place.
-    pub fn gives_way(&mut self, now: Now) -> Vec<Act> {
+    /// The app is started, and a newer one lies in this one's place. Where nobody
+    /// pressed for that, nobody is there to say that what is not sent may go.
+    pub fn gives_way(&mut self, is_pressed: bool, now: Now) -> Vec<Act> {
+        if !is_pressed && (self.is_unsent() || self.is_typing(Leaving::Newer)) {
+            return Vec::new();
+        }
         self.asks_to_leave(Leaving::Newer, now)
     }
 

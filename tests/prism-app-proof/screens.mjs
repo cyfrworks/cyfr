@@ -57,6 +57,8 @@ export async function x11({ name, root, ada, text, hand, unit, locker: kind }) {
       const went = await run("docker", ["exec", name, "runuser", "-u", "ada", "--", "env", "DISPLAY=:7", "timeout", 2, "sh", "-c", goes, "sh", `^${program.replaceAll(".", "\\.")}$`], { check: false });
       return went.code === 0;
     }),
+    /** They put its window away, as by the button for it. */
+    goesAway: () => ada("--pipe", "--wait", "sh", "-c", `xdotool search --onlyvisible --class '^${APP.replaceAll(".", "\\.")}$' windowminimize && sleep 1`),
     has: {
       /** They open it in a menu, which says when they pressed, by the clock of the desktop's. */
       async opens() {
@@ -111,7 +113,7 @@ export async function wayland({ root, ada, text, unit }) {
     for (const { nodes, floating_nodes: over } of all) all.push(...nodes, ...over);
     return all.filter(({ app_id: whose }) => whose === program).reverse();
   }
-  return {
+  const screen = {
     unasked,
     pictures: ["grim", "-"],
     /** What the app itself said, without what its library says for `windows`. */
@@ -125,6 +127,8 @@ export async function wayland({ root, ada, text, unit }) {
       const [window] = await until(`the window of ${program}`, async () => ((all) => all.length > 0 && all)(await its(program)));
       await ada("--pipe", "--wait", "swaymsg", `[con_id=${window.id}] focus`);
     },
+    /** This desktop puts no window away: they go to another program. */
+    goesAway: () => screen.activates("google-chrome"),
     has: {
       /** They open it by a key of the desktop's, which hands it the right to the front. */
       opens: async () => ada("--pipe", "--wait", "swaymsg", "exec", `systemd-run --quiet --user --collect ${(await unit()).join(" ")} --setenv=XDG_ACTIVATION_TOKEN ${unasked.join(" ")} /usr/bin/prism`),
@@ -141,4 +145,5 @@ export async function wayland({ root, ada, text, unit }) {
       },
     },
   };
+  return screen;
 }

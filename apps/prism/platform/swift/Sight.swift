@@ -39,3 +39,11 @@ func windowHide(_ window: UInt) {
 func windowHideNoMore() {
   MainActor.assumeIsolated { waitsNoMore() }
 }
+
+/// Has the program be the one in front. A window of its that is on its way out of
+/// the Dock has the keyboard only then. It is called on the main thread, as its
+/// person presses for it.
+@_cdecl("prism_program_comes_forward")
+func programComesForward() {
+  MainActor.assumeIsolated { NSApplication.shared.activate(ignoringOtherApps: true) }
+}

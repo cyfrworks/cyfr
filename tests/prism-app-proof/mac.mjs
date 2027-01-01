@@ -73,6 +73,14 @@ const MAC = {
         await wait(500);
         await hand("closes", "prism");
       },
+      /** They put its window into the Dock, and quit it there. */
+      async quitsFromAway() {
+        await hand("goes", "prism");
+        await wait(500);
+        await hand("puts away", "prism");
+        await wait(1500);
+        await hand("quits", "prism");
+      },
       ticks: (entry) => hand("chooses", "CYFR", entry),
       async closes() {
         await hand("goes", "prism");
