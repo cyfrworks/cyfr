@@ -284,7 +284,10 @@ pub(crate) fn happened(app: &AppHandle, label: &str, event: &WindowEvent) {
         }
         // The host is told of that: a window that goes by itself puts off
         // nothing.
-        WindowEvent::CloseRequested { .. } => shell.dismissed(label),
+        WindowEvent::CloseRequested { .. } => {
+            lets_go(app, label);
+            shell.dismissed(label);
+        }
         WindowEvent::Focused(true) if label == MAIN && shell.has(MAIN) => {
             shell.with(|homes, now| homes.wake(now));
         }
@@ -414,6 +417,21 @@ pub(crate) fn front(app: &AppHandle, press: Option<String>) {
         #[cfg(not(target_os = "linux"))]
         drop(press);
     });
+}
+
+/// The window of `label` is about to go. Where it is the one that asks, the
+/// application takes presses again before that: Windows puts another program's
+/// window in front as one goes that was over a disabled window, and the next
+/// press would be that program's.
+pub fn lets_go(app: &AppHandle, label: &str) {
+    #[cfg(windows)]
+    if label == SYSTEM
+        && let Some(main) = app.get_webview_window(MAIN)
+    {
+        let _ = main.set_enabled(true);
+    }
+    #[cfg(not(windows))]
+    let _ = (app, label);
 }
 
 /// While the host asks, the application takes no pointer and no key, for just as

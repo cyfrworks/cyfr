@@ -95,7 +95,8 @@ function hands([command, ...args]) {
  * it. A system says who its browser calls itself (`isSystems`), how it is told
  * of `names` and has the authority `root` believed (`believes`), where Chrome
  * and Python are, how its hand is made (`makes`), and what its desk does that
- * no other's does so (`desk`).
+ * no other's does so (`desk`), among it how the computer itself asks for an
+ * address, which it finds and believes as the app's engine does (`asks`).
  */
 export async function begin(system, { accounts, packages, pictures, keeps }) {
   if (!process.env.CI) throw new Error("this proof changes the computer it runs on: it begins on a machine that is thrown away");

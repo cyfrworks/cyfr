@@ -8,9 +8,9 @@
 # it runs on: `ours`, as a person is given it but for the signature; `taken`, the
 # same with an application that was taken over (`taken/`); and `older`, which says
 # it is of version 0.0.1, and knows an update by the test key whatever the others
-# do. Each is FOLDER/<which>.deb, .dmg or .exe, and `ours` on a Mac also what an
-# update is there. The app holds its documents and its version, so each is a
-# compile of its own.
+# do. Each is FOLDER/<which>.deb and .rpm, .dmg or .exe, and `ours` on a Mac also
+# what an update is there. The app holds its documents and its version, so each
+# is a compile of its own.
 #
 # The documents are there already (npm run build --prefix web/prism), and so is
 # what packs them (npm ci --prefix apps/prism/package). On Linux it needs what
@@ -53,7 +53,7 @@ for which in "$@"; do
     Linux)
       "$package/tauri.sh" build ${debug[@]+"${debug[@]}"} --no-bundle -- --locked
       strip --strip-debug -o "$work/prism" "$made/prism"
-      "$package/linux/package.sh" "$work/prism" "$folder/$which.deb" "$work/$which.rpm"
+      "$package/linux/package.sh" "$work/prism" "$folder/$which.deb" "$folder/$which.rpm"
       ;;
     Darwin)
       "$package/tauri.sh" build ${debug[@]+"${debug[@]}"} --bundles app --no-sign -- --locked
