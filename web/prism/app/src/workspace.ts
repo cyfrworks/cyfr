@@ -211,7 +211,10 @@ export function workspace(transport: Transport): void {
       open: (url) => void kernel.openLink(url).catch(says),
       copy: (text) => void kernel.copy(text).catch(says),
     },
-    go: (place) => go(place, true),
+    go(place) {
+      go(place, true);
+      if (place.page === "thread" && place.begun) threadShown?.answers();
+    },
     get called() {
       return homeName.textContent ?? "";
     },
