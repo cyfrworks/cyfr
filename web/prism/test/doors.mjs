@@ -154,7 +154,7 @@ await proof(async (keep) => {
   await page.resize(1280, 860);
   await press("Cancel");
   await shown("Cancelled");
-  assert.deepEqual([(await looks()).says, asked("door.expect").at(-1)], [["What administrators allowed for a new computer of @bob (…bob) is taken back. One that already asked still waits."], { account: "bob", open: false }]);
+  assert.deepEqual([(await looks()).says, asked("door.expect").at(-1)], [["The link for adding a computer of @bob (…bob) was cancelled. One that already asked still waits."], { account: "bob", open: false }]);
   await press("Close");
   step("an administrator opens the door for somebody else's new computer, is told what that does not do, and the link is whole in a narrow window and with large letters");
 

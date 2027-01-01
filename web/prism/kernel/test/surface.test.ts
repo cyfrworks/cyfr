@@ -1070,7 +1070,7 @@ test("while what is done with one CYFR stands open the list is not drawn anew un
   assert.equal(menus()[0], menu);
   assert.notEqual(menu.getAttribute("open"), null);
   assert.match(form().textContent, /Signed out/);
-  assert.doesNotMatch(form().textContent, /Reconnecting/);
+  assert.doesNotMatch(form().textContent, /Out of reach/);
   // What it is pressed for goes by the page the host has now.
   wait(GUARD_MS);
   (menu.querySelectorAll("button").find((made) => made.textContent === "Remove") as FakeElement).click();
@@ -1087,7 +1087,7 @@ test("while what is done with one CYFR stands open the list is not drawn anew un
   open.dispatch("toggle");
   says({ t: "close", token: again, why: "replaced" });
   const third = shows({ t: "page", page: lost }, null);
-  assert.doesNotMatch(form().textContent, /Reconnecting/);
+  assert.doesNotMatch(form().textContent, /Out of reach/);
   const before = answered.length;
   open.removeAttribute("open");
   open.dispatch("toggle");
@@ -1198,7 +1198,7 @@ test("a name that is being typed stays while any CYFR comes to stand otherwise, 
   await settle();
   told.says({ t: "close", token: told.token, why: "replaced" });
   told.shows({ t: "page", page }, null);
-  assert.doesNotMatch(told.form().textContent, /Reconnecting/);
+  assert.doesNotMatch(told.form().textContent, /Out of reach/);
 
   // What was sent is answered by the list that the host tells then, which takes the place of what was asked.
   const sent = await typing();

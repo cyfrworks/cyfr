@@ -296,13 +296,13 @@ async function run(keep, pictures) {
   await says({ t: "close", token: "three", why: "replaced" });
   await says({ t: "page", showing: { token: "three-b", seq: 3, home: null }, page: { ...list, homes: list.homes.map((row, at) => (at === 1 ? { ...row, state: "lost" } : row)) } });
   await arms("three-b");
-  assert.deepEqual([await menus(), await call(() => document.querySelector("dialog[open] .cyfrs").innerText.includes("Reconnecting"))], [[true, false], false]);
+  assert.deepEqual([await menus(), await call(() => document.querySelector("dialog[open] .cyfrs").innerText.includes("Out of reach"))], [[true, false], false]);
   await press("Remove");
   assert.match(await call(() => document.querySelector("dialog[open] h2").textContent), /^Remove “Alice” from this app\?$/);
   await press("Keep");
   // Back from there, the list is as the host told it last.
   await page.waitFor(PAGE, "the list again", () => document.querySelector("dialog[open] h2").textContent === "Your CYFRs");
-  assert.equal(await call(() => document.querySelector("dialog[open] .cyfrs").innerText.includes("Reconnecting")), true);
+  assert.equal(await call(() => document.querySelector("dialog[open] .cyfrs").innerText.includes("Out of reach")), true);
   assert.equal((await asked()).length, asksBefore);
   // A name that is being typed stays while another CYFR comes to stand otherwise, and whoever goes back has the list as it was told last.
   await sleep(450);
@@ -322,7 +322,7 @@ async function run(keep, pictures) {
   await sleep(450);
   await press("Cancel");
   await page.waitFor(PAGE, "the list again", () => document.querySelector("dialog[open] h2").textContent === "Your CYFRs");
-  assert.equal(await call(() => document.querySelector("dialog[open] .cyfrs").innerText.includes("Reconnecting")), false);
+  assert.equal(await call(() => document.querySelector("dialog[open] .cyfrs").innerText.includes("Out of reach")), false);
   // The host heard that something was typed, under each page's token, and nothing else.
   assert.deepEqual([...new Set((await asked()).slice(asksBefore).map(([, said]) => `${said.t} ${said.token}`))], ["typed three-b", "typed three-e"]);
   await says({ t: "close", token: "three-e", why: "replaced" });
