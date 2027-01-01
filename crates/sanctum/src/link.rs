@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Who may reach the home through the link: the installations it lists, the
-//! ones it refused and may yet be let in, and what the link service is told
-//! over its control channel (`prima::link`).
+//! Who may reach the home through the link: the installations it lists, and
+//! what the link service is told over its control channel (`prima::link`).
 //!
 //! A peer is an installation of the CYFR application, known by the tunnel
 //! key it made for this home. How far it reaches is read from the home's
@@ -12,44 +11,57 @@
 //!
 //! What is kept here is this opening's own memory, and gone with it: the
 //! control channels that are open with the link each brought and the peers
-//! each last reported, the sockets peers hold, the keys that are joining
-//! and the requests of those that were refused. A commit that can take a
-//! peer's reach away says so once it is through (`changed`), and whoever
-//! holds a socket or a control channel reads again how its peers stand.
+//! each last reported, the sockets peers hold and the keys that are joining.
+//! A commit that can take a peer's reach away says so once it is through
+//! (`changed`), and whoever holds a socket or a control channel reads again
+//! how its peers stand.
 
 use std::collections::BTreeMap;
 use std::future::poll_fn;
+use std::num::NonZeroU16;
 use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::Poll;
 use std::time::Duration;
 
-use arca::WriteTx;
+use arca::{Lane, WriteTx};
 use prima::digest::Digest;
-use prima::link::{JoinCode, Path, PeerKey};
+use prima::link::{Path, PeerKey, PlainLink};
 use prima::task::{Canceller, Token};
 use prima::{Class, PersonId, Reason, Refusal, Stage};
 use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
 
-use crate::Core;
-use crate::rows::{DeviceState, Kept, LinkPeerRow};
+use crate::devices::Waits;
+use crate::people::everyone;
+use crate::rows::{DeviceRow, DeviceState, Kept, LinkPeerRow, PersonRow};
 use crate::tables::Rows;
+use crate::{Core, door};
 
+/// How long the home can be set up through the link from when its setup token
+/// was made. Whoever has the setup link is its first administrator, and through
+/// the link that is from anywhere. At the home's other addresses it stays good.
+const SETUP_MS: u64 = 60 * 60 * 1_000;
+/// How long a computer of somebody's is expected.
+const EXPECTS_MS: u64 = 10 * 60 * 1_000;
+/// How often an administrator has one of the same person's be expected, in how
+/// long a time.
+const MOST_OPENINGS: usize = 6;
+const OPENINGS_MS: u64 = 24 * 60 * 60 * 1_000;
 /// The most keys that are joining at once, and how long one stays so from
-/// when it was let in: the link service's next report ends it after that.
+/// when it was let in, unless a device that said hello through it waits for its
+/// person: the link service's next report ends it after that. It may come again.
 const MAX_JOINING: usize = 16;
-const STAY_MS: u64 = 2 * 60 * 1_000;
-/// How long a key that was let in as joining keeps its place though the
-/// link service has not reported it yet: two of its reports.
-const REPORT_MS: u64 = 60_000;
-/// The most requests of refused keys that are kept, and for how long after
-/// each last asked.
-const MAX_PENDING: usize = 32;
-const PENDING_MS: u64 = 2 * 60 * 1_000;
-/// The most sockets joining peers hold at once, and any one of them.
+const STAY_MS: u64 = 30_000;
+/// The most sockets joining peers hold at once that have not said whose they
+/// are, and any one peer, whether or not it has.
 const MAX_JOINING_SOCKETS: usize = 8;
 const MAX_JOINING_SOCKETS_EACH: usize = 2;
+/// The most new devices of one person that wait for them at once through the
+/// link. They take none of the strangers' places. One that is out has a place of
+/// its own, which no other fills, so it is always told why it is out: there are as
+/// many of those as its person sent away.
+const MAX_WAITING_EACH: usize = 4;
 /// The most a joining peer asks in a minute.
 const MAX_JOINING_ASKS: u32 = 30;
 const MINUTE_MS: u64 = 60_000;
@@ -68,6 +80,12 @@ const JOINING_FULL: Refusal = Refusal::new(
     "Too many people are joining this CYFR at once. Try again in a moment.",
 )
 .at(Stage::Surface);
+const WAITING_FULL: Refusal = Refusal::new(
+    Class::RateLimited,
+    Reason::new("waiting_full"),
+    "Too many of your devices wait to be let in at once. Close the CYFR app on one of them, and try again.",
+)
+.at(Stage::Surface);
 const ASKING_TOO_OFTEN: Refusal = Refusal::new(
     Class::RateLimited,
     Reason::new("asking_too_often"),
@@ -75,54 +93,87 @@ const ASKING_TOO_OFTEN: Refusal = Refusal::new(
 )
 .at(Stage::Surface);
 
+const OPENED_OFTEN: Refusal = Refusal::new(
+    Class::RateLimited,
+    Reason::new("opened_often"),
+    "A computer of theirs was expected six times in a day. Try again tomorrow, or run `cyfr access link expect` where CYFR runs.",
+);
+
+/// Who had a computer of somebody's be expected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum By {
+    /// Whose it is.
+    You,
+    Administrator,
+    /// Whoever runs the home's server.
+    Server,
+}
+
+/// For how long a computer of somebody's may say hello, and whose doing that is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Expected {
+    pub(crate) at: u64,
+    pub(crate) until: u64,
+    pub(crate) by: By,
+}
+
+impl Expected {
+    /// Whether it is so at `now`. Where the clock was put back meanwhile, nobody
+    /// is expected for longer than was said.
+    fn holds(&self, now: u64) -> bool {
+        now < self.until && self.until - now <= EXPECTS_MS
+    }
+}
+
 /// How far a peer reaches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reach {
     /// It is listed as this person's installation: all of the home.
     Standing(PersonId),
     /// Nobody is set up here yet and the home has a setup token nobody has
-    /// opened, so any peer may come to set it up, and reaches nothing else.
+    /// opened, made within the hour: any peer may come to set it up, and reaches
+    /// nothing else.
     Provisional,
-    /// The home is open to someone new, or the peer is one a declared
-    /// restore suspended and whose person is let in still: it may ask where
-    /// accounts live and say a device's hello, and nothing else.
+    /// The home is open to someone new, a computer of somebody's is expected, or
+    /// the peer is kept for a device of somebody's who is let in still, which
+    /// waits for them, a declared restore suspended or was removed: it may ask
+    /// which home this is and where
+    /// accounts live and say a device's hello, and nothing else. One that was
+    /// removed hears so by that.
     Joining,
     Refused,
-}
-
-/// What a typed code names among the requests that wait.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Resolved {
-    One(PeerKey),
-    /// No request, or no code at all.
-    None,
-    /// Two requests share it: neither is meant, and both are forgotten.
-    Ambiguous,
-}
-
-/// A request of a key that was not let in: when it last asked, in an order
-/// that tells two of the same instant apart, and the code it shows.
-struct Asked {
-    at: u64,
-    order: u64,
-    code: String,
 }
 
 /// One open control channel.
 struct Open {
     id: u64,
-    link: String,
+    link: PlainLink,
     /// The peers it last reported. None before its first report.
     report: Option<BTreeMap<PeerKey, Path>>,
     drops: mpsc::UnboundedSender<PeerKey>,
+}
+
+/// What a socket a peer holds is counted among.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Seat {
+    /// The peer's own, which stands or sets the home up.
+    Own,
+    /// It was opened on the little a joining peer reaches.
+    Stranger,
+    /// So was it, and this device, which said hello over it, waits for this person,
+    /// whose account it has shown: one that is new, or one that is out.
+    Waits {
+        of: PersonId,
+        device: Digest,
+        is_out: bool,
+    },
 }
 
 /// One socket a peer holds.
 struct Held {
     id: u64,
     over: Canceller,
-    /// It was opened on the little a joining peer reaches.
-    joining: bool,
+    seat: Seat,
 }
 
 #[derive(Default)]
@@ -134,11 +185,18 @@ struct State {
     sockets: BTreeMap<PeerKey, Vec<Held>>,
     /// The keys that are joining, each with when its stay began.
     joining: BTreeMap<PeerKey, u64>,
-    /// How many sockets were made their person's since this opening began.
-    let_in: u64,
-    pending: BTreeMap<PeerKey, Asked>,
+    /// How many sockets were given another seat since this opening began.
+    seated: u64,
     /// How often each joining peer asked in the minute that began then.
     asks: BTreeMap<PeerKey, (u64, u32)>,
+    /// The accounts a computer of which is expected, each by whose word.
+    expected: BTreeMap<(String, By), Expected>,
+    /// When an administrator had one of theirs be expected, within
+    /// `OPENINGS_MS`.
+    openings: BTreeMap<String, Vec<u64>>,
+    /// Where the home's link is about to lead, from when its devices were told of
+    /// that until a control channel opens.
+    moves_to: Option<PlainLink>,
 }
 
 impl State {
@@ -164,20 +222,18 @@ impl State {
         self.joining.remove(&peer);
     }
 
-    /// Ends each socket of `peer` that was not opened as a joining peer's.
-    fn narrows(&mut self, peer: PeerKey) {
-        let Some(held) = self.sockets.get_mut(&peer) else {
-            return;
-        };
-        held.retain(|held| {
-            if !held.joining {
-                held.over.cancel();
-            }
-            held.joining
+    /// Ends each socket that `is_over`, by the peer that holds it.
+    fn ends(&mut self, is_over: impl Fn(PeerKey, &Held) -> bool) {
+        self.sockets.retain(|peer, held| {
+            held.retain(|held| {
+                let ends = is_over(*peer, held);
+                if ends {
+                    held.over.cancel();
+                }
+                !ends
+            });
+            !held.is_empty()
         });
-        if held.is_empty() {
-            self.sockets.remove(&peer);
-        }
     }
 
     /// Whether `peer` is let in as joining at `now`: one that is joining
@@ -195,43 +251,37 @@ impl State {
         room
     }
 
-    /// Keeps the request of `peer`, which was not let in, in the place of
-    /// the one that asked longest ago when there are too many.
-    fn pends(&mut self, peer: PeerKey, now: u64) {
-        self.pending
-            .retain(|_, asked| now.saturating_sub(asked.at) <= PENDING_MS);
-        let asked = Asked {
-            at: now,
-            order: self.number(),
-            code: JoinCode::of(&peer).code,
-        };
-        self.pending.insert(peer, asked);
-        if self.pending.len() > MAX_PENDING {
-            let oldest = self.pending.iter().min_by_key(|(_, asked)| asked.order);
-            if let Some(oldest) = oldest.map(|(peer, _)| *peer) {
-                self.pending.remove(&oldest);
+    /// The peers of `reported`, which are joining, that are past their stay. One
+    /// that is not reported is forgotten once it is.
+    fn stayed(&mut self, reported: &[PeerKey], now: u64) -> Vec<PeerKey> {
+        let is_over = |since: u64| now.saturating_sub(since) >= STAY_MS;
+        let mut ended = Vec::new();
+        for peer in reported {
+            if is_over(*self.joining.entry(*peer).or_insert(now)) {
+                ended.push(*peer);
             }
         }
+        self.joining.retain(|_, since| !is_over(*since));
+        ended
     }
 
-    /// The reported peers that are joining past their stay. Those that are
-    /// joining now are the ones the report names, each keeping the stay it
-    /// began, beside the ones let in so lately that it may not name them
-    /// yet.
-    fn stayed(&mut self, reported: &[PeerKey], now: u64) -> Vec<PeerKey> {
-        let held = std::mem::take(&mut self.joining);
-        let since = |peer: &PeerKey| held.get(peer).copied().unwrap_or(now);
-        let lately = held
-            .iter()
-            .filter(|(_, since)| now.saturating_sub(**since) < REPORT_MS);
-        let mut joining: BTreeMap<_, _> = lately.map(|(peer, since)| (*peer, *since)).collect();
-        joining.extend(reported.iter().map(|peer| (*peer, since(peer))));
-        let over = |since: &u64| now.saturating_sub(*since) >= STAY_MS;
-        let ended = joining.iter().filter(|(_, since)| over(since));
-        let ended: Vec<_> = ended.map(|(peer, _)| *peer).collect();
-        joining.retain(|_, since| !over(since));
-        self.joining = joining;
-        ended
+    /// Whether a computer of anybody's is expected at `now`.
+    fn expects(&mut self, now: u64) -> bool {
+        self.expected.retain(|_, expected| expected.holds(now));
+        !self.expected.is_empty()
+    }
+
+    /// How many sockets have a seat that `is_one`.
+    fn seated_as(&self, is_one: impl Fn(Seat) -> bool) -> usize {
+        let held = self.sockets.values().flatten();
+        held.filter(|held| is_one(held.seat)).count()
+    }
+
+    /// Whether a device waits for its person on a socket of `peer`'s.
+    fn waits(&self, peer: &PeerKey) -> bool {
+        let held = self.sockets.get(peer).into_iter().flatten();
+        held.map(|held| held.seat)
+            .any(|seat| matches!(seat, Seat::Waits { .. }))
     }
 }
 
@@ -262,6 +312,145 @@ impl Roster {
         let roster = self.clone();
         tx.after_commit(move || roster.changed.send_modify(|times| *times += 1));
     }
+
+    /// Has a computer of `account`'s, and of nobody else's, say hello through the
+    /// link once `tx` has committed, until the time this answers or until one has.
+    /// It lets nobody in. Whose account it is has it begin anew by asking again.
+    /// Nobody else puts the end off that they had said, and they are told nothing
+    /// of what that person had begun.
+    pub(crate) fn expects(
+        self: &Arc<Self>,
+        tx: &WriteTx<'_>,
+        account: &str,
+        by: By,
+    ) -> Result<Expected, Refusal> {
+        let now = tx.now().0;
+        let mut openings = Vec::new();
+        if by != By::You {
+            let state = self.state();
+            let theirs = state.expected.get(&(account.to_owned(), by));
+            if let Some(expected) = theirs.filter(|it| it.holds(now)) {
+                return Ok(*expected);
+            }
+            let all = state.openings.get(account).into_iter().flatten().copied();
+            openings.extend(all.filter(|at| now.abs_diff(*at) < OPENINGS_MS));
+        }
+        if by == By::Administrator {
+            if openings.len() >= MOST_OPENINGS {
+                return Err(OPENED_OFTEN);
+            }
+            openings.push(now);
+        }
+        let expected = Expected {
+            at: now,
+            until: now + EXPECTS_MS,
+            by,
+        };
+        let (roster, account) = (self.clone(), account.to_owned());
+        tx.after_commit(move || {
+            let mut state = roster.state();
+            if by != By::You {
+                state.openings.insert(account.clone(), openings);
+            }
+            state.expected.insert((account, by), expected);
+        });
+        Ok(expected)
+    }
+
+    /// Expects none of `account`'s any more once `tx` has committed: it came, or
+    /// that was called off, and then by the word of `by` alone where that is
+    /// somebody's.
+    pub(crate) fn expects_no_more(
+        self: &Arc<Self>,
+        tx: &WriteTx<'_>,
+        account: &str,
+        by: Option<By>,
+    ) {
+        let (roster, account) = (self.clone(), account.to_owned());
+        tx.after_commit(move || {
+            let mut state = roster.state();
+            let before = state.expected.len();
+            let goes = |of: &(String, By)| of.0 == account && by.is_none_or(|by| by == of.1);
+            state.expected.retain(|of, _| !goes(of));
+            let was = state.expected.len() < before;
+            drop(state);
+            if was {
+                roster.changed.send_modify(|times| *times += 1);
+            }
+        });
+    }
+
+    /// That a computer of `account`'s is expected at `now`, if one is, and of
+    /// several who said so by whose word for longest.
+    pub(crate) fn expected(&self, account: &str, now: u64) -> Option<Expected> {
+        let state = self.state();
+        let all = state.expected.iter().filter(|((of, _), _)| of == account);
+        let all = all.map(|(_, expected)| *expected);
+        all.filter(|expected| expected.holds(now))
+            .max_by_key(|expected| expected.until)
+    }
+
+    /// The link the newest open control channel brought, or none while none is
+    /// open: the link service is not connected.
+    pub(crate) fn link(&self) -> Option<PlainLink> {
+        self.state().channels.last().map(|open| open.link.clone())
+    }
+
+    /// The link that the home's devices are to have: that one, or the one that it
+    /// is about to be.
+    pub(crate) fn to_tell(&self) -> Option<PlainLink> {
+        let moves_to = self.state().moves_to.clone();
+        moves_to.or_else(|| self.link())
+    }
+}
+
+/// Whether the home hears the hello of a device of `account`'s, which is
+/// `person`'s, through the installation `peer`: that is listed as theirs, the
+/// home is open to somebody new or a computer of that account is expected. Of a
+/// home that nobody set up yet it is whoever does.
+pub(crate) fn hears(
+    core: &Core,
+    rows: &Rows<'_, '_>,
+    peer: &PeerKey,
+    (account, person): (&str, PersonId),
+    now: u64,
+) -> Kept<bool> {
+    let is_theirs = rows
+        .link_peer(peer)?
+        .is_some_and(|row| row.person == person);
+    Ok(is_theirs || rows.invitations_open(now)? > 0 || core.link.expected(account, now).is_some())
+}
+
+/// Keeps the installation `peer` for the device `kid` of `person`'s, which waits
+/// for them there: it may come again and say hello, and nothing else, and nobody
+/// else comes in by it. One that is listed already stays as it is. `waited` is
+/// whether the device had waited before.
+pub(crate) fn waits_at(
+    core: &Arc<Core>,
+    tx: &WriteTx<'_>,
+    peer: &PeerKey,
+    (person, device, waited): (&PersonRow, &DeviceRow, bool),
+) -> Kept<()> {
+    let rows = core.rows_mut(tx);
+    let known = rows.link_peer(peer)?;
+    if known.is_none() {
+        rows.put_link_peer(&LinkPeerRow {
+            key: *peer,
+            person: person.id,
+            device: Some(device.kid),
+            suspended: false,
+            at: tx.now().0,
+        })?;
+        rows.drop_link_peers_by(&device.kid, Some(peer))?;
+    }
+    // The computer that was expected has come. One that has its place here, its
+    // own or the one it had under another key, comes again and again for as long
+    // as it waits, and is none that was. Nor is one that its person removed.
+    let comes_again = known.is_some_and(|row| waited || row.device == Some(device.kid));
+    if !comes_again && !device.is_out() {
+        core.link.expects_no_more(tx, &person.account, None);
+    }
+    Ok(())
 }
 
 /// Said to whoever comes with a word of their own through what is kept for
@@ -272,11 +461,30 @@ pub(crate) const ANOTHERS: Refusal = Refusal::new(
     "This installation waits for somebody else to come back. Use another one: what you brought is still good.",
 );
 
-/// How far `peer` reaches at `now`, as `rows` have it.
-fn reach_in(rows: &Rows<'_, '_>, peer: &PeerKey, now: u64) -> Kept<Reach> {
+/// The row of the installation `peer`, where it is kept for the one device it is
+/// of: it waits for its person, a declared restore suspended it, or it was
+/// removed. Nobody else comes in by it meanwhile, and it stands once its person
+/// lets the device in.
+pub(crate) fn kept_for(rows: &Rows<'_, '_>, peer: &PeerKey) -> Kept<Option<LinkPeerRow>> {
+    let Some(row) = rows.link_peer(peer)? else {
+        return Ok(None);
+    };
+    let device = match &row.device {
+        Some(kid) => rows.device(kid)?,
+        None => None,
+    };
+    let is_kept = row.suspended || device.is_some_and(|it| it.state != DeviceState::Admitted);
+    Ok(is_kept.then_some(row))
+}
+
+/// How far `peer` reaches at `now`, as `rows` have it, where the home is `open`
+/// to it beside that or is not: a device waits there for its person, or a
+/// computer of somebody's is expected.
+fn reach_in(rows: &Rows<'_, '_>, peer: &PeerKey, open: bool, now: u64) -> Kept<Reach> {
     if let Some(row) = rows.link_peer(peer)? {
-        let person = rows.person(row.person)?;
-        let admitted = person.is_some_and(|person| person.admitted);
+        let person = rows.person(row.person)?.filter(|person| person.admitted);
+        let admitted = person.is_some();
+        let is_open = person.is_some_and(|person| !person.is_closed());
         let let_in = |device: Digest| -> Kept<bool> {
             let device = rows.device(&device)?;
             Ok(device
@@ -286,21 +494,24 @@ fn reach_in(rows: &Rows<'_, '_>, peer: &PeerKey, now: u64) -> Kept<Reach> {
         if admitted && !row.suspended && device_stands {
             return Ok(Reach::Standing(row.person));
         }
-        // Its person's device waits there for them, whatever else is open.
-        if admitted && row.suspended {
+        // Its person's device says hello there, whatever else is open: it waits
+        // for them, or hears that they removed it.
+        if is_open && kept_for(rows, peer)?.is_some() {
             return Ok(Reach::Joining);
         }
     }
     if rows.people()? == 0 {
         // Whoever comes to set the home up brings its token, and there is
         // one to bring.
-        let open = rows.setup()?.is_some_and(|row| row.spent_at.is_none());
+        let open = rows
+            .setup()?
+            .is_some_and(|row| row.spent_at.is_none() && now.saturating_sub(row.at) < SETUP_MS);
         Ok(if open {
             Reach::Provisional
         } else {
             Reach::Refused
         })
-    } else if rows.invitations_open(now)? > 0 {
+    } else if open || rows.invitations_open(now)? > 0 {
         Ok(Reach::Joining)
     } else {
         Ok(Reach::Refused)
@@ -309,11 +520,13 @@ fn reach_in(rows: &Rows<'_, '_>, peer: &PeerKey, now: u64) -> Kept<Reach> {
 
 /// Lists the installation `peer` as `person`'s, in the transaction that let
 /// them or their `device` in through it. A peer that stands already stays
-/// whose it is, and one they came through by a browser alone is the first
-/// device's of theirs that is let in through it: it stands for as long as
-/// that is. One that a restore suspended is kept for the one person and the one
-/// device it was of, and nobody else who comes through it is let in: whatever
-/// they brought is good at another.
+/// that person's, and is the last device's of theirs that was let in through it:
+/// an installation is one computer's, which may have a new key of its own since,
+/// and it stands for as long as that device is let in. A device has one
+/// installation, the last it came through. One that is kept (`kept_for`) is for
+/// the one person it was of, and nobody else who comes through it is let in:
+/// whatever they brought is good at another. Where a restore suspended it, it is
+/// for the one device that it was of.
 pub(crate) fn came_through(
     core: &Core,
     tx: &WriteTx<'_>,
@@ -322,8 +535,8 @@ pub(crate) fn came_through(
     device: Option<Digest>,
 ) -> Result<(), Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
-    if let Some(row) = rows.link_peer(peer)?.filter(|row| row.suspended) {
-        if row.person != person || device.is_some() && device != row.device {
+    if let Some(row) = kept_for(&rows, peer)? {
+        if row.person != person || row.suspended && device.is_some() && device != row.device {
             return Err(ANOTHERS);
         }
         // By a browser they are let in, and it waits for their device.
@@ -331,12 +544,12 @@ pub(crate) fn came_through(
             return Ok(());
         }
     }
-    let stands = match reach_in(&rows, peer, now)? {
+    let stands = match reach_in(&rows, peer, false, now)? {
         Reach::Standing(_) => rows.link_peer(peer)?,
         _ => None,
     };
     let row = match stands {
-        Some(row) if row.person == person && row.device.is_none() && device.is_some() => {
+        Some(row) if row.person == person && device.is_some() && row.device != device => {
             LinkPeerRow { device, ..row }
         }
         Some(_) => return Ok(()),
@@ -349,9 +562,45 @@ pub(crate) fn came_through(
         },
     };
     rows.put_link_peer(&row)?;
+    if let Some(kid) = &row.device {
+        rows.drop_link_peers_by(kid, Some(peer))?;
+    }
     // Whoever else was provisional or joining is read again.
     core.link.changed(tx);
     Ok(())
+}
+
+/// Lists the installation `peer` as the one by which the device `kid` of
+/// `person`'s, which is let in, comes through the link, and says whether it is.
+/// A device has one. Another device's is not taken from it.
+pub(crate) fn comes_by(
+    core: &Core,
+    tx: &WriteTx<'_>,
+    peer: &PeerKey,
+    person: PersonId,
+    kid: Digest,
+) -> Kept<bool> {
+    let rows = core.rows_mut(tx);
+    let listed = rows.link_peer(peer)?;
+    if let Some(row) = &listed
+        && (row.person != person || row.device.is_some_and(|of| of != kid))
+    {
+        return Ok(false);
+    }
+    // One that a restore suspended stands again with its device.
+    let is_so = |row: LinkPeerRow| row.device == Some(kid) && !row.suspended;
+    if !listed.is_some_and(is_so) {
+        rows.put_link_peer(&LinkPeerRow {
+            key: *peer,
+            person,
+            device: Some(kid),
+            suspended: false,
+            at: tx.now().0,
+        })?;
+    }
+    rows.drop_link_peers_by(&kid, Some(peer))?;
+    core.link.changed(tx);
+    Ok(true)
 }
 
 /// The link's roster, for whoever answers its listener.
@@ -375,10 +624,16 @@ impl Link {
 
     /// How far each of `peers` reaches now, in one look.
     async fn reaches(&self, peers: Vec<PeerKey>) -> Result<Vec<(PeerKey, Reach)>, Refusal> {
+        let peers: Vec<_> = {
+            let mut state = self.state();
+            let expects = state.expects(self.core.store.now().0);
+            let open = |peer: PeerKey| (peer, expects || state.waits(&peer));
+            peers.into_iter().map(open).collect()
+        };
         let core = self.core.clone();
         let read = self.core.store.read(move |tx| {
             let (rows, now) = (core.rows(tx), core.store.now().0);
-            let reach = |peer: PeerKey| Ok((peer, reach_in(&rows, &peer, now)?));
+            let reach = |(peer, open)| Ok((peer, reach_in(&rows, &peer, open, now)?));
             peers.into_iter().map(reach).collect::<Kept<Vec<_>>>()
         });
         Ok(read.await?)
@@ -401,54 +656,49 @@ impl Link {
     /// Answers the link service's `admit` of a key that is not connected:
     /// yes for a peer that stands or is provisional, yes for a joining one
     /// while there is room among the keys that are joining, no for any
-    /// other. A key that was refused or is joining is kept as a request, so
-    /// that its person can still let it in. None when the home's rows could
-    /// not be read: that is no refusal, and the key asks again.
+    /// other. None when the home's rows could not be read: that is no refusal,
+    /// and the key asks again.
     pub async fn admit(&self, peer: PeerKey) -> Option<bool> {
         let reach = self.reach(&peer).await.ok()?;
         let now = self.core.store.now().0;
         let mut state = self.state();
         Some(match reach {
             Reach::Standing(_) | Reach::Provisional => true,
-            Reach::Joining => {
-                state.pends(peer, now);
-                state.joins(peer, now)
-            }
-            Reach::Refused => {
-                state.pends(peer, now);
-                false
-            }
+            Reach::Joining => state.waits(&peer) || state.joins(peer, now),
+            Reach::Refused => false,
         })
     }
 
-    /// The request a person's typed code names, among those that wait.
-    pub fn resolve(&self, typed: &str) -> Resolved {
-        let Some(code) = JoinCode::typed(typed) else {
-            return Resolved::None;
+    /// Opens a control channel that says where the home's tunnel is. It is open
+    /// for as long as what this answers is kept. The home writes its link of it,
+    /// with its own key, and tells its devices where that is another. None for a
+    /// tunnel no link leads to.
+    pub async fn channel_open(
+        &self,
+        port: NonZeroU16,
+        address: &str,
+    ) -> Result<Option<Channel>, Refusal> {
+        let home_key = self.core.vouched().await?.home_key;
+        let Some(link) = PlainLink::of(port, address, home_key) else {
+            return Ok(None);
         };
-        let now = self.core.store.now().0;
-        let mut state = self.state();
-        state
-            .pending
-            .retain(|_, asked| now.saturating_sub(asked.at) <= PENDING_MS);
-        let named = state.pending.iter().filter(|(_, asked)| asked.code == code);
-        let named: Vec<_> = named.map(|(peer, _)| *peer).collect();
-        match named[..] {
-            [] => Resolved::None,
-            [peer] => Resolved::One(peer),
-            _ => {
-                state.pending.retain(|peer, _| !named.contains(peer));
-                Resolved::Ambiguous
-            }
-        }
+        let opened = self.opens(link);
+        // One that is known already changes nothing.
+        let core = self.core.clone();
+        let told = self
+            .core
+            .store
+            .write(Lane::Control, move |tx| Ok::<_, Refusal>(core.told_in(tx)?));
+        told.await?;
+        Ok(Some(opened))
     }
 
-    /// Opens a control channel that brought `link`. It is open for as long
-    /// as what this answers is kept.
-    pub fn channel_open(&self, link: String) -> Channel {
+    fn opens(&self, link: PlainLink) -> Channel {
         let (drops, dropped) = mpsc::unbounded_channel();
         let mut state = self.state();
         let id = state.number();
+        // Wherever it leads now, this says it.
+        state.moves_to = None;
         state.channels.push(Open {
             id,
             link,
@@ -469,8 +719,8 @@ impl Link {
 
     /// The link the newest open control channel brought, or none while
     /// none is open: the link service is not connected.
-    pub fn link(&self) -> Option<String> {
-        self.state().channels.last().map(|open| open.link.clone())
+    pub fn link(&self) -> Option<PlainLink> {
+        self.core.link.link()
     }
 
     /// The path the connection of `peer` takes, as the newest open control
@@ -492,18 +742,18 @@ impl Link {
         let (over, ended) = Token::new();
         let mut state = self.state();
         if joining {
-            let seated = |held: &&Held| held.joining;
-            let all = state.sockets.values().flatten().filter(seated).count();
             let own = state.sockets.get(&peer).into_iter().flatten();
-            if own.filter(seated).count() >= MAX_JOINING_SOCKETS_EACH {
+            let own = own.filter(|held| held.seat != Seat::Own).count();
+            if own >= MAX_JOINING_SOCKETS_EACH {
                 return Err(ASKING_TOO_OFTEN);
             }
-            if all >= MAX_JOINING_SOCKETS {
+            if state.seated_as(|seat| seat == Seat::Stranger) >= MAX_JOINING_SOCKETS {
                 return Err(JOINING_FULL);
             }
         }
         let id = state.number();
-        let held = Held { id, over, joining };
+        let seat = if joining { Seat::Stranger } else { Seat::Own };
+        let held = Held { id, over, seat };
         state.sockets.entry(peer).or_default().push(held);
         Ok(Tracked {
             link: Self::new(self.core.clone()),
@@ -523,20 +773,23 @@ impl Link {
     /// more.
     ///
     /// None when the rows did not answer at all. What was read while a
-    /// device was being let in is read once more: the commit that let it in
-    /// may not have been in it, and its socket is no joining peer's by now.
+    /// device was being let in, or began to wait, is read once more: the commit
+    /// that let it in may not have been in it, and its socket has another seat
+    /// by now.
     async fn read_again(&self, peers: Vec<PeerKey>) -> Option<Vec<(PeerKey, Reach)>> {
         loop {
-            let let_in = self.state().let_in;
+            let seated = self.state().seated;
             let reaches = self.reaches(peers.clone()).await.ok()?;
             let mut state = self.state();
-            if state.let_in != let_in {
+            if state.seated != seated {
                 continue;
             }
             for (peer, reach) in &reaches {
                 match reach {
                     Reach::Refused => state.lets_go(*peer),
-                    Reach::Joining => state.narrows(*peer),
+                    Reach::Joining => {
+                        state.ends(|by, held| by == *peer && held.seat == Seat::Own);
+                    }
                     Reach::Standing(_) => {
                         state.joining.remove(peer);
                     }
@@ -545,6 +798,108 @@ impl Link {
             }
             return Some(reaches);
         }
+    }
+}
+
+/// What an operator's asking for a computer of somebody's came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Knock {
+    /// It may knock until then, by this link, where there is one. It is of whoever
+    /// is called so, or whose account this is.
+    Expected {
+        whose: String,
+        link: Option<PlainLink>,
+        /// The same as it is handed out.
+        page: Option<String>,
+        until: u64,
+    },
+    /// Nobody was named, and these are here.
+    Whose(Vec<String>),
+}
+
+/// How many of the computers that are let in have the home's new link, get it
+/// when they next come by another address of the home's, and need it by hand.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Moved {
+    pub told: usize,
+    pub later: usize,
+    pub by_hand: usize,
+}
+
+/// What an operator is told who somebody is: the name their account holds, or the
+/// account.
+fn called(rows: &Rows<'_, '_>, person: &PersonRow) -> Kept<String> {
+    let name = rows.name(person.id)?;
+    Ok(name.map_or_else(|| person.account.clone(), |name| name.to_string()))
+}
+
+impl Link {
+    /// Has a computer knock for a while that is of whoever is `named`, by their
+    /// name or their account, or of the one person who is here. It lets nobody in
+    /// (`door::expect`).
+    pub async fn expect(&self, named: Option<String>) -> Result<Knock, Refusal> {
+        let core = self.core.clone();
+        let expected = self.core.store.write(Lane::Normal, move |tx| {
+            let rows = core.rows(tx);
+            let mut here = Vec::new();
+            for person in everyone(&rows)? {
+                if person.admitted {
+                    here.push((called(&rows, &person)?, person.account));
+                }
+            }
+            let of = match &named {
+                Some(named) => here.iter().find(|(whose, of)| [whose, of].contains(&named)),
+                None => here.first().filter(|_| here.len() == 1),
+            };
+            let Some((whose, account)) = of.cloned() else {
+                let whose = here.into_iter().map(|(whose, _)| whose).collect();
+                return Ok(Knock::Whose(whose));
+            };
+            let (_, expected) = door::expect(&core, tx, &account, (By::Server, true))?;
+            Ok::<_, Refusal>(Knock::Expected {
+                whose,
+                link: core.told_in(tx)?.link,
+                page: core.links(&core.rows(tx), None)?.app,
+                until: expected.map_or(0, |expected| expected.until),
+            })
+        });
+        expected.await
+    }
+
+    /// Tells the home's devices that its tunnel is about to be at `address`, before
+    /// the one there is ends, and says how many heard it. None where there is no
+    /// link yet, or none leads there.
+    pub async fn moves(&self, address: &str) -> Result<Option<Moved>, Refusal> {
+        let core = self.core.clone();
+        let address = address.to_owned();
+        let moved = self.core.store.write(Lane::Control, move |tx| {
+            let now = core.told_in(tx)?.link;
+            let Some(link) = now.and_then(|link| link.moved(&address)) else {
+                return Ok(None);
+            };
+            core.link.state().moves_to = Some(link);
+            let told = core.told_in(tx)?;
+            let (rows, mut moved) = (core.rows(tx), Moved::default());
+            for person in everyone(&rows)?.iter().filter(|person| person.admitted) {
+                for device in rows.devices_of(person.id)? {
+                    let of = match device.state {
+                        DeviceState::Admitted if core.connections.has(&device.kid) => {
+                            &mut moved.told
+                        }
+                        DeviceState::Admitted if !told.addresses.is_empty() => &mut moved.later,
+                        DeviceState::Admitted => &mut moved.by_hand,
+                        DeviceState::Waiting | DeviceState::Removed => continue,
+                    };
+                    *of += 1;
+                }
+            }
+            Ok::<_, Refusal>(Some(moved))
+        });
+        let moved = moved.await;
+        if moved.is_err() {
+            self.state().moves_to = None;
+        }
+        moved
     }
 }
 
@@ -617,10 +972,11 @@ impl Channel {
         // Rows that did not answer leave everyone as they were: the next
         // report reads them again.
         let reaches = self.link.read_again(named).await.unwrap_or_default();
-        let joining = reaches.iter().filter(|(_, reach)| *reach == Reach::Joining);
-        let joining: Vec<_> = joining.map(|(peer, _)| *peer).collect();
         let now = self.link.core.store.now().0;
         let mut state = self.link.state();
+        let joining = reaches.iter().filter(|(_, reach)| *reach == Reach::Joining);
+        let joining = joining.map(|(peer, _)| *peer);
+        let joining: Vec<_> = joining.filter(|peer| !state.waits(peer)).collect();
         for peer in state.stayed(&joining, now) {
             state.lets_go(peer);
         }
@@ -710,13 +1066,55 @@ impl Tracked {
     /// is a joining peer's no more, and its key gives back its place among
     /// the keys that are joining.
     pub fn let_in(&self) {
+        self.seats(&mut self.link.state(), Seat::Own);
+    }
+
+    /// The device that said hello over this socket waits for its person: it
+    /// gives back the places it had among strangers, and has one of that
+    /// person's own, if there is one free or it is out. It waits in one place, on
+    /// the socket it opened last: every other it waited on, by whichever
+    /// installation, ends. That may be this one, where its account took longer to
+    /// be read.
+    pub fn waits(&self, waits: &Waits) -> Result<(), Refusal> {
         let mut state = self.link.state();
+        let held = state.sockets.get(&self.peer).into_iter().flatten();
+        let held = held.filter(|held| held.id == self.id);
+        let (of, device, is_out) = (waits.person, waits.kid, waits.is_out);
+        let seat = Seat::Waits { of, device, is_out };
+        // One whose peer stands waits on a socket of its own.
+        if held
+            .map(|held| held.seat)
+            .all(|had| had == Seat::Own || had == seat)
+        {
+            return Ok(());
+        }
+        let others = state.seated_as(|seat| match seat {
+            Seat::Waits {
+                of: whose,
+                device: other,
+                is_out: false,
+            } => whose == of && other != device,
+            _ => false,
+        });
+        if !is_out && others >= MAX_WAITING_EACH {
+            return Err(WAITING_FULL);
+        }
+        self.seats(&mut state, seat);
+        let is_its =
+            |held: &Held| matches!(held.seat, Seat::Waits { device: its, .. } if its == device);
+        let held = state.sockets.values().flatten();
+        let last = held.filter(|held| is_its(held)).map(|held| held.id).max();
+        state.ends(|_, held| is_its(held) && Some(held.id) != last);
+        Ok(())
+    }
+
+    fn seats(&self, state: &mut State, seat: Seat) {
         let held = state.sockets.get_mut(&self.peer).into_iter().flatten();
         for held in held.filter(|held| held.id == self.id) {
-            held.joining = false;
+            held.seat = seat;
         }
         state.joining.remove(&self.peer);
-        state.let_in += 1;
+        state.seated += 1;
     }
 }
 

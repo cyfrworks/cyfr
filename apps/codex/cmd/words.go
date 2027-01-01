@@ -3,7 +3,12 @@
 
 package cmd
 
-import "github.com/spf13/cobra"
+import (
+	"strconv"
+	"strings"
+
+	"github.com/spf13/cobra"
+)
 
 // What the commands say of themselves, `--help`'s long text.
 var (
@@ -11,7 +16,7 @@ var (
 
 	upLong = `Start CYFR from its folder, ~/cyfr or the absolute path CYFR_FOLDER names, as .env there says it is reached. Where that folder holds no CYFR yet, cyfr up sets one up first.
 
-THE FIRST RUN lays down this cyfr's release: docker-compose.yml with every image by its digest, Caddyfile, the seccomp profiles CYFR's services run under and .env.example, all verified. It writes .env, with the keys CYFR and its services know each other by, the id that names this CYFR for good and its tunnel key. It asks nothing of how CYFR is reached: from this computer alone. It pulls the images (--no-pull leaves that to the start), and then CYFR makes the link that sets up its first person, which is printed once CYFR runs. The link is told that once and kept nowhere; 'cyfr setup-link' makes another. It opens in a browser on this computer, and where you are here over SSH it comes with the ssh command that brings it to yours.
+THE FIRST RUN lays down this cyfr's release: docker-compose.yml with every image by its digest, Caddyfile, the seccomp profiles CYFR's services run under and .env.example, all verified. It writes .env, with the keys CYFR and its services know each other by, the id that names this CYFR for good and its tunnel key. At a terminal it then asks how you want to reach this CYFR from other devices: with the CYFR app by a private link, which is Enter, the same and in a browser with Tailscale, at your domain or through your own proxy, or not at all. With no terminal it asks nothing, and CYFR is reached from this computer alone. It is asked until CYFR has started once, where no way is on, and 'cyfr access' asks it again any time. It pulls the images (--no-pull leaves that to the start), and then CYFR makes the link that sets up its first person, which is printed once CYFR runs. The link is told that once and kept nowhere; 'cyfr setup-link' makes another. It opens in a browser on this computer, and where you are here over SSH it comes with the ssh command that brings it to yours. With the private link on it comes for the CYFR app as well, on any computer: that one is good for an hour.
 
 One computer holds one CYFR: where Docker holds another's, the first run is refused before it writes anything, naming its folder. The first run also names the folder's stack in Docker (COMPOSE_PROJECT_NAME in .env). A folder that is moved keeps that name and its stack: stop CYFR, move the folder, run cyfr up in its new place and say yes to its question whether CYFR was moved there. One that is a copy is refused by every command that would touch the stack, naming the folder the stack is of. A stack that nothing says the folder of is touched by none, and the refusal says how you tell it that it is this folder's. On Ubuntu 26.04 it offers to install Docker where it is missing, and loads the AppArmor profile Locus runs under, both through one sudo.
 
@@ -19,7 +24,7 @@ EACH START writes what CYFR is started with, from .env: its description (data/ho
 
 What runs is cyfrd, which is CYFR; teller, which alone reads its keys; locus and locus-guard, where reagents, builds and programs run; link while the link is on; and caddy for a domain or tailscale for a tailnet address. The three folders under data/ belong to those programs' own users.
 
-It takes the stack's lock, finishes a change an interrupted command left, and pulls the images this machine lacks. It is done once CYFR says it is open. With CYFR's link on ('cyfr access link'), it then looks for it a few seconds and prints it; one that takes longer connects by itself. A start on a damaged database ends as soon as CYFR has said so again and again, naming the snapshots there are to put back. --force first lays docker-compose.yml, Caddyfile and the seccomp profiles down again from this cyfr's release, and is refused for a CYFR whose database another schema built.
+It takes the stack's lock, finishes a change an interrupted command left, and pulls the images this machine lacks. It is done once CYFR says it is open. With CYFR's private link on ('cyfr access link'), it then looks for it a few seconds, and up to a minute at the first start, and prints it; one that takes longer connects by itself. A start on a damaged database ends as soon as CYFR has said so again and again, naming the snapshots there are to put back. --force first lays docker-compose.yml, Caddyfile and the seccomp profiles down again from this cyfr's release, and is refused for a CYFR whose database another schema built.
 
 Exit status 3: CYFR started, but on this machine only, because the tailnet machine is not ready to serve it; the message says what to do. Exit status 4: CYFR runs, but its Locus did not come up as a whole, so nothing, or not everything, can run in it; the message says which, and why.`
 
@@ -33,7 +38,7 @@ A running CYFR is stopped for the snapshot and started again afterwards, also wh
 
 The restore first copies the snapshot into .cyfr/ in CYFR's folder, which needs as much room again, and removes the copy when it ends. It checks the copy, and puts back nothing else: that it is whole, that its database is one, that its keys are beside it, that the folders programs keep are the ones its record has, and that its .env names the same CYFR. CYFR's folder is to end with the snapshot's configuration and no other, so where it holds a Caddyfile, a .env.locus or an override and the snapshot has none, the restore is refused until you have moved that file. At a terminal it then asks for the name of CYFR's folder. It stops CYFR, and bars it from starting (CYFR_RESTORE_INCOMPLETE, in .cyfr/restore.env and in .env) before the first part lands. It puts back the release's files, Caddyfile, .env.locus and the override with the permissions they had, the file of certificates its .env names in CYFR's folder, data/home, data/teller, the folders programs keep and the link's relay region, each whole, through the snapshot's own images, which it pulls where they are missing. Then the restore is declared to CYFR (cyfrd admin restore-declare), the bar is taken away, and CYFR starts (--no-start leaves it stopped).
 
-What is put back is this folder's stack: it keeps its own name in Docker (COMPOSE_PROJECT_NAME), and never takes the snapshot's, which is that of the folder the snapshot was taken of. A folder that holds no CYFR, or that has lost its .env, takes a snapshot too. The first is refused where this computer has a CYFR in another folder.
+What is put back is this folder's stack: it keeps its own name in Docker (COMPOSE_PROJECT_NAME), and never takes the snapshot's, which is that of the folder the snapshot was taken of. CYFR's private link stays the one it has now, where 'cyfr access link rotate' changed it since the snapshot. A folder that holds no CYFR, or that has lost its .env, takes a snapshot too. The first is refused where this computer has a CYFR in another folder. The CYFR a snapshot is of must not run anywhere else once it is put back: both would be one CYFR, with one link.
 
 A DAMAGED DATABASE is restored over too. It cannot say whether another server has it open, so the restore asks whether to go on without that, or takes --force for the answer; one that another process on this machine has is refused all the same. The damaged files are moved to data/home.damaged-<UTC timestamp>, and never deleted. A database that cannot be checked for any other reason is left as it is, and the restore is refused.
 
@@ -81,7 +86,7 @@ func proxyTrustLimit(publish string) string {
 // setupLinkLong is what `cyfr setup-link` says of itself.
 const setupLinkLong = `Make a new setup link for the CYFR in CYFR's folder, ~/cyfr or the absolute path CYFR_FOLDER names, and print it once.
 
-Whoever opens it signs in with their account and administers this CYFR; where nobody is set up yet, they are its first person. So it is also the way back in for an operator whose people have no administrator left. The link before it opens nothing any more. It is told to nobody but whoever runs this command, and is written nowhere.
+Whoever opens it signs in with their account and administers this CYFR; where nobody is set up yet, they are its first person. So it is also the way back in for an operator whose people have no administrator left. With CYFR's private link on it comes for the CYFR app too, which opens it from anywhere: so it is good there for an hour, and on this computer until it is used. The link before it opens nothing any more. It is told to nobody but whoever runs this command, and is written nowhere.
 
 CYFR makes one only while nobody serves it (cyfrd admin setup-link), so a running CYFR is stopped for some seconds and started again: at a terminal it asks first, and --yes does not ask.`
 
@@ -93,21 +98,56 @@ const (
   cyfr up --force`
 )
 
-// What `cyfr access link` says of its show and its rotate.
+// What `cyfr access link` says of its show, its rotate and its relay.
 const (
 	linkShowHow = `  show    prints the link, with its QR code at a terminal; cyfr setup-link makes the link that sets up a first person
 `
-	linkRotateHow = `  rotate  gives CYFR a new tunnel key (CYFR_LINK_KEY and CYFR_LINK_PUBLIC): its link changes, so every installation that reaches it by its link must be given the new link, and by it is a new installation, which somebody in CYFR has to let in again before it opens; the addresses a browser opens it at stay, on this computer and elsewhere, and so do the sign-ins there; a running CYFR (cyfrd) starts again with it
+	linkRotateHow = `  rotate  gives CYFR a new tunnel key (CYFR_LINK_KEY), and with it a new link: the old one leads nowhere any more. Every computer that is let in stays let in, and those that are connected are told the new link before the old one ends; it says how many that is, and how many need it by hand. It is what helps where a snapshot or .env of this CYFR is in somebody else's hands: the link they have from it leads here no more. The addresses a browser opens CYFR at stay, on this computer and elsewhere, and so do the sign-ins there; a running CYFR (cyfrd) starts again with it
+`
+	linkExpectHow = `  expect [name]  has a computer of somebody who is in this CYFR ask to be let in by the link, for ten minutes, and prints the link: for whoever has no computer yet that is let in, and so cannot open it themselves. Nobody is let in by this: only they can do that, on the new computer, with their passkey. Without a name it is of the one person there is
+`
+	linkRelayHow = `  relay <relay>  has the link go through a relay of your own, 'cyfr access link relay relay.example.com', and nobody else's: one that runs Tailscale's derper, with a certificate that computers trust (CYFR_LINK_RELAY). Of one whose name leads into your own network alone the link gives the address too, as derp.lan@10.0.0.5, and the CYFR app reaches it in that network alone. 'cyfr access link relay tailscale' takes Tailscale's again. The link names its relay, so it changes, and the computers that are let in are told as by rotate
 `
 )
 
-// linkTakers are who is given a new link.
-const linkTakers = "every installation that reaches it by its link"
+// toldOfNew is how the computers that are let in come by a new link.
+const toldOfNew = "Every computer that is let in stays let in. Those that are connected are told the new link first; one that is off needs another address of CYFR's, or the new link by hand."
 
 // rotateShown is what a new tunnel key changes and leaves, private among it,
-// the address on this computer. The key an installation is on the device list
-// by is of the address its link names, so by a new link it has another, which
-// is on no list yet.
+// the address on this computer.
 func rotateShown(private string) string {
-	return "This gives CYFR a new tunnel key, and with it a new link, so " + linkTakers + " must be given the new link. By it each is a new installation to CYFR, which somebody there has to let in again before it opens. The addresses a browser opens CYFR at stay as they are, " + private + " on this computer among them."
+	return "This gives CYFR a new tunnel key, and with it a new link: the old one leads nowhere any more. " + toldOfNew + " The addresses a browser opens CYFR at stay as they are, " + private + " on this computer among them."
+}
+
+// linkTold is how many of the computers that are let in have the new link, get
+// it later and need it by hand, as the home counts them (cyfrd admin
+// link-moves).
+type linkTold struct {
+	Told   int `json:"told"`
+	Later  int `json:"later"`
+	ByHand int `json:"by_hand"`
+}
+
+// says is that in words, at is where a browser opens CYFR, "" where none does.
+func (t linkTold) says(at string) string {
+	computers := func(n int, one, more string) string {
+		if n == 1 {
+			return "1 computer " + one
+		}
+		return strconv.Itoa(n) + " computers " + more
+	}
+	var lines []string
+	if t.Told > 0 {
+		lines = append(lines, computers(t.Told, "has the new link.", "have the new link."))
+	}
+	if t.Later > 0 {
+		lines = append(lines, computers(t.Later, "was off and gets it when it next comes by ", "were off and get it when they next come by ")+at+".")
+	}
+	if t.ByHand > 0 {
+		lines = append(lines, computers(t.ByHand, "was off and has no other way to CYFR: open the new link in the CYFR app there.", "were off and have no other way to CYFR: open the new link in the CYFR app on each."))
+	}
+	if len(lines) == 0 {
+		return "No computer is let in yet that would need it."
+	}
+	return strings.Join(lines, "\n")
 }

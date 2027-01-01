@@ -134,8 +134,7 @@ async fn each_connection_is_sealed_with_the_listener_that_took_it() {
             "loopback": { "bind": "127.0.0.1:0", "hosts": ["localhost"] },
             "proxy": { "bind": "127.0.0.1:0", "hosts": ["home.example"] },
             "tunnel": {
-                "socket": place.at("cyfrd.sock"), "hosts": ["home.link.example"],
-                "secret": "0a".repeat(32),
+                "socket": place.at("cyfrd.sock"), "secret": "0a".repeat(32),
             },
             "home": { "fd": given.as_raw_fd(), "hosts": ["home-01.example"] },
         },
@@ -434,7 +433,7 @@ async fn a_place_that_is_taken_is_tried_again_and_one_that_is_no_socket_is_not()
     let bound = binds(json!({ "loopback": { "bind": at, "hosts": ["localhost"] } })).await;
     assert!(matches!(bound, Err(Stop::Unavailable(_))), "{bound:?}");
     let tunnel = json!({ "tunnel": {
-        "socket": place.at("a.sock"), "hosts": ["localhost"], "secret": "0a".repeat(32),
+        "socket": place.at("a.sock"), "secret": "0a".repeat(32),
     } });
     std::fs::write(place.at("a.sock"), "somebody's").unwrap();
     let bound = binds(tunnel.clone()).await;

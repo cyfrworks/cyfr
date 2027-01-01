@@ -77,6 +77,8 @@ mod grants_of;
 mod heard;
 #[path = "home/kept.rs"]
 mod kept;
+#[path = "home/letting.rs"]
+mod letting;
 #[path = "home/names.rs"]
 mod names;
 #[path = "home/older.rs"]
@@ -85,6 +87,8 @@ mod older;
 mod places;
 #[path = "home/rates.rs"]
 mod rates;
+#[path = "home/reached.rs"]
+mod reached;
 #[path = "home/removal.rs"]
 mod removal;
 #[path = "home/restore.rs"]

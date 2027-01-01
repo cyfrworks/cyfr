@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-package dial
+package link
 
 import (
 	"net/netip"
@@ -139,11 +139,12 @@ var (
 	sixToFour = netip.MustParsePrefix("2002::/16")
 )
 
-// mayLead is whether a link may lead to at, which it names itself: to a public
+// MayLead is whether a link may lead to at, which it names itself: to a public
 // address, or to a private one, as a link does whose CYFR has a relay of its
-// own. One for documentation may be named as well: nothing is there, and the links
+// own. Both ends go by it: the app goes to no other, and no CYFR has its relay
+// at one. One for documentation may be named as well: nothing is there, and the links
 // of contracts/vectors/link.json name such.
-func mayLead(at netip.Addr) bool {
+func MayLead(at netip.Addr) bool {
 	what := judge(at)
 	return at.Zone() == "" && (what == public || what == private || what == documentation)
 }
@@ -158,10 +159,17 @@ var standIns = []netip.Prefix{
 	netip.MustParsePrefix("2001:2::/48"),
 }
 
-// mayName is whether a name may lead to at: to a public address, or to a
+// MayName is whether a name may lead to at: to a public address, or to a
 // stand-in for one. Whoever answers names here carries the traffic too, and the
 // relay there has to show the name's certificate all the same.
-func mayName(at netip.Addr) bool {
+func MayName(at netip.Addr) bool {
 	standsIn := slices.ContainsFunc(standIns, func(of netip.Prefix) bool { return of.Contains(at) })
-	return standsIn || mayLead(at) && judge(at) != private
+	return standsIn || MayLead(at) && judge(at) != private
 }
+
+// IsPrivate is whether at is in a network of somebody's own, where a link has to
+// name it: no name that leads there is followed.
+func IsPrivate(at netip.Addr) bool { return at.IsValid() && judge(at) == private }
+
+// IsPublic is whether at is reached from anywhere.
+func IsPublic(at netip.Addr) bool { return at.IsValid() && judge(at) == public }

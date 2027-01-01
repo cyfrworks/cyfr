@@ -23,7 +23,7 @@ const (
 // (repotest.Stack), with the keys a first run mints.
 func shippedEnv(t testing.TB) []byte {
 	t.Helper()
-	env := string(withLink(repotest.File(t, ".env.example")))
+	env := string((repotest.File(t, ".env.example")))
 	for name, value := range map[string]string{
 		InstanceVar: testInstance, "CYFR_LINK_SECRET": testSecret,
 		runtimeVar: testRoot,

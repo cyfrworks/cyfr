@@ -549,10 +549,10 @@ func TestRealComposeNoEnvSecretLeavesTheEngine(t *testing.T) {
 
 // unplanted are the settings of .env.example, beside those the boot reads,
 // that hold no secret by design: the tunnel key's public half, and what is
-// said as it is where it is a path, a port or the name Docker shows of the
+// said as it is where it is a path, a port, a relay or the name Docker shows of the
 // stack (plainSettings), and refused where it is none (refusedSettings, and "a
 // .env that says no project").
-var unplanted = []string{link.PublicVar, HTTPPortVar, HTTPSPortVar, RootsVar, ProjectVar}
+var unplanted = []string{link.RelayVar, HTTPPortVar, HTTPSPortVar, RootsVar, ProjectVar}
 
 // leastPlanted is how many settings of .env.example a secret is planted in, at
 // the least.
@@ -564,6 +564,7 @@ const leastPlanted = 15
 func refusedSettings(text string) map[string]string {
 	return map[string]string{
 		"a port that is none":            HTTPPortVar + "=" + text + "\n",
+		"a relay that is none":           "CYFR_LINK=on\n" + link.RelayVar + "=" + text + "\n",
 		"certificates that are no file":  RootsVar + "=" + text + "\n",
 		"a range of private hosts":       privateVar + "=" + text + "/8\n",
 		"a link's secret that is no key": "CYFR_LINK=on\n" + link.SecretVar + "=" + text + "\n",

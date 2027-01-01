@@ -29,9 +29,10 @@ use hyper::client::conn::http2;
 use hyper::rt::{Executor, Read as _, Write as _};
 use hyper::upgrade::Upgraded;
 use hyper::{Method, Request, StatusCode, Uri};
-use prism_host::by_link::{ByLink, NoLink, Unled};
+use prism_host::by_link::{ByLink, TunnelKey, Unled};
 use prism_host::prima::identity::grammar::Home;
 use prism_host::prima::json::{self, object};
+use prism_host::prima::link::{PeerKey, PlainLink};
 use prism_host::prima::task::BoxFuture;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, ReadBuf, join};
 use tokio::process::{Child, Command};
@@ -151,25 +152,25 @@ async fn line(pipe: &mut Stream) -> io::Result<Vec<u8>> {
     Err(io::ErrorKind::InvalidData.into())
 }
 
-/// Where the program says that the link leads, or why nowhere.
-fn read(line: &[u8]) -> Result<Home, Unled> {
+/// By which key the program says that `link` is gone by, or why it is by none.
+fn read(line: &[u8], link: &PlainLink) -> Result<PeerKey, Unled> {
     let said = json::read(line).map_err(|_| Unled::NotStarted)?;
     let text = |name: &str| said.get(name).and_then(json::Value::as_text);
-    match (text("home"), text("refused")) {
-        (Some(home), None) => Home::parse(home).ok_or(Unled::NotStarted),
-        (None, Some("newer")) => Err(Unled::No(NoLink::Newer)),
-        (None, Some("link")) => Err(Unled::No(NoLink::Broken)),
-        (None, Some("relay")) => Err(Unled::Relay),
+    match (text("home"), text("own"), text("refused")) {
+        // It goes where the link leads, and nowhere else.
+        (Some(home), Some(own), None) if home == link.home() => {
+            PeerKey::parse(own).ok_or(Unled::NotStarted)
+        }
+        (None, None, Some("newer")) => Err(Unled::Newer),
+        (None, None, Some("link")) => Err(Unled::Broken),
+        (None, None, Some("relay")) => Err(Unled::Relay),
         _ => Err(Unled::NotStarted),
     }
 }
 
-/// Tells the program the link and the key, and hears where that leads.
-async fn told(pipe: &mut Stream, by: &ByLink) -> Result<Home, Unled> {
-    let says = object([
-        ("key", by.key.hex().into()),
-        ("link", by.link.as_str().into()),
-    ]);
+/// Tells the program the link and the key, and hears the public half of that.
+async fn told(pipe: &mut Stream, link: &PlainLink, key: &TunnelKey) -> Result<PeerKey, Unled> {
+    let says = object([("key", key.hex().into()), ("link", link.as_str().into())]);
     let says = Zeroizing::new(json::write(&says) + "\n");
     let asks = async {
         pipe.write_all(says.as_bytes()).await?;
@@ -177,20 +178,24 @@ async fn told(pipe: &mut Stream, by: &ByLink) -> Result<Home, Unled> {
         line(pipe).await
     };
     match timeout(SAID_WITHIN, asks).await {
-        Ok(Ok(line)) => read(&line),
+        Ok(Ok(line)) => read(&line, link),
         Ok(Err(_)) | Err(_) => Err(Unled::NotStarted),
     }
 }
 
-/// Starts one for `by`, and hears where that leads. Where it leads nowhere,
-/// it has ended.
-async fn begins(starts: &dyn Starts, by: &ByLink) -> Result<(Running, Home), Unled> {
+/// Starts one for `link` by `key`, and hears the public half of that. Where it
+/// goes nowhere by them, it has ended.
+async fn begins(
+    starts: &dyn Starts,
+    link: &PlainLink,
+    key: &TunnelKey,
+) -> Result<(Running, PeerKey), Unled> {
     let mut running = starts.starts().map_err(|why| {
         eprintln!("cyfr-dial could not be started: {why}");
         Unled::NotStarted
     })?;
-    match told(&mut running.pipe, by).await {
-        Ok(home) => Ok((running, home)),
+    match told(&mut running.pipe, link, key).await {
+        Ok(own) => Ok((running, own)),
         Err(why) => {
             drop(running.pipe);
             running.ends.await;
@@ -199,12 +204,16 @@ async fn begins(starts: &dyn Starts, by: &ByLink) -> Result<(Running, Home), Unl
     }
 }
 
-/// Where the link leads, by a program that goes nowhere and ends.
-pub(crate) async fn leads(starts: &dyn Starts, by: &ByLink) -> Result<Home, Unled> {
-    let (running, home) = begins(starts, by).await?;
+/// By which key the link is gone by, by a program that goes nowhere and ends.
+pub(crate) async fn leads(
+    starts: &dyn Starts,
+    link: &PlainLink,
+    key: &TunnelKey,
+) -> Result<PeerKey, Unled> {
+    let (running, own) = begins(starts, link, key).await?;
     drop(running.pipe);
     running.ends.await;
-    Ok(home)
+    Ok(own)
 }
 
 /// Runs what a connection of HTTP/2 has to have run beside it.
@@ -258,7 +267,6 @@ struct Standing {
 /// The way to one home by its link.
 pub(crate) struct Dialer {
     starts: Arc<dyn Starts>,
-    home: Home,
     /// The host and the port that a connection is asked for to.
     at: Uri,
     pub(crate) by: ByLink,
@@ -280,7 +288,6 @@ impl Dialer {
         Some(Self {
             starts,
             at: format!("{}:{port}", home.host()).parse().ok()?,
-            home: home.clone(),
             by,
             turn,
             runtime,
@@ -296,12 +303,12 @@ impl Dialer {
         }
         *standing = None;
         let turn = self.turn.clone().lock_owned().await;
-        let begun = begins(&*self.starts, &self.by).await;
-        let (running, home) = begun.map_err(|_| Unmet::Silent)?;
+        let begun = begins(&*self.starts, &self.by.link, &self.by.key).await;
+        let (running, own) = begun.map_err(|_| Unmet::Silent)?;
         let Running { pipe, ends } = running;
-        // The key and the link led elsewhere than they did before: nobody is
-        // met there.
-        let speaks = if home == self.home {
+        // The key has another half than it had before: whatever this is, the
+        // home would see somebody else come.
+        let speaks = if own == self.by.own {
             // One that hangs is ended as one that is gone is missed.
             let speaks = http2::Builder::new(Runs(self.runtime.clone()))
                 .timer(Clock)

@@ -266,6 +266,10 @@ class App(unittest.TestCase):
             "- **Fedora 40 or later, on an Arm processor:** not in this release. Not linux-arm64 yet.",
         ])
         self.assertTrue(said.endswith("\n\nAnywhere else, open your CYFR in a browser. It needs no app.\n"))
+        self.assertIn("\n\nA few computers with Windows 10 need Microsoft Edge WebView2 first.", said)
+        (self.app_folder / "CYFR-1.2.3-windows-x64.exe").rename(self.folder / "left out")
+        self.assertNotIn("WebView2", self.passes("note", self.app_folder, FOR_RELEASE="true"))
+        (self.folder / "left out").rename(self.app_folder / "CYFR-1.2.3-windows-x64.exe")
         oldest = json.loads((ROOT / "apps/prism/shell/tauri.conf.json").read_text())["bundle"]["macOS"]["minimumSystemVersion"]
         self.assertIn(f"macOS {oldest.removesuffix('.0')} or later", said)
         self.assertNotIn("app.tar.gz", said)

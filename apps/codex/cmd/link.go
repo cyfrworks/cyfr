@@ -5,13 +5,20 @@ package cmd
 
 import (
 	"bufio"
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -20,34 +27,59 @@ import (
 	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/qr"
 	"github.com/spf13/cobra"
+	"github.com/tailscale/tailcat"
 	"golang.org/x/term"
+	"tailscale.com/tailcfg"
 )
 
 var accessLinkCmd = &cobra.Command{
-	Use:         "link <on|off|show|rotate>",
+	Use:         "link <on|off|show|rotate|relay <relay>|expect [name]>",
 	Annotations: map[string]string{startsAnnotation: "yes"},
-	Short:       "Turn on or off CYFR's link, the way in through a relay, print it, or give it a new one",
-	Long: `The link is a way in to CYFR from any network, through a relay, with no browser address: cyfr://link/1/<port>/<address>. No browser opens it, and no release ships a program that does: 'cyfr access browser' gives CYFR an address that a browser on another device opens. So it is off until you turn it on. While it is on, the link service asks tailcat.dev for Tailscale's relays and keeps a connection to one of them. Only the installations on CYFR's device list get through; while no one is set up on it, an installation reaches its setup page alone.
+	Short:       "Turn on or off CYFR's private link, by which the CYFR app reaches it, print it, give it a new one or another relay, or expect somebody's computer by it",
+	Long: `The private link is how the CYFR app reaches CYFR from any network, through a relay, with no browser address: cyfr://link/1/<port>/<address>/<CYFR's key>. No browser opens it: 'cyfr access browser' gives CYFR an address that a browser on another device opens. It is what the first 'cyfr up' offers at a terminal, and off until you choose it. While it is on, the link service asks tailcat.dev for Tailscale's relays and keeps a connection to one of them, or to a relay of your own ('relay') and asks nobody. The relay sees who connects, from where and how much, never what; Tailscale promises neither the speed of theirs nor that they stay. Only computers that are let in get through. One that is invited or expected can ask to be let in and no more; while no one is set up on CYFR, a computer reaches its setup page alone.
 
   on      turns the link on (CYFR_LINK=on in .env): the link service starts beside cyfr, and once it serves, the link is printed, with its QR code at a terminal
   off     turns it off (CYFR_LINK leaves .env) and stops the link service: nothing reaches this CYFR through its link any more
-` + linkShowHow + linkRotateHow + `
-on, off and rotate show the change first and make it once confirmed, or with --yes; with no terminal to confirm on and no --yes they show it and change nothing. on and off change .env and restart what was running as 'cyfr access browser' does, and 'cyfr access --resume' finishes a change an interruption left. The link service keeps the relay region it first chose in a volume of its own, so the link stays the same across its restarts. show exits 1 when the link is off or not ready yet.`,
+` + linkShowHow + linkRotateHow + linkRelayHow + linkExpectHow + `
+on, off, rotate and relay show the change first and make it once confirmed, or with --yes; with no terminal to confirm on and no --yes they show it and change nothing. on and off change .env and restart what was running as 'cyfr access browser' does, and 'cyfr access --resume' finishes a change an interruption left. The link service keeps the relay region it first chose in a volume of its own, so the link stays the same across its restarts. show exits 1 when the link is off or not ready yet.`,
 	Example: `  cyfr access link show
   cyfr access link off
-  cyfr access link rotate --yes`,
+  cyfr access link rotate --yes
+  cyfr access link relay relay.example.com
+  cyfr access link expect alice`,
 	// The word is refused before CYFR's folder is looked for (enterFolder):
 	// cobra checks Args first.
 	Args: func(cmd *cobra.Command, args []string) error {
-		return oneWord("cyfr access link", []string{access.LinkOn, access.LinkOff, "show", "rotate"}, args)
+		words := []string{access.LinkOn, access.LinkOff, "show", "rotate", linkRelay, linkExpect}
+		if len(args) > 0 && args[0] == linkRelay {
+			if len(args) != 2 {
+				return errors.New("cyfr access link relay takes one relay: the name of your own, such as relay.example.com, or " + relayOfTailscale + " for Tailscale's")
+			}
+			return nil
+		}
+		if len(args) == 2 && args[0] == linkExpect {
+			args = args[:1]
+		}
+		return oneWord("cyfr access link", words, args)
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 		if ctx == nil {
 			ctx = context.Background()
 		}
+		if args[0] == linkExpect {
+			named := ""
+			if len(args) == 2 {
+				named = args[1]
+			}
+			return runLinkExpect(ctx, named, cmd.OutOrStdout())
+		}
 		yes, _ := cmd.Flags().GetBool("yes")
-		return runLink(ctx, args[0], yes, continued(cmd, args).typed(), cmd.OutOrStdout())
+		again := continued(cmd, args).typed()
+		if args[0] == linkRelay {
+			return runLinkRelay(ctx, args[1], yes, again, cmd.OutOrStdout())
+		}
+		return runLink(ctx, args[0], yes, again, cmd.OutOrStdout())
 	},
 }
 
@@ -133,34 +165,50 @@ func linkSwitched(ctx context.Context, out io.Writer) func(stackEngine, accessCh
 		if done {
 			sayDone(ctx, e, c, out)
 		}
-		head := c.p.New
-		switch {
-		case !head.Link():
-			fmt.Fprintln(out, "Nothing reaches this CYFR through its link any more.")
-		case !stackRuns(ctx, e, endpointService):
-			fmt.Fprintln(out, "CYFR is not running; `cyfr up` starts it and prints the link.")
-		default:
-			l, err := readyLink(ctx, e, head, linkWait, out)
-			sayLink(out, l, err)
-		}
+		linkTurned(ctx, e, c.p.New, out)
 	}
+}
+
+// linkTurned says what a change that turned the private link of the CYFR at
+// head on or off comes to.
+func linkTurned(ctx context.Context, e stackEngine, head access.Head, out io.Writer) {
+	switch {
+	case !head.Link():
+		fmt.Fprintln(out, "Nothing reaches this CYFR through its private link any more.")
+	case !stackRuns(ctx, e, endpointService):
+		fmt.Fprintln(out, "CYFR is not running; `cyfr up` starts it and prints the link.")
+	default:
+		l, err := readyLink(ctx, e, head, linkWait, out)
+		sayLink(out, l, err)
+	}
+}
+
+// linkable refuses to turn the private link on with no control channel key in
+// .env, which the boot would refuse once the stack had stopped. again is the
+// command to run once it has one.
+func linkable(again string) error {
+	if values, _ := access.ReadEnvValues(".env"); !link.ValidSecret(values[link.SecretVar]) {
+		return fmt.Errorf("CYFR's private link cannot be turned on: %s in .env, the link service's key to cyfr's control channel, is not 64 lowercase hexadecimal digits. Nothing was changed. `cyfr up` mints it for a new CYFR; set it with `openssl rand -hex 32`, then run `%s` again.", link.SecretVar, again)
+	}
+	return nil
 }
 
 // linkChange is the change of e's link to value ("on" or "off") alone, its
 // browser address kept (access.Kept), worked out as a preview from the head
-// .env holds; a link that is value already is refused, and so is a link
-// turned on with no control channel key in .env, which the boot would
-// refuse once the stack had stopped.
+// .env holds; a link that is value already is refused, and so is one that
+// cannot be turned on (linkable).
 func linkChange(ctx context.Context, e stackEngine, value string) (accessChange, error) {
 	head, err := e.Head()
 	if err != nil {
 		return accessChange{}, engineFailure(err)
 	}
 	if head.Link() == (value == access.LinkOn) {
-		return accessChange{}, fmt.Errorf("CYFR's link is %s already. Nothing was changed.", value)
+		return accessChange{}, fmt.Errorf("CYFR's private link is %s already. Nothing was changed.", value)
 	}
-	if values, _ := access.ReadEnvValues(".env"); value == access.LinkOn && !link.ValidSecret(values[link.SecretVar]) {
-		return accessChange{}, fmt.Errorf("CYFR's link cannot be turned on: %s in .env, the link service's key to cyfr's control channel, is not 64 lowercase hexadecimal digits. Nothing was changed. `cyfr up` mints it for a new CYFR; set it with `openssl rand -hex 32`, then run `cyfr access link on` again.", link.SecretVar)
+	if value == access.LinkOn {
+		if err := linkable("cyfr access link on"); err != nil {
+			return accessChange{}, err
+		}
 	}
 	target := access.Kept(head, value)
 	p, err := e.Preview(ctx, target, "")
@@ -184,34 +232,345 @@ func runLinkShow(ctx context.Context, out io.Writer) error {
 		return engineFailure(err)
 	}
 	if !head.Link() {
-		return errors.New("CYFR's link is off. `cyfr access link on` turns it on.")
+		return errors.New("CYFR's private link is off. `cyfr access link on` turns it on.")
 	}
 	l, err := readyLink(ctx, e, head, 0, io.Discard)
 	if err != nil {
-		return fmt.Errorf("CYFR's link is not ready yet (%v). Run `cyfr access link show` again in a minute; `cyfr up` starts CYFR if it is stopped, and `cyfr access link off` turns the link off.", err)
+		return fmt.Errorf("CYFR's private link is not ready yet (%v). Run `cyfr access link show` again in a minute; `cyfr up` starts CYFR if it is stopped, and `cyfr access link off` turns the link off.", err)
 	}
 	sayLink(out, l, nil)
 	return nil
 }
 
-// rotateCause names `cyfr access link rotate` in the hold it takes and the
-// receipt recovery writes for it.
-const rotateCause = "access link rotate"
+// linkExpect is the word of `cyfr access link expect`.
+const linkExpect = "expect"
+
+// expectMarker begins the line that cyfrd admin expect answers on.
+const expectMarker = "CYFR_EXPECTED="
+
+// expected is that answer: whose computer may ask to come in, by which link, the
+// page of the account directory's that hands that out, and until when, or,
+// where nobody was named, who is here.
+type expected struct {
+	Whose string   `json:"whose"`
+	Link  string   `json:"link"`
+	Page  string   `json:"page"`
+	Until string   `json:"until"`
+	Here  []string `json:"here"`
+}
+
+// runLinkExpect is `cyfr access link expect [name]`: under the lock, the running
+// CYFR has a computer of whoever is named ask to be let in by its link for a
+// while, and the link is printed. It lets nobody in.
+func runLinkExpect(ctx context.Context, named string, out io.Writer) error {
+	e, unlock, _, err := openLocked(ctx, "access link expect", out)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	head, err := e.Head()
+	if err != nil {
+		return engineFailure(err)
+	}
+	if !head.Link() {
+		return errors.New("CYFR's private link is off, so no computer can ask to come in by it. `cyfr access link on` turns it on.")
+	}
+	ask := append([]string{"exec", "-T", endpointService, access.Cyfrd}, access.Ask(linkExpect)...)
+	if named != "" {
+		ask = append(ask, "--whose", named)
+	}
+	answer, err := composeRead(ctx, e, head, ask...)
+	if err != nil {
+		return fmt.Errorf("CYFR did not take it (%v). Nobody is expected. `cyfr up` starts CYFR if it is stopped.", err)
+	}
+	var is expected
+	text, err := markedLine(answer, expectMarker)
+	if err == nil {
+		err = json.Unmarshal([]byte(text), &is)
+	}
+	if err != nil {
+		return fmt.Errorf("what CYFR answered does not read: %v", err)
+	}
+	if is.Whose == "" {
+		if len(is.Here) == 0 {
+			return errors.New("Nobody is in this CYFR yet, so there is nobody whose computer it could be. `cyfr setup-link` makes the link that sets up its first person.")
+		}
+		says := "Say whose computer it is"
+		if named != "" {
+			says = "Nobody here is called " + strconv.Quote(named) + ". Say whose computer it is"
+		}
+		return fmt.Errorf("%s: `cyfr access link expect <name>`. Here are: %s. Nobody is expected.", says, strings.Join(is.Here, ", "))
+	}
+	if _, err := link.ParseLink(is.Link); err != nil || is.Page == "" {
+		return errors.New("CYFR's private link is not ready yet. Run `cyfr access link expect` again in a minute.")
+	}
+	fmt.Fprintf(out, "For ten minutes a computer of %s's can ask to be let in by CYFR's private link. Nobody is let in by this: %[1]s does that on that computer, with their passkey. Have them open this there, or add CYFR by it in the app:\n", is.Whose)
+	sayText(out, is.Page)
+	return nil
+}
+
+// toldMarker begins the line that cyfrd admin link-moves answers on.
+const toldMarker = "CYFR_LINK_TOLD="
+
+// tellMoved has the running CYFR at head tell its devices that its tunnel is
+// about to be at to, and answers how many heard it. The address goes by
+// standard input: it carries the pre-shared key, and a process list shows
+// arguments.
+func tellMoved(ctx context.Context, e stackEngine, head access.Head, to tailcat.Addr) (linkTold, error) {
+	var told linkTold
+	ctx, cancel := context.WithTimeout(ctx, composeRunTimeout)
+	defer cancel()
+	ask := append([]string{"exec", "-T", endpointService, access.Cyfrd}, access.Ask("link-moves")...)
+	args, err := e.ComposeArgs(ctx, head, ask...)
+	if err != nil {
+		return told, err
+	}
+	res, err := e.Docker().Run(ctx, access.Call{Args: args, Deadline: composeRunTimeout, Stdin: strings.NewReader(string(to) + "\n")})
+	if err := callFailure(e.Redactor(), res, err); err != nil {
+		return told, err
+	}
+	text, err := markedLine(string(res.Stdout), toldMarker)
+	if err != nil {
+		return told, err
+	}
+	return told, json.Unmarshal([]byte(text), &told)
+}
+
+// The causes of the two changes of what the link is, as the hold each takes
+// names it and the receipt recovery writes for it.
+const (
+	rotateCause = "access link rotate"
+	relayCause  = "access link relay"
+)
+
+// linkEdit is a change of what the private link is, which .env has and a start
+// reads: another tunnel key, or another relay.
+type linkEdit struct {
+	cause string
+	// shown is the change before it is made, of the CYFR whose address on this
+	// computer is private.
+	shown func(private string) string
+	// what is the thing that is new, as the failures say it.
+	what    string
+	set     map[string]string
+	removed []string
+	// linkAlone is a change the link service alone reads, so that with the
+	// link off nothing that runs is touched.
+	linkAlone bool
+	// moved is where the tunnel is once CYFR has started with the change, which
+	// its devices are told before.
+	moved func(ctx context.Context, e stackEngine, head access.Head, old link.Link) (tailcat.Addr, error)
+	done  string
+	// back is how the link that was before is had again, where it can be: said
+	// where the new one is not ready.
+	back string
+}
 
 // runLinkRotate is `cyfr access link rotate`: a new tunnel key, minted as
-// the first run (cyfr up) mints one (link.Mint), shown with what it changes and, once
-// confirmed, written to .env under the lock through the engine's editor
-// (CYFR_LINK_KEY and CYFR_LINK_PUBLIC in one write). A stack that runs is
-// held before the write (Hold) and started again after it, which recreates
-// cyfr and the link service, the two that read the key; a rotate
-// interrupted between the two leaves that start to the next command's
-// recovery. It ends on the new link once the link is on and CYFR runs.
+// the first run (cyfr up) mints one (link.Mint).
 func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) error {
-	key, public, err := link.Mint()
+	key, err := link.Mint()
 	if err != nil {
 		return fmt.Errorf("generate %s: %w", link.KeyVar, err)
 	}
-	// The change as shown (rotateShown).
+	return editLink(ctx, linkEdit{
+		cause: rotateCause, shown: rotateShown, what: "tunnel key",
+		set: map[string]string{link.KeyVar: key},
+		moved: func(_ context.Context, _ stackEngine, _ access.Head, old link.Link) (tailcat.Addr, error) {
+			return old.Moved(key)
+		},
+		done: "Done. CYFR's private link is new.",
+	}, yes, again, out)
+}
+
+// linkRelay is the word of `cyfr access link relay`.
+const linkRelay = "relay"
+
+// relayOfTailscale is the word by which `cyfr access link relay` takes
+// Tailscale's relays again.
+const relayOfTailscale = "tailscale"
+
+// runLinkRelay is `cyfr access link relay <relay>`: the link through a relay of
+// the operator's own, which has to answer first (relayFault), or through
+// Tailscale's again. The link names its relay, so it is another link either way,
+// which CYFR's devices are told as they are of a new key.
+func runLinkRelay(ctx context.Context, to string, yes bool, again string, out io.Writer) error {
+	values, err := access.ReadEnvValues(".env")
+	if err != nil {
+		return engineFailure(err)
+	}
+	had := strings.TrimSpace(values[link.RelayVar])
+	edit := linkEdit{cause: relayCause, what: "relay", linkAlone: true}
+	if _, reads := link.ParseRelay(had); reads || had == "" {
+		edit.back = "cyfr access link relay " + cmp.Or(had, relayOfTailscale)
+	}
+	if to == relayOfTailscale {
+		if had == "" {
+			return errors.New("CYFR's private link goes through Tailscale's relays already. Nothing was changed.")
+		}
+		edit.removed = []string{link.RelayVar}
+		edit.shown = func(string) string {
+			return relayShown("one of Tailscale's relays, which see who connects and from where, never what")
+		}
+		edit.moved = func(ctx context.Context, e stackEngine, head access.Head, old link.Link) (tailcat.Addr, error) {
+			region, err := keptRegion(ctx, e, head)
+			if err != nil {
+				return "", err
+			}
+			return old.Through(region)
+		}
+		edit.done = "Done. CYFR's private link goes through Tailscale's relays."
+		return editLink(ctx, edit, yes, again, out)
+	}
+	relay, ok := link.ParseRelay(strings.ToLower(to))
+	if !ok {
+		return fmt.Errorf("%s is not %s. Nothing was changed.", to, link.RelayRule)
+	}
+	if !relay.At.IsValid() {
+		if relay.At, err = relayAt(ctx, relay.Host); err != nil {
+			return fmt.Errorf("%s was not found from this computer (%v). Nothing was changed.", relay.Host, err)
+		}
+	}
+	if had == relay.String() {
+		return fmt.Errorf("CYFR's private link goes through %s already. Nothing was changed.", relay.Name())
+	}
+	if fault := relayFault(ctx, relay); fault != nil {
+		return fmt.Errorf("%s does not answer as a relay from this computer (%v). Nothing was changed. It has to run Tailscale's derper, with a certificate that computers trust.", relay.Name(), fault)
+	}
+	edit.set = map[string]string{link.RelayVar: relay.String()}
+	edit.shown = func(string) string {
+		through := relay.Name() + " alone, and asks tailcat.dev and Tailscale for nothing"
+		if link.IsPrivate(relay.At) {
+			through += ". That relay is at " + relay.At.String() + ", in your own network, and the link says so: the CYFR app reaches it there and nowhere else"
+		}
+		return relayShown(through)
+	}
+	edit.moved = func(_ context.Context, _ stackEngine, _ access.Head, old link.Link) (tailcat.Addr, error) {
+		return old.Through(relay.Region())
+	}
+	edit.done = "Done. CYFR's private link goes through " + relay.Name() + "."
+	return editLink(ctx, edit, yes, again, out)
+}
+
+// relayShown is what a link through other relays changes, which are through.
+func relayShown(through string) string {
+	return "CYFR's private link will go through " + through + ".\nThe link names its relay, so it is a new one: the old one leads nowhere any more. " + toldOfNew
+}
+
+// relayAt is the address the link is to give beside the name host of a relay:
+// its first private one, where the name leads the CYFR app to none (link.MayName),
+// and none where it does lead there.
+func relayAt(ctx context.Context, host string) (netip.Addr, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	all, err := lookupRelay(ctx, host)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	var own netip.Addr
+	for _, at := range all {
+		switch at = at.Unmap(); {
+		case link.MayName(at):
+			return netip.Addr{}, nil
+		case !own.IsValid() && link.IsPrivate(at) && link.MayLead(at):
+			own = at
+		}
+	}
+	if !own.IsValid() {
+		return own, errors.New("its name leads to no address the CYFR app goes to")
+	}
+	return own, nil
+}
+
+// lookupRelay finds the addresses of a name as this machine does; tests stand
+// in for it.
+var lookupRelay = func(ctx context.Context, host string) ([]netip.Addr, error) {
+	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+}
+
+// relayFault is why relay, asked from this machine, does not answer as a relay;
+// nil where it does. A relay refuses whoever asks for its service and takes it up
+// by no upgrade, in words of its own. A site that answers every path, or leads
+// elsewhere, as to where one signs in, is none. Tests stand in for it.
+var relayFault = func(ctx context.Context, relay link.OwnRelay) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	asked, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+relay.Name()+"/derp", nil)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Transport: relayTransport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if relay.At.IsValid() {
+		// At its own address, past any proxy.
+		by := &http.Transport{DisableKeepAlives: true}
+		by.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return new(net.Dialer).DialContext(ctx, network, netip.AddrPortFrom(relay.At, uint16(relay.Port)).String())
+		}
+		client.Transport = by
+	}
+	answer, err := client.Do(asked)
+	if err != nil {
+		var of *url.Error
+		if errors.As(err, &of) {
+			err = of.Err
+		}
+		return err
+	}
+	defer answer.Body.Close()
+	said, err := io.ReadAll(io.LimitReader(answer.Body, 4096))
+	if err != nil {
+		return err
+	}
+	if answer.StatusCode != http.StatusUpgradeRequired || !strings.Contains(string(said), "DERP requires connection upgrade") {
+		return fmt.Errorf("it answered %s, as no relay does", answer.Status)
+	}
+	return nil
+}
+
+// relayTransport is how relayFault asks a relay that is found by its name.
+var relayTransport = http.DefaultTransport
+
+// keptRegion is the relay region of Tailscale's that the link service of the
+// CYFR at head goes back to, which it alone knows (cyfr-link region): asked of a
+// container of its own, since the one that runs may be out of reach of its
+// relay and start over and over.
+func keptRegion(ctx context.Context, e stackEngine, head access.Head) (*tailcfg.DERPRegion, error) {
+	answer, err := composeRead(ctx, e, head, "run", "--rm", "--no-deps", "-T", linkService, link.RegionWord)
+	if err != nil {
+		return nil, err
+	}
+	text, err := markedLine(answer, link.RegionMarker)
+	if err != nil {
+		return nil, err
+	}
+	if text == "" {
+		return nil, errors.New("it was on none of Tailscale's relays before, and chooses one as it starts")
+	}
+	region := new(tailcfg.DERPRegion)
+	return region, json.Unmarshal([]byte(text), region)
+}
+
+// tellEdit has the running CYFR at head tell its devices where its tunnel is
+// once it starts with edit.
+func tellEdit(ctx context.Context, e stackEngine, head access.Head, edit linkEdit) (linkTold, error) {
+	old, err := endpointLink(ctx, e, head)
+	if err != nil {
+		return linkTold{}, err
+	}
+	to, err := edit.moved(ctx, e, head, old)
+	if err != nil {
+		return linkTold{}, err
+	}
+	return tellMoved(ctx, e, head, to)
+}
+
+// editLink makes the change edit: shown, and once confirmed written to .env
+// under the lock through the engine's editor, in one write. A stack that runs
+// what reads it is held before the write (Hold), tells its devices the new link
+// after it and is started again, which recreates that; a change interrupted
+// between the two leaves that start to the next command's recovery. It ends on
+// the new link once the link is on and CYFR runs.
+func editLink(ctx context.Context, edit linkEdit, yes bool, again string, out io.Writer) error {
 	change := func(e stackEngine) (access.Head, error) {
 		head, err := e.Head()
 		if err != nil {
@@ -221,7 +580,7 @@ func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) e
 		if err != nil {
 			return head, engineFailure(err)
 		}
-		fmt.Fprintln(out, rotateShown(words.Private))
+		fmt.Fprintln(out, edit.shown(words.Private))
 		return head, nil
 	}
 	if !yes && !askTerminal() {
@@ -237,7 +596,7 @@ func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) e
 	if err := ensureAppArmor(ctx, out, again); err != nil {
 		return err
 	}
-	e, unlock, receipts, err := openLocked(ctx, rotateCause, out)
+	e, unlock, receipts, err := openLocked(ctx, edit.cause, out)
 	if err != nil {
 		return err
 	}
@@ -260,38 +619,61 @@ func runLinkRotate(ctx context.Context, yes bool, again string, out io.Writer) e
 	if err := e.Take(ctx); err != nil {
 		return engineFailure(err)
 	}
-	running := stackRuns(ctx, e, endpointService, "link")
+	running := (head.Link() || !edit.linkAlone) && stackRuns(ctx, e, endpointService, "link")
 	if running {
-		if err := e.Hold(rotateCause); err != nil {
-			return fmt.Errorf("cyfr access link rotate could not record that it starts CYFR again (%v). Nothing was changed.", engineFailure(err))
+		if err := e.Hold(edit.cause); err != nil {
+			return fmt.Errorf("cyfr %s could not record that it starts CYFR again (%v). Nothing was changed.", edit.cause, engineFailure(err))
 		}
 	}
-	written := access.EditEnvFile(".env", map[string]string{link.KeyVar: key, link.PublicVar: public.String()}, nil)
+	written := access.EditEnvFile(".env", edit.set, edit.removed)
 	if !running {
 		if written != nil {
-			return fmt.Errorf("The new tunnel key could not be written to .env (%v). Nothing was changed.", written)
+			return fmt.Errorf("The new %s could not be written to .env (%v). Nothing was changed.", edit.what, written)
 		}
-		fmt.Fprintf(out, "Done. CYFR's link is new. CYFR is not running; `cyfr up` starts it and prints the link.\n")
+		if !head.Link() {
+			fmt.Fprintln(out, edit.done+linkOffToldNone)
+			return nil
+		}
+		fmt.Fprintln(out, edit.done+" CYFR is not running, so no computer was told: open the new link in the CYFR app on every one that comes by it. `cyfr up` starts CYFR and prints the link.")
 		return nil
 	}
+	// Whoever is connected hears of the new link before the old one ends, and not
+	// before the key it is of is kept: a link that nothing leads to would be all
+	// they have. What keeps them from it keeps nobody from a new key: the old one
+	// may be in somebody else's hands.
+	var says string
+	if written == nil && head.Link() {
+		told, err := tellEdit(ctx, e, head, edit)
+		if says = told.says(head.PublicURL); err != nil {
+			says = fmt.Sprintf("No computer could be told the new link (%v): open it in the CYFR app on every one that comes by it.", err)
+		}
+	}
 	// The start closes the hold whatever it answers.
-	started := answerFailure(e.Start(context.WithoutCancel(ctx), rotateCause))
+	started := answerFailure(e.Start(context.WithoutCancel(ctx), edit.cause))
 	local := startedLocally{}
 	switch {
 	case written != nil && started != nil:
-		return fmt.Errorf("The new tunnel key could not be written to .env (%v), so nothing was changed, but CYFR did not start again (%v); `cyfr up` starts it.", written, started)
+		return fmt.Errorf("The new %s could not be written to .env (%v), so nothing was changed, but CYFR did not start again (%v); `cyfr up` starts it.", edit.what, written, started)
 	case written != nil:
-		return fmt.Errorf("The new tunnel key could not be written to .env (%v), so nothing was changed; CYFR was started again as it was.", written)
+		return fmt.Errorf("The new %s could not be written to .env (%v), so nothing was changed; CYFR was started again as it was.", edit.what, written)
 	case started != nil && !errors.As(started, &local):
-		return fmt.Errorf("CYFR has its new tunnel key in .env, but it did not start again (%v); `cyfr up` starts it with the new key.", started)
+		return fmt.Errorf("CYFR has its new %s in .env, but it did not start again (%v); `cyfr up` starts it with the new one.", edit.what, started)
 	}
-	fmt.Fprintf(out, "Done. CYFR's link is new: give %s the new link.\n", linkTakers)
-	if head.Link() {
-		l, err := readyLink(ctx, e, head, linkWait, out)
-		sayLink(out, l, err)
+	if !head.Link() {
+		fmt.Fprintln(out, edit.done+linkOffToldNone)
+		return started
+	}
+	fmt.Fprintln(out, edit.done+"\n"+says)
+	l, err := readyLink(ctx, e, head, linkWait, out)
+	sayLink(out, l, err)
+	if err != nil && edit.back != "" {
+		fmt.Fprintf(out, "`%s` gives CYFR the link it had before.\n", edit.back)
 	}
 	return started
 }
+
+// linkOffToldNone is what a new link of a CYFR comes to whose link is off.
+const linkOffToldNone = " The link is off, so no computer was told: `cyfr access link on` turns it on and prints it, and then open it in the CYFR app on every one that comes by it."
 
 // stackRuns reports whether one of services runs, as the engine's status
 // reads Docker: no answer from Docker is none running.
@@ -359,7 +741,7 @@ func readyLink(ctx context.Context, e stackEngine, head access.Head, wait time.D
 			if askTerminal() {
 				stop = " Ctrl-C stops the wait, and"
 			}
-			said = "Waiting up to a minute for CYFR's link;" + stop + " `cyfr access link show` prints the link later."
+			said = "Waiting up to a minute for CYFR's private link;" + stop + " `cyfr access link show` prints the link later."
 			fmt.Fprintln(out, said)
 		}
 		select {
@@ -473,14 +855,19 @@ func composeRead(ctx context.Context, e stackEngine, head access.Head, args ...s
 // that it connects by itself, where it is printed later and what turns it off.
 func sayLink(out io.Writer, l link.Link, err error) {
 	if err != nil {
-		fmt.Fprintf(out, "CYFR's link is not ready yet (%v). It goes on connecting by itself: `cyfr access link show` prints it once it is ready, and `cyfr access link off` turns it off.\n", err)
+		fmt.Fprintf(out, "CYFR's private link is not ready yet (%v). It goes on connecting by itself: `cyfr access link show` prints it once it is ready, and `cyfr access link off` turns it off.\n", err)
 		return
 	}
-	text, code := l.String(), ""
+	fmt.Fprintln(out, "CYFR's private link, which the CYFR app opens and no browser does (`cyfr access browser` gives CYFR an address that one does):")
+	sayText(out, l.String())
+}
+
+// sayText prints text on a line of its own, at a terminal its QR code before it.
+func sayText(out io.Writer, text string) {
+	code := ""
 	if askTerminal() {
 		// A text no code holds is printed alone.
 		code, _ = qr.Text(text)
 	}
-	fmt.Fprintln(out, "CYFR's link, which no browser opens (`cyfr access browser` gives CYFR an address that one does):")
 	fmt.Fprint(out, code+text+"\n")
 }

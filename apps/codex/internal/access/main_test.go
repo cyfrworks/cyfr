@@ -4,7 +4,6 @@
 package access
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -141,23 +140,6 @@ func (h *testHome) killAt(point string, op func(e *Engine)) bool {
 	h.crash()
 	h.open()
 	return reached
-}
-
-// testLink is a tunnel key's public half, the private name vectors' first
-// row's.
-const (
-	testLink = "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
-	linkLine = "CYFR_LINK_PUBLIC=" + testLink + "\n"
-)
-
-// withLink is the shipped template with the tunnel key's public half
-// set, as the first run writes it.
-func withLink(template []byte) []byte {
-	out := bytes.Replace(template, []byte("\nCYFR_LINK_PUBLIC=\n"), []byte("\nCYFR_LINK_PUBLIC="+testLink+"\n"), 1)
-	if bytes.Equal(out, template) {
-		panic(".env.example assigns no empty CYFR_LINK_PUBLIC")
-	}
-	return out
 }
 
 func writeFile(t testing.TB, name string, data []byte) {

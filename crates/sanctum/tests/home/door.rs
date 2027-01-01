@@ -18,11 +18,14 @@ use std::time::Duration;
 
 use arca::testkit::read_by_hand;
 use prima::SharedThreadId;
+use prima::device::MAX_SAID_CHARS;
+use prima::device::wire::Admission;
 use prima::task::Exit;
-use sanctum::Reach;
 use sanctum::testing::{Inline, carol};
+use sanctum::{Greeted, Reach};
 
 use super::restore::{Row, kept};
+use super::sessions::{bob_and_device, device_of, home_of_both};
 use super::setup::peer;
 use super::*;
 
@@ -158,6 +161,17 @@ const ERASED: (&str, &str) = (
 
 fn said((reason, words): (&str, &str)) -> (String, String) {
     (reason.to_owned(), words.to_owned())
+}
+
+/// What they are told who bring an invitation: that, and what is a way back.
+/// The app shows no more of it than so much.
+fn said_to_an_invited((reason, words): (&str, &str)) -> (String, String) {
+    let words = format!(
+        "{words} No invitation changes that, and yours was not used. \
+         Only they can, with “Let back in” at your name, under People."
+    );
+    assert!(words.chars().count() <= MAX_SAID_CHARS, "{words}");
+    (reason.to_owned(), words)
 }
 
 /// Why nobody was signed in, and what they were told.
@@ -365,7 +379,7 @@ async fn removing_someone_ends_what_they_had_and_letting_them_in_again_gives_non
     let (_, code) = invites(&home, &admin).await;
     let code = Secret::new(code);
     let by_code = people.join(signed(&home, &bob()).await, &code).await;
-    assert_eq!(told(by_code), said(REMOVED));
+    assert_eq!(told(by_code), said_to_an_invited(REMOVED));
     assert_eq!(
         door(&home, &admin, "invitations")
             .await
@@ -1323,6 +1337,10 @@ async fn what_someone_who_was_removed_left_behind_is_erased_unread_and_they_begi
     assert_eq!(shown().await[..2], [json!("purging"), json!(false)]);
     let gone = people.sign_in(signed(&home, &bob()).await).await;
     assert_eq!(told(gone), said(ERASING));
+    let (_, code) = invites(&home, &admin).await;
+    let code = Secret::new(code);
+    let gone = people.join(signed(&home, &bob()).await, &code).await;
+    assert_eq!(told(gone), said_to_an_invited(ERASING));
     // While it is being erased he is not let in again.
     let busy = at(Class::Conflict, "athanor_erasing", Stage::Handler);
     assert_eq!(why(allows(&home, &admin, &bob()).await), busy);
@@ -1334,6 +1352,8 @@ async fn what_someone_who_was_removed_left_behind_is_erased_unread_and_they_begi
     assert_eq!(shown().await, erased(false));
     let gone = people.sign_in(signed(&home, &bob()).await).await;
     assert_eq!(told(gone), said(ERASED));
+    let gone = people.join(signed(&home, &bob()).await, &code).await;
+    assert_eq!(told(gone), said_to_an_invited(ERASED));
     let card = asked(erase(raw(named())).await);
     answer(home.signs(&admin, &alice(), card).await);
     let nobody = at(Class::NotFound, "person_not_found", Stage::Handler);
@@ -1361,6 +1381,42 @@ async fn what_someone_who_was_removed_left_behind_is_erased_unread_and_they_begi
     assert_eq!(who["athanor"]["state"], "live");
     assert_eq!(person_of(&back), person);
     assert_eq!(shown().await[..2], [json!("live"), json!(true)]);
+}
+
+/// Of whoever was erased the home knows no more which computers they had removed.
+/// So none begins for them as they are let in again, whatever it brings: each
+/// waits for their passkey, and they have no athanor before one of theirs signs.
+#[tokio::test]
+async fn no_computer_begins_again_for_somebody_who_was_erased() {
+    let home = home_of_both();
+    let admin = home.alice().await;
+    let bob = bob_and_device();
+    let him = home.bob_comes(&admin).await;
+    drop(home.lets_device_in(&bob).await);
+    home.removes_device(&him, &bob).await;
+    keeps_out(&home, &admin, &bob).await;
+    home.clock.advance_ms(KEPT_MS);
+    let admin = comes(&home, &alice()).await;
+    erases_all(&home, &admin, &bob).await;
+    while testing::erase(&home.sanctum).await.unwrap() != Delivery::Idle {}
+    answer(allows(&home, &admin, &bob).await);
+
+    let token = Admission::Setup(home.sanctum.mint_setup_token().await.unwrap());
+    let greeted = home.says_hello(&bob, ORIGIN, Some(token)).await.unwrap();
+    let Greeted::Waits(mut waits) = greeted else {
+        panic!("the computer he had removed is let in on its own key")
+    };
+    assert!(waits.message.starts_with("This device is new here."));
+    let state = async || stands(&home, &admin, &bob).await["state"].clone();
+    assert_eq!(state().await, "erased", "it began nothing for him");
+
+    // He begins again as he signs there, and administers nothing by its token.
+    home.confirms(&waits, &bob).await.unwrap();
+    let let_in = home.came_in(&mut waits).await;
+    assert_eq!(state().await, "live");
+    let administers = stands(&home, &admin, &bob).await["administrator"].clone();
+    assert_eq!(administers, false);
+    assert!(asks(&home, &device_of(&let_in)).await.is_ok());
 }
 
 /// Every row of every table that is an athanor's, or its person's by what
@@ -1639,7 +1695,7 @@ async fn a_key_that_is_gone_at_the_directory_ends_what_it_opened_though_nobody_s
     let home = home();
     let admin = home.alice().await;
     let again = home.alice().await;
-    let let_in = home.lets_device_in(&admin, &alice()).await;
+    let let_in = home.lets_device_in(&alice()).await;
     let device = sessions::device_of(&let_in);
     let bob_here = bob_joins(&home, &admin).await;
     let hers = [&admin, &again, &device];
@@ -1688,7 +1744,7 @@ async fn a_person_whose_account_nobody_can_read_waits_until_it_is_read_again() {
         let origin = if by_device { LOCAL } else { ORIGIN };
         let admin = comes_at(&home, &alice(), origin, None).await;
         if by_device {
-            home.lets_device_in(&admin, &alice()).await;
+            home.lets_device_in(&alice()).await;
         }
         let (_, code) = invites(&home, &admin).await;
         let local = comes_at(&home, &bob(), LOCAL, Some(code)).await;
@@ -1743,7 +1799,7 @@ async fn a_person_whose_account_nobody_can_read_waits_until_it_is_read_again() {
 async fn a_device_is_taken_away_while_nobody_can_read_its_person_s_account() {
     let home = home();
     let admin = home.alice().await;
-    home.lets_device_in(&admin, &alice()).await;
+    home.lets_device_in(&alice()).await;
     home.directory.reachable(false);
     home.clock.advance_ms(24 * 60 * MINUTE_MS);
     testing::follow_all(&home.sanctum).await;
@@ -1821,7 +1877,7 @@ async fn whoever_is_at_the_machine_itself_goes_on_by_whichever_listener_they_cam
     for (origin, goes_on) in [
         ("http://localhost:4000", true),
         ("http://127.0.0.1:4000", true),
-        ("http://h-xeypbemm44chehc5.localhost:4000", false),
+        ("http://h-hm66mhqsq43xng7g77b4uinxcp.localhost:4000", false),
         (ORIGIN, false),
     ] {
         for ingress in [Ingress::Loopback, Ingress::Proxy] {

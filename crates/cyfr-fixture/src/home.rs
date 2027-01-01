@@ -15,8 +15,8 @@ use prima::{Catalog, Class, EntryId, Mark, OpName, Operation, Reason, Refusal};
 use sanctum::cards::{Defining, Definition};
 use sanctum::{
     Admitted, Caller, Chats, Custody, Definitions, DirectoryTransport, Dispatch, Foundation,
-    Freshness, Handlers, Logged, Naming, Outcome, Ports, RawCall, Sanctum, Subscribe, Subscription,
-    ToolFacts, ToolProxy, Witness, unrepeatable,
+    Freshness, Handlers, Logged, Naming, Opened, Outcome, Ports, RawCall, Sanctum, Subscribe,
+    Subscription, ToolFacts, ToolProxy, Witness, unrepeatable,
 };
 use serde_json::Value;
 
@@ -173,6 +173,8 @@ impl Open {
             custody: Custody::new(&described.teller),
             // It carries no chat, and pairs none.
             chats: Chats::default(),
+            // And nobody is told a way to it.
+            ways: Opened::default(),
             witness: Arc::new(Nobody),
             tasks: Arc::new(Later),
         }));

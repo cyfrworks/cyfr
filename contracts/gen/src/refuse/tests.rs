@@ -1171,12 +1171,10 @@ fn what_the_kernel_alone_sends_is_declared_so() {
     for (family, name) in [
         ("channel", "channel.create"),
         ("channel", "channel.pair"),
-        ("channel", "channel.readmit"),
         ("pairing", "pairing.create"),
         ("pairing", "pairing.pair"),
-        ("pairing", "pairing.readmit"),
         ("invitation", "invitation.create"),
-        ("pairing", "pairing.settle"),
+        ("pairing", "pairing.refuse"),
         ("session", "session.end"),
         ("session", "session.lock"),
         ("session", "session.revoke"),
@@ -1239,12 +1237,6 @@ fn what_is_signed_for_names_its_row() {
         ("channel", "sanctum", "channel.pair", "channel_pairing"),
         ("door", "sanctum", "door.promote", "platform_admin_marking"),
         ("entry", "compendium", "entry.publish", "publication"),
-        (
-            "pairing",
-            "sanctum",
-            "pairing.readmit",
-            "pairing_readmission",
-        ),
         ("pairing", "sanctum", "pairing.remove", "pairing_revocation"),
         ("program", "opus", "program.create", "program_definition"),
         ("program", "opus", "program.update", "program_definition"),
@@ -1438,7 +1430,7 @@ fn tables_that_contradict_themselves_are_refused() {
                 .unwrap()
                 .retain(|it| it != "dismiss")
         },
-        "the settlement of restore_checklist from kernel with dismiss names what no table has",
+        "the settlement of news from kernel with dismiss names what no table has",
     );
     said(
         &|tables| tables["fresh"].as_array_mut().unwrap().swap(0, 1),

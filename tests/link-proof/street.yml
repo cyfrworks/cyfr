@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+#
+# What is between the link proof's computers (tests/link-proof/run.sh), a
+# compose project beside the CYFR's own, which a restore rids of whatever its
+# snapshot does not know. Each network stands for a cable: `near` is the link's
+# own, the server's house, `far` is another house, and `street` is internal and
+# has nothing beside it; its addresses are public ones, of those that nobody has
+# (RFC 5737), since the app goes to a relay by its name only where that leads to
+# one. Each house has a router (`link-proof router`), by which
+# alone its computers go out: Docker gives them the router's address as their way
+# out and has none there itself (inhibit_ipv4). On the street stands the stand-in
+# (`link-proof relay`), answering as tailcat.dev and relay.link-proof.test under
+# its own authority.
+services:
+  standin:
+    image: ${PROOF_APP_IMAGE:?set PROOF_APP_IMAGE}
+    pull_policy: never
+    user: "0:0"
+    entrypoint:
+      - /link-proof
+      - relay
+      - --out
+      - /relay
+      - --names
+      - tailcat.dev,relay.link-proof.test
+      - --region
+      - "974"
+      - --next
+      - "975"
+    volumes:
+      - ./bin/link-proof:/link-proof:ro
+      - ./relay:/relay
+    networks:
+      street:
+        ipv4_address: ${PROOF_RELAY:?set PROOF_RELAY}
+  near-router: &router
+    image: ${PROOF_APP_IMAGE}
+    pull_policy: never
+    user: "0:0"
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    sysctls:
+      net.ipv4.ip_forward: 1
+    volumes:
+      - ./bin/link-proof:/link-proof:ro
+    entrypoint: ["/link-proof", "router", "--house", "${PROOF_HOUSES:?set PROOF_HOUSES}.65/26", "--ports", "${PROOF_PORTS:-anew}"]
+    networks:
+      street: {}
+      near:
+        ipv4_address: ${PROOF_HOUSES}.126
+  far-router:
+    <<: *router
+    entrypoint: ["/link-proof", "router", "--house", "${PROOF_HOUSES}.129/26", "--ports", "${PROOF_PORTS:-anew}"]
+    networks:
+      street: {}
+      far:
+        ipv4_address: ${PROOF_HOUSES}.190
+networks:
+  street:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${PROOF_STREET:?set PROOF_STREET}
+  near:
+    external: true
+    name: ${PROOF_NEAR:?set PROOF_NEAR}
+  far:
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"
+    ipam:
+      config:
+        - subnet: ${PROOF_HOUSES}.128/26
+          gateway: ${PROOF_HOUSES}.129

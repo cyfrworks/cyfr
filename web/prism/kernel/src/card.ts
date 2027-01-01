@@ -54,6 +54,8 @@ export interface Card {
   line?: string;
   /** What exactly would be done, as it would be sent: text of an outsider's. */
   payload?: string;
+  /** The device that news is of, which its person may have removed from there. */
+  device?: string;
 }
 
 const words: Record<Verdict, string> = { deny: "Deny", cancel: "Cancel", dismiss: "Dismiss", allow_once: "Allow once", allow_always: "Always allow", sign: "Sign" };
@@ -101,7 +103,7 @@ const CHANGED = "Nothing was done: this request changed since you signed, or tim
 /** `value` as a card, or nothing when it is none. */
 export function readCard(value: unknown): Card | undefined {
   if (!isObject(value)) return undefined;
-  const { card, revision, kind, state, title, sentence, facts, verdicts: offered, deadline, signing, line, payload, asked_at, answered_on: on, undone } = value;
+  const { card, revision, kind, state, title, sentence, facts, verdicts: offered, deadline, signing, line, payload, device, asked_at, answered_on: on, undone } = value;
   const known = typeof kind === "string" && Object.hasOwn(kinds, kind);
   const may: readonly unknown[] = known ? kinds[kind as Kind] : [];
   const whole =
@@ -118,6 +120,8 @@ export function readCard(value: unknown): Card | undefined {
     offered.every((verdict) => may.includes(verdict)) &&
     // A card to sign that names nothing to sign is none. Neither is an ask that does not show what would be done.
     (offered.includes("sign") ? said(signing) : signing === undefined) &&
+    // What may be removed from a card is the device it tells of, where it may be answered.
+    (device === undefined || (kind === "news" && offered.length > 0 && said(device))) &&
     // One that no longer waits needs none of it to be taken down.
     (kind !== "ask" || said(payload) || (state !== "open" && state !== "left")) &&
     Array.isArray(facts) &&
@@ -135,6 +139,8 @@ export interface Asker {
   answered(card: Card, verdict: Verdict): void;
   /** Its person set `card` aside. */
   later(card: Card): void;
+  /** Its person has the device that `card` tells of removed: a change they sign for, whose card takes this one's place. It takes no other answer before something is said of that. */
+  removes(card: Card): void;
 }
 
 /** The dialog a card is asked in, one card at a time. */
@@ -204,6 +210,8 @@ export class CardDialog {
     const later = aside ? [guard.button("Later", () => void (this.#busy || this.#card !== card || this.#asker.later(card)), { class: "safe" }, "guard")] : [];
     // What approves waits until its person can see who is signed in. What says no does not.
     const buttons = offered.map((verdict) => guard.button(words[verdict], () => this.#answer(card, verdict), { class: safe(verdict) ? "safe" : "approve" }, safe(verdict) ? "guard" : "all"));
+    // It only takes something away, and is signed for.
+    if (card.device !== undefined) buttons.push(guard.button("Remove", () => this.#removes(card), { class: "safe" }, "guard"));
     const facts = card.facts.flatMap((fact) => [el("dt", {}, fact.label), el("dd", fact.untrusted ? { class: "untrusted" } : {}, fact.value)]);
     if (card.asked_at !== undefined) facts.push(el("dt", {}, "Asked at"), el("dd", {}, new Date(card.asked_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })));
     this.dialog.setAttribute("class", `system ${card.kind}${card.line === "secret" ? " secret" : ""}`);
@@ -298,6 +306,12 @@ export class CardDialog {
       if (this.#read) for (const name of ["aria-disabled", "aria-describedby"]) approves.removeAttribute(name);
       else for (const [name, value] of [["aria-disabled", "true"], ["aria-describedby", "card-more"]] as const) approves.setAttribute(name, value);
     }
+  }
+
+  #removes(card: Card): void {
+    if (this.#busy) return;
+    this.#busy = true;
+    this.#asker.removes(card);
   }
 
   #answer(card: Card, verdict: Verdict): void {

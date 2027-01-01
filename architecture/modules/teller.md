@@ -11,6 +11,7 @@ Teller is the only place in a home where a stored credential ever exists in plai
 **Owns**
 
 - The home keyring: master keys wrapping every envelope and the intake key pair that Prism's two trusted hosts seal secrets to.
+- The key the home is known by for life, and the only thing it signs: which key answers for the home for now (§4.10).
 - Opening, sealing, and rewrapping envelopes.
 - Sending outbound HTTP requests with credentials attached and masking credentials from responses.
 - Fetching and refreshing OAuth tokens, and the PKCE verifier of every grant from the moment it is made until its code is redeemed.
@@ -35,7 +36,7 @@ Teller compiles as a small, statically linked Rust binary with a dedicated depen
 |---|---|
 | Path | `crates/teller`: a library (`custody`, `wire`, `mask`, `http`) and `main.rs` |
 | Binary | `cyfr-teller`, static |
-| May depend on | `prima`; `tokio` (current-thread), `hyper` (client, HTTP/1.1 and HTTP/2), `rustls` (AWS-LC provider, `tokio-rustls`, `webpki-roots` built-in roots plus operator-added roots), `hpke`, `aes-gcm`, `hkdf`, `hmac`, `sha2`, `subtle`, `getrandom`, `zeroize`, `rustix`, `serde`, `serde_json` (dev-only: `rcgen`) |
+| May depend on | `prima`; `tokio` (current-thread), `hyper` (client, HTTP/1.1 and HTTP/2), `rustls` (AWS-LC provider, `tokio-rustls`, `webpki-roots` built-in roots plus operator-added roots), `aws-lc-rs` (that same provider's Ed25519, §4.10), `hpke`, `aes-gcm`, `hkdf`, `hmac`, `sha2`, `subtle`, `getrandom`, `zeroize`, `rustix`, `serde`, `serde_json` (dev-only: `rcgen`) |
 | Must not depend on | Any other workspace crate, any database library, DNS resolver, logging exporter, or compression crate |
 | Unsafe | `#![forbid(unsafe_code)]` |
 | Dependency list | Its own `deny.toml`; adding a crate requires a stated decision |
@@ -70,7 +71,7 @@ Teller serves `cyfr-teller/v1` over a Unix stream socket, carrying one job per c
 - **Flow-control credit:** Either side pauses sending at **32 KiB** of unacknowledged data in flight (per-side backpressure with no shared cross-session buffer pool; a stalled session holds up only itself). `send` declares its exact request body length up front in `limits.request_bytes`, and response heads fit up to a 64 KiB control frame.
 - **Concurrency & memory caps:** Teller admits up to **512** concurrent socket connections and **256** concurrent `mask`/`socket` sessions (raising its soft `RLIMIT_NOFILE` accordingly), running under a **128 MiB** no-swap container limit in Compose (`256 MiB` cgroup on hosted nodes).
 
-The wire protocol defines nine job kinds:
+The wire protocol defines ten job kinds:
 
 | Job | Inputs | Answers |
 |---|---|---|
@@ -82,6 +83,7 @@ The wire protocol defines nine job kinds:
 | `disclose` | List of envelopes, `binding`s, and field names (`1` for a `runner`, list for a `session`), plus the recipient: its facts, its public key, and its Locus's signature for that | HPKE's `enc` and `ciphertext`: the values sealed together for the recipient |
 | `mask` | Envelopes disclosed to one attempt or session | Bidirectional stream: raw data in, masked data out |
 | `verify` | Envelope, MAC scheme, signed bytes, presented signature | `valid` or `invalid` |
+| `vouch` | `home`, and the public half of the key that the home drew for this opening | The home's lasting public key, its signature over the named key, and until when that answers for the home (§4.10) |
 | `socket` | Same as `send` for an upgrade; then raw bytes and one message template | Relayed upgraded connection ([§4.7](#47-socket)) |
 
 **Independent validation by Teller.** Teller never takes the home's word for binding or policy rules. On every non-probe job, it first verifies that `generation` is not below the floor and `binding.home` matches this home, then enforces the job-specific refusals below:
@@ -95,6 +97,7 @@ The wire protocol defines nine job kinds:
 | `disclose` | The recipient is another home's or athanor's, or of another opening than the job's, or no Locus that `--locus-identities` names signed for its key (`recipient_refused`, before any envelope opens); **`disclosable` is false**; kind is `oauth_client`, `registry`, `chat`, or `signing` (never disclosed); the field is a refresh token (never disclosed regardless of `disclosable`); or the requested field is absent from the envelope |
 | `mask` | Any named envelope is not disclosable (undisclosed secrets never need masking, so naming one indicates a bug or attack), or 256 `mask`/`socket` sessions are already open (`busy`) |
 | `verify` | Kind is not `signing` (a webhook's or chat platform's shared secret) |
+| `vouch` | The key is not 32 bytes (`malformed`), or this generation has another that answers for the home (`another_key`) |
 | `socket` | Kind is not `chat`, or its placement names no member of a socket's message (`kind_refused`); any rule in §4.4 fails; that member of the template is not `{}`, or it has `{}` anywhere else (`template_refused`); or 256 `mask`/`socket` sessions are already open (`busy`) |
 
 Every refusal names only the violated rule and the entry ID—never what the envelope contains. All envelope jobs authenticate against the shared `Binding` structure from `prima::teller`:
@@ -116,8 +119,8 @@ All persistent state lives in the `teller/` directory, mode `0700`, owned by Tel
 
 | File | Holds |
 |---|---|
-| `keyring.json` | `{primary, keys: {label: 32 random bytes}, intake: {kid, since, private key, previous}}`, mode `0400`. One spelt with a JSON escape is refused, since a parser would copy it into memory that is not zeroed |
-| `floor` | The home, the highest generation served, and the highest `authority_rev` told of (left out while it is 0), written via temporary file, `fsync`, and atomic rename |
+| `keyring.json` | `{primary, keys: {label: 32 random bytes}, intake: {kid, since, private key, previous}, home_key}`, mode `0400`. `home_key` is the seed of the key the home is known by, left out until it is first asked for. One spelt with a JSON escape is refused, since a parser would copy it into memory that is not zeroed |
+| `floor` | The home, the highest generation served, and the highest `authority_rev` told of (left out while it is 0), and the key that was vouched for in that generation (left out until one is), written via temporary file, `fsync`, and atomic rename |
 | `policy.json` | Operator's private host allowlist and added certificate roots (read-only to Teller) |
 | `import.json` | Only while the directory waits for a home's files (§4.8): the home, the transfer, and the private half of the import key, mode `0400`. No Teller serves from a directory that holds it |
 | `control.sock` | Only while a Teller serves (§4.8): the socket this program is asked for the three files above on, mode `0600`. Never part of a snapshot |
@@ -291,7 +294,7 @@ Each takes `--dir`, `--home-uid`, and `--home`, and the first three also take `-
 - **What `follow` promises:** Teller first says that it takes the follower on. Until it has, a connection that ends, or says anything else first, is tried again. From then on each change is one whole line; the command exits `0` only if Teller ends between two of them, and `1` if a line is cut off or does not read.
 - **Policy:** `policy.json` belongs to the operator, who replaces it whole (a rename). An export holds the file as it is on disk, which a Teller that is already running takes up only when it next starts. A policy that does not parse is refused, never moved. Anything in the place of one of the three that is no regular file, a FIFO above all, is refused at once and waited for by nobody.
 
-**The change signal.** `revision` is a 128-bit digest over the three files, all but the `authority_rev` in `floor`. It changes whenever anything else of them does and is the same for as long as nothing does, across restarts and whichever process computes it. An `authority_rev` that rises is in `floor` and is held to like any other, but no secret is lost with it and it rises as often as anybody is refused something, so nobody is to export again for it: a copy that is kept elsewhere may say less of it. It reveals nothing about them: a master key's random bytes are among its input. `follow` prints a changed generation or keyring at once and a changed policy within a second. The policy it watches is the one it last printed, and files that do not read are looked at again each second until they do. Whoever keeps a sealed copy current learns when to export again.
+**The change signal.** `revision` is a 128-bit digest over the three files, all but the `authority_rev` and the vouched key in `floor`. It changes whenever anything else of them does and is the same for as long as nothing does, across restarts and whichever process computes it. An `authority_rev` that rises is in `floor` and is held to like any other, but no secret is lost with it and it rises as often as anybody is refused something, so nobody is to export again for it: a copy that is kept elsewhere may say less of it. Nor for the vouched key, which is of one generation: whoever goes on from a copy opens a later one. It reveals nothing about them: a master key's random bytes are among its input. `follow` prints a changed generation or keyring at once and a changed policy within a second. The policy it watches is the one it last printed, and files that do not read are looked at again each second until they do. Whoever keeps a sealed copy current learns when to export again.
 
 **The bundle.** `export` seals the exact text of `floor`, `keyring.json`, and `policy.json` (if there is one), each up to the 1 MiB Teller reads of a file and up to 2 MiB together, to the import key:
 
@@ -329,6 +332,15 @@ Teller transitions from cold socket bind to warm execution and automatic idle ex
  any ── panic ──► abort. The client sees a closed socket and answers `unavailable` or `uncertain`
 ```
 
+### 4.10 The key a home is known by
+
+A home's devices know it by one Ed25519 key (`home_proof.json`), at every address and for life. Teller makes it the first time it is asked, keeps it in `keyring.json`, and uses it for one thing:
+
+- **It signs which key answers for the home for now** (`cyfr-home-key/v1`), and nothing else. `cyfrd` draws that one for each opening, has it vouched for by `vouch`, and answers devices by it. So the key that all of them rely on is never in the process that answers them.
+- **A statement lasts a day, and the home asks for the next within hours,** so a device whose clock is most of a day fast still takes the one it is shown. Whoever takes the key of an opening can answer for the home until the last statement ends, and no longer.
+- **Each generation has one key that answers.** It is in `floor` before the statement is signed, so a Teller that ended and started again in the middle of an opening knows which it was, and refuses another (`another_key`).
+- **It moves with the home** (§4.8), and a restored `teller/` has it. A keyring that is lost is not made anew, and neither is this key: the home does not open. There is no other for it, and no message that names a successor.
+
 ## 5. Security rules
 
 Every change to Teller must preserve seven security invariants:
@@ -336,7 +348,7 @@ Every change to Teller must preserve seven security invariants:
 1. Every plaintext is wrapped in `Secret<Vec<u8>>` from the moment it is opened and zeroed on drop. Copies made inside `rustls` and `hyper` are erased by process exit, which is why the idle timeout is short.
 2. No error, log line, or response holds a secret value, a header the caller supplied, or a decrypted length.
 3. The process runs with zero capabilities, `no_new_privs`, a read-only root filesystem, swap disabled for its cgroup, and a `64 MiB` memory limit.
-4. Teller opens files only in its own `teller/` directory: at startup, when it persists the floor or a new intake key, and when its operator asks for what it keeps (§4.8). The one file it reads elsewhere is who the home's Locus is, for each `disclose` (§4.6).
+4. Teller opens files only in its own `teller/` directory: at startup, when it persists the floor or a new key of its own, and when its operator asks for what it keeps (§4.8). The one file it reads elsewhere is who the home's Locus is, for each `disclose` (§4.6).
 5. Every allocation sized from wire input is capped before the declared size is trusted.
 6. Every comparison of a tag, signature, or secret runs in constant time.
 7. A job kind returning plaintext credentials does not exist and is never added; `disclose` always seals to a recipient's own key, which the home's Locus signed for.
@@ -345,7 +357,7 @@ These boundaries constrain what each compromise exposes:
 
 | Attacker | Can obtain | Cannot obtain |
 |---|---|---|
-| Compromised `cyfrd` | Requests sent to sealed destinations, with the credential in its sealed place; a disclosable value given away by a run or program it starts for that; whether text it supplies holds a disclosable value or ends in the beginning of one, and by that the value (`mask`) | Any attach-only stored value; a disclosed value out of what it carries, or sealed to a key of its own; a wider destination, or another place in a request; service for an older generation |
+| Compromised `cyfrd` | To answer for the home as its devices ask, by the key of this opening, for at most a day after; requests sent to sealed destinations, with the credential in its sealed place; a disclosable value given away by a run or program it starts for that; whether text it supplies holds a disclosable value or ends in the beginning of one, and by that the value (`mask`) | Any attach-only stored value; a disclosed value out of what it carries, or sealed to a key of its own; a wider destination, or another place in a request; service for an older generation; the home's lasting key, or its word for another key in this opening |
 | Hostile upstream | The credential bound to that destination | Any other credential |
 | Someone with the database only | Ciphertext envelopes and metadata | Any plaintext value |
 | Someone with both the database and `teller/` | Everything (equivalent to a full home snapshot) | — |

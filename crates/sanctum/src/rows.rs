@@ -46,6 +46,9 @@ pub(crate) struct PersonRow {
     /// What they had asked for by then is over, whoever reads the account
     /// since.
     pub(crate) closed_after: Option<Seq>,
+    /// Whether the account was not read since a declared restore: what the
+    /// snapshot knew of it lets no device in.
+    pub(crate) unread: bool,
 }
 
 impl PersonRow {
@@ -276,15 +279,9 @@ pub(crate) struct DeviceRow {
     /// The account key that let it in, or had until a restore put it out.
     pub(crate) signer: Option<Digest>,
     pub(crate) state: DeviceState,
-    /// Whether a declared restore put it out, and its person has not let it
-    /// back in since: they do that with their passkey alone.
-    pub(crate) put_out: bool,
-    /// Whether it waits for its person since then: until they let it back in
-    /// or remove it.
+    /// Whether a declared restore put it out and it waits for its person since:
+    /// until they let it back in, with their passkey alone, or remove it.
     pub(crate) suspended: bool,
-    /// Whether its person's account was not read since then: what the snapshot
-    /// knew of it lets nobody back in.
-    pub(crate) unread: bool,
     pub(crate) at: u64,
     /// What it ended by, where that is known and it is let in no more.
     pub(crate) ended_by: Option<EndedBy>,
@@ -296,9 +293,15 @@ pub(crate) struct DeviceRow {
 pub(crate) enum EndedBy {
     /// Its person removed it, there.
     Person(AnsweredOn),
-    /// The key that had let it in is gone from their account: that of the device
-    /// of this name, or a passkey.
-    Key(Option<String>),
+    /// Its own key, or the passkey that had let it in, is gone from their account.
+    Key,
+}
+
+impl DeviceRow {
+    /// Whether its person removed it, or it ended, and no restore suspended it.
+    pub(crate) fn is_out(&self) -> bool {
+        self.state == DeviceState::Removed && !self.suspended
+    }
 }
 
 /// The home's setup token, as it is kept: its digest alone.
@@ -602,8 +605,9 @@ pub(crate) enum CardKind {
     /// What a reagent asks leave for itself.
     Ask,
     Fresh,
-    /// What a restore suspended, for its person to look over.
-    RestoreChecklist,
+    /// Something its person is told, and puts away: what a restore suspended, or
+    /// that a device of theirs was let in.
+    News,
 }
 
 /// Where a card stands.
@@ -657,6 +661,9 @@ pub(crate) struct CardRow {
     /// Who alone is asked it, whichever other devices and sessions its person
     /// has. None for a card that every surface of theirs is asked.
     pub(crate) asked_of: Option<Through>,
+    /// Who is not told of it, of all that its person is signed in by: the device
+    /// that it tells them of, and whatever session that opened.
+    pub(crate) kept_from: Option<Through>,
     /// Where its person answered it.
     pub(crate) answered_on: Option<AnsweredOn>,
 }
