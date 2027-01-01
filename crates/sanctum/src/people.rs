@@ -384,6 +384,11 @@ impl Sessions {
         (!going.is_over(now)).then(|| going.clone())
     }
 
+    /// Whether the session of `row` goes on.
+    pub(crate) fn goes_on(&self, row: &SessionRow) -> bool {
+        self.of(row.id, WallTime(row.expires_at)).is_some()
+    }
+
     /// Has `session`, which would have ended at `expires_at`, go on until
     /// `later` for whoever holds it, by the commit of `tx`, which says so in
     /// its row. One that is over by then stays over, and is kept as such for

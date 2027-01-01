@@ -1401,6 +1401,39 @@ async fn what_is_unlocked_at_one_address_goes_on_as_the_channel_at_another_close
     }
 }
 
+/// A place whose time has come is over for good, whatever the clock says later.
+/// The list has it no more, nobody is asked to sign for its end, and as all the
+/// others are signed out it goes with them.
+#[tokio::test]
+async fn a_place_whose_time_has_come_is_none_any_more_though_the_clock_is_set_back() {
+    let alice = alice();
+    let opens = |folder| home_with(Some(folder), Directory::holding(&[&alice]), &[]);
+    let home = opens(Folder::new());
+    let me = home.alice().await;
+    let device = device_of(&home.lets_device_in(&alice).await);
+    let over = home.unlocks(&device, &alice).await;
+    let places = async || home.listed(&me).await["sessions"].as_array().unwrap().len();
+    assert_eq!(places().await, 2);
+    home.clock.advance_ms(SESSION_LIFETIME_MS);
+    assert_eq!(places().await, 1);
+    home.clock.set_back_ms(1);
+    assert_eq!(places().await, 1);
+    let named = json!({ "session": over.session().id() });
+    let one = why(home.asks_sign_out(&me, raw(named)).await);
+    assert_eq!(one.1, "session_not_found");
+    let all = why(home.asks_sign_out_elsewhere(&me, raw(json!({}))).await);
+    assert_eq!(all.1, "no_other_session");
+
+    drop(home.alice().await);
+    let card = asked(home.asks_sign_out_elsewhere(&me, raw(json!({}))).await);
+    answer(home.signs(&me, &alice, card).await);
+    let signed = with(card, json!({}));
+    answer(home.asks_sign_out_elsewhere(&me, signed).await);
+    // The next opening begins at the same time as this one did.
+    let home = opens(super::restore::closed(home).await);
+    assert!(home.finds(&over.token).await.is_err());
+}
+
 /// By when each was last here a person tells two devices of one name apart. One
 /// that is connected is here now.
 #[tokio::test]

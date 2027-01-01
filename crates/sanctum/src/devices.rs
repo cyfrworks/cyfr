@@ -43,7 +43,7 @@ use crate::called::quoted;
 use crate::cards::{Also, Arguments};
 use crate::deck;
 use crate::gate::{Ends, Found, Going, PersonCaller};
-use crate::handlers::elsewhere;
+use crate::handlers::{At, elsewhere};
 use crate::letting::{asks_no_more, still_theirs, tells_no_more};
 use crate::link;
 use crate::live::whose;
@@ -696,12 +696,12 @@ pub(crate) fn code(decl: &OpDecl, asked: Arguments<'_>) -> Option<Also> {
 /// the name its person let it in by, and what it calls itself since, where that
 /// is another; and which browsers stay. The key says which device it is, so a
 /// name that cannot be shown is left out and keeps nobody from signing. It is
-/// asked `at` a session, where its person is in one, and a time. Nothing for any
-/// other operation, and nobody is asked to sign for a device there is none of.
+/// asked `at` a session, where its person is in one. Nothing for any other
+/// operation, and nobody is asked to sign for a device there is none of.
 pub(crate) fn confirming(
     rows: &Rows<'_, '_>,
     person: PersonId,
-    at: (Option<SessionId>, u64),
+    at: At<'_>,
     decl: &OpDecl,
     asked: Arguments<'_>,
 ) -> Result<Vec<Also>, Refusal> {
@@ -726,11 +726,7 @@ pub(crate) fn confirming(
 /// The browsers that `person` is signed in to by themselves, but for the one they
 /// are `at`: whichever device goes, these stay. Of none of them
 /// does the home know on which computer it is.
-fn browsers(
-    rows: &Rows<'_, '_>,
-    person: PersonId,
-    at: (Option<SessionId>, u64),
-) -> Result<Option<Also>, Refusal> {
+fn browsers(rows: &Rows<'_, '_>, person: PersonId, at: At<'_>) -> Result<Option<Also>, Refusal> {
     let mut stay = elsewhere(rows, person, at)?;
     stay.retain(|it| it.device.is_none());
     let (many, one) = match stay.len() {
