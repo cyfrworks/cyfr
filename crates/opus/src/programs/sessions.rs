@@ -33,7 +33,7 @@ use crate::locus::backends::message::{Open, Process, Size};
 use crate::locus::backends::{Code, Lifetime};
 use crate::locus::random;
 use crate::ops::program::Way;
-use crate::runs::undecided;
+use crate::runs::{insists, undecided};
 use crate::tables::OpusTables;
 use crate::toolservers::ToolServers;
 
@@ -701,20 +701,20 @@ impl Opus {
         id: RunId,
         by: Option<Generation>,
         enter: Enter,
-        of: impl Fn(&Program, &Session) -> bool + Send + 'static,
+        of: impl Fn(&Program, &Session) -> bool + Send + Sync + 'static,
     ) -> Result<Arc<Live>, Refusal> {
         let (opus, held) = (self.clone(), self.held.live(id));
-        let admitted = self.sanctum.store().write(Lane::Normal, move |tx| {
+        let admitted = insists(self.sanctum.store(), move |tx| {
             let owner = enter(tx)?;
-            let program = stands(&tx.athanor(&owner), id, by, of)?;
-            let Some(live) = held else {
+            let program = stands(&tx.athanor(&owner), id, by, &of)?;
+            let Some(live) = &held else {
                 return Ok(Some(tx.now().0));
             };
-            if !opus.still_stands(tx, &live)? {
+            if !opus.still_stands(tx, live)? {
                 return Ok(None);
             }
             if live.is_shared() {
-                opus.may_still_have(tx, &owner, &program, &live, false)?;
+                opus.may_still_have(tx, &owner, &program, live, false)?;
             }
             Ok::<_, Refusal>(Some(tx.now().0))
         });

@@ -968,7 +968,7 @@ async fn a_sign_in_is_believed_only_as_asked_as_signed_and_once() {
     // Signed somewhere that is not the account's own pages.
     let asked = people.challenge(ORIGIN).await.unwrap();
     let returns = testing::request(&asked.request).return_to;
-    assert_eq!(returns.as_str(), "https://home.example/login");
+    assert_eq!(returns.unwrap().as_str(), "https://home.example/login");
     let elsewhere = alice().passkey_signs_at(&asked.request, "https://evil.test");
     assert_eq!(refused(elsewhere).await, no);
     // The request it answered waits no more, even for a true answer.
@@ -1609,7 +1609,8 @@ async fn a_credential_is_stored_once_its_person_signed_for_it() {
     );
     let request = testing::request(raised.signing.as_deref().unwrap());
     assert_eq!(request.audience.as_str(), ORIGIN);
-    assert_eq!(request.return_to.as_str(), "https://home.example/login");
+    let returns = request.return_to.expect("a browser comes back");
+    assert_eq!(returns.as_str(), "https://home.example/login");
     assert_eq!(raised.deadline, Some(request.expires_at));
 
     // Nothing is stored while nobody signed, even by naming the card.

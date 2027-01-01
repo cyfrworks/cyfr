@@ -100,6 +100,8 @@ pub fn run() {
                 store,
                 account,
             ));
+            #[cfg(target_os = "macos")]
+            windows::hears_the_dock(app.handle());
             app.state::<Shell>().begin(kept);
             if let Some(by) = installs {
                 update::watch(app.handle().clone(), by);

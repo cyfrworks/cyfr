@@ -33,7 +33,7 @@ use wasmtime::component::{Accessor, HasSelf};
 use zeroize::Zeroizing;
 
 use super::bindings::cyfr::host::events;
-use super::{Error, Guest, Run, Ticket, args, refused, run_of};
+use super::{Error, Guest, Run, Ticket, args, object, refused, run_of};
 use crate::attempt::Host;
 use crate::budget;
 use crate::host::{Outcome, Reading};
@@ -189,7 +189,7 @@ async fn post(host: &Host, batch: Vec<Queued>) {
     let deltas = batch
         .iter()
         .map(|queued| {
-            Value::Object(args([
+            object([
                 ("attempt", Value::String(host.attempt().to_owned())),
                 ("event", Value::String((*queued.event).clone())),
                 (
@@ -197,7 +197,7 @@ async fn post(host: &Host, batch: Vec<Queued>) {
                     Value::String(host.execution_id().to_owned()),
                 ),
                 ("fence", Value::from(host.fence())),
-            ]))
+            ])
         })
         .collect();
     let tickets: Vec<Ticket> = batch.iter().map(|queued| queued.ticket.clone()).collect();

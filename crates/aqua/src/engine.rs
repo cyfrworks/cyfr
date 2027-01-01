@@ -47,6 +47,7 @@ use prima::{
     ScopeSet, SharedThreadId, Stage, ThreadRef,
 };
 use sanctum::{Answered, Caller, Clearance, Outcome, RawCall, Repeat, Said, Sanctum, asking};
+use tokio::sync::watch;
 use tokio::time::sleep;
 
 use crate::aloud::{Aloud, OpenStep};
@@ -57,6 +58,7 @@ use crate::ops::crew::{Brain as Thinks, Model, Program};
 use crate::tables::{EVENTS, TurnRow};
 use crate::tiles::{Put, Tiles};
 use crate::turns::{self, BEING_STOPPED, Begun, Carrying, Landed, Open, SESSION_LOST, Turns, Work};
+use crate::unanswered::Unexplained;
 
 /// Rises when a run ends.
 const RUN_ENDED: Head = Head::new("opus.run.ended");
@@ -143,6 +145,8 @@ pub(crate) struct Engine {
     /// them is kept.
     pub(crate) blobs: Blobs,
     pub(crate) hand: Hand,
+    /// Why turns came to no answer that their person is told no more of.
+    pub(crate) unexplained: watch::Sender<Unexplained>,
 }
 
 impl Engine {
@@ -161,6 +165,7 @@ impl Engine {
             sanctum: &self.sanctum,
             opus: &self.opus,
             hand: &self.hand,
+            unexplained: &self.unexplained,
         }
     }
 
@@ -824,6 +829,8 @@ impl Engine {
             let brain = match self.opus.programs().brain(&turn.claim(), start).await {
                 Ok(brain) => brain,
                 Err(why) if why.class == Class::Stale => return Ok(None),
+                // It was told nothing yet: it is opened again as it was.
+                Err(why) if arca::ran_over(&why) => return Err(why),
                 Err(why) => return failed(why).await,
             };
             let began = brain.began().clone();
@@ -1145,7 +1152,9 @@ impl Engine {
 
     /// Asks the Gate for `name` under `key`, as the turn, and answers what it
     /// says. None when `token` was cancelled. The step `open` may have asked for
-    /// it before, and the Gate is told since when.
+    /// it before, and the Gate is told since when. It fails where that is still
+    /// being answered, and where the Gate met trouble before the call's owner
+    /// had it: then it is asked again as it was.
     async fn asks(
         &self,
         turn: &Arc<Carrying>,
@@ -1165,7 +1174,9 @@ impl Engine {
         let answer = either(gate.dispatch(&step, name, raw), token.cancelled());
         match answer.await {
             None => Ok(None),
-            Some(Err(why)) if is_being_made(why.refusal()) => Err(why.refusal().clone()),
+            Some(Err(why)) if is_being_made(why.refusal()) || is_undone(&why) => {
+                Err(why.refusal().clone())
+            }
             Some(answer) => Ok(Some(answer)),
         }
     }
@@ -1572,6 +1583,11 @@ fn refused(call: &CallId, why: Refusal) -> TurnEvent {
 /// was made before whoever makes it now started over.
 fn is_being_made(why: &Refusal) -> bool {
     why.stage == Stage::Once && why.class == Class::Unavailable
+}
+
+/// Whether the Gate had no time to decide of a call, and so decided nothing.
+fn is_undone(why: &GateRejection) -> bool {
+    why.says_nothing() && arca::ran_over(why.refusal())
 }
 
 /// Whether `why` refused a call before the Gate looked whether the same one was

@@ -36,13 +36,19 @@
 //! reaches the guest as the refusal `line_denied`.
 //!
 //! **What is wiped.** The runner's own copies of what a run handles are
-//! cleared as they are dropped (`crate::wire::Json`, the
-//! call document and the arguments built from it, `crate::engine`). Two
-//! copies are Wasmtime's own, freed unwiped, which no wiping of the
-//! runner's reaches:
-//! - a disclosed field or an access token crosses to the guest as the
-//!   plain `String` the generated binding takes, which Wasmtime lowers into
-//!   the guest's memory and then frees, beside the guest's own copy;
+//! cleared as they are dropped (`crate::wire::Json`, which a host call's args
+//! are, the call document and the arguments built from it, `crate::engine`).
+//! What a call names is plain text and freed as it is: a tool and its action,
+//! a child, its function, need and connection, a request's host and
+//! connection, and where the call is refused a file's path and the digest it
+//! was to have, a field and a provider. So is the JSON parser's scratch
+//! (`crate::wire`), and what was built already of a call's arguments where a
+//! later one does not fit its type (`crate::boundary`). And two copies are
+//! Wasmtime's own, which no wiping of the runner's reaches:
+//! - what an import answers, a disclosed field or an access token among it,
+//!   crosses to the guest as the plain values the generated binding takes,
+//!   which Wasmtime lowers into the guest's memory and then frees, beside the
+//!   guest's own copy;
 //! - the call's arguments, which Wasmtime copies at the call
 //!   (`Func::start_call_concurrent`) and frees once it has lowered them, a
 //!   string among them. Secrets travel through the vault, never in a
@@ -65,10 +71,11 @@ use wasmtime::component::ResourceTable;
 use wasmtime::{ResourceLimiter, StoreLimits, StoreLimitsBuilder};
 use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
-use crate::attempt::Host;
+use crate::attempt::{Host, written};
 use crate::budget::{self, Budget, Permit, Room};
 use crate::host::{Outcome, Reading};
 use crate::relay::Connection;
+use crate::wire::Json;
 
 /// The world's bindings: every import async, able to end the run.
 pub mod bindings {
@@ -423,13 +430,13 @@ pub fn ended(op: Callback, outcome: &Outcome) -> wasmtime::Result<()> {
 /// The guarded call `op` with `call`, which carries its number `ask_no`,
 /// under `ticket`: posted, and while CYFR answers it `asked`, its question
 /// waited on until the person answers it and the call posted again under
-/// the same number, the same args signed afresh. What ends it is the
+/// the same number, the same body signed afresh. What ends it is the
 /// guest's to be answered from: CYFR's answer to the call, or what ended a
 /// wait (`ask::waited`), nothing of the call done.
 pub async fn guarded(
     host: &Host,
     op: Callback,
-    call: &serde_json::Map<String, Value>,
+    call: Json,
     ask_no: u64,
     ticket: &Ticket,
 ) -> wasmtime::Result<(Outcome, Opening)> {
@@ -444,17 +451,18 @@ pub async fn guarded(
 pub async fn guarded_over(
     host: &Host,
     op: Callback,
-    call: &serde_json::Map<String, Value>,
+    call: Json,
     ask_no: u64,
     ticket: &Ticket,
     secured: Option<bool>,
 ) -> wasmtime::Result<(Option<Connection>, Outcome, Opening)> {
+    let body = written(op, call);
     loop {
         let places = match secured {
             Some(secured) => Some(host.relay().connection(secured, host.unconnected()).await),
             None => None,
         };
-        let (outcome, opening) = host.post(op, call.clone(), ticket).await;
+        let (outcome, opening) = host.post_written(op, &body, ticket).await;
         ended(op, &outcome)?;
         if !matches!(
             outcome,
@@ -472,14 +480,15 @@ pub async fn guarded_over(
     }
 }
 
-/// The JSON object `members` as host call args.
-pub fn args(
-    members: impl IntoIterator<Item = (&'static str, Value)>,
-) -> serde_json::Map<String, Value> {
-    members
-        .into_iter()
-        .map(|(name, value)| (name.to_owned(), value))
-        .collect()
+/// The JSON object `members` as host call args, which may carry what a guest
+/// handed over: cleared when it is dropped.
+pub fn args(members: impl IntoIterator<Item = (&'static str, Value)>) -> Json {
+    Json::from_value(object(members))
+}
+
+/// The JSON object `members`, for a value that holds it.
+pub fn object(members: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
+    members.into_iter().collect()
 }
 
 /// The run an import answers from, read from its store in its first poll.
