@@ -109,6 +109,12 @@ pub mod crew {
                 skip_serializing_if = "Option::is_none"
             )]
             next: Option<String>,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            you: Option<String>,
         },
     }
     ::prima::object_only!(CrewListAnswer);

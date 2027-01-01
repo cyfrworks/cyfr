@@ -330,6 +330,7 @@ $defs:
     properties:
       id: { $ref: "#/$defs/MessageId" }
       author: { $ref: "#/$defs/Author" }
+      by: { $ref: "#/$defs/By" }
       body: { type: string, maxLength: 32768 }
       at: { $ref: "#/$defs/Time" }
       # What its person pointed at with it, as `message.send` took it.
@@ -421,6 +422,20 @@ $defs:
         additionalProperties: false
         required: [home]
         properties: { home: { $ref: "#/$defs/PersonId" } }
+  # Who of a person's crew said, put or answers something, in a thread of
+  # theirs: as they were called then, whoever is their Aqua since and whatever
+  # became of them. It is left out of what was said before that was kept and of
+  # what an Aqua says that is nobody yet. In a shared thread it is never there:
+  # what somebody's crew is called is nobody else's to read.
+  By:
+    type: object
+    additionalProperties: false
+    required: [name, title, as_aqua]
+    properties:
+      name: { $ref: "#/$defs/Name" }
+      title: { type: string, minLength: 1, maxLength: 64 }
+      # Whether they did so as their person's Aqua, and not as themselves.
+      as_aqua: { type: boolean }
   TurnChange:
     type: object
     additionalProperties: false
@@ -431,10 +446,8 @@ $defs:
       # meanwhile. `paused` is over but for
       # a card that it left: nothing of it runs, and the answer takes it up.
       state: { type: string, enum: [working, waiting, paused, answered, stopped, failed] }
-      # Which one of the crew answers this turn, as itself. Their person's Aqua
-      # does where this is left out, whoever of the crew it is. Who answers the
-      # next is not said by it.
-      member: { $ref: "#/$defs/Name" }
+      # Who answers this turn. Who answers the next is not said by it.
+      by: { $ref: "#/$defs/By" }
       # Of one that failed, and of no other.
       why: { $ref: "#/$defs/Unanswered" }
       # What its person calls the program that is being installed, where that is
@@ -507,6 +520,7 @@ $defs:
     properties:
       id: { $ref: "#/$defs/TileId" }
       author: { $ref: "#/$defs/Author" }
+      by: { $ref: "#/$defs/By" }
       tile_kind: { type: string, minLength: 1, maxLength: 32 }
       title: { $ref: "#/$defs/Title" }
       at: { $ref: "#/$defs/Time" }

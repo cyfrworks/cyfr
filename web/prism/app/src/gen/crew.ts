@@ -13,7 +13,7 @@ export type CrewInspectAnswer = { crew: { crew: Whole } };
 export interface CrewListArgs {
   after?: Name;
 }
-export type CrewListAnswer = { crew: { aqua: Aqua; members: Array<Member>; next?: Name } };
+export type CrewListAnswer = { crew: { aqua: Aqua; members: Array<Member>; next?: Name; you?: Name } };
 
 /** Make another of your crew your Aqua. */
 export interface CrewMakeAquaArgs {

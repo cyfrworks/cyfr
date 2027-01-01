@@ -60,6 +60,12 @@ export interface Attached {
 
 export type Author = { person: PersonId } | { aqua: PersonId } | { home: PersonId };
 
+export interface By {
+  as_aqua: boolean;
+  name: Name;
+  title: string;
+}
+
 export interface Lists {
   change: number;
 }
@@ -73,6 +79,7 @@ export type PersonId = string;
 export interface PlacedTile {
   at: Time;
   author: Author;
+  by?: By;
   id: TileId;
   tile_kind: string;
   title: Title;
@@ -91,6 +98,7 @@ export interface PostedMessage {
   attachments?: Array<Attached>;
   author: Author;
   body: string;
+  by?: By;
   id: MessageId;
   pointing?: Pointing;
 }
@@ -119,8 +127,8 @@ export type Time = number;
 export type Title = string;
 
 export interface TurnChange {
+  by?: By;
   id: TurnId;
-  member?: Name;
   program?: Name;
   state: "working" | "waiting" | "paused" | "answered" | "stopped" | "failed";
   why?: Unanswered;

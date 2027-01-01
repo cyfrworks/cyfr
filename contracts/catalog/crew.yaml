@@ -39,6 +39,9 @@ operations:
             items: { $ref: "#/$defs/Member" }
           # There are more, after the one of this name.
           next: { $ref: "#/$defs/Name" }
+          # There where one of the crew reads this in a turn of its own: which
+          # of them it is itself.
+          you: { $ref: "#/$defs/Name" }
     words:
       title: Crew
       labels: { after: After }
@@ -100,8 +103,8 @@ operations:
         # The revision this changes, or 0 for one that is new. Whoever
         # changed it first is kept, and this is answered `changed`.
         seen: { $ref: "#/$defs/Revision" }
-        # What its person calls it: each of the crew is called something, and
-        # nobody else is.
+        # What its person calls it, also while it is their Aqua: each of the
+        # crew is called something, and nobody else is.
         title: { $ref: "#/$defs/Title" }
         # No release has one for anybody but your Aqua and the rules. One of
         # the crew who has none is told what your Aqua and the rules say.
