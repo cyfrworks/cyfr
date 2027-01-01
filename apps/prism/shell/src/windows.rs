@@ -92,6 +92,16 @@ pub(crate) fn starts_unasked() {
     *held(&KEYBOARD) = Keyboard::Elsewhere;
 }
 
+/// Its person turns to CYFR from another program, by a press. The keyboard is
+/// CYFR's to take before a window of its own says that it has it: what the host
+/// shows them next comes with it, and no notice tells them of that.
+pub(crate) fn turns_here() {
+    let mut keyboard = held(&KEYBOARD);
+    if *keyboard == Keyboard::Elsewhere {
+        *keyboard = Keyboard::Ours;
+    }
+}
+
 /// Whose the keyboard is now. A window that had it and is not there had it
 /// as it went, however it went.
 fn keyboard(app: &AppHandle) -> Keyboard {
@@ -114,12 +124,7 @@ pub(crate) fn is_at(app: &AppHandle, label: &'static str) -> bool {
 /// that is held back. What says so comes before them by that press, and waits
 /// for them no more than they wait for it.
 fn is_kept(app: &AppHandle, shell: &Shell) -> bool {
-    {
-        let mut keyboard = held(&KEYBOARD);
-        if *keyboard == Keyboard::Elsewhere {
-            *keyboard = Keyboard::Ours;
-        }
-    }
+    turns_here();
     let is_kept = !shell.quits();
     if is_kept && let Some(asking) = app.get_webview_window(SYSTEM) {
         #[cfg(target_os = "linux")]
@@ -687,15 +692,9 @@ fn names(app: &AppHandle) {
     }
 }
 
-/// Its person pressed on a notice of the app's: it comes before them, whatever
-/// has the keyboard, and so does what the host shows them next.
+/// Its person pressed on a notice of the app's, which comes before them. Not
+/// every desktop hands on that press.
 pub(crate) fn comes(app: &AppHandle, press: Option<String>) {
-    {
-        let mut keyboard = held(&KEYBOARD);
-        if *keyboard == Keyboard::Elsewhere {
-            *keyboard = Keyboard::Ours;
-        }
-    }
     #[cfg(target_os = "linux")]
     let press = press.or_else(crate::press::now);
     front(app, press);
@@ -705,6 +704,10 @@ pub(crate) fn comes(app: &AppHandle, press: Option<String>) {
 /// host asks, where it asks, and the application otherwise. No system is made
 /// to where nobody did.
 pub(crate) fn front(app: &AppHandle, press: Option<String>) {
+    // On Linux a start may come with no press of anybody's.
+    if press.is_some() || cfg!(not(target_os = "linux")) {
+        turns_here();
+    }
     let app = app.clone();
     let _ = app.clone().run_on_main_thread(move || {
         let is_there = |label: &&str| *label == MAIN || press.is_some() || !waits(&app);
@@ -716,8 +719,8 @@ pub(crate) fn front(app: &AppHandle, press: Option<String>) {
         if window.label() == SYSTEM {
             shows(&app, &window);
         }
-        // On Linux a start may come with no press of anybody's: a window that
-        // was put away stays so then, and the desktop is told.
+        // A window that was put away stays so without one, and the desktop is
+        // told.
         #[cfg(target_os = "linux")]
         {
             if press.is_some() {

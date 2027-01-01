@@ -221,6 +221,9 @@ impl Shell {
         let (app, address) = (self.app.clone(), address.to_owned());
         let opened = tauri::async_runtime::spawn(async move {
             let link = sessions.open(&address).await;
+            if link.is_some() {
+                windows::turns_here();
+            }
             app.state::<Self>().with(|homes, now| match link {
                 Some(link) => homes.returned(&link, now),
                 None => homes.not_returned(now),
