@@ -110,7 +110,15 @@ await proof(async (keep) => {
   /** Presses the mouse there. */
   const presses = async (selector) => {
     const { x, y } = await page.call(KERNEL, () => document.querySelector("iframe").getBoundingClientRect().toJSON());
-    const [across, down] = await page.call(APP, middle, selector);
+    // What stands above it is read again as a terminal opens, and moves it.
+    let [across, down] = [NaN, NaN];
+    await until(`${selector} keeps still`, async () => {
+      const was = [across, down];
+      [across, down] = await page.call(APP, middle, selector);
+      if (across === was[0] && down === was[1]) return true;
+      await sleep(100);
+      return false;
+    });
     await page.press(x + across, y + down);
   };
   const even = async (what) => {
@@ -157,7 +165,7 @@ await proof(async (keep) => {
   for (const part of [START, LATER]) {
     await presses(part);
     await asks(whole);
-    assert.equal((await see()).at, "types", "the program has the keyboard it had");
+    await page.waitFor(APP, "the program with the keyboard it had", () => document.activeElement?.className === "types");
   }
   await shoot("address");
   await page.key("Control+m");
