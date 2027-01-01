@@ -345,6 +345,7 @@ async function desktop({ home, work, system, image, packages, pictures, screen: 
       await screen.activates();
     },
     isHandedOn: screen.isHandedOn,
+    putsAway: screen.putsAway,
     notices,
     /** They go to a program's window, as by a desktop's list of windows. */
     goesToApp: () => screen.activates(),

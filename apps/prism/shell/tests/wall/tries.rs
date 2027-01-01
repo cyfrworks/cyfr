@@ -120,6 +120,11 @@ const TRIES: &[Try] = &[
         "no window is put away by itself where the app is closed",
         nothing_put_away_once_closed,
     ),
+    #[cfg(not(target_os = "macos"))]
+    (
+        "a window that comes back unasked takes nothing from who types elsewhere",
+        nothing_taken_as_it_comes_back,
+    ),
     #[cfg(target_os = "macos")]
     (
         "one that has the whole screen leaves it as it is closed",
@@ -1079,6 +1084,11 @@ fn no_window_without_a_page(app: &AppHandle) {
     });
 }
 
+/// Its person opens the app again, by its picture.
+fn opens_again(app: &AppHandle) {
+    there(app, |app| windows::comes(app, None));
+}
+
 /// Its page goes on as it is, and one that is made meanwhile is made out of sight.
 fn out_of_sight_and_back(app: &AppHandle) {
     let nothing = on_screen(id());
@@ -1093,7 +1103,7 @@ fn out_of_sight_and_back(app: &AppHandle) {
     windows::hides(app);
     until("the window is out of sight", || !is_seen());
     until("its page knows", || is_told(r#""hidden""#));
-    windows::shows_again(app);
+    opens_again(app);
     until("it is there again", is_seen);
     until("its page knows that", || is_told(r#""visible""#));
     assert_eq!(asks(app, MAIN, "written").as_deref(), Some(r#""half a""#));
@@ -1108,7 +1118,7 @@ fn out_of_sight_and_back(app: &AppHandle) {
     sleep(NEVER);
     assert!(!is_seen(), "nobody opened it");
     until("the new one knows too", || is_told(r#""hidden""#));
-    windows::shows_again(app);
+    opens_again(app);
     until("the one that was made meanwhile", is_seen);
     until("and that it is seen", || is_told(r#""visible""#));
 }
@@ -1125,7 +1135,7 @@ fn asked_again_over_it(app: &AppHandle) {
     sleep(NEVER);
     let left = since(&nothing);
     assert!(left.is_empty(), "{left:?}");
-    there(app, |app| windows::comes(app, None));
+    opens_again(app);
     open(app, SYSTEM);
     until("both again", || since(&nothing).len() == 2);
 }
@@ -1151,6 +1161,29 @@ fn nothing_put_away_once_closed(app: &AppHandle) {
     assert!(!asking.is_minimized().expect("it says how it is"));
 }
 
+/// Where nothing shows any more that the app runs its window comes back, and a card
+/// that waited with it. A Mac's Dock has the app while it runs.
+#[cfg(not(target_os = "macos"))]
+fn nothing_taken_as_it_comes_back(app: &AppHandle) {
+    let nothing = on_screen(id());
+    open(app, MAIN);
+    types_elsewhere(app, MAIN, "key", |app| {
+        windows::hides(app);
+        until("it is out of sight", || since(&nothing).is_empty());
+        windows::shows_again(app);
+        there(app, |app| {
+            windows::make(app, SYSTEM, u64::from(id()), Made).expect("it is made");
+            windows::arrange(app);
+        });
+        sleep(NEVER);
+        let main = app.get_webview_window(MAIN).expect("it is open");
+        let is_away = main.is_minimized().expect("it says how it is");
+        assert_eq!(is_away, cfg!(windows), "X11 has it come without the front");
+    });
+    opens_again(app);
+    until("both, as they come", || since(&nothing).len() == 2);
+}
+
 #[cfg(target_os = "macos")]
 fn out_of_the_whole_screen(app: &AppHandle) {
     let nothing = on_screen(id());
@@ -1163,7 +1196,7 @@ fn out_of_the_whole_screen(app: &AppHandle) {
     sleep(NEVER);
     windows::hides(app);
     until("it is out of sight", || since(&nothing).is_empty());
-    windows::shows_again(app);
+    opens_again(app);
     until("it is there again", || !since(&nothing).is_empty());
     assert!(!main.is_fullscreen().expect("it says how it is"));
 }
@@ -1175,7 +1208,7 @@ fn not_hidden_any_more(app: &AppHandle) {
     // As Command and H do.
     app.hide().expect("a program may hide");
     until("the program is hidden", || since(&nothing).is_empty());
-    windows::comes(app, None);
+    opens_again(app);
     open(app, SYSTEM);
     until("what it asks", || since(&nothing).len() == 2);
 }

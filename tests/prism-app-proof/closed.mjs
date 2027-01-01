@@ -103,11 +103,16 @@ export async function closed(desk, home, held, said) {
 
     // ── where the picture goes ──────────────────────────────────
     await closes();
+    await desk.goesToBrowser();
+    const { front } = await desk.before();
+    const before = await desk.putsAway?.();
     await panel.ends();
     await until("the window there again", isInSight, COMES_BACK);
+    assert.equal((await desk.before()).front, front, "they are at their browser still");
+    assert.equal(await desk.putsAway?.(), desk.putsAway && before + 1);
     await panel.begins();
     await until("its picture there again", async () => (await panel.now())?.picture === "CYFR");
-    said("where the panel goes that showed it, its window comes back");
+    said("where the panel goes that showed it, its window comes back, and not before their browser");
   }
 
   if (panel) {

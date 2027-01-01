@@ -239,7 +239,7 @@ impl Shell {
         let opened = tauri::async_runtime::spawn(async move {
             let shell = app.state::<Self>();
             match sessions.open(&at).await {
-                Some(link) => shell.returned(&link, true),
+                Some(link) => shell.returned(&link),
                 None => shell.with(|homes, now| homes.not_returned(&at, now)),
             }
         });
@@ -290,13 +290,11 @@ impl Shell {
         held(&self.homes).awaits(link, self.clock.now())
     }
 
-    /// `link` came back. Whoever is behind it by a press counts as being here,
-    /// where the app waits for that link: a page may open any other.
-    pub(crate) fn returned(&self, link: &str, is_pressed: bool) {
+    /// `link` came back by the system's own window for it. Its person, who pressed
+    /// there, counts as being here where the app waits for that link yet.
+    fn returned(&self, link: &str) {
         if self.awaits(link) {
-            if is_pressed {
-                windows::comes_here(&self.app);
-            }
+            windows::comes_here(&self.app);
             windows::reopens(&self.app);
         }
         self.with(|homes, now| homes.returned(link, now));

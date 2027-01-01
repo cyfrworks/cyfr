@@ -116,6 +116,8 @@ export async function wayland({ root, ada, text, unit }) {
     pictures: ["grim", "-"],
     /** What the app itself said, without what its library says for `windows`. */
     said: () => text(root(`grep -v '^\\[' ${said} | tail -40 || true`)),
+    /** How often the app had a window of its put away. This desktop hears that and does nothing. */
+    putsAway: async () => Number(await text(root(`grep -c 'xdg_toplevel[@#][0-9]*\\.set_minimized(' ${said} || true`))),
     /** Chrome hands on the press that it has, by which the app comes in front as its link does. */
     isHandedOn: true,
     /** They go to the app's window, or that of `program`, as by a desktop's list of windows, once it is there to go to. */

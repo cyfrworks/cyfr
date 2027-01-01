@@ -324,8 +324,9 @@ fn is_on_screen(main: &tauri::WebviewWindow, is: bool) {
     let _ = (main, is);
 }
 
-/// Has it be seen again. It takes the keyboard where its person pressed for it, and
-/// calls for them where nobody did.
+/// Has it be seen again. It takes the keyboard where its person pressed for it.
+/// Where nobody did, it calls for them, and is put away where it would else have
+/// the front.
 pub fn shows_again(app: &AppHandle) {
     let app = app.clone();
     let _ = app.clone().run_on_main_thread(move || {
@@ -336,21 +337,41 @@ pub fn shows_again(app: &AppHandle) {
             return;
         };
         let is_asked_for = keyboard(&app) != Keyboard::Elsewhere;
-        #[cfg(target_os = "linux")]
-        if let Ok(window) = main.gtk_window() {
-            use gtk::prelude::GtkWindowExt as _;
-            window.set_focus_on_map(is_asked_for);
-        }
         #[cfg(target_os = "macos")]
         prism_platform::hides_no_more();
         is_on_screen(&main, true);
+        // In this turn, as it may be put away in the same.
+        #[cfg(target_os = "linux")]
+        if let Ok(window) = main.gtk_window() {
+            use gtk::prelude::{GtkWindowExt as _, WidgetExt as _};
+            window.set_focus_on_map(is_asked_for);
+            window.show_all();
+        }
+        #[cfg(not(target_os = "linux"))]
         let _ = main.show();
+        // Windows gives a window the front as it is shown, once nobody has touched
+        // the computer for a while.
+        if is_held_back(&app) || (cfg!(windows) && !is_asked_for) {
+            puts_away(&main);
+        }
         if is_asked_for {
             let _ = main.set_focus();
         } else {
             let _ = main.request_user_attention(Some(UserAttentionType::Informational));
         }
     });
+}
+
+/// Puts a window away that nobody came for, in the turn in which it is shown: on
+/// Wayland it has the front with its first picture.
+fn puts_away(window: &tauri::WebviewWindow) {
+    #[cfg(target_os = "linux")]
+    if let Ok(window) = window.gtk_window() {
+        use gtk::prelude::GtkWindowExt as _;
+        window.iconify();
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = window.minimize();
 }
 
 /// Whether its person closed the application's window, and the app goes on.
@@ -770,11 +791,8 @@ pub fn make<R: Resource>(
             .prevent_overflow();
     }
     let window = window.center().build()?;
-    // In this same turn: on Wayland it has the front with its first picture.
-    #[cfg(target_os = "linux")]
-    if is_away && let Ok(window) = window.gtk_window() {
-        use gtk::prelude::GtkWindowExt as _;
-        window.iconify();
+    if is_away {
+        puts_away(&window);
     }
     window.resources_table().add(made);
     // Its page has the keyboard as soon as its person comes to the window, and
@@ -812,13 +830,10 @@ pub fn make<R: Resource>(
     } else if is_closed {
         // Nobody is called to what they do not see.
         is_on_screen(&window, false);
-    } else if is_away {
-        #[cfg(not(target_os = "linux"))]
-        let _ = window.minimize();
     } else if is_behind {
         #[cfg(target_os = "linux")]
         calls_from(app);
-    } else if calls {
+    } else if calls && !is_away {
         let _ = window.request_user_attention(Some(UserAttentionType::Informational));
     }
     is_told
