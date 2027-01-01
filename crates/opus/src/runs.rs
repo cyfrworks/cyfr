@@ -3,6 +3,7 @@
 
 //! Runs: one started thing, and what became of it.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use arca::{
@@ -63,6 +64,10 @@ const TEND_EVERY: Duration = Duration::from_secs(1);
 /// How many ends that only the home's own list says are written down in one
 /// commit.
 const WRITTEN_AT_ONCE: usize = 64;
+/// How often a change that a run begins with is made at most, where each time
+/// before ran past the time a transaction has, and how long after that.
+const TIMES: u32 = 5;
+const AGAIN_AFTER: Duration = Duration::from_millis(100);
 /// How long a close that is asked again is answered as it was.
 const KEPT_MS: u64 = 10 * 60 * 1_000;
 
@@ -810,11 +815,32 @@ pub(crate) fn undecided(why: &Refusal) -> bool {
 }
 
 impl Opus {
+    /// What `f` does in a transaction of the writer, which does it again where
+    /// that ran past its time: it was undone, and a machine that stood still for
+    /// a moment is no reason why a run cannot be. Whoever asked for the run is
+    /// told that once, and the same by the same key for good.
+    async fn insists<T: Send + 'static>(
+        &self,
+        f: impl Fn(&WriteTx<'_>) -> Result<T, Refusal> + Send + Sync + 'static,
+    ) -> Result<T, Refusal> {
+        let f = Arc::new(f);
+        let mut times = 1;
+        loop {
+            let f = f.clone();
+            let done = self.sanctum.store().write(Lane::Normal, move |tx| f(tx));
+            match done.await {
+                Err(why) if arca::ran_over(&why) && times < TIMES => times += 1,
+                done => return done,
+            }
+            tokio::time::sleep(AGAIN_AFTER).await;
+        }
+    }
+
     /// Admits a run in one transaction, and starts it once that commits.
     async fn admit(&self, op: Admitted<RunStart>) -> Result<RunId, Refusal> {
         self.loci.run_somewhere()?;
         let opus = self.clone();
-        let begun = self.sanctum.store().write(Lane::Normal, move |tx| {
+        let begun = self.insists(move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             let (args, drew_on) = (op.args(), op.read_scopes(tx)?);
             // Whether it is run at all says something of the entry.
@@ -921,9 +947,8 @@ impl Opus {
         };
         // Whoever waits for it is told it ended, as of any other end.
         let sanctum = self.sanctum.clone();
-        let ended = self.sanctum.store().write(Lane::Normal, move |tx| {
-            settle_anywhere(&sanctum, tx, id, &end, Ending::GONE).map(drop)
-        });
+        let ended =
+            self.insists(move |tx| settle_anywhere(&sanctum, tx, id, &end, Ending::GONE).map(drop));
         ended.await
     }
 
@@ -1009,7 +1034,7 @@ impl Opus {
         let runtime = locus.runtime().await.map_err(failed)?;
         let deadline = over_by(timeout_ms(&runnable).map_err(failed)?);
         // Whatever it was for may have ended meanwhile, and it with that.
-        let given_out = self.sanctum.store().write(Lane::Normal, move |tx| {
+        let given_out = self.insists(move |tx| {
             let home = tx.home::<OpusTables>();
             let live = rows::live(&home, id)?;
             let goes = live.is_some_and(|live| !live.ended);

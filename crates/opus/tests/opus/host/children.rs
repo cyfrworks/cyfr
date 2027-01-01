@@ -552,6 +552,42 @@ async fn a_run_that_a_turn_starts_has_read_all_its_turn_had() {
     assert_eq!(scopes(theirs).await, ScopeSet::from_iter([own]));
 }
 
+/// A transaction that ran past its time was undone. The one that writes a run
+/// down is done again, and one of the Gate's before it says nothing of the
+/// call: none has whoever asked told for good that there is no run.
+#[tokio::test]
+async fn a_run_is_not_refused_for_a_transaction_that_ran_past_its_time() {
+    let (home, mut worker) = family(vec![]).await;
+    let (turn, fence) = (TurnId::mint(1, [1; 10]), Generation::FIRST);
+    home.begins(turn);
+    let caller = Caller::Turn(TurnClaim::new(turn, fence, home.me, None));
+    let mut done_again = 0;
+    for others in 0.. {
+        home.runs_over.after(others);
+        let key = format!("k{others}");
+        let start = || home.start_as(&caller, Some(&key), PARENT, "api#go", json!({}));
+        let first = start().await;
+        if home.runs_over.is_due() {
+            break;
+        }
+        let run = match first {
+            Ok(run) => {
+                done_again += 1;
+                run
+            }
+            Err(why) => {
+                assert!(why.says_nothing(), "the one after {others}: {why:?}");
+                start().await.unwrap()
+            }
+        };
+        let started = worker.started.recv().await.unwrap();
+        let id = &started.assignment.attempt.execution_id;
+        assert!(id.ends_with(&run.to_string()), "{id}");
+        assert!(worker.started.try_recv().is_err());
+    }
+    assert!(done_again > 0);
+}
+
 #[tokio::test]
 async fn a_child_ends_when_the_run_that_asked_does_however_that_ends() {
     let (home, mut worker) = family(vec![]).await;

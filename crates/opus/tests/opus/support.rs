@@ -82,7 +82,32 @@ pub fn seed() -> std::path::PathBuf {
 /// The fence of a run or a turn as the Gate asks for it, as a home wires it: a
 /// run's is Opus's to say, and a turn's a test's.
 #[derive(Default)]
-pub struct RunFences(pub sanctum::testing::Fences);
+pub struct RunFences(pub sanctum::testing::Fences, pub RunsOver);
+
+/// Which transaction that asks for a turn runs past its time: the one after so
+/// many others. Clones are one.
+#[derive(Clone, Default)]
+pub struct RunsOver(Arc<Mutex<Option<usize>>>);
+
+impl RunsOver {
+    pub fn after(&self, others: usize) {
+        *self.0.lock().unwrap() = Some(others);
+    }
+
+    /// Whether that is still to come.
+    pub fn is_due(&self) -> bool {
+        self.0.lock().unwrap().is_some()
+    }
+
+    fn asks(&self) -> Result<(), Refusal> {
+        let mut left = self.0.lock().unwrap();
+        match left.take() {
+            Some(0) => return Err(arca::StoreError::Timeout.into()),
+            others => *left = others.map(|others| others - 1),
+        }
+        Ok(())
+    }
+}
 
 /// The thread that every turn a test begins is in.
 pub fn thread_of_turns() -> prima::ThreadId {
@@ -124,7 +149,10 @@ impl sanctum::ExecutionFences for RunFences {
             sanctum::Execution::Run { run, attempt } => {
                 opus::ports::Fences.holds(rows, run, attempt)
             }
-            sanctum::Execution::Turn { .. } => self.0.holds(rows, execution),
+            sanctum::Execution::Turn { .. } => {
+                self.1.asks()?;
+                self.0.holds(rows, execution)
+            }
         }
     }
 
@@ -281,6 +309,8 @@ pub struct Home {
     pub rights: sanctum::testing::Rights,
     /// The turns of its people that go on, and what each has read.
     pub turns: sanctum::testing::Fences,
+    /// Which transaction of a turn's runs past its time.
+    pub runs_over: RunsOver,
     /// The files its people have, which its runs reach.
     pub papers: Papers,
     /// Opus as a home opens it, whose runs reach the files it keeps itself.
@@ -393,6 +423,7 @@ impl Home {
         let tasks = Arc::new(sanctum::testing::Inline::default());
         let (servers, threads) = (Servers::default(), Threads::default());
         let turns = sanctum::testing::Fences::default();
+        let runs_over = RunsOver::default();
         let parts = Parts {
             clock: clock.clone(),
             tasks: tasks.clone(),
@@ -406,7 +437,7 @@ impl Home {
                 egress: egress.clone(),
                 readers: Arc::new(threads.clone()),
             }),
-            fences: Arc::new(RunFences(turns.clone())),
+            fences: Arc::new(RunFences(turns.clone(), runs_over.clone())),
             directory: Arc::new(Directory::holding(&[&alice(), &bob()])),
             ..Parts::default()
         };
@@ -474,6 +505,7 @@ impl Home {
             hosts,
             rights,
             turns,
+            runs_over,
             papers,
             bare,
             servers,
