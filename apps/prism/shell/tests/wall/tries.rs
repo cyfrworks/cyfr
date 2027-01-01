@@ -239,6 +239,7 @@ pub fn main() {
             run(|app| open_within(app, MAIN, FIRST_COMES));
         }
         let (_, tries) = TRIES.iter().find(|(its, _)| *its == name).expect("a try");
+        eprintln!("TRACE-TRY {name}");
         run(*tries);
     }
     make_hand();
@@ -246,7 +247,9 @@ pub fn main() {
     let first = Command::new(&this).env(TRY, FIRST).spawn();
     let ended = ends(first.expect("it starts"), FIRST_COMES + COMES);
     let mut failed = u32::from(!says_how(FIRST, ended == Some(0)));
+    let only = std::env::var("ONLY").unwrap_or_default();
     for (name, _) in TRIES {
+        if !only.is_empty() && !only.split('|').any(|it| *name == it) { continue; }
         let its = Command::new(&this).env(TRY, name).spawn();
         let ended = ends(its.expect("it starts"), COMES * 4);
         failed += u32::from(!says_how(name, ended == Some(0)));
@@ -776,6 +779,7 @@ fn gone_while_it_is_made(app: &AppHandle) {
     for after in goes_after {
         let (another, [x, y]) = side_by_side(app);
         is_at(app);
+    step(app, "gone_while_it_is_made 1: is_at(app);");
         windows::then(app, move |turn| {
             windows::make(turn, SYSTEM, u64::from(id()), Made).expect("it is made");
             sleep(waits);
@@ -785,13 +789,20 @@ fn gone_while_it_is_made(app: &AppHandle) {
         goes_to(another.id(), x, y);
         sleep(waits + NEVER);
         hand(&["key", "enter"]);
+    step(app, "gone_while_it_is_made 5: hand(&['key', 'enter']);");
         let ended = ends(another, COMES);
         assert_eq!(ended, Some(0), "nothing was typed there: {after} ms");
+    step(app, "gone_while_it_is_made 6: assert_eq!(ended, Some(0), 'nothing was ");
         hears_presses(app, SYSTEM);
+    step(app, "gone_while_it_is_made 7: hears_presses(app, SYSTEM);");
         comes_by_a_press(app);
+    step(app, "gone_while_it_is_made 8: comes_by_a_press(app);");
         asks_in_front(app);
+    step(app, "gone_while_it_is_made 9: asks_in_front(app);");
         close(app, SYSTEM);
+    step(app, "gone_while_it_is_made 10: close(app, SYSTEM);");
         close(app, MAIN);
+    step(app, "gone_while_it_is_made 11: close(app, MAIN);");
     }
 }
 
@@ -800,29 +811,42 @@ fn gone_while_it_is_made(app: &AppHandle) {
 fn by_a_press_from_behind(app: &AppHandle) {
     let (mut another, [x, y]) = side_by_side(app);
     goes_to(another.id(), x, y);
+    step(app, "by_a_press_from_behind 1: goes_to(another.id(), x, y);");
     sleep(NEVER / 2);
+    step(app, "by_a_press_from_behind 2: sleep(NEVER / 2);");
     close(app, MAIN);
+    step(app, "by_a_press_from_behind 3: close(app, MAIN);");
     turn(app, |turn| made(turn, MAIN));
+    step(app, "by_a_press_from_behind 4: turn(app, |turn| made(turn, MAIN));");
     hears_presses(app, MAIN);
+    step(app, "by_a_press_from_behind 5: hears_presses(app, MAIN);");
     #[cfg(windows)]
     {
         opens_again(app);
+    step(app, "by_a_press_from_behind 6: opens_again(app);");
         sleep(NEVER * 2);
+    step(app, "by_a_press_from_behind 7: sleep(NEVER * 2);");
     }
     turn(app, |turn| made(turn, SYSTEM));
+    step(app, "by_a_press_from_behind 8: turn(app, |turn| made(turn, SYSTEM));");
     hears_presses(app, SYSTEM);
+    step(app, "by_a_press_from_behind 9: hears_presses(app, SYSTEM);");
     let asking = app.get_webview_window(SYSTEM).expect("it is open");
     let is_seen = asking.is_visible().expect("it says how it is");
     assert!(!is_seen, "it waits for its person");
+    step(app, "by_a_press_from_behind 10: assert!(!is_seen, 'it waits for its pers");
     comes_by_a_press(app);
+    step(app, "by_a_press_from_behind 11: comes_by_a_press(app);");
     asks_in_front(app);
+    step(app, "by_a_press_from_behind 12: asks_in_front(app);");
     let _ = (another.kill(), another.wait());
 }
 
 /// Its person goes to the program of process `of`, whose window takes a press there. A
 /// press that a Mac is told of by another program may leave that window where it is.
 fn goes_to(of: u32, x: f64, y: f64) {
-    match cfg!(target_os = "macos") {
+    eprintln!("TRACE goes to {of} {x} {y}");
+    match cfg!(target_os = "macos") && std::env::var("WAY").as_deref() != Ok("click") {
         true => drop(hand(&["goes", &of.to_string()])),
         false => press_at("press", x, y),
     }
@@ -2093,5 +2117,15 @@ fn hand(does: &[&str]) -> String {
     let done = done.expect("it was made");
     let said = String::from_utf8_lossy(&done.stderr);
     assert!(done.status.success(), "{does:?}: {said}");
+    if !said.is_empty() { eprint!("{said}"); }
     String::from_utf8_lossy(&done.stdout).into_owned()
+}
+
+fn step(app: &AppHandle, what: &str) {
+    let its = [MAIN, SYSTEM].map(|label| app.get_webview_window(label).map(|it| (it.is_visible().ok(), it.is_focused().ok(), it.is_minimized().ok())));
+    #[cfg(windows)]
+    let front = hand(&["front"]);
+    #[cfg(not(windows))]
+    let front = "";
+    eprintln!("TRACE step {what}: seen, focused, put away {its:?} {front}");
 }
