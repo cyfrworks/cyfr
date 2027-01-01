@@ -2885,8 +2885,9 @@ test("a key that is not sent as its provider is asked is said to be, as it is ch
     [{}, "https://api.openai.com:8443/v1", /^“openai” goes to https at port 443, and this address is https at port 8443\./],
     [{ scheme: "http" }, "", /^“openai” goes to http at port 443/],
     [{ placement: "x-api-key: {}" }, "", /^“openai” is sent as x-api-key: \{\}, and this is read as authorization: Bearer \{\}\./],
-    // Which paths it goes to is asked of each request.
-    [{ paths: ["/other"] }, "", undefined],
+    [{ paths: ["/other"] }, "", /^“openai” goes to \/other alone, and a program asks api\.openai\.com at \/v1\/responses, /],
+    // Where it goes to some of what is asked, its card says which.
+    [{ paths: ["/other", "/v1/chat"] }, "", undefined],
   ] as [Json, string, RegExp | undefined][]) {
     const { made, kernel, end } = await programming();
     kernel.answers["vault.list"] = vault(VAULT, { openai: to });
@@ -4373,6 +4374,15 @@ test("what is shared is said by the names of the credential, the people and the 
   assert.match(own.textContent, /Others here see you as @me\./);
   assert.equal(made.button("Read again").parentElement?.hidden, true);
   for (const page of [made, own]) assert.doesNotMatch(page.textContent, /usr_|sth_|ent_/);
+});
+
+test("a credential goes to one at least of what is asked with it, or it is said where it goes", () => {
+  const oneOf = [["POST", "/responses"], ["POST", "/chat/completions"], ["GET", "/models"]] as const;
+  const says = (paths: string[], methods = ["POST"]) => misfit({ name: "Files", placement: "authorization: Bearer {}", destination: { hosts: ["api.openai.com"], scheme: "https", port: 443, methods, paths } } as never, { url: "https://api.openai.com/v1", methods: ["POST"], oneOf, as: "authorization: Bearer {}" });
+  for (const paths of [[], ["/"], ["/v1"], ["/v1/"], ["/v1/chat"], ["/v1/files", "/v1/responses"]]) assert.equal(says(paths), undefined, paths.join());
+  // By the method that it is asked with.
+  assert.equal(says(["/v1/models"], ["GET", "POST"]), undefined);
+  for (const paths of [["/v1/files"], ["/v1/response"], ["/v1/responses/x"], ["/v1/models"]]) assert.equal(says(paths), `“Files” goes to ${paths} alone, and a program asks api.openai.com at /v1/responses, /v1/chat/completions, /v1/models. Choose another, or store one that does under Settings, Credentials.`);
 });
 
 test("a credential that is called like other words of the page is taken for none of them, and stands as it is in a row and a field of its own", async () => {

@@ -3692,6 +3692,14 @@ pub(crate) const NOT_CONFIRMED: Refusal = Refusal::new(
     "Confirm this again before it uses your credential.",
 );
 
+/// A provider's key whose paths hold nothing that a program asks there. Code may be
+/// what is told, so nothing is said of where it goes.
+const ASKS_NOTHING: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("credential_asks_nothing"),
+    "This credential's paths allow nothing that a program asks this provider. Choose another, or add one that does under Credentials in Settings.",
+);
+
 /// Something a definition is given: the line its answer is to, the
 /// credential, and what it is given it for, as its person reads it.
 pub(crate) struct Given {
@@ -3759,18 +3767,32 @@ pub(crate) fn given_to(
                 let may = |entry: &EntryRow| reaches(entry, &key.url);
                 let entry = own_entry(rows, athanor, key.entry, may)?.ok_or(NO_CREDENTIAL)?;
                 placed(&entry, &key.placement)?;
+                let paths = asked_with(&entry, key)?;
                 let line = attached_line(key.entry, &key.url);
                 if given.iter().all(|it| it.line != line) {
-                    given.push(Given {
-                        line,
-                        about: format!("Use {} at {}", quoted(&entry.name), host(&key.url)),
-                        entry,
-                    });
+                    let mut about = format!("Use {} at {}", quoted(&entry.name), host(&key.url));
+                    if paths.len() < key.asks.len() {
+                        let paths: Vec<_> = paths.iter().map(String::as_str).collect();
+                        about.push_str(&format!(", only for requests to {}", joined(&paths)));
+                    }
+                    given.push(Given { line, entry, about });
                 }
             }
         }
     }
     Ok(given)
+}
+
+/// The path of each request that a program makes with `key` and that `entry` may be
+/// attached to. It may be to one at least.
+fn asked_with(entry: &EntryRow, key: &ProgramKey) -> Result<Vec<String>, Refusal> {
+    let each = key.asks.iter().filter_map(|(method, past)| {
+        let url = format!("{}{past}", key.url);
+        let path = grants::target(&url, *method)?.path.to_owned();
+        attaches(entry, &url, *method).then_some(path)
+    });
+    let paths: Vec<_> = each.collect();
+    (!paths.is_empty()).then_some(paths).ok_or(ASKS_NOTHING)
 }
 
 /// The line the credential `entry` of a definition is attached under: at the
@@ -4395,6 +4417,7 @@ mod tests {
             entry: entry.id,
             url: URL.to_owned(),
             placement: Placement::declared("authorization: Bearer {}"),
+            asks: &[],
         };
         let id = entry.id.to_string();
         let variable = |field: &str| {

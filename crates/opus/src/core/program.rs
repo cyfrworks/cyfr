@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use prima::dest::Method;
 use prima::digest::Digest;
 use prima::placement::Placement;
 use prima::teller;
@@ -110,25 +111,39 @@ impl Provider {
         })
     }
 
-    /// Whether a model is asked, or the models are read, by a request with
-    /// this method and path, past the provider's base address: a key is for
-    /// nothing else its account can do. Read where it is posted to, a path may
-    /// list what was asked with the same account before.
-    pub(crate) fn is_asked_at(self, method: relay::Verb, path: &str) -> bool {
-        let (models, asks): (&str, &[&str]) = match self {
-            Self::Anthropic => ("/v1/models", &["/v1/messages", "/v1/messages/count_tokens"]),
-            Self::Openai | Self::Xai => {
-                let asks = &["/responses", "/responses/compact", "/chat/completions"];
-                ("/models", asks)
-            }
-        };
-        match method {
-            relay::Verb::Post => asks.contains(&path),
-            relay::Verb::Get => {
-                let of_models = path.strip_prefix(models);
-                of_models.is_some_and(|of| of.is_empty() || of.starts_with('/'))
-            }
+    /// What a key of it is for, past the provider's base address: asking a model,
+    /// and reading the models, each or all. It is for nothing else its account can
+    /// do.
+    pub(crate) const fn asks(self) -> &'static [(Method, &'static str)] {
+        match self {
+            Self::Anthropic => &[
+                (Method::Post, "/v1/messages"),
+                (Method::Post, "/v1/messages/count_tokens"),
+                (Method::Get, "/v1/models"),
+            ],
+            Self::Openai | Self::Xai => &[
+                (Method::Post, "/responses"),
+                (Method::Post, "/responses/compact"),
+                (Method::Post, "/chat/completions"),
+                (Method::Get, "/models"),
+            ],
         }
+    }
+
+    /// Whether a request with this method and path, past the provider's base
+    /// address, is one of those. Read where it is posted to, a path may list what
+    /// was asked with the same account before.
+    pub(crate) fn is_asked_at(self, method: relay::Verb, path: &str) -> bool {
+        self.asks().iter().any(|(by, at)| {
+            let past = path.strip_prefix(at);
+            match (method, by) {
+                (relay::Verb::Post, Method::Post) => past == Some(""),
+                (relay::Verb::Get, Method::Get) => {
+                    past.is_some_and(|past| past.is_empty() || past.starts_with('/'))
+                }
+                _ => false,
+            }
+        })
     }
 }
 
@@ -491,6 +506,38 @@ mod tests {
     use super::*;
 
     const ENTRY: &str = "ent_01a09fee-07cc-791f-a598-e7f90608c9e2";
+
+    /// What a key may be attached to at a provider is what its driver may ask there,
+    /// and the page that a key is chosen on knows the same.
+    #[test]
+    fn a_key_is_for_asking_models_and_for_nothing_else() {
+        use relay::Verb::{Get, Post};
+        for (provider, method, path, is_asked) in [
+            (Provider::Anthropic, Post, "/v1/messages", true),
+            (Provider::Anthropic, Post, "/v1/messages/count_tokens", true),
+            (Provider::Anthropic, Get, "/v1/models/one", true),
+            (Provider::Anthropic, Get, "/v1/messages", false),
+            (Provider::Anthropic, Post, "/v1/messages/batches", false),
+            (Provider::Anthropic, Get, "/v1/modelsmore", false),
+            (Provider::Openai, Post, "/responses", true),
+            (Provider::Openai, Post, "/chat/completions", true),
+            (Provider::Openai, Get, "/models", true),
+            (Provider::Openai, Get, "/responses/one", false),
+            (Provider::Xai, Post, "/files", false),
+        ] {
+            let case = format!("{method:?} {path}");
+            assert_eq!(provider.is_asked_at(method, path), is_asked, "{case}");
+        }
+        let page = include_str!("../../../../web/prism/app/src/programs.ts");
+        for provider in [Provider::Anthropic, Provider::Openai, Provider::Xai] {
+            let asks = provider.asks().iter();
+            let asks: Vec<_> = asks
+                .map(|(method, path)| format!(r#"["{}", "{path}"]"#, method.word()))
+                .collect();
+            let asks = format!("[{}]", asks.join(", "));
+            assert!(page.contains(&asks), "{asks}");
+        }
+    }
 
     fn said(command: &str, environment: Value) -> Definition {
         let said = json!({

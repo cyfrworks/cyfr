@@ -149,6 +149,7 @@ pub(super) fn as_signed(
         entry: key.entry,
         url: key.url.clone(),
         placement: key.provider.placed(),
+        asks: key.provider.asks(),
     });
     let keys: Vec<_> = keys.collect();
     if environment.is_empty() && keys.is_empty() {

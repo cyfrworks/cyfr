@@ -194,6 +194,7 @@ fn key(entry: &str, url: &str) -> ProgramKey {
         entry: id(entry),
         url: url.to_owned(),
         placement: Placement::declared("authorization: Bearer {}"),
+        asks: &[(Method::Post, "/v1/messages")],
     }
 }
 
@@ -762,6 +763,64 @@ async fn a_key_of_a_program_goes_to_the_address_it_was_signed_for_with() {
     let definition = Definition::Program(shared);
     assert_eq!(two.defines(&definition).await, Ok(()));
     assert_eq!(two.answers().await.len(), 1);
+}
+
+/// A program is given no key that may go to nothing it asks its provider, and is told
+/// why. Of one that may go to some of that, its person is told to what.
+#[tokio::test]
+async fn a_key_is_of_use_to_something_that_its_program_asks() {
+    const FILES: &str = "ent_01a09fee-045b-770b-b745-a62792bb8790";
+    let program = Program {
+        keys: vec![ProgramKey {
+            asks: &[
+                (Method::Post, "/responses"),
+                (Method::Post, "/chat/completions"),
+                (Method::Get, "/models"),
+            ],
+            ..key(FILES, PROVIDER)
+        }],
+        ..thinker()
+    };
+    let program = Definition::Program(program);
+    for (paths, about) in [
+        (vec!["/llm/files", "/llm/response"], None),
+        // By no such method.
+        (vec!["/llm/models"], None),
+        (
+            vec!["/llm/responses/x", "/llm/chat"],
+            Some("/llm/chat/completions"),
+        ),
+        (
+            vec!["/llm"],
+            Some("/llm/responses and /llm/chat/completions"),
+        ),
+    ] {
+        let two = Two::new().await;
+        let mut stored = a_key("Files", "api_key", FILES, 1);
+        stored["destination"]["paths"] = json!(paths);
+        let entry = VaultEntry {
+            entry: id(FILES),
+            revision: 1,
+            name: "Files".to_owned(),
+            destination: serde_json::from_value(stored["destination"].take()).unwrap(),
+            placement: Some(Placement::declared("authorization: Bearer {}")),
+            disclosable: false,
+            live: true,
+            entered: 1,
+            expires_at: None,
+        };
+        let (him, kind) = (two.him(), CredentialKind::ApiKey);
+        testing::store(&two.home.sanctum, him, kind, entry).await;
+        let defined = two.defines(&program).await;
+        let Some(about) = about else {
+            let why = defined.unwrap_err();
+            assert_eq!(why.reason.as_str(), "credential_asks_nothing", "{paths:?}");
+            continue;
+        };
+        assert_eq!(defined, Ok(()));
+        let says = format!("Use “Files” at api.example.com, only for requests to {about}");
+        assert_eq!(two.answers().await[0]["about"], json!(says));
+    }
 }
 
 /// A tool server and a program's provider are each given only a credential

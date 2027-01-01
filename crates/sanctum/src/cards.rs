@@ -785,6 +785,8 @@ pub struct ProgramKey {
     pub url: String,
     /// Where in a request the provider reads it.
     pub placement: Placement,
+    /// What the program asks there, each past that address.
+    pub asks: &'static [(Method, &'static str)],
 }
 
 /// Which one, and never where it goes.
