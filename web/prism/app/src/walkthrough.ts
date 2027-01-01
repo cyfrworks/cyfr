@@ -12,8 +12,9 @@
 // `STEPS` holds every card whole, each word a person reads among them. The
 // first and the last say how their Aqua stands. Whoever runs this CYFR ends
 // at their Aqua's own page, where it is set up. Somebody who was invited and
-// has no key is told so at once, is led to no page of Settings, and ends on
-// today's thread, at what the page has them ask whoever invited them.
+// has no key is told at the first card what to do, is led to no page of
+// Settings, and ends on today's thread, at what the page has them ask
+// whoever invited them.
 //
 // While a card shows, what it points at is measured with each frame in which
 // the page scrolled, was another size or was drawn again, and a few times a
@@ -86,7 +87,7 @@ const STEPS: readonly Step[] = [
       told.stands !== "unset"
         ? "Your assistant. Write to it here: it answers, remembers and makes things for you."
         : asks(told)
-          ? "Your assistant. It answers here once it has a key."
+          ? `Your assistant. Ask ${told.invited ?? "an administrator"} to share a key, or connect one of your own, and it answers here.`
           : "Your assistant. You write to it here once it is set up, at the end of this tour.",
     ],
   },

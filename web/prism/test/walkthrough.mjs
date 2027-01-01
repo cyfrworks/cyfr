@@ -51,7 +51,7 @@ const WAYS = [
   {
     name: "invited",
     home: { bare: true, unused: true, keyless: true, guest: true },
-    first: "Your assistant. It answers here once it has a key.",
+    first: "Your assistant. Ask @bob to share a key, or connect one of your own, and it answers here.",
     cards: [FIRST, THREADS, PAGES, ["Your Aqua needs a key", [".its-aqua .acts button"]]],
     last: "Ask @bob to share a key with you, or connect one of your own in Settings.",
     ends: "thread",

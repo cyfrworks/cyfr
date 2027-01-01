@@ -61,11 +61,13 @@ test("the first and the last card say how their Aqua stands: to whoever runs thi
   assert.deepEqual(own.places.slice(-2), ["settings", "settings"]);
   // A guest is told at once, is led to no page of Settings, and ends at what today's thread has them ask, or at its line of an Aqua that couldn't answer where that is gone.
   const guest = ends({ runs: false, stands: "unset", bar: true, canvas: true, invited: "Mira" });
-  assert.equal(guest.first[1], "Your assistant. It answers here once it has a key.");
+  assert.equal(guest.first[1], "Your assistant. Ask Mira to share a key, or connect one of your own, and it answers here.");
   assert.deepEqual([guest.last, guest.at], [["Your Aqua needs a key", "Ask Mira to share a key with you, or connect one of your own in Settings."], [".its-aqua .acts button", ".turn"]]);
   assert.ok(guest.places.every((page) => page === "thread"));
   // Whoever invited them is gone, or nobody did.
-  assert.match(ends({ runs: false, stands: "unset", bar: true, canvas: true }).last[1], /^Ask an administrator of this CYFR to share a key with you/);
+  const alone = ends({ runs: false, stands: "unset", bar: true, canvas: true });
+  assert.equal(alone.first[1], "Your assistant. Ask an administrator to share a key, or connect one of your own, and it answers here.");
+  assert.match(alone.last[1], /^Ask an administrator of this CYFR to share a key with you/);
   // One that is set up is said to be, to either, and the card points at what says whether it can answer.
   for (const runs of [true, false]) {
     const ready = ends({ runs, stands: "set_up", bar: true, canvas: true, invited: "Mira" });
@@ -270,10 +272,10 @@ test("Skip, and Escape in the card, leave it for good", async () => {
   }
 });
 
-test("somebody who was invited and has no key is told so at once, and ends on today's thread at what has them ask whoever invited them", async () => {
+test("somebody who was invited and has no key is told at the first card whom to ask, and ends on today's thread at what has them ask", async () => {
   const on = shown({ unset: true, me: { administrator: false, invited_by: "usr_mira" } });
   await on.reads();
-  assert.deepEqual([on.words(), on.count()], ["Your assistant. It answers here once it has a key.", "1 of 5"]);
+  assert.deepEqual([on.words(), on.count()], ["Your assistant. Ask Mira to share a key, or connect one of your own, and it answers here.", "1 of 5"]);
   const titles = [on.title()];
   for (let card = 1; card < 5; card++) {
     await on.press("Next");
