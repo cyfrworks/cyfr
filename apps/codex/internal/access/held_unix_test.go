@@ -47,7 +47,7 @@ func TestHeldByReadsTheShippedComposeFile(t *testing.T) {
 	}
 	t.Setenv("OWN", own)
 	writeFile(t, "own/.env", []byte(ProjectVar+"=cyfr-old\n"))
-	if got, err := HeldBy(bg, "nobody", compose); err != nil || got != "this computer already has a CYFR, in /home/ada/cyfr, and one computer holds one CYFR. A cyfr command acts on that CYFR with CYFR_FOLDER set to /home/ada/cyfr" {
+	if got, err := HeldBy(bg, "nobody", compose); err != nil || got != "this computer already has a CYFR, in /home/ada/cyfr, and one computer holds one CYFR. To use that one, set CYFR_FOLDER to /home/ada/cyfr" {
 		t.Errorf("HeldBy answered %q, %v", got, err)
 	}
 	if got, err := HeldBy(bg, "own", compose); err != nil || got != "" {
@@ -59,7 +59,7 @@ func TestHeldByReadsTheShippedComposeFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bin, "docker.down"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := HeldBy(bg, "nobody", compose); err == nil || err.Error() != "Docker could not be asked whether this computer holds another CYFR (Cannot connect to the Docker daemon. Is it running?)" {
+	if got, err := HeldBy(bg, "nobody", compose); err == nil || err.Error() != "Docker could not say whether this computer has another CYFR (Cannot connect to the Docker daemon. Is it running?)" {
 		t.Errorf("a Docker that does not answer answered %q, %v", got, err)
 	}
 }

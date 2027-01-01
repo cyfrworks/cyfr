@@ -50,7 +50,7 @@ func TestBackupKeepsTheReleaseVersionWhole(t *testing.T) {
 			if err != nil || json.Unmarshal(data, &manifest) != nil || manifest.Version != version {
 				t.Errorf("snapshot.json holds version %q (%s, %v), want %q", manifest.Version, data, err, version)
 			}
-			if want := "The snapshot of release " + version + " is in " + s.snapshotDir() + ";"; !strings.Contains(out, want) {
+			if want := "The backup of release " + version + " is in " + s.snapshotDir() + ". This restores it:\n  " + restoreCommand(s.snapshotDir()) + "\n"; !strings.Contains(out, want) {
 				t.Errorf("cyfr backup's output lacks %q:\n%s", want, out)
 			}
 			snap, err := readSnapshot(s.snapshotDir())
@@ -78,7 +78,7 @@ func TestBackupOfAStoppedCYFRLeavesItStopped(t *testing.T) {
 	if _, err := readSnapshot(s.snapshotDir()); err != nil {
 		t.Errorf("cyfr restore refuses the backup: %v", err)
 	}
-	if !strings.HasSuffix(out, "The stack was not running, so it stays stopped.\n") {
+	if !strings.HasSuffix(out, "CYFR was not running, so it stays stopped.\n") {
 		t.Errorf("cyfr backup ended\n%s", out)
 	}
 }
@@ -89,7 +89,7 @@ func TestBackupThatFailsStartsTheStackAgain(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.edit("backups", "a file where backups/ goes")
 	out, err := s.backup()
-	if err == nil || !strings.HasPrefix(err.Error(), "The snapshot failed: ") || !strings.HasSuffix(err.Error(), ".\nThe stack was started again") {
+	if err == nil || !strings.HasPrefix(err.Error(), "The backup failed: ") || !strings.HasSuffix(err.Error(), ".\nCYFR was started again") {
 		t.Fatalf("a failed snapshot answered %v\n%s", err, out)
 	}
 	if !s.hasCall("ENGINE start backup") {
@@ -103,7 +103,7 @@ func TestBackupRefusesWhileAnotherServerHoldsASlot(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"instance":"c1","node":"cyfr@other","owner":"o2","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
 	out, err := s.backup()
-	if err == nil || !strings.Contains(err.Error(), "A slot is still live") || !strings.Contains(err.Error(), "CYFR c1 (held by cyfr@other, release 0.8.0)") || !strings.HasSuffix(err.Error(), "The stack was started again") {
+	if err == nil || !strings.Contains(err.Error(), "The database is still in use") || !strings.Contains(err.Error(), "CYFR c1 (used by cyfr@other, release 0.8.0)") || !strings.HasSuffix(err.Error(), "CYFR was started again") {
 		t.Fatalf("cyfr backup with another server's slot answered %v\n%s", err, out)
 	}
 	if _, err := os.Lstat(filepath.Join(s.snapshotDir(), "snapshot.json")); !errors.Is(err, fs.ErrNotExist) {
@@ -163,7 +163,7 @@ func TestBackupRefusesWhenItsHoldCannotBeRecorded(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.engine.holdErr = errors.New("access: write journal.json: no space left on device")
 	out, err := s.backup()
-	want := "cyfr backup could not record that it stops the running stack (access: write journal.json: no space left on device); the running stack was not touched"
+	want := "cyfr backup could not note that it stops CYFR (access: write journal.json: no space left on device), so CYFR was not stopped"
 	if err == nil || err.Error() != want {
 		t.Fatalf("cyfr backup answered %v, want %q\n%s", err, want, out)
 	}
@@ -182,7 +182,7 @@ func TestTheNextCommandSaysAnInterruptedBackupsStackWasStartedAgain(t *testing.T
 	if err != nil {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
-	want := "Recovered: CYFR was stopped by an interrupted cyfr backup and has been started again (request 0123abcd).\n"
+	want := "Recovered: cyfr backup was interrupted, and CYFR has been started again (request 0123abcd).\n"
 	if !strings.HasPrefix(out, want) {
 		t.Errorf("cyfr backup began\n%s\nwant %q", out, want)
 	}
@@ -190,24 +190,24 @@ func TestTheNextCommandSaysAnInterruptedBackupsStackWasStartedAgain(t *testing.T
 
 // A hold's receipt reads, for each way the start it owed went, as the
 // command that stopped CYFR and what became of it.
-func TestAHoldsReceiptNamesTheCommandThatStoppedCYFR(t *testing.T) {
+func TestAHoldsReceiptNamesTheCommandThatWasInterrupted(t *testing.T) {
 	for _, c := range []struct {
 		receipt access.Receipt
 		want    string
 	}{
 		{access.Receipt{RequestID: "r1", Op: "hold", Cause: "update", State: "completed", Outcome: "ok"},
-			"CYFR was stopped by an interrupted cyfr update and has been started again (request r1)."},
-		{access.Receipt{RequestID: "r1", Op: "hold", Cause: "backup", State: "completed", Outcome: outcomeStartedLocal, Code: "tailnet_https_off", Payload: httpsOff()},
-			"CYFR was stopped by an interrupted cyfr backup and has been started again, on this machine alone (request r1). " + access.Refuse("tailnet_https_off", httpsOff()).Message()},
+			"cyfr update was interrupted, and CYFR has been started again (request r1)."},
+		{access.Receipt{RequestID: "r1", Op: "hold", Cause: "backup", State: "completed", Outcome: outcomeStartedLocal, Code: "tailnet_https_off", Payload: unservedHTTPSOff()},
+			"cyfr backup was interrupted, and CYFR has been started again, but Tailscale does not serve it (request r1). " + access.Refuse("tailnet_https_off", unservedHTTPSOff()).Message()},
 		{access.Receipt{RequestID: "r1", Op: "hold", Cause: "backup", State: "completed", Outcome: "failed", Payload: map[string]string{"reason": "cyfr's health check failed"}},
-			"CYFR was stopped by an interrupted cyfr backup and did not start again (request r1). cyfr's health check failed. 'cyfr up' starts it once that is fixed."},
+			"cyfr backup was interrupted, and CYFR did not start again (request r1). cyfr's health check failed. 'cyfr up' starts it once that is fixed."},
 		{access.Receipt{RequestID: "r1", Op: "hold", Cause: "backup", State: "accepted", Phase: "held"},
-			"cyfr backup stopped CYFR, and whether it runs again is not recorded (request r1); `cyfr access status` shows whether it runs."},
+			"cyfr backup was interrupted, and cyfr has no note of whether CYFR runs (request r1). `cyfr access status` shows it."},
 		// A recovery whose start worked and whose receipt could not be
 		// written, as TestAHoldWhoseRecoveryReceiptFailsStaysUnfinished
 		// answers it: no claim that CYFR was not started again.
 		{access.Receipt{RequestID: "r1", Op: "hold", Cause: "backup", State: "accepted", Phase: "held", Code: "access_outcome_unknown", Payload: map[string]string{"reason": "access: write receipts/r1.json: input/output error"}},
-			"cyfr backup stopped CYFR, and whether it runs again is not recorded (request r1); `cyfr access status` shows whether it runs. " + access.Refuse("access_outcome_unknown", map[string]string{"reason": "access: write receipts/r1.json: input/output error"}).Message()},
+			"cyfr backup was interrupted, and cyfr has no note of whether CYFR runs (request r1). `cyfr access status` shows it. " + access.Refuse("access_outcome_unknown", map[string]string{"reason": "access: write receipts/r1.json: input/output error"}).Message()},
 	} {
 		if got := describeReceipt(c.receipt); got != c.want {
 			t.Errorf("%+v reads\n%q, want\n%q", c.receipt, got, c.want)
@@ -224,11 +224,11 @@ func TestBackupRefusesALinkWhereAManagedFileIs(t *testing.T) {
 		name, want string
 		link       func(s *updateScenario)
 	}{
-		{"the seccomp profile", "keeper.seccomp.json, a scaffold file cyfr backup holds, is not a regular file, so the snapshot cannot hold it; nothing was changed",
+		{"the seccomp profile", "keeper.seccomp.json, one of the release's files, is not a regular file, so the backup cannot hold it; nothing was changed",
 			func(s *updateScenario) { s.relink("keeper.seccomp.json") }},
-		{"wit/", "wit, which holds scaffold files cyfr backup holds, is not a directory, so the snapshot cannot hold them; nothing was changed",
+		{"wit/", "wit, which holds some of the release's files, is not a folder, so the backup cannot hold them; nothing was changed",
 			func(s *updateScenario) { s.relink("wit") }},
-		{"a directory inside wit/", "wit/cyfr, a scaffold file cyfr backup holds, is not a regular file, so the snapshot cannot hold it; nothing was changed",
+		{"a directory inside wit/", "wit/cyfr, one of the release's files, is not a regular file, so the backup cannot hold it; nothing was changed",
 			func(s *updateScenario) { s.relink("wit/cyfr") }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -285,8 +285,8 @@ func TestBackupWhoseBuildsDoNotStartSaysWhatStartsThem(t *testing.T) {
 	s.withProfiles(ownerProfiles)
 	s.answer("up-no-deps.exit", "1")
 	out, err := s.backup()
-	said := "The snapshot is whole and the stack runs again, but builder, builder-guard did not start ("
-	starts := "); 'docker compose --profile builds up -d builder builder-guard' starts them"
+	said := "The backup is complete and CYFR runs again, but builder, builder-guard did not start ("
+	starts := "); `" + composeSaid("--profile builds up -d builder builder-guard") + "` starts them"
 	if err == nil || !strings.HasPrefix(err.Error(), said) || !strings.HasSuffix(err.Error(), starts) || strings.Contains(err.Error(), "'cyfr up'") {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
@@ -304,8 +304,7 @@ func TestTheNextCommandSaysAnInterruptedUpdatesBuildsAreNotStarted(t *testing.T)
 	if err := runAccessResume(context.Background(), &out); err != nil {
 		t.Fatalf("cyfr access --resume answered %v\n%s", err, out.String())
 	}
-	want := "Recovered: CYFR was stopped by an interrupted cyfr update and has been started again (request 0123abcd).\n" +
-		"These services are not started, since .env selects none of their profiles: builder, builder-guard; 'docker compose --profile builds up -d builder builder-guard' starts them.\n"
+	want := "Recovered: cyfr update was interrupted, and CYFR has been started again (request 0123abcd).\nThese services were not started, because .env selects none of their profiles: builder, builder-guard. `" + composeSaid("--profile builds up -d builder builder-guard") + "` starts them.\n"
 	if out.String() != want {
 		t.Errorf("cyfr access --resume said\n%s\nwant\n%s", out.String(), want)
 	}
@@ -319,12 +318,11 @@ func TestTheNextCommandSaysAFailedRecoverysBuildsStayStopped(t *testing.T) {
 	s.withProfiles(ownerProfiles)
 	s.engine.resume = []access.Receipt{{RequestID: "0123abcd", Op: "hold", Cause: "update", State: "completed", Outcome: "failed", Payload: map[string]string{"reason": "cyfr did not become healthy"}}}
 	var out bytes.Buffer
-	recovered := "CYFR was stopped by an interrupted cyfr update and did not start again (request 0123abcd). cyfr did not become healthy. 'cyfr up' starts it once that is fixed."
+	recovered := "cyfr update was interrupted, and CYFR did not start again (request 0123abcd). cyfr did not become healthy. 'cyfr up' starts it once that is fixed."
 	if err := runAccessResume(context.Background(), &out); err == nil || err.Error() != recovered {
 		t.Fatalf("cyfr access --resume answered %v\n%s", err, out.String())
 	}
-	want := "Recovered: " + recovered + "\n" +
-		"These services are not started, since .env selects none of their profiles: builder, builder-guard; 'docker compose --profile builds up -d builder builder-guard' starts them.\n"
+	want := "Recovered: " + recovered + "\nThese services were not started, because .env selects none of their profiles: builder, builder-guard. `" + composeSaid("--profile builds up -d builder builder-guard") + "` starts them.\n"
 	if out.String() != want {
 		t.Errorf("cyfr access --resume said\n%s\nwant\n%s", out.String(), want)
 	}
@@ -338,7 +336,7 @@ func TestBackupWhoseStartFailsSaysTheBuildsStayStopped(t *testing.T) {
 	s.withProfiles(ownerProfiles)
 	s.engine.startErr = errors.New("cyfr did not become healthy")
 	out, err := s.backup()
-	said := "; 'cyfr up' starts it. These services are not started, since .env selects none of their profiles: builder, builder-guard; 'docker compose --profile builds up -d builder builder-guard' starts them."
+	said := "; 'cyfr up' starts it. These services were not started, because .env selects none of their profiles: builder, builder-guard. `" + composeSaid("--profile builds up -d builder builder-guard") + "` starts them."
 	if err == nil || !strings.HasSuffix(err.Error(), said) {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
@@ -353,8 +351,8 @@ func TestBackupWhoseStopAndStartFailSaysTheBuildsStayStopped(t *testing.T) {
 	s.answer("stop-cyfrd.exit", "1")
 	s.engine.startErr = errors.New("cyfr did not become healthy")
 	out, err := s.backup()
-	said := "; 'cyfr up' starts it. These services are not started, since .env selects none of their profiles: builder, builder-guard; 'docker compose --profile builds up -d builder builder-guard' starts them."
-	if err == nil || !strings.Contains(err.Error(), "\nThe stack did not start again (") || !strings.HasSuffix(err.Error(), said) {
+	said := "; 'cyfr up' starts it. These services were not started, because .env selects none of their profiles: builder, builder-guard. `" + composeSaid("--profile builds up -d builder builder-guard") + "` starts them."
+	if err == nil || !strings.Contains(err.Error(), "\nCYFR did not start again (") || !strings.HasSuffix(err.Error(), said) {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
 }
@@ -378,7 +376,7 @@ func TestBackupWithNoRegionHoldsNone(t *testing.T) {
 			}
 			dir := s.snapshotDir()
 			if got := read(t, filepath.Join(dir, linkRegionPart)); got != "<absent>" {
-				t.Errorf("the snapshot holds a region, %q", got)
+				t.Errorf("the backup holds a region, %q", got)
 			}
 			snap, err := readSnapshot(dir)
 			if err != nil || snap.parts[linkRegionPart] || snap.region != 0 {
@@ -410,18 +408,18 @@ func TestBackupLeavesOutARegionThatDoesNotRead(t *testing.T) {
 			if err != nil {
 				t.Fatalf("cyfr backup answered %v\n%s", err, out)
 			}
-			if want := link.RegionFile + ", where the link keeps its relay region, does not read as a region's number: the link service will not start until it is removed, and this snapshot restores no region.\n"; !strings.Contains(out, want) {
+			if want := link.RegionFile + ", which holds the private link's relay region, is not a region's number. The private link does not start until you delete that file, and this backup has no region in it.\n"; !strings.Contains(out, want) {
 				t.Errorf("cyfr backup's output lacks %q:\n%s", want, out)
 			}
 			dir := s.snapshotDir()
 			if got := read(t, filepath.Join(dir, linkRegionPart)); got != "<absent>" {
-				t.Errorf("the snapshot holds the region that does not read, %q", got)
+				t.Errorf("the backup holds the region that does not read, %q", got)
 			}
 			snap, err := readSnapshot(dir)
 			if err != nil || snap.parts[linkRegionPart] || snap.region != 0 {
 				t.Errorf("cyfr restore reads the backup as %v (%v), want a whole snapshot with no region part", snap, err)
 			}
-			if !strings.Contains(out, "The stack runs again.\n") {
+			if !strings.Contains(out, "CYFR runs again.\n") {
 				t.Errorf("the stack was not started again:\n%s", out)
 			}
 		})

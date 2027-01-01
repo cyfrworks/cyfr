@@ -140,15 +140,15 @@ func stateOf(cs []Container, name string) string {
 func (e *Engine) certificate(ctx context.Context, container, command string) string {
 	res, err := e.docker.Run(ctx, Call{Args: []string{"exec", container, "sh", "-c", command}, Deadline: probeDeadline})
 	if err != nil {
-		return "Certificate: none issued yet, or not readable"
+		return "Certificate: none yet, or it could not be read"
 	}
 	block, _ := pem.Decode(res.Stdout)
 	if block == nil {
-		return "Certificate: not readable"
+		return "Certificate: could not be read"
 	}
 	cert, err := x509.ParseCertificate(block.Bytes)
 	if err != nil {
-		return "Certificate: not readable"
+		return "Certificate: could not be read"
 	}
 	return "Certificate: expires " + cert.NotAfter.UTC().Format(time.RFC3339)
 }

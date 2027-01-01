@@ -24,26 +24,77 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// runCommand runs the command line with args, as given, under ctx.
-func runCommand(t *testing.T, ctx context.Context, args ...string) (string, error) {
+// freshCommandLine has the command line be as a process of its own finds it, now and
+// again when the test ends: cobra keeps what one run was given, each flag's value
+// among it, to the next.
+func freshCommandLine(t *testing.T) {
 	t.Helper()
-	// Cobra keeps a flag's value from one execution to the next; each run
-	// here is a process of its own.
-	reset := func() {
-		resetFlags()
-		rootCmd.SetArgs(nil)
-	}
-	reset()
-	t.Cleanup(reset)
 	var forget func(c *cobra.Command)
 	forget = func(c *cobra.Command) {
 		c.SetContext(nil)
+		c.Flags().VisitAll(func(f *pflag.Flag) {
+			if err := f.Value.Set(f.DefValue); err != nil {
+				t.Errorf("--%s of %s does not take its default: %v", f.Name, c.CommandPath(), err)
+			}
+			f.Changed = false
+		})
 		for _, sub := range c.Commands() {
-			sub.Flags().VisitAll(func(f *pflag.Flag) { f.Changed = false })
 			forget(sub)
 		}
 	}
-	forget(rootCmd)
+	fresh := func() {
+		forget(rootCmd)
+		rootCmd.SetArgs(nil)
+	}
+	fresh()
+	t.Cleanup(fresh)
+}
+
+// What one run of the command line was given, the next is not: each command is given
+// every flag it takes, and --help, so it does nothing.
+func TestARunIsGivenNothingOfTheOneBefore(t *testing.T) {
+	var walk func(c *cobra.Command)
+	walk = func(c *cobra.Command) {
+		for _, sub := range c.Commands() {
+			walk(sub)
+		}
+		if c == rootCmd || c.DisableFlagParsing {
+			return
+		}
+		args := append(strings.Fields(c.CommandPath())[1:], "--help")
+		eachFlag := func(do func(*pflag.Flag)) {
+			c.LocalFlags().VisitAll(do)
+			rootCmd.PersistentFlags().VisitAll(do)
+		}
+		eachFlag(func(f *pflag.Flag) {
+			switch kind := f.Value.Type(); {
+			case f.Name == "help":
+			case kind == "bool" && f.DefValue == "false":
+				args = append(args, "--"+f.Name)
+			case kind == "string":
+				args = append(args, "--"+f.Name+"=given")
+			default:
+				t.Errorf("%s --%s is a %s of %s, which this test has nothing to give", c.CommandPath(), f.Name, kind, f.DefValue)
+			}
+		})
+		t.Run(c.CommandPath(), func(t *testing.T) {
+			if out, err := runCommand(t, t.Context(), args...); err != nil {
+				t.Errorf("%v answered %v\n%s", args, err, out)
+			}
+		})
+		eachFlag(func(f *pflag.Flag) {
+			if f.Changed || f.Value.String() != f.DefValue {
+				t.Errorf("%s: --%s is still %q", c.CommandPath(), f.Name, f.Value)
+			}
+		})
+	}
+	walk(rootCmd)
+}
+
+// runCommand runs the command line with args, as given, under ctx.
+func runCommand(t *testing.T, ctx context.Context, args ...string) (string, error) {
+	t.Helper()
+	freshCommandLine(t)
 	rootCmd.SetArgs(args)
 	var err error
 	out := captureStdout(t, func() { err = Execute(ctx) })

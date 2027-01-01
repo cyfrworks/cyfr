@@ -46,6 +46,7 @@ impl Form {
     pub const fn operations(self) -> &'static [&'static str] {
         match self {
             Self::Secret => &[
+                "athanor.get",
                 "registry.inspect",
                 "settings.ways",
                 AUTHORIZE,
@@ -55,6 +56,7 @@ impl Form {
                 "vault.put",
             ],
             Self::Pair => &[
+                "athanor.get",
                 "channel.create",
                 "channel.pair",
                 "settings.ways",

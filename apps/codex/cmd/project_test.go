@@ -265,7 +265,7 @@ func TestUpAsksWhetherTheCYFRWasMovedHere(t *testing.T) {
 				} else {
 					err = ownFolder(t.Context(), &out)
 				}
-				if asked := strings.Contains(out.String(), "Was that CYFR moved here?"); asked != c.terminal || asked && (!strings.Contains(out.String(), before) || !strings.Contains(out.String(), "on a disk that is not plugged in, answer no")) {
+				if asked := strings.Contains(out.String(), "Did you move that folder here?"); asked != c.terminal || asked && (!strings.Contains(out.String(), before) || !strings.Contains(out.String(), "on a disk that is not plugged in, answer no")) {
 					t.Errorf("it said\n%s", out.String())
 				}
 				if c.moved {
@@ -363,7 +363,7 @@ func TestTheAnswerIsForTheFolderThatWasAsked(t *testing.T) {
 				case "its project is another":
 					want = "has another project by now than cyfr-kept, which was asked about"
 				}
-				if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(out.String(), "Was that CYFR moved here?") {
+				if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(out.String(), "Did you move that folder here?") {
 					t.Errorf("it answered %v\n%s", err, out.String())
 				}
 				if len(docker.marks) != 1 || docker.marks["cyfr-kept"] != before || !maps.Equal(treeAt(t, at), mine) || !maps.Equal(treeAt(t, other), others) {
@@ -402,7 +402,7 @@ func emptyFolder(t *testing.T) (dir, original, snap string, docker *markedDocker
 	write(".env", scenarioEnv+access.ProjectVar+"=cyfr-original\n", 0o600)
 	var out strings.Builder
 	if err := runBackup(t.Context(), &out, &out); err != nil {
-		t.Fatalf("the snapshot: %v\n%s", err, out.String())
+		t.Fatalf("the backup: %v\n%s", err, out.String())
 	}
 	snap = filepath.Join(original, "backups", "20261016T120000Z")
 	dir = filepath.Join(t.TempDir(), "elsewhere")
@@ -605,7 +605,7 @@ func restoresBesideAnother(t *testing.T, cut bool) {
 	quietDocker(t, anotherNetworks()...)
 	before := treeAt(t, original)
 	out, err := runCommand(t, t.Context(), "restore", snap, "--no-start")
-	if err == nil || !strings.Contains(err.Error(), "this computer already has a CYFR, stopped, which Docker names cyfr-original") || !strings.Contains(err.Error(), "nothing was changed") {
+	if err == nil || !strings.Contains(err.Error(), "this computer already has a CYFR, stopped, which Docker calls cyfr-original") || !strings.Contains(err.Error(), "nothing was changed") {
 		t.Fatalf("cyfr restore answered %v\n%s", err, out)
 	}
 	if after := treeAt(t, dir); !maps.Equal(after, mine) || len(docker.calls) != 0 || len(docker.marks) != 1 || !maps.Equal(treeAt(t, original), before) {
@@ -697,7 +697,7 @@ func TestARestoreAsksWhoseTheStackIsLast(t *testing.T) {
 			if late == "another CYFR was set up" {
 				want = "this computer already has a CYFR"
 			}
-			if err == nil || own == "" || !strings.Contains(err.Error(), want) || !strings.HasSuffix(err.Error(), "is as it was. This folder holds no CYFR, as before") {
+			if err == nil || own == "" || !strings.Contains(err.Error(), want) || !strings.HasSuffix(err.Error(), "is as it was. There is no CYFR in this folder, as before") {
 				t.Fatalf("cyfr restore answered %v (of the project %q)\n%s", err, own, out)
 			}
 			if after := treeAt(t, dir); len(after) != 0 {

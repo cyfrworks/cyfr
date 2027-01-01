@@ -54,17 +54,28 @@ const newestSaid = 3
 func snapshotsSaid(all bool) string {
 	taken := takenSnapshots(".")
 	if len(taken) == 0 {
-		return "There is no whole snapshot in backups/ in CYFR's folder."
+		return "There is no complete backup in backups/ in CYFR's folder."
 	}
-	said := "The snapshots in backups/, newest first:"
+	said := "The backups in backups/, newest first:"
 	if !all && len(taken) > newestSaid {
 		taken = taken[:newestSaid]
-		said = "The newest snapshots in backups/:"
+		said = "The newest backups in backups/:"
 	}
 	for _, s := range taken {
-		said += fmt.Sprintf("\n  %s  release %s, taken at %s", s.name, s.Version, s.taken())
+		said += fmt.Sprintf("\n  %s  release %s, made %s", s.name, s.Version, s.taken())
 	}
 	return said
+}
+
+// snapshotsToName is what cyfr restore answers where no snapshot is named: each
+// that the CYFR in the working directory has and how one is restored, or, with
+// none, how one is made and how one that is elsewhere is named.
+func snapshotsToName() string {
+	said := snapshotsSaid(true)
+	if taken := takenSnapshots("."); len(taken) > 0 {
+		return said + "\nTo restore one, run cyfr restore with its name, such as:\n  " + restoreCommand(taken[0].name)
+	}
+	return said + " 'cyfr backup' makes one. To restore one that is elsewhere, run cyfr restore with its path."
 }
 
 // snapshotNamed is the snapshot p names: p, or, where p is a name alone and

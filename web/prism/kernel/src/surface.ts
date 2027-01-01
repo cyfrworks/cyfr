@@ -341,7 +341,7 @@ export function surface(guard: Guard, answers: (token: string, answer: FromSurfa
       // The host follows what a form does for as long as it stands, and says when to read again.
       follows(_stream, hears) {
         mine.hears = hears;
-        return { again: () => hears.heard(), end: () => void (mine.hears = undefined) };
+        return { again: () => hears.heard(), end: () => void (mine.hears === hears && (mine.hears = undefined)) };
       },
       // Whatever waits for a card is kept by the host.
       holds: () => true,

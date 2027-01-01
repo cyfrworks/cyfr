@@ -152,14 +152,14 @@ func (d *stateDocker) Run(ctx context.Context, c access.Call) (access.Result, er
 func interruptedSwitch(t *testing.T) (*stateDocker, string, string) {
 	t.Helper()
 	compose := shippedCompose(t)
-	text, _ := newEnvFromTemplate(t)
+	text := newEnvFromTemplate(t)
 	docker := &stateDocker{dir: t.TempDir()}
 	t.Setenv(stateDockerDir, docker.dir)
 	dir := filepath.Join(t.TempDir(), "home")
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(dir)
+	namedFolder(t, dir)
 	for name, content := range map[string]string{"docker-compose.yml": string(compose), ".env": text} {
 		if err := os.WriteFile(name, []byte(content), 0600); err != nil {
 			t.Fatal(err)

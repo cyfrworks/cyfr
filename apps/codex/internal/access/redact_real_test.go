@@ -510,7 +510,7 @@ func TestRealComposeNoEnvSecretLeavesTheEngine(t *testing.T) {
 		}
 		t.Setenv("DOCKER_HOST", "unix://"+sock)
 		s, err := e.Status(bg)
-		if err != nil || s.Unobserved == nil || !strings.Contains(s.Unobserved.Error(), "this user may not use the Docker daemon") {
+		if err != nil || s.Unobserved == nil || !strings.Contains(s.Unobserved.Error(), "this user has no permission to use the Docker daemon") {
 			t.Errorf("Status answered %+v, %v", s, err)
 		}
 		l.out("Status", statusTexts(s)...)

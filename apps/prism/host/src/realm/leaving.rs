@@ -93,8 +93,9 @@ impl Homes {
         self.asks_to_leave(Leaving::Quit, now)
     }
 
-    /// The program ends. Nothing is signed from then on: what the system was
-    /// asking its person for is decided no more, whatever it says of them yet.
+    /// The program ends, whoever ends it. Nothing is signed from then on: what
+    /// the system was asking its person for is decided no more, whatever it says
+    /// of them yet.
     pub fn signs_no_more(&mut self, now: Now) -> Vec<Act> {
         self.on_surface(now, |surface| surface.undecided(now.steady))
     }
@@ -183,7 +184,10 @@ impl Homes {
             self.close_page(page, crate::bridge::FormEnd::Done, now, acts);
         }
         match leaving {
-            Leaving::Quit => acts.push(Act::Quit { failed: false }),
+            Leaving::Quit => {
+                acts.extend(self.signs_no_more(now));
+                acts.push(Act::Quit { failed: false });
+            }
             Leaving::SignOut => acts.extend(self.sign_out(now)),
         }
     }
