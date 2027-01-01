@@ -46,7 +46,9 @@ pub use system::refuse;
 #[cfg(target_os = "linux")]
 pub use system::{Shown, sees_keys, session_ends, shown, went_down};
 #[cfg(windows)]
-pub use system::{Still, changes_front, drawn, is_in_front, page_ends, shows_put_away, still};
+pub use system::{
+    Still, changes_front, drawn, is_in_front, page_ends, page_hears, shows_put_away, still,
+};
 #[cfg(target_os = "macos")]
 pub use system::{comes_forward, hides, hides_no_more, quits, shows_over};
 #[cfg(any(target_os = "macos", windows))]

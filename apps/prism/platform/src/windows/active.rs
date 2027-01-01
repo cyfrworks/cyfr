@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Which of the program's windows its person is at, by Windows' own word.
+//! Which of the program's windows its person is at, by Windows' own word, and
+//! that the page in it hears them.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io;
 use std::rc::Rc;
 
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC, ICoreWebView2Controller,
+};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -32,6 +36,15 @@ pub fn is_in_front(window: HWND) -> bool {
     let front = unsafe { GetForegroundWindow() };
     // SAFETY: as above.
     front == window && !unsafe { IsIconic(window) }.as_bool()
+}
+
+/// Has the page in the WebView of `controller` hear the keys, whose window has the
+/// keyboard already. It is called on the thread that made the WebView.
+#[expect(unsafe_code, reason = "WebView2 is COM")]
+pub fn page_hears(controller: &ICoreWebView2Controller) -> io::Result<()> {
+    // SAFETY: the controller is held.
+    unsafe { controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) }?;
+    Ok(())
 }
 
 /// Has `tells` called each time that the program's own `window` is made the active

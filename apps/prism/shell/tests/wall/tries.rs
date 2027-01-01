@@ -151,7 +151,7 @@ const TRIES: &[Try] = &[
     ),
     #[cfg(windows)]
     (
-        "whoever is at the application is there, though its page lets go of the keyboard",
+        "whoever is at the application stays there as its page lets go of the keyboard",
         here_without_the_page,
     ),
     #[cfg(windows)]
@@ -1390,15 +1390,21 @@ fn nothing_put_away_once_closed(app: &AppHandle) {
     assert!(!asking.is_minimized().expect("it says how it is"));
 }
 
-/// What is asked then is before them, as it is for whoever types in the page.
+/// The page hears their next key all the same, and what is asked meanwhile is before
+/// them.
 #[cfg(windows)]
 fn here_without_the_page(app: &AppHandle) {
     open(app, MAIN);
     press(app, MAIN);
-    until("the press", || heard(app, MAIN) == r#"["pointerdown"]"#);
-    hand(&["drops"]);
+    hears(app, r#"["pointerdown"]"#);
+    hand(&["drops", "1"]);
+    sleep(NEVER / 2);
+    hand(&["key", "a"]);
+    hears(app, r#"["pointerdown","keydown"]"#);
+    let drops = std::thread::spawn(|| hand(&["drops", "2000"]));
     sleep(NEVER / 2);
     open(app, SYSTEM);
+    drops.join().expect("it is done");
     asks_in_front(app);
 }
 

@@ -121,12 +121,14 @@ static class Hand {
         Console.WriteLine(Whose(GetForegroundWindow()));
         return 0;
       case "drops":
-        // The page in front lets go of the keyboard, and its window keeps it, as an
-        // engine has it for a moment where a screen reader presses.
-        uint process, here = GetCurrentThreadId(), there = GetWindowThreadProcessId(GetForegroundWindow(), out process);
-        AttachThreadInput(here, there, true);
-        SetFocus(IntPtr.Zero);
-        AttachThreadInput(here, there, false);
+        // For so many milliseconds the page in front lets go of the keyboard again
+        // and again, and its window keeps it, as where a screen reader presses.
+        for (var until = Environment.TickCount + int.Parse(said[1]); Environment.TickCount < until; Thread.Sleep(20)) {
+          uint process, here = GetCurrentThreadId(), there = GetWindowThreadProcessId(GetForegroundWindow(), out process);
+          AttachThreadInput(here, there, true);
+          SetFocus(IntPtr.Zero);
+          AttachThreadInput(here, there, false);
+        }
         return 0;
       case "taskbar":
         // The button that the taskbar has for the program's windows.
@@ -176,7 +178,7 @@ static class Hand {
           foreach (var page in Children(engine, "--type=renderer")) Process.GetProcessById((int)page).Kill();
         return 0;
       default:
-        Console.Error.WriteLine("windows PID, press X Y, menu X Y, key, down, again or up, and a or enter, close PID, end PID, front, drops, taskbar PID or listens MS");
+        Console.Error.WriteLine("windows PID, press X Y, menu X Y, key, down, again or up, and a or enter, close PID, end PID, front, drops MS, taskbar PID or listens MS");
         return 2;
     }
   }

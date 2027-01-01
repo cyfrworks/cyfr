@@ -451,10 +451,41 @@ fn focused(app: &AppHandle, label: &'static str, has: bool) {
     }
 }
 
+/// How long the page of a window in front may be without the keyboard. The engine
+/// takes it back by itself in a fraction of that, where it does.
+#[cfg(windows)]
+const TAKES_BACK: Duration = Duration::from_millis(100);
+
+/// The engine of `label` says whether its page `has` the keyboard, which is no word
+/// of who has it: as a screen reader presses, the page lets go of it for a moment
+/// while the window has it. Now and then it is left in a window of the engine's own
+/// by that, from where no key comes to the page, and is given back to it here.
+#[cfg(windows)]
+fn page_focused(app: &AppHandle, label: &'static str, has: bool) {
+    static SAID: AtomicUsize = AtomicUsize::new(0);
+    let nth = SAID.fetch_add(1, Ordering::AcqRel) + 1;
+    asks_windows(app);
+    if has {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(TAKES_BACK).await;
+        let _ = app.clone().run_on_main_thread(move || {
+            if SAID.load(Ordering::Acquire) == nth
+                && is_at(&app, label)
+                && let Some(window) = app.get_webview_window(label)
+            {
+                let _ = tell(&window, |webview| {
+                    prism_platform::page_hears(&webview.controller())
+                });
+            }
+        });
+    });
+}
+
 /// Windows is asked which of CYFR's windows is in front, each time that it may be
-/// another. What the framework says there is the engine's word for its page. That
-/// lets go of the keyboard for a moment while the window has it, as a screen reader
-/// presses, and does not always say that it took it back.
+/// another.
 #[cfg(windows)]
 fn asks_windows(app: &AppHandle) {
     let now = [SYSTEM, MAIN].into_iter().find(|label| {
@@ -941,7 +972,7 @@ pub fn make<R: Resource>(
     window.on_window_event(move |event| {
         if let WindowEvent::Focused(has) = event {
             #[cfg(windows)]
-            let _ = (has, asks_windows(&its));
+            page_focused(&its, label, *has);
             #[cfg(not(windows))]
             focused(&its, label, *has);
         }
