@@ -822,7 +822,7 @@ test("what the page of decisions leaves out, and what a program is held to, is s
   const decisions = home.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Decisions") as Page;
   assert.ok(decisions.textContent.includes("Which file, person or page it was about is not kept here."));
   const made = await shown(automation(on));
-  assert.ok(form(made, words("program.create").title).textContent.includes("It is held to a bound of memory, whatever it asks for."));
+  assert.ok(form(made, words("program.create").title).textContent.includes("Its memory is limited, whatever it asks for."));
 });
 
 test("where there is a limit on what a person keeps, the page says what goes once they are over it", async () => {
@@ -1345,7 +1345,7 @@ test("a schedule, a webhook, a feed and a program are asked for as they were fil
   const adding = form(made, "Add this program");
   chooses(adding, "May reach", "only", ["a.example", "b.example"]);
   await rowsOf(adding, "Environment", "Add a variable", [{ Variable: "A", Text: "b=c" }, { Variable: "KEY", "What it is": "A credential", Credential: "“weather”, sent to a.example" }, {}]);
-  await fill(made, "Add this program", { Called: "shell", Command: "bash", "Megabytes of a folder it keeps, or 0": "50" });
+  await fill(made, "Add this program", { Called: "shell", Command: "bash", "Folder size in megabytes, or 0 for none": "50" });
   assert.deepEqual(kernel.asked("program.create"), [{ program: "shell", way: "terminal", command: "bash", folder: { kept: { megabytes: 50 } }, hosts: ["a.example", "b.example"], keys: [], environment: [{ name: "A", is: { text: "b=c" } }, { name: "KEY", is: { credential: { entry: ENTRY } } }] }]);
   view.end?.();
   assert.equal(kernel.reading.size, 0);
@@ -1802,7 +1802,7 @@ for (const isProgram of [true, false]) {
     const view = isProgram ? automation(on) : settings(on, "servers");
     const made = await shown(view);
     await opensAgain(made);
-    assert.equal(sentAbove(form(made, title)), `${name} was changed since you sent this, so the form shows it as it is now. The form is empty. This is what you sent:${sent}`);
+    assert.equal(sentAbove(form(made, title)), `${name} ${isProgram ? "changed" : "was changed"} since you sent this, so the form shows it as it is now. The form is empty. This is what you sent:${sent}`);
     // The fields are the thing's own, as it was read: none holds what was sent.
     const fields = form(made, title).tagged("input", "textarea").map((one) => one.value);
     assert.equal(fields.some((value) => value === "bash -l" || value === "https://other.example/mcp" || value === "x-key"), false, JSON.stringify(fields));
@@ -1848,7 +1848,7 @@ for (const isProgram of [true, false]) {
     const made = await shown(view);
     await opensAgain(made);
     const anew = form(made, isProgram ? "Add this program" : "Connect this server");
-    assert.match(sentAbove(anew), isProgram ? /^A credential you gave it is not the same any more\. The form is empty\..*KEY = a credential that is no longer there/ : /^The credential you gave it is not the same any more\. The form is empty\..*credentiala credential that cannot be read any more, in x-key as Key \{\}/);
+    assert.match(sentAbove(anew), isProgram ? /^A credential you gave it has changed\. The form is empty\..*KEY = a credential that is no longer there/ : /^The credential you gave it is not the same any more\. The form is empty\..*credentiala credential that cannot be read any more, in x-key as Key \{\}/);
     assert.equal(anew.tagged("input", "textarea").some(({ value }) => value === name), false);
     view.end?.();
   });
@@ -1911,7 +1911,7 @@ test("what was handed back takes the place of no form that stands open: one that
   for (let turn = 0; turn < 5; turn++) await settle();
   assert.equal(form(made, "Change other")?.getAttribute("open"), "");
   await opensAgain(made);
-  assert.match(handed(made)?.textContent ?? "", /Change is open for other, and what you filled in there is still there\. Send or close it, and then open this again\.$/);
+  assert.match(handed(made)?.textContent ?? "", /Change is open for other with what you filled in\. Send or close it first\.$/);
   assert.equal(form(made, "Change shell"), undefined);
   view.end?.();
 });
@@ -2574,16 +2574,16 @@ test("below a program's terminal stand the hosts it did not reach, when and why,
   held.refused = [CRATES, OLD_ONLY];
   await waits();
   assert.deepEqual(refusedOf(terminal).classed("row").map((row) => [row.tagged("code")[0]?.textContent, row.classed("row-meta")[0]?.textContent, row.tagged("button").length]), [
-    ["crates.example", `${when(CRATES.at)} · It is none of the hosts it may reach.`, 1],
+    ["crates.example", `${when(CRATES.at)} · It isn’t one of the hosts it may reach.`, 1],
     // One that naming it would not let it reach says what would.
-    ["six.example", `${when(OLD_ONLY.at)} · It may reach this host, but the host had no IPv4 address when the program started, and a program reaches nothing else. Use another host that has one, or start the program again once this one does.`, 0],
+    ["six.example", `${when(OLD_ONLY.at)} · It may reach this host, but the host had no IPv4 address when the program started. Use a host that has one, or restart the program once this one does.`, 0],
   ]);
   // The same said again moves nothing that is pointed at, and what could not be read leaves what was said.
-  const button = refusedOf(terminal).button("Let it reach this");
+  const button = refusedOf(terminal).button("Allow this host");
   await waits();
   kernel.answers["program.refusals"] = refusal("busy", "Not now.", "unavailable");
   await waits();
-  assert.equal(refusedOf(terminal).button("Let it reach this"), button);
+  assert.equal(refusedOf(terminal).button("Allow this host"), button);
   assert.equal(made.classed("trouble").map(({ textContent }) => textContent).join(""), "");
 
   // However much it writes, it is asked no more often.
@@ -2636,7 +2636,7 @@ test("a terminal that was left, or whose page was, asks no more what its program
 test("a program that may reach every public host is asked for none it did not reach", async (at) => {
   at.mock.timers.enable({ apis: ["setTimeout"] });
   const { made, kernel, end } = await bounded([], { hosts: undefined });
-  assert.throws(() => made.button("Hosts it did not reach"));
+  assert.throws(() => made.button("Hosts it couldn’t reach"));
   made.button(WATCH).click();
   at.mock.timers.tick(20_000);
   await turns();
@@ -2650,14 +2650,14 @@ test("what a program of the same name was refused is none of a terminal's before
   const { made, kernel, held, terminal, end } = await bounded([CRATES]);
   made.button(WATCH).click();
   await turns();
-  const old = refusedOf(terminal).button("Let it reach this");
+  const old = refusedOf(terminal).button("Allow this host");
   // Elsewhere it is made anew under its name, and was refused another host.
   held.program = { ...held.program, revision: 9, hosts: ["b.example"], sessions: [] };
   held.refused = [another];
   old.click();
   await turns();
   assert.equal(form(made, "Change shell"), undefined);
-  assert.match(made.classed("trouble").map(({ textContent }) => textContent).join(""), /^shell was changed since it was refused crates\.example, so that was not added\./);
+  assert.match(made.classed("trouble").map(({ textContent }) => textContent).join(""), /^shell changed since it couldn’t reach crates\.example, so the host wasn’t added\./);
   assert.equal(refusedOf(terminal).hidden, true);
   assert.equal(refusedOf(terminal).classed("row").length, 0);
   // Nor does its own last word bring them there.
@@ -2675,9 +2675,9 @@ test("a form that is open stays as it is filled in where a host was refused to a
   await turns();
   await sets(form(made, "Change shell"), "Command", "typed");
   held.program = { ...held.program, revision: 9 };
-  made.button("Hosts it did not reach").click();
+  made.button("Hosts it couldn’t reach").click();
   await turns();
-  const lets = refusedOf(terminal).button("Let it reach this");
+  const lets = refusedOf(terminal).button("Allow this host");
   const filled = () => {
     const at = form(made, "Change shell");
     const command = at.tagged("label").find((one) => one.tagged("span")[0]?.textContent === "Command")?.tagged("input")[0];
@@ -2688,7 +2688,7 @@ test("a form that is open stays as it is filled in where a host was refused to a
   await turns();
   assert.deepEqual(filled(), ["typed", ["a.example"]]);
   assert.equal(kernel.asked("program.inspect").length, asked);
-  assert.match(wrongIn(refusedOf(terminal)), /^shell was changed since you opened Change, and was refused this as it is now\. What you filled in is still there\. Cancel it and press Change again/);
+  assert.match(wrongIn(refusedOf(terminal)), /^shell changed since you opened Change\. What you filled in is still there\. Cancel it and press Change again/);
   // Opened anew by its person, it is of the program as it is now, and the host goes in.
   form(made, "Change shell").button("Cancel").click();
   made.button("Change").click();
@@ -2813,15 +2813,15 @@ test("a host is put in no form in the place of another program's that is open, a
   rowOf(made, "web").button("Change").click();
   await turns();
   await sets(form(made, "Change web"), "Command", "typed");
-  rowOf(made, "shell").button("Hosts it did not reach").click();
+  rowOf(made, "shell").button("Hosts it couldn’t reach").click();
   await turns();
-  const lets = refusedOf(terminal).button("Let it reach this");
+  const lets = refusedOf(terminal).button("Allow this host");
   const asked = kernel.asked("program.inspect").length;
   lets.click();
   await turns();
   const command = form(made, "Change web").tagged("label").find((one) => one.tagged("span")[0]?.textContent === "Command")?.tagged("input")[0];
   assert.deepEqual([command?.value, form(made, "Change shell"), kernel.asked("program.inspect").length], ["typed", undefined, asked]);
-  assert.match(wrongIn(refusedOf(terminal)), /^Change is open for web, and what you filled in there is still there\. Send or cancel it, and then add this host\./);
+  assert.match(wrongIn(refusedOf(terminal)), /^Change is open for web with what you filled in\. Send or cancel it, then add this host\./);
   form(made, "Change web").button("Cancel").click();
   lets.click();
   await turns();
@@ -2833,12 +2833,12 @@ test("a host is put in no form in the place of another program's that is open, a
 test("a host that was refused is put in the form of its program, beside what is typed there, and sent as that is", async () => {
   const other = { ...CRATES, host: "static.crates.example" };
   const { made, kernel, held, terminal, end } = await bounded([CRATES, other], { way: "brain" });
-  made.button("Hosts it did not reach").click();
+  made.button("Hosts it couldn’t reach").click();
   await turns();
   const lets = (host: string) => (terminal.tagged("button").find((one) => one.getAttribute("aria-label") === `Let shell reach ${host}`) as Page).click();
   lets("crates.example");
   await turns();
-  await sets(form(made, "Change shell"), "Megabytes of a folder it keeps, or 0", "64");
+  await sets(form(made, "Change shell"), "Folder size in megabytes, or 0 for none", "64");
   // Twice is once, and what was typed meanwhile stays.
   for (const host of ["static.crates.example", "static.crates.example"]) lets(host);
   await turns();
@@ -2846,7 +2846,7 @@ test("a host that was refused is put in the form of its program, beside what is 
   held.refused = [];
   await sendsOf(made, "Change shell");
   assert.deepEqual(kernel.asked("program.update"), [{ program: "shell", seen: 3, command: "bash", environment: [], keys: [], folder: { kept: { megabytes: 64 } }, hosts: ["a.example", "crates.example", "static.crates.example"] }]);
-  assert.match(terminal.textContent, /None that is still known\./);
+  assert.match(terminal.textContent, /None still kept\./);
   assert.equal(terminal.classed("row").length, 0);
   end();
 });
@@ -2858,7 +2858,7 @@ test("a program's key is chosen of those that go to its provider, or to the addr
   const [first, second] = (await rowsOf(adding, KEYS, "Add a key", [{ Provider: "anthropic", Credential: "“claude”, sent to api.anthropic.com" }, { Provider: "openai", "Its address": "https://gateway.example/v1", Credential: "“gateway”, sent to *.example" }])) as [Page, Page];
   assert.deepEqual(offeredIn(first, "Credential"), ["Choose one", "“claude”, sent to api.anthropic.com"]);
   assert.deepEqual(offeredIn(second, "Credential"), ["Choose one", "“gateway”, sent to *.example"]);
-  await fill(made, "Add this program", { Called: "claude", "Megabytes of a folder it keeps, or 0": "50" });
+  await fill(made, "Add this program", { Called: "claude", "Folder size in megabytes, or 0 for none": "50" });
   assert.deepEqual(kernel.asked("program.create")[0]?.keys, [
     { provider: "anthropic", entry: fixtureId("ent", 1), url: "https://api.anthropic.com" },
     { provider: "openai", entry: fixtureId("ent", 3), url: "https://gateway.example/v1" },
@@ -2873,7 +2873,7 @@ test("a key is offered for the providers that the program's driver asks, and for
   const adding = form(made, "Add this program");
   const adds = () => [adding.button("Add a key").disabled, adding.textContent.match(/Only a program your Aqua thinks with[^.]*\.|A key is given to[^.]*\.|cyfr-antigravity takes no key\./)?.[0]];
   // It is at its terminal until its person says otherwise.
-  assert.deepEqual(adds(), [true, "Only a program your Aqua thinks with is given a provider's key."]);
+  assert.deepEqual(adds(), [true, "Only a program your Aqua thinks with gets a provider’s key."]);
   await thinks(made, "");
   assert.deepEqual(adds(), [false, undefined]);
   const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ Provider: "anthropic", Credential: "“claude”, sent to api.anthropic.com" }])) as [Page];
@@ -2881,9 +2881,9 @@ test("a key is offered for the providers that the program's driver asks, and for
   await sets(adding, "Called", "codex");
   // What was chosen is neither changed nor left out unsaid.
   for (const [command, says] of [
-    ["cyfr-codex codex", "cyfr-codex asks openai with a key, and not anthropic. Choose another provider, or remove this key."],
+    ["cyfr-codex codex", "cyfr-codex uses a key for openai, not anthropic. Choose another provider, or remove this key."],
     ["/opt/cyfr/bin/cyfr-antigravity agy", "cyfr-antigravity takes no key. Sign in to it instead. Remove this key."],
-    ["bash", "A key is given to a program that begins with its driver, and bash is none of cyfr-claude-code, cyfr-codex, cyfr-opencode, cyfr-grok. Remove this key."],
+    ["bash", "A key goes to a program whose command starts with one of these, and bash isn’t one: cyfr-claude-code, cyfr-codex, cyfr-opencode, cyfr-grok. Remove this key."],
   ] as const) {
     await sets(adding, "Command", command);
     assert.deepEqual([wrongIn(row), await sendsOf(made, "Add this program"), partIn(row, "Provider").value], [says, says, "anthropic"]);
@@ -2891,7 +2891,7 @@ test("a key is offered for the providers that the program's driver asks, and for
   await sets(adding, "Command", "cyfr-codex codex");
   await says(row, "Provider", "openai");
   assert.deepEqual([offeredIn(row, "Provider"), offeredIn(row, "Credential"), partIn(row, "Credential").value], [["openai"], ["Choose one", "“openai”, sent to api.openai.com"], ""]);
-  assert.match(await sendsOf(made, "Add this program"), /^Which credential is the key for openai has to be chosen, or the key removed/);
+  assert.match(await sendsOf(made, "Add this program"), /^Choose the credential for openai, or remove the key/);
   assert.deepEqual(kernel.asked("program.create"), []);
   end();
 });
@@ -2932,8 +2932,8 @@ test("where no credential fits, what is missing is said, and one that is stored 
   const adding = await thinks(made, "cyfr-opencode opencode");
   const [variable] = (await rowsOf(adding, "Environment", "Add a variable", [{ Variable: "KEY", "What it is": "A credential" }])) as [Page];
   const [key] = (await rowsOf(adding, KEYS, "Add a key", [{ Provider: "xai" }])) as [Page];
-  assert.match(key.textContent, /You have no credential that is sent to api\.x\.ai as authorization: Bearer \{\}\. You sign for a new one, and what you filled in here is gone afterwards\./);
-  assert.match(variable.textContent, /You have no credential that code may see\./);
+  assert.match(key.textContent, /You have no credential that is sent to api\.x\.ai as authorization: Bearer \{\}\. You’ll sign for the new one, and what you filled in here is lost\./);
+  assert.match(variable.textContent, /No credential of yours may be shown to code\./);
   // Another address is another place it has to go to.
   await says(key, "Its address", "https://grok.example/v1");
   assert.match(key.textContent, /sent to grok\.example as/);
@@ -3071,16 +3071,16 @@ test("a variable is a text or a credential that code may see, and a bundle's say
   await sets(adding, "Command", "bash");
   const [row] = (await rowsOf(adding, "Environment", "Add a variable", [{ Variable: "TOKEN", Text: "typed first", "What it is": "A credential" }])) as [Page];
   // A credential that nobody chose is asked for, and no text is sent in its place.
-  assert.match(await sendsOf(made, "Add this program"), /^Which credential TOKEN is has to be chosen/);
+  assert.match(await sendsOf(made, "Add this program"), /^Choose the credential for TOKEN\./);
   await says(row, "Credential", "“passwords”");
-  assert.match(await sendsOf(made, "Add this program"), /^TOKEN is one of the secrets of a bundle\. Say which\./);
+  assert.match(await sendsOf(made, "Add this program"), /^TOKEN is one secret of a bundle\. Choose which\./);
   // What was typed of one bundle is of that one alone.
-  await says(row, "Which of a bundle's", "db");
+  await says(row, "Which secret of the bundle", "db");
   await says(row, "Credential", "“logins”");
-  assert.equal(partIn(row, "Which of a bundle's").value, "");
-  await says(row, "Which of a bundle's", "mail");
+  assert.equal(partIn(row, "Which secret of the bundle").value, "");
+  await says(row, "Which secret of the bundle", "mail");
   await says(row, "Credential", "“weather”, sent to api.weather.example");
-  assert.throws(() => partIn(row, "Which of a bundle's"));
+  assert.throws(() => partIn(row, "Which secret of the bundle"));
   assert.deepEqual(kernel.asked("program.create"), []);
   await sendsOf(made, "Add this program");
   assert.deepEqual(kernel.asked("program.create").at(-1)?.environment, [{ name: "TOKEN", is: { credential: { entry: fixtureId("ent", 7) } } }]);
@@ -3113,11 +3113,11 @@ test("a credential that a program was given stays as its form is opened, also wh
   // Once it is to go elsewhere, another is asked for: a key is never left out unsaid.
   await says(key, "Its address", "https://gateway.example/v1");
   assert.equal(partIn(key, "Credential").value, "");
-  assert.match(await sendsOf(made, "Change shell"), /^Which credential is the key for openai has to be chosen, or the key removed/);
+  assert.match(await sendsOf(made, "Change shell"), /^Choose the credential for openai, or remove the key/);
   await says(key, "Credential", "“gateway”, sent to *.example");
   // So does a command whose driver asks another provider.
   await sets(form(made, "Change shell"), "Command", "cyfr-claude-code claude");
-  assert.match(await sendsOf(made, "Change shell"), /^cyfr-claude-code asks anthropic with a key, and not openai\./);
+  assert.match(await sendsOf(made, "Change shell"), /^cyfr-claude-code uses a key for anthropic, not openai\./);
   const sent = kernel.asked("program.update").length;
   key.button("Remove").click();
   await sendsOf(made, "Change shell");
@@ -3212,13 +3212,13 @@ test("a program for thinking is installed from its row, and what came of it is s
     for (let turn = 0; turn < 5; turn++) await settle();
     return ["feedback", "trouble"].map((name) => made.classed(name).map(({ textContent }) => textContent).join(""));
   };
-  assert.deepEqual(await install({ done: { program: "shell", did: "installed", version: "1.3.0" } }), ["It is installed: 1.3.0.", ""]);
+  assert.deepEqual(await install({ done: { program: "shell", did: "installed", version: "1.3.0" } }), ["Installed: 1.3.0.", ""]);
   assert.deepEqual(kernel.asked("program.install"), [{ program: "shell", seen: 3 }]);
   const [, why] = await install({ not_done: { program: "shell", why: "failed", says: "Failed to fetch package information" } });
-  assert.match(why ?? "", /^The installation or update failed\. .* and try again\. It said: “Failed to fetch package information”$/);
+  assert.match(why ?? "", /^The install or update failed\. .* then try again\. It said: “Failed to fetch package information”$/);
   // What failed may have left another version.
   const [, left] = await install({ not_done: { program: "shell", why: "failed", says: "Its updater did not finish.", version: "2.1.337" } });
-  assert.match(left ?? "", /^The installation or update failed\. .* Version 2\.1\.337 is there now\. It said: “Its updater did not finish\.”$/);
+  assert.match(left ?? "", /^The install or update failed\. .* Version 2\.1\.337 is installed\. It said: “Its updater did not finish\.”$/);
   // Its last word ends no sentence of the page's, and is said whole.
   const [, ends] = await install({ not_done: { program: "shell", why: "failed", says: ENDS } });
   assert.ok(ends?.endsWith(` It said: ${SAID}`), ends);
@@ -3237,7 +3237,7 @@ test("a program for thinking is installed from its row, and what came of it is s
 test("a program for thinking that keeps no folder is not installed, and says why", async () => {
   const { made, end } = await programming();
   for (const label of ["Install or update", "Sign in"]) assert.throws(() => made.button(label));
-  assert.match(made.says, /It keeps no folder, so nothing can be installed in it and no sign-in stays\./);
+  assert.match(made.says, /It keeps no folder, so nothing can be installed and no sign-in is kept\./);
   assert.ok(made.button("Open a terminal"));
   end();
 });
@@ -3262,7 +3262,7 @@ test("the folder a program keeps is looked at and emptied from its row", async (
   kernel.answers["program.folder"] = { folder: { program: "shell", folder: ANOTHER, megabytes: 64 } };
   made.button("Its folder").click();
   await settle();
-  assert.match(panel() ?? "", /is not known now\.$/);
+  assert.match(panel() ?? "", /is measured only while the program runs\.$/);
   // Something is never said to be nothing.
   for (const [bytes, says] of [[0, "0"], [1, "less than 0.1"], [4096, "less than 0.1"], [104_857, "less than 0.1"], [104_858, "0.1"]] as const) {
     kernel.answers["program.folder"] = { folder: { program: "shell", folder: ANOTHER, megabytes: 64, bytes } };
@@ -3418,7 +3418,7 @@ test("what runs of a program at no terminal is ended from its row, and what a to
   assert.deepEqual(kernel.asked("program.session"), [{ program: "tools", act: { close: { session: "s1" } } }]);
   assert.ok(made.button(`${WATCH} (2 of 2)`));
   assert.throws(() => made.button(`${WATCH} (1 of 2)`));
-  made.button("What it wrote as it ended").click();
+  made.button("Its last errors").click();
   await settle();
   assert.equal(made.classed("terminal")[0]?.tagged("pre")[0]?.textContent, "boom: no such file");
   // What cannot be closed says so beside its button.
@@ -3436,7 +3436,7 @@ test("a terminal that takes a while to open says so at once, and is opened once 
   const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program] } }, "program.session": () => new Promise((resolve) => (opens = resolve)) });
   const view = automation(on);
   const made = await shown(view);
-  const says = (what = "Opening a terminal") => made.tagged("p").some(({ textContent }) => textContent === `${what}. The first one takes some seconds.`);
+  const says = (what = "Opening a terminal") => made.tagged("p").some(({ textContent }) => textContent === `${what}. The first one takes a few seconds.`);
   const isOff = (label: string) => made.button(label).disabled;
   const pressed = made.button("Open a terminal");
   assert.equal(says(), false);
@@ -3496,24 +3496,24 @@ test("what is answered late of one program leaves alone what is looked at since"
   // One that opens late is watched by whoever still wants to.
   made.button("Open a terminal").click();
   const opens = answers;
-  made.button("What it wrote as it ended").click();
+  made.button("Its last errors").click();
   answers({ unshown: { program: "tools", at: 1 } });
   await settle();
   const reads = kernel.asked("program.list").length;
   opens({ opened: { session: "s3" } });
   await settle();
-  assert.match(made.classed("terminal")[0]?.textContent ?? "", /could not be looked through .* They are shown to nobody\./);
+  assert.match(made.classed("terminal")[0]?.textContent ?? "", /couldn’t be checked for your credentials, so they aren’t shown\./);
   assert.equal(kernel.asked("program.list").length, reads + 1);
-  made.button("What it wrote as it ended").click();
+  made.button("Its last errors").click();
   made.button(`${WATCH} (1 of 2)`).click();
   answers({ withheld: { program: "tools", at: 1, bytes: 26 } });
   await settle();
   assert.equal(says(), "What tools writes");
   // Asked for alone it is shown, with nothing to do for it: what was written is gone.
-  made.button("What it wrote as it ended").click();
+  made.button("Its last errors").click();
   answers({ withheld: { program: "tools", at: 1, bytes: 26 } });
   await settle();
-  assert.match(made.classed("terminal")[0]?.textContent ?? "", /It wrote 26 bytes of errors, .* They are not shown and not kept/);
+  assert.match(made.classed("terminal")[0]?.textContent ?? "", /It wrote 26 bytes of errors, .* They aren’t shown or kept/);
   view.end?.();
 });
 
@@ -3640,7 +3640,7 @@ test("a new text file never takes the place of one that is there unless its pers
   const open = form(made, "New text file");
   await fill(made, "New text file", { File: "data/notes.md", Content: "typed" });
   assert.deepEqual([held["data/notes.md"].text, open.tagged("textarea")[0]?.value], ["old", "typed"]);
-  assert.match(open.classed("trouble")[0]?.textContent ?? "", /^There is a data\/notes\.md already, 3 bytes\./);
+  assert.match(open.classed("trouble")[0]?.textContent ?? "", /^There’s already a data\/notes\.md, 3 bytes\./);
   assert.equal(open.tagged("pre")[0]?.textContent, "old");
 
   // The yes was asked for that file: another name takes the question back, and is asked of anew.
@@ -3666,7 +3666,7 @@ test("a new text file goes to the very path that stands in its form, which begin
     assert.equal(open.tagged("input")[0]?.value, at);
     await fill(made, "New text file", { File: path, Content: "typed" });
     // What is asked about is what is written over.
-    assert.ok(open.classed("trouble")[0]?.textContent.startsWith(`There is a ${path} already, 3 bytes.`), path);
+    assert.ok(open.classed("trouble")[0]?.textContent.startsWith(`There’s already a ${path}, 3 bytes.`), path);
     assert.ok(kernel.asked("file.read").every((asked) => asked.path === path), path);
     open.button("Replace it").click();
     await shown({ element: made as never });
@@ -3692,13 +3692,13 @@ test("what would be replaced is shown whole, or says that it is not and is there
   for (const [name, why, at] of [["a.bin", "It isn’t text. It is 2 bytes", 1], ["huge.txt", "It is too long to show here. It is 2.0 MB", 2]] as const) {
     await tries(name);
     const written = new Date(at * 86_400_000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-    assert.ok(open.textContent.includes(`${why}, written ${written}. Download it to look at it before it is replaced.`), name);
+    assert.ok(open.textContent.includes(`${why}, written ${written}. Download it to check it before you replace it.`), name);
     assert.deepEqual(open.tagged("pre"), []);
     open.button("Download the one that is here").click();
     await settle();
     assert.deepEqual(kernel.hosted.at(-1), ["download", `data/${name}`]);
     const reads = kernel.asked("file.write").length;
-    open.button("Replace it unseen").click();
+    open.button("Replace anyway").click();
     await shown({ element: made as never });
     assert.deepEqual([kernel.asked("file.write").length - reads, kernel.asked("file.write").at(-1)?.seen], [1, at + 4]);
   }
@@ -3721,7 +3721,7 @@ test("a file put here never takes the place of one that is there unless its pers
   kernel.picked = [picked("notes.md", "new"), picked("late.txt", "late"), picked("big.bin", big), picked("free.txt", "free")];
   await press("Put files here");
   assert.deepEqual(waits(), [
-    ["notes.md", "There is one here already, 3 bytes. It was not replaced. If you replace it, it is gone at once, before all of yours is here."],
+    ["notes.md", "There’s already one here, 3 bytes, and it wasn’t replaced. If you replace it, it’s gone right away, before yours is fully here."],
     ["late.txt", "It was not put here. Your CYFR is out of reach."],
     ["big.bin", "Only a part of it was put here. Your CYFR is out of reach."],
   ]);
@@ -3732,7 +3732,7 @@ test("a file put here never takes the place of one that is there unless its pers
   // What was there changed again since it was asked: that is asked too.
   held["data/notes.md"] = { revision: 5, text: "newer" };
   await press("Replace it");
-  assert.deepEqual([held["data/notes.md"].text, waits().at(-1)], ["newer", ["notes.md", "There is one here already, 5 bytes. It was not replaced. If you replace it, it is gone at once, before all of yours is here."]]);
+  assert.deepEqual([held["data/notes.md"].text, waits().at(-1)], ["newer", ["notes.md", "There’s already one here, 5 bytes, and it wasn’t replaced. If you replace it, it’s gone right away, before yours is fully here."]]);
   await press("Replace it");
   away = false;
   await press("Try again");
@@ -3803,7 +3803,7 @@ test("what is downloaded before a file is replaced is the one that was described
       size++;
       // One that is another already is not saved at all.
       assert.deepEqual([kernel.hosted.length - saved, prompt().textContent.includes(`It is ${size} bytes`)], [isDuring ? 1 : 0, true]);
-      assert.match(made.classed("trouble")[0]?.textContent ?? "", /“a\.bin” was changed or removed meanwhile/);
+      assert.match(made.classed("trouble")[0]?.textContent ?? "", /“a\.bin” changed or was removed while it was saving/);
     }
     // The other prompt is still of the one it was made of: it is not replaced by that.
     if (prompt !== upload) {
@@ -3811,7 +3811,7 @@ test("what is downloaded before a file is replaced is the one that was described
       for (let turn = 0; turn < 3; turn++) await shown(view);
     }
   }
-  upload().button("Replace it unseen").click();
+  upload().button("Replace anyway").click();
   await shown(view);
   assert.deepEqual([kernel.asked("file.write").at(-1)?.seen, held["data/a.bin"].text], [9, "mine"]);
 });
@@ -3865,7 +3865,7 @@ test("a file is looked at before it is saved ahead of being replaced, and is ask
     assert.deepEqual([await press(prompt(), () => {}), trouble()], [1, ""]);
     // It is another by then: it is not saved, however quick a yes would be, and what there is now is described.
     assert.equal(await press(prompt(), () => void (held["data/a.bin"].revision += 1)), 0);
-    assert.match(trouble(), /“a\.bin” was changed or removed meanwhile/);
+    assert.match(trouble(), /“a\.bin” changed or was removed while it was saving/);
   }
 });
 
@@ -3984,7 +3984,7 @@ test("a folder that is gone by the first press is said to be, and leaves the lis
   isThere = false;
   made.button("Delete this").click();
   await shown(view);
-  assert.deepEqual([made.classed("feedback")[0]?.textContent, made.classed("row"), kernel.asked("file.delete")], ["“notes/” is gone already.", [], []]);
+  assert.deepEqual([made.classed("feedback")[0]?.textContent, made.classed("row"), kernel.asked("file.delete")], ["“notes/” is already gone.", [], []]);
 });
 
 test("a folder that turns out to be gone after its person turned away changes nothing beneath what they pressed since", async () => {
@@ -4032,7 +4032,7 @@ test("the file that keeps how a person's Prism looks says what it is, and is cha
   // Its own page says what becomes of it, by the names Settings has for them, and no other file's does.
   const its = await shown(files(on, "data/prism-appearance.json"));
   const [theme, lens] = [THEMES.find(({ id }) => id === "system"), LENSES.find(({ id }) => id === "studio")];
-  assert.ok(its.textContent.includes(`Removed or renamed, it is not found the next time Prism looks, and Prism goes back to ${theme?.name} and the ${lens?.name} view.`));
+  assert.ok(its.textContent.includes(`If you remove or rename it, CYFR goes back to ${theme?.name} and the ${lens?.name} view.`));
   assert.doesNotMatch((await shown(files(on, "data/notes.md"))).textContent, /Removed or renamed/);
 });
 
@@ -4113,8 +4113,8 @@ test("a file that goes or changes as it is downloaded takes its prompt with it, 
       prompt().button("Download the one that is here").click();
       await rest();
       const labels = prompt().tagged("button").map(({ textContent }) => textContent);
-      assert.equal(labels.includes("Replace it unseen"), isLeft, refused.message);
-      assert.match(made.classed("trouble")[0]?.textContent ?? "", isLeft ? /over 64 MB/ : /changed or removed meanwhile/);
+      assert.equal(labels.includes("Replace anyway"), isLeft, refused.message);
+      assert.match(made.classed("trouble")[0]?.textContent ?? "", isLeft ? /over 64 MB/ : /changed or was removed while it was saving/);
     }
   }
 });
@@ -4855,7 +4855,7 @@ test("where who is here could not be read, nobody is said to have left, and an o
   everyone = { everyone: { more: false, people: [{ person: ME, name: "me" }] } };
   await on.people.refresh();
   await shown(view);
-  assert.deepEqual(words(), ["Nobody else sits in this thread."]);
+  assert.deepEqual(words(), ["Nobody else is in this thread."]);
   assert.deepEqual(kernel.asked("file.offer"), []);
 });
 
@@ -5486,7 +5486,7 @@ test("what is called a picture and is none says what it is instead, in a thread 
   t.mock.method(URL, "createObjectURL", () => "blob:null/1");
   t.mock.method(URL, "revokeObjectURL", () => {});
   const [text, none] = [btoa("a note"), "//4="];
-  for (const [base64, tag, says] of [[text, "pre", /^a note$/], [none, "p", /^It is no text and no picture this page shows\./]] as const) {
+  for (const [base64, tag, says, among = says] of [[text, "pre", /^a note$/], [none, "p", /^It is no text and no picture this page shows\./, /^This file can’t be shown here\./]] as const) {
     const size = atob(base64).length;
     const { ground: on, kernel } = await ground({
       "message.attachment": { piece: { name: "notes.png", media_type: "image/png", size, base64 } },
@@ -5504,7 +5504,7 @@ test("what is called a picture and is none says what it is instead, in a thread 
     const file = el("div", {}, ...preview(Uint8Array.from(atob(base64), (unit) => unit.charCodeAt(0)), "a/notes.png", new Pictures(), on.asks)) as unknown as Page;
     file.tagged("img")[0]?.dispatch("error");
     assert.deepEqual([file.tagged("img").length, file.tagged(tag).length], [0, 1]);
-    assert.match(file.textContent, says);
+    assert.match(file.textContent, among);
   }
 });
 
@@ -6568,13 +6568,13 @@ test("a thread in which nothing was offered says so, and where the files are tha
   const view = files(on);
   const made = await shown(view);
   // Offered and sent are two things, and the part says so before a thread is chosen.
-  const sent = "Files sent with a message are not listed here: they are in the thread itself.";
-  assert.ok(made.textContent.includes(`Choose a shared thread to see the copies of files offered to you or by you in it, or to offer some. ${sent}`), made.textContent);
+  const sent = "Files sent with a message aren’t listed here. They’re in the thread.";
+  assert.ok(made.textContent.includes(`Choose a shared thread to see the files offered in it, or to offer some. ${sent}`), made.textContent);
   const thread = made.tagged("select")[0] as Page;
   thread.value = garden;
   thread.dispatch("change");
   await shown(view);
-  assert.ok(made.textContent.includes(`No copy of a file was offered to you or by you in this thread. ${sent}`), made.textContent);
+  assert.ok(made.textContent.includes(`No files were offered in this thread. ${sent}`), made.textContent);
   made.button("Open the thread").click();
   assert.deepEqual(gone.at(-1), { page: "thread", thread: garden });
 });
@@ -6777,14 +6777,14 @@ test("files that were taken stand in the folder at once, and the page says where
   const other = `data/${offer}-2/`;
   const at = (folder: string, ...names: string[]) => names.map((name) => ({ name, path: `${folder}${name}` }));
   for (const [landed, says, ways] of [
-    [at(folder, "a.txt"), `Taken. “a.txt” is in ${folder}`, [folder]],
-    [at(folder, "a.txt", "b.txt", "c.txt"), `Taken. “a.txt”, “b.txt” and “c.txt” are in ${folder}`, [folder]],
-    [at(folder, "a.txt", "b.txt", "c.txt", "d.txt"), `Taken. 4 files are in ${folder}`, [folder]],
+    [at(folder, "a.txt"), `Saved. “a.txt” is in ${folder}`, [folder]],
+    [at(folder, "a.txt", "b.txt", "c.txt"), `Saved. “a.txt”, “b.txt” and “c.txt” are in ${folder}`, [folder]],
+    [at(folder, "a.txt", "b.txt", "c.txt", "d.txt"), `Saved. 4 files are in ${folder}`, [folder]],
     // Each is said to be where it is, and what is on its way to be nowhere yet.
-    [[{ name: "a.txt" }, ...at(folder, "b.txt"), ...at(other, "c.txt")], `Taken. “a.txt” is still on the way: look in Files again in a moment.“b.txt” is in ${folder}“c.txt” is in ${other}`, [folder, other]],
-    [[{ name: "a.txt" }, { name: "b.txt" }], "Taken. “a.txt” and “b.txt” are still on the way: look in Files again in a moment.", []],
+    [[{ name: "a.txt" }, ...at(folder, "b.txt"), ...at(other, "c.txt")], `Saved. “a.txt” is still on the way: look in Files again in a moment.“b.txt” is in ${folder}“c.txt” is in ${other}`, [folder, other]],
+    [[{ name: "a.txt" }, { name: "b.txt" }], "Saved. “a.txt” and “b.txt” are still on the way: look in Files again in a moment.", []],
     // What whoever offered it called it ends no sentence of the page's.
-    [at(folder, ENDS), `Taken. ${SAID} is in ${folder}`, [folder]],
+    [at(folder, ENDS), `Saved. ${SAID} is in ${folder}`, [folder]],
   ] as const) {
     let state = "offered";
     const { ground: on, gone } = await ground({
@@ -6802,7 +6802,7 @@ test("files that were taken stand in the folder at once, and the page says where
     assert.equal(made.classed("nothing-said")[0]?.tagged("strong")[0]?.textContent, "No files yet");
     made.button(words("file.accept").title).click();
     await shown(view);
-    const [said] = made.classed("feedback").filter(({ textContent }) => textContent.startsWith("Taken."));
+    const [said] = made.classed("feedback").filter(({ textContent }) => textContent.startsWith("Saved."));
     assert.equal(said?.textContent, says);
     assert.deepEqual(made.classed("listing")[0]?.classed("row").map((row) => row.tagged("strong")[0]?.textContent), ways.length > 0 ? [`${offer}/`] : []);
     for (const way of ways) {
@@ -7960,7 +7960,7 @@ test("each version of a scroll has its files read, whole and as they are, and no
   assert.equal(read.tagged("strong")[0]?.textContent, "this");
   assert.deepEqual(read.tagged("textarea"), []);
   assert.equal((await open("skills/a/notes.txt")).tagged("pre")[0]?.textContent, "---\nname: plain");
-  assert.match((await open("skills/a/art.bin")).textContent, /no text and no picture/);
+  assert.match((await open("skills/a/art.bin")).textContent, /can’t be shown here/);
 
   // One that is not used is read before it is chosen.
   const stored = made.classed("row").find((row) => row.tagged("strong")[0]?.textContent === "1.1.0") as Page;
@@ -9223,7 +9223,7 @@ test("there are only so many files to choose from, which is said, and a folder o
     const open = form(made, OFFER);
     open.open = true;
     await turns(30);
-    return [labels(open.tagged("select")[1])?.length, open.textContent.includes("There are more files here than are listed.")];
+    return [labels(open.tagged("select")[1])?.length, open.textContent.includes("There are more files than are listed here.")];
   };
   assert.deepEqual(await says(), [1_000, true]);
   assert.equal(kernel.asked("file.list").length, 6, "the page's own, and five of 200");
@@ -9268,7 +9268,7 @@ test("a picture too large for a message goes to Files at a press, and is ready t
   const again = await shown(files(on, undefined, puts));
   await turns(20);
   assert.deepEqual(form(again, OFFER).classed("chosen")[0]?.tagged("button").map(({ textContent }) => textContent), ["IMG 2.jpg ×"]);
-  assert.match(again.textContent, /There is one here already/);
+  assert.match(again.textContent, /There’s already one here/);
   // A thread of one's own has nobody to offer it to.
   const own = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
   kernel.picked = [large("IMG 3.jpg")];
