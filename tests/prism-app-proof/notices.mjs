@@ -104,11 +104,14 @@ export async function asksElsewhere(desk, asks, said) {
   await one(desk, ASKS);
   assert.deepEqual([await notices.news(), await notices.icon()], [[ASKS], 1]);
   assert.equal((await desk.before()).front, front, "they are at their browser still");
+  // Whoever has the app in sight beside it reads it there.
+  await desk.sees(SAYS.asks);
+  assert.ok(!(await desk.shows()).includes(SAYS.request), "what is asked waits for them");
   await desk.picture("asked-elsewhere");
   await desk.goesToApp();
   await until("the keyboard at the window that asks", async () => (await desk.before()).front === ASKING);
   await desk.sees(SAYS.request);
   await until("nothing asked of them elsewhere", async () => (await notices.standing()).length === 0);
   await app.allows();
-  said("what is asked while they are at their browser comes before nobody: the desktop says that CYFR waits for an answer, and not for what, and that is gone as they come");
+  said("what is asked while they are at their browser comes before nobody: the desktop says that CYFR waits for an answer, and not for what, and so does the app where it stands beside their browser, and that is gone as they come");
 }

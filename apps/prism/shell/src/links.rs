@@ -14,7 +14,6 @@
 use std::ffi::OsString;
 use std::sync::{Mutex, PoisonError};
 
-#[cfg(target_os = "linux")]
 use tauri::{AppHandle, Manager as _};
 
 use crate::{Shell, windows};
