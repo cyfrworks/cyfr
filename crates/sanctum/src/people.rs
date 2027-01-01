@@ -227,6 +227,13 @@ const DIRECTORY_UNREAD: Refusal = Refusal::new(
     Reason::new("directory_unread"),
     "Your account's keys could not be read just now.",
 );
+/// Said after a restore to whoever comes from elsewhere until the home has read
+/// their account since.
+const UNREAD_SINCE: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("account_unread_since"),
+    "This CYFR was restored and has not read your account since. You can sign in once it has.",
+);
 
 /// The two curves an account's keys are on.
 pub(crate) struct Curves;
@@ -648,8 +655,9 @@ async fn read_now(core: &Core, person: &PersonRow, began: &Arc<Began>) -> Result
 /// While the directory cannot be read, what the home read within the
 /// freshness window stands. Past it, a home at an address others reach
 /// believes no key of the account, and one that is reached on its own
-/// machine alone goes on with what it has. No home believes a key of an
-/// account that was closed.
+/// machine alone goes on with what it has. So it is from a restore on until
+/// the directory has answered: what the snapshot knew may be gone since. No
+/// home believes a key of an account that was closed.
 async fn read_again(
     core: &Core,
     person: &PersonRow,
@@ -659,9 +667,12 @@ async fn read_again(
     let now = core.store.now().0;
     match read_now(core, person, began).await {
         Err(Unread::Refused(why)) if why.class == Class::Unavailable => {
-            let is_over = core.freshness.is_over(person, now) && !is_this_computer(home.host());
-            if is_over || person.is_closed() {
+            let is_reached = !is_this_computer(home.host());
+            if person.is_closed() || is_reached && core.freshness.is_over(person, now) {
                 return Err(DIRECTORY_UNREAD.into());
+            }
+            if is_reached && person.unread {
+                return Err(UNREAD_SINCE.into());
             }
             Ok(Reading {
                 state: held_of(person)?,
