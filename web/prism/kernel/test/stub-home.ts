@@ -41,6 +41,8 @@ export interface Options {
   crew?: string[];
   /** A key is shared with its person that is for another address than their Aqua's model is asked at. */
   lent?: boolean;
+  /** It is known where their Aqua's model is asked, and so that no key of theirs goes there. */
+  keyless?: boolean;
   /** Its person's programs, in place of the roster's one, each of which is installed, signed in to and asked as a home's are. */
   programs?: StubProgram[];
   /** Begins what its person's program `claude` does at each terminal that is opened, which `writes` there and may end. */
@@ -711,7 +713,9 @@ export async function stubHome(options: Options): Promise<StubHome> {
       }
       case "file.write": {
         const held = written.get(args.path);
-        const at = { revision: held?.revision ?? 0, size: held?.bytes.length ?? 0 };
+        // One that the home began with stands at the revision it is read at, until it is written over.
+        const first = options.bare ? undefined : (reads("file.read", { path: args.path }) as Json | undefined)?.piece;
+        const at = { revision: held?.revision ?? first?.revision ?? 0, size: held?.bytes.length ?? first?.size ?? 0 };
         if (args.seen !== undefined && args.seen !== at.revision) return { ok: { changed: at } };
         const bytes = "text" in args.content ? Buffer.from(args.content.text) : Buffer.from(args.content.base64, "base64");
         written.set(args.path, { bytes, revision: at.revision + 1 });
@@ -787,7 +791,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
         return { ok: { athanor: { ...athanor, administrator: !options.guest, ...(options.guest && { invited_by: OTHER_PERSON }) } } };
       }
     }
-    const ok = (options.bare ? nothing[op] : undefined) ?? lent(op, args) ?? reads(op, args);
+    // What is shared with its person is theirs in a home that holds nothing else of theirs too.
+    const ok = lent(op, args) ?? (options.bare ? nothing[op] : undefined) ?? reads(op, args);
     return ok ? { ok } : { refusal: refusal("not_found", "not_offered_here", "This CYFR can't do that.", "known") };
   }
 
@@ -806,7 +811,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
 
   /** What is read where it matters which key fits: where the person's Aqua's model is asked, and the key that is shared with them, where one is. */
   function lent(op: string, args: Json): Json | undefined {
-    if (!options.lent && !options.unused && !programs) return undefined;
+    if (!options.lent && !options.unused && !options.keyless && !programs) return undefined;
     if (options.lent && op === "share.list" && !args.share) return { shares: { more: false, yours: [], offered: [{ share: "shr_01a09fee-045b-770b-b745-a62792bb8771", name: "Studio’s model", kind: "api_key", hosts: ["models.studio.test"], owner: OTHER_PERSON }] } };
     if (op !== "entry.inspect" || args.entry !== "r:local.openai" || args.file || args.webhook || args.functions) return undefined;
     return { entry: { ...(reads(op, args) as Json).entry, described: { version: "2.1.0", digest: "", manifest: { needs: { api_key: { hosts: ["{base_url}"] } }, defaults: { base_url: "https://api.openai.com" } } } } };

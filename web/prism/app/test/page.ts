@@ -247,10 +247,10 @@ export class Page {
   tagged(...tags: string[]): Page[] {
     return this.all.filter(({ tagName }) => tags.includes(tagName));
   }
-  /** Those under this one that `selector` names: tags and classes, each within the one before. */
+  /** Those under this one that `selector` names: tags, classes and ids, each within the one before. */
   querySelectorAll(selector: string): Page[] {
     let found: Page[] = [this];
-    for (const one of selector.split(" ")) found = found.flatMap((within) => (one.startsWith(".") ? within.classed(one.slice(1)) : within.tagged(one)));
+    for (const one of selector.split(" ")) found = found.flatMap((within) => (one.startsWith(".") ? within.classed(one.slice(1)) : one.startsWith("#") ? within.all.filter(({ id }) => id === one.slice(1)) : within.tagged(one)));
     return found;
   }
   querySelector(selector: string): Page | null {
@@ -379,6 +379,11 @@ export function page(): Page {
       unobserve(on: Page): void {
         on.removeEventListener("resized", this.#hears);
       }
+      disconnect(): void {}
+    },
+    // Nothing tells of what a page changes in itself: a test says what happens to the window.
+    MutationObserver: class {
+      observe(): void {}
       disconnect(): void {}
     },
     addEventListener: defaultView.addEventListener.bind(defaultView),

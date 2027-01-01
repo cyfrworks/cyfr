@@ -163,6 +163,8 @@ async function slice() {
   await app.addsFirst("home.test", home.setup);
   await desk.picture("the-application");
   said("the link of the home's operator is pasted, the home lets the device in, and its application is there");
+  await app.isShownAround();
+  said("whoever is new at a home is shown around, one thing after another with a ring round it, as far as the name that leads to their other homes, and leaves it");
 
   if (!desk.isThere) {
     await sendsPicture(desk, said);
@@ -205,6 +207,7 @@ async function slice() {
   await app.comesToAll("home.test");
   said("the name leads on by the pointer and by a key, and to the list of them all where a screen reader presses it");
   await app.adds("work.test", work.setup);
+  await app.leavesAround();
   assert.doesNotMatch(await desk.shows(), /Hello there|weather/, "nothing of the one home is at the other");
   await desk.picture("another-home");
   await app.goes("home.test");
