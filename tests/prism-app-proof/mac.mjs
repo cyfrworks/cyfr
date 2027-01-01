@@ -93,6 +93,13 @@ const MAC = {
         await hand("types", "a file's text", own);
         await until("the end of the system's question", async () => !(await desk.isAsked()));
       },
+      /** Calls the system's own question off. */
+      async callsOff() {
+        await until("the system's question", desk.isAsked);
+        await wait(1000);
+        await desk.keys("Escape");
+        await until("the end of the system's question", async () => !(await desk.isAsked()));
+      },
       /** Whether the system asks them whether it is them. */
       isAsked: async () => (await hand("screen")).some((window) => ASKS.test(window)),
       /** They open the list of licences from the app's menu, in what their Mac opens a text with, and close that. */

@@ -5,11 +5,12 @@
 // (`beside.mjs`). The session is locked by Windows, and opened by its person's
 // password at Windows' own lock.
 //
-// This machine has no Windows Hello and no PIN, by which the app asks whether
-// its person is there. So nothing is signed for here (there is no `isThere`),
-// and what that shows is a person's to press.
+// The app asks by Windows Hello whether its person is there. Where Windows'
+// own Settings offer a PIN, they set one up there as anybody does, and sign by
+// it. A Windows Server offers none: nothing is signed for there (there is no
+// `isThere`), and what that shows is a person's to press.
 
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import { appendFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,6 +26,44 @@ const text = async (done) => (await done).stdout.toString().trim();
 const shell = (line) => text(run("pwsh", ["-NoProfile", "-NonInteractive", "-Command", line]));
 /** Has the rule `name` of `key` hold for this Windows. */
 const rules = (key, name) => run("reg", ["add", key, "/v", name, "/t", "REG_DWORD", "/d", 1, "/f"]);
+
+/** Who shows Windows' settings, and who shows its question whether somebody is there. */
+const [SETTINGS, ASKS] = ["ApplicationFrameHost", "CredentialUIBroker"];
+
+/** Sets up a PIN in Windows' settings, where they offer one, and answers what its person does by it. */
+async function hello({ desk, hand, password }) {
+  const pin = String(randomInt(1e6)).padStart(6, "0");
+  await run("cmd", ["/c", "start", "", "ms-settings:signinoptions"], { stdio: "ignore" });
+  await hand("sees", SETTINGS, "Ways to sign in");
+  const offered = (await hand("shows", SETTINGS)).includes("text: PIN (Windows Hello)");
+  if (offered) {
+    await hand("presses", SETTINGS, "text", "PIN (Windows Hello)");
+    await hand("presses", SETTINGS, "button", "Set up");
+    await hand("types", ASKS, "password text", "Password", password);
+    await hand("presses", ASKS, "button", "OK");
+    await hand("types", ASKS, "password text", "New PIN", pin);
+    await hand("types", ASKS, "password text", "Confirm PIN", pin);
+    await hand("presses", ASKS, "button", "OK");
+    await hand("sees", SETTINGS, "Change PIN");
+    await desk.picture("a-pin-is-set-up");
+  }
+  await hand("presses", SETTINGS, "button", "Close Settings");
+  if (!offered) return {};
+  const isAsked = async () => (await hand("shows", ASKS)) !== "";
+  return {
+    isAsked,
+    /** Calls the system's own question off. */
+    callsOff: () => hand("presses", ASKS, "button", "Cancel"),
+    /** Says to the system's own question that it is them. Windows takes a PIN with its last figure. */
+    async isThere() {
+      await until("the system's question", isAsked);
+      await wait(1000);
+      await desk.picture("is-it-you");
+      await hand("writes", pin);
+      await until("the end of the system's question", async () => !(await isAsked()));
+    },
+  };
+}
 
 const WINDOWS = {
   python: "python",
@@ -111,7 +150,7 @@ const WINDOWS = {
       },
       /** They open the list of licences from the app's menu, in what their Windows opens a text with, and close that. */
       async opensLicences() {
-        await desk.presses("menu item", "CYFR");
+        await desk.presses("menu", "CYFR");
         await desk.presses("menu item", "Licences");
         await desk.sees("licences.txt", "notepad");
         await desk.picture("licences");
@@ -137,9 +176,14 @@ const WINDOWS = {
     // time they do.
     await its.locks();
     await its.unlocks();
-    // Nothing of Windows' own stays open over the desktop, such as its menu.
+    // Nothing of Windows' own stays open over the desktop or comes up there, such
+    // as its menu, what it says on arm64 of its paging file, and the first
+    // greeting of its OneDrive, nor the window that GitHub's agent writes to.
     await hand("keys", "Escape");
-    return its;
+    await run("taskkill", ["/f", "/im", "SystemPropertiesPerformance.exe"], { check: false });
+    await run("taskkill", ["/f", "/im", "OneDrive.exe"], { check: false });
+    await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", "(New-Object -ComObject Shell.Application).MinimizeAll()"]);
+    return Object.assign(its, await hello({ desk, hand, password }));
   },
 };
 
