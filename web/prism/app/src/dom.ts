@@ -6,6 +6,7 @@
 // is no attribute it sets: what comes from a person, an Aqua or a stranger
 // is shown as what it says.
 
+import { isTab } from "../../shared/src/keys.ts";
 import { type SymbolName, symbol } from "./icons.ts";
 
 export type Child = Node | string | false | undefined;
@@ -48,7 +49,7 @@ function gets(): void {
   const { element, from } = next;
   next = undefined;
   const at = document.activeElement;
-  // The page may have the focus by a press, which is for what is under it now: nothing is scrolled.
+  // Its person looks at the page as it stands: nothing is scrolled.
   if (element.isConnected && (at === from || at === document.body)) element.focus({ preventScroll: true });
 }
 
@@ -61,6 +62,34 @@ export function focuses(element: HTMLElement | null | undefined, options?: Focus
   if (document.hasFocus()) return element.focus(options);
   next = { element, from: document.activeElement };
   addEventListener("focus", gets, { once: true });
+}
+
+/** What lost the focus last, as long as nothing was done on the page since, and whether Tab is pressed that may lead off the page. */
+let left: HTMLElement | undefined;
+let goes = false;
+
+/** The page has the focus no more. What had it until now has it again with the page, where the browser does not keep that itself. */
+function loses(): void {
+  if (left && document.activeElement === document.body) focuses(left, { preventScroll: true });
+  left = undefined;
+}
+
+/**
+ * Has what had the focus have it again each time the page does. As the kernel takes the focus from the application, for a card or for its line, a browser
+ * forgets what had it here, and gives it back to the page alone: what is typed then is typed to nothing. What its person let go of on the page before
+ * that, by a press beside it or by a key, is not brought back, nor what they left by Tab, which comes in again at the page's other end. Where they come back
+ * by a press on the page, what is under it has the focus, and nothing that waited for it.
+ */
+export function keepsFocus(): void {
+  document.addEventListener("focusout", ({ target }) => {
+    left = goes ? undefined : (target as HTMLElement);
+    // WebKit tells of it once the page has the focus no more, and the others before.
+    if (!document.hasFocus()) loses();
+  });
+  addEventListener("blur", loses);
+  document.addEventListener("keydown", (event) => void (goes = isTab(event)), true);
+  for (const done of ["focusin", "mouseup", "keyup"]) document.addEventListener(done, () => void ([left, goes] = [undefined, false]), true);
+  document.addEventListener("pointerdown", () => void ([left, next] = [undefined, undefined]), true);
 }
 
 /** What is said of something to whoever does not see it has an id of its own, by which that is described. */
