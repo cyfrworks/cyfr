@@ -361,10 +361,10 @@ impl Way {
         };
         let answered = timeout(WHOSE.within, asks).await.ok().flatten();
         match answered.ok_or(Unmet::Silent)? {
-            (StatusCode::OK, body) => whose.holds(question, &body.ok_or(Unmet::Another)?),
+            (StatusCode::OK, body) => whose.holds(question, &body.ok_or(Unmet::NoHome)?),
             (status, _) if cannot_now(status) => Err(Unmet::Silent),
             // Somebody is there who knows nothing of that.
-            (_, _) => Err(Unmet::Another),
+            (_, _) => Err(Unmet::NoHome),
         }
     }
 

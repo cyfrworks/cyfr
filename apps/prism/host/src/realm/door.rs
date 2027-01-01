@@ -14,7 +14,7 @@ use prima::websocket::Closed;
 use super::{Act, Enrolled, Homes, SignedOut};
 use crate::channel::{self, Channel, Device, Door};
 use crate::outside::Now;
-use crate::sync::State;
+use crate::sync::{Older, State};
 use crate::transport::{Line, Net, Socket, Unmet};
 use crate::whose::Met;
 
@@ -92,12 +92,19 @@ impl Homes {
 
     fn passed(&mut self, home: &Home, out: Vec<channel::Out>, now: Now, acts: &mut Vec<Act>) {
         for out in out {
-            if let channel::Out::Look | channel::Out::Dial = &out {
-                self.goes_there(home, now, acts);
-            }
             let Some(at) = self.at(home) else {
                 return;
             };
+            match &out {
+                channel::Out::Look => {
+                    self.goes_there(home, now, acts);
+                    self.homes[at].routes.looks();
+                }
+                // It is dialed by the way that its page was read by.
+                channel::Out::Dial if self.homes[at].routes.goes_on() => {}
+                channel::Out::Dial => self.goes_there(home, now, acts),
+                _ => {}
+            }
             let enrolled = &mut self.homes[at];
             let net = match out {
                 channel::Out::Look => Net::Look,
@@ -115,6 +122,10 @@ impl Homes {
                 channel::Out::Unlocked => {
                     let out = enrolled.sync.start(now.steady);
                     self.synced(home, out, now, acts);
+                    continue;
+                }
+                channel::Out::Stands => {
+                    self.is_met(home, acts);
                     continue;
                 }
                 channel::Out::Ways(ways) => {
@@ -138,6 +149,9 @@ impl Homes {
                         Door::NoHome | Door::OtherDirectory | Door::Refused { .. }
                     ) {
                         self.ends(home, State::SignedOut, now, acts);
+                    }
+                    if let Door::Admitted(_) | Door::Waits(_) = door {
+                        self.is_met(home, acts);
                     }
                     let is_refused = matches!(door, Door::Refused { .. });
                     self.came(home, door, now, acts);
@@ -216,25 +230,15 @@ impl Homes {
         last == Some(socket)
     }
 
-    /// Somebody is met at a home, by the way it was gone to.
-    fn is_met(&mut self, home: &Home) {
-        if let Some(at) = self.at(home) {
-            self.homes[at].routes.met();
-        }
-    }
-
     /// A socket is open, and was come by so.
     pub fn opened(&mut self, home: &Home, socket: Socket, met: Met, now: Now) -> Vec<Act> {
         if !self.is_last(home, socket) {
             return Vec::new();
         }
         match socket.line {
-            Line::Device => {
-                self.is_met(home);
-                self.at_the_door(home, now, |channel, device| {
-                    channel.opened(met, device, now.steady)
-                })
-            }
+            Line::Device => self.at_the_door(home, now, |channel, device| {
+                channel.opened(met, device, now.steady)
+            }),
             Line::Sync => self.with(home, now, |sync| sync.opened(now.steady)),
         }
     }
@@ -284,9 +288,6 @@ impl Homes {
         page: Option<Result<Address, Unnamed>>,
         now: Now,
     ) -> Vec<Act> {
-        if page.is_some() {
-            self.is_met(home);
-        }
         self.at_the_door(home, now, |channel, device| {
             channel.looked(page, device, now.steady)
         })
@@ -305,10 +306,16 @@ impl Homes {
             Line::Device => self.unmet(home, None, why, now),
             Line::Sync => {
                 let mut acts = self.with(home, now, |sync| sync.closed(now.steady));
-                if why == Unmet::Untrusted {
-                    let door = channel::Out::Door(Door::Untrusted);
-                    acts.extend(self.at_the_door(home, now, |_, _| vec![door]));
-                }
+                // Nobody was told anything there either. That it is silent is told
+                // by the channel.
+                let door = match why {
+                    Unmet::Untrusted => Door::Untrusted,
+                    Unmet::NoHome | Unmet::Another => Door::Another,
+                    Unmet::TooOld => Door::TooOld(Older::Home),
+                    Unmet::Unrelayed => return acts,
+                };
+                let door = vec![channel::Out::Door(door)];
+                acts.extend(self.at_the_door(home, now, |_, _| door));
                 acts
             }
         }

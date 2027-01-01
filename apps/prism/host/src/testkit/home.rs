@@ -76,6 +76,8 @@ pub struct FakeHome {
     pub lets: Lets,
     /// What it tells of its ways to a device that stands.
     pub tells: Option<Ways>,
+    /// Whether its socket opens and nothing comes over it.
+    pub is_dead: bool,
     /// Whether it lists a tunnel key as the device's that is said to it.
     pub lists: bool,
     /// Whether whoever has it answer says what became of a ticket.
@@ -166,6 +168,7 @@ impl FakeHome {
             installation: SigningKey::from_bytes(&[9; 32]),
             lets: Lets::In,
             tells: None,
+            is_dead: false,
             lists: true,
             is_slow: false,
             device_name: String::new(),
@@ -315,6 +318,9 @@ impl FakeHome {
     /// Everything the home says to what the device said.
     pub fn hears(&mut self, text: &str) -> Vec<String> {
         self.texts.push(text.to_owned());
+        if self.is_dead {
+            return Vec::new();
+        }
         let message = json::read(text.as_bytes()).expect("a device says JSON");
         let message = FromDevice::read(&message).expect("a device's message");
         self.heard.push(message.kind().to_owned());

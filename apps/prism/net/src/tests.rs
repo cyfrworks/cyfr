@@ -35,7 +35,7 @@ use prism_host::testkit::{
     CATALOG_DIGEST, FakeHolder, FakeHome, FakeLockWatch, FakeLog, directory, following, note_of,
     peer, signed_in,
 };
-use prism_host::transport::Telling;
+use prism_host::transport::{Net, Telling};
 use rustls::client::WebPkiServerVerifier;
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -989,9 +989,9 @@ async fn who_does_not_show_that_it_is_the_home_is_told_nothing() {
     let before = json::write(&met.shown.unwrap().answer.to_json());
     for (status, body, why) in [
         ("200 OK", before.as_str(), Unmet::Another),
-        ("200 OK", "{}", Unmet::Another),
-        ("200 OK", "<html>", Unmet::Another),
-        ("404 Not Found", "", Unmet::Another),
+        ("200 OK", "{}", Unmet::NoHome),
+        ("200 OK", "<html>", Unmet::NoHome),
+        ("404 Not Found", "", Unmet::NoHome),
         ("503 Service Unavailable", "", Unmet::Silent),
         ("429 Too Many Requests", "", Unmet::Silent),
     ] {
@@ -1010,6 +1010,65 @@ async fn who_does_not_show_that_it_is_the_home_is_told_nothing() {
     way.knows(another);
     assert_eq!(directory_of(&way).await, Err(Unmet::Another));
     assert_eq!(house.asked().len(), asked);
+}
+
+/// Somebody typed an address: what answers there is held to all that needs no
+/// key of the home's, before it is told who asks or brought what lets them in.
+#[tokio::test]
+async fn whoever_answers_no_question_is_told_nothing_though_no_key_is_known() {
+    let house = House::opens(key(), None).await;
+    let (_, met) = Open::over(&house.way(), Line::Device).await.unwrap();
+    let shown = met.shown.unwrap();
+    let before = json::write(&shown.answer.to_json());
+    let now = SystemClock::start().now().wall;
+    let long_over = now - 30 * 24 * 60 * 60 * 1_000;
+    let over = held(&house.device).shows(&shown.question, long_over);
+    for body in [before, json::write(&over.to_json())] {
+        let way = house.way();
+        let asked = house.asked().len();
+        for _ in 0..2 {
+            held(&house.shows).push_back(answer("200 OK", "", &body));
+        }
+        assert_eq!(directory_of(&way).await, Err(Unmet::Another), "{body}");
+        let opened = Open::over(&way, Line::Device).await;
+        assert_eq!(opened.err(), Some(Unmet::Another));
+        assert_eq!(house.asked().len(), asked, "{body}");
+    }
+}
+
+/// Nobody waits for a home that no way leads to.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_home_that_no_way_leads_to_is_said_to_be_silent_at_once() {
+    let (house, app) = (House::opens(key(), None).await, App::opens());
+    let known = Some(held(&house.device).known());
+    let mut dialed = None;
+    let mut due = None;
+    app.tell(Box::new(|homes, now| {
+        let home = house.home.clone();
+        homes
+            .enroll(home.clone(), Places::default(), "one", known)
+            .unwrap();
+        // No way is said to the network.
+        for act in homes.connect(&home, None, now).unwrap() {
+            if let Act::Net {
+                net: Net::Dial(socket),
+                ..
+            } = act
+            {
+                dialed = Some(socket);
+            }
+        }
+        due = homes.due(now);
+        Vec::new()
+    }));
+    let network = app.network.get().unwrap();
+    network.dial(&house.home, dialed.unwrap());
+    let is_told = async {
+        while held(&app.homes).due(app.clock.now()) >= due {
+            sleep(Duration::from_millis(5)).await;
+        }
+    };
+    assert!(timeout(WITHIN, is_told).await.is_ok(), "nobody says so");
 }
 
 /// Of a home that no key is known of the host has the answer, and holds it to

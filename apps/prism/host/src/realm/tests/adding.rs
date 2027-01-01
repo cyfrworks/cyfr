@@ -181,7 +181,7 @@ impl App {
     }
 
     /// The process ends, and another starts with what was kept.
-    fn starts_again(&mut self) {
+    pub(super) fn starts_again(&mut self) {
         let kept = self.kept.clone().unwrap();
         let sign_in = SignIn::new(self.holder.clone(), directory(), kept.account.clone());
         let keys = Keys::new(self.holder.clone(), self.watch.clone(), Box::new(|_| ()));
@@ -1429,9 +1429,18 @@ fn a_home_that_is_here_keeps_its_key_by_another_link() {
     app.adds(&other);
     let asked = app.is_led(Ok(()));
     assert_eq!(asked.key, by.key, "by another it would be a new one there");
+    // What works stays, until the device came in by the other.
+    assert!(app.through.is_empty());
+    assert_eq!(app.kept_by(LINKED), Some(by.clone()));
+    let linked = Home::parse(LINKED).unwrap();
+    let at = app.homes.at(&linked).unwrap();
+    let (socket, now) = (app.homes.homes[at].socket(Line::Device), app.now());
+    let acts = app.homes.closed(&linked, socket, None, now);
+    app.done(acts);
+    app.comes_to_nothing(&linked, Unmet::Unrelayed);
+    app.pass(8_000);
     let kept = app.kept_by(LINKED).unwrap();
     assert_eq!((kept.link.as_str(), &kept.key), (&*other, &by.key));
-    assert!(app.through.iter().all(|(_, it)| *it == kept) && !app.through.is_empty());
     assert_eq!(app.keeps(), [("CYFR".to_owned(), true)]);
     assert_eq!(app.homes.shown().unwrap().as_str(), LINKED);
 }

@@ -10,7 +10,7 @@ use super::adding::account;
 use super::*;
 use crate::channel::STEP_MS;
 use crate::kept::Client;
-use crate::testkit::{door_of, peer};
+use crate::testkit::{Lets, door_of, peer};
 
 const ALICE: &str = "https://alice.example";
 const NEW: &str = "https://new.example";
@@ -56,10 +56,23 @@ impl App {
 
     /// The channel to alice's home is cut.
     fn is_cut(&mut self) {
-        let (alice, now) = (origin("alice"), self.now());
-        let socket = self.homes.homes[self.homes.at(&alice).unwrap()].socket(Line::Device);
-        let acts = self.homes.closed(&alice, socket, None, now);
+        self.cuts(&origin("alice"));
+    }
+
+    fn cuts(&mut self, home: &Home) {
+        let now = self.now();
+        let socket = self.homes.homes[self.homes.at(home).unwrap()].socket(Line::Device);
+        let acts = self.homes.closed(home, socket, None, now);
         self.done(acts);
+    }
+
+    fn is_locked_and_opened(&mut self) {
+        for state in [DeviceState::Locked, DeviceState::Unlocked] {
+            self.watch.set(state);
+            let now = self.now();
+            let acts = self.homes.device(state, now);
+            self.done(acts);
+        }
     }
 
     /// Where alice's home was gone to since.
@@ -120,7 +133,7 @@ fn a_home_that_is_lost_at_one_address_is_found_at_another() {
     );
     assert_eq!(app.keeps().len(), 2);
 
-    // A computer that was locked begins with the first again.
+    // A computer that was locked begins with what worked last.
     for (state, went) in [
         (DeviceState::Locked, &[][..]),
         (DeviceState::Unlocked, &[NEW][..]),
@@ -259,17 +272,142 @@ fn a_home_by_its_link_has_an_address_once_it_was_met_there() {
     app.is_led(Ok(()));
     app.lists();
     assert_eq!(app.row(home.as_str())["by_link"], true);
-    // It is gone to by the address after the next lock.
-    for state in [DeviceState::Locked, DeviceState::Unlocked] {
-        app.watch.set(state);
-        let now = app.now();
-        let acts = app.homes.device(state, now);
-        app.done(acts);
-    }
+    // What it told is gone to by nobody as long as the link works, whatever
+    // becomes of the computer.
+    app.gone.clear();
+    app.is_locked_and_opened();
+    app.starts_again();
+    let linked = home.as_str().to_owned();
+    assert!(
+        app.gone.iter().all(|(_, at)| *at == linked || *at == ALICE),
+        "{:?}",
+        app.gone
+    );
+    // The link is lost, and the home is at its address.
+    app.cuts(&home);
+    app.comes_to_nothing(&home, Unmet::Another);
+    app.pass(STEP_MS);
+    assert_eq!(app.gone.last().unwrap().1, told);
     app.lists();
     let row = app.row(told);
     assert_eq!(row["home"], home.as_str());
     assert!(row.get("by_link").is_none());
     app.submits(&json!({"page": "homes", "act": {"browse": {"home": home.as_str()}}}));
     assert!(app.did().contains(&"visit bob.example".to_owned()));
+}
+
+/// A link that is pasted for a home that is here is tried once the way in use is
+/// lost, and nothing of what works goes for it before.
+#[test]
+fn a_link_that_leads_nowhere_takes_no_way_from_a_home() {
+    let mut app = App::with_two_ways();
+    let (linked, link) = app.doors[ALICE].also_by_link("tcA");
+    let (dead, other) = app.doors[ALICE].also_by_link("tcDEAD");
+    app.is_told(5, &[ALICE], Some(&link));
+    let by = app.is_led(Ok(()));
+    app.doors.insert(linked.home().as_str().to_owned(), linked);
+    let socket = |app: &App| app.homes.homes[app.homes.at(&origin("alice")).unwrap()].sockets;
+    let before = socket(&app);
+    app.lists();
+    app.adds(other.as_str());
+    app.is_led(Ok(()));
+    assert_eq!(socket(&app), before, "what is open stays open");
+    assert_eq!(app.kept_by(ALICE), Some(by.clone()));
+    assert!(app.went().is_empty());
+    // What they had leads there, and the other is not kept by being tried.
+    app.is_cut();
+    for _ in 0..2 {
+        app.comes_to_nothing(&origin("alice"), Unmet::Unrelayed);
+    }
+    assert_eq!(app.through.last().unwrap().1, by);
+    app.comes_to_nothing(&origin("alice"), Unmet::Unrelayed);
+    assert_eq!(app.through.last().unwrap().1.link, other);
+    assert_eq!(app.kept_by(ALICE), Some(by));
+    drop(dead);
+}
+
+/// A way that answers, and by which nobody comes in, is left for the next one.
+#[test]
+fn a_way_that_opens_and_lets_nobody_in_is_left() {
+    let mut app = App::with_two_ways();
+    app.is_told(5, &[NEW], None);
+    app.doors.get_mut(ALICE).unwrap().is_dead = true;
+    app.is_cut();
+    app.pass(STEP_MS);
+    assert_eq!(app.went(), [ALICE]);
+    // Its socket is open, and nothing comes of that.
+    app.pass(STEP_MS);
+    app.pass(STEP_MS);
+    assert_eq!(app.went(), [NEW]);
+    assert_eq!(app.heard_by("alice").last().unwrap(), "session.unlock");
+}
+
+/// The page and the channel of one try are of one way.
+#[test]
+fn what_is_read_and_what_is_dialed_are_one_way() {
+    let mut app = App::with_two_ways();
+    app.is_told(5, &[NEW], None);
+    // The device has another key, so that it says hello: its page is read first.
+    let alice = origin("alice");
+    let at = app.homes.at(&alice).unwrap();
+    app.is_put_out_by("alice");
+    app.went();
+    app.doors.get_mut(ALICE).unwrap().lets = Lets::In;
+    let now = app.now();
+    let acts = app.homes.connect(&alice, None, now).unwrap();
+    app.done(acts);
+    assert_eq!(app.went(), [ALICE]);
+    assert!(app.homes.homes[at].channel.is_in());
+}
+
+/// What another device comes by is gone by no more, also where the link was the
+/// first way there.
+#[test]
+fn a_key_of_another_device_is_dialed_by_nobody() {
+    let mut app = App::with_two_ways();
+    let (mut linked, link) = app.doors["https://bob.example"].also_by_link("tcA");
+    let home = linked.home().clone();
+    app.homes.remove(&origin("bob"), app.now());
+    let told = "https://bob.example";
+    let tells = Ways {
+        at: 5,
+        addresses: vec![at(told)],
+        link: Some(link.clone()),
+    };
+    (linked.tells, linked.lists) = (Some(tells.clone()), false);
+    app.doors.insert(home.as_str().to_owned(), linked);
+    let bob = app.doors.get_mut(told).unwrap();
+    (bob.tells, bob.lists) = (Some(tells), false);
+    app.lists();
+    app.adds(link.as_str());
+    let first = app.is_led(Ok(()));
+    app.cuts(&home);
+    app.comes_to_nothing(&home, Unmet::Unrelayed);
+    app.through.clear();
+    app.pass(STEP_MS);
+    assert_eq!(app.gone.last().unwrap().1, told);
+    assert_eq!(app.kept_by(home.as_str()), None);
+    // It is lost there too, before there is another key.
+    app.cuts(&home);
+    for _ in 0..3 {
+        app.comes_to_nothing(&home, Unmet::Another);
+    }
+    assert!(app.through.is_empty(), "{:?}", app.through);
+    let kept = app.homes.kept.clone();
+    assert_eq!(Kept::read(kept.write().as_bytes()), Ok(kept));
+    assert_ne!(app.is_led(Ok(())).key, first.key);
+}
+
+/// What is so of whoever answers on `/sync` is told as it is of the channel.
+#[test]
+fn somebody_else_on_the_second_line_is_told_of() {
+    for (why, says) in [(Unmet::Another, "another"), (Unmet::TooOld, "home_older")] {
+        let mut app = App::live();
+        let (alice, now) = (origin("alice"), app.now());
+        let socket = app.socket("alice");
+        let acts = app.homes.unmet(&alice, Some(socket), why, now);
+        app.done(acts);
+        let row = app.row(ALICE);
+        assert!(row["note"].get(says).is_some(), "{row}");
+    }
 }

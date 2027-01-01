@@ -47,12 +47,12 @@ impl Whose {
         Question::new(self.home.clone(), self.peer, nonce, READS)
     }
 
-    /// Holds what was answered to the home's key, or has the host do so where
-    /// none is known yet.
+    /// Holds what was answered to the home's key. Where none is known yet the
+    /// host does so once the home names it, and it is held to all else here.
     pub(crate) fn holds(&self, question: Question, answer: &[u8]) -> Result<Met, Unmet> {
         let answer = json::read(answer).ok();
         let answer = answer.and_then(|it| Answer::read(&it).ok());
-        let answer = answer.ok_or(Unmet::Another)?;
+        let answer = answer.ok_or(Unmet::NoHome)?;
         let (came, reads) = (*question.came(), answer.reads());
         let shown = Shown {
             question,
@@ -60,9 +60,8 @@ impl Whose {
             at: SystemClock::start().now().wall,
         };
         let known = *held(&self.key);
-        if let Some(key) = known {
-            shown.is_of(&key).map_err(|_| Unmet::Another)?;
-        }
+        let held = known.map_or_else(|| shown.is_one(), |key| shown.is_of(&key));
+        held.map_err(|_| Unmet::Another)?;
         spoken(reads).map_err(|TooOld| Unmet::TooOld)?;
         Ok(Met {
             came,

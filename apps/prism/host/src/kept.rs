@@ -29,13 +29,13 @@ use prima::device::wire::{FromHome, Ways};
 use prima::digest::Digest;
 use prima::identity::Identifier;
 use prima::identity::grammar::Home;
-use prima::json::{self, Members, Value};
+use prima::json::{self, Members, Value, object};
 use prima::link::{PeerKey, PlainLink, is_private_host};
 use semver::Version;
 
 use crate::by_link::{ByLink, TunnelKey, home_of};
 use crate::channel::Known;
-use crate::routes::Places;
+use crate::routes::{Asked, Places};
 use crate::signin::{Account, Pending};
 use crate::system::page::MAX_NAME_CHARS;
 use crate::wire::{Fields, Unfit, text};
@@ -57,6 +57,16 @@ pub struct Client {
 /// An address that a browser has too.
 fn address(value: &Value) -> Option<Home> {
     Home::parse(value.as_text()?).filter(|it| !is_private_host(it.host()))
+}
+
+/// The ways that a home alone told and that were gone to.
+fn asked(value: &Value) -> Option<Vec<Asked>> {
+    let one = |it: &Value| {
+        let way = it.get("way")?.as_text()?.to_owned();
+        let at = it.get("at")?.as_integer()?;
+        Some(Asked { way, at })
+    };
+    value.as_list()?.iter().map(one).collect()
 }
 
 /// What a home told of its ways, as it told it.
@@ -121,7 +131,26 @@ impl KeptHome {
             let key = home_key.to_string();
             members.insert("home_key".to_owned(), key.as_str().into());
         }
-        let Places { also, link, told } = &self.places;
+        let Places {
+            also,
+            link,
+            is_link_told,
+            told,
+            last,
+            asked,
+        } = &self.places;
+        if *is_link_told {
+            members.insert("link_told".to_owned(), Value::Bool(true));
+        }
+        if let Some(last) = last {
+            members.insert("last".to_owned(), last.as_str().into());
+        }
+        if !asked.is_empty() {
+            let asked = asked.iter().map(|Asked { way, at }| {
+                object([("way", way.as_str().into()), ("at", (*at).into())])
+            });
+            members.insert("asked".to_owned(), Value::List(asked.collect()));
+        }
         if !also.is_empty() {
             let also = also.iter().map(|it| it.as_str().into()).collect();
             members.insert("also".to_owned(), Value::List(also));
@@ -144,7 +173,17 @@ impl KeptHome {
             "home",
             &["account", "home", "name"],
             &[
-                "client", "key", "home_key", "link", "tunnel", "own", "also", "ways",
+                "client",
+                "key",
+                "home_key",
+                "link",
+                "link_told",
+                "tunnel",
+                "own",
+                "also",
+                "ways",
+                "last",
+                "asked",
             ],
         )?;
         let id = fields.may("client", |it| Id::parse(it.as_text()?))?;
@@ -165,14 +204,11 @@ impl KeptHome {
             (_, _, _) => return Err(Unfit("link")),
         };
         let is_by_link = is_private_host(home.host());
-        let is_its = match &by {
-            Some(by) => {
-                let is_called_so = home_of(&by.link).host() == home.host();
-                home_key == Some(*by.link.home_key()) && (is_called_so || !is_by_link)
-            }
-            None => !is_by_link,
+        let is_its = |by: &ByLink| {
+            let is_called_so = home_of(&by.link).host() == home.host();
+            home_key == Some(*by.link.home_key()) && (is_called_so || !is_by_link)
         };
-        if !is_its {
+        if !by.as_ref().is_none_or(is_its) {
             return Err(Unfit("link"));
         }
         let addresses = |value: &Value| {
@@ -185,11 +221,19 @@ impl KeptHome {
         if link.is_some_and(|it| home_key != Some(*it.home_key())) {
             return Err(Unfit("ways"));
         }
+        let is_link_told = fields.may("link_told", Value::as_bool)?.unwrap_or(false);
         let places = Places {
             also,
+            is_link_told: is_link_told && by.is_some(),
             link: by,
             told,
+            last: fields.may("last", |it| Home::parse(it.as_text()?))?,
+            asked: fields.may("asked", asked)?.unwrap_or_default(),
         };
+        // Nobody is kept whom no way leads to.
+        if !places.lead_to(&home) {
+            return Err(Unfit("link"));
+        }
         Ok(Self {
             account: fields.need("account", |it| Identifier::parse(it.as_text()?))?,
             home,
@@ -405,7 +449,7 @@ mod tests {
                 {"account": ALICE, "home": "https://alice.example", "name": "Alice", "client": "dev_1", "key": digest, "home_key": "A".repeat(43)},
                 {
                     "account": ALICE, "home": "http://localhost:4000", "name": "This one", "home_key": "1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ",
-                    "also": ["https://ours.example"],
+                    "also": ["https://ours.example"], "last": "https://new.example", "asked": [{"way": "https://new.example", "at": 5}], "link_told": true,
                     "link": "cyfr://link/1/4000/tcAbc/1kRloqAwklqM1JkCrv7svuGBcs0QMBRe8HXMhEV3QZQ", "tunnel": "1f".repeat(32), "own": "5e".repeat(32),
                     "ways": {
                         "protocol": "cyfr-device/v1", "type": "ways", "at": 7, "addresses": ["https://new.example"],

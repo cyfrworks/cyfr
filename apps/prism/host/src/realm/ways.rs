@@ -69,9 +69,11 @@ impl Homes {
         };
         // Whoever goes there by it would take the place from that device.
         enrolled.routes.drops_link();
+        let told = enrolled.routes.places.told.as_ref();
+        let link = told.and_then(|it| it.link.clone()).unwrap_or(by.link);
         let socket = enrolled.sockets[Line::Device as usize];
         if std::mem::replace(&mut enrolled.redrawn, socket) != socket {
-            self.draws_for(at, by.link, acts);
+            self.draws_for(at, link, acts);
         }
         self.keeps_home(home, |_| (), acts);
     }
@@ -100,8 +102,8 @@ impl Homes {
             let Ok(own) = came else {
                 return;
             };
-            let by = Route::Link(ByLink { link, key, own });
-            self.homes[at].routes.finds(by);
+            let by = ByLink { link, key, own };
+            self.homes[at].routes.has_key_for(by);
             let home = self.homes[at].home.clone();
             self.keeps_home(&home, |_| (), acts);
             return self.would_come_by_its_link(at, acts);
@@ -134,30 +136,49 @@ impl Homes {
         self.homes.iter().find(is_there).map(|it| it.home.clone())
     }
 
-    /// Its person found a home that is here by this way. What is open by another
-    /// link than that is left, and goes on by this one.
+    /// Its person found a home that is here by this way. By another link than the
+    /// one it has it is gone to now where it is not reached, and else once the way
+    /// in use is lost: what works stays until this device came in by the new one.
     pub(super) fn finds(&mut self, home: &Home, way: Route, now: Now, acts: &mut Vec<Act>) {
         let Some(at) = self.at(home) else {
             return;
         };
         let routes = &mut self.homes[at].routes;
         let before = routes.places.clone();
-        routes.finds(way.clone());
+        if let Some(first) = routes.finds(way.clone()) {
+            if !self.homes[at].channel.is_in() {
+                self.rests(home, now, acts);
+                self.homes[at].routes.begins_by(first);
+                acts.extend(self.at_the_door(home, now, |channel, device| {
+                    channel.wake(device, now.steady)
+                }));
+            }
+            return;
+        }
         if routes.places == before {
             return;
         }
-        let is_by_its_link = matches!((routes.by(), &way), (Route::Link(_), Route::Link(_)));
         if let Route::Link(_) = way {
             self.homes[at].drawn = None;
         }
         self.keeps_home(home, |_| (), acts);
-        if is_by_its_link {
-            self.rests(home, now, acts);
-            acts.extend(self.at_the_door(home, now, |channel, device| {
-                channel.wake(device, now.steady)
-            }));
-        } else {
-            self.would_come_by_its_link(at, acts);
+        self.would_come_by_its_link(at, acts);
+    }
+
+    /// The home let the device in by the way in use, or has it wait there.
+    pub(super) fn is_met(&mut self, home: &Home, acts: &mut Vec<Act>) {
+        if let Some(at) = self.at(home)
+            && self.homes[at].routes.met()
+        {
+            self.keeps_ways(home, acts);
+        }
+    }
+
+    /// Keeps the ways to a home that is kept.
+    fn keeps_ways(&mut self, home: &Home, acts: &mut Vec<Act>) {
+        let account = self.sign_in.account().map(|it| it.identifier);
+        if account.is_some_and(|it| self.kept.has(&it, home)) {
+            self.keeps_home(home, |_| (), acts);
         }
     }
 
@@ -196,7 +217,12 @@ impl Homes {
         let Some(at) = self.at(home) else {
             return;
         };
-        let (route, is_another) = self.homes[at].routes.goes(now.steady);
+        let routes = &mut self.homes[at].routes;
+        let asked = routes.places.asked.clone();
+        let (route, is_another) = routes.goes(now.wall);
+        if routes.places.asked != asked {
+            self.keeps_ways(home, acts);
+        }
         if is_another {
             self.ends(home, crate::sync::State::Lost, now, acts);
             self.homes[at].channel.moves();
