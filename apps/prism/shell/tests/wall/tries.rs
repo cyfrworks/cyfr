@@ -1401,10 +1401,11 @@ fn here_without_the_page(app: &AppHandle) {
     sleep(NEVER / 2);
     hand(&["key", "a"]);
     hears(app, r#"["pointerdown","keydown"]"#);
-    let drops = std::thread::spawn(|| hand(&["drops", "2000"]));
+    let drops = Command::new(HAND).args(["drops", "2000"]).spawn();
     sleep(NEVER / 2);
     open(app, SYSTEM);
-    drops.join().expect("it is done");
+    let ended = ends(drops.expect("it was made"), COMES);
+    assert_eq!(ended, Some(0), "the page let go of it all the while");
     asks_in_front(app);
 }
 
