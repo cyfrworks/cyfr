@@ -15,6 +15,8 @@ const TOLD = "/tmp/notices";
 /** What CYFR says of itself: that it is ready, and that something is asked. */
 const READY = ["CYFR", "CYFR has something to tell you."];
 const ASKS = ["CYFR", "Waiting for your answer."];
+/** The window in which it asks that, as a hand tells of it. The app's own has the CYFR's name in its title. */
+const ASKING = "prism: CYFR";
 /** What it says of an answer in a thread of its person's own, which is as little as it says of anything that a home has. */
 const ANSWERED = (host) => [host, "New message."];
 
@@ -97,6 +99,7 @@ export async function asksElsewhere(desk, asks, said) {
   assert.equal((await desk.before()).front, front, "they are at their browser still");
   await desk.picture("asked-elsewhere");
   await desk.goesToApp();
+  await until("the keyboard at the window that asks", async () => (await desk.before()).front === ASKING);
   await desk.sees(SAYS.request);
   await until("nothing asked of them elsewhere", async () => (await notices.standing()).length === 0);
   await app.allows();
