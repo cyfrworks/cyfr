@@ -11,7 +11,8 @@
 //! A device the home does not know yet opens with `Hello`, is answered
 //! `SignInRequest`, answers that (`hello`), and is `Admitted` with its first
 //! certificate and the home's key, or `Refused`. One whose person has to answer
-//! for it `Waits` before either. One that has a certificate opens with `Connect`
+//! for it `Waits` before either, and may ask there for what a passkey of theirs
+//! lets it in by (`LetIn`, `LetInRequest`, `LetInAnswer`). One that has a certificate opens with `Connect`
 //! and proves its key. Whatever it opens with says how far it reads, and it signs
 //! that too: a home that speaks nothing any more that it reads closes the
 //! channel (`Close::TooOld`).
@@ -23,7 +24,7 @@
 use crate::digest::Digest;
 use crate::identity::Identifier;
 use crate::identity::grammar::{Home, Invalid};
-use crate::identity::sign_in::{DeviceAnswer, Request};
+use crate::identity::sign_in::{DeviceAnswer, PasskeyAnswer, Purpose, Request};
 use crate::json::{self, Members, Value, object};
 use crate::link::{PeerKey, PlainLink};
 use crate::net::{Leads, leads};
@@ -42,11 +43,13 @@ use super::whose::HomeKey;
 pub const PROTOCOL: &str = "cyfr-device/v1";
 
 /// Every type a device sends.
-pub const DEVICE_TYPES: [&str; 8] = [
+pub const DEVICE_TYPES: [&str; 10] = [
     "capabilities",
     "connect",
     "hello",
     "intent",
+    "let_in",
+    "let_in_answer",
     "proof",
     "renew",
     "sign_in_answer",
@@ -54,13 +57,14 @@ pub const DEVICE_TYPES: [&str; 8] = [
 ];
 
 /// Every type a home sends.
-pub const HOME_TYPES: [&str; 13] = [
+pub const HOME_TYPES: [&str; 14] = [
     "admitted",
     "answer",
     "certificate",
     "challenge",
     "event",
     "grant",
+    "let_in_request",
     "listed",
     "refused",
     "revoke",
@@ -308,6 +312,14 @@ pub struct Intent {
 pub enum FromDevice {
     Hello(Box<Hello>),
     SignInAnswer(Box<DeviceAnswer>),
+    /// Asks for what its person signs to let it in, while it waits for them
+    /// (`FromHome::Waits`). Each is answered a request of its own, and the one
+    /// before is good no more.
+    LetIn,
+    /// What they signed, with a passkey: their account's pages handed it to the
+    /// app on this computer. It is answered `Admitted`, or refused as an answer
+    /// to a hello is.
+    LetInAnswer(Box<PasskeyAnswer>),
     Connect {
         client_id: Id,
         certificate: Box<Certificate>,
@@ -435,6 +447,10 @@ impl Ways {
 #[derive(Debug, Clone, PartialEq)]
 pub enum FromHome {
     SignInRequest(Box<Request>),
+    /// What the device's person signs to let it in. The device opens their
+    /// account's pages with it once it has held it to what it knows: the address
+    /// it went to, its account and its own key.
+    LetInRequest(Box<Request>),
     Admitted {
         client_id: Id,
         certificate: Box<Certificate>,
@@ -447,8 +463,9 @@ pub enum FromHome {
     /// is another device's is not, and stays that one's: the device draws itself
     /// another and says that.
     Listed(bool),
-    /// The device proved its key and waits for its person. The message is what
-    /// it shows them meanwhile: where they answer for it.
+    /// The device proved its key and waits for its person, who lets it in from
+    /// another place of theirs, or here by a passkey (`FromDevice::LetIn`). The
+    /// message is what it shows them meanwhile: where else they answer for it.
     Waits(String),
     /// Why a hello or its answer let nobody in. The channel closes on it.
     Refused {
@@ -614,6 +631,16 @@ impl FromDevice {
                     confirmation: fields.may("confirmation_id", id)?,
                 }))
             }
+            "let_in" => {
+                holds(fields, &[], &[])?;
+                Self::LetIn
+            }
+            "let_in_answer" => {
+                holds(fields, &["answer"], &[])?;
+                Self::LetInAnswer(fields.need("answer", |value| {
+                    PasskeyAnswer::read(value).ok().map(Box::new)
+                })?)
+            }
             "proof" => {
                 holds(fields, &["proof"], &[])?;
                 Self::Proof(fields.need("proof", |value| Proof::read(value).ok().map(Box::new))?)
@@ -644,6 +671,8 @@ impl FromDevice {
         match self {
             Self::Hello(_) => "hello",
             Self::SignInAnswer(_) => "sign_in_answer",
+            Self::LetIn => "let_in",
+            Self::LetInAnswer(_) => "let_in_answer",
             Self::Connect { .. } => "connect",
             Self::Renew { .. } => "renew",
             Self::Proof(_) => "proof",
@@ -673,6 +702,8 @@ impl FromDevice {
                 members
             }
             Self::SignInAnswer(answer) => message(kind, [("answer", answer.to_json())]),
+            Self::LetIn => message(kind, []),
+            Self::LetInAnswer(answer) => message(kind, [("answer", answer.to_json())]),
             Self::Tunnel(key) => message(kind, [("key", text(key))]),
             Self::Connect {
                 client_id,
@@ -809,6 +840,14 @@ impl FromHome {
                     subject: fields.may("subject", subject)?,
                 }))
             }
+            "let_in_request" => {
+                holds(fields, &["request"], &[])?;
+                let of_one = |value: &Value| {
+                    let request = Request::read(value).ok();
+                    request.filter(|it| matches!(it.purpose, Purpose::LetIn(_)))
+                };
+                Self::LetInRequest(Box::new(fields.need("request", of_one)?))
+            }
             "listed" => {
                 holds(fields, &["is"], &[])?;
                 Self::Listed(fields.need("is", Value::as_bool)?)
@@ -854,6 +893,7 @@ impl FromHome {
     pub const fn kind(&self) -> &'static str {
         match self {
             Self::SignInRequest(_) => "sign_in_request",
+            Self::LetInRequest(_) => "let_in_request",
             Self::Admitted { .. } => "admitted",
             Self::Waits(_) => "waits",
             Self::Refused { .. } => "refused",
@@ -872,7 +912,9 @@ impl FromHome {
     pub fn to_json(&self) -> Value {
         let kind = self.kind();
         Value::Object(match self {
-            Self::SignInRequest(request) => message(kind, [("request", request.to_json())]),
+            Self::SignInRequest(request) | Self::LetInRequest(request) => {
+                message(kind, [("request", request.to_json())])
+            }
             Self::Admitted {
                 client_id,
                 certificate,
