@@ -341,7 +341,7 @@ func runLinkExpect(ctx context.Context, named string, out io.Writer) error {
 		}
 		says := "Say whose computer it is"
 		if named != "" {
-			says = "No member is called " + strconv.Quote(named) + ". Say whose computer it is"
+			says = "No member, or more than one, is called " + strconv.Quote(named) + ". Say whose computer it is"
 		}
 		return fmt.Errorf("%s: `cyfr access link expect <name>`. The members are: %s. No computer is expected.", says, strings.Join(is.Here, ", "))
 	}

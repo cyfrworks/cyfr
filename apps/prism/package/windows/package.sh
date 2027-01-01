@@ -29,5 +29,6 @@ fi
 prism=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 installers=$prism/target/release/bundle/nsis
 rm -rf "$installers"
-DIAL=$1 LICENCES=$2 "$prism/package/tauri.sh" bundle --bundles nsis --config ../package/links.json "${signed[@]}" >&2
+links=$("$prism/package/links.sh")
+DIAL=$1 LICENCES=$2 "$prism/package/tauri.sh" bundle --bundles nsis --config "$links" "${signed[@]}" >&2
 ls "$installers"/*.exe

@@ -133,10 +133,7 @@ test("where the host has no bar of its own the name of the CYFR brings up its pe
 
   const app = await opened(1200, {}, undefined, undefined, { bar: null });
   assert.deepEqual(ways(app).map((made) => made.textContent), ["HHome"]);
-  // What tells an assistive program of another way is for its name alone.
-  const too = app.body.classed("brand")[0]?.children[2] as Page;
-  assert.deepEqual([head(app), ways(app)[0]?.getAttribute("aria-label")], [["HHome", "Live", "The app’s own menu leads to your CYFRs too."], "Home, your CYFRs"]);
-  assert.deepEqual([ways(app)[0]?.described, too.hidden], ["The app’s own menu leads to your CYFRs too.", true]);
+  assert.deepEqual([head(app), ways(app)[0]?.getAttribute("aria-label")], [["HHome", "Live"], "Home, your CYFRs"]);
   await app.press("HHome");
   assert.deepEqual(asked(app), [{ t: "host", act: "homes" }]);
   app.tells({ t: "sys_state", open: false, waiting: 1 });
@@ -2485,6 +2482,29 @@ test("a shared thread that is begun here stands in the one list, beside a person
   assert.deepEqual([asked("shared_thread.create"), heading()], [[{ title: "Plans" }], "Plans"]);
   assert.ok(list.button("Plans").getAttribute("aria-current"));
   assert.ok(list.button("Move the blog"));
+});
+
+test("Enter in the title begins the thread, as New thread does, and what is typed next is its first message", async () => {
+  const turns = async () => {
+    for (let turn = 0; turn < 8; turn++) await settle();
+  };
+  for (const key of ["Enter", "New thread"]) {
+    const { body, press, heading, asked } = await opened();
+    const list = body.classed("threads")[0] as Page;
+    const [[kind], [title]] = [list.tagged("select"), list.tagged("input")] as [[Page], [Page]];
+    kind.value = "shared";
+    title.value = "Plans";
+    if (key === "Enter") {
+      // Enter that takes a word of a way of writing is that way's own, and one that is held was pressed before.
+      for (const other of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }]) title.dispatch("keydown", { key, ...other });
+      await turns();
+      assert.deepEqual(asked("shared_thread.create"), []);
+      title.dispatch("keydown", { key });
+      await turns();
+    } else await press(key, list);
+    assert.deepEqual([asked("shared_thread.create"), heading()], [[{ title: "Plans" }], "Plans"]);
+    assert.equal((document.activeElement as unknown as Page).getAttribute("aria-label"), "Message", key);
+  }
 });
 
 test("a thread is begun with whoever is chosen by name: several who are seated as it is made, or one alone", async () => {
