@@ -4,6 +4,7 @@
 //! A file of the person's saved in the system's own window. The application
 //! is told that it was, and never where.
 
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -21,12 +22,14 @@ use crate::Shell;
 
 /// Where the person said that the one file being saved goes, and the folder
 /// they saved in last, while this program runs: the system's window begins
-/// there the next time, and not at the folder it begins at by itself. That
-/// folder is its person's: whoever signs in after them begins as anybody does.
+/// there the next time, and not at the folder it begins at by itself. Each
+/// account has its own: whoever signs in after another begins as anybody
+/// does, and a file of the first that is written only then changes nothing
+/// of theirs.
 #[derive(Default)]
 pub(super) struct Said {
     place: Mutex<Option<(Asker, Place)>>,
-    last: Mutex<Option<(Identifier, PathBuf)>>,
+    last: Mutex<HashMap<Identifier, PathBuf>>,
 }
 
 impl Said {
@@ -41,15 +44,17 @@ impl Said {
 
     /// A file of `whose` was saved at `path`: their next is offered beside it.
     fn saved_at(&self, whose: Identifier, path: &Path) {
-        let folder = path.parent().map(|folder| (whose, folder.to_path_buf()));
-        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = folder;
+        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        match path.parent() {
+            Some(folder) => last.insert(whose, folder.to_path_buf()),
+            None => last.remove(&whose),
+        };
     }
 
     /// The folder of the last file that `whose` saved, where it is still one.
     fn last(&self, whose: Identifier) -> Option<PathBuf> {
         let last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
-        let (of, folder) = last.as_ref()?;
-        (*of == whose && folder.is_dir()).then(|| folder.clone())
+        last.get(&whose).filter(|folder| folder.is_dir()).cloned()
     }
 }
 
@@ -273,20 +278,27 @@ mod tests {
 
     #[test]
     fn the_next_file_is_offered_where_its_person_saved_last_and_to_nobody_else() {
-        let folder = Folder::new("last");
-        let said = Said::default();
+        let (hers, his) = (Folder::new("hers"), Folder::new("his"));
         let account = |digit: &str| Identifier::parse(&format!("per_{}", digit.repeat(64)));
         let (ada, bob) = (account("a").unwrap(), account("b").unwrap());
-        assert_eq!(said.last(ada), None);
-        said.saved_at(ada, &folder.0.join("a.md"));
-        assert_eq!(said.last(ada), Some(folder.0.clone()));
-        // Whoever signs in after them begins as anybody does, also where a
-        // file of the first is written only then.
-        assert_eq!(said.last(bob), None);
-        said.saved_at(ada, &folder.0.join("b.md"));
-        assert_eq!(said.last(bob), None);
+        // Whichever of the two is written last, each has their own folder:
+        // one of hers that ends after he has saved takes nothing of his.
+        for hers_ends_last in [false, true] {
+            let said = Said::default();
+            assert_eq!((said.last(ada), said.last(bob)), (None, None));
+            if hers_ends_last {
+                said.saved_at(bob, &his.0.join("b.md"));
+                said.saved_at(ada, &hers.0.join("a.md"));
+            } else {
+                said.saved_at(ada, &hers.0.join("a.md"));
+                said.saved_at(bob, &his.0.join("b.md"));
+            }
+            assert_eq!(said.last(ada), Some(hers.0.clone()));
+            assert_eq!(said.last(bob), Some(his.0.clone()));
+        }
         // A folder that is gone is none to begin in.
-        said.saved_at(ada, &folder.0.join("gone/a.md"));
+        let said = Said::default();
+        said.saved_at(ada, &hers.0.join("gone/a.md"));
         assert_eq!(said.last(ada), None);
     }
 }
