@@ -314,6 +314,7 @@ impl Programs<'_> {
             opus.programs()
                 .ends_all(tx, &rows, &program.server, &Over::EMPTIED)?;
             rows::set_folder(&rows, &program.name, &another)?;
+            rows::another_account(&rows, &program.server)?;
             // What it did in the one it had is held against it no more.
             rows::has_faults(&rows, &program.server, program.faults.forgiven())?;
             let home = tx.home::<OpusTables>();
@@ -323,6 +324,15 @@ impl Programs<'_> {
             Ok(program.name)
         });
         emptied.await
+    }
+
+    /// Which of its accounts the program `name` of these rows may be signed in to,
+    /// by a number that no program of theirs has again: it is another from when the
+    /// program is changed, its folder is emptied, or somebody comes to its terminal or
+    /// leaves it. What its person's vault has for it is not in that. None where there
+    /// is no such program.
+    pub fn account_no(rows: &impl ScopedRead, name: &str) -> Result<Option<u64>, Refusal> {
+        Ok(rows::account_no(rows, name)?)
     }
 
     /// Which folder a program keeps, and how full it is, as far as the service

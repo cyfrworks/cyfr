@@ -139,6 +139,7 @@ operations:
 $defs:
   Name: { type: string, minLength: 1, maxLength: 64 }
   Revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  Time: { type: integer, minimum: 0, maximum: 9007199254740991 }
   Digest: { type: string, minLength: 71, maxLength: 71 }
   Text: { type: string, maxLength: 16384 }
   Tools:
@@ -225,6 +226,13 @@ $defs:
       offered: { type: boolean }
       # There where its person chose its face.
       avatar: { $ref: "#/$defs/Avatar" }
+      # When it last answered with what it thinks with now: that model through
+      # that reagent, or that program, whichever model of its it is to take. It
+      # is there again only once it answered anew where whom the program is
+      # signed in as may be another since: the program was changed, its folder
+      # was emptied, or somebody was at its terminal. What became of a key in
+      # the vault is not in it.
+      answered_at: { $ref: "#/$defs/Time" }
   # One of the crew or the rules, as its person has chosen it. A text, tools
   # or a brain that is not here was chosen by nobody.
   Whole:

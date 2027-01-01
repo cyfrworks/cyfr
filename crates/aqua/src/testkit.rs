@@ -59,6 +59,8 @@ pub const TILES_READ_BEFORE: &str = "card.list";
 /// puts in a thread was called a tile.
 pub const BEFORE_TILES: &str = "
     PRAGMA ignore_check_constraints = ON;
+    DROP INDEX aqua_turns_answered;
+    ALTER TABLE aqua_turns DROP COLUMN thinks_with;
     ALTER TABLE aqua_turns ADD COLUMN settled_call TEXT;
     ALTER TABLE aqua_turns ADD COLUMN settled_allowed INTEGER;
     UPDATE aqua_turns SET (settled_call, settled_allowed) = (
@@ -277,7 +279,7 @@ arca::statements! { Older;
 }
 
 /// The columns that later migrations give a table those leave.
-const ADDED_SINCE: [&str; 12] = [
+const ADDED_SINCE: [&str; 13] = [
     "stopped_at",
     "waits",
     "record",
@@ -290,6 +292,7 @@ const ADDED_SINCE: [&str; 12] = [
     "avatar",
     "is_settled",
     "asked_with",
+    "thinks_with",
 ];
 
 /// A table that a later migration makes.

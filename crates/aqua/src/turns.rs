@@ -34,7 +34,7 @@ use tokio::sync::watch;
 use crate::aloud::{Aloud, OpenStep};
 use crate::brain;
 use crate::consumers::standing::Changes;
-use crate::crew::Crew;
+use crate::crew::{Crew, thinks_with};
 use crate::engine::may_pass;
 use crate::hand::{Doing, Hand, Held};
 use crate::messages::{self, By};
@@ -641,7 +641,7 @@ impl<'x> Turns<'_, '_, 'x> {
             began_after: self.rows.last_record()?,
         };
         // The fence lets the turn read the context its batch has to fit with.
-        self.add(&turn)?;
+        self.add(&turn, thinks_with(self.rows, &who.brain)?)?;
         let pending = asks.iter().map(|it| told(self.rows, it, beside));
         let pending = pending.collect::<Result<Vec<_>, _>>()?;
         let tools = brain::told(catalog, &turn.state.offered, beside.is_some());
@@ -2094,7 +2094,8 @@ impl<'x> Turns<'_, '_, 'x> {
         Ok(())
     }
 
-    fn add(&self, turn: &TurnRow) -> Result<(), Refusal> {
+    /// Writes `turn` down, which `with` thinks for (`crew::thinks_with`).
+    fn add(&self, turn: &TurnRow, with: Option<String>) -> Result<(), Refusal> {
         let (id, thread, person) = (
             turn.id.to_string(),
             turn.thread.to_string(),
@@ -2102,7 +2103,7 @@ impl<'x> Turns<'_, '_, 'x> {
         );
         let (state, read) = (written(&turn.state)?, written(&turn.state.read_scopes)?);
         let (posts, crew) = (written(&turn.posts)?, written(&turn.crew)?);
-        let with = turn.asked_with.as_ref().map(written).transpose()?;
+        let asked_with = turn.asked_with.as_ref().map(written).transpose()?;
         let standing = turn.standing().map(|id| id.to_string());
         let standing_rev = turn.via.and_then(|(_, by)| by);
         let standing_rev = standing_rev.map_or(Value::Null, |by| integer(by.0));
@@ -2131,11 +2132,12 @@ impl<'x> Turns<'_, '_, 'x> {
             ("brain_unheard", integer(turn.unheard)),
             ("crew_revisions", Value::Text(&crew)),
             ("is_settled", integer(0)),
-            ("asked_with", maybe(with.as_deref())),
+            ("asked_with", maybe(asked_with.as_deref())),
             ("stopped_by", Value::Null),
             ("at", integer(turn.since)),
             ("record", integer(turn.record.0)),
             ("began_after", integer(turn.began_after.0)),
+            ("thinks_with", maybe(with.as_deref())),
         ];
         self.rows.run(ADD_TURN, row)?;
         self.lives(turn)

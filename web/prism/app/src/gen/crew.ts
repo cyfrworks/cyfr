@@ -40,6 +40,7 @@ export type Brain = { model: Model } | { program: Program };
 export type Digest = string;
 
 export interface Member {
+  answered_at?: Time;
   avatar?: Avatar;
   brain: Brain;
   name: Name;
@@ -77,6 +78,8 @@ export interface Release {
 export type Revision = number;
 
 export type Text = string;
+
+export type Time = number;
 
 export type Tools = Array<string>;
 
