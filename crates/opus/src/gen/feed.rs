@@ -528,7 +528,7 @@ pub mod feed {
             ),
             title: "Keep this fresh",
             sentence: Some(
-                "It runs under your name until you end it, whether you are here or not.",
+                "While active, it runs under your name until you end it, whether you are here or not.",
             ),
         };
         type Args = FeedSetArgs;

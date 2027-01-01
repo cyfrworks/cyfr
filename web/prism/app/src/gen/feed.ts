@@ -191,7 +191,7 @@ export const operations = {
         "seen_paused": "Seen paused",
         "shape": "Holds to"
       },
-      "sentence": "It runs under your name until you end it, whether you are here or not.",
+      "sentence": "While active, it runs under your name until you end it, whether you are here or not.",
       "title": "Keep this fresh"
     }
   }

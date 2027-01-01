@@ -218,7 +218,7 @@ fn does((binding, version): (&Binding, &EntryRef), runs: &str) -> Vec<Fact> {
     let shape = json::write(&binding.shape.write());
     let mut facts = Fact::whole("Shown as", &binding.label);
     facts.push(Fact::written("Starts", binding.starts(version)));
-    facts.push(Fact::said("Every", format!("{} minutes", binding.minutes)));
+    facts.push(Fact::said("Every", triggers::minutes(binding.minutes)));
     facts.extend(Fact::whole("With", &args));
     facts.extend(Fact::whole("Holds to", &shape));
     facts.push(Fact::said("Runs", runs));

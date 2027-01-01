@@ -1288,3 +1288,28 @@ async fn a_schedule_whose_start_is_due_is_active_until_it_fired() {
     assert_eq!(before["state"], "active");
     assert_eq!(listed.state, ScheduleState::Active);
 }
+
+#[tokio::test]
+async fn every_saved_trigger_has_a_place_a_finished_one_too() {
+    let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
+    let due = home.clock.now().0 + MINUTE;
+    let (id, _) = sets(&home, None, note(at(due))).await.unwrap();
+    home.clock.advance_ms(MINUTE + 1);
+    let driver = drives(&home).await;
+    let shown = answered(&home, json!({"schedule":id})).await.unwrap();
+    assert_eq!(shown["state"], "over");
+    driver.abort();
+    for _ in 0..127 {
+        creates(&home, None, webhooks::noting()).await.unwrap();
+    }
+    let refused = feeds(&home, counts("many")).await.unwrap_err();
+    let refused = refused.refusal();
+    assert_eq!(refused.reason.as_str(), "trigger_limit");
+    assert!(
+        refused
+            .message
+            .contains("finished and paused ones included")
+    );
+    ends_schedule(&home, id).await.unwrap();
+    feeds(&home, counts("many")).await.unwrap();
+}
