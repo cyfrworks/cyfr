@@ -82,9 +82,19 @@ func upHere(t *testing.T) error {
 	return err
 }
 
-const otherSchemaBuilt = "Your CYFR's database has the layout a0a0a0a0a0a0…, and release 0.9.0 runs only on one with the layout 5e5e5e5e5e5e…. A database cannot be moved from one to the other, so nothing was stopped or changed.\nYour CYFR works as it did. To keep it, put its own cyfr command back: run 'cyfr update --version 0.8.0'"
-
-const filesFirst = "Its files are on its Files page: download the ones you want before you start over.\n"
+// otherSchemaBuilt is how this cyfr refuses a CYFR of release 0.8.0, as far as the
+// command that puts its own cyfr back, and otherFiles the same where
+// docker-compose.yml names another release than runs; startsOver is what it says last.
+const (
+	otherSchemaBuilt = otherSchema080 + " It can still start, stop, back up and restore your CYFR." + ownCyfrAgain
+	otherFiles       = otherSchema080 + ownCyfrAgain + ", then 'cyfr up --force', which replaces docker-compose.yml and Caddyfile with that release's. Copy any edits of yours first"
+	otherSchema080   = "Release 0.9.0 cannot use the database of your CYFR, so nothing was stopped or changed.\nNothing in your CYFR has changed, and it can stay on release 0.8.0: you do not have to do anything. The cyfr command is of another release."
+	ownCyfrAgain     = " To have the cyfr command of your CYFR's own release again, run 'cyfr update --version 0.8.0'"
+	startsOver       = `Starting over on release 0.9.0 deletes everything in your CYFR: what is yours, and what everyone you invited has in it, their private threads and files too. Before you start over:
+- While CYFR runs, everyone can download their own files, on their Files page. Threads cannot be downloaded.
+- If you may want to go back, run 'cyfr backup', then move backups/ out of CYFR's folder: everything in that folder is deleted. A backup leads back to the release it was made on, not to release 0.9.0.
+Then run 'cyfr uninstall' and the commands it prints for CYFR's folder and its volumes, and install release 0.9.0 with: curl -fsSL https://raw.githubusercontent.com/cyfrworks/cyfr/main/scripts/install.sh | CYFR_VERSION=0.9.0 sh`
+)
 
 // upForced is cyfr up --force in CYFR's folder.
 func upForced(t *testing.T) error {
@@ -99,9 +109,9 @@ func upForced(t *testing.T) error {
 // --force, which the refusal says, and that works.
 func TestUpForceRefusesARunningCYFRAnotherSchemaBuilt(t *testing.T) {
 	for name, c := range map[string]struct{ compose, says string }{
-		"its own file":                       {composeOf("0.8.0", digestOld, shippedCompose(t)), otherSchemaBuilt + ".\n" + filesFirst + "To start over on release 0.9.0"},
-		"this release's file":                {composeOf(testVersion, digestCyfr, shippedCompose(t)), otherSchemaBuilt + ", then 'cyfr up --force'.\n" + filesFirst + "To start over on release 0.9.0"},
-		"this release's tag, another digest": {composeOf(testVersion, digestOld, shippedCompose(t)), otherSchemaBuilt + ", then 'cyfr up --force'.\n" + filesFirst + "To start over on release 0.9.0"},
+		"its own file":                       {composeOf("0.8.0", digestOld, shippedCompose(t)), otherSchemaBuilt + ".\n" + startsOver},
+		"this release's file":                {composeOf(testVersion, digestCyfr, shippedCompose(t)), otherFiles + ".\n" + startsOver},
+		"this release's tag, another digest": {composeOf(testVersion, digestOld, shippedCompose(t)), otherFiles + ".\n" + startsOver},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := olderFolder(t)
@@ -179,11 +189,11 @@ func TestUpForceOfItsOwnSchemaGoesOn(t *testing.T) {
 			s.answer("schema.exit", "1")
 			fetchScaffold = func(string) (scaffoldRelease, error) { return releaseFiles{}.whole(), nil }
 		}},
-		{"Docker does not answer", "cyfr up --force could not read which layout your CYFR's database has (docker ps failed: exit status 1: Cannot connect to the Docker daemon", func(s *updateScenario) {
+		{"Docker does not answer", "cyfr up --force could not tell whether release 0.9.0 can use the database of your CYFR (docker ps failed: exit status 1: Cannot connect to the Docker daemon", func(s *updateScenario) {
 			s.answer("cyfrps.exit", "1")
 			s.answer("cyfrps.err", noDaemon)
 		}},
-		{"a schema that does not read", "cyfr up --force could not read which layout your CYFR's database has (0 lines begin with CYFR_SCHEMA=, instead of one), and release 0.9.0 runs only on its own; nothing was stopped or changed. Fix the cause and run 'cyfr up --force' again", func(s *updateScenario) {
+		{"a schema that does not read", "cyfr up --force could not tell whether release 0.9.0 can use the database of your CYFR (0 lines begin with CYFR_SCHEMA=, instead of one); nothing was stopped or changed. Fix the cause and run 'cyfr up --force' again", func(s *updateScenario) {
 			s.answer("schema.out", "booting\n")
 		}},
 		{"no manifest", "cyfr up --force could not download release 0.9.0's signed manifest: offline; nothing was changed", func(*updateScenario) {
