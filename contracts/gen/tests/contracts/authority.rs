@@ -231,7 +231,9 @@ fn what_the_kernel_alone_sends_is_declared_so_in_the_catalog_and_nothing_else_is
         ["create", "expect", "pair"]
     );
     for (_, op, _) in suite.operations() {
-        if op.replay == "never" {
+        // What is typed into a program is never sent twice either, and its
+        // answer says nothing.
+        if op.replay == "never" && op.name != "program.input" {
             assert!(op.kernel_only, "{} says a secret once", op.name);
         }
     }
@@ -412,7 +414,8 @@ fn the_application_calls_what_the_catalog_lets_it() {
                     .find(|op| op.name == *name)
                     .unwrap(),
             );
-            assert!(op.replay != "never", "{name}");
+            let says_nothing = op.name == "program.input";
+            assert!(op.replay != "never" || says_nothing, "{name}");
         }
     }
 }

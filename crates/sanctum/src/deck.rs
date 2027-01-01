@@ -1404,10 +1404,10 @@ fn repeated_with(
 /// (`confirmed`). A signature that was not used is looked at by the writer
 /// (`fresh`), with what it was given for.
 pub(crate) fn is_used(rows: &Rows<'_, '_>, met: &Met, found: &Found) -> Result<bool, Refusal> {
-    let Named::Operation(name) = &met.named else {
+    let (Named::Operation(name), Some(digest)) = (&met.named, met.digest) else {
         return Ok(false);
     };
-    let row = repeated_with(rows, found, (name, met.digest), met.confirmation);
+    let row = repeated_with(rows, found, (name, digest), met.confirmation);
     let row = row.map_err(|why| Refusal::from(why).at(Stage::Fresh))?;
     Ok(row.is_some_and(|row| row.state == CardState::Spent))
 }
@@ -1785,7 +1785,8 @@ pub(crate) fn confirmed<'x>(
 ) -> Result<Confirmed<'x>, Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     let found = &admission.basis.found;
-    let call = (&admission.named, admission.digest);
+    let digest = admission.digest.ok_or(NOT_SIGNED)?;
+    let call = (&admission.named, digest);
     let row = repeated_with(&rows, found, call, admission.confirmation)?;
     let mut row = row.ok_or(NOT_SIGNED)?;
     if row.state == CardState::Spent {
@@ -1807,7 +1808,7 @@ pub(crate) fn confirmed<'x>(
     Ok(Confirmed {
         person: found.person,
         digest: record.digest(),
-        call: (admission.named.clone(), admission.digest),
+        call: (admission.named.clone(), digest),
         resource: record.preview.resource,
         details: record.preview.details,
         stood: row.stood,
@@ -4040,7 +4041,7 @@ pub(crate) fn define(
     let decl = core.catalog.operation(operation);
     let defines = decl.is_some_and(|decl| decl.fresh == Some(Fresh::ProgramDefinition));
     let of_this_call = signed.person == admission.basis.found.person
-        && (operation, args) == (&admission.named, &admission.digest);
+        && (operation, Some(*args)) == (&admission.named, admission.digest);
     if !(defines && of_this_call) {
         return Err(NOT_SIGNED);
     }
