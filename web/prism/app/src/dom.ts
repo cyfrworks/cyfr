@@ -53,15 +53,20 @@ function gets(): void {
   if (element.isConnected && (at === from || at === document.body)) element.focus({ preventScroll: true });
 }
 
+/** Has `element` get the focus as the page gets it next. */
+function waits(element: HTMLElement): void {
+  next = { element, from: document.activeElement };
+  addEventListener("focus", gets, { once: true });
+}
+
 /**
  * Moves the focus to `element` where the page has it. Under a card of the kernel's, or behind another window, it has not, and to take it there is to take
  * the keyboard from what its person is at: `element` gets it once the page has it again, unless something else on the page got it first.
  */
 export function focuses(element: HTMLElement | null | undefined, options?: FocusOptions): void {
   if (!element) return;
-  if (document.hasFocus()) return element.focus(options);
-  next = { element, from: document.activeElement };
-  addEventListener("focus", gets, { once: true });
+  if (document.hasFocus()) element.focus(options);
+  else waits(element);
 }
 
 /** What lost the focus last, as long as nothing was done on the page since, and whether Tab is pressed that may lead off the page. */
@@ -70,7 +75,7 @@ let goes = false;
 
 /** The page has the focus no more. What had it until now has it again with the page, where the browser does not keep that itself. */
 function loses(): void {
-  if (left && document.activeElement === document.body) focuses(left, { preventScroll: true });
+  if (left && document.activeElement === document.body) waits(left);
   left = undefined;
 }
 
