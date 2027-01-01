@@ -362,10 +362,20 @@ impl Way {
         let answered = timeout(WHOSE.within, asks).await.ok().flatten();
         match answered.ok_or(Unmet::Silent)? {
             (StatusCode::OK, body) => whose.holds(question, &body.ok_or(Unmet::NoHome)?),
-            (status, _) if cannot_now(status) => Err(Unmet::Silent),
+            (status, _) if self.says_nothing(status) => Err(Unmet::Silent),
             // Somebody is there who knows nothing of that.
             (_, _) => Err(Unmet::NoHome),
         }
+    }
+
+    /// Whether an answer of this `status` says nothing of who is there. Whoever
+    /// gives it may give another before long. And a home refuses a device that it
+    /// does not list at its link whatever that asks for, whose it is too, for as
+    /// long as their tunnel stands. By then there is nobody, and it is the same
+    /// before: the tunnel leads to who has the link's key, and to no other.
+    pub(crate) fn says_nothing(&self, status: StatusCode) -> bool {
+        let is_unlisted = status == StatusCode::FORBIDDEN && self.place.link().is_some();
+        is_unlisted || status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS
     }
 
     /// The home is known by `key` from now on. What was open before nobody held
@@ -390,11 +400,6 @@ impl Way {
         *held(&self.session) = session;
         is_one
     }
-}
-
-/// Whether whoever answers so may answer otherwise before long.
-pub(crate) fn cannot_now(status: StatusCode) -> bool {
-    status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS
 }
 
 /// The one cookie that `headers` give. What it is called is the home's to

@@ -601,9 +601,13 @@ test("what is typed of a CYFR stays while the page becomes another one, until th
   // What came of it is said, and the link is there to be mended.
   lists([first, second], { ...going, note: { unreached: {} } });
   assert.deepEqual([address().value, address().disabled], ["carol.example/invite#K7", false]);
-  // Its person mends it, and it is in the list: nothing of it is typed there any more.
+  // Its person mends it and sends it again: it stands while that is gone to, and where nothing came of that either.
   types("carol.example/invite#K8");
-  lists([first, second], going);
+  for (const note of [undefined, { unreached: {} }, undefined]) {
+    lists([first, second], { ...going, ...(note ? { note } : {}) });
+    assert.deepEqual([address().value, address().disabled], ["carol.example/invite#K8", note === undefined]);
+  }
+  // It is in the list: nothing of it is typed there any more.
   lists([first, second, third]);
   assert.equal(address().value, "");
   // Who lets go of one that is gone to lets go of its link, while it is gone to and once it came to nothing.
@@ -719,7 +723,7 @@ test("of a CYFR that is reached by a private link no browser is offered, and no 
   }
   // An invitation that was used looks like a CYFR that is not there, and like one that waits for no new computer of somebody who is in: the page says each, and what to do.
   shows({ t: "page", page: vectors.pages.find(({ why }: Json) => why === "one that an invitation by its private link leads to, where nobody answers: it may have been used").page }, null);
-  assert.match(form().textContent, /Couldn’t connect\. The invitation may have been used\. If you are in that CYFR already, this new computer needs a link of its own\.Trying again…DetailsOn a computer that already opens that CYFR, open Security and press “Add another computer”\. Or ask an administrator there for a link\. If you are new there, ask the person who invited you for a new link, or whether that CYFR is running\./);
+  assert.match(form().textContent, /Couldn’t connect\. Check the link, or copy it again, whole\. If it’s right, the invitation may have been used\.Trying again…DetailsIf you are in that CYFR already, this new computer needs a link of its own\. On a computer that already opens that CYFR, open Security and press “Add another computer”\. Or ask an administrator there for a link\. If you are new there, ask the person who invited you for a new link, or whether that CYFR is running\./);
 
   // One that is at an address too is named by the way that is signed for, as the account's page names it.
   const both = vectors.pages.find(({ why }: Json) => String(why).startsWith("one of a home that is at an address, and has the device wait by its private link")).page;
@@ -866,7 +870,7 @@ test("the page that adds a CYFR says what came of the last try in one shape: a s
     [{ unreached: {} }, "Couldn’t connect to p1.example.net. Check the link.", true, /^DetailsNothing answered there\. That CYFR may not be running, or this computer can’t reach it\.$/],
     [{ not_this_time: {} }, "Couldn’t get in at p1.example.net.", true, /^DetailsIt answered, but this computer didn’t get in this time\.$/],
     [{ untrusted: {} }, "p1.example.net’s certificate isn’t trusted. Nothing was sent.", true, /^DetailsIt may have expired, or be for another address\.$/],
-    [{ another: {} }, "Something else answers at p1.example.net. Nothing was sent.", true, /^DetailsIt didn’t show this CYFR’s key\./],
+    [{ another: {} }, "Check the link. What answers at p1.example.net didn’t prove that it’s a CYFR. Nothing was sent.", true, /^DetailsIf the link is right, check this computer’s date\.$/],
     [{ app_older: {} }, "This app is too old for that CYFR. Update the app.", true],
     [{ home_older: {} }, "That CYFR is too old for this app. Update it.", true, /^DetailsRun “cyfr update” on the computer where it runs\.$/],
     [{ later: { says: "Come back later." } }, "p1.example.net can’t let you in right now.", true, /^DetailsIt says: “Come back later\.”$/],
@@ -1673,6 +1677,30 @@ test("from a page that is looked at first, Tab goes to the first of what can be 
     const inSight = keys.filter((made) => made.tagName === "summary" || !made.parent?.parent || made.parent.parent.tagName !== "details");
     form().dispatch("keydown", pressed);
     assert.ok(document.activeElement === inSight.at(at));
+  }
+});
+
+test("of a link that no CYFR here is known by the first thing said is to look at it again, and something else is said to answer only for one that is here", () => {
+  const { shows, form } = surfaced();
+  const { page } = vectors.pages.find(({ why }: Json) => why === "one of a home that is reached by a private link, which has the device wait for its person") as { page: Extract<HostPage, { page: "homes" }> };
+  const [row] = page.homes as [Extract<HostPage, { page: "homes" }>["homes"][number]];
+  const LOOK_AGAIN = "Check the link, or copy it again, whole.";
+  const KEY = "It didn’t show this CYFR’s key. If this computer’s date is wrong, fix that. If the CYFR was set up again, remove it here and add it again.";
+  const at = { home: "https://p1.example.net", name: "p1.example.net" };
+  const linked = { home: row.home, name: row.name, by_link: true };
+  const said: [adding: Json, isHere: boolean, sees: string, more: string][] = [
+    [{ ...linked, note: { unreached: {} } }, false, `Couldn’t connect. ${LOOK_AGAIN}`, "If the link is right, that CYFR may not be running, or its link may not be taking new computers right now."],
+    [{ ...linked, note: { another: {} } }, false, `${LOOK_AGAIN} What answers doesn’t match it. Nothing was sent.`, "If the link is right, what answers didn’t show that CYFR’s key. If this computer’s date is wrong, fix that. If the CYFR was set up again, ask for its new link."],
+    [{ ...linked, note: { unrelayed: {} } }, false, "Couldn’t connect. Check the link, and that this computer is online.", "This computer can’t reach the service that link goes through. Check that it is online."],
+    [{ ...linked, note: { another: {} } }, true, "Something else answers by that link. Nothing was sent.", KEY],
+    [{ ...linked, note: { unrelayed: {} } }, true, "Couldn’t connect to that CYFR.", "This computer can’t reach the service that link goes through. Check that it is online."],
+    [{ ...at, note: { another: {} } }, true, "Something else answers at p1.example.net. Nothing was sent.", KEY],
+  ];
+  for (const [adding, isHere, sees, more] of said) {
+    const { note: _, ...known } = row;
+    shows({ t: "page", page: { page: "homes", homes: isHere ? [{ ...known, home: adding.home }] : [], adding } }, null);
+    const [told] = form().all.filter((made) => made.getAttribute("class") === "trouble") as [FakeElement];
+    assert.equal(told.textContent, `${sees}Trying again…Details${more}`);
   }
 });
 

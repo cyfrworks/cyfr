@@ -10,7 +10,7 @@ use prima::identity::sign_in::{
     LIFETIME_MS, PasskeyAnswer, Purpose, Request, fragment, parse_fragment,
 };
 
-use super::adding::{CAROL, LINK};
+use super::adding::{CAROL, LINK, LINKED};
 use super::*;
 use crate::passkeys::{Given, Ungiven};
 use crate::realm::confirming::PRESS_MS;
@@ -213,6 +213,38 @@ fn a_home_that_does_not_take_it_is_asked_again_by_its_person() {
     assert!(second.digest() != first.digest());
     app.comes_back(&link_of(&signed(&second)));
     assert!(app.keeps().contains(&("carol.example".to_owned(), true)));
+}
+
+/// Her computer was removed at the home, and after that she replaced everything: the
+/// home does not take what she signs there, and hears nothing of that computer any
+/// more. So the account is read before anything is said, and where it lists this
+/// device no longer, that is what she is told.
+#[test]
+fn whoever_confirms_after_everything_was_replaced_is_told_of_that() {
+    for is_listed in [true, false] {
+        let mut app = App::asks_to_add_by_a_link(Lets::Wait);
+        app.adds(LINK);
+        app.is_led(Ok(()));
+        app.presses_confirm_at(LINKED);
+        let request = app.page_opened();
+        app.doors.get_mut(LINKED).unwrap().confirms = None;
+        app.comes_back(&link_of(&signed(&request)));
+        app.did();
+        app.hangs_up_at(&Home::parse(LINKED).unwrap(), Close::Unproven);
+        assert_eq!(app.did(), ["read"]);
+        assert_eq!(app.passkey(), json!({"signed": {}}), "nothing is said yet");
+        let mut log = FakeLog::new(1);
+        log.add(app.holder.key());
+        if !is_listed {
+            log.replace(1_798_800_420_000);
+        }
+        app.is_told_of(&log);
+        if is_listed {
+            assert_eq!(app.passkey(), json!({"refused": {"says": TOO_LATE}}));
+        } else {
+            assert_eq!(app.shown["page"]["taken"]["how"], "replaced");
+        }
+    }
 }
 
 #[test]

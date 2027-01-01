@@ -937,6 +937,7 @@ async fn a_page_names_a_directory_or_is_no_homes() {
     for (said, came) in [
         (answer("200 OK", "", "<html>"), none.clone()),
         (answer("404 Not Found", "", "<html>"), none.clone()),
+        (answer("403 Forbidden", "", "{}"), none.clone()),
         (answer("302 Found", elsewhere, ""), none),
         (answer("503 Service Unavailable", "", ""), silent.clone()),
         (answer("429 Too Many Requests", "", ""), silent.clone()),
@@ -1008,6 +1009,7 @@ async fn who_does_not_show_that_it_is_the_home_is_told_nothing() {
         ("200 OK", "{}", Unmet::NoHome),
         ("200 OK", "<html>", Unmet::NoHome),
         ("404 Not Found", "", Unmet::NoHome),
+        ("403 Forbidden", "{}", Unmet::NoHome),
         ("503 Service Unavailable", "", Unmet::Silent),
         ("429 Too Many Requests", "", Unmet::Silent),
     ] {
@@ -1630,6 +1632,41 @@ async fn who_is_not_met_by_a_link_is_told_by_why() {
         gate.until_running(0).await;
     }
     assert!(house.asked().is_empty());
+}
+
+/// A home refuses a device that it does not list at its link whatever it asks, for
+/// as long as their tunnel stands. That is no other home's answer: it says as little
+/// as the silence after it, on a new connection and on one that was kept. Whoever
+/// answers by the link and is another is told from it as at any address.
+#[tokio::test]
+async fn a_home_that_lists_a_device_no_longer_is_silent_by_its_link() {
+    let house = House::behind_a_link(key()).await;
+    let way = through(&house, &Gate::to(&house));
+    way.knows(held(&house.device).home_key());
+    let refused = || answer("403 Forbidden", "", r#"{"reason":"link_refused"}"#);
+    assert_eq!(directory_of(&way).await, Ok(Ok(directory())));
+    let began = held(&house.began).len();
+    house.says_next(Says::Bytes(refused()));
+    assert_eq!(directory_of(&way).await, Err(Unmet::Silent));
+    assert_eq!(held(&house.began).len(), began, "by the one that was kept");
+
+    for (said, why) in [
+        (refused(), Unmet::Silent),
+        (answer("421 Misdirected Request", "", "{}"), Unmet::NoHome),
+        (answer("404 Not Found", "", "{}"), Unmet::NoHome),
+        (answer("200 OK", "", "{}"), Unmet::NoHome),
+    ] {
+        let asked = house.asked().len();
+        way.begins_anew();
+        held(&house.shows).push_back(said.clone());
+        assert_eq!(directory_of(&way).await, Err(why), "{said}");
+        held(&house.shows).push_back(said.clone());
+        let opened = Open::over(&way, Line::Device).await;
+        assert_eq!(opened.err(), Some(why), "{said}");
+        assert_eq!(house.asked().len(), asked, "{said}");
+    }
+    way.knows(held(&House::opens(key(), None).await.device).home_key());
+    assert_eq!(directory_of(&way).await, Err(Unmet::Another));
 }
 
 #[tokio::test]

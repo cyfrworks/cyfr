@@ -306,10 +306,7 @@ impl Homes {
             }
             return self.show_rows(now, acts);
         }
-        let before = self.adding.take();
-        if let Some(home) = before.as_ref().and_then(Adding::home) {
-            self.forgets(home, now, acts);
-        }
+        let was_adding = self.ends_adding(now, acts);
         // What is sent of a row is the address that its home is here by, which
         // may be the name that its link gives it.
         let own = Home::parse(pasted).filter(|home| self.kept.has(&account, home));
@@ -391,7 +388,7 @@ impl Homes {
             Err(Astray::Newer) => newer_link(),
         };
         // The page is of no home any more, and says why nothing came of this.
-        if before.is_some() {
+        if was_adding {
             self.show_rows(now, acts);
         }
         let shown = self.surface.finish(page, why_not, now.steady);
@@ -573,12 +570,21 @@ impl Homes {
         self.keeps(|it| it.put(kept), acts);
     }
 
-    /// The page of this number is gone. A home that was gone to for it, and
-    /// has said nothing of this device yet, goes too.
+    /// Nothing is being added any more, and a home that was gone to for that, and
+    /// has said nothing of this device yet, goes too. It goes first: as long as it
+    /// is the one that is added, no page lists it as a home that came of that.
+    /// Whether anything was being added.
+    fn ends_adding(&mut self, now: Now, acts: &mut Vec<Act>) -> bool {
+        if let Some(home) = self.adding.as_ref().and_then(Adding::home).cloned() {
+            self.forgets(&home, now, acts);
+        }
+        self.adding.take().is_some()
+    }
+
+    /// The page of this number is gone, and what was being added for it.
     pub(super) fn adds_no_more(&mut self, page: u64, now: Now, acts: &mut Vec<Act>) {
-        let adding = self.adding.take_if(|it| it.page == page);
-        if let Some(home) = adding.as_ref().and_then(Adding::home) {
-            self.forgets(home, now, acts);
+        if self.adding.as_ref().is_some_and(|it| it.page == page) {
+            self.ends_adding(now, acts);
         }
     }
 
