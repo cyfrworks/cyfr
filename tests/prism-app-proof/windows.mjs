@@ -75,6 +75,8 @@ const WINDOWS = {
         if (!packages.includes(file)) throw new Error(`${file} is not among the packages`);
         await run(file, ["/S"]);
       },
+      // What an authority of the proof's has taken back is said nowhere.
+      asks: (address) => run(join(process.env.SystemRoot, "System32", "curl.exe"), ["--silent", "--show-error", "--ssl-no-revoke", address]),
       version: () => shell(`(Get-Item '${app}' -ErrorAction Ignore).VersionInfo.ProductVersion`),
       /** They remove it, since an older one does not go over it. What it keeps for them stays. */
       async removes() {

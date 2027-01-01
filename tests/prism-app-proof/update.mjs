@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { createHash, createPrivateKey, generateKeyPairSync, sign } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { until } from "../../web/prism/test/browser.mjs";
@@ -22,9 +22,10 @@ const NAMES = JSON.parse(await readFile(join(ROOT, "contracts/vectors/app_packag
 const HERE = { linux: { x64: "linux-amd64", arm64: "linux-arm64" }, darwin: { arm64: "macos-arm64" }, win32: { x64: "windows-x64", arm64: "windows-arm64" } }[process.platform][process.arch];
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** What the update to `version` is for `system`: its file's name, and what a release calls it. */
-function named(version, system = HERE) {
-  const [[target, name]] = Object.entries(NAMES.systems.find((it) => it.system === system).updates);
+/** What the update to `version` is for `system`: its file's name, and what a release calls it. A system that installs packages of two kinds has one for each, by the ending `kind`. */
+function named(version, kind, system = HERE) {
+  const its = Object.entries(NAMES.systems.find((it) => it.system === system).updates);
+  const [target, name] = its.find(([, name]) => name.endsWith(kind)) ?? its[0];
   return { target, file: name.replace(NAMES.version, version) };
 }
 
@@ -51,12 +52,13 @@ export async function update(desk, { packaged, older }, hosts, said) {
   const { folder, asked } = desk.releases;
   const app = pages(desk);
   const newer = await desk.version();
+  const kind = extname(packaged);
   const bytes = await readFile(packaged.replace(/\.dmg$/, ".app.tar.gz"));
   const ours = await testKey();
-  const { file, target } = named(newer);
+  const { file, target } = named(newer, kind);
   /** Has GitHub's newest release be `version`, whose file for this system is `bytes`, signed so. */
   async function releases(version, bytes, signature) {
-    const { file } = named(version);
+    const { file } = named(version, kind);
     await rm(join(folder, version), { recursive: true, force: true });
     await mkdir(join(folder, version), { recursive: true });
     await writeFile(join(folder, version, file), bytes);
@@ -89,8 +91,8 @@ export async function update(desk, { packaged, older }, hosts, said) {
   await desk.closes();
 
   const stranger = { key: generateKeyPairSync("ed25519").privateKey, id: ours.id };
-  const other = named(newer, NAMES.systems.map(({ system }) => system).find((it) => it !== HERE)).file;
-  const old = named(own).file;
+  const other = named(newer, kind, NAMES.systems.map(({ system }) => system).find((it) => it !== HERE)).file;
+  const old = named(own, kind).file;
   const changed = Buffer.from(bytes);
   changed[changed.length >> 1] ^= 1;
   const REFUSED = {

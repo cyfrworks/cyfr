@@ -16,7 +16,7 @@
 import { spawn } from "node:child_process";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, extname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
@@ -31,18 +31,33 @@ const text = async (done) => (await done).stdout.toString().trim();
 /** Lays what is at `from` on this machine into a container, to be read there at `to`. */
 const laid = (from, to) => ["--mount", `type=bind,src=${from},dst=${to},readonly`];
 
-/** Builds the desktop's image, which goes by what it is made of. */
-async function built() {
-  const [machine] = (await text(run("docker", ["build", "--quiet", "--target", "app", join(ROOT, "apps/prism/platform/proof/linux")]))).split("\n");
-  // Docker takes an image to build from by a name alone.
-  const name = `cyfr-prism-platform:${machine.slice("sha256:".length, 23)}`;
-  await run("docker", ["tag", machine, name]);
-  return text(run("docker", ["build", "--quiet", "--build-arg", `MACHINE=${name}`, HERE]));
-}
+const PLATFORM = join(ROOT, "apps/prism/platform/proof/linux");
+/** Who installs a package by its ending: the image of a desktop of that system's, which goes by what it is made of, and how it is told of an authority, of a package and of the version it has. */
+const SYSTEMS = {
+  ".deb": {
+    async built() {
+      const [machine] = (await text(run("docker", ["build", "--quiet", "--target", "app", PLATFORM]))).split("\n");
+      // Docker takes an image to build from by a name alone.
+      const name = `cyfr-prism-platform:${machine.slice("sha256:".length, 23)}`;
+      await run("docker", ["tag", machine, name]);
+      return text(run("docker", ["build", "--quiet", "--build-arg", `MACHINE=${name}`, HERE]));
+    },
+    believes: "cp /tls/root.crt /usr/local/share/ca-certificates/proof.crt && update-ca-certificates",
+    installs: "dpkg --install",
+    version: "dpkg-query --show --showformat '${Version}' cyfr",
+  },
+  ".rpm": {
+    built: () => text(run("docker", ["build", "--quiet", "--build-context", `platform=${PLATFORM}`, "--file", join(HERE, "fedora.Dockerfile"), HERE])),
+    believes: "cp /tls/root.crt /etc/pki/ca-trust/source/anchors/proof.crt && update-ca-trust",
+    installs: "rpm --upgrade --force",
+    version: "rpm --query --queryformat '%{VERSION}' cyfr",
+  },
+};
 
 /** Begins it all: two homes of one person's, neither of which knows of the other, the account pages at the name `accounts`, and the desktop. */
 export async function begin({ accounts, packages, pictures, keeps, screen }) {
-  const image = await built();
+  const system = SYSTEMS[extname(packages[0])];
+  const image = await system.built();
   const homes = [];
   /** What GitHub has, for `releases.mjs`, and what it was asked for. */
   const releases = {};
@@ -73,7 +88,7 @@ export async function begin({ accounts, packages, pictures, keeps, screen }) {
     releases.asked = () => text(run("docker", ["logs", github]));
     await run("docker", ["run", "--detach", "--name", github, ...home.beside, ...GITHUB.flatMap((name) => ["--network-alias", name]), ...laid(join(HERE, "releases.mjs"), "/releases.mjs"), ...laid(releases.folder, "/releases"),
       IMAGE, "node", "/releases.mjs", "/tls", "/releases"]);
-    desk = await desktop({ home, work, image, packages, pictures, screen, releases });
+    desk = await desktop({ home, work, system, image, packages, pictures, screen, releases });
     return { home, work, desk, ends };
   } catch (why) {
     await ends(true);
@@ -82,12 +97,12 @@ export async function begin({ accounts, packages, pictures, keeps, screen }) {
 }
 
 /**
- * Starts a desktop of `image` beside both homes, and seats its person.
+ * Starts a desktop of `image`, which is `system`'s, beside both homes, and seats its person.
  * `packages` are laid where they can be installed from, each under its own
  * name, and a picture of the screen goes to the folder `pictures` whenever one
  * is taken. `screen` says which kind it has.
  */
-async function desktop({ home, work, image, packages, pictures, screen: kind, releases }) {
+async function desktop({ home, work, system, image, packages, pictures, screen: kind, releases }) {
   const name = `${home.name}-desk`;
   const inside = (file) => `/packages/${basename(file)}`;
   // Its systemd keeps the container's own cgroups, for which it may mount. The
@@ -121,7 +136,7 @@ async function desktop({ home, work, image, packages, pictures, screen: kind, re
     return comes;
   }
   const app = async () => text(run("docker", ["exec", name, "pgrep", "-x", "prism"], { check: false }));
-  const pages = new Set();
+  const tabs = new Set();
   let pictured = 0;
 
   // It believes the proof's authority as a computer does that has it in its
@@ -129,7 +144,7 @@ async function desktop({ home, work, image, packages, pictures, screen: kind, re
   // its pages in only where it takes itself to be in no container.
   await root(`
     rm -f /.dockerenv
-    cp /tls/root.crt /usr/local/share/ca-certificates/proof.crt && update-ca-certificates >/dev/null 2>&1
+    { ${system.believes}; } >/dev/null 2>&1
     mkdir -p /etc/opt/chrome/policies/managed
     printf '{"CACertificates":["%s"]}' "$(grep -v CERTIFICATE /tls/root.crt | tr -d '\\n')" >/etc/opt/chrome/policies/managed/proof.json
     until systemctl is-system-running --wait >/dev/null 2>&1; do sleep 0.1; done
@@ -144,19 +159,19 @@ async function desktop({ home, work, image, packages, pictures, screen: kind, re
   desk = {
     releases,
     /** Which version the system says is installed. What follows a hyphen in a release's stands behind a tilde there. */
-    version: async () => (await text(root("dpkg-query --show --showformat '${Version}' cyfr"))).replace("~", "-"),
-    /** The app tells them by which command the system installs what it fetched. They run that very one, and open the app again. */
+    version: async () => (await text(root(system.version))).replace("~", "-"),
+    /** The app tells them by which command the system installs what it fetched. They run that very one, say yes to what it asks, and open the app again. */
     async updates() {
       await desk.sees(SAYS.install);
-      const [, command] = /^paragraph: (sudo apt install \S+)$/m.exec(await desk.shows());
+      const [, command] = /^paragraph: (sudo (?:apt|dnf) install \S+)$/m.exec(await desk.shows());
       await desk.picture("the-command");
       await pages(desk).closes();
       await desk.closes();
-      await ada("--pipe", "--wait", "--setenv=DEBIAN_FRONTEND=noninteractive", "sh", "-ec", command);
+      await ada("--pipe", "--wait", "--setenv=DEBIAN_FRONTEND=noninteractive", "sh", "-ec", `yes | ${command}`);
       await desk.opens();
     },
     /** Installs a package as the system does, over the one that is there. */
-    installs: (file) => root(`dpkg --install ${inside(file)} >/tmp/installed 2>&1 || { cat /tmp/installed >&2; exit 1; }`),
+    installs: (file) => root(`${system.installs} ${inside(file)} >/tmp/installed 2>&1 || { cat /tmp/installed >&2; exit 1; }`),
     sees: (what, of = "prism") => hand("sees", of, what),
     presses: (role, called, of = "prism") => hand("presses", of, role, called),
     types: (role, called, words) => hand("types", "prism", role, called, words),
@@ -196,6 +211,8 @@ async function desktop({ home, work, image, packages, pictures, screen: kind, re
     },
     /** Has their browser go to `address`. */
     browses: (address) => ada("xdg-open", address),
+    /** Has the desktop itself ask for `address`, which finds and believes it as the app's engine does. */
+    asks: (address) => ada("--pipe", "--wait", "python3", "-c", "import sys, urllib.request; urllib.request.urlopen(sys.argv[1])", address),
     /** Says to the system's own question that it is them. */
     async isThere() {
       await desk.sees("To sign what CYFR shows you, confirm that it is you", "polkit");
@@ -240,7 +257,7 @@ async function desktop({ home, work, image, packages, pictures, screen: kind, re
     async tab(where, credentials = []) {
       const [at] = (await text(run("docker", ["inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", name]))).split(" ");
       const page = await until("the browser's DevTools", () => theirs(`${at}:9223`, where).catch((why) => (String(why).includes("fetch failed") ? undefined : Promise.reject(why))));
-      pages.add(page);
+      tabs.add(page);
       await page.devtools("WebAuthn.enable");
       const options = { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true };
       const { authenticatorId } = await page.devtools("WebAuthn.addVirtualAuthenticator", { options });
@@ -264,7 +281,7 @@ async function desktop({ home, work, image, packages, pictures, screen: kind, re
     log: () => text(run("docker", ["exec", name, "journalctl", "--no-pager", "--lines", "40", "--output", "cat", "_SYSTEMD_USER_UNIT=prism.service"], { check: false })),
     async leaves() {
       hands.stdin.end();
-      for (const page of pages) await page.close();
+      for (const page of tabs) await page.close();
       await rm(over, { recursive: true, force: true });
     },
   };

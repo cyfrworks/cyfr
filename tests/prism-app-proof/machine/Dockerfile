@@ -32,5 +32,7 @@ RUN mkdir /out \
   && find / -xdev \( -path /out -o -path /proc -o -path /sys -o -path /dev -o -path /boot -o -path /usr/share/doc -o -path /usr/share/locale -o -path /var/lib/dpkg -o -path /var/cache \) -prune -o -print \
     | cpio --quiet --create --format newc | gzip -1 >/out/root
 
+# Nothing is run of it: build.sh takes the two files out.
 FROM scratch
 COPY --from=root /out/ /
+USER 65534:65534
