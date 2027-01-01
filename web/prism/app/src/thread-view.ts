@@ -553,7 +553,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       },
     });
     board.replaceChildren(canvas.element);
-    bar()?.append(outlined);
+    // The bar's own menu stays its last: the way to the outline stands before it.
+    bar()?.insertBefore(outlined, canvas.element.querySelector(".cv-more"));
     ways();
     // Until the home has said, it stands as it last stood on this page.
     if (lain.has(of)) unfolds("home");

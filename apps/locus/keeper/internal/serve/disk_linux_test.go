@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -710,6 +711,18 @@ func TestARetirementWaitsForNoReader(t *testing.T) {
 		t.Fatalf("home_make: %v", made)
 	}
 	s, rc := k.spawnKept(t, "s", `head -c 16777216 /dev/zero; sleep 600`, path, testKeptFirst)
+	// It has written more than the relay's socket holds once its head sleeps in
+	// a write: a retirement that came before that would find nothing unread,
+	// and its `released` would come with it.
+	eventually(t, "the session's head to wait in its write", func() bool {
+		for _, pid := range pidsOf(t, testKeptFirst, "head") {
+			stat, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+			if fields := strings.Fields(string(stat)); err == nil && len(fields) > 2 && fields[2] == "S" {
+				return true
+			}
+		}
+		return false
+	})
 	done := make(chan struct{})
 	go func() {
 		k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeRetire, ID: "r", Home: "vlt_unread", Athanor: k.athanorOf("vlt_unread")})
@@ -829,6 +842,9 @@ func TestThePersonsScrubNeverEndsALiveSession(t *testing.T) {
 	if retiring != nil {
 		t.Fatal("the uid is retiring while the other program's session lives")
 	}
+	// Its shell wrote ready and only then started its sleep, so the sleep is
+	// waited for; the first's is gone with its end.
+	eventually(t, "the other program's sleep", func() bool { return len(pidsOf(t, uid, "sleep")) > 0 })
 	if got := pidsOf(t, uid, "sleep"); len(got) != 1 {
 		t.Fatalf("the other program's sleep after the first's end: %v", got)
 	}
@@ -873,6 +889,9 @@ func TestThePersonsScrubNeverEndsALiveSession(t *testing.T) {
 	}
 	rcN := k.accept(t)
 	rcN.readUntil(t, func() bool { return strings.Contains(string(rcN.got[frame.StreamStdout]), "after\n") })
+	// The shell writes after and only then starts its sleep, so the sleep is
+	// waited for; a scrub that ended the session leaves none to find.
+	eventually(t, "the next session's sleep", func() bool { return len(pidsOf(t, uid, "sleep")) > 0 })
 	if got := pidsOf(t, uid, "sleep"); len(got) != 1 {
 		t.Fatalf("the next session's sleep after the retirement: %v", got)
 	}

@@ -5,6 +5,8 @@
 //! the few reasons `thread.yaml` names. What a provider, a program or a
 //! reagent wrote of it is in none of them.
 
+use std::collections::BTreeMap;
+
 use aqua_core::{EndReason, Phase};
 use prima::{Class, Refusal};
 
@@ -22,6 +24,26 @@ pub(crate) fn why(phase: &Phase) -> Option<Unanswered> {
         | Phase::AwaitTool
         | Phase::AwaitCard => None,
     }
+}
+
+/// How many turns ended by each reason that `unexplained` names.
+pub type Unexplained = BTreeMap<String, u64>;
+
+/// The longest name of a reason there is.
+const MAX_NAME_BYTES: usize = 64;
+
+/// The home's own name for why the turn at `phase` failed, where what its person
+/// is told does not say which of many it was. A name that was read from a row
+/// has to look like one.
+pub(crate) fn unexplained(phase: &Phase) -> Option<&str> {
+    let Phase::Ended(EndReason::Failed(why)) = phase else {
+        return None;
+    };
+    let is_plain = matches!(of(why), Unanswered::NothingRuns | Unanswered::Fault);
+    let name = why.reason.as_str();
+    let is_name = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_';
+    let is_one = (1..=MAX_NAME_BYTES).contains(&name.len()) && name.bytes().all(is_name);
+    is_plain.then_some(if is_one { name } else { "unnamed" })
 }
 
 /// What a brain's refusal is to its person. What nothing here names is the
@@ -62,7 +84,7 @@ fn of(why: &Refusal) -> Unanswered {
         "session_ended" => Unanswered::ProgramFailed,
         of if of.starts_with("program_") || of.starts_with("brain_") => Unanswered::ProgramFailed,
         _ => match why.class {
-            Class::Unavailable | Class::Timeout => Unanswered::NothingRuns,
+            Class::Unavailable => Unanswered::NothingRuns,
             Class::RateLimited => Unanswered::ToldToWait,
             _ => Unanswered::Fault,
         },

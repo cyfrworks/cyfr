@@ -119,7 +119,8 @@ arca::statements! { OpusTables;
     // among the home's records.
     ASKED_BY = query "SELECT l.record AS n FROM opus_live l WHERE l.run_id = :run_id
         UNION ALL SELECT a.record AS n FROM opus_attached a WHERE a.session_id = :run_id LIMIT 1";
-    GIVE_OUT = update opus_live set "deadline = :deadline" where "run_id = :run_id AND ended IS NULL";
+    GIVE_OUT = update opus_live set "deadline = :deadline, claim_until = :claim_until"
+        where "run_id = :run_id AND ended IS NULL";
     CLAIM = update opus_live set "runner = :runner, lease_until = :lease_until"
         where "run_id = :run_id AND ended IS NULL AND runner IS NULL";
     RENEW = update opus_live set "lease_until = :lease_until"
