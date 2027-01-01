@@ -183,9 +183,10 @@ Var Nth
   ${EndIf}
 !macroend
 
-; Returns once all of a file is on the disk, and notes it where that could not be.
+; Returns once all of a file is on the disk, and notes it where that could not be, or
+; where somebody has it open so that it could not take its place.
 !macro OnTheDisk path
-  !insertmacro Opens "${path}" 0x40000000
+  !insertmacro Opens "${path}" 0x40010000
   System::Call 'kernel32::FlushFileBuffers(p r0) i .r1'
   System::Call 'kernel32::CloseHandle(p r0)'
   ${If} $1 = 0

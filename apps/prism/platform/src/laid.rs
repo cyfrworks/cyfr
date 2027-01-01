@@ -22,13 +22,13 @@ const WITH_IT: [&str; 3] = ["cyfr-dial.exe", "licences.txt", "uninstall.exe"];
 
 /// Puts in its place what the installer of `release`, which this program is of,
 /// did not come to, and clears all else that one had laid. It is called as the
-/// program starts, before it uses any of that. Who reads one of the files then, as a
-/// virus scanner does, is waited for, and so is an installer at work.
+/// program starts, before it uses any of that. For what belongs in its place it
+/// waits: for whoever reads one of the files, as a virus scanner does, and for an
+/// installer at work. What cannot be cleared goes at a later start.
 #[cfg(windows)]
 pub fn finishes(release: &str) {
     use std::time::{Duration, Instant};
 
-    const WITHIN: Duration = Duration::from_secs(10);
     let Ok(own) = std::env::current_exe() else {
         return;
     };
@@ -38,8 +38,9 @@ pub fn finishes(release: &str) {
     if laid(folder).next().is_none() {
         return;
     }
-    let until = Instant::now() + WITHIN;
-    let Some(_alone) = crate::system::alone(WITHIN) else {
+    let within = Duration::from_secs(if is_due(folder, release) { 10 } else { 0 });
+    let until = Instant::now() + within;
+    let Some(_alone) = crate::system::alone(within) else {
         return;
     };
     while let Err(why) = finish(folder, program, release) {
@@ -56,41 +57,53 @@ fn laid(folder: &Path) -> impl Iterator<Item = PathBuf> {
     each.filter(|next| next.is_dir())
 }
 
-/// Does it once. What cannot be read or put in its place is left whole for the
-/// next time.
+/// Which release lies there whole, or none where its installer was stopped before.
+fn whole(next: &Path) -> Result<Option<String>> {
+    match fs::read_to_string(next.join(WHOLE)) {
+        Ok(of) => Ok(Some(of.trim_end().to_owned())),
+        Err(why) if why.kind() == ErrorKind::NotFound => Ok(None),
+        Err(why) => Err(why),
+    }
+}
+
+/// Whether anything that lies there belongs in its place, or may, where nobody can
+/// say yet which release it is.
+fn is_due(folder: &Path, release: &str) -> bool {
+    laid(folder).any(|next| {
+        whole(&next).map_or(true, |of| of.as_deref() == Some(release))
+            && WITH_IT.iter().any(|it| next.join(it).exists())
+    })
+}
+
+/// Does it once, and fails only where something could not be put in its place. That
+/// is left whole for the next time.
 fn finish(folder: &Path, program: &OsStr, release: &str) -> Result<()> {
     let mut done = Ok(());
     for next in laid(folder) {
-        let of = match fs::read_to_string(next.join(WHOLE)) {
-            Ok(of) => of,
-            // It was stopped before all of it was there.
-            Err(why) if why.kind() == ErrorKind::NotFound => String::new(),
-            Err(why) => {
-                done = Err(why);
-                continue;
+        let took = whole(&next).and_then(|of| {
+            if of.as_deref() != Some(release) {
+                return Ok(());
             }
-        };
-        let took = if of.trim_end() == release {
             WITH_IT
                 .iter()
                 .try_for_each(|it| gone(fs::rename(next.join(it), folder.join(it))))
-        } else {
-            Ok(())
-        };
-        done = took.and_then(|()| clears(&next, program)).and(done);
+        });
+        match took {
+            Ok(()) => clears(&next, program),
+            Err(why) => done = Err(why),
+        }
     }
     done
 }
 
 /// Takes away what was laid there and nothing else, what says that it is whole
 /// first. Somebody's own file there stays, and so does the folder then.
-fn clears(next: &Path, program: &OsStr) -> Result<()> {
-    gone(fs::remove_file(next.join(WHOLE)))?;
-    for it in WITH_IT.iter().map(OsStr::new).chain([program]) {
-        gone(fs::remove_file(next.join(it)))?;
+fn clears(next: &Path, program: &OsStr) {
+    let laid = [WHOLE].into_iter().chain(WITH_IT).map(OsStr::new);
+    for it in laid.chain([program]) {
+        let _ = fs::remove_file(next.join(it));
     }
     let _ = fs::remove_dir(next);
-    Ok(())
 }
 
 /// What is not there any more needs nothing done.
@@ -208,12 +221,41 @@ mod tests {
     }
 
     #[test]
+    fn only_what_belongs_in_its_place_is_worth_waiting_for() {
+        // A folder by a file's name can neither be removed nor replaced as one.
+        let stuck = |at: PathBuf| {
+            let _ = fs::remove_file(&at);
+            fs::create_dir(&at).unwrap();
+            fs::write(at.join("open"), "").unwrap();
+        };
+        let finish = |folder: &Folder| finish(&folder.0, OsStr::new(PROGRAM), "0.6.0");
+        let dial = [("cyfr-dial.exe", "0.6.0"), ("licences.txt", "0.6.0")];
+
+        let others = folder("0.6.0", &[("0.7.0", &dial), ("", &dial)]);
+        stuck(others.0.join("cyfr-next-1/cyfr-dial.exe"));
+        assert!(!is_due(&others.0, "0.6.0"));
+        finish(&others).unwrap();
+        assert!(!others.0.join("cyfr-next-1/licences.txt").exists());
+        assert!(!others.0.join("cyfr-next-2").exists());
+
+        let own = folder("0.6.0", &[("0.6.0", &dial)]);
+        stuck(own.0.join("cyfr-dial.exe"));
+        assert!(is_due(&own.0, "0.6.0"));
+        finish(&own).unwrap_err();
+        // It is all there for the next time.
+        fs::remove_dir_all(own.0.join("cyfr-dial.exe")).unwrap();
+        assert!(is_due(&own.0, "0.6.0"));
+        finish(&own).unwrap();
+        assert_eq!(there(&own.0), (vec!["0.6.0".into(); 3], vec![]));
+    }
+
+    #[test]
     fn the_installer_has_the_same_names() {
         let installer = include_str!("../../package/windows/place.nsh");
-        let has = |line: &str| assert!(installer.contains(line), "{line}");
-        has(&format!("!define LAID \"$INSTDIR\\{LAID}\"\n"));
-        has(&format!("!define MOST_LAID {MOST_LAID}\n"));
-        has(&format!("  Delete \"${{laid}}\\{WHOLE}\"\n"));
+        let has = |line: &str| assert!(installer.lines().any(|it| it == line), "{line}");
+        has(&format!("!define LAID \"$INSTDIR\\{LAID}\""));
+        has(&format!("!define MOST_LAID {MOST_LAID}"));
+        has(&format!("  Delete \"${{laid}}\\{WHOLE}\""));
         let of = |begins| {
             let lines = installer.lines().filter_map(move |it: &str| {
                 let it = it.trim_start().strip_prefix(begins)?;

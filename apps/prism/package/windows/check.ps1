@@ -14,8 +14,8 @@
 # installer looks at: nothing is installed until it is there, and its person is
 # led to Microsoft's page for it. Then CYFR installs, opens,
 # opens by a link of its own, and is removed; over OLDER, an installer of an
-# older version, it updates and keeps what the app wrote, and OLDER does not
-# go over it. Each time a cyfr-dial runs meanwhile that no app ends. This
+# older version, whose app is of that version too, it updates and keeps what the
+# app wrote, and OLDER does not go over it. Each time a cyfr-dial runs meanwhile that no app ends. This
 # script reads files of the app meanwhile, and nothing may end it for that: it is
 # waited for, and while it does not let go, nothing is changed. Nothing of it is
 # anybody else's, and what is left behind after each removal is listed: it is what
@@ -522,6 +522,8 @@ Until "the app was not opened again" 60 { Shown }
 Stop-Process -Name prism
 Until "the app did not end" 30 { -not (Get-Process prism -ErrorAction Ignore) }
 $old, $new = (Sums $whole), (Sums)
+$newest = Join-Path $env:TEMP "newest"
+Copy-Item -LiteralPath $folder $newest -Recurse
 function IsOlder {
   if (-not (Test-Path $entry)) { Run $Older "/S" | Out-Null }
   if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
@@ -568,6 +570,14 @@ foreach ($file in "prism.exe", "cyfr-dial.exe", "release") {
   Opens $app -stays 1 | Out-Null
   if ((Sums) -ne $old -or (Lies)) { throw "opened after $file was read, it took something, or left $(Lies)" }
 }
+
+"gives nothing that lies there whole to an app of another release"
+IsOlder
+Copy-Item -LiteralPath $newest $beside -Recurse
+Set-Content (Join-Path $beside "release") $Version
+Remove-Item -LiteralPath (Join-Path $beside "prism.exe")
+Opens $app -stays 1 | Out-Null
+if ((Sums) -ne $old -or (Lies)) { throw "the older one took something of the newer one, or left $(Lies)" }
 
 "is one of the two, and whole, where two are installed at once"
 $ended = @{}
@@ -628,6 +638,10 @@ foreach ($file in "prism.exe", "cyfr-dial.exe") {
   Opens $app -stays 1 | Out-Null
   if ((Sums) -ne $new -or (Lies)) { throw "opened after that, it is not whole, and there is $(Lies)" }
 }
+# Right after the last file that is laid, either may be there.
+$is = if ((Stopped "release" $false 0) -eq "the older one") { $old } else { $new }
+Opens $app -stays 1 | Out-Null
+if ((Sums) -ne $is -or (Lies)) { throw "opened after all was laid, it is not what it was, or there is $(Lies)" }
 foreach ($file in "prism.exe", "cyfr-dial.exe", "uninstall.exe") {
   if ((Stopped $file $false 0) -ne "the older one") { throw "stopped as $file was laid beside it, it is the newer one" }
   Opens $app -stays 1 | Out-Null
@@ -637,7 +651,7 @@ $code = Run $Installer "/S /UPDATE"
 if ($code) { throw "the installer ended with $code over what was stopped" }
 if ((Sums) -ne $new) { throw "installed over that, it is not the newer one" }
 Installed $Version
-Remove-Item -LiteralPath $whole -Recurse -Force
+Remove-Item -LiteralPath $whole, $newest -Recurse -Force
 # Nor can an installer that was stopped take away what it unpacked for itself.
 Get-ChildItem -LiteralPath $env:TEMP -Filter "ns*.tmp" | Remove-Item -Recurse -Force -ErrorAction Ignore
 
