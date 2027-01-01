@@ -230,7 +230,7 @@ await proof(async (keep) => {
   const UNANSWERED = {
     runs: ["Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Add one from the model’s provider, then ask again.", "Add a credential"],
     guest: ["Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Add your own key, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.", "Add a credential"],
-    lent: [`Your Aqua could not answer. ${LENT} Then ask again.`, "Open Your Aqua"],
+    lent: [`Your Aqua couldn’t answer. ${LENT} Then ask again.`, "Open Your Aqua"],
   };
   /** A CYFR in which nothing was said yet and no key is there, as `who` meets it: what stands first, and what the first thing they say comes to. */
   const keyless = async (who) => {
@@ -264,7 +264,7 @@ await proof(async (keep) => {
       const keys = [...(told?.querySelectorAll("button") ?? [])].map((made) => made.textContent);
       return told?.checkVisibility() && keys.length > 0 ? [keys.reduce((said, key) => said.replace(key, ""), told.textContent), keys] : undefined;
     };
-    await at.waitFor(APP, "why it did not answer", turn);
+    await at.waitFor(APP, "why it didn’t answer", turn);
     const [says, way] = UNANSWERED[who];
     assert.deepEqual(await at.call(APP, turn), [says, [way]], who);
     await shoot(`unanswered-${who}`, at);

@@ -172,7 +172,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
 
   const status = el("p", { class: "cv-standing quiet", role: "status" });
   const trouble = el("p", { class: "trouble", role: "alert" });
-  const notices = el("ul", { class: "cv-notices", role: "status", "aria-label": "What was not kept" });
+  const notices = el("ul", { class: "cv-notices", role: "status", "aria-label": "What wasn’t kept" });
   const ink = el("canvas", { class: "cv-ink", "aria-hidden": "true" });
   const plane = el("div", { class: "cv-plane" });
   const over = el("canvas", { class: "cv-over", "aria-hidden": "true" });
@@ -417,7 +417,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       const parts: Part[] = [];
       for (let after: string | undefined; ; ) {
         const answer = await port.call("canvas.read", { thread, of: { parts: blob }, ...(after === undefined ? {} : { after }) });
-        if (!("parts" in answer) || answer.parts.blob !== blob) throw new Error("Your CYFR's answer about this file could not be read.");
+        if (!("parts" in answer) || answer.parts.blob !== blob) throw new Error("Your CYFR's answer about this file couldn’t be read.");
         parts.push(...answer.parts.parts);
         // A page may name movements alone: the parts go on after it. One that brings nothing at all, or leads nowhere new, is the last.
         const { next } = answer.parts;
@@ -612,7 +612,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       const read = await readActs(of, (page) => void list.append(...page.map((act) => el("li", {}, el("strong", {}, name(act.person)), ` · ${when(act.at)} · ${does(act, store.view(node))}`))), wanted);
       if (read && list.children.length === 0) list.append(el("li", { class: "quiet" }, "Nobody has used it yet."));
     } catch {
-      if (!ended && listing === mine) list.append(el("li", { class: "trouble" }, "That could not be read."));
+      if (!ended && listing === mine) list.append(el("li", { class: "trouble" }, "That couldn’t be read."));
     }
   }
 
@@ -650,8 +650,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
   /** Why an image node's file is not one this screen reads at all, from its asset's facts. */
   function unfit(of: NodeView): string | undefined {
     const asset = store.asset(propsOf(of, "image")?.asset);
-    if (!asset) return "its picture is not on this canvas.";
-    if (asset.model || asset.media === "ktx2") return "its file is not a picture.";
+    if (!asset) return "its picture isn’t on this canvas.";
+    if (asset.model || asset.media === "ktx2") return "its file isn’t a picture.";
     const past = canvasFit().assets.get(asset.asset);
     if (past !== undefined) return past;
     const fits = preflightAsset(asset, budgetOf(options.posture()), 16);
@@ -745,7 +745,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     const held: Picture = { isSeen };
     if (was && (was.waits === undefined || store.away || !roomFor(held, was.waits))) return;
     pictures.set(of, held);
-    if (store.away) Object.assign(held, { why: "its picture cannot be read while your CYFR is out of reach.", retry: true });
+    if (store.away) Object.assign(held, { why: "its picture can’t be read while your CYFR is out of reach.", retry: true });
     else void readsPicture(of, blob, held);
   }
 
@@ -801,7 +801,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       delete held.isDecoding;
       if (ended) return dropPicture(of);
       if (assetInterrupted(error)) held.retry = true;
-      refuse("its picture could not be read.");
+      refuse("its picture couldn’t be read.");
     }
   }
 

@@ -79,7 +79,7 @@ await proof(async (keep) => {
   await page.waitFor(APP, "the crew", () => document.querySelectorAll(".row img.face").length === 2);
   const byName = await until("the face by the name", () => page.call(APP, inRow, "scout"));
   // Their Aqua has its own face, and no way to another.
-  assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".row button")].filter((one) => one.textContent === "Change face").map((one) => one.getAttribute("aria-label"))), ["Change the face of scout", "Change the face of scribe"]);
+  assert.deepEqual(await page.call(APP, () => [...document.querySelectorAll(".row button")].filter((one) => one.textContent === "Change avatar").map((one) => one.getAttribute("aria-label"))), ["Change the face of scout", "Change the face of scribe"]);
 
   await press(".row button", "Change the face of scout");
   const first = await settled("the wardrobe", ({ open }) => open.join() === "Fur");
@@ -162,7 +162,7 @@ await proof(async (keep) => {
   await press(".wardrobe-tones button", "Colour: Wine");
   await settled("its colour again", ({ face }) => face === toned.face);
   await press(".wardrobe button", "Done");
-  await until("the keyboard back at Change face", async () => (await focused()) === "Change the face of scout");
+  await until("the keyboard back at Change avatar", async () => (await focused()) === "Change the face of scout");
   const kept = await until("the face in the row", async () => {
     const now = await page.call(APP, inRow, "scout");
     return now && now !== byName && now;

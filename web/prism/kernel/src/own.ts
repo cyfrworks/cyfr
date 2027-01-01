@@ -15,6 +15,7 @@ import type { Filled } from "./form.ts";
 import { CHATS, type Forms, isOwn, timed } from "./forms.ts";
 import { type Ways, readList, readWays } from "./home.ts";
 import type { Outcome } from "./outcome.ts";
+import { more } from "./yours.ts";
 import { isObject } from "./wire/port.ts";
 import { isByLink } from "../../shared/src/address.ts";
 import { apart, quoted, titled } from "../../shared/src/names.ts";
@@ -32,9 +33,11 @@ const SUSPENDED = new Map<unknown, string>([
 ]);
 
 /** What the row of a sign-in says that a paired device opened, in the place of a key that signs it out. */
-const COMES_BACK = ". It signs in again by itself. To stop it, remove it under Devices.";
+const COMES_BACK = ". It signs in again automatically. To stop it, remove it under Devices.";
 /** What stands beneath the sign-ins where a device is paired, or may be: one that is off or locked has no row there. */
-const STAYS_PAIRED = "A device signs in again by itself, so it can’t be signed out here. Remove it under Devices instead.";
+const STAYS_PAIRED = "To sign a device out, remove it under Devices.";
+/** Why a device has no key that signs it out. */
+const SIGNS_IN_AGAIN = "A device signs in again automatically, so it can’t be signed out here.";
 /** What stops a chat, or has it reach its Aqua again. `paired` is whether it is known who writes there: a bridge's chat is once it sent its code. */
 function turns(channel: unknown, state: unknown, reason: unknown, paired: boolean): Act[] {
   if (state === "active") return [["Pause", "channel.update", { channel, paused: true }, "takes"]];
@@ -202,7 +205,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   const signIns = el("div", {}, ...places(listed));
   const adds = another(ways, home.origin, () => forms.addComputer(ways?.app === true || isByLink(home.origin)), gives);
   /** Who waits and who is paired. Whoever waits to be let in is first: it is what this page is mostly opened for. */
-  const callsOff = gives("Call it off", () => forms.callsOff(), "takes");
+  const callsOff = gives("Cancel", () => forms.callsOff(), "takes");
   const shownNow = () => [
     ...part("Devices", devices(), "No device is let in, and none is asking.", [!waiting && "Who asks to sign in", !known && "Your devices"]),
     ...opened(expected, callsOff),
@@ -271,13 +274,14 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   });
   const suspended = (entries ?? []).filter(({ state }) => state === "suspended").map(({ entry, name }) => row(entry, quoted(String(name)), " suspended", [["Use again", "system.reenable", { item: entry }]]));
   const isAdministrator = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) && me.ok.athanor.administrator === true;
-  const filled = forms.ask("Security", "What may act for you here.", [
+  const filled = forms.ask("Security", "Devices, browsers and permissions that can act for you.", [
     computers,
     signIns,
     old,
-    el("p", {}, `Signing out a browser closes this CYFR there. What already runs for you keeps running.${home.accounts && ` A passkey on that computer can sign in again. To stop that, remove the passkey at ${home.accounts}: that signs out every browser and device it let in.`}`),
-    ...(home.shownIn === "browser" ? [el("p", {}, `Signing out somewhere else, or removing a device, needs your passkey. No passkey here? Do it in the CYFR app${home.accounts && `, or use your recovery code at ${home.accounts}`}.`)] : []),
-    ...(known?.some(({ state }) => state === "admitted") === false ? [] : [el("p", {}, STAYS_PAIRED)]),
+    el("p", {}, "Signing out a browser closes this CYFR there."),
+    more(`What already runs for you keeps running.${home.accounts && ` A passkey on that computer can sign in again. To stop that, remove the passkey at ${home.accounts}: that signs out every browser and device it let in.`}`),
+    ...(home.shownIn === "browser" ? [el("p", {}, "Signing out somewhere else, or removing a device, needs your passkey."), more(`No passkey here? Do it in the CYFR app${home.accounts && `, or use your recovery code at ${home.accounts}`}.`)] : []),
+    ...(known?.some(({ state }) => state === "admitted") === false ? [] : [el("p", {}, STAYS_PAIRED), more(SIGNS_IN_AGAIN)]),
     ...(signOut ? [el("h3", {}, "This app"), el("div", { class: "row" }, el("p", {}, "Signing out closes every CYFR in this app. Anything you wrote and didn’t send is lost."), gives("Sign out of this app", signsOut, "takes"))] : []),
     // The home spells out what an answer is about, as on the card: every space of it counts.
     ...part("Always allowed", answered, "Nothing. You are asked each time.", [!answers && "What is always allowed"], (words) => words),

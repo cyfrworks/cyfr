@@ -29,7 +29,7 @@ test("a value is of a type here where it is for whoever runs the function", () =
     }
     for (const { json, text } of refuse) {
       if (text !== undefined || JSON.stringify(json).includes(SPELLED)) continue;
-      assert.notEqual(fault(type, json, "it"), undefined, `${JSON.stringify(type)} does not take ${JSON.stringify(json)}`);
+      assert.notEqual(fault(type, json, "it"), undefined, `${JSON.stringify(type)} doesn’t take ${JSON.stringify(json)}`);
       refused++;
     }
   }
@@ -56,7 +56,7 @@ test("what has to be there and is plain has a field, and the rest begins with wh
   fails(/^all is missing/);
   all.value = "false";
   state.value = "failed";
-  for (const [typed, why] of [['{"follow": {"branch": 1}}', /^follow, branch, has to be text/], ['{"follow": {"tag": "x"}}', /^follow has to be \{"pull-request"/], ["{}", /^follow is missing/], ['{"follow": {"branch": "x"}, "of": 1}', /^of is not something it takes/], ["{", /can’t be read/]] as const) {
+  for (const [typed, why] of [['{"follow": {"branch": 1}}', /^follow, branch, has to be text/], ['{"follow": {"tag": "x"}}', /^follow has to be \{"pull-request"/], ["{}", /^follow is missing/], ['{"follow": {"branch": "x"}, "of": 1}', /^of isn’t something it takes/], ["{", /can’t be read/]] as const) {
     more.value = typed;
     fails(why);
   }
@@ -111,7 +111,7 @@ test("what was typed goes along to another version by its name, from a field int
   // What the other has no place for is there and is said, and what was only begun is not taken along.
   const follows: Described = { name: "api#tell", params: [{ name: "follow", type: { list: "string" } }] };
   const lost = givenOn(follows, given(needs, { text: "hello" }).typed());
-  fails(lost, /^text is not something it takes/);
+  fails(lost, /^text isn’t something it takes/);
   assert.deepEqual(givenOn(needs, lost.typed()).read(), { text: "hello" });
   // A choice that is there no more is no choice of the other's, and is not taken for none.
   const picks = (...names: string[]): Described => ({ name: "api#tell", params: [{ name: "state", type: { enum: { name: "state", cases: names.map((name) => ({ name })) } } }] });

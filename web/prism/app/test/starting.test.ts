@@ -177,7 +177,7 @@ test("a reagent, its version and its function are chosen among those there are, 
   await set("More input", '{"headers": ["a", 1]}');
   assert.throws(read, refused(/^headers, number 2, has to be text/));
   await set("More input", '{"header": []}');
-  assert.throws(read, refused(/^header is not something it takes/));
+  assert.throws(read, refused(/^header isn’t something it takes/));
   await set("More input", '{"headers": ["a"]}');
   assert.deepEqual(read()?.input, { headers: ["a"], url: " https://a.example/ " });
   // Another version may take something else of the same function. What it does not take is there to be taken out.
@@ -185,7 +185,7 @@ test("a reagent, its version and its function are chosen among those there are, 
   assert.deepEqual([field("Function").value, labels()], ["api#fetch", ["Reagent", "Version", "Function", "address", "More input"]]);
   await set("address", "a.example");
   assert.deepEqual(JSON.parse(field("More input").value), { headers: ["a"], url: " https://a.example/ " });
-  assert.throws(read, refused(/^headers is not something it takes/));
+  assert.throws(read, refused(/^headers isn’t something it takes/));
   await set("More input", "{}");
   assert.deepEqual(read(), { entry: "r:local.http:1.0.0", function: "api#fetch", input: { address: "a.example" } });
 });
@@ -204,7 +204,7 @@ test("another version keeps the function and what was typed, and one that has ne
   assert.equal(field("Function").value, "api#fetch");
   assert.throws(read, refused(/^address is missing/));
   await set("address", "a.example");
-  assert.throws(read, refused(/^headers is not something it takes/));
+  assert.throws(read, refused(/^headers isn’t something it takes/));
   await set("address", "");
   await set("Version", "2.0.0");
   assert.deepEqual(read(), { ...is, input: { url: "https://b.example/", headers: ["a"] } });

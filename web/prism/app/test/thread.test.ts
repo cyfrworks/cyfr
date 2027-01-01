@@ -82,7 +82,7 @@ test("a reader that fell behind reads the thread anew, and one who lost their se
   for (const one of [SHARED, OWN]) {
     const again = new Thread(kernel.as, () => {}, one, ME);
     kernel.reading.get(one)?.end("refused");
-    assert.deepEqual([again.state.trouble, again.state.isOver], ["This thread cannot be read just now. Open it again in a moment.", undefined]);
+    assert.deepEqual([again.state.trouble, again.state.isOver], ["This thread can’t be read just now. Open it again in a moment.", undefined]);
   }
 });
 

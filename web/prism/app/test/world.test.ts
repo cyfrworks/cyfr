@@ -79,7 +79,7 @@ test("each item of a canvas is a landmark of its own form, a box or a scene one 
 
 test("a chart that is not drawn says why and lists its figures, in each world by the very rule and words of the board", async () => {
   const pie = (...values: (number | undefined)[]): Kinds["chart"] => ({ drawn_as: "pie", unit: "EUR", series: values.map((value, nth) => ({ key: `p${nth}`, label: ["Paid", "Refund"][nth] as string, values: value === undefined ? [] : [value] })) });
-  const NO_PIE = "These figures cannot be drawn as a pie.";
+  const NO_PIE = "These figures can’t be drawn as a pie.";
   const cases: [chart: Kinds["chart"], rows: string[][] | undefined, slices: number][] = [
     [pie(8, -3), [[NO_PIE], ["Paid", "8 EUR"], ["Refund", "-3 EUR"]], 0],
     [pie(0, 0), [[NO_PIE], ["Paid", "0 EUR"], ["Refund", "0 EUR"]], 0],
@@ -417,7 +417,7 @@ test("nothing a world says speaks of roles, or of another place to be: its bar, 
   assert.deepEqual([named.marks, named.bare, named.warn], ["Toggle, Toggle", "Toggle, Toggle", "Remind us, Toggle"]);
   const failed = await walked(NODES, { lens: "citadel", load: async () => Promise.reject(new Error("no WebGL2")) });
   await settle();
-  holds(wordsIn(failed.part("cv-world")), "what is said of a world that is not there");
+  holds(wordsIn(failed.part("cv-world")), "what is said of a world that isn’t there");
 });
 
 test("a message is read in its panel, and shown among the others from there; a scene is looked at on the board", async () => {
@@ -662,7 +662,7 @@ test("a screen with no 3D says so, with the way back to the board and to try aga
   await settle();
   const failed = part("cv-world-failed");
   assert.deepEqual([failed.hidden, failed.getAttribute("role")], [false, "alert"]);
-  assert.match(failed.textContent, /^3D cannot be drawn on this screen\. Everything here is in Studio too\./);
+  assert.match(failed.textContent, /^3D can’t be drawn on this screen\. Everything here is in Studio too\./);
   // What lies under it is reached by no key and no pointer.
   const ground = part("cv-world-ground");
   const isOut = () => [ground.inert, ground.getAttribute("tabindex"), part("cv-world-panel").hidden];

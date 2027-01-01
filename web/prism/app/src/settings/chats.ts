@@ -34,8 +34,8 @@ export function chats(ground: Ground, page: Page): void {
       const status = pill(reason && (state === "suspended" || reason === "token_unfit") ? SUSPENDED[reason] : STATES[state], state === "suspended" || reason === "token_unfit" ? "warn" : undefined);
       return row(called, el("div", { class: "setting-meta" }, status, details), state !== "revoked" && page.act("channel.revoke", { channel }, again));
     },
-    () => nothingYet("No chats yet", "Write to your Aqua from Telegram, Slack, Discord or WhatsApp, and it answers you there.", asks(ground, page, "Pair a chat", "pair_form", list)),
+    () => nothingYet("No chats yet", "Write to your Aqua from Telegram, Slack, Discord or WhatsApp, and it answers you there.", asks(ground, page, "Connect a chat", "pair_form", list)),
     ({ channel, label, platform }) => [channel, label ?? CHATS[platform]],
   );
-  page.actions(asks(ground, page, "Pair a chat", "pair_form", list)).add(part("Your chats", list.element));
+  page.actions(asks(ground, page, "Connect a chat", "pair_form", list)).add(part("Your chats", list.element));
 }

@@ -23,7 +23,7 @@ export const STOPPED = {
 export const isWithSession = (reason: string): boolean => reason === "session" || reason === "session_changed" || reason === "epoch_over";
 
 /** What a person is told of a thread that did not open: that alone says nothing of whether they may read it. */
-export const UNOPENED = "This thread cannot be read just now. Open it again in a moment.";
+export const UNOPENED = "This thread can’t be read just now. Open it again in a moment.";
 /** The same of one several sit in, where the home says that they sit there no more. */
 export const UNSEATED = "This thread is gone, or you are no longer in it. Someone who is can add you.";
 

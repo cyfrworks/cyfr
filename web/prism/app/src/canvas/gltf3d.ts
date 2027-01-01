@@ -154,7 +154,7 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
   const sources = await Promise.all(
     file.pictures.map(async (picture) => {
       const made = await decodes(picture).catch(() => undefined);
-      if (!made) missing.push(picture.media === "ktx2" ? "One of its compressed textures could not be read." : "One of its pictures could not be read.");
+      if (!made) missing.push(picture.media === "ktx2" ? "One of its compressed textures couldn’t be read." : "One of its pictures couldn’t be read.");
       return made;
     }),
   );
@@ -184,7 +184,7 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
     const shared = info ? textures[info.index] : undefined;
     if (!info || !shared) return null;
     if (!isLaid(info)) {
-      missing.push("One of its pictures is laid out in a way that is not drawn here.");
+      missing.push("One of its pictures is laid out in a way that isn’t drawn here.");
       return null;
     }
     const moved = (info.extensions as Extended | undefined)?.KHR_texture_transform;

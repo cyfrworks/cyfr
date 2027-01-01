@@ -153,8 +153,7 @@ test("each thing is done by the one operation it says, on that thing", async () 
 test("beside where its person is signed in stands what signing out ends, what it does not, and what removing a passkey does instead", async () => {
   const { page } = await shown();
   const texts = page.querySelectorAll("p").map((made) => made.textContent);
-  assert.ok(texts.includes("Signing out a browser closes this CYFR there. What already runs for you keeps running. A passkey on that computer can sign in again. To stop that, remove the passkey at accounts.example: that signs out every browser and device it let in."), texts.join("\n"));
-  assert.ok(texts.includes("Signing out somewhere else, or removing a device, needs your passkey. No passkey here? Do it in the CYFR app, or use your recovery code at accounts.example."), texts.join("\n"));
+  for (const said of ["Signing out a browser closes this CYFR there.", "What already runs for you keeps running. A passkey on that computer can sign in again. To stop that, remove the passkey at accounts.example: that signs out every browser and device it let in.", "Signing out somewhere else, or removing a device, needs your passkey.", "No passkey here? Do it in the CYFR app, or use your recovery code at accounts.example."]) assert.ok(texts.includes(said), texts.join("\n"));
   // Sign-ins that the home does not tell of are not shown as none.
   assert.equal((await shown({ "session.list": { ok: { listed: { more: false, devices: [] } } } })).status(), "Some of this couldn’t be read. Open this page again.");
 });
@@ -307,7 +306,7 @@ test("where its person is signed in is said to be old from when the line is cut 
 });
 
 test("a paired device is said to sign in again by itself where there is one, or where it is not known whether there is", async () => {
-  const stays = "A device signs in again by itself, so it can’t be signed out here. Remove it under Devices instead.";
+  const stays = "To sign a device out, remove it under Devices.";
   const says = async (listed: Json) => (await shown({ "session.list": listed })).page.querySelectorAll("p").some((made) => made.textContent === stays);
   const { sessions } = (HELD["session.list"] as Json).listed;
   const device = (state: string) => ({ at: 1, here_at: 1, device: "k1", name: "Laptop", state });
@@ -317,7 +316,7 @@ test("a paired device is said to sign in again by itself where there is one, or 
   // A sign-in that a paired device opened says which, and says that much of one whose name is not known.
   const opened = [{ ...sessions[0], device: "k1" }, { ...sessions[1], device: "k9" }];
   const { rows } = await shown({ "session.list": { ok: { listed: { more: false, sessions: opened, devices: [device("admitted")] } } } });
-  assert.deepEqual(rows().filter((made) => made.textContent.startsWith("Signed in ")).map((made) => made.querySelectorAll("p")[0]?.textContent), [`${signedIn(OPENED)} at https://home.example, opened by “Laptop”, this browser`, `${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000, opened by a device. It signs in again by itself. To stop it, remove it under Devices.`]);
+  assert.deepEqual(rows().filter((made) => made.textContent.startsWith("Signed in ")).map((made) => made.querySelectorAll("p")[0]?.textContent), [`${signedIn(OPENED)} at https://home.example, opened by “Laptop”, this browser`, `${signedIn(OPENED - 86_400_000)} at http://127.0.0.1:4000, opened by a device. It signs in again automatically. To stop it, remove it under Devices.`]);
 });
 
 test("of two devices of one name the page says which is this computer, and when each came and was last here", async () => {
@@ -355,9 +354,9 @@ test("a sign-in that a device opened is not offered to be signed out, and says w
   assert.deepEqual(
     rows().filter((made) => made.textContent.startsWith("Signed in ")).map((made) => [made.querySelectorAll("p")[0]?.textContent, made.querySelectorAll("button").map((key) => key.textContent)]),
     [
-      [`${at(0)}, opened by “Laptop”. It signs in again by itself. To stop it, remove it under Devices.`, []],
-      [`${at(1)}, opened by “Old laptop”. It signs in again by itself. To stop it, remove it under Devices.`, []],
-      [`${at(2)}, opened by a device. It signs in again by itself. To stop it, remove it under Devices.`, []],
+      [`${at(0)}, opened by “Laptop”. It signs in again automatically. To stop it, remove it under Devices.`, []],
+      [`${at(1)}, opened by “Old laptop”. It signs in again automatically. To stop it, remove it under Devices.`, []],
+      [`${at(2)}, opened by a device. It signs in again automatically. To stop it, remove it under Devices.`, []],
       [at(3), ["Sign out"]],
     ],
   );
@@ -367,7 +366,7 @@ test("a sign-in that a device opened is not offered to be signed out, and says w
 });
 
 test("a device that is let in while the page stands gets no key that signs it out there, nor one whose list could not be read", async () => {
-  const comes = ". It signs in again by itself. To stop it, remove it under Devices.";
+  const comes = ". It signs in again automatically. To stop it, remove it under Devices.";
   const signIns = (rows: FakeElement[]) => rows.filter((row) => row.textContent.startsWith("Signed in ")).map((row) => [row.querySelectorAll("p")[0]?.textContent, row.querySelectorAll("button").length]);
   const [mine, other] = (HELD["session.list"] as Json).listed.sessions;
   const session = { ...other, session: "s-new", device: "k-new" };
@@ -393,7 +392,7 @@ test("what a device calls itself ends no sentence of the page's", async () => {
   const says = (at: number) => rows()[at]?.querySelectorAll("p")[0];
   const nth = (name: string) => rows().findIndex(isOf(name));
   assert.equal(says(nth("Laptop”, "))?.textContent, `Code k1, called “Laptop”, now named ${said}, ${paired(1, 2)}`);
-  assert.equal(says(nth("Signed in "))?.textContent, `${signedIn(OPENED)} at https://home.example, opened by ${said}. It signs in again by itself. To stop it, remove it under Devices.`);
+  assert.equal(says(nth("Signed in "))?.textContent, `${signedIn(OPENED)} at https://home.example, opened by ${said}. It signs in again automatically. To stop it, remove it under Devices.`);
   // Its row goes on after it in the same sentence, before and after something was done with it.
   const removed = nth("Laptop'");
   assert.deepEqual([says(removed)?.querySelectorAll("strong")[0]?.textContent, says(removed)?.textContent], ["Code k2", `Code k2, called ${said}, suspended by a restore`]);
@@ -442,10 +441,10 @@ test("what was done is said, what was refused says why, and what waits for a sig
   const done = await shown();
   await done.press("Tablet", "Remove");
   assert.deepEqual(done.rows()[1]?.textContent, "Code k4, called “Tablet”: done.");
-  const refusal = { class: "conflict", reason: "gone", message: "That is not here any more.", stage: "handler" };
+  const refusal = { class: "conflict", reason: "gone", message: "That isn’t here any more.", stage: "handler" };
   const refused = await shown({ "pairing.remove": { refusal } });
   await refused.press("Tablet", "Remove");
-  assert.deepEqual([refused.status(), refused.rows()[1]?.querySelectorAll("button")[0]?.disabled], ["That is not here any more.", false]);
+  assert.deepEqual([refused.status(), refused.rows()[1]?.querySelectorAll("button")[0]?.disabled], ["That isn’t here any more.", false]);
   const signs = await shown({ "pairing.remove": { refusal: { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: CARD } } });
   await signs.press("Tablet", "Remove");
   assert.deepEqual([signs.status(), signs.page.open], ["", true]);

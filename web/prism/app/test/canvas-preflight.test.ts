@@ -38,12 +38,12 @@ test("a model file is one glTF 2.0 container whose lengths agree with it", () =>
   const read = inspected(square());
   assert.deepEqual([read.drawn, read.vertices, read.geometry_bytes, read.texture_bytes, read.max_texture_edge, read.tags], [4, 4, 4 * 12 + 6 * 2, 0, 0, undefined]);
   const whole = square();
-  assert.match(refusedBy(Uint8Array.from([...whole].with(0, 0x67).with(1, 0x67))), /not a glTF file/);
-  assert.match(refusedBy(glb({ asset: {} }, undefined, { version: 1 })), /not glTF 2\.0/);
-  assert.match(refusedBy(glb({ asset: {} }, undefined, { length: 9999 })), /length is not what it says/);
-  assert.match(refusedBy(whole.subarray(0, whole.length - 4)), /length is not what it says/);
+  assert.match(refusedBy(Uint8Array.from([...whole].with(0, 0x67).with(1, 0x67))), /isn’t a glTF file/);
+  assert.match(refusedBy(glb({ asset: {} }, undefined, { version: 1 })), /isn’t glTF 2\.0/);
+  assert.match(refusedBy(glb({ asset: {} }, undefined, { length: 9999 })), /length isn’t what it says/);
+  assert.match(refusedBy(whole.subarray(0, whole.length - 4)), /length isn’t what it says/);
   assert.match(refusedBy(glb({}, undefined, { text: "[".repeat(65) + "]".repeat(65) })), /nested too deep/);
-  assert.match(refusedBy(glb({}, undefined, { text: "{not json" })), /cannot be read/);
+  assert.match(refusedBy(glb({}, undefined, { text: "{not json" })), /can’t be read/);
   // A second binary part is one too many.
   const twice = Uint8Array.from([...whole, 4, 0, 0, 0, 0x42, 0x49, 0x4e, 0, 0, 0, 0, 0]);
   new DataView(twice.buffer).setUint32(8, twice.length, true);
@@ -56,8 +56,8 @@ test("the extensions there are number fourteen, and a file that requires another
   assert.deepEqual([...EXTENSIONS].sort(), ["KHR_materials_clearcoat", "KHR_materials_emissive_strength", "KHR_materials_ior", "KHR_materials_sheen", "KHR_materials_specular", "KHR_materials_transmission", "KHR_materials_unlit", "KHR_texture_basisu", "KHR_texture_transform", "VRM", "VRMC_materials_mtoon", "VRMC_node_constraint", "VRMC_springBone", "VRMC_vrm"]);
   for (const listed of EXTENSIONS) assert.equal(refusedBy(square((file) => (file.json.extensionsRequired = [listed]))), "", listed);
   // No name is taken for looking like one that is listed.
-  for (const other of ["KHR_materials_volume", "KHR_materials_", "VRMC_vrm_animation", "KHR_lights_punctual", "EXT_texture_webp", "vrm", "*"]) assert.match(refusedBy(square((file) => (file.json.extensionsRequired = [other]))), /which is not drawn here/, other);
-  for (const packed of ["KHR_draco_mesh_compression", "KHR_mesh_quantization", "EXT_meshopt_compression"]) assert.match(refusedBy(square((file) => (file.json.extensionsRequired = [packed]))), /packed geometry is not drawn here/, packed);
+  for (const other of ["KHR_materials_volume", "KHR_materials_", "VRMC_vrm_animation", "KHR_lights_punctual", "EXT_texture_webp", "vrm", "*"]) assert.match(refusedBy(square((file) => (file.json.extensionsRequired = [other]))), /which isn’t drawn here/, other);
+  for (const packed of ["KHR_draco_mesh_compression", "KHR_mesh_quantization", "EXT_meshopt_compression"]) assert.match(refusedBy(square((file) => (file.json.extensionsRequired = [packed]))), /packed geometry isn’t drawn here/, packed);
   // One that is only used, and is not listed, changes nothing: the file reads as core glTF.
   const used = inspected(square((file) => (file.json.extensionsUsed = ["KHR_materials_volume", "EXT_whatever"])));
   assert.deepEqual([used.drawn, used.vertices], [4, 4]);
@@ -79,19 +79,19 @@ test("every list lies inside its view and the file, every index names a point th
   assert.match(refusedBy(square((file) => (file.json.accessors[0].count = 2 ** 60))), /too large for any screen/);
   const far = new GlbFile();
   far.mesh(SQUARE.positions, [0, 1, 9]);
-  assert.match(refusedBy(far.done()), /refers to a point it does not contain/);
+  assert.match(refusedBy(far.done()), /refers to a point it doesn’t contain/);
   const nowhere = new GlbFile();
   nowhere.mesh([0, 0, 0, 1, 0, 0, Number.NaN, 1, 0], [0, 1, 2]);
   assert.match(refusedBy(nowhere.done()), /points has no finite position/);
   assert.match(refusedBy(square((file) => delete file.json.meshes[0].primitives[0].attributes.POSITION)), /has no positions/);
   // A sparse list is held to the same views.
-  assert.match(refusedBy(square((file) => (file.json.accessors[0].sparse = { count: 9, indices: { bufferView: 1, componentType: 5123 }, values: { bufferView: 0 } }))), /glTF does not have|reaches past/);
+  assert.match(refusedBy(square((file) => (file.json.accessors[0].sparse = { count: 9, indices: { bufferView: 1, componentType: 5123 }, values: { bufferView: 0 } }))), /glTF doesn’t have|reaches past/);
 });
 
 test("even unused accessors have finite floats and keep their sparse indices in order", () => {
   const unused = (value: number) => square((file) => { file.list(new Float32Array([value]), "SCALAR"); });
   assert.equal(refusedBy(unused(1.5)), "");
-  assert.match(refusedBy(unused(Infinity)), /number that is not finite/);
+  assert.match(refusedBy(unused(Infinity)), /number that isn’t finite/);
   const sparse = (indices: number[]) => square((file) => {
     const indexView = file.bytes(Uint8Array.from(indices));
     const valueView = file.bytes(Uint8Array.of(2, 3));
@@ -105,9 +105,9 @@ test("even unused accessors have finite floats and keep their sparse indices in 
 });
 
 test("the parts of a file are a tree, and its counts are the home's own", () => {
-  assert.match(refusedBy(square((file) => (file.json.nodes[0].children = [0]))), /not a tree/);
-  assert.match(refusedBy(square((file) => file.json.nodes.push({ children: [0] }, { children: [0] }))), /not a tree/);
-  assert.match(refusedBy(square((file) => file.json.nodes.push({ children: [2] }, { children: [1] }))), /not a tree/);
+  assert.match(refusedBy(square((file) => (file.json.nodes[0].children = [0]))), /aren’t a tree/);
+  assert.match(refusedBy(square((file) => file.json.nodes.push({ children: [0] }, { children: [0] }))), /aren’t a tree/);
+  assert.match(refusedBy(square((file) => file.json.nodes.push({ children: [2] }, { children: [1] }))), /aren’t a tree/);
   assert.match(refusedBy(square((file) => (file.json.nodes = Array.from({ length: 4097 }, () => ({}))))), /4,097 parts, and 4,096 is the most/);
   assert.match(refusedBy(square((file) => (file.json.materials = Array.from({ length: 257 }, () => ({}))))), /257 materials/);
   assert.match(refusedBy(square((file) => (file.json.skins = [{ joints: Array.from({ length: 257 }, () => 0) }]))), /257 joints in one skeleton/);
@@ -188,7 +188,7 @@ test("a shared index list is read once and must fit each primitive's positions",
   });
   assert.equal(inspected(shared(4)).drawn, 8);
   assert.equal(reads.mock.callCount(), SQUARE.indices.length);
-  assert.match(refusedBy(shared(3)), /refers to a point it does not contain/);
+  assert.match(refusedBy(shared(3)), /refers to a point it doesn’t contain/);
 });
 
 test("a mesh places its morphed points at each instance", () => {
@@ -213,7 +213,7 @@ test("a picture inside a file is sized from its own first bytes, charged, and sc
   assert.deepEqual([hand.pictures[0]?.shrink, hand.texture_bytes], [2, Math.ceil((2048 * 512 * 4 * 4) / 3)]);
   assert.match(refusedBy(pictured(4097, 16)), /larger than 4096 pixels an edge/);
   assert.match(refusedBy(pictured(4096, 4096), { ...DESK, asset_texture_bytes: 1024 }), /pictures take more memory/);
-  assert.match(refusedBy(square((file) => (file.json.images = [{ bufferView: file.bytes(Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8])) }]))), /a format that is not drawn here/);
+  assert.match(refusedBy(square((file) => (file.json.images = [{ bufferView: file.bytes(Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8])) }]))), /a format that isn’t drawn here/);
   const basis = inspected(square((file) => (file.json.images = [{ bufferView: file.bytes(ktx2({ width: 256, height: 256 })) }])));
   assert.deepEqual([basis.pictures[0]?.media, basis.texture_bytes], ["ktx2", 64 * 64 * 16]);
 });
@@ -225,11 +225,11 @@ test("a picture's header is read to its last byte and no further", () => {
   };
   const extended = "RIFF\x16\0\0\0WEBPVP8X\x0a\0\0\0\x10\0\0\0\xff\x07\0\0\0\0";
   assert.deepEqual(size(extended), ["webp", 2048, 1]);
-  assert.match(String(size(extended.slice(0, -1))), /a format that is not drawn here/);
+  assert.match(String(size(extended.slice(0, -1))), /a format that isn’t drawn here/);
   // One pixel, without loss: its size is in the first five bytes of its only chunk.
   const lossless = "RIFF\x11\0\0\0WEBPVP8L\x05\0\0\0\x2f\0\0\0\0";
   assert.deepEqual(size(lossless), ["webp", 1, 1]);
-  assert.match(String(size(lossless.replace("\x2f", "\x2e"))), /a format that is not drawn here/);
+  assert.match(String(size(lossless.replace("\x2f", "\x2e"))), /a format that isn’t drawn here/);
 });
 
 test("a list of none names no byte, whether or not the file holds any", () => {
@@ -268,29 +268,29 @@ test("a KTX2 texture is a flat picture in one of three encodings, each held to i
   // UASTC, plain: every level is its blocks times sixteen, packed and unpacked.
   const plain = readsKtx2(ktx2({ width: 64, height: 32, levels: 3 }));
   assert.deepEqual("ok" in plain && [plain.ok.encoding, plain.ok.blocks], ["uastc", [16 * 8, 8 * 4, 4 * 2]]);
-  assert.match(whyNot(ktx2({ packed: (blocks) => blocks * 16 - 16 })), /not the size its dimensions give/);
+  assert.match(whyNot(ktx2({ packed: (blocks) => blocks * 16 - 16 })), /aren’t the size its dimensions give/);
   // UASTC under Zstandard: what it unpacks to is fixed, whatever it weighs packed.
   const packed = readsKtx2(ktx2({ scheme: 2 }));
   assert.equal("ok" in packed && packed.ok.encoding, "uastc_zstd");
-  assert.match(whyNot(ktx2({ scheme: 2, unpacked: (blocks) => blocks * 16 + 1 })), /not the size its dimensions give/);
+  assert.match(whyNot(ktx2({ scheme: 2, unpacked: (blocks) => blocks * 16 + 1 })), /aren’t the size its dimensions give/);
   // ETC1S under BasisLZ: every level says 0, as KTX2 requires, and its global data is in the file.
   const basis = readsKtx2(ktx2({ scheme: 1, model: 163, levels: 2 }));
   assert.deepEqual("ok" in basis && [basis.ok.encoding, basis.ok.blocks], ["etc1s", [256, 64]]);
-  assert.match(whyNot(ktx2({ scheme: 1, model: 163, unpacked: (blocks) => blocks * 16 })), /not the size its dimensions give/);
+  assert.match(whyNot(ktx2({ scheme: 1, model: 163, unpacked: (blocks) => blocks * 16 })), /aren’t the size its dimensions give/);
   assert.match(whyNot(ktx2({ scheme: 1, model: 163, sgd: 0 })), /lacks the data to unpack it/);
   // Any other pairing is no encoding there is.
-  for (const [scheme, colour] of [[1, 166], [0, 163], [2, 163], [3, 166], [0, 1]] as const) assert.match(whyNot(ktx2({ scheme, model: colour })), /encoded in a way that is not drawn here/);
+  for (const [scheme, colour] of [[1, 166], [0, 163], [2, 163], [3, 166], [0, 1]] as const) assert.match(whyNot(ktx2({ scheme, model: colour })), /encoded in a way that isn’t drawn here/);
 });
 
 test("a KTX2 texture has edges of a multiple of four, at most thirteen levels and no more than its size can have, and lies inside its file", () => {
-  assert.match(whyNot(ktx2({ width: 66 })), /not multiples of four/);
+  assert.match(whyNot(ktx2({ width: 66 })), /aren’t multiples of four/);
   assert.match(whyNot(ktx2({ width: 8192, height: 8192 })), /larger than 4096 pixels/);
   assert.match(whyNot(ktx2({ width: 64, height: 64 }), 32), /larger than 32 pixels/);
   assert.match(whyNot(ktx2({ width: 64, height: 64, levels: 8 })), /more levels than its size can have/);
   assert.equal(whyNot(ktx2({ width: 4096, height: 4096, levels: 13, scheme: 2 })), "");
   assert.match(whyNot(ktx2({ width: 4096, height: 4096, levels: 14, scheme: 2 })), /more levels/);
-  assert.match(whyNot(ktx2({ vkFormat: 37 })), /format that is not drawn here/);
-  assert.match(whyNot(ktx2({ faces: 6 })), /not a flat picture/);
+  assert.match(whyNot(ktx2({ vkFormat: 37 })), /format that isn’t drawn here/);
+  assert.match(whyNot(ktx2({ faces: 6 })), /isn’t a flat picture/);
   assert.match(whyNot(ktx2().subarray(0, 200)), /reaches past the end/);
   assert.equal(whyNot(ktx2({ notes: { KTXorientation: "rd", KTXswizzle: "rgba", KTXwriter: "a test" } })), "");
   assert.match(whyNot(ktx2({ notes: { KTXorientation: "ru" } })), /upside down/);
@@ -318,7 +318,7 @@ test("face tags give a triangle its face and form, with `cyl` read as a cylinder
 test("face tags are whole or they are nothing: one list that does not hold, and no face of the file is read", () => {
   const faces = [{ k: "plane" }, { k: "cyl" }];
   const broken: [string, Uint8Array][] = [
-    ["runs that do not add up to the triangles", tagged(faces, [[1, 1]])],
+    ["runs that don’t add up to the triangles", tagged(faces, [[1, 1]])],
     ["runs that pass the triangles", tagged(faces, [[2, 1], [1, 2]])],
     ["a code past the list", tagged(faces, [[2, 3]])],
     ["a code past the list, facing away", tagged(faces, [[2, -3]])],
@@ -429,7 +429,7 @@ test("blocks are filled in order, a fill without a block empties, and only what 
   const refused = (voxels: object, budget = DESK) => (voxelGrid(voxels, budget) as { refused?: string }).refused ?? "";
   assert.match(refused({ ...hut, fills: Array.from({ length: 301 }, () => hut.fills[0]) }), /301 fills, and 300 is the most/);
   assert.match(refused({ ...hut, fills: [{ from: { x: 0, y: 0, z: 0 }, to: { x: 256, y: 0, z: 0 }, block: "plank" }] }), /more than 256 blocks along an edge/);
-  assert.match(refused({ ...hut, fills: [{ from: { x: 0, y: 0, z: 0 }, to: { x: 1, y: 1, z: 1 }, block: "stone" }] }), /a block it does not name: stone/);
+  assert.match(refused({ ...hut, fills: [{ from: { x: 0, y: 0, z: 0 }, to: { x: 1, y: 1, z: 1 }, block: "stone" }] }), /a block it doesn’t name: stone/);
   const solid = { ...hut, fills: [{ from: { x: 0, y: 0, z: 0 }, to: { x: 63, y: 63, z: 31 }, block: "plank" }] };
   assert.deepEqual([refused(solid), /131,072 blocks standing, and this screen draws 65,536/.test(refused(solid, HAND))], ["", true]);
 });
@@ -440,7 +440,7 @@ test("a scene is held to its sum, and what does not fit of it is a placeholder t
   const nodes = [of("a", { model: { asset: "bracket_r4" } }), of("b", { model: { asset: "bracket_r4" } }), of("gone", { model: { asset: "nowhere" } }), of("grid", { solid: { form: "sphere", size: { x: 1, y: 1, z: 1 }, again: { x: 200, y: 100, z: 1, step: { x: 1, y: 1, z: 1 } } } }), of("box", { solid: { form: "cuboid", size: { x: 1, y: 1, z: 1 } } })];
   const assetOf = (id: string | undefined) => (id === "bracket_r4" ? asset : undefined);
   const desk = preflightScene(nodes, assetOf, DESK, 16);
-  assert.deepEqual([desk.refused, [...desk.placeholders], desk.drawn, [...desk.blobs.keys()]], [undefined, [["gone", "Its model is not on this canvas."], ["grid", "It is copied 20,000 times, and this screen draws 10,000."]], 1_200_024, [BLOB]]);
+  assert.deepEqual([desk.refused, [...desk.placeholders], desk.drawn, [...desk.blobs.keys()]], [undefined, [["gone", "Its model isn’t on this canvas."], ["grid", "It is copied 20,000 times, and this screen draws 10,000."]], 1_200_024, [BLOB]]);
   // Two uses of an asset count twice against a scene's drawing budget.
   const hand = preflightScene(nodes, assetOf, HAND, 16);
   assert.deepEqual([...hand.placeholders.keys()], ["a", "b", "gone", "grid"]);
@@ -448,7 +448,7 @@ test("a scene is held to its sum, and what does not fit of it is a placeholder t
   assert.match(sum.refused ?? "", /at most 299,999 triangles or 599,999 points or line indices per scene/);
   assert.match(preflightScene(Array.from({ length: 9 }, (_, nth) => of(`l${nth}`, { light: { form: "point" } })), () => undefined, DESK, 16).refused ?? "", /more than 8 lights/);
   assert.match(preflightScene(Array.from({ length: 1001 }, (_, nth) => of(`n${nth}`, { camera: {} })), () => undefined, DESK, 16).refused ?? "", /1,001 parts, and 1,000 is the most/);
-  assert.match(preflightScene([of("m", { model: { recipe: { made_with: "sculta", source: "box(1)" } } })], () => undefined, DESK, 16).placeholders.get("m") ?? "", /not been made yet/);
+  assert.match(preflightScene([of("m", { model: { recipe: { made_with: "sculta", source: "box(1)" } } })], () => undefined, DESK, 16).placeholders.get("m") ?? "", /hasn’t been made yet/);
 });
 
 test("one ledger counts what is on the graphics card, and what would pass it releases the scenes looked at longest ago", () => {
@@ -484,29 +484,29 @@ test("the budgets are the home's bounds on a desk and less in a hand, and a scre
 
 test("a description is held to the form glTF 2.0 gives it before anything is read as one", () => {
   const broken: [string, RegExp, (file: GlbFile) => void][] = [
-    ["a description of another version", /not glTF 2\.0/, (file) => (file.json.asset.version = "1.0")],
-    ["no version at all", /not structured|not glTF 2\.0/, (file) => delete file.json.asset],
+    ["a description of another version", /isn’t glTF 2\.0/, (file) => (file.json.asset.version = "1.0")],
+    ["no version at all", /isn’t structured|isn’t glTF 2\.0/, (file) => delete file.json.asset],
     ["a binary part shorter than it says", /shorter than it says/, (file) => void Object.defineProperty(file.json.buffers[0], "byteLength", { get: () => 4096, set() {}, enumerable: true })],
     ["a view of another buffer", /outside the file/, (file) => (file.json.bufferViews[0].buffer = 1)],
-    ["a stride that is none", /not structured/, (file) => (file.json.bufferViews[0].byteStride = 6)],
-    ["data of a kind there is none of", /type glTF does not have/, (file) => (file.json.accessors[0].componentType = 5130)],
-    ["an accessor that is no object", /not structured/, (file) => file.json.accessors.push("POSITION")],
-    ["points that are not three numbers each", /form glTF does not have/, (file) => (file.json.accessors[0].type = "VEC2")],
-    ["an order of points in floats", /form glTF does not have/, (file) => (file.json.accessors[1].componentType = 5126)],
+    ["a stride that is none", /isn’t structured/, (file) => (file.json.bufferViews[0].byteStride = 6)],
+    ["data of a kind there is none of", /type glTF doesn’t have/, (file) => (file.json.accessors[0].componentType = 5130)],
+    ["an accessor that is no object", /isn’t structured/, (file) => file.json.accessors.push("POSITION")],
+    ["points that aren’t three numbers each", /form glTF doesn’t have/, (file) => (file.json.accessors[0].type = "VEC2")],
+    ["an order of points in floats", /form glTF doesn’t have/, (file) => (file.json.accessors[1].componentType = 5126)],
     ["an attribute of another length than the points", /attributes of different lengths/, (file) => (file.json.meshes[0].primitives[0].attributes.NORMAL = file.list(new Float32Array(9), "VEC3"))],
-    ["a material the file does not hold", /a material it does not contain/, (file) => (file.json.meshes[0].primitives[0].material = 2)],
-    ["a texture a material names and the file lacks", /a texture it does not contain/, (file) => (file.json.materials = [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }])],
-    ["a texture an extension names and the file lacks", /a texture it does not contain/, (file) => (file.json.materials = [{ extensions: { KHR_materials_clearcoat: { clearcoatTexture: { index: 3 } } } }])],
-    ["a colour of three numbers", /not structured/, (file) => (file.json.materials = [{ pbrMetallicRoughness: { baseColorFactor: [1, 1, 1] } }])],
+    ["a material the file doesn’t hold", /a material it doesn’t contain/, (file) => (file.json.meshes[0].primitives[0].material = 2)],
+    ["a texture a material names and the file lacks", /a texture it doesn’t contain/, (file) => (file.json.materials = [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }])],
+    ["a texture an extension names and the file lacks", /a texture it doesn’t contain/, (file) => (file.json.materials = [{ extensions: { KHR_materials_clearcoat: { clearcoatTexture: { index: 3 } } } }])],
+    ["a colour of three numbers", /isn’t structured/, (file) => (file.json.materials = [{ pbrMetallicRoughness: { baseColorFactor: [1, 1, 1] } }])],
     ["a roughness past one", /a number outside/, (file) => (file.json.materials = [{ pbrMetallicRoughness: { roughnessFactor: 7 } }])],
-    ["an alpha mode there is none of", /not structured/, (file) => (file.json.materials = [{ alphaMode: "GLASS" }])],
-    ["a picture a texture names and the file lacks", /a picture it does not contain/, (file) => (file.json.textures = [{ source: 4 }])],
-    ["a compressed picture a texture names and the file lacks", /a picture it does not contain/, (file) => (file.json.textures = [{ extensions: { KHR_texture_basisu: { source: 4 } } }])],
-    ["a part a part names and the file lacks", /a part it does not contain/, (file) => (file.json.nodes[0].children = [9])],
-    ["a mesh a part names and the file lacks", /a mesh it does not contain/, (file) => (file.json.nodes[0].mesh = 9)],
-    ["a turn of three numbers", /not structured/, (file) => (file.json.nodes[0].rotation = [0, 0, 1])],
-    ["a joint that is no part", /a part it does not contain/, (file) => (file.json.skins = [{ joints: [0, 7] }])],
-    ["a skeleton with no joints", /not structured/, (file) => (file.json.skins = [{ joints: [] }])],
+    ["an alpha mode there is none of", /isn’t structured/, (file) => (file.json.materials = [{ alphaMode: "GLASS" }])],
+    ["a picture a texture names and the file lacks", /a picture it doesn’t contain/, (file) => (file.json.textures = [{ source: 4 }])],
+    ["a compressed picture a texture names and the file lacks", /a picture it doesn’t contain/, (file) => (file.json.textures = [{ extensions: { KHR_texture_basisu: { source: 4 } } }])],
+    ["a part a part names and the file lacks", /a part it doesn’t contain/, (file) => (file.json.nodes[0].children = [9])],
+    ["a mesh a part names and the file lacks", /a mesh it doesn’t contain/, (file) => (file.json.nodes[0].mesh = 9)],
+    ["a turn of three numbers", /isn’t structured/, (file) => (file.json.nodes[0].rotation = [0, 0, 1])],
+    ["a joint that is no part", /a part it doesn’t contain/, (file) => (file.json.skins = [{ joints: [0, 7] }])],
+    ["a skeleton with no joints", /isn’t structured/, (file) => (file.json.skins = [{ joints: [] }])],
     ["a skeleton with fewer rests than joints", /fewer rest poses than joints/, (file) => (file.json.skins = [{ joints: [0, 0], inverseBindMatrices: file.list(new Float32Array(16), "MAT4") }])],
     ["a movement whose course the file lacks", /the sampler of an animation/, (file) => (file.json.animations = [{ channels: [{ sampler: 2, target: { node: 0, path: "translation" } }], samplers: [{ input: file.list(new Float32Array([0, 1]), "SCALAR"), output: file.list(new Float32Array(6), "VEC3") }] }])],
     ["a movement with no courses", /moves nothing/, (file) => (file.json.animations = [{ channels: [{ sampler: 0, target: { node: 0, path: "translation" } }] }])],
@@ -521,19 +521,19 @@ test("a description is held to the form glTF 2.0 gives it before anything is rea
       file.json.skins = [{ joints: [0] }];
       file.json.nodes.push({ skin: 0 });
     }],
-    ["a toon material's shade of two numbers", /not structured/, (file) => (file.json.materials = [{ extensions: { VRMC_materials_mtoon: { shadeColorFactor: [1, 1] } } }])],
-    ["a toon material's texture the file lacks", /a texture it does not contain/, (file) => (file.json.materials = [{ extensions: { VRMC_materials_mtoon: { shadeMultiplyTexture: { index: 4 } } } }])],
-    ["a toon material's outline of no kind there is", /not structured/, (file) => (file.json.materials = [{ extensions: { VRMC_materials_mtoon: { outlineWidthMode: "glow" } } }])],
-    ["an older avatar's spring on a part the file lacks", /a part it does not contain/, (file) => (file.json.extensions = { VRM: { secondaryAnimation: { boneGroups: [{ bones: [0, 9] }] } } })],
+    ["a toon material's shade of two numbers", /isn’t structured/, (file) => (file.json.materials = [{ extensions: { VRMC_materials_mtoon: { shadeColorFactor: [1, 1] } } }])],
+    ["a toon material's texture the file lacks", /a texture it doesn’t contain/, (file) => (file.json.materials = [{ extensions: { VRMC_materials_mtoon: { shadeMultiplyTexture: { index: 4 } } } }])],
+    ["a toon material's outline of no kind there is", /isn’t structured/, (file) => (file.json.materials = [{ extensions: { VRMC_materials_mtoon: { outlineWidthMode: "glow" } } }])],
+    ["an older avatar's spring on a part the file lacks", /a part it doesn’t contain/, (file) => (file.json.extensions = { VRM: { secondaryAnimation: { boneGroups: [{ bones: [0, 9] }] } } })],
     ["an older avatar with more springs than are drawn", /257 springs/, (file) => (file.json.extensions = { VRM: { secondaryAnimation: { boneGroups: Array.from({ length: 257 }, () => ({ bones: [0] })) } } })],
     ["an older avatar with more colliders than are drawn", /257 colliders/, (file) => (file.json.extensions = { VRM: { secondaryAnimation: { colliderGroups: [{ node: 0, colliders: Array.from({ length: 257 }, () => ({})) }] } } })],
-    ["a movement of a part the file lacks", /a part it does not contain/, (file) => (file.json.animations = [{ channels: [{ sampler: 0, target: { node: 5, path: "translation" } }], samplers: [{ input: file.list(new Float32Array([0, 1]), "SCALAR"), output: file.list(new Float32Array(6), "VEC3") }] }])],
-    ["a movement of something that does not move", /cannot animate/, (file) => (file.json.animations = [{ channels: [{ sampler: 0, target: { node: 0, path: "colour" } }], samplers: [{ input: file.list(new Float32Array([0, 1]), "SCALAR"), output: file.list(new Float32Array(6), "VEC3") }] }])],
+    ["a movement of a part the file lacks", /a part it doesn’t contain/, (file) => (file.json.animations = [{ channels: [{ sampler: 0, target: { node: 5, path: "translation" } }], samplers: [{ input: file.list(new Float32Array([0, 1]), "SCALAR"), output: file.list(new Float32Array(6), "VEC3") }] }])],
+    ["a movement of something that doesn’t move", /can’t animate/, (file) => (file.json.animations = [{ channels: [{ sampler: 0, target: { node: 0, path: "colour" } }], samplers: [{ input: file.list(new Float32Array([0, 1]), "SCALAR"), output: file.list(new Float32Array(6), "VEC3") }] }])],
     ["a movement with more times than places", /different number of times and values/, (file) => (file.json.animations = [{ channels: [{ sampler: 0, target: { node: 0, path: "translation" } }], samplers: [{ input: file.list(new Float32Array([0, 1, 2]), "SCALAR"), output: file.list(new Float32Array(6), "VEC3") }] }])],
-    ["a turn that moves by three numbers", /form glTF does not have/, (file) => (file.json.animations = [{ channels: [{ sampler: 0, target: { node: 0, path: "rotation" } }], samplers: [{ input: file.list(new Float32Array([0, 1]), "SCALAR"), output: file.list(new Float32Array(6), "VEC3") }] }])],
-    ["a scene of a part the file lacks", /a part it does not contain/, (file) => (file.json.scenes[0].nodes = [3])],
-    ["an avatar's bone that is no part", /a part it does not contain/, (file) => (file.json.extensions = { VRMC_vrm: { humanoid: { humanBones: { hips: { node: 12 } } } } })],
-    ["a spring's joint that is no part", /a part it does not contain/, (file) => (file.json.extensions = { VRMC_springBone: { springs: [{ joints: [{ node: 12 }] }] } })],
+    ["a turn that moves by three numbers", /form glTF doesn’t have/, (file) => (file.json.animations = [{ channels: [{ sampler: 0, target: { node: 0, path: "rotation" } }], samplers: [{ input: file.list(new Float32Array([0, 1]), "SCALAR"), output: file.list(new Float32Array(6), "VEC3") }] }])],
+    ["a scene of a part the file lacks", /a part it doesn’t contain/, (file) => (file.json.scenes[0].nodes = [3])],
+    ["an avatar's bone that is no part", /a part it doesn’t contain/, (file) => (file.json.extensions = { VRMC_vrm: { humanoid: { humanBones: { hips: { node: 12 } } } } })],
+    ["a spring's joint that is no part", /a part it doesn’t contain/, (file) => (file.json.extensions = { VRMC_springBone: { springs: [{ joints: [{ node: 12 }] }] } })],
   ];
   for (const [what, says, change] of broken) assert.match(refusedBy(square(change)), says, what);
   // A joint a mesh hangs on is one its skeleton has.
@@ -542,12 +542,12 @@ test("a description is held to the form glTF 2.0 gives it before anything is rea
     file.json.nodes[0].skin = 0;
     Object.assign(file.json.meshes[0].primitives[0].attributes, { JOINTS_0: file.list(Uint8Array.from([0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), "VEC4"), WEIGHTS_0: file.list(new Float32Array(16), "VEC4") });
   });
-  assert.match(refusedBy(hung), /a joint its skeleton does not have/);
+  assert.match(refusedBy(hung), /a joint its skeleton doesn’t have/);
   // Each part of the container begins and ends on a fourth byte.
   const odd = square();
   const view = new DataView(odd.buffer);
   view.setUint32(12, view.getUint32(12, true) - 1, true);
-  assert.match(refusedBy(odd), /not aligned to four bytes/);
+  assert.match(refusedBy(odd), /aren’t aligned to four bytes/);
 });
 
 test("what a model is charged for its shape is each list its file holds, once, and for every part the shapes that part morphs to", () => {
@@ -604,7 +604,7 @@ test("a scene's sum counts its shapes and the pictures of its materials, before 
   assert.match(crowded.refused ?? "", /shapes take more memory than this screen gives one scene/);
   // A picture the canvas does not hold here is said, and the scene is drawn without it.
   const lone = preflightScene([boxes[0] as never], () => "This canvas has more than 64 files.", DESK, 16);
-  assert.deepEqual([lone.refused, lone.textures.size, lone.notes], [undefined, 0, ["A material's picture is not drawn: This canvas has more than 64 files."]]);
+  assert.deepEqual([lone.refused, lone.textures.size, lone.notes], [undefined, 0, ["A material's picture isn’t drawn: This canvas has more than 64 files."]]);
 });
 
 test("the ledger gives back what was taken for something that was never made, and holds less when the screen does", () => {

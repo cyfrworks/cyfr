@@ -463,10 +463,10 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   // The form fills in where in a request it goes, as the hosts are typed.
   hosts.dispatch("input");
   send(dialog);
-  home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: { class: "unavailable", reason: "teller_down", message: "Your CYFR cannot keep secrets right now.", stage: "handler" } });
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: { class: "unavailable", reason: "teller_down", message: "Your CYFR can’t keep secrets right now.", stage: "handler" } });
   await settle();
   assert.equal(dialog.open, true);
-  assert.equal(dialog.querySelectorAll("p").at(-1)?.textContent, "Your CYFR cannot keep secrets right now.");
+  assert.equal(dialog.querySelectorAll("p").at(-1)?.textContent, "Your CYFR can’t keep secrets right now.");
 
   // With no bot stored there is no chat to pair: it says what is missing, and asks the home for nothing.
   void forms.pair();
@@ -497,8 +497,8 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
 
   forms.done({ op: "channel.pair", args: {}, idem: "k" }, { ok: { unpaired: { channel: "std_1", code: "PAIR-4729", expires_at: 1 } } });
   assert.deepEqual(dialog.querySelectorAll("p")[0]?.children, ["PAIR-4729"]);
-  forms.done(undefined, { refusal: { class: "forbidden", reason: "signature_invalid", message: "That signature is not for this card.", stage: "handler" } });
-  assert.deepEqual(dialog.querySelectorAll("h2")[0]?.textContent, "That was not done");
+  forms.done(undefined, { refusal: { class: "forbidden", reason: "signature_invalid", message: "That signature isn’t for this card.", stage: "handler" } });
+  assert.deepEqual(dialog.querySelectorAll("h2")[0]?.textContent, "That wasn’t done");
   assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close"]);
 
   // What gives nothing to pass on is said as its answer calls it, under what its card was called. Erasing that has begun is not said to be done.
@@ -523,7 +523,7 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   assert.deepEqual(home.sent.slice(calls).map(({ op }) => op), ["vault.list"]);
   home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: { entries: { entries: [], more: false } } });
   await settle();
-  assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, "Pair a chat");
+  assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, "Connect a chat");
   assert.equal(home.sent.length, calls + 1);
   // One that the home did already gives its answer once: it was done, and its person starts anew for what it said.
   forms.done({ op: "channel.create", args: { label: "Backup script" }, idem: "k" }, { refusal: { class: "conflict", reason: "already_answered", message: "This was done already.", stage: "handler" } });
@@ -721,7 +721,7 @@ test("what became of a change elsewhere is said as one thing, with nothing besid
   }
   // Anything else that was refused is said as not done, with why.
   forms.done(asked, { refusal: { class: "rate_limited", reason: "too_many", message: "Wait a moment.", stage: "room" } });
-  assert.deepEqual(dialog.querySelectorAll("h2, p").slice(0, 2).map((made) => made.textContent), ["That was not done", "Wait a moment."]);
+  assert.deepEqual(dialog.querySelectorAll("h2, p").slice(0, 2).map((made) => made.textContent), ["That wasn’t done", "Wait a moment."]);
 });
 
 test("a form sends nothing before the kernel's line says who is signed in, and is closed all the same", async () => {
@@ -784,7 +784,7 @@ test("an invitation's link is shown once with what limits it, is copied by a key
   clipboard.refuses = true;
   button("Copy").click();
   await settle();
-  assert.deepEqual([clipboard.copied, says().at(-1)], [[link], "This browser did not allow the copy. Select it and copy it."]);
+  assert.deepEqual([clipboard.copied, says().at(-1)], [[link], "This browser didn’t allow the copy. Select it and copy it."]);
   // What was copied is said of the link it was pressed for: an invitation that is shown by the time it is done is told nothing of it.
   let done = () => {};
   [clipboard.refuses, clipboard.holds] = [false, new Promise<void>((resolve) => void (done = resolve))];
@@ -844,12 +844,12 @@ test("each field of a credential says what it holds it to, and what it means to 
 test("each kind of credential is asked for what it is made of, and stored as that kind", async () => {
   const { key, intake } = await teller();
   const goes = ["Hosts it may be sent to", "Paths, one on each line", "Methods", "Sent as, with {} for the secret"];
-  const shown = ["Provider (optional)", "Entries may read it, once you allow that on a card"];
+  const shown = ["Provider (optional)", "Reagents and programs can read it, once you allow that on a card"];
   const nowhere = { destination: undefined, placement: undefined };
   type Form = ReturnType<typeof forms_>;
   const secret = ({ field }: Form) => void (field("Secret").value = SECRET);
   const cases: [kind: string, asks: string[], fill: (form: Form) => void, document: Json, says: Json][] = [
-    ["api_key", ["Secret", ...goes, ...shown], (form) => (secret(form), (form.field("Provider").value = " openai.com "), void ((form.field("Entries") as Json).checked = true)), { value: SECRET }, { provider: "openai.com", disclosable: true }],
+    ["api_key", ["Secret", ...goes, ...shown], (form) => (secret(form), (form.field("Provider").value = " openai.com "), void ((form.field("Reagents and programs") as Json).checked = true)), { value: SECRET }, { provider: "openai.com", disclosable: true }],
     ["chat", ["Secret", ...goes], (form) => (secret(form), void (form.field("Sent as").value = "/bot{}")), { value: SECRET }, { placement: "/bot{}" }],
     ["signing", ["Secret"], secret, { value: SECRET }, nowhere],
     ["registry", ["Secret", ...goes, "It is a publishing key"], secret, { value: SECRET }, { destination: { ...typed.destination, methods: ["GET", "HEAD"], paths: [] } }],
@@ -888,7 +888,7 @@ test("each kind of credential is asked for what it is made of, and stored as tha
     for (const other of ["bundle", "api_key"]) {
       form.choose(other);
       form.field("Provider").value = "left over";
-      if (form.field("Entries")) (form.field("Entries") as Json).checked = true;
+      if (form.field("Reagents and programs")) (form.field("Reagents and programs") as Json).checked = true;
     }
     form.choose(kind);
     assert.deepEqual(form.labels(), ["Name", "Kind", ...asks], kind);
@@ -959,7 +959,7 @@ test("what a credential holds is replaced in a form that says all else of it, an
   // Nor is one opened on what cannot be read.
   void form.forms.secret(undefined, ENTRY);
   await form.answer({ ok: { entries: { entries: [], more: false } } });
-  assert.deepEqual([form.dialog.querySelectorAll("h2")[0]?.textContent, form.dialog.querySelectorAll("input").length], ["That cannot be replaced", 0]);
+  assert.deepEqual([form.dialog.querySelectorAll("h2")[0]?.textContent, form.dialog.querySelectorAll("input").length], ["That can’t be replaced", 0]);
   // Another form was opened while it was read: it is not opened over that one.
   const late = form.forms.secret(undefined, ENTRY);
   void form.forms.invite();
@@ -1097,10 +1097,10 @@ test("the form says what becomes of each kind, and of a key as its person marks 
   const says = () => dialog.querySelectorAll("p")[1]?.textContent ?? "";
   const kept = "CYFR sends it only to the hosts you name. Nobody can read it back.";
   assert.equal(says(), kept);
-  const seen = field("Entries") as Json;
+  const seen = field("Reagents and programs") as Json;
   seen.checked = true;
-  field("Entries").dispatch("change");
-  assert.equal(says(), "CYFR sends it only to the hosts you name. An entry you allow on a card can see it, and send it anywhere that entry may reach.");
+  field("Reagents and programs").dispatch("change");
+  assert.equal(says(), "CYFR sends it only to the hosts you name. Reagents and programs you allow on a card can read it, and send it anywhere they can connect to.");
   assert.equal((choose("chat"), says()), kept);
   // The tick is made from the methods, whoever wrote them: taken out of them by hand, it is gone.
   choose("registry");
@@ -1117,7 +1117,7 @@ test("the form says what becomes of each kind, and of a key as its person marks 
   // A registry's says where the tick for a publishing key is.
   assert.equal((choose("registry"), says()), "CYFR sends it only to the registry you name. Nobody can read it back. For a publishing key, tick the box below.");
   for (const [kind, said] of [
-    ["bundle", "An entry you allow on a card can see it, and send it anywhere that entry may reach. CYFR sends it nowhere itself."],
+    ["bundle", "Reagents and programs you allow on a card can read it, and send it anywhere they can connect to. CYFR sends it nowhere itself."],
     ["signing", "sends it nowhere"],
     ["oauth", "CYFR uses that sign-in only at the hosts you name."],
     ["oauth_client", "Everyone in this CYFR connects their accounts at this provider with it."],
@@ -1210,7 +1210,7 @@ test("a card that this tab could not keep is the end of what was typed for it, a
   await answer({ ok: { intake } });
   await until(() => ops().at(-1) === "vault.put");
   await answer({ refusal: confirm });
-  assert.ok(said()?.includes("could not keep what your CYFR asks you to sign"));
+  assert.ok(said()?.includes("couldn’t keep what your CYFR asks you to sign"));
   assert.deepEqual([dialog.open, field("Name").value, field("Secret").value, field("Secret", 1).value], [true, "Pair", "", ""]);
 });
 
@@ -1240,7 +1240,7 @@ test("an account is connected at a provider this CYFR has a client at: signed fo
   assert.deepEqual(left, [url]);
   // No page but one over HTTPS is gone to.
   forms.done(asked, { ok: { authorizing: { entry, url: "javascript:alert(1)", expires_at: 1 } } });
-  assert.deepEqual([dialog.querySelectorAll("h2")[0]?.textContent, dialog.querySelectorAll("button").map((made) => made.textContent)], ["That was not done", ["Close"]]);
+  assert.deepEqual([dialog.querySelectorAll("h2")[0]?.textContent, dialog.querySelectorAll("button").map((made) => made.textContent)], ["That wasn’t done", ["Close"]]);
 
   // With no client anywhere there is nothing to connect to, and nothing is asked.
   void forms.secret();
@@ -1377,7 +1377,7 @@ test("what the share form says is read once more as it is sent: what is gone or 
   assert.match((await sends({ ...named, ...threadsOf(sits(1, { title: "Plans", others: [OTHER_PERSON, fixtureId("usr", 8)], seated: 3 })) })) ?? "", /was renamed/);
   assert.equal(field("Which thread").value, LENT_IN);
   // What cannot be read again is not sent on a guess, and is sent once it is as it was looked at.
-  assert.match((await sends({ "shared_thread.list": undefined })) ?? "", /could not be read again\. Nothing was sent\./);
+  assert.match((await sends({ "shared_thread.list": undefined })) ?? "", /couldn’t be read again\. Nothing was sent\./);
   assert.equal(shared(), 0);
   await sends({ ...named, ...threadsOf(sits(1, { title: "Plans", others: [OTHER_PERSON, fixtureId("usr", 8)], seated: 3 })) });
   assert.equal(shared(), 1);
@@ -1395,7 +1395,7 @@ test("a group is chosen as it is called, for everybody who sits there: who they 
   field("With").dispatch("change");
   field("Which thread").value = LENT_IN;
   assert.match(field("Which thread").elements[1]?.textContent ?? "", /and 1 more$/);
-  assert.match(dialog.textContent, /see its name, kind and hosts, and that it is yours\. They never see the secret\./);
+  assert.match(dialog.textContent, /see its name, kind and hosts, also after you change them, and that it is yours\. They never see the secret\./);
   assert.match(dialog.textContent, /Everyone in that thread can use it, named here or not, and so can anyone who joins later\./);
   // The fourth of them is another by now. The thread is called as it was, and is what is asked for.
   submit();
@@ -1407,7 +1407,7 @@ test("a group is chosen as it is called, for everybody who sits there: who they 
 test("the share form says what is missing where there is nothing to choose, and what could not be read", async () => {
   const { forms, dialog, home, field, labels } = forms_();
   const none = { entries: { entries: [], more: false } };
-  for (const [more, says] of [[{ "vault.list": none }, /^Share a credentialYou have nothing to share yet\./], [{ "shared_thread.everyone": undefined }, /^Share a credentialWhat you have and who is here could not be read\./]] as const) {
+  for (const [more, says] of [[{ "vault.list": none }, /^Share a credentialYou have nothing to share yet\./], [{ "shared_thread.everyone": undefined }, /^Share a credentialWhat you have and who is here couldn’t be read\./]] as const) {
     void forms.share();
     await opensShare(home, more);
     assert.match(dialog.textContent, says);
@@ -1499,7 +1499,7 @@ test("a secret that cannot be sealed is said so, and may be tried again", async 
   const off = toBase64Url(new Uint8Array(65).fill(4));
   home.say({ t: "ret", id: home.sent.at(-1)?.id, ok: { intake: { home: HOME, athanor: ATHANOR, kid: "k1", public_key: off } } });
   await until(() => dialog.querySelectorAll("p").at(-1)?.textContent !== "");
-  assert.equal(dialog.querySelectorAll("p").at(-1)?.textContent, "That could not be done here. Nothing was sent.");
+  assert.equal(dialog.querySelectorAll("p").at(-1)?.textContent, "That couldn’t be done here. Nothing was sent.");
   assert.deepEqual([button("Continue").disabled, dialog.open, ops()], [false, true, ["vault.intake"]]);
   submit();
   assert.deepEqual(ops(), ["vault.intake", "vault.intake"]);

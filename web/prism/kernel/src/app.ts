@@ -204,7 +204,7 @@ export class Bridge {
     return outcome;
   }
 
-  /** What an answer says of the shared threads its person sits in: one they were taken out of, or that is not in their list once all of it was read, is given out nothing of. */
+  /** What an answer says of the shared threads its person sits in: one they were taken out of, or that isn’t in their list once all of it was read, is given out nothing of. */
   #seats(op: string, { thread, after }: Record<string, unknown>, ok: unknown): void {
     if (op === "shared_thread.remove") return this.#on.assets.ended(String(thread));
     const page = isObject(ok) && ok.threads;
@@ -244,7 +244,7 @@ export class Bridge {
       case "open_link":
         return (await new Promise<boolean>((done) => called.addEventListener("abort", bar.link(message.arg, done)))) ? { ok: { opened: {} } } : cancelled;
       case "copy": {
-        // How much there is stands before it: what is past the box it is shown in is not copied unseen.
+        // How much there is stands before it: what is past the box it is shown in isn’t copied unseen.
         const lines = message.arg.split(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/).length;
         const long = lines > 1 ? `${lines} lines` : message.arg.length > 120 ? `${message.arg.length} characters` : "";
         const box = el("q", {}, message.arg);

@@ -91,7 +91,7 @@ export class Outline {
     const line = { node: view.node, made: view.made, within: true as const };
     const read = open?.of === listOf(view, blob) ? open : undefined;
     // Being read, not read and read as none are three things, and each is said.
-    if (read?.failed) return [{ ...line, key: `${view.node}/!`, depth, says: "Its parts could not be read. Choose this to try again.", again: asset }];
+    if (read?.failed) return [{ ...line, key: `${view.node}/!`, depth, says: "Its parts couldn’t be read. Choose this to try again.", again: asset }];
     if (!read?.parts) return [{ ...line, key: `${view.node}/…`, depth, says: "Reading its parts…" }];
     if (read.parts.length === 0) return [{ ...line, key: `${view.node}/0`, depth, says: "It has no parts." }];
     return read.parts.flatMap(({ node_index, part_name }) => [

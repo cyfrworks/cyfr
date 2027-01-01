@@ -74,12 +74,12 @@ const WHAT: Record<string, string> = {
 export const whyNot = (what: string): string => WHAT[what] ?? `its ${what.replaceAll(/[._]/g, " ")} was changed in the meantime`;
 
 const why = (error: unknown, otherwise: string): string => (error instanceof Refused ? error.message : otherwise);
-const AWAY = "Your CYFR cannot be reached. Nothing was changed.";
-const UNFOLLOWED = "This canvas is not connected right now. Nothing was changed.";
-const CHANGED = "This canvas changed in the meantime, and your change was not made. Make it again.";
-const LEFT = "That was not undone: it was changed or used since.";
-const LEFT_PART = "Some of that was not undone: it was changed or used since.";
-const UNANSWERED = "Your CYFR did not say whether your change was made. Check whether it is there.";
+const AWAY = "Your CYFR can’t be reached. Nothing was changed.";
+const UNFOLLOWED = "This canvas isn’t connected right now. Nothing was changed.";
+const CHANGED = "This canvas changed in the meantime, and your change wasn’t made. Make it again.";
+const LEFT = "That wasn’t undone: it was changed or used since.";
+const LEFT_PART = "Some of that wasn’t undone: it was changed or used since.";
+const UNANSWERED = "Your CYFR didn’t say whether your change was made. Check whether it is there.";
 
 /** A day as a form writes one: a year, a month and a day there is. */
 function isDay(words: string): boolean {
@@ -380,7 +380,7 @@ export class CanvasStore {
         });
         // The reading may have ended in the moment its page was merged: no further page of it is asked for.
         if (answer === undefined || reading !== this.#reading) return;
-        if (answer === "none") return this.#fault("Your CYFR’s answer could not be read as a canvas.");
+        if (answer === "none") return this.#fault("Your CYFR’s answer couldn’t be read as a canvas.");
         if (answer === "empty") return this.#fault("Your CYFR sent a page with nothing in it. Open the canvas again.");
         if (answer.next === undefined) break;
         after = answer.next;
@@ -392,7 +392,7 @@ export class CanvasStore {
       this.#say(quiet());
     } catch (error) {
       if (reading !== this.#reading) return;
-      this.#over(why(error, "This canvas could not be read. Open it again."));
+      this.#over(why(error, "This canvas couldn’t be read. Open it again."));
     }
   }
 
@@ -423,7 +423,7 @@ export class CanvasStore {
           if (reading !== this.#reading) return;
           // What is no change to a canvas is not taken, and nothing after it could be laid on what it left out.
           const change = readChange(item);
-          if (!change) return this.#fault("A change to this canvas could not be read. Read it again.");
+          if (!change) return this.#fault("A change to this canvas couldn’t be read. Read it again.");
           if ("reread" in change) return this.open();
           const { revision, nodes, gone, assets, by } = change.batch;
           if (this.#isMine(by.person) && !isPress(change.batch)) this.#did(revision);
@@ -556,7 +556,7 @@ export class CanvasStore {
       if (node !== undefined && !added && (made === undefined || made !== (seen.get(node) ?? made))) {
         this.#held.delete(node);
         this.#moved(node);
-        unkept = `Your change was not kept: ${whyNot(made === undefined ? "gone" : "kind")}.`;
+        unkept = `Your change wasn’t kept: ${whyNot(made === undefined ? "gone" : "kind")}.`;
         this.#noticed({ node, says: unkept });
         continue;
       }
@@ -589,7 +589,7 @@ export class CanvasStore {
   /** Removes `nodes`, those that are locked apart. What goes with another of them is not named: a batch that names what is gone by then is done by no home. */
   remove(nodes: readonly NodeId[]): void {
     const free = nodes.filter((node) => this.#nodes.get(node)?.locked !== true);
-    if (free.length === 0) return nodes.slice(0, 1).forEach((node) => this.#noticed({ node, says: "It is locked, and was not removed." }));
+    if (free.length === 0) return nodes.slice(0, 1).forEach((node) => this.#noticed({ node, says: "It is locked, and wasn’t removed." }));
     const named = new Map<NodeId, Set<NodeId>>();
     for (const node of free) {
       if (!this.#nodes.has(node) || [...named.values()].some((goes) => goes.has(node))) continue;
@@ -603,7 +603,7 @@ export class CanvasStore {
   /** Takes what is queued for a node out of the batch that waits. */
   #unqueue(node: NodeId): void {
     if (!this.#next?.nodes.delete(node)) return;
-    const says = `Your change was not kept: ${whyNot(this.#nodes.has(node) ? "kind" : "gone")}.`;
+    const says = `Your change wasn’t kept: ${whyNot(this.#nodes.has(node) ? "kind" : "gone")}.`;
     for (const { nodes, ends } of this.#next.waiting) if (nodes.includes(node)) ends(says);
     this.#next.ops = this.#next.ops.filter((op) => target(op) !== node);
     if (this.#next.ops.length === 0) {
@@ -684,7 +684,7 @@ export class CanvasStore {
       if (reading !== this.#reading) return;
       // What is too long ago is so for good. After anything else it can be asked again.
       if (error instanceof Refused && error.refusal.reason === "history_gone") over();
-      this.#noticed({ says: why(error, "That could not be undone.") });
+      this.#noticed({ says: why(error, "That couldn’t be undone.") });
     } finally {
       if (this.#flying === batch) {
         this.#flying = undefined;
@@ -733,17 +733,17 @@ export class CanvasStore {
       } else if ("changed" in answer) {
         const { revision, newer, more } = answer.changed;
         withdraw(CHANGED, newer);
-        for (const { node, what, by } of newer) this.#noticed({ node, by, says: `Your change was not kept: ${whyNot(what)}.` });
-        if (more > 0) this.#noticed({ says: `${more} more of your changes were not kept.` });
+        for (const { node, what, by } of newer) this.#noticed({ node, by, says: `Your change wasn’t kept: ${whyNot(what)}.` });
+        if (more > 0) this.#noticed({ says: `${more} more of your changes weren’t kept.` });
         if (more > 0 || this.revision < revision) await this.#again(reading, [...new Set([...batch.nodes.keys(), ...newer.map(({ node }: Newer) => node)])]);
       } else {
-        const says = "Your change was not made.";
+        const says = "Your change wasn’t made.";
         withdraw(says);
         this.#noticed({ says });
       }
     } catch (error) {
       if (reading !== this.#reading) return;
-      const says = why(error, "Your change could not be made.");
+      const says = why(error, "Your change couldn’t be made.");
       withdraw(says);
       this.#noticed({ says });
     } finally {
@@ -797,7 +797,7 @@ export class CanvasStore {
       return "changed";
     } catch (error) {
       if (reading !== this.#reading) return "over";
-      this.#noticed({ node, says: why(error, "That could not be said.") });
+      this.#noticed({ node, says: why(error, "That couldn’t be said.") });
       return "refused";
     }
   }
@@ -877,7 +877,7 @@ export class CanvasStore {
       if (field && (fits(field, value) || empty(value))) continue;
       // What its person typed here, into this question, stays for them to mend. Anything else is no answer to it.
       if (field && takes(field, value)) {
-        misformed.push(`${labelOf(field)} is not a ${field.asks === "date" ? "date" : "number"}`);
+        misformed.push(`${labelOf(field)} isn’t a ${field.asks === "date" ? "date" : "number"}`);
         continue;
       }
       held.unsent.push({ label: held.labels.get(key) ?? key, says: saidOf(value, held.choices.get(key)) });

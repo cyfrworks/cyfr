@@ -27,7 +27,7 @@ export function published(page: Page, then: () => unknown): HTMLElement {
   const { kernel } = page.ground;
   const shown = el("div", {}, el("p", { class: "loading", role: "status" }, "Reading registries…"));
   const read = async (isAsked = false): Promise<void> => {
-    const answer = await page[isAsked ? "does" : "reads"](() => kernel.call("registry.inspect", {}), "Your registries could not be read.");
+    const answer = await page[isAsked ? "does" : "reads"](() => kernel.call("registry.inspect", {}), "Your registries couldn’t be read.");
     if (!answer) return shown.replaceChildren(button("Try again", () => read(true)));
     const { registries, defaults } = answer.registries;
     const known = [...new Set([...registries.map(({ address }) => address), ...defaults.registries])];

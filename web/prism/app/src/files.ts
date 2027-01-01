@@ -146,7 +146,7 @@ function folder(ground: Ground, at: string, puts?: Puts): View {
     page.feedback("Not every file was put here: see below.");
     return asked;
   };
-  const fails = (file: Placed, error: unknown) => waits(file, `${file.isPart ? "Only a part of it was put here." : "It was not put here."} ${why(error, "")}`.trim(), "Try again");
+  const fails = (file: Placed, error: unknown) => waits(file, `${file.isPart ? "Only a part of it was put here." : "It wasn’t put here."} ${why(error, "")}`.trim(), "Try again");
   /** Asks whether `file` is to take the place of another, which is there: it is replaced once its person was shown it, and then that very one. */
   const asks = async (file: Placed): Promise<void> => {
     let asked: HTMLElement | undefined;
@@ -158,7 +158,7 @@ function folder(ground: Ground, at: string, puts?: Puts): View {
     };
     const now = await stood(file.path, anew, (size) => `There’s already one here, ${bytes(size)}, and it wasn’t replaced. If you replace it, it’s gone right away, before yours is fully here.`);
     file.seen = now?.revision ?? 0;
-    asked = now?.now ? waits(file, now.now.says, now.now.send ?? "Replace it", ...now.now.shown) : waits(file, "The one that was here is gone, and this one was not put here.", "Put it here");
+    asked = now?.now ? waits(file, now.now.says, now.now.send ?? "Replace it", ...now.now.shown) : waits(file, "The one that was here is gone, and this one wasn’t put here.", "Put it here");
   };
   /** Puts `files` here, each whatever became of the one before. */
   const place = async (...files: Placed[]): Promise<void> => {

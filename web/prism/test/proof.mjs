@@ -121,8 +121,8 @@ async function slice() {
 
   // ── a chat, paired with a bot's own credential ─────────────
   await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
-  await page.call(APP, click, "button", "Pair a chat");
-  await page.waitFor(KERNEL, "the pairing form", says, FORM, "Pair a chat");
+  await page.call(APP, click, "button", "Connect a chat");
+  await page.waitFor(KERNEL, "the pairing form", says, FORM, "Connect a chat");
   assert.equal(await page.call(KERNEL, () => [document.querySelector("dialog.form").firstElementChild.className, document.querySelector("dialog.form .whose").textContent].join(": ")), `whose: ${home.origin} @me (…a11ce001)`, "a form stands under the kernel's own line");
   await page.call(KERNEL, send, GUARD_MS);
   await page.waitFor(KERNEL, "what is missing", () => document.querySelector("dialog.form .status").textContent === "Telegram needs a Chat bot token for api.telegram.org. Add what is missing under Settings → Credentials first.");
@@ -133,11 +133,11 @@ async function slice() {
   await store("chat", "Telegram bot", TOKEN, "api.telegram.org");
   assert.deepEqual(home.opened.map(({ fields, binding }) => [fields.value, binding.kind]), [[SECRET, "api_key"], [TOKEN, "chat"]]);
   await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
-  await page.call(APP, click, "button", "Pair a chat");
-  await page.waitFor(KERNEL, "the pairing form", says, FORM, "Pair a chat");
+  await page.call(APP, click, "button", "Connect a chat");
+  await page.waitFor(KERNEL, "the pairing form", says, FORM, "Connect a chat");
   assert.deepEqual(await page.call(KERNEL, () => [...document.querySelectorAll("dialog.form option")].map((option) => option.textContent)), ["Telegram", "Slack", "Discord", "WhatsApp", "A script or app of your own", "Telegram bot"]);
   await page.call(KERNEL, send, GUARD_MS);
-  await answer("Pair a chat", "Sign");
+  await answer("Connect a chat", "Sign");
   await sign();
   await page.waitFor(KERNEL, "the pairing code", says, FORM, "Send this code to your bot");
   assert.equal(await page.call(KERNEL, () => document.querySelector("dialog.form p").textContent), "PAIR-4729");
@@ -169,8 +169,8 @@ async function slice() {
 
   // ── no form over a card ────────────────────────────────────
   await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
-  await page.call(APP, click, "button", "Pair a chat");
-  await page.waitFor(KERNEL, "the pairing form", says, FORM, "Pair a chat");
+  await page.call(APP, click, "button", "Connect a chat");
+  await page.waitFor(KERNEL, "the pairing form", says, FORM, "Connect a chat");
   const waits = home.raise({ kind: "line", title: "Send a request?", verdicts: ["deny", "allow_once", "allow_always"] });
   await page.waitFor(KERNEL, "a card over the form", says, CARD, "Send a request?");
   const onTop = () => {
@@ -183,7 +183,7 @@ async function slice() {
   assert.equal(await page.call(KERNEL, onTop), true, "the card is over the form, and the form's buttons take no click");
   await page.call(APP, click, "button", "Add a credential");
   await sleep(150);
-  assert.equal(await page.call(KERNEL, says, FORM, "Pair a chat"), true, "the application opens no other form while a card waits");
+  assert.equal(await page.call(KERNEL, says, FORM, "Connect a chat"), true, "the application opens no other form while a card waits");
   await page.call(KERNEL, () => document.querySelector("dialog.form").close());
   await page.call(APP, click, "button", "Add a credential");
   await sleep(150);
@@ -255,7 +255,7 @@ async function slice() {
   await page.waitFor(KERNEL, "the card moved", (was) => globalThis.resized && JSON.stringify(document.querySelector("dialog.system").getBoundingClientRect()) !== was, before);
   await page.call(KERNEL, click, "dialog.system button", "Allow once");
   await sleep(100);
-  assert.equal(await page.call(KERNEL, says, CARD, "Send your OpenAI key?"), true, "a click on a card that just moved is not taken");
+  assert.equal(await page.call(KERNEL, says, CARD, "Send your OpenAI key?"), true, "a click on a card that just moved isn’t taken");
   await answer("Send your OpenAI key?", "Allow once");
   await page.waitFor(KERNEL, "the card answered", () => !document.querySelector("dialog.system").open);
   await page.resize(1280, 900);
@@ -325,7 +325,7 @@ async function slice() {
       await raises();
     }
   };
-  await returns(() => mouse("mouseReleased"), "a press as the window gets the focus back is not taken");
+  await returns(() => mouse("mouseReleased"), "a press as the window gets the focus back isn’t taken");
   step("a card whose window lost the focus and has it back takes no approving press until it has stood again");
 
   await returns(async () => {
@@ -379,7 +379,7 @@ async function slice() {
   await sleep(GUARD_MS + 50);
   // Nothing approves it before its end was before its person.
   await page.call(KERNEL, click, "dialog.system button", "Allow once");
-  assert.equal(await Promise.race([long, sleep(150).then(() => "nothing")]), "nothing", "it was not read");
+  assert.equal(await Promise.race([long, sleep(150).then(() => "nothing")]), "nothing", "it wasn’t read");
   await page.call(KERNEL, () => {
     const dialog = document.querySelector("dialog.system");
     dialog.scrollTop = dialog.scrollHeight;
@@ -444,7 +444,7 @@ async function slice() {
   });
   assert.equal(isMoved, true, "the answers moved");
   await sleep(100);
-  assert.equal(await page.call(KERNEL, says, CARD, "Send it in time?"), true, "a press as they moved is not taken");
+  assert.equal(await page.call(KERNEL, says, CARD, "Send it in time?"), true, "a press as they moved isn’t taken");
   // Set aside, it is counted in the bar, and so is another: nothing beside the count and nothing of the page beneath moves as that counts down.
   const other = home.raise({ kind: "line", title: "And this one?", verdicts: ["deny", "allow_once"], deadline: Date.now() + 900_000 });
   await sleep(GUARD_MS + 50);

@@ -33,7 +33,7 @@ export const CHATS: Record<string, [name: string, stored: string, beside?: [arg:
 /** What a credential may be, and the methods it is sent with unless its person says others: none for what CYFR sends nowhere. An account is none that is typed: its person signs in at its provider. */
 const KINDS: Record<Credential["kind"] | "oauth", [label: string, methods?: string]> = {
   api_key: ["API key", "POST"],
-  bundle: ["Bundle of secrets for entries"],
+  bundle: ["Bundle of secrets"],
   chat: ["Chat bot token", "POST"],
   signing: ["Signing secret"],
   registry: ["Registry login", "GET, HEAD"],
@@ -50,7 +50,7 @@ const NO_ADDRESS = "This CYFR has no address a script or chat app can reach. Run
 function becomes(of: keyof typeof KINDS, seen: boolean, at: string | undefined | null): string {
   switch (of) {
     case "bundle":
-      return "An entry you allow on a card can see it, and send it anywhere that entry may reach. CYFR sends it nowhere itself.";
+      return "Reagents and programs you allow on a card can read it, and send it anywhere they can connect to. CYFR sends it nowhere itself.";
     case "signing":
       return "CYFR checks signatures with it and sends it nowhere. Nobody can read it back.";
     case "oauth":
@@ -61,7 +61,7 @@ function becomes(of: keyof typeof KINDS, seen: boolean, at: string | undefined |
       return `Everyone in this CYFR connects their accounts at this provider with it. Only an administrator can add one.${at === undefined ? ` ${NO_WAY_BACK}` : at === null ? "" : ` Give the provider this address to send people back to: ${at}/auth/oauth/callback`}`;
     default:
       return seen
-        ? "CYFR sends it only to the hosts you name. An entry you allow on a card can see it, and send it anywhere that entry may reach."
+        ? "CYFR sends it only to the hosts you name. Reagents and programs you allow on a card can read it, and send it anywhere they can connect to."
         : "CYFR sends it only to the hosts you name. Nobody can read it back.";
   }
 }
@@ -300,7 +300,7 @@ export class Forms extends FormDialog {
       // Another form or a card came meanwhile, or the session ended: this one is opened over neither, nor after it.
       if (called?.aborted || this.asked() || this.open !== before) return { state: "closed" };
       const said = "ok" in answer && isObject(answer.ok) && isObject(answer.ok.entry) ? answer.ok.entry.entry : undefined;
-      if (!isObject(said)) return this.ask("That cannot be replaced", ("refusal" in answer ? answer.refusal : unreadable()).message, [], undefined, { called });
+      if (!isObject(said)) return this.ask("That can’t be replaced", ("refusal" in answer ? answer.refusal : unreadable()).message, [], undefined, { called });
       held = said as Held;
     }
     this.#host.alone();
@@ -385,7 +385,7 @@ export class Forms extends FormDialog {
       this.status.textContent = "";
       says();
       const fields: Record<typeof of, () => HTMLElement[]> = {
-        api_key: () => [field("Secret", secret), ...goes(), whose(), el("label", { class: "check" }, seen, el("span", {}, "Entries may read it, once you allow that on a card"))],
+        api_key: () => [field("Secret", secret), ...goes(), whose(), el("label", { class: "check" }, seen, el("span", {}, "Reagents and programs can read it, once you allow that on a card"))],
         bundle: () => [more, whose()],
         chat: () => [field("Secret", secret), ...goes()],
         signing: () => [field("Secret", secret)],
@@ -498,7 +498,7 @@ export class Forms extends FormDialog {
     const providers = await readList(this.home, "vault.providers", "providers", "provider");
     if (this.open !== form || !wanted()) return;
     at.replaceChildren(...(providers ?? []).map(({ provider }) => el("option", { value: String(provider) }, String(provider))));
-    if (!providers?.length) this.status.textContent = providers ? NO_PROVIDER : "The providers could not be read. Close this and try again.";
+    if (!providers?.length) this.status.textContent = providers ? NO_PROVIDER : "The providers couldn’t be read. Close this and try again.";
   }
 
   /** The host of the one registry its person or this home uses that is under the host of its accounts, as an account service's own is: what that service makes keys for. */
@@ -551,7 +551,7 @@ export class Forms extends FormDialog {
     let held = await this.#shareable();
     // Another form or a card came meanwhile, or the session ended: this one is opened over neither, nor after it.
     if (called?.aborted || this.asked() || this.open !== before) return { state: "closed" };
-    if (!held) return this.ask(SHARE, "What you have and who is here could not be read. Close this and try again.", [], undefined, { called });
+    if (!held) return this.ask(SHARE, "What you have and who is here couldn’t be read. Close this and try again.", [], undefined, { called });
     const narrowed = ({ wide }: Shareable) => wide.map(([, words]) => el("li", {}, words));
     if (held.what.length === 0) return this.ask(SHARE, held.wide.length > 0 ? `Nothing you have can be shared as it is. ${NARROW}` : NOTHING, held.wide.length > 0 ? [el("ul", {}, ...narrowed(held))] : [], undefined, { called });
     const [what, person, thread] = [among(held.what), among(held.person), among(held.thread)];
@@ -574,7 +574,7 @@ export class Forms extends FormDialog {
     const missing = (message: string): Outcome => ({ refusal: refused("invalid_argument", "missing", message) });
     return this.ask(
       SHARE,
-      "They can use it, and see its name, kind and hosts, and that it is yours. They never see the secret. You can end the share at any time.",
+      "They can use it, and see its name, kind and hosts, also after you change them, and that it is yours. They never see the secret. You can end the share at any time.",
       [field("What", what), field("With", audience), who, wide],
       async (live) => {
         const of = audience.value;
@@ -584,7 +584,7 @@ export class Forms extends FormDialog {
         const words = ({ what: whats, person, thread }: Shareable) => [whats.find(([one]) => one === what.value)?.[1], to && (of === "person" ? person : thread).find(([one]) => one === to.value)?.[1]];
         const [was, now] = [words(held as Shareable), await this.#shareable()];
         if (!live()) return missing("Nothing was sent.");
-        if (!now) return missing("What you have and who is here could not be read again. Nothing was sent. Try again.");
+        if (!now) return missing("What you have and who is here couldn’t be read again. Nothing was sent. Try again.");
         const is = words(now);
         held = now;
         shows(now);
@@ -619,7 +619,7 @@ export class Forms extends FormDialog {
     platform.addEventListener("change", chosen);
     chosen();
     return this.ask(
-      "Pair a chat",
+      "Connect a chat",
       "Anyone who sends the code to your bot, or has your script’s token, can talk to your Aqua as you.",
       [field("Chat app", platform), needs],
       async (live) => {
@@ -762,7 +762,7 @@ export class Forms extends FormDialog {
     }
     const ends = Number.isSafeInteger(given.expires_at) ? (given.expires_at as number) : undefined;
     const until = ends === undefined ? "for ten minutes" : `until ${new Date(ends).toLocaleTimeString(undefined, { timeStyle: "short" })}`;
-    const closes = this.guard.button("Call it off", () => {
+    const closes = this.guard.button("Cancel", () => {
       closes.disabled = true;
       void this.callsOff(op, args, whose).then((came) => void (came && "refusal" in came && (closes.disabled = false)));
     }, {}, "guard");
@@ -792,7 +792,7 @@ export class Forms extends FormDialog {
     const came = await this.does(op, { ...args, open: false }, () => this.open === form);
     if (this.open !== form) return undefined;
     if ("refusal" in came) return void (this.status.textContent = came.refusal.message), came;
-    void this.ask("Called off", `${whose === undefined ? "What was allowed for a new computer of yours is taken back." : `What administrators allowed for a new computer of ${whose} is taken back.`} One that already asked still waits.`, []);
+    void this.ask("Cancelled", `${whose === undefined ? "What was allowed for a new computer of yours is taken back." : `What administrators allowed for a new computer of ${whose} is taken back.`} One that already asked still waits.`, []);
     return came;
   }
 
@@ -812,7 +812,7 @@ export class Forms extends FormDialog {
     let came: Outcome | undefined;
     const send = async (live: () => boolean) => (came = await this.does("door.expect", { account: whom.value, open: true }, live));
     const asked = this.ask("Let someone add a new computer", `${THEIR_LINK} ${LETS_NOBODY_IN}`, [field("Whose", whom)], send, { sends: "Get a link" });
-    if (!people) this.status.textContent = "The people here could not be read. Open this page again.";
+    if (!people) this.status.textContent = "The people here couldn’t be read. Open this page again.";
     const { state } = await asked;
     if (state === "done" && came) this.done({ op: "door.expect", args: { account: whom.value, open: true }, idem: "" }, came, undefined, known.find(([account]) => account === whom.value)?.[1]);
   }

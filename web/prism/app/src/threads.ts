@@ -25,7 +25,7 @@ export const dayIn = (thread: string): number => Math.floor(givenAt(thread) / DA
 export const dateOf = (of: number): string => new Date(of * DAY_MS).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" });
 /** Whether it is known who answers in the thread that is open: it is, it is being asked, or it could not be found out, and why. */
 export type Answers = "known" | "asked" | { unknown: string };
-const NONE_OF_THEIRS: Answers = { unknown: "This thread is not one of yours." };
+const NONE_OF_THEIRS: Answers = { unknown: "This thread isn’t one of yours." };
 /** How a thread stands, as its home last said. What was not said of it is left out. */
 export interface Stands {
   /** One of the person's own, as the home lists it. */
@@ -357,7 +357,7 @@ export class Threads {
       if (now) this.#says(thread, own(now), asked);
     } catch (error) {
       if (looking !== this.#looking || isKnown) return;
-      this.#answers = { unknown: why(error, "Your threads could not be read.") };
+      this.#answers = { unknown: why(error, "Your threads couldn’t be read.") };
     }
     this.#changed();
   }
@@ -492,7 +492,7 @@ export class Threads {
       if (!this.#archived) [this.#isWhole, this.#isNew] = [this.#next === undefined, this.#own.length === 0];
       // The list may say it of the open one, or be the newer: one that is waited for, or could not be read, is looked for from here.
       if (this.#answers !== "known") void this.look();
-    }, "Your own threads could not be read.", () => this.#readOwn(on));
+    }, "Your own threads couldn’t be read.", () => this.#readOwn(on));
   }
 
   #readShared(): Promise<void> {
@@ -503,14 +503,14 @@ export class Threads {
         this.#over.delete(id);
       }
       [this.#sits, this.#sitsOf] = [[...sits.keys()], asked];
-    }, "The threads you share could not be read.", () => this.#readShared());
+    }, "The threads you share couldn’t be read.", () => this.#readShared());
   }
 
   #readUnread(): Promise<void> {
     return this.#part("unread", this.#allUnread(), (unread) => {
       this.#unread = new Map(unread.map((news) => [news.thread, news]));
       for (const thread of this.#unread.keys()) this.#tell(thread);
-    }, "What is unread could not be read.", () => this.#readUnread());
+    }, "What is unread couldn’t be read.", () => this.#readUnread());
   }
 
   async #allUnread(): Promise<Unread[]> {
@@ -841,14 +841,14 @@ export class Threads {
         return open(created.thread, true);
       } catch (error) {
         // Of what was taken away since, as this computer was let in no more, nothing is said.
-        if (emptied === was) trouble.textContent = why(error, "That thread could not be started.");
+        if (emptied === was) trouble.textContent = why(error, "That thread couldn’t be started.");
       } finally {
         begin.disabled = false;
       }
     });
     begin.classList.add("primary");
     const folded = floating(el("details", { class: "form new-thread" },
-      el("summary", { title: "Begin a thread" }, symbol("plus"), "Begin a thread"),
+      el("summary", { title: "New thread" }, symbol("plus"), "New thread"),
       el("div", { class: "form-panel", tabindex: "-1" }, el("label", {}, el("span", {}, "Thread type"), kind), titleField, crewField, oneField, severalField, trouble, begin),
     ));
     offersPeople(this.#ground, others, folded);

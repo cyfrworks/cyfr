@@ -477,7 +477,7 @@ test("a call that is handed back while its page is open is said there in place: 
   on.home("live", { refused: server });
   await on.turns();
   assert.deepEqual([on.heading(), typed.isConnected, line(on.body)], ["Automation", true, undefined]);
-  assert.ok(on.body.textContent.includes("Your change was not made. It is kept at the top of Settings, Tool servers."));
+  assert.ok(on.body.textContent.includes("Your change wasn’t made. It is kept at the top of Settings, Tool servers."));
   await on.press("Settings");
   await on.press("Tool servers");
   assert.deepEqual([line(on.body), on.body.textContent.includes("It is kept at the top of")], [SAID.replace("Pushes", "search"), false]);
@@ -550,7 +550,7 @@ test("nothing is drawn as anybody's until the home says who its person is: that 
   delete answers["athanor.get"];
   await press("Try again", main);
   assert.deepEqual([asked("athanor.get").length, heading(), inert().includes(true)], [3, "Today", false]);
-  assert.doesNotMatch(main.textContent, /No athanor\.get|did not say who you are/);
+  assert.doesNotMatch(main.textContent, /No athanor\.get|didn’t say who you are/);
 });
 
 test("the workspace opens once, when it is known who is there: names that come after change no page and lose nothing typed", async () => {
@@ -627,7 +627,7 @@ test("whoever has said nothing here yet is welcomed, a guest to which CYFR and b
       // Nothing failed where no key is there yet: what they wrote is kept, and who gives their Aqua a key is said, and where.
       const kept = "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model.";
       assert.equal(turn.textContent.replace(way, ""), lent
-        ? `Your Aqua could not answer. ${LENT} Then ask again.`
+        ? `Your Aqua couldn’t answer. ${LENT} Then ask again.`
         : runs
           ? `${kept} Add one from the model’s provider, then ask again.`
           : `${kept} Add your own key, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.`);
@@ -645,7 +645,7 @@ test("whoever has said nothing here yet writes to one who is there by a press, i
     return { at, here: at.body.classed("here")[0] as Page };
   };
   const many = await first(7, { "shared_thread.pair": { paired: { thread } } });
-  assert.deepEqual([many.here.classed("people-here")[0]?.children.map((row) => (row as Page).textContent), many.here.classed("quiet")[0]?.textContent], [["@p1Message", "@p2Message", "@p3Message", "@p4Message", "@p5Message"], "And 2 more, under “Begin a thread”."]);
+  assert.deepEqual([many.here.classed("people-here")[0]?.children.map((row) => (row as Page).textContent), many.here.classed("quiet")[0]?.textContent], [["@p1Message", "@p2Message", "@p3Message", "@p4Message", "@p5Message"], "And 2 more, under “New thread”."]);
   assert.equal(many.here.button("Message").getAttribute("aria-label"), "Message @p1");
   many.here.button("Message").click();
   await settle();
@@ -711,7 +711,7 @@ test("whoever has said nothing here yet, and has set up what their Aqua thinks w
     [[model(["api.openai.com"])], [], { base_url: "https://models.studio.test" }, undefined, NEEDS],
     [[{ ...model(["api.openai.com"]), state: "suspended" }], [], undefined, undefined, NEEDS],
     [[], [{ share: fixtureId("shr", 1), name: "Studio", kind: "api_key", hosts: ["*.openai.com"], owner: OTHER_PERSON }], undefined, undefined, READY],
-    [[], [], undefined, { program: { name: "codex" } }, "Your Aqua thinks with your program codex. Write below."],
+    [[], [], undefined, { program: { name: "codex" } }, "Your Aqua uses your program codex. Write below."],
   ] as const) {
     const vault = { more: false, entries: [] as readonly Json[] };
     const at = await opened(1200, {
@@ -1070,7 +1070,7 @@ test("where it could not be found out who answers that is said, and asked again 
     // It is among those of nobody here.
     given["thread.list"] = rows();
     await press("Try again", composer());
-    assert.deepEqual([await sends(), waits()], [0, REFUSED.replace("No thread.list.", "This thread is not one of yours.")]);
+    assert.deepEqual([await sends(), waits()], [0, REFUSED.replace("No thread.list.", "This thread isn’t one of yours.")]);
     given["thread.list"] = rows(row(now));
     await press("Try again", composer());
     assert.deepEqual([words().value, waits(), told()], ["What do you think?", "", says]);
@@ -1420,18 +1420,18 @@ test("a message that is on its way for longer than a moment says so, on the page
     const { type, aside, stands, unsent, open } = composer(at);
     await open("Garden");
     aside(true);
-    type("cannot send");
+    type("can’t send");
     await at.press("Send");
     // A home in reach answers within a moment, and what was sent stands in the thread: until then nothing says that it waits.
     assert.deepEqual([stands(), unsent()], [["", false], []]);
     t.mock.timers.tick(1_000);
-    assert.deepEqual(unsent(), ["On its way:For your Aqua alone: cannot send"]);
+    assert.deepEqual(unsent(), ["On its way:For your Aqua alone: can’t send"]);
     await open("Move the blog");
     await open("Garden");
-    assert.deepEqual([stands(), unsent()], [["", false], ["On its way:For your Aqua alone: cannot send"]]);
+    assert.deepEqual([stands(), unsent()], [["", false], ["On its way:For your Aqua alone: can’t send"]]);
     answered.resolve(goes ? { sent: { message: idAt("msg", Date.now()), seq: 1, thread: THREAD } } : undefined);
     await at.turns();
-    assert.deepEqual([stands(), unsent()], [goes ? ["", false] : ["cannot send", true], []]);
+    assert.deepEqual([stands(), unsent()], [goes ? ["", false] : ["can’t send", true], []]);
     assert.equal(at.body.classed("talk")[0]?.textContent.includes("No message.send."), !goes);
     assert.equal(at.body.classed("turn")[0]?.textContent.startsWith("Asked your Aqua alone."), goes);
   }
@@ -1584,7 +1584,7 @@ test("an answer that is lost while the home stayed in reach is said as it is: no
   // The home's next word is waited for, for a moment: its host may say right after that it is away.
   t.mock.timers.tick(300);
   await at.turns();
-  const UNKNOWN = "It is not known whether this was sent. Your CYFR's answer was lost. Check whether it is in the thread before you send it again.";
+  const UNKNOWN = "It isn’t known whether this was sent. Your CYFR's answer was lost. Check whether it is in the thread before you send it again.";
   assert.deepEqual([stands()[0], unsent(), said().length], ["another", [`${UNKNOWN}For everyone in this thread: Line oneSend againDiscard`], 1]);
   assert.equal((at.body.classed("unsent")[0] as Page).children.map((one) => (one as Page).getAttribute("aria-label"))[0], "Not known whether it was sent");
 });
@@ -1937,7 +1937,7 @@ test("which day's thread is open is known whatever the list shows: one that was 
   const begun = idAt("thr", day * 86_400_000 + 80_000_000);
   const row = { id: begun, kind: "daily", day, title: "", archived: false, at: 1 };
   const that = new Date(day * 86_400_000).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" });
-  for (const how of ["back again", "nothing lost", "back again, and it cannot be read by itself"]) {
+  for (const how of ["back again", "nothing lost", "back again, and it can’t be read by itself"]) {
     const isRefused = how.endsWith("itself");
     t.mock.timers.reset();
     t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: day * 86_400_000 + 80_000_000 });
@@ -2190,7 +2190,7 @@ test("a thread that does not open for a moment keeps what was written there, and
     await open(called);
     type("half a thought");
     await ends(at, thread, "refused");
-    assert.ok(at.body.classed("trouble").some(({ textContent }) => textContent === "This thread cannot be read just now. Open it again in a moment."));
+    assert.ok(at.body.classed("trouble").some(({ textContent }) => textContent === "This thread can’t be read just now. Open it again in a moment."));
     if (thread === SHARED) assert.deepEqual(audience(at.body), SHOWN);
     await at.press("Files", rail);
     await at.press("Threads", rail);
@@ -2918,7 +2918,7 @@ test("what one of the two readings of the list says counts whatever became of th
   await turns();
   const manage = body.classed("manage")[0] as Page;
   const missing = () => list.children.filter((part): part is Page => typeof part !== "string" && part.getAttribute("class") === "trouble").map(({ textContent }) => textContent).join();
-  assert.deepEqual([heading(), manage.tagged("input")[0]?.value, manage.button("Unarchive").disabled, missing()], ["Attic", "Attic", false, "Your own threads could not be read. No thread.list."]);
+  assert.deepEqual([heading(), manage.tagged("input")[0]?.value, manage.button("Unarchive").disabled, missing()], ["Attic", "Attic", false, "Your own threads couldn’t be read. No thread.list."]);
   answers["thread.list"] = { threads: { threads: [{ id: THREAD.replace("8798", "8799"), kind: "workspace", title: "Move the blog", archived: false, at: 1 }] } };
   await press("Try again", list);
   assert.ok(list.button("Move the blog"));
@@ -2951,7 +2951,7 @@ test("reading on in one's own threads ends no reading of the shared ones, and ea
 
   kernel.answers["shared_thread.list"] = undefined;
   await threads.read();
-  assert.match(list.textContent, /The threads you share could not be read\. There is no shared_thread\.list here\./);
+  assert.match(list.textContent, /The threads you share couldn’t be read\. There is no shared_thread\.list here\./);
   const asked = kernel.asked("thread.list").length;
   kernel.answers["shared_thread.list"] = { threads: { threads: [{ ...garden, title: "Orchard" }], more: false } };
   // Reading on meanwhile does not take the way back to the part that is missing.
@@ -2960,7 +2960,7 @@ test("reading on in one's own threads ends no reading of the shared ones, and ea
   list.button("Try again").click();
   await turns();
   assert.deepEqual([links(), kernel.asked("thread.list").length], [["Today", "Work 2", "Work 1", "Orchard"], asked + 1]);
-  assert.doesNotMatch(list.textContent, /could not be read/);
+  assert.doesNotMatch(list.textContent, /couldn’t be read/);
 });
 
 /** The home of a test whose clock stands still, and the lists that were not as they were a second ago. */
@@ -3460,7 +3460,7 @@ test("a person's own threads are listed though those they share cannot be read",
   const { body } = await opened(1200, { "shared_thread.list": undefined });
   const list = body.classed("threads")[0] as Page;
   assert.ok(list.button("Move the blog"));
-  assert.equal(list.classed("trouble")[0]?.textContent, "The threads you share could not be read. No shared_thread.list.");
+  assert.equal(list.classed("trouble")[0]?.textContent, "The threads you share couldn’t be read. No shared_thread.list.");
 });
 
 test("the drawer and canvas pane are local and send no frame or layout messages", async () => {
@@ -3660,7 +3660,7 @@ test("the shared threads of a list that was read again since say nothing over th
 
 test("a home that lists no threads leaves today's to be said in, and says what it could not read", async () => {
   const { body, asked, heading, reading, press } = await opened(1200, { "thread.list": undefined, "message.send": { sent: { message: "m", seq: 1, thread: THREAD } } });
-  assert.deepEqual([heading(), (body.classed("threads")[0] as Page).classed("trouble")[0]?.textContent, reading().map(({ stream }) => stream)], ["Today", "Your own threads could not be read. No thread.list.", ["thread.changes"]]);
+  assert.deepEqual([heading(), (body.classed("threads")[0] as Page).classed("trouble")[0]?.textContent, reading().map(({ stream }) => stream)], ["Today", "Your own threads couldn’t be read. No thread.list.", ["thread.changes"]]);
   const composer = body.tagged("textarea")[0] as Page;
   composer.value = "hello";
   composer.dispatch("input");
@@ -3718,7 +3718,7 @@ test("a thread that is begun with somebody from This CYFR is written in at once,
   const on = await ticking(t, answers);
   await on.press("Settings");
   await on.press("This CYFR");
-  await on.press("Begin a thread", on.body.classed("page")[0]);
+  await on.press("New thread", on.body.classed("page")[0]);
   assert.deepEqual(on.asked("shared_thread.pair"), [{ person: OTHER_PERSON }]);
   assert.equal(on.reading().findLast(({ stream }) => stream === "thread.events")?.args.thread, SHARED);
   await on.moves();
@@ -3884,7 +3884,7 @@ test("whoever puts the open thread away by the keyboard has it on the page that 
 
 test("a thread that is begun late with somebody takes nobody from where they went meanwhile, whichever page began it", async () => {
   const guest = { athanor: { ...reads("athanor.get", {})?.athanor, administrator: false, invited_by: OTHER_PERSON } };
-  for (const way of ["Begin a thread", "Message", "Ask @bob for one"]) {
+  for (const way of ["New thread", "Message", "Ask @bob for one"]) {
     const pending = later<unknown>();
     const answers: Record<string, unknown> = {
       "athanor.get": guest,
@@ -3893,7 +3893,7 @@ test("a thread that is begun late with somebody takes nobody from where they wen
       "shared_thread.pair": pending.promise,
     };
     const on = await opened(1200, answers);
-    if (way === "Begin a thread") {
+    if (way === "New thread") {
       await on.press("Settings");
       await on.press("This CYFR");
     }

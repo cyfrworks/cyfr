@@ -115,7 +115,7 @@ function chooses(made: Page, legend: string, which: "all" | "only" | "", names: 
 function partIn(row: Page, label: string): Page {
   const part = row.tagged("input", "select", "textarea").find((one) => one.getAttribute("aria-label") === label);
   assert.ok(part, label);
-  for (let one: Page | undefined = part; one && one !== row; one = one.parentElement) assert.equal(one.hidden, false, `${label} is not on the screen`);
+  for (let one: Page | undefined = part; one && one !== row; one = one.parentElement) assert.equal(one.hidden, false, `${label} isn’t on the screen`);
   return part;
 }
 const offeredIn = (row: Page, label: string) => partIn(row, label).tagged("option").map(({ textContent }) => textContent);
@@ -202,8 +202,8 @@ test("each page says behind the mark at its title what to do there first, by nam
     ["a scroll", () => entry(on, "s:local.cyfr"), ["Its files"], "Its files shows a version. Your Aqua gets the one in use"],
     ["a scroll nothing uses", () => entry(on, "s:local.idle"), ["Its files", "Use this version"], "Its files shows a version. None is in use"],
     // One that is not built yet says itself what to do, and has no versions to choose among.
-    ["a scroll that is not built", () => entry(on, "s:local.unbuilt"), undefined],
-    ["a reagent that is not built", () => entry(on, "r:local.unbuilt"), undefined],
+    ["a scroll that isn’t built", () => entry(on, "s:local.unbuilt"), undefined],
+    ["a reagent that isn’t built", () => entry(on, "r:local.unbuilt"), undefined],
     ["a tincture", () => entry(on, "t:local.weather-lookup"), undefined],
     ["automation", () => automation(on), ["New schedule"]],
     ["a run", () => run(on, RUN), undefined],
@@ -212,7 +212,7 @@ test("each page says behind the mark at its title what to do there first, by nam
     ["appearance", () => settings(on, "appearance"), undefined],
     ["credentials", () => settings(on, "credentials"), ["Add a credential"]],
     ["shares", () => settings(on, "shares"), ["Share a credential"]],
-    ["chats", () => settings(on, "chats"), ["Pair a chat"]],
+    ["chats", () => settings(on, "chats"), ["Connect a chat"]],
     ["devices", () => settings(on, "devices"), []],
     ["aqua", () => settings(on, "aqua"), ["Change"]],
     ["servers", () => settings(on, "servers"), ["Connect this server", "Its tools"]],
@@ -280,7 +280,7 @@ test("a page whose home answers nothing says so in a sentence, and is there all 
   kernel.answers = {};
   for (const section of SECTIONS) {
     const made = await shown(settings(on, section));
-    assert.ok(made.textContent.includes("There is no ") || /could not be read|couldn’t be read/.test(made.textContent), section);
+    assert.ok(made.textContent.includes("There is no ") || /couldn’t be read|couldn’t be read/.test(made.textContent), section);
   }
 });
 
@@ -459,7 +459,7 @@ test("a credential that says no place in a request is not said to be sent, and i
   const made = await shown(settings(on, "credentials"));
   const rows = made.classed("row") as Page[];
   const says = rows.map((row) => /not sent until you [a-z ]+(?= ·|[A-Z]|$)|sent to api\.example/.exec(row.textContent)?.[0]);
-  assert.deepEqual(says, ["not sent until you replace it", "not sent until you connect it again", "sent to api.example", "sent to api.example", undefined, undefined, undefined, undefined], "one that was ended goes nowhere, and is not given again");
+  assert.deepEqual(says, ["not sent until you replace it", "not sent until you connect it again", "sent to api.example", "sent to api.example", undefined, undefined, undefined, undefined], "one that was ended goes nowhere, and isn’t given again");
   rows[0]!.button("Replace").click();
   rows[1]!.button("Connect again").click();
   await settle();
@@ -477,7 +477,7 @@ test("a credential is used first only where CYFR picks one, and the page promise
   });
   const made = await shown(settings(on, "credentials"));
   assert.deepEqual(made.classed("row").map((row) => row.textContent.includes("default")), [false, true, false]);
-  assert.ok(!made.textContent.includes("cannot be read back"));
+  assert.ok(!made.textContent.includes("can’t be read back"));
   for (const [nth, ticks] of [[0, 0], [1, 1], [2, 0]] as const) {
     (made.classed("row")[nth] as Page).button("Change").click();
     await settle();
@@ -552,11 +552,11 @@ test("everybody sees who else is here, an administrator or not, by the names the
     const names = () => here.classed("row").map((row) => row.tagged("strong")[0]?.textContent);
     assert.deepEqual(names(), ["@bob", "@zoe"]);
     // Each row leads somewhere: to the thread of the two, which is begun where there is none.
-    assert.deepEqual(here.classed("row").map((row) => row.tagged("button").map(({ textContent }) => textContent)), [["Begin a thread"], ["Begin a thread"]]);
+    assert.deepEqual(here.classed("row").map((row) => row.tagged("button").map(({ textContent }) => textContent)), [["New thread"], ["New thread"]]);
     // The strip begins it, which knows from then on that they sit there.
     const begun: string[] = [];
     Object.assign(on, { writes: async (person: string) => void begun.push(person) });
-    (here.classed("row")[0] as Page).button("Begin a thread").click();
+    (here.classed("row")[0] as Page).button("New thread").click();
     await settle();
     assert.deepEqual(begun, [OTHER_PERSON]);
     people = [{ person: ME, name: "me" }, { person: third, name: "zoe" }, { person: OTHER_PERSON, name: "robert" }];
@@ -609,7 +609,7 @@ test("a page that holds nothing yet says what comes there and has the first thin
     [(on) => files(on), "No files yet", "Put files here", "pick"],
     [(on) => settings(on, "credentials"), "No credentials yet", "Add a credential", "secret_form"],
     [(on) => settings(on, "shares"), "Nothing shared yet", "Share a credential", "share_form"],
-    [(on) => settings(on, "chats"), "No chats yet", "Pair a chat", "pair_form"],
+    [(on) => settings(on, "chats"), "No chats yet", "Connect a chat", "pair_form"],
     [(on) => settings(on, "servers"), "No tool servers yet", "Connect a server"],
     [(on) => settings(on, "usage"), "Nothing used in the last 30 days", undefined],
   ];
@@ -820,7 +820,7 @@ test("what the page of decisions leaves out, and what a program is held to, is s
   const { ground: on } = await ground({});
   const home = await shown(settings(on, "home"));
   const decisions = home.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Decisions") as Page;
-  assert.ok(decisions.textContent.includes("Which file, person or page it was about is not kept here."));
+  assert.ok(decisions.textContent.includes("Which file, person or page it was about isn’t kept here."));
   const made = await shown(automation(on));
   assert.ok(form(made, words("program.create").title).textContent.includes("Its memory is limited, whatever it asks for."));
 });
@@ -909,9 +909,9 @@ test("an entry says which of the changed defaults its version does not use", asy
     return parts.find((held) => held.tagged("h2")[0]?.textContent === "Changed defaults")?.textContent ?? "";
   };
   const both = await said([{ default: "at", address: true, version: "2.0.0" }, { default: "weeks", address: false }, { default: "to", address: true }]);
-  assert.match(both, /Version 1\.0\.0, which is in use, does not send to your at: it has an address of its own\. Version 2\.0\.0 does send there\./);
-  assert.match(both, /does not use your weeks\. No version here does\./);
-  assert.match(both, /does not send to your to: it has an address of its own\. No version here can send to what you wrote\./);
+  assert.match(both, /Version 1\.0\.0, which is in use, doesn’t send to your at: it has an address of its own\. Version 2\.0\.0 does send there\./);
+  assert.match(both, /doesn’t use your weeks\. No version here does\./);
+  assert.match(both, /doesn’t send to your to: it has an address of its own\. No version here can send to what you wrote\./);
   assert.doesNotMatch(await said(), /in use/);
 });
 
@@ -950,7 +950,7 @@ test("whoever is let in may be made an administrator or removed, whoever is not 
   const only = (nth: number, sentence: RegExp, found: string[]) => found.forEach((said, at) => (at === nth ? assert.match(said, sentence) : assert.equal(said, "")));
   assert.ok(says().every((said) => said === ""));
   only(0, /one-to-one threads with them close, for you too\. What they kept stays sealed/, await presses(0, deny));
-  only(1, /^They get back their threads, files, memory and credentials, and what is shared with everyone here\. What others shared with them by name does not come back, nor does what they shared, and their schedules stay paused.* Either of the two can start a one-to-one thread again once both are here, with what was said in it if that is still kept\.$/, await presses(1, "Allow again"));
+  only(1, /^They get back their threads, files, memory and credentials, and what is shared with everyone here\. What others shared with them by name doesn’t come back, nor does what they shared, and their schedules stay paused.* Either of the two can start a one-to-one thread again once both are here, with what was said in it if that is still kept\.$/, await presses(1, "Allow again"));
   only(1, /deleted for good/, await presses(1, erase));
   only(4, /^What they had here was erased, .* Either of the two can start a one-to-one thread again once both are here, with what was said in it if that is still kept\.$/, await presses(4, "Allow again"));
   // Of somebody who left nothing here, nothing is said to stay.
@@ -1149,7 +1149,7 @@ test("what came of it is said as the home says it, in a row of a later piece of 
   for (let turn = 0; turn < 6; turn++) await settle();
   // What was promised is not so any more: the home is told what that was, lets nobody in by it, and they are asked anew.
   assert.deepEqual([kernel.asked("door.allow"), isIn], [[{ account: rook().account, seen: 2 }], false]);
-  assert.equal(row().classed("row-says")[0]?.textContent, "They are not allowed again yet: what they had here was erased.");
+  assert.equal(row().classed("row-says")[0]?.textContent, "They aren’t allowed again yet: what they had here was erased.");
   assert.deepEqual(await does("Allow again"), [4, "@rook is allowed again. What they had here was erased, and they start again.", ""]);
   assert.deepEqual(await does(words("door.deny").title), [4, "@rook was removed. What they had here stays locked until you allow them again.", ""]);
   assert.ok(kernel.calls.filter(([op, { after }]) => op === "door.list" && after).length > 0);
@@ -1160,8 +1160,8 @@ test("a second press that changes nothing says so by how the home says they stan
   const by: [string, Json[], string, string][] = [
     ["let in by another", [{ ...rook, admitted: true, state: "live" }], "They are allowed again already. They get back what they had here.", ""],
     ["erased and let in by another", [{ ...rook, admitted: true, state: "erased" }], "They are allowed again already. What they had here was erased, and they start again.", ""],
-    ["being erased", [{ ...rook, state: "purging" }], "They are not allowed again yet: what they had here is being erased. Try once that is done.", ""],
-    ["on a piece of the list that is not read", [], "", "Nothing was changed. Look for @rook in the list again."],
+    ["being erased", [{ ...rook, state: "purging" }], "They aren’t allowed again yet: what they had here is being erased. Try once that is done.", ""],
+    ["on a piece of the list that isn’t read", [], "", "Nothing was changed. Look for @rook in the list again."],
   ];
   for (const [how, now, inRow, beneath] of by) {
     let people: Json[] = [rook];
@@ -1199,7 +1199,7 @@ test("an account nobody had come in by is let in as that, and whoever came and w
     }
     // She came, kept something and was removed: that is what they are asked about now.
     const row = made.classed("row")[0] as Page;
-    assert.deepEqual([rule, row.classed("row-says")[0]?.textContent], ["deny", "They are not allowed again yet."]);
+    assert.deepEqual([rule, row.classed("row-says")[0]?.textContent], ["deny", "They aren’t allowed again yet."]);
     row.button("Allow again").click();
     assert.match(row.classed("asks")[0]?.textContent ?? "", /press againThey get back their threads/);
   }
@@ -1343,7 +1343,7 @@ test("a schedule, a webhook, a feed and a program are asked for as they were fil
   await fill(made, "New webhook", { Called: "Pushes", "Signed with": fixtureId("ent", 1), "Or a note in this thread": THREAD, Note: "Look at it" });
   assert.deepEqual(kernel.asked("webhook.create"), [{ title: "Pushes", signed_with: fixtureId("ent", 1), sent: { header: "x-hub-signature-256", delivery: "x-github-delivery", prefix: "sha256=" }, starts: { thread: { thread: THREAD, note: "Look at it" } } }]);
   const adding = form(made, "Add this program");
-  chooses(adding, "May reach", "only", ["a.example", "b.example"]);
+  chooses(adding, "Can connect to", "only", ["a.example", "b.example"]);
   await rowsOf(adding, "Environment", "Add a variable", [{ Variable: "A", Text: "b=c" }, { Variable: "KEY", "What it is": "A credential", Credential: "“weather”, sent to a.example" }, {}]);
   await fill(made, "Add this program", { Called: "shell", Command: "bash", "Folder size in megabytes, or 0 for none": "50" });
   assert.deepEqual(kernel.asked("program.create"), [{ program: "shell", way: "terminal", command: "bash", folder: { kept: { megabytes: 50 } }, hosts: ["a.example", "b.example"], keys: [], environment: [{ name: "A", is: { text: "b=c" } }, { name: "KEY", is: { credential: { entry: ENTRY } } }] }]);
@@ -1598,7 +1598,7 @@ test("nobody is asked to sign for a webhook the home would not make, and the for
   };
   const called = "Function for the delivery";
   assert.equal(await tries({ Called: "Pushes", "Signed with": fixtureId("ent", 1), Reagent: "r:local.hook" }), "Choose the function it starts.");
-  assert.equal(await tries({ [called]: "api#push" }), "branch is missing, or cannot be read.");
+  assert.equal(await tries({ [called]: "api#push" }), "branch is missing, or can’t be read.");
   for (const [now, why] of [
     [{ is: "takes_none", others }, "api#push can’t receive a webhook. Choose one that can: api#push."],
     [{ is: "unknown", others }, "r:local.hook has no function called api#push. Choose one that can: api#push."],
@@ -2524,7 +2524,7 @@ const vault = (entries: Json[], to: Record<string, Json> = {}) => ({ entry }: Js
 /** A program for thinking that is being added, with `command`. */
 const thinks = async (made: Page, command: string): Promise<Page> => {
   const adding = form(made, "Add this program");
-  chooses(adding, "May reach", "all");
+  chooses(adding, "Can connect to", "all");
   await sets(adding, "Used as", "brain");
   await sets(adding, "Command", command);
   return adding;
@@ -2871,9 +2871,9 @@ test("a key is offered for the providers that the program's driver asks, and for
   const { made, kernel, end } = await programming();
   kernel.answers["vault.list"] = vault(VAULT);
   const adding = form(made, "Add this program");
-  const adds = () => [adding.button("Add a key").disabled, adding.textContent.match(/Only a program your Aqua thinks with[^.]*\.|A key is given to[^.]*\.|cyfr-antigravity takes no key\./)?.[0]];
+  const adds = () => [adding.button("Add a key").disabled, adding.textContent.match(/Only a program your Aqua uses[^.]*\.|A key is given to[^.]*\.|cyfr-antigravity takes no key\./)?.[0]];
   // It is at its terminal until its person says otherwise.
-  assert.deepEqual(adds(), [true, "Only a program your Aqua thinks with gets a provider’s key."]);
+  assert.deepEqual(adds(), [true, "Only a program your Aqua uses gets a provider’s key."]);
   await thinks(made, "");
   assert.deepEqual(adds(), [false, undefined]);
   const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ Provider: "anthropic", Credential: "“claude”, sent to api.anthropic.com" }])) as [Page];
@@ -3066,7 +3066,7 @@ test("a variable is a text or a credential that code may see, and a bundle's say
   const { made, kernel, end } = await programming();
   kernel.answers["vault.list"] = vault([...VAULT, stored(10, "logins", { kind: "bundle", disclosable: true, placement: undefined })]);
   const adding = form(made, "Add this program");
-  chooses(adding, "May reach", "all");
+  chooses(adding, "Can connect to", "all");
   await sets(adding, "Called", "shell");
   await sets(adding, "Command", "bash");
   const [row] = (await rowsOf(adding, "Environment", "Add a variable", [{ Variable: "TOKEN", Text: "typed first", "What it is": "A credential" }])) as [Page];
@@ -3128,11 +3128,11 @@ test("a credential that a program was given stays as its form is opened, also wh
 test("where a program may reach is chosen, and every public host is never what an empty field says", async () => {
   const { made, kernel, end } = await programming();
   const adds = async (which: "all" | "only" | "", names: string[] = []) => {
-    chooses(form(made, "Add this program"), "May reach", which, names);
+    chooses(form(made, "Add this program"), "Can connect to", which, names);
     await fill(made, "Add this program", { Called: "shell", Command: "bash" });
     return form(made, "Add this program").classed("trouble")[0]?.textContent ?? "";
   };
-  assert.match(await adds(""), /^May reach is missing/);
+  assert.match(await adds(""), /^Can connect to is missing/);
   assert.match(await adds("only", [""]), /name at least one/);
   assert.deepEqual(kernel.asked("program.create"), []);
   assert.equal(await adds("all"), "");
@@ -3169,7 +3169,7 @@ test("a program is changed from how it is, and what was read of it goes back to 
   const changing = await opens();
   // A field of one line would lose the second.
   assert.equal(changing.tagged("textarea").at(-1)?.value, "two\nlines");
-  chooses(changing, "May reach", "all");
+  chooses(changing, "Can connect to", "all");
   changing.tagged("fieldset")[0]?.tagged("button").find(({ textContent }) => textContent === "Remove")?.click();
   await fill(made, "Change shell", {});
   const { hosts: _, ...rest } = is;
@@ -3217,8 +3217,8 @@ test("a program for thinking is installed from its row, and what came of it is s
   const [, why] = await install({ not_done: { program: "shell", why: "failed", says: "Failed to fetch package information" } });
   assert.match(why ?? "", /^The install or update failed\. .* then try again\. It said: “Failed to fetch package information”$/);
   // What failed may have left another version.
-  const [, left] = await install({ not_done: { program: "shell", why: "failed", says: "Its updater did not finish.", version: "2.1.337" } });
-  assert.match(left ?? "", /^The install or update failed\. .* Version 2\.1\.337 is installed\. It said: “Its updater did not finish\.”$/);
+  const [, left] = await install({ not_done: { program: "shell", why: "failed", says: "Its updater didn’t finish.", version: "2.1.337" } });
+  assert.match(left ?? "", /^The install or update failed\. .* Version 2\.1\.337 is installed\. It said: “Its updater didn’t finish\.”$/);
   // Its last word ends no sentence of the page's, and is said whole.
   const [, ends] = await install({ not_done: { program: "shell", why: "failed", says: ENDS } });
   assert.ok(ends?.endsWith(` It said: ${SAID}`), ends);
@@ -3313,7 +3313,7 @@ test("a folder that is emptied says so where it is shown, also after a terminal 
     const { ground: on, kernel } = await ground({
       "program.list": { programs: { programs: [shell] } },
       "program.folder": { folder: { program: "shell", folder: FOLDER, megabytes: 64, ...holds } },
-      "program.session": refusal(reason, "It cannot run now."),
+      "program.session": refusal(reason, "It can’t run now."),
       "program.empty": { emptied: { program: "shell" } },
     });
     const view = automation(on);
@@ -3457,7 +3457,7 @@ test("a terminal that takes a while to open says so at once, and is opened once 
   // One that does not open is asked for again.
   made.button("Open a terminal").click();
   await settle();
-  opens(Promise.reject(new Error("It cannot run now.")));
+  opens(Promise.reject(new Error("It can’t run now.")));
   for (let turn = 0; turn < 3; turn++) await settle();
   assert.deepEqual([says(), isOff("Open a terminal")], [false, false]);
   made.button("Sign in").click();
@@ -3722,7 +3722,7 @@ test("a file put here never takes the place of one that is there unless its pers
   await press("Put files here");
   assert.deepEqual(waits(), [
     ["notes.md", "There’s already one here, 3 bytes, and it wasn’t replaced. If you replace it, it’s gone right away, before yours is fully here."],
-    ["late.txt", "It was not put here. Your CYFR is out of reach."],
+    ["late.txt", "It wasn’t put here. Your CYFR is out of reach."],
     ["big.bin", "Only a part of it was put here. Your CYFR is out of reach."],
   ]);
   assert.deepEqual([held["data/notes.md"].text, held["data/free.txt"].text], ["old", "free"]);
@@ -4063,7 +4063,7 @@ test("a prompt goes with the file it is about, and an answer that comes late bri
   assert.deepEqual(kernel.hosted, []);
   assert.throws(() => open.button(offered));
   assert.deepEqual([open.classed("send")[0]?.textContent, open.classed("trouble")[0]?.textContent, open.tagged("textarea")[0]?.value], ["New text file", "This is gone. Nothing was saved, and what you filled in is still here.", "typed"]);
-  assert.match(upload().textContent, /The one that was here is gone, and this one was not put here\./);
+  assert.match(upload().textContent, /The one that was here is gone, and this one wasn’t put here\./);
 
   // Another name was typed while the one before was still being downloaded, and that changed: what is asked is of the new name alone.
   const path = open.tagged("input")[0] as Page;
@@ -4383,7 +4383,7 @@ test("what is shared is said by the names of the credential, the people and the 
   assert.deepEqual(rows, [
     ["OpenAI", "Shared@bob · No daily limit (1 of 4) 0 uses today"],
     ["OpenAI", "SharedWith @bob alone · No daily limit (2 of 4) 0 uses today"],
-    ["A credential you no longer have", "Shareda thread you are not in · No daily limit (3 of 4) 0 uses today"],
+    ["A credential you no longer have", "Shareda thread you aren’t in · No daily limit (3 of 4) 0 uses today"],
     ["OpenAI", "Sharedeveryone here · No daily limit (4 of 4) 0 uses today"],
     // What somebody else shares is called as they call it, and said with its kind and where it goes.
     ["Team key", "from @bob · API key · sent to api.example.com, *.example.org"],
@@ -4934,9 +4934,9 @@ test("whoever was lent a key that is for another address is told which, and wher
   const NONE = "Your message is in the thread. Your Aqua doesn’t have a key it can use for this model. Add your own key, or ask someone with a key for this model to share access in Settings → Shares. Then ask again.";
   for (const [offered, changes, says, way] of [
     // One, by whom, and where it goes.
-    [[lent("Studio’s model", "models.studio.test")], undefined, `Your Aqua could not answer. It has no key for api.openai.com, the address of its model. “Studio’s model”, which @bob shares with you, is for models.studio.test.${ELSE}`, "Open Your Aqua"],
+    [[lent("Studio’s model", "models.studio.test")], undefined, `Your Aqua couldn’t answer. It has no key for api.openai.com, the address of its model. “Studio’s model”, which @bob shares with you, is for models.studio.test.${ELSE}`, "Open Your Aqua"],
     // Several are named together.
-    [[lent("Studio", "models.studio.test"), lent("GitHub", "api.github.com", "models.studio.test")], undefined, `Your Aqua could not answer. It has no key for api.openai.com, the address of its model. What is shared with you (“Studio”, “GitHub”) is for models.studio.test, api.github.com.${ELSE}`, "Open Your Aqua"],
+    [[lent("Studio", "models.studio.test"), lent("GitHub", "api.github.com", "models.studio.test")], undefined, `Your Aqua couldn’t answer. It has no key for api.openai.com, the address of its model. What is shared with you (“Studio”, “GitHub”) is for models.studio.test, api.github.com.${ELSE}`, "Open Your Aqua"],
     // One that goes where the model is asked was not what was missing there: nothing is said of it.
     [[lent("Studio", "models.studio.test")], { base_url: "https://models.studio.test" }, NONE, "Add a credential"],
     [[], undefined, NONE, "Add a credential"],
@@ -5011,9 +5011,9 @@ test("an Aqua that could not answer says why, and leads to where its person puts
   assert.deepEqual(gone, [{ page: "settings", section: "aqua" }]);
   // What passes by itself leads nowhere, and what goes on again says nothing of the last one.
   kernel.says(THREAD, { turn: { id: "t", state: "failed" } }, 2);
-  assert.equal(told(), "Your Aqua could not answer.");
+  assert.equal(told(), "Your Aqua couldn’t answer.");
   ends("provider_silent", 3);
-  assert.equal(told(), "Your Aqua could not answer. The model’s provider did not answer. Ask again in a few minutes.");
+  assert.equal(told(), "Your Aqua couldn’t answer. The model’s provider didn’t answer. Ask again in a few minutes.");
   ends("key_elsewhere", 4);
   assert.match(told(), /No key fits the address you set for this model\. If someone shared a key with you, they may have stopped\./);
   kernel.says(THREAD, { turn: { id: "u", state: "working" } }, 5);
@@ -5069,7 +5069,7 @@ test("who answers next in the thread of one of the crew is said by how they stan
   kernel.says(THREAD, { turn: { id: "v", state: "working", member: "scout" } }, 4);
   assert.equal(told(), "scout is working…");
   kernel.says(THREAD, { turn: { id: "v", state: "failed", member: "scout", why: "told_to_wait" } }, 5);
-  assert.match(told(), /^scout could not answer\. /);
+  assert.match(told(), /^scout couldn’t answer\. /);
   assert.deepEqual(reads, []);
   // They were retired elsewhere since, which the turn that begins shows: the list is read again, once.
   kernel.says(THREAD, { turn: { id: "w", state: "working" } }, 6);
@@ -5763,7 +5763,7 @@ test("whoever is asked by one version of a reagent goes by the one in use once t
     const { made, kernel, press } = await crewOf({ ...one, brain: thinksBy(PINNED) });
     assert.match(made.textContent, new RegExp(`${one.name} is set to version 2\\.0\\.3 of r:local\\.openai\\. Version 2\\.1\\.0 is here\\.`));
     await press(USE);
-    assert.match(made.textContent, /Thinks with nowgpt-5\.2, through r:local\.openai:2\.0\.3Thengpt-5\.2, through r:local\.openai, at the version in use: 2\.1\.0 now, and whichever you choose later/);
+    assert.match(made.textContent, /Nowgpt-5\.2, through r:local\.openai:2\.0\.3Thengpt-5\.2, through r:local\.openai, at the version in use: 2\.1\.0 now, and whichever you choose later/);
     assert.match(made.textContent, /Everything else stays as it is\./);
     assert.deepEqual(kernel.asked("crew.set"), []);
     await press(GO);
@@ -5786,7 +5786,7 @@ test("going by the version in use can be left, and is not done to what was chang
   // What else was changed is sent as it is now.
   there.one = { ...there.one, revision: 5, text: "You count thrice." };
   await press(USE);
-  assert.match(made.textContent, /Thinks with nowgpt-5\.2-mini, through/);
+  assert.match(made.textContent, /Nowgpt-5\.2-mini, through/);
   there.answer = { changed: { revision: 6 } };
   await press(GO);
   assert.deepEqual(kernel.asked("crew.set"), [{ name: "ada", seen: 5, text: "You count thrice.", brain: { model: { reagent: "r:local.openai", model: "gpt-5.2-mini" } }, in_use: digestOf("2.1.0") }]);
@@ -5814,7 +5814,7 @@ test("the preview takes the focus only of whoever is still where they pressed, a
     assert.equal(document.activeElement, isElsewhere ? change : made.button("Leave it"));
     assert.ok(made.button(GO));
     const says = made.tagged("div").find((one) => one.getAttribute("role") === "group" && one.getAttribute("aria-label")?.startsWith("What changes for ada"));
-    assert.match(says?.getAttribute("aria-label") ?? "", /Thinks with now: gpt-5\.2, through r:local\.openai:2\.0\.3\. Then: gpt-5\.2, through r:local\.openai, at the version in use: 2\.1\.0 now/);
+    assert.match(says?.getAttribute("aria-label") ?? "", /Now: gpt-5\.2, through r:local\.openai:2\.0\.3\. Then: gpt-5\.2, through r:local\.openai, at the version in use: 2\.1\.0 now/);
   }
 });
 
@@ -6082,7 +6082,7 @@ test("what a reagent can be asked is that of the version in use as it is chosen,
     const labels = words("crew.set").labels as Record<"name" | "text" | "brain", string>;
     await fill(made, ADDED, { [labels.name]: "Bo", [labels.text]: "Help.", [labels.brain]: "model", "Which model": "gpt-5.2" });
     const isModel = now === "1.0.0";
-    assert.deepEqual([kernel.asked("crew.set").map(({ brain }) => brain), form(made, ADDED).classed("trouble")[0]?.textContent], isModel ? [[thinksBy(ENTRY)], ""] : [[], `The version of ${ENTRY} in use is not for models. Choose one of its versions.`]);
+    assert.deepEqual([kernel.asked("crew.set").map(({ brain }) => brain), form(made, ADDED).classed("trouble")[0]?.textContent], isModel ? [[thinksBy(ENTRY)], ""] : [[], `The version of ${ENTRY} in use isn’t for models. Choose one of its versions.`]);
   }
 });
 
@@ -6097,7 +6097,7 @@ test("a reagent whose version in use asks no model is asked by one of those that
   assert.deepEqual([offered(ADDED, "Version"), field(ADDED, "Version").tagged("option")[0]?.textContent], [["", "1.1.0", "1.0.0"], "Choose one of its versions"]);
   const labels = words("crew.set").labels as Record<"name" | "text" | "brain", string>;
   await fill(made, ADDED, { [labels.name]: "Bo", [labels.text]: "Help.", [labels.brain]: "model", "Which model": "gpt-5.2" });
-  assert.deepEqual([form(made, ADDED).classed("trouble")[0]?.textContent, kernel.asked("crew.set")], [`The version of ${OLDER} in use is not for models. Choose one of its versions.`, []]);
+  assert.deepEqual([form(made, ADDED).classed("trouble")[0]?.textContent, kernel.asked("crew.set")], [`The version of ${OLDER} in use isn’t for models. Choose one of its versions.`, []]);
   await fill(made, ADDED, { Version: "1.0.0" });
   assert.deepEqual(kernel.asked("crew.set").at(-1)?.brain, thinksBy(`${OLDER}:1.0.0`));
 });
@@ -6249,7 +6249,7 @@ test("the words a release has for a changed Aqua or its rules stand beside them,
 test("one's own words are given up at a second press alone, which says what is lost, and the rules say whose they are", async () => {
   const model = { model: { reagent: "r:local.openrouter", model: "m-1" } };
   for (const [has, takes, puts] of [
-    [{ text: "Mine.", tools: ["note.add"], brain: model }, "You lose what you wrote.", "You lose what you wrote, the tools you chose and your choice of what it thinks with."],
+    [{ text: "Mine.", tools: ["note.add"], brain: model }, "You lose what you wrote.", "You lose what you wrote, the tools you chose and your choice of model or program."],
     [{ tools: ["note.add"] }, undefined, "You lose the tools you chose."],
     [{ text: "Mine." }, "You lose what you wrote.", undefined],
   ] as const) {
@@ -6271,7 +6271,7 @@ test("one's own words are given up at a second press alone, which says what is l
   }
   for (const [has, whose] of [[{}, "CYFR’s default"], [{ text: "Be brief." }, "Your own words"]] as const) {
     const { ground: on } = await ground({ "crew.inspect": { crew: { crew: whole("rules", 4, has, { text: "Be kind." }) } } });
-    const row = (await shown(settings(on, "aqua"))).classed("row").find((one) => one.textContent.startsWith("What they are all told"));
+    const row = (await shown(settings(on, "aqua"))).classed("row").find((one) => one.textContent.startsWith("Rules for the whole crew"));
     assert.equal(row?.classed("setting-meta")[0]?.textContent, whose);
   }
 });
@@ -6465,7 +6465,7 @@ test("what is said of a draft once it was kept is not said where another editor 
   assert.ok(form(made, "Change rules"));
   reads({ ...aqua, revision: 3 });
   for (let turn = 0; turn < 5; turn++) await settle();
-  assert.doesNotMatch(made.textContent, /is still here, and is not saved/);
+  assert.doesNotMatch(made.textContent, /is still here, and isn’t saved/);
   assert.ok(form(made, "Change rules"));
 });
 
@@ -7160,7 +7160,7 @@ test("toolchains that are not known yet are not said to be none", async () => {
 test("a list refusal stays with that list, and Retry reads it again", async () => {
   let available = false;
   const { ground: on, kernel } = await ground({
-    "entry.search": (args: Json) => available ? reads("entry.search", args) : refusal("unavailable", "Entries could not be read."),
+    "entry.search": (args: Json) => available ? reads("entry.search", args) : refusal("unavailable", "Entries couldn’t be read."),
   });
   const made = await shown(entries(on));
   const installed = made.classed("part").find((section) => section.tagged("h2")[0]?.textContent === "Installed entries");
@@ -7169,7 +7169,7 @@ test("a list refusal stays with that list, and Retry reads it again", async () =
   const error = installed.classed("list-error")[0] as Page;
   const message = error.tagged("span")[0] as Page;
   const retry = error.button("Retry");
-  assert.deepEqual([message.getAttribute("role"), message.textContent, retry.hidden], ["status", "Entries could not be read.", false]);
+  assert.deepEqual([message.getAttribute("role"), message.textContent, retry.hidden], ["status", "Entries couldn’t be read.", false]);
   assert.deepEqual(made.classed("trouble").map((alert) => alert.textContent).filter(Boolean), []);
   assert.equal(toolchains.classed("row")[0]?.tagged("strong")[0]?.textContent, "rust");
   assert.equal(toolchains.button("Retry").hidden, true);
@@ -7280,7 +7280,7 @@ test("the defaults a form offers are those of the version it writes to, whicheve
   isRead = false;
   const made = await shown(entry(on, "t:local.mine:1.0.0"));
   assert.equal(form(made, "Change its defaults"), undefined);
-  assert.match(made.textContent, /Not just now\.|could not be read/);
+  assert.match(made.textContent, /Not just now\.|couldn’t be read/);
 });
 
 test("only the last reading of an entry draws its page, however late one before it is answered", async () => {
@@ -7319,7 +7319,7 @@ test("only the last reading of an entry draws its page, however late one before 
     await turns();
     assert.equal(active, undefined);
     assert.deepEqual([form(made, "Switch this off"), form(made, "Change its defaults")], [undefined, undefined], late);
-    assert.doesNotMatch(made.textContent, /Not just now|could not be read/, late);
+    assert.doesNotMatch(made.textContent, /Not just now|couldn’t be read/, late);
   }
 });
 
@@ -7520,7 +7520,7 @@ test("a file that was asked for takes the place of none that was typed in meanwh
   areaOf(made).value = "mine";
   late.resolve({ file: { path: "b.txt", revision: 3, content: { text: "b" } } });
   await turns();
-  assert.deepEqual([areaOf(made).value, made.textContent.includes("What you typed in “a.txt” is not saved.")], ["mine", true]);
+  assert.deepEqual([areaOf(made).value, made.textContent.includes("What you typed in “a.txt” isn’t saved.")], ["mine", true]);
 });
 
 test("a row that somebody turned to while a list was read again stays until they leave it, and one reading is of one filter", async (at) => {
@@ -7880,7 +7880,7 @@ test("removing an entry names what is paused with it", async () => {
   answers["feed.list"] = () => {
     throw new Error("away");
   };
-  assert.equal((await removal("r:local.http")).said[1], "What starts it could not be read. See Automation.");
+  assert.equal((await removal("r:local.http")).said[1], "What starts it couldn’t be read. See Automation.");
 });
 
 test("an entry in use is switched off, and a scroll has no defaults to change and nothing to run", async () => {
@@ -8333,7 +8333,7 @@ test("a build is of what is saved: what is not is said, and is saved and built a
   await fill(made, "Build this", {});
   await turns();
   const build = form(made, "Build this");
-  assert.match(build.textContent, /What you typed in “src\/lib\.rs” is not saved/);
+  assert.match(build.textContent, /What you typed in “src\/lib\.rs” isn’t saved/);
   assert.deepEqual(kernel.asked("build.compile"), []);
   // Nor is it lost to another file that is opened, written or removed meanwhile.
   rowOf(made, "b.txt").button("Edit").click();
@@ -8404,7 +8404,7 @@ test("what was saved and could not be built is said to be saved, with what to do
   assert.notEqual(build.getAttribute("open"), null);
   assert.match(build.textContent, /“src\/lib\.rs” is saved\./);
   assert.match(build.textContent, /This version already exists\. Give cyfr-manifest\.json a new one, such as 0\.2\.0, and build again\./);
-  assert.doesNotMatch(made.textContent, /is not saved|Save and build/);
+  assert.doesNotMatch(made.textContent, /isn’t saved|Save and build/);
   assert.equal(areaOf(made), undefined);
   // The source is listed as it is by now, so what is done with it next is done.
   assert.match(rowOf(made, "src/lib.rs").textContent, /12 bytes/);
@@ -8474,7 +8474,7 @@ test("what could not be saved is not built, and the form that was pressed says w
   await turns();
   form(made, "Build this").button("Save and build").click();
   await turns();
-  assert.match(form(made, "Build this").textContent, /What you typed in “src\/lib\.rs” is not saved.*“src\/lib\.rs” could not be saved\. The reason is shown where you edit it\./);
+  assert.match(form(made, "Build this").textContent, /What you typed in “src\/lib\.rs” isn’t saved.*“src\/lib\.rs” couldn’t be saved\. The reason is shown where you edit it\./);
   assert.match(form(made, "Edit src/lib.rs").textContent, /It is too large\./);
   assert.deepEqual([kernel.asked("build.compile"), areaOf(made).value], [[], "what I wrote"]);
   view.end?.();
@@ -8925,7 +8925,7 @@ test("a registry's credential is one that its address reads, and one that was ch
   const { made, kernel, using } = await adds();
   await sets(using, "Address", "https://near.example");
   assert.deepEqual([offeredIn(using, "Credential"), partIn(using, "Credential").value], [["Choose one", "None: public entries need none", "“Near”, sent to near.example"], ""]);
-  assert.match(await sendsOf(made, "Use a registry"), /^That credential is not for this address\. Choose another, or none\./);
+  assert.match(await sendsOf(made, "Use a registry"), /^That credential isn’t for this address\. Choose another, or none\./);
   assert.deepEqual(kernel.asked("registry.add"), []);
   await sets(using, "Address", "https://far.example");
   assert.match(using.textContent, /You have no credential for far\.example\. Add one under Settings, Credentials\./);
@@ -9041,7 +9041,7 @@ test("a version of one's own is published by a second press at its button, to th
   await press();
   assert.equal(note(), `Make it public: press againVersion 1.0.0 goes to ${at} as ${digest}, with the signature you pasted, which is checked before anything is sent. That is the release’s digest. Anyone can get it from the registry, and what they got cannot be taken back. Your CYFR asks you to sign for it on a card that says the same. Everyone can read its name, its description and the rest of its manifest, its functions and its WIT, and gets the program. Its source stays here.`);
   // What the home refuses of a signature is said in a publisher's words, and the signature stays to be mended.
-  refuses = refusal("signature_refused", "This is not signed by the key its namespace is held to.", "forbidden");
+  refuses = refusal("signature_refused", "This isn’t signed by the key its namespace is held to.", "forbidden");
   await press();
   assert.ok(made.textContent.includes("This signature isn’t from the namespace’s signing key, or isn’t for this digest."));
   assert.equal(field()?.value.includes("sigstore"), true);
@@ -9058,7 +9058,7 @@ test("a version of one's own is published by a second press at its button, to th
   toSign = false;
   await press();
   assert.deepEqual([sent().length, note(), field(), lines()], [2, "", undefined, ""]);
-  assert.ok(made.textContent.includes("This namespace no longer has a signing key here, so version 1.0.0 is published without a signature, and what you pasted is not sent."));
+  assert.ok(made.textContent.includes("This namespace no longer has a signing key here, so version 1.0.0 is published without a signature, and what you pasted isn’t sent."));
   await press();
   assert.match(note(), /as sha256:c{64}, unsigned\. /);
   await press();
@@ -9078,7 +9078,7 @@ test("a version of one's own is published by a second press at its button, to th
   refuses = refusal("confirmation_required", "Confirm this change first.", "confirmation_required");
   await press();
   await press();
-  assert.ok(made.textContent.includes("This was not signed, so nothing was published."));
+  assert.ok(made.textContent.includes("This wasn’t signed, so nothing was published."));
   for (const [reason, says] of [
     ["destination_mismatch", "can’t publish"],
     ["signature_not_published", "its signature isn’t with it yet. Publish it again to finish."],

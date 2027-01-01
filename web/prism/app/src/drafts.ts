@@ -76,7 +76,7 @@ interface Reach {
 
 const BLANK: Draft = { text: "", aside: false, files: [] };
 const isBlank = ({ text, aside, files, pointing }: Draft): boolean => text === "" && !aside && files.length === 0 && pointing === undefined;
-const EARLIER = "You wrote this earlier and did not send it.";
+const EARLIER = "You wrote this earlier and didn’t send it.";
 const TAKEN_BACK = "You took this back before it was sent.";
 /** How long the home's next word is waited for before an answer that was lost is said to be: its host tells of that first, and that the home is away right after. */
 const WORD_MS = 300;

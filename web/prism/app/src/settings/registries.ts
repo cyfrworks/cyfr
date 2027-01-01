@@ -30,7 +30,7 @@ export function registries(ground: Ground, page: Page, viewer: Viewer): void {
   const shown = el("div", { class: "setting-panels" }, loading);
   const read = () => reads(runsIt(viewer.ask()), "does");
   const reads = async (administers: Promise<boolean>, as: "does" | "reads") => {
-    const found = await page[as](() => Promise.all([kernel.call("registry.inspect", {}), listed(ground), administers]), "Your registries could not be read.");
+    const found = await page[as](() => Promise.all([kernel.call("registry.inspect", {}), listed(ground), administers]), "Your registries couldn’t be read.");
     loading.remove();
     if (!found) return;
     const [{ registries: { revision, registries, namespaces, defaults } }, credentials, runs] = found;
@@ -79,7 +79,7 @@ export function registries(ground: Ground, page: Page, viewer: Viewer): void {
       };
       void shows();
       return {
-        field: { name, label: "Credential", make: () => ({ element: el("div", {}, one.element, why, trouble), read: one.read, wants: () => (one.read() === undefined ? "That credential is not for this address. Choose another, or none." : undefined), clear: () => (one.clear(), void shows()) }) },
+        field: { name, label: "Credential", make: () => ({ element: el("div", {}, one.element, why, trouble), read: one.read, wants: () => (one.read() === undefined ? "That credential isn’t for this address. Choose another, or none." : undefined), clear: () => (one.clear(), void shows()) }) },
         follows,
         async sent(chosen) {
           const says = await wrong(chosen);

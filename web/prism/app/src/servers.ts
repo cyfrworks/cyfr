@@ -190,7 +190,7 @@ export function servers(ground: Ground, page: Page): () => void {
     const reading = async (after?: string) => {
       const at = ++readings;
       const answer = await kernel.call("toolserver.list", { server, ...(after ? { after } : {}) });
-      if (!("tools" in answer)) throw new Missing("Its tools could not be read.");
+      if (!("tools" in answer)) throw new Missing("Its tools couldn’t be read.");
       const { tools, next, of, state, reason, count } = answer.tools;
       return { at, tools, next, of, stands: { state, reason, count } };
     };
@@ -276,14 +276,14 @@ export function servers(ground: Ground, page: Page): () => void {
     // A credential is chosen in the form by what it is called, so the form's own list is read too.
     if (entry !== undefined) await has.credentials.again();
     if (!isWanted()) return undefined;
-    if (entry !== undefined && has.credentials.state !== "whole") return "Your credentials could not be read just now.";
+    if (entry !== undefined && has.credentials.state !== "whole") return "Your credentials couldn’t be read just now.";
     // Whatever was opened or typed while that was read stays as it is.
     const open = unleft();
     if (open) return open;
     const called = (entry: string) => all.find((one) => one.entry === entry)?.name ?? "a credential that is no longer there";
     const isHeld = entry === undefined || all.some((one) => one.entry === entry);
     const is = inspected && "server" in inspected ? inspected.server : undefined;
-    if (seen !== undefined && inspected && !is) return "It could not be read just now.";
+    if (seen !== undefined && inspected && !is) return "It couldn’t be read just now.";
     if (is) {
       const isAsSent = is.revision === seen && isHeld;
       const { shows } = chooses(server);

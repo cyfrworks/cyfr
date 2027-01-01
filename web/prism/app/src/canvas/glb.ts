@@ -160,7 +160,7 @@ const TYPE: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT
 const FLOAT = 5126;
 /** The bytes of one element: so many numbers, each so wide. A column of a matrix is filled up to a fourth byte (glTF 2.0 §3.6.2.4). */
 function elementBytes(type: string, width: number): number {
-  const [columns, rows] = type === "MAT2" ? [2, 2] : type === "MAT3" ? [3, 3] : type === "MAT4" ? [4, 4] : [1, own(TYPE, type) ?? unfit("It holds data of a type glTF does not have.")];
+  const [columns, rows] = type === "MAT2" ? [2, 2] : type === "MAT3" ? [3, 3] : type === "MAT4" ? [4, 4] : [1, own(TYPE, type) ?? unfit("It holds data of a type glTF doesn’t have.")];
   return columns === 1 ? rows * width : columns * Math.ceil((rows * width) / 4) * 4;
 }
 /** What a renderer draws by of a file's attributes, each by the name it is drawn under. Of what a mesh says in several sets, it draws by the first, and of texture places by the first four. */
@@ -200,9 +200,9 @@ const PATHS: Record<string, Form> = {
 /** What an attribute says of a point, whichever set of it that is. */
 const kindOf = (name: string): string => name.split("_", 1)[0] as string;
 /** Which set of joints or of weights a name is of: it says one, as the number that is and nothing before it. */
-const numbered = (name: string): string => /^[A-Z]+_(0|[1-9][0-9]*)$/.exec(name)?.[1] ?? unfit("One of its meshes has joints or weights and does not say which set of them.");
+const numbered = (name: string): string => /^[A-Z]+_(0|[1-9][0-9]*)$/.exec(name)?.[1] ?? unfit("One of its meshes has joints or weights and doesn’t say which set of them.");
 
-const BAD = "It is not structured as a glTF file.";
+const BAD = "It isn’t structured as a glTF file.";
 const isHeld = (value: unknown): value is Held => typeof value === "object" && value !== null && !Array.isArray(value);
 const list = <Of>(value: Of[] | undefined): Of[] => (value === undefined ? [] : Array.isArray(value) ? value : unfit(BAD));
 /** An object, where a file must have one. */
@@ -210,7 +210,7 @@ const held = (value: unknown): Held => (isHeld(value) ? value : unfit(BAD));
 /** An object, or nothing. */
 const perhaps = (value: unknown): Held | undefined => (value === undefined ? undefined : held(value));
 /** The place of something among `length` of its kind. */
-const within = (value: unknown, length: number, what: string): number => (count(value) < length ? (value as number) : unfit(`It refers to ${what} it does not contain.`));
+const within = (value: unknown, length: number, what: string): number => (count(value) < length ? (value as number) : unfit(`It refers to ${what} it doesn’t contain.`));
 const maybe = (value: unknown, length: number, what: string): number | undefined => (value === undefined ? undefined : within(value, length, what));
 /** Where something begins, which is at the first byte unless it says otherwise. */
 const start = (value: unknown): number => (value === undefined ? 0 : count(value));
@@ -232,13 +232,13 @@ const worded = (value: unknown): void => void (value === undefined || typeof val
 /** Opens the container: its lengths agree with the file, each chunk begins and ends on a fourth byte, with one JSON chunk and at most one binary chunk. */
 export function readGlb(bytes: Uint8Array): Glb {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (bytes.length < 20 || view.getUint32(0, true) !== 0x46546c67) unfit("It is not a glTF file.");
-  if (view.getUint32(4, true) !== 2) unfit("It is not glTF 2.0.");
-  if (view.getUint32(8, true) !== bytes.length) unfit("Its length is not what it says it is.");
+  if (bytes.length < 20 || view.getUint32(0, true) !== 0x46546c67) unfit("It isn’t a glTF file.");
+  if (view.getUint32(4, true) !== 2) unfit("It isn’t glTF 2.0.");
+  if (view.getUint32(8, true) !== bytes.length) unfit("Its length isn’t what it says it is.");
   const chunk = (at: number, type: number, what: string) => {
     const length = view.getUint32(at, true);
     if (view.getUint32(at + 4, true) !== type) unfit(`It has no ${what} where one belongs.`);
-    if (length % 4 !== 0) unfit("Its parts are not aligned to four bytes.");
+    if (length % 4 !== 0) unfit("Its parts aren’t aligned to four bytes.");
     if (plus(at, 8, length) > bytes.length) unfit("It is cut short.");
     return bytes.subarray(at + 8, at + 8 + length);
   };
@@ -255,13 +255,13 @@ export function readGlb(bytes: Uint8Array): Glb {
   try {
     said = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(text);
   } catch {
-    unfit("Its description is not text.");
+    unfit("Its description isn’t text.");
   }
   let json: unknown;
   try {
     json = JSON.parse(said);
   } catch {
-    unfit("Its description cannot be read.");
+    unfit("Its description can’t be read.");
   }
   // Read once more for what the engine's reader lets by: how deep it goes, and a member an object says twice, of which the engine would keep the last and say nothing.
   const open: (Set<string> | undefined)[] = [];
@@ -312,7 +312,7 @@ function textured(value: unknown, textures: number): void {
  */
 function structure(said: unknown, binary: number): Gltf {
   const json = held(said);
-  if (held(json.asset).version !== "2.0") unfit("It is not glTF 2.0.");
+  if (held(json.asset).version !== "2.0") unfit("It isn’t glTF 2.0.");
   for (const names of [json.extensionsUsed, json.extensionsRequired]) for (const name of list(names as unknown[])) if (typeof name !== "string") unfit(BAD);
   const of = (name: string): Held[] => list(json[name] as unknown[]).map(held);
   const [buffers, views, accessors, images, samplers, textures, materials, meshes, nodes, skins, animations, scenes] = ["buffers", "bufferViews", "accessors", "images", "samplers", "textures", "materials", "meshes", "nodes", "skins", "animations", "scenes"].map(of) as [Held[], Held[], Held[], Held[], Held[], Held[], Held[], Held[], Held[], Held[], Held[], Held[]];
@@ -326,7 +326,7 @@ function structure(said: unknown, binary: number): Gltf {
     if (view.byteStride !== undefined && (count(view.byteStride) < 4 || (view.byteStride as number) > 252 || (view.byteStride as number) % 4 !== 0)) unfit(BAD);
   }
   for (const accessor of accessors) {
-    if (own(COMPONENT, accessor.componentType as number) === undefined || own(TYPE, accessor.type as string) === undefined) unfit("It holds data of a type glTF does not have.");
+    if (own(COMPONENT, accessor.componentType as number) === undefined || own(TYPE, accessor.type as string) === undefined) unfit("It holds data of a type glTF doesn’t have.");
     count(accessor.count);
     start(accessor.byteOffset);
     maybe(accessor.bufferView, views.length, "data");
@@ -335,7 +335,7 @@ function structure(said: unknown, binary: number): Gltf {
     if (!sparse) continue;
     const [indices, values] = [held(sparse.indices), held(sparse.values)];
     count(sparse.count);
-    if (![5121, 5123, 5125].includes(indices.componentType as number)) unfit("It holds data of a type glTF does not have.");
+    if (![5121, 5123, 5125].includes(indices.componentType as number)) unfit("It holds data of a type glTF doesn’t have.");
     for (const part of [indices, values]) {
       within(part.bufferView, views.length, "data");
       start(part.byteOffset);
@@ -344,7 +344,7 @@ function structure(said: unknown, binary: number): Gltf {
   const formed = (index: unknown, form: Form, what: string): Held => {
     const accessor = accessors[within(index, accessors.length, "data")] as Held;
     const isSaid = form.whole || accessor.componentType === FLOAT || accessor.normalized === true;
-    return isSaid && form.type.includes(accessor.type as string) && form.component.includes(accessor.componentType as number) ? accessor : unfit(`It holds ${what} in a form glTF does not have.`);
+    return isSaid && form.type.includes(accessor.type as string) && form.component.includes(accessor.componentType as number) ? accessor : unfit(`It holds ${what} in a form glTF doesn’t have.`);
   };
 
   for (const image of images) {
@@ -463,7 +463,7 @@ function structure(said: unknown, binary: number): Gltf {
       const node = maybe(target.node, nodes.length, "a part");
       // One that names no node is of an extension there is none of, and moves nothing.
       if (node === undefined) continue;
-      const form = own(PATHS, target.path) ?? unfit("One of its animations moves something glTF cannot animate.");
+      const form = own(PATHS, target.path) ?? unfit("One of its animations moves something glTF can’t animate.");
       const each = (sampler.interpolation === "CUBICSPLINE" ? 3 : 1) * (target.path === "weights" ? (shapes[(nodes[node] as Held).mesh as number] ?? 0) : 1);
       const output = formed(sampler.output, form, "an animation");
       if (output.count !== times(count((accessors[sampler.input as number] as Held).count), each)) unfit("One of its animations has a different number of times and values.");
@@ -503,7 +503,7 @@ function structure(said: unknown, binary: number): Gltf {
 /** The bytes a buffer view names, which lie inside the binary chunk. */
 export function viewed({ json, bin }: Glb, index: number | undefined): Uint8Array {
   const view = list(json.bufferViews)[index ?? -1];
-  if (!view) unfit("It refers to data it does not contain.");
+  if (!view) unfit("It refers to data it doesn’t contain.");
   if (count(view.buffer) !== 0) unfit("It refers to data outside the file.");
   // A file with nothing beside its description may still name none of it.
   const held = bin ?? new Uint8Array();
@@ -517,9 +517,9 @@ const ARRAYS: Record<number, new (length: number) => Elements> = { 5120: Int8Arr
 
 function layout(glb: Glb, index: number): { accessor: GltfAccessor; width: number; size: number } {
   const accessor = list(glb.json.accessors)[index];
-  if (!accessor) return unfit("It refers to data it does not contain.");
+  if (!accessor) return unfit("It refers to data it doesn’t contain.");
   const [width, size] = [own(COMPONENT, accessor.componentType), own(TYPE, accessor.type)];
-  if (width === undefined || size === undefined) return unfit("It holds data of a type glTF does not have.");
+  if (width === undefined || size === undefined) return unfit("It holds data of a type glTF doesn’t have.");
   return { accessor, width, size };
 }
 
@@ -545,7 +545,7 @@ function bounded(glb: Glb, index: number): void {
   if (accessor.sparse) {
     const { count: some, indices, values } = accessor.sparse;
     const narrow = own(COMPONENT, indices?.componentType);
-    if (narrow === undefined || count(some) > elements || !values) unfit("It holds data of a type glTF does not have.");
+    if (narrow === undefined || count(some) > elements || !values) unfit("It holds data of a type glTF doesn’t have.");
     if (some === 0) return;
     if (plus(count(indices.byteOffset ?? 0), times(some, narrow as number)) > viewed(glb, indices.bufferView).length) unfit("Its data reaches past its end.");
     if (plus(count(values.byteOffset ?? 0), times(some, each)) > viewed(glb, values.bufferView).length) unfit("Its data reaches past its end.");
@@ -674,7 +674,7 @@ function pictured(bytes: Uint8Array): Pick<Picture, "media" | "width" | "height"
       }
       at += length;
     }
-    return unfit("One of its pictures does not say its size.");
+    return unfit("One of its pictures doesn’t say its size.");
   }
   if (tag(0, "RIFF") && tag(8, "WEBP") && bytes.length >= 20) {
     const [whole, size] = [view.getUint32(4, true), view.getUint32(16, true)];
@@ -689,7 +689,7 @@ function pictured(bytes: Uint8Array): Pick<Picture, "media" | "width" | "height"
     }
     if (tag(12, "VP8X") && holds(10)) return { media: "webp", width: three(24), height: three(27) };
   }
-  return unfit("One of its pictures is in a format that is not drawn here.");
+  return unfit("One of its pictures is in a format that isn’t drawn here.");
 }
 
 /** A picture as this screen would hold it: sized by its header, scaled where a hand must, and charged. */
@@ -797,7 +797,7 @@ export function uploadBytes(glb: Glb, edge: number): number {
  * itself among them. A node under two others, or under itself, is refused.
  */
 function tree(nodes: readonly GltfNode[]): { placed: Placing[]; below: number[] } {
-  const TREE = "Its parts are not a tree.";
+  const TREE = "Its parts aren’t a tree.";
   const above = new Map<number, number>();
   nodes.forEach((node, index) => {
     for (const child of list(node.children)) {
@@ -880,7 +880,7 @@ function corners(glb: Glb, placed: readonly Placing[], greatest: (index: number)
     } else {
       const joints = jointsOf(node.skin);
       // Every set of joints is the skeleton's, though what is drawn hangs by the first alone.
-      for (const { attributes } of mesh.primitives) for (const [name, index] of Object.entries(attributes)) if (kindOf(name) === "JOINTS" && greatest(index) >= joints.length) unfit("One of its meshes uses a joint its skeleton does not have.");
+      for (const { attributes } of mesh.primitives) for (const [name, index] of Object.entries(attributes)) if (kindOf(name) === "JOINTS" && greatest(index) >= joints.length) unfit("One of its meshes uses a joint its skeleton doesn’t have.");
       for (const [nth, points] of shape.entries()) hang(glb, mesh.primitives[nth] as GltfPrimitive, points, joints, found);
     }
   }
@@ -934,8 +934,8 @@ export function inspectGlb(bytes: Uint8Array, budget: PreflightBudget, block: Bl
     const { json } = glb;
 
     for (const needed of list(json.extensionsRequired)) {
-      if (PACKED.includes(needed)) unfit(`It needs ${needed}: packed geometry is not drawn here.`);
-      if (!EXTENSIONS.includes(needed)) unfit(`It needs ${String(needed)}, which is not drawn here.`);
+      if (PACKED.includes(needed)) unfit(`It needs ${needed}: packed geometry isn’t drawn here.`);
+      if (!EXTENSIONS.includes(needed)) unfit(`It needs ${String(needed)}, which isn’t drawn here.`);
     }
 
     const [accessors, meshes, nodes, skins, animations] = [list(json.accessors), list(json.meshes), list(json.nodes), list(json.skins), list(json.animations)];
@@ -997,19 +997,19 @@ export function inspectGlb(bytes: Uint8Array, budget: PreflightBudget, block: Bl
         let last = -1;
         for (let nth = 0; nth < accessor.sparse.count; nth++) {
           const index = at(nth);
-          if (index >= accessor.count) unfit("It refers to a vertex it does not contain.");
+          if (index >= accessor.count) unfit("It refers to a vertex it doesn’t contain.");
           if (index <= last) unfit("Its sparse indices are out of order.");
           last = index;
         }
       }
-      if (accessor.componentType === FLOAT && !elements(glb, index).array.every(Number.isFinite)) unfit(positions.has(index) ? "One of its points has no finite position." : "It holds a number that is not finite.");
+      if (accessor.componentType === FLOAT && !elements(glb, index).array.every(Number.isFinite)) unfit(positions.has(index) ? "One of its points has no finite position." : "It holds a number that isn’t finite.");
     }
     const greatest = greatestOf(glb);
     for (const primitive of primitives) {
       if (primitive.indices === undefined) continue;
       const points = (accessors[primitive.attributes.POSITION as number] as GltfAccessor).count;
       const width = COMPONENT[(accessors[primitive.indices] as GltfAccessor).componentType] as number;
-      if (greatest(primitive.indices) >= Math.min(points, 2 ** (8 * width) - 1)) unfit("It refers to a point it does not contain.");
+      if (greatest(primitive.indices) >= Math.min(points, 2 ** (8 * width) - 1)) unfit("It refers to a point it doesn’t contain.");
     }
 
     const { low, high } = corners(glb, placed, greatest).micrometres();
@@ -1017,7 +1017,7 @@ export function inspectGlb(bytes: Uint8Array, budget: PreflightBudget, block: Bl
     const pictures = uploads(json, list(json.images).map((image) => picture(viewed(glb, image.bufferView), budget, block)));
     for (const texture of list(json.textures)) {
       const basis = perhaps(texture.extensions?.KHR_texture_basisu)?.source as number | undefined;
-      if (basis !== undefined && pictures[basis]?.media !== "ktx2") unfit("One of its textures says that a picture is KTX2, which it is not.");
+      if (basis !== undefined && pictures[basis]?.media !== "ktx2") unfit("One of its textures says that a picture is KTX2, which it isn’t.");
     }
     const texture_bytes = plus(...pictures.map(({ charge, uploads }) => times(charge, uploads)));
     if (texture_bytes > budget.asset_texture_bytes) unfit("Its pictures take more memory than this screen gives one model.");

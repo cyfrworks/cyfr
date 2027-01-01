@@ -91,7 +91,7 @@ export function howEnded({ state, verdict, answered_on: on, undone }: Pick<Card,
   if (state === "expired") return ["Too late to answer", undone ?? "Nothing was allowed."];
   if (state === "withdrawn") return ["No longer asked", undone ?? ""];
   const where = on === undefined ? "somewhere else" : on.kind === "device" ? `on ${quoted(on.name)}` : on.kind === "browser" ? `in a browser at ${on.name}` : `in ${on.name}`;
-  if (verdict === "cancel" || verdict === "deny") return [`${verdict === "deny" ? "Denied" : "Cancelled"} ${where}`, undone ?? "It was not done."];
+  if (verdict === "cancel" || verdict === "deny") return [`${verdict === "deny" ? "Denied" : "Cancelled"} ${where}`, undone ?? "It wasn’t done."];
   return [`${verdict === "sign" ? "Signed" : "Answered"} ${where}`, "Nothing more to do here."];
 }
 /** What is said once before a card is cancelled that goes with what its person filled in to a form. */

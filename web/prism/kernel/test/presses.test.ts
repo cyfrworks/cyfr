@@ -25,7 +25,7 @@ function written(text: string, from: number): string[] {
     else if (")]}".includes(letter) && --depth === 0) return [...parts, text.slice(start, at).trim()].filter(Boolean);
     else if (letter === "," && depth === 1) [parts[parts.length], start] = [text.slice(start, at).trim(), at + 1];
   }
-  throw new Error(`a call that does not end, at ${from}`);
+  throw new Error(`a call that doesn’t end, at ${from}`);
 }
 
 /** Every control the kernel has its guard make or hear, with what it is said to wait for: `all` where nothing is said. */
@@ -56,7 +56,7 @@ test("whatever of the kernel's says yes, sends or changes something waits for wh
     ["forms.ts", '"Remove"', '"nothing"'],
     ["forms.ts", '"Add another"', '"nothing"'],
     // Closes the door that was opened for a new computer: it only takes something away.
-    ["forms.ts", '"Call it off"', '"guard"'],
+    ["forms.ts", '"Cancel"', '"guard"'],
     // What its person does about one thing on the Security page: what only takes something away waits as a no does.
     ["own.ts", "label", 'takes ? "guard" : "all"'],
     // Takes up again the cards that were set aside: it answers none of them.

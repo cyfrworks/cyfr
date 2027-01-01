@@ -80,7 +80,7 @@ test("nothing is delivered under an epoch that is over, and a new session's mess
   const { msg } = posted[0] as { msg: { id: number } };
   host({ epoch: 3, msg: { t: "ev", id: msg.id, seq: "1", data: "of this epoch" } });
   host({ epoch: 2, msg: { t: "ev", id: msg.id, seq: "2", data: "of one that is over" } });
-  host({ epoch: 4, msg: { t: "ev", id: msg.id, seq: "3", data: "of one that has not begun" } });
+  host({ epoch: 4, msg: { t: "ev", id: msg.id, seq: "3", data: "of one that hasn’t begun" } });
   assert.deepEqual(items, ["of this epoch"]);
 
   host({ epoch: 3, msg: { t: "end", id: msg.id, reason: "session" } });
@@ -125,7 +125,7 @@ test("an asset is asked for by thread and hash, and its bytes come inside the an
   assert.deepEqual(await asked, { media: "glb", size: 3, bytes });
 
   const refused = kernel.asset("thr_1", blob);
-  host({ epoch: 3, msg: { t: "ret", id: (posted[1] as { msg: { id: number } }).msg.id, refusal: { class: "integrity", reason: "asset_corrupt", message: "That file did not arrive whole.", stage: "host" } } });
+  host({ epoch: 3, msg: { t: "ret", id: (posted[1] as { msg: { id: number } }).msg.id, refusal: { class: "integrity", reason: "asset_corrupt", message: "That file didn’t arrive whole.", stage: "host" } } });
   await assert.rejects(refused, (error) => error instanceof Refused && error.refusal.reason === "asset_corrupt");
 });
 

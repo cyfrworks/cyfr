@@ -145,12 +145,12 @@ const WAYS: Record<string, () => Promise<Json[]>> = {
     const own = await opened("security", { answers: DOORS });
     await own.press("Add another computer of yours");
     await own.press("Get a link");
-    await own.press("Call it off");
+    await own.press("Cancel");
     const theirs = await opened("security", { answers: DOORS });
     await theirs.press("Let someone add a new computer");
     await theirs.choose(BOB);
     await theirs.press("Get a link");
-    await theirs.press("Call it off");
+    await theirs.press("Cancel");
     const calls = [...first.calls, ...linked.calls, ...own.calls, ...theirs.calls];
     for (let row = 0; row < rows; row++) {
       for (let nth = 0; nth < 2; nth++) {
@@ -211,9 +211,9 @@ test("the door for a new computer is opened from Security where a private link i
   await own.press("Get a link");
   assert.deepEqual(own.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), [{ open: true }]);
   assert.deepEqual(words(own), ["Open this link on the new computer", "It opens in the CYFR app there.", PLAIN, `One new computer of yours can ask to be let in with this link until ${at}.`, "You confirm there with your passkey."]);
-  assert.deepEqual(own.form().querySelectorAll("button").filter((made) => !made.hidden).map((made) => made.textContent), ["Call it off", "Close", "Copy"]);
-  await own.press("Call it off");
-  assert.deepEqual([own.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), words(own)], [[{ open: true }, { open: false }], ["Called off", "What was allowed for a new computer of yours is taken back. One that already asked still waits."]]);
+  assert.deepEqual(own.form().querySelectorAll("button").filter((made) => !made.hidden).map((made) => made.textContent), ["Cancel", "Close", "Copy"]);
+  await own.press("Cancel");
+  assert.deepEqual([own.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), words(own)], [[{ open: true }, { open: false }], ["Cancelled", "What was allowed for a new computer of yours is taken back. One that already asked still waits."]]);
 
   const theirs = await opened("security", { answers: DOORS });
   await theirs.press("Let someone add a new computer");
@@ -224,8 +224,8 @@ test("the door for a new computer is opened from Security where a private link i
   await theirs.press("Get a link");
   assert.deepEqual(theirs.calls.filter(({ op }) => op === "door.expect").map(({ args }) => args), [{ account: BOB, open: true }]);
   assert.deepEqual(words(theirs), ["Send them this link", "They open it in the CYFR app on their new computer.", PLAIN, `One new computer of @bob (…b0b0b0b0) can ask to be let in with this link until ${at}.`, "The link alone lets nobody in: they confirm with their own passkey. While it works, their Security page shows that an administrator made it."]);
-  await theirs.press("Call it off");
-  assert.deepEqual([theirs.calls.filter(({ op }) => op === "door.expect").map(({ args }) => args).at(-1), words(theirs)], [{ account: BOB, open: false }, ["Called off", "What administrators allowed for a new computer of @bob (…b0b0b0b0) is taken back. One that already asked still waits."]]);
+  await theirs.press("Cancel");
+  assert.deepEqual([theirs.calls.filter(({ op }) => op === "door.expect").map(({ args }) => args).at(-1), words(theirs)], [{ account: BOB, open: false }, ["Cancelled", "What administrators allowed for a new computer of @bob (…b0b0b0b0) is taken back. One that already asked still waits."]]);
 });
 
 test("Security says each way a new computer comes by: the address where there is one, the private link's door where there may be one, and no door where the home says that it has no link", async () => {
@@ -258,14 +258,14 @@ test("a door that stands open is said on Security with the way to call it off, w
   const expected = { at: UNTIL - 600_000, until: UNTIL, by: "administrator" };
   const page = await opened("security", { answers: { ...DOORS, "pairing.waiting": () => ({ ok: { waiting: { devices: [], expected } } }) } });
   const row = page.form().all.filter((made) => made.getAttribute("class") === "row").find((made) => /made a link/.test(made.textContent))!;
-  assert.deepEqual([row.querySelectorAll("p")[0]?.textContent, row.querySelectorAll("button").map((made) => made.textContent)], [`An administrator made a link for a new computer of yours. It works until ${new Date(UNTIL).toLocaleTimeString(undefined, { timeStyle: "short" })}.`, ["Call it off"]]);
+  assert.deepEqual([row.querySelectorAll("p")[0]?.textContent, row.querySelectorAll("button").map((made) => made.textContent)], [`An administrator made a link for a new computer of yours. It works until ${new Date(UNTIL).toLocaleTimeString(undefined, { timeStyle: "short" })}.`, ["Cancel"]]);
   // Where the home refuses, the page says so: its person did not ask for that link, and has to know that it still works.
   const busy = await opened("security", { answers: { ...DOORS, "pairing.waiting": () => ({ ok: { waiting: { devices: [], expected } } }), "pairing.expect": () => ({ refusal: { class: "unavailable", reason: "busy", message: "Try again in a moment.", stage: "room" } }) } });
-  await busy.press("Call it off");
+  await busy.press("Cancel");
   assert.deepEqual([busy.status(), busy.form().querySelectorAll("h2")[0]?.textContent, busy.form().textContent.includes("made a link for a new computer of yours")], ["Try again in a moment.", "Security", true]);
-  await page.press("Call it off");
+  await page.press("Cancel");
   // Its person's own press closes whatever anybody opened for their account.
-  assert.deepEqual([page.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), page.form().querySelectorAll("h2, p").filter((made) => made.textContent !== "").map((made) => made.textContent)], [[{ open: false }], ["Called off", "What was allowed for a new computer of yours is taken back. One that already asked still waits."]]);
+  assert.deepEqual([page.calls.filter(({ op }) => op === "pairing.expect").map(({ args }) => args), page.form().querySelectorAll("h2, p").filter((made) => made.textContent !== "").map((made) => made.textContent)], [[{ open: false }], ["Cancelled", "What was allowed for a new computer of yours is taken back. One that already asked still waits."]]);
 
   const over = await opened("security", { answers: { ...DOORS, "pairing.expect": () => ({ ok: { expected: { links: { app: PLAIN }, expires_at: Date.now() - 1 } } }) } });
   await over.press("Add another computer of yours");
@@ -280,7 +280,7 @@ test("a door whose page was closed before the home answered is shown with its li
   const words = (page: Awaited<ReturnType<typeof opened>>) => page.form().querySelectorAll("h2, p").filter((made) => made.textContent !== "").map((made) => made.textContent);
   const at = new Date(UNTIL).toLocaleTimeString(undefined, { timeStyle: "short" });
   const own = await back({ op: "pairing.expect", args: { open: true }, ok: { expected: { links: { app: PLAIN }, expires_at: UNTIL } } });
-  assert.deepEqual([words(own).slice(0, 4), own.form().querySelectorAll("button").map((made) => made.textContent).includes("Call it off")], [["Open this link on the new computer", "It opens in the CYFR app there.", PLAIN, `One new computer of yours can ask to be let in with this link until ${at}.`], true]);
+  assert.deepEqual([words(own).slice(0, 4), own.form().querySelectorAll("button").map((made) => made.textContent).includes("Cancel")], [["Open this link on the new computer", "It opens in the CYFR app there.", PLAIN, `One new computer of yours can ask to be let in with this link until ${at}.`], true]);
   // Whose it is, is said by their account where the page that knew their name is gone.
   const theirs = await back({ op: "door.expect", args: { account: BOB, open: true }, ok: { expected: { account: BOB, links: { app: PLAIN }, expires_at: UNTIL } } });
   assert.deepEqual(words(theirs).slice(0, 4), ["Send them this link", "They open it in the CYFR app on their new computer.", PLAIN, `One new computer of (…b0b0b0b0) can ask to be let in with this link until ${at}.`]);
@@ -301,7 +301,7 @@ test("no page that has to do with a new computer says door: that is our own name
     reads(page);
     await page.press("Get a link");
     reads(page);
-    await page.press("Call it off");
+    await page.press("Cancel");
     reads(page);
   }
   const theirs = await opened("security", { answers: DOORS });
@@ -310,7 +310,7 @@ test("no page that has to do with a new computer says door: that is our own name
   await theirs.choose(BOB);
   await theirs.press("Get a link");
   reads(theirs);
-  await theirs.press("Call it off");
+  await theirs.press("Cancel");
   reads(theirs);
   const none = await opened("security", { answers: { ...DOORS, "settings.ways": () => refused("not_found"), "pairing.expect": () => ({ ok: { expected: { links: {}, expires_at: UNTIL } } }) } });
   await none.press("Add another computer of yours");
@@ -430,11 +430,11 @@ test("what a signed call came to is said in the browser's words, at the home's o
   await settle();
   assert.match(form().textContent, /Press it again\./);
   await press("Copy");
-  says({ t: "ret", token, id: answered.at(-1)!.id, ...refused("not_copied", "This computer did not.") });
+  says({ t: "ret", token, id: answered.at(-1)!.id, ...refused("not_copied", "This computer didn’t.") });
   await settle();
-  assert.match(form().textContent, /This computer did not\. Select it and copy it\./);
+  assert.match(form().textContent, /This computer didn’t\. Select it and copy it\./);
   const no = await opened("share", { more: { done: { op: "share.create", args: {}, title: "Share OpenAI", ...refused("stale", "It changed.") } } });
-  assert.match(no.form().textContent, /That was not done.*It changed\./);
+  assert.match(no.form().textContent, /That wasn’t done.*It changed\./);
 });
 
 test("a call that nobody signed for says how it ended on the page that comes back, and where it has no words for that the form stands there again", async () => {
@@ -442,7 +442,7 @@ test("a call that nobody signed for says how it ended on the page that comes bac
   const invited = await back({ op: "invitation.create", args: { label: "Sam" }, ok: ANSWER["invitation.create"]!({}) });
   assert.match(invited.form().textContent, /Send them this link.*invite#K7Q2M/);
   const refusedToo = await back({ op: "session.end", args: {}, ...refused("stale", "It changed.") });
-  assert.match(refusedToo.form().textContent, /That was not done.*It changed\./);
+  assert.match(refusedToo.form().textContent, /That wasn’t done.*It changed\./);
   // The page itself says who is signed in where, and is read for that.
   const ended = await back({ op: "session.end", args: {}, ok: { ended: {} } });
   assert.match(ended.form().textContent, /Where you are signed in.*this app/);
@@ -497,7 +497,7 @@ test("what a form began is asked under its own token, and of nobody once it is g
   says({ t: "ret", token, id, ok: ANSWER["vault.intake"]!({}) });
   says({ t: "ret", token: next, id, ok: ANSWER["vault.intake"]!({}) });
   await settle();
-  assert.deepEqual([calls.map(({ op }) => op), form().textContent.includes("Pair a chat")], [["vault.intake", "vault.list"], true]);
+  assert.deepEqual([calls.map(({ op }) => op), form().textContent.includes("Connect a chat")], [["vault.intake", "vault.list"], true]);
   assert.equal(JSON.stringify(answered).includes(KEY), false);
 });
 

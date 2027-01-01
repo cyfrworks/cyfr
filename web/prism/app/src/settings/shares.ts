@@ -59,7 +59,7 @@ export function shares(ground: Ground, page: Page): void {
   /** Those who sit in `thread`, by who they are and what it is called now. */
   const sitters = (thread: string) => {
     const shown = el("span", {});
-    people.says(shown, () => void (shown.textContent = threads === undefined ? "a thread that couldn’t be read" : (threads().find(([of]) => of === thread)?.[1] ?? "a thread you are not in")));
+    people.says(shown, () => void (shown.textContent = threads === undefined ? "a thread that couldn’t be read" : (threads().find(([of]) => of === thread)?.[1] ?? "a thread you aren’t in")));
     return shown;
   };
   const whom = (audience: Audience) => ("person" in audience ? people.shows(audience.person) : "thread" in audience ? sitters(audience.thread) : "everyone here");

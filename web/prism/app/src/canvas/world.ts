@@ -294,7 +294,7 @@ export class WorldView {
         this.#tellMore();
         this.#ask();
       },
-      () => life === this.#life && this.#fails("3D cannot be drawn on this screen."),
+      () => life === this.#life && this.#fails("3D can’t be drawn on this screen."),
     );
   }
 
@@ -306,7 +306,7 @@ export class WorldView {
     this.#note.textContent = "3D stopped. It starts again by itself.";
     this.#waits?.();
     if (this.#losses.length >= LOSSES) return this.#fails("3D keeps stopping on this screen.");
-    this.#waits = this.#to.clock.after(RESTORE_MS, () => this.#fails("3D stopped, and did not start again."));
+    this.#waits = this.#to.clock.after(RESTORE_MS, () => this.#fails("3D stopped, and didn’t start again."));
   }
 
   /** It moves no more: what is on the screen stays there as a picture, under what is said of it. */

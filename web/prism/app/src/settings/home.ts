@@ -107,7 +107,7 @@ export function home(ground: Ground, page: Page, viewer: Viewer): void {
   page.shows = true;
   const { kernel, people } = ground;
   const stands = viewed(page, viewer, (me) => standing(ground, page, me));
-  const others = page.list(async () => ({ items: (await people.others())() }), ([person], __, called) => row(called, false, button("Begin a thread", () => page.does(() => ground.writes(person), "That thread couldn’t be opened."))), "Nobody else is here.", (one) => one);
+  const others = page.list(async () => ({ items: (await people.others())() }), ([person], __, called) => row(called, false, button("New thread", () => page.does(() => ground.writes(person), "That thread couldn’t be opened."))), "Nobody else is here.", (one) => one);
   // Whoever comes, goes or is called something else is so in the list too.
   people.says(others.element, () => void others.again());
   const decisions = page.list(
@@ -123,5 +123,5 @@ export function home(ground: Ground, page: Page, viewer: Viewer): void {
     decision,
     "No decisions yet.",
   );
-  page.add(stands.element, part("Who else is here", others.element), part("Decisions", el("p", { class: "quiet" }, "Which file, person or page it was about is not kept here."), decisions.element));
+  page.add(stands.element, part("Who else is here", others.element), part("Decisions", el("p", { class: "quiet" }, "Which file, person or page it was about isn’t kept here."), decisions.element));
 }

@@ -281,7 +281,7 @@ test("a chat is paired with a stored chat credential, under a signature of its o
   assert.deepEqual(form.querySelectorAll("option").map((option) => option.textContent), ["Telegram", "Slack", "Discord", "WhatsApp", "A script or app of your own", "Telegram bot"]);
   sends(form);
   assert.deepEqual(await filled, { state: "signing" });
-  await first.answer("Pair a chat", "Sign");
+  await first.answer("Connect a chat", "Sign");
   await until(() => first.left.length === 1);
   first.end();
 
@@ -318,7 +318,7 @@ test("a chat app that posts what is written to it is paired with what it signs w
   assert.deepEqual(form.querySelectorAll("select")[2]?.querySelectorAll("option").map((option) => option.textContent), ["Shop secret"]);
   sends(form);
   assert.deepEqual(await filled, { state: "signing" });
-  await first.answer("Pair a chat", "Sign");
+  await first.answer("Connect a chat", "Sign");
   await until(() => first.left.length === 1);
   first.end();
 

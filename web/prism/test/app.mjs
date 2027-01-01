@@ -470,7 +470,7 @@ await proof(async (keep) => {
     return workers[1] === 9 && notes.length === 1 && { workers, notes };
   });
   assert.deepEqual(lost.workers, [1, 9]);
-  assert.match(lost.notes[0], /could not be read/);
+  assert.match(lost.notes[0], /couldn’t be read/);
   await page.call(APP, () => void (globalThis.Worker = RealWorker));
   await page.call(APP, again, []);
   await textured("drawn after an answer was lost");
@@ -563,7 +563,7 @@ await proof(async (keep) => {
     assert.equal(await page.call(APP, chooses, LIMIT), true);
     await page.type(typed);
     await page.call(APP, sends);
-    await page.waitFor(APP, `why "${typed}" is not sent`, (label) => document.querySelector(".form[open] .trouble").textContent === `${label} can’t be read. Write it in digits.`, LIMIT);
+    await page.waitFor(APP, `why "${typed}" isn’t sent`, (label) => document.querySelector(".form[open] .trouble").textContent === `${label} can’t be read. Write it in digits.`, LIMIT);
   }
   assert.deepEqual(caps(), []);
   assert.equal(await page.call(APP, chooses, LIMIT), true);
@@ -674,7 +674,7 @@ await proof(async (keep) => {
     return { x: x + width / 2, y: y + height / 2 };
   });
   for (const type of ["mousePressed", "mouseReleased"]) await page.devtools("Input.dispatchMouseEvent", { type, x: middle.x, y: middle.y + top, button: "left", clickCount: 1 });
-  await page.waitFor(APP, "what is said of a world that is not there", () => !document.querySelector(".cv-world-failed").hidden);
+  await page.waitFor(APP, "what is said of a world that isn’t there", () => !document.querySelector(".cv-world-failed").hidden);
   assert.deepEqual(await page.call(APP, () => [document.activeElement.textContent, document.querySelector(".cv-world-ground").inert]), ["Back to Studio", true]);
   await page.call(APP, () => {
     webgl();
@@ -821,7 +821,7 @@ await proof(async (keep) => {
   await page.type("half a thought");
   await page.waitFor(KERNEL, "the words in the tab", () => sessionStorage.getItem("cyfr.draft")?.includes("half a thought"));
   await reloads();
-  await page.waitFor(APP, "the words that were not sent", () => document.querySelector(".composer textarea").value === "half a thought");
+  await page.waitFor(APP, "the words that weren’t sent", () => document.querySelector(".composer textarea").value === "half a thought");
   await page.call(APP, () => {
     const box = document.querySelector(".composer textarea");
     box.value = "";

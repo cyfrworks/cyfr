@@ -32,7 +32,7 @@ interface Runs {
 const driverOf = (command: string) => (command.trim().split(/\s+/)[0] ?? "").replace(/^\/opt\/cyfr\/bin\//, "");
 /** The providers a key can be given for: the driver's own, and every one until there is a command. With none, why there is none. */
 function askedBy({ way, command }: Runs): { providers: string[]; none?: string } {
-  if (way !== "brain") return { providers: [], none: "Only a program your Aqua thinks with gets a provider’s key." };
+  if (way !== "brain") return { providers: [], none: "Only a program your Aqua uses gets a provider’s key." };
   const driver = driverOf(command);
   if (driver === "") return { providers: Object.keys(PROVIDERS) };
   const its = ASKS[driver];
@@ -168,7 +168,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   const turn = turns();
   // What was asked for and opens after that is shown nowhere.
   ends.push(() => (turn(), close()));
-  const ways: [string, string][] = [["terminal", "In its terminal"], ["mcp", "A tool server"], ["brain", "What your Aqua thinks with"]];
+  const ways: [string, string][] = [["terminal", "In its terminal"], ["mcp", "A tool server"], ["brain", "The program your Aqua uses"]];
   /** Ends a session of a program that is at no terminal, which was opened `at`. */
   const ending = (program: string, session: string, at: string, again: () => unknown) => sure(`End the one opened ${at}`, async () => {
     if (await page.does(() => kernel.call("program.session", { program, act: { close: { session } } }))) again();
@@ -365,7 +365,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       { name: "environment", make: () => rows(variables(stored), environmentIs(filled?.environment ?? []), { adds: "Add a variable" }) },
       { name: "keys", label: "Provider keys, which the program never sees", make: () => given },
       { name: "kept", kind: "number", label: "Folder size in megabytes, or 0 for none", value: filled && "kept" in filled.folder ? filled.folder.kept.megabytes : 0 },
-      named("hosts", "May reach", HOSTS, filled && (filled.hosts ?? "all"), (names) => (reaches = names)),
+      named("hosts", "Can connect to", HOSTS, filled && (filled.hosts ?? "all"), (names) => (reaches = names)),
     ];
     const sent = async ({ command, environment, keys, kept, hosts, way = runs.way }: Record<string, any>) => {
       const asked: Keys[number][] = [];

@@ -201,7 +201,7 @@ export function aqua(ground: Ground, page: Page): void {
           if (answer && (await shows())) page.say(`${name} or CYFR’s default words changed meanwhile, so nothing was done.`);
           return false;
         });
-      const theirs = [text !== undefined && "what you wrote", tools && "the tools you chose", brain && "your choice of what it thinks with"].filter((one) => !!one).join(", ").replace(/, ([^,]*)$/, " and $1");
+      const theirs = [text !== undefined && "what you wrote", tools && "the tools you chose", brain && "your choice of model or program"].filter((one) => !!one).join(", ").replace(/, ([^,]*)$/, " and $1");
       return [
         el("section", { class: "ships" },
           ...(text === undefined ? [] : [el("h3", {}, offered ? "A new release has new words" : "CYFR’s default words"), el("pre", {}, release.text)]),
@@ -290,7 +290,7 @@ export function aqua(ground: Ground, page: Page): void {
         if (!isOpen) return;
         isOpen = false;
         at.replaceChildren(el("p", { class: "quiet", role: "status" }, "Nothing was changed."));
-        const now = await page.does(() => look(name), "What they think with now couldn’t be read.");
+        const now = await page.does(() => look(name), "The model or program they use now couldn’t be read.");
         if (!now) return;
         if (!isSame(now)) return again();
         const use = await draws().catch(() => undefined);
@@ -301,8 +301,8 @@ export function aqua(ground: Ground, page: Page): void {
       // The one that changes nothing is first at hand: a key that is held presses again.
       const leave = button("Leave it", leaves);
       at.replaceChildren(
-        el("div", { role: "group", "aria-label": `What changes for ${name}. Thinks with now: ${now}. Then: ${then}.` },
-          facts({ "Thinks with now": now, "Then": then }),
+        el("div", { role: "group", "aria-label": `What changes for ${name}. Now: ${now}. Then: ${then}.` },
+          facts({ "Now": now, "Then": then }),
           el("p", { class: "quiet" }, "Everything else stays as it is."),
           el("div", { class: "acts" }, button("Follow it", does), leave),
         ),
@@ -334,7 +334,7 @@ export function aqua(ground: Ground, page: Page): void {
       const { name, brain, retired, offered, avatar } = member;
       // The list is what the home says each of them wears.
       if (name !== SOUL) wears(name, avatar);
-      const made = row(name, el("div", { class: "setting-meta" }, retired && pill("Retired"), offered && pill("New words", "good"), thinksWith(brain)), name !== SOUL && button("Change face", () => dress(name, again, made), { "aria-label": `Change the face of ${name}` }), button("Change", () => change(name, again)));
+      const made = row(name, el("div", { class: "setting-meta" }, retired && pill("Retired"), offered && pill("New words", "good"), thinksWith(brain)), name !== SOUL && button("Change avatar", () => dress(name, again, made), { "aria-label": `Change the face of ${name}` }), button("Change", () => change(name, again)));
       made.prepend(face(name, { large: true, retired }));
       made.append(later(member, again));
       return made;
@@ -343,7 +343,7 @@ export function aqua(ground: Ground, page: Page): void {
   );
   const rules = page.list(
     async () => ({ items: [await look(RULES)] }),
-    ({ text, offered }, again) => row("What they are all told", el("div", { class: "setting-meta" }, offered && pill("New words", "good"), text === undefined ? AS_IT_COMES : "Your own words"), button("Change the rules", () => change(RULES, again))),
+    ({ text, offered }, again) => row("Rules for the whole crew", el("div", { class: "setting-meta" }, offered && pill("New words", "good"), text === undefined ? AS_IT_COMES : "Your own words"), button("Change the rules", () => change(RULES, again))),
     "There are no rules.",
   );
   const add = page.form("crew.set", [{ name: "name", names: true }, { name: "text", kind: "long" }, ...thinking(ground, AS_IT_COMES), { name: "tools", optional: true }], (filled, over = 0) => ({ name: filled.name, seen: over, text: filled.text, ...chosen(filled), ...(filled.tools ? { tools: byWords.read(filled.tools) } : {}) }), () => crew.again(), "Add a crew member", undefined, { of: ({ name }) => name ?? "", over: { there: ({ name }) => there(name) } });

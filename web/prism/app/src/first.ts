@@ -19,7 +19,7 @@ export const TODAY = "Today is your thread with your Aqua, a new one each day.";
 async function ready(ground: Ground): Promise<{ says: string; lacks: boolean } | undefined> {
   const is = await keyed(ground);
   if (!is) return undefined;
-  if ("program" in is) return { says: `Your Aqua thinks with your program ${is.program}. Write below.`, lacks: false };
+  if ("program" in is) return { says: `Your Aqua uses your program ${is.program}. Write below.`, lacks: false };
   // Whether one that goes there is taken is known once it is asked: the answer says so then.
   if (is.fits) return { says: "Your Aqua is ready. Write below.", lacks: false };
   return is.lent.length > 0 ? { says: `${lent(is.asked, is.lent, (person) => ground.people.name(person)).says} Then write below.`, lacks: true } : undefined;
@@ -56,7 +56,7 @@ function others({ people, writes }: Ground): HTMLElement {
   void people.others().then((found) => {
     const all = found();
     list.replaceChildren(...all.slice(0, NAMED).map(([person]) => row(person)));
-    more.textContent = all.length > NAMED ? `And ${all.length - NAMED} more, under “Begin a thread”.` : "";
+    more.textContent = all.length > NAMED ? `And ${all.length - NAMED} more, under “New thread”.` : "";
     more.hidden = all.length <= NAMED;
     here.hidden = all.length === 0;
   }, () => undefined);

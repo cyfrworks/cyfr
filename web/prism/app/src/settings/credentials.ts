@@ -214,7 +214,7 @@ export function credentials(ground: Ground, page: Page): void {
     ({ entry, kind, hosts, placement, state, default: first, disclosable, provider }, again, called) =>
       row(
         called,
-        [KINDS[kind], provider, state !== "live" && STATES[state], goes({ kind, hosts, placement, state }), first && isPicked({ kind, provider }) && `default ${provider ? `at ${provider}` : "for these hosts"}`, disclosable && "entries may read it"].filter(Boolean).join(" · "),
+        [KINDS[kind], provider, state !== "live" && STATES[state], goes({ kind, hosts, placement, state }), first && isPicked({ kind, provider }) && `default ${provider ? `at ${provider}` : "for these hosts"}`, disclosable && "reagents and programs can read it"].filter(Boolean).join(" · "),
         state !== "revoked" && button("Change", () => change(entry, called, again)),
         state !== "revoked" && button(replaces(kind), () => fills(page, () => kernel.replace(entry), again)),
         state !== "revoked" && page.act("vault.revoke", { entry }, () => (details.ended(entry), again())),

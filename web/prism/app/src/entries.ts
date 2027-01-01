@@ -30,7 +30,7 @@ const isLocal = (entry: string) => {
 const isMine = (origin: Origin) => origin === "built" || origin === "forked";
 const LOCAL_STAYS = "An entry named local stays on this CYFR. To publish it, make a copy under your namespace below: yourname.thing instead of local.thing.";
 /** What each kind of entry is, said once where the page begins. */
-const KINDS = "A reagent is a small program CYFR runs. A scroll is instructions your Aqua reads. A tincture is a page, which CYFR keeps and does not show.";
+const KINDS = "A reagent is a small program CYFR runs. A scroll is instructions your Aqua reads. A tincture is a page; CYFR can’t open these yet.";
 /** Where a version of an entry came from. */
 const CAME: Record<Origin, string> = { seed: "came with CYFR", built: "built here", pulled: "from a registry", forked: "copied from another" };
 /** A part of a name. */
@@ -53,7 +53,7 @@ const UNPUBLISHED: Record<string, string> = {
 };
 /** Whether publishing was refused for want of a key. */
 const isKeyless = (error: unknown) => error instanceof Refused && error.refusal.reason === "registry_credential_missing";
-const unpublished = (error: unknown): string => (error instanceof Refused ? (UNPUBLISHED[error.refusal.reason] ?? why(error, "")) : "That could not be published.");
+const unpublished = (error: unknown): string => (error instanceof Refused ? (UNPUBLISHED[error.refusal.reason] ?? why(error, "")) : "That couldn’t be published.");
 /** The two lines that sign the release of `digest` with a key of its person's own, outside CYFR: an in-toto statement of the digest, and `cosign` over it. */
 const signs = (digest: string): string =>
   `printf '%s' '{"_type":"https://in-toto.io/Statement/v1","subject":[{"digest":{"sha256":"${digest.replace(/^sha256:/, "")}"}}],"predicateType":"https://sigstore.dev/cosign/sign/v1","predicate":{}}' > release.json\ncosign attest-blob --key cosign.key --statement release.json --bundle release.sigstore.json --new-bundle-format --use-signing-config=false --tlog-upload=false --yes`;
@@ -117,6 +117,7 @@ function changeable(defaults: Record<string, unknown>): string {
 export function entries(ground: Ground): View {
   const { kernel, go } = ground;
   const page = new Page(ground, "Entries", KINDS);
+  page.element.classList.add("says-below");
   const text = el("input", { type: "search", placeholder: "Find an entry", "aria-label": "Find an entry" });
   const kind = el("select", { "aria-label": "Entry kind" }, ...[["", "All kinds"], ["reagent", "Reagents"], ["scroll", "Scrolls"], ["tincture", "Tinctures"]].map(([value, label]) => el("option", { value }, label)));
   const found = page.list(
@@ -234,7 +235,7 @@ export function entry(ground: Ground, named: string, file?: string): View {
     if (active === undefined || isScroll(entry)) return {};
     let used = described;
     if (used?.version !== active) {
-      const answer = await page.does(() => kernel.call("entry.inspect", { entry: at(entry, active) }), "Its defaults could not be read. Open the page again to change them.", say);
+      const answer = await page.does(() => kernel.call("entry.inspect", { entry: at(entry, active) }), "Its defaults couldn’t be read. Open the page again to change them.", say);
       used = answer && "entry" in answer ? answer.entry.described : undefined;
     }
     return (used?.manifest as { defaults?: Record<string, unknown> } | undefined)?.defaults ?? {};
@@ -247,7 +248,7 @@ export function entry(ground: Ground, named: string, file?: string): View {
   const considering = turns();
   /** Reads what `version` says of itself, for `considered`. */
   const considers = async ({ entry, described: known }: Inspected, version: string | undefined, say: (sentence: string) => void): Promise<HTMLElement | undefined> => {
-    const answer = version !== undefined && version !== known?.version && await page.does(() => kernel.call("entry.inspect", { entry: at(entry, version) }), `The manifest of ${version} could not be read.`, say);
+    const answer = version !== undefined && version !== known?.version && await page.does(() => kernel.call("entry.inspect", { entry: at(entry, version) }), `The manifest of ${version} couldn’t be read.`, say);
     const described = answer ? ("entry" in answer ? answer.entry.described : undefined) : known?.version === version ? known : undefined;
     return described ? part(`Manifest of ${version}`, facts(described.manifest)) : undefined;
   };
@@ -284,7 +285,7 @@ export function entry(ground: Ground, named: string, file?: string): View {
     const mine = ++readings;
     const isLast = () => !over && mine === readings;
     const say = (sentence: string) => void (isLast() && (isAsked ? page.say(sentence) : page.notes(sentence)));
-    const answer = await page.does(() => kernel.call("entry.inspect", { entry: named }), "This entry could not be read.", say);
+    const answer = await page.does(() => kernel.call("entry.inspect", { entry: named }), "This entry couldn’t be read.", say);
     if (!isLast()) return;
     if (answer && "entry" in answer) {
       // That one of these could be read does not take back that the other could not.
@@ -369,7 +370,7 @@ export function entry(ground: Ground, named: string, file?: string): View {
     const look = async (): Promise<Found<Shown>> => {
       const asked = await kernel.call("entry.inspect", { entry: named, release: {} }).catch((error: unknown) => (isKeyless(error) ? { instead: wantsKey } : { trouble: unpublished(error) }));
       if ("trouble" in asked || "instead" in asked) return asked;
-      if (!("release" in asked)) return { trouble: "That could not be read. Nothing was published." };
+      if (!("release" in asked)) return { trouble: "That couldn’t be read. Nothing was published." };
       keyless.replaceChildren();
       const { registry, digest, to_sign } = asked.release;
       const signed = isIts() ? waits : undefined;
@@ -379,7 +380,7 @@ export function entry(ground: Ground, named: string, file?: string): View {
         return {
           instead() {
             waits = undefined;
-            panel.replaceChildren(el("p", { role: "status" }, `This namespace no longer has a signing key here, so version ${version} is published without a signature${pasted === "" ? "" : ", and what you pasted is not sent"}. Press Publish this again if that is what you want.`));
+            panel.replaceChildren(el("p", { role: "status" }, `This namespace no longer has a signing key here, so version ${version} is published without a signature${pasted === "" ? "" : ", and what you pasted isn’t sent"}. Press Publish this again if that is what you want.`));
           },
         };
       }
@@ -392,7 +393,7 @@ export function entry(ground: Ground, named: string, file?: string): View {
       page.feedback("");
       try {
         const done = await kernel.call("entry.publish", { entry: named, registry, digest, ...(signed === undefined ? {} : { signature: signed }) });
-        if (!("published" in done)) return page.say("That could not be read. Check whether the registry has it before you publish it again.");
+        if (!("published" in done)) return page.say("That couldn’t be read. Check whether the registry has it before you publish it again.");
         if (isIts()) {
           waits = undefined;
           panel.replaceChildren();
@@ -401,7 +402,7 @@ export function entry(ground: Ground, named: string, file?: string): View {
       } catch (error) {
         if (isKeyless(error)) return wantsKey();
         // The kernel's card for it is over by then, and was not signed.
-        page.say(error instanceof Refused && error.refusal.class === "confirmation_required" ? "This was not signed, so nothing was published." : unpublished(error));
+        page.say(error instanceof Refused && error.refusal.class === "confirmation_required" ? "This wasn’t signed, so nothing was published." : unpublished(error));
       }
     };
     return sure("Publish this", run, { look, reads: "Reading what would be public…" });
@@ -458,7 +459,7 @@ export function entry(ground: Ground, named: string, file?: string): View {
     if (described && described.version === active) parts.push(part("Manifest", facts(described.manifest)));
     if (changes) {
       const idle = (unused ?? []).map(({ default: name, address, version }) => el("p", { class: "quiet" },
-        `Version ${active}, which is in use, ${address ? `does not send to your ${name}: it has an address of its own` : `does not use your ${name}`}. ${version ? `Version ${version} does${address ? " send there" : ""}.` : address ? "No version here can send to what you wrote. Write https:// and a hostname, with a path if it needs one, and no port." : "No version here does."}`));
+        `Version ${active}, which is in use, ${address ? `doesn’t send to your ${name}: it has an address of its own` : `doesn’t use your ${name}`}. ${version ? `Version ${version} does${address ? " send there" : ""}.` : address ? "No version here can send to what you wrote. Write https:// and a hostname, with a path if it needs one, and no port." : "No version here does."}`));
       parts.push(part("Changed defaults", facts(changes), ...idle));
     }
     if (using && (Object.keys(defaults).length > 0 || changes)) parts.push(page.form("entry.activate", [{ name: "changes", kind: "json", value: changes ? JSON.stringify(changes, null, 2) : "{}" }], ({ changes }) => ({ entry: using, changes }), again, "Change its defaults", `${changeable(defaults)}${follows === "release" ? ` ${CHOSEN}` : ""}`, { of: () => entry }));
@@ -486,7 +487,7 @@ export function entry(ground: Ground, named: string, file?: string): View {
     const says = (sentence: string) => void (said.textContent = sentence);
     starting(kernel, entry).then(
       (names) => says(names.length === 0 ? "Nothing starts it automatically now." : `What starts it now: ${names.join(", ")}.`),
-      () => says("What starts it could not be read. See Automation."),
+      () => says("What starts it couldn’t be read. See Automation."),
     );
     return said;
   }

@@ -54,13 +54,13 @@ const REMOVES_YOU = "You are signed out everywhere. Your shares and schedules st
 const REMOVES_NOTHING = "They can no longer sign in. Nothing of theirs is kept here.";
 /** Such a thread is kept by itself, whatever became of what either of the two kept. */
 const PAIRS = "Either of the two can start a one-to-one thread again once both are here, with what was said in it if that is still kept.";
-const COMES_BACK = `They get back their threads, files, memory and credentials, and what is shared with everyone here. What others shared with them by name does not come back, nor does what they shared, and their schedules stay paused until they turn them on. Shared threads and being an administrator do not come back by themselves. ${PAIRS}`;
-const BEGINS_ANEW = `What they had here was erased, and they start again. What others shared with them by name does not come back. ${PAIRS}`;
+const COMES_BACK = `They get back their threads, files, memory and credentials, and what is shared with everyone here. What others shared with them by name doesn’t come back, nor does what they shared, and their schedules stay paused until they turn them on. Shared threads and being an administrator don’t come back by themselves. ${PAIRS}`;
+const BEGINS_ANEW = `What they had here was erased, and they start again. What others shared with them by name doesn’t come back. ${PAIRS}`;
 const KEEPS_OUT = "They can’t come in, even with an invitation.";
 /** What came of either, by how the home says they stand after it. */
 const REMOVED = { live: "", archived: "What they had here stays locked until you allow them again.", purging: "What they had here is being erased.", erased: "Nothing of theirs is kept here." };
 const LET_IN = { live: "They get back what they had here.", archived: "", purging: "", erased: "What they had here was erased, and they start again." };
-const NOT_LET_IN = { live: "They are not allowed again yet.", archived: "They are not allowed again yet.", purging: "They are not allowed again yet: what they had here is being erased. Try once that is done.", erased: "They are not allowed again yet: what they had here was erased." };
+const NOT_LET_IN = { live: "They aren’t allowed again yet.", archived: "They aren’t allowed again yet.", purging: "They aren’t allowed again yet: what they had here is being erased. Try once that is done.", erased: "They aren’t allowed again yet: what they had here was erased." };
 /** What is said of somebody by the `name` they have on the page, by how they stand `now`. That is not known where what was read of the list has them no more. */
 type Tells = (name: string, now: Member | undefined) => string;
 const wasRemoved: Tells = (name, now) => `${name} was removed. ${now && !now.admitted ? REMOVED[now.state] : ""}`.trim();

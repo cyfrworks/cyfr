@@ -168,7 +168,7 @@ export function voxelGrid(voxels: Kinds["voxels"], budget: PreflightBudget): Che
     const at = (cx: number, cy: number, cz: number) => (cz * h + cy) * w + cx;
     for (const { from, to, block } of fills) {
       const palette = block === undefined ? 0 : blocks.findIndex(({ key }) => key === block) + 1;
-      if (block !== undefined && palette === 0) unfit(`It fills with a block it does not name: ${block}.`);
+      if (block !== undefined && palette === 0) unfit(`It fills with a block it doesn’t name: ${block}.`);
       const range = (axis: "x" | "y" | "z", low: number) => [Math.min(from[axis], to[axis]) - low, Math.max(from[axis], to[axis]) - low] as const;
       const [[x0, x1], [y0, y1], [z0, z1]] = [range("x", x), range("y", y), range("z", z)];
       for (let cz = z0; cz <= z1; cz++) for (let cy = y0; cy <= y1; cy++) cells.fill(palette, at(x0, cy, cz), at(x1, cy, cz) + 1);
@@ -279,8 +279,8 @@ export function preflightScene(nodes: readonly NodeView[], assetOf: (asset: Asse
         if (!model) return 0;
         const asset = assetOf(model.asset);
         if (typeof asset === "string") return unfit(asset);
-        if (!asset) return model.recipe ? unfit("It has not been made yet.") : unfit("Its model is not on this canvas.");
-        if (!asset.model) return unfit("Its file is not a model.");
+        if (!asset) return model.recipe ? unfit("It hasn’t been made yet.") : unfit("Its model isn’t on this canvas.");
+        if (!asset.model) return unfit("Its file isn’t a model.");
         const fitted = preflightAsset(asset, budget, block);
         if ("refused" in fitted) return unfit(fitted.refused);
         fit.blobs.set(asset.blob, fitted.ok);
@@ -293,14 +293,14 @@ export function preflightScene(nodes: readonly NodeView[], assetOf: (asset: Asse
       const one = checked(() => {
         const asset = assetOf(id);
         if (typeof asset === "string") return unfit(asset);
-        if (!asset || asset.model) return unfit("It is not a picture on this canvas.");
+        if (!asset || asset.model) return unfit("It isn’t a picture on this canvas.");
         const fitted = preflightAsset(asset, budget, block);
         if ("refused" in fitted) return unfit(fitted.refused);
         const held = fit.textures.get(asset.blob);
         const ways = new Set([...(held?.ways ?? []), ...read]);
         fit.textures.set(asset.blob, { ...fitted.ok, texture_bytes: times(fitted.ok.texture_bytes, ways.size), assets: [...(held?.assets ?? []), id], ways });
       });
-      if ("refused" in one) fit.notes.push(`A material's picture is not drawn: ${one.refused}`);
+      if ("refused" in one) fit.notes.push(`A material's picture isn’t drawn: ${one.refused}`);
     }
     if (copies > budget.scene_copies) unfit(`It makes ${many(copies)} copies, and this screen draws ${many(budget.scene_copies)}.`);
     if (drawn > budget.scene_drawn) unfit(drawLimit(budget.scene_drawn, "scene"));

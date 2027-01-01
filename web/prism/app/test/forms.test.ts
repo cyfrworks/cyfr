@@ -199,7 +199,7 @@ test("closing a form by its summary takes back that it may write over something"
 
 test("a conflict is said though what is there now cannot be read, and nothing may be written over it unseen", async () => {
   let isAway = true;
-  const { kernel, open } = await crewed(() => (isAway ? refusal("unavailable", "The crew cannot be read right now.") : now()));
+  const { kernel, open } = await crewed(() => (isAway ? refusal("unavailable", "The crew can’t be read right now.") : now()));
   assert.match(said(open), /changed elsewhere.*couldn’t be read/);
   assert.deepEqual([open.tagged("textarea")[0]?.value, sends(open)], ["My draft.", "Change Ada"]);
   isAway = false;
@@ -411,7 +411,7 @@ test("what was typed of a source and not saved stands there again as its person 
     await rest();
     return { view, made: view.element as unknown as Page };
   };
-  const NOTE = "You typed this before. It is not saved.";
+  const NOTE = "You typed this before. It isn’t saved.";
   const first = await comes();
   first.made.button("Edit").click();
   await rest();
@@ -435,7 +435,7 @@ test("what was typed of a source and not saved stands there again as its person 
   form(made, "Build this").open = true;
   form(made, "Build this").button("Build this").click();
   await rest();
-  assert.match(form(made, "Build this").textContent, /What you typed in “a\.txt” is not saved/);
+  assert.match(form(made, "Build this").textContent, /What you typed in “a\.txt” isn’t saved/);
   // It is saved over what it was opened as, with the ends of lines the file has.
   edit.button("Save").click();
   await rest();

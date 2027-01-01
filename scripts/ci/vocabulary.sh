@@ -466,7 +466,7 @@ said = {
     ("web/prism/app/src/kernel.ts", r'''"cards"'''),
     ("web/prism/app/src/workspace.ts", r'''"1 card waiting"'''),
     ("web/prism/app/src/workspace.ts", r'''`${cardsWait} cards waiting`'''),
-    ("web/prism/app/src/unanswered.ts", r'''"It needed your answer to a card and did not get one. Ask again, and answer the card."'''),
+    ("web/prism/app/src/unanswered.ts", r'''"It needed your answer to a card and didn’t get one. Ask again, and answer the card."'''),
     ("web/prism/app/src/workspace.ts", r'''"A card from your CYFR is open."'''),
     ("web/prism/app/src/settings/chats.ts", r'''"can allow a card once"'''),
     ("web/prism/app/src/workspace.ts", r'''` ${waiting} cards waiting.`'''),

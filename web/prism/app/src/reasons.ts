@@ -9,7 +9,7 @@ import type { Why } from "./gen/build.ts";
 /** Why a build made no version. */
 export const BUILT_NOTHING: Record<Why, string> = {
   failed: "The source doesn’t build. Its log says why: fix it, and build again.",
-  reagent_invalid: "What it made is not a component. Check that src/lib.rs exports its world, as the example does, and build again.",
+  reagent_invalid: "What it made isn’t a component. Check that src/lib.rs exports its world, as the example does, and build again.",
   reagent_feature_refused: "It uses a WebAssembly feature that CYFR doesn’t run. A library in Cargo.toml may need it: build without that library.",
   reagent_import_refused: "It uses something CYFR doesn’t give a reagent, such as a socket or the disk. Use what cyfr:host offers instead, and build again.",
   wit_invalid: "Its WIT couldn’t be read. Check the files under wit/, and build again.",

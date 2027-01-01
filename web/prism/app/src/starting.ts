@@ -122,7 +122,7 @@ export const reagentAt = (ground: Ground, is = "") => (): Control => {
   const named = new Map<string, string>();
   const stands = (entry: string, active: string | undefined, isModel: boolean) => {
     if (active === undefined) named.set(entry, `${entry} is switched off.`);
-    else if (!isModel) named.set(entry, `The version of ${entry} in use is not for models.`);
+    else if (!isModel) named.set(entry, `The version of ${entry} in use isn’t for models.`);
     else named.delete(entry);
   };
   let isAnew = false;

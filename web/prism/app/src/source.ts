@@ -186,7 +186,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
   /** Whether what is open has to be saved or given up first, which is said there. */
   function isInTheWay(): boolean {
     if (!edited || !isUnsaved()) return false;
-    page.say(`What you typed in ${quoted(edited.called)} is not saved. Save it or cancel it first.`);
+    page.say(`What you typed in ${quoted(edited.called)} isn’t saved. Save it or cancel it first.`);
     focuses(edited.area);
     return true;
   }
@@ -200,7 +200,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
     const file = await page.does(() => whole(pieceOf(path), isWanted), "It changed while it was read. Open it again.", (sentence) => void (isWanted() && page.say(sentence)));
     if (!file || !isWanted()) return;
     const text = file.bytes && textOf(file.bytes, true);
-    if (text === undefined) return page.say(file.bytes ? "That file is not text." : "That file is too long to edit here.");
+    if (text === undefined) return page.say(file.bytes ? "That file isn’t text." : "That file is too long to edit here.");
     // It may have been typed in while this one was read.
     if (isInTheWay()) return;
     const { area } = opens({ path, called, text, revision: file.revision }, from);
@@ -293,7 +293,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
     if (!was) return;
     unsaved.get(kernel)?.delete(own);
     const says = (form: Form) => {
-      const note = el("p", { class: "quiet", role: "status" }, "You typed this before. It is not saved.");
+      const note = el("p", { class: "quiet", role: "status" }, "You typed this before. It isn’t saved.");
       form.querySelector(".form-panel")?.prepend(note);
       form.addEventListener("toggle", () => void (form.hasAttribute("open") || note.remove()));
       form.setAttribute("open", "");
@@ -334,7 +334,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
             both.disabled = isBuiltNext = false;
             if (edited === at) {
               // Its own form says why, and shows what is there where that is the reason.
-              unsaved.textContent = `${quoted(at.called)} could not be saved. The reason is shown where you edit it.`;
+              unsaved.textContent = `${quoted(at.called)} couldn’t be saved. The reason is shown where you edit it.`;
               return at.form.scrollIntoView({ block: "nearest" });
             }
             // Its files are listed as they are now, whatever comes of the build.
@@ -344,7 +344,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
             await compile.send(`${quoted(at.called)} is saved.`);
             compile.scrollIntoView({ block: "nearest" });
           }, { class: "send" });
-          return { revision: 0, now: { says: `What you typed in ${quoted(at.called)} is not saved, and a build uses only what is saved.`, shown: [unsaved, both] } };
+          return { revision: 0, now: { says: `What you typed in ${quoted(at.called)} isn’t saved, and a build uses only what is saved.`, shown: [unsaved, both] } };
         },
         refused: (reason) => (reason === "version_exists" && latest !== undefined ? `This version already exists. Give cyfr-manifest.json a new one, such as ${raised(latest)}, and build again.` : undefined),
       },
@@ -355,7 +355,7 @@ export function source(ground: Ground, page: Page, named: string, again: (isAske
     const answer = await page.does(() => kernel.call("build.validate", { entry: own }));
     if (!answer) return;
     if ("invalid" in answer) return page.say(answer.invalid.message);
-    const unsaved = edited && isUnsaved() ? ` What you typed in ${quoted(edited.called)} is not saved, and was not checked.` : "";
+    const unsaved = edited && isUnsaved() ? ` What you typed in ${quoted(edited.called)} isn’t saved, and wasn’t checked.` : "";
     page.feedback(`cyfr-manifest.json and the names in it are in order, for ${answer.valid.entry}. Only a build shows whether the code works.${unsaved}`);
   });
 

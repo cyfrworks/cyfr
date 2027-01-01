@@ -11,7 +11,7 @@
 /// where one is known. Where nothing is at fault, as Prism has it of a
 /// missing key, it is not said that the Aqua could not answer.
 pub(super) fn told(why: Option<&str>) -> String {
-    let failed = "Your Aqua could not answer.";
+    let failed = "Your Aqua couldn’t answer.";
     match why.and_then(says) {
         None => failed.to_owned(),
         Some(says) if why == Some(NO_FAULT) => says.to_owned(),
@@ -32,27 +32,27 @@ fn says(why: &str) -> Option<&'static str> {
             "No key fits the address you set for this model. If someone shared a key with you, they may have stopped. Add a key for that address, or undo the change on the reagent’s page under Entries."
         }
         "key_refused" => {
-            "The model’s provider did not accept the key. Replace it with one that works, then ask again."
+            "The model’s provider didn’t accept the key. Replace it with one that works, then ask again."
         }
-        "model_unknown" => "Its model does not exist at the provider. Choose another.",
+        "model_unknown" => "Its model doesn’t exist at the provider. Choose another.",
         "not_taken" => {
-            "Its model did not accept the request. Ask in fewer words or without a file, or choose another model."
+            "Its model didn’t accept the request. Ask in fewer words or without a file, or choose another model."
         }
         "too_much" => {
             "Your request, with everything it has looked at, is more than its model takes at once. Ask for less at once."
         }
         "model_unsure" => {
-            "It is not known whether the request reached its model. Look at the run under Automation before you ask again."
+            "It isn’t known whether the request reached its model. Look at the run under Automation before you ask again."
         }
         "told_to_wait" => {
             "The model’s provider says to wait: it was asked too much, or a plan is used up. Ask again later."
         }
-        "provider_silent" => "The model’s provider did not answer. Ask again in a few minutes.",
+        "provider_silent" => "The model’s provider didn’t answer. Ask again in a few minutes.",
         "nothing_said" => {
             "Its model gave no answer that could be read. Ask again, or choose another model."
         }
         "reagent_missing" => {
-            "The reagent that asks its model is not on this CYFR. Get it under Entries, or choose another."
+            "The reagent that asks its model isn’t on this CYFR. Get it under Entries, or choose another."
         }
         "reagent_off" => {
             "The reagent that asks its model is switched off. Choose a version of it under Entries, then ask again."
@@ -61,42 +61,42 @@ fn says(why: &str) -> Option<&'static str> {
             "There is no program with the chosen name that it can use. Add that program, or choose another."
         }
         "program_not_ready" => {
-            "The program it uses is not installed, does not start, or is too old. Install or update it, or choose a model or another program until then."
+            "The program it uses isn’t installed, doesn’t start, or is too old. Install or update it, or choose a model or another program until then."
         }
         "program_signed_out" => {
-            "The program it uses is not signed in. Give it a key from its provider under Programs, or choose a model or another program."
+            "The program it uses isn’t signed in. Give it a key from its provider under Programs, or choose a model or another program."
         }
         "program_denied" => {
-            "The program it uses asked for something that cannot be allowed while it answers, and stopped. Ask another way, or choose a model or another program."
+            "The program it uses asked for something that can’t be allowed while it answers, and stopped. Ask another way, or choose a model or another program."
         }
         "folder_full" => {
             "The folder of the program it uses is full. Give it more room under Programs, then ask again."
         }
         "program_failed" => {
-            "The program it uses could not continue. Ask again. If that does not help, check it under Programs."
+            "The program it uses couldn’t continue. Ask again. If that doesn’t help, check it under Programs."
         }
         "program_unsure" => {
-            "It is not known whether the request reached the program it uses: it may have done it already. Look at what it changed before you ask again."
+            "It isn’t known whether the request reached the program it uses: it may have done it already. Look at what it changed before you ask again."
         }
         "nobody_allowed" => {
-            "It needed your answer to a card and did not get one. Ask again, and answer the card."
+            "It needed your answer to a card and didn’t get one. Ask again, and answer the card."
         }
         "said_no" => {
             "You said no to what it needed to ask its model. Ask again, and allow it this time."
         }
         "run_stopped" => "The run that asked its model was stopped. Ask again if you like.",
         "no_room" => {
-            "This CYFR’s disk is nearly full. Delete files you do not need, then ask again."
+            "This CYFR’s disk is nearly full. Delete files you don’t need, then ask again."
         }
         "nothing_runs" => {
-            "This CYFR cannot run anything right now. Ask again in a few minutes. If that does not help, tell an administrator."
+            "This CYFR can’t run anything right now. Ask again in a few minutes. If that doesn’t help, tell an administrator."
         }
         "spent" => "It took as many steps as one answer allows. Ask it to continue.",
         "too_long" => {
             "It took longer than one answer allows. Ask it to continue, or ask for less at once."
         }
         "fault" => {
-            "Something went wrong in this CYFR. Ask again. If that does not help, tell an administrator."
+            "Something went wrong in this CYFR. Ask again. If that doesn’t help, tell an administrator."
         }
         _ => return None,
     })
@@ -110,12 +110,12 @@ mod tests {
     fn a_missing_key_is_no_failure_and_every_other_reason_is_one() {
         let key = told(Some("key_missing"));
         assert!(key.starts_with("Your message is kept. "), "{key}");
-        assert!(!key.contains("could not answer"), "{key}");
+        assert!(!key.contains("couldn’t answer"), "{key}");
         let refused = told(Some("key_refused"));
-        assert!(refused.starts_with("Your Aqua could not answer. The model’s provider"));
+        assert!(refused.starts_with("Your Aqua couldn’t answer. The model’s provider"));
         // A reason that is none of the catalog's, and none at all.
-        assert_eq!(told(Some("no_such")), "Your Aqua could not answer.");
-        assert_eq!(told(None), "Your Aqua could not answer.");
+        assert_eq!(told(Some("no_such")), "Your Aqua couldn’t answer.");
+        assert_eq!(told(None), "Your Aqua couldn’t answer.");
     }
 
     /// A chat and a screen say the same, of every reason there is but those

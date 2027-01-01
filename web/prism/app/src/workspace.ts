@@ -39,7 +39,7 @@ const FORMS: Record<string, [place: Place, called: string]> = {
 };
 /** The place that a page is by the name a host has of it. */
 /** What is said on another page of a change that waits on the one that is `called` so. */
-const keptAt = (called: string): string => `Your change was not made. It is kept at the top of ${called}.`;
+const keptAt = (called: string): string => `Your change wasn’t made. It is kept at the top of ${called}.`;
 const placeOf = (page: PageName): Place => {
   const section = SECTIONS.find((name) => page === `settings.${name}`);
   return section ? { page: "settings", section } : { page: page as "thread" | "entries" | "automation" | "files" };
@@ -202,7 +202,7 @@ export function workspace(transport: Transport): void {
   // A press that led to another page is none on that one: what was pressed is gone with the page it was on.
   for (const used of ["input", "change", "click"]) main.addEventListener(used, ({ target }) => void (isUsed ||= main.contains(target as Node)));
   const people = new People(kernel);
-  const says = (error: unknown) => void (trouble.textContent = why(error, "That could not be done."));
+  const says = (error: unknown) => void (trouble.textContent = why(error, "That couldn’t be done."));
   const ground: Ground = {
     kernel,
     people,
@@ -422,7 +422,7 @@ export function workspace(transport: Transport): void {
       "nav",
       { class: "tools", "aria-label": "Tools" },
       button("Add a credential", () => void kernel.form("secret_form").catch(says)),
-      button("Pair a chat", () => void kernel.form("pair_form").catch(says)),
+      button("Connect a chat", () => void kernel.form("pair_form").catch(says)),
     );
     made.element.append(tools);
     return made;
@@ -561,7 +561,7 @@ export function workspace(transport: Transport): void {
     try {
       await people.know();
     } catch (error) {
-      main.replaceChildren(el("p", { class: "trouble", role: "alert" }, why(error, "Your CYFR did not say who you are here, so nothing is shown yet.")), button("Try again", () => void begin()));
+      main.replaceChildren(el("p", { class: "trouble", role: "alert" }, why(error, "Your CYFR didn’t say who you are here, so nothing is shown yet.")), button("Try again", () => void begin()));
       return;
     } finally {
       beginning = false;

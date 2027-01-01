@@ -588,7 +588,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const again = button("Send again", () => say(one));
     again.disabled = !isKnown();
     // Of one whose answer was lost nobody knows whether it was said: it is not called unsent.
-    const what = one.lost ? "It is not known whether this was sent." : "Not sent.";
+    const what = one.lost ? "It isn’t known whether this was sent." : "Not sent.";
     return el("div", { role: "group", "aria-label": one.lost ? "Not known whether it was sent" : "Not sent" },
       el("p", { role: "alert" }, el("strong", {}, what), ` ${one.why}`),
       ...brief(one.draft, whom && el("strong", {}, whom)),
@@ -865,7 +865,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const failed = whyNot(state.turn, who);
     // Where nothing is at fault, nothing says that they could not answer: neither while it is found out whether a key is shared with them.
     const unsaid = state.turn?.why === "key_missing" && failed === undefined;
-    const did = failed?.whole ? failed.says : unsaid ? "" : [`${who} could not answer.`, failed?.says].filter(Boolean).join(" ");
+    const did = failed?.whole ? failed.says : unsaid ? "" : [`${who} couldn’t answer.`, failed?.says].filter(Boolean).join(" ");
     const does = thread.working ? `${who} is working…` : state.turn?.state === "failed" ? did : "";
     const waiting = state.turn?.state === "waiting";
     const { asked } = desk;

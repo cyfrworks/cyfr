@@ -60,7 +60,7 @@ const LEAVING = { quit: ["Quit CYFR?", "CYFR quits", "Quit"], sign_out: ["Sign o
 const QUESTIONS = { open_link: ["Open this in your browser?", "", "Open"], download: ["Save this file?", "You choose where it goes next.", "Save"] } as const;
 
 /** What stands there while a form reads its home. */
-const READING: Record<FormName, string> = { secret: "Credential", pair: "Pair a chat", share: SHARE, security: "Security" };
+const READING: Record<FormName, string> = { secret: "Credential", pair: "Connect a chat", share: SHARE, security: "Security" };
 
 /** What is presented now. */
 interface Presented {

@@ -441,7 +441,7 @@ test("where the system asks for the passkey itself, each page says what it is fo
     [2, /^First: who you areThis computer asks for your cyfr\.run passkey\./, [other, "Cancel"]],
     [3, /^Use your passkeyThis computer asks for your cyfr\.run passkey\./, [other, "Cancel"]],
     [4, /^Once more, to add this computer to your accountUse the same passkey again\./, [other, "Cancel"]],
-    [5, /^You are not signed inYour account doesn’t list that passkey.*Try another, or use your browser\./, [other, "Close", "Try again"]],
+    [5, /^You aren’t signed inYour account doesn’t list that passkey.*Try another, or use your browser\./, [other, "Close", "Try again"]],
   ] as [number, RegExp, string[]][]) {
     const token = shows({ t: "page", page: pages[nth] }, null);
     assert.match(form().textContent, says);
@@ -1320,14 +1320,14 @@ test("what the host says is over is only read, and its one key waits for the gua
   // What was signed for and refused, and one whose answer was lost, which may be done.
   const refusal = { class: "conflict", reason: "entry_taken", message: "There is one of that name.", stage: "handler" };
   shows({ t: "page", page: { page: "notice", notice: "undone", title: "Store this credential", refusal } });
-  assert.match(form().textContent, /That was not done.*There is one of that name\..*Card.*Store this credential/);
+  assert.match(form().textContent, /That wasn’t done.*There is one of that name\..*Card.*Store this credential/);
   shows({ t: "page", page: { page: "notice", notice: "undone", title: "Store this credential", refusal: { ...refusal, class: "uncertain", message: "The answer was lost." } } });
   assert.match(form().textContent, /That may have been done.*The answer was lost\./);
   // What is no yes and no no is said as it is, by one table with the forms: the version is public in the first two.
   for (const [reason, said] of [["signature_not_published", /Published, without its signature.*It is public\./], ["signatures_full", /Published, without this signature.*It is public\./], ["call_in_progress", /Your CYFR is still doing this/], ["already_answered", /That was done/]] as const) {
     shows({ t: "page", page: { page: "notice", notice: "undone", title: "Publish this", refusal: { class: "unavailable", reason, message: "It is public.", stage: "handler" } } });
     assert.match(form().textContent, said);
-    assert.doesNotMatch(form().textContent, /That was not done/, reason);
+    assert.doesNotMatch(form().textContent, /That wasn’t done/, reason);
   }
   // One of no home stands under no line.
   shows({ t: "page", page: { page: "notice", notice: "not_kept" } }, null);
@@ -1429,9 +1429,9 @@ test("an app that is locked because the keyring is says so, and has the keyring 
   // One asking is on its way: no second is sent before the host has said what became of it.
   button("Unlock keyring").click();
   assert.equal(answered.filter((answer) => answer.token === token).length, 1);
-  says({ t: "say", token, refusal: { ...refusal, message: "Your keyring did not open." } });
+  says({ t: "say", token, refusal: { ...refusal, message: "Your keyring didn’t open." } });
   await settle();
-  assert.match(form().textContent, /Your keyring did not open\./);
+  assert.match(form().textContent, /Your keyring didn’t open\./);
 });
 
 test("whoever leaves with something not sent is told where it is and when it goes, and stays by the key that has the focus", async () => {

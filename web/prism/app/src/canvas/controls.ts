@@ -154,7 +154,7 @@ function strip(view: NodeView, drawing: Drawing): HTMLElement {
     const last = acted && drawing.lastAct(view);
     const many = acted?.people === 1 ? "used by 1 person" : `used by ${acted?.people} people`;
     const unread = last === "unread";
-    if (acted) parts.push(el("div", { class: "cv-acted" }, last && !unread ? `${name(last.person)} ${did(last.did)} · ${when(last.at)} · ${many}` : `U${many.slice(1)}`), unread && el("div", { class: "cv-unread" }, "Who used it last could not be read."), unread && button("Try again", () => drawing.readLastAct(view.node), { class: "cv-all", "aria-label": `Read again who last used ${called(view)}` }), button("All", () => drawing.showActs(view.node), { class: "cv-all", "aria-label": `Everyone who used ${called(view)}` }));
+    if (acted) parts.push(el("div", { class: "cv-acted" }, last && !unread ? `${name(last.person)} ${did(last.did)} · ${when(last.at)} · ${many}` : `U${many.slice(1)}`), unread && el("div", { class: "cv-unread" }, "Who used it last couldn’t be read."), unread && button("Try again", () => drawing.readLastAct(view.node), { class: "cv-all", "aria-label": `Read again who last used ${called(view)}` }), button("All", () => drawing.showActs(view.node), { class: "cv-all", "aria-label": `Everyone who used ${called(view)}` }));
     if (shared) parts.push(button("Ask my Aqua", () => drawing.askAqua(pointing(store.revision, [view.node])), { class: "cv-ask", title: "Ask your own Aqua about this, outside the thread" }));
   }
   // The way to all of a tile of the thread stands in the strip, which nothing clips, however long the tile is.
@@ -308,7 +308,7 @@ function drawChart(chart: Kinds["chart"], [wide, high]: readonly [number, number
   const why = undrawn(chart);
   const along = chart.along ?? [];
   const surface = el("canvas", { role: "img", "aria-label": `${chart.title ?? "Chart"}: ${series.map(({ label }) => label).join(", ")}` });
-  const full = el("p", { class: "cv-placeholder", hidden: "" }, "This chart is not drawn: this screen has no memory left for it. Its figures are below.");
+  const full = el("p", { class: "cv-placeholder", hidden: "" }, "This chart isn’t drawn: this screen has no memory left for it. Its figures are below.");
   // What the chart shows, for whoever does not see it, and for everyone where there is no room to draw it.
   const figures = el(
     "table",
@@ -369,7 +369,7 @@ export function undrawn(chart: Kinds["chart"]): { says: string; parts: { label: 
   if (series.every(({ values }) => values.length === 0)) return { says: "This chart has no figures yet.", parts: [] };
   const parts = series.map(({ values }) => values[0] ?? 0);
   if (chart.drawn_as !== "pie" || (parts.every((part) => part >= 0) && parts.some((part) => part > 0))) return undefined;
-  return { says: "These figures cannot be drawn as a pie.", parts: series.map(({ label, values }) => ({ label, says: values[0] === undefined ? "" : figure(values[0], chart.decimals, chart.unit) })) };
+  return { says: "These figures can’t be drawn as a pie.", parts: series.map(({ label, values }) => ({ label, says: values[0] === undefined ? "" : figure(values[0], chart.decimals, chart.unit) })) };
 }
 
 /** The colours of a chart's series, or of a pie's parts, by turn. */
@@ -506,7 +506,7 @@ function chartInk(ink: CanvasRenderingContext2D, chart: Kinds["chart"], width: n
 
 function drawInspector(inspector: Kinds["inspector"], drawing: Drawing): Child[] {
   const of = inspector.of === undefined ? undefined : drawing.store.view(inspector.of);
-  if (!of) return [el("p", { class: "cv-placeholder" }, "The item this inspects is not on the canvas.")];
+  if (!of) return [el("p", { class: "cv-placeholder" }, "The item this inspects isn’t on the canvas.")];
   const props = Object.entries(of.is[kindOf(of) as keyof typeof of.is] as Record<string, unknown>);
   const shown = inspector.shows ? props.filter(([key]) => inspector.shows?.includes(key)) : props.slice(0, 8);
   const read = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
@@ -523,7 +523,7 @@ export function mount(view: NodeView, drawing: Drawing, placeholder?: string): M
   let plot: Plot | undefined;
   let named: (() => void) | undefined;
   let end: (() => void) | undefined;
-  if (placeholder !== undefined) content = [el("p", { class: "cv-placeholder" }, `${calledAmong(view)} is not drawn: ${placeholder}`)];
+  if (placeholder !== undefined) content = [el("p", { class: "cv-placeholder" }, `${calledAmong(view)} isn’t drawn: ${placeholder}`)];
   else {
     switch (kind) {
       case "box":

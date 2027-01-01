@@ -279,9 +279,9 @@ test("a link's page says in the middle of it what the link does and where its pe
   assert.deepEqual([plain.posts.map(([path]) => path), plain.left.length], [["/auth/sign-in"], 1]);
   plain.end();
   // Whoever signs in and is not let in reads that, with the same way on beneath it. Nothing is there once somebody is signed in, or where this CYFR names no accounts.
-  const stranger = await document_({ store: (() => { const store = new FakeStore(); store.setItem("cyfr.handoff", JSON.stringify({ kind: "sign_in" })); return store; })(), page: "/login", fragment: "c2lnbmVk", refuses: { class: "forbidden", reason: "not_admitted", message: "This CYFR does not let this account in.", stage: "handler" } });
+  const stranger = await document_({ store: (() => { const store = new FakeStore(); store.setItem("cyfr.handoff", JSON.stringify({ kind: "sign_in" })); return store; })(), page: "/login", fragment: "c2lnbmVk", refuses: { class: "forbidden", reason: "not_admitted", message: "This CYFR doesn’t let this account in.", stage: "handler" } });
   nobody(stranger);
-  assert.deepEqual([stranger.status.textContent, (stranger.stage.elements[0] as FakeElement).elements[0]?.textContent], ["This CYFR does not let this account in.", "Sign in to this CYFR"]);
+  assert.deepEqual([stranger.status.textContent, (stranger.stage.elements[0] as FakeElement).elements[0]?.textContent], ["This CYFR doesn’t let this account in.", "Sign in to this CYFR"]);
   stranger.end();
   const inside = await document_();
   inside.home.greet();
@@ -556,15 +556,15 @@ test("whoever comes back from signing for a publication hears how it ended: wher
   const where = `${args.entry} at ${args.registry}, as ${args.digest}`;
   const look = `Check whether ${args.registry} has ${args.entry} before you publish it again.`;
   const no = (reason: string, message: string, class_ = "conflict") => ({ refusal: { class: class_, reason, message, stage: "handler" } });
-  const NOT_YET = "This version is public, but its signature is not beside it yet. Publish it again to finish.";
-  const UNKNOWN = "The registry took this version, and it is public. No answer came about its signature, so whether that is beside it is not known. Publish it again to make sure.";
-  const DOWN = "The registry took this version down. It is not public there, and takes nothing more.";
+  const NOT_YET = "This version is public, but its signature isn’t beside it yet. Publish it again to finish.";
+  const UNKNOWN = "The registry took this version, and it is public. No answer came about its signature, so whether that is beside it isn’t known. Publish it again to make sure.";
+  const DOWN = "The registry took this version down. It isn’t public there, and takes nothing more.";
   const cases: [outcome: Json, title: string, says: string][] = [
     [{ ok: { published: { ...made, signed: true } } }, "Published, signed", `${where}. Its signature is public too.`],
     // What this call did: a signature that stands beside the version from a call before is not said to be missing.
     [{ ok: { published: { ...made, signed: false } } }, "The version is public", `You sent no signature this time. It is ${where}.`],
     [no("signature_not_published", NOT_YET, "unavailable"), "Published, without its signature", `${NOT_YET} It is ${where}.`],
-    [no("signatures_full", "This one was not added."), "Published, without this signature", `This one was not added. It is ${where}.`],
+    [no("signatures_full", "This one wasn’t added."), "Published, without this signature", `This one wasn’t added. It is ${where}.`],
     [no("signature_unknown", UNKNOWN, "uncertain"), "Published, signature unknown", `${UNKNOWN} It is ${where}.`],
     [no("release_not_taken", DOWN), "The registry took this version down", `${DOWN} It is ${where}.`],
     [no("release_not_there", "It has none such."), "The registry no longer has this version", `It has none such. It is ${where}.`],
@@ -576,8 +576,8 @@ test("whoever comes back from signing for a publication hears how it ended: wher
     [no("release_unknown", "No clear answer.", "uncertain"), "This may have been published", `The registry gave no clear answer. ${look}`],
     [no("send_uncertain", "The request may or may not have been sent.", "uncertain"), "This may have been published", `No answer came from the registry. ${look}`],
     // Nothing is public of what the registry refused, or could not answer before the release was handed over.
-    [no("registry_unavailable", "The registry gave no answer just now. Try again later.", "unavailable"), "That was not done", "The registry gave no answer just now. Try again later."],
-    [no("publishing_refused", "The registry did not take this.", "forbidden"), "That was not done", "The registry did not take this."],
+    [no("registry_unavailable", "The registry gave no answer just now. Try again later.", "unavailable"), "That wasn’t done", "The registry gave no answer just now. Try again later."],
+    [no("publishing_refused", "The registry didn’t take this.", "forbidden"), "That wasn’t done", "The registry didn’t take this."],
   ];
   for (const [outcome, title, says] of cases) {
     const store = new FakeStore();
@@ -623,7 +623,7 @@ test("the application is told once that what its person signed for is done, and 
     ["app1", { refusal: { class: "conflict", reason: "confirmation_used", message: "Used.", stage: "handler" } }, false, false, ["This was done in another window."]],
     // One that is made again while the first is at work was not refused: it is not handed back to be sent once more.
     ["app1", { refusal: { class: "unavailable", reason: "call_in_progress", message: "This is still being done. Ask again in a moment.", stage: "once" } }, false, false, ["Your CYFR is still doing this", "Open the page again in a moment, and check whether it is there before you do it again."]],
-    ["app1", { refusal: { class: "conflict", reason: "changed", message: "It was changed.", stage: "handler" } }, false, true, ["That was not done", "It was changed."]],
+    ["app1", { refusal: { class: "conflict", reason: "changed", message: "It was changed.", stage: "handler" } }, false, true, ["That wasn’t done", "It was changed."]],
   ];
   for (const [from, outcome, isDone, isHanded, says] of cases) {
     const back = await comesBack(from === undefined ? {} : { from });
@@ -842,7 +842,7 @@ test("a call of the application's that is refused once it was signed for is hand
   };
   // The application that asked hears its home first, and then once more with its own call, as it was sent. The kernel says why it was refused.
   const mine = await returns("app1", "app1", { refusal: no });
-  assert.deepEqual([mine.told(), mine.said], [[undefined, { ...kept, why: no.message }], ["That was not done", no.message]]);
+  assert.deepEqual([mine.told(), mine.said], [[undefined, { ...kept, why: no.message }], ["That wasn’t done", no.message]]);
   // An application that takes the focus under the kernel's word of it is taken down, as any is. The call is kept for it all the same: the one that is loaded anew, once that word is closed, hears of it.
   const taken = await (async () => {
     const store = new FakeStore();
@@ -1098,7 +1098,7 @@ test("back with a signature, the kernel says that what was signed for is done, w
 
 test("a signature that comes back into another session settles nothing and makes no call, and one that comes back late by the browser's clock is the home's to judge", async () => {
   const theirs = await comesBack({}, OTHER);
-  assert.deepEqual([theirs.calls(), theirs.said()], [[], ["That was not done", "You signed in again after you asked for this, so it was not done. Ask for it again."]]);
+  assert.deepEqual([theirs.calls(), theirs.said()], [[], ["That wasn’t done", "You signed in again after you asked for this, so it wasn’t done. Ask for it again."]]);
   assert.equal(theirs.store.getItem("cyfr.waiting"), "{}");
   theirs.end();
 
@@ -1145,7 +1145,7 @@ const DEAD: Record<string, string> = {
 /** What the home itself refuses each link with, once it is the end of that link. */
 const ENDED: Record<string, Json> = {
   "/setup": { class: "forbidden", reason: "setup_closed", message: "This setup link opens nothing. Ask for a new one.", stage: "handler" },
-  "/invite": { class: "forbidden", reason: "not_admitted", message: "This CYFR does not let this account in.", stage: "handler" },
+  "/invite": { class: "forbidden", reason: "not_admitted", message: "This CYFR doesn’t let this account in.", stage: "handler" },
 };
 
 /** What a home's own links hold: the token it is set up by, and an invitation's code. */
@@ -1317,7 +1317,7 @@ test("a word is gone from the tab before its door hears it, and one that is refu
 test("whoever is not let in reads why, and whoever was removed is told that whichever way they come", async () => {
   const of = (reason: string, message: string) => ({ class: "forbidden", reason, message, stage: "handler" });
   const removed = of("removed", "This CYFR's administrators took you out of it. What you kept is still here.");
-  const stranger = of("not_admitted", "This CYFR does not let this account in.");
+  const stranger = of("not_admitted", "This CYFR doesn’t let this account in.");
   const comes = async (left: Json, refuses: Json) => {
     const store = new FakeStore();
     store.setItem("cyfr.handoff", JSON.stringify(left));
@@ -1345,7 +1345,7 @@ test("whoever is not let in reads why, and whoever was removed is told that whic
 });
 
 test("whoever's account a device changed reads what mends it, with the way to the account's pages, whichever door they came by", async () => {
-  const says = "This account was changed by a device alone, so it cannot be used as it is. Use your recovery code and replace everything.";
+  const says = "This account was changed by a device alone, so it can’t be used as it is. Use your recovery code and replace everything.";
   const refused = (reason: string) => ({ class: "forbidden", reason, message: says, stage: "handler" });
   const doors = [{ kind: "sign_in" }, ...links.map(({ page, word, name }) => ({ kind: page.slice(1), [name]: word }))];
   for (const left of doors) {
@@ -1611,7 +1611,7 @@ test("the application opens no form over a card, and what the kernel says over o
   approve();
   kernel.clock.advance(399);
   approve();
-  assert.equal(verdicts(), 0, "an approving click right after the card was uncovered is not taken");
+  assert.equal(verdicts(), 0, "an approving click right after the card was uncovered isn’t taken");
 
   // While the card waits, the application's forms are refused: nothing the application asks covers it.
   for (const [id, act] of ["secret_form", "pair_form", "share_form"].entries()) app.send({ t: "host", id, act });
@@ -2291,7 +2291,7 @@ test("a tab with no room to keep a call to sign for answers the application and 
   await until(() => replies().length === 1);
   assert.deepEqual([replies()[0]?.refusal.reason, replies()[0]?.refusal.message], [
     "not_kept",
-    "This browser could not keep what your CYFR asks you to sign. Cancel the card, and try again.",
+    "This browser couldn’t keep what your CYFR asks you to sign. Cancel the card, and try again.",
   ]);
   const other = "card_01a09fee-045b-770b-b745-a62792bb8799";
   const kept = t.mock.method(Map.prototype, "set");
@@ -2879,7 +2879,7 @@ test("the application is told once, as the last of the kernel's pages closes, th
       kernel.home.say({ t: "ret", id, ...(isDone ? { ok: answer } : { refusal: { class: "busy", reason: "busy", message: "Not now.", stage: "handler" } }) });
       await settle();
       assert.equal(await told(), before + (isDone ? 1 : 0), `${label}, ${isDone ? "done" : "refused"}`);
-      const says = !isDone ? "That was not done" : label === "Continue" ? "Send them this link" : undefined;
+      const says = !isDone ? "That wasn’t done" : label === "Continue" ? "Send them this link" : undefined;
       assert.equal(kernel.form.querySelectorAll("h2")[0]?.textContent, says);
       await press("Close");
       assert.equal(kernel.form.open, false);
@@ -2949,7 +2949,7 @@ test("whoever closes a form while it asks hears how that ended, over nothing the
   await settle();
   assert.equal(status(), "");
   await press("Cancel");
-  assert.match(row.form.textContent, /That was not done.*Not now\./);
+  assert.match(row.form.textContent, /That wasn’t done.*Not now\./);
   row.end();
   // Its answer was lost with the line it was asked on: it may be there.
   const lost = await closed();

@@ -170,7 +170,7 @@ export class Tiles {
         if (after === undefined) return { tiles: within };
       }
     } catch (error) {
-      return { trouble: why(error, "What is inside it could not be read.") };
+      return { trouble: why(error, "What is inside it couldn’t be read.") };
     }
   }
 
@@ -207,7 +207,7 @@ export class Tiles {
         if (!(held?.state === "read" && held.tile.revision >= revision)) this.#set(tile, { state: "read", tile: { ...of, ...settled, waits: false, revision } });
       }
     } catch (error) {
-      trouble = why(error, "That could not be done.");
+      trouble = why(error, "That couldn’t be done.");
     }
     // Done or not, the tile is shown as the home has it now.
     this.read(tile);
@@ -237,7 +237,7 @@ export class Tiles {
       return read?.tile === tile ? { state: "read", tile: read } : { state: "gone" };
     } catch (error) {
       if (error instanceof Refused && error.refusal.reason === "tile_not_found") return { state: "gone" };
-      const trouble = why(error, "This could not be read.");
+      const trouble = why(error, "This couldn’t be read.");
       const held = this.#held.get(tile);
       return held?.state === "read" ? { ...held, unread: trouble } : { state: "failed", why: trouble };
     }

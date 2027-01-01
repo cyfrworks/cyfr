@@ -117,7 +117,7 @@ const first = (found: (string | undefined)[]) => found.find((one) => one !== und
 /** The first thing wrong with `given`, of what has the names and types `of`: one that is missing, that nobody knows, or that is of another type. */
 function faults(of: Case[], given: Given, at = ""): string | undefined {
   const other = Object.keys(given).find((name) => !of.some((one) => one.name === name));
-  if (other !== undefined) return `${at}${other} is not something it takes.`;
+  if (other !== undefined) return `${at}${other} isn’t something it takes.`;
   return first(of.map(({ name, type = null }) => (Object.hasOwn(given, name) ? fault(type, given[name], `${at}${name}`) : isLeftOut(type) ? undefined : `${at}${name} is missing.`)));
 }
 
@@ -193,7 +193,7 @@ function plain(name: string, type: Type, was: unknown, example: unknown): { elem
     read() {
       const { value } = control;
       if (was !== undefined && value === began) return was;
-      if (value === "") throw new Missing(`${name} is missing, or cannot be read.`);
+      if (value === "") throw new Missing(`${name} is missing, or can’t be read.`);
       const said = kind === "bool" ? value === "true" : isNumber ? Number(value) : value;
       const why = fault(type, said, name);
       if (why) throw new Missing(why);

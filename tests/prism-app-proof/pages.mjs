@@ -46,7 +46,7 @@ export const SAYS = {
   ready: "You’re in.",
   // An update.
   update: "Update to CYFR ",
-  notTaken: "The download wasn’t CYFR’s: it was not signed as this version. Nothing was changed.",
+  notTaken: "The download wasn’t CYFR’s: it wasn’t signed as this version. Nothing was changed.",
   install: "Install CYFR ",
   updated: (version) => `CYFR is now ${version}`,
 };
@@ -122,7 +122,7 @@ export function pages(desk) {
 
     /** Begins the thread `title`, and is in it. */
     async begins(title) {
-      await desk.presses("summary", "Begin a thread");
+      await desk.presses("summary", "New thread");
       await desk.types("entry", "Title", title);
       await presses("New thread");
       await app.isIn(title);
