@@ -122,7 +122,7 @@ test("the canvas has the whole of the room while its messages are hidden, and th
   tells({ turn: { id: "turn_1", state: "working" } }, 2);
   assert.deepEqual(news(), ["working", "Your Aqua is working"]);
   tells({ turn: { id: "turn_1", state: "waiting" } }, 3);
-  assert.deepEqual(news(), ["waiting", "Your Aqua is waiting for an answer"]);
+  assert.deepEqual(news(), ["waiting", "Your Aqua is waiting for your answer"]);
   tells({ message: { id: "m2", at: 2, author: { aqua: OTHER_PERSON }, body: "Said out of sight." } }, 4);
   tells({ turn: { id: "turn_1", state: "answered" } }, 5);
   assert.deepEqual(news(), ["new", "New messages"]);

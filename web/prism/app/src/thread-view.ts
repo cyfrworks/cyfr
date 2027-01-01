@@ -47,7 +47,7 @@ const UNCOVERED_MS = 500;
 const ON_ITS_WAY_MS = 1_000;
 
 /** What is told of the messages while they are out of sight. */
-const NEWS = { waiting: (who: string) => `${who} is waiting for an answer`, working: (who: string) => `${who} is working`, new: () => "New messages" };
+const NEWS = { waiting: (who: string) => `${who} is waiting for your answer`, working: (who: string) => `${who} is working`, new: () => "New messages" };
 
 /** The threads whose canvas had something on it when this page last knew: such a thread opens with its canvas, before the home has said anew. */
 const lain = new Set<string>();
@@ -480,7 +480,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const last = items.at(-1)?.place ?? 0;
     const away = isAway();
     if (!away) read = Math.max(read, last);
-    const news = !away ? undefined : turn?.state === "waiting" ? "waiting" : thread.working ? "working" : last > read ? "new" : undefined;
+    const news = !away ? undefined : thread.waits ? "waiting" : thread.working ? "working" : last > read ? "new" : undefined;
     for (const way of [toggle, messagesTab]) {
       if (news) way.setAttribute("data-news", news);
       else way.removeAttribute("data-news");
@@ -914,8 +914,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     // Where nothing is at fault, nothing says that they could not answer: neither while it is found out whether a key is shared with them.
     const unsaid = state.turn?.why === "key_missing" && failed === undefined;
     const did = failed?.whole ? failed.says : unsaid ? "" : [`${who} could not answer.`, failed?.says].filter(Boolean).join(" ");
-    const does = thread.working ? `${who} is working…` : state.turn?.state === "failed" ? did : "";
-    const waiting = state.turn?.state === "waiting";
+    const does = thread.waits ? `${NEWS.waiting(who)}.` : thread.working ? `${who} is working…` : state.turn?.state === "failed" ? did : "";
+    const isOnIt = thread.working || thread.waits;
     const { asked } = desk;
     if (elsewhere?.of !== asked) attends(asked);
     // The list was read before the one it is with was retired, or brought back.
@@ -934,11 +934,11 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       else if (turnWay.children[0] !== opens) turnWay.replaceChildren(opens);
     }
     turn.hidden = notice === "";
-    turn.setAttribute("data-standing", waiting ? "waiting" : "");
-    at.hidden = !thread.working;
-    rises.toggleAttribute("hidden", waiting);
+    turn.setAttribute("data-standing", thread.waits ? "waiting" : "");
+    at.hidden = !isOnIt;
+    rises.toggleAttribute("hidden", thread.waits);
     const of = state.turn?.member ?? SOUL;
-    if (thread.working && of !== turnOf) at.replaceChildren(face((turnOf = of)), rises);
+    if (isOnIt && of !== turnOf) at.replaceChildren(face((turnOf = of)), rises);
     composes();
     stop.hidden = !thread.working;
     tellNews();
@@ -961,7 +961,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const where = on === day() ? "Today" : `your thread of ${dateOf(on)}`;
     switch (elsewhere?.thread.answering(givenAt(message))?.state) {
       case "answered": return `Your Aqua has answered you in ${where}.`;
-      case "waiting": return `Your Aqua is waiting for you in ${where}.`;
+      case "waiting":
+      case "paused": return `Your Aqua is waiting for you in ${where}.`;
       case "failed": return `Your Aqua could not answer you. You see why in ${where}.`;
       case "stopped": return `Your Aqua was stopped before it answered you in ${where}.`;
       default: return `Asked your Aqua alone. It answers in ${where}, where only you see it.`;

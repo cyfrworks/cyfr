@@ -11,9 +11,9 @@ use std::sync::{Arc, OnceLock};
 
 use aqua_core::{
     Board, BrainEnd, BrainRequest, CallId, Decision, Delta, EndReason, Inside, Message, NewMessage,
-    OwnThreadKind, PendingCall, Phase, Picture, Place, Pointed, ScheduleNote, Settlement,
-    StepRecord, StopReason, TURN_ENDED, TileEdit, TileLink, TileOf, TilesSpec, TimerId, ToolCall,
-    ToolOutcome, Transcript, TurnEnded, TurnEvent, TurnState, step,
+    OwnThreadKind, Phase, Picture, Place, Pointed, ScheduleNote, Settlement, StepRecord,
+    StopReason, TURN_ENDED, TileEdit, TileLink, TileOf, TilesSpec, TimerId, ToolCall, ToolOutcome,
+    Transcript, TurnEnded, TurnEvent, TurnState, step,
 };
 use arca::{
     AthanorTx, OutboxRecord, RecordKind, ScopedRead, ScopedTx, SeatCheck, Value, WallTime, WriteTx,
@@ -24,8 +24,8 @@ use prima::json;
 use prima::op::Replay;
 use prima::words::{between_marks, quoted};
 use prima::{
-    Actor, CardId, Class, Generation, OpName, PersonId, Reason, Refusal, Revision, RunId, ScopeId,
-    ScopeSet, Seq, SharedThreadId, StandingId, ThreadId, ThreadRef, TurnId,
+    Actor, CardId, Class, Generation, OpDecl, OpName, PersonId, Reason, Refusal, Revision, RunId,
+    ScopeId, ScopeSet, Seq, SharedThreadId, StandingId, ThreadId, ThreadRef, TurnId,
 };
 use sanctum::cards::{Checked, Fact, Line, LineKind};
 use sanctum::{Execution, GoOn, Sanctum, TurnClaim, Widening, asking};
@@ -135,10 +135,22 @@ const BESIDE: u64 = 20;
 /// of, and how much of what each was asked is said of it anywhere.
 const UNFINISHED: u64 = 20;
 const UNFINISHED_CHARS: usize = 300;
-const IS_UNFINISHED: &str = "What is named here was asked before and is not finished: it waits for \
-    your person's yes or no on a card of CYFR's, and goes on by itself once they have answered. Do \
-    nothing of it now, and do not ask for it again. If they ask about it, say that the card waits \
-    for them. Each is a line of JSON:";
+/// Of each of several that were asked together, it is at least this much.
+const TOGETHER_CHARS: usize = 60;
+const IS_UNFINISHED: &str = "What is named here was asked before and is not finished: what `waits` \
+    does so for your person's yes or no on a card of CYFR's, and goes on by itself once they have \
+    answered. Do nothing of it now, and do not ask for it again. If they ask about it, say that the \
+    card waits for them. Each is a line of JSON, with all that was `asked` in the messages it came \
+    of:";
+const MORE_UNFINISHED: &str = "More than is named here waits for them like this.";
+
+/// What a turn is told of the shared thread it was asked beside.
+const BESIDE_THREAD: &str = "This is asked beside a shared thread. Its person reads your answer \
+    alone, and everyone seated there reads what you say there.";
+const SAID_BESIDE: &str = "The last that was said there, each message a line of JSON that names \
+    who said it, and what they pointed at on that thread's canvas if they did:";
+const LEFT_OUT_BESIDE: &str = "Not all that was said there last is told here, as it is too long to \
+    be told at once. If your person asks about the rest, say that you were not given it.";
 
 const NOT_DECIDED: Refusal = Refusal::new(
     Class::Internal,
@@ -592,6 +604,7 @@ impl<'x> Turns<'_, '_, 'x> {
             person: last_ask.person,
             seq: threads::next(self.rows, ThreadRef::Own(thread))?,
             asked: last_ask.seq,
+            asked_with: Some(Vec::new()),
             fence: Generation::FIRST,
             live: true,
             shown: shown(&Phase::Idle).to_owned(),
@@ -625,7 +638,6 @@ impl<'x> Turns<'_, '_, 'x> {
             heard,
             unheard: 0,
             crew,
-            settled: None,
             stopped_by: None,
             since: self.rows.now().0,
             record: last_ask.record,
@@ -633,27 +645,25 @@ impl<'x> Turns<'_, '_, 'x> {
         };
         // The fence lets the turn read the context its batch has to fit with.
         self.add(&turn)?;
+        let pending = asks.iter().map(|it| told(self.rows, it, beside));
+        let pending = pending.collect::<Result<Vec<_>, _>>()?;
+        let tools = brain::told(catalog, &turn.state.offered, beside.is_some());
+        let takes = brain::Takes::of(&who, &tools);
+        // What is taken along has what the first of them leaves.
+        let mut room = takes.room(&pending[0])?;
+        let unfinished = self.unfinished(&mut turn, &mut room)?;
         let (mut context, over) = match (goes, beside) {
             (GoOn::Never, _) => (Vec::new(), Some(StopReason::StandingEnded)),
-            (_, Some(beside)) => match self.hears(&mut turn, beside)? {
+            (_, Some(beside)) => match self.hears(&mut turn, beside, &mut room)? {
                 Ok(context) => (vec![context], None),
                 Err(why) => (Vec::new(), Some(why)),
             },
             (_, None) => (Vec::new(), None),
         };
-        context.extend(self.unfinished(&mut turn)?);
-        if over.is_none()
-            && let Thinks::Model(model) = &who.brain
-            && asks.len() > 1
-        {
-            let pending = asks
-                .iter()
-                .map(|message| told(self.rows, message, beside))
-                .collect::<Result<Vec<_>, _>>()?;
-            let offered = &turn.state.offered;
-            let tools = brain::told(catalog, offered, beside.is_some());
-            let count = brain::pending_count(&pending, &context, offered, model, &who, &tools)?;
-            asks.truncate(count);
+        context.extend(unfinished);
+        if over.is_none() {
+            // The rest is the next turn's: what this one answers, it is told.
+            asks.truncate(takes.count(&pending, &context)?);
         }
         let left = [
             ("thread", Value::Text(&of)),
@@ -669,6 +679,7 @@ impl<'x> Turns<'_, '_, 'x> {
         }
         let question = asks.pop().ok_or(NOT_DECIDED)?;
         turn.asked = question.seq;
+        turn.asked_with = Some(asks.iter().map(|it| it.seq).collect());
         turn.record = question.record;
         turn.state.watched = !matches!(question.surface.as_str(), "schedule" | "webhook");
         turn.state.read_scopes.absorb(&question.source_scopes);
@@ -823,9 +834,10 @@ impl<'x> Turns<'_, '_, 'x> {
     }
 
     /// Tells `turn` what was last said in the shared thread it was asked
-    /// beside, or answers why it is told nothing: its person sits there no
-    /// more, or what asked for them has ended. Once told, it has read that
-    /// thread, and all that was drawn on by what was said there.
+    /// beside, as much of it as there is `room` for, or answers why it is told
+    /// nothing: its person sits there no more, or what asked for them has
+    /// ended. Once told, it has read that thread, and all that was drawn on by
+    /// what it was told of it.
     ///
     /// Each message is a line of JSON, so that nothing said there reads as
     /// another's line.
@@ -833,23 +845,15 @@ impl<'x> Turns<'_, '_, 'x> {
         &self,
         turn: &mut TurnRow,
         beside: SharedThreadId,
+        room: &mut usize,
     ) -> Result<Result<Message, StopReason>, Refusal> {
         let seat = match self.seat(turn, beside)? {
             Ok(seat) => seat,
             Err(why) => return Ok(Err(why)),
         };
         let rows = self.tx.shared(&seat);
-        let mut said = messages::latest(&rows, ThreadRef::Shared(beside), BESIDE)?;
-        said.reverse();
-        let mut note = String::from(
-            "This is asked beside a shared thread. Its person reads your answer alone, and \
-             everyone seated there reads what you say there. The last that was said there, \
-             each message a line of JSON that names who said it, and what they pointed at on \
-             that thread's canvas where they did:",
-        );
-        turn.state.read_scopes.insert(ScopeId::Shared(beside));
-        for message in said {
-            turn.state.read_scopes.absorb(&message.source_scopes);
+        let mut lines = Vec::new();
+        for message in messages::latest(&rows, ThreadRef::Shared(beside), BESIDE)? {
             let who = match message.author {
                 Author::Person => message.person.to_string(),
                 Author::Aqua => format!("the Aqua of {}", message.person),
@@ -860,8 +864,20 @@ impl<'x> Turns<'_, '_, 'x> {
             if let Some(pointing) = message.pointing {
                 line["pointing"] = serde_json::json!(pointing);
             }
-            note.push('\n');
-            note.push_str(&line.to_string());
+            lines.push((line.to_string(), message.source_scopes));
+        }
+        let (said, left_out) = brain::newest(lines, room);
+        turn.state.read_scopes.insert(ScopeId::Shared(beside));
+        let mut note = BESIDE_THREAD.to_owned();
+        if left_out {
+            note.push_str(&format!("\n{LEFT_OUT_BESIDE}"));
+        }
+        if !said.is_empty() {
+            note.push_str(&format!("\n{SAID_BESIDE}"));
+        }
+        for (line, drew_on) in said {
+            turn.state.read_scopes.absorb(&drew_on);
+            note.push_str(&format!("\n{line}"));
         }
         Ok(Ok(Message::Context { body: note }))
     }
@@ -892,73 +908,80 @@ impl<'x> Turns<'_, '_, 'x> {
     }
 
     /// Tells `turn` what was asked in its thread before and waits for its
-    /// person at a card they were there to be asked on: it goes on by itself
-    /// once they answer, and would be asked for twice.
-    fn unfinished(&self, turn: &mut TurnRow) -> Result<Option<Message>, Refusal> {
+    /// person at a card they were there to be asked on, as much of it as there
+    /// is `room` for: it goes on by itself once they answer, and would be asked
+    /// for twice.
+    fn unfinished(&self, turn: &mut TurnRow, room: &mut usize) -> Result<Option<Message>, Refusal> {
         let of = turn.thread.to_string();
         let last = [("thread", Value::Text(&of)), ("limit", integer(UNFINISHED))];
         let waits: Vec<TurnRow> = self.rows.many(TURNS_AT_CARDS, last)?;
-        let mut asked = String::new();
-        for waits in waits.iter().rev().filter(|it| it.state.watched) {
-            if let Some((body, read)) = self.was_asked(waits)? {
-                turn.state.read_scopes.absorb(&read);
-                asked.push_str(&format!("\n{}", serde_json::json!({ "asked": body })));
+        let mut lines = Vec::new();
+        for waits in waits.iter().filter(|it| it.state.watched) {
+            let (mut asked, mut read) = (Vec::new(), ScopeSet::new());
+            for (begins, drew_on) in self.was_asked(waits)? {
+                asked.push(begins);
+                read.absorb(&drew_on);
             }
+            let calls = waits.state.pending.iter();
+            let calls: Vec<_> = calls.map(|it| self.title(&it.call)).collect();
+            let line = serde_json::json!({ "waits": calls, "asked": asked });
+            lines.push((line.to_string(), read));
         }
-        Ok((!asked.is_empty()).then(|| Message::Context {
-            body: format!("{IS_UNFINISHED}{asked}"),
-        }))
+        if lines.is_empty() {
+            return Ok(None);
+        }
+        let (lines, left_out) = brain::newest(lines, room);
+        let mut body = IS_UNFINISHED.to_owned();
+        for (line, read) in lines {
+            turn.state.read_scopes.absorb(&read);
+            body.push_str(&format!("\n{line}"));
+        }
+        if left_out {
+            body.push_str(&format!("\n{MORE_UNFINISHED}"));
+        }
+        Ok(Some(Message::Context { body }))
     }
 
-    /// Whether `turn`, whose card is settled, goes on no more: its person
-    /// stopped its thread since it came to wait there. Nothing goes on there by
-    /// itself from then on, and only their yes has it go on.
+    /// Whether `turn`, of whose cards one is settled, goes on no more: its
+    /// person stopped its thread since it came to wait there. Nothing goes on
+    /// there by itself from then on, and only their yes has it go on.
     fn is_left_off(&self, turn: &TurnRow) -> Result<bool, Refusal> {
-        let said_yes = matches!(turn.settled, Some((_, Settlement::Allowed)));
+        let said_yes = turn
+            .state
+            .settled()
+            .any(|(_, how)| how == Settlement::Allowed);
         let stopped_at = Threads::get(self.rows, turn.thread)?.stopped_at;
         Ok(!said_yes && stopped_at.is_some_and(|at| at >= turn.seq))
     }
 
     /// Says in the thread of `turn`, in the home's own words, what its person
-    /// was asked and did not allow, and that it was not done. Its brain is not
-    /// asked, and it is over. Where another of its cards waits still, it waits
-    /// there.
+    /// was asked and did not allow, that it was not done, and why each was not.
+    /// Its brain is not asked, and it is over. Where another of its cards waits
+    /// still, or nobody has heard yet how that was settled, it waits there.
     fn leaves_off(&self, mut turn: TurnRow) -> Result<(), Refusal> {
-        let (settled, outcome) = turn.settled.take().ok_or(NOT_DECIDED)?;
-        let mut calls = vec![CallId(settled)];
-        let mut titles = Vec::new();
-        for PendingCall { call, card } in &turn.state.pending {
-            if !calls.contains(&call.id) {
-                let waits = |card: CardId| self.sanctum.cards().waits(self.tx, card);
-                if card.map(waits).transpose()?.unwrap_or(false) {
-                    continue;
-                }
-                calls.push(call.id.clone());
-            }
-            let title = quoted(self.title(call));
-            if !titles.contains(&title) {
-                titles.push(title);
+        let mut undone: Vec<(Settlement, Vec<String>)> = Vec::new();
+        for (call, outcome) in turn.state.settled() {
+            let what = self.named(call);
+            match undone.iter_mut().find(|(how, _)| *how == outcome) {
+                Some((_, all)) if all.contains(&what) => {}
+                Some((_, all)) => all.push(what),
+                None => undone.push((outcome, vec![what])),
             }
         }
-        if titles.is_empty() {
-            titles.push("what waited here".to_owned());
-        }
-        let was = if titles.len() > 1 { "were" } else { "was" };
-        let what = titles.join(" and ");
-        let mut body = match outcome {
-            Settlement::Unanswered => {
-                format!("Nobody answered in time, so {what} {was} not done.")
-            }
-            Settlement::Allowed | Settlement::Denied | Settlement::Gone => {
-                format!("{what} {was} not allowed, and {was} not done.")
-            }
-        };
-        if let Some((asked, _)) = self.was_asked(&turn)? {
+        let first = turn.state.settled().next().ok_or(NOT_DECIDED)?.0;
+        let key = format!("{}:{}:undone:{}", turn.id, turn.fence.get(), first.id.0);
+        let says = undone.iter().map(|(how, what)| was_not_done(*how, what));
+        let mut body = says.collect::<Vec<_>>().join(" ");
+        // Which of several that were asked together it was for, nobody knows.
+        if turn.asked_with.as_ref().is_some_and(Vec::is_empty)
+            && let Some((asked, _)) = self.was_asked(&turn)?.pop()
             // The note is said as the Aqua's own, and is told its brain as that:
             // what was asked, whoever wrote it, is no words of either.
-            if let Some(asked) = between_marks(&asked, UNFINISHED_CHARS) {
-                body.push_str(&format!(" It was for {asked}."));
-            }
+            && let Some(asked) = between_marks(&asked, UNFINISHED_CHARS)
+        {
+            let is_one = undone.iter().map(|(_, what)| what.len()).sum::<usize>() == 1;
+            let was = if is_one { "It was" } else { "They were" };
+            body.push_str(&format!(" {was} for {asked}."));
         }
         // It is said by no turn, so that a program is told it as well: nothing
         // that its session heard says so.
@@ -968,43 +991,59 @@ impl<'x> Turns<'_, '_, 'x> {
             via: turn.via,
             member: turn.member.as_deref(),
             read: &turn.state.read_scopes,
-            key: Some(&format!(
-                "{}:{}:undone:{}",
-                turn.id,
-                turn.fence.get(),
-                calls[0].0
-            )),
+            key: Some(&key),
         };
         messages::note(self.rows, ThreadRef::Own(turn.thread), &by, &body)?;
         // It is at no fence, and is only written as over.
         (turn.live, turn.state.phase) = (true, Phase::Idle);
-        self.take(turn, None, vec![TurnEvent::LeftUndone { calls, outcome }])?;
+        self.take(turn, None, vec![TurnEvent::LeftUndone])?;
         Ok(())
     }
 
     /// What `call` does, as its catalog file has it for a person.
     fn title(&self, call: &ToolCall) -> &'static str {
-        let catalog = self.sanctum.gate().catalog();
-        let decl = OpName::parse(&call.operation).and_then(|name| catalog.operation(&name));
-        decl.map_or("A call of a tool", |decl| decl.title)
+        self.decl(call)
+            .map_or("A call of a tool", |decl| decl.title)
     }
 
-    /// How what `turn` was asked begins, and what that was written from.
-    fn was_asked(&self, turn: &TurnRow) -> Result<Option<(String, ScopeSet)>, Refusal> {
-        let Some(question) = self.question(turn)? else {
-            return Ok(None);
-        };
-        let body = model_body(self.rows, question.id, question.body)?;
-        let begins = body.chars().take(UNFINISHED_CHARS).collect();
-        Ok(Some((begins, question.source_scopes)))
+    /// The same, among other words, and the file it is of where it is of one:
+    /// two of a kind are told apart by that.
+    fn named(&self, call: &ToolCall) -> String {
+        let of = self.decl(call).and_then(|decl| decl.resource);
+        let file = of.filter(|of| of.kind == "file").and_then(|of| {
+            let args = call.document().ok()?;
+            between_marks(args.value().get(of.arg)?.as_text()?, UNFINISHED_CHARS)
+        });
+        let title = quoted(self.title(call));
+        file.map_or(title.clone(), |file| format!("{title} ({file})"))
+    }
+
+    fn decl(&self, call: &ToolCall) -> Option<&'static OpDecl> {
+        let catalog = self.sanctum.gate().catalog();
+        catalog.operation(&OpName::parse(&call.operation)?)
+    }
+
+    /// How each message begins that `turn` answers, the oldest first, and what
+    /// each was written from.
+    fn was_asked(&self, turn: &TurnRow) -> Result<Vec<(String, ScopeSet)>, Refusal> {
+        let with = turn.asked_with.iter().flatten().copied();
+        let all: Vec<Seq> = with.chain([turn.asked]).collect();
+        let most = (UNFINISHED_CHARS / all.len()).max(TOGETHER_CHARS);
+        let mut asked = Vec::new();
+        for at in all {
+            if let Some(message) = self.message_at(turn.thread, at)? {
+                let body = model_body(self.rows, message.id, message.body)?;
+                asked.push((body.chars().take(most).collect(), message.source_scopes));
+            }
+        }
+        Ok(asked)
     }
 
     /// Carries on the turn that ended at a card its person has settled
     /// since, from what was said in it: the same turn, at the next fence, so
     /// what they allowed it once is allowed to it. None where it was asked
     /// beside a thread they sit in no more, and ends there.
-    fn goes_on(&self, mut turn: TurnRow) -> Result<Option<Begun>, Refusal> {
-        let (call, outcome) = turn.settled.take().ok_or(NOT_DECIDED)?;
+    fn goes_on(&self, turn: TurnRow) -> Result<Option<Begun>, Refusal> {
         let mut turn = self.taken_up(turn)?;
         if let Some(beside) = turn.state.beside
             && let Err(why) = self.seat(&turn, beside)?
@@ -1016,18 +1055,13 @@ impl<'x> Turns<'_, '_, 'x> {
         turn.state.watched = true;
         let held = self.hand.take(Doing::Carrying(turn.id));
         let carrying = Carrying::of(&turn);
-        let settled = TurnEvent::CardSettled {
-            call: CallId(call),
-            outcome,
-        };
-        self.take(turn, None, vec![settled])?;
+        self.take(turn, None, vec![TurnEvent::TakenUp])?;
         Ok(Some(Begun { carrying, held }))
     }
 
     /// `turn`, which had ended at a card, live again at the next fence with
     /// nothing under way but what waits at one.
     fn taken_up(&self, mut turn: TurnRow) -> Result<TurnRow, Refusal> {
-        turn.settled = None;
         turn.state = TurnState {
             phase: Phase::Idle,
             held: None,
@@ -1290,12 +1324,12 @@ impl<'x> Turns<'_, '_, 'x> {
         Ok(())
     }
 
-    /// Tells the turn that waits at `card` how it was settled. One that
-    /// goes on is carried on from it, with all its time again: what its person
-    /// took is none of it. One that ended there, with nobody to
-    /// ask or set aside, goes on as soon as its thread is free, before one that
-    /// only waits for them there. A card of a turn that ended otherwise says
-    /// nothing to anyone.
+    /// Tells the turn that waits at `card` how it was settled, which says
+    /// nothing of any other card of it. One that goes on is carried on from it,
+    /// with all its time again: what its person took is none of it. One that
+    /// ended there, with nobody to ask or set aside, goes on as soon as its
+    /// thread is free, before one that only waits for them there. A card of a
+    /// turn that ended otherwise says nothing to anyone.
     ///
     /// Their yes is a new asking, with the place it has among the home's
     /// records, where they `said_yes`: one from before their account was closed takes up nothing,
@@ -1314,41 +1348,26 @@ impl<'x> Turns<'_, '_, 'x> {
             self.settled_early(card, outcome)?;
             return Ok(None);
         };
-        let mut turn = self.turn(turn)?;
-        if turn.live {
-            let waits = turn.state.pending.iter();
-            if !waits
-                .clone()
-                .any(|it| it.call.id.0 == call && it.card == Some(card))
-            {
-                // The call that waited there may be being made again.
+        let (mut turn, call) = (self.turn(turn)?, CallId(call));
+        let was_live = turn.live;
+        if !turn.state.waits_at(&call, card) {
+            // The call that waited there may be being made again.
+            if was_live {
                 self.settled_early(card, outcome)?;
-                return Ok(None);
             }
-            // Asked before the answer has it count as taken up again.
-            if self.may_go_on(&turn)? == GoOn::Never {
-                return self.never(turn);
-            }
-            turn.since = self.rows.now().0;
-            turn.record = said_yes.unwrap_or(turn.record);
-            let settled = TurnEvent::CardSettled {
-                call: CallId(call),
-                outcome,
-            };
-            let turn = self.take(turn, None, vec![settled])?;
-            return self.carried_on(turn);
-        }
-        // A yes at one of its cards has it go on, whatever was said at another.
-        let is_yes = |how: Settlement| how == Settlement::Allowed;
-        let was = turn.settled.as_ref().map(|(_, was)| *was);
-        let is_known = was.is_some_and(|was| is_yes(was) || !is_yes(outcome));
-        if turn.state.phase != Phase::Ended(EndReason::Waiting) || is_known {
             return Ok(None);
         }
-        turn.settled = Some((call, outcome));
+        // Asked before the answer has it count as taken up again.
+        if was_live && self.may_go_on(&turn)? == GoOn::Never {
+            return self.never(turn);
+        }
         turn.since = self.rows.now().0;
         turn.record = said_yes.unwrap_or(turn.record);
-        self.save(&turn)?;
+        let settled = TurnEvent::CardSettled { call, outcome };
+        let turn = self.take(turn, None, vec![settled])?;
+        if was_live {
+            return self.carried_on(turn);
+        }
         if let Some(other) = self.live(turn.thread)?
             && self.only_waits(&other)?
         {
@@ -1367,11 +1386,6 @@ impl<'x> Turns<'_, '_, 'x> {
         let id = card.to_string();
         let kept: Option<SettledRow> = self.rows.one(SETTLED, [("card", Value::Text(&id))])?;
         if kept.is_none() {
-            // The call asks again all the same, and is told what is gone.
-            let outcome = match outcome {
-                Settlement::Gone => Settlement::Allowed,
-                known => known,
-            };
             let row = [
                 ("card_id", Value::Text(&id)),
                 ("settled_as", Value::Text(settled_as(outcome))),
@@ -1696,10 +1710,15 @@ impl<'x> Turns<'_, '_, 'x> {
 
     /// The message `turn` began to answer.
     pub(crate) fn question(&self, turn: &TurnRow) -> Result<Option<MessageRow>, Refusal> {
-        let thread = ThreadRef::Own(turn.thread).to_string();
+        self.message_at(turn.thread, turn.asked)
+    }
+
+    /// The message at the place `at` of `thread`.
+    fn message_at(&self, thread: ThreadId, at: Seq) -> Result<Option<MessageRow>, Refusal> {
+        let thread = ThreadRef::Own(thread).to_string();
         let of = [
             ("thread", Value::Text(&thread)),
-            ("after", integer(turn.asked.0.saturating_sub(1))),
+            ("after", integer(at.0.saturating_sub(1))),
             ("limit", integer(1)),
         ];
         Ok(self.rows.one(MESSAGES_AFTER, of)?)
@@ -1795,13 +1814,11 @@ impl<'x> Turns<'_, '_, 'x> {
                 waiting.extend(self.commit(&turn, decision, card)?);
             }
             // Its person was quicker than the answer that says it waits.
+            // The turn has the same new hour by that as by a later answer.
             if let (Some((call, _)), Some(outcome)) = (raised, early) {
-                if turn.state.phase == Phase::Ended(EndReason::Waiting) {
-                    turn.settled = Some((call.0, outcome));
-                } else {
-                    let settled = TurnEvent::CardSettled { call, outcome };
-                    waiting.push_front((settled, None));
-                }
+                turn.since = self.rows.now().0;
+                let settled = TurnEvent::CardSettled { call, outcome };
+                waiting.push_front((settled, None));
             }
         }
         self.finish(turn, was_live)
@@ -2088,6 +2105,7 @@ impl<'x> Turns<'_, '_, 'x> {
         );
         let (state, read) = (written(&turn.state)?, written(&turn.state.read_scopes)?);
         let (posts, crew) = (written(&turn.posts)?, written(&turn.crew)?);
+        let with = turn.asked_with.as_ref().map(written).transpose()?;
         let standing = turn.standing().map(|id| id.to_string());
         let standing_rev = turn.via.and_then(|(_, by)| by);
         let standing_rev = standing_rev.map_or(Value::Null, |by| integer(by.0));
@@ -2115,8 +2133,8 @@ impl<'x> Turns<'_, '_, 'x> {
             ("brain_heard", integer(turn.heard.0)),
             ("brain_unheard", integer(turn.unheard)),
             ("crew_revisions", Value::Text(&crew)),
-            ("settled_call", Value::Null),
-            ("settled_as", Value::Null),
+            ("is_settled", integer(0)),
+            ("asked_with", maybe(with.as_deref())),
             ("stopped_by", Value::Null),
             ("at", integer(turn.since)),
             ("record", integer(turn.record.0)),
@@ -2129,7 +2147,8 @@ impl<'x> Turns<'_, '_, 'x> {
     fn save(&self, turn: &TurnRow) -> Result<(), Refusal> {
         let (id, state) = (turn.id.to_string(), written(&turn.state)?);
         let (read, posts) = (written(&turn.state.read_scopes)?, written(&turn.posts)?);
-        let settled = turn.settled.as_ref();
+        let with = turn.asked_with.as_ref().map(written).transpose()?;
+        let is_settled = turn.state.settled().next().is_some();
         let stopped_by = turn.stopped_by.map(|id| id.to_string());
         let row = [
             ("turn", Value::Text(&id)),
@@ -2146,14 +2165,8 @@ impl<'x> Turns<'_, '_, 'x> {
             ("brain_posts", Value::Text(&posts)),
             ("brain_heard", integer(turn.heard.0)),
             ("brain_unheard", integer(turn.unheard)),
-            (
-                "settled_call",
-                maybe(settled.map(|(call, _)| call.as_str())),
-            ),
-            (
-                "settled_as",
-                maybe(settled.map(|(_, how)| settled_as(*how))),
-            ),
+            ("is_settled", integer(is_settled.into())),
+            ("asked_with", maybe(with.as_deref())),
             ("stopped_by", maybe(stopped_by.as_deref())),
             ("at", integer(turn.since)),
             ("record", integer(turn.record.0)),
@@ -2162,6 +2175,26 @@ impl<'x> Turns<'_, '_, 'x> {
         self.rows.run(SAVE_TURN, row)?;
         self.rows.signal(EVENTS);
         Ok(())
+    }
+}
+
+/// That `what` was not done, and why: what became of the card it waited at.
+fn was_not_done(outcome: Settlement, what: &[String]) -> String {
+    let (is_one, what) = (what.len() == 1, what.join(" and "));
+    let was = if is_one { "was" } else { "were" };
+    match outcome {
+        Settlement::Unanswered => format!("Nobody answered in time, so {what} {was} not done."),
+        Settlement::Gone => {
+            let (needs, it) = if is_one {
+                ("needs", "it")
+            } else {
+                ("need", "they")
+            };
+            format!("What {what} {needs} is no longer there, so {it} {was} not done.")
+        }
+        Settlement::Allowed | Settlement::Denied => {
+            format!("{what} {was} not allowed, and {was} not done.")
+        }
     }
 }
 

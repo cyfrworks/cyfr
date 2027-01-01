@@ -921,11 +921,9 @@ fn a_turn_nobody_watches_ends_at_a_card_and_goes_on_from_it_when_it_is_settled()
 
     // What goes on is a turn of its own, from what was said.
     let again = |outcome| {
-        let from = TurnState {
-            phase: Phase::Idle,
-            ..ended.clone()
-        };
-        step(&from, settled("c1", outcome))
+        let (kept, decided) = step(&ended, settled("c1", outcome));
+        assert!(decided.is_empty() && kept.phase == ended.phase);
+        step(&idle_again(kept), TurnEvent::TakenUp)
     };
     let (state, decided) = again(Settlement::Allowed);
     assert_eq!(decided, [Decision::CallTool(call("c1"))]);
@@ -933,6 +931,7 @@ fn a_turn_nobody_watches_ends_at_a_card_and_goes_on_from_it_when_it_is_settled()
     let waited = PendingCall {
         call: call("c1"),
         card: None,
+        settled: None,
     };
     assert_eq!(state.pending, [waited]);
     // The other call of that answer was not done, and the brain is told.
@@ -964,16 +963,13 @@ fn a_turn_that_is_set_aside_goes_on_with_all_that_waited_for_its_person() {
     assert_eq!(decided, [Decision::EndTurn(EndReason::Waiting)]);
     assert_eq!(ended.phase, Phase::Ended(EndReason::Waiting));
 
-    let from = TurnState {
-        phase: Phase::Idle,
-        ..ended
-    };
     for (outcome, again) in [
         (Settlement::Allowed, vec!["c1", "c2"]),
         (Settlement::Denied, vec!["c2"]),
         (Settlement::Unanswered, vec!["c2"]),
     ] {
-        let (state, decided) = step(&from, settled("c1", outcome));
+        let (kept, _) = step(&ended, settled("c1", outcome));
+        let (state, decided) = step(&idle_again(kept), TurnEvent::TakenUp);
         let made: Vec<_> = again
             .iter()
             .map(|it| Decision::CallTool(call(it)))
@@ -983,40 +979,88 @@ fn a_turn_that_is_set_aside_goes_on_with_all_that_waited_for_its_person() {
     }
 }
 
-/// Its person stopped its thread and did not say yes: a turn that ended at two
-/// cards asks no brain. It is over once neither waits, and until then a yes to
-/// the other has it go on, which knows what became of the first.
-#[test]
-fn what_is_left_undone_asks_no_brain_and_ends_with_the_last_card() {
+/// `ended`, as it is taken up again.
+fn idle_again(ended: TurnState) -> TurnState {
+    TurnState {
+        phase: Phase::Idle,
+        ..ended
+    }
+}
+
+/// A turn that was set aside at a card of `c1` and at one of `c2`.
+fn at_two_cards() -> TurnState {
     let calls = [call("c1"), call("c2")].map(TurnEvent::BrainToolCall);
     let (state, _) = after(asked(), calls.into_iter().chain([asked_all()]));
+    let ends = [raised("c1", 1), raised("c2", 2), TurnEvent::SetAside];
+    after(state, ends).0
+}
+
+/// Why each call that was refused was, by its id, in the order it is told.
+fn refusals(state: &TurnState) -> Vec<(&str, &str)> {
+    let told = state.transcript.0.iter();
+    let refused = told.filter_map(|message| match message {
+        Message::Tool {
+            call,
+            outcome: ToolOutcome::Refused(why),
+        } => Some((call.0.as_str(), why.reason.as_str())),
+        _ => None,
+    });
+    refused.collect()
+}
+
+/// How a card was settled is of the call that waits at it, and of no other. A
+/// second word of the same card changes nothing.
+#[test]
+fn each_call_of_a_turn_that_ended_hears_its_own_card_alone() {
+    let ended = at_two_cards();
     let (state, _) = after(
-        state,
-        [raised("c1", 1), raised("c2", 2), TurnEvent::SetAside],
+        ended,
+        [
+            settled("c1", Settlement::Denied),
+            settled("c1", Settlement::Allowed),
+        ],
     );
-    let idle = |state: TurnState| TurnState {
-        phase: Phase::Idle,
-        ..state
+    let known: Vec<_> = state.settled().map(|(call, how)| (&call.id, how)).collect();
+    assert_eq!(known, [(&id("c1"), Settlement::Denied)]);
+    let card = |call: &str| {
+        let mut waited = state.pending.iter();
+        waited.find(|it| it.call.id == id(call)).unwrap().card
     };
-    let left = |calls: &[&str]| TurnEvent::LeftUndone {
-        calls: calls.iter().map(|it| id(it)).collect(),
-        outcome: Settlement::Unanswered,
-    };
-    let (waits, decided) = step(&idle(state.clone()), left(&["c1"]));
+    let (first, second) = (card("c1").unwrap(), card("c2").unwrap());
+    assert!(!state.waits_at(&id("c1"), first) && state.waits_at(&id("c2"), second));
+    assert!(!state.waits_at(&id("c2"), first));
+
+    // The no is told the brain, and the yes is carried out.
+    let (state, _) = step(&state, settled("c2", Settlement::Allowed));
+    let (state, decided) = step(&idle_again(state), TurnEvent::TakenUp);
+    assert_eq!(decided, [Decision::CallTool(call("c2"))]);
+    assert_eq!(refusals(&state), [("c1", "denied_by_person")]);
+}
+
+/// Its person stopped its thread and did not say yes: a turn that ended at two
+/// cards asks no brain. It is over once neither waits, each for its own reason,
+/// and until then a yes to the other has it go on, which knows what became of
+/// the first.
+#[test]
+fn what_is_left_undone_asks_no_brain_and_ends_with_the_last_card() {
+    let (state, _) = step(&at_two_cards(), settled("c1", Settlement::Denied));
+    let (waits, decided) = step(&idle_again(state.clone()), TurnEvent::LeftUndone);
     assert_eq!(decided, [Decision::EndTurn(EndReason::Waiting)]);
     assert_eq!(waits.pending.len(), 1);
-    let (goes_on, decided) = step(&idle(waits.clone()), settled("c2", Settlement::Allowed));
+
+    let (yes, _) = step(&waits, settled("c2", Settlement::Allowed));
+    let (goes_on, decided) = step(&idle_again(yes), TurnEvent::TakenUp);
     assert_eq!(decided, [Decision::CallTool(call("c2"))]);
     assert_eq!(goes_on.pending.len(), 1);
-    for (from, last) in [(waits, &["c2"][..]), (state, &["c1", "c2"][..])] {
-        let (over, decided) = step(&idle(from), left(last));
+
+    // One after the other, or both at once.
+    for from in [waits, state] {
+        let (late, _) = step(&from, settled("c2", Settlement::Unanswered));
+        let (over, decided) = step(&idle_again(late), TurnEvent::LeftUndone);
         assert_eq!(decided, [Decision::EndTurn(EndReason::Answered)]);
         assert!(over.pending.is_empty());
-        let refused = over.transcript.0.iter().filter(|message| {
-            matches!(message, Message::Tool { outcome: ToolOutcome::Refused(why), .. }
-                if why.reason.as_str() == "unanswered_by_person")
-        });
-        assert_eq!(refused.count(), 2);
+        let each = [("c1", "denied_by_person"), ("c2", "unanswered_by_person")];
+        assert_eq!(refusals(&over), each);
     }
 }
 
@@ -1307,6 +1351,7 @@ fn nothing_a_brain_wrote_is_printed() {
         pending: vec![PendingCall {
             call: call.clone(),
             card: None,
+            settled: None,
         }],
         transcript: Transcript(vec![
             Message::Note {
@@ -1466,10 +1511,8 @@ fn any_event() -> impl Strategy<Value = TurnEvent> {
         Just(TurnEvent::BrainDone(BrainEnd::Failed(WHY))),
         Just(STOP),
         Just(TurnEvent::SetAside),
-        Just(TurnEvent::LeftUndone {
-            calls: vec![id("c1")],
-            outcome: Settlement::Denied
-        }),
+        Just(TurnEvent::TakenUp),
+        Just(TurnEvent::LeftUndone),
         Just(TurnEvent::Timeout(TimerId::Turn)),
         Just(TurnEvent::Timeout(TimerId::Brain)),
     ];
@@ -1523,8 +1566,8 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 256, failure_persistence: None, ..ProptestConfig::default() })]
 
     /// Whatever happens to a turn, in whatever order: it decides something
-    /// and does not fail, its end is its end, what it drew on is never
-    /// less, it holds what a card was raised from before it waits there, and
+    /// and does not fail, its end is its end but for what its cards came to
+    /// since, what it drew on is never less, it holds what a card was raised from before it waits there, and
     /// a held write is tried again by its person's yes alone.
     #[test]
     fn every_turn_keeps_its_rules(
@@ -1537,7 +1580,14 @@ proptest! {
             // The same from the same, always.
             prop_assert_eq!(&step(&state, event.clone()), &(next.clone(), decided.clone()));
             if let Phase::Ended(_) = state.phase {
-                prop_assert_eq!((&next, decided.len()), (&state, 0));
+                // It keeps how each card it ended at was settled, once.
+                let mut heard = state.clone();
+                for (was, is) in heard.pending.iter_mut().zip(&next.pending) {
+                    was.settled = was.settled.or(is.settled);
+                }
+                prop_assert_eq!((&next, decided.len()), (&heard, 0));
+            } else {
+                prop_assert!(next.settled().next().is_none());
             }
             prop_assert!(state.read_scopes.iter().all(|it| next.read_scopes.contains(it)));
             if let Some(held) = &state.held {

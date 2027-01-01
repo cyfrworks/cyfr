@@ -79,8 +79,8 @@ export async function attachment(kernel: Pick<Kernel, "call">, file: FileOf, ove
   return joined(pieces);
 }
 
-/** A turn that is not over. */
-const GOES_ON: readonly TurnChange["state"][] = ["working", "waiting"];
+/** A turn that is not over, or is taken up again once its person has answered. */
+const GOES_ON: readonly TurnChange["state"][] = ["working", "waiting", "paused"];
 
 /** Whether it is something an Aqua said. */
 const isWord = (item: Item): boolean => "said" in item && item.said.author !== undefined && "aqua" in item.said.author;
@@ -153,8 +153,14 @@ export class Thread {
     this.#follow();
   }
 
+  /** Whether a turn goes on here, which can be stopped. */
   get working(): boolean {
     return this.state.turn?.state === "working" || this.state.turn?.state === "waiting";
+  }
+
+  /** Whether the last turn here waits for its person’s answer, be it over but for that or not. */
+  get waits(): boolean {
+    return this.state.turn?.state === "waiting" || this.state.turn?.state === "paused";
   }
 
   /** What became of the turn that answers what was said at `said`: the first that was begun since. Another may be asked and answered while that one waits for its person. */

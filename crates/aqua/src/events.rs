@@ -248,7 +248,8 @@ fn tile(row: TileRow) -> Event<ThreadEvent> {
 fn change(rows: &EitherRead<'_, '_>, row: &ChangeRow) -> Result<Event<ThreadEvent>, StoreError> {
     let state = match row.shown.as_str() {
         "working" => TurnChangeState::Working,
-        "waiting" => TurnChangeState::Waiting,
+        "waiting" if row.live => TurnChangeState::Waiting,
+        "waiting" => TurnChangeState::Paused,
         "answered" => TurnChangeState::Answered,
         "stopped" => TurnChangeState::Stopped,
         "failed" => TurnChangeState::Failed,

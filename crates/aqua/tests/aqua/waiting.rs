@@ -281,7 +281,10 @@ async fn what_she_says_next_is_answered_and_what_waits_for_her_waits_still() {
         let (thread, id) = waits_at(&home, card(5)).await;
         asks(&home, thread, "k2", "When does it open?").await;
         home.carry().await;
-        let waits = ["is not finished", r#"{\"asked\":\"Keep a note\"}"#];
+        let waits = [
+            "is not finished",
+            r#"{\"asked\":[\"Keep a note\"],\"waits\":[\"Keep a note\"]}"#,
+        ];
         assert!(
             waits.iter().all(|it| told_last(&home).contains(it)),
             "{}",
@@ -344,7 +347,7 @@ async fn two_that_were_set_aside_wait_still_after_a_stop_of_what_goes_on() {
     assert_eq!(until_it_waits(&mut carried).await, None);
     let told = told_last(&home);
     let [first, second] = ["Keep a note", "And another"]
-        .map(|it| told.find(&format!(r#"{{\"asked\":\"{it}\"}}"#)).expect(it));
+        .map(|it| told.find(&format!(r#"{{\"asked\":[\"{it}\"]"#)).expect(it));
     assert!(first < second, "{told}");
 
     let stopped = home.stop(me(), thread).await.unwrap();
@@ -436,6 +439,40 @@ async fn after_her_stop_only_her_yes_has_what_was_set_aside_go_on() {
             "{told}"
         );
     }
+}
+
+/// Two messages are answered together, and a note one of them asks for waits at
+/// a card. Nobody knows which of them it is for: what goes on next is told both,
+/// and the thread names neither once she said no to it.
+#[tokio::test]
+async fn what_was_asked_together_is_told_together_and_the_last_is_not_named_for_it() {
+    let script = Scripted::default()
+        .then(ended(&says("Ready.")))
+        .then(keeps_a_note())
+        .then(Ok(RunState::Running));
+    let home = home(script);
+    testing::resident(&home.sanctum, me()).await;
+    let thread = workspace(&home).await;
+    asks_first(&home, card(5));
+    asks(&home, thread, "k1", "Start").await;
+    asks(&home, thread, "k2", "Keep a note about milk").await;
+    asks(&home, thread, "k3", "What is the time?").await;
+    home.carry().await;
+    assert_eq!(said(&home, thread).await.last().unwrap(), "Waiting");
+
+    asks(&home, thread, "k4", "When does it open?").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    let both = r#"{\"asked\":[\"Keep a note about milk\",\"What is the time?\"],\"waits\":[\"Keep a note\"]}"#;
+    let told = told_last(&home);
+    assert!(told.contains(both), "{told}");
+    home.stop(me(), thread).await.unwrap();
+    assert_eq!(carried.await, Exit::Done);
+    hears(&home, "aqua.next").await;
+    settles(&home, card(5), false).await;
+    let read = said(&home, thread).await;
+    let says_so = "aqua: “Keep a note” was not allowed, and was not done.";
+    assert_eq!(read[read.len() - 2..], [says_so, "Answered"]);
 }
 
 /// What was not done is said as her Aqua's own, to her and to its brain. What was
@@ -1128,7 +1165,7 @@ async fn a_turn_is_said_to_have_ended_once_and_only_when_it_has_for_good() {
     fires(&home, schedule, 1).await;
     let id = turn(&home, thread).await;
     home.carry().await;
-    assert_eq!(said(&home, thread).await.last().unwrap(), "Waiting");
+    assert_eq!(said(&home, thread).await.last().unwrap(), "Paused");
     let owed = async || testing::work_ended(&home.sanctum).await.unwrap();
     assert_eq!(owed().await, Delivery::Idle);
     // Whoever remembers it is told that it waits, and may end again.
@@ -1347,7 +1384,7 @@ mod of_the_homes_own {
             let (asks, at_card) = scheduled_as(&home, &me, "Write the list", "1").await;
             fires(&home, asks, 1).await;
             home.carry().await;
-            up_to(&home, &me, at_card, "Waiting").await;
+            up_to(&home, &me, at_card, "Paused").await;
             let (goes, going) = scheduled_as(&home, &me, "Good morning", "2").await;
             fires(&home, goes, 1).await;
             let mut carried = home.carried().unwrap();
@@ -1512,7 +1549,7 @@ mod of_the_homes_own {
         let (schedule, thread) = scheduled(&home, &me, "Write the lists").await;
         fires(&home, schedule, 1).await;
         home.carry().await;
-        assert_eq!(last(&home, &me, thread).await, "Waiting");
+        assert_eq!(last(&home, &me, thread).await, "Paused");
         let (first, _) = card_of(&home.sanctum, &me).await.expect("she is asked");
 
         let (sanctum, aqua): (Arc<Sanctum>, Arc<Aqua>) = (home.sanctum.clone(), home.aqua.clone());
@@ -1588,6 +1625,53 @@ mod of_the_homes_own {
         // Each was asked about on one card, and written once.
         assert_eq!(home.tools_asked(), ["file.write"; 2]);
         assert_eq!(stands(&kept).len(), 2);
+    }
+
+    /// Two files of one turn wait for her as she asks something else. She says
+    /// yes to one, and her home is updated before the turn goes on: it does so by
+    /// that yes, and the other file waits at the card it had.
+    #[tokio::test]
+    async fn a_yes_that_waited_as_her_home_was_updated_is_carried_out() {
+        let script = Scripted::default()
+            .then(writes_two_files())
+            .then(ended(&says("Written.")));
+        let (home, mut kept) = live_in_a_file(script.clone());
+        let (me, _) = signs_in(&home, &alice()).await;
+        writes_files(&home, &me).await;
+        let thread = say(&home, &me, "Write the lists").await;
+        home.carry().await;
+        say(&home, &me, "When does it open").await;
+        drop(home.begun().expect("it is answered at once"));
+        allows(&home.sanctum, &home.aqua, &me).await;
+        kept.closes().await;
+        drop(home);
+        let by_hand = |sql: &str| arca::testkit::read_by_hand(&kept.folder, sql);
+        let cards = "SELECT card_id FROM sanctum_cards ORDER BY card_id";
+        let asked = by_hand(cards);
+        arca::testkit::by_hand(&kept.folder, aqua::testkit::BEFORE_TILES);
+        let older = "SELECT settled_call, settled_allowed FROM aqua_turns
+            WHERE settled_call IS NOT NULL AND state NOT LIKE '%\"settled\"%'";
+        let older = by_hand(older);
+        let words: Vec<_> = older[0].iter().map(|(_, word)| word.as_str()).collect();
+        assert_eq!((older.len(), &words[..]), (1, &["c1", "1"][..]));
+
+        let (home, lease) = opened(&kept.folder, script);
+        kept.lease = Some(lease);
+        let (me, _) = signs_in(&home, &alice()).await;
+        home.judges();
+        aqua::testkit::recovers(&home.aqua).await;
+        home.carry().await;
+        // What went on as it was updated is over, and the yes is not.
+        let read = up_to(&home, &me, thread, "Waiting").await;
+        assert!(read.contains(&"Stopped".to_owned()), "{read:?}");
+        // The one she said yes to is written, and the other asked for again.
+        assert_eq!(home.tools_asked(), ["file.write"; 2]);
+        let by_hand = |sql: &str| arca::testkit::read_by_hand(&kept.folder, sql);
+        assert_eq!(by_hand(cards), asked);
+        allows(&home.sanctum, &home.aqua, &me).await;
+        home.carry().await;
+        up_to(&home, &me, thread, "aqua: Written.").await;
+        assert_eq!(home.tools_asked(), ["file.write"; 3]);
     }
 
     /// She sets a file aside, asks something that takes its time, says yes to the
@@ -1716,6 +1800,131 @@ mod of_the_homes_own {
                 while testing::work_ended(&home.sanctum).await.unwrap() != Delivery::Idle {}
             }
         }
+    }
+
+    /// Two files of one turn wait for her, and she stops what goes on beside
+    /// them. She says no to one, and yes to the other or nothing in its time,
+    /// before her Aqua has heard of either. Each is its own: the yes is carried
+    /// out, and the thread says of each of the others why it was not done.
+    #[tokio::test]
+    async fn each_of_two_files_is_what_she_said_of_it_though_both_are_heard_late() {
+        let no = "“Write this file” (“notes/list.md”) was not allowed, and was not done. It was for “Write the lists”.";
+        let late = "Nobody answered in time, so “Write this file” (“notes/more.md”) was not done. It was for “Write the lists”.";
+        for says_yes in [true, false] {
+            let script = Scripted::default()
+                .then(writes_two_files())
+                .then(Ok(RunState::Running))
+                .then(ended(&says("One of the two.")));
+            let clock = arca::testkit::clock();
+            let (home, _teller) = live_by(clock.clone(), script);
+            let (me, _) = signs_in(&home, &alice()).await;
+            writes_files(&home, &me).await;
+            let thread = say(&home, &me, "Write the lists").await;
+            home.carry().await;
+            say(&home, &me, "When does it open").await;
+            let mut carried = home.carried().unwrap();
+            assert_eq!(until_it_waits(&mut carried).await, None);
+            let stop = raw(&json!({ "thread": thread }), "stop");
+            let stop = home
+                .sanctum
+                .gate()
+                .admit::<aqua::ops::ThreadStop>(&me, stop);
+            ThreadHandlers::stop(&*home.aqua, stop.await.unwrap())
+                .await
+                .unwrap();
+            assert_eq!(carried.await, Exit::Done);
+            hears(&home, "aqua.next").await;
+
+            says_of_one(&home.sanctum, &me, "deny").await;
+            if says_yes {
+                says_of_one(&home.sanctum, &me, "allow_once").await;
+            } else {
+                let (other, _) = card_of(&home.sanctum, &me).await.expect("the other");
+                clock.advance_ms(5 * 60 * 1000);
+                runs_out(&home.sanctum, other).await;
+            }
+            while aqua::testkit::delivers(&home.aqua, "aqua.card")
+                .await
+                .unwrap()
+                != Delivery::Idle
+            {}
+            home.carry().await;
+            let mut events = home.events(&me, thread, None).await.unwrap();
+            let read = waiting(&mut events).await;
+            let read: Vec<_> = read.iter().map(|(_, said)| said.as_str()).collect();
+            let notes: Vec<_> = read.iter().filter(|it| it.contains("not done")).collect();
+            let asked = if says_yes { 3 } else { 2 };
+            assert_eq!(home.runs.started().len(), asked, "{read:?}");
+            if says_yes {
+                let told = prima::json::write(&home.runs.started()[2].input);
+                assert!(told.contains("written"), "{told}");
+                assert_eq!(notes, [&format!("aqua: {no}")]);
+            } else {
+                assert_eq!(notes, [&format!("aqua: {no}"), &format!("aqua: {late}")]);
+            }
+            assert_eq!(read.last(), Some(&"Answered"));
+        }
+    }
+
+    /// `who` says `verdict` of what they are asked on now, which nobody hears of
+    /// yet.
+    async fn says_of_one(sanctum: &Sanctum, who: &Caller, verdict: &str) {
+        let (card, revision) = card_of(sanctum, who).await.expect("they are asked");
+        let verdict = json!({ "card": card, "revision": revision, "verdict": verdict });
+        let settle = sanctum
+            .gate()
+            .admit::<SystemSettle>(who, raw(&verdict, &card.to_string()));
+        SystemHandlers::settle(sanctum, settle.await.unwrap())
+            .await
+            .unwrap();
+    }
+
+    /// The home ends `card`, whose time is over.
+    async fn runs_out(sanctum: &Sanctum, card: CardId) {
+        let (closes, token) = prima::task::Token::new();
+        let ends = testing::ends_cards(sanctum, token);
+        let is_over = async {
+            while testing::card_stands(sanctum, card).await.0 == "open" {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            closes.cancel();
+        };
+        let _ = tokio::join!(ends, in_time(is_over));
+        assert_eq!(testing::card_stands(sanctum, card).await.0, "expired");
+    }
+
+    /// The model takes 59 minutes to ask for a file, and she says yes before the
+    /// turn has heard that it is to wait for her. The turn has its hour again, as
+    /// by an answer that comes later.
+    #[tokio::test]
+    async fn a_yes_that_is_quicker_gives_the_turn_its_hour_again() {
+        let script = Scripted::default()
+            .then(Ok(RunState::Running))
+            .then(ended(&says("Written.")));
+        let clock = arca::testkit::clock();
+        let (home, _teller) = live_by(clock.clone(), script);
+        let (me, _) = signs_in(&home, &alice()).await;
+        writes_files(&home, &me).await;
+        let (sanctum, aqua, her) = (home.sanctum.clone(), home.aqua.clone(), me.clone());
+        home.before_the_answer(Box::new(move || {
+            Box::pin(async move { allows(&sanctum, &aqua, &her).await })
+        }));
+        let thread = say(&home, &me, "Write it down").await;
+        let mut carried = home.carried().unwrap();
+        assert_eq!(until_it_waits(&mut carried).await, None);
+        clock.advance_ms(59 * 60 * 1000);
+        let file = json!({ "path": "notes/list.md", "content": { "text": "Milk" } });
+        home.answers(0, &calls("file-write", &file.to_string()))
+            .await;
+        // The file itself takes two minutes more.
+        home.before_the_answer(Box::new(move || {
+            Box::pin(async move {
+                clock.advance_ms(2 * 60 * 1000);
+            })
+        }));
+        assert_eq!(carried.await, Exit::Done);
+        assert_eq!(home.tools_asked(), ["file.write", "file.write"]);
+        assert_eq!(last(&home, &me, thread).await, "Answered");
     }
 
     /// Two files of one turn wait for her as she asks something else. She says
@@ -1868,7 +2077,7 @@ mod of_the_homes_own {
             let (schedule, thread) = scheduled(&home, &me, "Write the lists").await;
             fires(&home, schedule, 1).await;
             home.carry().await;
-            assert_eq!(last(&home, &me, thread).await, "Waiting");
+            assert_eq!(last(&home, &me, thread).await, "Paused");
             let id = turn_of(&home, &me, thread).await;
 
             closes(&home, &alice()).await;

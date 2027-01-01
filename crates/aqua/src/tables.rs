@@ -80,7 +80,7 @@ arca::statements! { AquaTables;
             SELECT 1 FROM own_aqua_turns l WHERE l.thread_id = t.thread_id AND l.live = 1
         ) AND (EXISTS (
             SELECT 1 FROM own_aqua_turns s
-            WHERE s.thread_id = t.thread_id AND s.live = 0 AND s.settled_call IS NOT NULL
+            WHERE s.thread_id = t.thread_id AND s.live = 0 AND s.is_settled = 1
         ) OR EXISTS (
             SELECT 1 FROM own_aqua_messages m
             WHERE m.thread_id = t.thread_id AND m.author != 'aqua'
@@ -145,16 +145,15 @@ arca::statements! { AquaTables;
         turn_id, thread_id, person_id, seq, asked, fence, live, shown, state, member,
         standing_id, standing_rev, beside, read_scopes, ended, brain_program, brain_session,
         brain_began, brain_posts, brain_heard, brain_unheard, crew_revisions,
-        settled_call, settled_as, stopped_by, at, record, began_after
+        is_settled, asked_with, stopped_by, at, record, began_after
     );
     SAVE_TURN = update aqua_turns
-        set "seq = :seq, asked = :asked, fence = :fence, live = :live, shown = :shown, state = :state,
-            read_scopes = :read_scopes, ended = :ended, brain_session = :brain_session,
-            brain_began = :brain_began,
+        set "seq = :seq, asked = :asked, asked_with = :asked_with, fence = :fence,
+            live = :live, shown = :shown, state = :state, read_scopes = :read_scopes,
+            ended = :ended, brain_session = :brain_session, brain_began = :brain_began,
             brain_posts = :brain_posts, brain_heard = :brain_heard,
-            brain_unheard = :brain_unheard, settled_call = :settled_call,
-            settled_as = :settled_as, stopped_by = :stopped_by, at = :at, record = :record,
-            began_after = :began_after"
+            brain_unheard = :brain_unheard, is_settled = :is_settled,
+            stopped_by = :stopped_by, at = :at, record = :record, began_after = :began_after"
         where "turn_id = :turn";
     TURN = query "SELECT t.* FROM own_aqua_turns t WHERE t.turn_id = :turn";
     // What was asked by `:standing` before its revision was kept beside it.
@@ -174,12 +173,12 @@ arca::statements! { AquaTables;
         WHERE t.live = 1 ORDER BY t.turn_id";
     LIVE_TURNS = query "SELECT t.* FROM own_aqua_turns t WHERE t.live = 1 ORDER BY t.turn_id";
     SETTLED_TURNS = query "SELECT t.* FROM own_aqua_turns t
-        WHERE t.thread_id = :thread AND t.live = 0 AND t.settled_call IS NOT NULL
+        WHERE t.thread_id = :thread AND t.live = 0 AND t.is_settled = 1
         ORDER BY t.asked";
     // Those that ended at a card which nobody has settled, the last first.
     TURNS_AT_CARDS = query "SELECT t.* FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.live = 0 AND t.ended = 'waiting'
-            AND t.settled_call IS NULL
+            AND t.is_settled = 0
         ORDER BY t.asked DESC LIMIT :limit";
     OPEN_FENCE = query "SELECT t.fence, t.read_scopes, t.thread_id, t.beside, t.standing_id,
             t.record
@@ -197,12 +196,12 @@ arca::statements! { AquaTables;
     SESSION_OVER = update aqua_turns set "brain_session = NULL" where "brain_began = :began";
     NAME_TAKEN = update aqua_turns set "brain_session = NULL"
         where "brain_program = :program AND brain_session = :session";
-    LAST_CHANGE = query "SELECT t.seq, t.turn_id, t.shown, t.member FROM own_aqua_turns t
+    LAST_CHANGE = query "SELECT t.seq, t.turn_id, t.shown, t.live, t.member FROM own_aqua_turns t
         WHERE t.thread_id = :thread ORDER BY t.seq DESC LIMIT 1";
-    CHANGES_AFTER = query "SELECT t.seq, t.turn_id, t.shown, t.member FROM own_aqua_turns t
+    CHANGES_AFTER = query "SELECT t.seq, t.turn_id, t.shown, t.live, t.member FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.seq > :after ORDER BY t.seq LIMIT :limit";
     // Those of the turns `:standing` began, and that it stopped another's.
-    CHANGES_OF = query "SELECT t.seq, t.turn_id, t.shown, t.member FROM own_aqua_turns t
+    CHANGES_OF = query "SELECT t.seq, t.turn_id, t.shown, t.live, t.member FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.seq > :after
             AND (t.standing_id = :standing OR (t.stopped_by = :standing AND t.shown = 'stopped'))
         ORDER BY t.seq LIMIT :limit";
@@ -664,6 +663,9 @@ pub(crate) struct TurnRow {
     pub(crate) person: PersonId,
     pub(crate) seq: Seq,
     pub(crate) asked: Seq,
+    /// The places of the other messages it answers with that one. None where
+    /// that was not kept.
+    pub(crate) asked_with: Option<Vec<Seq>>,
     /// Of whoever carries it on.
     pub(crate) fence: Generation,
     pub(crate) live: bool,
@@ -691,8 +693,6 @@ pub(crate) struct TurnRow {
     pub(crate) unheard: u64,
     /// The revisions of the crew it began with.
     pub(crate) crew: Pinned,
-    /// The call a card it ended at was settled for, and how.
-    pub(crate) settled: Option<(String, Settlement)>,
     /// The chat its person stopped it from, where it was one.
     pub(crate) stopped_by: Option<StandingId>,
     /// When it began, or was last taken up.
@@ -708,14 +708,13 @@ pub(crate) struct TurnRow {
 
 impl Record for TurnRow {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        let call = text(row, "settled_call")?;
-        let how = unless_null(row, "settled_as", || settlement(row))?;
         Ok(Self {
             id: parsed(row, "turn_id")?,
             thread: parsed(row, "thread_id")?,
             person: parsed(row, "person_id")?,
             seq: Seq(number(row, "seq")?),
             asked: Seq(number(row, "asked")?),
+            asked_with: unless_null(row, "asked_with", || read_json(row, "asked_with"))?,
             fence: generation(row)?,
             live: flag(row, "live")?,
             shown: row.text("shown")?.to_owned(),
@@ -729,7 +728,6 @@ impl Record for TurnRow {
             heard: Seq(number(row, "brain_heard")?),
             unheard: number(row, "brain_unheard")?,
             crew: read_json(row, "crew_revisions")?,
-            settled: call.zip(how),
             stopped_by: unless_null(row, "stopped_by", || parsed(row, "stopped_by"))?,
             since: number(row, "at")?,
             record: Seq(number(row, "record")?),
@@ -797,6 +795,7 @@ pub(crate) struct ChangeRow {
     pub(crate) seq: Seq,
     pub(crate) turn: TurnId,
     pub(crate) shown: String,
+    pub(crate) live: bool,
     /// Who of the crew answers it. None is the person's Aqua itself.
     pub(crate) member: Option<String>,
 }
@@ -807,6 +806,7 @@ impl Record for ChangeRow {
             seq: Seq(number(row, "seq")?),
             turn: parsed(row, "turn_id")?,
             shown: row.text("shown")?.to_owned(),
+            live: flag(row, "live")?,
             member: text(row, "member")?,
         })
     }
