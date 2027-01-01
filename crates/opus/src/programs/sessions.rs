@@ -437,11 +437,12 @@ impl Opus {
             if let Does::Install(seen) | Does::SignIn(seen) = wants.does {
                 program.is_kept_as(seen)?;
             }
-            // Two would write over each other in the folder it keeps.
-            if matches!(wants.does, Does::Install(_)) && opus.held.installs(&program.server) {
+            // Two would write over each other in the folder it keeps, and whatever
+            // else ran would be half of what was there and half of what comes.
+            if opus.held.installs(&program.server) {
                 return Err(BEING_INSTALLED);
             }
-            has_room(&rows, &program, wants.way)?;
+            has_room(&rows, &program, &wants)?;
             // Whoever looks after a program that ended badly is not held back.
             if let Some(wait) = program.faults.held_back_ms(tx.now().0)
                 && matches!(wants.does, Does::Work | Does::Ask)
@@ -813,17 +814,21 @@ pub(super) fn stands(
     }
 }
 
-/// Whether one more session of `program` may be opened, used as `way`. Of
-/// those that are over the first that ended are forgotten for it.
-fn has_room(rows: &AthanorTx<'_, '_>, program: &Program, way: Way) -> Result<(), Refusal> {
+/// Whether the session of `program` that `wants` says may be opened. Of those that
+/// are over the first that ended are forgotten for it, where it is to be one of them:
+/// a question is listed nowhere.
+fn has_room(rows: &AthanorTx<'_, '_>, program: &Program, wants: &Wants) -> Result<(), Refusal> {
     let used = program.way.ok_or(NO_USE)?;
-    if way != Way::Terminal && way != used {
+    if wants.way != Way::Terminal && wants.way != used {
         return Err(OTHER_WAY);
     }
     let sessions = rows::sessions_of(rows, &program.server)?;
     let (over, open): (Vec<_>, Vec<_>) = sessions.iter().partition(|it| it.state == State::Ended);
     if open.len() >= MAX_OPEN {
         return Err(TOO_MANY);
+    }
+    if wants.does == Does::Ask {
+        return Ok(());
     }
     for old in over.iter().skip(MAX_OVER - 1) {
         rows::drop_session(rows, old.id)?;

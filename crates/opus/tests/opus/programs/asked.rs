@@ -5,6 +5,7 @@
 //! stands, and which models it has.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use opus::PROGRAMS_CHANGED;
 use opus::ops::{ProgramModels, ProgramStatus};
@@ -14,7 +15,7 @@ use sanctum::testing::lets_in;
 
 use super::brain::{COMMAND, hears, saying, starting, thinker};
 use super::*;
-use crate::support::{Folder, signs_in};
+use crate::support::{Folder, ORIGIN, signs_in};
 
 impl Home {
     async fn asks_how(&self, program: &str) -> Result<Value, GateRejection> {
@@ -37,6 +38,20 @@ impl Home {
             sanctum::unrepeatable,
         );
         Ok(read(answered.await?.get()))
+    }
+}
+
+impl Home {
+    /// Ends what goes on by itself, as a home that ends does, which waits for none of
+    /// it for long.
+    async fn ends_what_it_began(&self) {
+        let began = std::mem::take(&mut *self.speaking.lock().unwrap());
+        assert!(!began.is_empty(), "something goes on");
+        for (cancel, goes_on) in began {
+            cancel.cancel();
+            let ended = tokio::time::timeout(Duration::from_secs(5), goes_on).await;
+            assert_eq!(ended.expect("it ends at once").unwrap(), Exit::Done);
+        }
     }
 }
 
@@ -84,6 +99,16 @@ async fn a_person_is_told_how_their_program_stands() {
                 "account": { "is": "key" } }),
             ),
         ),
+        // What is no plan's name is not told for one.
+        (
+            json!({ "program": "available", "version": "1.0.0", "account": "signed_in",
+                "plan": "Bearer fixture-only", "offers": [] }),
+            offers(
+                "nothing",
+                json!({ "is": "available", "version": "1.0.0",
+                "account": { "is": "signed_in" } }),
+            ),
+        ),
         (
             json!({ "program": "outdated", "version": "1.0.0", "offers": ["update"] }),
             offers("update", json!({ "is": "outdated", "version": "1.0.0" })),
@@ -113,8 +138,28 @@ async fn a_person_is_told_how_their_program_stands() {
     }
 }
 
+/// What its driver could install is offered only where something of it is kept.
+#[tokio::test]
+async fn nothing_is_offered_for_a_program_that_keeps_nothing() {
+    let missing = json!({ "t": "status", "program": "missing", "offers": ["install", "update"] });
+    let (home, _) = Home::thinking(answering("status", missing)).await;
+    let _speaks = home.speaks();
+    let mut nowhere = thinker();
+    nowhere["program"] = "nowhere".into();
+    nowhere["folder"] = json!({ "scratch": {} });
+    home.creates(&nowhere).await.unwrap();
+    for (name, is_kept) in [("thinker", true), ("nowhere", false)] {
+        let status = home.asks_how(name).await.unwrap()["status"].take();
+        assert_eq!(status["is"], "missing", "{name}");
+        assert_eq!(status["installs"], is_kept, "{name}");
+        assert_eq!(status["updates"], is_kept, "{name}");
+    }
+}
+
 /// Of the models a program lists its person is told those that one of their crew
-/// can be set to, by the id that is set, and a name that reads in one line.
+/// can be set to, by the id that is set, and a name that reads in one line. Nothing
+/// of it is a credential or somebody's address, and an id that would be another once
+/// it was told is not.
 #[tokio::test]
 async fn a_person_is_told_the_models_their_program_has() {
     let long = "m".repeat(121);
@@ -125,7 +170,12 @@ async fn a_person_is_told_the_models_their_program_has() {
             model("sonnet@20250101", "Sonnet"),
             model(&long, "Too long to be set"),
             model("two\nlines", "No word of its own"),
+            model("two\u{2028}lines", "No word of its own"),
             model("of bob@example.com", "Bob's"),
+            model("Bearer fixture-only", "No id"),
+            model("\u{1b}[1mbold", "No id"),
+            model("keyed", "Authorization: Bearer fixture-only"),
+            model("painted", "\u{1b}[31mPainted\u{1b}[0m\u{2028}second line"),
             model("mini", "M\u{202e}ini\nsecond line"),
             model("nameless", "\u{200b}"),
             model("hers", "Hers, alice@example.com"),
@@ -137,6 +187,8 @@ async fn a_person_is_told_the_models_their_program_has() {
     let is = |model: &str, name: &str| json!({ "model": model, "name": name });
     let models = [
         is("sonnet@20250101", "Sonnet"),
+        is("keyed", "Authorization: [REDACTED]"),
+        is("painted", "Painted"),
         is("mini", "Mini"),
         is("nameless", "nameless"),
         is("hers", "Hers, [REDACTED]"),
@@ -169,10 +221,78 @@ async fn a_program_that_refuses_says_why_in_its_own_words() {
     let (home, _) = Home::thinking(refuses).await;
     let _speaks = home.speaks();
     let says = json!({ "unanswered": {
-        "program": "thinker", "says": "It did not say: [REDACTED] is signed out.",
+        "program": "thinker", "why": "failed",
+        "says": "It did not say: [REDACTED] is signed out.",
     } });
     assert_eq!(home.asks_how("thinker").await.unwrap(), says);
     assert_eq!(home.asks_which("thinker").await.unwrap(), says);
+
+    // So does one that was not installed.
+    let refuses = |told: &Value| {
+        let words = format!(
+            "{}\nbob@example.com may not have it",
+            "  at a\n".repeat(2_048)
+        );
+        let refused = FakeBrain::refuses(&told["id"], "It failed", &words);
+        (told["t"] == "update").then(|| vec![refused])
+    };
+    let (home, _) = Home::thinking(refuses).await;
+    let _speaks = home.speaks();
+    let answer = home.installs("thinker", 1).await.unwrap();
+    let says = "It failed: [REDACTED] may not have it";
+    assert_eq!(answer["not_done"]["says"], says);
+}
+
+/// What kind of refusal it is its driver says, and nobody reads it out of the words,
+/// which are the same here.
+#[tokio::test]
+async fn a_refusal_keeps_its_kind() {
+    for (member, is, why) in [
+        ("account", "signed_out", "signed_out"),
+        ("program", "missing", "missing"),
+        ("program", "blocked", "blocked"),
+        ("program", "outdated", "outdated"),
+        ("program", "available", "failed"),
+        ("why", "unsupported", "failed"),
+    ] {
+        let refuses = move |told: &Value| {
+            let mut refused = FakeBrain::refuses(&told["id"], "It did not say", "no");
+            refused[member] = is.into();
+            if matches!(is, "outdated" | "available") {
+                refused["version"] = "1.0.0".into();
+            }
+            Some(vec![refused])
+        };
+        let (home, _) = Home::thinking(refuses).await;
+        let _speaks = home.speaks();
+        let says = json!({ "unanswered": {
+            "program": "thinker", "why": why, "says": "It did not say: no",
+        } });
+        assert_eq!(home.asks_how("thinker").await.unwrap(), says, "{is}");
+        assert_eq!(home.asks_which("thinker").await.unwrap(), says, "{is}");
+    }
+}
+
+/// A refusal is for whoever asked: the next of those who waited asks for themselves.
+#[tokio::test]
+async fn what_a_program_refuses_one_it_may_answer_the_next() {
+    let has_refused = AtomicBool::new(false);
+    let script = move |told: &Value| {
+        let is_first = told["t"] == "status" && !has_refused.swap(true, Ordering::SeqCst);
+        is_first.then(|| vec![FakeBrain::refuses(&told["id"], "It did not say", "no")])
+    };
+    let (home, program) = Home::thinking(script).await;
+    let _speaks = home.speaks();
+    let lets_go = home.backends.holds_until(Operation::Open);
+    let goes = async {
+        home.backends.until_heard(Operation::Open).await;
+        lets_go();
+    };
+    let (one, other, ()) = tokio::join!(home.asks_how("thinker"), home.asks_how("thinker"), goes);
+    let (one, other) = (one.unwrap(), other.unwrap());
+    assert_eq!(one["unanswered"]["why"], "failed");
+    assert_eq!(other["status"]["is"], "available");
+    assert_eq!(program.heard("status").len(), 2);
 }
 
 /// Each is asked of a program of one's own, and of one for thinking.
@@ -221,16 +341,180 @@ async fn one_process_answers_all_who_ask_a_program_the_same_at_once() {
     for answer in asks {
         assert_eq!(answer.await.unwrap().unwrap(), later);
     }
-    assert_eq!(program.heard("status").len(), 2);
+    // What they waited for was of the program before that, so it was asked anew, by
+    // one of them for all.
+    assert_eq!(program.heard("status").len(), 3);
     let (how, which) = tokio::join!(home.asks_how("thinker"), home.asks_which("thinker"));
     how.unwrap();
     which.unwrap();
-    assert_eq!(program.heard("status").len(), 3);
+    assert_eq!(program.heard("status").len(), 4);
     assert_eq!(program.heard("models").len(), 1);
 }
 
-/// What was asked of a program that is changed meanwhile is answered by nobody. Asked
-/// again, the one that is there now answers, and says which it is.
+/// How a program stands as its driver's next answer, and what has it give that.
+struct Stands {
+    account: Arc<Mutex<&'static str>>,
+    /// Whether it says nothing until it is made to.
+    is_silent: Arc<AtomicBool>,
+}
+
+impl Stands {
+    fn script(&self) -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static {
+        let (account, is_silent) = (self.account.clone(), self.is_silent.clone());
+        move |told| {
+            let account = *account.lock().unwrap();
+            let says = Self::line(&told["id"], account);
+            (told["t"] == "status").then(|| match is_silent.load(Ordering::SeqCst) {
+                true => Vec::new(),
+                false => vec![says],
+            })
+        }
+    }
+
+    fn line(id: &Value, account: &str) -> Value {
+        json!({ "t": "status", "id": id, "program": "available", "version": "1.0.0",
+            "account": account, "offers": [] })
+    }
+
+    /// The process that was asked first says now that its person is signed out.
+    fn says_late(home: &Home, program: &FakeBrain, nth: usize) {
+        let asked = program.heard("status")[nth]["id"].clone();
+        let running = home.backends.running();
+        let (session, _) = running
+            .iter()
+            .find(|(_, start)| start.size.is_none() && !start.apart)
+            .unwrap();
+        let line = Self::line(&asked, "signed_out");
+        home.backends
+            .has(session, vec![Does::line(&line.to_string())]);
+    }
+}
+
+/// Whoever waits is told how the program stands as they are told, and not how it did
+/// before somebody signed in to it or emptied its folder: it is asked anew, by all of
+/// them once. Where that is overtaken too, they are told that it was changed.
+#[tokio::test]
+async fn nobody_is_told_how_a_program_stood_before_it_was_changed() {
+    for (empties, twice) in [(false, false), (true, false), (false, true)] {
+        let case = format!("emptied: {empties}, twice: {twice}");
+        let stands = Stands {
+            account: Arc::new(Mutex::new("signed_out")),
+            is_silent: Arc::new(AtomicBool::new(true)),
+        };
+        let (home, program) = Home::thinking(stands.script()).await;
+        let _speaks = home.speaks();
+        let home = Arc::new(home);
+        let changes = async || {
+            if empties {
+                let folder = home.keeps("thinker").await.unwrap();
+                let folder = folder["folder"]["folder"].as_str().unwrap();
+                home.empties("thinker", folder).await.unwrap();
+            } else {
+                let session = home.opens("thinker").await.unwrap();
+                home.closes("thinker", session).await.unwrap();
+            }
+        };
+        let asks = [(); 3].map(|()| {
+            let home = home.clone();
+            tokio::spawn(async move { home.asks_how("thinker").await })
+        });
+        program.until_heard("status").await;
+        changes().await;
+        *stands.account.lock().unwrap() = "signed_in";
+        stands.is_silent.store(twice, Ordering::SeqCst);
+        if !empties {
+            Stands::says_late(&home, &program, 0);
+        }
+        if twice {
+            let asked_twice = async {
+                while program.heard("status").len() < 2 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            let asked_twice = tokio::time::timeout(Duration::from_secs(20), asked_twice).await;
+            asked_twice.expect("it is asked anew");
+            changes().await;
+            Stands::says_late(&home, &program, 1);
+        }
+        for answer in asks {
+            let answer = answer.await.unwrap();
+            if twice {
+                let why = (Class::Conflict, "program_changed");
+                assert_eq!(refused(&answer.unwrap_err()), why, "{case}");
+            } else {
+                let answer = answer.unwrap();
+                assert_eq!(answer["status"]["account"]["is"], "signed_in", "{case}");
+            }
+        }
+        assert_eq!(program.heard("status").len(), 2, "{case}");
+    }
+}
+
+/// Nor is anybody told how it stood before somebody had it installed: it is being
+/// installed then.
+#[tokio::test]
+async fn nobody_is_told_how_a_program_stood_before_its_installation() {
+    let stands = Stands {
+        account: Arc::new(Mutex::new("signed_out")),
+        is_silent: Arc::new(AtomicBool::new(true)),
+    };
+    let status = stands.script();
+    let script = move |told: &Value| match told["t"].as_str()? {
+        "update" => Some(Vec::new()),
+        _ => status(told),
+    };
+    let (home, program) = Home::thinking(script).await;
+    let _speaks = home.speaks();
+    let home = Arc::new(home);
+    let asks = {
+        let home = home.clone();
+        tokio::spawn(async move { home.asks_how("thinker").await })
+    };
+    program.until_heard("status").await;
+    let installs = {
+        let home = home.clone();
+        tokio::spawn(async move { home.installs("thinker", 1).await.map(drop) })
+    };
+    program.until_heard("update").await;
+    Stands::says_late(&home, &program, 0);
+    let answer = asks.await.unwrap().unwrap();
+    assert_eq!(answer["status"]["is"], "installing");
+    home.ends_what_it_began().await;
+    assert!(installs.await.unwrap().is_err());
+}
+
+/// Each who waited is let in once more as they are told: one who has gone meanwhile
+/// is told nothing, whoever it was asked for.
+#[tokio::test]
+async fn whoever_has_gone_as_they_waited_is_told_nothing() {
+    let home = Home::live_on(FakeBackends::serve().await).await;
+    let program = FakeBrain::plays(&home.backends, COMMAND);
+    home.signs_for(&thinker(), false).await;
+    let _speaks = home.speaks();
+    let people = home.sanctum.people();
+    let alice = alice();
+    let session = sanctum::testing::signs_in(&home.sanctum, &alice, ORIGIN);
+    let session = session.await.unwrap();
+    let browser = people.session(&session.token, ORIGIN, prima::Ingress::Loopback);
+    let other = home.seen_by(browser.await.unwrap().into(), home.me);
+    let lets_go = home.backends.holds_until(Operation::Open);
+    let meanwhile = async {
+        home.backends.until_heard(Operation::Open).await;
+        people.sign_out(&session.token, ORIGIN).await.unwrap();
+        lets_go();
+    };
+    let (stays, gone, ()) = tokio::join!(
+        home.asks_how("thinker"),
+        other.asks_how("thinker"),
+        meanwhile
+    );
+    assert_eq!(stays.unwrap()["status"]["is"], "available");
+    assert!(gone.is_err());
+    assert_eq!(program.heard("status").len(), 1);
+}
+
+/// What was asked of a program that is changed meanwhile is answered by nobody: the
+/// one that is there now is asked, and says which it is.
 #[tokio::test]
 async fn a_program_that_is_changed_as_it_is_asked_is_asked_again() {
     let silent = Arc::new(AtomicBool::new(true));
@@ -247,13 +531,9 @@ async fn a_program_that_is_changed_as_it_is_asked_is_asked_again() {
         anew["environment"] = json!([{ "name": "TZ", "is": { "text": "UTC" } }]);
         home.update(raw(&anew)).await.unwrap();
     };
-    let (no, ()) = tokio::join!(home.asks_how("thinker"), changes);
-    assert_eq!(
-        refused(&no.unwrap_err()),
-        (Class::Conflict, "session_ended")
-    );
-    let answer = home.asks_how("thinker").await.unwrap();
-    assert_eq!(answer["status"]["revision"], 2);
+    let (answer, ()) = tokio::join!(home.asks_how("thinker"), changes);
+    assert_eq!(answer.unwrap()["status"]["revision"], 2);
+    assert_eq!(program.heard("status").len(), 2);
 }
 
 /// Whoever comes back to a long installation is told that it goes on, which the
@@ -263,29 +543,93 @@ async fn a_program_that_is_changed_as_it_is_asked_is_asked_again() {
 async fn a_program_that_is_being_installed_is_said_to_be() {
     let (home, program) = Home::with_brain().await;
     let _speaks = home.speaks();
+    let mut anew = thinker();
+    anew.as_object_mut().unwrap().remove("way");
+    anew["seen"] = 1.into();
+    home.update(raw(&anew)).await.unwrap();
     let lets_go = home.backends.holds_until(Operation::Open);
     let while_it_goes_on = async {
         home.backends.until_heard(Operation::Open).await;
         let installing = json!({ "status": {
-            "program": "thinker", "revision": 1, "is": "installing",
+            "program": "thinker", "revision": 2, "is": "installing",
             "installs": false, "updates": false,
         } });
         assert_eq!(home.asks_how("thinker").await.unwrap(), installing);
         let being = (Class::Conflict, "program_being_installed");
         let no = home.asks_which("thinker").await.unwrap_err();
         assert_eq!(refused(&no), being);
-        let no = home.installs("thinker", 1).await.unwrap_err();
+        let no = home.installs("thinker", 2).await.unwrap_err();
         assert_eq!(refused(&no), being);
         lets_go();
     };
-    let (done, ()) = tokio::join!(home.installs("thinker", 1), while_it_goes_on);
+    let (done, ()) = tokio::join!(home.installs("thinker", 2), while_it_goes_on);
     assert_eq!(done.unwrap()["done"]["did"], "updated");
     assert_eq!(program.starts().len(), 1);
     let answer = home.asks_how("thinker").await.unwrap();
     assert_eq!(answer["status"]["is"], "available");
     // It can be done again then.
-    home.installs("thinker", 1).await.unwrap();
+    home.installs("thinker", 2).await.unwrap();
     assert_eq!(program.heard("update").len(), 2);
+}
+
+/// What installs a program writes in its folder for as long as its process is there:
+/// until Locus says that it is gone nothing else of the program begins, and it is said
+/// to be installed, whether or not it said by then what it did.
+#[tokio::test]
+async fn an_installation_goes_on_until_its_process_is_gone() {
+    for answers in [true, false] {
+        let script = move |told: &Value| (told["t"] == "update" && !answers).then(Vec::new);
+        let (home, program) = Home::thinking(script).await;
+        let _speaks = home.speaks();
+        let lets_go = home.backends.holds_until(Operation::Close);
+        let mut changed = home.sanctum.store().signal(PROGRAMS_CHANGED);
+        let meanwhile = async {
+            if !answers {
+                program.until_heard("update").await;
+                let installs = home.lists().await[0]["sessions"][0]["session"].clone();
+                let installs = RunId::parse(installs.as_str().unwrap()).unwrap();
+                home.closes("thinker", installs).await.unwrap();
+            }
+            home.backends.until_heard(Operation::Close).await;
+            let answer = home.asks_how("thinker").await.unwrap();
+            assert_eq!(answer["status"]["is"], "installing");
+            let being = (Class::Conflict, "program_being_installed");
+            for no in [
+                home.asks_which("thinker").await.map(drop),
+                home.installs("thinker", 1).await.map(drop),
+                home.opens("thinker").await.map(drop),
+            ] {
+                assert_eq!(refused(&no.unwrap_err()), being);
+            }
+            let no = home.thinks(&home.turn(1, 1), starting()).await.unwrap_err();
+            assert_eq!(no.reason.as_str(), being.1);
+            changed.mark_unchanged();
+            lets_go();
+        };
+        let (said, ()) = tokio::join!(home.installs("thinker", 1), meanwhile);
+        assert_eq!(said.is_ok(), answers);
+        // Whoever heard the end of it is not told that it goes on.
+        let answer = home.asks_how("thinker").await.unwrap();
+        assert_eq!(answer["status"]["is"], "available");
+        assert!(changed.has_changed().unwrap());
+        assert_eq!(program.heard("update").len(), 1);
+        home.opens("thinker").await.unwrap();
+    }
+}
+
+/// The home that ends holds nothing up for it, and its process is let go of.
+#[tokio::test]
+async fn an_installation_ends_with_the_home() {
+    let script = |told: &Value| (told["t"] == "update").then(Vec::new);
+    let (home, program) = Home::thinking(script).await;
+    let _speaks = home.speaks();
+    let ends = async {
+        program.until_heard("update").await;
+        home.ends_what_it_began().await;
+    };
+    let (no, ()) = tokio::join!(home.installs("thinker", 1), ends);
+    assert_eq!(no.unwrap_err().class(), Class::Uncertain);
+    home.backends.until_running(0).await;
 }
 
 /// It is this CYFR that installs a program: that goes on once it was begun, though
@@ -330,9 +674,13 @@ async fn an_installation_goes_on_whoever_has_gone() {
         let (session, _) = home.backends.running().remove(0);
         let done = Does::line(&done.to_string());
         home.backends.has(&session, vec![done]);
-        home.backends.until_running(0).await;
-        let answer = back.asks_how("thinker").await.unwrap();
-        assert_eq!(answer["status"]["is"], "available", "{case}");
+        let is_there = async {
+            while back.asks_how("thinker").await.unwrap()["status"]["is"] != "available" {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let is_there = tokio::time::timeout(Duration::from_secs(20), is_there).await;
+        is_there.unwrap_or_else(|_| panic!("it is installed: {case}"));
         assert_eq!(program.heard("update").len(), 1, "{case}");
     }
 }
@@ -391,6 +739,22 @@ async fn what_is_asked_of_a_program_is_listed_nowhere() {
     assert!(!changed.has_changed().unwrap());
 }
 
+/// A question takes the place of none that ended, which its person still looks at.
+#[tokio::test]
+async fn a_question_takes_the_place_of_no_session_that_ended() {
+    let (home, _) = Home::with_brain().await;
+    let _speaks = home.speaks();
+    for _ in 0..4 {
+        let session = home.opens("thinker").await.unwrap();
+        home.closes("thinker", session).await.unwrap();
+        home.backends.until_running(0).await;
+    }
+    let before = home.lists().await;
+    assert_eq!(before[0]["ended"].as_array().unwrap().len(), 4);
+    home.asks_how("thinker").await.unwrap();
+    assert_eq!(home.lists().await, before);
+}
+
 /// Of an installation that a restart of this CYFR cut off nothing goes on. What is
 /// there is the program's to say, and it is installed again like any other.
 #[tokio::test]
@@ -419,10 +783,11 @@ async fn an_installation_that_a_restart_cut_off_can_be_begun_again() {
     program.until_heard("update").await;
     let answer = home.asks_how("thinker").await.unwrap();
     assert_eq!(answer["status"]["is"], "installing");
-    // The home's process ends, and nobody waits for anything in it.
+    // The home ends, and nobody waits for anything in it.
     installs.abort();
     let _ = installs.await;
-    drop(speaks);
+    home.ends_what_it_began().await;
+    speaks.cancel();
     let home = Arc::into_inner(home).expect("nobody else has it");
     let backends = home.gives_up().await;
 
@@ -445,6 +810,32 @@ async fn a_program_that_says_nothing_is_given_up() {
     let no = home.asks_how("thinker").await.unwrap_err();
     assert_eq!(refused(&no), (Class::Timeout, "brain_silent"));
     home.backends.until_running(0).await;
+}
+
+/// Nobody waits longer for an answer than one question may take, whoever asked before
+/// them and whatever holds it up: the program, or the service before it runs.
+#[tokio::test(start_paused = true)]
+async fn a_question_has_one_time_for_all_it_waits_for() {
+    const MOST: Duration = Duration::from_secs(120);
+    for opens in [true, false] {
+        let (home, _) = Home::thinking(|_| Some(Vec::new())).await;
+        let _speaks = home.speaks();
+        if !opens {
+            home.backends.holds(Operation::Open);
+        }
+        let asks = async |after: u64| {
+            tokio::time::sleep(Duration::from_secs(after)).await;
+            let began = tokio::time::Instant::now();
+            let no = home.asks_how("thinker").await.unwrap_err();
+            assert_eq!(refused(&no), (Class::Timeout, "brain_silent"));
+            assert!(
+                began.elapsed() < MOST,
+                "{opens} {after}: {:?}",
+                began.elapsed()
+            );
+        };
+        tokio::join!(asks(0), asks(60));
+    }
 }
 
 /// A CYFR whose Locus is not there says so, and asks it once it is.
