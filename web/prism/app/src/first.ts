@@ -90,8 +90,9 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
   const runs = people.me?.administrator === true;
   // Said by who reads it: whoever runs this CYFR has the key to add, and anybody else may be given one.
   let needed = runs ? KEYLESS : "Your Aqua needs an API key or a program to reply. An administrator can share a key with you, or you can connect your own.";
-  const stands = el("p", {}, needed);
-  const sets = button("Set up your Aqua", () => go({ page: "settings", section: "aqua" }), { class: "primary" });
+  // Nothing is said of their Aqua, and nothing asked for it, before that was read.
+  const stands = el("p", {});
+  const sets = button("Set up your Aqua", () => go({ page: "settings", section: "aqua" }), { class: "primary", hidden: "" });
   const trouble = el("p", { class: "trouble", role: "alert" });
   let by: string | undefined;
   const asks = button("", () => {
@@ -106,7 +107,7 @@ export function first(ground: Ground): { element: HTMLElement; again(): void; sh
     const is = found === "failed" ? { says: "How your Aqua is set up couldn’t be read.", lacks: false } : saysOf(found, standings, (person) => people.name(person));
     stands.textContent = is?.says ?? needed;
     const lacks = is?.lacks !== false;
-    sets.textContent = lacks ? "Set up your Aqua" : "Open Your Aqua";
+    [sets.textContent, sets.hidden] = [lacks ? "Set up your Aqua" : "Open Your Aqua", false];
     // Whoever has one that goes elsewhere is told that, and whoever has none has somebody to ask, and that is the one thing to do first.
     asks.hidden = by === undefined || is !== undefined;
     sets.classList.toggle("primary", lacks && asks.hidden);

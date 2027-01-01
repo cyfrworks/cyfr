@@ -148,8 +148,8 @@ export class Standings {
       if (!is) return undefined;
       if (is.models?.lists !== undefined && !is.models.isOld) break;
       // One that is asked already says it to everybody.
-      if (is.models === undefined || this.#named.get(name)?.nth !== is.models.asked) this.#asksModels(name);
-      await this.#named.get(name)?.came;
+      const going = this.#named.get(name);
+      await (going && going.nth === is.models?.asked ? going.came : this.#asksModels(name));
     }
     const lists = this.#courses.get(name)?.models?.lists;
     return lists === "none" ? undefined : lists;
@@ -161,14 +161,18 @@ export class Standings {
     return models?.lists !== undefined && models.lists !== "none";
   }
 
-  #asksModels(name: Name): void {
+  #asksModels(name: Name): Promise<unknown> {
     const nth = ++this.#nth;
     this.#step(name, { asks: nth });
     const came = this.#kernel.call("program.models", { program: name }).then(
       (answer) => this.#step(name, { named: nth, ...("models" in answer ? { models: answer.models.models.length > 0 ? answer.models : undefined } : { why: answer.unanswered.why === "failed" ? undefined : unansweredBy(answer.unanswered) }) }),
       () => this.#step(name, { named: nth }),
-    ).then(() => this.#tells());
+    ).then(() => {
+      if (this.#named.get(name)?.nth === nth) this.#named.delete(name);
+      this.#tells();
+    });
     this.#named.set(name, { nth, came });
+    return came;
   }
 
   /** Tells `hears` of each change, and has `reads` read the list once it is known to be of before. Nobody is asked any more once nobody hears. Returns what ends the telling. */

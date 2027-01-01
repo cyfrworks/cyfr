@@ -195,7 +195,9 @@ test("whether any program runs here is what the last one that was tried said", a
   assert.equal(standings.of(named("b"))?.state, "signed_in");
 });
 
-test("a program is asked for its models once, and once more after it may have become another", async () => {
+test("a program is asked for its models once, and once more after it may have become another", async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
   const { standings, last, asked, stands } = home();
   const lists = (...models: string[]) => ({ models: { program: "a", revision: 1, models: models.map((model) => ({ model, name: model })) } });
   standings.asks([named("a")]);
@@ -210,5 +212,17 @@ test("a program is asked for its models once, and once more after it may have be
   assert.equal(stands(named("a"))?.[0], "unknown");
   await last("program.models").says(lists("opus"));
   assert.deepEqual((await both).map((one) => one?.models.length), [1, 1]);
-  assert.deepEqual([standings.listsAny(named("a")), asked().filter((op) => op.startsWith("models")).length], [true, 2]);
+  const times = () => asked().filter((op) => op.startsWith("models")).length;
+  assert.deepEqual([standings.listsAny(named("a")), times()], [true, 2]);
+  // Asked how it stands once more, and it stands the same: what it listed is there until it lists others.
+  void standings.again([named("a")]);
+  await last("program.status").says(status("a", "unknown"));
+  assert.deepEqual([standings.listsAny(named("a")), times()], [false, 3]);
+  await last("program.models").says(lists("opus"));
+  now = Date.now() + 60_000;
+  standings.asks([named("a")]);
+  await last("program.status").says(status("a", "unknown"));
+  assert.deepEqual([standings.listsAny(named("a")), standings.listsAny(named("a")), times()], [true, true, 4]);
+  await last("program.models").says(lists());
+  assert.deepEqual([standings.listsAny(named("a")), times()], [false, 4]);
 });
