@@ -69,13 +69,13 @@ At a terminal the script goes on to `cyfr up` by itself. Otherwise run it:
 cyfr up
 ```
 
-The first `cyfr up` sets CYFR up in its folder, `~/cyfr`, or the full path that `CYFR_FOLDER` names. It lays down the release's files, writes `.env` with new keys, asks [how you want to reach CYFR from other devices](#reaching-it-from-other-devices), pulls the images and starts CYFR. After that, `cyfr up` starts the CYFR that is there. Every `cyfr` command acts on that folder, whichever directory you type it in. One computer holds one CYFR.
+The first `cyfr up` sets CYFR up in its folder, `~/cyfr`, or the full path that `CYFR_FOLDER` names. It lays down the release's files, writes `.env` with new keys, asks [how you want to open CYFR in a browser on your other devices](#reaching-it-from-other-devices), pulls the images and starts CYFR. After that, `cyfr up` starts the CYFR that is there. Every `cyfr` command acts on that folder, whichever directory you type it in. One computer holds one CYFR.
 
 On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs Docker if it is missing and loads CYFR's AppArmor profile. It shows the commands and runs them through `sudo`. On another Linux that uses AppArmor, load the profile once yourself: `cyfr apparmor-profile --help` prints the command.
 
 ### 3. Set up its first administrator
 
-`cyfr up` ends on a **setup link**. If you chose the private link, `cyfr up` prints two, for the same thing:
+`cyfr up` ends on a **setup link**. At a terminal it prints two, for the same thing:
 
 - **For the [CYFR app](#the-cyfr-app), on any computer.** It begins with `cyfr://`. Sign in to the app, and paste it under **Add a CYFR**. It works from anywhere, so it is good for an hour.
 - **For a browser on the computer CYFR runs on.** It begins with `http://localhost:4000/setup#`. Open it there and press **Set up this CYFR**. It is good until it is used.
@@ -364,28 +364,28 @@ A CYFR ships five: `r:local.http` reads the web, `r:local.files` finds, reads an
 
 ## Reaching it from other devices
 
-At its first start, `cyfr up` asks:
+The [CYFR app](#the-cyfr-app) reaches your CYFR from anywhere by its **private link**, which the first `cyfr up` turns on when you run it at a terminal. There is nothing to set up. A browser on another device needs an address, so `cyfr up` asks:
 
 ```
-How do you want to reach this CYFR from other devices?
-  1. With the CYFR app, by a private link. Nothing to set up, and no Tailscale account needed. It goes through Tailscale's relays, which see who connects and from where, but never what.
-  2. The private link, and a browser on your own devices that are on Tailscale
-  3. The private link, and any browser, at your own domain
-  4. The private link, and a browser through a proxy that you already run
-  5. Only on this computer
+How do you want to open CYFR in a browser on your other devices?
+  1. Not in a browser, only in the CYFR app
+  2. With Tailscale
+  3. At your own domain (CYFR sets up Caddy for it)
+  4. Through your own proxy, such as nginx
 ```
 
 Enter takes the first. On its own computer CYFR always answers, at `http://localhost:4000`.
 
-| You choose | Who gets through | What it takes |
+| You choose | Who can open CYFR in a browser | What it takes |
 |---|---|---|
-| **1. The private link** | Members with the CYFR app. A browser cannot open it | Nothing to set up, and no Tailscale account |
-| **2. Tailscale** | Also a browser on your devices on Tailscale, and of people you share the machine with there | A Tailscale account |
-| **3. A domain** | Also any browser. Only members can sign in | A domain, and ports 80 and 443 open to the internet |
-| **4. Your own proxy** | Also any browser your proxy lets through. Only members can sign in | A proxy that you set up and run |
-| **5. Only on this computer** | Nobody elsewhere | |
+| **1. Only the CYFR app** | Nobody on another device | Nothing |
+| **2. Tailscale** | You on your devices on Tailscale, and people you share the machine with there | A Tailscale account |
+| **3. A domain** | Anyone can open the page. Only members can sign in | A domain, and ports 80 and 443 open to the internet |
+| **4. Your own proxy** | Anyone your proxy lets through. Only members can sign in | A proxy that you set up and run |
 
-**To change it,** run `cyfr access`. It shows what is on and whom each way lets through, and asks the same again. Your choice replaces the whole of it, so *1* also ends a browser address. It shows the change before it makes it, and Enter keeps everything as it is. In a script:
+**Only on this computer?** Run `cyfr access link off`, and `cyfr access browser none` if you chose an address. Nothing on another device reaches your CYFR then.
+
+**To change it,** run `cyfr access`. It shows what is on and whom each way lets through, and asks the same again. It shows the change before it makes it, and Enter keeps everything as it is. The private link stays on or off as it was. In a script:
 
 | Command | Does |
 |---|---|
@@ -395,7 +395,7 @@ Enter takes the first. On its own computer CYFR always answers, at `http://local
 | `cyfr access browser proxy --domain cyfr.example.com --proxy-hops 1` | A browser, at a domain your proxy serves |
 | `cyfr access browser none` | No browser elsewhere |
 
-Each asks before it makes the change; `--yes` does not ask. Without a terminal `cyfr up` asks nothing, and CYFR is reached from its own computer only. `cyfr access status` shows how CYFR is reached and what runs, and changes nothing. **Settings → This CYFR** shows it too, under **How this CYFR is reached**. After an interruption, `cyfr access --resume` finishes the change.
+Each asks before it makes the change; `--yes` does not ask. Without a terminal `cyfr up` asks nothing and turns nothing on, and CYFR is reached from its own computer only. `cyfr access status` shows how CYFR is reached and what runs, and changes nothing. **Settings → This CYFR** shows it too, under **How this CYFR is reached**. After an interruption, `cyfr access --resume` finishes the change.
 
 **The private link.** A computer behind a router usually has no address that others can reach. So CYFR and the CYFR app both connect out to a *relay*, a server that passes their traffic between them until they reach each other directly, or for as long as they cannot. The traffic is encrypted end to end: the relay sees who connects, from where and how much, never what is sent. Tailscale runs the relays, and promises neither their speed nor that they stay. CYFR gets their list from `tailcat.dev`, Tailscale's too, and goes by the last one it got where that does not answer.
 

@@ -1262,7 +1262,8 @@ func startUp(ctx context.Context, o initOptions, out io.Writer) error {
 // startedLink is what a start of the CYFR at head, which runs, says of its
 // private link, read under the lock from the stack it started; "" where the
 // link is off. At a first start it answers how the CYFR app sets up the first
-// person by it (setupInApp), for what is said of that; at any other it prints
+// person by it (setupInApp) and what the link goes through (relaySaid), for what
+// is said of that; at any other it prints
 // the link. One that is not ready in its time is said, never a failed start,
 // and an interrupt ends the wait at once, the stack left as started.
 func startedLink(ctx context.Context, e stackEngine, head access.Head, out io.Writer) string {
@@ -1271,7 +1272,7 @@ func startedLink(ctx context.Context, e stackEngine, head access.Head, out io.Wr
 		return ""
 	case setupMinted != "":
 		l, err := readyLink(ctx, e, head, linkWait, out)
-		return setupInApp(l, err, "set up its first administrator")
+		return setupInApp(l, err, "set up its first administrator") + "\n" + relaySaid()
 	}
 	l, err := readyLink(ctx, e, head, linkGrace, io.Discard)
 	fmt.Fprintln(out)

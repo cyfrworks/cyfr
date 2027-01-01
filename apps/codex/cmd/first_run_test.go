@@ -166,31 +166,21 @@ func typed(t *testing.T, lines ...string) io.Reader {
 	return bufio.NewReader(io.MultiReader(strings.NewReader(answersText(lines)), noInput{t}))
 }
 
-// cyfr up on a machine with no CYFR is the first run: at a terminal or
-// with none, it sets CYFR up in its folder reached from this computer
-// only, starts it and says the setup link at its private address. With no
-// terminal it asks nothing (a read fails the test); at one, not at all to its
-// one question, of how it is reached from other devices, makes no join and no
-// switch.
+// cyfr up on a machine with no CYFR is the first run: with no terminal it sets
+// CYFR up in its folder reached from this computer only, starts it and says the
+// setup link at its private address. It asks nothing (a read fails the test),
+// and makes no join and no switch.
 func TestTheFirstRunStartsOnThisComputer(t *testing.T) {
-	for _, terminal := range []bool{true, false} {
-		t.Run(fmt.Sprint("terminal ", terminal), func(t *testing.T) {
-			s := newFirstRunScenario(t)
-			var answers []string
-			if terminal {
-				answers = []string{"5"}
-			}
-			out, err := firstUp(t, terminal, answers...)
-			if err != nil {
-				t.Fatalf("cyfr up: %v\n%s", err, out)
-			}
-			if accessOf(t) != access.BrowserNone || len(s.engine.joins) != 0 || len(s.engine.switches) != 0 || s.engine.starts != 1 {
-				t.Errorf("the first run joined %v, switched %v, started %d times, reached as %s", s.engine.joins, s.engine.switches, s.engine.starts, accessOf(t))
-			}
-			if !strings.Contains(out, "  Open on this computer: "+projectPrivate(t)+"/\n"+setHere(projectPrivate(t), setupTokenOf(t))) {
-				t.Errorf("the first run did not start CYFR on this computer:\n%s", out)
-			}
-		})
+	s := newFirstRunScenario(t)
+	out, err := firstUp(t, false)
+	if err != nil {
+		t.Fatalf("cyfr up: %v\n%s", err, out)
+	}
+	if accessOf(t) != access.BrowserNone || len(s.engine.joins) != 0 || len(s.engine.switches) != 0 || s.engine.starts != 1 {
+		t.Errorf("the first run joined %v, switched %v, started %d times, reached as %s", s.engine.joins, s.engine.switches, s.engine.starts, accessOf(t))
+	}
+	if !strings.Contains(out, "  Open on this computer: "+projectPrivate(t)+"/\n"+setHere(projectPrivate(t), setupTokenOf(t))) {
+		t.Errorf("the first run did not start CYFR on this computer:\n%s", out)
 	}
 }
 
@@ -326,7 +316,7 @@ func TestAFirstRunLackingDockerAndTheProfileGoesToSudoOnce(t *testing.T) {
 	m := standInMachine(t)
 	m.appArmor, m.reachableAfter = true, true
 	s := newFirstRunScenario(t)
-	out, err := firstUp(t, true, "5")
+	out, err := firstUp(t, true, "1")
 	if err != nil {
 		t.Fatalf("cyfr up: %v\n%s", err, out)
 	}
@@ -498,52 +488,40 @@ func TestANewCYFRSwitchesThroughTheRealEngineAndHostDocker(t *testing.T) {
 	}
 }
 
-// A first run's CYFR that is to be reached from this computer alone has its
-// link off, and nothing of the link or of an app is said once it starts. It ends
-// on the setup link as a browser opens it, over SSH with the command that brings
-// its address to the person's own computer. The question stands before all of
-// that, at a terminal alone. So on a machine with a display or none.
+// A first run with no terminal asks nothing, has CYFR's link off, and says
+// nothing of the link or of an app once it starts. It ends on the setup link as a
+// browser opens it, over SSH with the command that brings its address to the
+// person's own computer. So on a machine with a display or none.
 func TestTheFirstRunEndsOnTheSetupLinkInABrowser(t *testing.T) {
 	for _, display := range []bool{true, false} {
 		for _, remote := range []bool{false, true} {
-			for _, terminal := range []bool{true, false} {
-				t.Run(fmt.Sprintf("display %v, over SSH %v, terminal %v", display, remote, terminal), func(t *testing.T) {
-					s := newFirstRunScenario(t)
-					stubLauncher(t, display, nil)
-					saved := machine.remote
-					t.Cleanup(func() { machine.remote = saved })
-					machine.remote = func() bool { return remote }
-					overSSH(t)
-					answers := []string{"5"}
-					if !terminal {
-						answers = nil
-					}
-					out, err := firstUp(t, terminal, answers...)
-					if err != nil {
-						t.Fatalf("cyfr up: %v\n%s", err, out)
-					}
-					asked := ""
-					if terminal {
-						asked = waysAsked + "Choose [1]: "
-					}
-					started, asks := strings.CutPrefix(out, asked)
-					want := "CYFR is running.\n"
-					if remote {
-						want += tunnelledTo(projectPrivate(t), setupTokenOf(t))
-					} else {
-						want += "\n  Open on this computer: " + projectPrivate(t) + "/\n" + setHere(projectPrivate(t), setupTokenOf(t))
-					}
-					if !asks || !strings.HasSuffix(started, want) || strings.Contains(started, "CYFR app") || strings.Contains(started, "cyfr://") {
-						t.Errorf("the first run printed:\n%s\nwant it to begin %q, to end as follows, and to say nothing of an app between:\n%s", out, asked, want)
-					}
-					if on, set := projectEnv(t).value("CYFR_LINK"); set && on != "" {
-						t.Errorf("the first run wrote CYFR_LINK=%s", on)
-					}
-					if s.hasCall(linkReadLine) {
-						t.Errorf("the first run asked for a link:\n%s", strings.Join(s.log(), "\n"))
-					}
-				})
-			}
+			t.Run(fmt.Sprintf("display %v, over SSH %v", display, remote), func(t *testing.T) {
+				s := newFirstRunScenario(t)
+				stubLauncher(t, display, nil)
+				saved := machine.remote
+				t.Cleanup(func() { machine.remote = saved })
+				machine.remote = func() bool { return remote }
+				overSSH(t)
+				out, err := firstUp(t, false)
+				if err != nil {
+					t.Fatalf("cyfr up: %v\n%s", err, out)
+				}
+				want := "CYFR is running.\n"
+				if remote {
+					want += tunnelledTo(projectPrivate(t), setupTokenOf(t))
+				} else {
+					want += "\n  Open on this computer: " + projectPrivate(t) + "/\n" + setHere(projectPrivate(t), setupTokenOf(t))
+				}
+				if !strings.HasSuffix(out, want) || strings.Contains(out, "CYFR app") || strings.Contains(out, "cyfr://") || strings.Contains(out, waysAsked) {
+					t.Errorf("the first run printed:\n%s\nwant it to end as follows, and to say nothing of an app before:\n%s", out, want)
+				}
+				if on, set := projectEnv(t).value("CYFR_LINK"); set && on != "" {
+					t.Errorf("the first run wrote CYFR_LINK=%s", on)
+				}
+				if s.hasCall(linkReadLine) {
+					t.Errorf("the first run asked for a link:\n%s", strings.Join(s.log(), "\n"))
+				}
+			})
 		}
 	}
 }
@@ -572,7 +550,7 @@ func TestAnInterruptedFirstRunEndsAndCyfrUpGoesOnFromThere(t *testing.T) {
 	s := newFirstRunScenario(t)
 	s.answer("pull.block", "")
 	askTerminal = func() bool { return true }
-	askInput = typed(t, "5")
+	askInput = typed(t, "1")
 	ctx, interrupt := context.WithCancel(t.Context())
 	defer interrupt()
 	type ended struct {
@@ -608,14 +586,16 @@ func TestAnInterruptedFirstRunEndsAndCyfrUpGoesOnFromThere(t *testing.T) {
 	}
 
 	_ = os.Remove(filepath.Join(s.fake, "pull.block"))
-	out, err := firstUp(t, true, "5")
+	l := serverLink(t)
+	s.answer("rpc.out", linkText(l))
+	out, err := firstUp(t, true)
 	if err != nil {
 		t.Fatalf("cyfr up after the interrupt: %v\n%s", err, out)
 	}
 	if again, _ := os.ReadFile(".env"); !bytes.Equal(again, env) {
 		t.Errorf("cyfr up after the interrupt changed .env:\n%s\nwas:\n%s", again, env)
 	}
-	started := "  Open on this computer: " + projectPrivate(t) + "/\n" + setHere(projectPrivate(t), setupTokenOf(t))
+	started := "  Open on this computer: " + projectPrivate(t) + "/\n" + appSetup(l, setupTokenOf(t)) + strings.TrimPrefix(setHere(projectPrivate(t), setupTokenOf(t)), "\n")
 	if !strings.Contains(out, started) || s.engine.starts != 1 {
 		t.Errorf("cyfr up after the interrupt printed (%d starts):\n%s\nwant:\n%s", s.engine.starts, out, started)
 	}
@@ -739,7 +719,7 @@ func TestAnUnfinishedSetupIsNamedOnceAndCyfrUpGoesOnFromIt(t *testing.T) {
 				t.Errorf("cyfr uninstall with no terminal answered %v, want its plan shown and nothing removed", err)
 			}
 			starts := s.engine.starts
-			out, err := firstUp(t, true, "5")
+			out, err := firstUp(t, true, "1")
 			if err != nil || s.engine.starts != starts+1 || accessOf(t) != access.BrowserNone {
 				t.Errorf("cyfr up answered %v, started %d times and left CYFR reached as %q, want the first run finished and started:\n%s", err, s.engine.starts-starts, accessOf(t), out)
 			}

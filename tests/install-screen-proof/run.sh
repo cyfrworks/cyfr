@@ -284,12 +284,13 @@ requirements_refused() {
 
 # cyfr up on the machine without Docker. The images the scaffold names are on
 # no registry, so it ends before anything starts, by warmPull's refusal
-# (apps/codex/cmd/lifecycle.go). Its one question is how this CYFR is reached
-# from other devices (waysAsked, apps/codex/cmd/access_ask.go): not at all, so
-# that nothing here asks for a relay.
+# (apps/codex/cmd/lifecycle.go). Its one question is how a browser on
+# another device opens this CYFR (waysAsked, apps/codex/cmd/access_ask.go). Every
+# answer turns the private link on, so it is given none, and nothing here asks
+# for a relay.
 first_run() {
   step "cyfr up's first run on a machine without Docker: it installs Docker at sudo's prompt, and its start is refused for images no registry holds"
-  pane_step init 'cyfr up' 1500 "$SUDO_PROMPT" @password '^Choose \[1\]:' 5
+  pane_step init 'cyfr up' 1500 "$SUDO_PROMPT" @password '^Choose \[1\]:' @end
   check "the first run exits 1, its start refused (it exited $PANE_STATUS)" test "$PANE_STATUS" = 1
   check "it asks its one question once (asked ${PANE_ANSWERED[1]})" test "${PANE_ANSWERED[1]}" = 1
   check "it says CYFR needs Docker and the AppArmor profile, and installs what it lacks" says_both_needed init
@@ -310,12 +311,12 @@ first_run() {
 # cyfr up once more, in the terminal that started before the docker group. The
 # lines are runUp's (apps/codex/cmd/lifecycle.go), said to whoever sits at
 # this machine: its private address, and the setup link there. CYFR never
-# started, so it asks how it is reached again.
+# started, so it asks again how a browser opens it.
 SETUP_TOKEN=""
 starts() {
-  step "cyfr up in the terminal that started before the group: CYFR starts, gives its setup link once, and is reached from this computer alone, as its question is answered"
+  step "cyfr up in the terminal that started before the group: CYFR starts, gives its setup link once, and is reached from this computer alone, as its question is given no answer"
   LINK_SHOWN=1
-  pane_step up 'cyfr up' 900 '^Choose \[1\]:' 5
+  pane_step up 'cyfr up' 900 '^Choose \[1\]:' @end
   check "cyfr up exits 0 (it exited $PANE_STATUS)" test "$PANE_STATUS" = 0
   check "it asks its one question once (asked ${PANE_ANSWERED[0]})" test "${PANE_ANSWERED[0]}" = 1
   check "it says CYFR is running, and where" sh -c 'grep -qxF "CYFR is running." "$1" && grep -qxF "  Open on this computer: $2/" "$1"' sh "$GUEST_DIR/transcript-up.txt" "$HOME_AT"

@@ -26,7 +26,6 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/cyfr/codex/internal/access"
-	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/loginpage"
 )
 
@@ -34,39 +33,23 @@ import (
 // before anything was changed.
 var errWayInterrupted = errors.New("Interrupted. How CYFR is reached was not changed.")
 
-// The answers to the question of how CYFR is reached from other devices
-// (askWay), each the whole of it: what is on once it is made.
+// The answers to the question of where a browser on another device opens CYFR
+// (askWay).
 const (
-	byLink = iota + 1
+	appOnly = iota + 1
 	byTailnet
 	byDomain
 	byProxy
-	notAtAll
 )
 
 // waysAsked is that question, as the first start of a CYFR (askFirstWay) and
 // `cyfr access` (runAccessAsk) ask it.
-const waysAsked = `How do you want to reach this CYFR from other devices?
-  1. With the CYFR app, by a private link. Nothing to set up, and no Tailscale account needed. ` + throughTailscale + `
-  2. The private link, and a browser on your own devices that are on Tailscale
-  3. The private link, and any browser, at your own domain
-  4. The private link, and a browser through a proxy that you already run
-  5. Only on this computer
+const waysAsked = `How do you want to open CYFR in a browser on your other devices?
+  1. Not in a browser, only in the CYFR app
+  2. With Tailscale
+  3. At your own domain (CYFR sets up Caddy for it)
+  4. Through your own proxy, such as nginx
 `
-
-// ways is waysAsked for the CYFR in the working directory: where it has a relay
-// of its operator's own, the private link goes through that.
-func ways() string {
-	values, _ := access.ReadEnvValues(".env")
-	relay, ok := link.ParseRelay(strings.TrimSpace(values[link.RelayVar]))
-	if !ok {
-		return waysAsked
-	}
-	return strings.Replace(waysAsked, throughTailscale, "It goes through your own relay, "+relay.Name()+".", 1)
-}
-
-// throughTailscale is what waysAsked says of Tailscale's relays.
-const throughTailscale = "It goes through Tailscale's relays, which see who connects and from where, but never what."
 
 // askWay asks for one of the answers of waysAsked, asked already, until it is
 // given one: def for Enter, and 0 for none, as where the input ends or where
@@ -80,20 +63,19 @@ func askWay(ctx context.Context, in *bufio.Reader, out io.Writer, question, def 
 		if a == "" {
 			return 0, nil
 		}
-		if n, err := strconv.Atoi(a); err == nil && n >= byLink && n <= notAtAll {
+		if n, err := strconv.Atoi(a); err == nil && n >= appOnly && n <= byProxy {
 			return n, nil
 		}
-		fmt.Fprintf(out, "Type a number from %d to %d.\n", byLink, notAtAll)
+		fmt.Fprintf(out, "Type a number from %d to %d.\n", appOnly, byProxy)
 	}
 }
 
-// makeWay has the CYFR in the working directory, at the head was, be reached
-// the way chosen: the change `cyfr access browser` makes, with the private link
-// beside it. A domain or a proxy's address is asked for, the one it has offered
-// again; with none given nothing is changed.
+// makeWay has a browser open the CYFR in the working directory, at the head
+// was, the way chosen: the change `cyfr access browser` makes, as o says it. A
+// domain or a proxy's address is asked for, the one it has offered again; with
+// none given nothing is changed.
 func makeWay(ctx context.Context, in *bufio.Reader, out io.Writer, chosen int, was access.Head, o accessOptions) error {
 	kind, question, valid := access.BrowserNone, "", access.PublicDomain
-	o.link = access.LinkOn
 	switch chosen {
 	case byTailnet:
 		kind = access.BrowserTailnet
@@ -104,8 +86,6 @@ func makeWay(ctx context.Context, in *bufio.Reader, out io.Writer, chosen int, w
 	case byProxy:
 		kind, question, valid = access.BrowserProxy, "The address as your browser shows it, such as cyfr.example.com or cyfr.example.com:8443", access.ProxyHost
 		o.proxyHops = "1"
-	case notAtAll:
-		o.link = access.LinkOff
 	}
 	if question != "" {
 		had := ""
@@ -125,11 +105,13 @@ func makeWay(ctx context.Context, in *bufio.Reader, out io.Writer, chosen int, w
 }
 
 // askFirstWay asks, before the CYFR in the working directory starts for the
-// first time, how it is to be reached from other devices, and writes the answer
-// to .env, so that it starts that way: Enter is the private link. It asks at a
-// terminal alone, and nothing where a way is on already: what is on is never
-// changed here, and with no terminal the link, which speaks to somebody else's
-// servers, stays off. A way that did not come to be is said, and it asks again.
+// first time, where a browser on another device is to open it, and writes the
+// answer to .env, so that it starts that way: Enter is no browser. The private
+// link is on with every answer, and is said where it is printed (relaySaid). It
+// asks at a terminal alone, and nothing where a way is on already: what is on is
+// never changed here, and with no terminal the link, which speaks to somebody
+// else's servers, stays off. A way that did not come to be is said, and it asks
+// again.
 func askFirstWay(ctx context.Context, out io.Writer, pull bool) error {
 	if !askTerminal() || !neverBooted() || !access.HasComposeFile(".") {
 		return nil
@@ -144,16 +126,16 @@ func askFirstWay(ctx context.Context, out io.Writer, pull bool) error {
 		return nil
 	}
 	in := bufio.NewReader(askInput)
-	fmt.Fprint(out, ways())
 	for {
-		chosen, err := askWay(ctx, in, out, "Choose", strconv.Itoa(byLink))
+		fmt.Fprint(out, waysAsked)
+		chosen, err := askWay(ctx, in, out, "Choose", strconv.Itoa(appOnly))
 		if err != nil {
 			return firstRunInterrupted()
 		}
-		if chosen == 0 || chosen == notAtAll {
+		if chosen == 0 {
 			return nil
 		}
-		if err := makeWay(ctx, in, out, chosen, was, accessOptions{pull: pull, again: "cyfr up", first: &was}); err != nil {
+		if err := makeWay(ctx, in, out, chosen, was, accessOptions{link: access.LinkOn, pull: pull, again: "cyfr up", first: &was}); err != nil {
 			if ctx.Err() != nil {
 				return firstRunInterrupted()
 			}
@@ -162,7 +144,7 @@ func askFirstWay(ctx context.Context, out io.Writer, pull bool) error {
 		if stillUnchosen(e, was) != nil {
 			return nil
 		}
-		fmt.Fprintf(out, "CYFR is still reached from this computer only. Choose again, or %d to keep it that way.\n", notAtAll)
+		fmt.Fprintln(out)
 	}
 }
 

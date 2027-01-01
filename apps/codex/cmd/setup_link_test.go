@@ -213,7 +213,7 @@ func TestSetupLinkIsSaidForTheAppToo(t *testing.T) {
 			s := setupLinkScenario(t, "running")
 			s.edit(".env", scenarioEnv+"CYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\n")
 			l := serverLink(t)
-			want := strings.Replace(strings.TrimPrefix(appSetup(l, madeToken), "\n"), "set up its first administrator", "become an administrator of this CYFR", 1)
+			want := setupAgain(l, madeToken)
 			if ready {
 				s.answer("rpc.out", linkText(l))
 			} else {

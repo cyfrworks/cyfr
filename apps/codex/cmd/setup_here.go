@@ -48,6 +48,18 @@ func setupInApp(l link.Link, err error, to string) string {
 		"\n\nKeep it to yourself: the first person to use it becomes an administrator of this CYFR, from anywhere. It is good for an hour.\nThe app: " + appPage
 }
 
+// relaySaid is what the private link of the CYFR in the working directory goes
+// through, Tailscale's relays or one of its operator's own, and what turns the
+// link off.
+func relaySaid() string {
+	through := "Tailscale's relays, which see who connects and from where, but never what"
+	values, _ := access.ReadEnvValues(".env")
+	if relay, ok := link.ParseRelay(strings.TrimSpace(values[link.RelayVar])); ok {
+		through = "your own relay, " + relay.Name()
+	}
+	return "The private link goes through " + through + ". Turn it off with `cyfr access link off`."
+}
+
 // appPage is where a person gets the CYFR app.
 const appPage = "https://github.com/cyfrworks/cyfr#the-cyfr-app"
 

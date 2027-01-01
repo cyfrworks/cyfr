@@ -650,6 +650,15 @@ func printPreview(out io.Writer, p access.Preview, consequences bool) {
 	}
 }
 
+// besideLink is the change p without the private link that it turns on: what
+// the answer to the question of a first start (askFirstWay) brings of itself.
+// The link is said where it is printed (relaySaid).
+func besideLink(p access.Preview) access.Preview {
+	p.New.Profiles = access.Profiles(p.New.Browser, false)
+	p.NewWords.Link = p.OldWords.Link
+	return p
+}
+
 // printAddressChanges prints what changes with an address, changes, the
 // engine's list, and that accounts do not. known is false when the address
 // .env had could not be read: whether it changes is not known, and the
@@ -756,7 +765,7 @@ var accessCmd = &cobra.Command{
 	GroupID:     "server",
 	Long: `See and change how CYFR is reached.
 
-At a terminal, cyfr access shows how your CYFR is reached and asks what the first 'cyfr up' asks: by the CYFR app with a private link, also in a browser, or only on this computer. Your choice replaces the whole of it. It is shown before it is made, and Enter changes nothing.
+At a terminal, cyfr access shows how your CYFR is reached and asks what the first 'cyfr up' asks: how you want to open it in a browser on your other devices. The change is shown before it is made, and Enter changes nothing. The private link stays as it is.
 
   cyfr access browser <none|tailnet|domain|proxy>         chooses the address for a browser
   cyfr access link <on|off|show|rotate|relay|expect>      is for the private link
@@ -928,7 +937,11 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 			return accessChange{}, err
 		}
 		c := accessChange{target: target, p: p, join: join, fresh: neverBooted()}
-		printPreview(out, p, c.consequences())
+		if o.first == nil {
+			printPreview(out, p, c.consequences())
+		} else if browser != access.BrowserNone {
+			printPreview(out, besideLink(p), c.consequences())
+		}
 		// The images the new head starts and this machine lacks are
 		// pulled, each said, once the change is confirmed and before it
 		// starts them, as every start pulls them (warmPull).
@@ -1263,7 +1276,9 @@ func printReached(out io.Writer, words access.Words, err error) {
 
 // runAccessAsk is `cyfr access` alone, at a terminal: how CYFR is reached and
 // whom each way lets through, then the question its first start asked
-// (waysAsked), where Enter keeps what is, and the change of the way chosen.
+// (waysAsked), where Enter keeps what is, and the change of the way chosen. The
+// private link stays on or off as it is: one that is off leaves the CYFR app
+// this computer alone, which the answer that names the app says.
 func runAccessAsk(ctx context.Context, out io.Writer) error {
 	e, err := openEngine(".")
 	if err != nil {
@@ -1271,13 +1286,16 @@ func runAccessAsk(ctx context.Context, out io.Writer) error {
 	}
 	words, err := e.Words()
 	printReached(out, words, err)
-	fmt.Fprint(out, "\n"+ways())
+	fmt.Fprint(out, "\n"+waysAsked)
 	in := bufio.NewReader(askInput)
 	chosen, err := askWay(ctx, in, out, "Choose, or press Enter to keep it as it is", "")
 	if err != nil || chosen == 0 {
 		return err
 	}
-	was, _ := e.Head()
+	was, err := e.Head()
+	if err == nil && chosen == appOnly && !was.Link() {
+		fmt.Fprintln(out, "CYFR's private link is off, so the CYFR app reaches CYFR only on this computer. `cyfr access link on` turns it on.")
+	}
 	err = makeWay(ctx, in, out, chosen, was, accessOptions{pull: true, again: "cyfr access"})
 	var r *access.Refusal
 	if errors.As(err, &r) && r.Code == "access_unchanged" {

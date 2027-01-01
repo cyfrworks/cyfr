@@ -218,7 +218,7 @@ func TestUpPrintsTheLink(t *testing.T) {
 				if !terminal {
 					wait = strings.Replace(wait, " Ctrl-C stops waiting, and", "", 1)
 				}
-				want = "CYFR is running.\n" + wait + c.where + "\nCYFR's private link is not ready yet (" + none + "), so there is no setup link for the CYFR app. Once `cyfr access link show` prints the link, `cyfr setup-link` makes one.\n\nOr, in a browser:\n" + c.rest
+				want = "CYFR is running.\n" + wait + c.where + "\nCYFR's private link is not ready yet (" + none + "), so there is no setup link for the CYFR app. Once `cyfr access link show` prints the link, `cyfr setup-link` makes one.\n" + throughTailscale + "\n\nOr, in a browser:\n" + c.rest
 			}
 			if out.String() != want {
 				t.Errorf("cyfr up printed\n%s\nwant\n%s", out.String(), want)
@@ -258,7 +258,7 @@ func TestTheLinkOfACYFRWhoseTailnetIsNotReadyIsSaid(t *testing.T) {
 	}{
 		"a first start":   {true, up, appSetup(l, madeToken) + here},
 		"a later start":   {false, up, "\n" + linkPasted(linkLine, l.String())},
-		"cyfr setup-link": {false, func(out *bytes.Buffer) error { return runSetupLink(t.Context(), true, out) }, strings.Replace(appSetup(l, madeToken), "set up its first administrator", "become an administrator of this CYFR", 1) + "Open " + testPrivate + "/setup#" + madeToken + " on this computer to become an administrator of this CYFR.\n"},
+		"cyfr setup-link": {false, func(out *bytes.Buffer) error { return runSetupLink(t.Context(), true, out) }, "\n" + setupAgain(l, madeToken) + "Open " + testPrivate + "/setup#" + madeToken + " on this computer to become an administrator of this CYFR.\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := linkScenario(t, "")
@@ -1074,8 +1074,8 @@ func TestAccessLinkRelay(t *testing.T) {
 		t.Errorf("its devices were told %q, want %q", s.told(), heard)
 	}
 	inOrder(t, s.log(), "ENGINE lock access link relay", "ENGINE hold access link relay", "link-moves", "ENGINE start access link relay")
-	if !strings.Contains(ways(), "1. With the CYFR app, by a private link. Nothing to set up, and no Tailscale account needed. It goes through your own relay, relay.example.com.\n") || strings.Contains(ways(), "goes through Tailscale's relays") {
-		t.Errorf("the question is\n%s", ways())
+	if said := relaySaid(); said != "The private link goes through your own relay, relay.example.com. Turn it off with `cyfr access link off`." {
+		t.Errorf("a first start says of it %q", said)
 	}
 	if _, err := relayTo(t, "relay.example.com", true); err == nil || !strings.Contains(err.Error(), "goes through relay.example.com already") {
 		t.Errorf("the same again answered %v", err)
