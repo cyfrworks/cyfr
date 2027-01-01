@@ -626,3 +626,30 @@ test("what is allowed for good is said to the last space, as the card said it", 
   const style = readFileSync(new URL("../src/kernel.css", import.meta.url), "utf8");
   assert.match(style, /(^|, )\.row p[^{]*\{ white-space: pre-wrap; \}/m);
 });
+
+test("a computer that is let in while the page stands waits there no more, and is among those that can be removed", async () => {
+  const device = "sha256:" + "ab12".repeat(16);
+  const pc = { device, name: "Spare computer", at: 1 };
+  const [mine, other] = (HELD["session.list"] as Json).listed.sessions;
+  let isIn = false;
+  const made = await shown({}, () => true, ({ op }) => {
+    if (op === "pairing.waiting") return { waiting: { devices: isIn ? [] : [pc] } };
+    if (op === "session.list") return { listed: { more: false, devices: isIn ? [{ ...pc, here_at: 2, state: "admitted" }] : [], sessions: isIn ? [mine, { ...other, session: "s-new", device }] : [mine] } };
+    return undefined;
+  });
+  const keys = () => made.rows().filter(isOf(pc.name)).map((row) => row.querySelectorAll("button").map((key) => key.textContent));
+  assert.deepEqual(keys(), [["Refuse"]]);
+  // The keyboard is on the key that goes, and then on the page.
+  const refuse = made.button("Refuse");
+  refuse.focus();
+  isIn = true;
+  const { id } = made.home.sent.find(({ t, stream }) => t === "sub" && stream === "session.changes") as Json;
+  made.home.say({ t: "ev", id, seq: 1, data: { resync: {} } });
+  made.home.say({ t: "ev", id, seq: 2, data: { item: { refresh: true, data: {} } } });
+  await made.answer();
+  assert.deepEqual(keys(), [["Remove"]]);
+  assert.ok(document.activeElement === (made.page as unknown));
+  // A press that was on its way to what stood there does nothing.
+  assert.deepEqual(await made.press(pc.name, "Remove", true), []);
+  assert.ok(made.page.textContent.includes("opened by “Spare computer”"));
+});

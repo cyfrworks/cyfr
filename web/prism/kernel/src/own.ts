@@ -132,9 +132,14 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     return made;
   } });
 
-  const [asking, known, answers, entries, chats, schedules, feeds, webhooks, signedIn, me, ways] = await Promise.all([
-    home.call("pairing.waiting", {}),
-    readList(home, "session.list", "listed", "device", "devices"),
+  /** Who waits to be let in, whether a door stands open for one (`expected`), and the devices that were let in or put out. What could not be read is none of it. */
+  const readDevices = async () => {
+    const [asking, known] = await Promise.all([home.call("pairing.waiting", {}), readList(home, "session.list", "listed", "device", "devices")]);
+    const asks = "ok" in asking && isObject(asking.ok) && isObject(asking.ok.waiting) ? asking.ok.waiting : undefined;
+    return { waiting: Array.isArray(asks?.devices) ? asks.devices.filter(isObject) : undefined, expected: asks?.expected, known };
+  };
+  const [read, answers, entries, chats, schedules, feeds, webhooks, signedIn, me, ways] = await Promise.all([
+    readDevices(),
     readList(home, "system.answers", "answers", "answer"),
     readList(home, "vault.list", "entries", "entry"),
     readList(home, "channel.list", "channels", "channel"),
@@ -146,8 +151,8 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     readWays(home),
   ]);
   if (called?.aborted || !may()) return { state: "closed" };
-  const asks = "ok" in asking && isObject(asking.ok) && isObject(asking.ok.waiting) ? asking.ok.waiting : undefined;
-  const waiting = Array.isArray(asks?.devices) ? asks.devices.filter(isObject) : undefined;
+  const isWhole = read.waiting !== undefined && read.known !== undefined;
+  let { waiting, expected, known } = read;
   /** What a device calls itself since its person let it in by the name it has here. */
   const since = (now: unknown) => {
     const seen = typeof now === "string" ? titled(now) : undefined;
@@ -157,7 +162,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   const listed = listedIn(signedIn);
   /** The device that opened the sign-in this page is in, where one did. */
   const own = listed?.find(({ here }) => here === true)?.device;
-  const devices = [
+  const devices = () => [
     ...(waiting ?? []).map(({ device, name }) => row(device, quoted(String(name)), ", asks to sign in as you", [["Refuse", "pairing.refuse", { device }, "takes"]], { code: codeOf(String(device)) })),
     ...(known ?? []).filter(({ state }) => state === "suspended").map(({ device, name, calls_itself }) => row(device, quoted(String(name)), `${since(calls_itself) || ","} put out by a restore`, [["Remove", "pairing.remove", { device }, "takes"]], { code: codeOf(String(device)) })),
     ...(known ?? []).filter(({ state }) => state === "admitted").map(({ device, name, calls_itself, at, here_at }) => row(device, quoted(String(name)), `${device === own ? `, this computer${since(calls_itself) || ","}` : since(calls_itself)} is paired, and opens this CYFR as you. Let in ${timed(at)}. ${device === own ? "Here now" : `Last here ${timed(here_at)}`}`, [["Remove", "pairing.remove", { device }, "takes"]], { code: codeOf(String(device)) })),
@@ -183,6 +188,17 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     ];
   };
   const signIns = el("div", {}, ...places(listed));
+  const adds = another(ways, home.origin, () => forms.addComputer(ways?.app === true || isByLink(home.origin)), gives);
+  /** Who waits and who is paired. Whoever waits to be let in is first: it is what this page is mostly opened for. */
+  const shownNow = () => [
+    ...part("Devices", devices(), "None is paired, and none waits.", [!waiting && "Who asks to sign in", !known && "Your devices"]),
+    ...opened(expected, gives("Call it off", () => forms.callsOff(), "takes")),
+    ...adds,
+    ...(waiting?.length || known?.some(({ state }) => state !== "admitted") ? [el("p", {}, "To let one in, confirm with your passkey in the CYFR app there, which shows the same code.")] : []),
+  ];
+  const computers = el("div", {}, ...shownNow());
+  /** What of them the page says, but for when each was here last. */
+  const says = () => JSON.stringify([waiting?.map(({ device, name }) => [device, name]), expected, known?.map(({ device, name, calls_itself, state }) => [device, name, calls_itself, state])]);
   const { signOut } = forms;
   const signsOut = async () => {
     const came = await signOut?.();
@@ -194,10 +210,10 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   let reads = 0;
   /** Said beneath them while it is not known whether they are so now. */
   const old = el("div", { role: "status" });
-  /** Has `change` move what stands beneath the list, under the pointer or the keyboard that is in it. */
+  /** Has `change` move what stands beneath it, under the pointer or the keyboard that is in it. */
   const moves = (change: () => void) => {
     const isIn = (one: HTMLElement) => one.contains(document.activeElement);
-    const isThere = isIn(signIns) || isIn(old);
+    const isThere = isIn(computers) || isIn(signIns) || isIn(old);
     change();
     // The keyboard was at something that is gone.
     if (isThere) forms.dialog.focus({ preventScroll: true });
@@ -208,12 +224,16 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     moves(() => old.replaceChildren(...(is ? [el("p", {}, "This list may be out of date."), gives("Try again", () => following.again())] : [])));
   };
   const following = home.follows("session.changes", {
-    /** They may be others than stand there: they are read again, and drawn again where they are. */
+    /** They may be others than stand there, and a device that waited may have come in by one: both are read again, and drawn again where they are others. */
     async heard() {
       const mine = ++reads;
-      const now = listedIn(await home.call("session.list", {}));
+      const [read, now] = await Promise.all([readDevices(), home.call("session.list", {}).then(listedIn)]);
       if (mine !== reads) return;
-      isOld(!now);
+      isOld(!now || !read.waiting || !read.known);
+      const before = says();
+      if (read.waiting) ({ waiting, expected } = read);
+      if (read.known) ({ known } = read);
+      if (says() !== before) moves(() => computers.replaceChildren(...shownNow()));
       if (!now || idsOf(now) === stand) return;
       stand = idsOf(now);
       moves(() => signIns.replaceChildren(...places(now)));
@@ -237,11 +257,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
   const suspended = (entries ?? []).filter(({ state }) => state === "suspended").map(({ entry, name }) => row(entry, quoted(String(name)), " suspended", [["Use again", "system.reenable", { item: entry }]]));
   const isAdministrator = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) && me.ok.athanor.administrator === true;
   const filled = forms.ask("Security", "What may act for you here.", [
-    // Whoever waits to be let in is first: it is what this page is mostly opened for.
-    ...part("Devices", devices, "None is paired, and none waits.", [!waiting && "Who asks to sign in", !known && "Your devices"]),
-    ...opened(asks?.expected, gives("Call it off", () => forms.callsOff(), "takes")),
-    ...another(ways, home.origin, () => forms.addComputer(ways?.app === true || isByLink(home.origin)), gives),
-    ...(waiting?.length || known?.some(({ state }) => state !== "admitted") ? [el("p", {}, "To let one in, confirm with your passkey in the CYFR app there, which shows the same code.")] : []),
+    computers,
     signIns,
     old,
     el("p", {}, `Each is one browser at one address, or a paired device. Signing out a browser closes this CYFR there at once, or as soon as that browser is back online. What already runs for you goes on.${home.accounts && ` A passkey on that computer can still sign in again. Removing the passkey at ${home.accounts} stops that, usually within five minutes, and signs out every browser and device it let in.`}`),
@@ -256,7 +272,7 @@ export async function showOwn(forms: Forms, may: () => boolean, called?: AbortSi
     ...(isAdministrator ? [el("h3", {}, "People"), gives("Invite someone", () => forms.invite()), ...(ways?.app ? [gives("Let someone add a new computer", () => forms.expects())] : [])] : []),
   ], undefined, { called });
   // What could not be read is said where it would stand, and what to do about it here.
-  if (!waiting || !known || !answers || !entries || !chats || !schedules || !feeds || !webhooks || !listed || "refusal" in me) forms.status.textContent = "Not all of this could be read. Open this page again.";
+  if (!isWhole || !answers || !entries || !chats || !schedules || !feeds || !webhooks || !listed || "refusal" in me) forms.status.textContent = "Not all of this could be read. Open this page again.";
   return filled.finally(() => {
     reads++;
     following.end();
