@@ -173,11 +173,11 @@ impl Home {
     }
 
     /// How each device of `me`'s stands, as they are told.
-    async fn stands(&self, me: &Caller) -> Vec<(Value, String)> {
+    async fn device_states(&self, me: &Caller) -> Vec<(Value, Value)> {
         let listed = self.listed(me).await;
         let devices = listed["devices"].as_array().unwrap().iter();
-        let stands = devices.map(|it| (it["device"].clone(), text(&it["state"]).to_owned()));
-        stands.collect()
+        let states = devices.map(|it| (it["device"].clone(), it["state"].clone()));
+        states.collect()
     }
 
     async fn has_nothing_to_remove(&self, me: &Caller, account: &Account) {
@@ -837,8 +837,8 @@ async fn somebody_who_replaced_everything_comes_back_by_the_place_of_their_compu
         // The place is the new key's, so nothing may come back by the old one.
         let stands = [(anew, "admitted"), (alice(), "removed")];
         assert_eq!(
-            home.stands(&me).await,
-            stands.map(|(of, is)| (kid_of(&of), is.to_owned()))
+            home.device_states(&me).await,
+            stands.map(|(of, is)| (kid_of(&of), json!(is)))
         );
     }
 }
@@ -856,10 +856,10 @@ async fn a_computer_that_is_out_by_its_key_is_removed_like_any_other() {
         home.directory.serve(&alice().identifier, log);
         let me = home.alice().await;
         assert_eq!(home.reach(&peer(1)).await, Reach::Kept);
-        let is = |state: &str| vec![(kid_of(&alice()), state.to_owned())];
-        assert_eq!(home.stands(&me).await, is("key_gone"));
+        let is = |state: &str| vec![(kid_of(&alice()), json!(state))];
+        assert_eq!(home.device_states(&me).await, is("key_gone"));
         home.removes_device(&me, &alice()).await;
-        assert_eq!(home.stands(&me).await, is("removed"));
+        assert_eq!(home.device_states(&me).await, is("removed"));
         assert_eq!(home.reach(&peer(1)).await, reach);
         home.has_nothing_to_remove(&me, &alice()).await;
     }
@@ -880,8 +880,8 @@ async fn a_computer_that_is_out_by_its_key_is_removed_like_any_other() {
         };
         home.directory.serve(&alice().identifier, log);
         let me = home.alice().await;
-        let removed = vec![(kid_of(&alice()), "removed".to_owned())];
-        assert_eq!(home.stands(&me).await, removed, "{by_the_link}");
+        let removed = vec![(kid_of(&alice()), json!("removed"))];
+        assert_eq!(home.device_states(&me).await, removed, "{by_the_link}");
         home.has_nothing_to_remove(&me, &alice()).await;
     }
 }
