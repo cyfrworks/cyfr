@@ -151,8 +151,9 @@ type Speaks = (Canceller, tokio::task::JoinHandle<Exit>);
 
 impl Tasks for Started {
     fn effect(&self, name: &'static str, work: BoxFuture<'static, ()>) {
-        // Whoever asks for a place waits for it, and may stop.
-        if name == "opus.place" {
+        // Whoever asks for a place waits for it, and may stop, and so it is with
+        // whoever has a program installed.
+        if matches!(name, "opus.place" | "opus.program_install") {
             tokio::spawn(work);
         } else {
             self.0.effect(name, work);
@@ -353,6 +354,25 @@ impl Home {
             who: person(me),
             me,
             lease,
+            teller: None,
+        }
+    }
+
+    /// The same home as `who` has it, who is `me` there.
+    fn seen_by(&self, who: Caller, me: PersonId) -> Self {
+        Self {
+            sanctum: self.sanctum.clone(),
+            compendium: self.compendium.clone(),
+            opus: self.opus.clone(),
+            backends: self.backends.of(self.backends.home()),
+            locus: self.locus.clone(),
+            turns: self.turns.clone(),
+            clock: self.clock.clone(),
+            tasks: self.tasks.clone(),
+            speaking: self.speaking.clone(),
+            who,
+            me,
+            lease: None,
             teller: None,
         }
     }

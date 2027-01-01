@@ -16,7 +16,7 @@ use std::time::Duration;
 use arca::Lane;
 use prima::{Class, Generation, Reason, Refusal};
 use sanctum::Admitted;
-use tokio::sync::OnceCell;
+use tokio::sync::{OnceCell, oneshot};
 use tokio::time::{Instant, sleep_until};
 
 use super::{
@@ -28,7 +28,7 @@ use crate::core::session::Over;
 use crate::core::tools;
 use crate::locus::backends::client::Undone;
 use crate::locus::brain::command::{Command, Forget, Query};
-use crate::locus::brain::event::Event;
+use crate::locus::brain::event::{Event, Updated};
 use crate::locus::brain::session::{Exchange, Told};
 use crate::locus::brain::value::Id;
 use crate::ops::program::{
@@ -146,19 +146,21 @@ impl Programs<'_> {
         name: &str,
     ) -> Result<BrainAnswer<BrainModels>, Refusal> {
         let program = self.opus.thinks(name, &by.enter).await?;
-        self.offers(by, &program).await
+        Ok(self.offers(by, &program).await?.0)
     }
 
+    /// The same, and the revision the program was at.
     async fn offers(
         &self,
         by: &ProgramUser,
         program: &Program,
-    ) -> Result<BrainAnswer<BrainModels>, Refusal> {
+    ) -> Result<(BrainAnswer<BrainModels>, u64), Refusal> {
         let said = self.is_asked(by, program, Question::Models).await?;
-        answer(said.event, |event| match event {
+        let models = answer(said.event, |event| match event {
             Event::Models(listing) => Some(listing.into()),
             _ => None,
-        })
+        })?;
+        Ok((models, said.revision))
     }
 
     /// How the program `name` stands: whether it is there, its version, and
@@ -261,7 +263,8 @@ impl Programs<'_> {
         if self.opus.held.installs(&now.server) {
             return Err(BEING_INSTALLED);
         }
-        let listed = match self.offers(&by, &now).await? {
+        let (answer, revision) = self.offers(&by, &now).await?;
+        let listed = match answer {
             BrainAnswer::Answered(listed) => listed,
             BrainAnswer::Refused(refused) => {
                 return Ok(ProgramModelsAnswer::Unanswered(unanswered(
@@ -275,6 +278,7 @@ impl Programs<'_> {
         let is_listed = |id: &String| models.iter().any(|it| it.model == *id);
         Ok(ProgramModelsAnswer::Models {
             program,
+            revision,
             default: listed.default.filter(is_listed),
             models,
         })
@@ -303,15 +307,27 @@ impl Programs<'_> {
     }
 
     /// Installs the program `op` names, or brings it up to date, as `updates`
-    /// does.
+    /// does. From here on it is the home that does it: whoever stops waiting for
+    /// this, as their page or their app closes, ends nothing of it.
     pub async fn install(
         &self,
         op: Admitted<ProgramInstall>,
     ) -> Result<ProgramInstallAnswer, Refusal> {
         let op = Arc::new(op);
         let (program, seen) = (op.args().program.clone(), op.args().seen);
-        let by = ProgramUser::of_call(&op);
-        let updated = self.updates(&by, &program, seen).await?;
+        let (opus, by, name) = (
+            self.opus.clone(),
+            ProgramUser::of_call(&op),
+            program.clone(),
+        );
+        let (says, said) = oneshot::channel();
+        let installs = async move {
+            // Nobody may be there to hear it.
+            let _ = says.send(opus.programs().updates(&by, &name, seen).await);
+        };
+        let tasks = self.opus.sanctum.tasks();
+        tasks.effect("opus.program_install", Box::pin(installs));
+        let updated = said.await.map_err(|_| NOT_KNOWN)??;
         let refused = match updated {
             BrainAnswer::Answered(did) => {
                 let (did, version) = match did {
@@ -370,19 +386,10 @@ impl Programs<'_> {
         let (server, does) = (program.server, Does::Install(seen));
         let event = self.does(by, name, (does, Command::Update)).await;
         self.opus.held.rests.clears(self.opus, &server, None).await;
-        let updated = answer(event?.event, |event| match event {
+        answer(event?.event, |event| match event {
             Event::Updated { did, .. } => Some(BrainUpdated::from(did)),
             _ => None,
-        })?;
-        if let BrainAnswer::Answered(did) = &updated
-            && matches!(
-                did,
-                BrainUpdated::Installed { .. } | BrainUpdated::Changed { .. }
-            )
-        {
-            self.is_repaired(by, server).await?;
-        }
-        Ok(updated)
+        })
     }
 
     /// Has the program remove `session`, one of its own, by its own
@@ -407,8 +414,8 @@ impl Programs<'_> {
 
     /// The program `server` is another one now: how the last one ended is not
     /// held against it.
-    async fn is_repaired(&self, by: &ProgramUser, server: String) -> Result<(), Refusal> {
-        let enter = by.enter.clone();
+    async fn is_repaired(&self, enter: &Enter, server: &str) -> Result<(), Refusal> {
+        let (enter, server) = (enter.clone(), server.to_owned());
         let store = self.opus.sanctum.store();
         let repaired = store.write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&enter(tx)?);
@@ -430,7 +437,7 @@ impl Programs<'_> {
         name: &str,
         command: impl FnOnce(Id) -> Command,
     ) -> Result<Said, Refusal> {
-        self.does(by, name, (Does::Work, command)).await
+        self.does(by, name, (Does::Ask, command)).await
     }
 
     /// The same, in a process that is there for what `does` says.
@@ -457,6 +464,12 @@ impl Programs<'_> {
             does,
         };
         let live = self.opus.finds_room(&server, wants, &by.enter).await?;
+        // What installs it goes on by itself from here on, as long as its person is
+        // let in and the program is theirs: whoever asked for it may have gone.
+        let enter = match does {
+            Does::Install(_) => self.opus.as_session(&live),
+            _ => by.enter.clone(),
+        };
         // What it asks its provider then goes on beside this.
         if let Command::Models(query) | Command::Status(query) = &mut command {
             query.keys = words::providers(&live.asks);
@@ -482,12 +495,26 @@ impl Programs<'_> {
             match exchange.read(&line) {
                 Ok(Some(Told::Write(line))) => {
                     changing = changes.then(|| self.opus.held.changes(&server));
-                    if let Err(why) = self.tells(&live, line, &by.enter).await {
+                    if let Err(why) = self.tells(&live, line, &enter).await {
+                        // It may have ended meanwhile, which says more.
+                        let why = live.over().map_or(why, |ended| gone(Some(ended)));
                         break (Over::CLOSED, why);
                     }
                 }
                 Ok(Some(Told::Answer(event))) => {
+                    let is_another = matches!(
+                        event,
+                        Event::Updated {
+                            did: Updated::Installed { .. } | Updated::Changed { .. },
+                            ..
+                        }
+                    );
+                    let repaired = match is_another {
+                        true => self.is_repaired(&enter, &server).await,
+                        false => Ok(()),
+                    };
                     self.opus.ends(&live, Over::CLOSED).await;
+                    repaired?;
                     let revision = live.revision;
                     return Ok(Said { event, revision });
                 }

@@ -314,6 +314,8 @@ pub(crate) struct Session {
     pub(crate) state: State,
     pub(crate) reason: Option<Over>,
     pub(crate) opened: Opened,
+    /// Whether it is there for one question alone, and for nobody to look at.
+    pub(crate) once: bool,
 }
 
 impl Record for Session {
@@ -330,6 +332,7 @@ impl Record for Session {
                 at: natural(row, "opened_at")?,
                 after: natural(row, "fault_no")?,
             },
+            once: natural(row, "once")? != 0,
         })
     }
 }
@@ -396,6 +399,8 @@ pub(crate) struct Opens<'a> {
     pub(crate) opening: u64,
     /// What its process runs under. One runs under each at a time.
     pub(crate) process_key: &'a str,
+    /// As it is in `Session`.
+    pub(crate) once: bool,
 }
 
 /// How the process of a session used as `way` is spoken to.
@@ -424,6 +429,7 @@ pub(crate) fn add_session(rows: &AthanorTx<'_, '_>, new: &Opens<'_>) -> Result<(
         ("opened_at", stored(rows.now().0)),
         ("fault_no", stored(new.program.faults.ever)),
         ("ended_no", Value::Null),
+        ("once", Value::Integer(i64::from(new.once))),
     ];
     ScopedTx::run(rows, ADD_SESSION, row)?;
     let attached = [
