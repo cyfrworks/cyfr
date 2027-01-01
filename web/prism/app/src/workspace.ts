@@ -404,7 +404,7 @@ export function workspace(transport: Transport): void {
           if (over && named) return threads.over(named);
           if (over === false && named) {
             threads.sitsAgain(named);
-            if (threadHere === named) go({ page: "thread", thread: named }, main.contains(document.activeElement));
+            if (threadHere === named) go({ page: "thread", thread: named }, main.contains(focused()));
             return;
           }
           if (!gone || !named) return void threads.read();
@@ -456,14 +456,15 @@ export function workspace(transport: Transport): void {
     drafts.keeps((thread) => threads.sits(thread));
     // Whoever is brought back to where they sit no more is at today's: they chose nothing that could be told them as gone.
     const isTheirs = broughtTo === undefined || threads.has(broughtTo.thread, broughtTo.since);
-    if (isTheirs === false) return go({ page: "thread" }, main.contains(document.activeElement));
+    if (isTheirs === false) return go({ page: "thread" }, main.contains(focused()));
     if (isTheirs && broughtTo !== undefined) {
       const { thread, since, isToAnswer } = broughtTo;
       broughtTo = undefined;
       // It was opened as one where they sit no more, and is opened anew.
       if (since > 0) {
-        go({ page: "thread", thread }, main.contains(document.activeElement));
-        if (isToAnswer && main.contains(document.activeElement)) threadShown?.answers();
+        const isHere = main.contains(focused());
+        go({ page: "thread", thread }, isHere);
+        if (isToAnswer && isHere) threadShown?.answers();
         return;
       }
     }

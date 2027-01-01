@@ -3758,3 +3758,50 @@ test("the form that begins a thread says why there was none beside the next titl
   await on.turns();
   assert.deepEqual([title.value, fold.open, says(fold)], ["", false, ""]);
 });
+
+test("whoever presses a notice of a thread that the list has not yet has the keyboard there once the window comes, and on today's where they sit there no more", async (t) => {
+  const answers = inGarden();
+  const on = await ticking(t, answers);
+  const inList = answers["shared_thread.list"];
+  const none = { threads: { threads: [], more: false } };
+  const main = on.body.classed("page")[0] as Page;
+  for (const isSeated of [true, false]) {
+    answers["shared_thread.list"] = none;
+    await on.moves();
+    await composer(on).open("Today");
+    // They were writing there as they went to another window.
+    composer(on).words().focus();
+    const held = later<unknown>();
+    answers["shared_thread.list"] = held.promise;
+    comesToFront(false);
+    on.home("live", { page: "thread", thread: SHARED, led: true });
+    await on.turns();
+    held.resolve(isSeated ? inList : none);
+    await on.moves();
+    comesToFront(true);
+    assert.equal(on.heading(), isSeated ? "Garden" : "Today");
+    assert.equal((document.activeElement as unknown) === (isSeated ? composer(on).words() : main), true, `${isSeated}`);
+  }
+});
+
+test("whoever is added again to the thread that a notice led to, before the window comes, has the keyboard on its page", async () => {
+  const answers = inGarden();
+  const on = await opened(1200, answers);
+  const inList = answers["shared_thread.list"];
+  const listed = async () => {
+    for (const shows of ["Show those put away", "Show those in use"]) await on.press(shows, on.body.classed("threads")[0]);
+  };
+  composer(on).words().focus();
+  comesToFront(false);
+  on.home("live", { page: "thread", thread: SHARED, led: true });
+  await on.turns();
+  await listed();
+  answers["shared_thread.list"] = { threads: { threads: [], more: false } };
+  await ends(on, SHARED, "revoked");
+  assert.equal(audience(on.body)[0], true);
+  answers["shared_thread.list"] = inList;
+  await listed();
+  assert.deepEqual([on.heading(), composer(on).words().disabled], ["Garden", false]);
+  comesToFront(true);
+  assert.equal((document.activeElement as unknown) === on.body.classed("page")[0], true);
+});
