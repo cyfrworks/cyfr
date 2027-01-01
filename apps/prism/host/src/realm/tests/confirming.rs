@@ -315,6 +315,25 @@ fn what_a_home_refused_is_not_brought_again() {
     assert!(!app.says_unasked());
 }
 
+/// What was signed and not brought yet goes as its person begins anew with that
+/// home.
+#[test]
+fn what_was_signed_goes_as_its_person_lets_go_of_the_home() {
+    let mut app = App::waits_for_carol();
+    app.presses_confirm();
+    let request = app.page_opened();
+    app.hangs_up("carol", Close::TryAgain);
+    app.carol().is_dead = true;
+    app.comes_back(&link_of(&signed(&request)));
+    app.adds(&format!("{CAROL}/threads"));
+    app.carol().is_dead = false;
+    app.hangs_up("carol", Close::TryAgain);
+    app.pass(10_000);
+    assert_eq!(app.came_of(), "waits");
+    let heard = &app.carol().heard;
+    assert!(!heard.contains(&"let_in_answer".to_owned()), "{heard:?}");
+}
+
 /// A request counts from a home that has the device wait, and from no other: one
 /// that is gone to again has not shown yet that it does.
 #[test]

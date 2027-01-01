@@ -15,8 +15,9 @@
 //! in by came to nothing, whatever answers there.
 //!
 //! **What its person gave comes first,** after a lock and at the next start too:
-//! the one of these that worked last, and then this computer, the other
-//! addresses, the link. What the home alone told is gone to only once all of them
+//! this computer before all, which refuses at once where no home is there, then
+//! the one of the others that worked last, then the other addresses, the link.
+//! What the home alone told is gone to only once all of them
 //! are lost. So a home that is reached by its link does not learn where its
 //! person is for having told an address, and an old copy of a home that was met
 //! once is not what the app begins with. Nor is such an address the home's for
@@ -191,10 +192,14 @@ impl Routes {
             let route = by.map(Route::Link);
             all.extend(route.filter(|route| !all.iter().any(|it| it.is_as(route))));
         }
-        // What its person gave, the one of these that worked last before the
-        // others, and then what the home alone told.
-        let last = self.places.last.as_ref();
-        all.sort_by_key(|it| (self.is_told(it), last != Some(&it.home())));
+        // What its person gave, this computer before all and then the one of these
+        // that worked last, and then what the home alone told.
+        let is_here = |it: &Home| is_this_computer(it.host());
+        let is_last = |it: &Home| self.places.last.as_ref() == Some(it);
+        all.sort_by_key(|it| {
+            let home = it.home();
+            (self.is_told(it), !is_here(&home), !is_last(&home))
+        });
         all
     }
 
@@ -498,6 +503,24 @@ mod tests {
         assert_eq!(goes(&mut routes, 0), ALICE);
         let mut again = of_alice(routes.places.clone());
         assert_eq!(goes(&mut again, 0), ALICE);
+    }
+
+    /// Whoever sits at the computer that their home runs on goes there by no relay,
+    /// whatever has worked meanwhile.
+    #[test]
+    fn this_computer_is_tried_before_what_worked_last() {
+        let places = Places {
+            also: vec![home(ALICE)],
+            link: Some(by_link("tcA")),
+            ..Places::default()
+        };
+        let mut routes = Routes::to(home(HERE), places);
+        let round = [HERE, ALICE, "tcA"];
+        assert_eq!(round.map(|_| goes(&mut routes, 0)), round);
+        routes.met();
+        routes.begins_anew();
+        let round = [HERE, "tcA", ALICE];
+        assert_eq!(round.map(|_| goes(&mut routes, 0)), round);
     }
 
     /// A link that the home told takes the place of the one before once it works:
