@@ -18,7 +18,6 @@ mod computer;
 mod contexts;
 mod links;
 pub mod menu;
-#[cfg(target_os = "linux")]
 mod notice;
 #[cfg(target_os = "linux")]
 mod popups;
@@ -99,6 +98,7 @@ pub fn run() {
                 store,
                 account,
             ));
+            notice::begin(app.handle());
             app.state::<Shell>().begin(kept);
             if let Some(by) = installs {
                 update::watch(app.handle().clone(), by);

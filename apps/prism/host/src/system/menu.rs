@@ -12,11 +12,20 @@ pub enum Entry {
     Homes,
     /// Takes up again the cards that were set aside.
     Cards,
+    /// Has them told of what is new by a notice, and by a number at the icon.
+    /// It is ticked where they are.
+    Tells,
     SignOut,
 }
 
 impl Entry {
-    pub const ALL: [Self; 4] = [Self::Security, Self::Homes, Self::Cards, Self::SignOut];
+    pub const ALL: [Self; 5] = [
+        Self::Security,
+        Self::Homes,
+        Self::Cards,
+        Self::Tells,
+        Self::SignOut,
+    ];
 
     /// What a press of it is told by.
     pub const fn id(self) -> &'static str {
@@ -24,6 +33,7 @@ impl Entry {
             Self::Security => "security",
             Self::Homes => "homes",
             Self::Cards => "cards",
+            Self::Tells => "tells",
             Self::SignOut => "sign_out",
         }
     }
@@ -38,6 +48,7 @@ impl Entry {
         match (self, aside) {
             (Self::Security, _) => "Security".to_owned(),
             (Self::Homes, _) => "Your CYFRs".to_owned(),
+            (Self::Tells, _) => "Tell me when somebody writes".to_owned(),
             (Self::SignOut, _) => "Sign out".to_owned(),
             (Self::Cards, 0) => "No cards waiting".to_owned(),
             (Self::Cards, 1) => "1 card waiting".to_owned(),
@@ -69,13 +80,19 @@ mod tests {
         let labels = |aside| Entry::ALL.map(|entry| entry.label(aside));
         assert_eq!(
             labels(0),
-            ["Security", "Your CYFRs", "No cards waiting", "Sign out"]
+            [
+                "Security",
+                "Your CYFRs",
+                "No cards waiting",
+                "Tell me when somebody writes",
+                "Sign out"
+            ]
         );
         assert_eq!(labels(1)[2], "1 card waiting");
         assert_eq!(labels(12)[2], "12 cards waiting");
         assert_eq!(
             Entry::ALL.map(|entry| entry.is_live(0)),
-            [true, true, false, true]
+            [true, true, false, true, true]
         );
         assert!(Entry::ALL.iter().all(|entry| entry.is_live(1)));
     }

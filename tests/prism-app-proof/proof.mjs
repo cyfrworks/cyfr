@@ -34,6 +34,8 @@ const ACCOUNTS = "cyfr.run";
 const NAME = "ada";
 /** What the model of `slice-proof` holds its answer to, and then asks the web for. */
 const HELD = "Look up the weather in Paris silently";
+/** Where the desktop's stand-in for what shows notices writes what it is told. */
+const NOTICES = "/tmp/notices";
 const KEY = `sk-proj-${randomBytes(36).toString("base64url")}`;
 
 const [program, IMAGE, pictures] = process.argv.slice(2).filter((it) => !it.startsWith("--")).map((it, nth) => (nth === 1 ? it : resolve(it)));
@@ -87,8 +89,15 @@ async function desktop() {
     until systemctl is-system-running --wait >/dev/null 2>&1; do sleep 0.1; done
     /seated.sh true`);
   await ada("--unit=windows", "openbox");
+  await ada("--unit=notices", "python3", "/notices.py", NOTICES);
+  await until("what shows notices", async () => (await root(`test -e ${NOTICES} && echo there || true`)).stdout.length > 0);
   await ada("--unit=devtools", "socat", "TCP-LISTEN:9223,fork,reuseaddr", "TCP:127.0.0.1:9222");
 }
+
+/** What the desktop was told to show: each notice with its number, title and text, which of them was taken back, and the number at the app's icon. */
+const told = async () => (await text(run("docker", ["exec", desk, "cat", NOTICES]))).split("\n").filter(Boolean).map((line) => JSON.parse(line));
+const notices = async () => (await told()).flatMap(({ gives }) => (gives ? [gives] : []));
+const icon = async () => (await told()).findLast((it) => "icon" in it)?.icon ?? 0;
 
 /** Has the desktop's person run `command`, in their own session. */
 const ada = (...command) => run("docker", ["exec", desk, "systemd-run", "--quiet", "--user", "--machine=ada@.host", "--collect", ...command]);
@@ -276,8 +285,17 @@ async function slice() {
   assert.deepEqual((await home.asked()).filter(({ host }) => host === "wttr.in").length, 1);
   assert.deepEqual(await work.asked(), [], "the other home asked nobody anything");
   said("a card of the home that is not shown says whose it is, and its answer goes there");
-  await goes("home.test");
+  // What its Aqua answered there is told by the desktop, and of no home but that.
+  const [notice] = await until("a notice of the answer", async () => ((all) => all.length > 0 && all)(await notices()));
+  const [number, ...says] = notice;
+  assert.deepEqual([says, await icon()], [["home.test", "There is an answer for you."], 1]);
+  await ada("--pipe", "--wait", "busctl", "--user", "call", "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "test.Presses", "Press", "u", `${number}`);
+  await sees("Live · home.test");
   await sees("run-start came to");
+  await until("nothing new any more", async () => (await icon()) === 0);
+  assert.deepEqual([(await notices()).length, (await told()).filter(({ takes }) => takes === number).length], [1, 1]);
+  await picture("come-by-a-notice");
+  said("the desktop tells that there is an answer at that home, and not what; a press on that leads to it, and once it is seen nothing is new");
   for (const [one, other] of [[home, "work.test"], [work, "home.test"]]) {
     const folder = await one.folder();
     assert.ok(!folder.includes(other), `no home is told of ${other}`);

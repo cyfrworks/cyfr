@@ -16,6 +16,7 @@ mod clipboard;
 mod ended;
 mod front;
 mod lock;
+pub mod notices;
 mod presence;
 mod publish;
 mod refuse;

@@ -17,6 +17,7 @@ use crate::sealed::Files;
 mod clipboard;
 mod enclave;
 mod hold;
+pub mod notices;
 mod presence;
 mod prompt;
 mod publish;

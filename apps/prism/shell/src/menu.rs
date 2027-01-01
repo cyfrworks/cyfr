@@ -11,10 +11,12 @@
 //! window has none.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use prism_host::system::menu::Entry;
-use tauri::menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{
+    CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
+};
 use tauri::{AppHandle, Manager as _, Wry};
 
 use crate::Shell;
@@ -22,15 +24,22 @@ use crate::shell::held;
 
 const QUIT: &str = "quit";
 
-/// How many cards were set aside, as the menu says it, and the entry that
-/// says so in the menu there is now.
+/// How many cards were set aside and whether its person is told of what is new,
+/// as the menu says it, and the entries that say so in the menu there is now.
 #[derive(Default)]
 pub struct Waiting {
     aside: AtomicUsize,
     entry: Mutex<Option<MenuItem<Wry>>>,
+    tells: AtomicBool,
+    tick: Mutex<Option<CheckMenuItem<Wry>>>,
 }
 
-/// Makes the menu. The one made last says how many cards wait.
+/// Whether its person wants to be told of what is new.
+pub(crate) fn tells(app: &AppHandle) -> bool {
+    app.state::<Waiting>().tells.load(Ordering::Acquire)
+}
+
+/// Makes the menu. The one made last says how all stands.
 pub(crate) fn bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let waiting = app.state::<Waiting>();
     let aside = waiting.aside.load(Ordering::Acquire);
@@ -44,13 +53,22 @@ pub(crate) fn bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         made(Entry::Cards)?,
         made(Entry::SignOut)?,
     ];
+    let tick = CheckMenuItem::with_id(
+        app,
+        Entry::Tells.id(),
+        Entry::Tells.label(aside),
+        true,
+        tells(app),
+        None::<&str>,
+    )?;
     let (above, below) = (
         PredefinedMenuItem::separator(app)?,
         PredefinedMenuItem::separator(app)?,
     );
     let quit = MenuItem::with_id(app, QUIT, "Quit CYFR", true, Some("CmdOrCtrl+Q"))?;
-    let own: [&dyn IsMenuItem<Wry>; 7] =
-        [&security, &homes, &cards, &above, &sign_out, &below, &quit];
+    let own: [&dyn IsMenuItem<Wry>; 8] = [
+        &security, &homes, &cards, &tick, &above, &sign_out, &below, &quit,
+    ];
     let menu = Menu::with_items(app, &[&Submenu::with_items(app, "CYFR", true, &own)?])?;
     #[cfg(target_os = "macos")]
     menu.append(&Submenu::with_items(
@@ -68,6 +86,7 @@ pub(crate) fn bar(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         ],
     )?)?;
     *held(&waiting.entry) = Some(cards);
+    *held(&waiting.tick) = Some(tick);
     Ok(menu)
 }
 
@@ -81,10 +100,16 @@ pub(crate) fn pressed(app: &AppHandle, event: &MenuEvent) {
     }
 }
 
-/// Says in the menu how many cards wait that were set aside, where that is
-/// another number than it says.
-pub(crate) fn counts(app: &AppHandle, aside: usize) {
+/// Says in the menu how many cards wait that were set aside, and whether its
+/// person is told of what is new, where either is not what it says.
+pub(crate) fn says(app: &AppHandle, aside: usize, tells: bool) {
     let waiting = app.state::<Waiting>();
+    if waiting.tells.swap(tells, Ordering::AcqRel) != tells {
+        let tick = held(&waiting.tick).clone();
+        if let Some(tick) = tick {
+            let _ = tick.set_checked(tells);
+        }
+    }
     if waiting.aside.swap(aside, Ordering::AcqRel) == aside {
         return;
     }

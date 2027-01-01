@@ -40,7 +40,7 @@ use crate::links::Early;
 use crate::rest::{copy, dialog, grants, open, pick, save};
 use crate::store::Store;
 use crate::update::Updates;
-use crate::{computer, menu, windows};
+use crate::{computer, menu, notice, windows};
 
 pub(crate) fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -270,18 +270,18 @@ impl Shell {
 
     /// Tells the host something, and does what it says.
     pub fn with(&self, then: impl FnOnce(&mut Homes, Now) -> Vec<Act>) {
-        let (late, aside) = {
+        let (late, aside, tells) = {
             let mut homes = held(&self.homes);
             let now = self.clock.now();
             let acts = then(&mut homes, now);
             held(&self.acts).extend(acts);
             let late = held(&self.alarm).is_late_for(homes.due(now));
-            (late, homes.aside())
+            (late, homes.aside(), homes.gives_notices())
         };
         if late {
             self.changed.notify_one();
         }
-        menu::counts(&self.app, aside);
+        menu::says(&self.app, aside, tells);
         self.carry_all();
     }
 
@@ -316,6 +316,7 @@ impl Shell {
     /// The program ends: its person quit, or was told why there is no window.
     pub fn quit(&self, code: i32) {
         self.quit.store(true, Ordering::Release);
+        notice::ends();
         #[cfg(target_os = "linux")]
         self.app.state::<crate::sandbox::Sandbox>().is_well();
         self.app.exit(code);
@@ -324,6 +325,7 @@ impl Shell {
     /// Ends the program and starts the one that is in its place now.
     pub(crate) fn restart(&self) {
         self.quit.store(true, Ordering::Release);
+        notice::ends();
         self.app.request_restart();
     }
 
@@ -380,6 +382,9 @@ impl Shell {
             }
             Act::Unread(unread) => windows::marks(&self.app, unread),
             Act::Calls(what) => windows::calls(&self.app, what),
+            Act::Tells { place, title, says } => notice::gives(place, &title, &says),
+            Act::TellsNoMore { place } => notice::takes_back(place),
+            Act::Counts(count) => notice::counts(&self.app, count),
             Act::Prompt(face) => {
                 let app = self.app.clone();
                 let presence = self.presence.clone();

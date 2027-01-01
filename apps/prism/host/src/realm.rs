@@ -26,7 +26,7 @@ use prima::json::{Value, object};
 use prima::net::is_this_computer;
 use prima::op::{IdempotencyKey, Lane, Replay};
 use prima::refusal::{CARD_REFUSED, STILL_AT_WORK};
-use prima::{CardId, Class, EntryId, GateRejection, SessionId, ThreadRef, b64};
+use prima::{CardId, Class, EntryId, GateRejection, PersonId, SessionId, ThreadRef, b64};
 use semver::Version;
 use zeroize::Zeroizing;
 
@@ -59,6 +59,7 @@ use crate::system::port::{Asks, HomeFace, ToSystem};
 use crate::system::{self, Asked, Busy, Place, Settle, Surface, Waits};
 use crate::transport::{Errand, Line, Net, Post};
 use crate::wire::{Raw, Text};
+use news::{CHANGES_OWNER, EVENTS, LAST_OWNER, News};
 use update::Newer;
 
 const CARDS: &str = "system.cards";
@@ -202,6 +203,20 @@ pub enum Act {
     /// Something came that they are to be told of where they are at another
     /// program, or what they were told of last is so no more.
     Calls(Option<Calls>),
+    /// Tells them by a notice of the system's, in the place of the one before
+    /// that had this `place`. A press on it is `Homes::told_pressed`'s.
+    Tells {
+        place: u64,
+        title: String,
+        says: String,
+    },
+    /// Takes the notice of `place` away: what it says is so no more.
+    TellsNoMore {
+        place: u64,
+    },
+    /// So much waits for them: the app's icon says the number, and nothing
+    /// where it is none.
+    Counts(usize),
 }
 
 /// What a person is called for. It says no more: it is told on a screen that
@@ -292,6 +307,9 @@ enum Errands {
     Piece(Asker),
     /// A call that was kept, and is made again.
     Again(Of),
+    /// What is new there, and who did the last of it (`news.rs`).
+    Unread,
+    Named(PersonId),
 }
 
 /// Whose a call is that is kept, and what its person has of it.
@@ -391,6 +409,11 @@ struct Enrolled {
     draft: Option<String>,
     /// The page of the application its person is on, as it last said.
     page: Option<PageName>,
+    /// What is new there, and how far its person was told of that.
+    news: News,
+    /// The thread that a press on a notice was for, until the application is
+    /// told of it.
+    leads: Option<ThreadRef>,
     errands: BTreeMap<u64, (Errands, Call)>,
     owed: Vec<Owed>,
     /// The cards that were over before the call that waits for them was heard
@@ -412,7 +435,11 @@ impl Enrolled {
             .values_mut()
             .filter_map(|(errand, call)| match errand {
                 Errands::Again(of) => Some((of, &*call)),
-                Errands::Settle { .. } | Errands::Form { .. } | Errands::Piece(_) => None,
+                Errands::Settle { .. }
+                | Errands::Form { .. }
+                | Errands::Piece(_)
+                | Errands::Unread
+                | Errands::Named(_) => None,
             });
         let owed = self.owed.iter_mut().map(|it| (&mut it.of, &it.call));
         let is_its = move |call: &Call| call.confirmation == Some(card);
@@ -449,7 +476,11 @@ impl Enrolled {
         let errands = self.errands.values_mut();
         let again = errands.filter_map(|(errand, _)| match errand {
             Errands::Again(of) => Some(of),
-            Errands::Settle { .. } | Errands::Form { .. } | Errands::Piece(_) => None,
+            Errands::Settle { .. }
+            | Errands::Form { .. }
+            | Errands::Piece(_)
+            | Errands::Unread
+            | Errands::Named(_) => None,
         });
         for of in again.chain(self.owed.iter_mut().map(|it| &mut it.of)) {
             of.by = of.by.after();
@@ -473,6 +504,8 @@ struct Realm {
     calls: BTreeMap<u64, Call>,
     /// The threads its open streams cover.
     covers: BTreeMap<u64, ThreadRef>,
+    /// The threads it follows: that of the page its person is on.
+    reads: BTreeMap<u64, ThreadRef>,
     /// The person's shared threads, as far as the application has read them
     /// from the first, and the last of them.
     listed: Option<(BTreeSet<ThreadRef>, String)>,
@@ -600,6 +633,12 @@ pub struct Homes {
     waited: (usize, usize),
     /// What they were called for last, while that is so.
     called: Option<Calls>,
+    /// Whether the keyboard is with a window of this app's.
+    is_attended: bool,
+    /// What the app's icon says.
+    counted: usize,
+    /// Where a press on a notice leads once nothing is asked any more.
+    leads: Option<(Home, Option<ThreadRef>)>,
     /// What this device calls itself, to its homes.
     device: String,
     grants: Grants,
@@ -688,6 +727,9 @@ impl Homes {
             leaving: None,
             waited: (0, 0),
             called: None,
+            is_attended: false,
+            counted: 0,
+            leads: None,
             device: device_name(device),
             grants: Grants::default(),
             main: Main::None,
@@ -814,6 +856,8 @@ impl Homes {
             epoch: 0,
             draft: None,
             page: None,
+            news: News::default(),
+            leads: None,
             errands: BTreeMap::new(),
             owed: Vec::new(),
             over: BTreeMap::new(),
@@ -837,6 +881,7 @@ impl Homes {
         let out = then(&mut self.homes[at].sync);
         let mut acts = Vec::new();
         self.synced(home, out, now, &mut acts);
+        self.leads_on(now, &mut acts);
         self.follow_rows(now, &mut acts);
         self.tell(&mut acts);
         acts
@@ -1006,6 +1051,7 @@ impl Homes {
         if begins {
             self.homes[at].wait.reset();
             self.goes_on(home, now, acts);
+            self.follows_news(home, now, acts);
         }
     }
 
@@ -1030,6 +1076,7 @@ impl Homes {
             realm.bridge.shut(Fault::EpochOver);
             realm.calls.clear();
             realm.covers.clear();
+            realm.reads.clear();
             realm.saving = None;
             // Its application says so again in the next session.
             realm.marks(false, acts);
@@ -1077,6 +1124,8 @@ impl Homes {
                     realm.says(item, acts);
                 }
             }
+            CHANGES_OWNER => self.news(home, data, now, acts),
+            LAST_OWNER => self.took_last(home, Some((seq, data)), now, acts),
             Owner::Host(page) if to != CARDS_OWNER => {
                 self.tells(self.surface.changes(page, false), acts);
                 let out = self.at(home).map(|at| self.homes[at].sync.credit(to, 1));
@@ -1109,12 +1158,15 @@ impl Homes {
             Owner::App(id) => {
                 if let Some(realm) = self.realm_of(home) {
                     realm.covers.remove(&id);
+                    realm.reads.remove(&id);
                     let over = realm.broker.uncovered(id);
                     realm.brokered(over, acts);
                     let end = realm.bridge.end(id, reason);
                     realm.says(end, acts);
                 }
             }
+            CHANGES_OWNER => self.news_ended(home, reason, now, acts),
+            LAST_OWNER => self.took_last(home, None, now, acts),
             // What a form follows began again, or it hears no more of it.
             Owner::Host(page) if to != CARDS_OWNER => {
                 let anew = matches!(reason, sync::GAP | sync::ACTIVATION_CHANGED);
@@ -1669,6 +1721,8 @@ impl Homes {
                 self.told(asked, answer, acts);
             }
             Errands::Piece(asker) => self.took_piece(home, asker, answer, now, acts),
+            Errands::Unread => self.took_unread(home, answer, now, acts),
+            Errands::Named(person) => self.took_name(home, person, &answer, now, acts),
             Errands::Again(of) => {
                 self.came_to(home, of, call, answer, now, acts);
             }
@@ -1785,7 +1839,11 @@ impl Homes {
         };
         let at_work = |(errand, _): &mut (Errands, Call)| match errand {
             Errands::Again(of) => of.page.take(),
-            Errands::Settle { .. } | Errands::Form { .. } | Errands::Piece(_) => None,
+            Errands::Settle { .. }
+            | Errands::Form { .. }
+            | Errands::Piece(_)
+            | Errands::Unread
+            | Errands::Named(_) => None,
         };
         let errands = self.homes[at].errands.values_mut();
         let pages: Vec<u64> = errands.filter_map(at_work).collect();
@@ -1872,6 +1930,7 @@ impl Homes {
         if is_another || self.called != was {
             acts.push(Act::Calls(self.called));
         }
+        self.counts(acts);
     }
 
     fn surfaced(&mut self, done: Vec<system::Act>, now: Now, acts: &mut Vec<Act>) {
@@ -2060,6 +2119,7 @@ impl Homes {
         let done = then(&mut self.surface);
         let mut acts = Vec::new();
         self.surfaced(done, now, &mut acts);
+        self.leads_on(now, &mut acts);
         self.tell(&mut acts);
         acts
     }
@@ -2324,6 +2384,7 @@ impl Homes {
             listens: false,
             calls: BTreeMap::new(),
             covers: BTreeMap::new(),
+            reads: BTreeMap::new(),
             listed: None,
             told: [String::new(), String::new()],
             saving: None,
@@ -2445,10 +2506,12 @@ impl Homes {
         let first = Beside {
             draft: enrolled.draft.as_deref(),
             page: enrolled.page,
+            thread: enrolled.leads,
             signed: false,
         };
         let first = realm.bridge.home(&says, first);
         realm.says([first], &mut acts);
+        self.homes[at].leads = None;
         self.tell(&mut acts);
         Ok(acts)
     }
@@ -2500,10 +2563,16 @@ impl Homes {
                 {
                     realm.covers.insert(id, thread);
                 }
+                if reading.stream == EVENTS
+                    && let Some(thread) = thread_of(&reading.args)
+                {
+                    realm.reads.insert(id, thread);
+                }
                 self.homes[at].sync.sub(Owner::App(id), lane, reading)
             }
             FromApp::Unsub { id } => {
                 realm.covers.remove(&id);
+                realm.reads.remove(&id);
                 let over = realm.broker.uncovered(id);
                 realm.brokered(over, acts);
                 self.homes[at].sync.unsub(Owner::App(id))
@@ -2624,6 +2693,7 @@ impl Homes {
             Entry::Homes => self.open_switcher(now),
             Entry::Cards => self.on_surface(now, |surface| surface.resume(now.steady)),
             Entry::SignOut => self.asks_to_sign_out(now),
+            Entry::Tells => self.turns_telling(),
             Entry::Security => {
                 let mut acts = Vec::new();
                 if let Some(home) = self.shown().cloned() {
@@ -2883,6 +2953,7 @@ impl Homes {
     /// before.
     pub fn due(&self, now: Now) -> Option<Steady> {
         let homes = self.homes.iter();
+        let news = self.homes.iter().flat_map(|it| it.news.due());
         let homes = homes.flat_map(|it| [it.channel.due(), it.sync.due(), it.due]);
         let broker = self.realm().and_then(|realm| realm.broker.due(now.steady));
         let main = match self.main {
@@ -2894,6 +2965,7 @@ impl Homes {
         let leaves = self.leaves_at().map(|at| now.steady_at(at));
         homes
             .flatten()
+            .chain(news)
             .chain(self.surface.due())
             .chain(broker)
             .chain(main)
@@ -2928,6 +3000,7 @@ impl Homes {
             if due.is_some_and(|due| now.steady >= due) {
                 self.goes_on(&home, now, &mut acts);
             }
+            self.tick_news(&home, now, &mut acts);
         }
         acts.extend(self.on_surface(now, |surface| surface.tick(now.steady)));
         acts.extend(self.newer_again(now));
@@ -3063,6 +3136,7 @@ mod account;
 mod adding;
 mod door;
 mod leaving;
+mod news;
 #[cfg(test)]
 mod tests;
 mod update;

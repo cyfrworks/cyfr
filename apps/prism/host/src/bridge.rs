@@ -346,6 +346,8 @@ pub struct HomeSays<'a> {
 pub struct Beside<'a> {
     pub draft: Option<&'a str>,
     pub page: Option<PageName>,
+    /// The thread their person is led to, by a press on the host's notice.
+    pub thread: Option<ThreadRef>,
     pub signed: bool,
 }
 
@@ -455,7 +457,8 @@ impl Bridge {
     /// first word alone carries what the host held for the application: a
     /// draft, and the page its person was on.
     /// `signed` is said of any word: something was changed at the home by its
-    /// person, and not by the application.
+    /// person, and not by the application. So is `thread`, which that person is
+    /// led to.
     pub fn home(&self, home: &HomeSays<'_>, beside: Beside<'_>) -> Payload {
         let mut said = json!({"t": "home", "home": {
             "origin": home.origin,
@@ -469,6 +472,9 @@ impl Bridge {
         }
         if let Some(page) = beside.page {
             said["page"] = page.name().into();
+        }
+        if let Some(thread) = beside.thread {
+            said["thread"] = thread.to_string().into();
         }
         if beside.signed {
             said["signed"] = true.into();

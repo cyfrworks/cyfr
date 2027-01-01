@@ -109,8 +109,8 @@ fn focused(app: &AppHandle, label: &'static str, has: bool) {
     if has {
         let came = std::mem::replace(&mut *keyboard, Keyboard::In(label));
         drop(keyboard);
-        #[cfg(target_os = "linux")]
-        crate::notice::takes_back(app);
+        attends(app, true);
+        crate::notice::asks_no_more();
         // It came to the application while CYFR asks, by a press on that
         // window or as another program's went: it is CYFR's already, and
         // goes on to the window that asks.
@@ -146,8 +146,19 @@ fn stays(app: &AppHandle, label: &'static str) {
     let mut keyboard = held(&KEYBOARD);
     if *keyboard == Keyboard::Left(label) && app.get_webview_window(label).is_some() {
         *keyboard = Keyboard::Elsewhere;
+        drop(keyboard);
         WAS_HANDED_ON.store(false, Ordering::Release);
+        attends(app, false);
     }
+}
+
+/// The host is told whether its person is at a window of CYFR's: of what they
+/// have before them it gives no notice.
+fn attends(app: &AppHandle, is: bool) {
+    app.state::<Shell>().with(|homes, _| {
+        homes.attended(is);
+        Vec::new()
+    });
 }
 
 /// Whether CYFR can put up no window now, and take none away for another,
@@ -241,24 +252,32 @@ fn leaves(window: &tauri::Window) -> tauri::Result<()> {
     Ok(())
 }
 
-/// The host calls its person for something, or for nothing any more. Where
-/// windows open as they come, that is how they hear of it; where what is asked
-/// waits behind the application's, the desktop tells them of each.
+/// The host calls its person for something, or for nothing any more. Whoever is
+/// at another program is told by a notice, unless they want none. Where what is
+/// asked waits behind the application's window they hear of it by nothing else,
+/// and are told whatever they want.
 pub(crate) fn calls(app: &AppHandle, what: Option<Calls>) {
-    #[cfg(target_os = "linux")]
-    {
-        let app = app.clone();
-        // In the order in which the windows are made and go.
-        let _ = app.clone().run_on_main_thread(move || match what {
-            Some(what) if is_held_back(&app) && app.get_webview_window(MAIN).is_some() => {
-                crate::notice::gives(&app, what);
-            }
-            Some(_) => {}
-            None => crate::notice::takes_back(&app),
-        });
+    let app = app.clone();
+    // In the order in which the windows are made and go.
+    let _ = app.clone().run_on_main_thread(move || {
+        let Some(what) = what else {
+            return crate::notice::asks_no_more();
+        };
+        let waits = is_held_back(&app) && app.get_webview_window(MAIN).is_some();
+        let is_elsewhere = keyboard(&app) == Keyboard::Elsewhere;
+        if waits || (is_elsewhere && crate::menu::tells(&app)) {
+            crate::notice::asks(what);
+        }
+    });
+}
+
+/// The desktop shows no notice of what is asked: the window says so, where that
+/// waits behind it.
+#[cfg(target_os = "linux")]
+pub(crate) fn is_not_told(app: &AppHandle) {
+    if is_held_back(app) {
+        calls_from(app);
     }
-    #[cfg(not(target_os = "linux"))]
-    let _ = (app, what);
 }
 
 /// Has the application's window say that something waits behind it, and the
@@ -575,6 +594,20 @@ fn names(app: &AppHandle) {
     }
 }
 
+/// Its person pressed on a notice of the app's: it comes before them, whatever
+/// has the keyboard, and so does what the host shows them next.
+pub(crate) fn comes(app: &AppHandle, press: Option<String>) {
+    {
+        let mut keyboard = held(&KEYBOARD);
+        if *keyboard == Keyboard::Elsewhere {
+            *keyboard = Keyboard::Ours;
+        }
+    }
+    #[cfg(target_os = "linux")]
+    let press = press.or_else(crate::press::now);
+    front(app, press);
+}
+
 /// Brings the app before its person, who pressed for it elsewhere: what the
 /// host asks, where it asks, and the application otherwise. No system is made
 /// to where nobody did.
@@ -643,6 +676,7 @@ pub fn lets_go(app: &AppHandle, label: &str) {
 /// the application has open beside its window, a list or a menu, goes on each.
 pub fn arrange(app: &AppHandle) {
     names(app);
+    crate::notice::arranged(app);
     let system = app.get_webview_window(SYSTEM);
     let main = app.get_webview_window(MAIN);
     #[cfg(target_os = "macos")]

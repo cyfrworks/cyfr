@@ -99,7 +99,7 @@ export function workspace(transport: Transport): void {
   /** Where *Threads* leads: back to that one, as long as its person sits there, and else to today's. */
   const back = (): Place => ({ page: "thread", ...(last !== undefined && threads.sits(last) && { thread: last }) });
   const kernel = new Kernel(transport, {
-    home(home, { bar, draft, page, entry, signed, refused, restarted }) {
+    home(home, { bar, draft, page, thread: named, entry, signed, refused, restarted }) {
       if (bar !== undefined) {
         hasBar = bar;
         ways();
@@ -138,6 +138,12 @@ export function workspace(transport: Transport): void {
       if (live && (!wasLive || restarted) && people.me) void dressed(kernel).catch(() => {});
       // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
       if (page) first = entry === undefined ? placeOf(page) : { page: "entries", entry: unversioned(entry) };
+      // They are led to a thread, as by a press on a notice of the host's: there at once, or as the workspace opens.
+      if (named !== undefined) {
+        const place: Place = { page: "thread", thread: named };
+        if (!people.me || isOut) [first, at] = [place, undefined];
+        else if (threadHere !== named) go(place, true);
+      }
       // What its person signed for, or did on a page of the kernel's, is done, or the home is back that was out of reach or began again: what the page shows may be of before.
       // Let in again, its person is where they were, on that page as it opens anew.
       if (live && isOut && people.me) letIn(at ?? first);

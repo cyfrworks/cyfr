@@ -112,6 +112,12 @@ struct App {
     copies: Option<Asker>,
     /// What the person was called for.
     called: Vec<Option<Calls>>,
+    /// The notices that stand, each by its place with its two lines, and how
+    /// many were given.
+    notices: BTreeMap<u64, [String; 2]>,
+    given: usize,
+    /// What the app's icon says.
+    icon: usize,
 }
 
 impl App {
@@ -162,6 +168,9 @@ impl App {
             said: String::new(),
             copies: None,
             called: Vec::new(),
+            notices: BTreeMap::new(),
+            given: 0,
+            icon: 0,
         }
     }
 
@@ -298,6 +307,19 @@ impl App {
                 Act::Unread(unread) => format!("unread {unread}"),
                 Act::Calls(what) => {
                     self.called.push(what);
+                    continue;
+                }
+                Act::Tells { place, title, says } => {
+                    self.notices.insert(place, [title, says]);
+                    self.given += 1;
+                    continue;
+                }
+                Act::TellsNoMore { place } => {
+                    assert!(self.notices.remove(&place).is_some(), "it stands");
+                    continue;
+                }
+                Act::Counts(count) => {
+                    assert_ne!(std::mem::replace(&mut self.icon, count), count);
                     continue;
                 }
             };
@@ -3677,6 +3699,7 @@ fn a_window_says_nothing_of_a_home_that_signed_its_person_out() {
 mod adding;
 mod carried;
 mod leaving;
+mod news;
 fn version(text: &str) -> Version {
     Version::parse(text).unwrap()
 }
