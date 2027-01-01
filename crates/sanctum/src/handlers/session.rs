@@ -39,22 +39,22 @@ pub(super) const MAX_LISTED: usize = 64;
 const NO_SESSION: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("no_session"),
-    "You are not signed in by a session here.",
+    "You aren't signed in with a browser here.",
 );
 const NOT_THIS_ONE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("not_this_session"),
-    "You are not in that session. To sign out another place, open Security.",
+    "That isn't where you are signed in now. To sign out somewhere else, open Security.",
 );
 const NOT_THERE: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("session_not_found"),
-    "You are not signed in there.",
+    "You aren't signed in there.",
 );
 const NOWHERE_ELSE: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("no_other_session"),
-    "You are signed in nowhere else.",
+    "You aren't signed in anywhere else.",
 );
 const UNSAID: Refusal = Refusal::new(
     Class::Internal,

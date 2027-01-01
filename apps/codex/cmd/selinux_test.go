@@ -36,7 +36,7 @@ func refusedForSELinux(t *testing.T, err error, command string) {
 		t.Fatal("it was not refused")
 	}
 	for _, want := range []string{
-		"CYFR does not run in this Docker, because Docker's own setting selinux-enabled is on. Nothing was changed.",
+		"CYFR does not run while Docker's own setting selinux-enabled is on. Nothing was changed.",
 		"SELinux itself may stay enforcing",
 		"Fedora's own Docker (moby-engine)", "sudo systemctl edit --full docker.service", "--selinux-enabled",
 		"/etc/docker/daemon.json", "sudo systemctl restart docker", "`" + command + "` again",

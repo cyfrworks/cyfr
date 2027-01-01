@@ -45,8 +45,8 @@ operations:
     comes_to: { build: begun, asked: asked }
     words:
       title: Build this
-      sentence: The new version is stored and does not run until you choose it.
-      labels: { entry: Entry, libraries: Built in }
+      sentence: The new version is stored. It isn't used until you choose it.
+      labels: { entry: Entry, libraries: Libraries }
 
   build.validate:
     summary: Whether an entry's cyfr-manifest.json and the names in it are in order, and the version it would make. Only a build shows whether the code is right.
@@ -87,7 +87,7 @@ operations:
       labels: { entry: Entry }
 
   build.toolchains:
-    summary: What this CYFR can build with, where that is known yet. A build waits for no such word.
+    summary: What this CYFR can build with, as far as it knows yet. A build doesn't wait for this.
     effect: read
     planes: [external, turn]
     turn_card: none
@@ -112,7 +112,7 @@ operations:
       # that is built or run, and holds for a while after the last.
       unknown: { type: object, additionalProperties: false, properties: {} }
     words:
-      title: Toolchains
+      title: Build tools
 
 $defs:
   CardId:

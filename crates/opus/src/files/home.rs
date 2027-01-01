@@ -118,7 +118,7 @@ impl Rooms {
 const UNANSWERED: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("quota_unread"),
-    "Nobody can say.",
+    "It isn't known.",
 );
 
 impl Quota for Rooms {

@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/link"
 )
 
@@ -49,7 +51,7 @@ func TestRestorePutsTheLinksRegionBack(t *testing.T) {
 				t.Fatalf("restore answered %v\n%s", err, out)
 			}
 			if region, err := link.ReadRegion(r.machineRegion()); err != nil || region != 7 {
-				t.Errorf("the link service reads region %d (%v), want the snapshot's 7; the file holds %q", region, err, read(t, r.machineRegion()))
+				t.Errorf("the link service reads region %d (%v), want the backup's 7; the file holds %q", region, err, read(t, r.machineRegion()))
 			}
 			if info, err := os.Stat(r.machineRegion()); err != nil || info.Mode().Perm() != 0600 {
 				t.Errorf("the region file is %v (%v), want its user's alone", info, err)
@@ -70,10 +72,136 @@ func TestRestorePutsTheLinksRegionBack(t *testing.T) {
 				t.Errorf("the region was not written after the other parts (%d after %d), before the declaration (%d) and the start (%d):\n%s", wrote, last, declared, started, strings.Join(log, "\n"))
 			}
 			if wrote >= 0 && !strings.HasSuffix(log[wrote], " sh "+link.RegionFile+" 7") {
-				t.Errorf("the region's write names %q, want the link service's own file and the snapshot's region", log[wrote])
+				t.Errorf("the region's write names %q, want the link service's own file and the backup's region", log[wrote])
 			}
-			if !strings.Contains(out, "Putting the link's relay region back...\n") {
+			if !strings.Contains(out, "Restoring the private link's relay region...\n") {
 				t.Errorf("the restore did not say it puts the region back:\n%s", out)
+			}
+		})
+	}
+}
+
+// Where the link of a CYFR stays over a restore of its own snapshot, it leads where
+// it did: the region this machine keeps stays too, since a link names it. One that
+// keeps none that reads, as where its volume is gone, has the snapshot's, and
+// whether the computers have that link still is not known, which is said.
+func TestALinkThatStaysKeepsItsRegion(t *testing.T) {
+	key := func(own, psk string) string {
+		return "privkey:" + strings.Repeat(own, 64) + ",psk:" + strings.Repeat(psk, 64)
+	}
+	for name, c := range map[string]struct {
+		here, want, says string
+	}{
+		"one that reads":  {"3\n", "3\n", restoredLinkStays},
+		"one that is not": {"eu\n", "7\n", linkAgain},
+		"none":            {"", "7\n", linkAgain},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
+				s.linkRegion("7\n")
+				s.edit(".env", scenarioEnv+"CYFR_LINK=on\nCYFR_LINK_KEY="+key("1", "2")+"\nCYFR_LINK_SECRET="+linkSecret+"\n")
+			})
+			r.edit(".env", strings.Replace(string(r.live), key("1", "2"), key("3", "4"), 1))
+			if c.here != "" {
+				r.linkRegion(c.here)
+			} else if err := os.RemoveAll(r.linkVolume()); err != nil {
+				t.Fatal(err)
+			}
+			out, err := r.restore(false)
+			if err != nil {
+				t.Fatalf("restore answered %v\n%s", err, out)
+			}
+			if got := envAssignments(".env")[link.KeyVar]; got != key("3", "4") {
+				t.Error("the restore gave the CYFR the tunnel key of before")
+			}
+			if got := read(t, r.machineRegion()); got != c.want || slices.ContainsFunc(r.log(), writesRegion) != (c.want != c.here) {
+				t.Errorf("the region is %q, want %q", got, c.want)
+			}
+			for _, says := range []string{restoredLinkStays, linkAgain} {
+				if strings.Contains(out, says+"\n") != (says == c.says) {
+					t.Errorf("of the link it said\n%s\nwant %q", out, c.says)
+				}
+			}
+		})
+	}
+}
+
+// A restore gives the link the snapshot's setting, on or off, and says so where that
+// is another than before: one that it turns off is no link that stays.
+func TestARestoreSaysWhetherTheLinkIsOn(t *testing.T) {
+	const isOff = "CYFR's private link is off, as in the backup, so nothing reaches CYFR through it. `cyfr access link on` turns it on.\n"
+	const isOn = "CYFR's private link is on, as in the backup. `cyfr access link off` turns it off.\n"
+	env := func(isOn bool, relay string) string {
+		text := scenarioEnv + "CYFR_LINK_SECRET=" + linkSecret + "\nCYFR_LINK_KEY=" + testLinkKey + "\nCYFR_LINK_RELAY=" + relay + "\n"
+		if isOn {
+			text += "CYFR_LINK=on\n"
+		}
+		return text
+	}
+	for name, c := range map[string]struct {
+		before, here bool
+		says         string
+	}{
+		"turned on since":  {false, true, isOff},
+		"turned off since": {true, false, isOn},
+		"off as before":    {false, false, ""},
+		"on as before":     {true, true, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) { s.edit(".env", env(c.before, "first.example.com")) })
+			r.edit(".env", env(c.here, "second.example.com"))
+			out, err := r.restore(false)
+			if err != nil {
+				t.Fatalf("restore answered %v\n%s", err, out)
+			}
+			for _, says := range []string{isOff, isOn} {
+				if strings.Contains(out, says) != (says == c.says) {
+					t.Errorf("it said\n%s\nwant %q", out, c.says)
+				}
+			}
+			if strings.Contains(out, restoredLinkStays) != c.before {
+				t.Errorf("of a link that is on after it, %v, it said\n%s", c.before, out)
+			}
+		})
+	}
+}
+
+// A restore that gives CYFR another browser address has nginx's site in CYFR's folder
+// be for that one, as the change to it would, and says what their proxy has to serve.
+func TestARestoreSettlesTheProxysSite(t *testing.T) {
+	proxied := func(t *testing.T, name string) {
+		t.Helper()
+		if err := runAccess(t.Context(), access.BrowserProxy, accessOptions{domain: name, proxyHops: "1"}, true, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	site := func(name string) string {
+		return siteFile(nginxSite(access.Head{Host: name, Publish: access.DefaultPublish}))
+	}
+	for name, c := range map[string]struct {
+		before string
+		edit   string
+		want   string
+		says   string
+	}{
+		"of a proxy":     {"first.example.com", "", site("first.example.com"), "Your proxy must serve https://first.example.com and forward to 127.0.0.1:4001.\n"},
+		"of none":        {"", "", "<absent>", "Removed " + nginxSiteFile},
+		"over an edited": {"first.example.com", "# mine\n", site("second.example.com") + "# mine\n", nginxSiteFile + ", so it stays as it is"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRestoreScenario(t, shippedCompose(t), nil, func(*updateScenario) {
+				if c.before != "" {
+					proxied(t, c.before)
+				}
+			})
+			proxied(t, "second.example.com")
+			r.edit(nginxSiteFile, read(t, nginxSiteFile)+c.edit)
+			out, err := r.restore(false)
+			if err != nil {
+				t.Fatalf("restore answered %v\n%s", err, out)
+			}
+			if got := read(t, nginxSiteFile); got != c.want || !strings.Contains(out, c.says) {
+				t.Errorf("it said\n%s\nand left\n%s", out, got)
 			}
 		})
 	}
@@ -107,7 +235,7 @@ func TestRestoreRefusesARegionItCannotPutBack(t *testing.T) {
 			}
 		}
 	}
-	unreadable := "its link-region does not hold a relay region's number, so the link could not run on it; nothing was changed"
+	unreadable := "its link-region does not hold the number of a relay region, so the private link could not use it; nothing was changed"
 	for name, c := range map[string]struct {
 		edit func(*restoreScenario)
 		want string
@@ -122,7 +250,7 @@ func TestRestoreRefusesARegionItCannotPutBack(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(r.dir, "compose"), []byte(compose), 0600); err != nil {
 				t.Fatal(err)
 			}
-		}, "it holds the link's relay region (link-region), but its compose file declares no link service to put it back for; nothing was changed"},
+		}, "it holds the relay region of the private link (link-region), but its compose file has no link service for it; nothing was changed"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := regionScenario(t)
@@ -153,7 +281,7 @@ func TestARestoreRefusedOrCutShortLeavesTheMachinesRegion(t *testing.T) {
 		r := regionScenario(t)
 		r.linkRegion("3\n")
 		r.answer("eval.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"instance":"c1","node":"cyfr@other-host","owner":"o2","release":"0.8.0","lease_until":"2026-10-16T12:00:12Z"}]}`+"\n")
-		if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "every server of the database stopped") {
+		if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "A server still uses this database") {
 			t.Fatalf("restore answered %v\n%s", err, out)
 		}
 		r.stoppedUndeclared()
@@ -166,7 +294,7 @@ func TestARestoreRefusedOrCutShortLeavesTheMachinesRegion(t *testing.T) {
 		r.linkRegion("3\n")
 		r.answer("link-write.exit", "1")
 		out, err := r.restore(true)
-		if err == nil || !strings.Contains(err.Error(), "Putting the snapshot back failed: the link's relay region could not be written"+regionUnwritten+"") || !strings.Contains(err.Error(), "run 'cyfr restore "+r.dir+"' again") {
+		if err == nil || !strings.Contains(err.Error(), "The restore failed: the private link's relay region could not be written"+regionUnwritten) || !strings.Contains(err.Error(), "run `"+restoreCommand(r.dir)+"` again") {
 			t.Fatalf("restore answered %v\n%s", err, out)
 		}
 		if got := read(t, r.machineRegion()); got != "3\n" {

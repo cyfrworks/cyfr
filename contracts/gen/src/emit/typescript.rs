@@ -223,7 +223,7 @@ fn inline(kind: &Type, used: &mut BTreeSet<String>) -> String {
             format!("{{ {} }}", fields.join("; "))
         }
         Type::Text { .. } => "string".to_owned(),
-        Type::Enum(values) => values
+        Type::Enum { values, .. } => values
             .iter()
             .map(|value| format!("{value:?}"))
             .collect::<Vec<_>>()

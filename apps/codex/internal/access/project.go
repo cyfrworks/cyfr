@@ -113,7 +113,7 @@ func namingOf(dir string) (naming, error) {
 		err = fmt.Errorf("access: %s names no project", record)
 	}
 	if err != nil {
-		return naming{}, fmt.Errorf("%w, so whose the stack is cannot be told. Remove that file, and see that .env states %s", err, ProjectVar)
+		return naming{}, fmt.Errorf("%w, so cyfr cannot tell which folder owns this CYFR. Remove that file, and check that .env sets %s", err, ProjectVar)
 	}
 	if !n.stated && there {
 		n.name = c.Project
@@ -242,11 +242,11 @@ func defaultFileSet(dir string) ([]string, error) {
 	mains, overrides := present(ComposeMainFiles), present(ComposeOverrideFiles)
 	switch {
 	case len(mains) == 0:
-		return nil, fmt.Errorf("access: %s holds no compose file (%s), so the stack cannot be started from it", dir, strings.Join(ComposeMainFiles, ", "))
+		return nil, fmt.Errorf("access: %s has no compose file (%s), so CYFR cannot be started from it", dir, strings.Join(ComposeMainFiles, ", "))
 	case len(mains) > 1:
-		return nil, fmt.Errorf("access: the project holds %s, of which docker compose loads one; keep one", strings.Join(mains, " and "))
+		return nil, fmt.Errorf("access: CYFR's folder has %s, of which docker compose reads one. Keep one", strings.Join(mains, " and "))
 	case len(overrides) > 1:
-		return nil, fmt.Errorf("access: the project holds the override files %s, of which docker compose loads one; keep one", strings.Join(overrides, ", "))
+		return nil, fmt.Errorf("access: CYFR's folder has the override files %s, of which docker compose reads one. Keep one", strings.Join(overrides, ", "))
 	}
 	return append(mains, overrides...), nil
 }

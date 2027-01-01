@@ -34,7 +34,7 @@ function home(tiles: Tile[], acts: unknown = (args: Json) => ({ acted: { tiles: 
   /** All inside a tile, however deep, that is not dropped. */
   const within = (outer: string): Tile[] => [...held.values()].filter((one) => one.inside === outer && one.stands !== "dropped").flatMap((one) => [one, ...within(one.tile)]);
   const kernel = new FakeKernel({
-    "tile.list": ({ tile: id, inside }: Json) => (inside ? { tiles: { tiles: within(inside) } } : held.has(id) ? { tiles: { tiles: [held.get(id)] } } : refusal("tile_not_found", "This is in the thread no more.", "not_found")),
+    "tile.list": ({ tile: id, inside }: Json) => (inside ? { tiles: { tiles: within(inside) } } : held.has(id) ? { tiles: { tiles: [held.get(id)] } } : refusal("tile_not_found", "This tile is no longer in the thread.", "not_found")),
     "tile.act": acts,
   });
   return { kernel, held };
@@ -65,7 +65,7 @@ test("a tile is read of the home by whoever draws it, and shows what it says, wh
   assert.equal(first.classed("tile-head")[0]?.textContent, "Your AquaQuestionWhere should it run?Reading it…");
   await settle();
   assert.deepEqual(kernel.calls, [["tile.list", { thread: OWN, tile: fixtureId("til", 1) }]]);
-  assert.equal(first.classed("tile-head")[0]?.textContent, "Your AquaQuestion · T1Waits for youWhere should it run?I recommend Fly.");
+  assert.equal(first.classed("tile-head")[0]?.textContent, "Your AquaQuestion · T1Waiting for youWhere should it run?I recommend Fly.");
   assert.equal(first.tagged("strong")[0]?.textContent, "Fly");
   assert.deepEqual(choices(first), [["Netlify", false], ["Fly", false]]);
   assert.deepEqual((first.tagged("input") as Page[]).map((input) => input.getAttribute("type")), ["radio", "radio"]);
@@ -103,12 +103,12 @@ test("a question of words takes words alone, several choices are several, and in
   const tiles = new Tiles(kernel.as, SHARED);
   const many = await drawn(tiles, fixtureId("til", 1));
   assert.deepEqual((many.tagged("input") as Page[]).map((input) => input.getAttribute("type")), ["checkbox", "checkbox"]);
-  assert.equal(many.classed("pill")[0]?.textContent, "Waits for an answer");
+  assert.equal(many.classed("pill")[0]?.textContent, "Waiting for an answer");
   for (const input of many.tagged("input") as Page[]) input.checked = true;
   many.button("Answer").click();
   for (let turn = 0; turn < 3; turn++) await settle();
   assert.deepEqual(kernel.asked("tile.act")[0]?.acts, [{ answer: { tile: fixtureId("til", 1), question: "3f9a0c1d2e4b5a69", picked: [0, 1] } }]);
-  assert.deepEqual(said(many), ["Answered here for everyone. Nobody’s Aqua was started.", ""]);
+  assert.deepEqual(said(many), ["Answered for everyone. No Aqua was told.", ""]);
 
   const words = await drawn(tiles, fixtureId("til", 2));
   assert.equal(words.tagged("input").length, 0);
@@ -147,7 +147,7 @@ test("a tile that changed under an answer says so and is read again, and what wa
 });
 
 test("what comes late of a question that is past leaves alone what is said of the one that is asked now", async () => {
-  for (const answer of [{ acted: { tiles: [{ tile: fixtureId("til", 1), revision: 2 }] } }, refusal("unavailable", "Your CYFR is busy.", "unavailable")]) {
+  for (const answer of [{ acted: { tiles: [{ tile: fixtureId("til", 1), revision: 2 }] } }, refusal("unavailable", "This CYFR is busy.", "unavailable")]) {
     let answers!: (answer: unknown) => void;
     const { kernel, held } = home([where()], () => new Promise((resolve) => (answers = resolve)));
     const tiles = new Tiles(kernel.as, OWN);
@@ -169,10 +169,10 @@ test("what comes late of a question that is past leaves alone what is said of th
 
 test("a tile that cannot be read says so with the way to try again, and one that is gone says that", async () => {
   const { kernel, held } = home([where()]);
-  kernel.answers["tile.list"] = refusal("unavailable", "Your CYFR is busy. Try again.", "unavailable");
+  kernel.answers["tile.list"] = refusal("unavailable", "This CYFR is busy. Try again.", "unavailable");
   const tiles = new Tiles(kernel.as, OWN);
   const made = await drawn(tiles, fixtureId("til", 1), { title: "Where should it run?", tile_kind: "question", by: () => "Your Aqua" });
-  assert.equal(made.classed("tile-head")[0]?.textContent, "Your AquaQuestionWhere should it run?Your CYFR is busy. Try again.Try again");
+  assert.equal(made.classed("tile-head")[0]?.textContent, "Your AquaQuestionWhere should it run?This CYFR is busy. Try again.Try again");
   assert.deepEqual([made.classed("trouble")[0]?.getAttribute("role"), made.classed("acts")[0]?.hidden], ["alert", true]);
   kernel.answers["tile.list"] = () => ({ tiles: { tiles: [held.get(fixtureId("til", 1))] } });
   made.button("Try again").click();
@@ -180,15 +180,15 @@ test("a tile that cannot be read says so with the way to try again, and one that
   assert.deepEqual(choices(made), [["Netlify", false], ["Fly", false]]);
 
   // One that was read and cannot be read again stands as it was read, and says that it may be another.
-  kernel.answers["tile.list"] = refusal("unavailable", "Your CYFR is busy. Try again.", "unavailable");
+  kernel.answers["tile.list"] = refusal("unavailable", "This CYFR is busy. Try again.", "unavailable");
   changed(kernel, OWN);
   await settle();
-  assert.match(made.classed("tile-head")[0]?.textContent ?? "", /Where should it run\?.*Your CYFR is busy\. Try again\. It may be another by now\.Read again$/);
+  assert.match(made.classed("tile-head")[0]?.textContent ?? "", /Where should it run\?.*This CYFR is busy\. Try again\. It may have changed by now\.Read again$/);
   assert.deepEqual(choices(made), [["Netlify", false], ["Fly", false]]);
 
-  kernel.answers["tile.list"] = refusal("tile_not_found", "This is in the thread no more.", "not_found");
+  kernel.answers["tile.list"] = refusal("tile_not_found", "This tile is no longer in the thread.", "not_found");
   const gone = await drawn(tiles, fixtureId("til", 9), { title: "Old", tile_kind: "note", by: () => "bob’s Aqua" });
-  assert.equal(gone.classed("tile-head")[0]?.textContent, "bob’s AquaNoteOldThis is in the thread no more.");
+  assert.equal(gone.classed("tile-head")[0]?.textContent, "bob’s AquaNoteOldThis tile is no longer in the thread.");
 });
 
 test("a dismissal is asked for twice, and drops the tile for good", async () => {
@@ -266,7 +266,7 @@ test("two people who have a shared tile open both see it answered once one of th
   held.set(fixtureId("til", 1), where({ revision: 3, question: "ffffffffffffffff" }));
   for (const on of follows) on.item({ item: { refresh: false, data: { id: SHARED, kind: "reset", revision: 3, at: "" } } }, "3");
   for (let turn = 0; turn < 3; turn++) await settle();
-  assert.deepEqual([choices(him), him.classed("pill")[0]?.textContent], [[["Netlify", false], ["Fly", false]], "Waits for an answer"]);
+  assert.deepEqual([choices(him), him.classed("pill")[0]?.textContent], [[["Netlify", false], ["Fly", false]], "Waiting for an answer"]);
 });
 
 test("what the home took is final on the page at once, in every drawing, whatever becomes of the reading that follows", async () => {
@@ -275,7 +275,7 @@ test("what the home took is final on the page at once, in every drawing, whateve
     const tiles = new Tiles(kernel.as, OWN);
     const [first, second] = [await drawn(tiles, fixtureId("til", 1)), await drawn(tiles, fixtureId("til", 1))];
     let answer = (_: unknown) => {};
-    kernel.answers["tile.list"] = reread === "late" ? new Promise((resolve) => (answer = resolve)) : refusal("unavailable", "Your CYFR is busy. Try again.", "unavailable");
+    kernel.answers["tile.list"] = reread === "late" ? new Promise((resolve) => (answer = resolve)) : refusal("unavailable", "This CYFR is busy. Try again.", "unavailable");
     (first.tagged("input")[0] as Page).checked = true;
     first.button("Answer").click();
     for (let turn = 0; turn < 3; turn++) await settle();
@@ -283,7 +283,7 @@ test("what the home took is final on the page at once, in every drawing, whateve
     assert.equal(kernel.asked("tile.act").length, 1);
     if (reread === "refused") {
       // The tile stands as the home took it, and says that it could not be read again, with the way to do so.
-      assert.match(second.classed("tile-head")[0]?.textContent ?? "", /Your CYFR is busy\. Try again\. It may be another by now\.Read again$/);
+      assert.match(second.classed("tile-head")[0]?.textContent ?? "", /This CYFR is busy\. Try again\. It may have changed by now\.Read again$/);
       continue;
     }
     held.set(fixtureId("til", 1), where({ revision: 2, waits: false, answer: { picked: ["Netlify"], words: "", at: 1_800_000_000_000 } }));
@@ -298,7 +298,7 @@ test("a tile drawn where it may be cut off is read there and offers nothing to p
   const tiles = new Tiles(kernel.as, SHARED);
   const brief = await drawn(tiles, fixtureId("til", 1), undefined, true);
   // On a canvas it says who put it, what it asks and that it waits: what opens it whole stands beside it, outside what may be cut.
-  assert.equal(brief.classed("tile-head")[0]?.textContent, "bob’s AquaQuestion · T1Waits for an answerWhere should it run?I recommend Fly.");
+  assert.equal(brief.classed("tile-head")[0]?.textContent, "bob’s AquaQuestion · T1Waiting for an answerWhere should it run?I recommend Fly.");
   assert.deepEqual([brief.tagged("input").length, brief.tagged("textarea").length, brief.tagged("button").length], [0, 0, 0]);
 
   // The home has another tile by the second press, and this page has not heard so: the press sends what it was of, and the home refuses it.
@@ -357,7 +357,7 @@ test("tiles that the home follows no more say why, and are followed again and re
   const stream = `tiles.changes ${OWN}`;
   assert.equal(stopped.textContent, "");
   kernel.stops(stream, "too_many");
-  assert.equal(stopped.textContent, "Too much is open at once to read what Aqua put in this thread. Close a tab or a page, then read it again.Try again");
+  assert.equal(stopped.textContent, "Too much is open at once to read the tiles in this thread. Close a tab or a page, then read it again.Try again");
   assert.equal(stopped.children[0] instanceof Page && stopped.children[0].getAttribute("role"), "status");
   // What was read stands, and what changed since is read as the stream begins again.
   assert.equal(choices(made).length, 2);
@@ -371,7 +371,7 @@ test("tiles that the home follows no more say why, and are followed again and re
 
   // A home that went out of reach and is back is followed again unasked, and nothing is said any more.
   kernel.stops(stream, "ended");
-  assert.equal(stopped.textContent, "Your CYFR stopped sending what Aqua put in this thread. Read it again.Try again");
+  assert.equal(stopped.textContent, "This CYFR stopped sending the tiles in this thread. Read it again.Try again");
   tiles.reach(false, false);
   const before = kernel.reading.get(stream);
   tiles.reach(true, false);
@@ -396,14 +396,14 @@ test("an acknowledgement that comes after a newer reading brings no older questi
   changed(kernel, SHARED);
   for (let turn = 0; turn < 3; turn++) await settle();
   assert.equal(made.tagged("h3")[0]?.textContent, "And where should it sleep?");
-  kernel.answers["tile.list"] = refusal("unavailable", "Your CYFR is busy. Try again.", "unavailable");
+  kernel.answers["tile.list"] = refusal("unavailable", "This CYFR is busy. Try again.", "unavailable");
   acknowledge({ acted: { tiles: [{ tile: fixtureId("til", 1), revision: 2 }] } });
   for (let turn = 0; turn < 3; turn++) await settle();
   // Nothing is said of it that was done to the question before: it was not answered, here or anywhere.
-  assert.deepEqual(said(made), ["", "Your CYFR is busy. Try again. It may be another by now."]);
+  assert.deepEqual(said(made), ["", "This CYFR is busy. Try again. It may have changed by now."]);
   // The newer question stands, still asked, and says that it could not be read again.
-  assert.deepEqual([made.tagged("h3")[0]?.textContent, choices(made).length, made.classed("pill")[0]?.textContent], ["And where should it sleep?", 2, "Waits for an answer"]);
-  assert.match(made.classed("tile-head")[0]?.textContent ?? "", /It may be another by now\.Read again$/);
+  assert.deepEqual([made.tagged("h3")[0]?.textContent, choices(made).length, made.classed("pill")[0]?.textContent], ["And where should it sleep?", 2, "Waiting for an answer"]);
+  assert.match(made.classed("tile-head")[0]?.textContent ?? "", /It may have changed by now\.Read again$/);
 });
 
 test("a tile's words ask the kernel for nothing: a link is its words with its address beside them, and code is not copied by a press", async () => {
@@ -452,10 +452,10 @@ test("a dismissal names every tile that goes with the one it is of before it ask
   assert.deepEqual([armed(made), note(made)], [false, ""]);
 
   // Where it cannot be read what goes too, that is said, and nothing is asked.
-  kernel.answers["tile.list"] = refusal("unavailable", "Your CYFR is busy. Try again.", "unavailable");
+  kernel.answers["tile.list"] = refusal("unavailable", "This CYFR is busy. Try again.", "unavailable");
   await press(made);
   // It is said where Dismiss was pressed, and nothing under the tile moves for it.
-  assert.deepEqual([armed(made), note(made), said(made)], [false, "Your CYFR is busy. Try again.", ["", ""]]);
+  assert.deepEqual([armed(made), note(made), said(made)], [false, "This CYFR is busy. Try again.", ["", ""]]);
 
   kernel.answers["tile.list"] = (args: Json) => (args.inside ? { tiles: { tiles: inside } } : alone(args));
   await press(made);
@@ -488,7 +488,7 @@ test("that a question was answered here is said beside that question, and never 
       if (!late) {
         held.set(fixtureId("til", 1), where({ revision: 2, waits: false, answer: { ...answer, picked: ["Fly"] } }));
         await acked();
-        assert.deepEqual(said(made), ["Answered here for everyone. Nobody’s Aqua was started.", ""], what);
+        assert.deepEqual(said(made), ["Answered for everyone. No Aqua was told.", ""], what);
       }
       held.set(fixtureId("til", 1), where(now));
       changed(kernel, SHARED);

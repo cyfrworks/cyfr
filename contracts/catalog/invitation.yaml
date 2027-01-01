@@ -41,7 +41,7 @@ operations:
       labels: { label: For }
 
   invitation.revoke:
-    summary: Take back an invitation nobody has used.
+    summary: Cancel an invitation nobody has used.
     effect: write
     planes: [external]
     caller: person
@@ -66,8 +66,8 @@ operations:
           invitation: { $ref: "#/$defs/InvitationId" }
     comes_to: { revoked: done }
     words:
-      title: Take back this invitation
-      sentence: Its link lets nobody in any more.
+      title: Cancel this invitation
+      sentence: Its link stops working.
       labels: { invitation: Invitation }
 
 $defs:

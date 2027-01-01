@@ -50,25 +50,25 @@ function stands({ admitted, state }: Member): HTMLElement[] {
 }
 
 /** What would come of removing somebody, and of letting them back in, by what the home has of them. */
-const REMOVES_YOU = "You are signed out everywhere. What you share and schedule stops, and what others shared with you by name ends for good. You leave every shared thread, and your one-to-one threads close. What you kept stays sealed until an administrator lets you back in.";
-const REMOVES_NOTHING = "They cannot sign in any more. Nothing of theirs is kept here.";
+const REMOVES_YOU = "You are signed out everywhere. Your shares and schedules stop, and what others shared with you by name ends for good. You leave every shared thread, and your one-to-one threads close. Your threads, files, memory and credentials stay locked until an administrator allows you again.";
+const REMOVES_NOTHING = "They can no longer sign in. Nothing of theirs is kept here.";
 /** Such a thread is kept by itself, whatever became of what either of the two kept. */
-const PAIRS = "A one-to-one thread can be started anew by either of the two once both are here, with what was said in it if that is still kept.";
-const COMES_BACK = `They find what they kept, and what is shared with everyone here. What others shared with them by name does not come back, nor does what they shared, and what they scheduled stays paused until they turn it on. Shared threads and administration do not come back by themselves. ${PAIRS}`;
-const BEGINS_ANEW = `What they kept was erased, and they begin anew. What others shared with them by name does not come back. ${PAIRS}`;
-const KEEPS_OUT = "They cannot come in, by an invitation either.";
+const PAIRS = "Either of the two can start a one-to-one thread again once both are here, with what was said in it if that is still kept.";
+const COMES_BACK = `They get back their threads, files, memory and credentials, and what is shared with everyone here. What others shared with them by name doesn’t come back, nor does what they shared, and their schedules stay paused until they turn them on. Shared threads and being an administrator don’t come back by themselves. ${PAIRS}`;
+const BEGINS_ANEW = `What they had here was erased, and they start again. What others shared with them by name doesn’t come back. ${PAIRS}`;
+const KEEPS_OUT = "They can’t come in, even with an invitation.";
 /** What came of either, by how the home says they stand after it. */
-const REMOVED = { live: "", archived: "What they kept stays sealed until you let them back in.", purging: "What they kept is being erased.", erased: "Nothing of theirs is kept here." };
-const LET_IN = { live: "They find what they kept.", archived: "", purging: "", erased: "What they kept was erased, and they begin anew." };
-const NOT_LET_IN = { live: "They were not let in yet.", archived: "They were not let in yet.", purging: "They were not let in: what they kept is being erased. They can be once that is done.", erased: "They were not let in yet: what they kept was erased." };
+const REMOVED = { live: "", archived: "What they had here stays locked until you allow them again.", purging: "What they had here is being erased.", erased: "Nothing of theirs is kept here." };
+const LET_IN = { live: "They get back what they had here.", archived: "", purging: "", erased: "What they had here was erased, and they start again." };
+const NOT_LET_IN = { live: "They aren’t allowed again yet.", archived: "They aren’t allowed again yet.", purging: "They aren’t allowed again yet: what they had here is being erased. Try once that is done.", erased: "They aren’t allowed again yet: what they had here was erased." };
 /** What is said of somebody by the `name` they have on the page, by how they stand `now`. That is not known where what was read of the list has them no more. */
 type Tells = (name: string, now: Member | undefined) => string;
 const wasRemoved: Tells = (name, now) => `${name} was removed. ${now && !now.admitted ? REMOVED[now.state] : ""}`.trim();
-const wasLetIn: Tells = (name, now) => `${name} was let back in. ${now?.admitted ? LET_IN[now.state] : ""}`.trim();
+const wasLetIn: Tells = (name, now) => `${name} is allowed again. ${now?.admitted ? LET_IN[now.state] : ""}`.trim();
 /** Said where they stood otherwise than their administrator was told as they were asked. */
 const wasNotLetIn: Tells = (name, now) => {
   if (!now) return `Nothing was changed. Look for ${name} in the list again.`;
-  return now.admitted ? `They were let back in already. ${LET_IN[now.state]}`.trim() : NOT_LET_IN[now.state];
+  return now.admitted ? `They are allowed again already. ${LET_IN[now.state]}`.trim() : NOT_LET_IN[now.state];
 };
 
 export function people(ground: Ground, page: Page, viewer: Viewer): void {
@@ -135,10 +135,10 @@ function everyone(ground: Ground, page: Page, me: Me, again: () => Promise<void>
       const { person, account, revision, admitted, administrator, state, bytes: kept, erasable, erasable_at } = member;
       const made = row(
         names.shows(account),
-        el("div", { class: "setting-meta" }, administrator && pill("Administrator"), ...stands(member), state !== "erased" && `${bytes(kept)} kept${erasable_at === undefined ? "" : ` · Can be erased from ${when(erasable_at)}`}`),
+        el("div", { class: "setting-meta" }, administrator && pill("Administrator"), ...stands(member), state !== "erased" && `${bytes(kept)} used${erasable_at === undefined ? "" : ` · Can be erased from ${when(erasable_at)}`}`),
         admitted && page.act(administrator ? "door.demote" : "door.promote", { account }, again),
         admitted && page.act("door.deny", { account }, () => tells(account, wasRemoved), undefined, person === me.person ? REMOVES_YOU : state === "erased" ? REMOVES_NOTHING : undefined),
-        !admitted && state !== "purging" && lets("Let back in", account, revision, state === "erased" ? BEGINS_ANEW : COMES_BACK, () => tells(account, wasLetIn)),
+        !admitted && state !== "purging" && lets("Allow again", account, revision, state === "erased" ? BEGINS_ANEW : COMES_BACK, () => tells(account, wasLetIn)),
         erasable && page.act("athanor.erase", { account }, again),
       );
       rows.set(account, { row: made, member });
@@ -172,8 +172,8 @@ function everyone(ground: Ground, page: Page, me: Me, again: () => Promise<void>
       strangers = names;
       return row(
         names.shows(account),
-        pill(rule === "allow" ? "May come in" : "Kept out", rule === "allow" ? undefined : "warn"),
-        rule === "allow" ? page.act("door.deny", { account }, again, "Keep out", KEEPS_OUT) : lets("Let in", account, 0, words("door.allow").sentence, again),
+        pill(rule === "allow" ? "Allowed" : "Blocked", rule === "allow" ? undefined : "warn"),
+        rule === "allow" ? page.act("door.deny", { account }, again, "Block", KEEPS_OUT) : lets("Allow", account, 0, words("door.allow").sentence, again),
       );
     },
     "No other accounts.",
@@ -186,14 +186,14 @@ function everyone(ground: Ground, page: Page, me: Me, again: () => Promise<void>
       if (!("invitations" in answer)) return { items: [] };
       return { items: answer.invitations.invitations, next: answer.invitations.more ? answer.invitations.invitations.at(-1)?.invitation : undefined };
     },
-    ({ invitation, expires_at }, _, called) => row(called, `until ${when(expires_at)}`, page.act("invitation.revoke", { invitation }, again)),
-    "No invitations are waiting to be used.",
+    ({ invitation, expires_at }, _, called) => row(called, `expires ${when(expires_at)}`, page.act("invitation.revoke", { invitation }, again)),
+    "No open invitations.",
     ({ invitation, label }) => [invitation, label],
   );
   return {
     parts: [
-      part("Everyone", list.element, beneath),
-      part("Invitations", el("p", { class: "quiet" }, `Open ${security(ground)} to invite someone. Where this CYFR is reached by its private link, you let someone who is here add a new computer there.`), invitations.element),
+      part("Members", list.element, beneath),
+      part("Invitations", el("p", { class: "quiet" }, `Open ${security(ground)} to invite someone. If this CYFR is reached by its private link, you let a member add a new computer there too.`), invitations.element),
       outside,
     ],
     again() {

@@ -233,3 +233,24 @@ async fn a_server_of_tools_is_started_once_whoever_stops_waiting() {
         }
     }
 }
+
+/// An end that could not be written down is tried again after a pause, and not as
+/// fast as that fails: a home that can write nothing is not kept at work by it. What
+/// ends meanwhile has it tried again too.
+#[tokio::test]
+async fn an_end_that_could_not_be_written_down_is_tried_again_after_a_while() {
+    let (home, _) = Home::with_brain().await;
+    let _speaks = home.speaks();
+    let brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    home.comes_to(1).await;
+    // What goes on is read first, and then the end is written.
+    let store = home.sanctum.store();
+    arca::testkit::runs_over(store, 1);
+    drop(brain);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!arca::testkit::none_ran_over(store), "it was tried");
+    assert_eq!(home.sessions_open().await, 1, "it was tried again at once");
+    let terminal = home.opens("thinker").await.unwrap();
+    home.closes("thinker", terminal).await.unwrap();
+    home.comes_to(0).await;
+}

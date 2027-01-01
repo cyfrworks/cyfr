@@ -403,8 +403,7 @@ async fn a_version_is_not_run_that_would_send_where_its_person_moved_from() {
     };
     let says = |version: &str| {
         format!(
-            "You changed at of r:local.asks, and version {version} cannot be run so. Change it \
-             again on its page under Entries, or save {{}} there to go back to what it ships with."
+            "You changed at of r:local.asks, and version {version} can't run with that. Change it again on its page under Entries, or save {{}} there to go back to its own defaults."
         )
     };
 

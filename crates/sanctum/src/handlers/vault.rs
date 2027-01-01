@@ -38,18 +38,20 @@ const PAGE: usize = 32;
 const NOT_AN_ADMINISTRATORS: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("client_needs_administrator"),
-    "A client serves everyone here. Only an administrator adds one.",
+    "A client is for everyone here, so only an administrator can add one.",
 );
 
 const SHOWN_OR_NOT: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("disclosure_unfit"),
-    "Code is always shown a bundle, it may be shown an API key, and it is shown nothing else.",
+    "Reagents and programs can always read a bundle, and an API key if you allow it. They can't \
+     read any other credential.",
 );
 const SENT_OR_NOT: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("destination_unfit"),
-    "A bundle and a signing secret are sent nowhere. Everything else says where it may be sent.",
+    "A bundle and a signing secret are never sent anywhere. Any other credential needs an \
+     address it may be sent to.",
 );
 
 const AN_ACCOUNT: Refusal = Refusal::new(
@@ -81,29 +83,18 @@ const fn kind_said(kind: CredentialKind) -> EntryKind {
     }
 }
 
-/// What a kind of credential is called where a call names it.
-pub(crate) const fn kind_word(kind: CredentialKind) -> &'static str {
-    match kind {
-        CredentialKind::ApiKey => "api_key",
-        CredentialKind::Bundle => "bundle",
-        CredentialKind::Oauth => "oauth",
-        CredentialKind::OauthClient => "oauth_client",
-        CredentialKind::Registry => "registry",
-        CredentialKind::Chat => "chat",
-        CredentialKind::Signing => "signing",
-    }
-}
-
-/// The same as a card says it: the words the form of a credential has.
+/// What a card calls a kind of credential: as where one is stored, which an
+/// account is not.
 pub(crate) const fn kind_named(kind: CredentialKind) -> &'static str {
+    use ops::vault::CredentialKind as Stored;
     match kind {
-        CredentialKind::ApiKey => "API key",
-        CredentialKind::Bundle => "Bundle of secrets for code",
         CredentialKind::Oauth => "Account you sign in to",
-        CredentialKind::OauthClient => "Client at a provider, for everyone here",
-        CredentialKind::Registry => "Registry login",
-        CredentialKind::Chat => "Chat bot token",
-        CredentialKind::Signing => "Signing secret",
+        CredentialKind::ApiKey => Stored::ApiKey.said(),
+        CredentialKind::Bundle => Stored::Bundle.said(),
+        CredentialKind::OauthClient => Stored::OauthClient.said(),
+        CredentialKind::Registry => Stored::Registry.said(),
+        CredentialKind::Chat => Stored::Chat.said(),
+        CredentialKind::Signing => Stored::Signing.said(),
     }
 }
 
@@ -402,31 +393,17 @@ pub(crate) fn called(
     Ok(called)
 }
 
-/// What a card of `decl` says of the credential it stores in words, where its
-/// argument is one of the wire's, or is empty and means something: its kind,
-/// and any path.
+/// The paths that the credential `decl` stores may go to, as its card says them,
+/// where none was named too.
 pub(crate) fn plainly(decl: &OpDecl, asked: Arguments<'_>) -> Called {
     if ![VaultPut::NAME, VaultAuthorize::NAME].contains(&decl.name) {
         return Called::new();
     }
-    let kind = asked.get("kind").and_then(json::Value::as_text);
-    let kind = KINDS.into_iter().find(|it| Some(kind_word(*it)) == kind);
     let to = asked.get("destination").map(json::write);
     let to = to.and_then(|to| serde_json::from_str::<Destination>(&to).ok());
-    let kind = kind.map(|it| ("kind", Says::Name(kind_named(it).to_owned())));
     let paths = to.map(|to| ("destination.paths", Says::Each(paths_said(&to))));
-    kind.into_iter().chain(paths).collect()
+    paths.into_iter().collect()
 }
-
-const KINDS: [CredentialKind; 7] = [
-    CredentialKind::ApiKey,
-    CredentialKind::Bundle,
-    CredentialKind::Oauth,
-    CredentialKind::OauthClient,
-    CredentialKind::Registry,
-    CredentialKind::Chat,
-    CredentialKind::Signing,
-];
 
 /// The paths a credential that is bound to `to` goes to, as its card says them:
 /// each as it is matched, however it was spelled, and all of them as soon as
@@ -443,7 +420,7 @@ pub(crate) const SERVES: &str = "serves";
 /// What a confirmation calls the digest of what a secret is bound to, and what
 /// its person is told that is.
 pub(crate) const BINDING: &str = "binding";
-pub(crate) const BOUND: &str = "Fingerprint of the limits sealed with this secret";
+pub(crate) const BOUND: &str = "Fingerprint of what this secret is limited to";
 
 /// A call's arguments as its operation has them.
 pub(crate) fn read<Args: DeserializeOwned>(asked: Arguments<'_>) -> Result<Args, Refusal> {
@@ -456,13 +433,15 @@ pub(crate) fn read<Args: DeserializeOwned>(asked: Arguments<'_>) -> Result<Args,
 const fn read_by(bound: &Binding) -> &'static str {
     match (bound.kind, bound.disclosable) {
         (CredentialKind::Bundle, _) => {
-            "Code that you allow on a card, which can send it anywhere it may reach. CYFR sends it nowhere itself."
+            "Reagents and programs that you allow on a card. They can send it anywhere they can \
+             connect to. CYFR itself sends it nowhere."
         }
         (_, true) => {
-            "Code that you allow on a card, which can send it anywhere it may reach. The addresses here hold for CYFR alone."
+            "Reagents and programs that you allow on a card. They can send it anywhere they can \
+             connect to. The addresses here only limit CYFR itself."
         }
         (CredentialKind::Signing, false) => {
-            "Nobody. CYFR compares signatures with it, and sends it nowhere."
+            "Nobody. CYFR checks signatures with it, and sends it nowhere."
         }
         (_, false) => "Nobody. CYFR sends it to the addresses here and nowhere else.",
     }
@@ -489,8 +468,8 @@ pub(crate) fn shown_too(
     let digest = digest.map_err(|_| crate::cards::unshowable(&Unconfirmable::PreviewMismatch))?;
     let mut shown = vec![Also::says("read_by", "Who can read it", read_by(&bound))];
     if bound.kind == CredentialKind::OauthClient {
-        let everyone = "Everyone in this CYFR connects their accounts at this provider with it.";
-        shown.push(Also::says(SERVES, "Whom it serves", everyone));
+        let everyone = "Everyone on this CYFR, to connect their accounts at this provider.";
+        shown.push(Also::says(SERVES, "Who uses it", everyone));
     }
     shown.push(Also::says(BINDING, BOUND, digest.to_string()));
     Ok(shown)
@@ -772,7 +751,7 @@ impl VaultHandlers for Sanctum {
                 if let Some(held) = &held {
                     rows.set_entry(&row)?;
                     shares::replaced(&rows, held, &row)?;
-                    gives_instead(&rows, held, &row)?;
+                    gives_instead((&core, &own), &rows, held, &row)?;
                 } else {
                     rows.add_entry(&row)?;
                 }

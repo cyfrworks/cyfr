@@ -18,13 +18,25 @@
 // overtaken meets that refusal (`stale_head`) on its next try, unless the
 // log read first shows it landed.
 //
+// A passkey makes no recovery code, so whoever lost theirs gets no other. Once
+// the last one is a week old the page asks whether they still have it, until
+// they answer, and says to whoever has not what is so. It never asks for the
+// code itself.
+//
 // A passkey that something else removed meanwhile signs nothing more: its
 // account's list goes, and the page asks for a passkey again.
 
 import {refuse} from "../encoding.js"
 import {next} from "../identity.js"
 import {appendOnce, here, listedPasskeys, listing, namedByPasskey, newPasskey, removing, shownName, signedByPasskey, stillListed} from "./common.js"
-import {$, attempt, keyRow, only, say, showRows, tell, words} from "../view.js"
+import {remembered} from "../remembered.js"
+import {$, attempt, focusOn, keyRow, only, say, showRows, tell, words} from "../view.js"
+
+/** How old a recovery code is before it is asked after: whoever just saved it knows where it is. */
+export const CODE_ASKED_MS = 7 * 24 * 60 * 60 * 1000
+
+/** When the last recovery code of the log `entries` was made. */
+const codeMade = (entries) => entries.findLast(({kind}) => ["genesis", "recover", "add_recovery"].includes(kind)).at
 
 /**
  * The `add_key` entry for a new passkey shown as the account's `name`, signed
@@ -76,6 +88,7 @@ export async function run(doc, env) {
         session = null
         kept = null
         removals.clear()
+        for (const id of ["code-kept", "code-lost"]) $(doc, id).hidden = true
         only(doc, "ask")
         tell(doc, "ask-error", error)
       }
@@ -93,9 +106,21 @@ export async function run(doc, env) {
   const draw = () => {
     const rows = listing(session, session.passkey.kid).map((key) => keyRow(doc, key, (button) => remove(button, key.kid)))
     showRows(doc, rows)
+    const at = codeMade(session.entries)
+    $(doc, "code-question").hidden = env.now() - at < CODE_ASKED_MS || memory.answered(session.identifier, at)
     say(doc, "removed-note", "")
     $(doc, "removed-way").hidden = true
     only(doc, "list")
+  }
+
+  const memory = remembered(env.storage)
+  for (const [id, says] of [["code-yes", "code-kept"], ["code-no", "code-lost"]]) {
+    $(doc, id).addEventListener("click", () => {
+      memory.answers({identifier: session.identifier, key: session.passkey}, codeMade(session.entries))
+      $(doc, "code-question").hidden = true
+      $(doc, says).hidden = false
+      focusOn($(doc, says))
+    })
   }
 
   const add = $(doc, "add-passkey")

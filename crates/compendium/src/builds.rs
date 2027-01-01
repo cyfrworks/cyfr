@@ -98,37 +98,37 @@ const NOT_ITS_SOURCE: Refusal = Refusal::new(
 const VERSIONED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("source_versioned"),
-    "A source has no version of its own: name the entry without one.",
+    "A source has no version. Name the entry without one.",
 );
 const LIBRARY_INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("library_invalid"),
-    "A library is a reagent you have, at its version, and each is named once.",
+    "A library has to be a reagent you have, with its version, and each only once.",
 );
 const TOO_MANY: Refusal = Refusal::new(
     Class::RateLimited,
     Reason::new("builds_open"),
-    "Several builds are still running. Wait for one to end.",
+    "Several builds are still running. Wait for one to finish.",
 );
 const SOURCE_CHANGED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("source_changed"),
-    "The source changed meanwhile. Build it again.",
+    "The source changed in the meantime. Build it again.",
 );
 pub(crate) const VERSION_STORED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("version_exists"),
-    "This version is already stored. Give the source's manifest a new one.",
+    "You already have this version. Put a new version number in the source's manifest.",
 );
 const STILL_BUILDING: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("entry_building"),
-    "A build of it is still running.",
+    "A build of this is still running.",
 );
 const OUTPUT_INVALID: Refusal = Refusal::new(
     Class::Corrupt,
     Reason::new("output_invalid"),
-    "The build answered something it was not asked for.",
+    "The build gave an unexpected result. Build it again.",
 );
 
 /// A reagent to build into another.
@@ -850,10 +850,10 @@ impl Planned {
         let said = (makes, tree.revision.0, tree.files.digest, &self.libraries);
         let version = makes.version().unwrap_or_default();
         let mut facts = vec![
-            Fact::written("Makes version", version),
+            Fact::written("New version", version),
             Fact::said("Source", format!("At revision {}", tree.revision.0)),
         ];
-        let library = |it: &Embedded| Fact::written("Built in", &it.entry);
+        let library = |it: &Embedded| Fact::written("Library", &it.entry);
         facts.extend(self.libraries.iter().map(library));
         about(makes, None, said, facts)
     }

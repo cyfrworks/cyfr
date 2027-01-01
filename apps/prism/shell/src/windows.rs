@@ -79,7 +79,7 @@ static IS_GOING: AtomicBool = AtomicBool::new(false);
 
 /// What it says meanwhile.
 #[cfg(target_os = "linux")]
-const LEFT: &str = "Press here to go on.";
+const LEFT: &str = "Press here to continue.";
 
 /// Whether the menu at the name is open. It has the keyboard then, which is
 /// CYFR's though none of its windows says so.

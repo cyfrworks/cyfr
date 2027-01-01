@@ -222,14 +222,14 @@ var anotherCYFRs = [][2]string{{"default", "172.16.241.128/25"}, {"locus", "172.
 // into, and answers what the refusal names.
 func (r *restoreScenario) misfit() string {
 	r.setService("volumes", []map[string]any{{"type": "bind", "source": filepath.Join(r.project, "elsewhere"), "target": access.HomeFolder}})
-	return "another folder at " + access.HomeFolder
+	return "a folder other than data/home at " + access.HomeFolder
 }
 
 // afterRestore is what a restore ends on.
-const afterRestore = "Once CYFR runs, everyone signs in again. While it cannot reach the account service, nobody can from another computer. Their pages say what there is to set up anew, and an administrator's lists who is admitted: someone removed since the snapshot is admitted again until removed anew.\n"
+const afterRestore = "Once CYFR runs, everyone signs in again. While it cannot reach the account service, nobody can from another computer. Each device waits until its person confirms it with their passkey. The credentials, connected chats, API keys, schedules, webhooks and feeds are suspended until each person chooses Use again for their own, under Settings → Security. Someone you removed after the backup was made can sign in again: remove them again.\n"
 
 // proxyLimit is what cyfr says of a proxy on this machine at 127.0.0.1:4001.
-const proxyLimit = "A stated limit: every program on this machine that can connect to 127.0.0.1:4001 counts as your proxy, and CYFR believes it about who is calling, which it counts tries by. Everyone still has to sign in.\n"
+const proxyLimit = "Note: CYFR takes every program on this machine that can connect to 127.0.0.1:4001 for your proxy, and trusts what it says about who is calling, which limits how often someone can try to sign in. Everyone still has to sign in.\n"
 
 // dockerless are commands that ask nothing of Docker.
 var dockerless = [][]string{{"apparmor-profile"}, {"internal", "docker-run"}}

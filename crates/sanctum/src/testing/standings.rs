@@ -61,7 +61,7 @@ impl Rights {
 const NONE_OF_THEIRS: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("standing_not_found"),
-    "There is no such thing here that acts for you.",
+    "Nothing of yours has that ID.",
 );
 
 impl Acting for Allow {

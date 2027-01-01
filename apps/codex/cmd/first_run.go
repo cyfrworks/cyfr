@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os/exec"
 	"regexp"
 
 	"github.com/cyfr/codex/internal/access"
@@ -38,25 +37,13 @@ func stackKeys(values map[string]string, fresh bool) (map[string]string, []envCh
 	return keys.add, keys.changes, nil
 }
 
-// newProject is the name a new .env gives the folder's stack in Docker, taken for
-// the folder in the same step (access.Engine.Reserve): the one the folder has
-// taken before, whose .env is gone, and otherwise a new one, which no other
-// folder's stack has. A Docker not installed holds none; one that does not say
-// whose what it holds is ends the first run.
-func newProject(ctx context.Context) (string, error) {
-	e, err := openEngine(".")
-	if err != nil {
-		return "", engineFailure(err)
-	}
-	unlock, err := e.Lock("up")
-	if err == nil {
-		defer unlock()
-		err = e.Reserve(ctx)
-	}
-	switch {
-	case errors.Is(err, exec.ErrNotFound):
-		return access.NewProject()
-	case err != nil:
+// newProject is the name a new .env gives the stack of CYFR's folder, which e holds,
+// in Docker, taken for the folder in the same step (access.Engine.Reserve): the one
+// the folder has taken before, whose .env is gone, and otherwise a new one, which no
+// other folder's stack has. A Docker that does not say whose what it holds is ends the
+// first run.
+func newProject(ctx context.Context, e stackEngine) (string, error) {
+	if err := e.Reserve(ctx); err != nil {
 		return "", fmt.Errorf("%w. CYFR was not set up", engineFailure(err))
 	}
 	return e.Project(), nil
@@ -68,14 +55,14 @@ func refuseEnterprise(asked bool) error {
 	if !asked {
 		return nil
 	}
-	return errors.New("cyfr up sets up one CYFR, and nothing was changed. A machine that hosts many runs cyfr-hostd as a service of its own, from the image ghcr.io/cyfrworks/cyfr-enterprise (cyfr-hostd serve --help says how). There, each CYFR is made at the address your proxy serves it, and the answer is its setup link:\n  cyfr-hostd home create --address https://<its address>")
+	return errors.New("cyfr up sets up one CYFR, and nothing was changed. To host many on one machine, run cyfr-hostd as a service, from the image ghcr.io/cyfrworks/cyfr-enterprise (cyfr-hostd serve --help says how). There, this makes a CYFR at the address where your proxy serves it, and prints its setup link:\n  cyfr-hostd home create --address https://<its address>")
 }
 
 // devBuildNotice is what a first run of a development build ends on.
 const devBuildNotice = `
-⚠  dev build — docker-compose.yml, Caddyfile, .env.example and the seccomp
-   profiles are only fetched for released versions. Lay a release's scaffold
-   down here (scripts/release/scaffold.sh makes one of a checkout).
+⚠  Development build: docker-compose.yml, Caddyfile, .env.example and the seccomp
+   profiles are downloaded only for released versions. Put a release's files here
+   (scripts/release/scaffold.sh makes them from a checkout).
 `
 
 // setupMinted is the token of the setup link this run made, for a CYFR that
@@ -148,7 +135,7 @@ func sayUnusedSetup(out io.Writer, words access.Words, app string, failed error)
 		fmt.Fprintln(out, "\n"+setupHereAlone(out, words, app))
 		return
 	}
-	fmt.Fprintln(out, "\nNo one is set up on this CYFR yet. Once it runs and you can reach it, `cyfr setup-link` makes its setup link.")
+	fmt.Fprintln(out, "\nThis CYFR has no administrator yet. Once it runs and you can reach it, `cyfr setup-link` makes its setup link.")
 }
 
 // bootFatalMarker matches the start of the line a program of the stack ends

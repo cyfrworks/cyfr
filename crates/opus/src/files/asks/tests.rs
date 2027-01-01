@@ -12,7 +12,10 @@ use serde_json::{Value, json};
 
 use crate::files::home::{Home, live_home};
 
-const NOTES: (&str, &str) = ("Always allows", "Write anything under data/notes/");
+const NOTES: (&str, &str) = (
+    "Always allow covers",
+    "Write anything in data/notes/ and its subfolders",
+);
 
 /// A home, and a turn of whoever's files these are.
 async fn turn() -> (Home, Caller) {
@@ -84,7 +87,7 @@ async fn a_turn_writes_what_its_person_allowed_and_once() {
     let shown = facts(&[
         ("Path", at),
         ("Size", "3 bytes"),
-        ("There now", "Nothing"),
+        ("There now", "No file"),
         NOTES,
     ]);
     assert_eq!(
@@ -148,7 +151,7 @@ async fn what_a_write_takes_the_place_of_or_goes_behind_is_on_its_card() {
     let shown = facts(&[
         ("Path", at),
         ("Size", "1 byte"),
-        ("Goes behind", "3 bytes"),
+        ("Added after", "the 3 bytes already there"),
         NOTES,
     ]);
     let (count, _, last) = home.last_card().await;
@@ -329,8 +332,14 @@ async fn a_move_is_allowed_where_both_of_its_places_are() {
         ("From", "data/in/a.txt"),
         ("To", "data/out/a.txt"),
         ("Size", "4 bytes"),
-        ("Always allows", "Write anything under data/in/"),
-        ("Always allows", "Write anything under data/out/"),
+        (
+            "Always allow covers",
+            "Write anything in data/in/ and its subfolders",
+        ),
+        (
+            "Always allow covers",
+            "Write anything in data/out/ and its subfolders",
+        ),
     ]);
     assert_eq!(home.last_card().await, (1, "Move a file".to_owned(), shown));
     assert_eq!(home.is_asked(&turn, "file.move", out.clone()).await, card);
@@ -377,8 +386,14 @@ async fn a_move_is_allowed_where_both_of_its_places_are() {
         ("To", "data/deep/"),
         ("Files", "2"),
         ("Size", "8 bytes"),
-        ("Always allows", "Write anything under data/out/deep/"),
-        ("Always allows", "Write anything under data/deep/"),
+        (
+            "Always allow covers",
+            "Write anything in data/out/deep/ and its subfolders",
+        ),
+        (
+            "Always allow covers",
+            "Write anything in data/deep/ and its subfolders",
+        ),
     ]);
     let (count, title, last) = home.last_card().await;
     assert_eq!((count, title.as_str()), (before + 1, "Move a folder"));
@@ -428,7 +443,7 @@ async fn a_delete_is_asked_about_each_time() {
         let (count, _, last) = home.last_card().await;
         assert_eq!((count, last), (every, facts(shown)), "{at}");
         let said = home.cards().await.pop().unwrap().sentence;
-        assert_eq!(said.as_deref(), Some("What is deleted is gone for good."));
+        assert_eq!(said.as_deref(), Some("What you delete is gone for good."));
         assert!(!asked.contains(&card));
         asked.push(card);
         assert_eq!(home.paths().await.len(), 2);

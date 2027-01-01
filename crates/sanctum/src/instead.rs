@@ -11,6 +11,7 @@ use std::fmt::Display;
 
 use arca::AthanorRead;
 use prima::confirm::{Detail, MAX_ITEMS};
+use prima::digest::Digest;
 use prima::teller::CredentialKind;
 use prima::words::shortened;
 use prima::{Class, Reason, Refusal};
@@ -20,7 +21,7 @@ use crate::authority::StandingKind;
 use crate::called::quoted;
 use crate::cards::Also;
 use crate::channels;
-use crate::deck::{self, Goes, MAX_VALUE_CHARS, Stands, inert};
+use crate::deck::{self, Goes, Instead, MAX_VALUE_CHARS, Stands, UNSHOWN, inert};
 use crate::grants;
 use crate::handlers::{kind_named, paths_said};
 use crate::rows::{ChannelRow, EntryRow, EntryState, StandingState};
@@ -28,14 +29,18 @@ use crate::shares;
 use crate::tables::Rows;
 
 /// What the secret that is stored in a credential's place does to it.
-const GONE: &str = "What it holds is gone for good once this is done.";
+const REPLACED: &str = "CYFR no longer uses the old one once this is done.";
+/// The same of one that code may read: what it read is not CYFR's to take back.
+const WAS_READ: &str = "CYFR no longer uses the old one once this is done. Reagents and programs \
+     that read it may still have it. Revoke it where you got it, too.";
 /// What an account that is connected again does to it.
 const STAYS: &str = "It stays as it is until you have signed in.";
 
 pub(crate) const TOO_MANY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("too_many_have_it"),
-    "More tool servers and programs have this credential than a card can name. Remove some, or give them another credential first.",
+    "More tool servers and programs use this credential than a card can name. Remove some, or \
+     give them another credential first.",
 );
 
 /// One detail of a credential: each thing that is so of it, as it is kept, and
@@ -54,7 +59,7 @@ impl Was {
         items: impl IntoIterator<Item = T>,
     ) -> Self {
         let items = items.into_iter().map(|item| item.to_string()).collect();
-        let none = "There was none";
+        let none = "None";
         Self {
             name,
             label,
@@ -86,31 +91,34 @@ fn known(row: &EntryRow) -> [Was; 13] {
     let mut scopes = row.scopes.clone();
     scopes.sort();
     if !grants::are_scopes(&scopes) {
-        scopes = vec![format!("{} things, more than a card names", scopes.len())];
+        scopes = vec![format!(
+            "{} permissions, more than fit on a card",
+            scopes.len()
+        )];
     }
     let paths = if is_sent { paths_said(to) } else { Vec::new() };
-    let held_back = "Held back since the restore. This puts it in use.";
+    let held_back = "Suspended since the restore. This puts it back in use.";
     [
         Was::of(
             "was_held_back",
-            "Until now: in use",
+            "Until now: state",
             (row.state == EntryState::Suspended).then_some(held_back),
         ),
         Was::of("was_kind", "Until now: kind", [kind_named(row.kind)]),
         Was::of("was_provider", "Until now: provider", &row.provider),
         Was::of(
             "was_client",
-            "Until now: known there as",
+            "Until now: client ID",
             oauth.map(|it| &it.client_id),
         ),
         Was::of(
             "was_sign_in_url",
-            "Until now: people sign in at",
+            "Until now: sign-in address",
             &row.sign_in_url,
         ),
         Was::of(
             "was_exchange_url",
-            "Until now: its tokens come from",
+            "Until now: token address",
             oauth.map(|it| &it.token_endpoint),
         ),
         Was {
@@ -119,31 +127,31 @@ fn known(row: &EntryRow) -> [Was; 13] {
         },
         Was::of(
             "was_port",
-            "Until now: sent over, and at port",
+            "Until now: protocol and port",
             is_sent.then(|| format!("{}, {}", to.scheme.word(), to.port)),
         ),
         Was::of(
             "was_methods",
-            "Until now: with these kinds of request",
+            "Until now: request methods",
             to.methods.iter().map(|method| method.word()),
         ),
         Was::of(
             "was_paths",
-            "Until now: at these paths, and all below them",
+            "Until now: paths, and everything below them",
             paths,
         ),
         Was {
-            none: "In no request",
+            none: "Not sent in any request",
             ..Was::of(
                 "was_placement",
                 "Until now: sent as, with {} for the secret",
                 &row.placement,
             )
         },
-        Was::of("was_scopes", "Until now: the access on file", scopes),
+        Was::of("was_scopes", "Until now: access granted", scopes),
         Was::of(
             "was_seen",
-            "Until now: code may see it",
+            "Until now: reagents and programs could read it",
             [if row.disclosable { "yes" } else { "no" }],
         ),
     ]
@@ -152,11 +160,11 @@ fn known(row: &EntryRow) -> [Was; 13] {
 /// What comes of a way that something has a credential, and what a card calls
 /// that.
 const WAYS: [(Goes, &str, &str); 3] = [
-    (Goes::On, "was_had_by", "Goes on with the new one"),
+    (Goes::On, "was_had_by", "Keeps working with the new one"),
     (
         Goes::Where,
         "was_had_where",
-        "Goes on only where the new one may be sent",
+        "Keeps working only where the new one may be sent",
     ),
     (Goes::No, "was_had", "Stops until you set it up again"),
 ];
@@ -211,15 +219,21 @@ fn acting_by(
 
 /// What becomes of the tool servers and programs that have `held` once `now`
 /// stands there: each way one has it is said by itself, under what comes of
-/// that way, as the commit decides each by itself (`deck::gives_instead`).
-fn had_by(rows: &Rows<'_, '_>, held: &EntryRow, now: &EntryRow) -> Result<Vec<Was>, Refusal> {
-    let given = deck::given_of(rows, held, now)?;
-    let each: BTreeSet<_> = given.iter().map(|(it, _)| &it.definition).collect();
+/// that way, as the commit decides each by itself (`deck::gives_instead`). Beside that,
+/// which those are, as their person signed for each: the signature is for no other.
+fn had_by(
+    by: (&Core, &AthanorRead<'_, '_>),
+    rows: &Rows<'_, '_>,
+    held: &EntryRow,
+    now: &EntryRow,
+) -> Result<(Vec<Was>, Digest), Refusal> {
+    let given = deck::given_of(by, rows, held, now)?;
+    let each: BTreeSet<_> = given.iter().map(|it| &it.answer.definition).collect();
     let mut had = Vec::new();
     for (goes, name, label) in WAYS {
-        let ways = given.iter().filter(|(_, it)| *it == goes);
+        let ways = given.iter().filter(|it| it.goes == goes);
         let ways: BTreeSet<_> = ways
-            .map(|(answer, _)| format!("{}: {}", answer.named, answer.about))
+            .flat_map(Instead::says)
             .map(|said| shortened(&said, MAX_VALUE_CHARS))
             .collect();
         if each.len() > MAX_ITEMS || ways.len() > MAX_ITEMS {
@@ -229,7 +243,9 @@ fn had_by(rows: &Rows<'_, '_>, held: &EntryRow, now: &EntryRow) -> Result<Vec<Wa
             had.push(Was::of(name, label, ways));
         }
     }
-    Ok(had)
+    let whose: BTreeSet<_> = given.iter().map(Instead::whose).collect();
+    let whose = serde_json::to_string(&whose).map_err(|_| UNSHOWN)?;
+    Ok((had, Digest::of(whose.as_bytes())))
 }
 
 /// How many characters of the names of webhooks and chats a card has room for,
@@ -241,7 +257,7 @@ const ACTS: [(Goes, &str, &str); 2] = [
     (
         Goes::On,
         "was_acting_on",
-        "Webhooks and chats that go on with it",
+        "Webhooks and chats that keep working",
     ),
     (
         Goes::No,
@@ -310,12 +326,14 @@ pub(crate) fn stored_instead(
         return Ok(Stands::default());
     };
     let acting = acting_by(core, rows, own, held, now)?;
-    instead(rows, held, now, (GONE, acting))
+    let fate = if held.disclosable { WAS_READ } else { REPLACED };
+    instead((core, own), rows, held, now, (fate, acting))
 }
 
 /// The same of the account `held`, which is connected again as `now`. No
 /// account signs anything, and no chat goes by one.
 pub(crate) fn connected_instead(
+    by: (&Core, &AthanorRead<'_, '_>),
     rows: &Rows<'_, '_>,
     held: Option<&EntryRow>,
     now: &EntryRow,
@@ -323,12 +341,13 @@ pub(crate) fn connected_instead(
     let Some(held) = held.filter(|row| row.state != EntryState::Authorizing) else {
         return Ok(Stands::default());
     };
-    instead(rows, held, now, (STAYS, Vec::new()))
+    instead(by, rows, held, now, (STAYS, Vec::new()))
 }
 
 /// What `held` is called and what becomes of it (`fate`), each thing of it that
 /// will be otherwise, and what becomes of whatever has it.
 fn instead(
+    by: (&Core, &AthanorRead<'_, '_>),
     rows: &Rows<'_, '_>,
     held: &EntryRow,
     now: &EntryRow,
@@ -339,14 +358,15 @@ fn instead(
         .filter_map(|(was, will)| (was.items != will.items).then_some(was))
         .collect();
     if held.preferred && !now.preferred {
-        let no_more = "It is now, and is no more once this is done.";
-        was.push(Was::of("was_first", "Used first", [no_more]));
+        let no_more = "It is the default now, and no longer is once this is done.";
+        was.push(Was::of("was_first", "Default", [no_more]));
     }
     if shares::end_with(rows, held, now)? {
-        let end = "They end once this is done.";
-        was.push(Was::of("was_shared", "What you share of it", [end]));
+        let end = "All of them end once this is done.";
+        was.push(Was::of("was_shared", "Your shares of it", [end]));
     }
-    was.extend(had_by(rows, held, now)?);
+    let (had, whose) = had_by(by, rows, held, now)?;
+    was.extend(had);
     let through = match cut_off(rows, held, now)? {
         0 => None,
         1 => Some("1. It has to be connected again.".to_owned()),
@@ -361,8 +381,8 @@ fn instead(
     let each = was.iter().chain(&acting);
     let kept: Vec<_> = each.map(|it| (it.name, it.items.clone())).collect();
     let of = format!("{}. {fate}", quoted(&held.name));
-    let mut shown = vec![Also::says("was_called", "Takes the place of", of)];
+    let mut shown = vec![Also::says("was_called", "Replaces", of)];
     shown.extend(was.into_iter().map(Was::shown));
     shown.extend(acting.into_iter().map(in_room));
-    Stands::of(shown, &(held.id, &held.name, kept))
+    Stands::of(shown, &(held.id, &held.name, kept, whose))
 }
