@@ -2077,6 +2077,36 @@ describe("the way back after a loss", () => {
     }
   })
 
+  test("on the way to an app that has an account, another one's code opens nothing, and the app's own goes on", async () => {
+    const net = world()
+    const [alice, bob] = [await accountWithPasskey(net), await accountWithPasskey(net, "bob")]
+    const passkeys = await holdingAndMaking(alice.identifier)
+    for (const [account, name] of [[alice.identifier, "@alice"], [undefined, null]]) {
+      const doc = documentFor("recover")
+      const went = []
+      const at = (id) => doc.getElementById(id)
+      await recoveryRun(doc, {...alice.env, passkeys, location: {hash: `#device=${asks(identity.keys.device_1, account && {account})}`}, navigate: (to) => went.push(to)})
+      const opens = async (code) => {
+        at("code-input").value = code
+        await at("enter-code").click()
+        return [doc.querySelectorAll().filter((section) => !section.hidden).map(({id}) => id), at("enter-error").textContent]
+      }
+      const logs = () => [alice, bob].map(({identifier}) => net.logs.get(identifier).length)
+      const before = logs()
+      const [shown, says] = await opens(bob.code)
+      if (!name) {
+        assert.deepEqual([shown, says], [["make"], ""], "an app of no account takes any")
+        continue
+      }
+      assert.deepEqual(shown, ["enter"])
+      assert.equal(says, "That recovery code is for another account than the CYFR app’s. Type the code of @alice, or choose “Use another account” in the app.")
+      assert.deepEqual([logs(), passkeys.calls, went], [before, [], []])
+      assert.deepEqual(await opens(alice.code), [["make"], ""])
+      await at("make-passkey").click()
+      assert.deepEqual([logs().map((length, nth) => length - before[nth]), went.length], [[1, 0], 1])
+    }
+  })
+
   test("a new code begins as every code of the account does, and its page says how to tell it from the old one, and what becomes of that", async () => {
     for (const [id, old] of [["add-code", "Your old code keeps working."], ["replace", "Keep your old code until this page says that everything is replaced."]]) {
       const page = await opened()

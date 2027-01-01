@@ -225,7 +225,10 @@ export async function run(doc, env) {
   const enter = $(doc, "enter-code")
   enter.addEventListener("click", () =>
     attempt(doc, enter, "enter-error", async () => {
-      recovery = await Recovery.open(env, place, $(doc, "code-input").value)
+      const opened = await Recovery.open(env, place, $(doc, "code-input").value)
+      // The app takes no other account's: nothing of that one is changed for it.
+      if (app?.account && opened.identifier !== app.account) refuse("code_of_another", {name: await shownName(place, app.account).catch(() => null)})
+      recovery = opened
       await goAhead()
       $(doc, "code-input").value = ""
     })
