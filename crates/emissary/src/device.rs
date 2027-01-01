@@ -29,6 +29,7 @@ use prima::device::proof::LIFETIME_MS as PROOF_MS;
 use prima::device::proof::Proof;
 use prima::device::unlock::REFRESH_INTERVAL_MS;
 use prima::device::wire::{self, Close, FromDevice, FromHome, Intent, Standing};
+use prima::identity::grammar::Home as Address;
 use prima::json::{self, Value};
 use prima::link::PeerKey;
 use prima::{CardId, Class, GateRejection, Ingress, Reason, Refusal};
@@ -310,6 +311,16 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
         }
     }
 
+    /// What a device answers that was asked to sign for `home`. One that
+    /// leaves instead is told of.
+    async fn hears_signed(&mut self, within: Instant, home: &Address) -> Result<FromDevice, Over> {
+        let heard = self.hears_within(within).await;
+        if let Err(None) = heard {
+            self.home.is_left_unsigned(home);
+        }
+        heard
+    }
+
     /// Tells a device that is not let in why, and closes its channel.
     async fn refuses(&mut self, why: &Refusal) -> Over {
         let refused = FromHome::Refused {
@@ -380,7 +391,8 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
         let request = FromHome::SignInRequest(Box::new(asking.request().clone()));
         self.says(&request).await.map_err(|_| None)?;
         let within = Instant::now() + SIGNS_WITHIN;
-        let FromDevice::SignInAnswer(answer) = self.hears_within(within).await? else {
+        let audience = &asking.request().audience;
+        let FromDevice::SignInAnswer(answer) = self.hears_signed(within, audience).await? else {
             return Err(Some(Close::Unproven));
         };
         let let_in = match self.devices().answer(asking, &answer).await {
@@ -461,7 +473,8 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
     /// one that does. Nothing else is its to say meanwhile.
     async fn proves(&mut self, asked: Result<Proving, Refusal>) -> Result<(), Over> {
         let (proving, within) = self.challenges(asked).await?;
-        let FromDevice::Proof(proof) = self.hears_within(within).await? else {
+        let home = &proving.challenge().binding().home;
+        let FromDevice::Proof(proof) = self.hears_signed(within, home).await? else {
             return Err(Some(Close::Unproven));
         };
         self.proven(proving, &proof).await

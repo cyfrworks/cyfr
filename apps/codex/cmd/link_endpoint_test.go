@@ -10,7 +10,6 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/coder/websocket"
@@ -24,16 +23,18 @@ const linkReadLine = "exec -T cyfrd /usr/local/bin/cyfrd admin link-text --descr
 // /sync, as a page at the CYFR's own address does and with no session: a
 // CYFR completes the upgrade, says there is no session and closes, which
 // is a connection that came through; one whose proxy does not pass the
-// address the browser asked for refuses it before the upgrade.
+// address the browser asked for refuses it before the upgrade. It asks once
+// more as a page of the same name without TLS, whom a CYFR refuses that is
+// told the scheme.
 func TestProxyCheckOpensTheConnectionItsPagesKeep(t *testing.T) {
 	const home = "https://cyfr.example.com:8443"
-	var asked atomic.Int32
+	asked := make(chan string, 2)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/login", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`<!doctype html><div data-account-directory="https://cyfr.run"></div>`))
 	})
 	mux.HandleFunc("/sync", func(w http.ResponseWriter, r *http.Request) {
-		asked.Add(1)
+		asked <- r.Header.Get("Origin")
 		if r.Header.Get("Origin") != "https://"+r.Host || r.Header.Get("Cookie") != "" || r.URL.RawQuery != "" {
 			http.Error(w, "another origin", http.StatusForbidden)
 			return
@@ -54,8 +55,11 @@ func TestProxyCheckOpensTheConnectionItsPagesKeep(t *testing.T) {
 	}}
 
 	personsProxy(t, passes, []byte("a public log's receipt"))
-	if wrong := proxyFault(context.Background(), home); wrong != "" || asked.Load() != 1 {
-		t.Fatalf("a proxy that passes the address: %q, /sync asked %d times", wrong, asked.Load())
+	if wrong := proxyFault(context.Background(), home); wrong != "" || len(asked) != 2 {
+		t.Fatalf("a proxy that passes the address: %q, /sync asked %d times", wrong, len(asked))
+	}
+	if own, other := <-asked, <-asked; own != home || other != "http://cyfr.example.com:8443" {
+		t.Fatalf("/sync was asked as a page of %s, and then of %s", own, other)
 	}
 
 	renames := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(behind) }}

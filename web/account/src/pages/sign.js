@@ -15,8 +15,8 @@
 
 import {refuse} from "../encoding.js"
 import {answeredBy} from "./common.js"
-import {answer, digest, fragment, named, parseFragment, readRequest} from "../sign_in.js"
-import {$, attempt, cyfrAt, factRow, only, saidOnWays, showWays, tell} from "../view.js"
+import {answer, cyfrAt, digest, fragment, named, parseFragment, readRequest} from "../sign_in.js"
+import {$, attempt, factRow, only, saidOnWays, showWays, tell} from "../view.js"
 
 /** What the person is asked to sign, in words. */
 export const describe = ({purpose, audience}) => (purpose === "sign_in" ? `Sign in to ${cyfrAt(audience)}` : "Confirm a change to your CYFR")

@@ -2,6 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 import AppKit
+import WebKit
 
 // The program's windows take nothing while one of them asks. What AppKit has
 // for a window that takes nothing is a sheet, which lies over whatever else
@@ -36,15 +37,102 @@ private let pressed: NSEvent.EventTypeMask = [
 /// window that asks.
 @MainActor private func closeWhatIsHeld(_ asking: UInt) {
   for window in NSApplication.shared.windows
-  where window.isVisible && address(window) != asking && !(window is NSSavePanel) {
-    guard let owner = window.parent else { continue }
-    owner.removeChildWindow(window)
+  where window.isVisible && belongsToWhatIsHeld(window, asking) {
+    window.parent?.removeChildWindow(window)
     window.orderOut(nil)
+    window.alphaValue = 1
   }
 }
 
-/// Whoever is told each time the program has been through its events.
+@MainActor private func belongsToWhatIsHeld(_ window: NSWindow, _ asking: UInt) -> Bool {
+  guard let owner = window.parent, address(window) != asking else { return false }
+  return address(owner) != asking && !(window is NSSavePanel)
+}
+
+/// Whoever is told of each window of the program's that is brought up to date,
+/// which AppKit does with one before it comes on the screen. A page may have one
+/// opened again and again.
 @MainActor private var looking: (any NSObjectProtocol)?
+
+/// The window that asks, by its address, or 0.
+@MainActor private var asks: UInt = 0
+
+/// When the window that asks was last pressed for a menu, as events tell the time.
+@MainActor private var pressedAt: TimeInterval = 0
+
+/// The list or the menu that is open in the program. AppKit runs a loop of its
+/// own for one: it is no window that belongs to another, and no monitor hears
+/// what is pressed there.
+@MainActor private var menu: NSMenu?
+
+/// What was taken out of one that goes, for as long as it is open.
+@MainActor private var taken: [NSMenuItem] = []
+
+/// Whether a list is open that belongs to a page in `window`. WebKit says so to
+/// nobody, but lays a plain view into the web view that a list is opened from, for
+/// as long as it is open.
+@MainActor private func hasListOpen(_ window: NSWindow) -> Bool {
+  var views = [window.contentView].compactMap { $0 }
+  while let view = views.popLast() {
+    if view is WKWebView, view.subviews.contains(where: { type(of: $0) == NSView.self }) {
+      return true
+    }
+    views += view.subviews
+  }
+  return false
+}
+
+/// Whether the menu that begins now is the window's that asks: a list that is
+/// opened from its page alone, by whatever asks for one, or what a press for a
+/// menu there brings a moment later. A page's script needs no press for a list.
+/// Should WebKit lay no such view there one day, or always one, no list is taken
+/// for the asking window's: its own goes then too.
+///
+/// One limit: what comes in the second after a press for a menu on the asking
+/// window passes for that menu. A menu that a page had been pressed for before,
+/// and held back until then, stands over the asking window until its person
+/// presses beside it. So would a page's list, should WebKit lay no such view.
+@MainActor private func isOfWhatAsks() -> Bool {
+  let (its, others) = (NSApplication.shared.windows).reduce(into: (false, false)) { has, window in
+    guard hasListOpen(window) else { return }
+    if address(window) == asks { has.0 = true } else { has.1 = true }
+  }
+  let isPressed = ProcessInfo.processInfo.systemUptime - pressedAt < 1
+  pressedAt = 0
+  return !others && (its || isPressed)
+}
+
+/// Has a list or a menu go that opens while a window asks and is not that
+/// window's. The program's own menu says nothing of a page's, and has what copies
+/// and pastes.
+@MainActor private let hearsOfMenus: Void = {
+  let center = NotificationCenter.default
+  center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { told in
+    nonisolated(unsafe) let opened = told.object as? NSMenu
+    MainActor.assumeIsolated {
+      menu = opened
+      guard asks != 0, !isOfWhatAsks(), opened !== NSApplication.shared.mainMenu else { return }
+      // It cannot be closed before it is open. Empty, it shows nothing.
+      taken = opened?.items ?? []
+      opened?.removeAllItems()
+      DispatchQueue.main.async { opened?.cancelTrackingWithoutAnimation() }
+    }
+  }
+  center.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: nil) { told in
+    nonisolated(unsafe) let ended = told.object as? NSMenu
+    MainActor.assumeIsolated {
+      let items = taken
+      (menu, taken) = (nil, [])
+      // Whoever opened it is told first that nothing was chosen, and WebKit may
+      // have filled it anew by then.
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          if let ended, ended.items.isEmpty { items.forEach(ended.addItem) }
+        }
+      }
+    }
+  }
+}()
 
 /// Has every window of the program's but the one at the address `asking` take no
 /// pointer and no key and have none of its own, or none of them where that is 0.
@@ -52,18 +140,42 @@ private let pressed: NSEvent.EventTypeMask = [
 @_cdecl("prism_windows_hold")
 func windowsHold(_ asking: UInt) {
   MainActor.assumeIsolated {
+    _ = hearsOfMenus
     if let held = holding { NSEvent.removeMonitor(held) }
     holding = nil
     if let told = looking { NotificationCenter.default.removeObserver(told) }
     looking = nil
+    let isAnother = asks != asking
+    asks = asking
     guard asking != 0 else { return }
+    if isAnother {
+      pressedAt = 0
+      menu?.cancelTrackingWithoutAnimation()
+    }
     closeWhatIsHeld(asking)
     looking = NotificationCenter.default.addObserver(
-      forName: NSApplication.didUpdateNotification, object: nil, queue: nil
-    ) { _ in MainActor.assumeIsolated { closeWhatIsHeld(asking) } }
+      forName: NSWindow.didUpdateNotification, object: nil, queue: nil
+    ) {
+      let comes = $0.object as? NSWindow
+      MainActor.assumeIsolated {
+        guard let comes, belongsToWhatIsHeld(comes, asking) else { return }
+        // Nothing of it is seen, and it is closed once it is all there.
+        comes.alphaValue = 0
+        DispatchQueue.main.async {
+          MainActor.assumeIsolated { if asks == asking { closeWhatIsHeld(asking) } }
+        }
+      }
+    }
     holding = NSEvent.addLocalMonitorForEvents(matching: pressed) { event in
-      let number = event.windowNumber
-      return MainActor.assumeIsolated { isHeld(number, asking) } ? nil : event
+      let (number, at) = (event.windowNumber, event.timestamp)
+      let isForMenu =
+        event.type == .rightMouseDown
+        || event.type == .leftMouseDown && event.modifierFlags.contains(.control)
+      return MainActor.assumeIsolated {
+        guard !isHeld(number, asking) else { return true }
+        if isForMenu { pressedAt = at }
+        return false
+      } ? nil : event
     }
   }
 }

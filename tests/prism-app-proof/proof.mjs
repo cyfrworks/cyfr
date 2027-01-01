@@ -106,10 +106,14 @@ async function answers(label) {
   await hand("prism", "scrolls");
   await presses("button", label);
 }
-/** Chooses `line` of the menu that comes up at the name of the home at `host`, which is the one that is shown. */
-async function chooses(host, line) {
+/** Has the menu come up at the name of the home at `host`, which is the one that is shown. */
+async function menu(host) {
   await presses("button", `${host}, your CYFRs`);
   await sees("Add a CYFR…");
+}
+/** Chooses `line` of it. */
+async function chooses(host, line) {
+  await menu(host);
   await picture(`menu-of-${host}`);
   await presses("menu item", line);
 }
@@ -247,9 +251,12 @@ async function slice() {
   await answers("Allow once");
   await sees("You said: Hello there");
   await picture("the-run-goes-on");
+  // The application has the keyboard back as the card's window goes: what comes is before its person, and the title says of nothing that it is new.
+  const front = await text(ada("--pipe", "--wait", "xdotool", "getactivewindow", "getwindowname"));
+  assert.equal(front, "CYFR", "what its person reads counts as read");
   const asked = (await home.asked()).filter(({ host }) => host === "api.openai.com");
   assert.equal(asked.length, 1);
-  said("allowed once, the run goes on: the model was asked once, and its answer is in the thread");
+  said("allowed once, the run goes on: the model was asked once, and its answer is in the thread, where it counts as read");
 
   // ── another home, and what is of each ───────────────────────
   await types("entry", "Message", HELD);
@@ -272,9 +279,11 @@ async function slice() {
   await answers("Always allow");
   await until("the model holding its answer", async () => (await home.asked()).at(-1)?.held);
   await goes("work.test");
+  await menu("work.test");
   await home.release();
   await sees("Send a request");
   assert.match(await shows(), /Live · work\.test/);
+  assert.doesNotMatch(await shows(), /Add a CYFR…/, "the card waits for no menu, and comes in its place");
   await sees("https://home.test");
   await picture("a-card-of-the-other-home");
   await answers("Allow once");
@@ -282,7 +291,7 @@ async function slice() {
   await home.release();
   assert.deepEqual((await home.asked()).filter(({ host }) => host === "wttr.in").length, 1);
   assert.deepEqual(await work.asked(), [], "the other home asked nobody anything");
-  said("a card of the home that is not shown says whose it is, and its answer goes there");
+  said("a card of the home that is not shown comes in the place of the menu that is open, says whose it is, and its answer goes there");
   await goes("home.test");
   await sees("run-start came to");
   for (const [one, other] of [[home, "work.test"], [work, "home.test"]]) {

@@ -17,6 +17,8 @@ use tauri::{
     WindowEvent,
 };
 
+#[cfg(target_os = "linux")]
+use crate::popups;
 use crate::shell::held;
 use crate::{Shell, refuse};
 
@@ -187,10 +189,6 @@ pub fn make<R: Resource>(
     generation: u64,
     made: R,
 ) -> tauri::Result<()> {
-    // Whatever the host asks comes in the place of a menu that is open.
-    if label == SYSTEM {
-        crate::menu::at::closes(app);
-    }
     let document = document_of(label).unwrap_or_default();
     let mut window = WebviewWindowBuilder::new(app, label, WebviewUrl::App(document.into()))
         .title(TITLE)
@@ -281,8 +279,7 @@ pub fn make<R: Resource>(
         _ => Ok(()),
     });
     if is_told.is_err() {
-        // WebView2 alone can refuse. None stays open whose engine does as a
-        // page says.
+        // None stays open whose engine does as a page says.
         let _ = window.destroy();
     } else if is_away {
         let _ = window.minimize();
@@ -400,6 +397,7 @@ fn covering(app: &AppHandle, window: &tauri::WebviewWindow) -> tauri::Result<()>
             Some(false.to_value())
         });
     }
+    popups::keeps_closed(&window);
     Ok(())
 }
 
@@ -452,7 +450,8 @@ pub(crate) fn front(app: &AppHandle, press: Option<String>) {
 /// window is modal to the program: GTK ends the program where a window is
 /// disabled while its page has one open to choose a day in. On macOS the
 /// framework disables a window by a sheet, which lies over the system window
-/// too and takes its presses, so every window but the system's is held.
+/// too and takes its presses, so every window but the system's is held. What
+/// the application has open beside its window, a list or a menu, goes on each.
 pub fn arrange(app: &AppHandle) {
     let system = app.get_webview_window(SYSTEM);
     let main = app.get_webview_window(MAIN);
@@ -461,6 +460,7 @@ pub fn arrange(app: &AppHandle) {
     #[cfg(target_os = "linux")]
     if let Some(asking) = system.as_ref().and_then(|it| it.gtk_window().ok()) {
         use gtk::prelude::GtkWindowExt as _;
+        popups::close(&asking);
         asking.set_modal(true);
     }
     let Some(main) = main else {

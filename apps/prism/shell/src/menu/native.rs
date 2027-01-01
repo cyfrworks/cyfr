@@ -66,6 +66,3 @@ pub(super) fn line(app: &AppHandle, id: &str) -> Option<Choice> {
     let nth: usize = id.strip_prefix(LINE)?.parse().ok()?;
     held(&app.state::<Waiting>().choices).get(nth).cloned()
 }
-
-/// The system takes it away by itself, as another window has the keyboard.
-pub(crate) fn closes(_: &AppHandle) {}

@@ -86,28 +86,12 @@ fn shows(app: &AppHandle, offers: Vec<Offer>) -> Option<()> {
     let place = gdk::Rectangle::new(left, above, 0, 0);
     let corner = gdk::Gravity::NorthWest;
     let over = window.window()?;
-    takes_down();
+    if let Some((before, is_over)) = OPEN.take() {
+        is_over.set(true);
+        before.popdown();
+    }
     windows::has_menu(true);
     menu.popup_at_rect(&over, &place, corner, corner, None);
     OPEN.set(Some((menu, is_over)));
     Some(())
-}
-
-/// Takes the menu down that is open, where one is, and says nothing of it.
-fn takes_down() -> bool {
-    let Some((menu, is_over)) = OPEN.take() else {
-        return false;
-    };
-    is_over.set(true);
-    windows::has_menu(false);
-    menu.popdown();
-    true
-}
-
-/// Something of the host's own comes: the menu goes, and nothing is chosen of
-/// it.
-pub(crate) fn closes(app: &AppHandle) {
-    if takes_down() {
-        chose(app, None);
-    }
 }
