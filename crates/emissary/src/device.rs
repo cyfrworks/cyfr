@@ -399,6 +399,7 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                 | FromDevice::LetInAnswer(_)
                 | FromDevice::Proof(_)
                 | FromDevice::Tunnel(_)
+                | FromDevice::HasWays(_)
                 | FromDevice::Capabilities(_) => return Err(Some(Close::Unproven)),
             }
         }
@@ -417,10 +418,7 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
         let let_in = match self.devices().answer(asking, &answer).await {
             Ok(Greeted::LetIn(let_in)) => *let_in,
             Ok(Greeted::Waits(mut waits)) => {
-                let tracked = self.at.tracked.as_ref();
-                if let Some(Err(why)) = tracked.map(|tracked| tracked.waits(&waits)) {
-                    return Err(self.refuses(&why).await);
-                }
+                self.takes_a_place(&waits).await?;
                 self.waits(&mut waits).await?
             }
             Err(why) => return Err(self.refuses(&why).await),
@@ -443,6 +441,16 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
         self.says(&admitted).await.map_err(|_| None)
     }
 
+    /// Has a device that waits by the link take a place among its person's, or
+    /// another once they refused it, where there is one.
+    async fn takes_a_place(&mut self, waits: &Waits) -> Result<(), Over> {
+        let tracked = self.at.tracked.as_ref();
+        match tracked.map(|tracked| tracked.waits(waits)) {
+            Some(Err(why)) => Err(self.refuses(&why).await),
+            Some(Ok(())) | None => Ok(()),
+        }
+    }
+
     /// Waits until the person of a device that waits has let it in there, which
     /// is told why it is not. The device asks what they sign and says what they
     /// signed, and nothing else meanwhile. After a while it says hello again: what
@@ -460,6 +468,7 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                 Ok(Settled::LetIn(let_in)) => return Ok(*let_in),
                 Ok(Settled::Waits) => {}
                 Ok(Settled::Refused) => {
+                    self.takes_a_place(waits).await?;
                     let told = FromHome::Waits(waits.message.clone());
                     self.says(&told).await.map_err(|_| None)?;
                 }
@@ -652,6 +661,10 @@ impl<W: AsyncWrite + Unpin> Channel<W> {
                             if self.says(&FromHome::Listed(is_its)).await.is_err() {
                                 return None;
                             }
+                            continue;
+                        }
+                        Some(FromDevice::HasWays(at)) => {
+                            devices.has_ways(&caller, at);
                             continue;
                         }
                         // What it can do is its own to say, and asks nothing.

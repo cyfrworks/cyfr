@@ -205,7 +205,19 @@ async function slice() {
   assert.deepEqual((await home.asked()).filter(({ host }) => host === "wttr.in").length, 1);
   assert.deepEqual(await work.asked(), [], "the other home asked nobody anything");
   said("a card of the home that is not shown comes in the place of the menu that is open, says whose it is, is counted in the window's title while it is set aside, and its answer goes there");
-  await app.goes("home.test");
+  if (desk.notices) {
+    // What its Aqua answered there is told by the desktop, and of no home but that.
+    const its = async () => (await desk.notices.told()).gives.filter(({ title }) => title === "home.test");
+    const [notice] = await until("a notice of the answer", async () => ((all) => all.length > 0 && all)(await its()));
+    assert.deepEqual([notice.text, (await desk.notices.told()).icon], [SAYS.answered, 1]);
+    await desk.notices.presses(notice);
+    await desk.sees(SAYS.live("home.test"));
+    await until("nothing new any more", async () => (await desk.notices.told()).icon === 0);
+    const { takes } = await desk.notices.told();
+    assert.deepEqual([(await its()).length, takes.filter((it) => it === notice.number).length], [1, 1]);
+    await desk.picture("come-by-a-notice");
+    said("the desktop tells of a new message at that home, and not what it says; a press on that leads to it, and once it is seen nothing is new");
+  } else await app.goes("home.test");
   await desk.sees("run-start came to");
   for (const [one, other] of [[home, "work.test"], [work, "home.test"]]) {
     const folder = await one.folder();

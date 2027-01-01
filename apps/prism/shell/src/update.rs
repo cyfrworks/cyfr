@@ -209,8 +209,7 @@ async fn become_it(app: &AppHandle, version: &Version) -> Result<bool, NotUpdate
 /// Mac comes here: on Windows the installer does it, and on Linux its person.
 ///
 /// It comes before them, who have just asked for it. The framework's own way to
-/// start again has it begin behind whatever else is open, and one that began so
-/// macOS hands no press in its windows, until its person looks for it in the Dock.
+/// start again has it begin behind whatever else is open.
 pub(crate) fn begins() {
     let own = std::env::current_exe().unwrap_or_default();
     // It is the bundle that the system opens, and this lies in its

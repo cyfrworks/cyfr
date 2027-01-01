@@ -117,27 +117,25 @@ fn moved(machine: Machine, state: &str, on: &str) -> String {
 /// A row of `table` as a restore leaves it, or none where it leaves none.
 fn after(table: &str, mut row: Row) -> Option<Row> {
     match table {
-        "sanctum_people" | "sanctum_athanors" | "sanctum_shared_threads" => {
+        "sanctum_people" => {
             raised(&mut row, "security_rev");
+            // No device of theirs is let in until their account was read again.
+            set(&mut row, "unread", "1");
         }
+        "sanctum_athanors" | "sanctum_shared_threads" => raised(&mut row, "security_rev"),
         "sanctum_door" if row["kind"] == "invitation" => return None,
         "sanctum_answers" | "sanctum_ways" => return None,
         "sanctum_sessions" => set(&mut row, "ended", "1"),
         "sanctum_devices" => {
-            // One that was let in or waited then is let back in with a passkey,
-            // and one that was let in waits for that.
-            if row["state"] != "removed" {
-                let suspended = if row["state"] == "admitted" { "1" } else { "0" };
-                set(&mut row, "suspended", suspended);
-                set(&mut row, "put_out", "1");
+            // One that was let in waits to be let back in, and one that only
+            // waited waits on.
+            if row["state"] == "admitted" {
+                set(&mut row, "suspended", "1");
                 let now = arca::testkit::clock().now().0;
                 set(&mut row, "at", &now.to_string());
+                set(&mut row, "state", "removed");
+                set(&mut row, "certificate", "NULL");
             }
-            // It is let in by nothing until its person's account was read again.
-            let unread = row["put_out"].clone();
-            set(&mut row, "unread", &unread);
-            set(&mut row, "state", "removed");
-            set(&mut row, "certificate", "NULL");
         }
         "sanctum_standings" => {
             raised(&mut row, "security_rev");
@@ -872,16 +870,17 @@ async fn an_administrator_with_nothing_suspended_is_shown_who_else_is_let_in() {
 
     by_hand(
         &folder.0,
-        "INSERT INTO sanctum_people SELECT 'usr_01a09fee-045b-770b-b745-a62792bb8798', \
-         'per_else', 0, 'admitted', 1, '{}', 0, 0, 0, NULL; \
-         INSERT INTO sanctum_athanors SELECT 'ath_01a09fee-045b-770b-b745-a62792bb8798', \
-         'usr_01a09fee-045b-770b-b745-a62792bb8798', 'Athanor', 'live', 1, NULL; \
-         INSERT INTO sanctum_people SELECT 'usr_01a09fee-045b-770b-b745-a62792bb8799', \
-         'per_nameless', 0, 'admitted', 1, '{}', 0, 0, 0, NULL; \
-         INSERT INTO sanctum_athanors SELECT 'ath_01a09fee-045b-770b-b745-a62792bb8799', \
-         'usr_01a09fee-045b-770b-b745-a62792bb8799', 'Athanor', 'live', 1, NULL; \
-         INSERT INTO sanctum_names \
-         VALUES ('usr_01a09fee-045b-770b-b745-a62792bb8798', 'mira', 1, 1)",
+        "INSERT INTO sanctum_people (person_id, account, administrator, state, security_rev,
+                account_log, read_at, paused)
+            VALUES ('usr_01a09fee-045b-770b-b745-a62792bb8798', 'per_else', 0, 'admitted', 1,
+                    '{}', 0, 0),
+                   ('usr_01a09fee-045b-770b-b745-a62792bb8799', 'per_nameless', 0, 'admitted', 1,
+                    '{}', 0, 0);
+         INSERT INTO sanctum_athanors (athanor_id, person_id, name, state, security_rev)
+            SELECT 'ath' || substr(person_id, 4), person_id, 'Athanor', 'live', 1
+            FROM sanctum_people WHERE account IN ('per_else', 'per_nameless');
+         INSERT INTO sanctum_names
+            VALUES ('usr_01a09fee-045b-770b-b745-a62792bb8798', 'mira', 1, 1)",
     );
     declare(&folder.0, declared());
     let restored = restores(&folder.0, declared()).await;

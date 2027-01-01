@@ -8,7 +8,7 @@ use arca::Lane;
 use prima::device::came::{Came, READS};
 use prima::device::hello;
 use prima::device::proof::{Binding, Challenge, Proof};
-use prima::device::whose::{self, HomeKey, MOST_MS, NotIts, Question, Statement};
+use prima::device::whose::{self, HomeKey, MOST_MS, NONCE_BYTES, NotIts, Question, Statement};
 use prima::device::wire::{Admission, Hello, Holder};
 use prima::device::{Id, Signer as _};
 use prima::digest::Digest;
@@ -62,10 +62,9 @@ pub async fn has_device(
             certificate: None,
             signer: None,
             state,
-            put_out: false,
             suspended: false,
-            unread: false,
             at: now,
+            here_at: now,
             ended_by: None,
         })?;
         if let Some(connection) = connection.filter(|_| state == DeviceState::Admitted) {
@@ -100,6 +99,11 @@ fn lasting() -> ed25519_dalek::SigningKey {
 /// The public half of it.
 pub fn home_key() -> HomeKey {
     HomeKey::of(lasting().verifying_key().to_bytes())
+}
+
+/// A question's nonce, drawn as a device draws it.
+pub fn nonce() -> [u8; NONCE_BYTES] {
+    crate::entropy::bytes().unwrap()
 }
 
 /// Whether `answer` is a test's home's to `question` at `now`, as a device that

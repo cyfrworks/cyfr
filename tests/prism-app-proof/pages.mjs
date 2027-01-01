@@ -39,6 +39,9 @@ export const SAYS = {
   notDone: "That was not done",
   // What a home says that did not do in time what was asked of it.
   tooSlow: "That took too long.",
+  // Notices, which say no more than this.
+  ready: "CYFR has something to tell you.",
+  answered: "New message.",
   // An update.
   update: "Update to CYFR ",
   notTaken: "The download wasn’t CYFR’s: it was not signed as this version. Nothing was changed.",
@@ -123,9 +126,9 @@ export function pages(desk) {
     },
 
     looksAtSettings: () => presses("Settings"),
-    /** Fills in the form for the credential `name`, and sends it. */
-    async asksToStore(name, secret) {
-      await presses("Add a credential");
+    /** Fills in the form for the credential `name`, and sends it. What leads there is called `by`. */
+    async asksToStore(name, secret, by = "Add a credential") {
+      await presses(by);
       await desk.types("entry", "Name", name);
       await desk.types("password text", "Secret", secret);
       await desk.types("entry", "Hosts it may be sent to", "api.openai.com");

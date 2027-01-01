@@ -57,8 +57,10 @@ const STAY_MS: u64 = 30_000;
 /// are, and any one peer, whether or not it has.
 const MAX_JOINING_SOCKETS: usize = 8;
 const MAX_JOINING_SOCKETS_EACH: usize = 2;
-/// The most devices of one person that wait for them at once through the link.
-/// They take none of the strangers' places.
+/// The most new devices of one person that wait for them at once through the
+/// link. They take none of the strangers' places. One that is out has a place of
+/// its own, which no other fills, so it is always told why it is out: there are as
+/// many of those as its person sent away.
 const MAX_WAITING_EACH: usize = 4;
 /// The most a joining peer asks in a minute.
 const MAX_JOINING_ASKS: u32 = 30;
@@ -158,9 +160,13 @@ enum Seat {
     Own,
     /// It was opened on the little a joining peer reaches.
     Stranger,
-    /// So was it, and the device that said hello over it waits for this person,
-    /// whose account it has shown.
-    Waits(PersonId),
+    /// So was it, and this device, which said hello over it, waits for this person,
+    /// whose account it has shown: one that is new, or one that is out.
+    Waits {
+        of: PersonId,
+        device: Digest,
+        is_out: bool,
+    },
 }
 
 /// One socket a peer holds.
@@ -216,21 +222,18 @@ impl State {
         self.joining.remove(&peer);
     }
 
-    /// Ends each socket of `peer` that was not opened as a joining peer's.
-    fn narrows(&mut self, peer: PeerKey) {
-        let Some(held) = self.sockets.get_mut(&peer) else {
-            return;
-        };
-        held.retain(|held| {
-            let stays = held.seat != Seat::Own;
-            if !stays {
-                held.over.cancel();
-            }
-            stays
+    /// Ends each socket that `is_over`, by the peer that holds it.
+    fn ends(&mut self, is_over: impl Fn(PeerKey, &Held) -> bool) {
+        self.sockets.retain(|peer, held| {
+            held.retain(|held| {
+                let ends = is_over(*peer, held);
+                if ends {
+                    held.over.cancel();
+                }
+                !ends
+            });
+            !held.is_empty()
         });
-        if held.is_empty() {
-            self.sockets.remove(&peer);
-        }
     }
 
     /// Whether `peer` is let in as joining at `now`: one that is joining
@@ -268,17 +271,17 @@ impl State {
         !self.expected.is_empty()
     }
 
-    /// How many sockets have this seat.
-    fn seated_as(&self, seat: Seat) -> usize {
+    /// How many sockets have a seat that `is_one`.
+    fn seated_as(&self, is_one: impl Fn(Seat) -> bool) -> usize {
         let held = self.sockets.values().flatten();
-        held.filter(|held| held.seat == seat).count()
+        held.filter(|held| is_one(held.seat)).count()
     }
 
     /// Whether a device waits for its person on a socket of `peer`'s.
     fn waits(&self, peer: &PeerKey) -> bool {
         let held = self.sockets.get(peer).into_iter().flatten();
         held.map(|held| held.seat)
-            .any(|seat| matches!(seat, Seat::Waits(_)))
+            .any(|seat| matches!(seat, Seat::Waits { .. }))
     }
 }
 
@@ -744,7 +747,7 @@ impl Link {
             if own >= MAX_JOINING_SOCKETS_EACH {
                 return Err(ASKING_TOO_OFTEN);
             }
-            if state.seated_as(Seat::Stranger) >= MAX_JOINING_SOCKETS {
+            if state.seated_as(|seat| seat == Seat::Stranger) >= MAX_JOINING_SOCKETS {
                 return Err(JOINING_FULL);
             }
         }
@@ -784,7 +787,9 @@ impl Link {
             for (peer, reach) in &reaches {
                 match reach {
                     Reach::Refused => state.lets_go(*peer),
-                    Reach::Joining => state.narrows(*peer),
+                    Reach::Joining => {
+                        state.ends(|by, held| by == *peer && held.seat == Seat::Own);
+                    }
                     Reach::Standing(_) => {
                         state.joining.remove(peer);
                     }
@@ -814,7 +819,7 @@ pub enum Knock {
 
 /// How many of the computers that are let in have the home's new link, get it
 /// when they next come by another address of the home's, and need it by hand.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Moved {
     pub told: usize,
     pub later: usize,
@@ -862,8 +867,8 @@ impl Link {
     }
 
     /// Tells the home's devices that its tunnel is about to be at `address`, before
-    /// the one there is ends, and says how many heard it. None where there is no
-    /// link yet, or none leads there.
+    /// the one there is ends, and says how many say that they have that
+    /// (`Devices::has_ways`). None where there is no link yet, or none leads there.
     pub async fn moves(&self, address: &str) -> Result<Option<Moved>, Refusal> {
         let core = self.core.clone();
         let address = address.to_owned();
@@ -874,27 +879,32 @@ impl Link {
             };
             core.link.state().moves_to = Some(link);
             let told = core.told_in(tx)?;
-            let (rows, mut moved) = (core.rows(tx), Moved::default());
+            let (rows, mut let_in) = (core.rows(tx), Vec::new());
             for person in everyone(&rows)?.iter().filter(|person| person.admitted) {
-                for device in rows.devices_of(person.id)? {
-                    let of = match device.state {
-                        DeviceState::Admitted if core.connections.has(&device.kid) => {
-                            &mut moved.told
-                        }
-                        DeviceState::Admitted if !told.addresses.is_empty() => &mut moved.later,
-                        DeviceState::Admitted => &mut moved.by_hand,
-                        DeviceState::Waiting | DeviceState::Removed => continue,
-                    };
-                    *of += 1;
-                }
+                let devices = rows.devices_of(person.id)?.into_iter();
+                let devices = devices.filter(|device| device.state == DeviceState::Admitted);
+                let_in.extend(devices.map(|device| device.kid));
             }
-            Ok::<_, Refusal>(Some(moved))
+            Ok::<_, Refusal>(Some((told, let_in)))
         });
         let moved = moved.await;
         if moved.is_err() {
             self.state().moves_to = None;
         }
-        moved
+        let Some((ways, let_in)) = moved? else {
+            return Ok(None);
+        };
+        let told = self.core.connections.have_ways(&let_in, ways.at).await;
+        let others = let_in.len() - told;
+        let (later, by_hand) = match ways.addresses.is_empty() {
+            true => (0, others),
+            false => (others, 0),
+        };
+        Ok(Some(Moved {
+            told,
+            later,
+            by_hand,
+        }))
     }
 }
 
@@ -1066,23 +1076,40 @@ impl Tracked {
 
     /// The device that said hello over this socket waits for its person: it
     /// gives back the places it had among strangers, and has one of that
-    /// person's own, if there is one free.
+    /// person's own, if there is one free or it is out. It waits in one place, on
+    /// the socket it opened last: every other it waited on, by whichever
+    /// installation, ends. That may be this one, where its account took longer to
+    /// be read.
     pub fn waits(&self, waits: &Waits) -> Result<(), Refusal> {
         let mut state = self.link.state();
         let held = state.sockets.get(&self.peer).into_iter().flatten();
         let held = held.filter(|held| held.id == self.id);
+        let (of, device, is_out) = (waits.person, waits.kid, waits.is_out);
+        let seat = Seat::Waits { of, device, is_out };
         // One whose peer stands waits on a socket of its own.
-        if !held
+        if held
             .map(|held| held.seat)
-            .any(|seat| seat == Seat::Stranger)
+            .all(|had| had == Seat::Own || had == seat)
         {
             return Ok(());
         }
-        let seat = Seat::Waits(waits.person);
-        if state.seated_as(seat) >= MAX_WAITING_EACH {
+        let others = state.seated_as(|seat| match seat {
+            Seat::Waits {
+                of: whose,
+                device: other,
+                is_out: false,
+            } => whose == of && other != device,
+            _ => false,
+        });
+        if !is_out && others >= MAX_WAITING_EACH {
             return Err(WAITING_FULL);
         }
         self.seats(&mut state, seat);
+        let is_its =
+            |held: &Held| matches!(held.seat, Seat::Waits { device: its, .. } if its == device);
+        let held = state.sockets.values().flatten();
+        let last = held.filter(|held| is_its(held)).map(|held| held.id).max();
+        state.ends(|_, held| is_its(held) && Some(held.id) != last);
         Ok(())
     }
 

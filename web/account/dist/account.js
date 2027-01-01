@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
-// Built from web/account/src by web/account/build.mjs: 3c16f48c7403ece8
+// Built from web/account/src by web/account/build.mjs: 2708e13abf559539
 (() => {
   var __defProp = Object.defineProperty;
   var __export = (target, all) => {
@@ -9,7 +9,7 @@
   };
 
   // build_mark.js
-  var BUILD = "3c16f48c7403ece8";
+  var BUILD = "2708e13abf559539";
   var isOfThisBuild = (doc) => doc.querySelector('meta[name="build"]')?.content === BUILD;
   function showChanged(doc, reload) {
     const made = (tag, props) => Object.assign(doc.createElement(tag), props);
@@ -1103,6 +1103,10 @@
     return date.toLocaleString(locale, seconds ? { ...FORM, second: "2-digit" } : FORM);
   }
 
+  // browser_asks.js
+  var ASKS = "If you have the app, let your browser open it. On Linux it may ask about \u201Cxdg-open\u201D instead of CYFR.";
+  var ASKS_WITH_SIGNED = `${ASKS} If the app is not on this computer, press Cancel.`;
+
   // view.js
   var WORDS = {
     unreachable: "CYFR could not be reached. Check your connection and try again.",
@@ -1375,7 +1379,7 @@
     const back = $(doc, "return");
     back.addEventListener("click", () => env2.navigate(link2));
     back.hidden = false;
-    $(doc, "opens").hidden = section !== "signed";
+    say(doc, "opens", section === "signed" ? ASKS_WITH_SIGNED : "");
     only(doc, section);
     back.focus();
   }
@@ -1775,9 +1779,12 @@
   });
 
   // pages/let_in.js
-  var BY_LINK = /^http:\/\/h-[a-z0-9]+\.localhost(?::\d+)?$/;
+  var BY_LINK = /^http:\/\/h-[a-z2-7]{22}([a-z2-7]{4})\.localhost(?::\d+)?$/;
   var letInLink = (signed3) => `run.cyfr.app:/account/let-in?answer=${fragment(signed3)}`;
-  var calledHome = (audience) => BY_LINK.test(audience) ? "A CYFR that you reach by its private link" : audience;
+  var calledHome = (audience) => {
+    const [, end] = BY_LINK.exec(audience) ?? [];
+    return end ? `Private link \u2026${end}` : audience;
+  };
   async function letsIn(doc, env2, request) {
     endsInTime(request.expires_at, env2.now());
     const none = noneLink({ attempt: request.challenge });

@@ -131,6 +131,7 @@ impl App {
         }
         let (account, now) = (log.account(), self.now());
         let link = link_of(id, &account, &entry);
+        assert!(self.homes.awaits(&link, now));
         let mut acts = self.homes.returned(&link, now);
         let read = |log: &FakeLog| Directory::Answered {
             log: log.values(),
@@ -856,6 +857,29 @@ fn another_account_starts_with_no_homes_and_the_first_finds_its_own_again() {
     app.is_there_again();
 }
 
+/// Whoever presses a link before they are signed in finds it as they are, in
+/// the field that it goes into, and the page that asks them to sign in says
+/// that it waits: also where the link is what started the app.
+#[test]
+fn a_link_that_is_pressed_first_stands_there_once_its_person_is_signed_in() {
+    for starts in [false, true] {
+        let mut app = App::signed_out();
+        if starts {
+            let now = app.now();
+            let acts = app.homes.begin(Ok(Kept::default()), Some(LINK), now);
+            app.done(acts);
+        } else {
+            app.comes_back(LINK);
+        }
+        assert_eq!(app.shown["page"]["step"], "start");
+        assert_eq!(app.shown["page"]["offered"], true);
+        app.signs_in("start", &mut FakeLog::new(1), "alice");
+        assert_eq!(app.shown["page"]["page"], "homes");
+        assert_eq!(app.shown["page"]["offered"], LINK);
+        assert!(app.leads.is_none(), "and nobody followed it");
+    }
+}
+
 /// A sign-in that this app did not ask for changes nothing, and its person is
 /// told of it: somebody else's link may have had them sign it.
 #[test]
@@ -868,6 +892,7 @@ fn a_sign_in_that_nobody_here_asked_for_is_dropped_and_told() {
     let unasked = json!({"page": "notice", "notice": "unasked", "accounts": "account.example"});
     let mut app = App::asks_to_add(Lets::In);
     let (before, now) = (app.homes.sign_in.account().cloned(), app.now());
+    assert!(!app.homes.awaits(&link, now), "anybody may have written it");
     let acts = app.homes.returned(&link, now);
     app.done(acts);
     assert_eq!(app.shown["page"], unasked);

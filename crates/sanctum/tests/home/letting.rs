@@ -151,8 +151,37 @@ async fn an_answer_lets_in_that_device_once_and_while_it_lasts() {
     }
 }
 
+/// What was signed before its person sent a device away lets it in no more: they
+/// refused it, or whoever administers the home kept them out and let them in
+/// again. What they sign after that does.
+#[tokio::test]
+async fn what_was_signed_before_a_device_was_sent_away_is_good_no_more() {
+    let home = home_of_both();
+    let me = home.alice().await;
+    let bob = bob_and_device();
+    let him = home.bob_comes(&me).await;
+    let over = Some("let_in_over".to_owned());
+    let mut waits = home.waits(&bob).await;
+    let signed = bob.passkey_answers(&home.asked(&waits).await);
+    answer(home.refuses_device(&him, &bob).await);
+    for _ in 0..2 {
+        assert_eq!(home.refused(&waits, signed.clone()).await, over);
+    }
+    let told = home.sanctum.devices().settled(&mut waits).await;
+    assert!(matches!(told, Ok(Settled::Refused)));
+
+    // Asked anew it is another question: he lets it back in.
+    let signed = bob.passkey_answers(&home.asked(&waits).await);
+    super::door::keeps_out(&home, &me, &bob).await;
+    super::door::lets_back(&home, &me, &bob).await;
+    assert_eq!(home.refused(&waits, signed).await, over);
+    home.confirms(&waits, &bob).await.unwrap();
+    home.came_in(&mut waits).await;
+}
+
 /// What was signed is good where the device asked it, and its key has to be on the
-/// account still as the answer comes.
+/// account still as the answer comes. One whose key is not asks nothing any more,
+/// so it waits on no longer than it may.
 #[tokio::test]
 async fn an_answer_is_good_at_the_address_it_names_and_for_a_key_that_is_listed() {
     let home = home();
@@ -171,6 +200,10 @@ async fn an_answer_is_good_at_the_address_it_names_and_for_a_key_that_is_listed(
     home.directory.serve(&alice.identifier, without);
     let refused = home.refused(&here, answer).await;
     assert_eq!(refused.as_deref(), Some("signature_refused"));
+    testing::follow_all(&home.sanctum).await;
+    let asks = home.sanctum.devices().asked(&here).await;
+    let why = asks.map(drop).unwrap_err();
+    assert_eq!(why.reason.as_str(), "device_not_let_in");
 }
 
 /// Whoever is signed in elsewhere is told that a device was let in, which it was
@@ -188,20 +221,27 @@ async fn a_persons_other_places_are_told_of_a_device_that_was_let_in() {
     let [told] = &home.news(&me).await[..] else {
         panic!("she is told of it")
     };
-    assert_eq!(told.title, "A computer was let in with your passkey");
+    assert_eq!(
+        told.title,
+        "Another device, not this one, was let in with your passkey"
+    );
     assert_eq!(told.verdicts, [Verdict::Dismiss]);
-    assert_eq!(told.device, Some(alice.device_kid().to_string()));
+    // It names the device as she knows it, which is what she may remove.
+    let named = |card: &Card| card.device.clone().map(|it| (it.key, it.name));
+    let its = Some((alice.device_kid().to_string(), PHONE.to_owned()));
+    assert_eq!(named(told), its);
     let facts: Vec<_> = told
         .facts
         .iter()
         .map(|it| (&*it.label, &*it.value))
         .collect();
-    let (code, at) = (shown_code(&alice.device_kid()), prima::words::time(at));
+    // When it was is a time, which each place says by its own clock.
+    assert_eq!(told.asked_at, Some(at));
+    let code = shown_code(&alice.device_kid());
     let says = "Remove it here, and take the passkey that was used off your account.";
     let expected = [
         ("Code", &*code),
         ("Calls itself", PHONE),
-        ("At", &*at),
         ("Was it not you?", says),
     ];
     assert_eq!(facts, expected);
@@ -221,24 +261,100 @@ async fn a_persons_other_places_are_told_of_a_device_that_was_let_in() {
     };
     assert_ne!(anew.card, told.card);
 
-    // One that comes after it is told of it, and it of that one. What she puts
-    // away is away for all of them, and the rest ends after a month.
-    let other = home.adds_device(alice, "alice-recovery");
-    let other = home.lets_in_as(&other, "another").await;
+    // One that comes after it is told of it, in the same moment too, and it of
+    // that one: else whoever lost a device to somebody would hear nothing of it
+    // on the next. It ends after a month.
+    let account = home.adds_device(alice, "alice-recovery");
+    let other = home.lets_in_as(&account, "another").await;
+    let in_its = home.unlocks(&other, &account).await.caller;
     let of = async |caller: &Caller| {
         let told = home.news(caller).await.into_iter();
         told.map(|card| card.card).collect::<Vec<_>>()
     };
-    assert_eq!(of(&other).await, [anew.card]);
     let [its] = of(&device).await[..] else {
         panic!("it is told of the other one")
     };
+    for its in [&other, &in_its] {
+        assert_eq!(of(its).await, [anew.card]);
+    }
     assert_eq!(of(&me).await, [anew.card, its]);
-    answer(home.says(&me, anew.card, "dismiss").await);
-    assert_eq!((of(&me).await, of(&other).await), (vec![its], vec![]));
     home.clock.advance_ms(30 * 24 * 60 * 60 * 1_000);
     let me = home.alice().await;
     assert_eq!(home.news(&me).await, []);
+}
+
+/// Whoever has her passkey signs in beside the computer that they let in, before
+/// it or after, and puts away what tells of it: there it is away, and everywhere
+/// else she is told of it still, until she puts it away there or removes that
+/// computer.
+#[tokio::test]
+async fn what_tells_of_a_device_is_put_away_by_each_place_for_itself() {
+    let home = home();
+    let (laptop, thiefs) = (alice(), home.alice().await);
+    let here = home.lets_in_as(&laptop, "laptop").await;
+    answer(
+        home.says(&thiefs, home.news(&thiefs).await[0].card, "dismiss")
+            .await,
+    );
+    let stolen = home.adds_device(alice(), "alice-recovery");
+    let there = home.lets_in_as(&stolen, "the thief's").await;
+    let [told] = &home.news(&here).await[..] else {
+        panic!("she is told of it")
+    };
+    let mut open = home.cards_after(&here, Some(0)).await;
+    while let Some(Some(_)) = ready(open.next()) {
+        tokio::task::yield_now().await;
+    }
+
+    let after = home.alice().await;
+    for place in [&thiefs, &after] {
+        let is_told = async || {
+            let all = home.news(place).await;
+            all.iter().any(|it| it.card == told.card)
+        };
+        assert!(is_told().await);
+        answer(home.says(place, told.card, "dismiss").await);
+        assert!(!is_told().await);
+        let again = json!({ "card": told.card, "revision": 0, "verdict": "dismiss" });
+        let (class, reason, _) = why(home.settle(place, raw(again)).await);
+        assert_eq!((class, &*reason), (Class::Conflict, "card_settled"));
+    }
+    // Where it stands open it stands as it did, and is answered as it was shown.
+    tokio::task::yield_now().await;
+    let Some(Some(event)) = ready(open.next()) else {
+        panic!("the change has its place there")
+    };
+    assert_eq!(
+        (event.data.state, event.data.revision),
+        (CardState::Open, 0)
+    );
+    assert_eq!(home.news(&here).await[0].card, told.card);
+
+    let (new, hers) = (
+        home.adds_device(alice(), "alice-recovery"),
+        home.alice().await,
+    );
+    let new = home.lets_in_as(&new, "new laptop").await;
+    for (place, has) in [(&here, 2), (&new, 2), (&hers, 3), (&there, 2)] {
+        let all = home.news(place).await;
+        assert_eq!(all.len(), has, "{all:?}");
+    }
+    let in_session = home.unlocks(&here, &laptop).await.caller;
+    answer(home.says(&in_session, told.card, "dismiss").await);
+    for (place, is_told) in [
+        (&here, false),
+        (&in_session, false),
+        (&new, true),
+        (&hers, true),
+    ] {
+        let all = home.news(place).await;
+        assert_eq!(all.iter().any(|it| it.card == told.card), is_told);
+    }
+    home.removes_device(&here, &stolen).await;
+    for place in [&here, &new, &hers] {
+        let all = home.news(place).await;
+        assert!(all.iter().all(|it| it.card != told.card));
+    }
 }
 
 /// It is written down as what its person did, by a name of its own, since nobody

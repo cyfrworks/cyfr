@@ -31,11 +31,12 @@ type Handler interface {
 	// Listed is told that a listing reached the program.
 	Listed() error
 	// Called shows the holder the call `ask` of a tool with its arguments,
-	// one object, as the wire's `ask` (Shown), and answers "": the server
+	// one object, as the wire's `ask` (Shown), and answers "", `use` being the
+	// harness's own id of it, "" where it names none: the server
 	// holds the call until Answer, one made while the program waits for its
 	// next work until that work's holder answers it. A call that cannot be shown is answered
 	// the sentence it returns, as an error the program's model reads.
-	Called(ask, name string, arguments json.RawMessage) (refusal string, err error)
+	Called(ask, use, name string, arguments json.RawMessage) (refusal string, err error)
 }
 
 // Server is a driver's end of the socket, its space's one listener, from
@@ -113,7 +114,7 @@ func (s *Server) request(h Handler, conn net.Conn, r Request) error {
 	}
 	ask := brainwire.NewUUID()
 	s.held[ask] = conn
-	refusal, err := h.Called(ask, r.Name, arguments)
+	refusal, err := h.Called(ask, r.Use, r.Name, arguments)
 	if refusal != "" {
 		delete(s.held, ask)
 		_ = reply(conn, Result{Text: refusal, IsError: true})

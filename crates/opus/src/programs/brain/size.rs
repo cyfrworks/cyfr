@@ -38,14 +38,11 @@ impl BrainSaid {
             Self::Asks(question) => text(&question.question) + question.asks.held_bytes(),
             Self::Unasked(question) => text(question),
             Self::Used(used) => text(&used.of) + list(&used.models, |it| text(&it.model)),
-            Self::Rests { answered, from, .. } => {
-                let from = from.as_ref().map(|(name, wrote)| text(name) + text(wrote));
-                texts(answered) + from.unwrap_or_default()
-            }
+            Self::Rests { answered, .. } => texts(answered),
             Self::Failed { says, .. } => text(says),
             Self::NotTaken { post, why } => text(post) + text(&why.says),
             Self::Background(on) => texts(on),
-            Self::Woke => 0,
+            Self::Woke | Self::Written => 0,
             Self::Over(over) => text(&over.reason),
         }
     }

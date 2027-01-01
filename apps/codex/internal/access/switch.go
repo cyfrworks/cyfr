@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/cyfr/codex/internal/link"
 )
 
 // AccountsUnchanged closes the list of what changes with the address.
@@ -123,6 +125,12 @@ func (st envState) describe(h Head) Words {
 	w := Describe(h, privateAddress(h.Port))
 	if h.Browser == BrowserDomain && st.env != nil {
 		w = w.on(st.env.values())
+	}
+	if h.Link() && st.env != nil {
+		// What is no relay is not said: it may be a key on the wrong line.
+		if relay, ok := link.ParseRelay(strings.TrimSpace(st.env.values()[link.RelayVar])); ok {
+			w.Relay = relay.Name()
+		}
 	}
 	return w
 }

@@ -164,7 +164,7 @@ const (
 
 // Called pairs a call with its item and shows it, or keeps it until its
 // item comes.
-func (d *driver) Called(ask, name string, arguments json.RawMessage) (string, error) {
+func (d *driver) Called(ask, _, name string, arguments json.RawMessage) (string, error) {
 	if !d.running() {
 		return "CYFR runs no call before its session has started.", nil
 	}

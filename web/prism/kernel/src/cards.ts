@@ -160,7 +160,8 @@ export class SystemLayer {
     if (this.#asked.card !== card) return;
     if ("refusal" in outcome) return this.#asked.says(outcome.refusal.message);
     this.#asked.says("");
-    if (this.#waiting.get(card.card) === card) this.#waiting.delete(card.card);
+    // It may have come again meanwhile as it was: another place put it away.
+    if (this.#waiting.get(card.card)?.revision === card.revision) this.#waiting.delete(card.card);
     this.#draw();
   }
 }

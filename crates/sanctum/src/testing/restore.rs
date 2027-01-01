@@ -61,6 +61,7 @@ fn new_person(at: u8, account: &str, log: String) -> PersonRow {
         read_at: 0,
         paused: crate::rows::Paused::No,
         closed_after: None,
+        unread: false,
     }
 }
 
@@ -150,6 +151,7 @@ fn new_card(at: u8, athanor: AthanorId, state: CardState) -> CardRow {
         seq: 0,
         asked_of: None,
         kept_from: None,
+        put_away: Vec::new(),
         answered_on: None,
     }
 }
@@ -452,10 +454,9 @@ fn things(
             certificate: admitted.then(|| "a certificate".to_owned()),
             signer: admitted.then(|| digest("an account's key")),
             state,
-            put_out: at == 4,
             suspended: at == 4,
-            unread: false,
             at: 2,
+            here_at: 2,
             ended_by: None,
         })?;
     }

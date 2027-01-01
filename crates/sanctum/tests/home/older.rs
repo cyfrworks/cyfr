@@ -342,3 +342,67 @@ async fn a_home_from_when_each_version_was_allowed_for_itself_asks_again() {
     assert_eq!(told, ["left-a withdrawn 2 10", "left-b withdrawn 2 11"]);
     assert_eq!(named(&folder, "last", "sanctum_card_places"), ["11"]);
 }
+
+/// A device that ended with a key was said to have ended by whose that was. It
+/// says now that a key is gone, and no more, and the home reads it.
+#[tokio::test]
+async fn a_device_that_ended_with_a_key_says_no_more_whose_it_was() {
+    let (folder, clock) = (Folder::new(), clock());
+    opens(&folder, &clock, before(23, &[])).await;
+    by_hand(
+        &folder.0,
+        "INSERT INTO sanctum_people (person_id, account, administrator, state, security_rev,
+                account_log, read_at, paused)
+            VALUES ('usr', 'did', 1, 'admitted', 1, '', 0, 0);
+         INSERT INTO sanctum_devices (device_kid, person_id, name, state, at, ended_by)
+            VALUES ('a', 'usr', 'A', 'removed', 1, '{\"key\":\"Laptop\"}'),
+                   ('b', 'usr', 'B', 'removed', 1, '{\"key\":null}'),
+                   ('c', 'usr', 'C', 'removed', 1,
+                    '{\"person\":{\"kind\":\"device\",\"name\":\"key\"}}');",
+    );
+    opens(&folder, &clock, sanctum::DOMAIN).await;
+    let ended = named(&folder, "device_kid || ' ' || ended_by", "sanctum_devices");
+    let person = "c {\"person\":{\"kind\":\"device\",\"name\":\"key\"}}";
+    assert_eq!(ended, ["a \"key\"", "b \"key\"", person]);
+}
+
+/// A device said that its person's account was not read since a restore. The
+/// account says it now, for every device of theirs.
+#[tokio::test]
+async fn an_account_that_a_device_said_was_not_read_says_so_itself() {
+    let (folder, clock) = (Folder::new(), clock());
+    opens(&folder, &clock, before(24, &[])).await;
+    by_hand(
+        &folder.0,
+        "INSERT INTO sanctum_people (person_id, account, administrator, state, security_rev,
+                account_log, read_at, paused)
+            VALUES ('a', 'hers', 1, 'admitted', 1, '', 0, 0),
+                   ('b', 'his', 0, 'admitted', 1, '', 0, 0),
+                   ('c', 'theirs', 0, 'admitted', 1, '', 0, 0);
+         INSERT INTO sanctum_devices (device_kid, person_id, name, state, at, unread)
+            VALUES ('1', 'a', 'A', 'removed', 1, 1), ('2', 'a', 'B', 'waiting', 1, 0),
+                   ('3', 'b', 'C', 'admitted', 1, 0);",
+    );
+    opens(&folder, &clock, sanctum::DOMAIN).await;
+    let people = named(&folder, "person_id || ' ' || unread", "sanctum_people");
+    assert_eq!(people, ["a 1", "b 0", "c 0"]);
+}
+
+/// A device that was there before the home kept when each was here was last here,
+/// as far as the home knows, as it came to stand as it does.
+#[tokio::test]
+async fn a_device_of_an_older_home_was_last_here_as_it_was_let_in() {
+    let (folder, clock) = (Folder::new(), clock());
+    opens(&folder, &clock, before(25, &[])).await;
+    by_hand(
+        &folder.0,
+        "INSERT INTO sanctum_people (person_id, account, administrator, state, security_rev,
+                account_log, read_at, paused)
+            VALUES ('usr', 'did', 1, 'admitted', 1, '', 0, 0);
+         INSERT INTO sanctum_devices (device_kid, person_id, name, state, at)
+            VALUES ('a', 'usr', 'A', 'admitted', 7);",
+    );
+    opens(&folder, &clock, sanctum::DOMAIN).await;
+    let here = named(&folder, "device_kid || ' ' || here_at", "sanctum_devices");
+    assert_eq!(here, ["a 7"]);
+}

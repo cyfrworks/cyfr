@@ -131,7 +131,7 @@ func TestACommandLineIsRefusedBeforeTheFolderIsLookedFor(t *testing.T) {
 		{[]string{"access", "browser", "tls"}, `cyfr access browser takes none, tailnet, domain or proxy; "tls" is none of them`},
 		{[]string{"access", "browser", "domain", "--domain", "cyfr.example.com", "--new-node"}, "`--new-node` is for joining a tailnet, and this command chooses `domain`"},
 		{[]string{"access", "browser", "domain", "--tailscale-auth-key-file", "key"}, "`--tailscale-auth-key-file` is for joining a tailnet, and this command chooses `domain`"},
-		{[]string{"access", "link", "sideways"}, `cyfr access link takes on, off, show, rotate or expect; "sideways" is none of them`},
+		{[]string{"access", "link", "sideways"}, `cyfr access link takes on, off, show, rotate, relay or expect; "sideways" is none of them`},
 		{[]string{"restore", "one", "two"}, "accepts at most 1 arg(s), received 2"},
 	}, refusedLines...) {
 		err := runCommandLine(t, c.args...)
@@ -143,9 +143,9 @@ func TestACommandLineIsRefusedBeforeTheFolderIsLookedFor(t *testing.T) {
 	// answers with these words alone.
 	for _, c := range []refusedLine{
 		{[]string{"access", "browser"}, "cyfr access browser takes none, tailnet, domain or proxy"},
-		{[]string{"access", "link"}, "cyfr access link takes on, off, show, rotate or expect"},
+		{[]string{"access", "link"}, "cyfr access link takes on, off, show, rotate, relay or expect"},
 		{[]string{"access", "browser", "none", "tailnet"}, `cyfr access browser takes none, tailnet, domain or proxy; "none tailnet" is more than one word`},
-		{[]string{"access", "link", "show", "rotate"}, `cyfr access link takes on, off, show, rotate or expect; "show rotate" is more than one word`},
+		{[]string{"access", "link", "show", "rotate"}, `cyfr access link takes on, off, show, rotate, relay or expect; "show rotate" is more than one word`},
 	} {
 		if err := runCommandLine(t, c.args...); err == nil || err.Error() != c.want {
 			t.Errorf("%s answered %v, want %q", strings.Join(c.args, " "), err, c.want)

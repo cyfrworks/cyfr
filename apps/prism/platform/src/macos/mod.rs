@@ -19,6 +19,7 @@ mod clipboard;
 mod enclave;
 mod hold;
 mod later;
+pub mod notices;
 mod presence;
 mod presses;
 mod prompt;

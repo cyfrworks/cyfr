@@ -202,6 +202,30 @@ func TestSetupLinkMakesOneOfAStoppedCYFR(t *testing.T) {
 	}
 }
 
+// With the private link on, the link made is said for the CYFR app first, by
+// that link and as the key it is; where the link is not ready yet it says what
+// makes one.
+func TestSetupLinkIsSaidForTheAppToo(t *testing.T) {
+	for name, ready := range map[string]bool{"ready": true, "not ready": false} {
+		t.Run(name, func(t *testing.T) {
+			s := setupLinkScenario(t, "running")
+			s.edit(".env", scenarioEnv+"CYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\n")
+			l := serverLink(t)
+			want := strings.Replace(strings.TrimPrefix(appSetup(l, madeToken), "\n"), "set up its first person", "administer this CYFR", 1)
+			if ready {
+				s.answer("rpc.out", linkText(l))
+			} else {
+				s.answer("rpc.out", linkMarker+"\n")
+				want = "CYFR's private link is not ready yet (the link service has not given the server its link), so there is no setup link for the CYFR app. `cyfr setup-link` makes one once `cyfr access link show` prints the link.\n\nOr, in a browser:\n"
+			}
+			var out bytes.Buffer
+			if err := runSetupLink(t.Context(), true, &out); err != nil || !strings.HasSuffix(out.String(), "Starting CYFR...\n"+want+madeLink) {
+				t.Errorf("cyfr setup-link answered %v and printed\n%s\nwant it to end\n%s", err, out.String(), want+madeLink)
+			}
+		})
+	}
+}
+
 // A CYFR that is stopped already is left so, its link made for once it runs.
 func TestSetupLinkLeavesAStoppedCYFRStopped(t *testing.T) {
 	s := setupLinkScenario(t, "exited")

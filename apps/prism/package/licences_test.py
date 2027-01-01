@@ -59,6 +59,11 @@ class Held(Case):
         self.refuses("GNU's", MIT, "GNU GENERAL PUBLIC LICENSE\n Version 3\n", is_read=False)
 
 
+class Once(Case):
+    def test_a_crate_that_the_app_and_rust_s_library_both_have_is_one(self):
+        self.assertEqual([one["who"] for one in licences.once(self.takes(MIT), self.takes(MIT))], ["one 1.0"])
+
+
 class Library(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

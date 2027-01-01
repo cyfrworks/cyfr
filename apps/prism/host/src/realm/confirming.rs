@@ -17,10 +17,10 @@
 use prima::identity::grammar::Home;
 use prima::identity::sign_in::{LIFETIME_MS, PasskeyAnswer, Request, fragment};
 
-use super::{Act, Homes};
-use crate::links::AttemptId;
+use super::{Act, Enrolled, Homes};
+use crate::links::{AttemptId, Return};
 use crate::outside::{Now, Steady};
-use crate::system::page::Passkey;
+use crate::system::page::{Note, Passkey};
 use crate::wire::Text;
 
 /// Where the account's pages take what a home has a person sign.
@@ -34,6 +34,20 @@ pub(super) struct Confirming {
     request: Request,
     /// By this device's own clock, whatever the home's says.
     until: Steady,
+}
+
+impl Enrolled {
+    /// Where its person is told that it is: as a browser has it, but while it
+    /// waits for their passkey as they sign for it, by the way that is in use. The
+    /// account's page says that one, and they compare the two.
+    pub(super) fn is_told_at(&self) -> Home {
+        if !matches!(self.note, Some(Note::Waits { .. })) {
+            return self.routes.shown().clone();
+        }
+        // A page that is open already goes by what it was opened with.
+        let asked = self.confirms.as_ref().map(|it| it.request.audience.clone());
+        asked.unwrap_or_else(|| self.routes.by().home())
+    }
 }
 
 impl Homes {
@@ -58,6 +72,16 @@ impl Homes {
             until: now.steady + LIFETIME_MS,
         });
         self.passkey_came_to(home, Some(Passkey::Opened {}), now, acts);
+    }
+
+    /// Whether `back` is the return of a request that is waited for here.
+    pub(super) fn awaits_confirmed(&self, back: &Return) -> bool {
+        let mut open = self.homes.iter().filter_map(|it| it.confirms.as_ref());
+        open.any(|it| match back {
+            Return::LetIn(answer) => answer.is_to(&it.request),
+            Return::None { attempt } => attempt.is(&it.request.challenge),
+            Return::Done { .. } | Return::Grant { .. } => false,
+        })
     }
 
     /// The home whose request this is, which is waited for no more.

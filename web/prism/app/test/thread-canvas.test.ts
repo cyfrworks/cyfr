@@ -111,7 +111,7 @@ test("the canvas has the whole of the room while its messages are hidden, and th
   const panes = made.classed("panes")[0] as Page;
   const bar = made.classed("cv-bar")[0] as Page;
   const toggle = made.button("Hide messages");
-  const news = () => [toggle.getAttribute("data-news"), toggle.getAttribute("aria-description")];
+  const news = () => [toggle.getAttribute("data-news"), toggle.described];
   const tells = (data: Json, seq: number) => kernel.says(THREAD, data, seq);
   tells({ message: { id: "m1", at: 1, author: { aqua: OTHER_PERSON }, body: "Read while in sight." } }, 1);
   assert.equal(toggle.parentElement, made.classed("pane-tools")[0]);

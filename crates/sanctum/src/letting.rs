@@ -13,23 +13,24 @@
 //! channel and no right that the Gate would find. Nobody else can use the answer,
 //! since it is heard from that key alone.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use arca::Lane;
+use arca::{Lane, WriteTx};
 use prima::device::shown_code;
 use prima::digest::Digest;
 use prima::identity::sign_in::{LIFETIME_MS, PasskeyAnswer, Purpose, Request};
 use prima::op::CameTo;
 use prima::{Actor, CardId, Class, PersonId, Reason, Refusal};
 
+use crate::Core;
 use crate::cards::FactKind;
 use crate::deck::{self, ShownFact};
-use crate::devices::{Devices, NOT_LET_IN, UNREAD_SINCE, Waits, admit, key_of};
+use crate::devices::{Devices, NOT_LET_IN, Waits, admit, key_of};
 use crate::entropy;
 use crate::people::{Signed, held_of, make_athanor, signed_by};
 use crate::rates::{Counted, Kind, Tried};
-use crate::rows::{AthanorRow, DecisionRow, DeviceRow, DeviceState, Kept, Through};
-use crate::tables::RowsMut;
+use crate::rows::{AthanorRow, DecisionRow, DeviceRow, DeviceState, Kept, PersonRow, Through};
+use crate::tables::{Rows, RowsMut};
 
 /// What its person is told a let-in is, in the list of what was done as them: no
 /// operation is called so, since nobody calls it.
@@ -37,7 +38,7 @@ pub(crate) const LET_IN: (&str, &str) = ("device.let_in", "Let this device in");
 
 /// Who raises what a person is told of a device of theirs.
 const TELLS: &str = "device";
-const TITLE: &str = "A computer was let in with your passkey";
+const TITLE: &str = "Another device, not this one, was let in with your passkey";
 /// How long that waits to be read, for whoever is signed in nowhere else.
 const TOLD_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 
@@ -72,6 +73,10 @@ impl Letting {
         its.map(|(_, request)| request.clone())
     }
 
+    fn forgets(&self, kid: &Digest) {
+        self.held().retain(|(of, _)| of != kid);
+    }
+
     /// Whether `request` is the one the device `kid` still has, which it has no
     /// more from then on.
     fn takes(&self, kid: &Digest, request: &Request) -> bool {
@@ -82,15 +87,29 @@ impl Letting {
     }
 }
 
+/// The device `kid` of `of`'s with its person, who is let in and whose account, as
+/// the home read it last, has its key still.
+fn still_theirs(
+    rows: &Rows<'_, '_>,
+    of: PersonId,
+    kid: &Digest,
+) -> Result<(PersonRow, DeviceRow), Refusal> {
+    let person = rows.person(of)?.filter(|person| person.admitted);
+    let person = person.ok_or(NOT_LET_IN)?;
+    let device = rows.device(kid)?.filter(|row| row.person == of);
+    let device = device.ok_or(NOT_LET_IN)?;
+    key_of(&held_of(&person)?, kid).ok_or(NOT_LET_IN)?;
+    Ok((person, device))
+}
+
 impl Devices {
     /// What the person of a device that waits signs to let it in there.
     pub async fn asked(&self, waits: &Waits) -> Result<Request, Refusal> {
         self.counts(waits.kid)?;
         let (core, kid, of) = (self.core.clone(), waits.kid, waits.person);
         let found = self.core.store.read(move |tx| {
-            let rows = core.rows(tx);
-            let device = rows.device(&kid)?.filter(|row| row.person == of);
-            device.ok_or(NOT_LET_IN)
+            let (_, device) = still_theirs(&core.rows(tx), of, &kid)?;
+            Ok::<_, Refusal>(device.is_out())
         });
         let now = self.core.store.now().0;
         let request = Request {
@@ -100,7 +119,7 @@ impl Devices {
             return_to: None,
             purpose: Purpose::LetIn {
                 kid,
-                removed: found.await?.is_out(),
+                removed: found.await?,
             },
         };
         self.core.letting.asks(kid, request.clone(), now);
@@ -126,15 +145,12 @@ impl Devices {
         let (held, home, drawn) = (core.clone(), home.clone(), entropy::bytes()?);
         let let_in = core.store.write(Lane::Normal, move |tx| {
             let (rows, now) = (held.rows_mut(tx), tx.now().0);
-            let person = rows.person(of)?.filter(|person| person.admitted);
-            let person = person.ok_or(NOT_LET_IN)?;
-            let device = rows.device(&kid)?.filter(|row| row.person == of);
-            let mut device = device.ok_or(NOT_LET_IN)?;
-            if device.unread {
-                return Err(UNREAD_SINCE);
-            }
-            key_of(&held_of(&person)?, &kid).ok_or(NOT_LET_IN)?;
-            if !held.letting.takes(&kid, &request) {
+            let (person, mut device) = still_theirs(&rows, of, &kid)?;
+            // It was asked as the device stood then. What lets in a new one says
+            // nothing of one that its person sent away since.
+            let removed = device.is_out();
+            let stands = request.purpose == Purpose::LetIn { kid, removed };
+            if !stands || !held.letting.takes(&kid, &request) {
                 return Err(ASKED_ANEW);
             }
             if device.state == DeviceState::Admitted {
@@ -206,7 +222,6 @@ fn tells(
     let facts = vec![
         fact("Code", shown_code(&device.kid), false),
         fact("Calls itself", device.name.clone(), true),
-        fact("At", prima::words::time(now), false),
         fact(
             "Was it not you?",
             "Remove it here, and take the passkey that was used off your account.".to_owned(),
@@ -218,6 +233,13 @@ fn tells(
     card.kept_from = Some(Through::Device(device.kid));
     card.deadline = Some(now + TOLD_MS);
     Ok(deck::raise(rows, &mut card)?)
+}
+
+/// Once `tx` has committed, what the device `kid` asked before is good no more: it
+/// ended, and its person was sent the question while it had not.
+pub(crate) fn asks_no_more(core: &Arc<Core>, tx: &WriteTx<'_>, kid: Digest) {
+    let held = core.clone();
+    tx.after_commit(move || held.letting.forgets(&kid));
 }
 
 /// What is still told of the device `kid` is over: it is let in anew, or no more.

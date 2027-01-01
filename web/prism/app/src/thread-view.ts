@@ -13,7 +13,7 @@ import { LIGHTS, type Spoken } from "./canvas/landmarks.ts";
 import { canvasPort } from "./canvas/port.ts";
 import { Tiles, tileView } from "./tiles.ts";
 import { words } from "./catalog.ts";
-import { type Child, type View, button, copyButton, el, floating, focuses, icon, isCovered, shut, sure, uncovered } from "./dom.ts";
+import { type Child, type View, button, copyButton, el, floating, focuses, icon, isCovered, sayings, shut, sure, uncovered } from "./dom.ts";
 import { aquaFace, peek } from "../../shared/src/aqua.ts";
 import { bubbles, symbol } from "./icons.ts";
 import { apart, givenAt, quoted } from "../../shared/src/names.ts";
@@ -85,6 +85,15 @@ interface Shown extends View {
   dated(): void;
   /** Shows the pictures of it that were sent from here: it is known by now that they were. */
   sent?(): void;
+}
+/** One file of a message's, as it is drawn. */
+interface DrawnFile {
+  element: HTMLElement;
+  /** Shows a picture that was sent from here: it is known by now that it was. */
+  sent(): void;
+  /** Its line goes: how far down its text its person was is kept, and had again once it stands in another. */
+  keepsPlace(): void;
+  takesPlace(): void;
 }
 /** When a message was said, as the home has it: its day, and the way to show that with its time or its time alone. */
 interface Dated {
@@ -233,6 +242,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   messagesTab.replaceChildren(aquaFace(), "Messages");
   const boardTab = button("On the canvas", () => shows("board"));
   const tabs = el("div", { class: "tabs", role: "group", "aria-label": "What is shown", hidden: "" }, messagesTab, boardTab);
+  /** What is said at a way to the messages or to the canvas of what goes on there out of sight. */
+  const unseen = sayings();
   const panes = el("div", { class: "panes", "data-shows": "talk" }, talk, board);
   /** The way to a canvas that nothing lies on, and away from it again: once something does, the canvas is there by itself. */
   const wayIn = button("Canvas", () => (isOpen ? (folds(), focuses(wayIn)) : unfolds("hand")), { class: "canvas-way", title: "Open this thread's canvas", "aria-pressed": "false", hidden: "" });
@@ -323,12 +334,44 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   /** Where the thread stood when that was last looked at. */
   let top = 0;
   function toEnd(): void {
+    reads = undefined;
     said.scrollTop = said.scrollHeight;
     [follows, top] = [true, said.scrollTop];
   }
+  /** Where its person reads, as lines went that they had before them: the first that was in view, how far below the edge it stood, and the `last` of the thread. They are had there again, and stay there until somebody moves the thread or all of it is before them. */
+  let reads: { place: number; below: number; last: number } | undefined;
+  /** Lines go, and the same may be drawn anew: all of them do where the thread is read from its start. */
+  function keepsPlace(): void {
+    for (const file of filed.values()) file.keepsPlace();
+    // While the thread comes in again more lines go, as what an Aqua said is signed: where they read is known by then.
+    if (follows || reads || said.clientHeight === 0) return;
+    const last = [...shown.keys()].at(-1) ?? 0;
+    const edge = said.getBoundingClientRect().top;
+    for (const [place, { element }] of shown) {
+      const { top: from, bottom } = element.getBoundingClientRect();
+      if (bottom > edge) return void (reads = { place, below: from - edge, last });
+    }
+  }
+  /** Has them at that line again as soon as it is there. Where it is gone, or ends before what they read of it, what stands in its place is at the edge. Once the thread is as long as it was and they are at its end, they follow it. */
+  function takesPlace(): void {
+    if (!reads || said.clientHeight === 0) return;
+    const { place, below: stood, last } = reads;
+    const [at, line] = [...shown].find(([one]) => one >= place) ?? [];
+    if (line) {
+      const { top: from, height } = line.element.getBoundingClientRect();
+      const isThere = at === place && height + stood > 0;
+      said.scrollTop += from - said.getBoundingClientRect().top - (isThere ? stood : Math.max(stood, 0));
+    }
+    top = said.scrollTop;
+    if (([...shown.keys()].at(-1) ?? 0) >= last && isAtEnd()) [reads, follows] = [undefined, true];
+  }
   /** Looks where they are. Away from the end they follow it only where the thread itself put them, and a line has grown since: from any other place somebody went there. Where the messages are not shown they are where they were. */
   function looksWhere(): void {
-    if (said.clientHeight > 0) [follows, top] = [isAtEnd() || (follows && Math.abs(said.scrollTop - top) <= 1), said.scrollTop];
+    if (said.clientHeight === 0) return;
+    // Nobody moved it since: the lines that are there may not be all yet.
+    if (reads && Math.abs(said.scrollTop - top) <= 1) return;
+    reads = undefined;
+    [follows, top] = [isAtEnd() || (follows && Math.abs(said.scrollTop - top) <= 1), said.scrollTop];
   }
   function scrolled(): void {
     looksWhere();
@@ -337,7 +380,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   }
   /** Hears of each line, and of the thread itself, that it has another size, before that is on the screen. */
   const sizes = new ResizeObserver(() => {
-    if (follows) toEnd();
+    if (follows) return toEnd();
+    takesPlace();
+    // A window that holds all of it now has nothing that moves, and nobody else would say so.
+    if (follows) scrolled();
   });
   sizes.observe(said);
 
@@ -347,14 +393,14 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const below = button("New ↓", toEnd, { class: "said-below", "aria-label": "New messages further down", hidden: "" });
   function tellBelow(): void {
     const last = thread.state.items.at(-1)?.place ?? 0;
-    if (isAtEnd()) ended = last;
+    if (!reads && isAtEnd()) ended = last;
     below.hidden = last <= ended;
   }
 
   /** Tells how far its person has seen it: to its end, where that is in their view and they are at this window. */
   function sees(): void {
     if (over || isAway() || isCovered(said) || Date.now() < seesFrom || thread.last === 0 || document.visibilityState === "hidden" || !document.hasFocus()) return;
-    if (isAtEnd()) kept.sees?.(thread.last);
+    if (!reads && isAtEnd()) kept.sees?.(thread.last);
   }
 
   /** Says at the way back to the messages what goes on there while they are out of sight. */
@@ -367,8 +413,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     for (const way of [toggle, messagesTab]) {
       if (news) way.setAttribute("data-news", news);
       else way.removeAttribute("data-news");
-      if (news) way.setAttribute("aria-description", NEWS[news](answered()));
-      else way.removeAttribute("aria-description");
+      unseen.of(way, news && NEWS[news](answered()));
     }
     toggle.setAttribute("title", news ? NEWS[news](answered()) : (toggle.textContent ?? ""));
   }
@@ -607,8 +652,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   function news(some: boolean): void {
     if (some) boardTab.setAttribute("data-news", "new");
     else boardTab.removeAttribute("data-news");
-    if (some) boardTab.setAttribute("aria-description", "Something new is on the canvas");
-    else boardTab.removeAttribute("aria-description");
+    unseen.of(boardTab, some && "Something new is on the canvas");
   }
 
   /** The pointer that was held down in the messages is let go, wherever that was: a release outside this page is told by nothing but the next move without a button. */
@@ -709,6 +753,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     }
     // They may have gone somewhere since the page was last told.
     looksWhere();
+    const stay = new Set(state.items);
+    if ([...shown.values()].some(({ item }) => !stay.has(item))) keepsPlace();
     const now = new Map(state.items.map((item) => [item.place, shown.get(item.place)?.item === item ? (shown.get(item.place) as Shown) : drawItem(item)]));
     const isNew = now.size !== shown.size || [...now].some(([place, held]) => shown.get(place) !== held);
     // What its person sent from here is shown to them as it comes, wherever they had scrolled to: what others say meanwhile leaves the view where it is.
@@ -739,6 +785,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
         if (element === next) next = next.nextElementSibling;
         else said.insertBefore(element, next);
       }
+      for (const file of filed.values()) file.takesPlace();
       canvas?.spoke();
     }
     showHistory(state);
@@ -775,6 +822,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     tellNews();
     // Read while it is at its end, a thread stays there, also as the turn notice takes up room. One that was scrolled back stays where it is.
     if (isSent || (follows && (isNew || noticeChanged))) toEnd();
+    else takesPlace();
     tellBelow();
     sees();
   }
@@ -815,7 +863,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const { id, mine, author, at, attachments = [] } = message;
     const cls = mine ? "mine" : author && "home" in author ? "home" : author && "person" in author ? "peer" : "theirs";
     const by = isShared(known) && !mine ? el("div", { class: "by" }) : undefined;
-    const files = attachments.map((file, nth) => drawFile(file, id, nth));
+    const files = attachments.map((file, nth) => fileOf(file, id, nth));
     const sent = () => files.forEach((file) => file.sent());
     const hasWords = messageSendHasWords(message.body);
     const what = hasWords ? (isMarkdown(message) ? drawn(message.body, ground.asks) : [message.body]) : [];
@@ -862,8 +910,18 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     };
   }
 
+  /** Each file of the thread, by what the home says of it: drawn once, for as long as the thread is open. */
+  const filed = new Map<string, DrawnFile>();
+  /** The file as it is drawn already, where it is: a line that is drawn anew, as where the home has the thread read from its start, has what its person opened of it, or asked to see and waits for. */
+  function fileOf(file: Attached, message: string, index: number): DrawnFile {
+    const which = JSON.stringify([message, index, file.name, file.media_type, file.size]);
+    const made = filed.get(which) ?? drawFile(file, message, index);
+    filed.set(which, made);
+    return made;
+  }
+
   /** One file of a message's: what it is, itself once its person asks to see it, and the way to save it. */
-  function drawFile(file: Attached, message: string, index: number): { element: HTMLElement; sent(): void } {
+  function drawFile(file: Attached, message: string, index: number): DrawnFile {
     const { name, media_type, size } = file;
     const element = el("figure", {});
     const save = button("Save", () => asked(() => kernel.download({ kind: "attachment", thread: known as string, message, index }), "That file could not be saved."));
@@ -887,7 +945,13 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       const text = textOf(whole);
       return text === undefined ? el("p", {}, "It is no text and no picture this page shows. Save it to open it elsewhere.") : el("pre", {}, text);
     };
-    const shows = (whole: Uint8Array<ArrayBuffer>) => element.replaceChildren(picture ? pictures.show(whole, picture, name, () => [asText(whole)]) : asText(whole), label);
+    /** How far down its text its person was. An element that is taken out of the page is at its first line again. */
+    let down = 0;
+    const text = () => element.querySelector("pre");
+    const shows = (whole: Uint8Array<ArrayBuffer>) => {
+      down = 0;
+      element.replaceChildren(picture ? pictures.show(whole, picture, name, () => [asText(whole)]) : asText(whole), label);
+    };
     label.append(show);
     element.append(label);
     // Whoever sent a picture from here sees it at once. What its person asked to be shown before that was known is shown, or on its way.
@@ -898,7 +962,15 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       shows(fromBase64(here));
     };
     sent();
-    return { element, sent };
+    return {
+      element,
+      sent,
+      keepsPlace: () => void (element.isConnected && (down = text()?.scrollTop ?? 0)),
+      takesPlace() {
+        const shown = element.isConnected && down > 0 && text();
+        if (shown) [shown.scrollTop, down] = [down, 0];
+      },
+    };
   }
 
   /** What `does` comes to, or nothing where it was refused, which is said. */
@@ -1044,6 +1116,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     ),
     tabs,
     panes,
+    unseen.element,
   );
   /** Says that nothing is sent until it is known who answers, and lets its person have that asked again where it could not be found out. */
   function wait(): void {
