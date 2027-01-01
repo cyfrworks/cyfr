@@ -10,7 +10,7 @@ import { Asking } from "./asking.ts";
 import { Assets } from "./assets.ts";
 import { Bar } from "./bar.ts";
 import { fromBase64Url } from "./bytes.ts";
-import { LONGEST, howEnded, lasts } from "./card.ts";
+import { LONGEST, lasts } from "./card.ts";
 import { SystemLayer } from "./cards.ts";
 import type { Guard } from "./guard.ts";
 import { Confirmations, type Door, type Handoff, type Link, type Store } from "./confirm.ts";
@@ -280,10 +280,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     isFilled: ({ card }) => confirmations.isFilled(card),
     own: ({ card }) => confirmations.holds(card),
     signed: ({ card }) => confirmations.settles(card),
-    over(card) {
-      const [title, sentence] = howEnded(card);
-      status.textContent = `${card.title}: ${title}.${sentence && ` ${sentence}`}`;
-    },
+    over: (line) => void (status.textContent = line),
     shown: () => void (fits(), signedIn.hidden || who()),
     later(count, until) {
       // What was set aside is counted in the bar, with when the first of it runs out, where one does: setting a card aside stops no deadline.
