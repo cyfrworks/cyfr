@@ -56,6 +56,7 @@ fn home_with_ways(folder: Option<Folder>) -> Home {
             browser: Address::parse(ORIGIN),
             network: Address::parse(NETWORK),
             app: Address::parse(DIRECTORY),
+            ..Opened::default()
         },
         ..parts
     })
@@ -238,6 +239,132 @@ async fn devices_are_told_the_ways_that_are_open_and_when_they_last_changed() {
     let ways = told(&again).await;
     assert_eq!((&ways.addresses[..], &ways.link), (&[][..], &None));
     assert!(ways.at > second.at);
+}
+
+/// The home of `folder`, whose listeners answer to `names`, and which is reached by
+/// its link where that is on. Nobody is let in before it is settled.
+fn unsettled(folder: Folder, names: &[&str], is_linked: bool) -> Home {
+    let directory = Directory::holding(&[&alice(), &bob_and_device()]);
+    home_of_parts(Some(folder), directory, |parts| Parts {
+        ways: Opened {
+            names: names.iter().map(|&name| name.to_owned()).collect(),
+            app: Address::parse(DIRECTORY).filter(|_| is_linked),
+            ..Opened::default()
+        },
+        ..parts
+    })
+}
+
+/// The same, once it is open.
+async fn opened_at(folder: Folder, names: &[&str], is_linked: bool) -> Home {
+    let home = unsettled(folder, names, is_linked);
+    home.sanctum.settle().await.unwrap();
+    home
+}
+
+/// Whether the session of `token` lets in whoever brings it `at` that address.
+async fn lets_in(home: &Home, token: &SessionToken, at: &str) -> bool {
+    let people = home.sanctum.people();
+    people.session(token, at, Ingress::Loopback).await.is_ok()
+}
+
+const HERE: &str = "http://localhost:4000";
+const BY_NUMBER: &str = "http://127.0.0.1:4000";
+const SHED: &str = "https://shed.example";
+
+/// Whoever turns an address off shuts out whoever signed in there, also once it is
+/// on again. What was signed in at an address that stays goes on, and so does what
+/// was at the home's own computer and every device.
+#[tokio::test]
+async fn a_sign_in_ends_with_its_address_and_does_not_come_back_with_it() {
+    let home = opened_at(Folder::new(), &["localhost", "home.example"], true).await;
+    let me = home.alice().await;
+    home.bob_comes(&me).await;
+    home.lets_device_in(&alice()).await;
+    let link = linked();
+    let signs_in = async |home: &Home, account: &Account, at: &str| {
+        let signed = testing::signs_in(&home.sanctum, account, at).await;
+        signed.unwrap().token
+    };
+    let hers = signs_in(&home, &alice(), ORIGIN).await;
+    let his = signs_in(&home, &bob_and_device(), ORIGIN).await;
+    let here = signs_in(&home, &alice(), HERE).await;
+    let by_number = signs_in(&home, &alice(), BY_NUMBER).await;
+    let by_link = signs_in(&home, &alice(), &link).await;
+    let at_all = async |home: &Home| {
+        [
+            lets_in(home, &hers, ORIGIN).await,
+            lets_in(home, &his, ORIGIN).await,
+            lets_in(home, &here, HERE).await,
+            lets_in(home, &by_number, BY_NUMBER).await,
+            lets_in(home, &by_link, &link).await,
+        ]
+    };
+    let mark = async |home: &Home| home.sanctum.store().mark().await.unwrap().authority_rev;
+    assert_eq!(at_all(&home).await, [true; 5]);
+
+    // It opens again at the address it had, as also after a change that came to
+    // nothing. No other listener and no other name beside it is a change of that.
+    let was = mark(&home).await;
+    let home = opened_at(
+        restore::closed(home).await,
+        &["home.example", "other.example"],
+        true,
+    )
+    .await;
+    assert_eq!((at_all(&home).await, mark(&home).await), ([true; 5], was));
+
+    // At another one, what was signed in at the first is over, and she sees it no more.
+    let home = opened_at(restore::closed(home).await, &["shed.example"], true).await;
+    let left = [false, false, true, true, true];
+    assert_eq!(at_all(&home).await, left);
+    assert!(mark(&home).await > was, "a file of before it is an old one");
+    let people = home.sanctum.people();
+    let me = people
+        .session(&here, HERE, Ingress::Loopback)
+        .await
+        .unwrap();
+    let listed = home.listed(&me.into()).await;
+    let places = listed["sessions"].as_array().unwrap().iter();
+    let mut places: Vec<_> = places.map(|it| text(&it["address"])).collect();
+    places.sort_unstable();
+    assert_eq!(places, [BY_NUMBER, link.as_str(), HERE]);
+    let devices = listed["devices"].as_array().unwrap();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0]["state"], "admitted");
+    let at_shed = signs_in(&home, &alice(), SHED).await;
+
+    // The first is back, and nobody with it. So is none that came between.
+    let home = opened_at(restore::closed(home).await, &["home.example"], false).await;
+    assert_eq!(at_all(&home).await, [false, false, true, true, false]);
+    let home = opened_at(
+        restore::closed(home).await,
+        &["home.example", "shed.example"],
+        true,
+    )
+    .await;
+    assert_eq!(at_all(&home).await, [false, false, true, true, false]);
+    assert!(!lets_in(&home, &at_shed, SHED).await);
+    // Whoever signs in there again is in.
+    let anew = signs_in(&home, &alice(), ORIGIN).await;
+    assert!(lets_in(&home, &anew, ORIGIN).await);
+}
+
+/// A sign-in whose time was over as its address went is over for good with it, also
+/// where the address comes back with a clock that is behind.
+#[tokio::test]
+async fn a_sign_in_that_had_run_out_ends_with_its_address_too() {
+    for names in [&[][..], &["home.example"]] {
+        let home = opened_at(Folder::new(), &["home.example"], false).await;
+        let (_, token) = home.signs_in(&alice()).await.unwrap();
+        let home = unsettled(restore::closed(home).await, names, false);
+        home.clock.advance_ms(15 * 24 * HOUR_MS);
+        home.sanctum.settle().await.unwrap();
+        assert!(!lets_in(&home, &token, ORIGIN).await);
+        // The next opening begins at the time at which the first one did.
+        let home = opened_at(restore::closed(home).await, &["home.example"], false).await;
+        assert_eq!(lets_in(&home, &token, ORIGIN).await, !names.is_empty());
+    }
 }
 
 /// A device that says by which installation it would come has that one and no
@@ -551,6 +678,7 @@ async fn devices_are_told_a_new_link_before_the_old_one_ends() {
                 browser: Address::parse(ORIGIN).filter(|_| has_address),
                 network: None,
                 app: Address::parse(DIRECTORY),
+                ..Opened::default()
             },
             ..parts
         });

@@ -40,7 +40,7 @@ var noAddress = []string{
 }
 
 var otherAddress = []string{
-	"Everyone who uses a browser at the old address signs in again at the new one, with the same passkey. Nothing changes at an address that CYFR keeps.",
+	"Everyone who uses a browser at the old address signs in again, with the same passkey. Their sign-ins there end for good once CYFR starts without that domain or Tailscale name. Nothing changes at an address that CYFR keeps.",
 	"Wherever you gave out the old address, change it: the redirect address of OAuth apps you registered, the address your webhook senders call, and MCP clients.",
 	"Every device that saved the old address needs the new one.",
 }

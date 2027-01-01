@@ -22,12 +22,16 @@
 #            tailnet and domain: the whole head is in .env and home.json, that
 #            head's proxy alone runs, forged forwarding and identity headers
 #            change no answer, a session opens its own address alone, and
-#            /sync takes its own origin alone. Before that, each .env `cyfr up`
+#            /sync takes its own origin alone. A sign-in goes on where CYFR starts
+#            again at its address, and is over once CYFR has started without it,
+#            also when it has the address again. Before that, each .env `cyfr up`
 #            has to refuse is refused, nothing started.
 #   interrupt
 #            `cyfr access` killed or failed in the middle of a switch, and
 #            recovered by the command its own sentence prints, to one head, a
-#            receipt and no journal; then the tailnet join's own instructions
+#            receipt and no journal: a sign-in at the address that went is over
+#            then, and goes on where the change was rolled back before CYFR had
+#            started without it. Then the tailnet join's own instructions are
 #            followed as printed. A docker of the run's own, first on PATH,
 #            pauses or fails the calls the case names, and runs every other.
 #   restore-identity
@@ -596,6 +600,49 @@ setup_person() {
   [ -n "$PERSON_ATHANOR" ] && [ "$PERSON_ATHANOR" != null ] || fail "setup returned no athanor (cookie redacted)"
   [ -n "$PERSON_COOKIE" ] && [ "$PERSON_COOKIE" != null ] || fail "setup returned no session cookie"
   ok "set up $PERSON_NAME ($PERSON_ATHANOR)"
+}
+
+# Signs the person in at http://<the domain> through Caddy: BROWSER_COOKIE is the
+# session's cookie there.
+domain_sign_in() {
+  local res
+  res="$(helper sign-in "$(python3 -I -c 'import json, sys; print(json.dumps({
+    "accounts_file": sys.argv[1], "name": sys.argv[2],
+    "origin": f"http://{sys.argv[3]}", "at": f"http://{sys.argv[4]}"
+  }))' "$ACCOUNTS_FILE" "$PERSON_NAME" "$(env_value CYFR_HOST)" "$(compose port caddy 80)")")" || fail "domain sign-in failed"
+  BROWSER_COOKIE="$(jget "$res" cookie)"
+  [ -n "$BROWSER_COOKIE" ] && [ "$BROWSER_COOKIE" != null ] || fail "domain sign-in gave no cookie"
+}
+
+# What a browser at the domain is answered, with the cookie `$1` where there is one.
+domain_answer() {
+  local host with=()
+  host="$(env_value CYFR_HOST)"
+  [ -z "${1:-}" ] || with=(--header "cookie: cyfr_session=$1")
+  fetched "$(from_network edge --method POST --host "$host" --header "origin: http://$host" --header 'content-type: application/json' "${with[@]}" --body '{}' "http://caddy:80/api/v2/call/athanor.get")"
+}
+
+# Holds the sign-in BROWSER_COOKIE at the domain to be there still, or to be over.
+domain_sign_in_is() {
+  local is="$1" when="$2" why
+  case "$is" in
+    there) why="$(cookie_holds "$(domain_answer)" "$(domain_answer "$BROWSER_COOKIE")" "$PERSON_ATHANOR")" || fail "$when: the sign-in at the domain is over: $why" ;;
+    over) why="$(anonymous_refused "$(domain_answer)" "$(domain_answer "$BROWSER_COOKIE")")" || fail "$when: the sign-in at the domain is there still: $why" ;;
+  esac
+  ok "$when: the sign-in at the domain is $is"
+}
+
+# The addresses the person is signed in at, as their session on this computer
+# lists them, each once, in order.
+signed_in_at() {
+  local port answer
+  port="$(env_value CYFR_PORT)"
+  answer="$(curl -fsS -m 10 -X POST -H "host: localhost:$port" -H "origin: http://localhost:$port" \
+    -H 'content-type: application/json' -H "cookie: cyfr_session=$PERSON_COOKIE" --data '{}' \
+    "http://$(published)/api/v2/call/session.list")" || fail "the session on this computer lists no sessions"
+  printf '%s' "$answer" | python3 -I -c '
+import json, sys
+print(" ".join(sorted({one["address"] for one in json.load(sys.stdin)["listed"]["sessions"]})))'
 }
 
 # ---------------------------------------------------------------------------
@@ -1367,7 +1414,7 @@ refused_before_start() {
 }
 
 modes_domain_checks() {
-  local front host unsigned signed plain forged why res port
+  local front host unsigned signed plain forged why port
   front="$(compose port caddy 80)"
   host="$(env_value CYFR_HOST)"
   port="$(env_value CYFR_PORT)"
@@ -1388,12 +1435,11 @@ modes_domain_checks() {
   forged="$(fetched "$(from_network edge --method POST --host "$host" --header "origin: http://$host" --header 'content-type: application/json' --body '{}' "${hargs[@]}" "http://caddy:80/api/v2/call/athanor.get")")"
   why="$(anonymous_refused "$plain" "$forged")" || fail "domain anonymous refusal: $why"
 
+  # Who signed in here before CYFR was without this address is not in any more.
+  [ -z "$BROWSER_COOKIE" ] || domain_sign_in_is over "the domain is back after CYFR started without it"
+
   # Sign in at http://proof-home.example through Caddy and verify cookie + localhost cookie isolation
-  res="$(helper sign-in "$(python3 -I -c 'import json, sys; print(json.dumps({
-    "accounts_file": sys.argv[1], "name": sys.argv[2],
-    "origin": f"http://{sys.argv[3]}", "at": f"http://{sys.argv[4]}"
-  }))' "$ACCOUNTS_FILE" "$PERSON_NAME" "$host" "$front")")" || fail "domain sign-in failed"
-  BROWSER_COOKIE="$(jget "$res" cookie)"
+  domain_sign_in
   unsigned="$plain"
   signed="$(fetched "$(from_network edge --method POST --host "$host" --header "origin: http://$host" --header 'content-type: application/json' --header "cookie: cyfr_session=$BROWSER_COOKIE" --body '{}' "http://caddy:80/api/v2/call/athanor.get")")"
   why="$(cookie_holds "$unsigned" "$signed" "$PERSON_ATHANOR")" || fail "domain cookie check: $why"
@@ -1419,8 +1465,25 @@ modes_domain_checks() {
     "cookie": sys.argv[5]
   }))' "$ACCOUNTS_FILE" "$PERSON_NAME" "$host" "$front" "$BROWSER_COOKIE")" >/dev/null || fail "domain origin/ws check failed"
   ok "domain: HSTS, forged-header refusal, session cookie isolation, Origin and /sync WebSocket hold"
+
+  # An address that stays keeps its sign-ins.
+  cli_ok down-at-domain down
+  cli_ok up-at-domain up
+  expect_head domain "$host"
+  domain_sign_in_is there "CYFR starts again at the domain"
+  expect_signed_in_at "http://$host" "http://localhost:$port"
 }
 
+# Fails unless the person is signed in at the addresses given and at no other.
+expect_signed_in_at() {
+  local is want
+  is="$(signed_in_at)"
+  want="$(printf '%s\n' "$@" | LC_ALL=C sort | paste -sd' ')"
+  [ "$is" = "$want" ] || fail "the person is listed as signed in at '$is', not '$want'"
+  ok "the person is signed in at $want"
+}
+
+TAILNET_COOKIE=""
 modes_tailnet_checks() {
   local name answer values hargs=() h plain forged why host code res
   name="$(env_value CYFR_HOST)"
@@ -1438,6 +1501,14 @@ modes_tailnet_checks() {
   forged="$(fetched "$(tailnet_fetch --method POST --header "origin: https://$name" --header 'content-type: application/json' --body '{}' "${hargs[@]}" "https://$name/api/v2/call/athanor.get")")"
   [ "$(hsts_of "$plain")" = "$HSTS" ] || fail "401 through Serve missing HSTS"
   why="$(anonymous_refused "$plain" "$forged")" || fail "tailnet anonymous refusal: $why"
+  # From one address to another: what was signed in at the first is over, and so it
+  # is at this one where CYFR was without it since.
+  expect_signed_in_at "http://localhost:$(env_value CYFR_PORT)"
+  if [ -n "$TAILNET_COOKIE" ]; then
+    answer="$(fetched "$(tailnet_fetch --method POST --header "origin: https://$name" --header 'content-type: application/json' --header "cookie: __Host-cyfr_session=$TAILNET_COOKIE" --body '{}' "https://$name/api/v2/call/athanor.get")")"
+    why="$(anonymous_refused "$plain" "$answer")" || fail "the tailnet's name is back, and so is a sign-in there: $why"
+    ok "the tailnet's name is back after CYFR started without it: the sign-in there is over"
+  fi
 
   for host in localhost 127.0.0.1 LocalHost; do
     answer="$(fetched "$(tailnet_fetch --host "$host" "https://$name/api/health")")"
@@ -1477,6 +1548,7 @@ for line in json.loads(sys.argv[1]).get("headers", {}).get("Set-Cookie", []):
         print(part.split("=", 1)[1]); break
 ' "$signin_resp")"
   [ -n "$ts_cookie" ] || fail "tailnet /auth/sign-in returned no __Host-cyfr_session cookie"
+  TAILNET_COOKIE="$ts_cookie"
 
   local signed_ath evil_ath ws_evil ws_ok
   signed_ath="$(fetched "$(tailnet_fetch --method POST --header "origin: https://$name" --header 'content-type: application/json' --header "cookie: __Host-cyfr_session=$ts_cookie" --body '{}' "https://$name/api/v2/call/athanor.get")")"
@@ -1548,7 +1620,10 @@ modes_case() {
         ;;
     esac
     case "$m" in
-      none) expect_head none localhost ;;
+      none)
+        expect_head none localhost
+        expect_signed_in_at "http://localhost:$(env_value CYFR_PORT)"
+        ;;
       domain)
         expect_head domain proof-home.example
         modes_domain_checks
@@ -1582,6 +1657,10 @@ pause() {
 }
 if [ "\${1:-}" = compose ] && printf '%s\n' "\$@" | grep -qx up; then
   pause up
+  if mv "$FAULTS/refuse-up" "$FAULTS/refusing.\$\$" 2>/dev/null; then
+    echo "docker (the proof's): this up fails before it runs, as the run asked" >&2
+    exit 1
+  fi
   if mv "$FAULTS/fail-up" "$FAULTS/failing.\$\$" 2>/dev/null; then
     "$REAL_DOCKER" "\$@"
     : >"$FAULTS/fail-stop"
@@ -1687,6 +1766,7 @@ interrupt_case() {
   shim_install
   cli_ok up-none up
   expect_head none localhost
+  setup_person up-none
 
   step "interrupt: killed after acceptance, before stop runs"
   : >"$FAULTS/pause-stop"
@@ -1731,8 +1811,18 @@ interrupt_case() {
   as_printed access_busy "$WORK/busy.log" 1
   converged "$id" none domain
 
-  step "interrupt: failed stop leaves change uncertain and resumable"
+  step "interrupt: a start that fails before CYFR has started is rolled back"
   [ "$(env_value CYFR_BROWSER)" = domain ] || cli_ok to-domain access browser domain --domain proof-home.example --yes
+  domain_sign_in
+  : >"$FAULTS/refuse-up"
+  status=0
+  cli_run rolled-back access browser none --yes || status=$?
+  [ "$status" -ne 0 ] && [ ! -e "$FAULTS/refuse-up" ] || fail "rolled-back did not trigger refuse-up"
+  sentence access_rolled_back "$WORK/rolled-back.log" >/dev/null || fail "missing access_rolled_back: $(redact_log "$WORK/rolled-back.log" | tail -n 20)"
+  expect_head domain proof-home.example
+  domain_sign_in_is there "the change was rolled back"
+
+  step "interrupt: failed stop leaves change uncertain and resumable"
   : >"$FAULTS/fail-stop"
   status=0
   cli_run uncertain access browser none --yes || status=$?
@@ -1746,8 +1836,29 @@ interrupt_case() {
   as_printed access_uncertain "$WORK/uncertain.log" 1
   converged "$id" domain none
 
+  # .env still had the domain, and so has CYFR.
+  [ "$(env_value CYFR_BROWSER)" = domain ] || fail "a change that stopped nothing ended at $(env_value CYFR_BROWSER), not domain"
+  domain_sign_in_is there "the change was broken off before it changed .env"
+
+  step "interrupt: killed once .env has no domain, before CYFR starts without it"
+  : >"$FAULTS/pause-up"
+  cli_run kill-to-none access browser none --yes &
+  job=$!
+  cli="$(cli_pid kill-to-none)"
+  pid="$(await_paused)"
+  id="$(journal request_id)"
+  [ -n "$id" ] && [ "$(env_value CYFR_BROWSER)" = none ] || fail "start did not pause after committing none"
+  kill -KILL "$cli"
+  kill -KILL "$pid"
+  wait "$job" 2>/dev/null || true
+  rm -f "$FAULTS/paused"
+  cli_ok resume-to-none access --resume
+  converged "$id" none none
+  expect_signed_in_at "http://localhost:$(env_value CYFR_PORT)"
+
   step "interrupt: failed start + failed rollback stop leaves uncertain with config"
   [ "$(env_value CYFR_BROWSER)" = domain ] || cli_ok to-domain-again access browser domain --domain proof-home.example --yes
+  domain_sign_in_is over "the domain is back after a change that was broken off and resumed"
   : >"$FAULTS/fail-up"
   status=0
   cli_run rollback-uncertain access browser none --yes || status=$?
