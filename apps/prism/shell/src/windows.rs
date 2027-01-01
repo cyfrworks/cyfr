@@ -347,12 +347,11 @@ pub fn shows_again(app: &AppHandle) {
             window.set_focus_on_map(is_asked_for);
             window.show_all();
         }
-        #[cfg(not(target_os = "linux"))]
-        let _ = main.show();
-        // Windows gives a window the front as it is shown, once nobody has touched
-        // the computer for a while.
+        // Windows gives a window the keyboard as it is shown, whosever that is.
         if is_held_back(&app) || (cfg!(windows) && !is_asked_for) {
             puts_away(&main);
+        } else {
+            let _ = main.show();
         }
         if is_asked_for {
             let _ = main.set_focus();
@@ -362,16 +361,24 @@ pub fn shows_again(app: &AppHandle) {
     });
 }
 
-/// Puts a window away that nobody came for, in the turn in which it is shown: on
-/// Wayland it has the front with its first picture.
+/// Has a window that nobody came for be there put away. On Wayland that is in the
+/// turn in which it is shown: it has the front with its first picture.
 fn puts_away(window: &tauri::WebviewWindow) {
     #[cfg(target_os = "linux")]
     if let Ok(window) = window.gtk_window() {
         use gtk::prelude::GtkWindowExt as _;
         window.iconify();
     }
+    // Windows does it first, which leaves the keyboard where it is. The framework
+    // finds the window so then, and only takes note of it.
+    #[cfg(windows)]
+    if let Ok(its) = window.hwnd() {
+        prism_platform::shows_put_away(its);
+    }
     #[cfg(not(target_os = "linux"))]
     let _ = window.minimize();
+    #[cfg(windows)]
+    let _ = window.show();
 }
 
 /// Whether its person closed the application's window, and the app goes on.
