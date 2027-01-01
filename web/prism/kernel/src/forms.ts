@@ -823,7 +823,7 @@ export class Forms extends FormDialog {
     // At an address that leads to one's own computer, the home says whether it has another.
     const warning = LEADS_HOME();
     warning.hidden = true;
-    if (isOwn(new URL(this.home.origin).hostname)) void readWays(this.home).then((ways) => void (warning.hidden = ways !== undefined && (ways.app || ways.browser !== undefined || ways.network !== undefined)));
+    if (isOwn(new URL(this.home.origin).hostname)) void readWays(this.home, true).then((ways) => void (warning.hidden = ways !== undefined && (ways.app || ways.browser !== undefined || ways.network !== undefined)));
     let invited: Outcome | undefined;
     const send = async (live: () => boolean) => (invited = await this.does("invitation.create", { label: label.value.trim() }, live));
     const { state } = await this.ask("Invite someone", `You get a link to send them. ${ONE} ${NOT_BACK}`, [field("Who it is for", label), warning], send);
