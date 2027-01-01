@@ -234,7 +234,10 @@ impl Homes {
                 acts.push(Act::Quit { failed: false });
             }
             Leaving::SignOut => acts.extend(self.sign_out(now)),
-            Leaving::Newer => acts.push(Act::GiveWay),
+            Leaving::Newer => {
+                acts.extend(self.signs_no_more(now));
+                acts.push(Act::GiveWay);
+            }
         }
     }
 

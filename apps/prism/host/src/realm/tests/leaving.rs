@@ -62,39 +62,47 @@ fn made(acts: &[Act]) -> Option<u64> {
 /// word that they quit, and before the shell has carried out what comes of it.
 #[test]
 fn nothing_is_signed_once_the_program_ends() {
-    for (is_their_word, is_signed_before) in
-        [(true, false), (true, true), (false, false), (false, true)]
-    {
-        let mut app = App::live();
-        app.writes("half a");
-        app.card("alice", &confirmation("alice", 1));
-        app.takes_up();
-        app.verdict("sign");
-        app.did();
-        if is_their_word {
-            assert_eq!(app.quits(), ["say \"unsent\""]);
-            app.pass(READS_MS);
+    type Ends = fn(&mut Homes, Now) -> Vec<Act>;
+    let ends: [(Ends, Option<&str>); 3] = [
+        (Homes::quits, Some("quit")),
+        (|homes, now| homes.gives_way(true, now), Some("give way")),
+        (Homes::signs_no_more, None),
+    ];
+    for (ends, by_their_word) in ends {
+        for is_signed_before in [false, true] {
+            let mut app = App::live();
+            app.writes("half a");
+            app.card("alice", &confirmation("alice", 1));
+            app.takes_up();
+            app.verdict("sign");
+            app.did();
+            if by_their_word.is_some() {
+                let now = app.now();
+                let acts = ends(&mut app.homes, now);
+                app.done(acts);
+                assert_eq!(app.did(), ["say \"unsent\""]);
+                app.pass(READS_MS);
+            }
+            if is_signed_before {
+                app.attends();
+            }
+            let now = app.now();
+            let acts = ends(&mut app.homes, now);
+            if !is_signed_before {
+                app.attends();
+            }
+            app.done(acts);
+            let did = app.did();
+            if let Some(word) = by_their_word {
+                assert_eq!(did.last().map(String::as_str), Some(word));
+            }
+            assert_eq!(did.iter().any(|it| it == "end prompt"), !is_signed_before);
+            let settles = app.sent["alice"]
+                .iter()
+                .filter(|it| it["op"] == "system.settle");
+            let signed = settles.filter(|it| it["args"]["signed"].is_string());
+            assert_eq!(signed.count(), usize::from(is_signed_before));
         }
-        if is_signed_before {
-            app.attends();
-        }
-        let now = app.now();
-        let acts = match is_their_word {
-            true => app.homes.quits(now),
-            false => app.homes.signs_no_more(now),
-        };
-        if !is_signed_before {
-            app.attends();
-        }
-        app.done(acts);
-        let did = app.did();
-        assert_eq!(did.iter().any(|it| it == "quit"), is_their_word);
-        assert_eq!(did.iter().any(|it| it == "end prompt"), !is_signed_before);
-        let settles = app.sent["alice"]
-            .iter()
-            .filter(|it| it["op"] == "system.settle");
-        let signed = settles.filter(|it| it["args"]["signed"].is_string());
-        assert_eq!(signed.count(), usize::from(is_signed_before));
     }
 }
 
