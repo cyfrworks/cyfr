@@ -233,6 +233,10 @@ impl Future for Sleeps {
 impl hyper::rt::Sleep for Sleeps {}
 
 impl hyper::rt::Timer for Clock {
+    fn now(&self) -> Instant {
+        tokio::time::Instant::now().into_std()
+    }
+
     fn sleep(&self, duration: Duration) -> Pin<Box<dyn hyper::rt::Sleep>> {
         Box::pin(Sleeps(Box::pin(sleep(duration))))
     }
